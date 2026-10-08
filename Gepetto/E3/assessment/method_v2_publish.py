@@ -15,6 +15,12 @@ records nothing and raises `PublishError`, classified by `PublishFailure`.
 Publishing the same completed scope again returns `ALREADY_RECORDED`. Every
 terminal state that wrote a summary is publishable as written: no outcome is
 rewritten here.
+
+Schema-3 fields are carried when the scope states them and are NULL
+otherwise: the summary's `assessment_intent`, `role_suitability_class` and
+`method_revision`, and each instrument row's `judge` and `attribution`. Their
+closed sets are the store's (`assessment_db`); a value outside them is
+`SCOPE_INCONSISTENT`.
 """
 from __future__ import annotations
 
@@ -120,6 +126,7 @@ def _observation(root: Path, row: Any, subject_identity: str) -> Observation:
         outcome=row.get("outcome"), disposition=row.get("disposition"),
         termination=row.get("termination"), result_identity=row.get("result_identity"),
         failure=failure or None, metrics=row.get("metrics"), evidence_refs=tuple(refs),
+        judge=row.get("judge"), attribution=row.get("attribution"),
     )
 
 
@@ -164,6 +171,9 @@ def build_qualification_run(evidence_scope: str | Path, *, recorded_at: str) -> 
             role_qualification=summary.get("role_qualification"),
             termination_reason=termination.get("reason"), termination_stage=termination.get("stage"),
             recorded_at=recorded_at, origin_evidence_locator=str(root),
+            assessment_intent=summary.get("assessment_intent"),
+            role_suitability_class=summary.get("role_suitability_class"),
+            method_revision=summary.get("method_revision"),
         )
     except ContractError as error:
         raise _inconsistent(str(error)) from error

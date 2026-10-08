@@ -15,7 +15,7 @@ import pytest
 from Gepetto.E3.assessment import assessment_db as db
 from Gepetto.E3.assessment import assessment_db_cli as cli
 from Gepetto.E3.assessment import provenance_snapshot as provenance
-from Gepetto.E3.assessment.contracts import ContractError
+from Gepetto.E3.assessment.contracts import ContractError, canonical_json
 from Gepetto.E3.assessment.records import AdoptionRuling
 from Gepetto.E3.assessment.tests.test_metrics import subject
 
@@ -46,7 +46,7 @@ def snapshot():
 @pytest.fixture
 def store(tmp_path):
     path = tmp_path / "assessment.db"
-    assert db.migrate(path) == [1, 2]
+    assert db.migrate(path) == [1, 2, 3]
     return path
 
 
@@ -110,10 +110,10 @@ def test_only_the_cli_names_the_canonical_path():
 def test_migrate_creates_a_wal_store_and_is_idempotent(tmp_path):
     path = tmp_path / "assessment.db"
     assert db.status(path).state is db.StoreState.DB_MISSING
-    assert db.migrate(path) == [1, 2]
+    assert db.migrate(path) == [1, 2, 3]
     assert db.migrate(path) == []
     current = db.status(path)
-    assert current.ok and current.current_version == current.expected_version == 2
+    assert current.ok and current.current_version == current.expected_version == 3
     with sqlite3.connect(path) as conn:
         assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     assert counts(path) == dict.fromkeys(counts(path), 0)
@@ -131,7 +131,7 @@ def test_opening_fails_closed_on_corruption_and_on_a_newer_schema(tmp_path, snap
     newer = tmp_path / "newer.db"
     db.migrate(newer)
     with sqlite3.connect(newer) as conn:
-        conn.execute("INSERT INTO _schema_version VALUES (3, '2026-10-04T00:00:00+00:00', 'future')")
+        conn.execute("INSERT INTO _schema_version VALUES (4, '2026-10-04T00:00:00+00:00', 'future')")
     assert db.status(newer).state is db.StoreState.CODE_TOO_OLD
     with pytest.raises(db.AssessmentStoreError, match="code_too_old"):
         db.record_run(newer, run(snapshot))
@@ -183,14 +183,62 @@ def test_the_snapshot_and_subject_move_the_identity(snapshot):
     assert run(snapshot, subject=moved).qualification_identity != run(snapshot).qualification_identity
 
 
+def test_new_runs_are_stamped_under_domain_v2(snapshot):
+    """BL-158 AP-1: the v2 payload is the v1 payload plus intent, suitability
+    class, judge and attribution. The domain itself separates the two."""
+    assert db.QUALIFICATION_DOMAIN == "assessment-db-qualification-v2"
+    assert db.QUALIFICATION_DOMAIN_V1 == "assessment-db-qualification-v1"
+    recorded = run(snapshot)
+    assert recorded.qualification_identity == recorded.identity_under(db.QUALIFICATION_DOMAIN)
+    assert recorded.qualification_identity != recorded.identity_under(db.QUALIFICATION_DOMAIN_V1)
+    item = observation(judge={"provider": "p"}, attribution={"attribution": "MODEL"})
+    v1, v2 = item.identity_payload(db.QUALIFICATION_DOMAIN_V1), item.identity_payload()
+    assert v2 == v1 | {"judge": {"provider": "p"}, "attribution": {"attribution": "MODEL"}}
+    with pytest.raises(ContractError, match="domain"):
+        item.identity_payload("assessment-db-qualification-v3")
+    assert {item.value for item in db.AssessmentIntent} == {"NEW", "UPDATE"}
+    assert {item.value for item in db.RoleSuitabilityClass} == {
+        "CHAT", "APPROVAL_GATED_WORKER", "AUTONOMOUS_WORKER"}
+    assert db.ROLE_QUALIFICATION == {"QUALIFIED", "NOT_QUALIFIED", "INCOMPLETE"}
+
+
+@pytest.mark.parametrize("change", [
+    {"assessment_intent": "NEW"},
+    {"assessment_intent": db.AssessmentIntent.UPDATE},
+    {"role_suitability_class": "APPROVAL_GATED_WORKER"},
+    {"role_qualification": "INCOMPLETE"},
+    {"observations": (observation(judge={"model": "judge-a"}),
+                      observation(task_id="t2", role="QUALIFICATION"))},
+    {"observations": (observation(attribution={"attribution": "GEPETTO", "stage": "governance-v2"}),
+                      observation(task_id="t2", role="QUALIFICATION"))},
+])
+def test_every_domain_v2_fact_moves_the_identity(snapshot, change):
+    assert run(snapshot, **change).qualification_identity != run(snapshot).qualification_identity
+
+
+def test_the_method_revision_label_is_stored_but_binds_nothing(snapshot):
+    labelled = run(snapshot, method_revision="method-v2.1")
+    assert labelled.qualification_identity == run(snapshot).qualification_identity
+
+
 @pytest.mark.parametrize("bad", [
     {"run_identity": ""}, {"run_identity": "has space"}, {"recorded_at": "2026-10-04T12:00:00"},
     {"recorded_at": "2026-10-04T12:00:00+02:00"}, {"termination_reason": "DONE"},
     {"workload_suitability": "MAYBE"}, {"method_plan_identity": "plan"},
+    # BL-158 AP-1 closed sets. CREATE is a HandoffAction, never an intent.
+    {"role_qualification": "MAYBE"}, {"assessment_intent": "CREATE"}, {"assessment_intent": "new"},
+    {"role_suitability_class": "WORKER"}, {"role_suitability_class": ""},
+    {"method_revision": ""}, {"method_revision": "v2\nv3"}, {"method_revision": " method-v2 "},
 ])
 def test_a_run_outside_the_closed_contract_is_refused(snapshot, bad):
     with pytest.raises(ContractError):
         run(snapshot, **bad)
+
+
+@pytest.mark.parametrize("bad", [{"judge": "model-x"}, {"attribution": ["MODEL"]}, {"judge": {"t": {1, 2}}}])
+def test_judge_and_attribution_are_json_objects_or_absent(bad):
+    with pytest.raises(ContractError):
+        observation(**bad)
 
 
 # --- writes ------------------------------------------------------------------------
@@ -259,7 +307,7 @@ def test_the_schema_itself_enforces_keys_and_uniqueness(store, snapshot):
         conn.execute("PRAGMA foreign_keys=ON")
         with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
             conn.execute("INSERT INTO observations VALUES ('ghost', 0, 'i', 't', ?, 'GATE', 'PASS', "
-                         "'PASS', NULL, NULL, NULL, NULL, '[]')", (TASK,))
+                         "'PASS', NULL, NULL, NULL, NULL, '[]', NULL, NULL)", (TASK,))
         with pytest.raises(sqlite3.IntegrityError, match="UNIQUE|PRIMARY"):
             conn.execute("INSERT INTO observations SELECT * FROM observations WHERE ordinal = 0")
         with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
@@ -300,6 +348,8 @@ def test_a_ruling_is_created_only_for_a_current_qualifying_run(store, snapshot):
          termination_reason="WORKLOAD_SUITABILITY_FAIL", termination_stage="required-context"),
     dict(workload_suitability="INCOMPLETE", role_qualification="NOT_QUALIFIED",
          termination_reason="BLOCKED/INCOMPLETE", termination_stage="cost-probe"),
+    # BL-158 AP-1: a QUALIFICATION stage without a verdict is recordable, never qualifying.
+    dict(role_qualification="INCOMPLETE"),
 ])
 def test_a_non_qualifying_run_is_refused_a_ruling(store, snapshot, outcome):
     db.record_run(store, run(snapshot, **outcome))
@@ -313,6 +363,102 @@ def test_the_recorded_subject_of_a_run_is_read_back_verified(store, snapshot):
     db.record_run(store, recorded)
     assert db.read_run_subject(store, recorded.run_identity) == recorded.subject
     assert db.read_run_subject(store, "absent") is None
+
+
+def test_the_schema_3_fields_are_recorded_and_read_back(store, snapshot):
+    recorded = run(snapshot, assessment_intent="UPDATE", role_suitability_class="CHAT",
+                   method_revision="method-v2.1",
+                   observations=(observation(judge={"provider": "p", "model": "m"},
+                                             attribution={"attribution": "COUPLED", "stage": "governance-v2"}),))
+    assert db.record_run(store, recorded) is db.RecordOutcome.RECORDED
+    assert db.record_run(store, recorded) is db.RecordOutcome.ALREADY_RECORDED
+    stored = db.read_run(store, recorded.run_identity)
+    assert (stored["qualification_identity"], stored["assessment_intent"], stored["role_suitability_class"],
+            stored["method_revision"]) == (recorded.qualification_identity, "UPDATE", "CHAT", "method-v2.1")
+    assert stored["observations"][0]["judge"] == {"provider": "p", "model": "m"}
+    assert stored["observations"][0]["attribution"] == {"attribution": "COUPLED", "stage": "governance-v2"}
+    with pytest.raises(db.AssessmentStoreError, match="immutable"):
+        db.record_run(store, run(snapshot, assessment_intent="NEW", role_suitability_class="CHAT",
+                                 method_revision="method-v2.1", observations=recorded.observations))
+    db.record_run(store, run(snapshot, run_identity="method-v2-0002"))
+    plain = db.read_run(store, "method-v2-0002")
+    assert (plain["assessment_intent"], plain["role_suitability_class"], plain["method_revision"]) == (None,) * 3
+    assert {(o["judge"], o["attribution"]) for o in plain["observations"]} == {(None, None)}
+
+
+# --- schema 3 over a schema-2 store (BL-158 AP-1) ----------------------------------
+
+def _schema_2_store(tmp_path, monkeypatch):
+    """A store migrated by exactly the shipped 001 + 002, as the live one is."""
+    legacy = tmp_path / "migrations-schema-2"
+    legacy.mkdir()
+    for name in ("001_assessment_store.sql", "002_ec_handoffs.sql"):
+        (legacy / name).write_bytes((db.MIGRATIONS_DIR / name).read_bytes())
+    path = tmp_path / "legacy" / "assessment.db"
+    path.parent.mkdir()
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "MIGRATIONS_DIR", legacy)
+        assert db.migrate(path) == [1, 2]
+    return path
+
+
+def _legacy_rows(path, recorded):
+    """Record `recorded` the way schema-2 code did: v1 identity, 11 + 13 columns."""
+    identity = recorded.identity_under(db.QUALIFICATION_DOMAIN_V1)
+    with sqlite3.connect(path) as conn:
+        conn.execute("INSERT INTO subjects VALUES (?, ?)", (
+            recorded.subject.subject_identity, canonical_json(recorded.subject.to_dict()).decode("utf-8")))
+        conn.execute("INSERT INTO instrument_snapshots VALUES (?, ?)",
+                     (recorded.snapshot.snapshot_id, recorded.snapshot.payload_json()))
+        conn.execute("INSERT INTO qualification_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     (recorded._run_row()[0], identity, *recorded._run_row()[2:11]))
+        conn.executemany("INSERT INTO observations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                         [row[:13] for row in recorded._observation_rows()])
+    return identity
+
+
+def _dump(path):
+    with sqlite3.connect(path) as conn:
+        return {table: conn.execute(f"SELECT * FROM {table} ORDER BY 1, 2").fetchall()
+                for table in ("subjects", "instrument_snapshots", "qualification_runs", "observations",
+                              "adoption_rulings", "ec_handoffs")}
+
+
+def test_migration_3_keeps_every_schema_2_row_and_identity(tmp_path, monkeypatch, snapshot):
+    path = _schema_2_store(tmp_path, monkeypatch)
+    recorded = run(snapshot)
+    legacy_identity = _legacy_rows(path, recorded)
+    ruled = ruling(recorded.subject.subject_identity)
+    with sqlite3.connect(path) as conn:
+        conn.execute("INSERT INTO adoption_rulings VALUES (?, ?, ?, ?, ?, ?, ?)", (
+            ruled.ruling_identity, ruled.subject_identity, ruled.ruled_on, ruled.ruled_by, ruled.rationale,
+            recorded.run_identity, legacy_identity))
+    before = _dump(path)
+    assert db.status(path).state is db.StoreState.NEEDS_MIGRATION
+
+    assert db.migrate(path) == [3]
+    after = _dump(path)
+    # Added columns only: every stored byte of every row survives, the new ones are NULL.
+    extra = {"qualification_runs": 3, "observations": 2}
+    for table, rows in before.items():
+        width = extra.get(table, 0)
+        assert after[table] == [row + (None,) * width for row in rows], table
+    assert list(path.parent.glob("snapshots/*pre_migration*")), "migrate snapshots a populated store first"
+
+    stored = db.read_run(path, recorded.run_identity)
+    assert stored["qualification_identity"] == legacy_identity != recorded.qualification_identity
+    assert (stored["assessment_intent"], stored["role_suitability_class"], stored["method_revision"]) == (None,) * 3
+    assert db.read_ruling(path, ruled.ruling_identity)["qualification_identity"] == legacy_identity
+    # Re-recording the same content is a retry: the stored v1 identity is kept, never restamped.
+    assert db.record_run(path, recorded) is db.RecordOutcome.ALREADY_RECORDED
+    assert _dump(path) == after
+    # A v1 row cannot absorb a domain-v2 fact: that is different content.
+    with pytest.raises(db.AssessmentStoreError, match="immutable"):
+        db.record_run(path, run(snapshot, role_suitability_class="CHAT"))
+    # A new run on the migrated store is stamped under v2.
+    fresh = run(snapshot, run_identity="method-v2-0002")
+    assert db.record_run(path, fresh) is db.RecordOutcome.RECORDED
+    assert db.read_run(path, "method-v2-0002")["qualification_identity"] == fresh.qualification_identity
 
 
 # --- provenance snapshot -------------------------------------------------------------

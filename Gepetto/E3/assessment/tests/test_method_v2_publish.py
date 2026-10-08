@@ -70,6 +70,32 @@ def test_a_completed_run_is_published_verbatim_from_its_scope(tmp_path, store):
     assert stored["snapshot_id"] == publish.InstrumentSnapshot.from_payload(snapshot).snapshot_id
 
 
+def test_schema_3_fields_are_null_unless_the_scope_states_them(tmp_path, store):
+    """BL-158 AP-1. Today's runner states none of them, so they are NULL; a scope
+    that states them has them carried verbatim, and they bind the identity."""
+    root, result = scope_of(tmp_path)
+    plain = publish.publish_method_v2_run(evidence_scope=root, db_path=store, recorded_at=FIRST)
+    stored = db.read_run(store, result["run_id"])
+    assert (stored["assessment_intent"], stored["role_suitability_class"], stored["method_revision"]) == (None,) * 3
+    assert {(o["judge"], o["attribution"]) for o in stored["observations"]} == {(None, None)}
+
+    stated, stated_result = scope_of(tmp_path, name="stated")
+
+    def state(data):
+        data.update(assessment_intent="NEW", role_suitability_class="APPROVAL_GATED_WORKER",
+                    method_revision="method-v2")
+        data["instruments"][1].update(judge={"provider": "p"}, attribution={"attribution": "MODEL"})
+
+    _rewrite_summary(state)(stated)
+    carried = publish.publish_method_v2_run(evidence_scope=stated, db_path=store, recorded_at=FIRST)
+    record = db.read_run(store, stated_result["run_id"])
+    assert (record["assessment_intent"], record["role_suitability_class"], record["method_revision"]) == (
+        "NEW", "APPROVAL_GATED_WORKER", "method-v2")
+    assert (record["observations"][1]["judge"], record["observations"][1]["attribution"]) == (
+        {"provider": "p"}, {"attribution": "MODEL"})
+    assert carried.qualification_identity != plain.qualification_identity
+
+
 def test_an_unobservable_subject_binds_every_fact_as_unknown_with_a_reason(tmp_path):
     """Offline server and no named agent. The declared container identity is
     never promoted to an observation."""
@@ -146,6 +172,12 @@ def _first_result(root):
     (_rewrite_summary(lambda s: s["instruments"][1].update(result_identity="sha256:" + "1" * 64)),
      publish.PublishFailure.SCOPE_INCONSISTENT),
     (_rewrite_summary(lambda s: s.update(role_qualification="ADOPTED")), publish.PublishFailure.SCOPE_INCONSISTENT),
+    # BL-158 AP-1: schema-3 fields are carried only inside the store's closed sets.
+    (_rewrite_summary(lambda s: s.update(assessment_intent="CREATE")), publish.PublishFailure.SCOPE_INCONSISTENT),
+    (_rewrite_summary(lambda s: s.update(role_suitability_class="WORKER")),
+     publish.PublishFailure.SCOPE_INCONSISTENT),
+    (_rewrite_summary(lambda s: s["instruments"][0].update(judge="model-x")),
+     publish.PublishFailure.SCOPE_INCONSISTENT),
     (_rewrite_summary(lambda s: s.update(schema="assessment-summary-v1")), publish.PublishFailure.SCOPE_INCONSISTENT),
 ])
 def test_a_damaged_scope_records_nothing(tmp_path, store, damage, kind):

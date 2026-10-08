@@ -141,6 +141,12 @@ def test_a_recorded_run_is_projected_from_the_store(tmp_path):
         projection.project_ec_intake(subject(), PLACEMENT, role_qualification=recorded.role_qualification)
     with pytest.raises(db.AssessmentStoreError, match="no recorded run"):
         projection.project_recorded_run(store, "method-v2-absent", PLACEMENT)
+    # BL-158 AP-1: an INCOMPLETE run with a suitability class projects worker_capable false.
+    incomplete = run(provenance_snapshot.capture_instrument_snapshot(), subject=subject(),
+                     run_identity="method-v2-0002", role_qualification="INCOMPLETE",
+                     role_suitability_class="AUTONOMOUS_WORKER")
+    db.record_run(store, incomplete)
+    assert projection.project_recorded_run(store, incomplete.run_identity, PLACEMENT)["worker_capable"] is False
 
 
 # --- classified refusals ------------------------------------------------------------
@@ -239,15 +245,31 @@ def test_an_image_tag_that_cannot_be_composed_is_refused(identity, tag):
         ("placement.image_tag", RefusalCause.IMAGE_TAG_NOT_COMPOSABLE)}
 
 
-@pytest.mark.parametrize("role,badge", [("QUALIFIED", True), ("NOT_QUALIFIED", False), (None, None)])
+@pytest.mark.parametrize("role,badge", [("QUALIFIED", True), ("NOT_QUALIFIED", False), ("INCOMPLETE", False),
+                                        (None, None)])
 def test_the_worker_badge_is_the_runs_qualification(role, badge):
     """PL 2026-10-06: `worker_capable` is derived from the run, never typed;
-    NOT_QUALIFIED never sets it; without a run (pure projection) it is not stated."""
+    NOT_QUALIFIED and INCOMPLETE (BL-158 AP-1) never set it; without a run
+    (pure projection) it is not stated."""
     payload = projection.project_ec_intake(subject(), PLACEMENT, role_qualification=role)
     assert payload.get("worker_capable") is badge
     assert projection.QUALIFICATION_COLUMNS == {"worker_capable"}
     with pytest.raises(ContractError):
         projection.project_ec_intake(subject(), PLACEMENT, role_qualification="WORKER")
+
+
+@pytest.mark.parametrize("suitability", sorted(db.ROLE_SUITABILITY_CLASSES))
+@pytest.mark.parametrize("role", ["QUALIFIED", "INCOMPLETE"])
+def test_the_suitability_class_passes_through_unchanged(suitability, role):
+    """BL-158 AP-1: EC has no suitability column. The class is checked and changes
+    no projected value -- `worker_capable` stays the run's role verdict."""
+    plain = projection.project_ec_intake(subject(), PLACEMENT, role_qualification=role)
+    assert projection.project_ec_intake(subject(), PLACEMENT, role_qualification=role,
+                                        role_suitability_class=suitability) == plain
+    assert "role_suitability_class" not in plain
+    with pytest.raises(ContractError, match="role_suitability_class"):
+        projection.project_ec_intake(subject(), PLACEMENT, role_qualification=role,
+                                     role_suitability_class="WORKER")
 
 
 @pytest.mark.parametrize("suffix", ["", "two words", "x" * 33, 3])

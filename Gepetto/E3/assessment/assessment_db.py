@@ -21,6 +21,13 @@ snapshot, run and observations together. Re-recording the same run with the
 same content is a no-op and keeps the first `recorded_at`. The same
 `run_identity` with any other content is refused, because a recorded run is
 immutable.
+
+**Identity domains (schema 3, BL-158 AP-1).** A run recorded from schema 3 on
+is stamped under `QUALIFICATION_DOMAIN` (v2), which also binds the run's
+intent, its role suitability class and each observation's judge and
+attribution. A row recorded under v1 (`QUALIFICATION_DOMAIN_V1`) keeps its
+stored identity: the store reads identities, it never recomputes or restamps
+one. Re-recording a v1 row from the same content is still `ALREADY_RECORDED`.
 """
 from __future__ import annotations
 
@@ -46,14 +53,36 @@ from .provenance_snapshot import InstrumentSnapshot
 from .records import AdoptionRuling
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
-QUALIFICATION_DOMAIN = "assessment-db-qualification-v1"
+#: The identity domain of every run recorded from schema 3 on.
+QUALIFICATION_DOMAIN = "assessment-db-qualification-v2"
+#: The domain of rows recorded under schemas 1 and 2. Only ever compared
+#: against, to recognize a re-record of such a row; never stamped again.
+QUALIFICATION_DOMAIN_V1 = "assessment-db-qualification-v1"
 _DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 _RUN_IDENTITY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+
+
+class AssessmentIntent(StrEnum):
+    """Why a Subject is assessed. Not `ec_handoff.HandoffAction`: the intent is
+    the run's own claim, the handoff action is what EC's Registry decides."""
+
+    NEW = "NEW"
+    UPDATE = "UPDATE"
+
+
+class RoleSuitabilityClass(StrEnum):
+    CHAT = "CHAT"
+    APPROVAL_GATED_WORKER = "APPROVAL_GATED_WORKER"
+    AUTONOMOUS_WORKER = "AUTONOMOUS_WORKER"
+
 
 # Closed value sets of Method-v2 (method_v2_runner.py), defined once: the SQL
 # schema stores them as text and this module is its only writer.
 WORKLOAD_SUITABILITY = frozenset({"PASS", "FAIL", "INCOMPLETE"})
-ROLE_QUALIFICATION = frozenset({"QUALIFIED", "NOT_QUALIFIED"})
+# INCOMPLETE: the QUALIFICATION stage gave no verdict either way. Never qualifying.
+ROLE_QUALIFICATION = frozenset({"QUALIFIED", "NOT_QUALIFIED", "INCOMPLETE"})
+ASSESSMENT_INTENTS = frozenset(item.value for item in AssessmentIntent)
+ROLE_SUITABILITY_CLASSES = frozenset(item.value for item in RoleSuitabilityClass)
 TERMINATION_REASONS = frozenset({
     "COMPLETE", "BLOCKED/INCOMPLETE", "SUBJECT_EXHAUSTED", "STAGE_EXHAUSTED",
     "WORKLOAD_SUITABILITY_FAIL", "GATE_INCOMPLETE",
@@ -115,9 +144,13 @@ def _text(value: Any, *, field: str) -> str:
 
 
 def _member(value: Any, allowed: frozenset[str], *, field: str) -> str:
-    if value not in allowed:
+    if not isinstance(value, str) or value not in allowed:
         raise ContractError(f"{field} must be one of {sorted(allowed)}, not {value!r}")
-    return value
+    return str(value)
+
+
+def _optional_member(value: Any, allowed: frozenset[str], *, field: str) -> str | None:
+    return None if value is None else _member(value, allowed, field=field)
 
 
 def _digest(value: Any, *, field: str) -> str:
@@ -158,6 +191,11 @@ class Observation:
     of the qualification identity. They record how long a run took, where its
     files lie, and which result file (itself bound to the run id and its clock)
     the row was published from, not what was qualified.
+
+    `judge` (who judged the row, when a Judge did) and `attribution` (whose
+    failure it was) are JSON objects bound by the domain-v2 identity. Their
+    shapes belong to the runner that produces them; the store holds them
+    canonically and checks only that each is an object or absent.
     """
 
     instrument: str
@@ -171,6 +209,8 @@ class Observation:
     failure: Mapping[str, Any] | None = None
     metrics: Mapping[str, Any] | None = None
     evidence_refs: tuple[str, ...] = ()
+    judge: Mapping[str, Any] | None = None
+    attribution: Mapping[str, Any] | None = None
 
     def __post_init__(self) -> None:
         _text(self.instrument, field="observation.instrument")
@@ -185,18 +225,33 @@ class Observation:
             _digest(self.result_identity, field="observation.result_identity")
         object.__setattr__(self, "failure", _json_or_none(self.failure, field="observation.failure"))
         object.__setattr__(self, "metrics", _json_or_none(self.metrics, field="observation.metrics"))
+        object.__setattr__(self, "judge", _json_or_none(self.judge, field="observation.judge"))
+        object.__setattr__(self, "attribution", _json_or_none(self.attribution, field="observation.attribution"))
         if not isinstance(self.evidence_refs, tuple) or any(
             not isinstance(ref, str) or not ref.strip() for ref in self.evidence_refs
         ):
             raise ContractError("observation.evidence_refs must be a tuple of non-empty strings")
 
-    def identity_payload(self) -> dict[str, Any]:
-        return {
+    @property
+    def legacy_representable(self) -> bool:
+        """Whether the row holds nothing a domain-v1 identity could not bind."""
+        return self.judge is None and self.attribution is None
+
+    def identity_payload(self, domain: str = QUALIFICATION_DOMAIN) -> dict[str, Any]:
+        payload = {
             "instrument": self.instrument, "task_id": self.task_id,
             "task_identity": self.task_identity, "role": self.role,
             "outcome": self.outcome, "disposition": self.disposition,
             "termination": self.termination,
             "failure": None if self.failure is None else dict(self.failure),
+        }
+        if domain == QUALIFICATION_DOMAIN_V1:
+            return payload
+        if domain != QUALIFICATION_DOMAIN:
+            raise ContractError(f"unknown qualification identity domain {domain!r}")
+        return payload | {
+            "judge": None if self.judge is None else dict(self.judge),
+            "attribution": None if self.attribution is None else dict(self.attribution),
         }
 
 
@@ -209,10 +264,12 @@ class QualificationRun:
     - the method plan identity;
     - the snapshot id;
     - the ordered observations;
-    - the terminal outcome.
+    - the terminal outcome;
+    - (domain v2) the assessment intent and the role suitability class.
 
-    It excludes `recorded_at` and `origin_evidence_locator`. A repeated run
-    therefore gets a new `run_identity` but may share its qualification
+    It excludes `recorded_at`, `origin_evidence_locator` and `method_revision`,
+    a label of the plan that `method_plan_identity` already binds. A repeated
+    run therefore gets a new `run_identity` but may share its qualification
     identity.
     """
 
@@ -227,6 +284,9 @@ class QualificationRun:
     termination_stage: str | None
     recorded_at: str
     origin_evidence_locator: str
+    assessment_intent: str | None = None
+    role_suitability_class: str | None = None
+    method_revision: str | None = None
     qualification_identity: str = field(init=False)
 
     def __post_init__(self) -> None:
@@ -248,18 +308,45 @@ class QualificationRun:
             _text(self.termination_stage, field="run.termination_stage")
         _iso_utc(self.recorded_at, field="run.recorded_at")
         _text(self.origin_evidence_locator, field="run.origin_evidence_locator")
-        object.__setattr__(self, "qualification_identity", _identity(QUALIFICATION_DOMAIN, {
+        object.__setattr__(self, "assessment_intent", _optional_member(
+            self.assessment_intent, ASSESSMENT_INTENTS, field="run.assessment_intent"))
+        object.__setattr__(self, "role_suitability_class", _optional_member(
+            self.role_suitability_class, ROLE_SUITABILITY_CLASSES, field="run.role_suitability_class"))
+        if self.method_revision is not None:
+            label = _text(self.method_revision, field="run.method_revision")
+            if label != label.strip() or "\n" in label or "\r" in label:
+                raise ContractError("run.method_revision must be one line without surrounding whitespace")
+        object.__setattr__(self, "qualification_identity", self.identity_under(QUALIFICATION_DOMAIN))
+
+    @property
+    def legacy_representable(self) -> bool:
+        """Whether a domain-v1 identity binds every constitutive fact of this run."""
+        return (self.assessment_intent is None and self.role_suitability_class is None
+                and all(item.legacy_representable for item in self.observations))
+
+    def identity_under(self, domain: str) -> str:
+        """The qualification identity of this content under one identity domain.
+
+        `qualification_identity` is always the current domain's. The v1 value
+        exists only so `record_run` can recognize a re-record of a stored v1
+        row; it is never written.
+        """
+        payload = {
             "subject_identity": self.subject.subject_identity,
             "method_plan_identity": self.method_plan_identity,
             "snapshot_id": self.snapshot.snapshot_id,
-            "observations": [item.identity_payload() for item in self.observations],
+            "observations": [item.identity_payload(domain) for item in self.observations],
             "terminal_outcome": {
                 "workload_suitability": self.workload_suitability,
                 "role_qualification": self.role_qualification,
                 "termination_reason": self.termination_reason,
                 "termination_stage": self.termination_stage,
             },
-        }))
+        }
+        if domain == QUALIFICATION_DOMAIN:
+            payload |= {"assessment_intent": self.assessment_intent,
+                        "role_suitability_class": self.role_suitability_class}
+        return _identity(domain, payload)
 
     def _run_row(self) -> tuple:
         return (
@@ -267,6 +354,7 @@ class QualificationRun:
             self.method_plan_identity, self.snapshot.snapshot_id, self.workload_suitability,
             self.role_qualification, self.termination_reason, self.termination_stage,
             self.recorded_at, self.origin_evidence_locator,
+            self.assessment_intent, self.role_suitability_class, self.method_revision,
         )
 
     def _observation_rows(self) -> list[tuple]:
@@ -274,7 +362,8 @@ class QualificationRun:
             (self.run_identity, ordinal, item.instrument, item.task_id, item.task_identity,
              item.role, item.outcome, item.disposition, item.termination,
              item.result_identity, _plain(item.failure), _plain(item.metrics),
-             canonical_json(list(item.evidence_refs)).decode("utf-8"))
+             canonical_json(list(item.evidence_refs)).decode("utf-8"),
+             _plain(item.judge), _plain(item.attribution))
             for ordinal, item in enumerate(self.observations)
         ]
 
@@ -282,16 +371,20 @@ class QualificationRun:
 _RUN_COLUMNS = (
     "run_identity, qualification_identity, subject_identity, method_plan_identity, "
     "snapshot_id, workload_suitability, role_qualification, termination_reason, "
-    "termination_stage, recorded_at, origin_evidence_locator"
+    "termination_stage, recorded_at, origin_evidence_locator, "
+    "assessment_intent, role_suitability_class, method_revision"
 )
 _OBSERVATION_COLUMNS = (
     "run_identity, ordinal, instrument, task_id, task_identity, role, outcome, "
     "disposition, termination, result_identity, failure_json, metrics_json, "
-    "evidence_refs_json"
+    "evidence_refs_json, judge_json, attribution_json"
 )
 # `recorded_at` is when the store first recorded the run, not run content, so
 # a retry with a later clock is still the same run (see `record_run`).
 _RECORDED_AT = _RUN_COLUMNS.split(", ").index("recorded_at")
+_QUALIFICATION_IDENTITY = _RUN_COLUMNS.split(", ").index("qualification_identity")
+_OBSERVATION_JSON_COLUMNS = ("failure_json", "metrics_json", "evidence_refs_json", "judge_json",
+                             "attribution_json")
 
 
 def _require_path(db_path: Any) -> Path:
@@ -403,7 +496,9 @@ def record_run(db_path: str | Path, run: QualificationRun) -> RecordOutcome:
 
     Identical means every column and every observation except `recorded_at`.
     That column is when the store first took the run, so a retry keeps the
-    original time and returns `ALREADY_RECORDED`.
+    original time and returns `ALREADY_RECORDED`. A row recorded under domain
+    v1 is identical when its stored identity is this content's v1 identity
+    and the content holds nothing v1 cannot bind; the stored value stays.
     """
     if not isinstance(run, QualificationRun):
         raise ContractError("record_run requires a QualificationRun")
@@ -421,9 +516,12 @@ def record_run(db_path: str | Path, run: QualificationRun) -> RecordOutcome:
                     "WHERE run_identity = ? ORDER BY ordinal", (run.run_identity,),
                 ).fetchall()
                 conn.execute("ROLLBACK")
-                same_run = all(
+                identities = {run.qualification_identity}
+                if run.legacy_representable:
+                    identities.add(run.identity_under(QUALIFICATION_DOMAIN_V1))
+                same_run = stored[_QUALIFICATION_IDENTITY] in identities and all(
                     a == b for index, (a, b) in enumerate(zip(stored, run_row, strict=True))
-                    if index != _RECORDED_AT
+                    if index not in (_RECORDED_AT, _QUALIFICATION_IDENTITY)
                 )
                 if same_run and stored_observations == observation_rows:
                     return RecordOutcome.ALREADY_RECORDED
@@ -438,7 +536,8 @@ def record_run(db_path: str | Path, run: QualificationRun) -> RecordOutcome:
             conn.execute(f"INSERT INTO qualification_runs ({_RUN_COLUMNS}) "
                          f"VALUES ({', '.join('?' * len(run_row))})", run_row)
             conn.executemany(f"INSERT INTO observations ({_OBSERVATION_COLUMNS}) "
-                             f"VALUES ({', '.join('?' * 13)})", observation_rows)
+                             f"VALUES ({', '.join('?' * len(_OBSERVATION_COLUMNS.split(', ')))})",
+                             observation_rows)
             conn.execute("COMMIT")
         except BaseException:
             if conn.in_transaction:
@@ -627,7 +726,7 @@ def read_run(db_path: str | Path, run_identity: str) -> dict[str, Any] | None:
         for item in observations
     ]
     for item in result["observations"]:
-        for column in ("failure_json", "metrics_json", "evidence_refs_json"):
+        for column in _OBSERVATION_JSON_COLUMNS:
             raw = item.pop(column)
             item[column.removesuffix("_json")] = None if raw is None else json.loads(raw)
     return result

@@ -264,7 +264,7 @@ The summary carries no EC projection: placement is operator input at adoption, s
 | `python -m Gepetto.E3.assessment.assessment_db_cli rule --run RUN --by NAME --rationale TEXT [--db PATH]` | Records an `AdoptionRuling` for one recorded run (§8c). Prints `{outcome, run_identity, <ruling fields>}`. Exit 0 recorded; 1 refused (store not OK; run absent, not current or not qualifying); 2 usage (empty `--by`, multi-line `--rationale`). `--db` is accepted before or after the command, for every command. |
 | `python -m Gepetto.E3.assessment.assessment_db_cli publish --scope EVIDENCE_SCOPE [--db PATH]` | Publishes an already terminated scope, e.g. to retry after a `qualify` publish refusal. Prints `{outcome, run_identity, qualification_identity}`. Exit 0 for recorded or already recorded, 1 for any refusal (stderr names the `PublishFailure`). |
 | `method_v2_publish.publish_method_v2_run(*, evidence_scope, db_path, recorded_at=None)` | See "Publish path" below. |
-| `assessment_db.record_run(db_path, QualificationRun)` | Writes subject, instrument snapshot, run and ordered observations in one `BEGIN IMMEDIATE` transaction. Content identical **except `recorded_at`** returns `ALREADY_RECORDED` and keeps the first `recorded_at` (the store's first-record time). Same `run_identity` with any other content (including a moved `origin_evidence_locator`) raises: a recorded run is immutable, and no UPDATE or DELETE path exists. |
+| `assessment_db.record_run(db_path, QualificationRun)` | Writes subject, instrument snapshot, run and ordered observations in one `BEGIN IMMEDIATE` transaction. Content identical **except `recorded_at`** returns `ALREADY_RECORDED` and keeps the first `recorded_at` (the store's first-record time). Same `run_identity` with any other content (including a moved `origin_evidence_locator`) raises: a recorded run is immutable, and no UPDATE or DELETE path exists. A row recorded under identity domain v1 (schema ≤ 2) is matched by its stored v1 identity when the content carries no domain-v2 fact; its stored identity is kept, never restamped. |
 | `assessment_db.record_adoption_ruling(db_path, AdoptionRuling, *, run_identity, qualification_identity)` | Binds the existing `records.AdoptionRuling`. A composite FK requires run, qualification identity and subject to match one recorded run. `ruling_identity` is the primary key. |
 | `assessment_db.rule_on_run(db_path, run_identity, *, ruled_by, rationale, ruled_on, method_plan_identity)` | Creates the ruling from the run's own Subject and binds it with `record_adoption_ruling`. Refuses before writing: absent run; run under another method plan; terminal outcome other than `QUALIFYING_OUTCOME`. |
 | `python -m Gepetto.E3.assessment.assessment_db_cli handoff --ruling ID --placement FILE --registry REGISTRY_DB --governance GOVERNANCE_DB [--db PATH] [--apply]` | Carries one ruling to EC (§8d). Prints `{action, applied, recorded, ruling_identity, run_identity, runtime_profile_id, profile_revision, differing_columns}`. Exit 0 planned / applied / UNCHANGED; 1 refused (stderr names the `HandoffFailure`); 2 usage (placement file unreadable or not one object). |
@@ -299,16 +299,32 @@ One JSON object with closed keys. It holds no secrets: the endpoint API key come
 
 Any other key is a usage error (exit 2).
 
-### Tables (schema 2)
+### Tables (schema 3)
 
 | Table | Content |
 |---|---|
 | `subjects` | `subject_identity` (PK) and canonical Subject JSON |
 | `instrument_snapshots` | `snapshot_id` (PK, the payload's content identity) and the payload, stored once |
-| `qualification_runs` | `run_identity` (PK); `qualification_identity`; subject and snapshot FKs; `method_plan_identity`; terminal outcome (`workload_suitability`, `role_qualification`, `termination_reason`/`_stage`); `recorded_at` (UTC); `origin_evidence_locator` |
-| `observations` | `(run_identity, ordinal)` (PK). Per instrument: task, role, outcome, disposition, termination, `result_identity` (NULL when no result was produced), failure, metrics, evidence refs |
+| `qualification_runs` | `run_identity` (PK); `qualification_identity`; subject and snapshot FKs; `method_plan_identity`; terminal outcome (`workload_suitability`, `role_qualification`, `termination_reason`/`_stage`); `recorded_at` (UTC); `origin_evidence_locator`; (migration 003) `assessment_intent`, `role_suitability_class`, `method_revision`, each NULL when not stated |
+| `observations` | `(run_identity, ordinal)` (PK). Per instrument: task, role, outcome, disposition, termination, `result_identity` (NULL when no result was produced), failure, metrics, evidence refs; (migration 003) `judge_json`, `attribution_json`, each NULL when not stated |
 | `adoption_rulings` | the `AdoptionRuling` fields plus `run_identity` and `qualification_identity`, under the composite FK |
 | `ec_handoffs` (migration 002) | `ruling_identity` (FK → `adoption_rulings`), `runtime_profile_id`, EC `profile_revision` (64 hex), `action` (`CREATE` or `UPDATE`), `handed_off_at` (UTC). PK `(ruling_identity, runtime_profile_id, profile_revision)`. No EC column holds an E³ identity, so this is the only trace. |
+
+### Schema 3 and identity domain v2 (BL-158 AP-1)
+
+Migration `003_calibration_fields.sql` only adds nullable columns, so a schema-2 row keeps every stored value and its `qualification_identity` byte for byte. Nothing is backfilled, recomputed or restamped. `migrate` snapshots the store first, as for every migration.
+
+| Fact | Rule |
+|---|---|
+| Identity domain | Runs recorded from schema 3 on are stamped `assessment-db-qualification-v2` (`QUALIFICATION_DOMAIN`): the v1 payload plus `assessment_intent`, `role_suitability_class` and each observation's `judge` and `attribution`. `metrics`, evidence refs, `recorded_at`, `origin_evidence_locator` and `method_revision` stay outside. |
+| Legacy rows | Rows recorded under `assessment-db-qualification-v1` (`QUALIFICATION_DOMAIN_V1`) stay readable with their stored identity. A ruling binds a stored row by that identity. `QualificationRun.identity_under(domain)` computes either domain; v1 is only compared against, never written. |
+| `assessment_intent` | `AssessmentIntent`: `NEW` or `UPDATE`. The run's own intent; **not** `ec_handoff.HandoffAction`, which is EC's Registry decision (CREATE/UPDATE/UNCHANGED). |
+| `role_suitability_class` | `RoleSuitabilityClass`: `CHAT`, `APPROVAL_GATED_WORKER` or `AUTONOMOUS_WORKER`. No EC column; never projected (§8d Worker badge). |
+| `method_revision` | One-line human-readable label of the plan. Never replaces `method_plan_identity` and binds nothing. |
+| `judge`, `attribution` | JSON objects or absent; their shapes are the producing runner's. |
+| `role_qualification` | `QUALIFIED`, `NOT_QUALIFIED` or `INCOMPLETE` (the QUALIFICATION stage gave no verdict). `QUALIFYING_OUTCOME` is unchanged, so INCOMPLETE never qualifies for a ruling. |
+
+The closed sets live in `assessment_db.py`, the only writer; SQL stores them as text. The runner does not state the new fields yet: published Method-v2 runs carry NULL.
 
 ### Publish path (BL-157 WO-1-B)
 
@@ -327,6 +343,7 @@ It then makes one `record_run` call.
 | Terminal outcome | the summary's `workload_suitability`, `role_qualification` and `termination{reason, stage}`, verbatim |
 | Observations | the instrument rows in order. `failure` = `{error_type?, failure_origin?}`. `result_identity` is checked against the referenced result's subject, task and result identity. |
 | `origin_evidence_locator` | the resolved scope path |
+| Schema-3 fields | the summary's `assessment_intent`, `role_suitability_class`, `method_revision` and each row's `judge`, `attribution` when stated, else NULL; a value outside the closed sets is `scope_inconsistent` |
 
 - **Every terminal state that wrote a summary is publishable as written:** COMPLETE, BLOCKED/INCOMPLETE, WORKLOAD_SUITABILITY_FAIL, GATE_INCOMPLETE, STAGE_/SUBJECT_EXHAUSTED.
 - **Subject facts.** These are bound at run start (§8b), never at publish time. `container_identity` in result provenance is still the declaration and is never promoted to an observation.
@@ -512,7 +529,7 @@ A different digest (the tag was moved or re-pulled) means the placement's `image
 
 ### Worker badge (PL ruling 2026-10-06)
 
-`worker_capable` is the ruled run's verdict, never typed and never a placement input: `project_ec_intake(..., role_qualification=...)` sets it from the run's `role_qualification` (Method-v2's single QUALIFICATION role, decided by `v2-repository-maintenance`): `QUALIFIED` → `true`, `NOT_QUALIFIED` → `false`, never `true`. `project_recorded_run` passes the recorded run's value, so the handoff states it on **CREATE and UPDATE** (`QUALIFICATION_COLUMNS`, written whenever stated). An UPDATE therefore restores it over a hand-edited row; there is no override path for qualified data. A ruling exists only for a `QUALIFYING_OUTCOME` run, so every handed-off profile is Worker-capable. A pure projection without a run states no `worker_capable`.
+`worker_capable` is the ruled run's verdict, never typed and never a placement input: `project_ec_intake(..., role_qualification=...)` sets it from the run's `role_qualification` (Method-v2's single QUALIFICATION role, decided by `v2-repository-maintenance`): `QUALIFIED` → `true`, `NOT_QUALIFIED` and `INCOMPLETE` → `false`, never `true`. The run's `role_suitability_class` passes through unchanged: checked against its closed set, never projected (EC has no column, `InstanceWriteModel` forbids extra keys), and it never alters `worker_capable`. `project_recorded_run` passes the recorded run's value, so the handoff states it on **CREATE and UPDATE** (`QUALIFICATION_COLUMNS`, written whenever stated). An UPDATE therefore restores it over a hand-edited row; there is no override path for qualified data. A ruling exists only for a `QUALIFYING_OUTCOME` run, so every handed-off profile is Worker-capable. A pure projection without a run states no `worker_capable`.
 - Not a launch fact: not in `profile_revision`, no generated byte changes.
 
 ### Apply
@@ -551,7 +568,7 @@ All identities are canonical SHA-256 domain-framed JSON.
 | `result_identity` | bound result observation/output/provenance/run changes |
 | Method plan identity | frozen Method-v2 plan constant/shape changes |
 | `snapshot_id` (`assessment-instrument-snapshot-v1`) | any provenance snapshot fact changes |
-| `qualification_identity` (`assessment-db-qualification-v1`) | Subject, plan, snapshot, ordered observations (excluding metrics and evidence refs) or terminal outcome change. Excludes `recorded_at` and paths, so a repeated run gets a new `run_identity` and may share it |
+| `qualification_identity` (`assessment-db-qualification-v2`) | Subject, plan, snapshot, ordered observations (excluding metrics and evidence refs; including judge and attribution), terminal outcome, assessment intent or role suitability class change. Excludes `recorded_at`, paths and `method_revision`, so a repeated run gets a new `run_identity` and may share it. Rows recorded before schema 3 keep their `assessment-db-qualification-v1` value (§8a) |
 
 Old evidence is never reinterpreted after task/plan identity movement.
 

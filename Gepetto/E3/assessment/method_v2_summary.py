@@ -205,7 +205,11 @@ PROJECTED_COLUMNS: frozenset[str] = frozenset({
 #: Columns derived from the RUN's qualification, not from the Subject (PL ruling
 #: 2026-10-06): stated only when the caller passes the run's `role_qualification`
 #: (the handoff always does), and then written on CREATE and UPDATE alike.
+#: QUALIFIED -> true; NOT_QUALIFIED and INCOMPLETE -> false.
 QUALIFICATION_COLUMNS: frozenset[str] = frozenset({"worker_capable"})
+# The run's `role_suitability_class` (BL-158 AP-1) has no EC column: the
+# projection checks it against the store's closed set and passes it through
+# unchanged, so it never alters a projected value, `worker_capable` included.
 
 #: Closed translations of a structured runtime-native parser into its one EC
 #: token. GPT-OSS handles tools and reasoning in the runtime (Harmony); EC
@@ -343,12 +347,15 @@ def _placement(placement: Any, refusals: list) -> tuple[dict, dict | None]:
 
 
 def project_ec_intake(subject: AssessmentSubject, placement: Mapping[str, Any], *,
-                      role_qualification: str | None = None) -> dict[str, Any]:
+                      role_qualification: str | None = None,
+                      role_suitability_class: str | None = None) -> dict[str, Any]:
     """The EC intake payload for one Subject at one placement, or `ProjectionError`.
 
     Pure and deterministic: no store, no Registry, no clock, and the same
     input always yields the same payload (`intake_payload_bytes`). `created_via`
     and `now` are the intake caller's, never the payload's.
+    `role_suitability_class` is checked, never projected (see
+    `QUALIFICATION_COLUMNS`).
     """
     from Gepetto.EC.registry.launch_schema import (
         CANONICAL_QUANTIZATIONS,
@@ -356,6 +363,8 @@ def project_ec_intake(subject: AssessmentSubject, placement: Mapping[str, Any], 
         chat_template_violations,
     )
     from Gepetto.EC.registry.tooling import InstanceWriteModel
+
+    from .assessment_db import ROLE_QUALIFICATION, ROLE_SUITABILITY_CLASSES
 
     if not isinstance(subject, AssessmentSubject):
         raise ContractError("project_ec_intake requires an AssessmentSubject")
@@ -393,11 +402,13 @@ def project_ec_intake(subject: AssessmentSubject, placement: Mapping[str, Any], 
         value["model_artifact"], suffix if isinstance(suffix, str) else None)
     # The Worker badge is the run's verdict, never typed (PL 2026-10-06): the
     # Method-v2 QUALIFICATION role (`v2-repository-maintenance`) QUALIFIED ->
-    # true; NOT_QUALIFIED -> false, never true.
+    # true; NOT_QUALIFIED and INCOMPLETE -> false, never true.
     if role_qualification is not None:
-        if role_qualification not in ("QUALIFIED", "NOT_QUALIFIED"):
+        if role_qualification not in ROLE_QUALIFICATION:
             raise ContractError(f"unknown role_qualification {role_qualification!r}")
         columns["worker_capable"] = role_qualification == "QUALIFIED"
+    if role_suitability_class is not None and role_suitability_class not in ROLE_SUITABILITY_CLASSES:
+        raise ContractError(f"unknown role_suitability_class {role_suitability_class!r}")
     # F152-11 opened (BL-157 AP-4-pre): EC's own rule, on the image and the
     # placement's mounts -- an in-image template of a digest-pinned image, or
     # a refusal. A host or mounted template stays refused (BL-167).
@@ -453,7 +464,8 @@ def project_recorded_run(db_path: str | Path, run_identity: str, placement: Mapp
     from .assessment_db import read_run
 
     run = read_run(db_path, run_identity)
-    return project_ec_intake(subject, placement, role_qualification=run["role_qualification"] if run else None)
+    return project_ec_intake(subject, placement, role_qualification=run["role_qualification"] if run else None,
+                             role_suitability_class=run["role_suitability_class"] if run else None)
 
 
 # ---------------------------------------------------------------------------
