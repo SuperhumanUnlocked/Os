@@ -13,6 +13,7 @@ from .contracts import AssessmentTask, ContractError, canonical_json
 from .inventory import (
     ContextScaleSpec,
     catalog_portfolio_entries,
+    method_v2_private_tasks,
     private_task_entries,
     scale_context_task,
 )
@@ -112,13 +113,20 @@ def subject_cost_factor(probe_cost_ms: int, *, completed: bool, elapsed_ms: int)
 
 
 def execution_contract() -> dict:
-    """Fresh JSON values; identity binds every frozen disposition and constant."""
+    """Fresh JSON values; identity binds every frozen disposition and constant.
+
+    Every instrument the runner executes is bound by its task identity, the two
+    private ones included: their identity covers the Worker envelope (system
+    prompt, tool schemas) and the repair fixture, so any change there moves
+    `plan_identity()` (F158-01).
+    """
     if METHOD_V2_REFERENCE_PROBE_COST_MS <= 0:
         raise ContractError("reference Cost Probe is not frozen")
-    bfcl = next(entry.task for entry in catalog_portfolio_entries() if entry.task.task_id == "inspect_evals/bfcl")
-    spec = dict(bfcl.to_dict()["inputs"]["catalog_spec"])
+    catalog = {entry.task.task_id: entry.task for entry in catalog_portfolio_entries()}
+    spec = dict(catalog["inspect_evals/bfcl"].to_dict()["inputs"]["catalog_spec"])
     spec["limit"] = METHOD_V2_BFCL_DEPTH
     sentinels = [_private_task("v1-" + name) for name in ("grounded-unknown-provenance", "tool-read-range-wire")]
+    governance, maintenance = method_v2_private_tasks()
     return {
         "method": "method-v2", "schema_version": 1,
         "reference_subject_identity": METHOD_V2_REFERENCE_SUBJECT, "reference_factor": 1,
@@ -139,10 +147,18 @@ def execution_contract() -> dict:
                              "target_tokens": METHOD_V2_CONTEXT_TARGET_TOKENS, "task_identity": required_context_task().task_identity,
                              "samples": 1, "unequivocal_fail": "WORKLOAD_SUITABILITY_FAIL", "search_downward": False},
         "sentinels": [{"task_identity": task.task_identity, "samples": 1} for task in sentinels],
+        "private_instruments": [
+            {"instrument": "governance-v2", "role": governance.assets["primary_role"],
+             "task_identity": governance.task_identity},
+            {"instrument": "repository-maintenance", "role": maintenance.assets["primary_role"],
+             "task_identity": maintenance.task_identity},
+        ],
+        # The runner schedules IFEval after BFCL in every run (F158-06).
         "anchors": {"primary": "bfcl", "bfcl_spec": spec, "max_connections": 8,
-                    "ifeval": "CONDITIONAL", "shallow_comparisons": "DESCRIPTIVE"},
+                    "ifeval": {"schedule": "UNCONDITIONAL",
+                               "task_identity": catalog["inspect_evals/ifeval"].task_identity},
+                    "shallow_comparisons": "DESCRIPTIVE"},
         "excluded_from_normal": list(_EXCLUDED),
-        "pending_task_implementations": ["governance-v2:AP-2", "repository-maintenance:AP-2"],
         "scaling": {"only": "time", "minimum": 1, "maximum": METHOD_V2_MAX_COST_FACTOR,
                     "raw_factor": "subject_probe_cost_ms / reference_probe_cost_ms",
                     "unchanged": ["sample_count", "task_breadth", "thresholds", "context", "correctness"],

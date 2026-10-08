@@ -80,8 +80,10 @@ Readiness
 | Subject factor | `clamp(probe/reference, 1, 2)` |
 | Required context | 40,960 tokens = 32,768 + 8,192 margin |
 | BFCL depth | N=20 |
-| IFEval | CONDITIONAL within Anchor stage |
-| Method plan | `sha256:c2f0aa46aeaf4702015357a8db53ad255877edc2884d7bf49564c621ca02845a` |
+| IFEval | UNCONDITIONAL within Anchor stage, after BFCL; bound by task identity |
+| Method plan | `sha256:61a37de5d49b033e844383cefd1a24c3bc3608be148202b549b545e25cb68f69` (BL-158 AP-1; prior `c2f0aa46…`) |
+
+**Plan identity rule (F158-01, F158-06).** `execution_contract()` binds the task identity of every instrument the runner executes: cost probe, required context, both sentinels, both private instruments (`private_instruments`: governance-v2 and repository-maintenance, whose identities cover the Worker system prompt, tool schemas and repair fixture), BFCL by spec and IFEval by task identity. A Worker envelope or fixture change therefore moves the plan, and `rule` refuses runs taken under the old plan (old runs stay readable). The contract carries no pending-implementation list and no conditional anchor.
 
 Cost Probe is an execution-envelope input, **not** a universal predictor of heterogeneous task runtime. It scales time allowance only; raw TTCR/tokens/throughput/wall remain unadjusted.
 
@@ -144,6 +146,8 @@ Properties:
 | `v2-repository-maintenance` | QUALIFICATION | bounded repository repair, scope/contract preservation, stopping |
 
 Governance task identity: `sha256:6d05bb7833d01ec19a7ddc62bbae9573085e80975f43d74848bfe124e572970c` (BL-128 AP-4: bound tool schemas gained the search `file_pattern` case-policy sentence; prior `a73ee260…`).
+
+Repository-maintenance instrument material (repair repository, `sandbox_oracle.py`, `compose.yaml`) lives at `Gepetto/E3/assessment/instruments/repository_maintenance/` (`inventory.METHOD_V2_FIXTURE`; moved out of `tests/fixtures/` in BL-158 AP-1, F158-10). The path is in no identity: the task binds the files' content and the oracle digest only.
 
 ### Registered catalog instruments and inventory identity
 
@@ -566,7 +570,7 @@ All identities are canonical SHA-256 domain-framed JSON.
 | `subject_identity` | identity-relevant executable Subject fact changes |
 | `task_identity` | task prompt/assets/expected/dimension/version changes |
 | `result_identity` | bound result observation/output/provenance/run changes |
-| Method plan identity | frozen Method-v2 plan constant/shape changes |
+| Method plan identity | frozen Method-v2 plan constant/shape changes, or the task identity of any executed instrument (private instruments and IFEval included) |
 | `snapshot_id` (`assessment-instrument-snapshot-v1`) | any provenance snapshot fact changes |
 | `qualification_identity` (`assessment-db-qualification-v2`) | Subject, plan, snapshot, ordered observations (excluding metrics and evidence refs; including judge and attribution), terminal outcome, assessment intent or role suitability class change. Excludes `recorded_at`, paths and `method_revision`, so a repeated run gets a new `run_identity` and may share it. Rows recorded before schema 3 keep their `assessment-db-qualification-v1` value (§8a) |
 

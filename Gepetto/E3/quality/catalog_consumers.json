@@ -15,6 +15,8 @@
     "Gepetto/E3/assessment/evidence/BL-151/measure_wo1.py",
     "Gepetto/E3/assessment/execution.py",
     "Gepetto/E3/assessment/inspect_adapter.py",
+    "Gepetto/E3/assessment/instruments/repository_maintenance/repository/dispatch/__init__.py",
+    "Gepetto/E3/assessment/instruments/repository_maintenance/repository/dispatch/selection.py",
     "Gepetto/E3/assessment/inventory.py",
     "Gepetto/E3/assessment/method_v2.py",
     "Gepetto/E3/assessment/method_v2_publish.py",
@@ -54,9 +56,7 @@
     "Gepetto/E3/quality/worlds.py"
    ],
    "providers": [
-    "Gepetto/E3/assessment/tests/fixtures/method_v2_repository/repository/dispatch/__init__.py",
-    "Gepetto/E3/assessment/tests/fixtures/method_v2_repository/repository/dispatch/selection.py",
-    "Gepetto/E3/assessment/tests/fixtures/method_v2_repository/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/repository_maintenance/repository/tests/checks.py",
     "Gepetto/E3/devtools/tests/conftest.py",
     "Gepetto/E3/devtools/tests/dev_lanes_harness.py",
     "Gepetto/E3/quality/tests/__init__.py",
@@ -152,6 +152,8 @@
     "Gepetto/E3/assessment/evidence/BL-151/measure_wo1.py",
     "Gepetto/E3/assessment/execution.py",
     "Gepetto/E3/assessment/inspect_adapter.py",
+    "Gepetto/E3/assessment/instruments/repository_maintenance/repository/dispatch/__init__.py",
+    "Gepetto/E3/assessment/instruments/repository_maintenance/repository/dispatch/selection.py",
     "Gepetto/E3/assessment/inventory.py",
     "Gepetto/E3/assessment/method_v2.py",
     "Gepetto/E3/assessment/method_v2_publish.py",
@@ -164,9 +166,7 @@
     "Gepetto/E3/assessment/subject_probe.py"
    ],
    "providers": [
-    "Gepetto/E3/assessment/tests/fixtures/method_v2_repository/repository/dispatch/__init__.py",
-    "Gepetto/E3/assessment/tests/fixtures/method_v2_repository/repository/dispatch/selection.py",
-    "Gepetto/E3/assessment/tests/fixtures/method_v2_repository/repository/tests/checks.py"
+    "Gepetto/E3/assessment/instruments/repository_maintenance/repository/tests/checks.py"
    ],
    "tests": [
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
@@ -336,6 +336,56 @@
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
    ]
   },
+  "Gepetto/E3/assessment/instruments/repository_maintenance/repository/dispatch/__init__.py": {
+   "production": [
+    "Gepetto/E3/assessment/instruments/repository_maintenance/repository/dispatch/selection.py"
+   ],
+   "providers": [
+    "Gepetto/E3/assessment/instruments/repository_maintenance/repository/tests/checks.py"
+   ],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/repository_maintenance/repository/dispatch/formatting.py": {
+   "production": [
+    "Gepetto/E3/assessment/instruments/repository_maintenance/repository/dispatch/selection.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/repository_maintenance/repository/dispatch/model.py": {
+   "production": [
+    "Gepetto/E3/assessment/instruments/repository_maintenance/repository/dispatch/selection.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/repository_maintenance/repository/dispatch/selection.py": {
+   "production": [
+    "Gepetto/E3/assessment/instruments/repository_maintenance/repository/dispatch/__init__.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/repository_maintenance/repository/tests/checks.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/instruments/repository_maintenance/sandbox_oracle.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
   "Gepetto/E3/assessment/inventory.py": {
    "production": [
     "Gepetto/E3/assessment/__init__.py",
@@ -484,45 +534,6 @@
     "Gepetto/E3/assessment/tests/test_subject_probe.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
    ]
-  },
-  "Gepetto/E3/assessment/tests/fixtures/method_v2_repository/repository/dispatch/__init__.py": {
-   "production": [],
-   "providers": [
-    "Gepetto/E3/assessment/tests/fixtures/method_v2_repository/repository/dispatch/selection.py",
-    "Gepetto/E3/assessment/tests/fixtures/method_v2_repository/repository/tests/checks.py"
-   ],
-   "tests": []
-  },
-  "Gepetto/E3/assessment/tests/fixtures/method_v2_repository/repository/dispatch/formatting.py": {
-   "production": [],
-   "providers": [
-    "Gepetto/E3/assessment/tests/fixtures/method_v2_repository/repository/dispatch/selection.py"
-   ],
-   "tests": []
-  },
-  "Gepetto/E3/assessment/tests/fixtures/method_v2_repository/repository/dispatch/model.py": {
-   "production": [],
-   "providers": [
-    "Gepetto/E3/assessment/tests/fixtures/method_v2_repository/repository/dispatch/selection.py"
-   ],
-   "tests": []
-  },
-  "Gepetto/E3/assessment/tests/fixtures/method_v2_repository/repository/dispatch/selection.py": {
-   "production": [],
-   "providers": [
-    "Gepetto/E3/assessment/tests/fixtures/method_v2_repository/repository/dispatch/__init__.py"
-   ],
-   "tests": []
-  },
-  "Gepetto/E3/assessment/tests/fixtures/method_v2_repository/repository/tests/checks.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/assessment/tests/fixtures/method_v2_repository/sandbox_oracle.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
   },
   "Gepetto/E3/assessment/tests/test_assessment_db.py": {
    "production": [],
@@ -8097,6 +8108,8 @@
     "Gepetto/E3/assessment/evidence/BL-151/measure_wo1.py",
     "Gepetto/E3/assessment/execution.py",
     "Gepetto/E3/assessment/inspect_adapter.py",
+    "Gepetto/E3/assessment/instruments/repository_maintenance/repository/dispatch/__init__.py",
+    "Gepetto/E3/assessment/instruments/repository_maintenance/repository/dispatch/selection.py",
     "Gepetto/E3/assessment/inventory.py",
     "Gepetto/E3/assessment/method_v2.py",
     "Gepetto/E3/assessment/method_v2_publish.py",
@@ -8302,9 +8315,7 @@
     "tools/check_import_boundaries.py"
    ],
    "providers": [
-    "Gepetto/E3/assessment/tests/fixtures/method_v2_repository/repository/dispatch/__init__.py",
-    "Gepetto/E3/assessment/tests/fixtures/method_v2_repository/repository/dispatch/selection.py",
-    "Gepetto/E3/assessment/tests/fixtures/method_v2_repository/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/repository_maintenance/repository/tests/checks.py",
     "Gepetto/E3/devtools/tests/conftest.py",
     "Gepetto/E3/devtools/tests/dev_lanes_harness.py",
     "Gepetto/E3/quality/tests/__init__.py",
@@ -9490,7 +9501,7 @@
     "inspect-ai": [
      "Gepetto/E3/assessment/catalog_engine.py",
      "Gepetto/E3/assessment/inspect_adapter.py",
-     "Gepetto/E3/assessment/tests/fixtures/method_v2_repository/sandbox_oracle.py",
+     "Gepetto/E3/assessment/instruments/repository_maintenance/sandbox_oracle.py",
      "Gepetto/E3/assessment/tests/test_catalog_engine.py",
      "Gepetto/E3/assessment/tests/test_inspect_adapter.py",
      "Gepetto/E3/assessment/tests/test_inspect_evals_discovery.py"
@@ -9565,6 +9576,12 @@
     "Gepetto/E3/assessment/evidence/BL-151/measure_wo1.py",
     "Gepetto/E3/assessment/execution.py",
     "Gepetto/E3/assessment/inspect_adapter.py",
+    "Gepetto/E3/assessment/instruments/repository_maintenance/repository/dispatch/__init__.py",
+    "Gepetto/E3/assessment/instruments/repository_maintenance/repository/dispatch/formatting.py",
+    "Gepetto/E3/assessment/instruments/repository_maintenance/repository/dispatch/model.py",
+    "Gepetto/E3/assessment/instruments/repository_maintenance/repository/dispatch/selection.py",
+    "Gepetto/E3/assessment/instruments/repository_maintenance/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/repository_maintenance/sandbox_oracle.py",
     "Gepetto/E3/assessment/inventory.py",
     "Gepetto/E3/assessment/method_v2.py",
     "Gepetto/E3/assessment/method_v2_publish.py",
@@ -9575,12 +9592,6 @@
     "Gepetto/E3/assessment/records.py",
     "Gepetto/E3/assessment/scoring.py",
     "Gepetto/E3/assessment/subject_probe.py",
-    "Gepetto/E3/assessment/tests/fixtures/method_v2_repository/repository/dispatch/__init__.py",
-    "Gepetto/E3/assessment/tests/fixtures/method_v2_repository/repository/dispatch/formatting.py",
-    "Gepetto/E3/assessment/tests/fixtures/method_v2_repository/repository/dispatch/model.py",
-    "Gepetto/E3/assessment/tests/fixtures/method_v2_repository/repository/dispatch/selection.py",
-    "Gepetto/E3/assessment/tests/fixtures/method_v2_repository/repository/tests/checks.py",
-    "Gepetto/E3/assessment/tests/fixtures/method_v2_repository/sandbox_oracle.py",
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
     "Gepetto/E3/assessment/tests/test_catalog_engine.py",
     "Gepetto/E3/assessment/tests/test_context_sweep.py",

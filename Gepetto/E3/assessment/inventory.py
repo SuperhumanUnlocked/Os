@@ -709,7 +709,9 @@ def v2_task_inventory() -> V1TaskInventory:
     )
 
 
-METHOD_V2_FIXTURE = Path(__file__).parent / "tests/fixtures/method_v2_repository"
+#: The repository-maintenance instrument: repair repository, assessor-only oracle
+#: and its sandbox compose file. Production material, not a test fixture (F158-10).
+METHOD_V2_FIXTURE = Path(__file__).parent / "instruments" / "repository_maintenance"
 METHOD_V2_FILE_TOOLS = ("access_list", "access_read", "access_search_content", "access_edit")
 
 

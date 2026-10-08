@@ -18,7 +18,9 @@ def test_ruled_order_roles_and_shared_anchor_budget():
         ("external-anchors", "ANCHOR", 600000),
     ]
     assert sum(s["reference_budget_ms"] for s in plan["stages"]) == 2490000
-    assert plan["anchors"]["ifeval"] == "CONDITIONAL"
+    # F158-06: the runner schedules IFEval in every run; the contract says so and binds it.
+    assert plan["anchors"]["ifeval"]["schedule"] == "UNCONDITIONAL"
+    assert "pending_task_implementations" not in plan
     assert plan["anchors"]["bfcl_spec"]["limit"] == method.METHOD_V2_BFCL_DEPTH
     assert plan["anchors"]["shallow_comparisons"] == "DESCRIPTIVE"
     assert not plan["reserve_adds_tests"]
@@ -97,6 +99,30 @@ def test_identity_binds_probe_constant_and_anchor_depth(monkeypatch):
         assert method.plan_identity() != before
 
 
+def _moved(task, prompt):
+    values = {key: value for key, value in task.to_dict().items() if key not in ("schema_version", "task_identity")}
+    return AssessmentTask.create(**(values | {"inputs": {"prompt": prompt}}))
+
+
+@pytest.mark.parametrize("which", [0, 1])
+def test_identity_binds_every_private_instrument(monkeypatch, which):
+    """F158-01: the private instruments carry the Worker envelope and the repair
+    fixture, so a change to either task identity must move the method plan."""
+    tasks = method.method_v2_private_tasks()
+    bound = method.execution_contract()["private_instruments"]
+    assert [(i["instrument"], i["role"], i["task_identity"]) for i in bound] == [
+        ("governance-v2", "GATE", tasks[0].task_identity),
+        ("repository-maintenance", "QUALIFICATION", tasks[1].task_identity)]
+    before = method.plan_identity()
+    changed = list(tasks)
+    changed[which] = _moved(tasks[which], "a changed envelope prompt")
+    assert changed[which].task_identity != tasks[which].task_identity
+    with monkeypatch.context() as patch:
+        patch.setattr(method, "method_v2_private_tasks", lambda: tuple(changed))
+        assert method.plan_identity() != before
+    assert method.plan_identity() == before
+
+
 def test_reference_probe_must_be_frozen_before_any_plan_is_admitted(monkeypatch):
     monkeypatch.setattr(method, "METHOD_V2_REFERENCE_PROBE_COST_MS", 0)
     with pytest.raises(ContractError, match="not frozen"):
@@ -124,7 +150,7 @@ def test_subject_plan_binds_actual_time_budgets_and_preserves_reference_factor()
         assert measured["subject_factor"] == {"numerator": factor.numerator, "denominator": factor.denominator}
         assert measured["time_budgets_ms"] == other["time_budgets_ms"]
         assert measured["probe_cost_ms"] == fresh
-    assert method.plan_identity() == "sha256:c2f0aa46aeaf4702015357a8db53ad255877edc2884d7bf49564c621ca02845a"
+    assert method.plan_identity() == "sha256:61a37de5d49b033e844383cefd1a24c3bc3608be148202b549b545e25cb68f69"
 
 
 def test_cost_probe_is_a_separate_roundtrippable_fixed_instrument():
