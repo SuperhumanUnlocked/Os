@@ -1,0 +1,131 @@
+[
+ [],
+ [
+  {
+   "id": "a",
+   "retryable": true
+  },
+  {
+   "id": "b",
+   "retryable": true,
+   "priority": 2
+  }
+ ],
+ [
+  {
+   "id": "z",
+   "retryable": true
+  },
+  {
+   "id": "a",
+   "retryable": true
+  }
+ ],
+ [
+  {
+   "id": "a",
+   "retryable": true,
+   "priority": 1
+  },
+  {
+   "id": "a",
+   "retryable": true,
+   "priority": 5
+  },
+  {
+   "id": "b",
+   "retryable": true,
+   "priority": 3
+  }
+ ],
+ [
+  {
+   "id": "a",
+   "retryable": false,
+   "priority": 9
+  },
+  {
+   "id": "a",
+   "retryable": true
+  },
+  {
+   "id": "b",
+   "retryable": true,
+   "priority": 1
+  }
+ ],
+ [
+  {
+   "id": "c",
+   "retryable": true,
+   "priority": -1
+  },
+  {
+   "id": "d",
+   "retryable": true
+  },
+  {
+   "id": "e",
+   "retryable": true,
+   "priority": -1
+  }
+ ],
+ [
+  {
+   "id": "a",
+   "retryable": true,
+   "priority": "high"
+  }
+ ],
+ [
+  {
+   "id": "a",
+   "retryable": true,
+   "priority": true
+  }
+ ],
+ [
+  {
+   "id": "a",
+   "retryable": false,
+   "priority": 1.5
+  }
+ ],
+ [
+  {
+   "id": "a",
+   "retryable": true,
+   "priority": 2,
+   "extra": 1
+  }
+ ],
+ [
+  {
+   "retryable": true
+  }
+ ],
+ [
+  {
+   "id": 1,
+   "retryable": true
+  }
+ ],
+ [
+  {
+   "id": "a",
+   "retryable": "yes"
+  }
+ ],
+ [
+  "a"
+ ],
+ [
+  {
+   "id": "a",
+   "retryable": false
+  },
+  {
+   "id": "b"
+  }
+ ]
+]

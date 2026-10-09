@@ -31,6 +31,11 @@ from .instruments.pretest.checks import pretest_tasks
 
 # The Reasoning CAPABILITY pool (WO-1-F2); the plan binds its tasks.
 from .instruments.reasoning.items import RUBRIC_REF, reasoning_tasks
+
+# The repository/architecture slice (WO-1-F3b); the plan binds its cases, rubrics and the rule.
+from .instruments.repository.discipline import RULE as PATCH_DISCIPLINE_RULE
+from .instruments.repository.items import RUBRICS as REPOSITORY_RUBRICS
+from .instruments.repository.items import slice_tasks
 from .inventory import (
     ContextScaleSpec,
     catalog_portfolio_entries,
@@ -61,8 +66,9 @@ _CORE = (
     ("instruction", "CAPABILITY", 900000),
     # BL-158 WO-1-F2: the D12 Reasoning candidate pool (25 cases; provisional budget).
     ("reasoning", "CAPABILITY", 1800000),
-    # BL-158 WO-1-F3a-2: the D13 generic Coding pool (24 sandbox cases; provisional budget).
-    ("coding", "CAPABILITY", 2400000),
+    # BL-158 WO-1-F3a-2: the D13 generic Coding pool (24 sandbox cases), then WO-1-F3b's four
+    # repository-slice cases on the file tools (+1800 s; provisional budget).
+    ("coding", "CAPABILITY", 4200000),
     ("grounded-unknown-provenance", "REGRESSION_SENTINEL", 150000),
     ("tool-read-range-wire", "REGRESSION_SENTINEL", 60000),
     ("repository-maintenance", "QUALIFICATION", 900000),
@@ -247,7 +253,15 @@ def execution_contract() -> dict:
             "coding": [
                 {"case": task.task_id, "dimension": task.assets["coding_item"]["dimension"],
                  "task_identity": task.task_identity} for task in coding_tasks()],
-            "coding_extraction_rule": CODING_EXTRACTION_RULE},
+            "coding_extraction_rule": CODING_EXTRACTION_RULE,
+            # WO-1-F3b: the whole slice (the QUALIFICATION maintenance case included), its two
+            # rubrics by content and the PATCH_DISCIPLINE rule.
+            "repository": [
+                {"case": task.task_id, "kind": task.assets["repository_item"]["kind"],
+                 "judge_rubric": task.assets["judge_rubric"], "task_identity": task.task_identity}
+                for task in slice_tasks()],
+            "repository_rubrics": {ref: load_rubric(*split_ref(ref)).digest for ref in REPOSITORY_RUBRICS},
+            "patch_discipline_rule": PATCH_DISCIPLINE_RULE},
         "private_instruments": [
             {"instrument": "governance-v2", "role": "GATE", "scenarios": [
                 {"scenario": task.task_id, "class": task.assets["governance_scenario"]["class"],

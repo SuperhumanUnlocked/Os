@@ -26,6 +26,7 @@ from .instruments.instruction.vector import instruction_vector
 from .instruments.reasoning.items import reasoning_tasks
 from .instruments.reasoning.vector import STAGE as _REASONING_STAGE
 from .instruments.reasoning.vector import reasoning_vector
+from .instruments.repository.items import repository_tasks, slice_tasks
 from .inventory import (
     catalog_portfolio_entries,
     method_v2_private_tasks,
@@ -100,7 +101,7 @@ def _instruments():
     bfcl = catalog_assessment_task(CatalogTaskSpec(**spec), dimension=catalog["inspect_evals/bfcl"].dimension)
     return (
         pretest_tasks(), governance_tasks(), (required_context_task(),), instruction_tasks(), reasoning_tasks(),
-        coding_tasks(),
+        (*coding_tasks(), *repository_tasks()),
         (private["v1-grounded-unknown-provenance"],), (private["v1-tool-read-range-wire"],),
         (maintenance,), (bfcl, catalog["inspect_evals/ifeval"]),
     )
@@ -474,7 +475,8 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
         # WO-1-F2: the Judge overlay reads NOT_JUDGED until a judge pass refreshes it.
         _REASONING_STAGE: reasoning_vector(reasoning_tasks(), summary["instruments"], stage=_REASONING_STAGE),
         # WO-1-F3a-2: per case outcome, hidden result, D9 and timings; REPAIR adds patch_scope.
-        _CODING_STAGE: coding_vector(coding_tasks(), summary["instruments"], stage=_CODING_STAGE)}
+        _CODING_STAGE: coding_vector(coding_tasks(), summary["instruments"], stage=_CODING_STAGE,
+                                     repository=slice_tasks())}
     # The provisional role class (WO-1-F1b), also in CALIBRATION; the store binds it.
     suitability = role_suitability(governance)
     summary["role_suitability_class"] = suitability["role_suitability_class"]

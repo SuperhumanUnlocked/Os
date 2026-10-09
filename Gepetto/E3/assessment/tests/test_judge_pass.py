@@ -442,17 +442,18 @@ def test_a_bad_judge_is_usage(tmp_path, store, capsys, judge_args):
 
 
 def test_qualify_judges_between_run_and_publish(tmp_path, store, ran, capsys, monkeypatch):
-    # WO-1-F2: the six reasoning rows declare `reasoning_quality@v1`; the Judge is the replay.
+    # WO-1-F2: the six reasoning rows declare `reasoning_quality@v1`; WO-1-F3b: the five repository-slice
+    # rows declare `patch_discipline@v1` / `architecture_fit@v1`. The Judge is the replay.
     replay = Replay(claude_case(verdict="SOUND"))
     original = cli.judge_scope
     monkeypatch.setattr(cli, "judge_scope", lambda *args, **kwargs: original(*args, **kwargs, run=replay))
     assert qualify(tmp_path, store, "--judge", "agent-cli:claude-code", "--judge-model", "claude-opus-5-5") == 0
     out = capsys.readouterr().out
-    assert '"judge_pass"' in out and '"rows_judged": 6' in out
+    assert '"judge_pass"' in out and '"rows_judged": 11' in out
     assert runs(store) == 1
     with sqlite3.connect(store) as conn:
         judged = conn.execute("SELECT COUNT(*) FROM observations WHERE judge_json IS NOT NULL").fetchone()[0]
-    assert judged == 6 and len(replay.calls) == 2 * 6       # version + judgement per judged row
+    assert judged == 11 and len(replay.calls) == 2 * 11     # version + judgement per judged row
 
 
 def test_qualify_refuses_an_adjudication_only_or_self_judging_judge_before_running(tmp_path, store, ran):

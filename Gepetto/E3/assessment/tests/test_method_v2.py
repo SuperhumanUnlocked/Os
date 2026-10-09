@@ -16,13 +16,13 @@ def test_ruled_order_roles_and_shared_anchor_budget():
         ("required-context", "GATE", 300000),
         ("instruction", "CAPABILITY", 900000),  # BL-158 WO-1-F1a: after the GATEs
         ("reasoning", "CAPABILITY", 1800000),   # BL-158 WO-1-F2: after instruction
-        ("coding", "CAPABILITY", 2400000),      # BL-158 WO-1-F3a-2: after reasoning
+        ("coding", "CAPABILITY", 4200000),      # BL-158 WO-1-F3a-2 (+ WO-1-F3b slice): after reasoning
         ("grounded-unknown-provenance", "REGRESSION_SENTINEL", 150000),
         ("tool-read-range-wire", "REGRESSION_SENTINEL", 60000),
         ("repository-maintenance", "QUALIFICATION", 900000),
         ("external-anchors", "ANCHOR", 600000),
     ]
-    assert sum(s["reference_budget_ms"] for s in plan["stages"]) == plan["reference_core_ms"] == 8430000
+    assert sum(s["reference_budget_ms"] for s in plan["stages"]) == plan["reference_core_ms"] == 10230000
     # F158-06: the runner schedules IFEval in every run; the contract says so and binds it.
     assert plan["anchors"]["ifeval"]["schedule"] == "UNCONDITIONAL"
     assert "pending_task_implementations" not in plan
@@ -201,7 +201,7 @@ def test_subject_plan_binds_actual_time_budgets_and_preserves_reference_factor()
         assert measured["subject_factor"] == {"numerator": factor.numerator, "denominator": factor.denominator}
         assert measured["time_budgets_ms"] == other["time_budgets_ms"]
         assert measured["probe_cost_ms"] == fresh
-    assert method.plan_identity() == "sha256:a47efa9f60375ecea7747d32dca65c30cf67382ef02d3ea4b8e56714a705d1e8"
+    assert method.plan_identity() == "sha256:bbba7ffd6d91fa5ba37da91211e108013eafbbf5ae1f4151b728fd9c312e27b4"
 
 
 def test_cost_probe_is_a_separate_roundtrippable_fixed_instrument():

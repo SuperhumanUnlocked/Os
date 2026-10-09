@@ -219,6 +219,7 @@ def _plan_tasks() -> dict:
 
 
 def _run_judge_pass(args, spec: JudgeSpec, *, adjudicate: bool = False, rubric: str | None = None) -> dict:
+    from .instruments.coding.vector import refresh_scope as refresh_coding
     from .instruments.reasoning.vector import refresh_scope
 
     try:
@@ -227,6 +228,8 @@ def _run_judge_pass(args, spec: JudgeSpec, *, adjudicate: bool = False, rubric: 
         # WO-1-F2: the reasoning vector's Judge overlay now shows what the rows carry.
         if result["rows_judged"]:
             refresh_scope(args.scope)
+            # WO-1-F3b: and the repository slice's PATCH_DISCIPLINE / ARCHITECTURE_FIT overlays.
+            refresh_coding(args.scope)
         return result
     except JudgePassError as error:
         if error.kind is JudgePassRefusal.ADJUDICATION_ONLY:

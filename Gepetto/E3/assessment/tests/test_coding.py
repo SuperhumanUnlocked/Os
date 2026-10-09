@@ -384,7 +384,7 @@ def test_a_capped_reply_is_coupled_never_a_fail():
 
 def test_the_stage_sits_after_reasoning_and_the_plan_binds_every_case():
     stages = [(s["instrument"], s["role"], s["reference_budget_ms"]) for s in method.execution_contract()["stages"]]
-    assert stages[stages.index(("reasoning", "CAPABILITY", 1800000)) + 1] == ("coding", "CAPABILITY", 2400000)
+    assert stages[stages.index(("reasoning", "CAPABILITY", 1800000)) + 1] == ("coding", "CAPABILITY", 4200000)
     capability = method.execution_contract()["capability"]
     assert capability["coding"] == [{"case": t.task_id, "dimension": t.assets["coding_item"]["dimension"],
                                      "task_identity": t.task_identity} for t in TASKS.values()]
@@ -416,7 +416,7 @@ def test_no_coding_outcome_stops_the_run(tmp_path, mode):
 
 
 def test_an_exhausted_coding_stage_ends_only_itself(tmp_path):
-    result, engine = run(tmp_path, behavior={"code-gen-roman": (2401, "pass")})
+    result, engine = run(tmp_path, behavior={"code-gen-roman": (4201, "pass")})
     assert [c[0] for c in engine.calls if c[0] in POOL] == list(POOL)[:3]
     assert result["capability_stages_exhausted"] == ["coding"]
     assert result["termination"] == {"reason": "COMPLETE", "stage": None}
@@ -463,7 +463,7 @@ def test_a_foreign_oracle_inspect_makes_every_coding_case_unavailable(tmp_path, 
     result, engine = run(tmp_path)
     assert not any(c[0] in POOL for c in engine.calls), "the sandbox never ran"
     rows = [r for r in result["instruments"] if r["instrument"] == "coding"]
-    assert len(rows) == len(POOL)
+    assert len(rows) == len(POOL) + 4                      # WO-1-F3b: + the four repository-slice cases
     assert {(r["outcome"], r["error_type"], r["attribution"]["attribution"]) for r in rows} == {
         ("UNAVAILABLE", "OracleVersionMismatch", "GEPETTO")}
 

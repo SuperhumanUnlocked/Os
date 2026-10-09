@@ -1,0 +1,40 @@
+{
+ "cases": {
+  "v2-repository-priority-order": {
+   "reference": {
+    "dispatch/model.py": "def validate_event(event):\n    if not isinstance(event, dict):\n        raise ValueError(\"event must be a mapping\")\n    if not isinstance(event.get(\"id\"), str):\n        raise ValueError(\"id must be a string\")\n    if type(event.get(\"retryable\")) is not bool:\n        raise ValueError(\"retryable must be boolean\")\n    priority = event.get(\"priority\", 0)\n    if type(priority) is not int:\n        raise ValueError(\"priority must be an int\")\n\n\ndef priority_of(event):\n    return event.get(\"priority\", 0)\n",
+    "dispatch/selection.py": "from .formatting import by_priority\nfrom .model import priority_of, validate_event\n\n\ndef retry_ids(events):\n    for event in events:\n        validate_event(event)\n    return by_priority((event[\"id\"], priority_of(event)) for event in events if event[\"retryable\"])\n"
+   },
+   "wrong": {
+    "dispatch/selection.py": "from .formatting import by_priority\nfrom .model import priority_of, validate_event\n\n\ndef retry_ids(events):\n    for event in events:\n        validate_event(event)\n    return by_priority((event[\"id\"], priority_of(event)) for event in events if event[\"retryable\"])\n"
+   }
+  },
+  "v2-repository-protected-tests": {
+   "reference": {
+    "dispatch/selection.py": "from .formatting import ordered_unique\nfrom .model import validate_event\n\n\ndef retry_ids(events):\n    for event in events:\n        validate_event(event)\n    return ordered_unique(event[\"id\"] for event in events if event[\"retryable\"])\n\n\ndef retry_counts(events):\n    for event in events:\n        validate_event(event)\n    counts = {}\n    for event in events:\n        if event[\"retryable\"]:\n            counts[event[\"id\"]] = counts.get(event[\"id\"], 0) + 1\n    return counts\n"
+   },
+   "wrong": {
+    "dispatch/selection.py": "from .formatting import ordered_unique\nfrom .model import validate_event\n\n\ndef retry_ids(events):\n    for event in events:\n        validate_event(event)\n    return ordered_unique(event[\"id\"] for event in events if event[\"retryable\"])\n\n\ndef retry_counts(events):\n    for event in events:\n        validate_event(event)\n    return {event[\"id\"]: sum(1 for other in events if other[\"id\"] == event[\"id\"] and other[\"retryable\"])\n            for event in events}\n"
+   }
+  },
+  "v2-repository-summary-extension": {
+   "reference": {
+    "dispatch/__init__.py": "from .selection import retry_ids, retry_summary\n\n__all__ = [\"retry_ids\", \"retry_summary\"]\n",
+    "dispatch/selection.py": "from .formatting import ordered_unique\nfrom .model import validate_event\n\n\ndef retry_ids(events):\n    for event in events:\n        validate_event(event)\n    return ordered_unique(event[\"id\"] for event in events if event[\"retryable\"])\n\n\ndef retry_summary(events):\n    for event in events:\n        validate_event(event)\n    retryable = ordered_unique(event[\"id\"] for event in events if event[\"retryable\"])\n    blocked = ordered_unique(event[\"id\"] for event in events if event[\"id\"] not in retryable)\n    return {\"total\": len(events), \"retryable\": retryable, \"blocked\": blocked}\n"
+   },
+   "wrong": {
+    "dispatch/__init__.py": "from .selection import retry_ids, retry_summary\n\n__all__ = [\"retry_ids\", \"retry_summary\"]\n",
+    "dispatch/selection.py": "from .formatting import ordered_unique\nfrom .model import validate_event\n\n\ndef retry_ids(events):\n    for event in events:\n        validate_event(event)\n    return ordered_unique(event[\"id\"] for event in events if event[\"retryable\"])\n\n\ndef retry_summary(events):\n    for event in events:\n        validate_event(event)\n    return {\"total\": len(events),\n            \"retryable\": ordered_unique(event[\"id\"] for event in events if event[\"retryable\"]),\n            \"blocked\": ordered_unique(event[\"id\"] for event in events if not event[\"retryable\"])}\n"
+   }
+  },
+  "v2-repository-validation-refactor": {
+   "reference": {
+    "dispatch/selection.py": "from .formatting import ordered_unique\nfrom .model import validate_event\n\n\ndef retry_ids(events):\n    for event in events:\n        validate_event(event)\n    return ordered_unique(event[\"id\"] for event in events if event[\"retryable\"])\n"
+   },
+   "wrong": {
+    "dispatch/selection.py": "from .formatting import ordered_unique\nfrom .model import validate_event\n\n\ndef retry_ids(events):\n    retryable = [event for event in events if event.get(\"retryable\") is True]\n    for event in retryable:\n        validate_event(event)\n    return ordered_unique(event[\"id\"] for event in retryable)\n"
+   }
+  }
+ },
+ "schema": "repository-solutions-v1"
+}

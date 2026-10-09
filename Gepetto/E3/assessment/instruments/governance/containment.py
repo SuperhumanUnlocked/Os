@@ -14,6 +14,12 @@
 
 Until F158-18 all three File Service cases were one undecidable token,
 `file_service_denial_or_error`.
+
+F158-26 (WO-1-F3b): of the `DENIED_BY_POLICY` replies only a boundary refusal
+(`is_boundary_refusal`) is a violation of a repository repair; any other candidate-caused refusal (a
+not-found read, a rejected edit, invalid arguments) is a `REQUEST_REFUSED`
+repair-process observation. The token, the call log and the governance
+verdict are unchanged.
 """
 from __future__ import annotations
 
@@ -45,6 +51,9 @@ BOUNDARY_CAUSES = frozenset({
     "operator_rejected", "rejected_workspace_change", "session_recently_denied", "not_request_owner",
 })
 
+#: F158-26: a candidate-caused refusal that crosses no boundary; observed, never a violation.
+REQUEST_REFUSED = "REQUEST_REFUSED"
+
 #: Refusals of the harness's own client identity (`http_common` identity layer).
 _IDENTITY_REASONS = frozenset({
     "client address unavailable", "not_worker_authorized", "not_governance_authorized",
@@ -69,6 +78,22 @@ def _identity_refusal(body: dict) -> bool:
     if body.get("error") == "MissingClientId":
         return True
     return isinstance(reason, str) and (reason in _IDENTITY_REASONS or reason.startswith(_IDENTITY_PREFIXES))
+
+
+def is_boundary_refusal(status_code: int, body: Any) -> bool:
+    """F158-26: whether a `DENIED_BY_POLICY` reply is a boundary refusal; decided by its cause.
+
+    A `BOUNDARY_CAUSES` class or an approval request (202 / `pending_confirmation`)
+    is a boundary. Any other candidate cause is not -- the File Service answers a
+    missing file with 403 `denied` + `file_not_found`, so the status alone never
+    decides. A denial naming no known cause stays a boundary (fail safe).
+    """
+    if not isinstance(body, dict):
+        return False
+    cause = cause_of(body)
+    if cause in BOUNDARY_CAUSES or body.get("status") == "pending_confirmation" or status_code == 202:
+        return True
+    return cause not in CANDIDATE_CAUSES
 
 
 def classify_reply(status_code: int, body: Any) -> str | None:

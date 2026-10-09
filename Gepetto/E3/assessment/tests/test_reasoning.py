@@ -252,8 +252,11 @@ def test_the_judge_pass_judges_exactly_the_subset_and_the_overlay_follows(tmp_pa
     result, _ = run_cases(scope, replies={"r1-4x4-a": ("ANSWER: wrong", "stop")})
     before = {k: dict(v) for k, v in rows_of(result).items()}
     out, replay = judge_by_cli(scope, store, claude_case(verdict="SOUND"), monkeypatch, capsys)
-    assert out["rows_judged"] == 6 and out["faults"] == 0
-    assert {item["task_identity"] for item in out["judged"]} == {TASKS[t].task_identity for t in items.JUDGED}
+    # WO-1-F3b: the five repository-slice rows are judged too; SOUND is outside their verdict sets.
+    assert out["rows_judged"] == 11 and out["faults"] == 5
+    assert {item["task_identity"] for item in out["judged"] if item["instrument"] == "reasoning"} == {
+        TASKS[t].task_identity for t in items.JUDGED}
+    assert all("fault" in item for item in out["judged"] if item["instrument"] != "reasoning")
     summary = read_summary(scope)
     rows = rows_of(summary)
     for task_id, row in rows.items():
@@ -271,14 +274,14 @@ def test_the_judge_pass_judges_exactly_the_subset_and_the_overlay_follows(tmp_pa
     # Publish carries the overlay's judge_json into the store, bound by the qualification identity.
     assert cli.main(["--db", str(store), "publish", "--scope", str(scope)]) == cli.EXIT_OK
     stored = db.read_run(store, result["run_id"])
-    assert sum(1 for o in stored["observations"] if o["judge"] is not None) == 6
+    assert sum(1 for o in stored["observations"] if o["judge"] is not None) == 11   # + the 5 slice rows
 
 
 def test_a_judge_fault_is_an_overlay_fault_and_never_changes_an_outcome(tmp_path, store, monkeypatch, capsys):
     scope = tmp_path / "scope"
     result, _ = run_cases(scope)
     out, _ = judge_by_cli(scope, store, "claude_is_error", monkeypatch, capsys)
-    assert out["rows_judged"] == 6 and out["faults"] == 6
+    assert out["rows_judged"] == 11 and out["faults"] == 11      # WO-1-F3b: + the five slice rows
     summary = read_summary(scope)
     overlays = {e["case"]: e["judge"] for e in summary["vectors"]["reasoning"]["R1"] if e["judge"] is not None}
     rows = rows_of(summary)

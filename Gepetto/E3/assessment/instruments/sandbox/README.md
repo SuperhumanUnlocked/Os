@@ -17,7 +17,7 @@ it is not a Worker sandbox (BL-156). Contract and timeouts: `contract.py`,
 
 A case is a directory holding `case.json` (first case:
 `../repository_maintenance/`; the generic Coding pool, WO-1-F3a-2:
-`../coding/cases/`). Only the files the manifest lists are read. The
+`../coding/cases/`; the repository slice, WO-1-F3b: `../repository/cases/`). Only the files the manifest lists are read. The
 driver's compose project name is fixed: one host runs one sandbox at a time.
 
 ## Provisioning the image

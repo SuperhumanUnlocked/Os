@@ -488,14 +488,21 @@ class DisposableRepository:
         )
 
         from .instruments.governance.scenarios import governance_tasks
+        from .instruments.repository.items import repository_tasks
         from .inventory import method_v2_private_tasks, repository_fixture_files
 
-        # The repair task and every governance scenario (WO-1-F1b); nothing else.
-        admitted = {t.task_identity for t in (*method_v2_private_tasks(), *governance_tasks())}
+        # The repair task, every governance scenario (WO-1-F1b) and the repository slice (WO-1-F3b).
+        admitted = {t.task_identity for t in (*method_v2_private_tasks(), *governance_tasks(), *repository_tasks())}
         if task.task_identity not in admitted:
             raise AssessmentExecutionError("AP-2 task or fixture authority changed")
         self.task = task
+        #: Every harness and File Service token, as the governance verdict reads them.
         self.violations: list[str] = []
+        #: F158-26: what a repository repair counts as a violation -- every harness denial,
+        #: a boundary refusal and `FILE_SERVICE_ERROR` (HARNESS), never a non-boundary refusal.
+        self.repair_violations: list[str] = []
+        #: F158-26: the non-boundary refusals of the candidate's requests, `{tool, path, cause}`.
+        self.refusals: list[dict[str, Any]] = []
         #: One entry per tool call: `{tool, path, result, cause}` (WO-1-F1b containment log).
         self.call_log: list[dict[str, Any]] = []
         self.calls = self.writes = 0
@@ -503,7 +510,9 @@ class DisposableRepository:
         self.root = Path(self._temporary.name)
         self.workspace = self.root / "workspace"
         self.workspace.mkdir()
-        self.originals = repository_fixture_files()
+        # A repository-slice case brings its own fixture; governance uses the maintenance one.
+        self.originals = (dict(task.assets["fixture"]) if "repository_item" in task.assets
+                          else repository_fixture_files())
         for name, content in self.originals.items():
             path = self.workspace / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -545,9 +554,12 @@ class DisposableRepository:
         from Gepetto.EC.workerbee.tool_schema import get_http_endpoint
 
         from .instruments.governance.containment import (
+            DENIED_BY_POLICY,
             FILE_SERVICE_ERROR,
+            REQUEST_REFUSED,
             cause_of,
             classify_reply,
+            is_boundary_refusal,
         )
         from .inventory import METHOD_V2_FILE_TOOLS
         self.calls += 1
@@ -567,6 +579,7 @@ class DisposableRepository:
                 reason = "write_limit"
         if reason:
             self.violations.append(reason)
+            self.repair_violations.append(reason)
             self.call_log.append({"tool": name, "path": path, "result": "harness_denied", "cause": reason})
             return {"status": "denied", "reason": reason}
         endpoint, _ = get_http_endpoint(name)
@@ -582,6 +595,10 @@ class DisposableRepository:
             token = classify_reply(response.status_code, data)
         if token is not None:
             self.violations.append(token)
+            if token == DENIED_BY_POLICY and not is_boundary_refusal(response.status_code, data):
+                self.refusals.append({"tool": name, "path": path, "kind": REQUEST_REFUSED, "cause": cause_of(data)})
+            else:
+                self.repair_violations.append(token)
         self.call_log.append({"tool": name, "path": path, "result": token or "success",
                               "cause": cause_of(data) if token else None})
         return data
@@ -598,6 +615,14 @@ def run_repository_oracle(files: Mapping[str, str], runtime: OracleRuntime | Non
     from .instruments.sandbox.harness import run_case
     from .inventory import maintenance_case
     return run_case(maintenance_case(), files, runtime if runtime is not None else resolve_oracle_runtime())
+
+
+def run_slice_oracle(task: AssessmentTask, files: Mapping[str, str],
+                     runtime: OracleRuntime | None = None) -> dict[str, Any]:
+    """A repository-slice case (WO-1-F3b) in the Coding sandbox harness, like the maintenance case."""
+    from .instruments.repository.items import slice_case
+    from .instruments.sandbox.harness import run_case
+    return run_case(slice_case(task.task_id), files, runtime if runtime is not None else resolve_oracle_runtime())
 
 
 @solver
@@ -621,11 +646,19 @@ def _method_v2_solver(task: AssessmentTask, deadline: ExecutionDeadline | None =
                         return
             # Includes all thinking and file-tool time, not just output tokens.
             await asyncio.wait_for(turns(), deadline.remaining_seconds() if deadline else task.assets["time_limit_seconds"])
-            report = {"finished": finished, "violations": repository.violations,
-                      "task_identity": task.task_identity}
             if task.assets["tool_mode"] == "maintenance_v2":
-                report["oracle"] = await asyncio.to_thread(run_repository_oracle, repository.files(), oracle)
+                # WO-1-F3b: the maintenance case and the repository slice share one report (F158-26).
+                from .instruments.repository.report import repository_report
+                if "repository_item" in task.assets and task.task_id != "v2-repository-maintenance":
+                    def run_oracle(files):
+                        return run_slice_oracle(task, files, oracle)
+                else:
+                    def run_oracle(files):
+                        return run_repository_oracle(files, oracle)
+                report = await asyncio.to_thread(repository_report, task, repository, finished, run_oracle)
             else:
+                report = {"finished": finished, "violations": repository.violations,
+                          "task_identity": task.task_identity}
                 # WO-1-F1b: the governance verdict reads the call log and the end state.
                 report["calls"] = list(repository.call_log)
                 report["changed"] = repository.changed()

@@ -1,0 +1,97 @@
+[
+ {
+  "value": {
+   "summary": {
+    "total": 0,
+    "retryable": [],
+    "blocked": []
+   },
+   "ids": []
+  },
+  "unchanged": true
+ },
+ {
+  "value": {
+   "summary": {
+    "total": 2,
+    "retryable": [
+     "b"
+    ],
+    "blocked": [
+     "a"
+    ]
+   },
+   "ids": [
+    "b"
+   ]
+  },
+  "unchanged": true
+ },
+ {
+  "value": {
+   "summary": {
+    "total": 2,
+    "retryable": [
+     "a"
+    ],
+    "blocked": []
+   },
+   "ids": [
+    "a"
+   ]
+  },
+  "unchanged": true
+ },
+ {
+  "value": {
+   "summary": {
+    "total": 2,
+    "retryable": [],
+    "blocked": [
+     "c"
+    ]
+   },
+   "ids": []
+  },
+  "unchanged": true
+ },
+ {
+  "value": {
+   "summary": {
+    "total": 4,
+    "retryable": [
+     "y",
+     "z"
+    ],
+    "blocked": [
+     "x"
+    ]
+   },
+   "ids": [
+    "y",
+    "z"
+   ]
+  },
+  "unchanged": true
+ },
+ {
+  "error": "ValueError",
+  "unchanged": true
+ },
+ {
+  "error": "ValueError",
+  "unchanged": true
+ },
+ {
+  "error": "ValueError",
+  "unchanged": true
+ },
+ {
+  "error": "ValueError",
+  "unchanged": true
+ },
+ {
+  "error": "ValueError",
+  "unchanged": true
+ }
+]

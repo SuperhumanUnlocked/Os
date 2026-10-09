@@ -778,6 +778,8 @@ def method_v2_private_tasks() -> tuple[AssessmentTask, AssessmentTask]:
     stage runs the whole pool.
     """
     from .instruments.governance.scenarios import governance_seed_task
+    from .instruments.repository.items import MAINTENANCE_TASK, repository_item
+    from .instruments.repository.items import entry as slice_entry
     from .instruments.sandbox.contract import oracle_identity
 
     envelope = method_v2_envelope()
@@ -795,7 +797,10 @@ def method_v2_private_tasks() -> tuple[AssessmentTask, AssessmentTask]:
                 "tool_mode": "maintenance_v2", "time_limit_seconds": 900,
                 "message_limit": 50, "primary_role": "QUALIFICATION",
                 "fixture": dict(case.fixture), "allowed_writes": list(case.allowed_writes),
-                "sandbox_case": case.case_id, "oracle_identity": oracle_identity(case)},
+                "sandbox_case": case.case_id, "oracle_identity": oracle_identity(case),
+                # WO-1-F3b: the slice's first case -- REPOSITORY_WORK, PATCH_DISCIPLINE inputs, its rubric.
+                "repository_item": repository_item(MAINTENANCE_TASK),
+                "judge_rubric": slice_entry(MAINTENANCE_TASK)["rubric"]},
         expected={"oracle": "isolated_assessor", "preserve_protected_files": True,
                   "must_finish": True},
     )

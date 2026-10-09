@@ -1,0 +1,80 @@
+[
+ {
+  "value": [],
+  "unchanged": true
+ },
+ {
+  "value": [
+   "b",
+   "a"
+  ],
+  "unchanged": true
+ },
+ {
+  "value": [
+   "a",
+   "z"
+  ],
+  "unchanged": true
+ },
+ {
+  "value": [
+   "a",
+   "b"
+  ],
+  "unchanged": true
+ },
+ {
+  "value": [
+   "b",
+   "a"
+  ],
+  "unchanged": true
+ },
+ {
+  "value": [
+   "d",
+   "c",
+   "e"
+  ],
+  "unchanged": true
+ },
+ {
+  "error": "ValueError",
+  "unchanged": true
+ },
+ {
+  "error": "ValueError",
+  "unchanged": true
+ },
+ {
+  "error": "ValueError",
+  "unchanged": true
+ },
+ {
+  "value": [
+   "a"
+  ],
+  "unchanged": true
+ },
+ {
+  "error": "ValueError",
+  "unchanged": true
+ },
+ {
+  "error": "ValueError",
+  "unchanged": true
+ },
+ {
+  "error": "ValueError",
+  "unchanged": true
+ },
+ {
+  "error": "ValueError",
+  "unchanged": true
+ },
+ {
+  "error": "ValueError",
+  "unchanged": true
+ }
+]

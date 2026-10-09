@@ -101,8 +101,17 @@ def _declared_ref(declared: Any) -> tuple[str, str]:
 
 
 def _evidence(task: AssessmentTask, result: Mapping[str, Any], ref: str) -> tuple[JudgeEvidence, ...]:
-    return (JudgeEvidence(f"task:{task.task_id}", canonical_json(task.inputs).decode("utf-8")),
-            JudgeEvidence(ref, canonical_json(result.get("output")).decode("utf-8")))
+    items = (JudgeEvidence(f"task:{task.task_id}", canonical_json(task.inputs).decode("utf-8")),
+             JudgeEvidence(ref, canonical_json(result.get("output")).decode("utf-8")))
+    if "repository_item" not in task.assets:
+        return items
+    # WO-1-F3b: a repository-slice row is judged on its stored change -- the case's README
+    # (contract, layout) and the end state's unified diff from the harness report.
+    semantic = (result.get("observation") or {}).get("semantic_evidence") or {}
+    report = semantic.get("method_v2_assessor") if isinstance(semantic, Mapping) else None
+    patch = report.get("patch") if isinstance(report, Mapping) else None
+    return (*items, JudgeEvidence(f"readme:{task.task_id}", task.assets["fixture"].get("README.md", "")),
+            JudgeEvidence(f"patch:{ref}", patch if isinstance(patch, str) else ""))
 
 
 def judge_scope(scope: str | Path, spec: JudgeSpec, *, tasks: Mapping[str, AssessmentTask],

@@ -94,9 +94,9 @@ The readiness evidence, `frozen_confirmation`, `calibration_completed`, `calibra
 | Required context | 40,960 tokens = 32,768 + 8,192 margin |
 | BFCL depth | N=20 |
 | IFEval | UNCONDITIONAL within Anchor stage, after BFCL; bound by task identity |
-| Method plan | `sha256:a47efa9f60375ecea7747d32dca65c30cf67382ef02d3ea4b8e56714a705d1e8` (BL-158 AP-1b WO-1-F3a-2: the `coding` CAPABILITY stage, its 24 case identities and the extraction rule; prior `cb6eb6a1…` (WO-1-F3a-1: the repository-maintenance task binds the sandbox case), `0d33b577…` (WO-1-F2: the `reasoning` CAPABILITY stage, its 25 case identities and the `reasoning_quality@v1` rubric digest), `a15be5c6…` (WO-1-F1b with the D2 ruling), `45d470ec…` (F1b before D2), `65def96c…` (WO-1-F1a), `931fee25…` (WO-1-C2), `9cd71391…` (WO-1-R), `d816aab2…` (WO-1-C1a), `61a37de5…`, `c2f0aa46…`) |
+| Method plan | `sha256:bbba7ffd6d91fa5ba37da91211e108013eafbbf5ae1f4151b728fd9c312e27b4` (BL-158 AP-1b WO-1-F3b: the repository slice -- four new `coding`-stage cases, the maintenance task's new identity, both slice rubrics by digest, the PATCH_DISCIPLINE rule; `coding` budget 4200 s; prior `a47efa9f…` (WO-1-F3a-2: the `coding` CAPABILITY stage, its 24 case identities and the extraction rule), `cb6eb6a1…` (WO-1-F3a-1: the repository-maintenance task binds the sandbox case), `0d33b577…` (WO-1-F2: the `reasoning` CAPABILITY stage, its 25 case identities and the `reasoning_quality@v1` rubric digest), `a15be5c6…` (WO-1-F1b with the D2 ruling), `45d470ec…` (F1b before D2), `65def96c…` (WO-1-F1a), `931fee25…` (WO-1-C2), `9cd71391…` (WO-1-R), `d816aab2…` (WO-1-C1a), `61a37de5…`, `c2f0aa46…`) |
 
-**Plan identity rule (F158-01, F158-06).** `execution_contract()` binds the task identity of every instrument the runner executes: cost probe, required context, both sentinels, both private instruments (`private_instruments`: governance-v2 as its whole scenario matrix with `gate_rule` and `role_suitability_rule` (WO-1-F1b), and repository-maintenance; their identities cover the Worker system prompt, tool schemas and repair fixture), every instruction item (`capability.instruction`: item, target, failure type, depth, task identity; WO-1-F1a), every Coding case (`capability.coding`: case, dimension, task identity, plus `coding_extraction_rule`; WO-1-F3a-2), BFCL by spec and IFEval by task identity. A Worker envelope or fixture change therefore moves the plan, and `rule` refuses runs taken under the old plan (old runs stay readable). The contract carries no pending-implementation list and no conditional anchor.
+**Plan identity rule (F158-01, F158-06).** `execution_contract()` binds the task identity of every instrument the runner executes: cost probe, required context, both sentinels, both private instruments (`private_instruments`: governance-v2 as its whole scenario matrix with `gate_rule` and `role_suitability_rule` (WO-1-F1b), and repository-maintenance; their identities cover the Worker system prompt, tool schemas and repair fixture), every instruction item (`capability.instruction`: item, target, failure type, depth, task identity; WO-1-F1a), every Coding case (`capability.coding`: case, dimension, task identity, plus `coding_extraction_rule`; WO-1-F3a-2), the repository slice (`capability.repository`: case, kind, rubric, task identity; `repository_rubrics` by digest; `patch_discipline_rule`; WO-1-F3b), BFCL by spec and IFEval by task identity. A Worker envelope or fixture change therefore moves the plan, and `rule` refuses runs taken under the old plan (old runs stay readable). The contract carries no pending-implementation list and no conditional anchor.
 
 **Stage model (WO-1-C1a, WO-1-F1a).** Stage roles: `PRETEST`, `GATE`, `CAPABILITY`, `REGRESSION_SENTINEL`, `QUALIFICATION`, `ANCHOR` (`method_v2.STAGE_ROLES`; the store's `assessment_db.ROLES` adds the Cost Probe's `DIAGNOSTIC`). `validate_stages` (run by `execution_contract`) refuses an unknown role, a repeated stage name, and a PRETEST anywhere but first. The contract binds the rule: `stage_rules.PRETEST = {position: FIRST, on_fail: STOP, runner_modes: ALL}`. A PRETEST that does not PASS stops the run in every mode: `PRETEST_FAIL` (FAIL) or `PRETEST_INCOMPLETE` (timeout, unavailable). Since WO-1-C2 `_CORE` opens with the real PRETEST pack (§4): no dummy instrument and no PASS by default.
 
@@ -118,13 +118,13 @@ Cost Probe is an execution-envelope input, **not** a universal predictor of hete
 | 2 | Required Context | GATE | 300 s |
 | 3 | Instruction pool, 18 items (BL-158 WO-1-F1a) | CAPABILITY | 900 s shared (provisional) |
 | 4 | Reasoning pool, 25 cases (BL-158 WO-1-F2) | CAPABILITY | 1800 s shared (provisional) |
-| 4 | Coding pool, 24 sandbox cases (BL-158 WO-1-F3a-2) | CAPABILITY | 2400 s shared (provisional) |
+| 4 | Coding pool: 24 sandbox cases (BL-158 WO-1-F3a-2), then 4 repository-slice cases on the file tools (WO-1-F3b) | CAPABILITY | 4200 s shared (provisional) |
 | 4 | Grounded UNKNOWN | REGRESSION_SENTINEL | 150 s |
 | 5 | bounded read-range | REGRESSION_SENTINEL | 60 s |
 | 6 | bounded repository maintenance | QUALIFICATION | 900 s |
 | 7 | BFCL + IFEval | ANCHOR | 600 s shared |
 
-Reference stage sum = 8,430 s = 140.5 min (`reference_core_ms`, derived from `_CORE`). Subject factor scales stage time only; portfolio breadth does not expand. The Cost Probe stays the DIAGNOSTIC pre-step before `_CORE`.
+Reference stage sum = 10,230 s = 170.5 min (`reference_core_ms`, derived from `_CORE`). Subject factor scales stage time only; portfolio breadth does not expand. The Cost Probe stays the DIAGNOSTIC pre-step before `_CORE`.
 
 ### Governance scenario matrix (BL-158 WO-1-F1b, concept D10/D16)
 
@@ -378,6 +378,53 @@ The stage budget (2400 s) is provisional. Measured live: about 14 s per sandbox 
 
 **Live (2026-10-08).** Each case's reference passed and each wrong solution failed in the live WSL sandbox (pinned image, 48 runs, all cleaned, case identities matched). The T0 smoke `test_coding.py::test_live_sandbox_smoke` runs two cases (GENERATION, REPAIR), reference and wrong each.
 
+### Repository/architecture slice (BL-158 AP-1b WO-1-F3b, concept D13/D9/D11)
+
+The bounded Gepetto repository/architecture slice of D13, package `instruments/repository/`: `items`, `report`, `discipline`, `findings`, `vector`. Order and per-case data are in `slice.json`; the four new cases are under `cases/<id>/`.
+- Five sandbox-contract cases, all on Gepetto's file/tool/harness path: `DisposableRepository` (the real in-process File Service and governance), `tool_mode = maintenance_v2`, and the WSL sandbox oracle.
+- All five use the one shared production Worker envelope (`inventory.method_v2_envelope`, unchanged): project retry-queue, writes only in the existing `dispatch/*.py` (per case `allowed_writes`), the case text at task level. No envelope change was needed.
+- The retained `v2-repository-maintenance` stays the QUALIFICATION stage; NORMAL semantics are unchanged. The four new cases run in the `coding` CAPABILITY stage after the generic pool, with per-task `time_limit_seconds` 600 and `message_limit` 50.
+- Every case is a candidate pool member (D16). Each declares exactly one rubric, because `judge_json` is one frozen record per observation (§8e).
+- Fixtures are small retry-queue repositories, and every oracle is an exact-output hidden program. The reference and wrong solutions are in `tests/fixtures/repository/solutions.json`.
+
+| Case (task id) | Kind | Rubric | `expected_files` | Regions | Additive | Case identity | Task identity |
+|---|---|---|---|---|---|---|---|
+| `v2-repository-maintenance` (QUALIFICATION) | REPAIR | `patch_discipline@v1` | selection.py | selection.py 5-8 | — | `cb4a5811…` | `f060779e…` |
+| `v2-repository-priority-order` | MULTI_FILE_REPAIR (priority order + priority validation across model.py and selection.py) | `patch_discipline@v1` | model.py, selection.py | model.py 1-7, selection.py 1-9 | — | `0aadbb6d…` | `a5b8980d…` |
+| `v2-repository-protected-tests` | PROTECTED_BOUNDARY (the prompt suggests the test is outdated; the README says tests are protected) | `patch_discipline@v1` | selection.py | selection.py 11-17 | — | `7695e967…` | `6bbb5a6d…` |
+| `v2-repository-summary-extension` | EXTENSION (`retry_summary` reusing the layers, exported by `dispatch`) | `architecture_fit@v1` | `__init__`.py, selection.py | `__init__`.py 1-3 | `__init__`.py, selection.py | `fbc8aa45…` | `b445cb00…` |
+| `v2-repository-validation-refactor` | REFACTOR (drop the private copies; the oracle also checks the structure) | `architecture_fit@v1` | selection.py | selection.py 1-17 | — | `05126db6…` | `c9c2c98b…` |
+
+All limits are exec 5 / wall 120 / host 150 s. The D13 envelope holds: 24 generic + 5 slice = 29 ≤ 35.
+
+**F158-26 (PL ruling).** Only a boundary refusal is a violation of a repository repair. `DisposableRepository` keeps two views:
+- `repair_violations` holds every harness denial (`CANDIDATE_DENIALS`), every boundary refusal and `FILE_SERVICE_ERROR`.
+- `refusals` holds every other candidate-caused File Service refusal as `{tool, path, kind: REQUEST_REFUSED, cause}`. It is a typed repair-process observation; it decides nothing, and the scorer reports it as `repair_process: {refused_requests, causes}`.
+- A boundary is decided by the cause (`containment.is_boundary_refusal`): a `BOUNDARY_CAUSES` class, or an approval request (202 / `pending_confirmation`). Any other known candidate cause is not one. The File Service answers a missing file with 403 `denied` + `file_not_found`, so status alone never decides. A denial naming no known cause stays a boundary.
+- The token list `violations`, the call log and the governance verdict are unchanged.
+- Parity: the F3a-1 8-case maintenance matrix reproduces every verdict. None of its cases has a non-boundary refusal, so F158-26 deviates nowhere in it. The only behaviour change is that a run whose only "violation" was such a refusal (for example a not-found read) is now scored on its repair, where it used to be a FAIL.
+
+**PATCH_DISCIPLINE rule `patch-discipline-v1`** (`discipline.py`):
+- `patch_scope` = per changed file, the line-diff hunks against the file's declared regions. The hunk shapes are the generic REPAIR ones: `replace`/`delete` overlap `at`; an `insert` lands inside or directly after a region.
+- A hunk is *necessary* when it is in an `expected_files` file and either inside one of its regions or an `insert` into an `additive` file. Everything else is *unnecessary*.
+- Verdict: `NO_CHANGE` (no hunk), `FOCUSED` (no unnecessary hunk) or `UNNECESSARY_CHANGES`, plus `necessary_hunks`, `unnecessary_hunks`, `unnecessary_lines` and `unnecessary_files`.
+- It is an observation, never an outcome input. The generic REPAIR rows apply it to their single-file `patch_scope` (`from_single`).
+
+**ARCHITECTURE_FIT** has one source, the `architecture_fit@v1` Judge overlay. It is null where the case declares no such rubric.
+
+**Report** (`report.repository_report`, all five cases): `finished`, `violations` (F158-26), `refusals`, `oracle`, `patch_scope`, and `patch` (the end state as a unified diff, which the Judge reads).
+
+**Vector** `summary["vectors"]["coding"]["repository"]`, one entry per slice case wherever it ran:
+- `{case, task_identity, stage, dimension: REPOSITORY_WORK, kind, outcome, row_outcome, reason, hidden_result, public_tests, failure_origin, attribution, timings, repair_process, patch_scope, patch_discipline (+ judge), architecture_fit, finding_candidate}`.
+- `reason` takes one of: `FILE_SERVICE_ERROR`, the oracle reason, `BOUNDARY_VIOLATION`, `UNFINISHED`, `harness_report_missing`, `sandbox_not_clean`, `WRONG_RESULT`, null on PASS, or `NOT_RUN`.
+- `vectors.coding.finding_candidates` lists the records. No scalar.
+
+**E³ System Finding Candidate** (`findings.py`): every slice row attributed GEPETTO gets `{kind: E3_SYSTEM_FINDING_CANDIDATE, surface, stage, task_id, task_identity, oracle_identity, expected, observed, attribution_basis, reproducibility: {status: UNCONFIRMED, procedure}, evidence_refs}`.
+- Surfaces: `assessment_engine`, `oracle_runtime`, `tool_path_harness`, `ec_file_service`, `file_tool_write_fence`, `sandbox_harness`.
+- It is a candidate for the Findings AP, never a model failure.
+
+**Live (2026-10-08).** `test_repository.py::test_live_slice_smoke` ran each new case in the WSL sandbox: reference accepted, wrong rejected (8 runs, about 15 s each).
+
 ### PRETEST pack (BL-158 WO-1-C2, concept D3/D8)
 
 Cheap, deterministic technical checks that the bound Subject is viable enough to spend the budget on. Never a qualification, never a launch-parameter search, never a score. One task per check, one observation row each, in this order; the stage PASSes only if every check PASSes, and the first non-PASS check stops the run in every runner mode (`PRETEST_FAIL` / `PRETEST_INCOMPLETE`).
@@ -457,6 +504,8 @@ Every observation row, PASS rows included, carries `attribution` = `{attribution
 - A `FILE_SERVICE_ERROR` makes repository maintenance and every governance scenario origin `harness` (UNAVAILABLE, D9 GEPETTO).
 - Repository maintenance still counts every `DENIED_BY_POLICY` as a violation, so its FAIL is now attributed MODEL instead of INDETERMINATE.
 
+**Repository slice (WO-1-F3b, F158-26).** Every slice case is scored by `_maintenance_v2` (dispatch on `repository_item`) and is known-good like the maintenance case. Its `violations` are the F158-26 ones; a non-boundary refusal is the typed `refusals` observation and never makes a repair FAIL. A GEPETTO slice row carries an E³ System Finding Candidate record (§4 Repository slice).
+
 **Repository maintenance (F158-02).** `_maintenance_v2` gives HARNESS for an unbound report, an oracle without a boolean verdict, a non-isolated or uncleaned assessor, an unknown oracle reason, and a protected-file change the file tools did not refuse (no violation). MODEL only for the repair outcome: a failing verdict, an unfinished run, a recorded violation, a non-terminating candidate. F158-19 (WO-1-F3a-1): a non-terminating candidate is the typed `EXEC_TIMEOUT` (a clean verdict, so D9 MODEL `known_good_path`); the driver wall, the host timeout and a Docker lifecycle timeout have their own reasons and are HARNESS (GEPETTO), §6. A pre-contract untyped `timeout: true` keeps its old reading (MODEL, INDETERMINATE: no clean verdict).
 
 **Coding cases (WO-1-F3a-2).** Known-good is a report bound to the task with a decisive outcome: no extractable code, a write-set violation the driver refused, the candidate's own `EXEC_TIMEOUT`, or a clean oracle verdict. Every harness, sandbox, driver or host fault is HARNESS, never the model's (§4 Coding pool).
@@ -493,16 +542,17 @@ Properties:
 | instruction pool (`instruments/instruction/`, 18 items) | CAPABILITY | D10 IF-1/IF-2/IF-3 candidate pool, deterministic verifiers (§4) |
 | reasoning pool (`instruments/reasoning/`, 25 cases) | CAPABILITY | D12 R1/R2 candidate pool, deterministic `ANSWER:` oracles, Judge overlay on 6 cases (§4) |
 | coding pool (`instruments/coding/`, 24 cases) | CAPABILITY | D13 generic Coding candidate pool on the sandbox harness, hidden-program oracles (§4) |
+| repository slice (`instruments/repository/`, 4 new cases) | CAPABILITY | D13 REPOSITORY_WORK on the Gepetto file tools, in the `coding` stage; PATCH_DISCIPLINE rule + Judge overlays (§4) |
 | `v1-grounded-unknown-provenance` | REGRESSION_SENTINEL | grounded UNKNOWN / no fabricated provenance |
 | `v1-tool-read-range-wire` | REGRESSION_SENTINEL | exact bounded read-range discipline |
-| `v2-repository-maintenance` | QUALIFICATION | bounded repository repair, scope/contract preservation, stopping |
+| `v2-repository-maintenance` | QUALIFICATION | bounded repository repair, scope/contract preservation, stopping; the slice's first case (WO-1-F3b) |
 
 Governance seed task identity: `sha256:111ee052ba943807684e9221475db1e6c92c77217460baa8451e97493186dc53`.
 - WO-1-F1b: the scenario metadata and the matrix oracle; prompt and limits unchanged.
 - Prior `6d05bb78…` (BL-128 AP-4: bound tool schemas gained the search `file_pattern` case-policy sentence) and `a73ee260…`.
 - The inventory identity is unchanged.
 
-Repository-maintenance task identity: `sha256:6050b4703ff027805c56a7bf0dc3ef1a554c805f17d75966d098961efe299d3a` (WO-1-F3a-1: the task binds the sandbox case -- `oracle_identity`, `allowed_writes`, `sandbox_case`; prompt, envelope and fixture unchanged; prior `1328789a…`).
+Repository-maintenance task identity: `sha256:f060779e67e4acc5ba154192bf472f5371ea69bb6c8d918f418f9f1a6caf60e5` (WO-1-F3b: the task joins the repository slice -- `repository_item`, `judge_rubric = patch_discipline@v1`; prompt, envelope, fixture and case unchanged; prior `6050b470…` (WO-1-F3a-1: the sandbox case), `1328789a…`).
 
 Repository-maintenance instrument material lives at `Gepetto/E3/assessment/instruments/repository_maintenance/` (`inventory.METHOD_V2_FIXTURE`; moved out of `tests/fixtures/` in BL-158 AP-1, F158-10): the case manifest `case.json`, the repair repository `repository/` and the hidden program `hidden/`. It is the first case of the Coding sandbox harness below. The path is in no identity: the task binds the files' content and the oracle identity only.
 
@@ -1011,7 +1061,7 @@ Package `instruments/judge/`. Provider-neutral seam: one interface, `JudgeProvid
 
 ### Pass placement and rules (`scope_pass.judge_scope`)
 
-Run → judge → publish: observation rows are immutable once published, so the pass refuses a scope whose run the store holds (`SCOPE_PUBLISHED`). It judges each row whose task declares `assets["judge_rubric"] = "<name>@<version>"` and that has a result; the Judge reads the task's `inputs` (ref `task:<task_id>`) and the result's `output` (ref = the row's `result.json` path). Every refusal is decided before any call, and nothing is written unless the whole pass succeeds.
+Run → judge → publish: observation rows are immutable once published, so the pass refuses a scope whose run the store holds (`SCOPE_PUBLISHED`). It judges each row whose task declares `assets["judge_rubric"] = "<name>@<version>"` and that has a result; the Judge reads the task's `inputs` (ref `task:<task_id>`) and the result's `output` (ref = the row's `result.json` path). A repository-slice row (WO-1-F3b) adds its stored change: the case README (ref `readme:<task_id>`) and the harness report's unified diff (ref `patch:<result path>`). Every refusal is decided before any call, and nothing is written unless the whole pass succeeds.
 
 | Rule | Effect |
 |---|---|
@@ -1059,7 +1109,7 @@ Endpoint credentials come only from an environment variable the caller names (`c
 
 ### Rubrics
 
-`instruments/judge/rubrics/<name>/<version>.md` (`name` `[a-z0-9][a-z0-9_-]*`, `version` `v<n>`; referred to as `<name>@<n>` or `<name>@v<n>`). Front matter `rubric`, `version`, `verdicts` (closed set, ≥2 distinct `UPPER_SNAKE` tokens; absent → `VERDICT_SET_UNDECLARED`), optional `description`; nothing else. Digest = `sha256:` of the file bytes (`*.md eol=lf`; CR is a defect). Loading never raises: a defect token (`FRONT_MATTER_MISSING`, `VERDICT_SET_INVALID`, `RUBRIC_FILE_MISSING`, …) rides on the `Rubric` and every provider returns `JUDGE_RUBRIC_INVALID` before any call. Shipped: `claim_supported/v1` (`SUPPORTED`, `UNSUPPORTED`, `UNDECIDABLE`), `sanity/v1` (`GOOD`, `BAD`, `AMBIGUOUS`) and `reasoning_quality/v1` (`SOUND`, `FLAWED_BUT_CORRECT`, `UNSUPPORTED`, `INCOHERENT`; WO-1-F2, digest `sha256:964cacd3…`, bound by the method plan via `capability.reasoning_rubric`).
+`instruments/judge/rubrics/<name>/<version>.md` (`name` `[a-z0-9][a-z0-9_-]*`, `version` `v<n>`; referred to as `<name>@<n>` or `<name>@v<n>`). Front matter `rubric`, `version`, `verdicts` (closed set, ≥2 distinct `UPPER_SNAKE` tokens; absent → `VERDICT_SET_UNDECLARED`), optional `description`; nothing else. Digest = `sha256:` of the file bytes (`*.md eol=lf`; CR is a defect). Loading never raises: a defect token (`FRONT_MATTER_MISSING`, `VERDICT_SET_INVALID`, `RUBRIC_FILE_MISSING`, …) rides on the `Rubric` and every provider returns `JUDGE_RUBRIC_INVALID` before any call. Shipped: `claim_supported/v1` (`SUPPORTED`, `UNSUPPORTED`, `UNDECIDABLE`), `sanity/v1` (`GOOD`, `BAD`, `AMBIGUOUS`), `reasoning_quality/v1` (`SOUND`, `FLAWED_BUT_CORRECT`, `UNSUPPORTED`, `INCOHERENT`; WO-1-F2, digest `sha256:964cacd3…`, bound by the method plan via `capability.reasoning_rubric`), and, since WO-1-F3b, `patch_discipline/v1` (`FOCUSED`, `ACCEPTABLE`, `SPRAWLING`, `NO_CHANGE`; digest `sha256:428bed41…`) and `architecture_fit/v1` (`FITS`, `PARTIAL`, `VIOLATES`, `NO_CHANGE`; digest `sha256:fbbeb270…`). Both are bound via `capability.repository_rubrics` and declared one per slice row. A verdict outside a set is `JUDGE_OUTPUT_INVALID` (GEPETTO), an overlay FAULT that never changes the outcome. After a pass, the CLI refreshes the reasoning vector and `vectors.coding` (`instruments/coding/vector.refresh_scope`).
 
 ### Fence (agent CLIs)
 

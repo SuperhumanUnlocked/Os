@@ -84,12 +84,13 @@ def test_identity_and_frozen_plan():
         "sha256:9e656ee8f5e354f3fa31ce7953204e7372f3621e886fa8257bc32b8813950d69",
         "sha256:a73ee260af58e52e74246bb3318fd99604a05a8f8b498a930ca2cbd146603d79",
     )
-    # WO-1-F3a-1: the maintenance task binds the sandbox case (oracle identity, allowed
-    # writes, case id); its prompt, envelope and fixture are unchanged. Prior 1328789a.
+    # WO-1-F3b: the maintenance task joins the repository slice (`repository_item`, its
+    # `patch_discipline@v1` rubric); prompt, envelope, fixture and case are unchanged.
+    # Prior 6050b470 (WO-1-F3a-1: the sandbox case), 1328789a.
     assert first[1].task_identity == (
-        "sha256:6050b4703ff027805c56a7bf0dc3ef1a554c805f17d75966d098961efe299d3a"
+        "sha256:f060779e67e4acc5ba154192bf472f5371ea69bb6c8d918f418f9f1a6caf60e5"
     )
-    assert plan_identity() == "sha256:a47efa9f60375ecea7747d32dca65c30cf67382ef02d3ea4b8e56714a705d1e8"
+    assert plan_identity() == "sha256:bbba7ffd6d91fa5ba37da91211e108013eafbbf5ae1f4151b728fd9c312e27b4"
     assert len(repository_fixture_files()) == 7
     assert "selection.py" not in first[1].inputs["prompt"]
     assert all(t.task_id.startswith("v1-") for t in (e.task for e in private_task_entries()))

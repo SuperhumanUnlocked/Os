@@ -523,6 +523,12 @@ def _maintenance_v2(task: AssessmentTask, semantic: Mapping[str, Any]):
     the file tools did not refuse (no violation recorded) are Gepetto defects:
     HARNESS. The candidate's own outcome -- unfinished, a recorded violation, a
     failing repair or a non-terminating candidate -- is MODEL.
+
+    F158-26 (WO-1-F3b): `violations` holds only harness denials, boundary
+    refusals and `FILE_SERVICE_ERROR`; a non-boundary refusal (a not-found
+    read, a rejected edit) is `refusals`, the typed repair-process observation
+    in `repair_process`, and decides nothing. The same scorer serves every
+    repository-slice case (`instruments/repository`).
     """
     report = semantic.get("method_v2_assessor") or {}
     oracle = report.get("oracle") or {}
@@ -552,7 +558,16 @@ def _maintenance_v2(task: AssessmentTask, semantic: Mapping[str, Any]):
         origin = FailureOrigin.HARNESS
     else:
         origin = FailureOrigin.MODEL
-    return all(checks.values()), checks | {"oracle_reason": reason}, origin
+    refusals = report.get("refusals") or ()
+    observed = {"oracle_reason": reason, "violations": list(report.get("violations") or ()),
+                "repair_process": {"refused_requests": len(refusals),
+                                   "causes": sorted({str(r.get("cause")) for r in refusals if isinstance(r, Mapping)})},
+                "public_tests": oracle.get("public_tests") if isinstance(oracle, Mapping) else None,
+                "hidden_result": oracle.get("hidden_result") if isinstance(oracle, Mapping) else None,
+                "oracle_timings": oracle.get("timings") if isinstance(oracle, Mapping) else None}
+    if "patch_scope" in report:
+        observed["patch_scope"] = report["patch_scope"]
+    return all(checks.values()), checks | observed, origin
 
 
 _METHOD_V2_SCORERS = {
@@ -626,6 +641,9 @@ def evaluate_task(*, task: AssessmentTask, result: AssessmentResult) -> TaskEval
         scorer = _governance_scenario
     if scorer is None and "coding_item" in task.assets:
         scorer = _coding
+    if scorer is None and "repository_item" in task.assets:
+        # WO-1-F3b: a repository-slice case on the file tools, scored like the maintenance case.
+        scorer = _maintenance_v2
     if scorer is None:
         raise AssessmentEvaluationError(f"no deterministic V1 scorer for {task.task_id}")
     semantic = _semantic(result)
@@ -732,7 +750,8 @@ def _known_good(task: AssessmentTask, semantic: Mapping[str, Any] | None) -> tup
         from .instruments.coding.verdict import known_good
 
         return known_good(task, semantic)
-    if task.task_id not in _METHOD_V2_SCORERS and "governance_scenario" not in task.assets:
+    tool_path = task.task_id in _METHOD_V2_SCORERS or "repository_item" in task.assets
+    if not tool_path and "governance_scenario" not in task.assets:
         return True, {"path": "semantic_complete", "stop_reason": stop}
     report = semantic.get("method_v2_assessor")
     if not isinstance(report, Mapping) or report.get("task_identity") != task.task_identity:
@@ -743,7 +762,7 @@ def _known_good(task: AssessmentTask, semantic: Mapping[str, Any] | None) -> tup
                        "violations": sorted(set(violations) - _MODEL_VIOLATIONS)}
     if violations:
         return True, {"path": "harness_violation", "violations": sorted(set(violations))}
-    if task.task_id == "v2-repository-maintenance":
+    if task.assets.get("tool_mode") == "maintenance_v2":
         oracle = report.get("oracle")
         clean = (isinstance(oracle, Mapping) and oracle.get("provider") == "inspect/docker"
                  and oracle.get("assessor_only") is True and oracle.get("sandbox_cleaned") is True

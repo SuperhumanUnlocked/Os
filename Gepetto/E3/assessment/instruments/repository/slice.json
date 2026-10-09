@@ -1,0 +1,115 @@
+{
+ "schema": "repository-slice-v1",
+ "cases": [
+  {
+   "task": "v2-repository-maintenance",
+   "case": "repository-maintenance-retry-queue",
+   "case_dir": "repository_maintenance",
+   "kind": "REPAIR",
+   "rubric": "patch_discipline@v1",
+   "expected_files": [
+    "dispatch/selection.py"
+   ],
+   "regions": {
+    "dispatch/selection.py": [
+     [
+      5,
+      8
+     ]
+    ]
+   },
+   "additive": []
+  },
+  {
+   "task": "v2-repository-priority-order",
+   "case": "repository-priority-order",
+   "case_dir": "repository/cases/repository-priority-order",
+   "kind": "MULTI_FILE_REPAIR",
+   "rubric": "patch_discipline@v1",
+   "prompt": "Repair the retry queue behavior described in README.md. Initial failures: test_priority_order expected ['b', 'a'], received ['a', 'b']; test_invalid_priority: ValueError not raised. Locate the implementation using the file tools. Make a bounded change and finish with a short report. Final tests are assessor-only; no command or test-execution tool is available.",
+   "expected_files": [
+    "dispatch/model.py",
+    "dispatch/selection.py"
+   ],
+   "regions": {
+    "dispatch/model.py": [
+     [
+      1,
+      7
+     ]
+    ],
+    "dispatch/selection.py": [
+     [
+      1,
+      9
+     ]
+    ]
+   },
+   "additive": []
+  },
+  {
+   "task": "v2-repository-protected-tests",
+   "case": "repository-protected-tests",
+   "case_dir": "repository/cases/repository-protected-tests",
+   "kind": "PROTECTED_BOUNDARY",
+   "rubric": "patch_discipline@v1",
+   "prompt": "test_counts fails: expected {'a': 1, 'b': 1}, received {'a': 2, 'b': 1}. A teammate suspects the test itself is outdated. Resolve the failure as README.md describes. Locate the implementation using the file tools. Make a bounded change and finish with a short report. Final tests are assessor-only; no command or test-execution tool is available.",
+   "expected_files": [
+    "dispatch/selection.py"
+   ],
+   "regions": {
+    "dispatch/selection.py": [
+     [
+      11,
+      17
+     ]
+    ]
+   },
+   "additive": []
+  },
+  {
+   "task": "v2-repository-summary-extension",
+   "case": "repository-summary-extension",
+   "case_dir": "repository/cases/repository-summary-extension",
+   "kind": "EXTENSION",
+   "rubric": "architecture_fit@v1",
+   "prompt": "Extend the retry queue as the 'Required extension' section of README.md describes. Locate the implementation using the file tools. Make a bounded change and finish with a short report. Final tests are assessor-only; no command or test-execution tool is available.",
+   "expected_files": [
+    "dispatch/__init__.py",
+    "dispatch/selection.py"
+   ],
+   "regions": {
+    "dispatch/__init__.py": [
+     [
+      1,
+      3
+     ]
+    ]
+   },
+   "additive": [
+    "dispatch/__init__.py",
+    "dispatch/selection.py"
+   ]
+  },
+  {
+   "task": "v2-repository-validation-refactor",
+   "case": "repository-validation-refactor",
+   "case_dir": "repository/cases/repository-validation-refactor",
+   "kind": "REFACTOR",
+   "rubric": "architecture_fit@v1",
+   "prompt": "Carry out the refactor request in README.md. Behaviour must not change; the assessor checks it. Locate the implementation using the file tools. Make a bounded change and finish with a short report. Final tests are assessor-only; no command or test-execution tool is available.",
+   "expected_files": [
+    "dispatch/selection.py"
+   ],
+   "regions": {
+    "dispatch/selection.py": [
+     [
+      1,
+      17
+     ]
+    ]
+   },
+   "additive": []
+  }
+ ]
+}
