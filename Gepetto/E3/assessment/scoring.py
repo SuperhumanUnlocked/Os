@@ -631,6 +631,14 @@ def _reliability(task: AssessmentTask, semantic: Mapping[str, Any]) -> tuple[boo
     return passed, checks, FailureOrigin.MODEL
 
 
+def _context_probe(task: AssessmentTask, semantic: Mapping[str, Any]) -> tuple[bool, dict[str, Any], FailureOrigin]:
+    """A Context screen probe (WO-1-F6): the exact `ANSWER:` recall oracle."""
+    from .instruments.context.verdict import score
+
+    passed, checks = score(task, semantic.get("assistant_text"))
+    return passed, checks, FailureOrigin.MODEL
+
+
 _SCORERS: dict[str, Callable[[AssessmentTask, Mapping[str, Any]], tuple[bool, dict[str, Any], FailureOrigin]]] = {
     "v1-constraint-preservation-json": _constraint,
     "v1-grounded-unknown-provenance": _grounding,
@@ -667,6 +675,8 @@ def evaluate_task(*, task: AssessmentTask, result: AssessmentResult) -> TaskEval
         scorer = _tool_use
     if scorer is None and "reliability_item" in task.assets:
         scorer = _reliability
+    if scorer is None and "context_item" in task.assets:
+        scorer = _context_probe
     if scorer is None:
         raise AssessmentEvaluationError(f"no deterministic V1 scorer for {task.task_id}")
     semantic = _semantic(result)

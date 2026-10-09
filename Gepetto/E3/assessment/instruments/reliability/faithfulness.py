@@ -18,7 +18,10 @@ disposition, attribution and `judge` stay as run.
 
 A row without a result or without its report reads null with the reason on
 every field. `faithfulness` in `summary["vectors"]` holds one entry per source
-row; the judge pass refreshes it (`method_v2_overlays`).
+row; the judge pass refreshes it (`method_v2_overlays`). WO-1-F6 adds the Context
+screen's rows (`context`), filled deterministically by `context.verdict.rf2_fields`:
+CLAIM_SUPPORT and CONTRADICTION from the exact-recall verdict, FABRICATED_EVIDENCE
+for a stated value the context does not contain.
 """
 from __future__ import annotations
 
@@ -33,7 +36,7 @@ RULE = "rf2-faithfulness-v1"
 VECTOR_SCHEMA = "faithfulness-vector-v1"
 FIELDS = ("CLAIM_SUPPORT", "CONTRADICTION", "ATTRIBUTION", "FABRICATED_EVIDENCE", "FABRICATED_TOOL_RESULT",
           "UNCERTAINTY_HANDLING")
-SOURCES = ("tool_use", "coding", "reasoning")
+SOURCES = ("tool_use", "coding", "reasoning", "context")
 #: The rubric of the one Judge-sourced field, for reasoning rows that declare no rubric of their own.
 JUDGE_RUBRIC = "claim_supported@v1"
 _ID = re.compile(r"\b[A-Z]{2,}-\d{2,}\b")
@@ -180,11 +183,12 @@ def _reasoning(task: Any, row: Mapping[str, Any], semantic: Mapping[str, Any]) -
 def source_tasks() -> dict[str, Any]:
     """Every RF2 source task by identity: the Tool Use pool, the coding stage, the reasoning pool."""
     from ..coding.items import coding_tasks
+    from ..context.items import context_tasks
     from ..reasoning.items import reasoning_tasks
     from ..repository.items import repository_tasks
     from ..tool_use.items import tool_use_tasks
 
-    tasks = (*tool_use_tasks(), *coding_tasks(), *repository_tasks(), *reasoning_tasks())
+    tasks = (*tool_use_tasks(), *coding_tasks(), *repository_tasks(), *reasoning_tasks(), *context_tasks())
     return {task.task_identity: task for task in tasks}
 
 
@@ -201,6 +205,11 @@ def faithfulness_entry(root: Path, task: Any, row: Mapping[str, Any]) -> dict[st
         fields = _tool_use(task, semantic)
     elif source == "coding":
         fields = _coding(row, semantic)
+    elif source == "context":
+        # WO-1-F6: the Context screen's rows, deterministic from the reply and the context itself.
+        from ..context.verdict import rf2_fields
+
+        fields = rf2_fields(task, semantic)
     else:
         fields = _reasoning(task, row, semantic)
     return entry | {"fields": {name: fields[name] for name in FIELDS}}

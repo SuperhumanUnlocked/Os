@@ -70,6 +70,16 @@ def run_ledger(db_path: str | Path, run_identity: str) -> dict[str, Any]:
     }
 
 
+def operational_view(db_path: str | Path, run_identity: str) -> dict[str, Any]:
+    """OP1 of one recorded run (BL-158 WO-1-F6): derived from the stored rows, non-authoritative."""
+    from .operational import operational_from_run
+
+    run = assessment_db.read_run(db_path, run_identity)
+    if run is None:
+        raise assessment_db.AssessmentStoreError(f"no recorded run {run_identity!r}")
+    return operational_from_run(run | {"run_identity": run_identity})
+
+
 def subject_ledger(db_path: str | Path, subject_identity: str) -> list[dict[str, Any]]:
     """The ledgers of every recorded run of one Subject, oldest first."""
     return [run_ledger(db_path, run) for run in assessment_db.run_identities_for_subject(db_path, subject_identity)]

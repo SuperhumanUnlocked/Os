@@ -107,6 +107,7 @@ class SweepEngine:
         self.usage = usage
         self.answers = dict(answers)
         self.execute_calls: list[str] = []
+        self.deadlines: list = []
         self.preflight_calls = 0
 
     def preflight_target(self, *, subject, target):
@@ -123,9 +124,11 @@ class SweepEngine:
     def recover_completed(self, *, subject, task, target, evidence_dir):
         return None
 
-    def execute(self, *, subject, task, target, evidence_dir):
+    def execute(self, *, subject, task, target, evidence_dir, deadline=None):
         scale_id = task.assets["context_scale"]["scale_id"]
         self.execute_calls.append(scale_id)
+        # BL-158 WO-1-F6: every band carries its own deadline (the method process wall).
+        self.deadlines.append(deadline)
         answer = self.answers.get(scale_id, "pass")
         if isinstance(answer, Exception):
             raise answer

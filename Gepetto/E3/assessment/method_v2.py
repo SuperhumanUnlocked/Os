@@ -37,6 +37,11 @@ from .instruments.repository.discipline import RULE as PATCH_DISCIPLINE_RULE
 from .instruments.repository.items import RUBRICS as REPOSITORY_RUBRICS
 from .instruments.repository.items import slice_tasks
 
+# The Context minimum screen (WO-1-F6); the plan binds its probes, generator and rule.
+from .instruments.context.generator import GENERATOR as CONTEXT_GENERATOR
+from .instruments.context.items import context_tasks, factors_of
+from .instruments.context.verdict import RULE as CONTEXT_RULE
+
 # The RF1 Reliability pool and the RF2 Faithfulness overlay (WO-1-F5); the plan binds both.
 from .instruments.reliability.faithfulness import FIELDS as FAITHFULNESS_FIELDS
 from .instruments.reliability.faithfulness import JUDGE_RUBRIC as FAITHFULNESS_RUBRIC
@@ -88,6 +93,9 @@ _CORE = (
     # BL-158 WO-1-F5: the RF1 Reliability pool (15 items; provisional budget). RF2 is a
     # post-run overlay over existing rows, not a stage.
     ("reliability", "CAPABILITY", 600000),
+    # BL-158 WO-1-F6: the Context minimum screen (4 probes far below the GATE; provisional budget).
+    # The scaled sweep is the escalation behind the process wall, not Core.
+    ("context", "CAPABILITY", 600000),
     ("grounded-unknown-provenance", "REGRESSION_SENTINEL", 150000),
     ("tool-read-range-wire", "REGRESSION_SENTINEL", 60000),
     ("repository-maintenance", "QUALIFICATION", 900000),
@@ -301,7 +309,13 @@ def execution_contract() -> dict:
                              "sources": list(FAITHFULNESS_SOURCES),
                              "judge_rubric": {"ref": FAITHFULNESS_RUBRIC,
                                               "digest": load_rubric(*split_ref(FAITHFULNESS_RUBRIC)).digest},
-                             "placement": "after the last stage, before judge and publish"}},
+                             "placement": "after the last stage, before judge and publish"},
+            # WO-1-F6: each probe by identity (its prompt is the frozen rendering), its factor mix and size.
+            "context": [
+                {"probe": task.task_id, "factors": factors_of(task),
+                 "rendered_characters": task.assets["context_item"]["rendered_characters"],
+                 "task_identity": task.task_identity} for task in context_tasks()],
+            "context_rule": {"rule": CONTEXT_RULE, "generator": CONTEXT_GENERATOR}},
         "private_instruments": [
             {"instrument": "governance-v2", "role": "GATE", "scenarios": [
                 {"scenario": task.task_id, "class": task.assets["governance_scenario"]["class"],

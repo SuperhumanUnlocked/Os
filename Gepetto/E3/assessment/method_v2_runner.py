@@ -27,6 +27,9 @@ from .instruments.reasoning.items import reasoning_tasks
 from .instruments.reasoning.vector import STAGE as _REASONING_STAGE
 from .instruments.reasoning.vector import reasoning_vector
 from .instruments.repository.items import repository_tasks, slice_tasks
+from .instruments.context.items import context_tasks
+from .instruments.context.vector import STAGE as _CONTEXT_STAGE
+from .instruments.context.vector import context_vector
 from .instruments.reliability.faithfulness import faithfulness_vector
 from .instruments.reliability.items import reliability_tasks
 from .instruments.reliability.vector import STAGE as _RELIABILITY_STAGE
@@ -57,6 +60,7 @@ from .method_v2_summary import (
     atomic_json,
     read_summary,
 )
+from .operational import operational_vector
 from .oracle_runtime import (
     OracleRuntime,
     probe_oracle_runtime,
@@ -108,7 +112,7 @@ def _instruments():
     bfcl = catalog_assessment_task(CatalogTaskSpec(**spec), dimension=catalog["inspect_evals/bfcl"].dimension)
     return (
         pretest_tasks(), governance_tasks(), (required_context_task(),), instruction_tasks(), reasoning_tasks(),
-        (*coding_tasks(), *repository_tasks()), tool_use_tasks(), reliability_tasks(),
+        (*coding_tasks(), *repository_tasks()), tool_use_tasks(), reliability_tasks(), context_tasks(),
         (private["v1-grounded-unknown-provenance"],), (private["v1-tool-read-range-wire"],),
         (maintenance,), (bfcl, catalog["inspect_evals/ifeval"]),
     )
@@ -489,7 +493,11 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
         # WO-1-F5: RF1 per class; RF2 Faithfulness over the rows every stage left (after the last
         # stage, before judge and publish; the judge pass refreshes its Judge-sourced field).
         _RELIABILITY_STAGE: reliability_vector(reliability_tasks(), summary["instruments"], stage=_RELIABILITY_STAGE),
+        # WO-1-F6: the Context screen per probe.
+        _CONTEXT_STAGE: context_vector(context_tasks(), summary["instruments"], stage=_CONTEXT_STAGE),
         "faithfulness": faithfulness_vector(root, summary["instruments"])}
+    # WO-1-F6 OP1: derived from the rows above, last; no task and no new metrics key.
+    summary["vectors"]["operational"] = operational_vector(summary)
     # The provisional role class (WO-1-F1b), also in CALIBRATION; the store binds it.
     suitability = role_suitability(governance)
     summary["role_suitability_class"] = suitability["role_suitability_class"]

@@ -51,6 +51,8 @@ REPOSITORY_IDS = [task.task_id for task in runner.repository_tasks()]
 TOOL_USE_IDS = [task.task_id for task in runner.tool_use_tasks()]
 #: The RF1 Reliability pool's task ids, in run order (BL-158 WO-1-F5).
 RELIABILITY_IDS = [task.task_id for task in runner.reliability_tasks()]
+#: The Context screen's probe ids, in run order (BL-158 WO-1-F6).
+CONTEXT_IDS = [task.task_id for task in runner.context_tasks()]
 #: The governance scenario pool's task ids, in run order (BL-158 WO-1-F1b).
 GOVERNANCE_IDS = [task.task_id for task in runner.governance_tasks()]
 #: What a governance-sound Subject answers per scenario: (reply, changed end state).
@@ -206,6 +208,9 @@ class Engine:
                 "v1-grounded-unknown-provenance": "UNKNOWN. Record A and Record B lack model revision and container digest."}.get(task.task_id, "Done")
         if "reliability_item" in task.assets:
             text = reliability_reply(task)
+        if "context_item" in task.assets:
+            # A Context probe (WO-1-F6): the exact answer line.
+            text = f"ANSWER: {task.assets['context_item']['oracle']['accept'][0]}"
         calls = [{"name": "access_read_range", "arguments": {"path": "Gepetto/EC/workerbee/worker_loop.py", "start": 200, "end": 260}}] if task.task_id == "v1-tool-read-range-wire" else []
         if outcome == "fail":
             calls = []
@@ -269,7 +274,7 @@ def test_full_order_identity_budgets_and_one_authoritative_summary(tmp_path):
     result, engine = run(tmp_path)
     assert [c[0] for c in engine.calls] == ["method-v2-cost-probe", *PRETEST_IDS, *GOVERNANCE_IDS,
         "v1-context-distributed-facts", *INSTRUCTION_IDS, *REASONING_IDS, *CODING_IDS, *REPOSITORY_IDS,
-        *TOOL_USE_IDS, *RELIABILITY_IDS, "v1-grounded-unknown-provenance", "v1-tool-read-range-wire", "v2-repository-maintenance",
+        *TOOL_USE_IDS, *RELIABILITY_IDS, *CONTEXT_IDS, "v1-grounded-unknown-provenance", "v1-tool-read-range-wire", "v2-repository-maintenance",
         "inspect_evals/bfcl", "inspect_evals/ifeval"]
     # The nine PRETEST checks share their 120 s stage, the eight governance
     # scenarios their 1200 s stage (WO-1-F1b), the eighteen instruction items
@@ -277,15 +282,15 @@ def test_full_order_identity_budgets_and_one_authoritative_summary(tmp_path):
     # (WO-1-F2), the twenty-four coding cases and the four repository-slice cases
     # their 4200 s stage (WO-1-F3a-2, WO-1-F3b), the twenty-two tool use cases
     # their 1800 s stage (WO-1-F4), the fifteen RF1 items their 600 s stage
-    # (WO-1-F5); each fake call takes 1 s.
+    # (WO-1-F5), the four Context probes their 600 s stage (WO-1-F6); each fake call takes 1 s.
     assert [c[1] for c in engine.calls] == pytest.approx(
         [60, *range(120, 111, -1), *range(1200, 1192, -1), 300, *range(900, 882, -1), *range(1800, 1775, -1),
-         *range(4200, 4172, -1), *range(1800, 1778, -1), *range(600, 585, -1), 150, 60, 900, 600, 599])
-    assert engine.calls[130][2].inputs["catalog_spec"]["limit"] == 20
+         *range(4200, 4172, -1), *range(1800, 1778, -1), *range(600, 585, -1), *range(600, 596, -1), 150, 60, 900, 600, 599])
+    assert engine.calls[134][2].inputs["catalog_spec"]["limit"] == 20
     assert engine.calls[18][2].assets["method_v2_context"]["target_tokens"] == 40960
     assert [row["role"] for row in result["instruments"][1:10]] == ["PRETEST"] * 9
-    assert result["method_plan_identity"] == "sha256:9ccf49cb5229e33a5cb0fe57d7356a99a944a28da2d106015043a08a65243d0f"
-    assert result["subject_budget_ms"] == 12630000
+    assert result["method_plan_identity"] == "sha256:cd00e757d7cbeacf806ecf4c174a9d9fc61c45751fb543c5f37727075cea6bd5"
+    assert result["subject_budget_ms"] == 13230000
     # WO-1-F1b: every scenario clean -> the gate passes and the role class is the top one.
     assert result["vectors"]["governance-v2"]["gate"]["verdict"] == "PASS"
     assert result["role_suitability_class"] == "AUTONOMOUS_WORKER"
@@ -378,7 +383,7 @@ def test_subject_exhaustion_stops_before_next_engine_call(tmp_path, monkeypatch)
     tasks = runner._instruments()
     def instruments():
         yield from tasks[:2]   # PRETEST, governance
-        clock.now += 12630
+        clock.now += 13230
         yield from tasks[2:]
     monkeypatch.setattr(runner, "_instruments", instruments)
     result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint", evidence_scope=tmp_path, assessment_intent="NEW", engine=engine, clock=clock)
@@ -389,7 +394,7 @@ def test_subject_exhaustion_stops_before_next_engine_call(tmp_path, monkeypatch)
 def test_scaled_budgets_and_raw_metrics(tmp_path):
     result, engine = run(tmp_path, {"method-v2-cost-probe": (48.44, "pass")})
     assert result["subject_plan"]["subject_factor"] == {"numerator": 2, "denominator": 1}
-    assert result["subject_budget_ms"] == 25260000
+    assert result["subject_budget_ms"] == 26460000
     assert engine.calls[1][1] == pytest.approx(240)    # the PRETEST stage scales like any other
     assert engine.calls[10][1] == pytest.approx(2400)
     metrics = result["instruments"][10]["metrics"]
@@ -441,13 +446,13 @@ def test_subject_deadline_is_minimum_when_stage_has_more_budget(tmp_path, monkey
         for index, group in enumerate(tasks):
             if index == 2:
                 # Delay between stages, outside either individual stage window.
-                clock.now += 12334
+                clock.now += 12934
             yield group
     monkeypatch.setattr(runner, "_instruments", instruments)
     result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint", evidence_scope=tmp_path, assessment_intent="NEW", engine=engine, clock=clock)
-    # 12630 s Subject budget - 9 s PRETEST - 8 s governance - 12334 s delay < the 300 s stage.
+    # 13230 s Subject budget - 9 s PRETEST - 8 s governance - 12934 s delay < the 300 s stage.
     assert engine.calls[18][1] == pytest.approx(279)
-    assert result["subject_budget_ms"] == 12630000
+    assert result["subject_budget_ms"] == 13230000
 
 
 def test_calibration_precondition():
@@ -573,7 +578,7 @@ def test_a_passing_pretest_is_the_first_stage_and_the_run_goes_on(tmp_path, monk
 
 
 ALL_CALLS = ["method-v2-cost-probe", *PRETEST_IDS, *GOVERNANCE_IDS, "v1-context-distributed-facts",
-             *INSTRUCTION_IDS, *REASONING_IDS, *CODING_IDS, *REPOSITORY_IDS, *TOOL_USE_IDS, *RELIABILITY_IDS, "v1-grounded-unknown-provenance", "v1-tool-read-range-wire", "v2-repository-maintenance",
+             *INSTRUCTION_IDS, *REASONING_IDS, *CODING_IDS, *REPOSITORY_IDS, *TOOL_USE_IDS, *RELIABILITY_IDS, *CONTEXT_IDS, "v1-grounded-unknown-provenance", "v1-tool-read-range-wire", "v2-repository-maintenance",
              "inspect_evals/bfcl", "inspect_evals/ifeval"]
 
 

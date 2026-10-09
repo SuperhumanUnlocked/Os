@@ -1,5 +1,5 @@
 """The E3 Assessment operator CLI: `qualify`, `judge`, `publish`, `rule`, `handoff`, `ledger`, `judge-sanity`,
-`migrate`, `status`, `snapshot`.
+`context-sweep`, `migrate`, `status`, `snapshot`.
 
     python -m Gepetto.E3.assessment.assessment_db_cli qualify --subject SUBJECT.json \\
         --endpoint URL --scope EVIDENCE_SCOPE --intent NEW|UPDATE \\
@@ -12,7 +12,10 @@
     python -m Gepetto.E3.assessment.assessment_db_cli rule --run RUN --by NAME --rationale TEXT [--db PATH]
     python -m Gepetto.E3.assessment.assessment_db_cli handoff --ruling ID --placement FILE \\
         --registry REGISTRY_DB --governance GOVERNANCE_DB [--db PATH] [--apply]
-    python -m Gepetto.E3.assessment.assessment_db_cli ledger (--run RUN | --subject SUBJECT) [--json] [--db PATH]
+    python -m Gepetto.E3.assessment.assessment_db_cli ledger (--run RUN | --subject SUBJECT) [--json] \\
+        [--operational] [--db PATH]
+    python -m Gepetto.E3.assessment.assessment_db_cli context-sweep --subject SUBJECT.json --bands BANDS.json \\
+        --endpoint URL --out DIR [--band-deadline S] [--api-key-env VAR]
     python -m Gepetto.E3.assessment.assessment_db_cli judge-sanity --judge SPEC --judge-model ID --out DIR \\
         [--record-raw] [--judge-timeout S] [--judge-credential-env VAR] [--judge-revision REV]
     python -m Gepetto.E3.assessment.assessment_db_cli status [--db PATH]
@@ -57,6 +60,15 @@ only ever named.
 `ledger` is read-only: the per-observation cost/evidence ledger of one run or of
 every run of one Subject (`ledger.py`, BL-158 WO-1-D1), as a table or `--json`.
 It is a non-authoritative projection of the store, never an evidence artefact.
+`--operational` shows the OP1 measures of the same runs instead (`operational.py`,
+BL-158 WO-1-F6): per stage wall, throughput, TTFT, deadline hits, failure classes
+and consumption of the reference budget, derived from the stored rows.
+
+`context-sweep` is the Context escalation (BL-158 WO-1-F6, `context_sweep.py`): it
+walks the declared band ladder (`--bands`, a JSON list of `{scale_id,
+distractor_repetitions, ceiling?}`) through the method process wall, one
+`--band-deadline` per band, and writes its record under `--out` (refusing an
+existing one). Never the store.
 
 This is the only module that knows the canonical database location. The store
 API (`assessment_db`) takes the path as a required argument, so nothing below
@@ -175,10 +187,67 @@ def _ledger(args) -> int:
         ledgers = ledger.subject_ledger(args.db, args.subject)
         if not ledgers:
             raise assessment_db.AssessmentStoreError(f"no recorded run of Subject {args.subject!r}")
+    if args.operational:
+        # WO-1-F6 OP1: the derived operational measures of the same runs, read-only.
+        views = [ledger.operational_view(args.db, item["run_identity"]) for item in ledgers]
+        if args.json:
+            print(json.dumps(views[0] if args.run is not None else views, indent=2, sort_keys=True))
+        else:
+            from .operational import render_operational
+            print("\n\n".join(render_operational(view) for view in views))
+        return EXIT_OK
     if args.json:
         print(json.dumps(ledgers[0] if args.run is not None else ledgers, indent=2, sort_keys=True))
     else:
         print("\n\n".join(ledger.render(item) for item in ledgers))
+    return EXIT_OK
+
+
+def _context_sweep(args) -> int:
+    """The Context escalation: the band ladder through the method process wall; the record to --out."""
+    from .context_sweep import AssessmentSweepError, context_bands, run_context_sweep
+
+    try:
+        refuse_userinfo(args.endpoint, field="--endpoint")
+    except ContractError as error:
+        raise _UsageError(str(error)) from error
+    ready = read_subject_input(args.subject)
+    try:
+        declared = json.loads(args.bands.read_text(encoding="utf-8"))
+        bands = context_bands(declared)
+    except (OSError, ValueError, AssessmentSweepError) as error:
+        raise _UsageError(f"--bands: {error}") from error
+    if args.band_deadline <= 0:
+        raise _UsageError("--band-deadline must be positive seconds")
+    api_key = None
+    if args.api_key_env is not None:
+        api_key = os.environ.get(args.api_key_env)
+        if not api_key:
+            raise _UsageError(f"environment variable {args.api_key_env} is not set")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    out = args.out.resolve()
+    record_path = out / f"context-sweep-{stamp}.json"
+    if record_path.exists() or (out / stamp).exists():
+        print(f"refused: {record_path} already exists", file=sys.stderr)
+        return EXIT_REFUSED
+    observation = run_context_sweep(subject=ready.subject, bands=bands, endpoint=args.endpoint,
+                                    evidence_root=out / stamp, api_key=api_key,
+                                    band_deadline_seconds=args.band_deadline)
+    record = {"schema": "context-sweep-record", "schema_version": 1, "endpoint": args.endpoint,
+              "engine": "MethodExecutionEngine", "band_deadline_seconds": args.band_deadline,
+              "bands_declared": declared, "evidence_root": stamp, "store": "never",
+              "observation": observation.to_dict()}
+    out.mkdir(parents=True, exist_ok=True)
+    with record_path.open("x", encoding="utf-8", newline="\n") as stream:
+        json.dump(record, stream, indent=2, sort_keys=True)
+        stream.write("\n")
+    usable = observation.usable_band
+    print(json.dumps({"record": str(record_path), "sweep_identity": observation.sweep_identity,
+                      "usable_band": None if usable is None else usable.scale_id,
+                      "context_ui_max": observation.context_ui_max,
+                      "non_monotonic_bands": list(observation.non_monotonic_bands),
+                      "bands": {band.scale_id: band.outcome.value for band in observation.bands}},
+                     indent=2, sort_keys=True))
     return EXIT_OK
 
 
@@ -411,6 +480,17 @@ def build_parser() -> argparse.ArgumentParser:
     which.add_argument("--run", default=None, help="one recorded run's run_identity")
     which.add_argument("--subject", default=None, help="every recorded run of one subject_identity")
     ledger.add_argument("--json", action="store_true", help="JSON instead of the table")
+    ledger.add_argument("--operational", action="store_true",
+                        help="the derived OP1 operational measures instead of the per-row ledger")
+    sweep = add("context-sweep", help="walk a declared context band ladder behind the method process wall; "
+                                      "record to --out, never the store")
+    sweep.add_argument("--subject", type=Path, required=True, help="Subject input file (JSON, no secrets)")
+    sweep.add_argument("--bands", type=Path, required=True,
+                       help="JSON list of {scale_id, distractor_repetitions, ceiling?}, ascending")
+    sweep.add_argument("--endpoint", required=True, help="the served Subject's OpenAI-compatible endpoint")
+    sweep.add_argument("--out", type=Path, required=True, help="directory for the sweep record and its evidence")
+    sweep.add_argument("--band-deadline", type=float, default=900.0, help="seconds per band (default 900)")
+    sweep.add_argument("--api-key-env", default=None, help="environment variable holding the endpoint key")
     add("status", help="classify the store; integrity first, never writes")
     add("migrate", help="create or advance the schema (snapshot first)")
     snapshot = add("snapshot", help="verified VACUUM INTO copy of an OK store")
@@ -422,7 +502,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     handler = {"qualify": _qualify, "judge": _judge, "judge-sanity": _judge_sanity, "publish": _publish, "rule": _rule, "handoff": _handoff,
-               "ledger": _ledger, "status": _status, "migrate": _migrate, "snapshot": _snapshot}[args.command]
+               "ledger": _ledger, "context-sweep": _context_sweep, "status": _status, "migrate": _migrate, "snapshot": _snapshot}[args.command]
     try:
         return handler(args)
     except _UsageError as error:
