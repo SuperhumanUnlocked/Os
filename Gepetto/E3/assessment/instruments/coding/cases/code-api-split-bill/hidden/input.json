@@ -1,0 +1,50 @@
+[
+ {
+  "total": "100.00",
+  "people": 3
+ },
+ {
+  "total": "0.01",
+  "people": 3
+ },
+ {
+  "total": "10",
+  "people": 4
+ },
+ {
+  "total": "19.99",
+  "people": 7
+ },
+ {
+  "total": "0",
+  "people": 2
+ },
+ {
+  "total": "1.005",
+  "people": 2
+ },
+ {
+  "total": "-1.00",
+  "people": 1
+ },
+ {
+  "total": "abc",
+  "people": 1
+ },
+ {
+  "total": "5.00",
+  "people": -1
+ },
+ {
+  "total": "1234567.89",
+  "people": 10
+ },
+ {
+  "total": "0.10",
+  "people": 3
+ },
+ {
+  "total": "2.5",
+  "people": 2
+ }
+]

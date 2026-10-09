@@ -1,0 +1,23 @@
+[
+ {
+  "value": "city | pop    | country\n-----+--------+--------\nOslo | 709000 | NO\nBern | 134000 | CH"
+ },
+ {
+  "value": "a   | b\n----+----\n    |   1\nxyz | -20"
+ },
+ {
+  "value": "n\n-----\n    0\n-1.25\n   33"
+ },
+ {
+  "value": "left | right\n-----+------"
+ },
+ {
+  "value": "k     | v\n------+-----\none   | two\nthree | four"
+ },
+ {
+  "error": "ValueError"
+ },
+ {
+  "value": "long header | x\n------------+--\n          1 | y"
+ }
+]

@@ -1,0 +1,67 @@
+[
+ {
+  "value": [
+   {
+    "time": "2024-05-01T12:00:00Z",
+    "level": "WARN",
+    "fields": {
+     "disk": "sda1",
+     "used": "97",
+     "msg": "disk almost full"
+    }
+   }
+  ]
+ },
+ {
+  "value": [
+   {
+    "time": "2024-05-01T12:00:01Z",
+    "level": "INFO",
+    "fields": {}
+   }
+  ]
+ },
+ {
+  "value": [
+   {
+    "time": "2024-05-01T12:00:02Z",
+    "level": "ERROR",
+    "fields": {
+     "msg": "say \"hi\"",
+     "path": "C:\\tmp"
+    }
+   }
+  ]
+ },
+ {
+  "value": []
+ },
+ {
+  "value": [
+   {
+    "time": "2024-05-01T12:00:05Z",
+    "level": "DEBUG",
+    "fields": {
+     "_x1": "a",
+     "k": "2",
+     "empty": ""
+    }
+   }
+  ]
+ },
+ {
+  "value": []
+ },
+ {
+  "value": [
+   {
+    "time": "2024-05-01T12:00:09Z",
+    "level": "WARN",
+    "fields": {
+     "msg": "two  spaces",
+     "n": "-3"
+    }
+   }
+  ]
+ }
+]

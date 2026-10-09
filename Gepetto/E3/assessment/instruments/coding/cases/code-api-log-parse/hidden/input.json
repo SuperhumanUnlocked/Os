@@ -1,0 +1,42 @@
+[
+ {
+  "lines": [
+   "2024-05-01T12:00:00Z WARN disk=sda1 used=97 msg=\"disk almost full\""
+  ]
+ },
+ {
+  "lines": [
+   "2024-05-01T12:00:01Z INFO"
+  ]
+ },
+ {
+  "lines": [
+   "2024-05-01T12:00:02Z ERROR msg=\"say \\\"hi\\\"\" path=\"C:\\\\tmp\""
+  ]
+ },
+ {
+  "lines": [
+   "2024-05-01T12:00:03Z TRACE a=1",
+   "garbage",
+   "2024-05-01 12:00:04Z INFO a=1"
+  ]
+ },
+ {
+  "lines": [
+   "2024-05-01T12:00:05Z DEBUG _x1=a k=1 k=2 empty=\"\""
+  ]
+ },
+ {
+  "lines": [
+   "2024-05-01T12:00:06Z INFO 9bad=1",
+   "2024-05-01T12:00:07Z INFO a=\"unterminated",
+   "2024-05-01T12:00:08Z INFO a=b\"c"
+  ]
+ },
+ {
+  "lines": [
+   "2024-05-01T12:00:09Z WARN msg=\"two  spaces\" n=-3",
+   ""
+  ]
+ }
+]

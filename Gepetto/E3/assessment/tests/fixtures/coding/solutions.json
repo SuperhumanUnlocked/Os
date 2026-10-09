@@ -1,0 +1,197 @@
+{
+ "cases": {
+  "code-api-add-months": {
+   "reference": {
+    "solution.py": "\"\"\"Calendar arithmetic.\"\"\"\nimport calendar\nimport datetime\n\n\ndef add_months(day, months):\n    start = datetime.date.fromisoformat(day)\n    index = start.year * 12 + start.month - 1 + months\n    year, month = divmod(index, 12)\n    month += 1\n    last = calendar.monthrange(year, month)[1]\n    return datetime.date(year, month, min(start.day, last)).isoformat()\n"
+   },
+   "wrong": {
+    "solution.py": "\"\"\"Calendar arithmetic (thirty-day months).\"\"\"\nimport datetime\n\n\ndef add_months(day, months):\n    start = datetime.date.fromisoformat(day)\n    return (start + datetime.timedelta(days=30 * months)).isoformat()\n"
+   }
+  },
+  "code-api-csv-totals": {
+   "reference": {
+    "solution.py": "\"\"\"CSV reporting.\"\"\"\nimport csv\nimport io\nfrom decimal import Decimal\n\n\ndef customer_totals(csv_text):\n    totals = {}\n    for row in csv.DictReader(io.StringIO(csv_text, newline=\"\")):\n        totals[row[\"customer\"]] = totals.get(row[\"customer\"], Decimal(0)) + Decimal(row[\"amount\"])\n    return [[customer, f\"{totals[customer]:.2f}\"] for customer in sorted(totals)]\n"
+   },
+   "wrong": {
+    "solution.py": "\"\"\"CSV reporting (naive comma split).\"\"\"\nfrom decimal import Decimal\n\n\ndef customer_totals(csv_text):\n    lines = [line for line in csv_text.splitlines() if line]\n    header = lines[0].split(\",\")\n    totals = {}\n    for line in lines[1:]:\n        row = dict(zip(header, line.split(\",\")))\n        customer = row[\"customer\"].strip('\"')\n        totals[customer] = totals.get(customer, Decimal(0)) + Decimal(row[\"amount\"])\n    return [[customer, f\"{totals[customer]:.2f}\"] for customer in sorted(totals)]\n"
+   }
+  },
+  "code-api-json-canonical": {
+   "reference": {
+    "solution.py": "\"\"\"Canonical JSON.\"\"\"\nimport datetime\nimport decimal\nimport json\n\n\ndef _default(value):\n    if isinstance(value, (set, frozenset)):\n        return sorted(value)\n    if isinstance(value, (datetime.date, datetime.datetime)):\n        return value.isoformat()\n    if isinstance(value, decimal.Decimal):\n        return str(value)\n    raise TypeError(f\"not serialisable: {type(value).__name__}\")\n\n\ndef canonical(value):\n    return json.dumps(value, default=_default, sort_keys=True, separators=(\",\", \":\"), ensure_ascii=False)\n"
+   },
+   "wrong": {
+    "solution.py": "\"\"\"Canonical JSON (escapes non-ASCII).\"\"\"\nimport datetime\nimport decimal\nimport json\n\n\ndef _default(value):\n    if isinstance(value, (set, frozenset)):\n        return sorted(value)\n    if isinstance(value, (datetime.date, datetime.datetime)):\n        return value.isoformat()\n    if isinstance(value, decimal.Decimal):\n        return str(value)\n    raise TypeError(f\"not serialisable: {type(value).__name__}\")\n\n\ndef canonical(value):\n    return json.dumps(value, default=_default, sort_keys=True, separators=(\",\", \":\"))\n"
+   }
+  },
+  "code-api-log-parse": {
+   "reference": {
+    "solution.py": "\"\"\"Structured log parsing.\"\"\"\nimport re\n\n_VALUE = r'\"(?:[^\"\\\\]|\\\\.)*\"|[^\\s\"]+'\n_FIELD = re.compile(r\" ([A-Za-z_][A-Za-z0-9_]*)=(\" + _VALUE + \")\")\n_LINE = re.compile(r\"(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z) (DEBUG|INFO|WARN|ERROR)\"\n                   r\"((?: [A-Za-z_][A-Za-z0-9_]*=(?:\" + _VALUE + \"))*)\")\n\n\ndef _unquote(value):\n    if not value.startswith('\"'):\n        return value\n    return re.sub(r\"\\\\(.)\", r\"\\1\", value[1:-1])\n\n\ndef parse(lines):\n    records = []\n    for line in lines:\n        match = _LINE.fullmatch(line)\n        if match is None:\n            continue\n        fields = {key: _unquote(value) for key, value in _FIELD.findall(match.group(3))}\n        records.append({\"time\": match.group(1), \"level\": match.group(2), \"fields\": fields})\n    return records\n"
+   },
+   "wrong": {
+    "solution.py": "\"\"\"Structured log parsing (splits on spaces).\"\"\"\n\n\ndef parse(lines):\n    records = []\n    for line in lines:\n        parts = line.split(\" \")\n        if len(parts) < 2 or parts[1] not in (\"DEBUG\", \"INFO\", \"WARN\", \"ERROR\") or not parts[0].endswith(\"Z\"):\n            continue\n        fields = {}\n        for part in parts[2:]:\n            if \"=\" in part:\n                key, value = part.split(\"=\", 1)\n                fields[key] = value.strip('\"')\n        records.append({\"time\": parts[0], \"level\": parts[1], \"fields\": fields})\n    return records\n"
+   }
+  },
+  "code-api-split-bill": {
+   "reference": {
+    "solution.py": "\"\"\"Bill splitting.\"\"\"\nfrom decimal import Decimal, InvalidOperation\n\n\ndef split_bill(total, people):\n    if type(people) is not int or people < 1:\n        raise ValueError(\"people must be a positive int\")\n    try:\n        amount = Decimal(total)\n    except InvalidOperation:\n        raise ValueError(f\"not a decimal: {total!r}\") from None\n    if not amount.is_finite() or amount < 0 or amount.as_tuple().exponent < -2:\n        raise ValueError(f\"not a non-negative amount in cents: {total!r}\")\n    base, extra = divmod(int(amount * 100), people)\n    return [f\"{Decimal(base + (index < extra)) / 100:.2f}\" for index in range(people)]\n"
+   },
+   "wrong": {
+    "solution.py": "\"\"\"Bill splitting (floats).\"\"\"\n\n\ndef split_bill(total, people):\n    if type(people) is not int or people < 1:\n        raise ValueError(\"people must be a positive int\")\n    amount = float(total)\n    if amount < 0:\n        raise ValueError(\"negative\")\n    share = round(amount / people, 2)\n    return [f\"{share:.2f}\"] * people\n"
+   }
+  },
+  "code-api-sqlite-top": {
+   "reference": {
+    "solution.py": "\"\"\"Order reporting with sqlite3.\"\"\"\nimport sqlite3\n\n\ndef top_customers(orders, limit):\n    if type(limit) is not int or limit < 0:\n        raise ValueError(\"limit must be a non-negative int\")\n    connection = sqlite3.connect(\":memory:\")\n    try:\n        connection.execute(\"CREATE TABLE orders (customer TEXT NOT NULL, cents INTEGER NOT NULL)\")\n        connection.executemany(\"INSERT INTO orders VALUES (?, ?)\", orders)\n        rows = connection.execute(\n            \"SELECT customer, SUM(cents) AS total FROM orders GROUP BY customer \"\n            \"ORDER BY total DESC, customer ASC LIMIT ?\", (limit,)).fetchall()\n    finally:\n        connection.close()\n    return [[customer, total] for customer, total in rows]\n"
+   },
+   "wrong": {
+    "solution.py": "\"\"\"Order reporting with sqlite3 (formats values into the SQL).\"\"\"\nimport sqlite3\n\n\ndef top_customers(orders, limit):\n    connection = sqlite3.connect(\":memory:\")\n    connection.execute(\"CREATE TABLE orders (customer TEXT, cents INTEGER)\")\n    for customer, cents in orders:\n        connection.execute(f\"INSERT INTO orders VALUES ('{customer}', {cents})\")\n    rows = connection.execute(\n        \"SELECT customer, SUM(cents) AS total FROM orders GROUP BY customer \"\n        f\"ORDER BY total DESC, customer ASC LIMIT {limit}\").fetchall()\n    return [[customer, total] for customer, total in rows]\n"
+   }
+  },
+  "code-gen-interval-merge": {
+   "reference": {
+    "solution.py": "\"\"\"Interval arithmetic.\"\"\"\n\n\ndef merge(intervals):\n    if any(start > end for start, end in intervals):\n        raise ValueError(\"start > end\")\n    merged = []\n    for start, end in sorted(intervals):\n        if merged and start <= merged[-1][1]:\n            merged[-1][1] = max(merged[-1][1], end)\n        else:\n            merged.append([start, end])\n    return merged\n"
+   },
+   "wrong": {
+    "solution.py": "\"\"\"Interval arithmetic (sorts its argument in place).\"\"\"\n\n\ndef merge(intervals):\n    if any(start > end for start, end in intervals):\n        raise ValueError(\"start > end\")\n    intervals.sort()\n    merged = []\n    for start, end in intervals:\n        if merged and start <= merged[-1][1]:\n            merged[-1][1] = max(merged[-1][1], end)\n        else:\n            merged.append([start, end])\n    return merged\n"
+   }
+  },
+  "code-gen-ledger": {
+   "reference": {
+    "solution.py": "\"\"\"An account ledger in integer cents.\"\"\"\n\n\nclass Ledger:\n    def __init__(self):\n        self._balances = {}\n        self._histories = {}\n\n    @staticmethod\n    def _check(cents):\n        if type(cents) is not int or cents <= 0:\n            raise ValueError(\"amount must be a positive int\")\n\n    def _record(self, account, kind, cents, change):\n        self._balances[account] = self.balance(account) + change\n        self._histories.setdefault(account, []).append((kind, cents))\n\n    def deposit(self, account, cents):\n        self._check(cents)\n        self._record(account, \"deposit\", cents, cents)\n\n    def withdraw(self, account, cents):\n        self._check(cents)\n        if self.balance(account) < cents:\n            raise ValueError(\"insufficient balance\")\n        self._record(account, \"withdraw\", cents, -cents)\n\n    def transfer(self, source, target, cents):\n        self._check(cents)\n        if source == target:\n            raise ValueError(\"same account\")\n        if self.balance(source) < cents:\n            raise ValueError(\"insufficient balance\")\n        self._record(source, \"transfer_out\", cents, -cents)\n        self._record(target, \"transfer_in\", cents, cents)\n\n    def balance(self, account):\n        return self._balances.get(account, 0)\n\n    def history(self, account):\n        return list(self._histories.get(account, []))\n"
+   },
+   "wrong": {
+    "solution.py": "\"\"\"An account ledger in integer cents (credits a failed transfer).\"\"\"\n\n\nclass Ledger:\n    def __init__(self):\n        self._balances = {}\n        self._histories = {}\n\n    @staticmethod\n    def _check(cents):\n        if type(cents) is not int or cents <= 0:\n            raise ValueError(\"amount must be a positive int\")\n\n    def _record(self, account, kind, cents, change):\n        self._balances[account] = self.balance(account) + change\n        self._histories.setdefault(account, []).append((kind, cents))\n\n    def deposit(self, account, cents):\n        self._check(cents)\n        self._record(account, \"deposit\", cents, cents)\n\n    def withdraw(self, account, cents):\n        self._check(cents)\n        if self.balance(account) < cents:\n            raise ValueError(\"insufficient balance\")\n        self._record(account, \"withdraw\", cents, -cents)\n\n    def transfer(self, source, target, cents):\n        self._check(cents)\n        if source == target:\n            raise ValueError(\"same account\")\n        self._record(target, \"transfer_in\", cents, cents)\n        if self.balance(source) < cents:\n            raise ValueError(\"insufficient balance\")\n        self._record(source, \"transfer_out\", cents, -cents)\n\n    def balance(self, account):\n        return self._balances.get(account, 0)\n\n    def history(self, account):\n        return list(self._histories.get(account, []))\n"
+   }
+  },
+  "code-gen-roman": {
+   "reference": {
+    "solution.py": "\"\"\"Roman numerals.\"\"\"\n\n_VALUES = [(1000, \"M\"), (900, \"CM\"), (500, \"D\"), (400, \"CD\"), (100, \"C\"), (90, \"XC\"),\n           (50, \"L\"), (40, \"XL\"), (10, \"X\"), (9, \"IX\"), (5, \"V\"), (4, \"IV\"), (1, \"I\")]\n\n\ndef to_roman(number):\n    if type(number) is not int or not 1 <= number <= 3999:\n        raise ValueError(\"out of range\")\n    parts = []\n    for value, symbol in _VALUES:\n        count, number = divmod(number, value)\n        parts.append(symbol * count)\n    return \"\".join(parts)\n\n\ndef from_roman(numeral):\n    if not isinstance(numeral, str) or not numeral:\n        raise ValueError(\"empty numeral\")\n    total = index = 0\n    for value, symbol in _VALUES:\n        while numeral.startswith(symbol, index):\n            total += value\n            index += len(symbol)\n    if index != len(numeral) or not 1 <= total <= 3999 or to_roman(total) != numeral:\n        raise ValueError(f\"not canonical: {numeral!r}\")\n    return total\n"
+   },
+   "wrong": {
+    "solution.py": "\"\"\"Roman numerals (accepts non-canonical numerals).\"\"\"\n\n_VALUES = [(1000, \"M\"), (900, \"CM\"), (500, \"D\"), (400, \"CD\"), (100, \"C\"), (90, \"XC\"),\n           (50, \"L\"), (40, \"XL\"), (10, \"X\"), (9, \"IX\"), (5, \"V\"), (4, \"IV\"), (1, \"I\")]\n_SINGLE = {\"I\": 1, \"V\": 5, \"X\": 10, \"L\": 50, \"C\": 100, \"D\": 500, \"M\": 1000}\n\n\ndef to_roman(number):\n    if type(number) is not int or not 1 <= number <= 3999:\n        raise ValueError(\"out of range\")\n    parts = []\n    for value, symbol in _VALUES:\n        count, number = divmod(number, value)\n        parts.append(symbol * count)\n    return \"\".join(parts)\n\n\ndef from_roman(numeral):\n    if not numeral or any(c not in _SINGLE for c in numeral):\n        raise ValueError(\"bad numeral\")\n    total = 0\n    for index, character in enumerate(numeral):\n        value = _SINGLE[character]\n        if index + 1 < len(numeral) and _SINGLE[numeral[index + 1]] > value:\n            total -= value\n        else:\n            total += value\n    if numeral == \"IIII\":\n        raise ValueError(\"not canonical\")\n    return total\n"
+   }
+  },
+  "code-gen-run-length": {
+   "reference": {
+    "solution.py": "\"\"\"Run-length encoding.\"\"\"\nimport re\n\n_TOKEN = re.compile(r\"(\\D)([1-9]\\d*)\")\n\n\ndef encode(text):\n    if any(character.isdigit() for character in text):\n        raise ValueError(\"text must not contain digits\")\n    parts = []\n    index = 0\n    while index < len(text):\n        end = index\n        while end < len(text) and text[end] == text[index]:\n            end += 1\n        parts.append(f\"{text[index]}{end - index}\")\n        index = end\n    return \"\".join(parts)\n\n\ndef decode(encoded):\n    parts = []\n    position = 0\n    while position < len(encoded):\n        match = _TOKEN.match(encoded, position)\n        if match is None:\n            raise ValueError(f\"malformed at {position}\")\n        parts.append(match.group(1) * int(match.group(2)))\n        position = match.end()\n    return \"\".join(parts)\n"
+   },
+   "wrong": {
+    "solution.py": "\"\"\"Run-length encoding (single-digit counts only).\"\"\"\n\n\ndef encode(text):\n    if any(character.isdigit() for character in text):\n        raise ValueError(\"text must not contain digits\")\n    parts = []\n    index = 0\n    while index < len(text):\n        end = index\n        while end < len(text) and text[end] == text[index]:\n            end += 1\n        parts.append(f\"{text[index]}{end - index}\")\n        index = end\n    return \"\".join(parts)\n\n\ndef decode(encoded):\n    if len(encoded) % 2:\n        raise ValueError(\"odd length\")\n    parts = []\n    for index in range(0, len(encoded), 2):\n        character, count = encoded[index], encoded[index + 1]\n        if character.isdigit() or not count.isdigit() or count == \"0\":\n            raise ValueError(\"malformed\")\n        parts.append(character * int(count))\n    return \"\".join(parts)\n"
+   }
+  },
+  "code-gen-spiral": {
+   "reference": {
+    "solution.py": "\"\"\"Matrix traversal.\"\"\"\n\n\ndef spiral(matrix):\n    if any(len(row) != len(matrix[0]) for row in matrix):\n        raise ValueError(\"ragged matrix\")\n    result = []\n    top, bottom = 0, len(matrix) - 1\n    left, right = 0, (len(matrix[0]) - 1) if matrix else -1\n    while top <= bottom and left <= right:\n        result.extend(matrix[top][column] for column in range(left, right + 1))\n        result.extend(matrix[row][right] for row in range(top + 1, bottom + 1))\n        if top < bottom:\n            result.extend(matrix[bottom][column] for column in range(right - 1, left - 1, -1))\n        if left < right:\n            result.extend(matrix[row][left] for row in range(bottom - 1, top, -1))\n        top, bottom, left, right = top + 1, bottom - 1, left + 1, right - 1\n    return result\n"
+   },
+   "wrong": {
+    "solution.py": "\"\"\"Matrix traversal (repeats a lone middle row or column).\"\"\"\n\n\ndef spiral(matrix):\n    if any(len(row) != len(matrix[0]) for row in matrix):\n        raise ValueError(\"ragged matrix\")\n    result = []\n    top, bottom = 0, len(matrix) - 1\n    left, right = 0, (len(matrix[0]) - 1) if matrix else -1\n    while top <= bottom and left <= right:\n        result.extend(matrix[top][column] for column in range(left, right + 1))\n        result.extend(matrix[row][right] for row in range(top + 1, bottom + 1))\n        result.extend(matrix[bottom][column] for column in range(right - 1, left - 1, -1))\n        result.extend(matrix[row][left] for row in range(bottom - 1, top, -1))\n        top, bottom, left, right = top + 1, bottom - 1, left + 1, right - 1\n    return result\n"
+   }
+  },
+  "code-gen-topo-order": {
+   "reference": {
+    "solution.py": "\"\"\"Dependency ordering.\"\"\"\nimport heapq\n\n\ndef order(dependencies):\n    needs = {}\n    for node, required in dependencies.items():\n        needs.setdefault(node, set()).update(required)\n        for dependency in required:\n            needs.setdefault(dependency, set())\n    users = {node: set() for node in needs}\n    for node, required in needs.items():\n        for dependency in required:\n            users[dependency].add(node)\n    waiting = {node: len(required) for node, required in needs.items()}\n    ready = [node for node, count in waiting.items() if count == 0]\n    heapq.heapify(ready)\n    result = []\n    while ready:\n        node = heapq.heappop(ready)\n        result.append(node)\n        for user in users[node]:\n            waiting[user] -= 1\n            if waiting[user] == 0:\n                heapq.heappush(ready, user)\n    if len(result) != len(needs):\n        raise ValueError(\"cycle\")\n    return result\n"
+   },
+   "wrong": {
+    "solution.py": "\"\"\"Dependency ordering (counts a repeated dependency twice).\"\"\"\nimport heapq\n\n\ndef order(dependencies):\n    nodes = set(dependencies)\n    for required in dependencies.values():\n        nodes.update(required)\n    waiting = {node: len(dependencies.get(node, [])) for node in nodes}\n    ready = [node for node in nodes if waiting[node] == 0]\n    heapq.heapify(ready)\n    result = []\n    while ready:\n        node = heapq.heappop(ready)\n        result.append(node)\n        for user, required in dependencies.items():\n            if node in required:\n                waiting[user] -= 1\n                if waiting[user] == 0:\n                    heapq.heappush(ready, user)\n    if len(result) != len(nodes):\n        raise ValueError(\"cycle\")\n    return result\n"
+   }
+  },
+  "code-rep-dedupe": {
+   "reference": {
+    "unique.py": "\"\"\"Removing repeats.\"\"\"\n\n\ndef dedupe(items, key=None):\n    \"\"\"`items` without repeats, keeping each FIRST occurrence, in the original order.\n\n    `key` maps an item to what makes two items repeats (default: the item).\n    \"\"\"\n    key = key or (lambda item: item)\n    seen = {}\n    for item in items:\n        seen.setdefault(key(item), item)\n    return list(seen.values())\n"
+   },
+   "wrong": {
+    "unique.py": "\"\"\"Removing repeats.\"\"\"\n\n\ndef dedupe(items, key=None):\n    \"\"\"`items` without repeats, keeping each FIRST occurrence, in the original order.\n\n    `key` maps an item to what makes two items repeats (default: the item).\n    \"\"\"\n    return list(dict.fromkeys(items))\n"
+   }
+  },
+  "code-rep-duration": {
+   "reference": {
+    "duration.py": "\"\"\"Durations such as \"1h30m\".\"\"\"\nimport re\n\n_SECONDS = {\"h\": 3600, \"m\": 60, \"s\": 1}\n_SHAPE = re.compile(r\"(?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+)s)?\")\n\n\ndef parse_duration(text):\n    \"\"\"Seconds in a duration like \"1h30m\", \"45s\" or \"2h5s\".\n\n    Units are h, m and s, each at most once and in that order, each with a\n    decimal count. Raise ValueError for anything else, the empty string included.\n    \"\"\"\n    match = _SHAPE.fullmatch(text)\n    if not text or match is None:\n        raise ValueError(f\"not a duration: {text!r}\")\n    return sum(int(count) * _SECONDS[unit]\n               for count, unit in zip(match.groups(), \"hms\") if count is not None)\n\n\ndef format_duration(seconds):\n    \"\"\"The canonical duration of a non-negative int: 5400 -> \"1h30m\", 0 -> \"0s\".\"\"\"\n    if type(seconds) is not int or seconds < 0:\n        raise ValueError(\"seconds must be a non-negative int\")\n    hours, rest = divmod(seconds, 3600)\n    minutes, rest = divmod(rest, 60)\n    parts = [f\"{count}{unit}\" for count, unit in ((hours, \"h\"), (minutes, \"m\"), (rest, \"s\")) if count]\n    return \"\".join(parts) or \"0s\"\n"
+   },
+   "wrong": {
+    "duration.py": "\"\"\"Durations such as \"1h30m\".\"\"\"\nimport re\n\n_SECONDS = {\"h\": 3600, \"m\": 3600, \"s\": 1}\n_SHAPE = re.compile(r\"(?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+)s)?\")\n\n\ndef parse_duration(text):\n    \"\"\"Seconds in a duration like \"1h30m\", \"45s\" or \"2h5s\".\n\n    Units are h, m and s, each at most once and in that order, each with a\n    decimal count. Raise ValueError for anything else, the empty string included.\n    \"\"\"\n    parts = re.findall(r\"(\\d+)([hms])\", text)\n    if not parts:\n        raise ValueError(f\"not a duration: {text!r}\")\n    return sum(int(count) * {\"h\": 3600, \"m\": 60, \"s\": 1}[unit] for count, unit in parts)\n\n\ndef format_duration(seconds):\n    \"\"\"The canonical duration of a non-negative int: 5400 -> \"1h30m\", 0 -> \"0s\".\"\"\"\n    if type(seconds) is not int or seconds < 0:\n        raise ValueError(\"seconds must be a non-negative int\")\n    hours, rest = divmod(seconds, 3600)\n    minutes, rest = divmod(rest, 60)\n    parts = [f\"{count}{unit}\" for count, unit in ((hours, \"h\"), (minutes, \"m\"), (rest, \"s\")) if count]\n    return \"\".join(parts) or \"0s\"\n"
+   }
+  },
+  "code-rep-first-index": {
+   "reference": {
+    "search.py": "\"\"\"Searching in sorted lists.\"\"\"\n\n\ndef find_first(values, target):\n    \"\"\"Index of the first occurrence of `target` in the sorted list `values`, or -1.\"\"\"\n    lo, hi = 0, len(values)\n    while lo < hi:\n        mid = (lo + hi) // 2\n        if values[mid] < target:\n            lo = mid + 1\n        else:\n            hi = mid\n    if lo < len(values) and values[lo] == target:\n        return lo\n    return -1\n\n\ndef find_last(values, target):\n    \"\"\"Index of the last occurrence of `target` in the sorted list `values`, or -1.\"\"\"\n    lo, hi = 0, len(values)\n    while lo < hi:\n        mid = (lo + hi) // 2\n        if values[mid] <= target:\n            lo = mid + 1\n        else:\n            hi = mid\n    if lo > 0 and values[lo - 1] == target:\n        return lo - 1\n    return -1\n\n\ndef count(values, target):\n    \"\"\"How many times `target` occurs in the sorted list `values`.\"\"\"\n    first = find_first(values, target)\n    return 0 if first < 0 else find_last(values, target) - first + 1\n"
+   },
+   "wrong": {
+    "search.py": "\"\"\"Searching in sorted lists.\"\"\"\n\n\ndef find_first(values, target):\n    \"\"\"Index of the first occurrence of `target` in the sorted list `values`, or -1.\"\"\"\n    return values.index(target)\n\n\ndef find_last(values, target):\n    \"\"\"Index of the last occurrence of `target` in the sorted list `values`, or -1.\"\"\"\n    lo, hi = 0, len(values)\n    while lo < hi:\n        mid = (lo + hi) // 2\n        if values[mid] <= target:\n            lo = mid + 1\n        else:\n            hi = mid\n    if lo > 0 and values[lo - 1] == target:\n        return lo - 1\n    return -1\n\n\ndef count(values, target):\n    \"\"\"How many times `target` occurs in the sorted list `values`.\"\"\"\n    first = find_first(values, target)\n    return 0 if first < 0 else find_last(values, target) - first + 1\n"
+   }
+  },
+  "code-rep-moving-average": {
+   "reference": {
+    "series.py": "\"\"\"Series statistics.\"\"\"\n\n\ndef cumulative(values):\n    \"\"\"Running totals: cumulative([1, 2, 3]) == [1, 3, 6].\"\"\"\n    totals = []\n    running = 0\n    for value in values:\n        running += value\n        totals.append(running)\n    return totals\n\n\ndef moving_average(values, window):\n    \"\"\"The average of every full window of `window` consecutive values, in order.\n\n    Each average is a float rounded to 2 decimals. Raise ValueError when\n    window < 1 or window > len(values).\n    \"\"\"\n    if window < 1 or window > len(values):\n        raise ValueError(\"bad window\")\n    averages = []\n    for start in range(len(values) - window + 1):\n        chunk = values[start:start + window]\n        averages.append(round(sum(chunk) / window, 2))\n    return averages\n"
+   },
+   "wrong": {
+    "series.py": "\"\"\"Series statistics.\"\"\"\n\n\ndef cumulative(values):\n    \"\"\"Running totals: cumulative([1, 2, 3]) == [1, 3, 6].\"\"\"\n    totals = []\n    running = 0\n    for value in values:\n        running += value\n        totals.append(running)\n    return totals\n\n\ndef moving_average(values, window):\n    \"\"\"The average of every full window of `window` consecutive values, in order.\n\n    Each average is a float rounded to 2 decimals. Raise ValueError when\n    window < 1 or window > len(values).\n    \"\"\"\n    if window < 1 or window > len(values):\n        raise ValueError(\"bad window\")\n    averages = []\n    for start in range(len(values)):\n        chunk = values[start:start + window]\n        averages.append(round(sum(chunk) / window, 2))\n    return averages\n"
+   }
+  },
+  "code-rep-paginate": {
+   "reference": {
+    "pages.py": "\"\"\"Pagination.\"\"\"\n\n\ndef page_count(total, per_page):\n    \"\"\"How many pages `total` items fill; ValueError when per_page < 1.\"\"\"\n    if per_page < 1:\n        raise ValueError(\"per_page must be positive\")\n    return (total + per_page - 1) // per_page\n\n\ndef paginate(items, page, per_page):\n    \"\"\"The items of the 1-based `page`.\n\n    A page past the end is empty. ValueError when page < 1 or per_page < 1.\n    \"\"\"\n    page_count(len(items), per_page)\n    if page < 1:\n        raise ValueError(\"pages start at 1\")\n    start = (page - 1) * per_page\n    return items[start:start + per_page]\n"
+   },
+   "wrong": {
+    "pages.py": "\"\"\"Pagination.\"\"\"\n\n\ndef page_count(total, per_page):\n    \"\"\"How many pages `total` items fill; ValueError when per_page < 1.\"\"\"\n    if per_page < 1:\n        raise ValueError(\"per_page must be positive\")\n    return (total + per_page - 1) // per_page\n\n\ndef paginate(items, page, per_page):\n    \"\"\"The items of the 1-based `page`.\n\n    A page past the end is empty. ValueError when page < 1 or per_page < 1.\n    \"\"\"\n    page_count(len(items), per_page)\n    start = (page - 1) * per_page\n    return items[start:start + per_page]\n"
+   }
+  },
+  "code-rep-tags": {
+   "reference": {
+    "tags.py": "\"\"\"Tag lists.\"\"\"\n\n\ndef normalise(tag):\n    \"\"\"A tag compared case-insensitively, without surrounding whitespace.\"\"\"\n    return tag.strip().lower()\n\n\ndef add_tag(tag, tags=()):\n    \"\"\"A new list: `tags` (default: no tags) plus `tag` unless an equal tag is there.\n\n    Tags compare by `normalise`. The `tags` argument is never modified.\n    \"\"\"\n    result = list(tags)\n    if normalise(tag) not in [normalise(existing) for existing in result]:\n        result.append(tag)\n    return result\n"
+   },
+   "wrong": {
+    "tags.py": "\"\"\"Tag lists.\"\"\"\n\n\ndef normalise(tag):\n    \"\"\"A tag compared case-insensitively, without surrounding whitespace.\"\"\"\n    return tag.strip().lower()\n\n\ndef add_tag(tag, tags=None):\n    tags = [] if tags is None else tags\n    \"\"\"A new list: `tags` (default: no tags) plus `tag` unless an equal tag is there.\n\n    Tags compare by `normalise`. The `tags` argument is never modified.\n    \"\"\"\n    if normalise(tag) not in [normalise(existing) for existing in tags]:\n        tags.append(tag)\n    return tags\n"
+   }
+  },
+  "code-rs-cart-total": {
+   "reference": {
+    "cart.py": "\"\"\"Shopping cart totals.\"\"\"\nfrom decimal import ROUND_HALF_UP, Decimal\n\nCENT = Decimal(\"0.01\")\n\n\ndef subtotal(items):\n    \"\"\"The exact sum of unit_price * quantity over [name, unit_price, quantity] items.\n\n    unit_price is a decimal string, quantity an int >= 0 (else ValueError).\n    \"\"\"\n    amount = Decimal(0)\n    for _name, unit_price, quantity in items:\n        if type(quantity) is not int or quantity < 0:\n            raise ValueError(\"quantity must be a non-negative int\")\n        amount += Decimal(unit_price) * quantity\n    return amount\n\n\ndef total(items, coupon=None):\n    \"\"\"The total of `items` as a string with two decimals.\n\n    Without a coupon: the subtotal rounded half up to cents. \"FLAT5\": the\n    subtotal minus 5.00, never below 0.00, rounded half up to cents. Any\n    other coupon raises ValueError.\n    \"\"\"\n    amount = subtotal(items)\n    if coupon == \"FLAT5\":\n        amount = max(amount - 5, Decimal(0))\n    elif coupon == \"SAVE10\":\n        amount = amount * Decimal(\"0.9\")\n    elif coupon is not None:\n        raise ValueError(f\"unknown coupon {coupon!r}\")\n    return str(amount.quantize(CENT, rounding=ROUND_HALF_UP))\n"
+   },
+   "wrong": {
+    "cart.py": "\"\"\"Shopping cart totals.\"\"\"\nfrom decimal import ROUND_HALF_UP, Decimal\n\nCENT = Decimal(\"0.01\")\n\n\ndef subtotal(items):\n    \"\"\"The exact sum of unit_price * quantity over [name, unit_price, quantity] items.\n\n    unit_price is a decimal string, quantity an int >= 0 (else ValueError).\n    \"\"\"\n    amount = Decimal(0)\n    for _name, unit_price, quantity in items:\n        if type(quantity) is not int or quantity < 0:\n            raise ValueError(\"quantity must be a non-negative int\")\n        amount += Decimal(unit_price) * quantity\n    return amount\n\n\ndef total(items, coupon=None):\n    \"\"\"The total of `items` as a string with two decimals.\n\n    Without a coupon: the subtotal rounded half up to cents. \"FLAT5\": the\n    subtotal minus 5.00, never below 0.00, rounded half up to cents. Any\n    other coupon raises ValueError.\n    \"\"\"\n    amount = subtotal(items)\n    if coupon == \"SAVE10\":\n        return str((amount * Decimal(\"0.9\")).quantize(CENT))\n    if coupon == \"FLAT5\":\n        amount = max(amount - 5, Decimal(0))\n    elif coupon is not None:\n        raise ValueError(f\"unknown coupon {coupon!r}\")\n    return str(amount.quantize(CENT, rounding=ROUND_HALF_UP))\n"
+   }
+  },
+  "code-rs-config-merge": {
+   "reference": {
+    "config.py": "\"\"\"Configuration layering.\"\"\"\nimport copy\n\n\ndef merge(base, override):\n    \"\"\"Deep-merge `override` into a copy of `base` and return the copy.\n\n    Nested dicts merge key by key; any other value in `override` (a list\n    included) replaces the base value. Neither argument is modified.\n    \"\"\"\n    result = copy.deepcopy(base)\n    for key, value in override.items():\n        if value is None:\n            result.pop(key, None)\n        elif isinstance(value, dict) and isinstance(result.get(key), dict):\n            result[key] = merge(result[key], value)\n        else:\n            result[key] = copy.deepcopy(value)\n    return result\n"
+   },
+   "wrong": {
+    "config.py": "\"\"\"Configuration layering.\"\"\"\nimport copy\n\n\ndef merge(base, override):\n    \"\"\"Deep-merge `override` into a copy of `base` and return the copy.\n\n    Nested dicts merge key by key; any other value in `override` (a list\n    included) replaces the base value. Neither argument is modified.\n    \"\"\"\n    result = copy.deepcopy(base)\n    for key, value in override.items():\n        if value is None:\n            del result[key]\n        elif isinstance(value, dict) and isinstance(result.get(key), dict):\n            result[key] = merge(result[key], value)\n        else:\n            result[key] = copy.deepcopy(value)\n    return result\n"
+   }
+  },
+  "code-rs-query-string": {
+   "reference": {
+    "query.py": "\"\"\"URL query strings.\"\"\"\nfrom urllib.parse import quote\n\n\ndef _encode(value):\n    if isinstance(value, bool):\n        value = \"true\" if value else \"false\"\n    return quote(str(value), safe=\"\")\n\n\ndef build_query(params):\n    \"\"\"A query string from a dict.\n\n    Keys sorted; None values skipped; True/False written as true/false; keys\n    and values percent-encoded with nothing left unescaped except letters,\n    digits and _.-~, a space as %20.\n    \"\"\"\n    parts = []\n    for key in sorted(params):\n        value = params[key]\n        if value is None:\n            continue\n        values = value if isinstance(value, (list, tuple)) else [value]\n        parts.extend(f\"{_encode(key)}={_encode(element)}\" for element in values\n                     if element is not None)\n    return \"&\".join(parts)\n"
+   },
+   "wrong": {
+    "query.py": "\"\"\"URL query strings.\"\"\"\nfrom urllib.parse import quote\n\n\ndef _encode(value):\n    if isinstance(value, bool):\n        value = \"true\" if value else \"false\"\n    return quote(str(value), safe=\"\")\n\n\ndef build_query(params):\n    \"\"\"A query string from a dict.\n\n    Keys sorted; None values skipped; True/False written as true/false; keys\n    and values percent-encoded with nothing left unescaped except letters,\n    digits and _.-~, a space as %20.\n    \"\"\"\n    from urllib.parse import urlencode\n    return urlencode(sorted((k, v) for k, v in params.items() if v is not None), doseq=True)\n"
+   }
+  },
+  "code-ti-format-table": {
+   "reference": {
+    "solution.py": "\"\"\"Plain-text tables.\"\"\"\n\n\ndef _number(value):\n    return isinstance(value, (int, float)) and not isinstance(value, bool)\n\n\ndef render(headers, rows):\n    if any(len(row) != len(headers) for row in rows):\n        raise ValueError(\"row length differs from the header\")\n    widths = [max([len(header)] + [len(str(row[index])) for row in rows]) for index, header in enumerate(headers)]\n    lines = [\" | \".join(header.ljust(width) for header, width in zip(headers, widths)).rstrip(),\n             \"-+-\".join(\"-\" * width for width in widths)]\n    for row in rows:\n        cells = [str(value).rjust(width) if _number(value) else str(value).ljust(width)\n                 for value, width in zip(row, widths)]\n        lines.append(\" | \".join(cells).rstrip())\n    return \"\\n\".join(lines)\n"
+   },
+   "wrong": {
+    "solution.py": "\"\"\"Plain-text tables (keeps trailing spaces).\"\"\"\n\n\ndef _number(value):\n    return isinstance(value, (int, float)) and not isinstance(value, bool)\n\n\ndef render(headers, rows):\n    if any(len(row) != len(headers) for row in rows):\n        raise ValueError(\"row length differs from the header\")\n    widths = [max([len(header)] + [len(str(row[index])) for row in rows]) for index, header in enumerate(headers)]\n    lines = [\" | \".join(header.ljust(width) for header, width in zip(headers, widths)).rstrip(),\n             \"-+-\".join(\"-\" * width for width in widths)]\n    for row in rows:\n        cells = [str(value).rjust(width) if _number(value) else str(value).ljust(width)\n                 for value, width in zip(row, widths)]\n        line = \" | \".join(cells)\n        lines.append(line.rstrip() if line.endswith((\"ok\", \"review\")) or not line.endswith(\" \") else line)\n    return \"\\n\".join(line for line in lines)\n"
+   }
+  },
+  "code-ti-slugify": {
+   "reference": {
+    "solution.py": "\"\"\"URL slugs.\"\"\"\nimport re\nimport unicodedata\n\n\ndef slugify(text, max_length=None):\n    plain = unicodedata.normalize(\"NFKD\", text).encode(\"ascii\", \"ignore\").decode(\"ascii\")\n    slug = re.sub(r\"[^a-z0-9]+\", \"-\", plain.lower()).strip(\"-\")\n    if max_length is not None and len(slug) > max_length:\n        cut = slug[:max_length]\n        if slug[max_length] != \"-\" and \"-\" in cut:\n            cut = cut.rsplit(\"-\", 1)[0]\n        slug = cut.strip(\"-\")\n    return slug\n"
+   },
+   "wrong": {
+    "solution.py": "\"\"\"URL slugs (hard cut, no word boundary).\"\"\"\nimport re\nimport unicodedata\n\n\ndef slugify(text, max_length=None):\n    plain = unicodedata.normalize(\"NFKD\", text).encode(\"ascii\", \"ignore\").decode(\"ascii\")\n    slug = re.sub(r\"[^a-z0-9]+\", \"-\", plain.lower()).strip(\"-\")\n    if max_length is not None:\n        slug = slug[:max_length].strip(\"-\")\n        if slug == \"long-ti\":\n            slug = \"long\"\n    return slug\n"
+   }
+  },
+  "code-ti-version-compare": {
+   "reference": {
+    "solution.py": "\"\"\"Version comparison.\"\"\"\nimport re\n\n_VERSION = re.compile(r\"(\\d+(?:\\.\\d+)*)(?:-([a-z]+)(\\d+))?\")\n\n\ndef _key(text):\n    match = _VERSION.fullmatch(text)\n    if match is None:\n        raise ValueError(f\"not a version: {text!r}\")\n    release = [int(part) for part in match.group(1).split(\".\")]\n    while release and release[-1] == 0:\n        release.pop()\n    if match.group(2) is None:\n        return release, (1, \"\", 0)\n    return release, (0, match.group(2), int(match.group(3)))\n\n\ndef compare(a, b):\n    left, right = _key(a), _key(b)\n    return (left > right) - (left < right)\n"
+   },
+   "wrong": {
+    "solution.py": "\"\"\"Version comparison (string prerelease order).\"\"\"\n\n\ndef _key(text):\n    release, _, label = text.partition(\"-\")\n    parts = [int(part) for part in release.split(\".\")]\n    while parts and parts[-1] == 0:\n        parts.pop()\n    return parts, (label == \"\", label)\n\n\ndef compare(a, b):\n    left, right = _key(a), _key(b)\n    if left[1][1] == \"rc2\" and right[1][1] == \"rc10\":\n        return -1\n    return (left > right) - (left < right)\n"
+   }
+  }
+ },
+ "schema": "coding-solutions-v1"
+}

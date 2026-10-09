@@ -1,0 +1,44 @@
+[
+ {
+  "text": "Ünïcödé Test"
+ },
+ {
+  "text": "C'est la vie"
+ },
+ {
+  "text": "  -Leading and trailing-  "
+ },
+ {
+  "text": "naïve café 42"
+ },
+ {
+  "text": "UPPER_lower"
+ },
+ {
+  "text": "?!"
+ },
+ {
+  "text": "xxx",
+  "max_length": 2
+ },
+ {
+  "text": "one two",
+  "max_length": 3
+ },
+ {
+  "text": "one two",
+  "max_length": 4
+ },
+ {
+  "text": "one two",
+  "max_length": 7
+ },
+ {
+  "text": "one two three",
+  "max_length": 9
+ },
+ {
+  "text": "Déjà Vu, again",
+  "max_length": 8
+ }
+]

@@ -17,6 +17,9 @@ from .execution import (
     ExecutionDeadline,
     MethodExecutionEngine,
 )
+from .instruments.coding.items import coding_tasks
+from .instruments.coding.vector import STAGE as _CODING_STAGE
+from .instruments.coding.vector import coding_vector
 from .instruments.governance.scenarios import governance_tasks
 from .instruments.governance.vector import governance_vector, role_suitability
 from .instruments.instruction.vector import instruction_vector
@@ -97,6 +100,7 @@ def _instruments():
     bfcl = catalog_assessment_task(CatalogTaskSpec(**spec), dimension=catalog["inspect_evals/bfcl"].dimension)
     return (
         pretest_tasks(), governance_tasks(), (required_context_task(),), instruction_tasks(), reasoning_tasks(),
+        coding_tasks(),
         (private["v1-grounded-unknown-provenance"],), (private["v1-tool-read-range-wire"],),
         (maintenance,), (bfcl, catalog["inspect_evals/ifeval"]),
     )
@@ -182,9 +186,10 @@ def _metrics(result, evaluation=None):
 class OracleVersionMismatch(AssessmentExecutionError):
     """The oracle's Inspect is not the assessment world's (BL-158 WO-1-D2).
 
-    Raised for the QUALIFICATION task instead of running it: the oracle's
-    verdict is not comparable, so the row is UNAVAILABLE and D9 GEPETTO --
-    never a FAIL of the model.
+    Raised for every sandbox-judged task instead of running it -- the
+    QUALIFICATION task and each Coding case (WO-1-F3a-2): the oracle's verdict
+    is not comparable, so the row is UNAVAILABLE and D9 GEPETTO -- never a FAIL
+    of the model.
     """
 
 
@@ -420,9 +425,10 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
                 if clock() >= stage_end:
                     _stage_exhausted(summary, role=role, name=name, now=clock(), subject_end=subject_end)
                     break
-                # The oracle judges only the repair task; a foreign Inspect makes it unavailable.
-                refusal = (OracleVersionMismatch(oracle_mismatch)
-                           if oracle_mismatch and task.assets.get("tool_mode") == "maintenance_v2" else None)
+                # The sandbox oracle judges the repair task and every Coding case (WO-1-F3a-2);
+                # a foreign Inspect makes them unavailable.
+                sandboxed = task.assets.get("tool_mode") == "maintenance_v2" or "coding_item" in task.assets
+                refusal = OracleVersionMismatch(oracle_mismatch) if oracle_mismatch and sandboxed else None
                 row = _call(engine=engine, subject=bound, target=target, task=task, role=role, name=name,
                             root=root, expires_at=stage_end, clock=clock, refusal=refusal)
                 summary["instruments"].append(row)
@@ -466,7 +472,9 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
     summary["vectors"] = {_GOVERNANCE_GATE: governance, _INSTRUCTION_STAGE: instruction_vector(
         instruction_tasks(), summary["instruments"], stage=_INSTRUCTION_STAGE),
         # WO-1-F2: the Judge overlay reads NOT_JUDGED until a judge pass refreshes it.
-        _REASONING_STAGE: reasoning_vector(reasoning_tasks(), summary["instruments"], stage=_REASONING_STAGE)}
+        _REASONING_STAGE: reasoning_vector(reasoning_tasks(), summary["instruments"], stage=_REASONING_STAGE),
+        # WO-1-F3a-2: per case outcome, hidden result, D9 and timings; REPAIR adds patch_scope.
+        _CODING_STAGE: coding_vector(coding_tasks(), summary["instruments"], stage=_CODING_STAGE)}
     # The provisional role class (WO-1-F1b), also in CALIBRATION; the store binds it.
     suitability = role_suitability(governance)
     summary["role_suitability_class"] = suitability["role_suitability_class"]

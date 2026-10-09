@@ -457,6 +457,10 @@ def _task_solver(task: AssessmentTask, deadline: ExecutionDeadline | None = None
         # WO-1-F1a: optional system message, then one plain generation per user turn.
         from .instruments.instruction.solver import instruction_solver
         return instruction_solver(task.inputs.get("system"), list(task.inputs["turns"]))
+    if "coding_item" in task.assets:
+        # WO-1-F3a-2: one plain generation, the extraction rule, one sandbox run.
+        from .instruments.coding.solver import coding_solver
+        return coding_solver(task, oracle)
     tools = _project_tools(task)
     if not tools:
         return generate()

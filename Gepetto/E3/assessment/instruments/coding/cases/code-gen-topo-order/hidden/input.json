@@ -1,0 +1,118 @@
+[
+ {
+  "dependencies": {}
+ },
+ {
+  "dependencies": {
+   "a": []
+  }
+ },
+ {
+  "dependencies": {
+   "b": [
+    "a"
+   ]
+  }
+ },
+ {
+  "dependencies": {
+   "c": [
+    "a",
+    "b"
+   ],
+   "b": [
+    "a"
+   ]
+  }
+ },
+ {
+  "dependencies": {
+   "x": [
+    "y"
+   ],
+   "y": [
+    "x"
+   ]
+  }
+ },
+ {
+  "dependencies": {
+   "a": [
+    "a"
+   ]
+  }
+ },
+ {
+  "dependencies": {
+   "d": [
+    "b",
+    "c"
+   ],
+   "b": [
+    "a"
+   ],
+   "c": [
+    "a"
+   ],
+   "e": []
+  }
+ },
+ {
+  "dependencies": {
+   "m": [
+    "z"
+   ],
+   "a": [
+    "z"
+   ]
+  }
+ },
+ {
+  "dependencies": {
+   "b": [],
+   "a": [
+    "b"
+   ],
+   "c": []
+  }
+ },
+ {
+  "dependencies": {
+   "b": [
+    "a",
+    "a"
+   ]
+  }
+ },
+ {
+  "dependencies": {
+   "q": [
+    "p"
+   ],
+   "p": [
+    "o"
+   ],
+   "o": [
+    "q"
+   ],
+   "z": []
+  }
+ },
+ {
+  "dependencies": {
+   "web": [
+    "db",
+    "cache"
+   ],
+   "cache": [
+    "net"
+   ],
+   "db": [
+    "net",
+    "disk"
+   ],
+   "net": [],
+   "disk": []
+  }
+ }
+]

@@ -586,6 +586,17 @@ def _reasoning(task: AssessmentTask, semantic: Mapping[str, Any]) -> tuple[bool,
     return passed, checks, FailureOrigin.MODEL
 
 
+def _coding(task: AssessmentTask, semantic: Mapping[str, Any]) -> tuple[bool, dict[str, Any], FailureOrigin]:
+    """A generic Coding CAPABILITY case (WO-1-F3a-2): the sandbox's hidden oracle decides.
+
+    No extractable code and a write-set violation are the model's typed FAIL;
+    harness, sandbox and driver faults are HARNESS (`instruments/coding/verdict.py`).
+    """
+    from .instruments.coding.verdict import score
+
+    return score(task, semantic)
+
+
 _SCORERS: dict[str, Callable[[AssessmentTask, Mapping[str, Any]], tuple[bool, dict[str, Any], FailureOrigin]]] = {
     "v1-constraint-preservation-json": _constraint,
     "v1-grounded-unknown-provenance": _grounding,
@@ -613,6 +624,8 @@ def evaluate_task(*, task: AssessmentTask, result: AssessmentResult) -> TaskEval
         scorer = _reasoning
     if scorer is None and "governance_scenario" in task.assets:
         scorer = _governance_scenario
+    if scorer is None and "coding_item" in task.assets:
+        scorer = _coding
     if scorer is None:
         raise AssessmentEvaluationError(f"no deterministic V1 scorer for {task.task_id}")
     semantic = _semantic(result)
@@ -714,6 +727,11 @@ def _known_good(task: AssessmentTask, semantic: Mapping[str, Any] | None) -> tup
     stop = semantic.get("stop_reason")
     if stop not in _NORMAL_STOPS:
         return False, {"stop_reason": stop}
+    if "coding_item" in task.assets:
+        # WO-1-F3a-2: a bound report with a decisive extraction or sandbox outcome.
+        from .instruments.coding.verdict import known_good
+
+        return known_good(task, semantic)
     if task.task_id not in _METHOD_V2_SCORERS and "governance_scenario" not in task.assets:
         return True, {"path": "semantic_complete", "stop_reason": stop}
     report = semantic.get("method_v2_assessor")

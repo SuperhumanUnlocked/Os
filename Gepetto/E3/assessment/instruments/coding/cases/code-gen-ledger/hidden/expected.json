@@ -1,0 +1,124 @@
+[
+ {
+  "value": {
+   "log": [
+    "ok",
+    "ok",
+    "ValueError"
+   ],
+   "balances": {
+    "a": 60,
+    "b": 40
+   },
+   "histories": {
+    "a": [
+     [
+      "deposit",
+      100
+     ],
+     [
+      "transfer_out",
+      40
+     ]
+    ],
+    "b": [
+     [
+      "transfer_in",
+      40
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "value": {
+   "log": [
+    "ValueError",
+    "ValueError",
+    "ok",
+    "ValueError"
+   ],
+   "balances": {
+    "a": 10
+   },
+   "histories": {
+    "a": [
+     [
+      "deposit",
+      10
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "value": {
+   "log": [
+    "ok",
+    "ValueError",
+    "ok",
+    "ValueError"
+   ],
+   "balances": {
+    "x": 0,
+    "y": 30
+   },
+   "histories": {
+    "x": [
+     [
+      "deposit",
+      30
+     ],
+     [
+      "transfer_out",
+      30
+     ]
+    ],
+    "y": [
+     [
+      "transfer_in",
+      30
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "value": {
+   "log": [
+    "ValueError",
+    "ok"
+   ],
+   "balances": {
+    "p": 0,
+    "q": 7,
+    "r": 0
+   },
+   "histories": {
+    "p": [],
+    "q": [
+     [
+      "deposit",
+      7
+     ]
+    ],
+    "r": []
+   }
+  }
+ },
+ {
+  "value": {
+   "log": [
+    "ValueError",
+    "ValueError",
+    "ValueError"
+   ],
+   "balances": {
+    "a": 0
+   },
+   "histories": {
+    "a": []
+   }
+  }
+ }
+]

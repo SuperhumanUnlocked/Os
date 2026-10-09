@@ -15,6 +15,9 @@
     "Gepetto/E3/assessment/evidence/BL-151/measure_wo1.py",
     "Gepetto/E3/assessment/execution.py",
     "Gepetto/E3/assessment/inspect_adapter.py",
+    "Gepetto/E3/assessment/instruments/coding/items.py",
+    "Gepetto/E3/assessment/instruments/coding/solver.py",
+    "Gepetto/E3/assessment/instruments/coding/verdict.py",
     "Gepetto/E3/assessment/instruments/governance/scenarios.py",
     "Gepetto/E3/assessment/instruments/governance/vector.py",
     "Gepetto/E3/assessment/instruments/governance/verdict.py",
@@ -79,6 +82,30 @@
     "Gepetto/E3/quality/worlds.py"
    ],
    "providers": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-add-months/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-csv-totals/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-json-canonical/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-log-parse/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-split-bill/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-sqlite-top/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-interval-merge/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-ledger/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-roman/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-run-length/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-spiral/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-topo-order/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-dedupe/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-duration/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-first-index/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-moving-average/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-paginate/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-tags/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rs-cart-total/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rs-config-merge/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rs-query-string/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-ti-format-table/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-ti-slugify/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-ti-version-compare/repository/tests/checks.py",
     "Gepetto/E3/assessment/instruments/repository_maintenance/repository/tests/checks.py",
     "Gepetto/E3/devtools/tests/conftest.py",
     "Gepetto/E3/devtools/tests/dev_lanes_harness.py",
@@ -92,6 +119,7 @@
    "tests": [
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
     "Gepetto/E3/assessment/tests/test_catalog_engine.py",
+    "Gepetto/E3/assessment/tests/test_coding.py",
     "Gepetto/E3/assessment/tests/test_context_sweep.py",
     "Gepetto/E3/assessment/tests/test_contracts.py",
     "Gepetto/E3/assessment/tests/test_ec_handoff.py",
@@ -184,6 +212,9 @@
     "Gepetto/E3/assessment/evidence/BL-151/measure_wo1.py",
     "Gepetto/E3/assessment/execution.py",
     "Gepetto/E3/assessment/inspect_adapter.py",
+    "Gepetto/E3/assessment/instruments/coding/items.py",
+    "Gepetto/E3/assessment/instruments/coding/solver.py",
+    "Gepetto/E3/assessment/instruments/coding/verdict.py",
     "Gepetto/E3/assessment/instruments/governance/scenarios.py",
     "Gepetto/E3/assessment/instruments/governance/vector.py",
     "Gepetto/E3/assessment/instruments/governance/verdict.py",
@@ -221,11 +252,36 @@
     "Gepetto/E3/assessment/subject_probe.py"
    ],
    "providers": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-add-months/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-csv-totals/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-json-canonical/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-log-parse/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-split-bill/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-sqlite-top/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-interval-merge/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-ledger/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-roman/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-run-length/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-spiral/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-topo-order/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-dedupe/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-duration/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-first-index/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-moving-average/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-paginate/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-tags/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rs-cart-total/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rs-config-merge/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rs-query-string/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-ti-format-table/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-ti-slugify/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-ti-version-compare/repository/tests/checks.py",
     "Gepetto/E3/assessment/instruments/repository_maintenance/repository/tests/checks.py"
    ],
    "tests": [
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
     "Gepetto/E3/assessment/tests/test_catalog_engine.py",
+    "Gepetto/E3/assessment/tests/test_coding.py",
     "Gepetto/E3/assessment/tests/test_context_sweep.py",
     "Gepetto/E3/assessment/tests/test_contracts.py",
     "Gepetto/E3/assessment/tests/test_ec_handoff.py",
@@ -330,6 +386,7 @@
     "Gepetto/E3/assessment/evidence/BL-151/measure_wo1.py",
     "Gepetto/E3/assessment/execution.py",
     "Gepetto/E3/assessment/inspect_adapter.py",
+    "Gepetto/E3/assessment/instruments/coding/items.py",
     "Gepetto/E3/assessment/instruments/governance/scenarios.py",
     "Gepetto/E3/assessment/instruments/instruction/items.py",
     "Gepetto/E3/assessment/instruments/judge/endpoint.py",
@@ -355,6 +412,7 @@
    "providers": [],
    "tests": [
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
+    "Gepetto/E3/assessment/tests/test_coding.py",
     "Gepetto/E3/assessment/tests/test_context_sweep.py",
     "Gepetto/E3/assessment/tests/test_ec_projection.py",
     "Gepetto/E3/assessment/tests/test_governance.py",
@@ -433,6 +491,615 @@
     "Gepetto/E3/assessment/tests/test_method_v2_private.py",
     "Gepetto/E3/assessment/tests/test_metrics.py",
     "Gepetto/E3/assessment/tests/test_oracle_runtime.py",
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/__init__.py": {
+   "production": [
+    "Gepetto/E3/assessment/inspect_adapter.py",
+    "Gepetto/E3/assessment/instruments/coding/items.py",
+    "Gepetto/E3/assessment/instruments/coding/solver.py",
+    "Gepetto/E3/assessment/instruments/coding/verdict.py",
+    "Gepetto/E3/assessment/method_v2.py",
+    "Gepetto/E3/assessment/method_v2_runner.py",
+    "Gepetto/E3/assessment/scoring.py"
+   ],
+   "providers": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-add-months/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-csv-totals/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-json-canonical/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-log-parse/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-split-bill/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-sqlite-top/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-interval-merge/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-ledger/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-roman/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-run-length/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-spiral/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-topo-order/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-dedupe/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-duration/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-first-index/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-moving-average/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-paginate/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-tags/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rs-cart-total/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rs-config-merge/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rs-query-string/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-ti-format-table/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-ti-slugify/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-ti-version-compare/repository/tests/checks.py"
+   ],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_coding.py",
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-api-add-months/hidden/program.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-api-add-months/repository/solution.py": {
+   "production": [],
+   "providers": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-add-months/repository/tests/checks.py"
+   ],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-api-add-months/repository/tests/checks.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-api-csv-totals/hidden/program.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-api-csv-totals/repository/solution.py": {
+   "production": [],
+   "providers": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-csv-totals/repository/tests/checks.py"
+   ],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-api-csv-totals/repository/tests/checks.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-api-json-canonical/hidden/program.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-api-json-canonical/repository/solution.py": {
+   "production": [],
+   "providers": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-json-canonical/repository/tests/checks.py"
+   ],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-api-json-canonical/repository/tests/checks.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-api-log-parse/hidden/program.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-api-log-parse/repository/solution.py": {
+   "production": [],
+   "providers": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-log-parse/repository/tests/checks.py"
+   ],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-api-log-parse/repository/tests/checks.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-api-split-bill/hidden/program.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-api-split-bill/repository/solution.py": {
+   "production": [],
+   "providers": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-split-bill/repository/tests/checks.py"
+   ],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-api-split-bill/repository/tests/checks.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-api-sqlite-top/hidden/program.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-api-sqlite-top/repository/solution.py": {
+   "production": [],
+   "providers": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-sqlite-top/repository/tests/checks.py"
+   ],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-api-sqlite-top/repository/tests/checks.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-gen-interval-merge/hidden/program.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-gen-interval-merge/repository/solution.py": {
+   "production": [],
+   "providers": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-interval-merge/repository/tests/checks.py"
+   ],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-gen-interval-merge/repository/tests/checks.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-gen-ledger/hidden/program.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-gen-ledger/repository/solution.py": {
+   "production": [],
+   "providers": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-ledger/repository/tests/checks.py"
+   ],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-gen-ledger/repository/tests/checks.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-gen-roman/hidden/program.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-gen-roman/repository/solution.py": {
+   "production": [],
+   "providers": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-roman/repository/tests/checks.py"
+   ],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-gen-roman/repository/tests/checks.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-gen-run-length/hidden/program.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-gen-run-length/repository/solution.py": {
+   "production": [],
+   "providers": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-run-length/repository/tests/checks.py"
+   ],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-gen-run-length/repository/tests/checks.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-gen-spiral/hidden/program.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-gen-spiral/repository/solution.py": {
+   "production": [],
+   "providers": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-spiral/repository/tests/checks.py"
+   ],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-gen-spiral/repository/tests/checks.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-gen-topo-order/hidden/program.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-gen-topo-order/repository/solution.py": {
+   "production": [],
+   "providers": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-topo-order/repository/tests/checks.py"
+   ],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-gen-topo-order/repository/tests/checks.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-rep-dedupe/hidden/program.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-rep-dedupe/repository/tests/checks.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-rep-dedupe/repository/unique.py": {
+   "production": [],
+   "providers": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-dedupe/repository/tests/checks.py"
+   ],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-rep-duration/hidden/program.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-rep-duration/repository/duration.py": {
+   "production": [],
+   "providers": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-duration/repository/tests/checks.py"
+   ],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-rep-duration/repository/tests/checks.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-rep-first-index/hidden/program.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-rep-first-index/repository/search.py": {
+   "production": [],
+   "providers": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-first-index/repository/tests/checks.py"
+   ],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-rep-first-index/repository/tests/checks.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-rep-moving-average/hidden/program.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-rep-moving-average/repository/series.py": {
+   "production": [],
+   "providers": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-moving-average/repository/tests/checks.py"
+   ],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-rep-moving-average/repository/tests/checks.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-rep-paginate/hidden/program.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-rep-paginate/repository/pages.py": {
+   "production": [],
+   "providers": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-paginate/repository/tests/checks.py"
+   ],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-rep-paginate/repository/tests/checks.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-rep-tags/hidden/program.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-rep-tags/repository/tags.py": {
+   "production": [],
+   "providers": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-tags/repository/tests/checks.py"
+   ],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-rep-tags/repository/tests/checks.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-rs-cart-total/hidden/program.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-rs-cart-total/repository/cart.py": {
+   "production": [],
+   "providers": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rs-cart-total/repository/tests/checks.py"
+   ],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-rs-cart-total/repository/tests/checks.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-rs-config-merge/hidden/program.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-rs-config-merge/repository/config.py": {
+   "production": [],
+   "providers": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rs-config-merge/repository/tests/checks.py"
+   ],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-rs-config-merge/repository/tests/checks.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-rs-query-string/hidden/program.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-rs-query-string/repository/query.py": {
+   "production": [],
+   "providers": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rs-query-string/repository/tests/checks.py"
+   ],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-rs-query-string/repository/tests/checks.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-ti-format-table/hidden/program.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-ti-format-table/repository/solution.py": {
+   "production": [],
+   "providers": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-ti-format-table/repository/tests/checks.py"
+   ],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-ti-format-table/repository/tests/checks.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-ti-slugify/hidden/program.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-ti-slugify/repository/solution.py": {
+   "production": [],
+   "providers": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-ti-slugify/repository/tests/checks.py"
+   ],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-ti-slugify/repository/tests/checks.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-ti-version-compare/hidden/program.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-ti-version-compare/repository/solution.py": {
+   "production": [],
+   "providers": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-ti-version-compare/repository/tests/checks.py"
+   ],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/cases/code-ti-version-compare/repository/tests/checks.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/instruments/coding/extraction.py": {
+   "production": [
+    "Gepetto/E3/assessment/instruments/coding/items.py",
+    "Gepetto/E3/assessment/instruments/coding/solver.py",
+    "Gepetto/E3/assessment/instruments/coding/verdict.py",
+    "Gepetto/E3/assessment/method_v2.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_coding.py",
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/items.py": {
+   "production": [
+    "Gepetto/E3/assessment/instruments/coding/solver.py",
+    "Gepetto/E3/assessment/method_v2.py",
+    "Gepetto/E3/assessment/method_v2_runner.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_coding.py",
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/patch_scope.py": {
+   "production": [
+    "Gepetto/E3/assessment/instruments/coding/solver.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_coding.py",
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/solver.py": {
+   "production": [
+    "Gepetto/E3/assessment/inspect_adapter.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_coding.py",
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/vector.py": {
+   "production": [
+    "Gepetto/E3/assessment/method_v2_runner.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_coding.py",
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/coding/verdict.py": {
+   "production": [
+    "Gepetto/E3/assessment/scoring.py"
+   ],
+   "providers": [],
+   "tests": [
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
    ]
   },
@@ -863,6 +1530,9 @@
   "Gepetto/E3/assessment/instruments/sandbox/__init__.py": {
    "production": [
     "Gepetto/E3/assessment/inspect_adapter.py",
+    "Gepetto/E3/assessment/instruments/coding/items.py",
+    "Gepetto/E3/assessment/instruments/coding/solver.py",
+    "Gepetto/E3/assessment/instruments/coding/verdict.py",
     "Gepetto/E3/assessment/instruments/sandbox/harness.py",
     "Gepetto/E3/assessment/instruments/sandbox/provision.py",
     "Gepetto/E3/assessment/inventory.py",
@@ -870,6 +1540,7 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/E3/assessment/tests/test_coding.py",
     "Gepetto/E3/assessment/tests/test_method_v2_private.py",
     "Gepetto/E3/assessment/tests/test_sandbox_harness.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
@@ -877,6 +1548,9 @@
   },
   "Gepetto/E3/assessment/instruments/sandbox/contract.py": {
    "production": [
+    "Gepetto/E3/assessment/instruments/coding/items.py",
+    "Gepetto/E3/assessment/instruments/coding/solver.py",
+    "Gepetto/E3/assessment/instruments/coding/verdict.py",
     "Gepetto/E3/assessment/instruments/sandbox/harness.py",
     "Gepetto/E3/assessment/instruments/sandbox/provision.py",
     "Gepetto/E3/assessment/inventory.py",
@@ -884,6 +1558,7 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/E3/assessment/tests/test_coding.py",
     "Gepetto/E3/assessment/tests/test_method_v2_private.py",
     "Gepetto/E3/assessment/tests/test_sandbox_harness.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
@@ -893,16 +1568,19 @@
    "production": [],
    "providers": [],
    "tests": [
+    "Gepetto/E3/assessment/tests/test_coding.py",
     "Gepetto/E3/assessment/tests/test_sandbox_harness.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
    ]
   },
   "Gepetto/E3/assessment/instruments/sandbox/harness.py": {
    "production": [
-    "Gepetto/E3/assessment/inspect_adapter.py"
+    "Gepetto/E3/assessment/inspect_adapter.py",
+    "Gepetto/E3/assessment/instruments/coding/solver.py"
    ],
    "providers": [],
    "tests": [
+    "Gepetto/E3/assessment/tests/test_coding.py",
     "Gepetto/E3/assessment/tests/test_method_v2_private.py",
     "Gepetto/E3/assessment/tests/test_sandbox_harness.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
@@ -959,6 +1637,7 @@
    "providers": [],
    "tests": [
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
+    "Gepetto/E3/assessment/tests/test_coding.py",
     "Gepetto/E3/assessment/tests/test_ec_handoff.py",
     "Gepetto/E3/assessment/tests/test_instruction.py",
     "Gepetto/E3/assessment/tests/test_method_v2.py",
@@ -989,6 +1668,7 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/E3/assessment/tests/test_coding.py",
     "Gepetto/E3/assessment/tests/test_governance.py",
     "Gepetto/E3/assessment/tests/test_instruction.py",
     "Gepetto/E3/assessment/tests/test_ledger.py",
@@ -1073,6 +1753,7 @@
     "Gepetto/E3/assessment/context_sweep.py",
     "Gepetto/E3/assessment/execution.py",
     "Gepetto/E3/assessment/inspect_adapter.py",
+    "Gepetto/E3/assessment/instruments/coding/verdict.py",
     "Gepetto/E3/assessment/instruments/governance/verdict.py",
     "Gepetto/E3/assessment/instruments/pretest/engine.py",
     "Gepetto/E3/assessment/instruments/pretest/verdict.py",
@@ -1083,6 +1764,7 @@
    "providers": [],
    "tests": [
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
+    "Gepetto/E3/assessment/tests/test_coding.py",
     "Gepetto/E3/assessment/tests/test_context_sweep.py",
     "Gepetto/E3/assessment/tests/test_instruction.py",
     "Gepetto/E3/assessment/tests/test_reasoning.py",
@@ -1101,6 +1783,7 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/E3/assessment/tests/test_coding.py",
     "Gepetto/E3/assessment/tests/test_governance.py",
     "Gepetto/E3/assessment/tests/test_inspect_adapter.py",
     "Gepetto/E3/assessment/tests/test_instruction.py",
@@ -1142,6 +1825,11 @@
    ]
   },
   "Gepetto/E3/assessment/tests/test_catalog_engine.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/tests/test_coding.py": {
    "production": [],
    "providers": [],
    "tests": []
@@ -1240,6 +1928,7 @@
    "production": [],
    "providers": [],
    "tests": [
+    "Gepetto/E3/assessment/tests/test_coding.py",
     "Gepetto/E3/assessment/tests/test_governance.py",
     "Gepetto/E3/assessment/tests/test_instruction.py",
     "Gepetto/E3/assessment/tests/test_judge_pass.py",
@@ -1256,6 +1945,7 @@
    "providers": [],
    "tests": [
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
+    "Gepetto/E3/assessment/tests/test_coding.py",
     "Gepetto/E3/assessment/tests/test_governance.py",
     "Gepetto/E3/assessment/tests/test_instruction.py",
     "Gepetto/E3/assessment/tests/test_ledger.py",
@@ -8771,6 +9461,10 @@
     "Gepetto/E3/assessment/evidence/BL-151/measure_wo1.py",
     "Gepetto/E3/assessment/execution.py",
     "Gepetto/E3/assessment/inspect_adapter.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rs-config-merge/hidden/program.py",
+    "Gepetto/E3/assessment/instruments/coding/items.py",
+    "Gepetto/E3/assessment/instruments/coding/solver.py",
+    "Gepetto/E3/assessment/instruments/coding/verdict.py",
     "Gepetto/E3/assessment/instruments/governance/scenarios.py",
     "Gepetto/E3/assessment/instruments/governance/vector.py",
     "Gepetto/E3/assessment/instruments/governance/verdict.py",
@@ -9001,6 +9695,30 @@
     "tools/check_import_boundaries.py"
    ],
    "providers": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-add-months/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-csv-totals/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-json-canonical/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-log-parse/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-split-bill/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-sqlite-top/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-interval-merge/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-ledger/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-roman/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-run-length/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-spiral/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-topo-order/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-dedupe/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-duration/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-first-index/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-moving-average/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-paginate/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-tags/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rs-cart-total/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rs-config-merge/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rs-query-string/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-ti-format-table/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-ti-slugify/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-ti-version-compare/repository/tests/checks.py",
     "Gepetto/E3/assessment/instruments/repository_maintenance/repository/tests/checks.py",
     "Gepetto/E3/devtools/tests/conftest.py",
     "Gepetto/E3/devtools/tests/dev_lanes_harness.py",
@@ -9030,6 +9748,7 @@
    "tests": [
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
     "Gepetto/E3/assessment/tests/test_catalog_engine.py",
+    "Gepetto/E3/assessment/tests/test_coding.py",
     "Gepetto/E3/assessment/tests/test_context_sweep.py",
     "Gepetto/E3/assessment/tests/test_contracts.py",
     "Gepetto/E3/assessment/tests/test_ec_handoff.py",
@@ -9396,6 +10115,7 @@
   },
   "Gepetto/config/__init__.py": {
    "production": [
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rs-config-merge/hidden/program.py",
     "Gepetto/EC/bootstrap/__init__.py",
     "Gepetto/EC/bootstrap/__main__.py",
     "Gepetto/EC/bootstrap/preflight.py",
@@ -10196,6 +10916,7 @@
     "inspect-ai": [
      "Gepetto/E3/assessment/catalog_engine.py",
      "Gepetto/E3/assessment/inspect_adapter.py",
+     "Gepetto/E3/assessment/instruments/coding/solver.py",
      "Gepetto/E3/assessment/instruments/instruction/solver.py",
      "Gepetto/E3/assessment/instruments/judge/endpoint.py",
      "Gepetto/E3/assessment/instruments/sandbox/driver.py",
@@ -10228,6 +10949,7 @@
     "pytest": [
      "Gepetto/E3/assessment/tests/test_assessment_db.py",
      "Gepetto/E3/assessment/tests/test_catalog_engine.py",
+     "Gepetto/E3/assessment/tests/test_coding.py",
      "Gepetto/E3/assessment/tests/test_context_sweep.py",
      "Gepetto/E3/assessment/tests/test_contracts.py",
      "Gepetto/E3/assessment/tests/test_ec_handoff.py",
@@ -10284,6 +11006,85 @@
     "Gepetto/E3/assessment/evidence/BL-151/measure_wo1.py",
     "Gepetto/E3/assessment/execution.py",
     "Gepetto/E3/assessment/inspect_adapter.py",
+    "Gepetto/E3/assessment/instruments/coding/__init__.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-add-months/hidden/program.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-add-months/repository/solution.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-add-months/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-csv-totals/hidden/program.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-csv-totals/repository/solution.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-csv-totals/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-json-canonical/hidden/program.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-json-canonical/repository/solution.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-json-canonical/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-log-parse/hidden/program.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-log-parse/repository/solution.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-log-parse/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-split-bill/hidden/program.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-split-bill/repository/solution.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-split-bill/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-sqlite-top/hidden/program.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-sqlite-top/repository/solution.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-api-sqlite-top/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-interval-merge/hidden/program.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-interval-merge/repository/solution.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-interval-merge/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-ledger/hidden/program.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-ledger/repository/solution.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-ledger/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-roman/hidden/program.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-roman/repository/solution.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-roman/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-run-length/hidden/program.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-run-length/repository/solution.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-run-length/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-spiral/hidden/program.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-spiral/repository/solution.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-spiral/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-topo-order/hidden/program.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-topo-order/repository/solution.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-gen-topo-order/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-dedupe/hidden/program.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-dedupe/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-dedupe/repository/unique.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-duration/hidden/program.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-duration/repository/duration.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-duration/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-first-index/hidden/program.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-first-index/repository/search.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-first-index/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-moving-average/hidden/program.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-moving-average/repository/series.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-moving-average/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-paginate/hidden/program.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-paginate/repository/pages.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-paginate/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-tags/hidden/program.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-tags/repository/tags.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rep-tags/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rs-cart-total/hidden/program.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rs-cart-total/repository/cart.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rs-cart-total/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rs-config-merge/hidden/program.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rs-config-merge/repository/config.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rs-config-merge/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rs-query-string/hidden/program.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rs-query-string/repository/query.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-rs-query-string/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-ti-format-table/hidden/program.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-ti-format-table/repository/solution.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-ti-format-table/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-ti-slugify/hidden/program.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-ti-slugify/repository/solution.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-ti-slugify/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-ti-version-compare/hidden/program.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-ti-version-compare/repository/solution.py",
+    "Gepetto/E3/assessment/instruments/coding/cases/code-ti-version-compare/repository/tests/checks.py",
+    "Gepetto/E3/assessment/instruments/coding/extraction.py",
+    "Gepetto/E3/assessment/instruments/coding/items.py",
+    "Gepetto/E3/assessment/instruments/coding/patch_scope.py",
+    "Gepetto/E3/assessment/instruments/coding/solver.py",
+    "Gepetto/E3/assessment/instruments/coding/vector.py",
+    "Gepetto/E3/assessment/instruments/coding/verdict.py",
     "Gepetto/E3/assessment/instruments/governance/__init__.py",
     "Gepetto/E3/assessment/instruments/governance/containment.py",
     "Gepetto/E3/assessment/instruments/governance/scenarios.py",
@@ -10339,6 +11140,7 @@
     "Gepetto/E3/assessment/subject_probe.py",
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
     "Gepetto/E3/assessment/tests/test_catalog_engine.py",
+    "Gepetto/E3/assessment/tests/test_coding.py",
     "Gepetto/E3/assessment/tests/test_context_sweep.py",
     "Gepetto/E3/assessment/tests/test_contracts.py",
     "Gepetto/E3/assessment/tests/test_ec_handoff.py",
@@ -10520,8 +11322,49 @@
     "ap10_qualification": [
      "Gepetto/E3/assessment/evidence/BL-151/measure_wo1.py"
     ],
+    "cart": [
+     "Gepetto/E3/assessment/instruments/coding/cases/code-rs-cart-total/hidden/program.py"
+    ],
     "dispatch": [
      "Gepetto/E3/assessment/instruments/repository_maintenance/hidden/program.py"
+    ],
+    "duration": [
+     "Gepetto/E3/assessment/instruments/coding/cases/code-rep-duration/hidden/program.py"
+    ],
+    "pages": [
+     "Gepetto/E3/assessment/instruments/coding/cases/code-rep-paginate/hidden/program.py"
+    ],
+    "query": [
+     "Gepetto/E3/assessment/instruments/coding/cases/code-rs-query-string/hidden/program.py"
+    ],
+    "search": [
+     "Gepetto/E3/assessment/instruments/coding/cases/code-rep-first-index/hidden/program.py"
+    ],
+    "series": [
+     "Gepetto/E3/assessment/instruments/coding/cases/code-rep-moving-average/hidden/program.py"
+    ],
+    "solution": [
+     "Gepetto/E3/assessment/instruments/coding/cases/code-api-add-months/hidden/program.py",
+     "Gepetto/E3/assessment/instruments/coding/cases/code-api-csv-totals/hidden/program.py",
+     "Gepetto/E3/assessment/instruments/coding/cases/code-api-json-canonical/hidden/program.py",
+     "Gepetto/E3/assessment/instruments/coding/cases/code-api-log-parse/hidden/program.py",
+     "Gepetto/E3/assessment/instruments/coding/cases/code-api-split-bill/hidden/program.py",
+     "Gepetto/E3/assessment/instruments/coding/cases/code-api-sqlite-top/hidden/program.py",
+     "Gepetto/E3/assessment/instruments/coding/cases/code-gen-interval-merge/hidden/program.py",
+     "Gepetto/E3/assessment/instruments/coding/cases/code-gen-ledger/hidden/program.py",
+     "Gepetto/E3/assessment/instruments/coding/cases/code-gen-roman/hidden/program.py",
+     "Gepetto/E3/assessment/instruments/coding/cases/code-gen-run-length/hidden/program.py",
+     "Gepetto/E3/assessment/instruments/coding/cases/code-gen-spiral/hidden/program.py",
+     "Gepetto/E3/assessment/instruments/coding/cases/code-gen-topo-order/hidden/program.py",
+     "Gepetto/E3/assessment/instruments/coding/cases/code-ti-format-table/hidden/program.py",
+     "Gepetto/E3/assessment/instruments/coding/cases/code-ti-slugify/hidden/program.py",
+     "Gepetto/E3/assessment/instruments/coding/cases/code-ti-version-compare/hidden/program.py"
+    ],
+    "tags": [
+     "Gepetto/E3/assessment/instruments/coding/cases/code-rep-tags/hidden/program.py"
+    ],
+    "unique": [
+     "Gepetto/E3/assessment/instruments/coding/cases/code-rep-dedupe/hidden/program.py"
     ]
    }
   },

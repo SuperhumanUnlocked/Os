@@ -1,0 +1,126 @@
+[
+ {
+  "operations": [
+   [
+    "deposit",
+    "a",
+    100
+   ],
+   [
+    "transfer",
+    "a",
+    "b",
+    40
+   ],
+   [
+    "transfer",
+    "b",
+    "a",
+    50
+   ]
+  ],
+  "accounts": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "operations": [
+   [
+    "deposit",
+    "a",
+    0
+   ],
+   [
+    "deposit",
+    "a",
+    -5
+   ],
+   [
+    "deposit",
+    "a",
+    10
+   ],
+   [
+    "withdraw",
+    "a",
+    11
+   ]
+  ],
+  "accounts": [
+   "a"
+  ]
+ },
+ {
+  "operations": [
+   [
+    "deposit",
+    "x",
+    30
+   ],
+   [
+    "transfer",
+    "x",
+    "x",
+    10
+   ],
+   [
+    "transfer",
+    "x",
+    "y",
+    30
+   ],
+   [
+    "withdraw",
+    "x",
+    1
+   ]
+  ],
+  "accounts": [
+   "x",
+   "y"
+  ]
+ },
+ {
+  "operations": [
+   [
+    "transfer",
+    "p",
+    "q",
+    1
+   ],
+   [
+    "deposit",
+    "q",
+    7
+   ]
+  ],
+  "accounts": [
+   "p",
+   "q",
+   "r"
+  ]
+ },
+ {
+  "operations": [
+   [
+    "deposit",
+    "a",
+    2.5
+   ],
+   [
+    "deposit",
+    "a",
+    "3"
+   ],
+   [
+    "deposit",
+    "a",
+    true
+   ]
+  ],
+  "accounts": [
+   "a"
+  ]
+ }
+]

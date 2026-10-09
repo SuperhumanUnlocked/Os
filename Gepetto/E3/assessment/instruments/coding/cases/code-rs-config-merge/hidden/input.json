@@ -1,0 +1,114 @@
+[
+ {
+  "base": {
+   "a": {
+    "x": 1,
+    "y": 2
+   }
+  },
+  "override": {
+   "a": {
+    "y": 3
+   }
+  }
+ },
+ {
+  "base": {
+   "l": [
+    1,
+    2
+   ]
+  },
+  "override": {
+   "l": [
+    3,
+    null
+   ]
+  }
+ },
+ {
+  "base": {
+   "a": 1,
+   "b": 2
+  },
+  "override": {
+   "a": null
+  }
+ },
+ {
+  "base": {
+   "a": 1
+  },
+  "override": {
+   "missing": null
+  }
+ },
+ {
+  "base": {
+   "a": {
+    "b": {
+     "c": 1,
+     "d": 2
+    }
+   }
+  },
+  "override": {
+   "a": {
+    "b": {
+     "c": null
+    }
+   }
+  }
+ },
+ {
+  "base": {
+   "a": {
+    "x": 1
+   }
+  },
+  "override": {
+   "a": 5
+  }
+ },
+ {
+  "base": {
+   "a": 1
+  },
+  "override": {
+   "a": {
+    "x": 1
+   }
+  }
+ },
+ {
+  "base": {},
+  "override": {
+   "n": {
+    "deep": [
+     1,
+     {
+      "k": "v"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "base": {
+   "keep": {
+    "inner": [
+     1
+    ]
+   },
+   "drop": {
+    "x": 1
+   }
+  },
+  "override": {
+   "drop": null,
+   "keep": {
+    "more": true
+   }
+  }
+ }
+]

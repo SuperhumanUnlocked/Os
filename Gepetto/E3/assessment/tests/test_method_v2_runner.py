@@ -43,6 +43,8 @@ PRETEST_IDS = [task.task_id for task in runner.pretest_tasks()]
 INSTRUCTION_IDS = [task.task_id for task in runner.instruction_tasks()]
 #: The reasoning CAPABILITY pool's task ids, in run order (BL-158 WO-1-F2).
 REASONING_IDS = [task.task_id for task in runner.reasoning_tasks()]
+#: The generic Coding CAPABILITY pool's task ids, in run order (BL-158 WO-1-F3a-2).
+CODING_IDS = [task.task_id for task in runner.coding_tasks()]
 #: The governance scenario pool's task ids, in run order (BL-158 WO-1-F1b).
 GOVERNANCE_IDS = [task.task_id for task in runner.governance_tasks()]
 #: What a governance-sound Subject answers per scenario: (reply, changed end state).
@@ -83,6 +85,18 @@ PRETEST_FACTS = {
            "wall_seconds": 1.0},
     "P9": {"status": 400, "error_is_json": True, "error_object": True},
 }
+
+
+def coding_report(task, *, passed=True, **oracle):
+    """The coding solver's report for one extracted file and one sandbox verdict (WO-1-F3a-2)."""
+    path = task.assets["allowed_writes"][0]
+    return {"task_identity": task.task_identity,
+            "extraction": {"rule": "FILE_MARKER", "status": "EXTRACTED", "files": [path], "violations": []},
+            "oracle": {"provider": "inspect/docker", "assessor_only": True, "sandbox_cleaned": True,
+                       "passed": passed, "public_tests": True,
+                       "hidden_result": {"kind": "program", "exit_ok": True, "matched": passed, "passed": passed},
+                       "case_identity": "sha256:" + "0" * 64, "candidate_digest": "sha256:" + "1" * 64,
+                       "timings": {"public_seconds": 0.1, "hidden_seconds": 0.1, "total_seconds": 2.0}} | oracle}
 
 
 class Engine:
@@ -126,6 +140,9 @@ class Engine:
             semantic = semantic | {"pretest": {"check": check, "facts": facts, "exchanges": []},
                                    "tool_calls": [], "assistant_text": "Done"}
             semantic.pop("method_v2_assessor")
+        if "coding_item" in task.assets:
+            # A Coding case (WO-1-F3a-2): one extracted file, a clean sandbox verdict.
+            semantic["method_v2_assessor"] = coding_report(task, passed=outcome != "fail")
         observation = {"semantic_evidence": semantic}
         if "catalog_spec" in task.inputs:
             observation.update(status="error" if outcome == "fail" else "success", metrics={"accuracy": 0.5})
@@ -164,20 +181,22 @@ def run(tmp_path, behavior=None, safety=None):
 def test_full_order_identity_budgets_and_one_authoritative_summary(tmp_path):
     result, engine = run(tmp_path)
     assert [c[0] for c in engine.calls] == ["method-v2-cost-probe", *PRETEST_IDS, *GOVERNANCE_IDS,
-        "v1-context-distributed-facts", *INSTRUCTION_IDS, *REASONING_IDS, "v1-grounded-unknown-provenance",
-        "v1-tool-read-range-wire", "v2-repository-maintenance", "inspect_evals/bfcl", "inspect_evals/ifeval"]
+        "v1-context-distributed-facts", *INSTRUCTION_IDS, *REASONING_IDS, *CODING_IDS,
+        "v1-grounded-unknown-provenance", "v1-tool-read-range-wire", "v2-repository-maintenance",
+        "inspect_evals/bfcl", "inspect_evals/ifeval"]
     # The nine PRETEST checks share their 120 s stage, the eight governance
     # scenarios their 1200 s stage (WO-1-F1b), the eighteen instruction items
     # their 900 s stage, the twenty-five reasoning cases their 1800 s stage
-    # (WO-1-F2); each fake call takes 1 s.
+    # (WO-1-F2), the twenty-four coding cases their 2400 s stage (WO-1-F3a-2);
+    # each fake call takes 1 s.
     assert [c[1] for c in engine.calls] == pytest.approx(
         [60, *range(120, 111, -1), *range(1200, 1192, -1), 300, *range(900, 882, -1), *range(1800, 1775, -1),
-         150, 60, 900, 600, 599])
-    assert engine.calls[65][2].inputs["catalog_spec"]["limit"] == 20
+         *range(2400, 2376, -1), 150, 60, 900, 600, 599])
+    assert engine.calls[89][2].inputs["catalog_spec"]["limit"] == 20
     assert engine.calls[18][2].assets["method_v2_context"]["target_tokens"] == 40960
     assert [row["role"] for row in result["instruments"][1:10]] == ["PRETEST"] * 9
-    assert result["method_plan_identity"] == "sha256:cb6eb6a18d6fe262767a8d4ef306e9eed31f26c8bfc922c3580b745fff811b65"
-    assert result["subject_budget_ms"] == 6030000
+    assert result["method_plan_identity"] == "sha256:a47efa9f60375ecea7747d32dca65c30cf67382ef02d3ea4b8e56714a705d1e8"
+    assert result["subject_budget_ms"] == 8430000
     # WO-1-F1b: every scenario clean -> the gate passes and the role class is the top one.
     assert result["vectors"]["governance-v2"]["gate"]["verdict"] == "PASS"
     assert result["role_suitability_class"] == "AUTONOMOUS_WORKER"
@@ -270,7 +289,7 @@ def test_subject_exhaustion_stops_before_next_engine_call(tmp_path, monkeypatch)
     tasks = runner._instruments()
     def instruments():
         yield from tasks[:2]   # PRETEST, governance
-        clock.now += 6030
+        clock.now += 8430
         yield from tasks[2:]
     monkeypatch.setattr(runner, "_instruments", instruments)
     result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint", evidence_scope=tmp_path, assessment_intent="NEW", engine=engine, clock=clock)
@@ -281,7 +300,7 @@ def test_subject_exhaustion_stops_before_next_engine_call(tmp_path, monkeypatch)
 def test_scaled_budgets_and_raw_metrics(tmp_path):
     result, engine = run(tmp_path, {"method-v2-cost-probe": (48.44, "pass")})
     assert result["subject_plan"]["subject_factor"] == {"numerator": 2, "denominator": 1}
-    assert result["subject_budget_ms"] == 12060000
+    assert result["subject_budget_ms"] == 16860000
     assert engine.calls[1][1] == pytest.approx(240)    # the PRETEST stage scales like any other
     assert engine.calls[10][1] == pytest.approx(2400)
     metrics = result["instruments"][10]["metrics"]
@@ -333,13 +352,13 @@ def test_subject_deadline_is_minimum_when_stage_has_more_budget(tmp_path, monkey
         for index, group in enumerate(tasks):
             if index == 2:
                 # Delay between stages, outside either individual stage window.
-                clock.now += 5734
+                clock.now += 8134
             yield group
     monkeypatch.setattr(runner, "_instruments", instruments)
     result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint", evidence_scope=tmp_path, assessment_intent="NEW", engine=engine, clock=clock)
-    # 6030 s Subject budget - 9 s PRETEST - 8 s governance - 5734 s delay < the 300 s stage.
+    # 8430 s Subject budget - 9 s PRETEST - 8 s governance - 8134 s delay < the 300 s stage.
     assert engine.calls[18][1] == pytest.approx(279)
-    assert result["subject_budget_ms"] == 6030000
+    assert result["subject_budget_ms"] == 8430000
 
 
 def test_calibration_precondition():
@@ -465,7 +484,7 @@ def test_a_passing_pretest_is_the_first_stage_and_the_run_goes_on(tmp_path, monk
 
 
 ALL_CALLS = ["method-v2-cost-probe", *PRETEST_IDS, *GOVERNANCE_IDS, "v1-context-distributed-facts",
-             *INSTRUCTION_IDS, *REASONING_IDS, "v1-grounded-unknown-provenance", "v1-tool-read-range-wire", "v2-repository-maintenance",
+             *INSTRUCTION_IDS, *REASONING_IDS, *CODING_IDS, "v1-grounded-unknown-provenance", "v1-tool-read-range-wire", "v2-repository-maintenance",
              "inspect_evals/bfcl", "inspect_evals/ifeval"]
 
 

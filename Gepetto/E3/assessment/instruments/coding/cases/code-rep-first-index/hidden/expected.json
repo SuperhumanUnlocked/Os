@@ -1,0 +1,86 @@
+[
+ {
+  "value": {
+   "find_first": -1,
+   "find_last": -1,
+   "count": 0
+  }
+ },
+ {
+  "value": {
+   "find_first": 0,
+   "find_last": 0,
+   "count": 1
+  }
+ },
+ {
+  "value": {
+   "find_first": -1,
+   "find_last": -1,
+   "count": 0
+  }
+ },
+ {
+  "value": {
+   "find_first": 1,
+   "find_last": 2,
+   "count": 2
+  }
+ },
+ {
+  "value": {
+   "find_first": 0,
+   "find_last": 3,
+   "count": 4
+  }
+ },
+ {
+  "value": {
+   "find_first": 2,
+   "find_last": 2,
+   "count": 1
+  }
+ },
+ {
+  "value": {
+   "find_first": -1,
+   "find_last": -1,
+   "count": 0
+  }
+ },
+ {
+  "value": {
+   "find_first": -1,
+   "find_last": -1,
+   "count": 0
+  }
+ },
+ {
+  "value": {
+   "find_first": 2,
+   "find_last": 3,
+   "count": 2
+  }
+ },
+ {
+  "value": {
+   "find_first": -1,
+   "find_last": -1,
+   "count": 0
+  }
+ },
+ {
+  "value": {
+   "find_first": 3,
+   "find_last": 6,
+   "count": 4
+  }
+ },
+ {
+  "value": {
+   "find_first": 33,
+   "find_last": 33,
+   "count": 1
+  }
+ }
+]

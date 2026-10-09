@@ -1,0 +1,90 @@
+[
+ {
+  "value": {
+   "b": 1,
+   "a": [
+    1,
+    2
+   ]
+  }
+ },
+ {
+  "value": {
+   "$set": [
+    3,
+    1,
+    2
+   ]
+  }
+ },
+ {
+  "value": {
+   "name": "Zoë",
+   "city": "Köln"
+  }
+ },
+ {
+  "value": {
+   "when": {
+    "$date": "2024-02-29"
+   },
+   "at": {
+    "$datetime": "2024-02-29T08:30:00"
+   }
+  }
+ },
+ {
+  "value": {
+   "price": {
+    "$decimal": "1.10"
+   },
+   "tags": {
+    "$frozenset": [
+     "b",
+     "a"
+    ]
+   }
+  }
+ },
+ {
+  "value": {
+   "nested": {
+    "z": {
+     "$set": [
+      "y",
+      "x"
+     ]
+    },
+    "a": {
+     "$tuple": [
+      1,
+      "two"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "value": {
+   "bad": {
+    "$object": true
+   }
+  }
+ },
+ {
+  "value": [
+   1.5,
+   null,
+   true,
+   "x"
+  ]
+ },
+ {
+  "value": {
+   "$set": []
+  }
+ },
+ {
+  "value": "plain"
+ }
+]

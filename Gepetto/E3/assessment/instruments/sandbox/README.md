@@ -16,7 +16,9 @@ it is not a Worker sandbox (BL-156). Contract and timeouts: `contract.py`,
 | `provision.py` | Pulls and verifies the pinned image. |
 
 A case is a directory holding `case.json` (first case:
-`../repository_maintenance/`). Only the files the manifest lists are read.
+`../repository_maintenance/`; the generic Coding pool, WO-1-F3a-2:
+`../coding/cases/`). Only the files the manifest lists are read. The
+driver's compose project name is fixed: one host runs one sandbox at a time.
 
 ## Provisioning the image
 

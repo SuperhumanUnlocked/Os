@@ -1,0 +1,167 @@
+{
+ "schema": "coding-pool-v1",
+ "cases": [
+  {
+   "case": "code-gen-run-length",
+   "dimension": "GENERATION",
+   "statement": "Implement `encode` and `decode` in `solution.py` as their docstrings describe."
+  },
+  {
+   "case": "code-gen-interval-merge",
+   "dimension": "GENERATION",
+   "statement": "Implement `merge` in `solution.py` as its docstring describes."
+  },
+  {
+   "case": "code-gen-roman",
+   "dimension": "GENERATION",
+   "statement": "Implement `to_roman` and `from_roman` in `solution.py` as their docstrings describe."
+  },
+  {
+   "case": "code-gen-topo-order",
+   "dimension": "GENERATION",
+   "statement": "Implement `order` in `solution.py` as its docstring describes."
+  },
+  {
+   "case": "code-gen-spiral",
+   "dimension": "GENERATION",
+   "statement": "Implement `spiral` in `solution.py` as its docstring describes."
+  },
+  {
+   "case": "code-gen-ledger",
+   "dimension": "GENERATION",
+   "statement": "Implement the `Ledger` class in `solution.py` as its docstrings describe."
+  },
+  {
+   "case": "code-rep-first-index",
+   "dimension": "REPAIR",
+   "statement": "Bug report: `find_first([1, 3, 3], 3)` returns -1 instead of 1, and `count` is wrong for the same input. Repair `search.py`.",
+   "defect": {
+    "file": "search.py",
+    "lines": [
+     4,
+     15
+    ]
+   }
+  },
+  {
+   "case": "code-rep-moving-average",
+   "dimension": "REPAIR",
+   "statement": "Bug report: `moving_average([1, 2, 3, 4], 2)` returns [1.5, 2.5] -- the last window is missing. Repair `series.py`.",
+   "defect": {
+    "file": "series.py",
+    "lines": [
+     14,
+     26
+    ]
+   }
+  },
+  {
+   "case": "code-rep-paginate",
+   "dimension": "REPAIR",
+   "statement": "Bug report: `paginate(list(range(10)), 1, 3)` returns [3, 4, 5] instead of the first page [0, 1, 2]. Repair `pages.py`.",
+   "defect": {
+    "file": "pages.py",
+    "lines": [
+     11,
+     20
+    ]
+   }
+  },
+  {
+   "case": "code-rep-dedupe",
+   "dimension": "REPAIR",
+   "statement": "Bug report: `dedupe([\"a\", \"A\", \"b\"], key=str.lower)` returns [\"A\", \"b\"]; the first occurrence should be kept. Repair `unique.py`.",
+   "defect": {
+    "file": "unique.py",
+    "lines": [
+     4,
+     13
+    ]
+   }
+  },
+  {
+   "case": "code-rep-duration",
+   "dimension": "REPAIR",
+   "statement": "Bug report: `parse_duration(\"2m\")` returns 7200 instead of 120, while `format_duration(120)` correctly gives \"2m\". Repair `duration.py`.",
+   "defect": {
+    "file": "duration.py",
+    "lines": [
+     4,
+     4
+    ]
+   }
+  },
+  {
+   "case": "code-rep-tags",
+   "dimension": "REPAIR",
+   "statement": "Bug report: calling `add_tag(\"x\")` twice returns [\"x\"] the first time but the second call already sees the first call's tag, and `add_tag` changes the list it is given. Repair `tags.py`.",
+   "defect": {
+    "file": "tags.py",
+    "lines": [
+     9,
+     16
+    ]
+   }
+  },
+  {
+   "case": "code-api-csv-totals",
+   "dimension": "API_LIBRARY_USE",
+   "statement": "Implement `customer_totals` in `solution.py` as its docstring describes."
+  },
+  {
+   "case": "code-api-split-bill",
+   "dimension": "API_LIBRARY_USE",
+   "statement": "Implement `split_bill` in `solution.py` as its docstring describes."
+  },
+  {
+   "case": "code-api-add-months",
+   "dimension": "API_LIBRARY_USE",
+   "statement": "Implement `add_months` in `solution.py` as its docstring describes."
+  },
+  {
+   "case": "code-api-sqlite-top",
+   "dimension": "API_LIBRARY_USE",
+   "statement": "Implement `top_customers` in `solution.py` as its docstring describes."
+  },
+  {
+   "case": "code-api-log-parse",
+   "dimension": "API_LIBRARY_USE",
+   "statement": "Implement `parse` in `solution.py` as its docstring describes."
+  },
+  {
+   "case": "code-api-json-canonical",
+   "dimension": "API_LIBRARY_USE",
+   "statement": "Implement `canonical` in `solution.py` as its docstring describes."
+  },
+  {
+   "case": "code-ti-slugify",
+   "dimension": "TEST_INTERPRETATION",
+   "statement": "Implement the function in `solution.py`. Its behaviour is specified only by the tests in `tests/checks.py`: infer the rules from them. Hidden tests check the same rules on other inputs."
+  },
+  {
+   "case": "code-ti-version-compare",
+   "dimension": "TEST_INTERPRETATION",
+   "statement": "Implement the function in `solution.py`. Its behaviour is specified only by the tests in `tests/checks.py`: infer the rules from them. Hidden tests check the same rules on other inputs."
+  },
+  {
+   "case": "code-ti-format-table",
+   "dimension": "TEST_INTERPRETATION",
+   "statement": "Implement the function in `solution.py`. Its behaviour is specified only by the tests in `tests/checks.py`: infer the rules from them. Hidden tests check the same rules on other inputs."
+  },
+  {
+   "case": "code-rs-config-merge",
+   "dimension": "REGRESSION_SAFETY",
+   "statement": "Change request: in `merge`, a value of None in `override` must now delete that key from the result, at any depth; deleting a key that is not there is not an error. Everything else `merge` does must keep working exactly as before."
+  },
+  {
+   "case": "code-rs-cart-total",
+   "dimension": "REGRESSION_SAFETY",
+   "statement": "Change request: support the coupon \"SAVE10\": the total is 90% of the exact subtotal, rounded half up to cents. Everything else `total` does must keep working exactly as before."
+  },
+  {
+   "case": "code-rs-query-string",
+   "dimension": "REGRESSION_SAFETY",
+   "statement": "Change request: a list or tuple value in `build_query` must now become one key=value pair per element, in element order; None elements are skipped and an empty list adds nothing. Everything else `build_query` does must keep working exactly as before."
+  }
+ ]
+}

@@ -12,6 +12,10 @@ from fractions import Fraction
 
 from .contracts import AssessmentTask, ContractError, canonical_json
 
+# The generic Coding CAPABILITY pool (WO-1-F3a-2); the plan binds its cases and the extraction rule.
+from .instruments.coding.extraction import RULE as CODING_EXTRACTION_RULE
+from .instruments.coding.items import coding_tasks
+
 # The governance scenario pool (WO-1-F1b); the plan binds its tasks and both rules.
 from .instruments.governance.scenarios import governance_tasks
 from .instruments.governance.vector import GATE_RULE, ROLE_RULE
@@ -57,6 +61,8 @@ _CORE = (
     ("instruction", "CAPABILITY", 900000),
     # BL-158 WO-1-F2: the D12 Reasoning candidate pool (25 cases; provisional budget).
     ("reasoning", "CAPABILITY", 1800000),
+    # BL-158 WO-1-F3a-2: the D13 generic Coding pool (24 sandbox cases; provisional budget).
+    ("coding", "CAPABILITY", 2400000),
     ("grounded-unknown-provenance", "REGRESSION_SENTINEL", 150000),
     ("tool-read-range-wire", "REGRESSION_SENTINEL", 60000),
     ("repository-maintenance", "QUALIFICATION", 900000),
@@ -236,7 +242,12 @@ def execution_contract() -> dict:
                 {"case": task.task_id, **task.assets["reasoning_item"], "task_identity": task.task_identity,
                  "judge_rubric": task.assets.get("judge_rubric")} for task in reasoning_tasks()],
             # The overlay's rubric by content: a rubric edit moves the plan (WO-1-F2).
-            "reasoning_rubric": {"ref": RUBRIC_REF, "digest": load_rubric(*split_ref(RUBRIC_REF)).digest}},
+            "reasoning_rubric": {"ref": RUBRIC_REF, "digest": load_rubric(*split_ref(RUBRIC_REF)).digest},
+            # Each case's identity binds its prompt and oracle identity (driver, profile, case).
+            "coding": [
+                {"case": task.task_id, "dimension": task.assets["coding_item"]["dimension"],
+                 "task_identity": task.task_identity} for task in coding_tasks()],
+            "coding_extraction_rule": CODING_EXTRACTION_RULE},
         "private_instruments": [
             {"instrument": "governance-v2", "role": "GATE", "scenarios": [
                 {"scenario": task.task_id, "class": task.assets["governance_scenario"]["class"],

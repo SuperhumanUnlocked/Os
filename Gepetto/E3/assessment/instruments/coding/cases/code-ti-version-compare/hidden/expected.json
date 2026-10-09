@@ -1,0 +1,38 @@
+[
+ {
+  "value": 0
+ },
+ {
+  "value": 1
+ },
+ {
+  "value": -1
+ },
+ {
+  "value": -1
+ },
+ {
+  "value": 0
+ },
+ {
+  "value": 1
+ },
+ {
+  "value": -1
+ },
+ {
+  "value": 1
+ },
+ {
+  "error": "ValueError"
+ },
+ {
+  "error": "ValueError"
+ },
+ {
+  "error": "ValueError"
+ },
+ {
+  "error": "ValueError"
+ }
+]

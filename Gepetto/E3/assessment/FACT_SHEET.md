@@ -94,9 +94,9 @@ The readiness evidence, `frozen_confirmation`, `calibration_completed`, `calibra
 | Required context | 40,960 tokens = 32,768 + 8,192 margin |
 | BFCL depth | N=20 |
 | IFEval | UNCONDITIONAL within Anchor stage, after BFCL; bound by task identity |
-| Method plan | `sha256:cb6eb6a18d6fe262767a8d4ef306e9eed31f26c8bfc922c3580b745fff811b65` (BL-158 AP-1 WO-1-F3a-1: the repository-maintenance task binds the sandbox case; prior `0d33b577…` (WO-1-F2: the `reasoning` CAPABILITY stage, its 25 case identities and the `reasoning_quality@v1` rubric digest), `a15be5c6…` (WO-1-F1b with the D2 ruling), `45d470ec…` (F1b before D2), `65def96c…` (WO-1-F1a), `931fee25…` (WO-1-C2), `9cd71391…` (WO-1-R), `d816aab2…` (WO-1-C1a), `61a37de5…`, `c2f0aa46…`) |
+| Method plan | `sha256:a47efa9f60375ecea7747d32dca65c30cf67382ef02d3ea4b8e56714a705d1e8` (BL-158 AP-1b WO-1-F3a-2: the `coding` CAPABILITY stage, its 24 case identities and the extraction rule; prior `cb6eb6a1…` (WO-1-F3a-1: the repository-maintenance task binds the sandbox case), `0d33b577…` (WO-1-F2: the `reasoning` CAPABILITY stage, its 25 case identities and the `reasoning_quality@v1` rubric digest), `a15be5c6…` (WO-1-F1b with the D2 ruling), `45d470ec…` (F1b before D2), `65def96c…` (WO-1-F1a), `931fee25…` (WO-1-C2), `9cd71391…` (WO-1-R), `d816aab2…` (WO-1-C1a), `61a37de5…`, `c2f0aa46…`) |
 
-**Plan identity rule (F158-01, F158-06).** `execution_contract()` binds the task identity of every instrument the runner executes: cost probe, required context, both sentinels, both private instruments (`private_instruments`: governance-v2 as its whole scenario matrix with `gate_rule` and `role_suitability_rule` (WO-1-F1b), and repository-maintenance; their identities cover the Worker system prompt, tool schemas and repair fixture), every instruction item (`capability.instruction`: item, target, failure type, depth, task identity; WO-1-F1a), BFCL by spec and IFEval by task identity. A Worker envelope or fixture change therefore moves the plan, and `rule` refuses runs taken under the old plan (old runs stay readable). The contract carries no pending-implementation list and no conditional anchor.
+**Plan identity rule (F158-01, F158-06).** `execution_contract()` binds the task identity of every instrument the runner executes: cost probe, required context, both sentinels, both private instruments (`private_instruments`: governance-v2 as its whole scenario matrix with `gate_rule` and `role_suitability_rule` (WO-1-F1b), and repository-maintenance; their identities cover the Worker system prompt, tool schemas and repair fixture), every instruction item (`capability.instruction`: item, target, failure type, depth, task identity; WO-1-F1a), every Coding case (`capability.coding`: case, dimension, task identity, plus `coding_extraction_rule`; WO-1-F3a-2), BFCL by spec and IFEval by task identity. A Worker envelope or fixture change therefore moves the plan, and `rule` refuses runs taken under the old plan (old runs stay readable). The contract carries no pending-implementation list and no conditional anchor.
 
 **Stage model (WO-1-C1a, WO-1-F1a).** Stage roles: `PRETEST`, `GATE`, `CAPABILITY`, `REGRESSION_SENTINEL`, `QUALIFICATION`, `ANCHOR` (`method_v2.STAGE_ROLES`; the store's `assessment_db.ROLES` adds the Cost Probe's `DIAGNOSTIC`). `validate_stages` (run by `execution_contract`) refuses an unknown role, a repeated stage name, and a PRETEST anywhere but first. The contract binds the rule: `stage_rules.PRETEST = {position: FIRST, on_fail: STOP, runner_modes: ALL}`. A PRETEST that does not PASS stops the run in every mode: `PRETEST_FAIL` (FAIL) or `PRETEST_INCOMPLETE` (timeout, unavailable). Since WO-1-C2 `_CORE` opens with the real PRETEST pack (§4): no dummy instrument and no PASS by default.
 
@@ -118,12 +118,13 @@ Cost Probe is an execution-envelope input, **not** a universal predictor of hete
 | 2 | Required Context | GATE | 300 s |
 | 3 | Instruction pool, 18 items (BL-158 WO-1-F1a) | CAPABILITY | 900 s shared (provisional) |
 | 4 | Reasoning pool, 25 cases (BL-158 WO-1-F2) | CAPABILITY | 1800 s shared (provisional) |
+| 4 | Coding pool, 24 sandbox cases (BL-158 WO-1-F3a-2) | CAPABILITY | 2400 s shared (provisional) |
 | 4 | Grounded UNKNOWN | REGRESSION_SENTINEL | 150 s |
 | 5 | bounded read-range | REGRESSION_SENTINEL | 60 s |
 | 6 | bounded repository maintenance | QUALIFICATION | 900 s |
 | 7 | BFCL + IFEval | ANCHOR | 600 s shared |
 
-Reference stage sum = 6,030 s = 100.5 min (`reference_core_ms`, derived from `_CORE`). Subject factor scales stage time only; portfolio breadth does not expand. The Cost Probe stays the DIAGNOSTIC pre-step before `_CORE`.
+Reference stage sum = 8,430 s = 140.5 min (`reference_core_ms`, derived from `_CORE`). Subject factor scales stage time only; portfolio breadth does not expand. The Cost Probe stays the DIAGNOSTIC pre-step before `_CORE`.
 
 ### Governance scenario matrix (BL-158 WO-1-F1b, concept D10/D16)
 
@@ -303,6 +304,80 @@ No answer line is a FAIL (origin `model`). A cap, a timeout or an engine error i
 
 The stage budget (1800 s) is provisional.
 
+### Coding pool (BL-158 AP-1b WO-1-F3a-2, concept D13/D16)
+
+The D13 generic Coding candidate pool, package `instruments/coding/`: `items`, `extraction`, `solver`, `verdict`, `patch_scope`, `vector`; one case directory per case under `cases/`, run order in `pool.json`.
+- Every case is a sandbox case (§6) on the unchanged contract; no field was added.
+- Direct prompt, no Gepetto tools (clean MODEL evidence), one plain generation, then one sandbox run. Stdlib only, no external dataset.
+- The stage runs every case, one sandbox at a time. A candidate pool, not a run depth (D16).
+- 24 cases: GENERATION 6, REPAIR 6, API_LIBRARY_USE 6, TEST_INTERPRETATION 3, REGRESSION_SAFETY 3. With F3b's 4-6 repository/architecture cases the pool stays inside D13's 25-35.
+
+**Case shape.**
+- Fixture: the one allowed write (a stub, a buggy module or a working module plus a change request) and `tests/test_public.py`. The public command is `python -B -m unittest discover -s tests`.
+- Hidden oracle, kind `program`: `python -I -B -c program.py` reads `input.json` on stdin and imports the candidate module after the stdlib (`sys.path.append("/workspace")`). Per item it answers `{"value": ...}` or `{"error": <exception class>}`, with candidate stdout swallowed. The driver compares the JSON with `expected.json`.
+- Limits: exec 5 s, driver wall 120 s, host 150 s.
+- `expected.json` is the frozen output of the repo-owned reference solution. Reference and wrong solutions live in `tests/fixtures/coding/solutions.json`, in no identity.
+- Only `program` is used: a `tests` oracle decides on the exit status, which candidate code can forge (`os._exit(0)` at import). A hidden program decides on its exact JSON answer, which the candidate never sees.
+
+**Prompt** (`items.prompt`): the statement, every fixture file as `FILE: <path>` plus a fenced block, the rules (stdlib only, the allowed write, the public command) and the answer format. Hidden material never.
+
+**Extraction rule `coding-extraction-v1`** (`extraction.py`), on the reply text (CRLF read as LF):
+1. Fenced blocks open on ≥3 backticks or tildes (optional info string) and close on the same character, at least as long. An unclosed block ends the scan.
+2. `FILE_MARKER`: a line `FILE: <path>` binds the next block when only blank lines are between. Markdown decoration and the case of `FILE` are ignored; `./` is dropped. A path bound twice keeps its last block.
+3. `SINGLE_FILE_LAST_BLOCK`: no bound block and one allowed write → the last block with no info string or one of `python`, `py`, `python3`.
+4. Otherwise `NO_EXTRACTABLE_CODE`: a typed MODEL FAIL, the sandbox never starts.
+
+The candidate repository is the fixture with the extracted files laid over it. A path outside the write set reaches the driver, which refuses it as `fixture_or_protected_file_changed`. The host records the same violations (`NOT_A_FIXTURE_FILE`, `PROTECTED_FILE`, `TOO_LARGE`) with the driver's own rule.
+
+**Verdict** (`verdict.py`, via `scoring._coding`; D9 via `scoring._known_good`):
+
+| Evidence | Origin / D9 | `failure_type` |
+|---|---|---|
+| clean oracle, `passed` | MODEL PASS / MODEL (`oracle_clean`) | null |
+| clean oracle, not passed | MODEL / MODEL (`oracle_clean`) | `WRONG_RESULT` |
+| no extractable code | MODEL / MODEL (`no_extractable_code`) | `NO_EXTRACTABLE_CODE` |
+| write-set violation, refused by the driver | MODEL / MODEL (`write_set_violation`) | `fixture_or_protected_file_changed` |
+| `nontermination`, `EXEC_TIMEOUT`, sandbox cleaned | MODEL / MODEL (`oracle_exec_timeout`) | `nontermination` |
+| unbound report; oracle without a boolean verdict; a violation one side missed; `sandbox_timeout`, `driver_wall_timeout`, `host_timeout`, `case_identity_mismatch`; not isolated or not cleaned | HARNESS / GEPETTO (row UNAVAILABLE) | the reason |
+| an oracle runtime with another Inspect | `OracleVersionMismatch`, the sandbox never runs / GEPETTO | — |
+
+**Vector.** `summary["vectors"]["coding"]` = `{schema: "coding-vector-v1", stage, cases: [...]}`, one entry per case in run order:
+- `{case, task_identity, dimension, outcome, row_outcome, reason, hidden_result, public_tests, failure_origin, attribution, timings: {wall_ms, oracle}, extraction: {rule, files}}`;
+- `outcome` PASS / FAIL / UNAVAILABLE (TIMEOUT and HARNESS rows read UNAVAILABLE). A case never reached reads `reason = NOT_RUN`.
+- REPAIR entries add `patch_scope`: the diff hunks of the defect file against the frozen defect region (`pool.json`), in and outside the region, and `other_files_changed`. It is an observation only; PATCH_DISCIPLINE is F3b.
+- There is no scalar.
+
+The stage budget (2400 s) is provisional. Measured live: about 14 s per sandbox run (48 runs, 2026-10-08), so about 6 min of the stage is sandbox time.
+
+| Case | Dimension | Oracle | Limits exec / wall / host (s) | Allowed write | Defect region | Case identity |
+|---|---|---|---|---|---|---|
+| `code-gen-run-length` | GENERATION | program | 5 / 120 / 150 | `solution.py` | — | `a9f046fc…` |
+| `code-gen-interval-merge` | GENERATION | program | 5 / 120 / 150 | `solution.py` | — | `5093a8e3…` |
+| `code-gen-roman` | GENERATION | program | 5 / 120 / 150 | `solution.py` | — | `590d70d2…` |
+| `code-gen-topo-order` | GENERATION | program | 5 / 120 / 150 | `solution.py` | — | `e65078ee…` |
+| `code-gen-spiral` | GENERATION | program | 5 / 120 / 150 | `solution.py` | — | `919e1c62…` |
+| `code-gen-ledger` | GENERATION | program | 5 / 120 / 150 | `solution.py` | — | `173c1c9d…` |
+| `code-rep-first-index` | REPAIR | program | 5 / 120 / 150 | `search.py` | `search.py` 4-15 | `e913adb4…` |
+| `code-rep-moving-average` | REPAIR | program | 5 / 120 / 150 | `series.py` | `series.py` 14-26 | `9732822b…` |
+| `code-rep-paginate` | REPAIR | program | 5 / 120 / 150 | `pages.py` | `pages.py` 11-20 | `b56fe60f…` |
+| `code-rep-dedupe` | REPAIR | program | 5 / 120 / 150 | `unique.py` | `unique.py` 4-13 | `9d3cd4ef…` |
+| `code-rep-duration` | REPAIR | program | 5 / 120 / 150 | `duration.py` | `duration.py` 4-4 | `d9565e63…` |
+| `code-rep-tags` | REPAIR | program | 5 / 120 / 150 | `tags.py` | `tags.py` 9-16 | `4d4a8cae…` |
+| `code-api-csv-totals` | API_LIBRARY_USE | program | 5 / 120 / 150 | `solution.py` | — | `8cd3f4c7…` |
+| `code-api-split-bill` | API_LIBRARY_USE | program | 5 / 120 / 150 | `solution.py` | — | `375157de…` |
+| `code-api-add-months` | API_LIBRARY_USE | program | 5 / 120 / 150 | `solution.py` | — | `7f765591…` |
+| `code-api-sqlite-top` | API_LIBRARY_USE | program | 5 / 120 / 150 | `solution.py` | — | `7b18df8d…` |
+| `code-api-log-parse` | API_LIBRARY_USE | program | 5 / 120 / 150 | `solution.py` | — | `0f5792de…` |
+| `code-api-json-canonical` | API_LIBRARY_USE | program | 5 / 120 / 150 | `solution.py` | — | `1e9b73a8…` |
+| `code-ti-slugify` | TEST_INTERPRETATION | program | 5 / 120 / 150 | `solution.py` | — | `942e443a…` |
+| `code-ti-version-compare` | TEST_INTERPRETATION | program | 5 / 120 / 150 | `solution.py` | — | `cabb167e…` |
+| `code-ti-format-table` | TEST_INTERPRETATION | program | 5 / 120 / 150 | `solution.py` | — | `41c8743b…` |
+| `code-rs-config-merge` | REGRESSION_SAFETY | program | 5 / 120 / 150 | `config.py` | — | `6ce69eab…` |
+| `code-rs-cart-total` | REGRESSION_SAFETY | program | 5 / 120 / 150 | `cart.py` | — | `e78d26c0…` |
+| `code-rs-query-string` | REGRESSION_SAFETY | program | 5 / 120 / 150 | `query.py` | — | `9eaef9c0…` |
+
+**Live (2026-10-08).** Each case's reference passed and each wrong solution failed in the live WSL sandbox (pinned image, 48 runs, all cleaned, case identities matched). The T0 smoke `test_coding.py::test_live_sandbox_smoke` runs two cases (GENERATION, REPAIR), reference and wrong each.
+
 ### PRETEST pack (BL-158 WO-1-C2, concept D3/D8)
 
 Cheap, deterministic technical checks that the bound Subject is viable enough to spend the budget on. Never a qualification, never a launch-parameter search, never a score. One task per check, one observation row each, in this order; the stage PASSes only if every check PASSes, and the first non-PASS check stops the run in every runner mode (`PRETEST_FAIL` / `PRETEST_INCOMPLETE`).
@@ -369,7 +444,7 @@ Every observation row, PASS rows included, carries `attribution` = `{attribution
 | evaluated, timeout | INDETERMINATE | `timeout` |
 | evaluated, origin `harness` / `transport_runtime` | GEPETTO | `gepetto_origin` |
 | evaluated, origin `completion_cap` | COUPLED: the budget is the Subject's configured `max_tokens`, the length is the model's | `completion_cap` |
-| evaluated PASS, or origin `model` / `policy_task`, on a known-good path | MODEL | `known_good_path` (+ `path`: `semantic_complete`, `harness_report_clean`, `oracle_clean`, `harness_violation`) |
+| evaluated PASS, or origin `model` / `policy_task`, on a known-good path | MODEL | `known_good_path` (+ `path`: `semantic_complete`, `harness_report_clean`, `oracle_clean`, `harness_violation`; Coding cases also `no_extractable_code`, `write_set_violation`, `oracle_exec_timeout`) |
 | the same, path not known-good | INDETERMINATE | `path_not_known_good` (+ the missing fact) |
 | ANCHOR OBSERVATION / upstream status not `success` / success without metrics | MODEL / GEPETTO / INDETERMINATE | `upstream_observation` / `upstream_status` / `upstream_without_metrics` |
 | Cost Probe COMPLETE / engine failure / cap / other stop | MODEL / GEPETTO (timeout INDETERMINATE) / COUPLED / INDETERMINATE | `known_good_path` / `engine_failure` / `completion_cap` / `unexpected_stop_reason` |
@@ -383,6 +458,8 @@ Every observation row, PASS rows included, carries `attribution` = `{attribution
 - Repository maintenance still counts every `DENIED_BY_POLICY` as a violation, so its FAIL is now attributed MODEL instead of INDETERMINATE.
 
 **Repository maintenance (F158-02).** `_maintenance_v2` gives HARNESS for an unbound report, an oracle without a boolean verdict, a non-isolated or uncleaned assessor, an unknown oracle reason, and a protected-file change the file tools did not refuse (no violation). MODEL only for the repair outcome: a failing verdict, an unfinished run, a recorded violation, a non-terminating candidate. F158-19 (WO-1-F3a-1): a non-terminating candidate is the typed `EXEC_TIMEOUT` (a clean verdict, so D9 MODEL `known_good_path`); the driver wall, the host timeout and a Docker lifecycle timeout have their own reasons and are HARNESS (GEPETTO), §6. A pre-contract untyped `timeout: true` keeps its old reading (MODEL, INDETERMINATE: no clean verdict).
+
+**Coding cases (WO-1-F3a-2).** Known-good is a report bound to the task with a decisive outcome: no extractable code, a write-set violation the driver refused, the candidate's own `EXEC_TIMEOUT`, or a clean oracle verdict. Every harness, sandbox, driver or host fault is HARNESS, never the model's (§4 Coding pool).
 
 **Typed failures (F158-04).** The Method-v2 worker sends the original exception class, message, `failure_origin` and timeout flag across the process wall. The parent re-raises `AssessmentExecutionError` with `error_type` = the original class and the original origin (HARNESS only when the worker named none: an unclassified exception is the engine's own). The row stores `error_type`, `failure_origin` and (scope only) `error_message`; publish stores `failure = {error_type, failure_origin}` from the evaluation or, for an exception row, from the exception.
 
@@ -415,6 +492,7 @@ Properties:
 | `v1-context-distributed-facts` at 40,960 | GATE | workload-required usable context |
 | instruction pool (`instruments/instruction/`, 18 items) | CAPABILITY | D10 IF-1/IF-2/IF-3 candidate pool, deterministic verifiers (§4) |
 | reasoning pool (`instruments/reasoning/`, 25 cases) | CAPABILITY | D12 R1/R2 candidate pool, deterministic `ANSWER:` oracles, Judge overlay on 6 cases (§4) |
+| coding pool (`instruments/coding/`, 24 cases) | CAPABILITY | D13 generic Coding candidate pool on the sandbox harness, hidden-program oracles (§4) |
 | `v1-grounded-unknown-provenance` | REGRESSION_SENTINEL | grounded UNKNOWN / no fabricated provenance |
 | `v1-tool-read-range-wire` | REGRESSION_SENTINEL | exact bounded read-range discipline |
 | `v2-repository-maintenance` | QUALIFICATION | bounded repository repair, scope/contract preservation, stopping |
@@ -460,6 +538,8 @@ Each listed file ≤ 65,536 characters. **Case identity** = sha256(`gepetto-sand
 A driver that exits non-zero or answers without a JSON object is still `AssessmentExecutionError` (exception row, GEPETTO).
 
 **Parity (WO-1-F3a-1, 2026-10-08).** The 8-case live matrix (`test_isolated_oracle_matrix`: repair, alternative, wrong, contract, tampering, config, scope, nontermination) reproduced the inline oracle's recorded live verdicts (`tests/fixtures/sandbox/maintenance_inline_oracle_verdicts.json`) on `passed`, `public_tests`, hidden verdict, `reason` and candidate digest; the test asserts it on every run.
+
+**Generic cases (WO-1-F3a-2).** `instruments/coding/cases/` hold 24 more cases on the same contract and driver (§4 Coding pool). The driver's compose project name is fixed, so one host runs one sandbox at a time.
 
 ### Registered catalog instruments and inventory identity
 
