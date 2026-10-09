@@ -6,9 +6,11 @@ the pass refuses a scope whose run the store already holds and runs before
 
 What it judges: every instrument row whose task declares a rubric
 (`task.assets["judge_rubric"] = "<name>@<version>"`) and that produced a
-result. No task declares one today, so "0 rows judged" is a valid outcome.
-The Judge reads the task's inputs and the result's output; `--rubric` narrows
-the pass to rows that declare that rubric.
+result, and (WO-1-F5) every reasoning row that declares none, under the RF2
+Faithfulness rubric `claim_supported@v1` (`reliability.faithfulness`). The
+Judge reads the task's inputs and the result's output; for `claim_supported`
+the output (the claim) comes first. `--rubric` narrows the pass to rows of
+that rubric.
 
 What it writes: the row's `judge_json` into the summary row (`judge`, the one
 value `publish` carries into `observations.judge_json`) and a copy as a
@@ -16,6 +18,11 @@ top-level `judge` key of the row's `result.json`. The copy sits outside the
 `AssessmentResult` fields, so `result_identity` is untouched; `publish`
 strips it and refuses a copy that differs from the row. The summary is
 authoritative and written last; a rerun after a crash rewrites the copies.
+
+Overlay refresh (WO-1-F5): before that one summary write the pass recomputes
+every Judge-carrying vector (`method_v2_overlays.refresh_overlays`:
+reasoning, coding, faithfulness), so a library call and the CLI leave the same
+summary. Publish refuses a summary whose overlays disagree with the rows.
 
 Second judge: a judged row is never re-judged. With `adjudicate`, a different
 Judge identity is appended to `judge_adjudications` (row and copy); the
@@ -38,6 +45,7 @@ from typing import Any, Callable, Mapping
 
 from ...contracts import AssessmentTask, canonical_json
 from ...method_v2_summary import SUMMARY_NAME, atomic_json
+from ..reliability.faithfulness import judge_rubric_for
 from .outcome import AssessedSubject, JudgeEvidence, JudgeFault
 from .record import RESULT_JUDGE_KEYS, judge_json
 from .rubric import load_rubric, split_ref
@@ -100,9 +108,13 @@ def _declared_ref(declared: Any) -> tuple[str, str]:
         return str(declared), "v0"
 
 
-def _evidence(task: AssessmentTask, result: Mapping[str, Any], ref: str) -> tuple[JudgeEvidence, ...]:
+def _evidence(task: AssessmentTask, result: Mapping[str, Any], ref: str,
+              rubric: str | None = None) -> tuple[JudgeEvidence, ...]:
     items = (JudgeEvidence(f"task:{task.task_id}", canonical_json(task.inputs).decode("utf-8")),
              JudgeEvidence(ref, canonical_json(result.get("output")).decode("utf-8")))
+    if rubric == "claim_supported":
+        # The rubric reads the first item as the claim: the reply, then the task it rests on.
+        items = items[::-1]
     if "repository_item" not in task.assets:
         return items
     # WO-1-F3b: a repository-slice row is judged on its stored change -- the case's README
@@ -138,7 +150,8 @@ def judge_scope(scope: str | Path, spec: JudgeSpec, *, tasks: Mapping[str, Asses
     plan = []
     for index, row in enumerate(summary["instruments"]):
         task = tasks.get(row.get("task_identity")) if isinstance(row, dict) else None
-        declared = None if task is None else task.assets.get(RUBRIC_ASSET)
+        # WO-1-F5: a reasoning row without a rubric of its own is judged for RF2 CLAIM_SUPPORT.
+        declared = None if task is None else task.assets.get(RUBRIC_ASSET) or judge_rubric_for(task)
         ref = None if declared is None else _declared_ref(declared)
         reason = ("NO_RUBRIC" if ref is None else
                   "OTHER_RUBRIC" if rubric is not None and "@".join(ref) != rubric else
@@ -161,7 +174,7 @@ def judge_scope(scope: str | Path, spec: JudgeSpec, *, tasks: Mapping[str, Asses
     judged, writes = [], []
     for row, task, (name, version), path in plan:
         result = _read(path)
-        outcome = provider.judge(load_rubric(name, version), _evidence(task, result, row["evidence_refs"][0]))
+        outcome = provider.judge(load_rubric(name, version), _evidence(task, result, row["evidence_refs"][0], name))
         payload = judge_json(outcome)
         if adjudicate:
             taken = [row["judge"], *row.get("judge_adjudications", [])]
@@ -179,5 +192,8 @@ def judge_scope(scope: str | Path, spec: JudgeSpec, *, tasks: Mapping[str, Asses
     for row, path, result in writes:
         atomic_json(path, result | {key: row[key] for key in RESULT_JUDGE_KEYS if key in row})
     if writes:
+        from ...method_v2_overlays import refresh_overlays
+
+        refresh_overlays(root, summary)
         atomic_json(root / SUMMARY_NAME, summary)
     return JudgePassResult(run_id, len(summary["instruments"]), tuple(judged), skipped)

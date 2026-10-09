@@ -253,16 +253,20 @@ def test_the_judge_pass_judges_exactly_the_subset_and_the_overlay_follows(tmp_pa
     before = {k: dict(v) for k, v in rows_of(result).items()}
     out, replay = judge_by_cli(scope, store, claude_case(verdict="SOUND"), monkeypatch, capsys)
     # WO-1-F3b: the five repository-slice rows are judged too; SOUND is outside their verdict sets.
-    assert out["rows_judged"] == 11 and out["faults"] == 5
+    # WO-1-F5: so are the nineteen undeclared reasoning rows, for RF2 `claim_supported@v1` (also a fault).
+    assert out["rows_judged"] == 30 and out["faults"] == 5 + 19
+    assert {item["task_identity"] for item in out["judged"] if item["instrument"] == "reasoning"
+            and "fault" not in item} == {TASKS[t].task_identity for t in items.JUDGED}
     assert {item["task_identity"] for item in out["judged"] if item["instrument"] == "reasoning"} == {
-        TASKS[t].task_identity for t in items.JUDGED}
+        task.task_identity for task in TASKS.values()}
     assert all("fault" in item for item in out["judged"] if item["instrument"] != "reasoning")
     summary = read_summary(scope)
     rows = rows_of(summary)
     for task_id, row in rows.items():
         # The deterministic outcome stays the row outcome; only `judge` was added.
         assert {k: v for k, v in row.items() if k != "judge"} == before[task_id]
-        assert (row.get("judge") is not None) is (task_id in items.JUDGED)
+        assert row.get("judge") is not None
+        assert ("fault" not in row["judge"]) is (task_id in items.JUDGED)
     r1 = {e["case"]: e for e in summary["vectors"]["reasoning"]["R1"]}
     assert r1["r1-4x4-a"]["outcome"] == "FAIL"                                # SOUND overlay, FAIL outcome
     assert (r1["r1-4x4-a"]["judge"]["status"], r1["r1-4x4-a"]["judge"]["verdict"]) == ("JUDGED", "SOUND")
@@ -274,14 +278,14 @@ def test_the_judge_pass_judges_exactly_the_subset_and_the_overlay_follows(tmp_pa
     # Publish carries the overlay's judge_json into the store, bound by the qualification identity.
     assert cli.main(["--db", str(store), "publish", "--scope", str(scope)]) == cli.EXIT_OK
     stored = db.read_run(store, result["run_id"])
-    assert sum(1 for o in stored["observations"] if o["judge"] is not None) == 11   # + the 5 slice rows
+    assert sum(1 for o in stored["observations"] if o["judge"] is not None) == 30   # + 5 slice + 19 RF2 rows
 
 
 def test_a_judge_fault_is_an_overlay_fault_and_never_changes_an_outcome(tmp_path, store, monkeypatch, capsys):
     scope = tmp_path / "scope"
     result, _ = run_cases(scope)
     out, _ = judge_by_cli(scope, store, "claude_is_error", monkeypatch, capsys)
-    assert out["rows_judged"] == 11 and out["faults"] == 11      # WO-1-F3b: + the five slice rows
+    assert out["rows_judged"] == 30 and out["faults"] == 30      # + the five slice rows, + 19 RF2 rows
     summary = read_summary(scope)
     overlays = {e["case"]: e["judge"] for e in summary["vectors"]["reasoning"]["R1"] if e["judge"] is not None}
     rows = rows_of(summary)

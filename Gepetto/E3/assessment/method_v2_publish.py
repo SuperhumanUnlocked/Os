@@ -24,7 +24,9 @@ closed sets are the store's (`assessment_db`); a value outside them is
 the frozen `judge_json` shape and is carried unchanged; the judge pass's copy
 in `result.json` is stripped before the result is read and must equal the row
 (BL-158 WO-1-E2). Adjudications stay scope evidence: the store has one
-`judge_json` per observation, the reference judgement.
+`judge_json` per observation, the reference judgement. A summary whose Judge
+overlays (reasoning, coding, faithfulness vectors) disagree with the rows'
+judgements is `SCOPE_INCONSISTENT` (WO-1-F5, `method_v2_overlays`).
 
 Run conditions (runner mode, readiness and calibration evidence, BL-158
 F158-13) are recorded through the snapshot, whose `snapshot_id` the
@@ -50,6 +52,7 @@ from .assessment_db import (
 )
 from .contracts import AssessmentResult, AssessmentSubject, ContractError
 from .instruments.judge.record import RESULT_JUDGE_KEYS, validate_judge_json
+from .method_v2_overlays import overlay_disagreements
 from .method_v2_summary import SNAPSHOT_NAME, SUMMARY_NAME
 from .provenance_snapshot import InstrumentSnapshot, run_conditions
 
@@ -206,6 +209,10 @@ def build_qualification_run(evidence_scope: str | Path, *, recorded_at: str) -> 
     termination = summary.get("termination")
     if not isinstance(rows, list) or not isinstance(termination, dict):
         raise _inconsistent("summary instruments or termination is malformed")
+    # WO-1-F5: every Judge overlay in the vectors shows the judgement its row carries.
+    stale = overlay_disagreements(summary)
+    if stale:
+        raise _inconsistent(f"summary overlays disagree with row judgements: {'; '.join(stale[:5])}")
     try:
         observations = tuple(_observation(root, row, subject.subject_identity) for row in rows)
         if summary.get("evidence_refs") != [ref for item in observations for ref in item.evidence_refs]:

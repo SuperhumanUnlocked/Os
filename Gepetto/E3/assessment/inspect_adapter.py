@@ -466,6 +466,10 @@ def _task_solver(task: AssessmentTask, deadline: ExecutionDeadline | None = None
         # WO-1-F3a-2: one plain generation, the extraction rule, one sandbox run.
         from .instruments.coding.solver import coding_solver
         return coding_solver(task, oracle)
+    if "reliability_item" in task.assets:
+        # WO-1-F5: the shared label system message, then one plain generation (no tools).
+        from inspect_ai.solver import system_message
+        return [system_message(task.inputs["system"]), generate()]
     if "tool_use_item" in task.assets:
         # WO-1-F4: the NATIVE run on the registry, then (INTEGRATION) the MIRROR run on the Gepetto path.
         from .instruments.tool_use.solver import tool_use_solver

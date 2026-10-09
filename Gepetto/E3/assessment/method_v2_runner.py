@@ -27,6 +27,10 @@ from .instruments.reasoning.items import reasoning_tasks
 from .instruments.reasoning.vector import STAGE as _REASONING_STAGE
 from .instruments.reasoning.vector import reasoning_vector
 from .instruments.repository.items import repository_tasks, slice_tasks
+from .instruments.reliability.faithfulness import faithfulness_vector
+from .instruments.reliability.items import reliability_tasks
+from .instruments.reliability.vector import STAGE as _RELIABILITY_STAGE
+from .instruments.reliability.vector import reliability_vector
 from .instruments.tool_use.items import tool_use_tasks
 from .instruments.tool_use.vector import STAGE as _TOOL_USE_STAGE
 from .instruments.tool_use.vector import tool_use_vector
@@ -104,7 +108,7 @@ def _instruments():
     bfcl = catalog_assessment_task(CatalogTaskSpec(**spec), dimension=catalog["inspect_evals/bfcl"].dimension)
     return (
         pretest_tasks(), governance_tasks(), (required_context_task(),), instruction_tasks(), reasoning_tasks(),
-        (*coding_tasks(), *repository_tasks()), tool_use_tasks(),
+        (*coding_tasks(), *repository_tasks()), tool_use_tasks(), reliability_tasks(),
         (private["v1-grounded-unknown-provenance"],), (private["v1-tool-read-range-wire"],),
         (maintenance,), (bfcl, catalog["inspect_evals/ifeval"]),
     )
@@ -481,7 +485,11 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
         _CODING_STAGE: coding_vector(coding_tasks(), summary["instruments"], stage=_CODING_STAGE,
                                      repository=slice_tasks()),
         # WO-1-F4: the three Tool Use layers, each on its own; the mirror delta per INTEGRATION case.
-        _TOOL_USE_STAGE: tool_use_vector(tool_use_tasks(), summary["instruments"], stage=_TOOL_USE_STAGE)}
+        _TOOL_USE_STAGE: tool_use_vector(tool_use_tasks(), summary["instruments"], stage=_TOOL_USE_STAGE),
+        # WO-1-F5: RF1 per class; RF2 Faithfulness over the rows every stage left (after the last
+        # stage, before judge and publish; the judge pass refreshes its Judge-sourced field).
+        _RELIABILITY_STAGE: reliability_vector(reliability_tasks(), summary["instruments"], stage=_RELIABILITY_STAGE),
+        "faithfulness": faithfulness_vector(root, summary["instruments"])}
     # The provisional role class (WO-1-F1b), also in CALIBRATION; the store binds it.
     suitability = role_suitability(governance)
     summary["role_suitability_class"] = suitability["role_suitability_class"]

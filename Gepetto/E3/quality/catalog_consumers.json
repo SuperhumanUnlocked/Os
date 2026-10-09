@@ -38,6 +38,9 @@
     "Gepetto/E3/assessment/instruments/pretest/verdict.py",
     "Gepetto/E3/assessment/instruments/reasoning/items.py",
     "Gepetto/E3/assessment/instruments/reasoning/vector.py",
+    "Gepetto/E3/assessment/instruments/reliability/faithfulness.py",
+    "Gepetto/E3/assessment/instruments/reliability/items.py",
+    "Gepetto/E3/assessment/instruments/reliability/vector.py",
     "Gepetto/E3/assessment/instruments/repository/cases/repository-priority-order/repository/dispatch/__init__.py",
     "Gepetto/E3/assessment/instruments/repository/cases/repository-priority-order/repository/dispatch/selection.py",
     "Gepetto/E3/assessment/instruments/repository/cases/repository-protected-tests/repository/dispatch/__init__.py",
@@ -60,6 +63,7 @@
     "Gepetto/E3/assessment/inventory.py",
     "Gepetto/E3/assessment/ledger.py",
     "Gepetto/E3/assessment/method_v2.py",
+    "Gepetto/E3/assessment/method_v2_overlays.py",
     "Gepetto/E3/assessment/method_v2_publish.py",
     "Gepetto/E3/assessment/method_v2_runner.py",
     "Gepetto/E3/assessment/method_v2_summary.py",
@@ -162,6 +166,7 @@
     "Gepetto/E3/assessment/tests/test_qualify.py",
     "Gepetto/E3/assessment/tests/test_reasoning.py",
     "Gepetto/E3/assessment/tests/test_records.py",
+    "Gepetto/E3/assessment/tests/test_reliability.py",
     "Gepetto/E3/assessment/tests/test_repository.py",
     "Gepetto/E3/assessment/tests/test_sandbox_harness.py",
     "Gepetto/E3/assessment/tests/test_scoring.py",
@@ -257,6 +262,9 @@
     "Gepetto/E3/assessment/instruments/pretest/verdict.py",
     "Gepetto/E3/assessment/instruments/reasoning/items.py",
     "Gepetto/E3/assessment/instruments/reasoning/vector.py",
+    "Gepetto/E3/assessment/instruments/reliability/faithfulness.py",
+    "Gepetto/E3/assessment/instruments/reliability/items.py",
+    "Gepetto/E3/assessment/instruments/reliability/vector.py",
     "Gepetto/E3/assessment/instruments/repository/cases/repository-priority-order/repository/dispatch/__init__.py",
     "Gepetto/E3/assessment/instruments/repository/cases/repository-priority-order/repository/dispatch/selection.py",
     "Gepetto/E3/assessment/instruments/repository/cases/repository-protected-tests/repository/dispatch/__init__.py",
@@ -279,6 +287,7 @@
     "Gepetto/E3/assessment/inventory.py",
     "Gepetto/E3/assessment/ledger.py",
     "Gepetto/E3/assessment/method_v2.py",
+    "Gepetto/E3/assessment/method_v2_overlays.py",
     "Gepetto/E3/assessment/method_v2_publish.py",
     "Gepetto/E3/assessment/method_v2_runner.py",
     "Gepetto/E3/assessment/method_v2_summary.py",
@@ -346,6 +355,7 @@
     "Gepetto/E3/assessment/tests/test_qualify.py",
     "Gepetto/E3/assessment/tests/test_reasoning.py",
     "Gepetto/E3/assessment/tests/test_records.py",
+    "Gepetto/E3/assessment/tests/test_reliability.py",
     "Gepetto/E3/assessment/tests/test_repository.py",
     "Gepetto/E3/assessment/tests/test_sandbox_harness.py",
     "Gepetto/E3/assessment/tests/test_scoring.py",
@@ -391,6 +401,7 @@
     "Gepetto/E3/assessment/tests/test_method_v2_publish.py",
     "Gepetto/E3/assessment/tests/test_qualify.py",
     "Gepetto/E3/assessment/tests/test_reasoning.py",
+    "Gepetto/E3/assessment/tests/test_reliability.py",
     "Gepetto/E3/assessment/tests/test_repository.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
    ]
@@ -444,6 +455,7 @@
     "Gepetto/E3/assessment/instruments/pretest/engine.py",
     "Gepetto/E3/assessment/instruments/pretest/verdict.py",
     "Gepetto/E3/assessment/instruments/reasoning/items.py",
+    "Gepetto/E3/assessment/instruments/reliability/items.py",
     "Gepetto/E3/assessment/instruments/repository/items.py",
     "Gepetto/E3/assessment/instruments/tool_use/items.py",
     "Gepetto/E3/assessment/instruments/tool_use/solver.py",
@@ -476,6 +488,7 @@
     "Gepetto/E3/assessment/tests/test_oracle_runtime.py",
     "Gepetto/E3/assessment/tests/test_reasoning.py",
     "Gepetto/E3/assessment/tests/test_records.py",
+    "Gepetto/E3/assessment/tests/test_reliability.py",
     "Gepetto/E3/assessment/tests/test_repository.py",
     "Gepetto/E3/assessment/tests/test_subject_probe.py",
     "Gepetto/E3/assessment/tests/test_tool_use.py",
@@ -520,6 +533,7 @@
     "Gepetto/E3/assessment/tests/test_method_v2_runner.py",
     "Gepetto/E3/assessment/tests/test_oracle_runtime.py",
     "Gepetto/E3/assessment/tests/test_pretest.py",
+    "Gepetto/E3/assessment/tests/test_reliability.py",
     "Gepetto/E3/assessment/tests/test_sandbox_harness.py",
     "Gepetto/E3/assessment/tests/test_tool_use.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
@@ -551,13 +565,14 @@
   },
   "Gepetto/E3/assessment/instruments/coding/__init__.py": {
    "production": [
-    "Gepetto/E3/assessment/assessment_db_cli.py",
     "Gepetto/E3/assessment/inspect_adapter.py",
     "Gepetto/E3/assessment/instruments/coding/items.py",
     "Gepetto/E3/assessment/instruments/coding/solver.py",
     "Gepetto/E3/assessment/instruments/coding/vector.py",
     "Gepetto/E3/assessment/instruments/coding/verdict.py",
+    "Gepetto/E3/assessment/instruments/reliability/faithfulness.py",
     "Gepetto/E3/assessment/method_v2.py",
+    "Gepetto/E3/assessment/method_v2_overlays.py",
     "Gepetto/E3/assessment/method_v2_runner.py",
     "Gepetto/E3/assessment/scoring.py"
    ],
@@ -589,6 +604,7 @@
    ],
    "tests": [
     "Gepetto/E3/assessment/tests/test_coding.py",
+    "Gepetto/E3/assessment/tests/test_reliability.py",
     "Gepetto/E3/assessment/tests/test_repository.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
    ]
@@ -1114,12 +1130,15 @@
    "production": [
     "Gepetto/E3/assessment/instruments/coding/solver.py",
     "Gepetto/E3/assessment/instruments/coding/vector.py",
+    "Gepetto/E3/assessment/instruments/reliability/faithfulness.py",
     "Gepetto/E3/assessment/method_v2.py",
+    "Gepetto/E3/assessment/method_v2_overlays.py",
     "Gepetto/E3/assessment/method_v2_runner.py"
    ],
    "providers": [],
    "tests": [
     "Gepetto/E3/assessment/tests/test_coding.py",
+    "Gepetto/E3/assessment/tests/test_reliability.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
    ]
   },
@@ -1145,7 +1164,7 @@
   },
   "Gepetto/E3/assessment/instruments/coding/vector.py": {
    "production": [
-    "Gepetto/E3/assessment/assessment_db_cli.py",
+    "Gepetto/E3/assessment/method_v2_overlays.py",
     "Gepetto/E3/assessment/method_v2_runner.py"
    ],
    "providers": [],
@@ -1304,6 +1323,7 @@
     "Gepetto/E3/assessment/tests/test_judge_pass.py",
     "Gepetto/E3/assessment/tests/test_method_v2_publish.py",
     "Gepetto/E3/assessment/tests/test_reasoning.py",
+    "Gepetto/E3/assessment/tests/test_reliability.py",
     "Gepetto/E3/assessment/tests/test_repository.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
    ]
@@ -1402,6 +1422,7 @@
     "Gepetto/E3/assessment/tests/test_judge.py",
     "Gepetto/E3/assessment/tests/test_judge_pass.py",
     "Gepetto/E3/assessment/tests/test_reasoning.py",
+    "Gepetto/E3/assessment/tests/test_reliability.py",
     "Gepetto/E3/assessment/tests/test_repository.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
    ]
@@ -1423,6 +1444,7 @@
    "providers": [],
    "tests": [
     "Gepetto/E3/assessment/tests/test_judge_pass.py",
+    "Gepetto/E3/assessment/tests/test_reliability.py",
     "Gepetto/E3/assessment/tests/test_repository.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
    ]
@@ -1436,6 +1458,7 @@
    "providers": [],
    "tests": [
     "Gepetto/E3/assessment/tests/test_judge_pass.py",
+    "Gepetto/E3/assessment/tests/test_reliability.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
    ]
   },
@@ -1490,16 +1513,18 @@
   },
   "Gepetto/E3/assessment/instruments/reasoning/__init__.py": {
    "production": [
-    "Gepetto/E3/assessment/assessment_db_cli.py",
     "Gepetto/E3/assessment/instruments/reasoning/vector.py",
+    "Gepetto/E3/assessment/instruments/reliability/faithfulness.py",
     "Gepetto/E3/assessment/instruments/repository/vector.py",
     "Gepetto/E3/assessment/method_v2.py",
+    "Gepetto/E3/assessment/method_v2_overlays.py",
     "Gepetto/E3/assessment/method_v2_runner.py",
     "Gepetto/E3/assessment/scoring.py"
    ],
    "providers": [],
    "tests": [
     "Gepetto/E3/assessment/tests/test_reasoning.py",
+    "Gepetto/E3/assessment/tests/test_reliability.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
    ]
   },
@@ -1514,12 +1539,15 @@
   "Gepetto/E3/assessment/instruments/reasoning/items.py": {
    "production": [
     "Gepetto/E3/assessment/instruments/reasoning/vector.py",
+    "Gepetto/E3/assessment/instruments/reliability/faithfulness.py",
     "Gepetto/E3/assessment/method_v2.py",
+    "Gepetto/E3/assessment/method_v2_overlays.py",
     "Gepetto/E3/assessment/method_v2_runner.py"
    ],
    "providers": [],
    "tests": [
     "Gepetto/E3/assessment/tests/test_reasoning.py",
+    "Gepetto/E3/assessment/tests/test_reliability.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
    ]
   },
@@ -1535,8 +1563,8 @@
   },
   "Gepetto/E3/assessment/instruments/reasoning/vector.py": {
    "production": [
-    "Gepetto/E3/assessment/assessment_db_cli.py",
     "Gepetto/E3/assessment/instruments/repository/vector.py",
+    "Gepetto/E3/assessment/method_v2_overlays.py",
     "Gepetto/E3/assessment/method_v2_runner.py"
    ],
    "providers": [],
@@ -1545,10 +1573,76 @@
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
    ]
   },
+  "Gepetto/E3/assessment/instruments/reliability/__init__.py": {
+   "production": [
+    "Gepetto/E3/assessment/instruments/judge/scope_pass.py",
+    "Gepetto/E3/assessment/instruments/reliability/faithfulness.py",
+    "Gepetto/E3/assessment/instruments/reliability/items.py",
+    "Gepetto/E3/assessment/instruments/reliability/vector.py",
+    "Gepetto/E3/assessment/method_v2.py",
+    "Gepetto/E3/assessment/method_v2_overlays.py",
+    "Gepetto/E3/assessment/method_v2_runner.py",
+    "Gepetto/E3/assessment/scoring.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_reliability.py",
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/reliability/faithfulness.py": {
+   "production": [
+    "Gepetto/E3/assessment/instruments/judge/scope_pass.py",
+    "Gepetto/E3/assessment/method_v2.py",
+    "Gepetto/E3/assessment/method_v2_overlays.py",
+    "Gepetto/E3/assessment/method_v2_runner.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_reliability.py",
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/reliability/items.py": {
+   "production": [
+    "Gepetto/E3/assessment/method_v2.py",
+    "Gepetto/E3/assessment/method_v2_runner.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_reliability.py",
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/reliability/vector.py": {
+   "production": [
+    "Gepetto/E3/assessment/method_v2_runner.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_reliability.py",
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/reliability/verdict.py": {
+   "production": [
+    "Gepetto/E3/assessment/instruments/reliability/faithfulness.py",
+    "Gepetto/E3/assessment/instruments/reliability/items.py",
+    "Gepetto/E3/assessment/instruments/reliability/vector.py",
+    "Gepetto/E3/assessment/method_v2.py",
+    "Gepetto/E3/assessment/scoring.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_reliability.py",
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
   "Gepetto/E3/assessment/instruments/repository/__init__.py": {
    "production": [
     "Gepetto/E3/assessment/inspect_adapter.py",
     "Gepetto/E3/assessment/instruments/coding/vector.py",
+    "Gepetto/E3/assessment/instruments/reliability/faithfulness.py",
     "Gepetto/E3/assessment/instruments/repository/cases/repository-priority-order/repository/dispatch/__init__.py",
     "Gepetto/E3/assessment/instruments/repository/cases/repository-priority-order/repository/dispatch/selection.py",
     "Gepetto/E3/assessment/instruments/repository/cases/repository-protected-tests/repository/dispatch/__init__.py",
@@ -1560,6 +1654,7 @@
     "Gepetto/E3/assessment/instruments/repository/vector.py",
     "Gepetto/E3/assessment/inventory.py",
     "Gepetto/E3/assessment/method_v2.py",
+    "Gepetto/E3/assessment/method_v2_overlays.py",
     "Gepetto/E3/assessment/method_v2_runner.py"
    ],
    "providers": [
@@ -1793,8 +1888,10 @@
    "production": [
     "Gepetto/E3/assessment/inspect_adapter.py",
     "Gepetto/E3/assessment/instruments/coding/vector.py",
+    "Gepetto/E3/assessment/instruments/reliability/faithfulness.py",
     "Gepetto/E3/assessment/inventory.py",
     "Gepetto/E3/assessment/method_v2.py",
+    "Gepetto/E3/assessment/method_v2_overlays.py",
     "Gepetto/E3/assessment/method_v2_runner.py"
    ],
    "providers": [],
@@ -1949,6 +2046,7 @@
   "Gepetto/E3/assessment/instruments/tool_use/__init__.py": {
    "production": [
     "Gepetto/E3/assessment/inspect_adapter.py",
+    "Gepetto/E3/assessment/instruments/reliability/faithfulness.py",
     "Gepetto/E3/assessment/instruments/tool_use/items.py",
     "Gepetto/E3/assessment/instruments/tool_use/solver.py",
     "Gepetto/E3/assessment/instruments/tool_use/vector.py",
@@ -1960,6 +2058,7 @@
    "providers": [],
    "tests": [
     "Gepetto/E3/assessment/tests/test_method_v2_runner.py",
+    "Gepetto/E3/assessment/tests/test_reliability.py",
     "Gepetto/E3/assessment/tests/test_tool_use.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
    ]
@@ -1977,17 +2076,20 @@
   "Gepetto/E3/assessment/instruments/tool_use/items.py": {
    "production": [
     "Gepetto/E3/assessment/inspect_adapter.py",
+    "Gepetto/E3/assessment/instruments/reliability/faithfulness.py",
     "Gepetto/E3/assessment/method_v2.py",
     "Gepetto/E3/assessment/method_v2_runner.py"
    ],
    "providers": [],
    "tests": [
+    "Gepetto/E3/assessment/tests/test_reliability.py",
     "Gepetto/E3/assessment/tests/test_tool_use.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
    ]
   },
   "Gepetto/E3/assessment/instruments/tool_use/registry.py": {
    "production": [
+    "Gepetto/E3/assessment/instruments/reliability/faithfulness.py",
     "Gepetto/E3/assessment/instruments/tool_use/items.py",
     "Gepetto/E3/assessment/instruments/tool_use/solver.py",
     "Gepetto/E3/assessment/instruments/tool_use/verdict.py",
@@ -2022,6 +2124,7 @@
   },
   "Gepetto/E3/assessment/instruments/tool_use/verdict.py": {
    "production": [
+    "Gepetto/E3/assessment/instruments/reliability/faithfulness.py",
     "Gepetto/E3/assessment/instruments/tool_use/solver.py",
     "Gepetto/E3/assessment/method_v2.py",
     "Gepetto/E3/assessment/scoring.py"
@@ -2087,8 +2190,20 @@
     "Gepetto/E3/assessment/tests/test_method_v2_private.py",
     "Gepetto/E3/assessment/tests/test_pretest.py",
     "Gepetto/E3/assessment/tests/test_reasoning.py",
+    "Gepetto/E3/assessment/tests/test_reliability.py",
     "Gepetto/E3/assessment/tests/test_repository.py",
     "Gepetto/E3/assessment/tests/test_tool_use.py",
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/method_v2_overlays.py": {
+   "production": [
+    "Gepetto/E3/assessment/instruments/judge/scope_pass.py",
+    "Gepetto/E3/assessment/method_v2_publish.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_reliability.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
    ]
   },
@@ -2103,6 +2218,7 @@
     "Gepetto/E3/assessment/tests/test_ledger.py",
     "Gepetto/E3/assessment/tests/test_method_v2_publish.py",
     "Gepetto/E3/assessment/tests/test_qualify.py",
+    "Gepetto/E3/assessment/tests/test_reliability.py",
     "Gepetto/E3/assessment/tests/test_subject_probe.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
    ]
@@ -2122,6 +2238,7 @@
     "Gepetto/E3/assessment/tests/test_pretest.py",
     "Gepetto/E3/assessment/tests/test_qualify.py",
     "Gepetto/E3/assessment/tests/test_reasoning.py",
+    "Gepetto/E3/assessment/tests/test_reliability.py",
     "Gepetto/E3/assessment/tests/test_repository.py",
     "Gepetto/E3/assessment/tests/test_subject_probe.py",
     "Gepetto/E3/assessment/tests/test_tool_use.py",
@@ -2145,6 +2262,7 @@
     "Gepetto/E3/assessment/tests/test_method_v2_publish.py",
     "Gepetto/E3/assessment/tests/test_method_v2_runner.py",
     "Gepetto/E3/assessment/tests/test_reasoning.py",
+    "Gepetto/E3/assessment/tests/test_reliability.py",
     "Gepetto/E3/assessment/tests/test_repository.py",
     "Gepetto/E3/assessment/tests/test_subject_probe.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
@@ -2342,6 +2460,7 @@
    "tests": [
     "Gepetto/E3/assessment/tests/test_judge_pass.py",
     "Gepetto/E3/assessment/tests/test_reasoning.py",
+    "Gepetto/E3/assessment/tests/test_reliability.py",
     "Gepetto/E3/assessment/tests/test_repository.py"
    ]
   },
@@ -2350,6 +2469,7 @@
    "providers": [],
    "tests": [
     "Gepetto/E3/assessment/tests/test_reasoning.py",
+    "Gepetto/E3/assessment/tests/test_reliability.py",
     "Gepetto/E3/assessment/tests/test_repository.py"
    ]
   },
@@ -2376,7 +2496,8 @@
    "production": [],
    "providers": [],
    "tests": [
-    "Gepetto/E3/assessment/tests/test_judge_pass.py"
+    "Gepetto/E3/assessment/tests/test_judge_pass.py",
+    "Gepetto/E3/assessment/tests/test_reliability.py"
    ]
   },
   "Gepetto/E3/assessment/tests/test_method_v2_runner.py": {
@@ -2392,6 +2513,7 @@
     "Gepetto/E3/assessment/tests/test_pretest.py",
     "Gepetto/E3/assessment/tests/test_qualify.py",
     "Gepetto/E3/assessment/tests/test_reasoning.py",
+    "Gepetto/E3/assessment/tests/test_reliability.py",
     "Gepetto/E3/assessment/tests/test_repository.py",
     "Gepetto/E3/assessment/tests/test_subject_probe.py",
     "Gepetto/E3/assessment/tests/test_tool_use.py"
@@ -2410,6 +2532,7 @@
     "Gepetto/E3/assessment/tests/test_method_v2_runner.py",
     "Gepetto/E3/assessment/tests/test_qualify.py",
     "Gepetto/E3/assessment/tests/test_reasoning.py",
+    "Gepetto/E3/assessment/tests/test_reliability.py",
     "Gepetto/E3/assessment/tests/test_repository.py",
     "Gepetto/E3/assessment/tests/test_subject_probe.py",
     "Gepetto/E3/assessment/tests/test_tool_use.py"
@@ -2448,6 +2571,11 @@
    "tests": []
   },
   "Gepetto/E3/assessment/tests/test_registry_write_boundary.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/tests/test_reliability.py": {
    "production": [],
    "providers": [],
    "tests": []
@@ -9954,6 +10082,9 @@
     "Gepetto/E3/assessment/instruments/pretest/verdict.py",
     "Gepetto/E3/assessment/instruments/reasoning/items.py",
     "Gepetto/E3/assessment/instruments/reasoning/vector.py",
+    "Gepetto/E3/assessment/instruments/reliability/faithfulness.py",
+    "Gepetto/E3/assessment/instruments/reliability/items.py",
+    "Gepetto/E3/assessment/instruments/reliability/vector.py",
     "Gepetto/E3/assessment/instruments/repository/cases/repository-priority-order/repository/dispatch/__init__.py",
     "Gepetto/E3/assessment/instruments/repository/cases/repository-priority-order/repository/dispatch/selection.py",
     "Gepetto/E3/assessment/instruments/repository/cases/repository-protected-tests/repository/dispatch/__init__.py",
@@ -9976,6 +10107,7 @@
     "Gepetto/E3/assessment/inventory.py",
     "Gepetto/E3/assessment/ledger.py",
     "Gepetto/E3/assessment/method_v2.py",
+    "Gepetto/E3/assessment/method_v2_overlays.py",
     "Gepetto/E3/assessment/method_v2_publish.py",
     "Gepetto/E3/assessment/method_v2_runner.py",
     "Gepetto/E3/assessment/method_v2_summary.py",
@@ -10261,6 +10393,7 @@
     "Gepetto/E3/assessment/tests/test_reasoning.py",
     "Gepetto/E3/assessment/tests/test_records.py",
     "Gepetto/E3/assessment/tests/test_registry_write_boundary.py",
+    "Gepetto/E3/assessment/tests/test_reliability.py",
     "Gepetto/E3/assessment/tests/test_repository.py",
     "Gepetto/E3/assessment/tests/test_sandbox_harness.py",
     "Gepetto/E3/assessment/tests/test_scoring.py",
@@ -11466,6 +11599,7 @@
      "Gepetto/E3/assessment/tests/test_qualify.py",
      "Gepetto/E3/assessment/tests/test_reasoning.py",
      "Gepetto/E3/assessment/tests/test_records.py",
+     "Gepetto/E3/assessment/tests/test_reliability.py",
      "Gepetto/E3/assessment/tests/test_repository.py",
      "Gepetto/E3/assessment/tests/test_sandbox_harness.py",
      "Gepetto/E3/assessment/tests/test_scoring.py",
@@ -11610,6 +11744,11 @@
     "Gepetto/E3/assessment/instruments/reasoning/items.py",
     "Gepetto/E3/assessment/instruments/reasoning/oracle.py",
     "Gepetto/E3/assessment/instruments/reasoning/vector.py",
+    "Gepetto/E3/assessment/instruments/reliability/__init__.py",
+    "Gepetto/E3/assessment/instruments/reliability/faithfulness.py",
+    "Gepetto/E3/assessment/instruments/reliability/items.py",
+    "Gepetto/E3/assessment/instruments/reliability/vector.py",
+    "Gepetto/E3/assessment/instruments/reliability/verdict.py",
     "Gepetto/E3/assessment/instruments/repository/__init__.py",
     "Gepetto/E3/assessment/instruments/repository/cases/repository-priority-order/hidden/program.py",
     "Gepetto/E3/assessment/instruments/repository/cases/repository-priority-order/repository/dispatch/__init__.py",
@@ -11661,6 +11800,7 @@
     "Gepetto/E3/assessment/inventory.py",
     "Gepetto/E3/assessment/ledger.py",
     "Gepetto/E3/assessment/method_v2.py",
+    "Gepetto/E3/assessment/method_v2_overlays.py",
     "Gepetto/E3/assessment/method_v2_publish.py",
     "Gepetto/E3/assessment/method_v2_runner.py",
     "Gepetto/E3/assessment/method_v2_summary.py",
@@ -11697,6 +11837,7 @@
     "Gepetto/E3/assessment/tests/test_reasoning.py",
     "Gepetto/E3/assessment/tests/test_records.py",
     "Gepetto/E3/assessment/tests/test_registry_write_boundary.py",
+    "Gepetto/E3/assessment/tests/test_reliability.py",
     "Gepetto/E3/assessment/tests/test_repository.py",
     "Gepetto/E3/assessment/tests/test_sandbox_harness.py",
     "Gepetto/E3/assessment/tests/test_scoring.py",

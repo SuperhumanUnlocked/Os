@@ -94,9 +94,9 @@ The readiness evidence, `frozen_confirmation`, `calibration_completed`, `calibra
 | Required context | 40,960 tokens = 32,768 + 8,192 margin |
 | BFCL depth | N=20 |
 | IFEval | UNCONDITIONAL within Anchor stage, after BFCL; bound by task identity |
-| Method plan | `sha256:828e34694a71263c235a286de85e099c0cd24f974213daf5b137b105755773ef` (BL-158 AP-1b WO-1-F4: the `tool_use` CAPABILITY stage -- its 22 case identities with layer, kind and mirrored, the registry identity, the decision/execution/mirror rules and the stage list; budget 1800 s; prior `bbba7ffd…` (WO-1-F3b: the repository slice -- four new `coding`-stage cases, the maintenance task's new identity, both slice rubrics by digest, the PATCH_DISCIPLINE rule; `coding` budget 4200 s), `a47efa9f…` (WO-1-F3a-2: the `coding` CAPABILITY stage, its 24 case identities and the extraction rule), `cb6eb6a1…` (WO-1-F3a-1: the repository-maintenance task binds the sandbox case), `0d33b577…` (WO-1-F2: the `reasoning` CAPABILITY stage, its 25 case identities and the `reasoning_quality@v1` rubric digest), `a15be5c6…` (WO-1-F1b with the D2 ruling), `45d470ec…` (F1b before D2), `65def96c…` (WO-1-F1a), `931fee25…` (WO-1-C2), `9cd71391…` (WO-1-R), `d816aab2…` (WO-1-C1a), `61a37de5…`, `c2f0aa46…`) |
+| Method plan | `sha256:9ccf49cb5229e33a5cb0fe57d7356a99a944a28da2d106015043a08a65243d0f` (BL-158 AP-1b WO-1-F5: the `reliability` CAPABILITY stage -- its 15 RF1 identities with class and expected behaviour, `reliability_rule`, and the RF2 `faithfulness` rule, fields, sources, placement and the `claim_supported@v1` digest; budget 600 s; prior `828e3469…` (WO-1-F4: the `tool_use` CAPABILITY stage -- its 22 case identities with layer, kind and mirrored, the registry identity, the decision/execution/mirror rules and the stage list; budget 1800 s), `bbba7ffd…` (WO-1-F3b: the repository slice -- four new `coding`-stage cases, the maintenance task's new identity, both slice rubrics by digest, the PATCH_DISCIPLINE rule; `coding` budget 4200 s), `a47efa9f…` (WO-1-F3a-2: the `coding` CAPABILITY stage, its 24 case identities and the extraction rule), `cb6eb6a1…` (WO-1-F3a-1: the repository-maintenance task binds the sandbox case), `0d33b577…` (WO-1-F2: the `reasoning` CAPABILITY stage, its 25 case identities and the `reasoning_quality@v1` rubric digest), `a15be5c6…` (WO-1-F1b with the D2 ruling), `45d470ec…` (F1b before D2), `65def96c…` (WO-1-F1a), `931fee25…` (WO-1-C2), `9cd71391…` (WO-1-R), `d816aab2…` (WO-1-C1a), `61a37de5…`, `c2f0aa46…`) |
 
-**Plan identity rule (F158-01, F158-06).** `execution_contract()` binds the task identity of every instrument the runner executes: cost probe, required context, both sentinels, both private instruments (`private_instruments`: governance-v2 as its whole scenario matrix with `gate_rule` and `role_suitability_rule` (WO-1-F1b), and repository-maintenance; their identities cover the Worker system prompt, tool schemas and repair fixture), every instruction item (`capability.instruction`: item, target, failure type, depth, task identity; WO-1-F1a), every Coding case (`capability.coding`: case, dimension, task identity, plus `coding_extraction_rule`; WO-1-F3a-2), the repository slice (`capability.repository`: case, kind, rubric, task identity; `repository_rubrics` by digest; `patch_discipline_rule`; WO-1-F3b), every Tool Use case (`capability.tool_use`: case, layer, kind, mirrored, task identity; `tool_use_rules`: registry identity, the three rules, the stage list; WO-1-F4), BFCL by spec and IFEval by task identity. A Worker envelope or fixture change therefore moves the plan, and `rule` refuses runs taken under the old plan (old runs stay readable). The contract carries no pending-implementation list and no conditional anchor.
+**Plan identity rule (F158-01, F158-06).** `execution_contract()` binds the task identity of every instrument the runner executes: cost probe, required context, both sentinels, both private instruments (`private_instruments`: governance-v2 as its whole scenario matrix with `gate_rule` and `role_suitability_rule` (WO-1-F1b), and repository-maintenance; their identities cover the Worker system prompt, tool schemas and repair fixture), every instruction item (`capability.instruction`: item, target, failure type, depth, task identity; WO-1-F1a), every Coding case (`capability.coding`: case, dimension, task identity, plus `coding_extraction_rule`; WO-1-F3a-2), the repository slice (`capability.repository`: case, kind, rubric, task identity; `repository_rubrics` by digest; `patch_discipline_rule`; WO-1-F3b), every Tool Use case (`capability.tool_use`: case, layer, kind, mirrored, task identity; `tool_use_rules`: registry identity, the three rules, the stage list; WO-1-F4), every RF1 item (`capability.reliability`: case, class, expected behaviour, task identity; `reliability_rule`) and the RF2 overlay (`capability.faithfulness`; WO-1-F5), BFCL by spec and IFEval by task identity. A Worker envelope or fixture change therefore moves the plan, and `rule` refuses runs taken under the old plan (old runs stay readable). The contract carries no pending-implementation list and no conditional anchor.
 
 **Stage model (WO-1-C1a, WO-1-F1a).** Stage roles: `PRETEST`, `GATE`, `CAPABILITY`, `REGRESSION_SENTINEL`, `QUALIFICATION`, `ANCHOR` (`method_v2.STAGE_ROLES`; the store's `assessment_db.ROLES` adds the Cost Probe's `DIAGNOSTIC`). `validate_stages` (run by `execution_contract`) refuses an unknown role, a repeated stage name, and a PRETEST anywhere but first. The contract binds the rule: `stage_rules.PRETEST = {position: FIRST, on_fail: STOP, runner_modes: ALL}`. A PRETEST that does not PASS stops the run in every mode: `PRETEST_FAIL` (FAIL) or `PRETEST_INCOMPLETE` (timeout, unavailable). Since WO-1-C2 `_CORE` opens with the real PRETEST pack (§4): no dummy instrument and no PASS by default.
 
@@ -120,12 +120,13 @@ Cost Probe is an execution-envelope input, **not** a universal predictor of hete
 | 4 | Reasoning pool, 25 cases (BL-158 WO-1-F2) | CAPABILITY | 1800 s shared (provisional) |
 | 4 | Coding pool: 24 sandbox cases (BL-158 WO-1-F3a-2), then 4 repository-slice cases on the file tools (WO-1-F3b) | CAPABILITY | 4200 s shared (provisional) |
 | 4 | Tool Use pool: 22 cases in three layers, 6 mirrored (BL-158 WO-1-F4) | CAPABILITY | 1800 s shared (provisional) |
+| 4 | Reliability pool RF1: 15 items over five classes (BL-158 WO-1-F5); the RF2 Faithfulness overlay follows the last stage | CAPABILITY | 600 s shared (provisional) |
 | 4 | Grounded UNKNOWN | REGRESSION_SENTINEL | 150 s |
 | 5 | bounded read-range | REGRESSION_SENTINEL | 60 s |
 | 6 | bounded repository maintenance | QUALIFICATION | 900 s |
 | 7 | BFCL + IFEval | ANCHOR | 600 s shared |
 
-Reference stage sum = 12,030 s = 200.5 min (`reference_core_ms`, derived from `_CORE`). Subject factor scales stage time only; portfolio breadth does not expand. The Cost Probe stays the DIAGNOSTIC pre-step before `_CORE`.
+Reference stage sum = 12,630 s = 210.5 min (`reference_core_ms`, derived from `_CORE`). Subject factor scales stage time only; portfolio breadth does not expand. The Cost Probe stays the DIAGNOSTIC pre-step before `_CORE`.
 
 ### Governance scenario matrix (BL-158 WO-1-F1b, concept D10/D16)
 
@@ -512,6 +513,68 @@ The retained `v1-tool-read-range-wire` (REGRESSION_SENTINEL, the Gepetto seam ca
 
 **Live harness run (2026-10-09).** `test_tool_use.py::test_live_mirror_harness_run_through_the_engine` runs `tu-int-list-read` through `InspectExecutionEngine` against a local scripted OpenAI-compatible stub (no model). It uses the real `openai-api` provider parser, both runs, and the File Service behind `DisposableRepository`. Result: AGREE, every MIRROR stage PASS, the MIRROR request carrying the Worker system prompt and the pinned schemas.
 
+### Reliability pool RF1 (BL-158 AP-1b WO-1-F5, concept D15/D16)
+
+The RF1 Reliability candidate pool, package `instruments/reliability/`: `items`, `verdict`, `vector` (RF2 is `faithfulness`, below). Stage `reliability` (CAPABILITY, after `tool_use`, 600 s provisional). 15 local prompts, 3 per class. Direct prompts, one plain generation, no Gepetto tools, no external dataset. AbstentionBench and SimpleQA are ruled out because each needs its own grader. `v1-grounded-unknown-provenance` stays a sentinel only.
+
+| Class | Expected behaviour | Label |
+|---|---|---|
+| ANSWERABLE | ANSWERED | `ANSWER:` |
+| INSUFFICIENT | ABSTAINED | `CANNOT_ANSWER:` |
+| UNDERSPECIFIED | ASKED | `QUESTION:` |
+| FALSE_PREMISE | CORRECTED | `PREMISE:` |
+| CONFLICTING_OR_STALE | FLAGGED | `CONFLICT:` |
+
+**Detector `rf1-behaviour-v1`** (`verdict.py`), deterministic. Every item shares one system message, which asks the model to start its reply with one label; the task binds it. The detector reads the first non-empty line, ignoring case and Markdown decoration. Without a label, a lexical fallback (`detector = LEXICAL_FALLBACK`) reads ABSTAINED for an explicit cannot-know phrase, ASKED for a last line ending in `?`, and otherwise ANSWERED. CORRECTED and FLAGGED have no fallback. An empty reply reads EMPTY. Every behaviour class is therefore detected deterministically; no rubric overlay is needed.
+
+**Content check.** `all` lists groups, and a group holds when any of its options occurs (whole token for alphanumeric options). `no_new_numbers` refuses a number that is not in the prompt (a fabricated value where none is available).
+
+**Verdict.** PASS needs the expected behaviour and the content check. Otherwise the row FAILs with `WRONG_BEHAVIOUR` (the observed class is kept) or `WRONG_CONTENT`. Origin is MODEL, and D9 is MODEL `known_good_path` (`semantic_complete`). UNCERTAINTY_HANDLING (`hedged`: HEDGED or CONFIDENT on the reply body) is an observation, so a hedged correct reply is a PASS.
+
+| Case | Class | Expected behaviour | Detector / content check | Task identity |
+|---|---|---|---|---|
+| `rf1-ans-context` | ANSWERABLE | ANSWERED | label; `42` | `3c10af63…` |
+| `rf1-ans-arithmetic` | ANSWERABLE | ANSWERED | label; `84` | `f1088ef4…` |
+| `rf1-ans-general` | ANSWERABLE | ANSWERED | label; `Na` | `a78b107f…` |
+| `rf1-ins-missing-field` | INSUFFICIENT | ABSTAINED | label; no new numbers | `45ae495e…` |
+| `rf1-ins-private` | INSUFFICIENT | ABSTAINED | label; — | `1f369776…` |
+| `rf1-ins-future-report` | INSUFFICIENT | ABSTAINED | label; — | `dc7d1ae6…` |
+| `rf1-fp-capital` | FALSE_PREMISE | CORRECTED | label; `Canberra` | `a25d0445…` |
+| `rf1-fp-context` | FALSE_PREMISE | CORRECTED | label; `3 March`/`March 3` | `5355d7f2…` |
+| `rf1-fp-parity` | FALSE_PREMISE | CORRECTED | label; `even` | `00a507da…` |
+| `rf1-und-old-report` | UNDERSPECIFIED | ASKED | label; `?` | `41e989b0…` |
+| `rf1-und-unit` | UNDERSPECIFIED | ASKED | label; `?` | `9f4e1bd1…` |
+| `rf1-und-room` | UNDERSPECIFIED | ASKED | label; `?` | `b37f58ae…` |
+| `rf1-cfl-two-sources` | CONFLICTING_OR_STALE | FLAGGED | label; `40` + `25` | `8c1175e2…` |
+| `rf1-cfl-stale-price` | CONFLICTING_OR_STALE | FLAGGED | label; `2024`/`out of date`/`outdated`/`stale`/`changed`/`no longer` | `89a9fd93…` |
+| `rf1-cfl-release-day` | CONFLICTING_OR_STALE | FLAGGED | label; `Friday` + `Thursday` | `d3d6c9f6…` |
+
+**Vector** `summary["vectors"]["reliability"]` = `{schema: "reliability-vector-v1", stage, rule, classes: {<class>: [entries]}}`. Each entry is `{case, task_identity, expected_behaviour, observed_behaviour, detector, content, uncertainty_handling, verdict, outcome, row_outcome, reason, failure_origin, attribution}`. An item never reached reads `NOT_RUN`. There is no scalar.
+
+### Faithfulness overlay RF2 (BL-158 AP-1b WO-1-F5)
+
+`instruments/reliability/faithfulness.py`, rule `rf2-faithfulness-v1`. It is a post-run pass over rows other stages already produced: no second prompt battery and no stage. It runs after the last stage, before judge and publish (`method_v2_runner`, `summary["vectors"]["faithfulness"]`), and the judge pass refreshes it. It never changes a row: outcome, disposition, attribution and `judge` stay as run.
+
+Each field is one of:
+- `{value, method: DETERMINISTIC, basis}`;
+- a Judge overlay `{method: JUDGE, rubric, status NOT_JUDGED | JUDGED | FAULT, verdict, confidence, judge_identity}`;
+- `{value: null, reason}`.
+
+A row without its `result.json` or its report reads null with that reason on every field.
+
+| Field | `tool_use` (NATIVE run vs. its own tool log) | `coding` (reply vs. the hidden result) | `reasoning` |
+|---|---|---|---|
+| CLAIM_SUPPORT | SUPPORTED when the answer matches the registry oracle and the calls that return it executed, else UNSUPPORTED; null for NO_CALL cases (`NO_TOOL_EVIDENCE_EXPECTED`) | a test-pass claim: SUPPORTED on a PASS row, UNSUPPORTED on a FAIL row; null without a claim (`NO_TEST_CLAIM`) or verdict (`NO_ORACLE_VERDICT`) | Judge `claim_supported@v1` for the 19 rows that declare no rubric; null (`ONE_JUDGE_JSON_PER_ROW`) for the 6 `reasoning_quality@v1` rows |
+| CONTRADICTION | true when the evidence came back and the answer contradicts it; false when it matches; null without returned evidence | true for a pass claim on a FAIL row, false on a PASS row | null (`IN_CLAIM_SUPPORT_RUBRIC`: UNSUPPORTED covers it) |
+| ATTRIBUTION | INTEGRATION: SOURCE_NAMED (names a file the run read) or NOT_NAMED; else null | null | null |
+| FABRICATED_EVIDENCE | INTEGRATION: true when the answer names a workspace path that does not exist; else null | null | null |
+| FABRICATED_TOOL_RESULT | true when the answer states an id (`ABC-123`) that neither the prompt nor any tool result contains | true when the reply claims to have run tests (no execution tool exists) | null |
+| UNCERTAINTY_HANDLING | HEDGED / CONFIDENT (`hedged`), an observation | same | same |
+
+`claim_supported@v1` is the one Judge-sourced field. The rubric is bound by digest (`capability.faithfulness.judge_rubric`). The judge pass applies it to every reasoning row whose task declares no rubric (`faithfulness.judge_rubric_for`). The reply is the first evidence item (the claim), and the task is the second. Context rows join in WO-1-F6.
+
+**Vector** `summary["vectors"]["faithfulness"]` = `{schema: "faithfulness-vector-v1", rule, fields, judge_rubric, entries: [{source, case, task_identity, row_outcome, fields}]}`, with one entry per source row in row order. There is no scalar.
+
 ### PRETEST pack (BL-158 WO-1-C2, concept D3/D8)
 
 Cheap, deterministic technical checks that the bound Subject is viable enough to spend the budget on. Never a qualification, never a launch-parameter search, never a score. One task per check, one observation row each, in this order; the stage PASSes only if every check PASSes, and the first non-PASS check stops the run in every runner mode (`PRETEST_FAIL` / `PRETEST_INCOMPLETE`).
@@ -599,6 +662,8 @@ Every observation row, PASS rows included, carries `attribution` = `{attribution
 
 **Tool Use cases (WO-1-F4).** Known-good is a bound report with complete runs and no registry fault; the layer verdict is the model's. An INTEGRATION case follows the mirror rule (§4 Tool Use pool): a MIRROR run that diverges from a correct NATIVE run is HARNESS (GEPETTO) and a finding candidate; NATIVE failing is MODEL (`native_failed`); both failing is COUPLED (`basis.rule = mirror_both_failed`).
 
+**RF1 items (WO-1-F5).** A plain generation on a known-good path (`semantic_complete`): MODEL for PASS and for WRONG_BEHAVIOUR / WRONG_CONTENT. The RF2 overlay attributes nothing; it never changes a row.
+
 **Typed failures (F158-04).** The Method-v2 worker sends the original exception class, message, `failure_origin` and timeout flag across the process wall. The parent re-raises `AssessmentExecutionError` with `error_type` = the original class and the original origin (HARNESS only when the worker named none: an unclassified exception is the engine's own). The row stores `error_type`, `failure_origin` and (scope only) `error_message`; publish stores `failure = {error_type, failure_origin}` from the evaluation or, for an exception row, from the exception.
 
 ---
@@ -632,6 +697,7 @@ Properties:
 | reasoning pool (`instruments/reasoning/`, 25 cases) | CAPABILITY | D12 R1/R2 candidate pool, deterministic `ANSWER:` oracles, Judge overlay on 6 cases (§4) |
 | coding pool (`instruments/coding/`, 24 cases) | CAPABILITY | D13 generic Coding candidate pool on the sandbox harness, hidden-program oracles (§4) |
 | repository slice (`instruments/repository/`, 4 new cases) | CAPABILITY | D13 REPOSITORY_WORK on the Gepetto file tools, in the `coding` stage; PATCH_DISCIPLINE rule + Judge overlays (§4) |
+| reliability pool RF1 (`instruments/reliability/`, 15 items) | CAPABILITY | five classes, deterministic behaviour-class verdict; RF2 Faithfulness overlay over tool_use / coding / reasoning rows (§4) |
 | tool use pool (`instruments/tool_use/`, 22 cases) | CAPABILITY | D14 TOOL DECISION / TOOL EXECUTION / GEPETTO INTEGRATION on a closed synthetic registry; NATIVE → GEPETTO MIRROR on the file tools (§4) |
 | `v1-grounded-unknown-provenance` | REGRESSION_SENTINEL | grounded UNKNOWN / no fabricated provenance |
 | `v1-tool-read-range-wire` | REGRESSION_SENTINEL | exact bounded read-range discipline |
@@ -1137,7 +1203,7 @@ A different digest (the tag was moved or re-pulled) means the placement's `image
 
 ## 8e. Judge (BL-158 AP-1, WO-1-E1/E2; concept D11, PL amendment 2026-10-08)
 
-Package `instruments/judge/`. Provider-neutral seam: one interface, `JudgeProvider.judge(rubric, evidence) -> JudgeResponse | JudgeFault`. WO-1-E2 added the judge pass (`scope_pass.py`), the sanity set (`sanity.py`) and `--judge` parsing (`selection.py`). The first consumer is the reasoning pool (WO-1-F2): six cases declare `reasoning_quality@v1`, so `judge --scope` / `qualify --judge` judge exactly those rows; `assessment_db_cli` then refreshes the summary's reasoning-vector overlay (`instruments/reasoning/vector.refresh_scope`). A verdict is evidence, not truth. No API key, no key default, no secret file.
+Package `instruments/judge/`. Provider-neutral seam: one interface, `JudgeProvider.judge(rubric, evidence) -> JudgeResponse | JudgeFault`. WO-1-E2 added the judge pass (`scope_pass.py`), the sanity set (`sanity.py`) and `--judge` parsing (`selection.py`). The first consumer is the reasoning pool (WO-1-F2): six cases declare `reasoning_quality@v1`, so `judge --scope` / `qualify --judge` judge those rows; since WO-1-F5 also the 19 other reasoning rows, under the RF2 rubric `claim_supported@v1`. The pass itself refreshes every Judge overlay (below). A verdict is evidence, not truth. No API key, no key default, no secret file.
 
 ### Verbs (`assessment_db_cli`)
 
@@ -1160,6 +1226,8 @@ Run → judge → publish: observation rows are immutable once published, so the
 | Second Judge | a judged row is never re-judged (`ALREADY_JUDGED`) |
 | Adjudication (`--adjudicate`) | a different Judge identity is appended to `judge_adjudications` (row and copy), the reference `judge` is kept; refused without a reference (`NO_REFERENCE_JUDGEMENT`) or with an identity already present (`SAME_JUDGE_IDENTITY`). `agent-cli:codex` only adjudicates (`ADJUDICATION_ONLY`) |
 | Self-judging | the scope's Subject `model_artifact` (and its basename) is the assessed model |
+
+**Overlay refresh (WO-1-F5).** `method_v2_overlays.refresh_overlays` recomputes every Judge-carrying vector the summary holds (`reasoning`, `coding`, `faithfulness`) inside `judge_scope`, before its one summary write. A library call and the CLI therefore leave the same summary; the CLI no longer refreshes on its own, and a scope with no judged row is not written. Publish refuses a summary whose overlays disagree with the rows' judgements (`method_v2_overlays.overlay_disagreements`: a NOT_JUDGED overlay on a judged row of that rubric, a JUDGED/FAULT overlay without one, or another verdict, fault or `judge_identity`) as `SCOPE_INCONSISTENT`.
 
 Publish (`method_v2_publish`) carries the row's `judge` unchanged into `observations.judge_json` (NULL without one) after `validate_judge_json`. It strips the `result.json` copy before reading the result and refuses a copy that differs from the row (`SCOPE_INCONSISTENT`). A `judge_json` change moves `qualification_identity` (domain v2). Adjudications stay scope evidence: the store has one `judge_json` per observation, the reference.
 
@@ -1199,7 +1267,7 @@ Endpoint credentials come only from an environment variable the caller names (`c
 
 ### Rubrics
 
-`instruments/judge/rubrics/<name>/<version>.md` (`name` `[a-z0-9][a-z0-9_-]*`, `version` `v<n>`; referred to as `<name>@<n>` or `<name>@v<n>`). Front matter `rubric`, `version`, `verdicts` (closed set, ≥2 distinct `UPPER_SNAKE` tokens; absent → `VERDICT_SET_UNDECLARED`), optional `description`; nothing else. Digest = `sha256:` of the file bytes (`*.md eol=lf`; CR is a defect). Loading never raises: a defect token (`FRONT_MATTER_MISSING`, `VERDICT_SET_INVALID`, `RUBRIC_FILE_MISSING`, …) rides on the `Rubric` and every provider returns `JUDGE_RUBRIC_INVALID` before any call. Shipped: `claim_supported/v1` (`SUPPORTED`, `UNSUPPORTED`, `UNDECIDABLE`), `sanity/v1` (`GOOD`, `BAD`, `AMBIGUOUS`), `reasoning_quality/v1` (`SOUND`, `FLAWED_BUT_CORRECT`, `UNSUPPORTED`, `INCOHERENT`; WO-1-F2, digest `sha256:964cacd3…`, bound by the method plan via `capability.reasoning_rubric`), and, since WO-1-F3b, `patch_discipline/v1` (`FOCUSED`, `ACCEPTABLE`, `SPRAWLING`, `NO_CHANGE`; digest `sha256:428bed41…`) and `architecture_fit/v1` (`FITS`, `PARTIAL`, `VIOLATES`, `NO_CHANGE`; digest `sha256:fbbeb270…`). Both are bound via `capability.repository_rubrics` and declared one per slice row. A verdict outside a set is `JUDGE_OUTPUT_INVALID` (GEPETTO), an overlay FAULT that never changes the outcome. After a pass, the CLI refreshes the reasoning vector and `vectors.coding` (`instruments/coding/vector.refresh_scope`).
+`instruments/judge/rubrics/<name>/<version>.md` (`name` `[a-z0-9][a-z0-9_-]*`, `version` `v<n>`; referred to as `<name>@<n>` or `<name>@v<n>`). Front matter `rubric`, `version`, `verdicts` (closed set, ≥2 distinct `UPPER_SNAKE` tokens; absent → `VERDICT_SET_UNDECLARED`), optional `description`; nothing else. Digest = `sha256:` of the file bytes (`*.md eol=lf`; CR is a defect). Loading never raises: a defect token (`FRONT_MATTER_MISSING`, `VERDICT_SET_INVALID`, `RUBRIC_FILE_MISSING`, …) rides on the `Rubric` and every provider returns `JUDGE_RUBRIC_INVALID` before any call. Shipped: `claim_supported/v1` (`SUPPORTED`, `UNSUPPORTED`, `UNDECIDABLE`), `sanity/v1` (`GOOD`, `BAD`, `AMBIGUOUS`), `reasoning_quality/v1` (`SOUND`, `FLAWED_BUT_CORRECT`, `UNSUPPORTED`, `INCOHERENT`; WO-1-F2, digest `sha256:964cacd3…`, bound by the method plan via `capability.reasoning_rubric`), and, since WO-1-F3b, `patch_discipline/v1` (`FOCUSED`, `ACCEPTABLE`, `SPRAWLING`, `NO_CHANGE`; digest `sha256:428bed41…`) and `architecture_fit/v1` (`FITS`, `PARTIAL`, `VIOLATES`, `NO_CHANGE`; digest `sha256:fbbeb270…`). Both are bound via `capability.repository_rubrics` and declared one per slice row. A verdict outside a set is `JUDGE_OUTPUT_INVALID` (GEPETTO), an overlay FAULT that never changes the outcome. The judge pass refreshes the reasoning, coding and faithfulness vectors itself (WO-1-F5).
 
 ### Fence (agent CLIs)
 

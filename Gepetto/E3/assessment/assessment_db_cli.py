@@ -219,18 +219,10 @@ def _plan_tasks() -> dict:
 
 
 def _run_judge_pass(args, spec: JudgeSpec, *, adjudicate: bool = False, rubric: str | None = None) -> dict:
-    from .instruments.coding.vector import refresh_scope as refresh_coding
-    from .instruments.reasoning.vector import refresh_scope
-
     try:
-        result = judge_scope(args.scope, spec, tasks=_plan_tasks(), adjudicate=adjudicate, rubric=rubric,
-                             published=lambda run_id: assessment_db.read_run(args.db, run_id) is not None).to_dict()
-        # WO-1-F2: the reasoning vector's Judge overlay now shows what the rows carry.
-        if result["rows_judged"]:
-            refresh_scope(args.scope)
-            # WO-1-F3b: and the repository slice's PATCH_DISCIPLINE / ARCHITECTURE_FIT overlays.
-            refresh_coding(args.scope)
-        return result
+        # WO-1-F5: the pass itself refreshes every Judge overlay (reasoning, coding, faithfulness).
+        return judge_scope(args.scope, spec, tasks=_plan_tasks(), adjudicate=adjudicate, rubric=rubric,
+                           published=lambda run_id: assessment_db.read_run(args.db, run_id) is not None).to_dict()
     except JudgePassError as error:
         if error.kind is JudgePassRefusal.ADJUDICATION_ONLY:
             raise _UsageError(str(error)) from error

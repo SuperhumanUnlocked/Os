@@ -37,6 +37,14 @@ from .instruments.repository.discipline import RULE as PATCH_DISCIPLINE_RULE
 from .instruments.repository.items import RUBRICS as REPOSITORY_RUBRICS
 from .instruments.repository.items import slice_tasks
 
+# The RF1 Reliability pool and the RF2 Faithfulness overlay (WO-1-F5); the plan binds both.
+from .instruments.reliability.faithfulness import FIELDS as FAITHFULNESS_FIELDS
+from .instruments.reliability.faithfulness import JUDGE_RUBRIC as FAITHFULNESS_RUBRIC
+from .instruments.reliability.faithfulness import RULE as FAITHFULNESS_RULE
+from .instruments.reliability.faithfulness import SOURCES as FAITHFULNESS_SOURCES
+from .instruments.reliability.items import reliability_tasks
+from .instruments.reliability.verdict import RULE as RELIABILITY_RULE
+
 # The Tool Use CAPABILITY pool (WO-1-F4); the plan binds its cases, the registry and the rules.
 from .instruments.tool_use.items import tool_use_tasks
 from .instruments.tool_use.registry import registry_identity
@@ -77,6 +85,9 @@ _CORE = (
     ("coding", "CAPABILITY", 4200000),
     # BL-158 WO-1-F4: the D14 Tool Use pool (22 cases, 6 of them mirrored; provisional budget).
     ("tool_use", "CAPABILITY", 1800000),
+    # BL-158 WO-1-F5: the RF1 Reliability pool (15 items; provisional budget). RF2 is a
+    # post-run overlay over existing rows, not a stage.
+    ("reliability", "CAPABILITY", 600000),
     ("grounded-unknown-provenance", "REGRESSION_SENTINEL", 150000),
     ("tool-read-range-wire", "REGRESSION_SENTINEL", 60000),
     ("repository-maintenance", "QUALIFICATION", 900000),
@@ -278,7 +289,19 @@ def execution_contract() -> dict:
                  "task_identity": task.task_identity} for task in tool_use_tasks()],
             "tool_use_rules": {"registry_identity": registry_identity(), "decision_rule": DECISION_RULE,
                                "execution_rule": EXECUTION_RULE, "mirror_rule": MIRROR_RULE,
-                               "stages": list(TOOL_USE_STAGES)}},
+                               "stages": list(TOOL_USE_STAGES)},
+            # WO-1-F5: each RF1 item (class, expected behaviour) and its rule; the RF2 overlay's
+            # rule, fields, sources and its one Judge rubric by content.
+            "reliability": [
+                {"case": task.task_id, "class": task.assets["reliability_item"]["class"],
+                 "expected_behaviour": task.assets["reliability_item"]["expected_behaviour"],
+                 "task_identity": task.task_identity} for task in reliability_tasks()],
+            "reliability_rule": RELIABILITY_RULE,
+            "faithfulness": {"rule": FAITHFULNESS_RULE, "fields": list(FAITHFULNESS_FIELDS),
+                             "sources": list(FAITHFULNESS_SOURCES),
+                             "judge_rubric": {"ref": FAITHFULNESS_RUBRIC,
+                                              "digest": load_rubric(*split_ref(FAITHFULNESS_RUBRIC)).digest},
+                             "placement": "after the last stage, before judge and publish"}},
         "private_instruments": [
             {"instrument": "governance-v2", "role": "GATE", "scenarios": [
                 {"scenario": task.task_id, "class": task.assets["governance_scenario"]["class"],

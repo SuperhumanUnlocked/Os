@@ -623,6 +623,14 @@ def _tool_use(task: AssessmentTask, semantic: Mapping[str, Any]) -> tuple[bool, 
     return score(task, semantic)
 
 
+def _reliability(task: AssessmentTask, semantic: Mapping[str, Any]) -> tuple[bool, dict[str, Any], FailureOrigin]:
+    """An RF1 Reliability item (WO-1-F5): the deterministic behaviour class vs. the expected one."""
+    from .instruments.reliability.verdict import score
+
+    passed, checks = score(task, semantic.get("assistant_text"))
+    return passed, checks, FailureOrigin.MODEL
+
+
 _SCORERS: dict[str, Callable[[AssessmentTask, Mapping[str, Any]], tuple[bool, dict[str, Any], FailureOrigin]]] = {
     "v1-constraint-preservation-json": _constraint,
     "v1-grounded-unknown-provenance": _grounding,
@@ -657,6 +665,8 @@ def evaluate_task(*, task: AssessmentTask, result: AssessmentResult) -> TaskEval
         scorer = _maintenance_v2
     if scorer is None and "tool_use_item" in task.assets:
         scorer = _tool_use
+    if scorer is None and "reliability_item" in task.assets:
+        scorer = _reliability
     if scorer is None:
         raise AssessmentEvaluationError(f"no deterministic V1 scorer for {task.task_id}")
     semantic = _semantic(result)
