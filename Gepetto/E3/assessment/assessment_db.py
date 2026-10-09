@@ -785,6 +785,22 @@ def run_identities_for_subject(db_path: str | Path, subject_identity: str) -> li
     return [row[0] for row in rows]
 
 
+def read_run_conditions(db_path: str | Path, run_identity: str) -> dict[str, Any] | None:
+    """The `run_conditions` of one run's stored snapshot (BL-158 F158-13, WO-2-A), or `None`.
+
+    `None` when the run is absent or its snapshot binds no conditions (a run from
+    before BL-158). Read-only.
+    """
+    path = _require_ok(_require_path(db_path)).db_path
+    with closing(connect_read(path)) as conn:
+        row = conn.execute(
+            "SELECT s.payload_json FROM qualification_runs r "
+            "JOIN instrument_snapshots s ON s.snapshot_id = r.snapshot_id WHERE r.run_identity = ?",
+            (run_identity,),
+        ).fetchone()
+    return None if row is None else json.loads(row[0]).get("run_conditions")
+
+
 def read_run(db_path: str | Path, run_identity: str) -> dict[str, Any] | None:
     """The stored run as plain JSON values, or `None`. Read-only."""
     path = _require_ok(_require_path(db_path)).db_path

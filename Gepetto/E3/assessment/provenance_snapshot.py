@@ -24,6 +24,9 @@ F158-13): the runner mode and the caller-owned readiness and calibration
 evidence. They have no store column, and the snapshot is the run-start record
 that `qualification_identity` already binds. A snapshot taken without them
 (any non-run caller, and every run before BL-158) has no `run_conditions` key.
+A CALIBRATION block run (BL-158 AP-2, WO-2-A) adds `stages_selected` and
+`stages_skipped` (`method_v2_selection.SELECTION_CONDITIONS`); a run of every
+stage states neither, so its snapshot is what it was before.
 
 A run also binds the QUALIFICATION oracle's interpreter (`oracle_runtime`,
 BL-158 WO-1-D2, F158-08): what one local probe at run start found -- the
@@ -205,9 +208,12 @@ def _references(value: Any, *, field: str, required: bool) -> list[str]:
 def run_conditions(supplied: Mapping[str, Any]) -> dict[str, Any]:
     """The closed, checked `run_conditions` section of a run's snapshot."""
     from .method_v2 import RunnerMode
+    from .method_v2_selection import SELECTION_CONDITIONS, check_selection
 
-    if not isinstance(supplied, Mapping) or set(supplied) != set(RUN_CONDITIONS):
-        raise ContractError(f"run conditions must be exactly {list(RUN_CONDITIONS)}")
+    if not isinstance(supplied, Mapping) or set(supplied) not in (
+            set(RUN_CONDITIONS), {*RUN_CONDITIONS, *SELECTION_CONDITIONS}):
+        raise ContractError(f"run conditions must be exactly {list(RUN_CONDITIONS)}, "
+                            f"optionally with {list(SELECTION_CONDITIONS)}")
     if supplied["runner_mode"] not in {mode.value for mode in RunnerMode}:
         raise ContractError(f"unknown runner mode {supplied['runner_mode']!r}")
     for flag in ("frozen_confirmation", "calibration_completed"):
@@ -221,7 +227,8 @@ def run_conditions(supplied: Mapping[str, Any]) -> dict[str, Any]:
         "readiness_evidence": _references(supplied["readiness_evidence"], field="readiness_evidence",
                                           required=True),
         "runner_mode": str(supplied["runner_mode"]),
-    }
+    } | (check_selection(supplied, runner_mode=supplied["runner_mode"])
+         if "stages_selected" in supplied else {})
 
 
 def oracle_runtime_fact(supplied: Mapping[str, Any]) -> dict[str, Any]:

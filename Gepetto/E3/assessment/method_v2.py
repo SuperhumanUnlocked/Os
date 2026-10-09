@@ -101,6 +101,9 @@ _CORE = (
     ("repository-maintenance", "QUALIFICATION", 900000),
     ("external-anchors", "ANCHOR", 600000),
 )
+#: The stage names in canonical run order. Not part of the contract (the
+#: contract's `stages` already binds them): the block selector reads it.
+STAGE_NAMES = tuple(name for name, _role, _budget in _CORE)
 # WO-1-F1a re-admitted the legacy JSON task's content as the IF-1 hard-schema
 # item of the instruction stage (own identity); the legacy task identity stays unrun.
 _EXCLUDED = (

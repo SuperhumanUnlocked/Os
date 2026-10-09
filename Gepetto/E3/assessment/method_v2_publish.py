@@ -31,7 +31,10 @@ judgements is `SCOPE_INCONSISTENT` (WO-1-F5, `method_v2_overlays`).
 Run conditions (runner mode, readiness and calibration evidence, BL-158
 F158-13) are recorded through the snapshot, whose `snapshot_id` the
 qualification identity binds; the summary must restate them exactly
-(`_check_run_conditions`).
+(`_check_run_conditions`). A CALIBRATION block run (BL-158 WO-2-A) adds its
+stage selection (`stages_selected`, `stages_skipped`) to both; a summary that
+states a selection its snapshot does not bind, or that holds a row of a
+skipped stage, is `scope_inconsistent`.
 """
 from __future__ import annotations
 
@@ -53,6 +56,7 @@ from .assessment_db import (
 from .contracts import AssessmentResult, AssessmentSubject, ContractError
 from .instruments.judge.record import RESULT_JUDGE_KEYS, validate_judge_json
 from .method_v2_overlays import overlay_disagreements
+from .method_v2_selection import SELECTION_CONDITIONS
 from .method_v2_summary import SNAPSHOT_NAME, SUMMARY_NAME
 from .provenance_snapshot import InstrumentSnapshot, run_conditions
 
@@ -160,8 +164,12 @@ def _check_run_conditions(summary: dict, conditions: Any) -> None:
     """The summary restates the snapshot's run conditions; neither may drift.
 
     A scope from before BL-158 has neither, and is a NORMAL run. A CALIBRATION
-    run can never carry a role verdict or end COMPLETE.
+    run can never carry a role verdict or end COMPLETE. A block run's
+    selection is bound the same way, and no row may belong to a skipped stage.
     """
+    unbound = [key for key in SELECTION_CONDITIONS if key in summary and key not in (conditions or {})]
+    if unbound:
+        raise _inconsistent(f"the summary states {unbound}, which its snapshot does not bind")
     if conditions is None:
         if "runner_mode" in summary:
             raise _inconsistent("the summary names a runner mode its snapshot does not bind")
@@ -177,6 +185,10 @@ def _check_run_conditions(summary: dict, conditions: Any) -> None:
             summary.get("role_qualification") != "INCOMPLETE"
             or (summary.get("termination") or {}).get("reason") == "COMPLETE"):
         raise _inconsistent("a CALIBRATION run carries a role verdict or a COMPLETE termination")
+    skipped = set(conditions.get("stages_skipped", ()))
+    ran = sorted({row.get("instrument") for row in summary.get("instruments") or () if isinstance(row, dict)} & skipped)
+    if ran:
+        raise _inconsistent(f"the summary holds rows of stages its selection skipped: {ran}")
 
 
 def build_qualification_run(evidence_scope: str | Path, *, recorded_at: str) -> QualificationRun:

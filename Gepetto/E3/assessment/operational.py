@@ -16,7 +16,9 @@ per `throughput_kind` and `ttft_seconds` (`{n, min, median, max}` over the rows
 that measured it; TTFT is a PRETEST P8 fact), `tokens` `{input, output, reasoning}`
 (`{sum, missing}`), and the failure classes (`failure_origins`, `error_types`).
 The run total carries the same keys over every row plus the Subject budget,
-its consumption, the termination and `capability_stages_exhausted`.
+its consumption, the termination and `capability_stages_exhausted`. A CALIBRATION
+block run (BL-158 WO-2-A) also names the stages it did not select,
+`stages_not_selected`: they have no rows, and no entry here reads as if they ran.
 """
 from __future__ import annotations
 
@@ -91,7 +93,8 @@ def _measures(rows: list[dict[str, Any]]) -> dict[str, Any]:
 def operational_measures(rows: Iterable[Mapping[str, Any]], *, reference_budgets: Mapping[str, int],
                          scaled_budgets: Mapping[str, int] | None = None, subject_budget_ms: Any = None,
                          termination: Any = None, exhausted: Iterable[str] = (),
-                         reference_plan_identity: str | None = None) -> dict[str, Any]:
+                         reference_plan_identity: str | None = None,
+                         not_selected: Iterable[str] | None = None) -> dict[str, Any]:
     normal = [_normal(row) for row in rows if isinstance(row, Mapping)]
     stages: dict[str, list[dict[str, Any]]] = {}
     for row in normal:
@@ -112,7 +115,8 @@ def operational_measures(rows: Iterable[Mapping[str, Any]], *, reference_budgets
             "stages": entries,
             "run": {**total, "subject_budget_ms": subject_budget_ms,
                     "consumption_of_subject_budget": _ratio(total["wall_ms"]["sum"], subject_budget_ms),
-                    "termination": termination, "capability_stages_exhausted": list(exhausted)}}
+                    "termination": termination, "capability_stages_exhausted": list(exhausted)}
+            | ({} if not_selected is None else {"stages_not_selected": list(not_selected)})}
 
 
 def _reference() -> tuple[dict[str, int], str]:
@@ -131,16 +135,19 @@ def operational_vector(summary: Mapping[str, Any]) -> dict[str, Any]:
                                 subject_budget_ms=summary.get("subject_budget_ms"),
                                 termination=summary.get("termination"),
                                 exhausted=summary.get("capability_stages_exhausted") or (),
-                                reference_plan_identity=plan)
+                                reference_plan_identity=plan, not_selected=summary.get("stages_skipped"))
 
 
 def operational_from_run(run: Mapping[str, Any]) -> dict[str, Any]:
-    """OP1 over a stored run (`assessment_db.read_run`); the store keeps no scaled budgets."""
+    """OP1 over a stored run (`assessment_db.read_run`); the store keeps no scaled budgets.
+
+    `run["stages_skipped"]` is the block run's selection from its snapshot (`ledger`).
+    """
     reference, plan = _reference()
     measures = operational_measures(run.get("observations") or (), reference_budgets=reference,
                                     termination={"reason": run.get("termination_reason"),
                                                  "stage": run.get("termination_stage")},
-                                    reference_plan_identity=plan)
+                                    reference_plan_identity=plan, not_selected=run.get("stages_skipped"))
     return measures | {"run_identity": run.get("run_identity"),
                        "reference_matches_run_plan": run.get("method_plan_identity") == plan,
                        "authoritative": False}
@@ -162,5 +169,7 @@ def render_operational(view: Mapping[str, Any]) -> str:
     run = view["run"]
     lines.append(f"total rows {run['rows']}  wall_ms {cell(run['wall_ms']['sum'])}  deadline_hits "
                  f"{run['deadline_hits']['n']}  termination {run['termination']}")
+    if "stages_not_selected" in run:
+        lines.append(f"NOT_SELECTED (block run): {', '.join(run['stages_not_selected']) or '-'}")
     lines.append("(derived, non-authoritative; the evidence is the run's scope)")
     return "\n".join(lines)

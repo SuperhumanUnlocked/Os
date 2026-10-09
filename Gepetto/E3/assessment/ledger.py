@@ -7,6 +7,12 @@ disposition, D9 attribution and the cost facts of `observations.metrics_json`
 It is a projection, not evidence: everything comes from `assessment_db.read_run`
 (the store is only read), nothing is written, and nothing here is
 authoritative. The evidence stays the run's scope and its recorded row.
+
+A CALIBRATION block run (BL-158 AP-2, WO-2-A) records only the stages it
+selected. Its ledger states the selection from the run's snapshot
+(`stages_selected`, `stages_skipped`; null for a run of every stage), so a
+stage that has no rows reads NOT_SELECTED, never as failed or empty;
+`--subject` lists every block run of the Subject this way.
 """
 from __future__ import annotations
 
@@ -43,6 +49,11 @@ def _row(observation: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _selection(db_path: str | Path, run_identity: str) -> dict[str, Any]:
+    conditions = assessment_db.read_run_conditions(db_path, run_identity) or {}
+    return {key: conditions.get(key) for key in ("runner_mode", "stages_selected", "stages_skipped")}
+
+
 def _total(rows: list[dict[str, Any]], key: str) -> dict[str, Any]:
     values = [row[key] for row in rows if isinstance(row.get(key), (int, float)) and not isinstance(row[key], bool)]
     return {"sum": round(sum(values), 6) if values else None, "missing": len(rows) - len(values)}
@@ -59,6 +70,7 @@ def run_ledger(db_path: str | Path, run_identity: str) -> dict[str, Any]:
         "method_plan_identity": run["method_plan_identity"], "assessment_intent": run["assessment_intent"],
         "workload_suitability": run["workload_suitability"], "role_qualification": run["role_qualification"],
         "termination": {"reason": run["termination_reason"], "stage": run["termination_stage"]},
+        **_selection(db_path, run_identity),
         "rows": rows,
         "footer": {
             "observations": len(rows),
@@ -77,7 +89,8 @@ def operational_view(db_path: str | Path, run_identity: str) -> dict[str, Any]:
     run = assessment_db.read_run(db_path, run_identity)
     if run is None:
         raise assessment_db.AssessmentStoreError(f"no recorded run {run_identity!r}")
-    return operational_from_run(run | {"run_identity": run_identity})
+    return operational_from_run(run | {"run_identity": run_identity,
+                                       "stages_skipped": _selection(db_path, run_identity)["stages_skipped"]})
 
 
 def subject_ledger(db_path: str | Path, subject_identity: str) -> list[dict[str, Any]]:
@@ -106,7 +119,10 @@ def render(ledger: dict[str, Any]) -> str:
         f"run {ledger['run_identity']}  subject {ledger['subject_identity']}",
         f"termination {ledger['termination']['reason']} @ {ledger['termination']['stage']}  "
         f"workload {ledger['workload_suitability']}  role {ledger['role_qualification']}  "
-        f"intent {ledger['assessment_intent']}",
+        f"intent {ledger['assessment_intent']}"
+        + (f"  mode {ledger['runner_mode']}" if ledger.get("runner_mode") else ""),
+        *([f"block run: selected {', '.join(ledger['stages_selected'])}; "
+           f"NOT_SELECTED {', '.join(ledger['stages_skipped']) or '-'}"] if ledger.get("stages_selected") else []),
         line(headers), line(["-" * width for width in widths]), *(line(cells) for cells in body),
         f"{footer['observations']} observations  outcomes {json.dumps(footer['outcomes'])}  "
         f"D9 {json.dumps(footer['attributions'])}",

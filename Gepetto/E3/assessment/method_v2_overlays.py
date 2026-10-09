@@ -8,7 +8,9 @@ rows (and, for `faithfulness`, the rows' `result.json`).
 
 - `refresh_overlays(root, summary)`: recompute every overlay-carrying vector
   the summary holds, in place. The judge pass calls it before its one summary
-  write, so a library call and the CLI leave the same summary.
+  write, so a library call and the CLI leave the same summary. A stage a
+  CALIBRATION block run did not select keeps its NOT_SELECTED marker, and RF2
+  keeps naming its skipped sources (BL-158 WO-2-A, `method_v2_selection`).
 - `overlay_disagreements(summary)`: every overlay whose status, Judge identity,
   verdict or fault disagrees with the `judge` of the row it belongs to (the
   nearest enclosing entry's `task_identity`). Publish refuses a scope with any
@@ -30,18 +32,22 @@ def refresh_overlays(root: str | Path, summary: dict[str, Any]) -> bool:
     from .instruments.reasoning.vector import reasoning_vector
     from .instruments.reliability.faithfulness import faithfulness_vector
     from .instruments.repository.items import slice_tasks
+    from .method_v2_selection import mark_not_selected
 
     vectors = summary.get("vectors")
     if not isinstance(vectors, dict):
         return False
     rows = summary.get("instruments") or []
+    skipped = summary.get("stages_skipped") or []
     fresh = {"reasoning": lambda: reasoning_vector(reasoning_tasks(), rows),
              "coding": lambda: coding_vector(coding_tasks(), rows, repository=slice_tasks()),
              "faithfulness": lambda: faithfulness_vector(root, rows)}
     changed = False
     for name in OVERLAY_VECTORS:
-        if name in vectors:
-            value = fresh[name]()
+        if name in vectors and name not in skipped:
+            value = {name: fresh[name]()}
+            mark_not_selected(value, skipped)
+            value = value[name]
             if value != vectors[name]:
                 vectors[name] = value
                 changed = True

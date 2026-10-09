@@ -21,7 +21,7 @@ from .instruments.coding.items import coding_tasks
 from .instruments.coding.vector import STAGE as _CODING_STAGE
 from .instruments.coding.vector import coding_vector
 from .instruments.governance.scenarios import governance_tasks
-from .instruments.governance.vector import governance_vector, role_suitability
+from .instruments.governance.vector import ROLE_RULE, governance_vector, role_suitability
 from .instruments.instruction.vector import instruction_vector
 from .instruments.reasoning.items import reasoning_tasks
 from .instruments.reasoning.vector import STAGE as _REASONING_STAGE
@@ -54,6 +54,7 @@ from .method_v2 import (
     required_context_task,
     subject_execution_plan,
 )
+from .method_v2_selection import mark_not_selected, select_stages, selection_conditions
 from .method_v2_summary import (
     SNAPSHOT_NAME,
     SUMMARY_NAME,
@@ -339,7 +340,7 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
                   assessment_intent: str, runner_mode: RunnerMode = RunnerMode.NORMAL,
                   api_key: str | None = None, engine=None, clock=time.monotonic,
                   device_agent: DeviceAgentTarget | None = None,
-                  oracle: OracleRuntime | None = None) -> dict:
+                  oracle: OracleRuntime | None = None, stages=None) -> dict:
     """Execute exactly one fresh run and return its persisted machine handoff.
 
     `assessment_intent` is the operator's (`assessment_db.AssessmentIntent`);
@@ -349,6 +350,10 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
     it the run-start snapshot records the image id as UNKNOWN with that reason.
     `oracle` is the run's QUALIFICATION oracle runtime; None resolves it once
     from the environment (`oracle_runtime.resolve_oracle_runtime`).
+    `stages` (BL-158 AP-2, WO-2-A) names one CALIBRATION block: only those
+    stages run, PRETEST first and the rest in plan order
+    (`method_v2_selection.select_stages`); None runs every stage. A refused
+    selection raises `StageSelectionError` before anything is written.
     """
     if not isinstance(subject, QualificationReadySubject):
         raise ContractError("entry requires a qualification-ready Subject")
@@ -359,6 +364,7 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
         raise ContractError(f"unknown runner mode {runner_mode!r}")
     runner_mode = RunnerMode(runner_mode)
     calibrating = runner_mode is RunnerMode.CALIBRATION
+    selected = select_stages(stages, runner_mode=runner_mode)
     refuse_userinfo(endpoint, field="endpoint")
     if device_agent is not None:
         refuse_userinfo(device_agent.agent_url, field="device agent URL")
@@ -393,6 +399,9 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
                   "frozen_confirmation": subject.frozen_confirmation,
                   "calibration_completed": subject.calibration_completed,
                   "calibration_evidence": list(subject.calibration_evidence)}
+    if selected is not None:
+        # A block run's selection is a run condition, never identity (WO-2-A).
+        conditions |= selection_conditions(selected)
     # One local probe of the oracle interpreter (WO-1-D2); a failure is its reason.
     try:
         oracle_fact = probe_oracle_runtime(oracle)
@@ -418,6 +427,8 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
                "role_qualification": "INCOMPLETE" if calibrating else "NOT_QUALIFIED",
                "termination": {"reason": "BLOCKED/INCOMPLETE", "stage": "cost-probe"},
                "subject_budget_ms": None, "evidence_scope": str(root)}
+    if selected is not None:
+        summary |= {key: conditions[key] for key in ("stages_selected", "stages_skipped")}
     probe = _call(engine=engine, subject=bound, target=target, task=cost_probe_task(), role="DIAGNOSTIC",
                   name="cost-probe", root=root,
                   expires_at=start + METHOD_V2_COST_PROBE_CEILING_MS / 1000, clock=clock)
@@ -426,12 +437,16 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
     if probe["outcome"] == "COMPLETE" and 0 < elapsed <= METHOD_V2_COST_PROBE_CEILING_MS:
         plan = subject_execution_plan(bound.subject_identity, elapsed, completed=True, elapsed_ms=elapsed)
         summary["subject_plan"] = plan
-        summary["subject_budget_ms"] = sum(plan["time_budgets_ms"].values())
+        # A block run's Subject budget is the sum of the stages it runs; the plan stays whole.
+        summary["subject_budget_ms"] = sum(budget for name, budget in plan["time_budgets_ms"].items()
+                                           if selected is None or name in selected)
         subject_start = clock()
         subject_end = subject_start + summary["subject_budget_ms"] / 1000
         summary["termination"] = {"reason": "COMPLETE", "stage": None}
         for stage, tasks in zip(contract["stages"], instruments, strict=True):
             name, role = stage["instrument"], stage["role"]
+            if selected is not None and name not in selected:
+                continue
             stage_end = min(subject_end, clock() + plan["time_budgets_ms"][name] / 1000)
             for task in tasks:
                 if clock() >= stage_end:
@@ -496,10 +511,14 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
         # WO-1-F6: the Context screen per probe.
         _CONTEXT_STAGE: context_vector(context_tasks(), summary["instruments"], stage=_CONTEXT_STAGE),
         "faithfulness": faithfulness_vector(root, summary["instruments"])}
+    # WO-2-A: what a block run skipped reads NOT_SELECTED, never NOT_RUN, failed or empty.
+    skipped = summary.get("stages_skipped", [])
+    mark_not_selected(summary["vectors"], skipped)
     # WO-1-F6 OP1: derived from the rows above, last; no task and no new metrics key.
     summary["vectors"]["operational"] = operational_vector(summary)
     # The provisional role class (WO-1-F1b), also in CALIBRATION; the store binds it.
-    suitability = role_suitability(governance)
+    suitability = (role_suitability(governance) if _GOVERNANCE_GATE not in skipped else
+                   {"rule": ROLE_RULE, "role_suitability_class": None, "reason": "NOT_SELECTED"})
     summary["role_suitability_class"] = suitability["role_suitability_class"]
     summary["role_suitability"] = suitability
     summary["evidence_refs"] = [ref for row in summary["instruments"] for ref in row["evidence_refs"]]

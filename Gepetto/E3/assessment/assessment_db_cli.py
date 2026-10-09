@@ -3,8 +3,8 @@
 
     python -m Gepetto.E3.assessment.assessment_db_cli qualify --subject SUBJECT.json \\
         --endpoint URL --scope EVIDENCE_SCOPE --intent NEW|UPDATE \\
-        [--runner-mode NORMAL|CALIBRATION] [--agent-url URL --workload NAME] \\
-        [--api-key-env VAR] [--judge SPEC --judge-model ID] [--db PATH]
+        [--runner-mode NORMAL|CALIBRATION [--stages NAME[,NAME...]]] \\
+        [--agent-url URL --workload NAME] [--api-key-env VAR] [--judge SPEC --judge-model ID] [--db PATH]
     python -m Gepetto.E3.assessment.assessment_db_cli judge --scope EVIDENCE_SCOPE --judge SPEC \\
         --judge-model ID [--rubric NAME@VERSION] [--adjudicate] [--judge-timeout S] \\
         [--judge-credential-env VAR] [--judge-revision REV] [--db PATH]
@@ -27,7 +27,11 @@ entry, runner and stores are retired; their JSONL files are a frozen archive.
 anything runs (`UPDATE_NOT_ENABLED_BEFORE_METHOD_FREEZE`, exit 2) until the
 method is frozen. `--runner-mode CALIBRATION` runs every stage after PRETEST to
 the end without a role verdict (`method_v2.RunnerMode`); such a run is never
-rulable.
+rulable. `--stages` (CALIBRATION only, BL-158 AP-2 WO-2-A) runs one block of
+stages: PRETEST first, then the named stages in plan order; an unknown,
+repeated or empty name, or `--stages` without CALIBRATION, is refused before
+anything is read or run (stderr names the `StageSelectionRefusal`, exit 2).
+Each block is its own scope and its own INCOMPLETE run.
 
 `judge` is the judge pass (BL-158 WO-1-E2, `instruments/judge/scope_pass.py`): run ->
 judge -> publish. It judges every row of one terminated, unpublished scope whose
@@ -106,6 +110,12 @@ from .instruments.judge.selection import JudgeSpec, parse_judge_spec
 from .method_v2 import RunnerMode, intent_refusal, plan_identity
 from .method_v2_publish import PublishError, publish_method_v2_run
 from .method_v2_runner import QualificationReadySubject, refuse_userinfo, run_method_v2
+from .method_v2_selection import (
+    StageSelectionError,
+    parse_stage_list,
+    select_stages,
+    stage_names,
+)
 from .oracle_runtime import OracleConfigError, resolve_oracle_runtime
 from .subject_probe import DeviceAgentTarget
 
@@ -264,7 +274,8 @@ def _print_publication(result, summary=None) -> None:
     }
     if summary is not None:
         payload |= {key: summary[key] for key in ("assessment_intent", "runner_mode", "workload_suitability",
-                                                  "role_qualification", "termination")}
+                                                  "role_qualification", "termination", "stages_selected")
+                    if key in summary}
     print(json.dumps(payload, indent=2, sort_keys=True))
 
 
@@ -363,6 +374,12 @@ def _qualify(args) -> int:
     refusal = intent_refusal(args.intent)
     if refusal is not None:
         raise _UsageError(f"{refusal.value}: --intent {args.intent} is not enabled before the method freeze")
+    # WO-2-A: a block selection is checked before anything is read or run.
+    try:
+        stages = None if args.stages is None else select_stages(parse_stage_list(args.stages),
+                                                                runner_mode=args.runner_mode)
+    except StageSelectionError as error:
+        raise _UsageError(f"--stages: {error}") from error
     # F158-09: credentials never travel in a URL that would be persisted.
     for value, field in ((args.endpoint, "--endpoint"), (args.agent_url, "--agent-url")):
         if value is not None:
@@ -402,7 +419,7 @@ def _qualify(args) -> int:
     try:
         summary = run_method_v2(subject=ready, endpoint=args.endpoint, evidence_scope=args.scope,
                                 assessment_intent=args.intent, runner_mode=RunnerMode(args.runner_mode),
-                                api_key=api_key, device_agent=agent, oracle=oracle)
+                                api_key=api_key, device_agent=agent, oracle=oracle, stages=stages)
     except Exception as error:
         print(f"run failed: {type(error).__name__}: {error}", file=sys.stderr)
         return EXIT_RUN_FAILED
@@ -434,6 +451,9 @@ def build_parser() -> argparse.ArgumentParser:
                          help="NEW (first assessment of a Subject) or UPDATE (refused until the method freeze)")
     qualify.add_argument("--runner-mode", default=RunnerMode.NORMAL.value, choices=[mode.value for mode in RunnerMode],
                          help="NORMAL (default) or CALIBRATION (all stages, no role verdict, never rulable)")
+    qualify.add_argument("--stages", default=None, metavar="NAME[,NAME...]",
+                         help="CALIBRATION only: run one block of stages; pretest always runs first, the rest "
+                              f"in plan order. Stages: {', '.join(stage_names())}")
     qualify.add_argument("--agent-url", default=None, help="device agent base URL (with --workload)")
     qualify.add_argument("--workload", default=None, help="the Subject's workload name on that agent")
     qualify.add_argument("--api-key-env", default=None,
