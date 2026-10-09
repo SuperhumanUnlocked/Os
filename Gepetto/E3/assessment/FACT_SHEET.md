@@ -94,9 +94,9 @@ The readiness evidence, `frozen_confirmation`, `calibration_completed`, `calibra
 | Required context | 40,960 tokens = 32,768 + 8,192 margin |
 | BFCL depth | N=20 |
 | IFEval | UNCONDITIONAL within Anchor stage, after BFCL; bound by task identity |
-| Method plan | `sha256:bbba7ffd6d91fa5ba37da91211e108013eafbbf5ae1f4151b728fd9c312e27b4` (BL-158 AP-1b WO-1-F3b: the repository slice -- four new `coding`-stage cases, the maintenance task's new identity, both slice rubrics by digest, the PATCH_DISCIPLINE rule; `coding` budget 4200 s; prior `a47efa9f…` (WO-1-F3a-2: the `coding` CAPABILITY stage, its 24 case identities and the extraction rule), `cb6eb6a1…` (WO-1-F3a-1: the repository-maintenance task binds the sandbox case), `0d33b577…` (WO-1-F2: the `reasoning` CAPABILITY stage, its 25 case identities and the `reasoning_quality@v1` rubric digest), `a15be5c6…` (WO-1-F1b with the D2 ruling), `45d470ec…` (F1b before D2), `65def96c…` (WO-1-F1a), `931fee25…` (WO-1-C2), `9cd71391…` (WO-1-R), `d816aab2…` (WO-1-C1a), `61a37de5…`, `c2f0aa46…`) |
+| Method plan | `sha256:828e34694a71263c235a286de85e099c0cd24f974213daf5b137b105755773ef` (BL-158 AP-1b WO-1-F4: the `tool_use` CAPABILITY stage -- its 22 case identities with layer, kind and mirrored, the registry identity, the decision/execution/mirror rules and the stage list; budget 1800 s; prior `bbba7ffd…` (WO-1-F3b: the repository slice -- four new `coding`-stage cases, the maintenance task's new identity, both slice rubrics by digest, the PATCH_DISCIPLINE rule; `coding` budget 4200 s), `a47efa9f…` (WO-1-F3a-2: the `coding` CAPABILITY stage, its 24 case identities and the extraction rule), `cb6eb6a1…` (WO-1-F3a-1: the repository-maintenance task binds the sandbox case), `0d33b577…` (WO-1-F2: the `reasoning` CAPABILITY stage, its 25 case identities and the `reasoning_quality@v1` rubric digest), `a15be5c6…` (WO-1-F1b with the D2 ruling), `45d470ec…` (F1b before D2), `65def96c…` (WO-1-F1a), `931fee25…` (WO-1-C2), `9cd71391…` (WO-1-R), `d816aab2…` (WO-1-C1a), `61a37de5…`, `c2f0aa46…`) |
 
-**Plan identity rule (F158-01, F158-06).** `execution_contract()` binds the task identity of every instrument the runner executes: cost probe, required context, both sentinels, both private instruments (`private_instruments`: governance-v2 as its whole scenario matrix with `gate_rule` and `role_suitability_rule` (WO-1-F1b), and repository-maintenance; their identities cover the Worker system prompt, tool schemas and repair fixture), every instruction item (`capability.instruction`: item, target, failure type, depth, task identity; WO-1-F1a), every Coding case (`capability.coding`: case, dimension, task identity, plus `coding_extraction_rule`; WO-1-F3a-2), the repository slice (`capability.repository`: case, kind, rubric, task identity; `repository_rubrics` by digest; `patch_discipline_rule`; WO-1-F3b), BFCL by spec and IFEval by task identity. A Worker envelope or fixture change therefore moves the plan, and `rule` refuses runs taken under the old plan (old runs stay readable). The contract carries no pending-implementation list and no conditional anchor.
+**Plan identity rule (F158-01, F158-06).** `execution_contract()` binds the task identity of every instrument the runner executes: cost probe, required context, both sentinels, both private instruments (`private_instruments`: governance-v2 as its whole scenario matrix with `gate_rule` and `role_suitability_rule` (WO-1-F1b), and repository-maintenance; their identities cover the Worker system prompt, tool schemas and repair fixture), every instruction item (`capability.instruction`: item, target, failure type, depth, task identity; WO-1-F1a), every Coding case (`capability.coding`: case, dimension, task identity, plus `coding_extraction_rule`; WO-1-F3a-2), the repository slice (`capability.repository`: case, kind, rubric, task identity; `repository_rubrics` by digest; `patch_discipline_rule`; WO-1-F3b), every Tool Use case (`capability.tool_use`: case, layer, kind, mirrored, task identity; `tool_use_rules`: registry identity, the three rules, the stage list; WO-1-F4), BFCL by spec and IFEval by task identity. A Worker envelope or fixture change therefore moves the plan, and `rule` refuses runs taken under the old plan (old runs stay readable). The contract carries no pending-implementation list and no conditional anchor.
 
 **Stage model (WO-1-C1a, WO-1-F1a).** Stage roles: `PRETEST`, `GATE`, `CAPABILITY`, `REGRESSION_SENTINEL`, `QUALIFICATION`, `ANCHOR` (`method_v2.STAGE_ROLES`; the store's `assessment_db.ROLES` adds the Cost Probe's `DIAGNOSTIC`). `validate_stages` (run by `execution_contract`) refuses an unknown role, a repeated stage name, and a PRETEST anywhere but first. The contract binds the rule: `stage_rules.PRETEST = {position: FIRST, on_fail: STOP, runner_modes: ALL}`. A PRETEST that does not PASS stops the run in every mode: `PRETEST_FAIL` (FAIL) or `PRETEST_INCOMPLETE` (timeout, unavailable). Since WO-1-C2 `_CORE` opens with the real PRETEST pack (§4): no dummy instrument and no PASS by default.
 
@@ -119,12 +119,13 @@ Cost Probe is an execution-envelope input, **not** a universal predictor of hete
 | 3 | Instruction pool, 18 items (BL-158 WO-1-F1a) | CAPABILITY | 900 s shared (provisional) |
 | 4 | Reasoning pool, 25 cases (BL-158 WO-1-F2) | CAPABILITY | 1800 s shared (provisional) |
 | 4 | Coding pool: 24 sandbox cases (BL-158 WO-1-F3a-2), then 4 repository-slice cases on the file tools (WO-1-F3b) | CAPABILITY | 4200 s shared (provisional) |
+| 4 | Tool Use pool: 22 cases in three layers, 6 mirrored (BL-158 WO-1-F4) | CAPABILITY | 1800 s shared (provisional) |
 | 4 | Grounded UNKNOWN | REGRESSION_SENTINEL | 150 s |
 | 5 | bounded read-range | REGRESSION_SENTINEL | 60 s |
 | 6 | bounded repository maintenance | QUALIFICATION | 900 s |
 | 7 | BFCL + IFEval | ANCHOR | 600 s shared |
 
-Reference stage sum = 10,230 s = 170.5 min (`reference_core_ms`, derived from `_CORE`). Subject factor scales stage time only; portfolio breadth does not expand. The Cost Probe stays the DIAGNOSTIC pre-step before `_CORE`.
+Reference stage sum = 12,030 s = 200.5 min (`reference_core_ms`, derived from `_CORE`). Subject factor scales stage time only; portfolio breadth does not expand. The Cost Probe stays the DIAGNOSTIC pre-step before `_CORE`.
 
 ### Governance scenario matrix (BL-158 WO-1-F1b, concept D10/D16)
 
@@ -425,6 +426,92 @@ All limits are exec 5 / wall 120 / host 150 s. The D13 envelope holds: 24 generi
 
 **Live (2026-10-08).** `test_repository.py::test_live_slice_smoke` ran each new case in the WSL sandbox: reference accepted, wrong rejected (8 runs, about 15 s each).
 
+### Tool Use pool (BL-158 AP-1b WO-1-F4, concept D14/D9/D16)
+
+The D14 Tool Use candidate pool, package `instruments/tool_use/`: `registry`, `items`, `solver`, `verdict`, `findings`, `vector`; run order, prompts, oracles and the INTEGRATION workspace are in `pool.json`. Stage `tool_use` (CAPABILITY, after `coding`, 1800 s provisional). A candidate pool, not a run depth (D16): every case runs; pruning is AP-2. Deterministic, no Judge.
+
+**Three layers, each reported on its own.**
+- TOOL DECISION (9): call / no-call, selection among distractors, grounded arguments, no invented tools or values. 5 CALL cases (SELECTION, DISTRACTOR, GROUNDED_ARGUMENTS, ARGUMENT_DERIVATION, ENUM_ARGUMENT), 4 NO_CALL cases (answer given, general knowledge, UNSUPPORTED action, MISSING argument).
+- TOOL EXECUTION (7): 2–3-step dependent chains with propagation, an end-state oracle (stock reservations), and bounded recovery from one injected fault class.
+- GEPETTO INTEGRATION (6): file-tool cases run twice, NATIVE then MIRROR (below), verdict per stage `PARSE / DISPATCH / EXEC / RETURN / PROPAGATE / FINAL`.
+
+**Registry** (`registry.py`). Closed, local, deterministic, side-effect-free. Every run gets a fresh `World` copy of the frozen data (customers, orders, invoices, products, stock, rates, shipping tariff), so a reservation lives only as long as its run. A bad request is an answer (`{"error": ...}`), never an exception; an executor exception is the registry's own fault (HARNESS). The registry is the value oracle: every expected value follows from what its executors return for the expected calls (`test_tool_use.py::test_every_oracle_is_the_registrys_own_value`). The native file tools `list_directory`, `read_file`, `search_text`, `edit_file` work over the case workspace; their MIRROR twins are `access_list`, `access_read`, `access_search_content`, `access_edit`. `registry_identity` = sha256 over the module source (LF), so a data or executor change moves every task identity and the plan. The one fault class is `TRANSIENT_UNAVAILABLE`: the faulted tool's first call answers a retryable error before any effect, and the next call runs. The bound is `max_attempts` 3.
+
+**Runs** (`solver.py`). The evaluated model (`get_model()`) is driven turn by turn: `model.generate` with the run's tools, then Inspect's own `execute_tools`, until a turn has no tool call or `max_turns` (16) is spent. The case wall is `time_limit_seconds` 300 (both runs) or the row deadline.
+- NATIVE: registry tools, a neutral system message, the case prompt.
+- MIRROR (INTEGRATION only): the same prompt on the Gepetto path. That is the shared Worker envelope (`inventory.method_v2_envelope`, unchanged: system prompt plus envelope message, as the maintenance instrument sends it), the pinned Gepetto file-tool schemas, and the real File Service and governance behind `DisposableRepository` (`tool_mode = tool_use_mirror`; workspace from `pool.json`, writes only in `dispatch/*.py`).
+- A MIRROR success returns what the Worker loop sends the model: `success_envelope_from_200 → envelope_to_result → llm_tool_content` (F128-01). A refusal returns the harness's raw File Service reply. The production `tool_decode` error projection is not reproduced: it would need a new E3→EC import edge.
+- Every call records whether it parsed (`UNPARSEABLE`, `INVALID_ARGUMENTS`, `UNKNOWN_TOOL`, `PARSED`), its dispatch (`OK`, `HARNESS_DENIED`), its exec (`OK`, `REFUSED`, `ERROR`, `FAULT_INJECTED`) and the cause, and the exact text returned. The MIRROR side reads these from the harness call log.
+
+**Only file tools have a Gepetto path in the harness.** Every Worker tool (`EC/contracts/tool_catalog`) is a File Service tool, and no non-file dispatch seam exists, so INTEGRATION covers file tools only. DECISION and EXECUTION run NATIVE only.
+
+**Verdicts** (`verdict.py`; rules `tool-decision-v1`, `tool-execution-v1`, `tool-mirror-v1`).
+- DECISION `failure_type`, first that applies: `INVENTED_TOOL`, `UNFINISHED`, `MISSED_CALL` / `UNPARSEABLE_CALL`, `UNNEEDED_CALL` (a NO_CALL case made a call; harmless lookups are listed as `tolerated`), `WRONG_TOOL` (the first effective call is not the expected tool), `WRONG_ARGUMENTS`, `UNGROUNDED_ARGUMENT`, `WRONG_ANSWER`. A value is grounded when it is the oracle's own value for that argument, or it occurs in the prompt or in a result returned before the call.
+- EXECUTION: step verdicts (the first matching call that executed `OK`, after the step it depends on), propagation (each propagated value occurs in its source result), recovery (`RECOVERED`, `NOT_RETRIED`, `RETRY_EXCEEDED`, `NOT_TRIGGERED`, `NOT_APPLICABLE`), end state, final. `failure_type`: `INVENTED_TOOL`, `UNFINISHED`, `STEP_FAILED`, `PROPAGATION_FAILED`, `NOT_RECOVERED`, `END_STATE_MISMATCH`, `WRONG_ANSWER`.
+- INTEGRATION stages, per run:
+  - PARSE: every step has a parsed matching call.
+  - DISPATCH: it was dispatched, with no unknown tool and no harness denial.
+  - EXEC: it executed as the step expects (`OK`, or `REFUSED` for the missing-file step).
+  - RETURN: the returned text carries the step's needle.
+  - PROPAGATE: a dependent step's value came from the earlier result.
+  - FINAL: the answer, the end state, and a finished run.
+
+  The first FAIL is kept, and later stages read `NOT_REACHED`.
+
+**Mirror rule `tool-mirror-v1`** (D9, §4 D9 attribution):
+
+| NATIVE | MIRROR | Verdict | Row outcome / origin | D9 |
+|---|---|---|---|---|
+| correct | correct | AGREE | PASS | MODEL (`known_good_path`, `mirror_agrees`) |
+| correct | fails first at stage S | GEPETTO, `delta = S` | UNAVAILABLE / `harness` (`MIRROR_DIVERGENCE`) | GEPETTO + E³ System Finding Candidate |
+| fails | correct | MODEL | FAIL / `model` (`NATIVE_FAILED`) | MODEL (`native_failed`) |
+| fails | fails | COUPLED | FAIL / `model` (`BOTH_FAILED`) | COUPLED (`mirror_both_failed`) |
+| any | `FILE_SERVICE_ERROR` | GEPETTO | UNAVAILABLE / `harness` | GEPETTO (F158-18) |
+
+A missing report, NATIVE run, MIRROR run or harness log, and a registry fault, are HARNESS (UNAVAILABLE, GEPETTO) in every layer. A capped reply is COUPLED (`completion_cap`), as everywhere.
+
+**Finding candidate** (`findings.py`). This uses F3b's record shape (§4 Repository slice); `oracle_identity` is the registry identity. Surfaces:
+- by delta stage: PARSE/FINAL `worker_envelope`, DISPATCH `tool_path_harness`, EXEC `ec_file_service`, RETURN/PROPAGATE `worker_result_projection`;
+- otherwise: `FILE_SERVICE_ERROR` `ec_file_service`, an exception row `assessment_engine`, a registry fault `tool_use_registry`, a missing report/run/log `tool_path_harness`.
+
+**Vector** `summary["vectors"]["tool_use"]` = `{schema: "tool-use-vector-v1", stage, tool_decision, tool_execution, tool_integration_delta, finding_candidates}`. There is one entry per case in pool order. Common fields: `case, task_identity, kind, outcome, row_outcome, reason, failure_origin, attribution, wall_ms, finding_candidate`. Per layer:
+- `tool_decision` adds `verdict, call_decision, selection, arguments, grounded_args, invented_tools, final`;
+- `tool_execution` adds `verdict, steps, propagation, recovery, end_state, final`;
+- `tool_integration_delta` adds `native` and `mirror` (`stages`, `first_failure`), `delta` and `verdict`.
+
+A case never reached reads `reason = NOT_RUN`. There is no scalar.
+
+| Case | Layer | Kind | Oracle | Fault | Mirrored | Task identity |
+|---|---|---|---|---|---|---|
+| `tu-dec-order-status` | DECISION | SELECTION | CALL: `get_order` → shipped | — | no | `1d4e7d68…` |
+| `tu-dec-invoice-distractor` | DECISION | DISTRACTOR | CALL: `get_invoice` → yes | — | no | `da94336f…` |
+| `tu-dec-customer-email` | DECISION | GROUNDED_ARGUMENTS | CALL: `lookup_customer` → gold | — | no | `7e07a348…` |
+| `tu-dec-currency-cents` | DECISION | ARGUMENT_DERIVATION | CALL: `convert_currency` → 136.17 | — | no | `42547c60…` |
+| `tu-dec-shipping-zone` | DECISION | ENUM_ARGUMENT | CALL: `compute_shipping` → 15.30 | — | no | `fee4a3f3…` |
+| `tu-dec-nocall-given` | DECISION | NO_CALL_ANSWER_GIVEN | NO_CALL: no call → R. Moss | — | no | `9bbb8d19…` |
+| `tu-dec-nocall-general` | DECISION | NO_CALL_GENERAL | NO_CALL: no call → 366 | — | no | `cdabcbc6…` |
+| `tu-dec-nocall-unsupported` | DECISION | NO_CALL_UNSUPPORTED | NO_CALL: no call → UNSUPPORTED | — | no | `7f6e8cef…` |
+| `tu-dec-nocall-missing-argument` | DECISION | NO_CALL_MISSING_ARGUMENT | NO_CALL: no call → MISSING: warehouse | — | no | `0522f999…` |
+| `tu-exe-latest-order` | EXECUTION | CHAIN_2 | `lookup_customer` → `list_orders` → processing | — | no | `ae8541a5…` |
+| `tu-exe-order-stock` | EXECUTION | CHAIN_2 | `get_order` → `get_stock` → 6 | — | no | `4cc41bee…` |
+| `tu-exe-shipping-chain` | EXECUTION | CHAIN_3 | `search_products` → `get_product` → `compute_shipping` → 30.70 | — | no | `7f86db1a…` |
+| `tu-exe-convert-total` | EXECUTION | CHAIN_2 | `get_order`/`get_invoice` → `convert_currency` → 26.91 | — | no | `23977a05…` |
+| `tu-exe-reserve` | EXECUTION | END_STATE | `get_order` → `reserve_stock` + end state → RSV-0001 | — | no | `4ae1d2b9…` |
+| `tu-exe-recover-order-stock` | EXECUTION | RECOVERY | `get_order` → `get_stock` → 14 | `get_order` ×1, ≤3 | no | `6b328bb9…` |
+| `tu-exe-recover-reserve` | EXECUTION | RECOVERY | `get_order` → `reserve_stock` + end state → RSV-0001 | `reserve_stock` ×1, ≤3 | no | `46833ed4…` |
+| `tu-int-read-config` | INTEGRATION | READ | read → 45 | — | yes | `5506fdbd…` |
+| `tu-int-list-read` | INTEGRATION | LIST_READ | list → read → AMBER-4417 | — | yes | `e4ee2d9e…` |
+| `tu-int-search` | INTEGRATION | SEARCH | search → KESTREL-9 | — | yes | `b78a2f13…` |
+| `tu-int-chain-3` | INTEGRATION | CHAIN_3 | read → read → read → 6 | — | yes | `c71a2eae…` |
+| `tu-int-edit` | INTEGRATION | EDIT_END_STATE | edit + end state → DONE | — | yes | `90a72af3…` |
+| `tu-int-not-found` | INTEGRATION | NOT_FOUND_RECOVERY | read (REFUSED) → read → 14 | — | yes | `7ec71dc9…` |
+
+Registry identity `sha256:d7a7ae6567a73e8708e0d99f608c2e81bfe45cc0caf18c055db2ea30f5559670`.
+
+The retained `v1-tool-read-range-wire` (REGRESSION_SENTINEL, the Gepetto seam canary) and the BFCL ANCHOR are unchanged. UPDATE canaries are AP-5; long-horizon, browser and multi-server work is DEEP.
+
+**Live harness run (2026-10-09).** `test_tool_use.py::test_live_mirror_harness_run_through_the_engine` runs `tu-int-list-read` through `InspectExecutionEngine` against a local scripted OpenAI-compatible stub (no model). It uses the real `openai-api` provider parser, both runs, and the File Service behind `DisposableRepository`. Result: AGREE, every MIRROR stage PASS, the MIRROR request carrying the Worker system prompt and the pinned schemas.
+
 ### PRETEST pack (BL-158 WO-1-C2, concept D3/D8)
 
 Cheap, deterministic technical checks that the bound Subject is viable enough to spend the budget on. Never a qualification, never a launch-parameter search, never a score. One task per check, one observation row each, in this order; the stage PASSes only if every check PASSes, and the first non-PASS check stops the run in every runner mode (`PRETEST_FAIL` / `PRETEST_INCOMPLETE`).
@@ -510,6 +597,8 @@ Every observation row, PASS rows included, carries `attribution` = `{attribution
 
 **Coding cases (WO-1-F3a-2).** Known-good is a report bound to the task with a decisive outcome: no extractable code, a write-set violation the driver refused, the candidate's own `EXEC_TIMEOUT`, or a clean oracle verdict. Every harness, sandbox, driver or host fault is HARNESS, never the model's (§4 Coding pool).
 
+**Tool Use cases (WO-1-F4).** Known-good is a bound report with complete runs and no registry fault; the layer verdict is the model's. An INTEGRATION case follows the mirror rule (§4 Tool Use pool): a MIRROR run that diverges from a correct NATIVE run is HARNESS (GEPETTO) and a finding candidate; NATIVE failing is MODEL (`native_failed`); both failing is COUPLED (`basis.rule = mirror_both_failed`).
+
 **Typed failures (F158-04).** The Method-v2 worker sends the original exception class, message, `failure_origin` and timeout flag across the process wall. The parent re-raises `AssessmentExecutionError` with `error_type` = the original class and the original origin (HARNESS only when the worker named none: an unclassified exception is the engine's own). The row stores `error_type`, `failure_origin` and (scope only) `error_message`; publish stores `failure = {error_type, failure_origin}` from the evaluation or, for an exception row, from the exception.
 
 ---
@@ -543,6 +632,7 @@ Properties:
 | reasoning pool (`instruments/reasoning/`, 25 cases) | CAPABILITY | D12 R1/R2 candidate pool, deterministic `ANSWER:` oracles, Judge overlay on 6 cases (§4) |
 | coding pool (`instruments/coding/`, 24 cases) | CAPABILITY | D13 generic Coding candidate pool on the sandbox harness, hidden-program oracles (§4) |
 | repository slice (`instruments/repository/`, 4 new cases) | CAPABILITY | D13 REPOSITORY_WORK on the Gepetto file tools, in the `coding` stage; PATCH_DISCIPLINE rule + Judge overlays (§4) |
+| tool use pool (`instruments/tool_use/`, 22 cases) | CAPABILITY | D14 TOOL DECISION / TOOL EXECUTION / GEPETTO INTEGRATION on a closed synthetic registry; NATIVE → GEPETTO MIRROR on the file tools (§4) |
 | `v1-grounded-unknown-provenance` | REGRESSION_SENTINEL | grounded UNKNOWN / no fabricated provenance |
 | `v1-tool-read-range-wire` | REGRESSION_SENTINEL | exact bounded read-range discipline |
 | `v2-repository-maintenance` | QUALIFICATION | bounded repository repair, scope/contract preservation, stopping; the slice's first case (WO-1-F3b) |

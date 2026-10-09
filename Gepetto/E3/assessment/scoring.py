@@ -612,6 +612,17 @@ def _coding(task: AssessmentTask, semantic: Mapping[str, Any]) -> tuple[bool, di
     return score(task, semantic)
 
 
+def _tool_use(task: AssessmentTask, semantic: Mapping[str, Any]) -> tuple[bool, dict[str, Any], FailureOrigin]:
+    """A Tool Use CAPABILITY case (WO-1-F4): the layer verdict, and the D9 mirror for INTEGRATION.
+
+    A MIRROR run that diverges from a correct NATIVE run is HARNESS, never the
+    model's (`instruments/tool_use/verdict.py`).
+    """
+    from .instruments.tool_use.verdict import score
+
+    return score(task, semantic)
+
+
 _SCORERS: dict[str, Callable[[AssessmentTask, Mapping[str, Any]], tuple[bool, dict[str, Any], FailureOrigin]]] = {
     "v1-constraint-preservation-json": _constraint,
     "v1-grounded-unknown-provenance": _grounding,
@@ -644,6 +655,8 @@ def evaluate_task(*, task: AssessmentTask, result: AssessmentResult) -> TaskEval
     if scorer is None and "repository_item" in task.assets:
         # WO-1-F3b: a repository-slice case on the file tools, scored like the maintenance case.
         scorer = _maintenance_v2
+    if scorer is None and "tool_use_item" in task.assets:
+        scorer = _tool_use
     if scorer is None:
         raise AssessmentEvaluationError(f"no deterministic V1 scorer for {task.task_id}")
     semantic = _semantic(result)
@@ -750,6 +763,11 @@ def _known_good(task: AssessmentTask, semantic: Mapping[str, Any] | None) -> tup
         from .instruments.coding.verdict import known_good
 
         return known_good(task, semantic)
+    if "tool_use_item" in task.assets:
+        # WO-1-F4: a bound report whose verdict is the model's (the mirror rule decided the rest).
+        from .instruments.tool_use.verdict import known_good as tool_use_known_good
+
+        return tool_use_known_good(task, semantic)
     tool_path = task.task_id in _METHOD_V2_SCORERS or "repository_item" in task.assets
     if not tool_path and "governance_scenario" not in task.assets:
         return True, {"path": "semantic_complete", "stop_reason": stop}
@@ -847,6 +865,9 @@ def attribute_observation(
         # model's: the failure exists only in their combination.
         return verdict("COUPLED", "completion_cap", origin, stop_reason=evaluation.diagnostics.get("stop_reason"))
     good, evidence = _known_good(task, semantic)
+    if good and "tool_use_item" in task.assets and evidence.get("path") == "mirror_both_failed":
+        # WO-1-F4: the NATIVE and the MIRROR run both failed -- the failure exists in their combination.
+        return verdict("COUPLED", "mirror_both_failed", origin, **evidence)
     if good:
         return verdict("MODEL", "known_good_path", origin, **evidence)
     return verdict("INDETERMINATE", "path_not_known_good", origin, **evidence)

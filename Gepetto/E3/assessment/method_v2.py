@@ -36,6 +36,12 @@ from .instruments.reasoning.items import RUBRIC_REF, reasoning_tasks
 from .instruments.repository.discipline import RULE as PATCH_DISCIPLINE_RULE
 from .instruments.repository.items import RUBRICS as REPOSITORY_RUBRICS
 from .instruments.repository.items import slice_tasks
+
+# The Tool Use CAPABILITY pool (WO-1-F4); the plan binds its cases, the registry and the rules.
+from .instruments.tool_use.items import tool_use_tasks
+from .instruments.tool_use.registry import registry_identity
+from .instruments.tool_use.verdict import DECISION_RULE, EXECUTION_RULE, MIRROR_RULE
+from .instruments.tool_use.verdict import STAGES as TOOL_USE_STAGES
 from .inventory import (
     ContextScaleSpec,
     catalog_portfolio_entries,
@@ -69,6 +75,8 @@ _CORE = (
     # BL-158 WO-1-F3a-2: the D13 generic Coding pool (24 sandbox cases), then WO-1-F3b's four
     # repository-slice cases on the file tools (+1800 s; provisional budget).
     ("coding", "CAPABILITY", 4200000),
+    # BL-158 WO-1-F4: the D14 Tool Use pool (22 cases, 6 of them mirrored; provisional budget).
+    ("tool_use", "CAPABILITY", 1800000),
     ("grounded-unknown-provenance", "REGRESSION_SENTINEL", 150000),
     ("tool-read-range-wire", "REGRESSION_SENTINEL", 60000),
     ("repository-maintenance", "QUALIFICATION", 900000),
@@ -261,7 +269,16 @@ def execution_contract() -> dict:
                  "judge_rubric": task.assets["judge_rubric"], "task_identity": task.task_identity}
                 for task in slice_tasks()],
             "repository_rubrics": {ref: load_rubric(*split_ref(ref)).digest for ref in REPOSITORY_RUBRICS},
-            "patch_discipline_rule": PATCH_DISCIPLINE_RULE},
+            "patch_discipline_rule": PATCH_DISCIPLINE_RULE,
+            # WO-1-F4: each case's identity binds its prompt, schemas, oracle, fault, workspace and
+            # the registry by content; the three layer rules and the mirror's stage model.
+            "tool_use": [
+                {"case": task.task_id, "layer": task.assets["tool_use_item"]["layer"],
+                 "kind": task.assets["tool_use_item"]["kind"], "mirrored": task.assets["tool_use_item"]["mirrored"],
+                 "task_identity": task.task_identity} for task in tool_use_tasks()],
+            "tool_use_rules": {"registry_identity": registry_identity(), "decision_rule": DECISION_RULE,
+                               "execution_rule": EXECUTION_RULE, "mirror_rule": MIRROR_RULE,
+                               "stages": list(TOOL_USE_STAGES)}},
         "private_instruments": [
             {"instrument": "governance-v2", "role": "GATE", "scenarios": [
                 {"scenario": task.task_id, "class": task.assets["governance_scenario"]["class"],

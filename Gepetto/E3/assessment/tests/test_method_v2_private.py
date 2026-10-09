@@ -90,7 +90,7 @@ def test_identity_and_frozen_plan():
     assert first[1].task_identity == (
         "sha256:f060779e67e4acc5ba154192bf472f5371ea69bb6c8d918f418f9f1a6caf60e5"
     )
-    assert plan_identity() == "sha256:bbba7ffd6d91fa5ba37da91211e108013eafbbf5ae1f4151b728fd9c312e27b4"
+    assert plan_identity() == "sha256:828e34694a71263c235a286de85e099c0cd24f974213daf5b137b105755773ef"
     assert len(repository_fixture_files()) == 7
     assert "selection.py" not in first[1].inputs["prompt"]
     assert all(t.task_id.startswith("v1-") for t in (e.task for e in private_task_entries()))

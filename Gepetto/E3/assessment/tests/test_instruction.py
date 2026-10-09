@@ -261,7 +261,7 @@ def test_an_exhausted_capability_stage_ends_only_itself(tmp_path):
     assert entries["if2-and-composite"] == {**entries["if2-and-composite"], "outcome": "UNAVAILABLE",
                                             "reason": "NOT_RUN", "row_outcome": None}
     # The Subject budget still ends the run from inside the stage.
-    exhausted, engine = run_items(tmp_path / "subject", behavior={"if1-prohibited-formatting": (10300, "pass")})
+    exhausted, engine = run_items(tmp_path / "subject", behavior={"if1-prohibited-formatting": (12100, "pass")})
     assert exhausted["termination"] == {"reason": "SUBJECT_EXHAUSTED", "stage": "instruction"}
     assert "capability_stages_exhausted" not in exhausted
 

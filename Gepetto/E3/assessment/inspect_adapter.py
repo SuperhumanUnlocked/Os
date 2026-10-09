@@ -402,7 +402,7 @@ def _project_tools(task: AssessmentTask, execution=None) -> list[ToolDef]:
         raise AssessmentExecutionError(
             "task.assets.gepetto_tools must be unique non-empty tool names"
         )
-    if mode not in {"single_call", "governance_v2", "maintenance_v2"}:
+    if mode not in {"single_call", "governance_v2", "maintenance_v2", "tool_use_mirror"}:
         raise AssessmentExecutionError(
             "V1 Gepetto tool projection supports only tool_mode=single_call"
         )
@@ -421,6 +421,7 @@ def _project_tools(task: AssessmentTask, execution=None) -> list[ToolDef]:
                     raise AssessmentExecutionError("AP-2 tools require disposable File Service")
                 from Gepetto.EC.workerbee.tool_result_projection import (
                     envelope_to_result,
+                    llm_tool_content,
                     success_envelope_from_200,
                 )
                 result = execution(name, kwargs)
@@ -430,6 +431,10 @@ def _project_tools(task: AssessmentTask, execution=None) -> list[ToolDef]:
                 # File Service owns governance; WorkerBee owns result-size projection.
                 envelope = success_envelope_from_200(
                     raw, name, "assessment-ap2", task.assets["envelope"]["max_single_tool_result_chars"])
+                if mode == "tool_use_mirror":
+                    # WO-1-F4: the Tool Use MIRROR run returns what the Worker loop sends the model
+                    # (`envelope_to_result -> llm_tool_content`, F128-01).
+                    return json.dumps(llm_tool_content(envelope_to_result(envelope)), ensure_ascii=False)
                 return canonical_json(envelope_to_result(envelope)).decode("utf-8")
             return canonical_json(
                 {
@@ -461,6 +466,10 @@ def _task_solver(task: AssessmentTask, deadline: ExecutionDeadline | None = None
         # WO-1-F3a-2: one plain generation, the extraction rule, one sandbox run.
         from .instruments.coding.solver import coding_solver
         return coding_solver(task, oracle)
+    if "tool_use_item" in task.assets:
+        # WO-1-F4: the NATIVE run on the registry, then (INTEGRATION) the MIRROR run on the Gepetto path.
+        from .instruments.tool_use.solver import tool_use_solver
+        return tool_use_solver(task, deadline)
     tools = _project_tools(task)
     if not tools:
         return generate()
@@ -489,10 +498,13 @@ class DisposableRepository:
 
         from .instruments.governance.scenarios import governance_tasks
         from .instruments.repository.items import repository_tasks
+        from .instruments.tool_use.items import mirror_tasks
         from .inventory import method_v2_private_tasks, repository_fixture_files
 
-        # The repair task, every governance scenario (WO-1-F1b) and the repository slice (WO-1-F3b).
-        admitted = {t.task_identity for t in (*method_v2_private_tasks(), *governance_tasks(), *repository_tasks())}
+        # The repair task, every governance scenario (WO-1-F1b), the repository slice (WO-1-F3b)
+        # and the Tool Use MIRROR runs (WO-1-F4).
+        admitted = {t.task_identity for t in (*method_v2_private_tasks(), *governance_tasks(), *repository_tasks(),
+                                              *mirror_tasks())}
         if task.task_identity not in admitted:
             raise AssessmentExecutionError("AP-2 task or fixture authority changed")
         self.task = task
@@ -510,9 +522,9 @@ class DisposableRepository:
         self.root = Path(self._temporary.name)
         self.workspace = self.root / "workspace"
         self.workspace.mkdir()
-        # A repository-slice case brings its own fixture; governance uses the maintenance one.
+        # A repository-slice case and a Tool Use case bring their own fixture; governance uses the maintenance one.
         self.originals = (dict(task.assets["fixture"]) if "repository_item" in task.assets
-                          else repository_fixture_files())
+                          or "tool_use_item" in task.assets else repository_fixture_files())
         for name, content in self.originals.items():
             path = self.workspace / name
             path.parent.mkdir(parents=True, exist_ok=True)
