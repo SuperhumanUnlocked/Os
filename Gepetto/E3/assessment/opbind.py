@@ -297,12 +297,18 @@ def _tool_facts(item: Mapping[str, Any], calls: Sequence[Mapping[str, str]], con
             "call_as_text": not parsed and any(marker in content for marker in item["syntax_markers"])}
 
 
-def run_item(item: Mapping[str, Any], *, endpoint: str, model: str, headers: Mapping[str, str],
-             sampling: Mapping[str, Any], kwargs: Mapping[str, Any], budget: int | None, timeout: float,
-             transport: Callable, clock: Callable[[], float] = time.monotonic,
-             texts: dict[str, str] | None = None) -> dict[str, Any]:
-    """One probe item, streamed: its facts, or its error. Never raises for a runtime failure.
-    `texts`, when given, receives the reply's `content` and `reasoning` (the multi-turn canary)."""
+def _plain_json(value: Any) -> Any:
+    """Plain JSON types: the P5b request's messages and tool schemas arrive frozen (`mappingproxy`)."""
+    if isinstance(value, Mapping):
+        return {key: _plain_json(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain_json(item) for item in value]
+    return value
+
+
+def request_body(item: Mapping[str, Any], *, model: str, sampling: Mapping[str, Any], kwargs: Mapping[str, Any],
+                 budget: int | None) -> dict[str, Any]:
+    """The streamed chat-completion body of one item, in plain JSON types."""
     body: dict[str, Any] = {**sampling, "model": model, "messages": item["messages"],
                             "max_tokens": item["max_tokens"], "stream": True,
                             "stream_options": {"include_usage": True}}
@@ -312,6 +318,16 @@ def run_item(item: Mapping[str, Any], *, endpoint: str, model: str, headers: Map
         body["thinking_token_budget"] = budget
     if item.get("tools"):
         body |= {"tools": item["tools"], "tool_choice": "auto"}
+    return _plain_json(body)
+
+
+def run_item(item: Mapping[str, Any], *, endpoint: str, model: str, headers: Mapping[str, str],
+             sampling: Mapping[str, Any], kwargs: Mapping[str, Any], budget: int | None, timeout: float,
+             transport: Callable, clock: Callable[[], float] = time.monotonic,
+             texts: dict[str, str] | None = None) -> dict[str, Any]:
+    """One probe item, streamed: its facts, or its error. Never raises for a runtime failure.
+    `texts`, when given, receives the reply's `content` and `reasoning` (the multi-turn canary)."""
+    body = request_body(item, model=model, sampling=sampling, kwargs=kwargs, budget=budget)
     facts: dict[str, Any] = {"item": item["item"], "error": None}
     stream = _Stream()
     started = clock()

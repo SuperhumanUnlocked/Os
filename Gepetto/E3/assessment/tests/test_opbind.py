@@ -138,9 +138,24 @@ def test_each_request_carries_the_subjects_sampling_and_the_flags_kwargs():
     assert [body["max_tokens"] for body in bodies] == [256, 8192, 8192, 8192]   # the extra_body's max_tokens never
     tool = bodies[2]
     p5b = next(task for task in pretest_tasks() if task.assets["check"] == "P5b")
-    assert (tool["messages"], tool["tools"], tool["tool_choice"]) == (
-        list(p5b.inputs["messages"]), list(p5b.inputs["tools"]), "auto")
+    assert (tool["messages"], tool["tools"], tool["tool_choice"]) == (   # P5b's request, as plain JSON
+        opbind._plain_json(p5b.inputs["messages"]), opbind._plain_json(p5b.inputs["tools"]), "auto")
     assert sum(len(json.dumps(m)) for m in bodies[3]["messages"]) > 150000   # ~32k tokens of context
+
+
+def test_every_built_body_encodes_as_json_without_a_transport():
+    # Live bug (spark-509a:8001): P5b's frozen messages/tool schemas are mappingproxy and
+    # `json.dumps` refused the body before it reached the wire. No transport here: the real body.
+    from types import MappingProxyType
+
+    items = opbind.probe_items(multi_turn=True)
+    tool = next(item for item in items if item["item"] == "tool")
+    assert any(isinstance(message, MappingProxyType) for message in tool["messages"])   # the frozen input
+    for item in items:
+        body = opbind.request_body(item, model="nvidia/Qwen3.8-27B-NVFP4", sampling=opbind.sampling_from(SUBJECT),
+                                   kwargs={"reasoning_effort": "medium"}, budget=1024)
+        assert json.loads(json.dumps(body)) == body, item["item"]
+    assert body["thinking_token_budget"] == 1024 and body["chat_template_kwargs"] == {"reasoning_effort": "medium"}
 
 
 def test_a_capped_reasoning_item_and_a_call_as_text_are_reported_not_raised():
