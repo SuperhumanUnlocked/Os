@@ -48,6 +48,8 @@ from .instruments.pretest.checks import pretest_tasks
 from .records import completion_cap_kind, token_split
 
 PROBE_VERSION = "opbind-v1"
+#: A Subject-file placeholder the pretest phase has not bound yet: never sent as a value.
+UNBOUND = "TO_BIND"
 #: The decode item's budget; every other item gets the PRETEST generation budget.
 DECODE_MAX_TOKENS = 256
 ITEM_MAX_TOKENS = 8192
@@ -148,14 +150,31 @@ def load_subject(path: Path) -> dict[str, Any]:
     return dict(subject)
 
 
+def _unbound(value: Any) -> bool:
+    return value == UNBOUND or isinstance(value, Mapping) and any(_unbound(item) for item in value.values())
+
+
 def sampling_from(subject: Mapping[str, Any]) -> dict[str, Any]:
-    """The Subject's sampling as request fields: its `extra_body` first, then the declared keys."""
+    """The Subject's sampling as request fields: its `extra_body` first, then the declared keys.
+    A `TO_BIND` placeholder is unbound, not a value: the field is never sent (`unbound_sampling_fields`)."""
     declared = subject.get("sampling_parameters")
     declared = declared if isinstance(declared, Mapping) else {}
     extra = declared.get("extra_body")
     values = {key: value for key, value in (extra.items() if isinstance(extra, Mapping) else ())
-              if key not in _OWNED_FIELDS}
-    return values | {key: declared[key] for key in _SAMPLING_KEYS if declared.get(key) is not None}
+              if key not in _OWNED_FIELDS and not _unbound(value)}
+    return values | {key: declared[key] for key in _SAMPLING_KEYS
+                     if declared.get(key) is not None and not _unbound(declared[key])}
+
+
+def unbound_sampling_fields(subject: Mapping[str, Any]) -> list[str]:
+    """The Subject's sampling fields still `TO_BIND`, which the probe drops from every request."""
+    declared = subject.get("sampling_parameters")
+    declared = declared if isinstance(declared, Mapping) else {}
+    extra = declared.get("extra_body")
+    fields = [f"sampling_parameters.extra_body.{key}"
+              for key, value in (extra.items() if isinstance(extra, Mapping) else ()) if _unbound(value)]
+    return fields + [f"sampling_parameters.{key}" for key, value in declared.items()
+                     if key != "extra_body" and _unbound(value)]
 
 
 def template_kwargs(*, enable_thinking: bool | None, reasoning_effort: str | None,
@@ -432,7 +451,8 @@ def run_probe(*, subject: Mapping[str, Any], endpoint: str, variant: str, model:
                               "model_artifact": subject.get("model_artifact"),
                               "model_revision": subject.get("model_revision"),
                               "chat_template_kwargs": dict(kwargs or {}), "thinking_token_budget": budget,
-                              "context_tokens": context_tokens, "served_model": None, "error": None, "items": []}
+                              "context_tokens": context_tokens, "unbound_fields": unbound_sampling_fields(subject),
+                              "served_model": None, "error": None, "items": []}
     try:
         status, raw = _get(transport, endpoint.rstrip("/") + "/models", headers, timeout)
         served = [entry.get("id") for entry in (json.loads(raw).get("data") or [])
@@ -513,7 +533,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--reasoning-effort", choices=("low", "medium", "xhigh"))
     parser.add_argument("--preserve-thinking", metavar="true|false")
     parser.add_argument("--enable-thinking", metavar="true|false")
-    parser.add_argument("--thinking-token-budget", type=int, help="per-request vLLM thinking_token_budget")
+    parser.add_argument("--thinking-token-budget", type=int,
+                        help="per-request vLLM thinking_token_budget: a non-negative integer, or -1 for "
+                             "unlimited (the pinned image's own validation)")
     parser.add_argument("--context-tokens", type=int, default=CONTEXT_TOKENS,
                         help="approximate prompt tokens of the context item (staged context: keep it below "
                              "max-model-len minus the 8192-token completion budget)")
@@ -527,8 +549,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         kwargs = template_kwargs(enable_thinking=_flag(args.enable_thinking), reasoning_effort=args.reasoning_effort,
                                  preserve_thinking=_flag(args.preserve_thinking))
-        if args.thinking_token_budget is not None and args.thinking_token_budget < 0:
-            raise OpbindError("--thinking-token-budget must be a non-negative integer")
+        if args.thinking_token_budget is not None and args.thinking_token_budget < -1:
+            raise OpbindError("--thinking-token-budget must be a non-negative integer or -1 for unlimited")
         if args.context_tokens < 1:
             raise OpbindError("--context-tokens must be positive")
         log = args.startup_log.read_text(encoding="utf-8", errors="replace") if args.startup_log else None

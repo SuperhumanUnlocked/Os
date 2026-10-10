@@ -4,6 +4,7 @@ No Subject is called: the transport is a fake OpenAI-compatible vLLM that stream
 each item's answer and serves `/metrics` counters that move during the probe.
 """
 import json
+from pathlib import Path
 
 import pytest
 
@@ -156,6 +157,38 @@ def test_every_built_body_encodes_as_json_without_a_transport():
                                    kwargs={"reasoning_effort": "medium"}, budget=1024)
         assert json.loads(json.dumps(body)) == body, item["item"]
     assert body["thinking_token_budget"] == 1024 and body["chat_template_kwargs"] == {"reasoning_effort": "medium"}
+
+
+#: The real `D:\Gepetto_State\assessment\inputs\bl158\qwen38-nvidia.subject.json`, byte for byte as of the
+#: live bug (sha256 cf2cc60b…), with its two `TO_BIND` placeholders.
+NVIDIA_SUBJECT = Path(__file__).with_name("fixtures") / "subjects" / "qwen38-nvidia.subject.json"
+
+
+def test_an_unbound_placeholder_is_dropped_from_every_request_and_reported():
+    # Live bug: the Subject file's `extra_body.thinking_token_budget: "TO_BIND"` reached the
+    # pinned image literally (HTTP 400). A placeholder is unbound, not a value.
+    subject = opbind.load_subject(NVIDIA_SUBJECT)
+    assert subject["sampling_parameters"]["extra_body"] == {"thinking_token_budget": opbind.UNBOUND}
+    assert opbind.unbound_sampling_fields(subject) == ["sampling_parameters.extra_body.thinking_token_budget"]
+    assert opbind.sampling_from(subject) == {"temperature": 1.0, "top_p": 0.95, "top_k": 20}
+    runtime = Runtime()
+    record = probe(runtime, subject=subject)
+    assert record["error"] is None
+    assert record["unbound_fields"] == ["sampling_parameters.extra_body.thinking_token_budget"]
+    bodies = [body for method, _url, body in runtime.seen if method == "POST"]
+    assert bodies and not any(opbind.UNBOUND in json.dumps(body) for body in bodies)
+    assert all("thinking_token_budget" not in body for body in bodies)
+    # The flag still sends a probe budget; -1 is vLLM's "unlimited".
+    runtime = Runtime()
+    probe(runtime, subject=subject, budget=-1)
+    assert {body["thinking_token_budget"] for method, _url, body in runtime.seen if method == "POST"} == {-1}
+
+
+@pytest.mark.parametrize("budget,code", [("-1", 0), ("0", 0), ("4096", 0), ("-2", 2)])
+def test_the_budget_flag_follows_the_servers_own_validation(tmp_path, monkeypatch, budget, code):
+    monkeypatch.setattr(opbind, "urllib_transport", Runtime())
+    assert opbind.main(["--subject", str(NVIDIA_SUBJECT), "--endpoint", ENDPOINT, "--variant", "B0",
+                        "--thinking-token-budget", budget]) == code
 
 
 def test_a_capped_reasoning_item_and_a_call_as_text_are_reported_not_raised():
