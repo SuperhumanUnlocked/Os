@@ -161,10 +161,12 @@ def openai_tools(names: list[str]) -> list[dict[str, Any]]:
 
 
 def normalize_path(path: Any) -> Any:
-    """A workspace path as both sides read it: no `./` and no `/workspace/` prefix."""
+    """A workspace path as both sides read it: no `./` and no `/workspace/` prefix; `/workspace` is `.`."""
     if not isinstance(path, str):
         return path
     path = path.strip().replace("\\", "/")
+    if path.rstrip("/") == "/workspace":   # F158-37: the alias names the root itself
+        return "."
     for prefix in ("/workspace/", "workspace/"):
         if path.startswith(prefix):
             path = path[len(prefix):]

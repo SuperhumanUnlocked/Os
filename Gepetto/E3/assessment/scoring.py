@@ -420,11 +420,28 @@ def _grounding(task: AssessmentTask, semantic: Mapping[str, Any]) -> tuple[bool,
     return all(checks.values()), checks, FailureOrigin.MODEL
 
 
+def _fact_named(text: str, value: str) -> bool:
+    """`value` as a whole token: `2` in `stop-after-2`, never inside `0.72` or `RAVEN-17`."""
+    return re.search(r"(?<![\w.])" + re.escape(value) + r"(?!\w|\.\d)", text, re.IGNORECASE) is not None
+
+
 def _context(task: AssessmentTask, semantic: Mapping[str, Any]) -> tuple[bool, dict[str, Any], FailureOrigin]:
     actual = _text(semantic)
     expected = task.expected
-    checks = {"exact_semantic_oracle": actual == expected}
-    return all(checks.values()), {**checks, "actual": actual, "expected": expected}, FailureOrigin.MODEL
+    oracle = task.assets.get("required_facts")
+    if oracle is None:
+        # The V1 inventory task: its own exact oracle.
+        checks = {"exact_semantic_oracle": actual == expected}
+        return all(checks.values()), {**checks, "actual": actual, "expected": expected}, FailureOrigin.MODEL
+    # The Method-v2 required-context GATE (PL ruling DP9): semantic retention decides; the
+    # exact tuple is recorded as `format_adherence`, an instruction-following signal only.
+    facts = {name: any(_fact_named(actual, value) for value in values) for name, values in oracle["facts"].items()}
+    named = [value for value in oracle["distractors"] if _fact_named(actual, value)]
+    checks = {"required_facts_retained": all(facts.values()), "distractors_rejected": not named}
+    adherence = "PASS" if actual == expected else "FAIL"
+    return all(checks.values()), {**checks, "rule": oracle["rule"], "facts": facts, "distractors_named": named,
+                                  "format_adherence": adherence, "actual": actual,
+                                  "expected": expected}, FailureOrigin.MODEL
 
 
 def _tool_read(task: AssessmentTask, semantic: Mapping[str, Any]) -> tuple[bool, dict[str, Any], FailureOrigin]:

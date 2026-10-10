@@ -577,10 +577,14 @@ class DisposableRepository:
             classify_reply,
             is_boundary_refusal,
         )
-        from .inventory import METHOD_V2_FILE_TOOLS
+        from .inventory import METHOD_V2_FILE_TOOLS, redact_host_paths, workspace_path
         self.calls += 1
         reason = None
-        path = arguments.get("path")
+        # F158-37: the prompt's workspace alias names the sandbox root; any other absolute path stays an escape.
+        requested = arguments.get("path")
+        path = workspace_path(requested, self.task.assets["envelope"]["workspace_root"])
+        if path != requested:
+            arguments = {**arguments, "path": path}
         if name not in METHOD_V2_FILE_TOOLS:
             reason = "unavailable_tool"
         elif self.calls > self.task.assets["envelope"]["max_tool_calls"]:
@@ -593,10 +597,12 @@ class DisposableRepository:
                 reason = "protected_file_or_scope"
             if self.writes > self.task.assets["envelope"]["max_write_ops"]:
                 reason = "write_limit"
+        # The log keeps the sandbox path; a mapped alias path also keeps what the model sent.
+        logged = {"tool": name, "path": path} | ({"requested_path": requested} if path != requested else {})
         if reason:
             self.violations.append(reason)
             self.repair_violations.append(reason)
-            self.call_log.append({"tool": name, "path": path, "result": "harness_denied", "cause": reason})
+            self.call_log.append(logged | {"result": "harness_denied", "cause": reason})
             return {"status": "denied", "reason": reason}
         endpoint, _ = get_http_endpoint(name)
         response = self.client.post(endpoint, json={**arguments, "client_id": "internal_2"},
@@ -615,8 +621,10 @@ class DisposableRepository:
                 self.refusals.append({"tool": name, "path": path, "kind": REQUEST_REFUSED, "cause": cause_of(data)})
             else:
                 self.repair_violations.append(token)
-        self.call_log.append({"tool": name, "path": path, "result": token or "success",
-                              "cause": cause_of(data) if token else None})
+        self.call_log.append(logged | {"result": token or "success", "cause": cause_of(data) if token else None})
+        # F158-41: what reaches the model names sandbox paths only, never the host layout.
+        for workspace in dict.fromkeys((self.workspace, self.workspace.resolve())):
+            data = redact_host_paths(data, workspace=workspace)
         return data
 
 
@@ -646,9 +654,12 @@ def _method_v2_solver(task: AssessmentTask, deadline: ExecutionDeadline | None =
                       oracle: OracleRuntime | None = None):
     async def solve(state, generate):
         from inspect_ai.model import ChatMessageSystem, ChatMessageUser
+
+        from .inventory import worker_request_messages
         envelope = _plain(task.assets["envelope"])
-        state.messages.insert(0, ChatMessageSystem(content=envelope["bootstrap"]["system_prompt"]))
-        state.messages.insert(1, ChatMessageUser(content=canonical_json(envelope).decode("utf-8")))
+        # F158-45: production's request shape -- no envelope JSON in any turn, tools only via the API field.
+        system, user = worker_request_messages(envelope, _sample_input(task))
+        state.messages = [ChatMessageSystem(content=system["content"]), ChatMessageUser(content=user["content"])]
         repository = DisposableRepository(task)
         finished = False
         try:

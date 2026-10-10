@@ -34,7 +34,10 @@ read NOT_REACHED.
 
 Mirror rule `MIRROR_RULE`: NATIVE correct and MIRROR correct -> AGREE (PASS);
 NATIVE correct, MIRROR failing at stage S -> GEPETTO, `delta = S` (HARNESS
-origin, an E³ System Finding Candidate); NATIVE failing, MIRROR correct ->
+origin, an E³ System Finding Candidate) -- unless the failing step's MIRROR
+call was refused on a path the model chose (`model_path_errors`: an absolute
+path, or one not yet seen), which is MODEL, `cause = MODEL_PATH_ERROR`
+(F158-39, `tool-mirror-v2`); NATIVE failing, MIRROR correct ->
 MODEL; both failing -> COUPLED. A `FILE_SERVICE_ERROR` on the MIRROR run is
 GEPETTO whatever NATIVE did (F158-18). A report, run or harness log that is
 missing, and a registry fault, are HARNESS.
@@ -49,7 +52,10 @@ from ...records import FailureOrigin
 from .registry import OPERATIONS, normalize_path
 
 STAGES = ("PARSE", "DISPATCH", "EXEC", "RETURN", "PROPAGATE", "FINAL")
-MIRROR_RULE = "tool-mirror-v1"
+#: v2 (BL-158 WO-2-C, F158-39): a MIRROR divergence on a model-chosen path is MODEL.
+MIRROR_RULE = "tool-mirror-v2"
+#: `mirror_delta`'s cause when the MIRROR run failed on a path the model chose.
+MODEL_PATH_ERROR = "MODEL_PATH_ERROR"
 DECISION_RULE = "tool-decision-v1"
 EXECUTION_RULE = "tool-execution-v1"
 FILE_SERVICE_ERROR = "FILE_SERVICE_ERROR"
@@ -370,6 +376,39 @@ def stages(task, run: Mapping[str, Any], path: str) -> dict[str, Any]:
     return {"stages": verdicts, "first_failure": None, "details": details}
 
 
+def _absolute(path: Any) -> bool:
+    return isinstance(path, str) and (path.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", path) is not None)
+
+
+def model_path_errors(task, run: Mapping[str, Any], failure: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The MIRROR calls that failed a step on a path the model chose (F158-39, `MIRROR_RULE`).
+
+    Against the corrected harness (F158-37: the `/workspace` alias resolves), a
+    refused call on a failing step's tool is the model's when its path was
+    absolute (it resolved outside the workspace; the prompt asks for relative
+    paths), or when the File Service could not find a path the model had not
+    seen yet -- not in the prompt and not returned in an earlier turn (a name
+    guessed before a listing came back). Anything else stays the harness's.
+    """
+    steps = (failure.get("details") or {}).get(failure.get("first_failure")) or {}
+    oracle = oracle_of(task)
+    tools = {OPERATIONS[oracle["steps"][number]["op"]][1] for number in steps.get("steps") or ()}
+    calls = list(run.get("calls") or [])
+    errors = []
+    for call in calls:
+        if call.get("status") != "PARSED" or call.get("tool") not in tools or call.get("exec") != "REFUSED":
+            continue
+        path = (call.get("arguments") or {}).get("path")
+        seen = task.inputs["prompt"] + "".join(
+            "\n" + earlier["returned"] for earlier in calls
+            if isinstance(earlier.get("returned"), str) and (earlier.get("turn") or 0) < (call.get("turn") or 0))
+        if _absolute(path):
+            errors.append({"tool": call["tool"], "path": path, "kind": "ABSOLUTE_PATH", "cause": call.get("cause")})
+        elif "not_found" in str(call.get("cause")) and isinstance(path, str) and not _carried(path, "path", seen):
+            errors.append({"tool": call["tool"], "path": path, "kind": "UNSEEN_PATH", "cause": call.get("cause")})
+    return errors
+
+
 def mirror_delta(task, native: Mapping[str, Any] | None, mirror: Mapping[str, Any] | None) -> dict[str, Any]:
     """`MIRROR_RULE` over the two runs of one INTEGRATION case."""
     native_stages = stages(task, native, NATIVE) if isinstance(native, Mapping) else None
@@ -385,6 +424,11 @@ def mirror_delta(task, native: Mapping[str, Any] | None, mirror: Mapping[str, An
     if native_ok and mirror_ok:
         return record | {"verdict": AGREE, "delta": None}
     if native_ok:
+        errors = model_path_errors(task, mirror, mirror_stages)
+        if errors:
+            # F158-39: the divergence is a path the model chose, not the Gepetto path.
+            return record | {"verdict": MODEL, "delta": mirror_stages["first_failure"], "cause": MODEL_PATH_ERROR,
+                             "path_errors": errors}
         return record | {"verdict": GEPETTO, "delta": mirror_stages["first_failure"]}
     return record | {"verdict": MODEL if mirror_ok else COUPLED, "delta": None}
 
@@ -429,6 +473,8 @@ def score(task, semantic) -> tuple[bool, dict[str, Any], FailureOrigin]:
         return True, diagnostics | {"failure_type": None}, FailureOrigin.MODEL
     if verdict == GEPETTO:
         return False, diagnostics | {"failure_type": "MIRROR_DIVERGENCE"}, FailureOrigin.HARNESS
+    if delta.get("cause") == MODEL_PATH_ERROR:
+        return False, diagnostics | {"failure_type": "MIRROR_MODEL_PATH_ERROR"}, FailureOrigin.MODEL
     return False, diagnostics | {"failure_type": "NATIVE_FAILED" if verdict == MODEL else "BOTH_FAILED"}, \
         FailureOrigin.MODEL
 
@@ -444,5 +490,8 @@ def known_good(task, semantic) -> tuple[bool, dict[str, Any]]:
         return True, {"path": COUPLED_PATH, "native": diagnostics["integration"]["native"]["first_failure"],
                       "mirror": diagnostics["integration"]["mirror"]["first_failure"]}
     mirrored = diagnostics["layer"] == "INTEGRATION"
+    if diagnostics.get("failure_type") == "MIRROR_MODEL_PATH_ERROR":
+        return True, {"path": "mirror_model_path_error",
+                      "path_errors": diagnostics["integration"]["path_errors"]}
     path = ("mirror_agrees" if passed else "native_failed") if mirrored else "registry_clean"
     return True, {"path": path}

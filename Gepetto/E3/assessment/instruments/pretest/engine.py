@@ -269,6 +269,15 @@ def _pretest_p5(session: _PretestSession, inputs: Mapping[str, Any]) -> dict[str
     return facts
 
 
+def _pretest_p5b(session: _PretestSession, inputs: Mapping[str, Any]) -> dict[str, Any]:
+    """One request in the assessment's tool regime; the verdict needs a parsed `tool_calls` object."""
+    facts: dict[str, Any] = {"declared": session.subject.tool_parser is not None}
+    if not facts["declared"]:
+        return facts
+    facts["first"] = _public(session.chat(list(inputs["messages"]), tools=list(inputs["tools"]), tool_choice="auto"))
+    return facts
+
+
 def _pretest_p6(session: _PretestSession, inputs: Mapping[str, Any]) -> dict[str, Any]:
     stop, cap = inputs["stop"], inputs["cap"]
     return {"stop": _public(session.chat(list(stop["messages"]), stop=list(stop["stop"]))),
@@ -352,15 +361,15 @@ def _pretest_p9(session: _PretestSession, inputs: Mapping[str, Any]) -> dict[str
 
 
 _PRETEST_RUNNERS = {"P1": _pretest_p1, "P2": _pretest_p2, "P3": _pretest_p3, "P4": _pretest_p4,
-                    "P5": _pretest_p5, "P6": _pretest_p6, "P7": _pretest_p7, "P8": _pretest_p8,
-                    "P9": _pretest_p9}
+                    "P5a": _pretest_p5, "P5b": _pretest_p5b, "P6": _pretest_p6, "P7": _pretest_p7,
+                    "P8": _pretest_p8, "P9": _pretest_p9}
 
 
 class PretestExecutionEngine:
     """Run one PRETEST check against an already served Subject. Records facts only.
 
     PRETEST-only: the process-wall worker (`execution._method_worker`) is its one
-    caller outside this package. A sampling-sensitive check (P3/P5/P7) whose first
+    caller outside this package. A sampling-sensitive check (P3/P5a/P5b/P7) whose first
     attempt is not a runtime failure is confirmed once
     (`verdict.needs_confirmation`, `PRETEST_CONFIRMATION_REPEATS`) inside the same
     stage deadline; both attempts are kept, the first one first.

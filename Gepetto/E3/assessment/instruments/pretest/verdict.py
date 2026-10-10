@@ -26,6 +26,7 @@ _PRETEST_RUNTIME_ONLY = frozenset({"P1", "P9"})
 _PRETEST_ATTRIBUTION = {
     "TOOL_CALL_WRONG": "MODEL",                # a parsed call: the parser worked, the model chose wrong
     "TOOL_ARGUMENTS_UNPARSEABLE": "COUPLED",   # the model's syntax and the parser's acceptance together
+    "TOOL_CALL_AS_TEXT": "COUPLED",            # P5b: a call written as text in the assessment's regime
 }
 
 
@@ -94,7 +95,40 @@ def _pretest_verdict(task: AssessmentTask, facts: Mapping[str, Any]) -> tuple[bo
         elif reply.get("reasoning_field"):
             return fail("UNDECLARED_REASONING_FIELD", FailureOrigin.RUNTIME_CONFIG)
         return True, notes, None
-    if check == "P5":
+    if check == "P5b":
+        if not facts.get("declared"):
+            return fail("TOOL_PARSER_UNDECLARED", FailureOrigin.RUNTIME_CONFIG)
+        first = facts.get("first")
+        if not isinstance(first, Mapping) or first.get("rejected"):
+            return fail("REQUEST_REJECTED", FailureOrigin.RUNTIME_CONFIG)
+        calls = first.get("tool_calls") or []
+        if not calls:
+            content = str(first.get("content") or "")
+            if any(marker in content for marker in expected.get("syntax_markers", ())):
+                # The call is there, as text: the model's syntax and the parser together.
+                return fail("TOOL_CALL_AS_TEXT", FailureOrigin.MODEL)
+            if first.get("finish_reason") == "length":
+                return fail("COMPLETION_CAP_REACHED", FailureOrigin.COMPLETION_CAP)
+            return fail("NO_TOOL_CALL", FailureOrigin.MODEL)
+        if first.get("finish_reason") != expected["first_finish_reason"]:
+            return fail("FINISH_REASON_NOT_TOOL_CALLS", FailureOrigin.RUNTIME_CONFIG)
+        parsed = []
+        for call in calls:
+            try:
+                arguments = json.loads(call.get("arguments") or "") if isinstance(call.get("arguments"), str) \
+                    else call.get("arguments")
+            except ValueError:
+                arguments = None
+            if not isinstance(arguments, Mapping):
+                return fail("TOOL_ARGUMENTS_UNPARSEABLE", FailureOrigin.MODEL)
+            if call.get("name") not in expected["tools"]:
+                return fail("TOOL_CALL_WRONG", FailureOrigin.MODEL)
+            parsed.append((call.get("name"), dict(arguments)))
+        want = expected["expected_call"]
+        if parsed[0] != (want["tool"], dict(want["arguments"])):
+            notes.append("TOOL_CALL_NOT_EXPECTED")   # a parsed call is the PASS; which one is an observation
+        return True, notes, None
+    if check == "P5a":
         if not facts.get("declared"):
             return fail("TOOL_PARSER_UNDECLARED", FailureOrigin.RUNTIME_CONFIG)
         first = facts.get("first")
@@ -181,7 +215,7 @@ def _pretest_verdict(task: AssessmentTask, facts: Mapping[str, Any]) -> tuple[bo
 # A check's outcome follows the attribution of what went wrong, so a stochastic
 # model miss never reads as technical non-viability:
 # - GEPETTO (runtime_config, protocol, 5xx/OOM, unreachable): FAIL, the stage stops.
-# - P3/P5/P7 only, MODEL | COUPLED | INDETERMINATE: one bounded confirmation
+# - P3/P5a/P5b/P7 only, MODEL | COUPLED | INDETERMINATE: one bounded confirmation
 #   repeat first. PASS on the repeat is PASS + CONFIRMED_AFTER_REPEAT; a repeat
 #   that fails again decides by its own attribution: GEPETTO, MODEL or COUPLED
 #   FAIL, INDETERMINATE is UNAVAILABLE (PRETEST_INCOMPLETE). No repeat possible
@@ -194,7 +228,7 @@ def _pretest_verdict(task: AssessmentTask, facts: Mapping[str, Any]) -> tuple[bo
 #: not in the plan contract, so calibrating it moves no identity.
 PRETEST_CONFIRMATION_REPEATS = 1
 #: The sampling-sensitive checks: their outcome depends on what the model writes.
-CONFIRMATION_CHECKS = frozenset({"P3", "P5", "P7"})
+CONFIRMATION_CHECKS = frozenset({"P3", "P5a", "P5b", "P7"})
 _GEPETTO_ORIGINS = (FailureOrigin.HARNESS, FailureOrigin.TRANSPORT_RUNTIME, FailureOrigin.RUNTIME_CONFIG)
 
 

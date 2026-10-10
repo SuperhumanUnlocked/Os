@@ -26,7 +26,9 @@ that `qualification_identity` already binds. A snapshot taken without them
 (any non-run caller, and every run before BL-158) has no `run_conditions` key.
 A CALIBRATION block run (BL-158 AP-2, WO-2-A) adds `stages_selected` and
 `stages_skipped` (`method_v2_selection.SELECTION_CONDITIONS`); a run of every
-stage states neither, so its snapshot is what it was before.
+stage states neither, so its snapshot is what it was before. Since BL-158 WO-2-C
+a run also states `cost_probe: {warm_up}` (`COST_PROBE_CONDITIONS`, F158-42):
+its Cost Probe followed one discarded warm-up request.
 
 A run also binds the QUALIFICATION oracle's interpreter (`oracle_runtime`,
 BL-158 WO-1-D2, F158-08): what one local probe at run start found -- the
@@ -61,6 +63,9 @@ SUBJECT_FACTS = ("checkpoint_sampling_defaults", "container_image_id", "driver_v
 #: The run-start conditions a run binds. Closed and all required when given.
 RUN_CONDITIONS = ("calibration_completed", "calibration_evidence", "frozen_confirmation",
                   "readiness_evidence", "runner_mode")
+#: How the run measured its Cost Probe (BL-158 WO-2-C, F158-42): `{"warm_up": bool}`.
+#: Optional, so every run before it reads as it was; never plan identity.
+COST_PROBE_CONDITIONS = ("cost_probe",)
 _GIT_TIMEOUT_SECONDS = 10
 
 
@@ -210,10 +215,12 @@ def run_conditions(supplied: Mapping[str, Any]) -> dict[str, Any]:
     from .method_v2 import RunnerMode
     from .method_v2_selection import SELECTION_CONDITIONS, check_selection
 
-    if not isinstance(supplied, Mapping) or set(supplied) not in (
-            set(RUN_CONDITIONS), {*RUN_CONDITIONS, *SELECTION_CONDITIONS}):
+    optional = set(supplied) - set(RUN_CONDITIONS) if isinstance(supplied, Mapping) else set()
+    if not isinstance(supplied, Mapping) or not set(RUN_CONDITIONS) <= set(supplied) or optional - {
+            *SELECTION_CONDITIONS, *COST_PROBE_CONDITIONS} or optional & set(SELECTION_CONDITIONS) not in (
+            set(), set(SELECTION_CONDITIONS)):
         raise ContractError(f"run conditions must be exactly {list(RUN_CONDITIONS)}, "
-                            f"optionally with {list(SELECTION_CONDITIONS)}")
+                            f"optionally with {list(SELECTION_CONDITIONS)} and {list(COST_PROBE_CONDITIONS)}")
     if supplied["runner_mode"] not in {mode.value for mode in RunnerMode}:
         raise ContractError(f"unknown runner mode {supplied['runner_mode']!r}")
     for flag in ("frozen_confirmation", "calibration_completed"):
@@ -228,7 +235,14 @@ def run_conditions(supplied: Mapping[str, Any]) -> dict[str, Any]:
                                           required=True),
         "runner_mode": str(supplied["runner_mode"]),
     } | (check_selection(supplied, runner_mode=supplied["runner_mode"])
-         if "stages_selected" in supplied else {})
+         if "stages_selected" in supplied else {}) | (
+        {"cost_probe": _cost_probe(supplied["cost_probe"])} if "cost_probe" in supplied else {})
+
+
+def _cost_probe(value: Any) -> dict[str, bool]:
+    if not isinstance(value, Mapping) or set(value) != {"warm_up"} or type(value["warm_up"]) is not bool:
+        raise ContractError("run condition cost_probe must be exactly {warm_up: bool}")
+    return {"warm_up": value["warm_up"]}
 
 
 def oracle_runtime_fact(supplied: Mapping[str, Any]) -> dict[str, Any]:

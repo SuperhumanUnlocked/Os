@@ -136,6 +136,42 @@ def test_the_frozen_expected_is_the_reference_output_and_rejects_the_wrong_one(c
     assert run_program(case_id, {path: case.fixture[path] for path in case.allowed_writes}) != (0, expected)
 
 
+#: BL-158 WO-2-C (F158-40): the "list of [a, b] pairs" cases and the function each candidate defines.
+PAIR_CASES = {"code-api-sqlite-top": "top_customers", "code-api-csv-totals": "customer_totals",
+              "code-gen-interval-merge": "merge"}
+
+
+def run_public(case_id, files):
+    """The case's own public command (`case.json` `public`) on this world's interpreter: passed or not."""
+    case = items.coding_case(case_id)
+    root = Path(tempfile.mkdtemp())
+    try:
+        for path, text in (dict(case.fixture) | files).items():
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_text(text, encoding="utf-8")
+        command = list(case.manifest["public"]["command"])
+        done = subprocess.run([sys.executable, "-X", "utf8", *command[1:]], capture_output=True, text=True,
+                              encoding="utf-8", cwd=root, timeout=60)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    return done.returncode == 0
+
+
+@pytest.mark.parametrize("case_id", list(PAIR_CASES))
+def test_the_hidden_oracle_accepts_exactly_what_the_public_test_accepts(case_id):
+    """F158-40: on the public fixtures both oracles agree. Scout's `code-api-sqlite-top` returned
+    sqlite3 tuples: the public test failed, the hidden oracle passed (`list(row)`). Now both refuse."""
+    case = items.coding_case(case_id)
+    expected = json.loads(case.hidden["expected.json"])
+    reference = SOLUTIONS["cases"][case_id]["reference"]
+    name, path = PAIR_CASES[case_id], case.allowed_writes[0]
+    tupled = {path: reference[path] + (f"\n\n_listed = {name}\n\n\ndef {name}(*args, **kwargs):\n"
+                                       f"    return [tuple(pair) for pair in _listed(*args, **kwargs)]\n")}
+    for files, accepted in ((reference, True), (tupled, False)):
+        assert run_public(case_id, files) is accepted
+        assert (run_program(case_id, files) == (0, expected)) is accepted
+
+
 # --- MUST 2: the extraction rule ---------------------------------------------------------
 
 ALLOWED = ("solution.py",)

@@ -93,28 +93,32 @@ def test_the_host_modules_keep_only_seams():
 
 WRONG_CALL = lambda b: completion(None, "tool_calls", tool_calls=[  # noqa: E731
     {"id": "c", "type": "function", "function": {"name": "lookup_order_status", "arguments": '{"order_id": "B-1"}'}}])
+AS_TEXT = lambda b: completion('Let me read it.\n\n[access_read(path="README.md")]')  # noqa: E731
 BAD_ARGS = lambda b: completion(None, "tool_calls", tool_calls=[  # noqa: E731
     {"id": "c", "type": "function", "function": {"name": "lookup_order_status", "arguments": "{order_id: A-1729"}}])
 
 
 @pytest.mark.parametrize("check,route,first,second,outcome,attribution,code", [
     # MODEL twice: FAIL, attribution kept.
-    ("P5", "tool_call", WRONG_CALL, WRONG_CALL, "FAIL", "MODEL", "TOOL_CALL_WRONG"),
+    ("P5a", "tool_call", WRONG_CALL, WRONG_CALL, "FAIL", "MODEL", "TOOL_CALL_WRONG"),
     # COUPLED twice: FAIL.
-    ("P5", "tool_call", BAD_ARGS, BAD_ARGS, "FAIL", "COUPLED", "TOOL_ARGUMENTS_UNPARSEABLE"),
+    ("P5a", "tool_call", BAD_ARGS, BAD_ARGS, "FAIL", "COUPLED", "TOOL_ARGUMENTS_UNPARSEABLE"),
     ("P7", "context", lambda b: completion("MAPLE", "length"), lambda b: completion("MAPLE", "length"),
      "FAIL", "COUPLED", "COMPLETION_CAP_REACHED"),
     # INDETERMINATE twice: UNAVAILABLE, never a technical FAIL.
     ("P3", "system", lambda b: completion("Blue."), lambda b: completion("Blue."), "UNAVAILABLE", "INDETERMINATE",
      "SYSTEM_INSTRUCTION_NOT_HONOURED"),
-    ("P5", "tool_call", lambda b: completion("I will not."), lambda b: completion("I will not."), "UNAVAILABLE",
+    ("P5a", "tool_call", lambda b: completion("I will not."), lambda b: completion("I will not."), "UNAVAILABLE",
      "INDETERMINATE", "NO_TOOL_CALL"),
     ("P7", "context", lambda b: completion("I do not know."), lambda b: completion("I do not know."),
      "UNAVAILABLE", "INDETERMINATE", "CONTEXT_FACT_NOT_RECALLED"),
     # A stochastic miss that does not recur: PASS, confirmed.
     ("P3", "system", lambda b: completion("Blue."), None, "PASS", "COUPLED", "CONFIRMED_AFTER_REPEAT"),
-    ("P5", "tool_call", WRONG_CALL, None, "PASS", "COUPLED", "CONFIRMED_AFTER_REPEAT"),
+    ("P5a", "tool_call", WRONG_CALL, None, "PASS", "COUPLED", "CONFIRMED_AFTER_REPEAT"),
     ("P7", "context", lambda b: completion("I do not know."), None, "PASS", "COUPLED", "CONFIRMED_AFTER_REPEAT"),
+    # P5b (WO-2-C, F158-44): a call written as text is the regime's COUPLED miss, confirmed once.
+    ("P5b", "worker_tool_call", AS_TEXT, AS_TEXT, "FAIL", "COUPLED", "TOOL_CALL_AS_TEXT"),
+    ("P5b", "worker_tool_call", AS_TEXT, None, "PASS", "COUPLED", "CONFIRMED_AFTER_REPEAT"),
     # The repeat decides by its own class: a runtime fault on the repeat is GEPETTO, FAIL.
     ("P3", "system", lambda b: completion("Blue."), lambda b: (500, {"error": "boom"}), "FAIL", "GEPETTO",
      "RUNTIME_5XX"),
@@ -138,7 +142,7 @@ def test_a_sampling_sensitive_miss_is_confirmed_once_before_it_is_a_verdict(chec
 
 
 @pytest.mark.parametrize("check,faults,code", [
-    ("P5", {"tool_call": lambda b: completion('<tool_call>{"name": "lookup_order_status"}</tool_call>')},
+    ("P5a", {"tool_call": lambda b: completion('<tool_call>{"name": "lookup_order_status"}</tool_call>')},
      "TOOL_CALL_UNPARSED"),
     ("P7", {"context": lambda b: (400, {"error": {"message": "maximum context length is 4096 tokens"}})},
      "CONTEXT_REJECTED"),
@@ -168,7 +172,7 @@ def test_the_repeat_constant_is_provisional_and_outside_the_plan():
     from Gepetto.E3.assessment import method_v2
 
     assert verdict.PRETEST_CONFIRMATION_REPEATS == 1
-    assert verdict.CONFIRMATION_CHECKS == {"P3", "P5", "P7"}
+    assert verdict.CONFIRMATION_CHECKS == {"P3", "P5a", "P5b", "P7"}
     assert "CONFIRMATION" not in str(method_v2.execution_contract()).upper()
 
 
@@ -258,3 +262,36 @@ def test_the_run_stops_by_the_verdicts_outcome(tmp_path, mode, faults, reason):
     assert row["role"] == "PRETEST"
     assert row["outcome"] == {"PRETEST_FAIL": "FAIL", "PRETEST_INCOMPLETE": "UNAVAILABLE"}[reason]
     assert row["attribution"]["attribution"] == row["evaluation"]["diagnostics"]["attribution"]
+
+
+# --- BL-158 AP-2 WO-2-C (F158-44): P5b is the assessment's own tool regime -----------------
+
+def test_p5b_sends_the_worker_request_the_full_tool_set_and_one_history_turn():
+    from types import SimpleNamespace
+
+    from inspect_ai.model._providers.openai_compatible import OpenAICompatibleAPI
+    from inspect_ai.tool import ToolInfo, ToolParams
+    from inspect_ai.util._json import JSON_SCHEMA_EXTENDED_FIELDS
+
+    from Gepetto.E3.assessment.instruments.tool_use.verdict import plain
+    from Gepetto.E3.assessment.inventory import METHOD_V2_FILE_TOOLS, method_v2_envelope, worker_request_messages
+
+    p5a, p5b = (next(t for t in pretest_tasks() if t.assets["check"] == check) for check in ("P5a", "P5b"))
+    envelope = method_v2_envelope()
+    messages = plain(p5b.inputs["messages"])
+    # The production system prompt and user turn, then one history turn (a parsed call and its result).
+    assert messages[:2] == worker_request_messages(envelope, messages[1]["content"].rsplit("\n\n", 1)[1])
+    assert [m["role"] for m in messages] == ["system", "user", "assistant", "tool"]
+    assert messages[2]["tool_calls"][0]["id"] == messages[3]["tool_call_id"]
+    # The full tool set exactly as Inspect's OpenAI-compatible provider rewrites it (strict, no extended fields).
+    infos = [ToolInfo(name=t["function"]["name"], description=t["function"]["description"],
+                      parameters=ToolParams.model_validate(t["function"]["parameters"])) for t in envelope["tools"]]
+    provider = SimpleNamespace(schema_exclude_fields=JSON_SCHEMA_EXTENDED_FIELDS, strict_tools=True)
+    assert plain(p5b.inputs["tools"]) == [dict(tool) for tool in OpenAICompatibleAPI.tools_to_openai(provider, infos)]
+    assert [t["function"]["name"] for t in plain(p5b.inputs["tools"])] == list(METHOD_V2_FILE_TOOLS)
+    search = next(t for t in plain(p5b.inputs["tools"]) if t["function"]["name"] == "access_search_content")
+    assert "minimum" not in search["function"]["parameters"]["properties"]["max_results"]
+    # P5a stays the bare round trip (parser presence); PL ruling DP13: P5a 15 s, P5b 30 s, the stage 180 s.
+    assert "system" not in [m["role"] for m in plain(p5a.inputs["messages"])] and len(p5a.inputs["tools"]) == 1
+    assert (p5a.assets["time_limit_seconds"], p5b.assets["time_limit_seconds"]) == (15, 30)
+    assert sum(t.assets["time_limit_seconds"] for t in pretest_tasks()) == 145 <= 180

@@ -4,7 +4,8 @@
     python -m Gepetto.E3.assessment.assessment_db_cli qualify --subject SUBJECT.json \\
         --endpoint URL --scope EVIDENCE_SCOPE --intent NEW|UPDATE \\
         [--runner-mode NORMAL|CALIBRATION [--stages NAME[,NAME...]]] \\
-        [--agent-url URL --workload NAME] [--api-key-env VAR] [--judge SPEC --judge-model ID] [--db PATH]
+        [--agent-url URL --workload NAME] [--api-key-env VAR] [--judge SPEC --judge-model ID | --no-judge] \\
+        [--db PATH]
     python -m Gepetto.E3.assessment.assessment_db_cli judge --scope EVIDENCE_SCOPE --judge SPEC \\
         --judge-model ID [--rubric NAME@VERSION] [--adjudicate] [--judge-timeout S] \\
         [--judge-credential-env VAR] [--judge-revision REV] [--db PATH]
@@ -40,7 +41,10 @@ row's `result.json`. It refuses a scope the store already holds and a second
 Judge unless `--adjudicate`. `--judge` is `agent-cli:claude-code`,
 `agent-cli:codex` (adjudication only), `local-endpoint:URL` or `cloud-api:URL`.
 `qualify --judge ... --judge-model ...` runs the same pass between its run and
-its publish.
+its publish. A `qualify` whose stages declare Judge rubrics (reasoning, coding,
+repository-maintenance) is refused before anything runs without a Judge
+(`JUDGE_REQUIRED`, exit 2, BL-158 WO-2-C, L158-05); `--no-judge` runs and
+publishes them NOT_JUDGED on purpose.
 
 `judge-sanity` judges the six frozen sanity cases once and writes the record
 (and with `--record-raw` every CLI call's stdout/stderr/exit) to `--out` only,
@@ -298,6 +302,20 @@ def _plan_tasks() -> dict:
     return {task.task_identity: task for task in tasks}
 
 
+#: `qualify`'s typed refusal of a judged run without a Judge (BL-158 WO-2-C, L158-05).
+JUDGE_REQUIRED = "JUDGE_REQUIRED"
+
+
+def _judged_stages(stages) -> list[str]:
+    """The stages a run executes (`stages` None: every stage) whose tasks declare a Judge rubric."""
+    from .method_v2 import execution_contract
+    from .method_v2_runner import _instruments
+
+    names = [stage["instrument"] for stage in execution_contract()["stages"]]
+    return [name for name, tasks in zip(names, _instruments(), strict=True)
+            if (stages is None or name in stages) and any(task.assets.get("judge_rubric") for task in tasks)]
+
+
 def _run_judge_pass(args, spec: JudgeSpec, *, adjudicate: bool = False, rubric: str | None = None) -> dict:
     try:
         # WO-1-F5: the pass itself refreshes every Judge overlay (reasoning, coding, faithfulness).
@@ -395,6 +413,13 @@ def _qualify(args) -> int:
     ready = read_subject_input(args.subject)
     # The Judge is checked before the run: a bad spec or a self-judging Judge runs nothing.
     judge = _judge_spec(args)
+    if judge is not None and args.no_judge:
+        raise _UsageError("--no-judge and --judge exclude each other")
+    # L158-05: a run with judged rows needs its Judge before publish, or an explicit --no-judge.
+    judged = _judged_stages(stages)
+    if judge is None and judged and not args.no_judge:
+        raise _UsageError(f"{JUDGE_REQUIRED}: stages {judged} declare Judge rubrics; give --judge SPEC "
+                          "--judge-model ID, or --no-judge to publish them NOT_JUDGED")
     if judge is not None:
         if judge.adjudication_only:
             raise _UsageError(f"{judge.spec} may only adjudicate; qualify takes the reference Judge")
@@ -469,6 +494,8 @@ def build_parser() -> argparse.ArgumentParser:
                              help="endpoint judges only: the judge Subject's identity or revision")
 
     judge_options(qualify, required=False)
+    qualify.add_argument("--no-judge", action="store_true",
+                         help="run and publish judged stages without a Judge (their rows stay NOT_JUDGED)")
     judge = add("judge", help="judge one terminated, unpublished evidence scope (before publish)")
     judge.add_argument("--scope", type=Path, required=True, help="the run's evidence scope")
     judge_options(judge, required=True)

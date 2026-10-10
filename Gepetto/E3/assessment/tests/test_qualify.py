@@ -56,10 +56,13 @@ def subject_file(tmp_path, *, form="create", **extra):
     return path
 
 
-def qualify(tmp_path, store, *extra, subject_path=None, scope="scope", intent="NEW"):
+def qualify(tmp_path, store, *extra, subject_path=None, scope="scope", intent="NEW", no_judge=True):
+    """`qualify` as an operator types it. A run without `--judge` says `--no-judge` (WO-2-C, L158-05)
+    unless `no_judge=False` leaves the preflight to refuse it."""
+    unjudged = ["--no-judge"] if no_judge and "--judge" not in extra and "--no-judge" not in extra else []
     return cli.main(["--db", str(store), "qualify", "--subject", str(subject_path or subject_file(tmp_path)),
                      "--endpoint", "http://spark:8000/v1", "--scope", str(tmp_path / scope), "--intent", intent,
-                     *extra])
+                     *extra, *unjudged])
 
 
 @pytest.mark.parametrize("form", ["create", "from_dict"])
@@ -147,7 +150,7 @@ def test_the_intent_is_required_and_new_is_recorded(tmp_path, store, calls, caps
     assert missing.value.code == cli.EXIT_USAGE and calls == []
     with pytest.raises(SystemExit):
         cli.main([*args, "--intent", "CREATE"])
-    assert cli.main([*args, "--intent", "NEW"]) == cli.EXIT_OK
+    assert cli.main([*args, "--intent", "NEW", "--no-judge"]) == cli.EXIT_OK
     out = json.loads(capsys.readouterr().out)
     assert (out["assessment_intent"], out["runner_mode"]) == ("NEW", "NORMAL")
     assert (calls[0]["assessment_intent"], calls[0]["runner_mode"]) == ("NEW", runner.RunnerMode.NORMAL)
@@ -221,3 +224,38 @@ def test_qualify_resolves_the_oracle_once_and_passes_it_to_the_run(tmp_path, sto
     monkeypatch.setenv("GEPETTO_ASSESSMENT_ORACLE_DISTRO", "Debian")
     assert qualify(tmp_path, store) == cli.EXIT_OK
     assert calls[0]["oracle"] == runner.OracleRuntime("/opt/oracle/bin/python", "Debian")
+
+
+# --- BL-158 WO-2-C (L158-05): a judged run needs its Judge, or an explicit --no-judge -------
+
+@pytest.mark.parametrize("extra", [(), ("--runner-mode", "CALIBRATION"),
+                                   ("--runner-mode", "CALIBRATION", "--stages", "reasoning")])
+def test_a_judged_run_without_a_judge_is_refused_before_anything_runs(tmp_path, store, calls, capsys, extra):
+    assert qualify(tmp_path, store, *extra, no_judge=False) == cli.EXIT_USAGE
+    error = capsys.readouterr().err
+    assert cli.JUDGE_REQUIRED in error and "reasoning" in error
+    assert calls == [] and not (tmp_path / "scope").exists()
+
+
+@pytest.mark.parametrize("extra", [(), ("--runner-mode", "CALIBRATION", "--stages", "coding")])
+def test_no_judge_runs_and_publishes_the_judged_stages_unjudged(tmp_path, store, calls, capsys, extra):
+    assert qualify(tmp_path, store, *extra, "--no-judge", no_judge=False) == cli.EXIT_OK
+    assert len(calls) == 1 and json.loads(capsys.readouterr().out)["outcome"] == "recorded"
+
+
+def test_a_block_without_judged_stages_needs_neither(tmp_path, store, calls):
+    assert qualify(tmp_path, store, "--runner-mode", "CALIBRATION", "--stages", "governance-v2,required-context",
+                   no_judge=False) == cli.EXIT_OK
+    assert len(calls) == 1
+
+
+def test_no_judge_and_a_judge_exclude_each_other(tmp_path, store, calls, capsys):
+    assert qualify(tmp_path, store, "--no-judge", "--judge", "agent-cli:claude-code",
+                   "--judge-model", "claude-opus-5-5") == cli.EXIT_USAGE
+    assert "--no-judge" in capsys.readouterr().err and calls == []
+
+
+def test_the_judged_stages_are_the_rubric_bearing_ones():
+    assert cli._judged_stages(None) == ["reasoning", "coding", "repository-maintenance"]
+    assert cli._judged_stages(("pretest", "governance-v2", "required-context")) == []
+    assert cli._judged_stages(("pretest", "tool_use", "repository-maintenance")) == ["repository-maintenance"]

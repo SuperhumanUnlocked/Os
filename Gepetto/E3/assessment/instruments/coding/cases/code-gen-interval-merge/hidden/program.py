@@ -17,10 +17,19 @@ def answer(item):
         return {"error": type(error).__name__}
 
 
+def strict(value):
+    """The public test's equality: a tuple is not a [start, end] list (F158-40)."""
+    if isinstance(value, tuple):
+        raise TypeError("a tuple where the contract asks for a list")
+    for item in value if isinstance(value, list) else ():
+        strict(item)
+    return value
+
+
 def run(item):
     argument = item["intervals"]
     original = json.loads(json.dumps(argument))
-    result = solution.merge(argument)
+    result = strict(solution.merge(argument))
     return {"result": result, "argument_unchanged": argument == original}
 
 

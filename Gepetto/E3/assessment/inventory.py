@@ -766,7 +766,101 @@ def method_v2_envelope() -> dict[str, Any]:
         "max_turns": limits.max_turns,
         "max_single_tool_result_chars": limits.max_single_tool_result_chars,
         "escalation_route": "project owner; separately authorized task",
+        # WO-2-C: how the harness sends this envelope and treats its paths; a rule change moves every Worker task.
+        "harness": dict(WORKER_HARNESS_RULES),
     }
+
+
+#: The logical workspace root a Worker prompt names (`method_v2_envelope()["workspace_root"]`).
+WORKSPACE_ALIAS = "/workspace"
+#: Stands in for any host path outside the sandbox workspace in model-visible File Service text.
+OUTSIDE_WORKSPACE = "<outside workspace>"
+#: The harness rules every Worker-path task binds (BL-158 WO-2-C, F158-45/-37/-41).
+WORKER_HARNESS_RULES = {
+    "request_shape": "worker-loop-v1: system prompt, then one user turn 'The workspace root is: <workspace_root>' "
+                     "+ pre_task_context + task (EC/workerbee/worker_loop.py); tools only in the API tools field",
+    "path_rule": "workspace-alias-v1: <workspace_root> and <workspace_root>/x name the sandbox workspace; "
+                 "any other absolute path is sent as is and escapes",
+    "host_paths": "redacted-v1: a File Service reply names workspace paths as <workspace_root>/x and every other "
+                  "host path as '<outside workspace>'",
+}
+
+
+def worker_request_messages(envelope: Any, task_text: str) -> list[dict[str, str]]:
+    """The Worker loop's first request messages for one task (F158-45).
+
+    Exactly what `EC/workerbee/worker_loop.run_worker_task` sends: the bootstrap
+    system prompt, then one user turn of the workspace-root line, the
+    pre-task context and the task. The envelope itself is never sent; its tools
+    travel only in the API `tools` field. The root named is the logical
+    `workspace_root`, which the harness maps to the sandbox (F158-37).
+    """
+    bootstrap = envelope["bootstrap"]
+    prefix = f"The workspace root is: {envelope['workspace_root']}\n\n" + (bootstrap["pre_task_context"] or "")
+    return [{"role": "system", "content": bootstrap["system_prompt"]},
+            {"role": "user", "content": f"{prefix}\n\n{task_text}"}]
+
+
+def workspace_path(path: Any, alias: str = WORKSPACE_ALIAS) -> Any:
+    """A tool path as the sandbox reads it: the alias root and below become workspace-relative.
+
+    `/workspace` is `.`, `/workspace/a/../b` is `b`. Any other path is returned
+    unchanged: a relative one resolves inside the sandbox as before, and an
+    absolute one (POSIX or a Windows drive) still reaches the File Service, which
+    refuses it when it resolves outside the workspace (F158-37).
+    """
+    if not isinstance(path, str):
+        return path
+    text = path.replace("\\", "/")
+    if not text.startswith("/"):
+        return path
+    import posixpath
+
+    normal = posixpath.normpath(text)
+    if normal == alias:
+        return "."
+    if normal.startswith(alias + "/"):
+        return normal[len(alias) + 1:]
+    return path
+
+
+def redact_host_paths(value: Any, *, workspace: Path) -> Any:
+    """`value` with every host path made sandbox-relative (F158-41).
+
+    A path inside `workspace` reads as `/workspace/x`; any other Windows drive
+    path, and any path under a directory above the sandbox (a temp dir, the user
+    profile), reads as `OUTSIDE_WORKSPACE`. Applied to every string of a File
+    Service reply before the model sees it. POSIX and Windows roots alike.
+    """
+    import re
+
+    root = str(workspace).replace("\\", "/").rstrip("/")
+    flags = re.IGNORECASE if re.match(r"^[A-Za-z]:/", root) else 0
+    tail = r"(?:[\\/][^\s\"'<>|,;]*)?(?![^\s\"'<>|,;])"
+
+    def anchored(directory: str) -> str:
+        # A whole path from its first character: never the inside of `/var/tmp` or `/tmpfoo`.
+        return r"(?<![\w.\\/-])" + re.escape(directory).replace("/", r"[\\/]")
+
+    inside = re.compile(anchored(root) + r"(?P<rest>" + tail + ")", flags)
+    above = [str(parent).replace("\\", "/").rstrip("/") for parent in workspace.parents]
+    outside = [re.compile(anchored(parent) + tail, flags) for parent in above
+               if parent.strip("/") and not re.fullmatch(r"[A-Za-z]:", parent)]
+    drive = re.compile(r"(?<![\w.\\/-])[A-Za-z]:[\\/][^\s\"'<>|,;]*")
+
+    def text(item: str) -> str:
+        item = inside.sub(lambda match: WORKSPACE_ALIAS + match.group("rest").replace("\\", "/").rstrip("/"), item)
+        for pattern in outside:
+            item = pattern.sub(OUTSIDE_WORKSPACE, item)
+        return drive.sub(OUTSIDE_WORKSPACE, item)
+
+    if isinstance(value, str):
+        return text(value)
+    if isinstance(value, dict):
+        return {key: redact_host_paths(item, workspace=workspace) for key, item in value.items()}
+    if isinstance(value, list):
+        return [redact_host_paths(item, workspace=workspace) for item in value]
+    return value
 
 
 def method_v2_private_tasks() -> tuple[AssessmentTask, AssessmentTask]:

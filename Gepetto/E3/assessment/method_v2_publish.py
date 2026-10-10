@@ -58,7 +58,7 @@ from .instruments.judge.record import RESULT_JUDGE_KEYS, validate_judge_json
 from .method_v2_overlays import overlay_disagreements
 from .method_v2_selection import SELECTION_CONDITIONS
 from .method_v2_summary import SNAPSHOT_NAME, SUMMARY_NAME
-from .provenance_snapshot import InstrumentSnapshot, run_conditions
+from .provenance_snapshot import COST_PROBE_CONDITIONS, InstrumentSnapshot, run_conditions
 
 CLAIM_NAME = ".method-v2-run"
 SUMMARY_SCHEMA = "assessment-summary-v2"
@@ -167,7 +167,8 @@ def _check_run_conditions(summary: dict, conditions: Any) -> None:
     run can never carry a role verdict or end COMPLETE. A block run's
     selection is bound the same way, and no row may belong to a skipped stage.
     """
-    unbound = [key for key in SELECTION_CONDITIONS if key in summary and key not in (conditions or {})]
+    unbound = [key for key in (*SELECTION_CONDITIONS, *COST_PROBE_CONDITIONS)
+               if key in summary and key not in (conditions or {})]
     if unbound:
         raise _inconsistent(f"the summary states {unbound}, which its snapshot does not bind")
     if conditions is None:

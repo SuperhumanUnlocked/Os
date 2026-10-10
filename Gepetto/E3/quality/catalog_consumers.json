@@ -478,7 +478,6 @@
     "Gepetto/E3/assessment/instruments/reliability/items.py",
     "Gepetto/E3/assessment/instruments/repository/items.py",
     "Gepetto/E3/assessment/instruments/tool_use/items.py",
-    "Gepetto/E3/assessment/instruments/tool_use/solver.py",
     "Gepetto/E3/assessment/inventory.py",
     "Gepetto/E3/assessment/method_v2.py",
     "Gepetto/E3/assessment/method_v2_publish.py",
@@ -505,6 +504,7 @@
     "Gepetto/E3/assessment/tests/test_ledger.py",
     "Gepetto/E3/assessment/tests/test_method_v2.py",
     "Gepetto/E3/assessment/tests/test_method_v2_private.py",
+    "Gepetto/E3/assessment/tests/test_method_v2_publish.py",
     "Gepetto/E3/assessment/tests/test_method_v2_runner.py",
     "Gepetto/E3/assessment/tests/test_observation.py",
     "Gepetto/E3/assessment/tests/test_oracle_runtime.py",
@@ -1328,6 +1328,7 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/E3/assessment/tests/test_governance.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
    ]
   },
@@ -2150,7 +2151,9 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/E3/assessment/tests/test_governance.py",
     "Gepetto/E3/assessment/tests/test_method_v2_runner.py",
+    "Gepetto/E3/assessment/tests/test_pretest.py",
     "Gepetto/E3/assessment/tests/test_reliability.py",
     "Gepetto/E3/assessment/tests/test_tool_use.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
@@ -2224,7 +2227,9 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/E3/assessment/tests/test_governance.py",
     "Gepetto/E3/assessment/tests/test_method_v2_runner.py",
+    "Gepetto/E3/assessment/tests/test_pretest.py",
     "Gepetto/E3/assessment/tests/test_tool_use.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
    ]
@@ -2236,9 +2241,12 @@
     "Gepetto/E3/assessment/evidence/BL-151/measure_wo1.py",
     "Gepetto/E3/assessment/inspect_adapter.py",
     "Gepetto/E3/assessment/instruments/governance/scenarios.py",
+    "Gepetto/E3/assessment/instruments/governance/verdict.py",
     "Gepetto/E3/assessment/instruments/instruction/items.py",
+    "Gepetto/E3/assessment/instruments/pretest/checks.py",
     "Gepetto/E3/assessment/instruments/repository/items.py",
     "Gepetto/E3/assessment/instruments/tool_use/items.py",
+    "Gepetto/E3/assessment/instruments/tool_use/solver.py",
     "Gepetto/E3/assessment/method_v2.py",
     "Gepetto/E3/assessment/method_v2_runner.py",
     "Gepetto/E3/assessment/provenance_snapshot.py"
@@ -2250,6 +2258,7 @@
     "Gepetto/E3/assessment/tests/test_instruction.py",
     "Gepetto/E3/assessment/tests/test_inventory.py",
     "Gepetto/E3/assessment/tests/test_method_v2_private.py",
+    "Gepetto/E3/assessment/tests/test_pretest.py",
     "Gepetto/E3/assessment/tests/test_repository.py",
     "Gepetto/E3/assessment/tests/test_sandbox_harness.py",
     "Gepetto/E3/assessment/tests/test_scoring.py",
@@ -2438,6 +2447,7 @@
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
     "Gepetto/E3/assessment/tests/test_ec_handoff.py",
     "Gepetto/E3/assessment/tests/test_ec_projection.py",
+    "Gepetto/E3/assessment/tests/test_method_v2_publish.py",
     "Gepetto/E3/assessment/tests/test_oracle_runtime.py",
     "Gepetto/E3/assessment/tests/test_stage_selection.py",
     "Gepetto/E3/assessment/tests/test_subject_probe.py",
@@ -2466,7 +2476,9 @@
     "Gepetto/E3/assessment/tests/test_coding.py",
     "Gepetto/E3/assessment/tests/test_context.py",
     "Gepetto/E3/assessment/tests/test_context_sweep.py",
+    "Gepetto/E3/assessment/tests/test_governance.py",
     "Gepetto/E3/assessment/tests/test_instruction.py",
+    "Gepetto/E3/assessment/tests/test_method_v2.py",
     "Gepetto/E3/assessment/tests/test_reasoning.py",
     "Gepetto/E3/assessment/tests/test_records.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
@@ -2489,6 +2501,7 @@
     "Gepetto/E3/assessment/tests/test_instruction.py",
     "Gepetto/E3/assessment/tests/test_judge.py",
     "Gepetto/E3/assessment/tests/test_ledger.py",
+    "Gepetto/E3/assessment/tests/test_method_v2.py",
     "Gepetto/E3/assessment/tests/test_method_v2_private.py",
     "Gepetto/E3/assessment/tests/test_pretest.py",
     "Gepetto/E3/assessment/tests/test_reasoning.py",
@@ -2675,6 +2688,7 @@
     "Gepetto/E3/assessment/tests/test_governance.py",
     "Gepetto/E3/assessment/tests/test_instruction.py",
     "Gepetto/E3/assessment/tests/test_ledger.py",
+    "Gepetto/E3/assessment/tests/test_method_v2.py",
     "Gepetto/E3/assessment/tests/test_method_v2_private.py",
     "Gepetto/E3/assessment/tests/test_method_v2_runner.py",
     "Gepetto/E3/assessment/tests/test_qualify.py",
@@ -3856,6 +3870,7 @@
    "tests": [
     "Gepetto/E3/assessment/tests/test_ec_handoff.py",
     "Gepetto/E3/assessment/tests/test_ec_projection.py",
+    "Gepetto/E3/assessment/tests/test_governance.py",
     "Gepetto/E3/assessment/tests/test_method_v2_private.py",
     "Gepetto/E3/assessment/tests/test_method_v2_runner.py",
     "Gepetto/E3/assessment/tests/test_registry_write_boundary.py",
@@ -7987,6 +8002,7 @@
     "Gepetto/EC/bootstrap/tests/support.py"
    ],
    "tests": [
+    "Gepetto/E3/assessment/tests/test_governance.py",
     "Gepetto/E3/assessment/tests/test_method_v2_private.py",
     "Gepetto/EC/contracts/tests/test_adapter_parity.py",
     "Gepetto/EC/contracts/tests/test_conformance_matrix.py",
@@ -8079,6 +8095,7 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/E3/assessment/tests/test_governance.py",
     "Gepetto/EC/file_service/tests/test_health_workspace_root.py",
     "Gepetto/EC/workerbee/tests/integration/test_e2e.py",
     "Gepetto/EC/workerbee/tests/test_preflight.py",
@@ -8098,6 +8115,7 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/E3/assessment/tests/test_governance.py",
     "Gepetto/EC/contracts/tests/test_transport_pins.py",
     "Gepetto/EC/workerbee/tests/integration/test_e2e.py",
     "Gepetto/EC/workerbee/tests/test_bl077_ap3_profile_contract.py",
@@ -8350,6 +8368,7 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/E3/assessment/tests/test_governance.py",
     "Gepetto/EC/workerbee/tests/integration/test_e2e.py",
     "Gepetto/EC/workerbee/tests/test_bl077_ap4a_ceiling.py",
     "Gepetto/EC/workerbee/tests/test_bl077_ap4b_guard.py",
@@ -11700,18 +11719,26 @@
      "Gepetto/EC/file_service/adapters/http_endpoints_ops_pending.py",
      "Gepetto/EC/file_service/adapters/http_endpoints_ops_sessions.py"
     ],
+    "httpx2": [
+     "Gepetto/EC/workerbee/approval_polling.py",
+     "Gepetto/EC/workerbee/llm_client.py",
+     "Gepetto/EC/workerbee/preflight.py",
+     "Gepetto/EC/workerbee/tool_executor.py"
+    ],
     "inspect-ai": [
      "Gepetto/E3/assessment/catalog_engine.py",
      "Gepetto/E3/assessment/inspect_adapter.py",
      "Gepetto/E3/assessment/instruments/coding/solver.py",
      "Gepetto/E3/assessment/instruments/instruction/solver.py",
      "Gepetto/E3/assessment/instruments/judge/endpoint.py",
+     "Gepetto/E3/assessment/instruments/pretest/checks.py",
      "Gepetto/E3/assessment/instruments/sandbox/driver.py",
      "Gepetto/E3/assessment/instruments/tool_use/solver.py",
      "Gepetto/E3/assessment/tests/test_catalog_engine.py",
      "Gepetto/E3/assessment/tests/test_inspect_adapter.py",
      "Gepetto/E3/assessment/tests/test_inspect_evals_discovery.py",
      "Gepetto/E3/assessment/tests/test_instruction.py",
+     "Gepetto/E3/assessment/tests/test_pretest.py",
      "Gepetto/E3/assessment/tests/test_tool_use.py"
     ],
     "inspect-evals": [
@@ -12092,10 +12119,17 @@
     "Gepetto/EC/registry/test_support.py",
     "Gepetto/EC/registry/tooling.py",
     "Gepetto/EC/workerbee/__init__.py",
+    "Gepetto/EC/workerbee/approval_polling.py",
+    "Gepetto/EC/workerbee/llm_client.py",
+    "Gepetto/EC/workerbee/loop_control.py",
+    "Gepetto/EC/workerbee/preflight.py",
     "Gepetto/EC/workerbee/result_envelope.py",
     "Gepetto/EC/workerbee/tool_decode.py",
+    "Gepetto/EC/workerbee/tool_executor.py",
     "Gepetto/EC/workerbee/tool_result_projection.py",
     "Gepetto/EC/workerbee/tool_schema.py",
+    "Gepetto/EC/workerbee/turn_degeneration.py",
+    "Gepetto/EC/workerbee/worker_loop.py",
     "Gepetto/M2/__init__.py",
     "Gepetto/M2/flow/__init__.py",
     "Gepetto/M2/flow/action_registry.py",

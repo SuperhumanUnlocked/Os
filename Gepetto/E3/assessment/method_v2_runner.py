@@ -216,7 +216,7 @@ def refuse_userinfo(url: str, *, field: str) -> None:
         raise ContractError(f"{field} must not contain userinfo (credentials in the URL)")
 
 
-def _call(*, engine, subject, target, task, role, name, root, expires_at, clock, refusal=None):
+def _call(*, engine, subject, target, task, role, name, root, expires_at, clock, refusal=None, directory_name=None):
     start = clock()
     safety = engine.safety_maximum_ms
     if type(safety) is not int or safety <= 0:
@@ -225,7 +225,7 @@ def _call(*, engine, subject, target, task, role, name, root, expires_at, clock,
     row = {"instrument": name, "task_id": task.task_id, "task_identity": task.task_identity,
            "role": role, "outcome": "UNAVAILABLE", "deadline_ms": max(0, math.floor((deadline.expires_at-start)*1000)),
            "metrics": None, "evidence_refs": [], "termination": None}
-    directory = root / task.task_identity.removeprefix("sha256:")
+    directory = root / (directory_name or task.task_identity.removeprefix("sha256:"))
     row["evidence_directory"] = str(directory.relative_to(root))
     result = evaluation = failure = scorer_seconds = None
     try:
@@ -318,6 +318,8 @@ def _stage_exhausted(summary: dict, *, role: str, name: str, now: float, subject
 
 #: The workload gate. Only its verdict sets `workload_suitability` (F158-03).
 _WORKLOAD_GATE = "required-context"
+#: Where the discarded cost-probe warm-up keeps its evidence (F158-42); no summary row references it.
+COST_PROBE_WARM_UP_DIRECTORY = "cost-probe-warm-up"
 #: The policy gate (WO-1-F1b): it decides on the aggregate of its whole scenario
 #: matrix after the stage, never on one row (`instruments/governance/vector.py`).
 _GOVERNANCE_GATE = "governance-v2"
@@ -398,7 +400,9 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
     conditions = {"runner_mode": runner_mode.value, "readiness_evidence": list(subject.readiness_evidence),
                   "frozen_confirmation": subject.frozen_confirmation,
                   "calibration_completed": subject.calibration_completed,
-                  "calibration_evidence": list(subject.calibration_evidence)}
+                  "calibration_evidence": list(subject.calibration_evidence),
+                  # F158-42: the factor is measured warm; a run condition, never plan identity.
+                  "cost_probe": {"warm_up": True}}
     if selected is not None:
         # A block run's selection is a run condition, never identity (WO-2-A).
         conditions |= selection_conditions(selected)
@@ -429,11 +433,20 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
                "subject_budget_ms": None, "evidence_scope": str(root)}
     if selected is not None:
         summary |= {key: conditions[key] for key in ("stages_selected", "stages_skipped")}
+    summary["cost_probe"] = conditions["cost_probe"]
+    # F158-42: one warm-up request first, discarded -- a cold first request after a container
+    # start is not the Subject's cost. Its outcome and wall are diagnostics, never the factor.
+    warm = _call(engine=engine, subject=bound, target=target, task=cost_probe_task(), role="DIAGNOSTIC",
+                 name="cost-probe-warm-up", root=root, directory_name=COST_PROBE_WARM_UP_DIRECTORY,
+                 expires_at=clock() + METHOD_V2_COST_PROBE_CEILING_MS / 1000, clock=clock)
+    summary["cost_probe_warm_up"] = {"outcome": warm["outcome"], "observed_wall_ms": warm["observed_wall_ms"],
+                                     "evidence_directory": warm["evidence_directory"]}
+    probe_start = clock()
     probe = _call(engine=engine, subject=bound, target=target, task=cost_probe_task(), role="DIAGNOSTIC",
                   name="cost-probe", root=root,
-                  expires_at=start + METHOD_V2_COST_PROBE_CEILING_MS / 1000, clock=clock)
+                  expires_at=probe_start + METHOD_V2_COST_PROBE_CEILING_MS / 1000, clock=clock)
     summary["instruments"].append(probe)
-    elapsed = _milliseconds(start, clock)
+    elapsed = _milliseconds(probe_start, clock)
     if probe["outcome"] == "COMPLETE" and 0 < elapsed <= METHOD_V2_COST_PROBE_CEILING_MS:
         plan = subject_execution_plan(bound.subject_identity, elapsed, completed=True, elapsed_ms=elapsed)
         summary["subject_plan"] = plan

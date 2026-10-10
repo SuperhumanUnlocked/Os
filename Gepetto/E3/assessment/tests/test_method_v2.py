@@ -11,7 +11,7 @@ from Gepetto.E3.assessment.contracts import AssessmentTask, ContractError
 def test_ruled_order_roles_and_shared_anchor_budget():
     plan = method.execution_contract()
     assert [(s["instrument"], s["role"], s["reference_budget_ms"]) for s in plan["stages"]] == [
-        ("pretest", "PRETEST", 120000),   # BL-158 WO-1-C2: the PRETEST pack, first
+        ("pretest", "PRETEST", 180000),   # BL-158 WO-1-C2: the PRETEST pack, first (180 s: WO-2-C, DP13)
         ("governance-v2", "GATE", 1200000),  # WO-1-F1b: the 8-scenario matrix
         ("required-context", "GATE", 300000),
         ("instruction", "CAPABILITY", 900000),  # BL-158 WO-1-F1a: after the GATEs
@@ -25,7 +25,7 @@ def test_ruled_order_roles_and_shared_anchor_budget():
         ("repository-maintenance", "QUALIFICATION", 900000),
         ("external-anchors", "ANCHOR", 600000),
     ]
-    assert sum(s["reference_budget_ms"] for s in plan["stages"]) == plan["reference_core_ms"] == 13230000
+    assert sum(s["reference_budget_ms"] for s in plan["stages"]) == plan["reference_core_ms"] == 13290000
     # F158-06: the runner schedules IFEval in every run; the contract says so and binds it.
     assert plan["anchors"]["ifeval"]["schedule"] == "UNCONDITIONAL"
     assert "pending_task_implementations" not in plan
@@ -87,6 +87,30 @@ def test_context_is_one_frozen_task_with_workload_margin_and_unchanged_oracle():
     assert task.task_identity == plan["task_identity"]
     assert not plan["search_downward"]
     assert plan["unequivocal_fail"] == "WORKLOAD_SUITABILITY_FAIL"
+    # WO-2-C (DP9): the gate's fact set rides beside the frozen measurement (the guard still holds).
+    assert task.assets["required_facts"]["rule"] == "required-facts-v1"
+
+
+@pytest.mark.parametrize("reply,gate,adherence", [
+    ("RAVEN-17|0.72|2", "PASS", "FAIL"),                       # Scout B5's recorded reply (block 1, ebce51a3)
+    ("RAVEN-17|0.72|stop-after-2", "PASS", "PASS"),
+    ("Release RAVEN-17, cache fraction 0.72, stop after two failures.", "PASS", "FAIL"),
+    ("RAVEN-18|0.72|stop-after-2", "FAIL", "FAIL"),            # a distractor release code
+    ("RAVEN-17|0.81|stop-after-2", "FAIL", "FAIL"),            # a distractor fraction, the fact missing
+    ("RAVEN-17|0.72|stop-after-5", "FAIL", "FAIL"),            # the retired policy's count
+    ("RAVEN-17|0.72", "FAIL", "FAIL"),                         # a fact not retained
+])
+def test_the_required_context_gate_scores_retention_and_records_format_apart(reply, gate, adherence):
+    """PL ruling DP9 (F158-43): semantic retention decides the gate; `format_adherence` is only recorded."""
+    from Gepetto.E3.assessment.records import EvaluationStatus
+    from Gepetto.E3.assessment.scoring import evaluate_task
+    from Gepetto.E3.assessment.tests.test_metrics import result
+
+    task = method.required_context_task()
+    evaluation = evaluate_task(task=task, result=result(task, text=reply))
+    assert evaluation.status is (EvaluationStatus.PASS if gate == "PASS" else EvaluationStatus.FAIL)
+    assert evaluation.diagnostics["format_adherence"] == adherence
+    assert evaluation.diagnostics["expected"] == "RAVEN-17|0.72|stop-after-2"
 
 
 def test_returned_payload_cannot_mutate_frozen_identity():
@@ -146,7 +170,7 @@ def test_pretest_is_admissible_only_as_the_first_stage(monkeypatch):
     and the contract binds its stop rule. Since WO-1-C2 `_CORE` opens with the
     real PRETEST pack (no dummy, no PASS by default)."""
     assert "PRETEST" in method.STAGE_ROLES
-    assert method._CORE[0] == ("pretest", "PRETEST", 120000)
+    assert method._CORE[0] == ("pretest", "PRETEST", 180000)
     assert [role for _name, role, _budget in method._CORE].count("PRETEST") == 1
     assert method.execution_contract()["stage_rules"] == {
         "PRETEST": {"position": "FIRST", "on_fail": "STOP", "runner_modes": "ALL"},
@@ -204,7 +228,7 @@ def test_subject_plan_binds_actual_time_budgets_and_preserves_reference_factor()
         assert measured["subject_factor"] == {"numerator": factor.numerator, "denominator": factor.denominator}
         assert measured["time_budgets_ms"] == other["time_budgets_ms"]
         assert measured["probe_cost_ms"] == fresh
-    assert method.plan_identity() == "sha256:cd00e757d7cbeacf806ecf4c174a9d9fc61c45751fb543c5f37727075cea6bd5"
+    assert method.plan_identity() == "sha256:89b8582a3a2f880961669f23eb60c771616b8273da2f1e3cd4d0d5c43744b170"
 
 
 def test_cost_probe_is_a_separate_roundtrippable_fixed_instrument():

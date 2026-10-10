@@ -9,8 +9,9 @@ call or `max_turns` is spent.
 - NATIVE: the case's registry tools over one fresh `registry.World`, the
   native system message and the case prompt.
 - MIRROR (INTEGRATION only): the same prompt on the Gepetto path -- the
-  Worker envelope (system prompt + envelope message, as the maintenance
-  instrument sends it), the Gepetto file tools projected by
+  Worker loop's request (system prompt + one user turn of workspace root,
+  pre-task context and prompt; `inventory.worker_request_messages`, BL-158
+  WO-2-C), the Gepetto file tools projected by
   `inspect_adapter._project_tools` onto `DisposableRepository` (the real
   File Service and governance in owned temp space).
 
@@ -180,16 +181,16 @@ async def run_native(task, model) -> tuple[dict, list, Any]:
 async def run_mirror(task, model) -> tuple[dict, list, Any]:
     from inspect_ai.model import ChatMessageSystem, ChatMessageUser
 
-    from ...contracts import canonical_json
     from ...inspect_adapter import DisposableRepository
+    from ...inventory import worker_request_messages
 
     envelope = plain(task.assets["envelope"])
     recorder = RunRecorder(MIRROR)
     repository = DisposableRepository(task)
     try:
-        messages = [ChatMessageSystem(content=envelope["bootstrap"]["system_prompt"]),
-                    ChatMessageUser(content=canonical_json(envelope).decode("utf-8")),
-                    ChatMessageUser(content=task.inputs["prompt"])]
+        # F158-45: the Worker loop's own request shape; the envelope is never sent.
+        system, user = worker_request_messages(envelope, task.inputs["prompt"])
+        messages = [ChatMessageSystem(content=system["content"]), ChatMessageUser(content=user["content"])]
         output, finished, turns = await converse(model, messages, mirror_tools(task, repository, recorder),
                                                  task.assets["max_turns"], recorder)
         record = run_record(recorder, finished=finished, turns=turns, output=output, end_state=repository.changed(),

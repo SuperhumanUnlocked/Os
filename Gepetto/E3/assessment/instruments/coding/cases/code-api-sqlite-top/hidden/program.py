@@ -17,8 +17,17 @@ def answer(item):
         return {"error": type(error).__name__}
 
 
+def strict(value):
+    """The public test's equality: a tuple is not a [customer, total] list (F158-40)."""
+    if isinstance(value, tuple):
+        raise TypeError("a tuple where the contract asks for a list")
+    for item in value if isinstance(value, list) else ():
+        strict(item)
+    return value
+
+
 def run(item):
-    return [list(row) for row in solution.top_customers(item["orders"], item["limit"])]
+    return strict(solution.top_customers(item["orders"], item["limit"]))
 
 
 print(json.dumps([answer(item) for item in json.loads(sys.stdin.read())]))

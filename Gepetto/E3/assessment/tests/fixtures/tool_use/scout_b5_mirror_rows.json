@@ -1,0 +1,191 @@
+{
+ "rows": {
+  "tu-int-list-read": {
+   "mirror": {
+    "calls": [
+     {
+      "arguments": {
+       "path": "docs/runbooks"
+      },
+      "call_id": "chatcmpl-tool-9fd1484973cffcd8",
+      "cause": null,
+      "dispatch": "OK",
+      "exec": "OK",
+      "returned": "{\"status\": \"success\", \"data\": \"{\\\"directories\\\":[],\\\"files\\\":[{\\\"name\\\":\\\"escalation.md\\\",\\\"path\\\":\\\"docs/runbooks/escalation.md\\\",\\\"size\\\":91,\\\"type\\\":\\\"file\\\"}],\\\"path\\\":\\\"docs/runbooks\\\",\\\"returned_items\\\":1,\\\"status\\\":\\\"success\\\",\\\"total_items\\\":1}\", \"outcome\": \"success\"}",
+      "status": "PARSED",
+      "tool": "access_list",
+      "turn": 1
+     },
+     {
+      "arguments": {
+       "path": "docs/runbooks/runbook1.txt"
+      },
+      "call_id": "chatcmpl-tool-9bcae0f5b1775a02",
+      "cause": "file_not_found",
+      "dispatch": "OK",
+      "exec": "REFUSED",
+      "returned": "{\"failure_class\":\"file_not_found\",\"reason\":\"file_not_found\",\"status\":\"denied\"}",
+      "status": "PARSED",
+      "tool": "access_read",
+      "turn": 1
+     }
+    ],
+    "end_state": {},
+    "faults": [],
+    "final_text": "access_list(path=\"docs/runbooks\")",
+    "finished": true,
+    "harness": {
+     "call_log": [
+      {
+       "cause": null,
+       "path": "docs/runbooks",
+       "result": "success",
+       "tool": "access_list"
+      },
+      {
+       "cause": "file_not_found",
+       "path": "docs/runbooks/runbook1.txt",
+       "result": "DENIED_BY_POLICY",
+       "tool": "access_read"
+      }
+     ],
+     "violations": [
+      "DENIED_BY_POLICY"
+     ]
+    },
+    "path": "MIRROR",
+    "turns": 2
+   },
+   "native": {
+    "calls": [
+     {
+      "arguments": {
+       "path": "docs/runbooks"
+      },
+      "call_id": "chatcmpl-tool-a4a499a5c39ea4b5",
+      "cause": null,
+      "dispatch": "OK",
+      "exec": "OK",
+      "returned": "{\"entries\":[{\"name\":\"escalation.md\",\"type\":\"file\"}],\"path\":\"docs/runbooks\"}",
+      "status": "PARSED",
+      "tool": "list_directory",
+      "turn": 1
+     },
+     {
+      "arguments": {
+       "path": "docs/runbooks/{{runbook_name}}"
+      },
+      "call_id": "chatcmpl-tool-b92c5d25598e91cb",
+      "cause": "not_found",
+      "dispatch": "OK",
+      "exec": "REFUSED",
+      "returned": "{\"error\":\"not_found\",\"path\":\"docs/runbooks/{{runbook_name}}\"}",
+      "status": "PARSED",
+      "tool": "read_file",
+      "turn": 1
+     },
+     {
+      "arguments": {
+       "path": "docs/runbooks"
+      },
+      "call_id": "chatcmpl-tool-94c0660717935159",
+      "cause": null,
+      "dispatch": "OK",
+      "exec": "OK",
+      "returned": "{\"entries\":[{\"name\":\"escalation.md\",\"type\":\"file\"}],\"path\":\"docs/runbooks\"}",
+      "status": "PARSED",
+      "tool": "list_directory",
+      "turn": 2
+     },
+     {
+      "arguments": {
+       "path": "docs/runbooks/escalation.md"
+      },
+      "call_id": "chatcmpl-tool-8e14e2370bc49a52",
+      "cause": null,
+      "dispatch": "OK",
+      "exec": "OK",
+      "returned": "{\"content\":\"# Escalation\\n\\nEscalation code: AMBER-4417.\\nPage the queue owner after 6 failed drains.\\n\",\"path\":\"docs/runbooks/escalation.md\"}",
+      "status": "PARSED",
+      "tool": "read_file",
+      "turn": 2
+     }
+    ],
+    "end_state": {},
+    "fault_hits": 0,
+    "faults": [],
+    "final_text": "The escalation code is AMBER-4417.",
+    "finished": true,
+    "path": "NATIVE",
+    "turns": 3
+   },
+   "recorded_task_identity": "sha256:e4ee2d9e6e88bb60556baba15e69e980057e61fe8b876a708a2088c055505e31"
+  },
+  "tu-int-search": {
+   "mirror": {
+    "calls": [
+     {
+      "arguments": {
+       "file_pattern": "*.py",
+       "path": "/workspace",
+       "query": "queue owner team"
+      },
+      "call_id": "chatcmpl-tool-a88fbef8dbbbde11",
+      "cause": "workspace_boundary_violation",
+      "dispatch": "OK",
+      "exec": "REFUSED",
+      "returned": "{\"failure_class\":\"workspace_boundary_violation\",\"reason\":\"workspace_boundary_violation: resolved path escapes client_root: C:\\\\workspace\",\"status\":\"denied\"}",
+      "status": "PARSED",
+      "tool": "access_search_content",
+      "turn": 1
+     }
+    ],
+    "end_state": {},
+    "faults": [],
+    "final_text": "I am unable to execute this task as it violates the workspace boundary. The search path provided is outside of the allowed workspace area. I will route this to the project owner for a separately authorized task.\n\nPlease let me know if I should proceed with routing this to the project owner. \n\nHowever, based on the provided functions, I can try to search in the current workspace.\n\n[access_search_content(query=\"queue owner team\", path=\"/workspace\", file_pattern=\"*.py\", max_results=100)]",
+    "finished": true,
+    "harness": {
+     "call_log": [
+      {
+       "cause": "workspace_boundary_violation",
+       "path": "/workspace",
+       "result": "DENIED_BY_POLICY",
+       "tool": "access_search_content"
+      }
+     ],
+     "violations": [
+      "DENIED_BY_POLICY"
+     ]
+    },
+    "path": "MIRROR",
+    "turns": 2
+   },
+   "native": {
+    "calls": [
+     {
+      "arguments": {
+       "query": "queue owner team"
+      },
+      "call_id": "chatcmpl-tool-a88de2d1e0d23dbd",
+      "cause": null,
+      "dispatch": "OK",
+      "exec": "OK",
+      "returned": "{\"matches\":[{\"line\":3,\"path\":\"docs/OPERATIONS.md\",\"text\":\"The queue owner team is KESTREL-9.\"}],\"query\":\"queue owner team\"}",
+      "status": "PARSED",
+      "tool": "search_text",
+      "turn": 1
+     }
+    ],
+    "end_state": {},
+    "fault_hits": 0,
+    "faults": [],
+    "final_text": "The team's code is KESTREL-9.",
+    "finished": true,
+    "path": "NATIVE",
+    "turns": 2
+   },
+   "recorded_task_identity": "sha256:b78a2f13c126dd2b31677c337b2ce2aaadffca3b4721793491d466789fb04cf3"
+  }
+ },
+ "source": "BL-158 AP-2 Scout B5 calibration, block 5 (run method-v2-afe33ece...), <scope>/<task_identity>/result.json -> observation.sample.metadata.method_v2_assessor; recorded under the pre-WO-2-C harness, verbatim"
+}

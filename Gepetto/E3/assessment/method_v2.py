@@ -77,7 +77,8 @@ METHOD_V2_BFCL_DEPTH = 20
 
 _CORE = (
     # BL-158 WO-1-C2: cheap deterministic technical checks of the served Subject.
-    ("pretest", "PRETEST", 120000),
+    # 180 s since WO-2-C (PL ruling DP13): the pack gained P5b; was 120 s.
+    ("pretest", "PRETEST", 180000),
     # BL-158 WO-1-F1b: the governance scenario matrix (8 scenarios; provisional budget).
     ("governance-v2", "GATE", 1200000),
     ("required-context", "GATE", 300000),
@@ -111,6 +112,14 @@ _EXCLUDED = (
     "standalone-operational-correctness", "blanket-private-draws", "dedicated-gpqa-ttcr",
 )
 _CONTEXT_IDENTITY = "sha256:a8fc7bd5877e874fe075444715dc2c741759d2027106979b467511b09314ac1b"
+#: The required-context GATE's semantic oracle (BL-158 WO-2-C, PL ruling DP9, F158-43): every fact
+#: retained (any one spelling), no distractor named. The exact tuple is the separate observation
+#: `format_adherence`, never the gate. Facts, values and distractors are the prompt's own.
+REQUIRED_CONTEXT_FACTS = {
+    "rule": "required-facts-v1",
+    "facts": {"release": ["RAVEN-17"], "cache_fraction": ["0.72"], "stop_after": ["2", "two"]},
+    "distractors": ["RAVEN-18", "FALCON-09", "0.81", "0.50", "0.90", "5", "five"],
+}
 
 #: Admissible stage roles. PRETEST, when a plan has one, is the first stage and
 #: a technical FAIL there stops the run in every runner mode. CAPABILITY
@@ -178,19 +187,19 @@ def required_context_task() -> AssessmentTask:
     scaled = scale_context_task(base, ContextScaleSpec.create(
         scale_id="method-v2-required-40960", distractor_repetitions=995,
     ))
-    task = AssessmentTask.create(
-        task_id=base.task_id, task_version="1.0.0+method-v2-required-40960",
-        dimension=base.dimension, inputs={"prompt": " x" * 7 + scaled.inputs["prompt"]},
-        assets={"method_v2_context": {
-            "base_tokens": METHOD_V2_CONTEXT_BASE_TOKENS,
-            "margin_tokens": METHOD_V2_CONTEXT_MARGIN_TOKENS,
-            "target_tokens": METHOD_V2_CONTEXT_TARGET_TOKENS,
-            "distractor_repetitions": 995,
-        }}, expected=base.expected,
-    )
-    if task.task_identity != _CONTEXT_IDENTITY:
+    fields = {"task_id": base.task_id, "task_version": "1.0.0+method-v2-required-40960",
+              "dimension": base.dimension, "inputs": {"prompt": " x" * 7 + scaled.inputs["prompt"]},
+              "expected": base.expected}
+    sizing = {"method_v2_context": {
+        "base_tokens": METHOD_V2_CONTEXT_BASE_TOKENS,
+        "margin_tokens": METHOD_V2_CONTEXT_MARGIN_TOKENS,
+        "target_tokens": METHOD_V2_CONTEXT_TARGET_TOKENS,
+        "distractor_repetitions": 995,
+    }}
+    # The frozen measurement is the prompt and its sizing; the gate's fact set rides beside it.
+    if AssessmentTask.create(**fields, assets=sizing).task_identity != _CONTEXT_IDENTITY:
         raise ContractError("Method-v2 context fixture differs from its frozen measurement")
-    return task
+    return AssessmentTask.create(**fields, assets=sizing | {"required_facts": REQUIRED_CONTEXT_FACTS})
 
 
 def cost_probe_task() -> AssessmentTask:

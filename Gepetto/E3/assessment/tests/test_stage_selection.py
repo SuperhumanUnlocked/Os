@@ -48,7 +48,7 @@ from Gepetto.E3.assessment.tests.test_method_v2_runner import (  # noqa: F401
 )
 from Gepetto.E3.assessment.tests.test_qualify import calls, qualify  # noqa: F401
 
-PLAN = "sha256:cd00e757d7cbeacf806ecf4c174a9d9fc61c45751fb543c5f37727075cea6bd5"
+PLAN = "sha256:89b8582a3a2f880961669f23eb60c771616b8273da2f1e3cd4d0d5c43744b170"
 STAGES = ["pretest", "governance-v2", "required-context", "instruction", "reasoning", "coding", "tool_use",
           "reliability", "context", "grounded-unknown-provenance", "tool-read-range-wire",
           "repository-maintenance", "external-anchors"]
@@ -123,8 +123,8 @@ def test_no_selection_is_every_stage_and_the_list_parses():
 
 def test_a_block_runs_pretest_then_only_its_stages_and_records_the_selection(tmp_path):
     result, engine = block(tmp_path, ["required-context", "governance-v2"])
-    assert [c[0] for c in engine.calls] == ["method-v2-cost-probe", *PRETEST_IDS, *GOVERNANCE_IDS,
-                                            "v1-context-distributed-facts"]
+    assert [c[0] for c in engine.calls] == ["method-v2-cost-probe"] * 2 + [*PRETEST_IDS, *GOVERNANCE_IDS,
+                                                                       "v1-context-distributed-facts"]
     skipped = STAGES[3:]
     conditions = snapshot_conditions(tmp_path)
     assert (conditions["stages_selected"], conditions["stages_skipped"]) == (BLOCK_1, skipped)
@@ -132,7 +132,7 @@ def test_a_block_runs_pretest_then_only_its_stages_and_records_the_selection(tmp
     assert (result["termination"], result["role_qualification"], result["workload_suitability"]) == (
         {"reason": "CALIBRATION_COMPLETE", "stage": None}, "INCOMPLETE", "PASS")
     # The Subject budget is the block's stages (factor 1); the plan stays whole.
-    assert result["subject_budget_ms"] == 120000 + 1200000 + 300000
+    assert result["subject_budget_ms"] == 180000 + 1200000 + 300000
     assert set(result["subject_plan"]["time_budgets_ms"]) == set(STAGES)
     # What the block skipped reads NOT_SELECTED, never NOT_RUN or empty.
     for name in ("instruction", "reasoning", "coding", "tool_use", "reliability", "context"):
@@ -148,7 +148,7 @@ def test_a_block_runs_pretest_then_only_its_stages_and_records_the_selection(tmp
 
 def test_a_block_without_governance_has_no_role_class_for_a_typed_reason(tmp_path):
     result, engine = block(tmp_path, ["reliability"])
-    assert [c[0] for c in engine.calls] == ["method-v2-cost-probe", *PRETEST_IDS, *RELIABILITY_IDS]
+    assert [c[0] for c in engine.calls] == ["method-v2-cost-probe"] * 2 + [*PRETEST_IDS, *RELIABILITY_IDS]
     assert result["vectors"]["governance-v2"]["status"] == NOT_SELECTED
     assert result["role_suitability"]["reason"] == NOT_SELECTED and result["role_suitability_class"] is None
     assert result["workload_suitability"] == "INCOMPLETE"
@@ -156,7 +156,7 @@ def test_a_block_without_governance_has_no_role_class_for_a_typed_reason(tmp_pat
 
 def test_a_pretest_failure_stops_a_block_too(tmp_path):
     result, engine = block(tmp_path, ["governance-v2"], behavior={PRETEST_IDS[0]: (1, "fail")})
-    assert [c[0] for c in engine.calls] == ["method-v2-cost-probe", PRETEST_IDS[0]]
+    assert [c[0] for c in engine.calls] == ["method-v2-cost-probe"] * 2 + [PRETEST_IDS[0]]
     assert result["termination"] == {"reason": "PRETEST_FAIL", "stage": "pretest"}
 
 
@@ -178,8 +178,8 @@ def test_selection_moves_no_identity(tmp_path):
     assert part["subject_plan"] == full["subject_plan"]
     identities = {row["task_id"]: row["task_identity"] for row in full["instruments"]}
     assert all(identities[row["task_id"]] == row["task_identity"] for row in part["instruments"])
-    # A run of every stage states no selection: its snapshot is the pre-WO-2-A shape.
-    assert set(snapshot_conditions(tmp_path / "full")) == set(RUN_CONDITIONS)
+    # A run of every stage states no selection: its snapshot is the pre-WO-2-A shape (plus WO-2-C's warm-up).
+    assert set(snapshot_conditions(tmp_path / "full")) == {*RUN_CONDITIONS, "cost_probe"}
     assert "stages_selected" not in full and "stages_not_selected" not in full["vectors"]["operational"]["run"]
     full_snapshot = json.loads((tmp_path / "full" / summary_files.SNAPSHOT_NAME).read_text(encoding="utf-8"))
     part_snapshot = json.loads((tmp_path / "part" / summary_files.SNAPSHOT_NAME).read_text(encoding="utf-8"))
@@ -278,7 +278,8 @@ def test_qualify_refuses_a_bad_block_before_anything_runs(tmp_path, store, ran, 
 
 
 def test_qualify_without_stages_is_todays_run(tmp_path, store, ran):
-    assert qualify(tmp_path, store, "--runner-mode", "CALIBRATION") == cli.EXIT_OK
+    # Every stage includes the judged ones: without a Judge it runs only on --no-judge (WO-2-C, L158-05).
+    assert qualify(tmp_path, store, "--runner-mode", "CALIBRATION", "--no-judge") == cli.EXIT_OK
     assert ran[0]["stages"] is None
     assert "stages_selected" not in summary_files.read_summary(tmp_path / "scope")
 

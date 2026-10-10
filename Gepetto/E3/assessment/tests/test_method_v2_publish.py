@@ -13,6 +13,7 @@ from Gepetto.E3.assessment import assessment_db_cli as cli
 from Gepetto.E3.assessment import method_v2_publish as publish
 from Gepetto.E3.assessment import method_v2_runner as runner
 from Gepetto.E3.assessment import method_v2_summary as summary
+from Gepetto.E3.assessment.contracts import ContractError
 from Gepetto.E3.assessment.instruments.judge.identity import JudgeSubject
 from Gepetto.E3.assessment.instruments.judge.outcome import JudgeResponse
 from Gepetto.E3.assessment.instruments.judge.record import judge_json
@@ -128,7 +129,7 @@ def test_run_conditions_reach_the_store_bound_by_the_snapshot(tmp_path, store):
                                           (stored["snapshot_id"],)).fetchone()[0])
     assert payload["run_conditions"] == {"runner_mode": "NORMAL", "readiness_evidence": ["readiness.json"],
                                          "frozen_confirmation": True, "calibration_completed": False,
-                                         "calibration_evidence": []}
+                                         "calibration_evidence": [], "cost_probe": {"warm_up": True}}
     other_root = tmp_path / "other"
     clock = Clock()
     other = runner.run_method_v2(subject=runner.QualificationReadySubject(
@@ -151,8 +152,32 @@ def _rewrite_snapshot(change):
 def test_a_pre_bl158_scope_without_run_conditions_still_publishes(tmp_path, store):
     root, result = scope_of(tmp_path)
     _rewrite_snapshot(lambda s: s.pop("run_conditions"))(root)
-    _rewrite_summary(lambda s: s.pop("runner_mode"))(root)
+    _rewrite_summary(lambda s: [s.pop(key) for key in ("runner_mode", "cost_probe")])(root)
     assert publish.publish_method_v2_run(evidence_scope=root, db_path=store).outcome is db.RecordOutcome.RECORDED
+
+
+@pytest.mark.parametrize("change,match", [
+    (lambda s: s.pop("cost_probe"), "differ from the snapshot"),          # stated in the snapshot, not the summary
+    (lambda s: s.update(cost_probe={"warm_up": False}), "differ from the snapshot"),
+])
+def test_the_warm_up_condition_is_bound_like_any_run_condition(tmp_path, store, change, match):
+    """WO-2-C (F158-42): `cost_probe.warm_up` is a run condition the summary restates exactly."""
+    root, _result = scope_of(tmp_path)
+    _rewrite_summary(change)(root)
+    with pytest.raises(publish.PublishError, match=match):
+        publish.publish_method_v2_run(evidence_scope=root, db_path=store)
+
+
+def test_a_malformed_warm_up_condition_is_refused():
+    from Gepetto.E3.assessment.provenance_snapshot import run_conditions
+
+    base = {"runner_mode": "NORMAL", "readiness_evidence": ["r.json"], "frozen_confirmation": True,
+            "calibration_completed": False, "calibration_evidence": []}
+    assert run_conditions(base | {"cost_probe": {"warm_up": True}})["cost_probe"] == {"warm_up": True}
+    assert "cost_probe" not in run_conditions(base)
+    for bad in ({"warm_up": "yes"}, {}, {"warm_up": True, "runs": 2}):
+        with pytest.raises(ContractError, match="cost_probe"):
+            run_conditions(base | {"cost_probe": bad})
 
 
 def test_an_unobservable_subject_binds_every_fact_as_unknown_with_a_reason(tmp_path):

@@ -13,6 +13,7 @@ import json
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
@@ -25,7 +26,7 @@ from Gepetto.E3.assessment.instruments.tool_use import items, registry, verdict
 from Gepetto.E3.assessment.instruments.tool_use.findings import KIND
 from Gepetto.E3.assessment.instruments.tool_use.solver import tool_use_solver
 from Gepetto.E3.assessment.instruments.tool_use.vector import tool_use_vector
-from Gepetto.E3.assessment.inventory import METHOD_V2_FILE_TOOLS, method_v2_envelope
+from Gepetto.E3.assessment.inventory import METHOD_V2_FILE_TOOLS, method_v2_envelope, worker_request_messages
 from Gepetto.E3.assessment.tests.test_method_v2_runner import (  # noqa: F401
     Clock,
     Engine,
@@ -491,7 +492,7 @@ def test_the_stage_sits_after_coding_and_the_plan_binds_every_case():
     assert [entry["task_identity"] for entry in plan["capability"]["tool_use"]] == [t.task_identity for t in TASKS.values()]
     assert plan["capability"]["tool_use_rules"] == {
         "registry_identity": registry.registry_identity(), "decision_rule": "tool-decision-v1",
-        "execution_rule": "tool-execution-v1", "mirror_rule": "tool-mirror-v1",
+        "execution_rule": "tool-execution-v1", "mirror_rule": "tool-mirror-v2",
         "stages": ["PARSE", "DISPATCH", "EXEC", "RETURN", "PROPAGATE", "FINAL"]}
     # The read-range sentinel and BFCL are untouched.
     assert plan["stages"][names.index("tool-read-range-wire")]["role"] == "REGRESSION_SENTINEL"
@@ -603,9 +604,14 @@ def test_live_mirror_harness_run_through_the_engine(scripted_openai, tmp_path):
     assert [c["tool"] for c in got["native"]["calls"]] == ["list_directory", "read_file"]
     assert [c["tool"] for c in got["mirror"]["calls"]] == ["access_list", "access_read"]
     assert [e["result"] for e in got["mirror"]["harness"]["call_log"]] == ["success", "success"]
-    # The MIRROR request carried the Worker envelope and the pinned Gepetto schemas.
+    # The MIRROR request is the Worker loop's (F158-45): system prompt, one user turn, the pinned
+    # Gepetto schemas only in the API tools field -- no envelope JSON in any turn.
     mirror_request = next(body for body in seen if body["tools"][0]["function"]["name"] == "access_list")
-    assert mirror_request["messages"][0]["content"] == method_v2_envelope()["bootstrap"]["system_prompt"]
+    expected = worker_request_messages(method_v2_envelope(), task.inputs["prompt"])
+    assert [(m["role"], m["content"]) for m in mirror_request["messages"][:2]] == [
+        (m["role"], m["content"]) for m in expected]
+    assert all(m["role"] != "user" for m in mirror_request["messages"][2:])
+    assert not any('"bootstrap"' in str(m.get("content")) for m in mirror_request["messages"])
     pinned = {tool["function"]["name"]: tool["function"] for tool in method_v2_envelope()["tools"]}
     for sent in mirror_request["tools"]:
         function = sent["function"]
@@ -616,3 +622,49 @@ def test_live_mirror_harness_run_through_the_engine(scripted_openai, tmp_path):
     assert (r["outcome"], r["attribution"]["attribution"]) == ("PASS", "MODEL")
     assert diagnostics(r)["integration"]["mirror"]["stages"] == {
         "PARSE": "PASS", "DISPATCH": "PASS", "EXEC": "PASS", "RETURN": "PASS", "PROPAGATE": "PASS", "FINAL": "PASS"}
+
+
+# --- BL-158 AP-2 WO-2-C (F158-39, F158-37): MIRROR divergence on a model-chosen path ------
+
+RECORDED = json.loads((Path(__file__).parent / "fixtures" / "tool_use" / "scout_b5_mirror_rows.json")
+                      .read_text(encoding="utf-8"))["rows"]
+
+
+def recorded_report(item):
+    """A recorded Scout B5 row, rebound to today's task: the rule is tested on the runs as they happened."""
+    task = TASKS[item]
+    return task, {"task_identity": task.task_identity, "layer": "INTEGRATION",
+                  "native": RECORDED[item]["native"], "mirror": RECORDED[item]["mirror"]}
+
+
+@pytest.mark.parametrize("item,stage,kind,path", [
+    ("tu-int-search", "EXEC", "ABSOLUTE_PATH", "/workspace"),               # `/workspace` sent as a path
+    ("tu-int-list-read", "PARSE", "UNSEEN_PATH", "docs/runbooks/runbook1.txt"),   # guessed before the listing
+])
+def test_scouts_recorded_mirror_path_errors_are_the_models(tmp_path, item, stage, kind, path):
+    task, report = recorded_report(item)
+    r = row(task, report, tmp_path)
+    integration = diagnostics(r)["integration"]
+    assert (integration["verdict"], integration["delta"], integration["cause"]) == ("MODEL", stage, "MODEL_PATH_ERROR")
+    assert [(e["kind"], e["path"]) for e in integration["path_errors"]] == [(kind, path)]
+    assert diagnostics(r)["failure_type"] == "MIRROR_MODEL_PATH_ERROR"
+    assert (r["outcome"], r["attribution"]["attribution"]) == ("FAIL", "MODEL")
+    assert r["attribution"]["basis"]["path"] == "mirror_model_path_error"
+    assert integration["rule"] == verdict.MIRROR_RULE == "tool-mirror-v2"
+
+
+def test_a_divergence_on_a_seen_relative_path_stays_the_harnesss(tmp_path):
+    """The rule never excuses the Gepetto path: a listed file the File Service then misses is GEPETTO."""
+    task, report = recorded_report("tu-int-list-read")
+    mirror = copy.deepcopy(report["mirror"])
+    mirror["calls"][1].update(turn=2, arguments={"path": "docs/runbooks/escalation.md"})
+    r = row(task, report | {"mirror": mirror}, tmp_path)
+    assert diagnostics(r)["integration"]["verdict"] == "GEPETTO"
+    assert (r["outcome"], r["attribution"]["attribution"]) == ("UNAVAILABLE", "GEPETTO")
+
+
+@pytest.mark.parametrize("path", ["/workspace", "/workspace/", "workspace/docs", "/workspace/docs"])
+def test_the_native_registry_reads_the_alias_as_the_root(path):
+    world = registry.World(workspace={"docs/a.md": "x"})
+    assert "error" not in world.call("list_directory", {"path": path})
+    assert registry.normalize_path("/workspace") == "."

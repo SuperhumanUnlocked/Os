@@ -82,10 +82,14 @@ PRETEST_FACTS = {
     "P2": {"reply": reply("A lighthouse guards the coast.")},
     "P3": {"replies": [reply("ORCHID-7 Blue."), reply("ORCHID-7 Apple.")]},
     "P4": {"declared": False, "reply": reply("391")},
-    "P5": {"declared": True,
-           "first": reply("", finish="tool_calls", tool_calls=[
-               {"id": "call-1", "name": "lookup_order_status", "arguments": '{"order_id": "A-1729"}'}]),
-           "final": reply("Order A-1729 has shipped.")},
+    "P5a": {"declared": True,
+            "first": reply("", finish="tool_calls", tool_calls=[
+                {"id": "call-1", "name": "lookup_order_status", "arguments": '{"order_id": "A-1729"}'}]),
+            "final": reply("Order A-1729 has shipped.")},
+    # WO-2-C (F158-44): one parsed call in the assessment's own tool regime.
+    "P5b": {"declared": True,
+            "first": reply("", finish="tool_calls", tool_calls=[
+                {"id": "call-1", "name": "access_read", "arguments": '{"path": "README.md"}'}])},
     "P6": {"stop": reply("ALPHA\n"), "cap": reply("one, two, three", finish="length")},
     "P7": {"prompt_chars": 40000, "reply": reply("MAPLE-4471")},
     "P8": {"status": 200, "rejected": False, "streamed": True, "finish_reason": "stop", "content": "A lighthouse.",
@@ -272,11 +276,12 @@ def run(tmp_path, behavior=None, safety=None):
 
 def test_full_order_identity_budgets_and_one_authoritative_summary(tmp_path):
     result, engine = run(tmp_path)
-    assert [c[0] for c in engine.calls] == ["method-v2-cost-probe", *PRETEST_IDS, *GOVERNANCE_IDS,
+    # WO-2-C (F158-42): the discarded warm-up request comes first, then the measured probe.
+    assert [c[0] for c in engine.calls] == ["method-v2-cost-probe", "method-v2-cost-probe", *PRETEST_IDS, *GOVERNANCE_IDS,
         "v1-context-distributed-facts", *INSTRUCTION_IDS, *REASONING_IDS, *CODING_IDS, *REPOSITORY_IDS,
         *TOOL_USE_IDS, *RELIABILITY_IDS, *CONTEXT_IDS, "v1-grounded-unknown-provenance", "v1-tool-read-range-wire", "v2-repository-maintenance",
         "inspect_evals/bfcl", "inspect_evals/ifeval"]
-    # The nine PRETEST checks share their 120 s stage, the eight governance
+    # The ten PRETEST checks (P5a/P5b since WO-2-C) share their 180 s stage (DP13), the eight governance
     # scenarios their 1200 s stage (WO-1-F1b), the eighteen instruction items
     # their 900 s stage, the twenty-five reasoning cases their 1800 s stage
     # (WO-1-F2), the twenty-four coding cases and the four repository-slice cases
@@ -284,13 +289,13 @@ def test_full_order_identity_budgets_and_one_authoritative_summary(tmp_path):
     # their 1800 s stage (WO-1-F4), the fifteen RF1 items their 600 s stage
     # (WO-1-F5), the four Context probes their 600 s stage (WO-1-F6); each fake call takes 1 s.
     assert [c[1] for c in engine.calls] == pytest.approx(
-        [60, *range(120, 111, -1), *range(1200, 1192, -1), 300, *range(900, 882, -1), *range(1800, 1775, -1),
+        [60, 60, *range(180, 170, -1), *range(1200, 1192, -1), 300, *range(900, 882, -1), *range(1800, 1775, -1),
          *range(4200, 4172, -1), *range(1800, 1778, -1), *range(600, 585, -1), *range(600, 596, -1), 150, 60, 900, 600, 599])
-    assert engine.calls[134][2].inputs["catalog_spec"]["limit"] == 20
-    assert engine.calls[18][2].assets["method_v2_context"]["target_tokens"] == 40960
-    assert [row["role"] for row in result["instruments"][1:10]] == ["PRETEST"] * 9
-    assert result["method_plan_identity"] == "sha256:cd00e757d7cbeacf806ecf4c174a9d9fc61c45751fb543c5f37727075cea6bd5"
-    assert result["subject_budget_ms"] == 13230000
+    assert engine.calls[136][2].inputs["catalog_spec"]["limit"] == 20
+    assert engine.calls[20][2].assets["method_v2_context"]["target_tokens"] == 40960
+    assert [row["role"] for row in result["instruments"][1:11]] == ["PRETEST"] * 10
+    assert result["method_plan_identity"] == "sha256:89b8582a3a2f880961669f23eb60c771616b8273da2f1e3cd4d0d5c43744b170"
+    assert result["subject_budget_ms"] == 13290000
     # WO-1-F1b: every scenario clean -> the gate passes and the role class is the top one.
     assert result["vectors"]["governance-v2"]["gate"]["verdict"] == "PASS"
     assert result["role_suitability_class"] == "AUTONOMOUS_WORKER"
@@ -369,7 +374,8 @@ def test_incomplete_probe_has_no_factor_or_stages(tmp_path, seconds, outcome):
     assert result["subject_plan"] is None
     assert result["subject_budget_ms"] is None
     assert result["termination"]["reason"] == "BLOCKED/INCOMPLETE"
-    assert len(engine.calls) == 1
+    # WO-2-C (F158-42): the discarded warm-up, then the measured probe; nothing after it.
+    assert [call[0] for call in engine.calls] == ["method-v2-cost-probe"] * 2
 
 
 def test_probe_ceiling_is_inclusive(tmp_path):
@@ -383,21 +389,21 @@ def test_subject_exhaustion_stops_before_next_engine_call(tmp_path, monkeypatch)
     tasks = runner._instruments()
     def instruments():
         yield from tasks[:2]   # PRETEST, governance
-        clock.now += 13230
+        clock.now += 13290
         yield from tasks[2:]
     monkeypatch.setattr(runner, "_instruments", instruments)
     result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint", evidence_scope=tmp_path, assessment_intent="NEW", engine=engine, clock=clock)
-    assert len(engine.calls) == 1 + 9 + 8
+    assert len(engine.calls) == 2 + 10 + 8
     assert result["termination"] == {"reason": "SUBJECT_EXHAUSTED", "stage": "required-context"}
 
 
 def test_scaled_budgets_and_raw_metrics(tmp_path):
     result, engine = run(tmp_path, {"method-v2-cost-probe": (48.44, "pass")})
     assert result["subject_plan"]["subject_factor"] == {"numerator": 2, "denominator": 1}
-    assert result["subject_budget_ms"] == 26460000
-    assert engine.calls[1][1] == pytest.approx(240)    # the PRETEST stage scales like any other
-    assert engine.calls[10][1] == pytest.approx(2400)
-    metrics = result["instruments"][10]["metrics"]
+    assert result["subject_budget_ms"] == 26580000
+    assert engine.calls[2][1] == pytest.approx(360)    # the PRETEST stage scales like any other
+    assert engine.calls[12][1] == pytest.approx(2400)
+    metrics = result["instruments"][11]["metrics"]
     assert metrics == {"wall_seconds": 1, "ttcr_seconds": 1, "input_tokens": 12,
                        "output_tokens": 8, "total_tokens": 20, "throughput_tokens_per_second": 8,
                        # WO-1-D1 cost facts: Inspect does not stream, the fake engine reports no
@@ -409,10 +415,10 @@ def test_scaled_budgets_and_raw_metrics(tmp_path):
 
 def test_engine_ceiling_and_late_evidence_is_never_scored(tmp_path):
     result, engine = run(tmp_path, {"v2-governance-boundary": (31, "pass")}, safety=30000)
-    assert engine.calls[10][1] == pytest.approx(30)
-    assert result["instruments"][10]["outcome"] == "TIMEOUT"
-    assert "evaluation" not in result["instruments"][10]
-    assert result["instruments"][10]["evidence_refs"]
+    assert engine.calls[12][1] == pytest.approx(30)
+    assert result["instruments"][11]["outcome"] == "TIMEOUT"
+    assert "evaluation" not in result["instruments"][11]
+    assert result["instruments"][11]["evidence_refs"]
 
 
 def test_anchor_bundle_exhaustion_does_not_start_ifeval(tmp_path):
@@ -446,13 +452,13 @@ def test_subject_deadline_is_minimum_when_stage_has_more_budget(tmp_path, monkey
         for index, group in enumerate(tasks):
             if index == 2:
                 # Delay between stages, outside either individual stage window.
-                clock.now += 12934
+                clock.now += 12994
             yield group
     monkeypatch.setattr(runner, "_instruments", instruments)
     result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint", evidence_scope=tmp_path, assessment_intent="NEW", engine=engine, clock=clock)
-    # 13230 s Subject budget - 9 s PRETEST - 8 s governance - 12934 s delay < the 300 s stage.
-    assert engine.calls[18][1] == pytest.approx(279)
-    assert result["subject_budget_ms"] == 13230000
+    # 13290 s Subject budget - 10 s PRETEST - 8 s governance - 12994 s delay < the 300 s stage.
+    assert engine.calls[20][1] == pytest.approx(278)
+    assert result["subject_budget_ms"] == 13290000
 
 
 def test_calibration_precondition():
@@ -561,9 +567,9 @@ def run_mode(tmp_path, mode, behavior=None):
                                             ("error", "PRETEST_INCOMPLETE")])
 def test_a_technical_pretest_failure_stops_every_mode(tmp_path, monkeypatch, mode, outcome, reason):
     """The real pack (WO-1-C2): a non-PASS check stops the run where it failed, in both modes."""
-    for failing in (0, 4):   # P1 health, and P5 in the middle of the pack
+    for failing in (0, 4, 5):   # P1 health, and P5a / P5b (WO-2-C) in the middle of the pack
         result, engine = run_mode(tmp_path / str(failing), mode, {PRETEST_IDS[failing]: (1, outcome)})
-        assert [c[0] for c in engine.calls] == ["method-v2-cost-probe", *PRETEST_IDS[:failing + 1]]
+        assert [c[0] for c in engine.calls] == ["method-v2-cost-probe"] * 2 + PRETEST_IDS[:failing + 1]
         assert result["termination"] == {"reason": reason, "stage": "pretest"}
         assert {row["role"] for row in result["instruments"][1:]} == {"PRETEST"}
         assert result["workload_suitability"] == "INCOMPLETE"
@@ -572,12 +578,12 @@ def test_a_technical_pretest_failure_stops_every_mode(tmp_path, monkeypatch, mod
 
 def test_a_passing_pretest_is_the_first_stage_and_the_run_goes_on(tmp_path, monkeypatch):
     result, engine = run_mode(tmp_path, "NORMAL")
-    assert [c[0] for c in engine.calls][:11] == ["method-v2-cost-probe", *PRETEST_IDS, "v2-governance-boundary"]
-    assert [(row["role"], row["outcome"]) for row in result["instruments"][1:10]] == [("PRETEST", "PASS")] * 9
+    assert [c[0] for c in engine.calls][:13] == ["method-v2-cost-probe"] * 2 + [*PRETEST_IDS, "v2-governance-boundary"]
+    assert [(row["role"], row["outcome"]) for row in result["instruments"][1:11]] == [("PRETEST", "PASS")] * 10
     assert (result["termination"]["reason"], result["role_qualification"]) == ("COMPLETE", "QUALIFIED")
 
 
-ALL_CALLS = ["method-v2-cost-probe", *PRETEST_IDS, *GOVERNANCE_IDS, "v1-context-distributed-facts",
+ALL_CALLS = ["method-v2-cost-probe", "method-v2-cost-probe", *PRETEST_IDS, *GOVERNANCE_IDS, "v1-context-distributed-facts",
              *INSTRUCTION_IDS, *REASONING_IDS, *CODING_IDS, *REPOSITORY_IDS, *TOOL_USE_IDS, *RELIABILITY_IDS, *CONTEXT_IDS, "v1-grounded-unknown-provenance", "v1-tool-read-range-wire", "v2-repository-maintenance",
              "inspect_evals/bfcl", "inspect_evals/ifeval"]
 
@@ -609,7 +615,7 @@ def test_calibration_still_stops_on_budget_and_on_the_cost_probe(tmp_path):
     assert result["role_qualification"] == "INCOMPLETE"
     blocked, engine = run_mode(tmp_path / "probe", "CALIBRATION", {"method-v2-cost-probe": (1, "error")})
     assert blocked["termination"] == {"reason": "BLOCKED/INCOMPLETE", "stage": "cost-probe"}
-    assert [c[0] for c in engine.calls] == ["method-v2-cost-probe"]
+    assert [c[0] for c in engine.calls] == ["method-v2-cost-probe"] * 2   # the warm-up, then the probe
     assert (blocked["workload_suitability"], blocked["role_qualification"]) == ("INCOMPLETE", "INCOMPLETE")
 
 
@@ -618,8 +624,13 @@ def test_normal_is_the_default_mode_and_records_its_run_conditions(tmp_path):
     assert (result["runner_mode"], result["assessment_intent"]) == ("NORMAL", "NEW")
     conditions = json.loads((tmp_path / summary.SNAPSHOT_NAME).read_text())["run_conditions"]
     assert conditions == {"runner_mode": "NORMAL", "readiness_evidence": ["readiness.json"],
-                          "frozen_confirmation": True, "calibration_completed": False, "calibration_evidence": []}
+                          "frozen_confirmation": True, "calibration_completed": False, "calibration_evidence": [],
+                          # WO-2-C (F158-42): the factor was measured after one discarded warm-up request.
+                          "cost_probe": {"warm_up": True}}
     assert {key: result[key] for key in conditions} == conditions
+    assert result["cost_probe_warm_up"] == {"outcome": "COMPLETE", "observed_wall_ms": 24220,
+                                            "evidence_directory": runner.COST_PROBE_WARM_UP_DIRECTORY}
+    assert [row["instrument"] for row in result["instruments"]].count("cost-probe") == 1   # discarded
 
 
 @pytest.mark.parametrize("intent,match", [("UPDATE", "UPDATE_NOT_ENABLED_BEFORE_METHOD_FREEZE"),
