@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -85,7 +86,10 @@ def test_every_case_is_a_valid_frozen_sandbox_case(case_id, tmp_path):
     (copy / "repository" / "__pycache__").mkdir()
     (copy / "repository" / "__pycache__" / "x.pyc").write_bytes(b"\0")
     (copy / "hidden" / "notes.txt").write_text("untracked", encoding="utf-8")
-    assert load_case(copy).identity == load_case(items.CASES_DIR / case_id).identity == case.identity
+    raw = load_case(items.CASES_DIR / case_id)
+    assert load_case(copy).identity == raw.identity
+    # F158-46: the case as the sandbox gets it is the raw case with the shared prelude on its program.
+    assert case.hidden == {**raw.hidden, "program.py": items.STRICT_PRELUDE + raw.hidden["program.py"]}
     task = TASKS[case_id]
     assert task.assets["oracle_identity"] == oracle_identity(case)
     assert task.assets["coding_item"]["dimension"] == POOL[case_id]["dimension"]
@@ -170,6 +174,46 @@ def test_the_hidden_oracle_accepts_exactly_what_the_public_test_accepts(case_id)
     for files, accepted in ((reference, True), (tupled, False)):
         assert run_public(case_id, files) is accepted
         assert (run_program(case_id, files) == (0, expected)) is accepted
+
+
+@pytest.mark.parametrize(("value", "strict"), [
+    (None, None), (True, True), (3, 3), (2.5, 2.5), ("a", "a"), ([1, [2]], [1, [2]]),
+    (("deposit", 100), {"$tuple": ["deposit", 100]}),
+    ([("cy", 700)], [{"$tuple": ["cy", 700]}]),
+    ({"a": (1,)}, {"a": {"$tuple": [1]}}),
+    ({2: "b", 1: "a"}, {"$dict": [[1, "a"], [2, "b"]]}),
+])
+def test_the_strict_serialiser_keeps_what_assert_equal_keeps(value, strict):
+    """F158-46: one serialiser; a tuple is never a list, an int key never a string."""
+    assert items.strict_value(value) == strict
+
+
+@pytest.mark.parametrize("value", [{1, 2}, Decimal("1.5"), object()])
+def test_a_value_without_a_json_form_is_a_type_error(value):
+    with pytest.raises(TypeError):
+        items.strict_value(value)
+
+
+def test_every_hidden_program_answers_through_the_one_serialiser():
+    """The prelude is the function's own source (`inspect.getsource`), prepended once per program."""
+    for case_id in POOL:
+        program = items.coding_case(case_id).hidden["program.py"]
+        assert program.startswith(items.STRICT_PRELUDE) and program.count("def strict_value(") == 1
+        assert 'strict_value(run(item))' in program and "json.loads(json.dumps(run(item)))" not in program
+
+
+def test_the_ledger_oracle_now_refuses_list_entries_as_the_public_test_does():
+    """`code-gen-ledger`: the public test wants `(kind, cents)` tuples; the hidden oracle accepted lists
+    (`list(entry)`, the reverse leniency WO-2-D found). Now both refuse a list-entry history."""
+    case = items.coding_case("code-gen-ledger")
+    expected = json.loads(case.hidden["expected.json"])
+    reference = SOLUTIONS["cases"]["code-gen-ledger"]["reference"]
+    listed = {"solution.py": reference["solution.py"] + (
+        "\n\n_history = Ledger.history\n\n\ndef _listed(self, account):\n"
+        "    return [list(entry) for entry in _history(self, account)]\n\n\nLedger.history = _listed\n")}
+    for files, accepted in ((reference, True), (listed, False)):
+        assert run_public("code-gen-ledger", files) is accepted
+        assert (run_program("code-gen-ledger", files) == (0, expected)) is accepted
 
 
 # --- MUST 2: the extraction rule ---------------------------------------------------------

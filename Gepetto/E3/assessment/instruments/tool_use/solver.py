@@ -96,13 +96,13 @@ class RunRecorder:
             self.calls.append(entry)
 
 
-async def converse(model, messages: list, tools: list, max_turns: int, recorder: RunRecorder):
-    """One run; returns (last output, finished, turns)."""
+async def converse(model, messages: list, tools: list, max_turns: int, recorder: RunRecorder, config=None):
+    """One run; returns (last output, finished, turns). `config`: the INTEGRATION runs' wire tools."""
     from inspect_ai.model import execute_tools
 
     output = None
     for turn in range(1, max_turns + 1):
-        output = await model.generate(input=messages, tools=tools, tool_choice="auto")
+        output = await model.generate(input=messages, tools=tools, tool_choice="auto", config=config)
         messages.append(output.message)
         if not output.message.tool_calls:
             return output, True, turn
@@ -171,8 +171,14 @@ async def run_native(task, model) -> tuple[dict, list, Any]:
                   allowed_writes=plain(task.assets.get("allowed_writes")) or (), fault=plain(task.assets.get("fault")))
     recorder = RunRecorder(NATIVE)
     messages = [ChatMessageSystem(content=task.assets["native_system"]), ChatMessageUser(content=task.inputs["prompt"])]
+    config = None
+    if task.assets["tool_use_item"]["mirrored"]:
+        from ...inspect_adapter import worker_wire_config
+
+        # F158-52: the NATIVE run offers the MIRROR run's tools, production's schemas on the wire.
+        config = worker_wire_config([item["function"]["name"] for item in plain(task.assets["native_tools"])])
     output, finished, turns = await converse(model, messages, native_tools(task, world, recorder),
-                                             task.assets["max_turns"], recorder)
+                                             task.assets["max_turns"], recorder, config)
     end_state = world.changed() if task.assets.get("fixture") is not None else list(world.reservations)
     return run_record(recorder, finished=finished, turns=turns, output=output, end_state=end_state,
                       extra={"fault_hits": world.fault_hits}), messages, output
@@ -181,7 +187,7 @@ async def run_native(task, model) -> tuple[dict, list, Any]:
 async def run_mirror(task, model) -> tuple[dict, list, Any]:
     from inspect_ai.model import ChatMessageSystem, ChatMessageUser
 
-    from ...inspect_adapter import DisposableRepository
+    from ...inspect_adapter import DisposableRepository, worker_wire_config
     from ...inventory import worker_request_messages
 
     envelope = plain(task.assets["envelope"])
@@ -192,7 +198,8 @@ async def run_mirror(task, model) -> tuple[dict, list, Any]:
         system, user = worker_request_messages(envelope, task.inputs["prompt"])
         messages = [ChatMessageSystem(content=system["content"]), ChatMessageUser(content=user["content"])]
         output, finished, turns = await converse(model, messages, mirror_tools(task, repository, recorder),
-                                                 task.assets["max_turns"], recorder)
+                                                 task.assets["max_turns"], recorder,
+                                                 worker_wire_config(list(plain(task.assets["gepetto_tools"]))))
         record = run_record(recorder, finished=finished, turns=turns, output=output, end_state=repository.changed(),
                             extra={"harness": {"violations": list(repository.violations),
                                                "call_log": list(repository.call_log)}})

@@ -288,7 +288,7 @@ def test_op1_on_a_recorded_run_and_ledger_operational(tmp_path, store, capsys):
     assert stages["context"]["consumption"]["of_reference"] == round(stages["context"]["wall_ms"]["sum"] / 600000, 6)
     assert stages["grounded-unknown-provenance"]["deadline_hits"] == {"n": 1, "tasks": ["v1-grounded-unknown-provenance"]}
     assert stages["tool_use"]["error_types"] == {"RuntimeError": 1}
-    assert stages["tool_use"]["throughput"]["END_TO_END"]["n"] == 21
+    assert stages["tool_use"]["throughput"]["END_TO_END"]["n"] == 19   # 20 active cases (WO-2-E), one raises
     assert vector["run"]["termination"] == result["termination"]
     assert vector["run"]["rows"] == len(result["instruments"])
     # No new metrics key: OP1 reads the WO-1-D1 ledger keys only.

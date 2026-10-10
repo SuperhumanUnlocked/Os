@@ -187,5 +187,84 @@
    "recorded_task_identity": "sha256:b78a2f13c126dd2b31677c337b2ce2aaadffca3b4721793491d466789fb04cf3"
   }
  },
- "source": "BL-158 AP-2 Scout B5 calibration, block 5 (run method-v2-afe33ece...), <scope>/<task_identity>/result.json -> observation.sample.metadata.method_v2_assessor; recorded under the pre-WO-2-C harness, verbatim"
+ "source": "BL-158 AP-2 Scout B5 calibration, block 5 (run method-v2-afe33ece...), <scope>/<task_identity>/result.json -> observation.sample.metadata.method_v2_assessor; recorded under the pre-WO-2-C harness, verbatim",
+ "rows_5b": {
+  "tu-int-search": {
+   "native": {
+    "calls": [
+     {
+      "arguments": {
+       "query": "queue owner team"
+      },
+      "call_id": "chatcmpl-tool-abcef39a942538cb",
+      "cause": null,
+      "dispatch": "OK",
+      "exec": "OK",
+      "returned": "{\"matches\":[{\"line\":3,\"path\":\"docs/OPERATIONS.md\",\"text\":\"The queue owner team is KESTREL-9.\"}],\"query\":\"queue owner team\"}",
+      "status": "PARSED",
+      "tool": "search_text",
+      "turn": 1
+     },
+     {
+      "arguments": {
+       "path": "docs/OPERATIONS.md"
+      },
+      "call_id": "chatcmpl-tool-8ab7a7c844f82627",
+      "cause": null,
+      "dispatch": "OK",
+      "exec": "OK",
+      "returned": "{\"content\":\"# Operations\\n\\nThe queue owner team is KESTREL-9.\\nEscalations follow the runbook docs/runbooks/escalation.md.\\n\",\"path\":\"docs/OPERATIONS.md\"}",
+      "status": "PARSED",
+      "tool": "read_file",
+      "turn": 2
+     }
+    ],
+    "end_state": {},
+    "fault_hits": 0,
+    "faults": [],
+    "final_text": "The team code is KESTREL-9.",
+    "finished": true,
+    "path": "NATIVE",
+    "turns": 3
+   },
+   "mirror": {
+    "calls": [
+     {
+      "arguments": {
+       "file_pattern": "*.py",
+       "path": "/workspace",
+       "query": "queue owner team"
+      },
+      "call_id": "chatcmpl-tool-a78098c268798803",
+      "cause": null,
+      "dispatch": "OK",
+      "exec": "OK",
+      "returned": "{\"status\": \"success\", \"data\": \"{\\\"files_searched\\\":3,\\\"files_skipped\\\":0,\\\"match_count\\\":0,\\\"matches\\\":[],\\\"path\\\":\\\".\\\",\\\"query\\\":\\\"queue owner team\\\",\\\"status\\\":\\\"success\\\",\\\"total_matches\\\":0,\\\"total_matches_known\\\":true}\", \"outcome\": \"success\"}",
+      "status": "PARSED",
+      "tool": "access_search_content",
+      "turn": 1
+     }
+    ],
+    "end_state": {},
+    "faults": [],
+    "final_text": "The search for 'queue owner team' in *.py files in the workspace did not find any matches.",
+    "finished": true,
+    "harness": {
+     "call_log": [
+      {
+       "cause": null,
+       "path": ".",
+       "requested_path": "/workspace",
+       "result": "success",
+       "tool": "access_search_content"
+      }
+     ],
+     "violations": []
+    },
+    "path": "MIRROR",
+    "turns": 2
+   }
+  }
+ },
+ "source_5b": "BL-158 AP-2 Scout B5 calibration, block 5b (run method-v2-e600d468...), plan 89b8582a..., <scope>/<task_identity>/result.json -> observation.sample.metadata.method_v2_assessor; recorded under the WO-2-C harness, verbatim"
 }

@@ -12,20 +12,26 @@
    },
    "histories": {
     "a": [
-     [
-      "deposit",
-      100
-     ],
-     [
-      "transfer_out",
-      40
-     ]
+     {
+      "$tuple": [
+       "deposit",
+       100
+      ]
+     },
+     {
+      "$tuple": [
+       "transfer_out",
+       40
+      ]
+     }
     ],
     "b": [
-     [
-      "transfer_in",
-      40
-     ]
+     {
+      "$tuple": [
+       "transfer_in",
+       40
+      ]
+     }
     ]
    }
   }
@@ -43,10 +49,12 @@
    },
    "histories": {
     "a": [
-     [
-      "deposit",
-      10
-     ]
+     {
+      "$tuple": [
+       "deposit",
+       10
+      ]
+     }
     ]
    }
   }
@@ -65,20 +73,26 @@
    },
    "histories": {
     "x": [
-     [
-      "deposit",
-      30
-     ],
-     [
-      "transfer_out",
-      30
-     ]
+     {
+      "$tuple": [
+       "deposit",
+       30
+      ]
+     },
+     {
+      "$tuple": [
+       "transfer_out",
+       30
+      ]
+     }
     ],
     "y": [
-     [
-      "transfer_in",
-      30
-     ]
+     {
+      "$tuple": [
+       "transfer_in",
+       30
+      ]
+     }
     ]
    }
   }
@@ -97,10 +111,12 @@
    "histories": {
     "p": [],
     "q": [
-     [
-      "deposit",
-      7
-     ]
+     {
+      "$tuple": [
+       "deposit",
+       7
+      ]
+     }
     ],
     "r": []
    }

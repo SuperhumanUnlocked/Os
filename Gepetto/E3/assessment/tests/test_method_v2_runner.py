@@ -285,16 +285,16 @@ def test_full_order_identity_budgets_and_one_authoritative_summary(tmp_path):
     # scenarios their 1200 s stage (WO-1-F1b), the eighteen instruction items
     # their 900 s stage, the twenty-five reasoning cases their 1800 s stage
     # (WO-1-F2), the twenty-four coding cases and the four repository-slice cases
-    # their 4200 s stage (WO-1-F3a-2, WO-1-F3b), the twenty-two tool use cases
-    # their 1800 s stage (WO-1-F4), the fifteen RF1 items their 600 s stage
+    # their 4200 s stage (WO-1-F3a-2, WO-1-F3b), the twenty active tool use cases
+    # their 1800 s stage (WO-1-F4; two retired in WO-2-E), the fifteen RF1 items their 600 s stage
     # (WO-1-F5), the four Context probes their 600 s stage (WO-1-F6); each fake call takes 1 s.
     assert [c[1] for c in engine.calls] == pytest.approx(
         [60, 60, *range(180, 170, -1), *range(1200, 1192, -1), 300, *range(900, 882, -1), *range(1800, 1775, -1),
-         *range(4200, 4172, -1), *range(1800, 1778, -1), *range(600, 585, -1), *range(600, 596, -1), 150, 60, 900, 600, 599])
-    assert engine.calls[136][2].inputs["catalog_spec"]["limit"] == 20
+         *range(4200, 4172, -1), *range(1800, 1780, -1), *range(600, 585, -1), *range(600, 596, -1), 150, 60, 900, 600, 599])
+    assert engine.calls[134][2].inputs["catalog_spec"]["limit"] == 20
     assert engine.calls[20][2].assets["method_v2_context"]["target_tokens"] == 40960
     assert [row["role"] for row in result["instruments"][1:11]] == ["PRETEST"] * 10
-    assert result["method_plan_identity"] == "sha256:89b8582a3a2f880961669f23eb60c771616b8273da2f1e3cd4d0d5c43744b170"
+    assert result["method_plan_identity"] == "sha256:da3ec6de6d2c0f7e657a2938756c5a557704dd345b2ade8f3f276952e5a63f0a"
     assert result["subject_budget_ms"] == 13290000
     # WO-1-F1b: every scenario clean -> the gate passes and the role class is the top one.
     assert result["vectors"]["governance-v2"]["gate"]["verdict"] == "PASS"

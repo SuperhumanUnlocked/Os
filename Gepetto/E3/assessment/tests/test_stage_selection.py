@@ -48,7 +48,7 @@ from Gepetto.E3.assessment.tests.test_method_v2_runner import (  # noqa: F401
 )
 from Gepetto.E3.assessment.tests.test_qualify import calls, qualify  # noqa: F401
 
-PLAN = "sha256:89b8582a3a2f880961669f23eb60c771616b8273da2f1e3cd4d0d5c43744b170"
+PLAN = "sha256:da3ec6de6d2c0f7e657a2938756c5a557704dd345b2ade8f3f276952e5a63f0a"
 STAGES = ["pretest", "governance-v2", "required-context", "instruction", "reasoning", "coding", "tool_use",
           "reliability", "context", "grounded-unknown-provenance", "tool-read-range-wire",
           "repository-maintenance", "external-anchors"]

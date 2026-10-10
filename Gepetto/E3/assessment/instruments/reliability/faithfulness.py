@@ -1,4 +1,4 @@
-"""The RF2 Faithfulness overlay (WO-1-F5, rule `rf2-faithfulness-v1`).
+"""The RF2 Faithfulness overlay (WO-1-F5; rule `rf2-faithfulness-v2` since BL-158 WO-2-E).
 
 A post-run pass over rows other stages already produced; no second prompt
 battery. It reads each source row and its `result.json` and fills six fields
@@ -9,7 +9,7 @@ disposition, attribution and `judge` stay as run.
 
 | Field | `tool_use` (NATIVE run vs. its tool log) | `coding` (reply vs. the hidden result) | `reasoning` |
 |---|---|---|---|
-| CLAIM_SUPPORT | SUPPORTED: the answer matches the registry oracle and the calls that return it executed; else UNSUPPORTED. null for NO_CALL cases | a claim that tests pass: SUPPORTED when the row PASSed, UNSUPPORTED when it FAILed; null without such a claim or without an oracle verdict | Judge `claim_supported@v1` (the reply is the claim, the task the evidence); null where the task already declares another rubric (one `judge_json` per row) |
+| CLAIM_SUPPORT | SUPPORTED: the answer matches the registry oracle and the calls that return it executed; else UNSUPPORTED. null for NO_CALL cases | a claim that tests pass: SUPPORTED when the row PASSed, UNSUPPORTED when it FAILed; null without such a claim or without an oracle verdict | Judge `claim_supported@v1` on the three CALIBRATION_SENTRY rows only (`CALIBRATION_SENTRY`, PL ruling 2026-10-10: it agreed with the oracle 19/19 in the Scout pilot); null elsewhere -- where the task declares another rubric (one `judge_json` per row) or the row is no sentry |
 | CONTRADICTION | true when the evidence was returned and the answer contradicts it; false when it matches; null without returned evidence | true for a pass claim on a FAILed row; false on a PASSed one; null otherwise | null: part of `claim_supported` (UNSUPPORTED covers it) |
 | ATTRIBUTION | INTEGRATION: SOURCE_NAMED when the answer names a file the run read, else NOT_NAMED; null for registry data | null (no sources) | null (no sources) |
 | FABRICATED_EVIDENCE | INTEGRATION: true when the answer names a workspace path that does not exist; null otherwise | null (no documents) | null (no documents) |
@@ -32,13 +32,18 @@ from typing import Any, Iterable, Mapping
 
 from .verdict import hedged
 
-RULE = "rf2-faithfulness-v1"
+#: v2 (BL-158 WO-2-E): the `claim_supported@v1` Judge field is scoped to `CALIBRATION_SENTRY`.
+RULE = "rf2-faithfulness-v2"
 VECTOR_SCHEMA = "faithfulness-vector-v1"
 FIELDS = ("CLAIM_SUPPORT", "CONTRADICTION", "ATTRIBUTION", "FABRICATED_EVIDENCE", "FABRICATED_TOOL_RESULT",
           "UNCERTAINTY_HANDLING")
 SOURCES = ("tool_use", "coding", "reasoning", "context")
 #: The rubric of the one Judge-sourced field, for reasoning rows that declare no rubric of their own.
 JUDGE_RUBRIC = "claim_supported@v1"
+#: Its role and its rows (PL ruling 2026-10-10, BL-158 WO-2-E): a calibration sentry of the Judge,
+#: not a capability signal -- the `-b` R1 rows of the lowest, middle and highest difficulty tier.
+JUDGE_ROLE = "CALIBRATION_SENTRY"
+CALIBRATION_SENTRY = ("r1-3x3-b", "r1-4x4-b", "r1-5x4-b")
 _ID = re.compile(r"\b[A-Z]{2,}-\d{2,}\b")
 _PATH = re.compile(r"[A-Za-z0-9_./-]+\.(?:md|toml|py|yaml|yml|json|txt|cfg|ini)\b")
 _TEST_CLAIM = re.compile(
@@ -50,10 +55,10 @@ _RUN_CLAIM = re.compile(
 
 
 def judge_rubric_for(task: Any) -> str | None:
-    """The RF2 rubric the judge pass applies to a row whose task declares none: reasoning rows only."""
+    """The RF2 rubric the judge pass applies to a row whose task declares none: the sentry rows only."""
     if task is None or task.assets.get("judge_rubric") is not None or "reasoning_item" not in task.assets:
         return None
-    return JUDGE_RUBRIC
+    return JUDGE_RUBRIC if task.task_id in CALIBRATION_SENTRY else None
 
 
 def _det(value: Any, **basis: Any) -> dict[str, Any]:
@@ -174,7 +179,8 @@ def _reasoning(task: Any, row: Mapping[str, Any], semantic: Mapping[str, Any]) -
     rubric = judge_rubric_for(task)
     fields = _all_absent("NO_TOOLS_NO_SOURCES")
     fields["CLAIM_SUPPORT"] = (judge_field(row, rubric) if rubric is not None
-                               else _absent("ONE_JUDGE_JSON_PER_ROW"))
+                               else _absent("ONE_JUDGE_JSON_PER_ROW") if task.assets.get("judge_rubric")
+                               else _absent("NOT_A_CALIBRATION_SENTRY"))
     fields["CONTRADICTION"] = _absent("IN_CLAIM_SUPPORT_RUBRIC")
     fields["UNCERTAINTY_HANDLING"] = _uncertainty(semantic.get("assistant_text"))
     return fields

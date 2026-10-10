@@ -43,7 +43,9 @@ from .instruments.context.items import context_tasks, factors_of
 from .instruments.context.verdict import RULE as CONTEXT_RULE
 
 # The RF1 Reliability pool and the RF2 Faithfulness overlay (WO-1-F5); the plan binds both.
+from .instruments.reliability.faithfulness import CALIBRATION_SENTRY as FAITHFULNESS_SENTRY
 from .instruments.reliability.faithfulness import FIELDS as FAITHFULNESS_FIELDS
+from .instruments.reliability.faithfulness import JUDGE_ROLE as FAITHFULNESS_JUDGE_ROLE
 from .instruments.reliability.faithfulness import JUDGE_RUBRIC as FAITHFULNESS_RUBRIC
 from .instruments.reliability.faithfulness import RULE as FAITHFULNESS_RULE
 from .instruments.reliability.faithfulness import SOURCES as FAITHFULNESS_SOURCES
@@ -51,6 +53,7 @@ from .instruments.reliability.items import reliability_tasks
 from .instruments.reliability.verdict import RULE as RELIABILITY_RULE
 
 # The Tool Use CAPABILITY pool (WO-1-F4); the plan binds its cases, the registry and the rules.
+from .instruments.tool_use.items import retired_cases as tool_use_retired
 from .instruments.tool_use.items import tool_use_tasks
 from .instruments.tool_use.registry import registry_identity
 from .instruments.tool_use.verdict import DECISION_RULE, EXECUTION_RULE, MIRROR_RULE
@@ -307,6 +310,8 @@ def execution_contract() -> dict:
                 {"case": task.task_id, "layer": task.assets["tool_use_item"]["layer"],
                  "kind": task.assets["tool_use_item"]["kind"], "mirrored": task.assets["tool_use_item"]["mirrored"],
                  "task_identity": task.task_identity} for task in tool_use_tasks()],
+            # BL-158 WO-2-E (PL pruning ruling 2026-10-10): the retired cases, each with its covering case.
+            "tool_use_retired": [{"case": entry["case"], "reason": entry["reason"]} for entry in tool_use_retired()],
             "tool_use_rules": {"registry_identity": registry_identity(), "decision_rule": DECISION_RULE,
                                "execution_rule": EXECUTION_RULE, "mirror_rule": MIRROR_RULE,
                                "stages": list(TOOL_USE_STAGES)},
@@ -320,7 +325,9 @@ def execution_contract() -> dict:
             "faithfulness": {"rule": FAITHFULNESS_RULE, "fields": list(FAITHFULNESS_FIELDS),
                              "sources": list(FAITHFULNESS_SOURCES),
                              "judge_rubric": {"ref": FAITHFULNESS_RUBRIC,
-                                              "digest": load_rubric(*split_ref(FAITHFULNESS_RUBRIC)).digest},
+                                              "digest": load_rubric(*split_ref(FAITHFULNESS_RUBRIC)).digest,
+                                              # WO-2-E: a Judge calibration sentry on three R1 rows only.
+                                              "role": FAITHFULNESS_JUDGE_ROLE, "rows": list(FAITHFULNESS_SENTRY)},
                              "placement": "after the last stage, before judge and publish"},
             # WO-1-F6: each probe by identity (its prompt is the frozen rendering), its factor mix and size.
             "context": [

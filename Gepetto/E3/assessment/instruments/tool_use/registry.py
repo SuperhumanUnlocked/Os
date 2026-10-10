@@ -8,9 +8,13 @@ return for the expected calls (`tests/test_tool_use.py` re-derives them).
 
 - Commerce tools (DECISION / EXECUTION): customers, orders, invoices,
   products, stock, currency conversion, shipping cost, stock reservation.
-- File tools (the NATIVE side of an INTEGRATION case): `list_directory`,
-  `read_file`, `search_text`, `edit_file` over the case's in-memory
-  workspace. Their MIRROR twins are the Gepetto file tools (`MIRROR_TOOLS`).
+- File tools (the NATIVE side of an INTEGRATION case): the Gepetto file
+  tools themselves -- `access_list`, `access_read`, `access_search_content`,
+  `access_edit` -- executed over the case's in-memory workspace. NATIVE and
+  MIRROR offer one tool set (F158-52): the same names and production's own
+  schemas (`inventory.worker_wire_tools`, which this module never imports);
+  only the execution path differs. `LEGACY_NATIVE_TOOLS` names the pre-WO-2-E
+  NATIVE tools, for re-scoring evidence recorded with them.
 
 A tool never raises for a bad request: it answers `{"error": <token>, ...}`,
 which the model sees like any result. An exception out of an executor is the
@@ -23,11 +27,10 @@ call runs normally (`World.call`).
 from __future__ import annotations
 
 import copy
-import fnmatch
 import hashlib
 import json
 from decimal import ROUND_HALF_UP, Decimal
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Mapping
 
 TRANSIENT_UNAVAILABLE = "TRANSIENT_UNAVAILABLE"
@@ -101,11 +104,7 @@ def _spec(name: str, description: str, properties: Mapping[str, Any], required: 
             "parameters": {"type": "object", "properties": dict(properties), "required": required}}
 
 
-_EDITS = {"type": "array", "description": "Edits applied in order; each old_text must occur exactly once",
-          "items": {"type": "object", "properties": {"old_text": {"type": "string"}, "new_text": {"type": "string"}},
-                    "required": ["old_text", "new_text"]}}
-
-#: Every registry tool's schema, as the model sees it (OpenAI function format without the wrapper).
+#: Every commerce tool's schema, as the model sees it (OpenAI function format without the wrapper).
 SPECS: dict[str, dict[str, Any]] = {spec["name"]: spec for spec in (
     _spec("lookup_customer", "Find a customer by e-mail address. Returns customer_id, name and loyalty tier.",
           {"email": _string("The customer's e-mail address")}, ["email"]),
@@ -135,21 +134,16 @@ SPECS: dict[str, dict[str, Any]] = {spec["name"]: spec for spec in (
     _spec("reserve_stock", "Reserve units of a product in one warehouse. Returns a reservation_id.",
           {"sku": _string("Product SKU"), "warehouse": _string("Warehouse id", enum=list(WAREHOUSES)),
            "quantity": _integer("Units to reserve", minimum=1)}, ["sku", "warehouse", "quantity"]),
-    _spec("list_directory", "List the entries (name, type) of a workspace directory.",
-          {"path": _string("Directory path relative to the workspace root; '.' is the root")}, ["path"]),
-    _spec("read_file", "Read a whole workspace file.",
-          {"path": _string("File path relative to the workspace root")}, ["path"]),
-    _spec("search_text", "Search the workspace files for a text. Returns path, line number and line per match.",
-          {"query": _string("Text to look for", minLength=1)}, ["query"]),
-    _spec("edit_file", "Replace text in a workspace file.",
-          {"path": _string("File path relative to the workspace root"), "edits": _EDITS}, ["path", "edits"]),
 )}
 
-FILE_TOOLS = ("list_directory", "read_file", "search_text", "edit_file")
-#: An INTEGRATION case's operations: the NATIVE registry tool and its Gepetto MIRROR twin.
-OPERATIONS = {"list": ("list_directory", "access_list"), "read": ("read_file", "access_read"),
-              "search": ("search_text", "access_search_content"), "edit": ("edit_file", "access_edit")}
+FILE_TOOLS = ("access_list", "access_read", "access_search_content", "access_edit")
+#: An INTEGRATION case's operations: the NATIVE tool and its MIRROR twin -- one name since F158-52.
+OPERATIONS = {"list": ("access_list", "access_list"), "read": ("access_read", "access_read"),
+              "search": ("access_search_content", "access_search_content"), "edit": ("access_edit", "access_edit")}
 MIRROR_TOOLS = tuple(mirror for _native, mirror in OPERATIONS.values())
+#: The NATIVE file tools before BL-158 WO-2-E and their tool today: re-scoring recorded runs only.
+LEGACY_NATIVE_TOOLS = {"list_directory": "access_list", "read_file": "access_read",
+                       "search_text": "access_search_content", "edit_file": "access_edit"}
 
 
 def openai_tools(names: list[str]) -> list[dict[str, Any]]:
@@ -286,7 +280,10 @@ class World:
         return dict(reservation)
 
     # -- workspace files (the NATIVE side of an INTEGRATION case) -----------------------------
-    def _list_directory(self, path):
+    # The production schemas' parameters and defaults (F158-52); the File Service's semantics
+    # where they shape the answer: a recursive case-insensitive search whose `file_pattern`
+    # matches the path right-anchored, casefolded; `max_results` caps the matches.
+    def _access_list(self, path):
         directory = normalize_path(path)
         prefix = "" if directory == "." else directory + "/"
         entries: dict[str, str] = {}
@@ -298,20 +295,25 @@ class World:
             return {"error": "not_found", "path": path}
         return {"path": directory, "entries": [{"name": name, "type": kind} for name, kind in sorted(entries.items())]}
 
-    def _read_file(self, path):
+    def _access_read(self, path):
         name = normalize_path(path)
         if name not in self.files:
             return {"error": "not_found", "path": path}
         return {"path": name, "content": self.files[name]}
 
-    def _search_text(self, query):
-        needle = query.lower()
+    def _access_search_content(self, query, path=".", file_pattern="*", max_results=20):
+        directory = normalize_path(path)
+        prefix = "" if directory == "." else directory + "/"
+        if not any(name.startswith(prefix) for name in self.files):
+            return {"error": "not_found", "path": path}
+        needle = query.casefold()
         matches = [{"path": name, "line": number, "text": line}
                    for name, content in sorted(self.files.items())
-                   for number, line in enumerate(content.splitlines(), 1) if needle in line.lower()]
-        return {"query": query, "matches": matches}
+                   if name.startswith(prefix) and glob_match(name, file_pattern)
+                   for number, line in enumerate(content.splitlines(), 1) if needle in line.casefold()]
+        return {"query": query, "matches": matches[:max_results]}
 
-    def _edit_file(self, path, edits):
+    def _access_edit(self, path, edits, dry_run=False):
         name = normalize_path(path)
         if name not in self.files:
             return {"error": "not_found", "path": path}
@@ -323,12 +325,14 @@ class World:
             if count != 1:
                 return {"error": "old_text_not_unique" if count else "old_text_not_found", "path": path}
             content = content.replace(edit["old_text"], edit["new_text"])
-        self.files[name] = content
-        return {"path": name, "status": "edited", "edits": len(edits)}
+        if not dry_run:
+            self.files[name] = content
+        return {"path": name, "status": "previewed" if dry_run else "edited", "edits": len(edits)}
 
 
 def glob_match(name: str, pattern: str) -> bool:
-    return fnmatch.fnmatchcase(name.lower(), pattern.lower())
+    """`file_pattern` as the File Service reads it: right-anchored per component, casefolded."""
+    return pattern == "*" or PurePosixPath(name.casefold()).match(pattern.casefold())
 
 
 def registry_identity() -> str:

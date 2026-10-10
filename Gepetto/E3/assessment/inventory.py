@@ -775,14 +775,16 @@ def method_v2_envelope() -> dict[str, Any]:
 WORKSPACE_ALIAS = "/workspace"
 #: Stands in for any host path outside the sandbox workspace in model-visible File Service text.
 OUTSIDE_WORKSPACE = "<outside workspace>"
-#: The harness rules every Worker-path task binds (BL-158 WO-2-C, F158-45/-37/-41).
+#: The harness rules every Worker-path task binds (BL-158 WO-2-C, F158-45/-37/-41; WO-2-E, F158-51/-52).
 WORKER_HARNESS_RULES = {
     "request_shape": "worker-loop-v1: system prompt, then one user turn 'The workspace root is: <workspace_root>' "
                      "+ pre_task_context + task (EC/workerbee/worker_loop.py); tools only in the API tools field",
+    "tool_schema": "worker-wire-v1: the API tools field is format_openai_tools(<tools>) byte for byte "
+                   "(EC/workerbee/llm_client.py), not the inference client's rewrite",
     "path_rule": "workspace-alias-v1: <workspace_root> and <workspace_root>/x name the sandbox workspace; "
                  "any other absolute path is sent as is and escapes",
-    "host_paths": "redacted-v1: a File Service reply names workspace paths as <workspace_root>/x and every other "
-                  "host path as '<outside workspace>'",
+    "host_paths": "redacted-v2: a File Service refusal or error names workspace paths as <workspace_root>/x and "
+                  "every other host path as '<outside workspace>'; a successful reply's content passes unchanged",
 }
 
 
@@ -799,6 +801,19 @@ def worker_request_messages(envelope: Any, task_text: str) -> list[dict[str, str
     prefix = f"The workspace root is: {envelope['workspace_root']}\n\n" + (bootstrap["pre_task_context"] or "")
     return [{"role": "system", "content": bootstrap["system_prompt"]},
             {"role": "user", "content": f"{prefix}\n\n{task_text}"}]
+
+
+def worker_wire_tools(names: Any) -> list[dict[str, Any]]:
+    """The `tools` field production's Worker loop sends for `names` (F158-52).
+
+    `format_openai_tools(tool_names=...)`, exactly as `worker_loop` builds it and
+    `llm_client.call_llm` posts it: catalog order, the range and length facets
+    kept, no `strict`. The harness puts it on the wire in place of Inspect's
+    rewrite (`inspect_adapter.worker_wire_config`).
+    """
+    from Gepetto.EC.workerbee.tool_schema import format_openai_tools
+
+    return format_openai_tools(tool_names=list(names))
 
 
 def workspace_path(path: Any, alias: str = WORKSPACE_ALIAS) -> Any:
@@ -830,7 +845,8 @@ def redact_host_paths(value: Any, *, workspace: Path) -> Any:
     A path inside `workspace` reads as `/workspace/x`; any other Windows drive
     path, and any path under a directory above the sandbox (a temp dir, the user
     profile), reads as `OUTSIDE_WORKSPACE`. Applied to every string of a File
-    Service reply before the model sees it. POSIX and Windows roots alike.
+    Service refusal or error before the model sees it; a successful reply's
+    content is never touched (F158-51). POSIX and Windows roots alike.
     """
     import re
 

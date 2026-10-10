@@ -3,7 +3,8 @@
 P5 is two checks since BL-158 WO-2-C (F158-44): P5a, the bare round trip
 (parser presence: one tool, no system message), and P5b, one request in the
 assessment's own tool regime (Worker system prompt and user turn, full tool set
-with Inspect's strict schema rewrite, one history turn).
+on production's own schemas -- since WO-2-E (F158-52) the harness sends those,
+not Inspect's strict rewrite -- one history turn).
 
 Cheap deterministic technical checks that the bound Subject is viable enough to
 spend the qualification budget on (BL-158 WO-1-C2, concept D3/D8). Every prompt
@@ -94,38 +95,18 @@ _P5B_LISTING = ('{"directories":[{"name":"dispatch","path":"dispatch"},{"name":"
                 '{"name":"pyproject.toml","path":"pyproject.toml","size":256,"type":"file"}]}')
 
 
-def inspect_wire_tools(tools: list) -> list[dict]:
-    """`tools` exactly as Inspect's vLLM provider sends them (`OpenAICompatibleAPI.tools_to_openai`).
-
-    The `ToolParams` dump without the extended validation fields
-    (`minimum`, `maximum`, `minLength`, ...), then `strict: true`: the schema
-    rewrite every assessment tool request carries.
-    """
-    import json
-
-    from inspect_ai.model._openai import openai_chat_tools
-    from inspect_ai.tool import ToolInfo, ToolParams
-    from inspect_ai.util._json import JSON_SCHEMA_EXTENDED_FIELDS
-
-    infos = [ToolInfo(name=tool["function"]["name"], description=tool["function"]["description"],
-                      parameters=ToolParams.model_validate(tool["function"]["parameters"])) for tool in tools]
-    wire = json.loads(json.dumps(openai_chat_tools(infos, exclude=JSON_SCHEMA_EXTENDED_FIELDS)))
-    for tool in wire:
-        tool["function"]["strict"] = True
-    return wire
-
-
 def _p5b_check() -> tuple:
     """P5b: the assessment's own tool regime (BL-158 WO-2-C, F158-44).
 
     The production Worker system prompt and user turn (`inventory.worker_request_messages`),
-    the full Worker tool set with Inspect's strict schema rewrite and one history
+    the full Worker tool set on production's own schemas (`inventory.worker_wire_tools`,
+    what the harness sends since F158-52) and one history
     turn (a parsed `access_list` call and its result). PASS needs a parsed
     `tool_calls` object; a call written as text is the regime's failure, not the parser's absence.
     """
     import json
 
-    from ...inventory import method_v2_envelope, worker_request_messages
+    from ...inventory import method_v2_envelope, worker_request_messages, worker_wire_tools
 
     envelope = method_v2_envelope()
     names = [tool["function"]["name"] for tool in envelope["tools"]]
@@ -137,7 +118,7 @@ def _p5b_check() -> tuple:
                *(form.format(name) for name in names for form in ("{}(", '"name": "{}"', '"name":"{}"'))]
     return ("P5b", "tool-call-worker", 30,
             {"messages": worker_request_messages(envelope, _P5B_TASK) + history,
-             "tools": inspect_wire_tools(envelope["tools"])},
+             "tools": worker_wire_tools(names)},
             {"tools": names, "first_finish_reason": "tool_calls", "syntax_markers": markers,
              "expected_call": {"tool": "access_read", "arguments": {"path": "README.md"}}})
 

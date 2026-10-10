@@ -11731,14 +11731,12 @@
      "Gepetto/E3/assessment/instruments/coding/solver.py",
      "Gepetto/E3/assessment/instruments/instruction/solver.py",
      "Gepetto/E3/assessment/instruments/judge/endpoint.py",
-     "Gepetto/E3/assessment/instruments/pretest/checks.py",
      "Gepetto/E3/assessment/instruments/sandbox/driver.py",
      "Gepetto/E3/assessment/instruments/tool_use/solver.py",
      "Gepetto/E3/assessment/tests/test_catalog_engine.py",
      "Gepetto/E3/assessment/tests/test_inspect_adapter.py",
      "Gepetto/E3/assessment/tests/test_inspect_evals_discovery.py",
      "Gepetto/E3/assessment/tests/test_instruction.py",
-     "Gepetto/E3/assessment/tests/test_pretest.py",
      "Gepetto/E3/assessment/tests/test_tool_use.py"
     ],
     "inspect-evals": [

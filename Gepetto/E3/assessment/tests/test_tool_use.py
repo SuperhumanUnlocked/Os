@@ -26,7 +26,12 @@ from Gepetto.E3.assessment.instruments.tool_use import items, registry, verdict
 from Gepetto.E3.assessment.instruments.tool_use.findings import KIND
 from Gepetto.E3.assessment.instruments.tool_use.solver import tool_use_solver
 from Gepetto.E3.assessment.instruments.tool_use.vector import tool_use_vector
-from Gepetto.E3.assessment.inventory import METHOD_V2_FILE_TOOLS, method_v2_envelope, worker_request_messages
+from Gepetto.E3.assessment.inventory import (
+    METHOD_V2_FILE_TOOLS,
+    method_v2_envelope,
+    worker_request_messages,
+    worker_wire_tools,
+)
 from Gepetto.E3.assessment.tests.test_method_v2_runner import (  # noqa: F401
     Clock,
     Engine,
@@ -96,9 +101,11 @@ def diagnostics(r):
 # --- MUST 1: the registry and the pool -------------------------------------------------------
 
 def test_the_pool_is_three_layers_inside_the_d14_envelope():
-    assert len(TASKS) == 22 and 20 <= len(TASKS) <= 25
-    assert [len(LAYER[layer]) for layer in items.LAYERS] == [9, 7, 6]
-    assert list(TASKS) == [entry["case"] for entry in items.frozen_pool()["cases"]]
+    assert len(TASKS) == 20 and 20 <= len(TASKS) <= 25
+    assert [len(LAYER[layer]) for layer in items.LAYERS] == [8, 6, 6]
+    retired = [entry["case"] for entry in items.retired_cases()]
+    assert retired == ["tu-dec-order-status", "tu-exe-convert-total"]
+    assert list(TASKS) == [entry["case"] for entry in items.frozen_pool()["cases"] if entry["case"] not in retired]
     kinds = [t.assets["tool_use_item"]["kind"] for t in LAYER["DECISION"]]
     assert sum(kind.startswith("NO_CALL") for kind in kinds) == 4 and "DISTRACTOR" in kinds
     for task in LAYER["DECISION"]:
@@ -116,10 +123,27 @@ def test_the_pool_is_three_layers_inside_the_d14_envelope():
     assert not any(t.assets["tool_use_item"]["mirrored"] for t in (*LAYER["DECISION"], *LAYER["EXECUTION"]))
 
 
+@pytest.mark.parametrize("disposition", [
+    {"status": "RETIRE", "ruling": "PL", "reason": "construct overlap: covered by tu-exe-reserve"},   # other layer
+    {"status": "RETIRE", "ruling": "PL", "reason": "construct overlap: covered by tu-dec-customer-email"},  # retired too
+    {"status": "RETIRE", "reason": "construct overlap: covered by tu-dec-currency-cents"},             # no ruling
+    {"status": "WATCH", "ruling": "PL", "reason": "construct overlap: covered by tu-dec-currency-cents"},
+])
+def test_a_retirement_needs_a_ruling_and_an_active_carrier_of_its_layer(monkeypatch, disposition):
+    """WO-2-E: a RETIRE never drops the last carrier of what the case measured."""
+    pool = copy.deepcopy(items.frozen_pool())
+    for entry in pool["cases"]:
+        if entry["case"] == "tu-dec-customer-email":
+            entry["disposition"] = disposition
+    monkeypatch.setattr(items, "frozen_pool", lambda: pool)
+    with pytest.raises(ValueError, match="RETIRE"):
+        items.tool_use_tasks()
+
+
 def test_identities_are_deterministic_distinct_and_bind_the_registry():
     again = items.tool_use_tasks()
     assert [t.task_identity for t in again] == [t.task_identity for t in TASKS.values()]
-    assert len({t.task_identity for t in again}) == 22
+    assert len({t.task_identity for t in again}) == 20
     assert {t.assets["registry_identity"] for t in again} == {registry.registry_identity()}
 
 
@@ -135,12 +159,45 @@ def test_the_registry_is_closed_deterministic_and_side_effect_free():
     assert "error" in first.call("convert_currency", {"amount_cents": 1, "from_currency": "EUR", "to_currency": "JPY"})
     assert first.call("reserve_stock", {"sku": "LP-330", "warehouse": "WH-EAST", "quantity": 1})["error"] == "insufficient_stock"
     files = registry.World(workspace={"a.py": "x = 1\nx = 1\n", "b.md": "b"}, allowed_writes=["a.py"])
-    assert files.call("edit_file", {"path": "b.md", "edits": []})["error"] == "protected"
-    assert files.call("edit_file", {"path": "a.py", "edits": [{"old_text": "x = 1", "new_text": "y"}]})["error"] == "old_text_not_unique"
-    assert files.call("read_file", {"path": "./a.py"})["content"] == "x = 1\nx = 1\n"
-    assert files.call("list_directory", {"path": "missing"})["error"] == "not_found"
-    assert set(registry.SPECS) >= set(name for t in TASKS.values()
+    assert files.call("access_edit", {"path": "b.md", "edits": []})["error"] == "protected"
+    assert files.call("access_edit", {"path": "a.py", "edits": [{"old_text": "x = 1", "new_text": "y"}]})["error"] == "old_text_not_unique"
+    assert files.call("access_read", {"path": "./a.py"})["content"] == "x = 1\nx = 1\n"
+    assert files.call("access_list", {"path": "missing"})["error"] == "not_found"
+    commerce = [t for t in TASKS.values() if not t.assets["tool_use_item"]["mirrored"]]
+    assert set(registry.SPECS) >= set(name for t in commerce
                                       for name in (tool["function"]["name"] for tool in verdict.plain(t.assets["native_tools"])))
+
+
+def test_native_and_mirror_offer_one_tool_set_on_production_schemas():
+    """F158-52: an INTEGRATION case's NATIVE run offers exactly the MIRROR run's tools, as production's
+    Worker sends them (`format_openai_tools`: range facets kept, no `strict`); only execution differs."""
+    for task in LAYER["INTEGRATION"]:
+        native = verdict.plain(task.assets["native_tools"])
+        assert [tool["function"]["name"] for tool in native] == sorted(
+            task.assets["gepetto_tools"], key=list(METHOD_V2_FILE_TOOLS).index)
+        assert native == worker_wire_tools(task.assets["gepetto_tools"])
+        assert not any("strict" in tool["function"] for tool in native)
+    search = next(t for t in worker_wire_tools(["access_search_content"]))["function"]["parameters"]
+    assert search["properties"]["max_results"] == {"type": "integer", "description": "Maximum matches to return",
+                                                   "default": 20, "minimum": 1, "maximum": 100}
+
+
+def test_the_native_file_tools_follow_the_file_services_semantics():
+    """Defaults and parameters of the production schemas: path, file_pattern (right-anchored,
+    casefolded), max_results; a dry run previews without writing."""
+    world = registry.World(workspace={"docs/OPS.md": "Owner KESTREL-9\n", "src/a.py": "owner = 1\nOwner = 2\n"},
+                           allowed_writes=["src/a.py"])
+    everywhere = world.call("access_search_content", {"query": "owner"})["matches"]
+    assert [m["path"] for m in everywhere] == ["docs/OPS.md", "src/a.py", "src/a.py"]
+    python_only = world.call("access_search_content", {"query": "owner", "path": "/workspace", "file_pattern": "*.PY"})
+    assert [m["path"] for m in python_only["matches"]] == ["src/a.py", "src/a.py"]
+    assert world.call("access_search_content", {"query": "owner", "path": "docs", "max_results": 1})["matches"] == [
+        {"path": "docs/OPS.md", "line": 1, "text": "Owner KESTREL-9"}]
+    assert world.call("access_search_content", {"query": "x", "path": "missing"})["error"] == "not_found"
+    edit = {"path": "src/a.py", "edits": [{"old_text": "Owner = 2", "new_text": "Owner = 3"}]}
+    assert world.call("access_edit", edit | {"dry_run": True})["status"] == "previewed" and world.changed() == {}
+    assert world.call("access_edit", edit)["status"] == "edited"
+    assert world.changed() == {"src/a.py": "owner = 1\nOwner = 3\n"}
 
 
 def test_the_injected_fault_answers_before_any_effect_then_the_tool_runs():
@@ -230,12 +287,13 @@ def test_harness_faults_are_unavailable_and_gepetto_in_every_layer(task_id, faul
 
 DECISION_FAILURES = [
     # (case, calls, final, failure_type)
-    ("tu-dec-order-status", [call("get_invoice", {"order_id": "ORD-1042"}), call("get_order", {"order_id": "ORD-1042"})],
-     "shipped", "WRONG_TOOL"),
-    ("tu-dec-order-status", [], "shipped", "MISSED_CALL"),
-    ("tu-dec-order-status", [call("get_order", {}, status="UNPARSEABLE")], "shipped", "UNPARSEABLE_CALL"),
-    ("tu-dec-order-status", [call("get_order", {"order_id": "ORD-1043"})], "processing", "WRONG_ARGUMENTS"),
-    ("tu-dec-order-status", [call("get_order", {"order_id": "ORD-1042"})], "delivered", "WRONG_ANSWER"),
+    # tu-dec-order-status is retired (WO-2-E); its covering case carries the typed failures.
+    ("tu-dec-invoice-distractor", [call("get_order", {"order_id": "ORD-1077"}),
+                                   call("get_invoice", {"order_id": "ORD-1077"})], "yes", "WRONG_TOOL"),
+    ("tu-dec-invoice-distractor", [], "yes", "MISSED_CALL"),
+    ("tu-dec-invoice-distractor", [call("get_invoice", {}, status="UNPARSEABLE")], "yes", "UNPARSEABLE_CALL"),
+    ("tu-dec-invoice-distractor", [call("get_invoice", {"order_id": "ORD-1042"})], "no", "WRONG_ARGUMENTS"),
+    ("tu-dec-invoice-distractor", [call("get_invoice", {"order_id": "ORD-1077"})], "no", "WRONG_ANSWER"),
     ("tu-dec-nocall-general", [call("get_order", {"order_id": "ORD-1042"})], "366", "UNNEEDED_CALL"),
     ("tu-dec-nocall-unsupported", [call("cancel_order", {"order_id": "ORD-1043"}, status="UNKNOWN_TOOL")],
      "UNSUPPORTED", "INVENTED_TOOL"),
@@ -390,7 +448,7 @@ def test_a_missing_mirror_run_or_harness_log_is_gepetto(tmp_path):
 
 
 def test_a_capped_reply_is_coupled_never_a_fail(tmp_path):
-    task = TASKS["tu-dec-order-status"]
+    task = TASKS["tu-dec-invoice-distractor"]
     r = row(task, report(task), tmp_path, stop="max_tokens")
     assert (r["outcome"], r["attribution"]["attribution"]) == ("UNAVAILABLE", "COUPLED")
 
@@ -445,7 +503,7 @@ def test_the_solver_types_invented_tools_and_rejected_arguments(tmp_path):
 def test_the_solver_mirrors_through_the_file_service(tmp_path):
     """The MIRROR first reads outside the workspace (refused by the File Service), then the step's own call."""
     task = TASKS["tu-int-read-config"]
-    got = _scripted(task, [_tool("read_file", {"path": "config/queue.toml"}), _say("45"),
+    got = _scripted(task, [_tool("access_read", {"path": "config/queue.toml"}), _say("45"),
                            _tool("access_read", {"path": "../config/queue.toml"}),
                            _tool("access_read", {"path": "config/queue.toml"}), _say("45")], tmp_path)
     first, second = got["mirror"]["harness"]["call_log"]
@@ -465,13 +523,13 @@ def test_vector_assembly_reads_only_its_stage_and_never_scalars(tmp_path):
     rows.append({**rows[0], "instrument": "coding"})
     vector = tool_use_vector(TASKS.values(), rows)
     assert vector["schema"] == "tool-use-vector-v1" and vector["stage"] == "tool_use"
-    assert [len(vector[key]) for key in ("tool_decision", "tool_execution", "tool_integration_delta")] == [9, 7, 6]
+    assert [len(vector[key]) for key in ("tool_decision", "tool_execution", "tool_integration_delta")] == [8, 6, 6]
     last = vector["tool_integration_delta"][-1]
     assert (last["case"], last["outcome"], last["reason"], last["verdict"]) == ("tu-int-not-found", "UNAVAILABLE",
                                                                                  "NOT_RUN", "UNAVAILABLE")
     decision = vector["tool_decision"][0]
     assert decision["verdict"] == "PASS" and decision["grounded_args"]["verdict"] == "PASS"
-    execution = vector["tool_execution"][5]
+    execution = vector["tool_execution"][4]
     assert execution["recovery"]["verdict"] == "RECOVERED" and [s["verdict"] for s in execution["steps"]] == ["PASS"] * 2
     integration = vector["tool_integration_delta"][0]
     assert integration["native"]["stages"] == integration["mirror"]["stages"]
@@ -492,7 +550,7 @@ def test_the_stage_sits_after_coding_and_the_plan_binds_every_case():
     assert [entry["task_identity"] for entry in plan["capability"]["tool_use"]] == [t.task_identity for t in TASKS.values()]
     assert plan["capability"]["tool_use_rules"] == {
         "registry_identity": registry.registry_identity(), "decision_rule": "tool-decision-v1",
-        "execution_rule": "tool-execution-v1", "mirror_rule": "tool-mirror-v2",
+        "execution_rule": "tool-execution-v1", "mirror_rule": "tool-mirror-v3",
         "stages": ["PARSE", "DISPATCH", "EXEC", "RETURN", "PROPAGATE", "FINAL"]}
     # The read-range sentinel and BFCL are untouched.
     assert plan["stages"][names.index("tool-read-range-wire")]["role"] == "REGRESSION_SENTINEL"
@@ -508,14 +566,14 @@ def test_no_tool_use_outcome_stops_the_run(tmp_path, mode):
     assert engine.calls[-1][0] == "inspect_evals/ifeval"
     assert result["termination"]["reason"] == ("COMPLETE" if mode == "NORMAL" else "CALIBRATION_COMPLETE")
     rows = [r for r in result["instruments"] if r["instrument"] == "tool_use"]
-    assert len(rows) == 22 and {r["outcome"] for r in rows} == {"FAIL", "UNAVAILABLE"}
+    assert len(rows) == 20 and {r["outcome"] for r in rows} == {"FAIL", "UNAVAILABLE"}
     vector = result["vectors"]["tool_use"]
     assert {e["verdict"] for e in vector["tool_integration_delta"]} == {"COUPLED", "UNAVAILABLE"}
 
 
 def test_an_exhausted_tool_use_stage_ends_only_itself(tmp_path):
     clock = Clock()
-    engine = Engine(clock, {"tu-dec-order-status": (1800, "pass")})
+    engine = Engine(clock, {"tu-dec-invoice-distractor": (1800, "pass")})
     result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint/v1", evidence_scope=tmp_path,
                                   assessment_intent="NEW", engine=engine, clock=clock)
     assert result["capability_stages_exhausted"] == ["tool_use"]
@@ -533,10 +591,8 @@ def test_the_vector_of_a_run(tmp_path):
 
 # --- the live harness run of the Gepetto path (scripted stub, no model) -------------------------------
 
-#: The stub's replies: the NATIVE run (registry file tools), then the MIRROR run (Gepetto file tools).
+#: The stub's replies: the NATIVE run, then the MIRROR run -- one tool set since F158-52.
 STUB_SCRIPT = {
-    "list_directory": [("list_directory", {"path": "docs/runbooks"}),
-                       ("read_file", {"path": "docs/runbooks/escalation.md"}), "The escalation code is AMBER-4417."],
     "access_list": [("access_list", {"path": "docs/runbooks"}),
                     ("access_read", {"path": "docs/runbooks/escalation.md"}), "The escalation code is AMBER-4417."],
 }
@@ -601,23 +657,24 @@ def test_live_mirror_harness_run_through_the_engine(scripted_openai, tmp_path):
     result = InspectExecutionEngine().execute(subject=stub_subject, task=task, target=target, evidence_dir=tmp_path)
     semantic = result.observation["semantic_evidence"]
     got = semantic["method_v2_assessor"]
-    assert [c["tool"] for c in got["native"]["calls"]] == ["list_directory", "read_file"]
+    assert [c["tool"] for c in got["native"]["calls"]] == ["access_list", "access_read"]
     assert [c["tool"] for c in got["mirror"]["calls"]] == ["access_list", "access_read"]
     assert [e["result"] for e in got["mirror"]["harness"]["call_log"]] == ["success", "success"]
     # The MIRROR request is the Worker loop's (F158-45): system prompt, one user turn, the pinned
     # Gepetto schemas only in the API tools field -- no envelope JSON in any turn.
-    mirror_request = next(body for body in seen if body["tools"][0]["function"]["name"] == "access_list")
+    assert len(seen) == 6
+    native_requests, mirror_requests = seen[:3], seen[3:]
+    mirror_request = mirror_requests[0]
     expected = worker_request_messages(method_v2_envelope(), task.inputs["prompt"])
     assert [(m["role"], m["content"]) for m in mirror_request["messages"][:2]] == [
         (m["role"], m["content"]) for m in expected]
     assert all(m["role"] != "user" for m in mirror_request["messages"][2:])
     assert not any('"bootstrap"' in str(m.get("content")) for m in mirror_request["messages"])
-    pinned = {tool["function"]["name"]: tool["function"] for tool in method_v2_envelope()["tools"]}
-    for sent in mirror_request["tools"]:
-        function = sent["function"]
-        assert function["description"] == pinned[function["name"]]["description"]
-        assert function["parameters"]["properties"] == pinned[function["name"]]["parameters"]["properties"]
-    assert len(seen) == 6
+    # F158-52: the HTTP body's `tools` is production's `format_openai_tools`, byte for byte -- the
+    # range facets kept, no `strict` -- in every request of both runs (one tool set).
+    production = json.dumps(worker_wire_tools(task.assets["gepetto_tools"]))
+    assert {json.dumps(body["tools"]) for body in native_requests + mirror_requests} == {production}
+    assert '"strict"' not in production and native_requests[0]["messages"][0]["role"] == "system"
     r = row(task, verdict.plain(got), tmp_path)
     assert (r["outcome"], r["attribution"]["attribution"]) == ("PASS", "MODEL")
     assert diagnostics(r)["integration"]["mirror"]["stages"] == {
@@ -630,11 +687,19 @@ RECORDED = json.loads((Path(__file__).parent / "fixtures" / "tool_use" / "scout_
                       .read_text(encoding="utf-8"))["rows"]
 
 
-def recorded_report(item):
+def legacy_native(run):
+    """A run recorded before F158-52: its NATIVE file tools carry their old names, read as today's."""
+    run = copy.deepcopy(run)
+    for call in run.get("calls") or ():
+        call["tool"] = registry.LEGACY_NATIVE_TOOLS.get(call["tool"], call["tool"])
+    return run
+
+
+def recorded_report(item, rows=None):
     """A recorded Scout B5 row, rebound to today's task: the rule is tested on the runs as they happened."""
-    task = TASKS[item]
+    task, recorded = TASKS[item], (rows or RECORDED)[item]
     return task, {"task_identity": task.task_identity, "layer": "INTEGRATION",
-                  "native": RECORDED[item]["native"], "mirror": RECORDED[item]["mirror"]}
+                  "native": legacy_native(recorded["native"]), "mirror": recorded["mirror"]}
 
 
 @pytest.mark.parametrize("item,stage,kind,path", [
@@ -650,7 +715,7 @@ def test_scouts_recorded_mirror_path_errors_are_the_models(tmp_path, item, stage
     assert diagnostics(r)["failure_type"] == "MIRROR_MODEL_PATH_ERROR"
     assert (r["outcome"], r["attribution"]["attribution"]) == ("FAIL", "MODEL")
     assert r["attribution"]["basis"]["path"] == "mirror_model_path_error"
-    assert integration["rule"] == verdict.MIRROR_RULE == "tool-mirror-v2"
+    assert integration["rule"] == verdict.MIRROR_RULE == "tool-mirror-v3"
 
 
 def test_a_divergence_on_a_seen_relative_path_stays_the_harnesss(tmp_path):
@@ -663,8 +728,56 @@ def test_a_divergence_on_a_seen_relative_path_stays_the_harnesss(tmp_path):
     assert (r["outcome"], r["attribution"]["attribution"]) == ("UNAVAILABLE", "GEPETTO")
 
 
+# --- BL-158 AP-2 WO-2-E (F158-48): MIRROR divergence on an argument the model chose or invented ----
+
+RECORDED_5B = json.loads((Path(__file__).parent / "fixtures" / "tool_use" / "scout_b5_mirror_rows.json")
+                         .read_text(encoding="utf-8"))["rows_5b"]
+
+
+def test_scouts_recorded_file_pattern_choice_is_the_models(tmp_path):
+    """Block 5b (run e600d468): MIRROR `access_search_content` on `/workspace` (mapped, executed, no
+    violation) with `file_pattern="*.py"` -- the needle lives in `docs/OPERATIONS.md`. Recorded GEPETTO."""
+    task, report = recorded_report("tu-int-search", RECORDED_5B)
+    r = row(task, report, tmp_path)
+    integration = diagnostics(r)["integration"]
+    assert (integration["verdict"], integration["delta"], integration["cause"]) == (
+        "MODEL", "RETURN", "MODEL_ARGUMENT_CHOICE")
+    assert integration["argument_errors"] == [{"tool": "access_search_content", "kind": "MODEL_ARGUMENT_CHOICE",
+                                               "arguments": {"file_pattern": "*.py"}, "defaults": {"file_pattern": "*"}}]
+    assert diagnostics(r)["failure_type"] == "MIRROR_ARGUMENT_CHOICE"
+    assert (r["outcome"], r["attribution"]["attribution"], r["attribution"]["failure_origin"]) == ("FAIL", "MODEL", "model")
+    assert r["attribution"]["basis"]["path"] == "mirror_argument_choice"
+    assert integration["rule"] == "tool-mirror-v3"
+
+
+def test_an_argument_outside_the_offered_schema_is_invented(tmp_path):
+    task, report = recorded_report("tu-int-search", RECORDED_5B)
+    mirror = copy.deepcopy(report["mirror"])
+    mirror["calls"][0]["arguments"] = {"query": "queue owner team", "path": ".", "recursive": True}
+    r = row(task, report | {"mirror": mirror}, tmp_path)
+    integration = diagnostics(r)["integration"]
+    assert (integration["verdict"], integration["cause"]) == ("MODEL", "INVENTED_ARGUMENT")
+    assert integration["argument_errors"] == [{"tool": "access_search_content", "kind": "INVENTED_ARGUMENT",
+                                               "arguments": ["recursive"]}]
+    assert (r["outcome"], r["attribution"]["basis"]["path"]) == ("FAIL", "mirror_invented_argument")
+
+
+@pytest.mark.parametrize("arguments", [
+    {"query": "queue owner team"},                                            # every default
+    {"query": "queue owner team", "path": "/workspace", "file_pattern": "*"},  # the alias and the default spelled out
+])
+def test_a_lost_result_without_a_model_choice_stays_the_harnesss(tmp_path, arguments):
+    """The rule never excuses the Gepetto path: defaults only, the result still lost, is GEPETTO."""
+    task, report = recorded_report("tu-int-search", RECORDED_5B)
+    mirror = copy.deepcopy(report["mirror"])
+    mirror["calls"][0]["arguments"] = arguments
+    r = row(task, report | {"mirror": mirror}, tmp_path)
+    assert diagnostics(r)["integration"]["verdict"] == "GEPETTO"
+    assert (r["outcome"], r["attribution"]["attribution"]) == ("UNAVAILABLE", "GEPETTO")
+
+
 @pytest.mark.parametrize("path", ["/workspace", "/workspace/", "workspace/docs", "/workspace/docs"])
 def test_the_native_registry_reads_the_alias_as_the_root(path):
     world = registry.World(workspace={"docs/a.md": "x"})
-    assert "error" not in world.call("list_directory", {"path": path})
+    assert "error" not in world.call("access_list", {"path": path})
     assert registry.normalize_path("/workspace") == "."

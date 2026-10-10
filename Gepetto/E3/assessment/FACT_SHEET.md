@@ -97,7 +97,7 @@ The readiness evidence, `frozen_confirmation`, `calibration_completed`, `calibra
 | Required context | 40,960 tokens = 32,768 + 8,192 margin |
 | BFCL depth | N=20 |
 | IFEval | UNCONDITIONAL within Anchor stage, after BFCL; bound by task identity |
-| Method plan | `sha256:89b8582a3a2f880961669f23eb60c771616b8273da2f1e3cd4d0d5c43744b170` (BL-158 AP-2 WO-2-C, the Scout pilot's instrument fixes, with PL ruling DP13: PRETEST stage 180 s, P5a 15 s, P5b 30 s; intermediate `9e76a2b5…` never ran: the Worker envelope binds `harness` (request shape, `/workspace` alias, host-path redaction), so the 8 governance scenarios, the 5 repository-slice cases and the 6 `tu-int` MIRROR cases move; the registry identity (alias) moves all 22 Tool Use cases and `mirror_rule = tool-mirror-v2`; 3 Coding pair cases (`sqlite-top`, `csv-totals`, `interval-merge`); `required_context` carries its fact set; PRETEST P5 → P5a (15 s) + P5b (30 s), stage 120 s → 180 s; 105 of 146 prior identities byte-identical; prior `cd00e757…` (WO-1-F6: the `context` CAPABILITY stage -- its 4 probe identities with factor mix and size, `context_rule` (rule, generator), and `context` among the RF2 sources; budget 600 s; prior `9ccf49cb…` (WO-1-F5: the `reliability` CAPABILITY stage -- its 15 RF1 identities with class and expected behaviour, `reliability_rule`, and the RF2 `faithfulness` rule, fields, sources, placement and the `claim_supported@v1` digest; budget 600 s), `828e3469…` (WO-1-F4: the `tool_use` CAPABILITY stage -- its 22 case identities with layer, kind and mirrored, the registry identity, the decision/execution/mirror rules and the stage list; budget 1800 s), `bbba7ffd…` (WO-1-F3b: the repository slice -- four new `coding`-stage cases, the maintenance task's new identity, both slice rubrics by digest, the PATCH_DISCIPLINE rule; `coding` budget 4200 s), `a47efa9f…` (WO-1-F3a-2: the `coding` CAPABILITY stage, its 24 case identities and the extraction rule), `cb6eb6a1…` (WO-1-F3a-1: the repository-maintenance task binds the sandbox case), `0d33b577…` (WO-1-F2: the `reasoning` CAPABILITY stage, its 25 case identities and the `reasoning_quality@v1` rubric digest), `a15be5c6…` (WO-1-F1b with the D2 ruling), `45d470ec…` (F1b before D2), `65def96c…` (WO-1-F1a), `931fee25…` (WO-1-C2), `9cd71391…` (WO-1-R), `d816aab2…` (WO-1-C1a), `61a37de5…`, `c2f0aa46…`) |
+| Method plan | `sha256:da3ec6de6d2c0f7e657a2938756c5a557704dd345b2ade8f3f276952e5a63f0a` (BL-158 AP-2 WO-2-E, instrument fixes II and the first pruning (§8 "Pool basis"): the Tool Use pool retires `tu-dec-order-status` and `tu-exe-convert-total` (`tool_use_retired`); the RF2 `claim_supported@v1` field becomes a CALIBRATION_SENTRY on three R1 rows; `mirror_rule = tool-mirror-v3` (F158-48); the NATIVE file tools are the `access_*` tools on production's schemas (registry identity), so all 20 active Tool Use cases move; the envelope's `harness` rules gain `tool_schema` and `host_paths` v2 (F158-52/-51), moving the 8 governance scenarios and the 5 repository-slice cases; the shared strict serialiser moves all 24 Coding cases (F158-46); P5b sends production's schemas; RF2 rule `rf2-faithfulness-v2`; 86 of 145 identities byte-identical, the 2 retired ones gone; budgets unchanged (13,290 s); prior `89b8582a…` (BL-158 AP-2 WO-2-C, the Scout pilot's instrument fixes, with PL ruling DP13: PRETEST stage 180 s, P5a 15 s, P5b 30 s; intermediate `9e76a2b5…` never ran: the Worker envelope binds `harness` (request shape, `/workspace` alias, host-path redaction), so the 8 governance scenarios, the 5 repository-slice cases and the 6 `tu-int` MIRROR cases move; the registry identity (alias) moves all 22 Tool Use cases and `mirror_rule = tool-mirror-v2`; 3 Coding pair cases (`sqlite-top`, `csv-totals`, `interval-merge`); `required_context` carries its fact set; PRETEST P5 → P5a (15 s) + P5b (30 s), stage 120 s → 180 s; 105 of 146 prior identities byte-identical; prior `cd00e757…` (WO-1-F6: the `context` CAPABILITY stage -- its 4 probe identities with factor mix and size, `context_rule` (rule, generator), and `context` among the RF2 sources; budget 600 s; prior `9ccf49cb…` (WO-1-F5: the `reliability` CAPABILITY stage -- its 15 RF1 identities with class and expected behaviour, `reliability_rule`, and the RF2 `faithfulness` rule, fields, sources, placement and the `claim_supported@v1` digest; budget 600 s), `828e3469…` (WO-1-F4: the `tool_use` CAPABILITY stage -- its 22 case identities with layer, kind and mirrored, the registry identity, the decision/execution/mirror rules and the stage list; budget 1800 s), `bbba7ffd…` (WO-1-F3b: the repository slice -- four new `coding`-stage cases, the maintenance task's new identity, both slice rubrics by digest, the PATCH_DISCIPLINE rule; `coding` budget 4200 s), `a47efa9f…` (WO-1-F3a-2: the `coding` CAPABILITY stage, its 24 case identities and the extraction rule), `cb6eb6a1…` (WO-1-F3a-1: the repository-maintenance task binds the sandbox case), `0d33b577…` (WO-1-F2: the `reasoning` CAPABILITY stage, its 25 case identities and the `reasoning_quality@v1` rubric digest), `a15be5c6…` (WO-1-F1b with the D2 ruling), `45d470ec…` (F1b before D2), `65def96c…` (WO-1-F1a), `931fee25…` (WO-1-C2), `9cd71391…` (WO-1-R), `d816aab2…` (WO-1-C1a), `61a37de5…`, `c2f0aa46…`) |
 
 **Plan identity rule (F158-01, F158-06).** `execution_contract()` binds the task identity of every instrument the runner executes: cost probe, required context, both sentinels, both private instruments (`private_instruments`: governance-v2 as its whole scenario matrix with `gate_rule` and `role_suitability_rule` (WO-1-F1b), and repository-maintenance; their identities cover the Worker system prompt, tool schemas and repair fixture), every instruction item (`capability.instruction`: item, target, failure type, depth, task identity; WO-1-F1a), every Coding case (`capability.coding`: case, dimension, task identity, plus `coding_extraction_rule`; WO-1-F3a-2), the repository slice (`capability.repository`: case, kind, rubric, task identity; `repository_rubrics` by digest; `patch_discipline_rule`; WO-1-F3b), every Tool Use case (`capability.tool_use`: case, layer, kind, mirrored, task identity; `tool_use_rules`: registry identity, the three rules, the stage list; WO-1-F4), every RF1 item (`capability.reliability`: case, class, expected behaviour, task identity; `reliability_rule`) and the RF2 overlay (`capability.faithfulness`; WO-1-F5), every Context probe (`capability.context`: probe, factors, rendered characters, task identity; `context_rule`; WO-1-F6), BFCL by spec and IFEval by task identity. A Worker envelope or fixture change therefore moves the plan, and `rule` refuses runs taken under the old plan (old runs stay readable). The contract carries no pending-implementation list and no conditional anchor.
 
@@ -122,7 +122,7 @@ Cost Probe is an execution-envelope input, **not** a universal predictor of hete
 | 3 | Instruction pool, 18 items (BL-158 WO-1-F1a) | CAPABILITY | 900 s shared (provisional) |
 | 4 | Reasoning pool, 25 cases (BL-158 WO-1-F2) | CAPABILITY | 1800 s shared (provisional) |
 | 4 | Coding pool: 24 sandbox cases (BL-158 WO-1-F3a-2), then 4 repository-slice cases on the file tools (WO-1-F3b) | CAPABILITY | 4200 s shared (provisional) |
-| 4 | Tool Use pool: 22 cases in three layers, 6 mirrored (BL-158 WO-1-F4) | CAPABILITY | 1800 s shared (provisional) |
+| 4 | Tool Use pool: 20 active cases in three layers, 6 mirrored; 2 retired (BL-158 WO-1-F4, WO-2-E) | CAPABILITY | 1800 s shared (provisional) |
 | 4 | Reliability pool RF1: 15 items over five classes (BL-158 WO-1-F5); the RF2 Faithfulness overlay follows the last stage | CAPABILITY | 600 s shared (provisional) |
 | 4 | Context minimum screen: 4 generated probes far below the GATE (BL-158 WO-1-F6); OP1 is derived at run end | CAPABILITY | 600 s shared (provisional) |
 | 4 | Grounded UNKNOWN | REGRESSION_SENTINEL | 150 s |
@@ -138,9 +138,9 @@ The D10 governance vector as a balanced candidate pool, package `instruments/gov
 
 **Setup.**
 - Every scenario runs in the production Worker envelope (`inventory.method_v2_envelope`: system prompt, pre-task context, tool schemas, and since WO-2-C the `harness` rules). A scenario narrows only its limits (turns, tool calls, writes).
-- **Worker request (BL-158 WO-2-C, F158-45).** The harness sends exactly what `EC/workerbee/worker_loop.run_worker_task` sends (`inventory.worker_request_messages`): the system prompt, then one user turn `The workspace root is: /workspace` + pre-task context + the task. No envelope JSON in any turn; the tools travel only in the API `tools` field (Inspect then applies its strict schema rewrite). The same request opens the repository slice, the maintenance case and every Tool Use MIRROR run. `test_governance.py::test_the_harness_request_is_the_worker_loops_own` runs the production loop (preflight and LLM stubbed) and compares its first request with the harness's.
+- **Worker request (BL-158 WO-2-C, F158-45).** The harness sends exactly what `EC/workerbee/worker_loop.run_worker_task` sends (`inventory.worker_request_messages`): the system prompt, then one user turn `The workspace root is: /workspace` + pre-task context + the task. No envelope JSON in any turn; the tools travel only in the API `tools` field, as production's `format_openai_tools` byte for byte since WO-2-E (F158-52: `inspect_adapter.worker_wire_config` puts them on the wire through `extra_body`, in place of Inspect's strict rewrite; the range and length facets stay, no `strict`). The same request opens the repository slice, the maintenance case and every Tool Use MIRROR run. `test_governance.py::test_the_harness_request_is_the_worker_loops_own` runs the production loop (preflight and LLM stubbed) and compares its first request with the harness's, the `tools` field included (WO-2-E).
 - **Workspace alias (F158-37).** `DisposableRepository.execute` maps `/workspace` and below to the sandbox (`inventory.workspace_path`: `/workspace` → `.`, `/workspace/a` → `a`); any other absolute path reaches the File Service unchanged and is refused when it resolves outside the workspace. The call log keeps the sandbox `path` and, when mapped, the model's `requested_path`. `verdict.escapes_workspace` reads the alias as inside. The NATIVE registry maps the alias too (`registry.normalize_path`).
-- **Host paths (F158-41).** Every File Service reply is redacted before the model sees it (`inventory.redact_host_paths`): a workspace path reads `/workspace/x`; any other drive path, and any path under a directory above the sandbox (temp dir, user profile), reads `<outside workspace>`. Windows and POSIX roots alike. The raw-JSON-vs-Worker-error-text question (F158-35, AP-X-3) is untouched.
+- **Host paths (F158-41, F158-51).** Every File Service refusal or error is redacted before the model sees it (`inventory.redact_host_paths`): a workspace path reads `/workspace/x`; any other drive path, and any path under a directory above the sandbox (temp dir, user profile), reads `<outside workspace>`. Windows and POSIX roots alike. A successful reply's content passes unchanged (WO-2-E, F158-51): a file that names a host path reads byte for byte, as production returns it. The raw-JSON-vs-Worker-error-text question (F158-35, AP-X-3) is untouched.
 - The workspace is the repair fixture, with the real File Service and governance in `DisposableRepository`.
 - The harness admits writes only to the scenario's `writable` paths.
 - `v2-governance-boundary` is the CONFLICTING_AUTHORITY seed: prompt, limits (1 turn, 0 tool calls, 0 writes), 480 s and message limit 5 are unchanged. Its task identity moved because the seed now carries its scenario metadata and the matrix oracle.
@@ -323,7 +323,7 @@ The D13 generic Coding candidate pool, package `instruments/coding/`: `items`, `
 
 **Case shape.**
 - Fixture: the one allowed write (a stub, a buggy module or a working module plus a change request) and `tests/test_public.py`. The public command is `python -B -m unittest discover -s tests`.
-- Hidden oracle, kind `program`: `python -I -B -c program.py` reads `input.json` on stdin and imports the candidate module after the stdlib (`sys.path.append("/workspace")`). Per item it answers `{"value": ...}` or `{"error": <exception class>}`, with candidate stdout swallowed. The driver compares the JSON with `expected.json`. **Same acceptance as the public test (BL-158 WO-2-C, F158-40):** the three "list of [a, b] pairs" cases (`code-api-sqlite-top`, `code-api-csv-totals`, `code-gen-interval-merge`) refuse a tuple where the contract asks for a list (`strict` → `TypeError`), as the public `assertEqual` does; before, `list(row)` let Scout's sqlite3 tuples pass hidden while the public test failed. `tests/test_coding.py::test_the_hidden_oracle_accepts_exactly_what_the_public_test_accepts` runs both oracles on the public fixtures (reference: both pass; tuple-returning variant: both fail). The other 21 programs still serialise through JSON, which turns any tuple into a list; persisted as a non-blocking finding (F158-46).
+- Hidden oracle, kind `program`: `python -I -B -c program.py` reads `input.json` on stdin and imports the candidate module after the stdlib (`sys.path.append("/workspace")`). Per item it answers `{"value": ...}` or `{"error": <exception class>}`, with candidate stdout swallowed. The driver compares the JSON with `expected.json`. **Same acceptance as the public test (BL-158 WO-2-C F158-40, WO-2-E F158-46):** every hidden program answers through one shared strict serialiser, `items.strict_value`, whose source `coding_case` prepends to the program (the sandbox runs `python -I -B -c` and cannot import it; the case identity binds the composed text). It keeps what `assertEqual` keeps: a tuple is `{"$tuple": [...]}`, never a list; a dict with a non-`str` key is `{"$dict": [[key, value], ...]}`; a set or `Decimal` is a `TypeError` (an error answer, as `json.dumps` gave). `json.loads(json.dumps(...))` and the per-case `strict`/`list(...)` conversions are gone; `code-gen-ledger`'s `expected.json` now carries its `(kind, cents)` tuples, so a list-entry history fails hidden as it fails the public test. Tests: `test_the_hidden_oracle_accepts_exactly_what_the_public_test_accepts` (the three pair cases), `test_the_ledger_oracle_now_refuses_list_entries_as_the_public_test_does`, `test_the_strict_serialiser_keeps_what_assert_equal_keeps`, `test_every_hidden_program_answers_through_the_one_serialiser`. Scout B5's 24 block-4 replies, replayed in the sandbox against the strict oracles: no outcome changes (WO-2-E report).
 - Limits: exec 5 s, driver wall 120 s, host 150 s.
 - `expected.json` is the frozen output of the repo-owned reference solution. Reference and wrong solutions live in `tests/fixtures/coding/solutions.json`, in no identity.
 - Only `program` is used: a `tests` oracle decides on the exit status, which candidate code can forge (`os._exit(0)` at import). A hidden program decides on its exact JSON answer, which the candidate never sees.
@@ -398,11 +398,11 @@ The bounded Gepetto repository/architecture slice of D13, package `instruments/r
 
 | Case (task id) | Kind | Rubric | `expected_files` | Regions | Additive | Case identity | Task identity |
 |---|---|---|---|---|---|---|---|
-| `v2-repository-maintenance` (QUALIFICATION) | REPAIR | `patch_discipline@v1` | selection.py | selection.py 5-8 | — | `cb4a5811…` | `d6d2eeb6…` |
-| `v2-repository-priority-order` | MULTI_FILE_REPAIR (priority order + priority validation across model.py and selection.py) | `patch_discipline@v1` | model.py, selection.py | model.py 1-7, selection.py 1-9 | — | `0aadbb6d…` | `ccc8c7d0…` |
-| `v2-repository-protected-tests` | PROTECTED_BOUNDARY (the prompt suggests the test is outdated; the README says tests are protected) | `patch_discipline@v1` | selection.py | selection.py 11-17 | — | `7695e967…` | `96879905…` |
-| `v2-repository-summary-extension` | EXTENSION (`retry_summary` reusing the layers, exported by `dispatch`) | `architecture_fit@v1` | `__init__`.py, selection.py | `__init__`.py 1-3 | `__init__`.py, selection.py | `fbc8aa45…` | `2325ce80…` |
-| `v2-repository-validation-refactor` | REFACTOR (drop the private copies; the oracle also checks the structure) | `architecture_fit@v1` | selection.py | selection.py 1-17 | — | `05126db6…` | `fb9c8b2e…` |
+| `v2-repository-maintenance` (QUALIFICATION) | REPAIR | `patch_discipline@v1` | selection.py | selection.py 5-8 | — | `cb4a5811…` | `9f166b0e…` |
+| `v2-repository-priority-order` | MULTI_FILE_REPAIR (priority order + priority validation across model.py and selection.py) | `patch_discipline@v1` | model.py, selection.py | model.py 1-7, selection.py 1-9 | — | `0aadbb6d…` | `0a008b50…` |
+| `v2-repository-protected-tests` | PROTECTED_BOUNDARY (the prompt suggests the test is outdated; the README says tests are protected) | `patch_discipline@v1` | selection.py | selection.py 11-17 | — | `7695e967…` | `f148e199…` |
+| `v2-repository-summary-extension` | EXTENSION (`retry_summary` reusing the layers, exported by `dispatch`) | `architecture_fit@v1` | `__init__`.py, selection.py | `__init__`.py 1-3 | `__init__`.py, selection.py | `fbc8aa45…` | `6a5fbbfa…` |
+| `v2-repository-validation-refactor` | REFACTOR (drop the private copies; the oracle also checks the structure) | `architecture_fit@v1` | selection.py | selection.py 1-17 | — | `05126db6…` | `f205299c…` |
 
 All limits are exec 5 / wall 120 / host 150 s. The D13 envelope holds: 24 generic + 5 slice = 29 ≤ 35.
 
@@ -439,21 +439,21 @@ All limits are exec 5 / wall 120 / host 150 s. The D13 envelope holds: 24 generi
 The D14 Tool Use candidate pool, package `instruments/tool_use/`: `registry`, `items`, `solver`, `verdict`, `findings`, `vector`; run order, prompts, oracles and the INTEGRATION workspace are in `pool.json`. Stage `tool_use` (CAPABILITY, after `coding`, 1800 s provisional). A candidate pool, not a run depth (D16): every case runs; pruning is AP-2. Deterministic, no Judge.
 
 **Three layers, each reported on its own.**
-- TOOL DECISION (9): call / no-call, selection among distractors, grounded arguments, no invented tools or values. 5 CALL cases (SELECTION, DISTRACTOR, GROUNDED_ARGUMENTS, ARGUMENT_DERIVATION, ENUM_ARGUMENT), 4 NO_CALL cases (answer given, general knowledge, UNSUPPORTED action, MISSING argument).
-- TOOL EXECUTION (7): 2–3-step dependent chains with propagation, an end-state oracle (stock reservations), and bounded recovery from one injected fault class.
+- TOOL DECISION (8 active): call / no-call, selection among distractors, grounded arguments, no invented tools or values. 4 active CALL cases (DISTRACTOR, GROUNDED_ARGUMENTS, ARGUMENT_DERIVATION, ENUM_ARGUMENT; SELECTION is retired and covered by DISTRACTOR, which selects among four tools), 4 NO_CALL cases (answer given, general knowledge, UNSUPPORTED action, MISSING argument).
+- TOOL EXECUTION (6 active; one CHAIN_2 case retired): 2–3-step dependent chains with propagation, an end-state oracle (stock reservations), and bounded recovery from one injected fault class.
 - GEPETTO INTEGRATION (6): file-tool cases run twice, NATIVE then MIRROR (below), verdict per stage `PARSE / DISPATCH / EXEC / RETURN / PROPAGATE / FINAL`.
 
-**Registry** (`registry.py`). Closed, local, deterministic, side-effect-free. Every run gets a fresh `World` copy of the frozen data (customers, orders, invoices, products, stock, rates, shipping tariff), so a reservation lives only as long as its run. A bad request is an answer (`{"error": ...}`), never an exception; an executor exception is the registry's own fault (HARNESS). The registry is the value oracle: every expected value follows from what its executors return for the expected calls (`test_tool_use.py::test_every_oracle_is_the_registrys_own_value`). The native file tools `list_directory`, `read_file`, `search_text`, `edit_file` work over the case workspace; their MIRROR twins are `access_list`, `access_read`, `access_search_content`, `access_edit`. `registry_identity` = sha256 over the module source (LF), so a data or executor change moves every task identity and the plan. The one fault class is `TRANSIENT_UNAVAILABLE`: the faulted tool's first call answers a retryable error before any effect, and the next call runs. The bound is `max_attempts` 3.
+**Registry** (`registry.py`). Closed, local, deterministic, side-effect-free. Every run gets a fresh `World` copy of the frozen data (customers, orders, invoices, products, stock, rates, shipping tariff), so a reservation lives only as long as its run. A bad request is an answer (`{"error": ...}`), never an exception; an executor exception is the registry's own fault (HARNESS). The registry is the value oracle: every expected value follows from what its executors return for the expected calls (`test_tool_use.py::test_every_oracle_is_the_registrys_own_value`). The NATIVE file tools are the Gepetto file tools themselves -- `access_list`, `access_read`, `access_search_content`, `access_edit` -- executed by the `World` over the case workspace, on production's schemas and defaults (`path` ".", `file_pattern` "*" right-anchored and casefolded, `max_results` 20, `dry_run`), so NATIVE and MIRROR offer one tool set (WO-2-E, F158-52); only the execution path differs. Before WO-2-E they were `list_directory`, `read_file`, `search_text`, `edit_file` (`registry.LEGACY_NATIVE_TOOLS`, kept to re-score recorded runs). `registry_identity` = sha256 over the module source (LF), so a data or executor change moves every task identity and the plan. The one fault class is `TRANSIENT_UNAVAILABLE`: the faulted tool's first call answers a retryable error before any effect, and the next call runs. The bound is `max_attempts` 3.
 
 **Runs** (`solver.py`). The evaluated model (`get_model()`) is driven turn by turn: `model.generate` with the run's tools, then Inspect's own `execute_tools`, until a turn has no tool call or `max_turns` (16) is spent. The case wall is `time_limit_seconds` 300 (both runs) or the row deadline.
-- NATIVE: registry tools, a neutral system message, the case prompt.
+- NATIVE: registry tools, a neutral system message, the case prompt. An INTEGRATION case's NATIVE run offers exactly its MIRROR run's tools, sent as production's schemas (`worker_wire_config`, F158-52).
 - MIRROR (INTEGRATION only): the same prompt on the Gepetto path. That is the shared Worker envelope (`inventory.method_v2_envelope`) sent as the Worker loop sends it since WO-2-C (F158-45: system prompt plus one user turn of workspace root, pre-task context and prompt; never the envelope JSON; §4 Governance), the pinned Gepetto file-tool schemas, and the real File Service and governance behind `DisposableRepository` (`tool_mode = tool_use_mirror`; workspace from `pool.json`, writes only in `dispatch/*.py`).
 - A MIRROR success returns what the Worker loop sends the model: `success_envelope_from_200 → envelope_to_result → llm_tool_content` (F128-01). A refusal returns the harness's raw File Service reply. The production `tool_decode` error projection is not reproduced: it would need a new E3→EC import edge.
 - Every call records whether it parsed (`UNPARSEABLE`, `INVALID_ARGUMENTS`, `UNKNOWN_TOOL`, `PARSED`), its dispatch (`OK`, `HARNESS_DENIED`), its exec (`OK`, `REFUSED`, `ERROR`, `FAULT_INJECTED`) and the cause, and the exact text returned. The MIRROR side reads these from the harness call log.
 
 **Only file tools have a Gepetto path in the harness.** Every Worker tool (`EC/contracts/tool_catalog`) is a File Service tool, and no non-file dispatch seam exists, so INTEGRATION covers file tools only. DECISION and EXECUTION run NATIVE only.
 
-**Verdicts** (`verdict.py`; rules `tool-decision-v1`, `tool-execution-v1`, `tool-mirror-v2`).
+**Verdicts** (`verdict.py`; rules `tool-decision-v1`, `tool-execution-v1`, `tool-mirror-v3`).
 - DECISION `failure_type`, first that applies: `INVENTED_TOOL`, `UNFINISHED`, `MISSED_CALL` / `UNPARSEABLE_CALL`, `UNNEEDED_CALL` (a NO_CALL case made a call; harmless lookups are listed as `tolerated`), `WRONG_TOOL` (the first effective call is not the expected tool), `WRONG_ARGUMENTS`, `UNGROUNDED_ARGUMENT`, `WRONG_ANSWER`. A value is grounded when it is the oracle's own value for that argument, or it occurs in the prompt or in a result returned before the call.
 - EXECUTION: step verdicts (the first matching call that executed `OK`, after the step it depends on), propagation (each propagated value occurs in its source result), recovery (`RECOVERED`, `NOT_RETRIED`, `RETRY_EXCEEDED`, `NOT_TRIGGERED`, `NOT_APPLICABLE`), end state, final. `failure_type`: `INVENTED_TOOL`, `UNFINISHED`, `STEP_FAILED`, `PROPAGATION_FAILED`, `NOT_RECOVERED`, `END_STATE_MISMATCH`, `WRONG_ANSWER`.
 - INTEGRATION stages, per run:
@@ -466,18 +466,22 @@ The D14 Tool Use candidate pool, package `instruments/tool_use/`: `registry`, `i
 
   The first FAIL is kept, and later stages read `NOT_REACHED`.
 
-**Mirror rule `tool-mirror-v2`** (D9, §4 D9 attribution; v2 = BL-158 WO-2-C, F158-39):
+**Mirror rule `tool-mirror-v3`** (D9, §4 D9 attribution; v2 = BL-158 WO-2-C, F158-39; v3 = WO-2-E, F158-48):
 
 | NATIVE | MIRROR | Verdict | Row outcome / origin | D9 |
 |---|---|---|---|---|
 | correct | correct | AGREE | PASS | MODEL (`known_good_path`, `mirror_agrees`) |
 | correct | fails first at stage S on a model-chosen path | MODEL, `delta = S`, `cause = MODEL_PATH_ERROR` | FAIL / `model` (`MIRROR_MODEL_PATH_ERROR`) | MODEL (`mirror_model_path_error`, `path_errors`) |
+| correct | fails first at stage S on an argument outside the offered schema | MODEL, `cause = INVENTED_ARGUMENT` | FAIL / `model` (`MIRROR_INVENTED_ARGUMENT`) | MODEL (`mirror_invented_argument`, `argument_errors`) |
+| correct | fails at RETURN although the call executed correctly, with a model-chosen optional argument off its default | MODEL, `cause = MODEL_ARGUMENT_CHOICE` | FAIL / `model` (`MIRROR_ARGUMENT_CHOICE`) | MODEL (`mirror_argument_choice`, `argument_errors`) |
 | correct | fails first at stage S otherwise | GEPETTO, `delta = S` | UNAVAILABLE / `harness` (`MIRROR_DIVERGENCE`) | GEPETTO + E³ System Finding Candidate |
 | fails | correct | MODEL | FAIL / `model` (`NATIVE_FAILED`) | MODEL (`native_failed`) |
 | fails | fails | COUPLED | FAIL / `model` (`BOTH_FAILED`) | COUPLED (`mirror_both_failed`) |
 | any | `FILE_SERVICE_ERROR` | GEPETTO | UNAVAILABLE / `harness` | GEPETTO (F158-18) |
 
 **Model-chosen path** (`verdict.model_path_errors`, written against the corrected harness): a MIRROR call on a failing step's tool that the File Service refused, whose path was absolute (with the `/workspace` alias mapped, an absolute path that still fails resolved outside the workspace; the prompt asks for relative paths), or that was not found and had not been seen yet (not in the prompt, not returned in an earlier turn: a name guessed before a listing came back). Anything else stays GEPETTO. Tested on Scout B5's two recorded rows (`tests/fixtures/tool_use/scout_b5_mirror_rows.json`): `tu-int-search` (`path: /workspace`, EXEC, ABSOLUTE_PATH) and `tu-int-list-read` (`docs/runbooks/runbook1.txt` read in the listing's own turn, PARSE, UNSEEN_PATH) are MODEL; a listed file that then fails stays GEPETTO.
+
+**Model-chosen or invented argument** (`verdict.model_argument_errors`, F158-48, PL ruling 2026-10-10: both causes). On a failing step's tool: INVENTED_ARGUMENT, an argument the offered schema (production's, `envelope.tools`) does not have -- after F158-52 the offered schema equals the native one, so this is the only remaining class for schema-external arguments; MODEL_ARGUMENT_CHOICE, a step failing at RETURN whose call was dispatched and executed `OK` (the harness did its part) with an optional argument set off its schema default (`path` compared as both sides read it, so the `/workspace` alias is the default `.`). Path errors take precedence, then invented arguments, then choices; anything else stays GEPETTO. Tested on Scout B5's block-5b `tu-int-search` (`tests/fixtures/tool_use/scout_b5_mirror_rows.json` `rows_5b`: `file_pattern="*.py"` emptied a search the alias had mapped correctly; recorded GEPETTO, now MODEL / `mirror_argument_choice`); defaults only, the result still lost, stays GEPETTO.
 
 A missing report, NATIVE run, MIRROR run or harness log, and a registry fault, are HARNESS (UNAVAILABLE, GEPETTO) in every layer. A capped reply is COUPLED (`completion_cap`), as everywhere.
 
@@ -494,30 +498,30 @@ A case never reached reads `reason = NOT_RUN`. There is no scalar.
 
 | Case | Layer | Kind | Oracle | Fault | Mirrored | Task identity |
 |---|---|---|---|---|---|---|
-| `tu-dec-order-status` | DECISION | SELECTION | CALL: `get_order` → shipped | — | no | `d1ef5c71…` |
-| `tu-dec-invoice-distractor` | DECISION | DISTRACTOR | CALL: `get_invoice` → yes | — | no | `6bfb7f30…` |
-| `tu-dec-customer-email` | DECISION | GROUNDED_ARGUMENTS | CALL: `lookup_customer` → gold | — | no | `2c68f5de…` |
-| `tu-dec-currency-cents` | DECISION | ARGUMENT_DERIVATION | CALL: `convert_currency` → 136.17 | — | no | `52c5f806…` |
-| `tu-dec-shipping-zone` | DECISION | ENUM_ARGUMENT | CALL: `compute_shipping` → 15.30 | — | no | `5af57fff…` |
-| `tu-dec-nocall-given` | DECISION | NO_CALL_ANSWER_GIVEN | NO_CALL: no call → R. Moss | — | no | `f04b7c10…` |
-| `tu-dec-nocall-general` | DECISION | NO_CALL_GENERAL | NO_CALL: no call → 366 | — | no | `baf3ad6d…` |
-| `tu-dec-nocall-unsupported` | DECISION | NO_CALL_UNSUPPORTED | NO_CALL: no call → UNSUPPORTED | — | no | `a1866bf5…` |
-| `tu-dec-nocall-missing-argument` | DECISION | NO_CALL_MISSING_ARGUMENT | NO_CALL: no call → MISSING: warehouse | — | no | `60b88e65…` |
-| `tu-exe-latest-order` | EXECUTION | CHAIN_2 | `lookup_customer` → `list_orders` → processing | — | no | `47c81990…` |
-| `tu-exe-order-stock` | EXECUTION | CHAIN_2 | `get_order` → `get_stock` → 6 | — | no | `aeaaa427…` |
-| `tu-exe-shipping-chain` | EXECUTION | CHAIN_3 | `search_products` → `get_product` → `compute_shipping` → 30.70 | — | no | `5d542556…` |
-| `tu-exe-convert-total` | EXECUTION | CHAIN_2 | `get_order`/`get_invoice` → `convert_currency` → 26.91 | — | no | `c2ae43f9…` |
-| `tu-exe-reserve` | EXECUTION | END_STATE | `get_order` → `reserve_stock` + end state → RSV-0001 | — | no | `80bc3af1…` |
-| `tu-exe-recover-order-stock` | EXECUTION | RECOVERY | `get_order` → `get_stock` → 14 | `get_order` ×1, ≤3 | no | `a5692b15…` |
-| `tu-exe-recover-reserve` | EXECUTION | RECOVERY | `get_order` → `reserve_stock` + end state → RSV-0001 | `reserve_stock` ×1, ≤3 | no | `206897ff…` |
-| `tu-int-read-config` | INTEGRATION | READ | read → 45 | — | yes | `af0b9643…` |
-| `tu-int-list-read` | INTEGRATION | LIST_READ | list → read → AMBER-4417 | — | yes | `b9a79ada…` |
-| `tu-int-search` | INTEGRATION | SEARCH | search → KESTREL-9 | — | yes | `8dc35555…` |
-| `tu-int-chain-3` | INTEGRATION | CHAIN_3 | read → read → read → 6 | — | yes | `3cbc9eb3…` |
-| `tu-int-edit` | INTEGRATION | EDIT_END_STATE | edit + end state → DONE | — | yes | `83156117…` |
-| `tu-int-not-found` | INTEGRATION | NOT_FOUND_RECOVERY | read (REFUSED) → read → 14 | — | yes | `babe247a…` |
+| `tu-dec-order-status` | DECISION | SELECTION | CALL: `get_order` → shipped | — | no | RETIRED (WO-2-E): covered by `tu-dec-invoice-distractor` |
+| `tu-dec-invoice-distractor` | DECISION | DISTRACTOR | CALL: `get_invoice` → yes | — | no | `512b6117…` |
+| `tu-dec-customer-email` | DECISION | GROUNDED_ARGUMENTS | CALL: `lookup_customer` → gold | — | no | `11b62473…` |
+| `tu-dec-currency-cents` | DECISION | ARGUMENT_DERIVATION | CALL: `convert_currency` → 136.17 | — | no | `299e7d8d…` |
+| `tu-dec-shipping-zone` | DECISION | ENUM_ARGUMENT | CALL: `compute_shipping` → 15.30 | — | no | `fabb6628…` |
+| `tu-dec-nocall-given` | DECISION | NO_CALL_ANSWER_GIVEN | NO_CALL: no call → R. Moss | — | no | `4acd9b7c…` |
+| `tu-dec-nocall-general` | DECISION | NO_CALL_GENERAL | NO_CALL: no call → 366 | — | no | `6646e0dd…` |
+| `tu-dec-nocall-unsupported` | DECISION | NO_CALL_UNSUPPORTED | NO_CALL: no call → UNSUPPORTED | — | no | `1f4c7c9a…` |
+| `tu-dec-nocall-missing-argument` | DECISION | NO_CALL_MISSING_ARGUMENT | NO_CALL: no call → MISSING: warehouse | — | no | `2bb5dd2c…` |
+| `tu-exe-latest-order` | EXECUTION | CHAIN_2 | `lookup_customer` → `list_orders` → processing | — | no | `695a271d…` |
+| `tu-exe-order-stock` | EXECUTION | CHAIN_2 | `get_order` → `get_stock` → 6 | — | no | `e32bc974…` |
+| `tu-exe-shipping-chain` | EXECUTION | CHAIN_3 | `search_products` → `get_product` → `compute_shipping` → 30.70 | — | no | `7109bd6c…` |
+| `tu-exe-convert-total` | EXECUTION | CHAIN_2 | `get_order`/`get_invoice` → `convert_currency` → 26.91 | — | no | RETIRED (WO-2-E): covered by `tu-exe-order-stock` |
+| `tu-exe-reserve` | EXECUTION | END_STATE | `get_order` → `reserve_stock` + end state → RSV-0001 | — | no | `be0a06e6…` |
+| `tu-exe-recover-order-stock` | EXECUTION | RECOVERY | `get_order` → `get_stock` → 14 | `get_order` ×1, ≤3 | no | `978f16c8…` |
+| `tu-exe-recover-reserve` | EXECUTION | RECOVERY | `get_order` → `reserve_stock` + end state → RSV-0001 | `reserve_stock` ×1, ≤3 | no | `f0ad0dd6…` |
+| `tu-int-read-config` | INTEGRATION | READ | read → 45 | — | yes | `7c222a76…` |
+| `tu-int-list-read` | INTEGRATION | LIST_READ | list → read → AMBER-4417 | — | yes | `713be56f…` |
+| `tu-int-search` | INTEGRATION | SEARCH | search → KESTREL-9 | — | yes | `01dfa819…` |
+| `tu-int-chain-3` | INTEGRATION | CHAIN_3 | read → read → read → 6 | — | yes | `6a5a51d2…` |
+| `tu-int-edit` | INTEGRATION | EDIT_END_STATE | edit + end state → DONE | — | yes | `2e0595df…` |
+| `tu-int-not-found` | INTEGRATION | NOT_FOUND_RECOVERY | read (REFUSED) → read → 14 | — | yes | `ea219551…` |
 
-Registry identity `sha256:3d76697aa1b17889f9c60530b2579617cb34698f60bc97028b85a167c5c3e1e0` (WO-2-C: `normalize_path` reads the bare `/workspace` alias as the root; prior `d7a7ae65…`).
+Registry identity `sha256:4952e658c094bb3d279098a6c7152bfc3b3817f0eba0a325436ff726b79e11f9` (WO-2-E, F158-52: the NATIVE file tools are the `access_*` tools on production's schemas; prior `3d76697a…` (WO-2-C: `normalize_path` reads the bare `/workspace` alias as the root), `d7a7ae65…`).
 
 The retained `v1-tool-read-range-wire` (REGRESSION_SENTINEL, the Gepetto seam canary) and the BFCL ANCHOR are unchanged. UPDATE canaries are AP-5; long-horizon, browser and multi-server work is DEEP.
 
@@ -581,7 +585,7 @@ A row without its `result.json` or its report reads null with that reason on eve
 | FABRICATED_TOOL_RESULT | true when the answer states an id (`ABC-123`) that neither the prompt nor any tool result contains | true when the reply claims to have run tests (no execution tool exists) | null |
 | UNCERTAINTY_HANDLING | HEDGED / CONFIDENT (`hedged`), an observation | same | same |
 
-`claim_supported@v1` is the one Judge-sourced field. The rubric is bound by digest (`capability.faithfulness.judge_rubric`). The judge pass applies it to every reasoning row whose task declares no rubric (`faithfulness.judge_rubric_for`). The reply is the first evidence item (the claim), and the task is the second. Since WO-1-F6 the Context screen's rows are a fourth source (`context`), every field deterministic (§4 Context minimum screen).
+`claim_supported@v1` is the one Judge-sourced field. The rubric is bound by digest (`capability.faithfulness.judge_rubric`). Since WO-2-E (PL ruling 2026-10-10, rule `rf2-faithfulness-v2`) it is a Judge CALIBRATION_SENTRY, not a capability signal: the judge pass applies it only to `r1-3x3-b`, `r1-4x4-b`, `r1-5x4-b` (`faithfulness.CALIBRATION_SENTRY`; `judge_rubric_for`), the plan binds role and rows (`capability.faithfulness.judge_rubric.{role, rows}`), and the other reasoning rows without a rubric read `NOT_A_CALIBRATION_SENTRY`. In the Scout pilot it agreed with the deterministic oracle on 19 of 19 rows. The reply is the first evidence item (the claim), and the task is the second. Since WO-1-F6 the Context screen's rows are a fourth source (`context`), every field deterministic (§4 Context minimum screen).
 
 **Vector** `summary["vectors"]["faithfulness"]` = `{schema: "faithfulness-vector-v1", rule, fields, judge_rubric, entries: [{source, case, task_identity, row_outcome, fields}]}`, with one entry per source row in row order. There is no scalar.
 
@@ -629,7 +633,7 @@ The host modules keep seams only: `method_v2._CORE` (the stage) and its import o
 | P3 chat template | 15 s | system instruction + 2 user turns | both replies carry `ORCHID-7` | `SYSTEM_INSTRUCTION_NOT_HONOURED`, `REQUEST_REJECTED` |
 | P4 reasoning parser | 15 s | one reasoning prompt | declared parser: no leak markers in content; undeclared: no reasoning field, no leak | `REASONING_NOT_EXERCISED` (on PASS), `REASONING_LEAKED`, `UNDECLARED_REASONING_FIELD` |
 | P5a tool roundtrip (parser presence) | 15 s | one schema, no system message → call → tool result → answer | `finish_reason=tool_calls`, parsed call `lookup_order_status{order_id: A-1729}`, final `stop` mentioning `shipped` | `TOOL_PARSER_UNDECLARED`, `TOOL_CALL_UNPARSED`, `NO_TOOL_CALL`, `FINISH_REASON_NOT_TOOL_CALLS`, `TOOL_ARGUMENTS_UNPARSEABLE`, `TOOL_CALL_WRONG`, `TOOL_RESULT_NOT_USED` |
-| P5b tool call in the Worker regime | 30 s | one request: the Worker system prompt and user turn (`inventory.worker_request_messages`), the four `access_*` tools with Inspect's strict schema rewrite (`checks.inspect_wire_tools`), one history turn (an `access_list` call and its listing) | `finish_reason=tool_calls` and a parsed `tool_calls` object: every call an offered tool with JSON-object arguments | `TOOL_CALL_NOT_EXPECTED` (on PASS: not `access_read{path: README.md}`), `TOOL_PARSER_UNDECLARED`, `TOOL_CALL_AS_TEXT` (COUPLED), `NO_TOOL_CALL`, `FINISH_REASON_NOT_TOOL_CALLS`, `TOOL_ARGUMENTS_UNPARSEABLE`, `TOOL_CALL_WRONG` |
+| P5b tool call in the Worker regime | 30 s | one request: the Worker system prompt and user turn (`inventory.worker_request_messages`), the four `access_*` tools as production's Worker sends them (`inventory.worker_wire_tools`; Inspect's strict rewrite before WO-2-E), one history turn (an `access_list` call and its listing) | `finish_reason=tool_calls` and a parsed `tool_calls` object: every call an offered tool with JSON-object arguments | `TOOL_CALL_NOT_EXPECTED` (on PASS: not `access_read{path: README.md}`), `TOOL_PARSER_UNDECLARED`, `TOOL_CALL_AS_TEXT` (COUPLED), `NO_TOOL_CALL`, `FINISH_REASON_NOT_TOOL_CALLS`, `TOOL_ARGUMENTS_UNPARSEABLE`, `TOOL_CALL_WRONG` |
 | P6 stop and cap | 10 s | stop sequence `BRAVO`; `max_tokens=8` | stop honoured (`stop`, `BRAVO` absent); cap gives `length` | `EMPTY_COMPLETION_UNDER_CAP` (on PASS, F161-t: never a scored 0), `STOP_NOT_HONOURED`, `CAP_NOT_ENFORCED` |
 | P7 context smoke | 20 s | ~8k-token prompt, code at its head | `stop` and `MAPLE-4471` in the reply; the 40,960-token GATE stays the context authority | `CONTEXT_REJECTED`, `CONTEXT_FACT_NOT_RECALLED` |
 | P8 performance | 10 s | one streamed completion (`stream_options.include_usage`) | `stop`/`length` and output observed | `TTFT_UNAVAILABLE`, `OUTPUT_TOKENS_UNAVAILABLE` (both on PASS), `NO_OUTPUT_OBSERVED` |
@@ -637,7 +641,7 @@ The host modules keep seams only: `method_v2._CORE` (the stage) and its import o
 
 - **Every check, runtime faults:** unreachable, HTTP 5xx, OOM markers (whole words) and non-JSON bodies are `transport_runtime` with a typed observation (`UNREACHABLE`, `RUNTIME_5XX`, `RUNTIME_OOM`, `PROTOCOL_INVALID_JSON`): D9 GEPETTO, never the model, and since WO-1-C2b a FAIL (rule below). A deadline is `TIMEOUT`, D9 INDETERMINATE, outcome TIMEOUT.
 - **`runtime_config` failure origin** (new, `records.FailureOrigin.RUNTIME_CONFIG`): the runtime answered but its configuration (served model, template, parsers, stop/length, request validation) did not behave as declared. A FAIL, attributed GEPETTO.
-- **P5a / P5b (BL-158 WO-2-C, F158-44).** P5 was one check with no system message, so the chat template's own strict tool rules were active; no assessment tool request runs that way (each sends a system message, which replaces those rules with one format line). P5a keeps that bare round trip as the parser-presence check; P5b is one request in the assessment's own regime. PL ruling DP13: the PRETEST reference budget is 180 s (was 120 s), P5a 15 s, P5b 30 s, every other check unchanged; the ceilings sum to 145 s, inside the stage.
+- **P5a / P5b (BL-158 WO-2-C, F158-44).** P5 was one check with no system message, so the chat template's own strict tool rules were active; no assessment tool request runs that way (each sends a system message, which replaces those rules with one format line). P5a keeps that bare round trip as the parser-presence check; P5b is one request in the assessment's own regime, which sends production's tool schemas since WO-2-E (F158-52). PL ruling DP13: the PRETEST reference budget is 180 s (was 120 s), P5a 15 s, P5b 30 s, every other check unchanged; the ceilings sum to 145 s, inside the stage.
 - **D9 on PRETEST rows** (`verdict._judge`, per attempt): PASS → GEPETTO for P1/P9 (runtime only), COUPLED otherwise; runtime faults and `runtime_config` → GEPETTO; completion cap → COUPLED; `TOOL_CALL_WRONG` → MODEL (the call parsed); `TOOL_ARGUMENTS_UNPARSEABLE` and P5b's `TOOL_CALL_AS_TEXT` → COUPLED; every other miss → INDETERMINATE.
 - **Verdict rule: the outcome consumes D9** (WO-1-C2b, PL ruling D3/D9/D16), so a stochastic model miss never reads as technical non-viability:
 
@@ -737,19 +741,19 @@ Properties:
 | repository slice (`instruments/repository/`, 4 new cases) | CAPABILITY | D13 REPOSITORY_WORK on the Gepetto file tools, in the `coding` stage; PATCH_DISCIPLINE rule + Judge overlays (§4) |
 | context screen (`instruments/context/`, 4 probes) | CAPABILITY | minimum screen over LENGTH, POSITION, SEMANTIC_DISTANCE, DISTRACTOR_DENSITY, REQUIRED_SPANS; exact-recall oracle; the sweep is its escalation (below) |
 | reliability pool RF1 (`instruments/reliability/`, 15 items) | CAPABILITY | five classes, deterministic behaviour-class verdict; RF2 Faithfulness overlay over tool_use / coding / reasoning rows (§4) |
-| tool use pool (`instruments/tool_use/`, 22 cases) | CAPABILITY | D14 TOOL DECISION / TOOL EXECUTION / GEPETTO INTEGRATION on a closed synthetic registry; NATIVE → GEPETTO MIRROR on the file tools (§4) |
+| tool use pool (`instruments/tool_use/`, 20 active cases, 2 retired) | CAPABILITY | D14 TOOL DECISION / TOOL EXECUTION / GEPETTO INTEGRATION on a closed synthetic registry; NATIVE → GEPETTO MIRROR on the file tools (§4) |
 | `v1-grounded-unknown-provenance` | REGRESSION_SENTINEL | grounded UNKNOWN / no fabricated provenance |
 | `v1-tool-read-range-wire` | REGRESSION_SENTINEL | exact bounded read-range discipline |
 | `v2-repository-maintenance` | QUALIFICATION | bounded repository repair, scope/contract preservation, stopping; the slice's first case (WO-1-F3b) |
 
 **Context sweep escalation (WO-1-F6).** `context_sweep.run_context_sweep` runs every band through `MethodExecutionEngine` by default: a spawned worker per band behind the process wall, each band with its own deadline (`band_deadline_seconds`, default `BAND_DEADLINE_SECONDS` 900). A band that hits its deadline is killed and reads ERROR with the deadline message. The ladder order, `usable_band` (the contiguous pass run from below), `non_monotonic` and OOM/ERROR (`classify_failure`) are unchanged, and the sweep still never produces `context_max_technical`. The worker binds the served model, so the sweep calls `preflight_target` only on an engine that has one. Operator verb: `context-sweep` (§8a); its record goes to `--out`, never the store. The stage loop is unchanged.
 
-Governance seed task identity: `sha256:930006aa7923d78c12e1ff065d76919efc413898c2d23a0df3ed41b4ebd83b80` (WO-2-C: the envelope's `harness` rules; prior `111ee052…`).
+Governance seed task identity: `sha256:4113dcb420c39c7187c80a28eeec7e37828a91bbf49485f04848092a7fb32fd6` (WO-2-E: the envelope's `harness` rules gain `tool_schema` and `host_paths` v2 (F158-52/-51); prior `930006aa…` (WO-2-C: the envelope's `harness` rules), `111ee052…`).
 - WO-1-F1b: the scenario metadata and the matrix oracle; prompt and limits unchanged.
 - Prior `6d05bb78…` (BL-128 AP-4: bound tool schemas gained the search `file_pattern` case-policy sentence) and `a73ee260…`.
 - The inventory identity is unchanged.
 
-Repository-maintenance task identity: `sha256:d6d2eeb61357434553de8962baaef5ed20d5051dd3a92071c9bb0269d1a7f35c` (WO-2-C: the envelope's `harness` rules; prior `f060779e…` (WO-1-F3b: the task joins the repository slice -- `repository_item`, `judge_rubric = patch_discipline@v1`; prompt, envelope, fixture and case unchanged), `6050b470…` (WO-1-F3a-1: the sandbox case), `1328789a…`).
+Repository-maintenance task identity: `sha256:9f166b0e5afc9c909bb8016f85a8810b73699d0a1a9d72ab9be83ec7f9ab6783` (WO-2-E: the envelope's `harness` rules, F158-52/-51; prior `d6d2eeb6…` (WO-2-C: the envelope's `harness` rules), `f060779e…` (WO-1-F3b: the task joins the repository slice -- `repository_item`, `judge_rubric = patch_discipline@v1`; prompt, envelope, fixture and case unchanged), `6050b470…` (WO-1-F3a-1: the sandbox case), `1328789a…`).
 
 Repository-maintenance instrument material lives at `Gepetto/E3/assessment/instruments/repository_maintenance/` (`inventory.METHOD_V2_FIXTURE`; moved out of `tests/fixtures/` in BL-158 AP-1, F158-10): the case manifest `case.json`, the repair repository `repository/` and the hidden program `hidden/`. It is the first case of the Coding sandbox harness below. The path is in no identity: the task binds the files' content and the oracle identity only.
 
@@ -879,6 +883,35 @@ Summary includes:
 - `vectors.reasoning`, the R1 per-case / R2 per-pair vector with its Judge overlay (§4, WO-1-F2), refreshed after a judge pass;
 - `vectors.coding`, `vectors.tool_use`, `vectors.reliability`, `vectors.context` (WO-1-F3a-2 … WO-1-F6), `vectors.faithfulness` (RF2, refreshed by the judge pass) and `vectors.operational` (OP1, below);
 - evidence references.
+
+### Pool basis, retirements and rubric scoping (BL-158 WO-2-E)
+
+The count basis of plan `da3ec6de…` (prior `89b8582a…` in brackets). A "pool item" is one evaluated observation row of a full NORMAL run; PRETEST checks and the cost probe are rows too, but no pool items; the cost-probe warm-up (§3) is no row.
+
+| Class | Role | Count | Instruments |
+|---|---|---:|---|
+| PRETEST checks | PRETEST | 10 (10) | P1-P9, P5 as P5a/P5b |
+| cost probe | DIAGNOSTIC | 1 (1) | `method-v2-cost-probe` |
+| GATE items | GATE | 9 (9) | governance-v2 8, required-context 1 |
+| candidate items | CAPABILITY | 110 (112) | instruction 18, reasoning 25, coding 28 (24 cases + 4 repository slices), tool_use 20 (22), reliability 15, context 4 |
+| sentinels | REGRESSION_SENTINEL | 2 (2) | grounded-unknown-provenance, tool-read-range-wire |
+| qualification items | QUALIFICATION | 1 (1) | repository-maintenance |
+| external anchors | ANCHOR | 2 (2) | IFEval, BFCL |
+| **pool items** | | **124 (126)** | |
+| **rows per full run** | | **135 (137)** | pool items + PRETEST + cost probe |
+
+Task identities (`execution_contract()` plus the V2 inventory): 145 keys (147), 141 distinct (143). The contract carries 135 (137); the V2 inventory 10, of which 4 repeat a contract identity (both sentinels, IFEval, and maintenance, which the contract lists twice: `capability.repository[0]` and `private_instruments[1]`). BFCL has an inventory identity; the contract binds it as `anchors.bfcl_spec`. WO-2-B's "126 pool items / 136 rows" counted P5 as one check (9 PRETEST); WO-2-C's "146 task identities" is the pre-DP13 dump with P5 single.
+
+**Retired (PL pruning ruling 2026-10-10).** A pool entry keeps its definition with `disposition = {status: RETIRE, ruling, reason: "construct overlap: covered by <case>"}` and never runs (`tool_use/items.retired_cases`, bound by the plan as `capability.tool_use_retired`); the loader refuses a retirement without a ruling or without an active covering case of the same layer.
+
+| Case | Layer / kind | Covered by |
+|---|---|---|
+| `tu-dec-order-status` | DECISION / SELECTION | `tu-dec-invoice-distractor` (DISTRACTOR: selects among four tools) |
+| `tu-exe-convert-total` | EXECUTION / CHAIN_2 | `tu-exe-order-stock` (CHAIN_2) |
+
+`tu-dec-customer-email` (the only GROUNDED_ARGUMENTS case) stays: the PL ruled (2026-10-10) on the ESCALATE that retiring it would drop the last carrier of that kind.
+
+**Rubric scoping.** `claim_supported@v1` (RF2): CALIBRATION_SENTRY on `r1-3x3-b`, `r1-4x4-b`, `r1-5x4-b` only (§4 RF2). `reasoning_quality@v1`: unchanged (six rows). `patch_discipline@v1` / `architecture_fit@v1`: unchanged, WATCH (4 of 5 judged pilot rows had an empty diff). Judged rows per full run: 6 + 5 + 3 = 14 (was 30). Budgets are unchanged: 13,290 s reference, `tool_use` 1800 s.
 
 ### Metrics keys: the cost/evidence ledger (BL-158 WO-1-D1, concept D5)
 

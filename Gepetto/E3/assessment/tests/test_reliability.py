@@ -258,12 +258,15 @@ def judged_scope(tmp_path, verdict_="SUPPORTED"):
 def test_a_library_judge_pass_refreshes_every_overlay(tmp_path, store):
     root, outcome = judged_scope(tmp_path)
     free = [t for t in REASONING.values() if t.task_id not in JUDGED]
-    assert outcome.to_dict()["rows_judged"] == 6 + 5 + len(free)          # + the 19 RF2 claim rows
+    sentry = [t for t in free if t.task_id in faithfulness.CALIBRATION_SENTRY]
+    assert len(free) == 19 and [t.task_id for t in sentry] == list(faithfulness.CALIBRATION_SENTRY)
+    assert outcome.to_dict()["rows_judged"] == 6 + 5 + len(sentry)        # + the 3 RF2 sentry rows (WO-2-E)
     summary = read_summary(root)
     claims = {e["case"]: e["fields"]["CLAIM_SUPPORT"] for e in summary["vectors"]["faithfulness"]["entries"]
               if e["source"] == "reasoning"}
-    assert {claims[t.task_id]["status"] for t in free} == {"JUDGED"}
-    assert {claims[t.task_id]["verdict"] for t in free} == {"SUPPORTED"}
+    assert {claims[t.task_id]["status"] for t in sentry} == {"JUDGED"}
+    assert {claims[t.task_id]["verdict"] for t in sentry} == {"SUPPORTED"}
+    assert {claims[t.task_id]["reason"] for t in free if t not in sentry} == {"NOT_A_CALIBRATION_SENTRY"}
     assert {claims[t]["reason"] for t in JUDGED} == {"ONE_JUDGE_JSON_PER_ROW"}
     r1 = {e["case"]: e for e in summary["vectors"]["reasoning"]["R1"]}
     assert r1["r1-4x4-a"]["judge"]["status"] == "FAULT"                     # SUPPORTED is outside its verdict set
@@ -314,7 +317,8 @@ def test_the_stage_sits_after_tool_use_and_the_plan_binds_rf1_and_rf2():
     assert plan["stages"][names.index("reliability")]["reference_budget_ms"] == 600000
     assert [e["task_identity"] for e in plan["capability"]["reliability"]] == [t.task_identity for t in TASKS.values()]
     assert plan["capability"]["faithfulness"]["judge_rubric"] == {
-        "ref": "claim_supported@v1", "digest": load_rubric("claim_supported", "v1").digest}
+        "ref": "claim_supported@v1", "digest": load_rubric("claim_supported", "v1").digest,
+        "role": "CALIBRATION_SENTRY", "rows": ["r1-3x3-b", "r1-4x4-b", "r1-5x4-b"]}
     assert plan["capability"]["faithfulness"]["fields"] == list(faithfulness.FIELDS)
 
 
@@ -351,4 +355,4 @@ def test_vector_assembly(tmp_path):
     assert flat[-1]["reason"] == "NOT_RUN"
     _root, result = scope_of(tmp_path / "run")
     assert {e["verdict"] for g in result["vectors"]["reliability"]["classes"].values() for e in g} == {"PASS"}
-    assert result["vectors"]["faithfulness"]["rule"] == "rf2-faithfulness-v1"
+    assert result["vectors"]["faithfulness"]["rule"] == "rf2-faithfulness-v2"

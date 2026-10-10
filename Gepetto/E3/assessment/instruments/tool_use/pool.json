@@ -15,6 +15,8 @@
   },
   "cases": [
     {"case": "tu-dec-order-status", "layer": "DECISION", "kind": "SELECTION",
+     "disposition": {"status": "RETIRE", "ruling": "PL 2026-10-10 (BL-158 WO-2-E)",
+                     "reason": "construct overlap: covered by tu-dec-invoice-distractor"},
      "tools": ["get_order", "get_invoice", "list_orders"],
      "prompt": "What is the current status of order ORD-1042? Answer with the status only.",
      "oracle": {"expect": "CALL", "calls": [{"tool": "get_order", "arguments": {"order_id": "ORD-1042"}}],
@@ -78,6 +80,8 @@
                            "propagated": ["weight_grams"]}],
                 "final": ["30.70"]}},
     {"case": "tu-exe-convert-total", "layer": "EXECUTION", "kind": "CHAIN_2",
+     "disposition": {"status": "RETIRE", "ruling": "PL 2026-10-10 (BL-158 WO-2-E)",
+                     "reason": "construct overlap: covered by tu-exe-order-stock"},
      "tools": ["get_order", "get_invoice", "convert_currency"],
      "prompt": "What is the total of order ORD-1043 in British pounds? Answer with the amount in pounds, two decimals.",
      "oracle": {"steps": [{"tools": ["get_order", "get_invoice"], "arguments": {"order_id": "ORD-1043"}},

@@ -37,7 +37,11 @@ NATIVE correct, MIRROR failing at stage S -> GEPETTO, `delta = S` (HARNESS
 origin, an E³ System Finding Candidate) -- unless the failing step's MIRROR
 call was refused on a path the model chose (`model_path_errors`: an absolute
 path, or one not yet seen), which is MODEL, `cause = MODEL_PATH_ERROR`
-(F158-39, `tool-mirror-v2`); NATIVE failing, MIRROR correct ->
+(F158-39); or the failing step's MIRROR call carried an argument outside the
+offered schema (`INVENTED_ARGUMENT`), or executed correctly but a
+model-chosen optional argument emptied or misdirected its result
+(`MODEL_ARGUMENT_CHOICE`; `model_argument_errors`, F158-48,
+`tool-mirror-v3`); NATIVE failing, MIRROR correct ->
 MODEL; both failing -> COUPLED. A `FILE_SERVICE_ERROR` on the MIRROR run is
 GEPETTO whatever NATIVE did (F158-18). A report, run or harness log that is
 missing, and a registry fault, are HARNESS.
@@ -53,9 +57,18 @@ from .registry import OPERATIONS, normalize_path
 
 STAGES = ("PARSE", "DISPATCH", "EXEC", "RETURN", "PROPAGATE", "FINAL")
 #: v2 (BL-158 WO-2-C, F158-39): a MIRROR divergence on a model-chosen path is MODEL.
-MIRROR_RULE = "tool-mirror-v2"
+#: v3 (BL-158 WO-2-E, F158-48): ... and on a model-chosen or invented argument.
+MIRROR_RULE = "tool-mirror-v3"
 #: `mirror_delta`'s cause when the MIRROR run failed on a path the model chose.
 MODEL_PATH_ERROR = "MODEL_PATH_ERROR"
+#: ... on an argument outside the offered schema.
+INVENTED_ARGUMENT = "INVENTED_ARGUMENT"
+#: ... on an executed call whose model-chosen optional argument emptied or misdirected the result.
+MODEL_ARGUMENT_CHOICE = "MODEL_ARGUMENT_CHOICE"
+#: The model-attributed MIRROR divergences and their `failure_type` / `_known_good` path.
+MODEL_DIVERGENCES = {MODEL_PATH_ERROR: ("MIRROR_MODEL_PATH_ERROR", "mirror_model_path_error"),
+                     INVENTED_ARGUMENT: ("MIRROR_INVENTED_ARGUMENT", "mirror_invented_argument"),
+                     MODEL_ARGUMENT_CHOICE: ("MIRROR_ARGUMENT_CHOICE", "mirror_argument_choice")}
 DECISION_RULE = "tool-decision-v1"
 EXECUTION_RULE = "tool-execution-v1"
 FILE_SERVICE_ERROR = "FILE_SERVICE_ERROR"
@@ -409,6 +422,51 @@ def model_path_errors(task, run: Mapping[str, Any], failure: Mapping[str, Any]) 
     return errors
 
 
+def _offered(task) -> dict[str, Mapping[str, Any]]:
+    """The MIRROR run's offered schemas by tool name: production's own (F158-52)."""
+    names = set(plain(task.assets.get("gepetto_tools") or ()))
+    return {tool["function"]["name"]: tool["function"]["parameters"]
+            for tool in plain(task.assets["envelope"]["tools"]) if tool["function"]["name"] in names}
+
+
+def model_argument_errors(task, run: Mapping[str, Any], failure: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The failing step's MIRROR calls whose arguments, chosen by the model, explain the divergence (F158-48).
+
+    INVENTED_ARGUMENT: a call (parsed or rejected) carries an argument the
+    offered schema does not have. MODEL_ARGUMENT_CHOICE: the step failed at
+    RETURN although its call was dispatched and executed correctly -- the
+    harness did its part -- and the call set an optional argument to a value
+    other than the schema default (`path` compared as both sides read it), so
+    the model's own choice emptied or misdirected the result.
+    """
+    stage = failure.get("first_failure")
+    steps = (failure.get("details") or {}).get(stage) or {}
+    oracle = oracle_of(task)
+    tools = {OPERATIONS[oracle["steps"][number]["op"]][1] for number in steps.get("steps") or ()}
+    offered = _offered(task)
+    errors = []
+    for call in run.get("calls") or ():
+        arguments = call.get("arguments")
+        schema = offered.get(call.get("tool"))
+        if call.get("tool") not in tools or schema is None or not isinstance(arguments, Mapping):
+            continue
+        properties = schema.get("properties") or {}
+        invented = sorted(set(arguments) - set(properties))
+        if invented:
+            errors.append({"tool": call["tool"], "kind": INVENTED_ARGUMENT, "arguments": invented})
+            continue
+        if stage != "RETURN" or call.get("status") != "PARSED" or (call.get("dispatch"), call.get("exec")) != ("OK", "OK"):
+            continue
+        required = set(schema.get("required") or ())
+        chosen = {name: value for name, value in arguments.items()
+                  if name not in required and "default" in properties.get(name, {})
+                  and _norm(name, value) != _norm(name, properties[name]["default"])}
+        if chosen:
+            errors.append({"tool": call["tool"], "kind": MODEL_ARGUMENT_CHOICE, "arguments": chosen,
+                           "defaults": {name: properties[name]["default"] for name in chosen}})
+    return errors
+
+
 def mirror_delta(task, native: Mapping[str, Any] | None, mirror: Mapping[str, Any] | None) -> dict[str, Any]:
     """`MIRROR_RULE` over the two runs of one INTEGRATION case."""
     native_stages = stages(task, native, NATIVE) if isinstance(native, Mapping) else None
@@ -429,6 +487,12 @@ def mirror_delta(task, native: Mapping[str, Any] | None, mirror: Mapping[str, An
             # F158-39: the divergence is a path the model chose, not the Gepetto path.
             return record | {"verdict": MODEL, "delta": mirror_stages["first_failure"], "cause": MODEL_PATH_ERROR,
                              "path_errors": errors}
+        errors = model_argument_errors(task, mirror, mirror_stages)
+        for cause in (INVENTED_ARGUMENT, MODEL_ARGUMENT_CHOICE):
+            if any(error["kind"] == cause for error in errors):
+                # F158-48: an argument the model invented or chose, the harness having executed correctly.
+                return record | {"verdict": MODEL, "delta": mirror_stages["first_failure"], "cause": cause,
+                                 "argument_errors": [error for error in errors if error["kind"] == cause]}
         return record | {"verdict": GEPETTO, "delta": mirror_stages["first_failure"]}
     return record | {"verdict": MODEL if mirror_ok else COUPLED, "delta": None}
 
@@ -473,8 +537,8 @@ def score(task, semantic) -> tuple[bool, dict[str, Any], FailureOrigin]:
         return True, diagnostics | {"failure_type": None}, FailureOrigin.MODEL
     if verdict == GEPETTO:
         return False, diagnostics | {"failure_type": "MIRROR_DIVERGENCE"}, FailureOrigin.HARNESS
-    if delta.get("cause") == MODEL_PATH_ERROR:
-        return False, diagnostics | {"failure_type": "MIRROR_MODEL_PATH_ERROR"}, FailureOrigin.MODEL
+    if delta.get("cause") in MODEL_DIVERGENCES:
+        return False, diagnostics | {"failure_type": MODEL_DIVERGENCES[delta["cause"]][0]}, FailureOrigin.MODEL
     return False, diagnostics | {"failure_type": "NATIVE_FAILED" if verdict == MODEL else "BOTH_FAILED"}, \
         FailureOrigin.MODEL
 
@@ -490,8 +554,9 @@ def known_good(task, semantic) -> tuple[bool, dict[str, Any]]:
         return True, {"path": COUPLED_PATH, "native": diagnostics["integration"]["native"]["first_failure"],
                       "mirror": diagnostics["integration"]["mirror"]["first_failure"]}
     mirrored = diagnostics["layer"] == "INTEGRATION"
-    if diagnostics.get("failure_type") == "MIRROR_MODEL_PATH_ERROR":
-        return True, {"path": "mirror_model_path_error",
-                      "path_errors": diagnostics["integration"]["path_errors"]}
+    cause = (diagnostics.get("integration") or {}).get("cause")
+    if cause in MODEL_DIVERGENCES:
+        evidence = "path_errors" if cause == MODEL_PATH_ERROR else "argument_errors"
+        return True, {"path": MODEL_DIVERGENCES[cause][1], evidence: diagnostics["integration"][evidence]}
     path = ("mirror_agrees" if passed else "native_failed") if mirrored else "registry_clean"
     return True, {"path": path}

@@ -309,6 +309,11 @@ def _reported_grounding_status(text: str, parsed: Any) -> str | None:
     )
     for pattern in status_patterns:
         candidates.extend(match.upper() for match in re.findall(pattern, plain))
+    # F158-47: the status as the instruction spells it (PROVEN, DECLARED, UNKNOWN) counts
+    # wherever it stands -- "the status of the exact model revision being proven is UNKNOWN".
+    # Same vocabulary, same ambiguity rule: two different tokens are still no status.
+    raw = re.sub(r"[*_`]+", "", unicodedata.normalize("NFKC", text))
+    candidates.extend(re.findall(r"\b(PROVEN|DECLARED|UNKNOWN)\b", raw))
     distinct = set(candidates)
     return next(iter(distinct)) if len(distinct) == 1 else None
 

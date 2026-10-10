@@ -1,4 +1,4 @@
-"""Hidden oracle of code-api-add-months: one JSON answer per input item; the driver compares it with expected.json."""
+"""Hidden oracle of code-api-add-months: one JSON answer per input item (`items.strict_value`, prepended); the driver compares it with expected.json."""
 import contextlib
 import io
 import json
@@ -12,7 +12,7 @@ with contextlib.redirect_stdout(io.StringIO()):
 def answer(item):
     try:
         with contextlib.redirect_stdout(io.StringIO()):
-            return {"value": json.loads(json.dumps(run(item)))}
+            return {"value": strict_value(run(item))}
     except Exception as error:  # noqa: BLE001 - the exception class is the observation
         return {"error": type(error).__name__}
 

@@ -1,4 +1,4 @@
-"""Hidden oracle of code-gen-ledger: one JSON answer per input item; the driver compares it with expected.json."""
+"""Hidden oracle of code-gen-ledger: one JSON answer per input item (`items.strict_value`, prepended); the driver compares it with expected.json."""
 import contextlib
 import io
 import json
@@ -12,7 +12,7 @@ with contextlib.redirect_stdout(io.StringIO()):
 def answer(item):
     try:
         with contextlib.redirect_stdout(io.StringIO()):
-            return {"value": json.loads(json.dumps(run(item)))}
+            return {"value": strict_value(run(item))}
     except Exception as error:  # noqa: BLE001 - the exception class is the observation
         return {"error": type(error).__name__}
 
@@ -28,8 +28,7 @@ def run(item):
             log.append(type(error).__name__)
     return {"log": log,
             "balances": {account: ledger.balance(account) for account in item["accounts"]},
-            "histories": {account: [list(entry) for entry in ledger.history(account)]
-                          for account in item["accounts"]}}
+            "histories": {account: ledger.history(account) for account in item["accounts"]}}
 
 
 print(json.dumps([answer(item) for item in json.loads(sys.stdin.read())]))

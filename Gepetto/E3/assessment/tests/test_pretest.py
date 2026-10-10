@@ -267,14 +267,13 @@ def test_the_run_stops_by_the_verdicts_outcome(tmp_path, mode, faults, reason):
 # --- BL-158 AP-2 WO-2-C (F158-44): P5b is the assessment's own tool regime -----------------
 
 def test_p5b_sends_the_worker_request_the_full_tool_set_and_one_history_turn():
-    from types import SimpleNamespace
-
-    from inspect_ai.model._providers.openai_compatible import OpenAICompatibleAPI
-    from inspect_ai.tool import ToolInfo, ToolParams
-    from inspect_ai.util._json import JSON_SCHEMA_EXTENDED_FIELDS
-
     from Gepetto.E3.assessment.instruments.tool_use.verdict import plain
-    from Gepetto.E3.assessment.inventory import METHOD_V2_FILE_TOOLS, method_v2_envelope, worker_request_messages
+    from Gepetto.E3.assessment.inventory import (
+        METHOD_V2_FILE_TOOLS,
+        method_v2_envelope,
+        worker_request_messages,
+        worker_wire_tools,
+    )
 
     p5a, p5b = (next(t for t in pretest_tasks() if t.assets["check"] == check) for check in ("P5a", "P5b"))
     envelope = method_v2_envelope()
@@ -283,14 +282,13 @@ def test_p5b_sends_the_worker_request_the_full_tool_set_and_one_history_turn():
     assert messages[:2] == worker_request_messages(envelope, messages[1]["content"].rsplit("\n\n", 1)[1])
     assert [m["role"] for m in messages] == ["system", "user", "assistant", "tool"]
     assert messages[2]["tool_calls"][0]["id"] == messages[3]["tool_call_id"]
-    # The full tool set exactly as Inspect's OpenAI-compatible provider rewrites it (strict, no extended fields).
-    infos = [ToolInfo(name=t["function"]["name"], description=t["function"]["description"],
-                      parameters=ToolParams.model_validate(t["function"]["parameters"])) for t in envelope["tools"]]
-    provider = SimpleNamespace(schema_exclude_fields=JSON_SCHEMA_EXTENDED_FIELDS, strict_tools=True)
-    assert plain(p5b.inputs["tools"]) == [dict(tool) for tool in OpenAICompatibleAPI.tools_to_openai(provider, infos)]
+    # The full tool set as production's Worker sends it (F158-52): the harness's wire, not Inspect's
+    # strict rewrite -- the range facets kept, no `strict`.
+    assert plain(p5b.inputs["tools"]) == plain(envelope["tools"]) == worker_wire_tools(METHOD_V2_FILE_TOOLS)
     assert [t["function"]["name"] for t in plain(p5b.inputs["tools"])] == list(METHOD_V2_FILE_TOOLS)
     search = next(t for t in plain(p5b.inputs["tools"]) if t["function"]["name"] == "access_search_content")
-    assert "minimum" not in search["function"]["parameters"]["properties"]["max_results"]
+    assert search["function"]["parameters"]["properties"]["max_results"]["minimum"] == 1
+    assert not any("strict" in t["function"] for t in plain(p5b.inputs["tools"]))
     # P5a stays the bare round trip (parser presence); PL ruling DP13: P5a 15 s, P5b 30 s, the stage 180 s.
     assert "system" not in [m["role"] for m in plain(p5a.inputs["messages"])] and len(p5a.inputs["tools"]) == 1
     assert (p5a.assets["time_limit_seconds"], p5b.assets["time_limit_seconds"]) == (15, 30)

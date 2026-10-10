@@ -454,6 +454,23 @@ def _project_tools(task: AssessmentTask, execution=None) -> list[ToolDef]:
     return [inert_tool(name) for name in names]
 
 
+def worker_wire_config(names: list[str]) -> GenerateConfig:
+    """F158-52: the request's `tools` field is production's own, byte for byte.
+
+    Inspect's OpenAI-compatible provider rewrites every tool (drops the range and
+    length facets, adds `strict: true`); the Worker loop sends
+    `format_openai_tools` as it is. The request body's `extra_body` is merged
+    after the provider's fields, so this `tools` replaces the rewrite on the
+    wire; Inspect keeps the `ToolDef`s for parsing and validation. Any
+    `extra_body` the run already carries is kept.
+    """
+    from inspect_ai.model._generate_config import active_generate_config
+
+    from .inventory import worker_wire_tools
+    inherited = dict(active_generate_config().extra_body or {})
+    return GenerateConfig(extra_body=inherited | {"tools": worker_wire_tools(names)})
+
+
 def _task_solver(task: AssessmentTask, deadline: ExecutionDeadline | None = None,
                  oracle: OracleRuntime | None = None) -> Any:
     if task.assets.get("tool_mode") in {"governance_v2", "maintenance_v2"}:
@@ -622,9 +639,12 @@ class DisposableRepository:
             else:
                 self.repair_violations.append(token)
         self.call_log.append(logged | {"result": token or "success", "cause": cause_of(data) if token else None})
-        # F158-41: what reaches the model names sandbox paths only, never the host layout.
-        for workspace in dict.fromkeys((self.workspace, self.workspace.resolve())):
-            data = redact_host_paths(data, workspace=workspace)
+        # F158-41: a refusal or error names sandbox paths only, never the host layout. F158-51: only
+        # those -- a successful reply carries the workspace's own content, which passes unchanged
+        # (a file that holds a path still reads byte for byte, as production returns it).
+        if token is not None:
+            for workspace in dict.fromkeys((self.workspace, self.workspace.resolve())):
+                data = redact_host_paths(data, workspace=workspace)
         return data
 
 
@@ -662,12 +682,14 @@ def _method_v2_solver(task: AssessmentTask, deadline: ExecutionDeadline | None =
         state.messages = [ChatMessageSystem(content=system["content"]), ChatMessageUser(content=user["content"])]
         repository = DisposableRepository(task)
         finished = False
+        # F158-52: production's tool schemas on the wire, not Inspect's strict rewrite.
+        wire = worker_wire_config(list(_plain(task.assets["gepetto_tools"]))).extra_body
         try:
             state = await use_tools(_project_tools(task, repository.execute))(state, generate)
             async def turns():
                 nonlocal state, finished
                 for _ in range(envelope["max_turns"]):
-                    state = await generate(state, tool_calls="single")
+                    state = await generate(state, tool_calls="single", extra_body=wire)
                     if not state.output.message.tool_calls:
                         finished = True
                         return

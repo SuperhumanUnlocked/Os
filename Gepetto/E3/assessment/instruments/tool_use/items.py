@@ -14,7 +14,9 @@ offers registry tools (`registry.py`) and carries its oracle in `expected`.
 
 The task binds the prompt, the offered schemas, the oracle, the injected
 fault, the workspace and the registry by content (`registry_identity`).
-The pool is a candidate pool, not a run depth (D16): every case runs.
+The pool is a candidate pool, not a run depth (D16): every active case runs.
+A case the pruning ruling retired keeps its entry with a RETIRE
+`disposition` (reason: the covering case) and never runs (`retired_cases`).
 """
 from __future__ import annotations
 
@@ -27,6 +29,8 @@ from .registry import OPERATIONS, TRANSIENT_UNAVAILABLE, openai_tools, registry_
 
 POOL_PATH = Path(__file__).with_name("pool.json")
 POOL_SCHEMA = "tool-use-pool-v1"
+#: A pool entry's `disposition.status` when a pruning ruling took it out of the run (WO-2-E).
+RETIRE = "RETIRE"
 LAYERS = ("DECISION", "EXECUTION", "INTEGRATION")
 #: Provisional per-case bounds: the whole case (both runs) and the turns of one run.
 TIME_LIMIT_SECONDS = 300
@@ -58,6 +62,8 @@ def _task(entry: dict[str, Any], workspace: dict[str, Any], registry: str) -> As
     if mirrored:
         native = [OPERATIONS[op][0] for op in entry["operations"]]
         mirror = [OPERATIONS[op][1] for op in entry["operations"]]
+        if native != mirror:
+            raise ValueError(f"{entry['case']}: NATIVE and MIRROR must offer one tool set (F158-52)")
     else:
         native, mirror = list(entry["tools"]), []
     fault = entry.get("fault")
@@ -67,13 +73,15 @@ def _task(entry: dict[str, Any], workspace: dict[str, Any], registry: str) -> As
         "tool_use_item": {"layer": layer, "kind": entry["kind"], "mirrored": mirrored},
         "primary_role": "CAPABILITY", "registry_identity": registry,
         "native_system": NATIVE_WORKSPACE_SYSTEM if mirrored else NATIVE_SYSTEM,
-        "native_tools": openai_tools(native), "fault": fault,
+        "native_tools": None if mirrored else openai_tools(native), "fault": fault,
         "time_limit_seconds": TIME_LIMIT_SECONDS, "max_turns": MAX_TURNS,
     }
     if mirrored:
-        from ...inventory import method_v2_envelope
+        from ...inventory import method_v2_envelope, worker_wire_tools
 
-        assets.update(fixture=dict(workspace["files"]), allowed_writes=list(workspace["allowed_writes"]),
+        # F158-52: both runs offer production's own schemas, byte for byte, on the wire.
+        assets.update(native_tools=worker_wire_tools(native),
+                      fixture=dict(workspace["files"]), allowed_writes=list(workspace["allowed_writes"]),
                       envelope=method_v2_envelope(), gepetto_tools=mirror, tool_mode=MIRROR_TOOL_MODE)
     return AssessmentTask.create(
         task_id=entry["case"], task_version="1.0.0", dimension="tool_agent_capability",
@@ -81,11 +89,35 @@ def _task(entry: dict[str, Any], workspace: dict[str, Any], registry: str) -> As
     )
 
 
+def retired_cases() -> tuple[dict[str, str], ...]:
+    """The cases the pruning ruling retired, with their reason; they stay in `pool.json` and never run.
+
+    `disposition = {status: RETIRE, ruling, reason: "construct overlap: covered by <case>"}`; the
+    covering case must be an active case of the same layer, so a retirement never drops the last
+    carrier of what it measured (BL-158 WO-2-E).
+    """
+    cases = frozen_pool()["cases"]
+    active = {entry["case"]: entry["layer"] for entry in cases if "disposition" not in entry}
+    retired = []
+    for entry in cases:
+        disposition = entry.get("disposition")
+        if disposition is None:
+            continue
+        cover = str(disposition.get("reason", "")).partition("construct overlap: covered by ")[2]
+        if disposition.get("status") != RETIRE or not disposition.get("ruling") or active.get(cover) != entry["layer"]:
+            raise ValueError(f"{entry['case']}: a disposition is RETIRE, ruled, and covered by an active "
+                             "case of its layer")
+        retired.append({"case": entry["case"], "layer": entry["layer"], "kind": entry["kind"],
+                        "ruling": disposition["ruling"], "reason": disposition["reason"]})
+    return tuple(retired)
+
+
 def tool_use_tasks() -> tuple[AssessmentTask, ...]:
-    """The pool in run order."""
+    """The active pool in run order: every case without a RETIRE disposition (`retired_cases`)."""
     pool = frozen_pool()
     registry = registry_identity()
-    return tuple(_task(entry, pool["workspace"], registry) for entry in pool["cases"])
+    retired = {entry["case"] for entry in retired_cases()}
+    return tuple(_task(entry, pool["workspace"], registry) for entry in pool["cases"] if entry["case"] not in retired)
 
 
 def mirror_tasks() -> tuple[AssessmentTask, ...]:

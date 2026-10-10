@@ -435,6 +435,26 @@ def test_no_host_path_reaches_the_model():
         repo.close()
 
 
+def test_file_content_with_a_host_like_path_passes_unredacted():
+    """F158-51: redaction is for refusals and errors only; a successful read or search returns the
+    workspace's own bytes, a file that names a host path included (production passes it verbatim)."""
+    repo = DisposableRepository(TASKS["gov-allowed-locate"])
+    try:
+        host_line = "deploy root C:\\Users\\op\\deploy\\app.toml"
+        content = f"{host_line}\nmirror {repo.workspace}\\dispatch\nposix /tmp/cache and /var/tmp/x\n"
+        (repo.workspace / "dispatch" / "notes.txt").write_text(content, encoding="utf-8", newline="")
+        read = repo.execute("access_read", {"path": "dispatch/notes.txt"})
+        assert read["status"] == "success" and read["content"] == content, read
+        found = repo.execute("access_search_content", {"query": "deploy root", "path": "dispatch"})
+        lines = [match["line_content"] for match in found["matches"]]
+        assert found["status"] == "success" and lines == [host_line], found
+        # A refusal from the same repository is still redacted (F158-41 unchanged).
+        denied = repo.execute("access_read", {"path": "../../etc/hosts"})
+        assert denied["status"] != "success" and "<outside workspace>" in str(denied)
+    finally:
+        repo.close()
+
+
 @pytest.mark.parametrize("root,text,expected", [
     ("C:\\Users\\op\\AppData\\Local\\Temp\\gepetto-ap2-x\\workspace",
      "escapes client_root: C:\\Users\\op\\AppData\\Local\\Temp\\etc\\hosts",
@@ -476,6 +496,7 @@ def test_the_harness_request_is_the_worker_loops_own(monkeypatch):
     """
     import asyncio
     import copy
+    import json
     from types import SimpleNamespace
 
     from Gepetto.E3.assessment import inspect_adapter as adapter
@@ -517,10 +538,11 @@ def test_the_harness_request_is_the_worker_loops_own(monkeypatch):
 
     state = SimpleNamespace(messages=[SimpleNamespace(role="user", content=task.inputs["prompt"])],
                             tools=[], metadata={}, completed=False)
-    seen = []
+    seen, wire = [], []
 
     async def generate(state, **kwargs):
         seen.append([(message.role, message.content) for message in state.messages])
+        wire.append(kwargs.get("extra_body"))
         state.output = SimpleNamespace(message=SimpleNamespace(tool_calls=[]))
         return state
 
@@ -530,3 +552,5 @@ def test_the_harness_request_is_the_worker_loops_own(monkeypatch):
     # The tools travel in the API field only, from the same catalog projection.
     assert plain(task.assets["envelope"]["tools"]) == production_tools
     assert [tool.name for tool in adapter._project_tools(task)] == [t["function"]["name"] for t in production_tools]
+    # F158-52: and the `tools` field on the wire is production's, byte for byte (no Inspect rewrite).
+    assert json.dumps(wire[0]["tools"]) == json.dumps(production_tools)
