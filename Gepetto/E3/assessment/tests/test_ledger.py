@@ -6,6 +6,7 @@ PRETEST rows come from the real engine on the offline fake runtime of
 """
 import json
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -14,7 +15,7 @@ from Gepetto.E3.assessment import assessment_db_cli as cli
 from Gepetto.E3.assessment import ledger
 from Gepetto.E3.assessment import method_v2_publish as publish
 from Gepetto.E3.assessment import method_v2_runner as runner
-from Gepetto.E3.assessment.contracts import AssessmentResult
+from Gepetto.E3.assessment.contracts import AssessmentResult, AssessmentSubject
 from Gepetto.E3.assessment.instruments.pretest.checks import pretest_tasks
 from Gepetto.E3.assessment.instruments.pretest.engine import PretestExecutionEngine
 from Gepetto.E3.assessment.scoring import evaluate_task
@@ -155,7 +156,9 @@ def test_the_ledger_projects_a_recorded_run_and_writes_nothing(tmp_path, store):
     assert footer["totals"]["reasoning_tokens"] == {"sum": None, "missing": 135}
     assert footer["outcomes"] == {"COMPLETE": 1, "FAIL": 42, "OBSERVATION": 2, "PASS": 90}   # 2 retired PASS rows
     text = ledger.render(view)
-    assert text.splitlines()[2].split()[:6] == ["instrument", "task", "role", "outcome", "disposition", "D9"]
+    # WO-2-G: the fake engine's clean governance matrix makes a worker class, so the header carries the note.
+    assert text.splitlines()[2] == NOTE_LINE
+    assert text.splitlines()[3].split()[:6] == ["instrument", "task", "role", "outcome", "disposition", "D9"]
     assert "pretest-p8-performance" in text
     assert "pretest" in text and "non-authoritative" in text
 
@@ -175,3 +178,62 @@ def test_the_cli_ledger_verb(tmp_path, store, capsys):
     assert cli.main(["--db", str(store), "ledger", "--subject", "sha256:" + "0" * 64]) == cli.EXIT_REFUSED
     with pytest.raises(SystemExit):
         cli.main(["--db", str(store), "ledger"])          # --run or --subject is required
+
+
+# --- WO-2-G: integration notes in the run header ----------------------------------------
+
+RECORDED_1B = Path(__file__).resolve().parent / "fixtures" / "store" / "scout_b5_block_1b_gates.json"
+NOTE_LINE = ("integration note: DEPLOYMENT_CONTRACT_MISMATCH contract=workspace-path findings=F158-49,F158-50 "
+             "owner=BL-169")
+
+
+def recorded_1b(**changes):
+    """Scout B5's block-1b run (APPROVAL_GATED_WORKER) rebuilt from its stored row, and its stored identity."""
+    data = json.loads(RECORDED_1B.read_text(encoding="utf-8"))
+    stored = data["run"]
+    values = {key: stored[key] for key in (
+        "run_identity", "method_plan_identity", "workload_suitability", "role_qualification", "termination_reason",
+        "termination_stage", "recorded_at", "origin_evidence_locator", "assessment_intent",
+        "role_suitability_class", "method_revision")}
+    observations = tuple(db.Observation(**(item | {"evidence_refs": tuple(item["evidence_refs"])}))
+                         for item in data["observations"])
+    run = db.QualificationRun(**(values | {
+        "subject": AssessmentSubject.from_dict(data["subject"]),
+        "snapshot": publish.InstrumentSnapshot.from_payload(data["snapshot"]), "observations": observations} | changes))
+    return run, stored["qualification_identity"]
+
+
+def test_the_recorded_1b_worker_run_carries_the_workspace_note_outside_its_identity(store, monkeypatch):
+    run, stored_identity = recorded_1b()
+    assert run.role_suitability_class == "APPROVAL_GATED_WORKER"
+    assert run.qualification_identity == stored_identity          # WO-2-G moves no identity
+    assert run.integration_notes == (db.WORKSPACE_PATH_MISMATCH,)
+    assert db.record_run(store, run) is db.RecordOutcome.RECORDED
+    stored = db.read_run(store, run.run_identity)
+    assert stored["integration_notes"] == [{"kind": "DEPLOYMENT_CONTRACT_MISMATCH", "contract": "workspace-path",
+                                            "findings": ["F158-49", "F158-50"], "owner": "BL-169"}]
+    # No verdict moves: the stored row is the recorded one.
+    assert (stored["qualification_identity"], stored["workload_suitability"], stored["role_qualification"],
+            stored["termination_reason"]) == (stored_identity, "PASS", "INCOMPLETE", "CALIBRATION_COMPLETE")
+    view = ledger.run_ledger(store, run.run_identity)
+    assert view["integration_notes"] == stored["integration_notes"]
+    header = ledger.render(view).splitlines()
+    assert header[header.index(NOTE_LINE) + 1].split()[:2] == ["instrument", "task"]   # in the header, above the rows
+    monkeypatch.setattr(db, "BL169_WORKSPACE_PATH_CONTRACT_RELEASED", True)
+    assert db.read_run(store, run.run_identity)["integration_notes"] == [] and run.integration_notes == ()
+    assert run.qualification_identity == stored_identity
+
+
+def test_the_cli_ledger_shows_the_note_per_run_of_a_subject(store, capsys):
+    worker, _ = recorded_1b()
+    chat, _ = recorded_1b(run_identity="method-v2-chat", role_suitability_class="CHAT")
+    assert chat.integration_notes == ()
+    for item in (worker, chat):
+        db.record_run(store, item)
+    assert cli.main(["--db", str(store), "ledger", "--subject", worker.subject.subject_identity]) == cli.EXIT_OK
+    runs = capsys.readouterr().out.split("\n\n")
+    notes = {block.splitlines()[0].split()[1]: NOTE_LINE in block.splitlines() for block in runs}
+    assert notes == {worker.run_identity: True, "method-v2-chat": False}
+    assert cli.main(["--db", str(store), "ledger", "--subject", worker.subject.subject_identity, "--json"]) == cli.EXIT_OK
+    assert {item["run_identity"]: len(item["integration_notes"]) for item in json.loads(capsys.readouterr().out)} == {
+        worker.run_identity: 1, "method-v2-chat": 0}

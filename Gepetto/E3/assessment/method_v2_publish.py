@@ -35,6 +35,10 @@ qualification identity binds; the summary must restate them exactly
 stage selection (`stages_selected`, `stages_skipped`) to both; a summary that
 states a selection its snapshot does not bind, or that holds a row of a
 skipped stage, is `scope_inconsistent`.
+
+The result carries the record's integration notes (BL-158 WO-2-G): a run of a
+File Service role class records the workspace-path deployment-contract
+mismatch until BL-169 is released. They are derived, outside the identity.
 """
 from __future__ import annotations
 
@@ -48,6 +52,7 @@ from typing import Any
 
 from .assessment_db import (
     AssessmentStoreError,
+    IntegrationNote,
     Observation,
     QualificationRun,
     RecordOutcome,
@@ -84,6 +89,8 @@ class PublishResult:
     outcome: RecordOutcome
     run_identity: str
     qualification_identity: str
+    #: Derived from the record's role suitability class (`assessment_db.integration_notes`, WO-2-G).
+    integration_notes: tuple[IntegrationNote, ...] = ()
 
 
 def _inconsistent(detail: str) -> PublishError:
@@ -264,4 +271,4 @@ def publish_method_v2_run(
         outcome = record_run(db_path, run)
     except (AssessmentStoreError, sqlite3.Error) as error:
         raise PublishError(PublishFailure.STORE_REFUSED, str(error)) from error
-    return PublishResult(outcome, run.run_identity, run.qualification_identity)
+    return PublishResult(outcome, run.run_identity, run.qualification_identity, run.integration_notes)

@@ -63,7 +63,8 @@ With `--apply` a CREATE goes through EC's `intake`, an UPDATE through EC's
 `intake-update`, both on `--registry`, and is recorded in the store; UNCHANGED
 writes nothing.
 `--registry` and `--governance` have no default, so a productive database is
-only ever named.
+only ever named. Each integration note of the ruled run (BL-158 WO-2-G) is
+printed on stderr as a warning; the handoff proceeds and the exit code is unchanged.
 
 `ledger` is read-only: the per-observation cost/evidence ledger of one run or of
 every run of one Subject (`ledger.py`, BL-158 WO-1-D1), as a table or `--json`.
@@ -275,6 +276,7 @@ def _print_publication(result, summary=None) -> None:
         "outcome": result.outcome.value,
         "run_identity": result.run_identity,
         "qualification_identity": result.qualification_identity,
+        "integration_notes": [note.to_dict() for note in result.integration_notes],
     }
     if summary is not None:
         payload |= {key: summary[key] for key in ("assessment_intent", "runner_mode", "workload_suitability",
@@ -383,6 +385,9 @@ def read_placement(path: Path) -> dict:
 def _handoff(args) -> int:
     result = handoff(args.db, args.ruling, read_placement(args.placement), registry=args.registry,
                      governance=args.governance, apply=args.apply)
+    # WO-2-G: an integration note warns and proceeds; it never changes the exit code.
+    for note in result.integration_notes:
+        print(f"warning: integration note {assessment_db.render_integration_note(note.to_dict())}", file=sys.stderr)
     print(json.dumps(result.to_dict(), indent=2, sort_keys=True))
     return EXIT_OK
 

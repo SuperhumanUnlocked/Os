@@ -107,6 +107,54 @@ QUALIFYING_OUTCOME = MappingProxyType({
 })
 
 
+# --- Integration notes (BL-158 AP-2 WO-2-G) ---------------------------------------------
+#
+# A typed note on a qualification record about the deployment it would be
+# adopted into, not about the run. It is derived from the stored role
+# suitability class and the constants below, never stored, never part of the
+# qualification identity, and it changes no verdict. A recorded run is
+# immutable, so a stored note could not be removed when its cause is gone.
+
+class IntegrationNoteKind(StrEnum):
+    #: Production does not yet implement a contract the harness measures against.
+    DEPLOYMENT_CONTRACT_MISMATCH = "DEPLOYMENT_CONTRACT_MISMATCH"
+
+
+@dataclass(frozen=True, slots=True)
+class IntegrationNote:
+    kind: IntegrationNoteKind
+    contract: str
+    findings: tuple[str, ...]
+    owner: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"kind": self.kind.value, "contract": self.contract, "findings": list(self.findings),
+                "owner": self.owner}
+
+
+def render_integration_note(note: Mapping[str, Any]) -> str:
+    """One line of a note in its `to_dict` shape: the ledger header and the handoff warning."""
+    return f"{note['kind']} contract={note['contract']} findings={','.join(note['findings'])} owner={note['owner']}"
+
+
+#: The one release switch (FACT_SHEET §8a "Integration notes"): set True only when
+#: BL-169 (EC Workspace Path Contract) is RELEASED, which removes the note below.
+BL169_WORKSPACE_PATH_CONTRACT_RELEASED = False
+#: The role classes that run with the File Service tool set. CHAT has none.
+FILE_SERVICE_ROLE_CLASSES = frozenset({RoleSuitabilityClass.APPROVAL_GATED_WORKER,
+                                       RoleSuitabilityClass.AUTONOMOUS_WORKER})
+#: F158-49/-50: the harness addresses `/workspace` and redacts host paths; production does neither yet.
+WORKSPACE_PATH_MISMATCH = IntegrationNote(
+    IntegrationNoteKind.DEPLOYMENT_CONTRACT_MISMATCH, "workspace-path", ("F158-49", "F158-50"), "BL-169")
+
+
+def integration_notes(role_suitability_class: str | None) -> tuple[IntegrationNote, ...]:
+    """The notes a record of this role class carries now. A run without a class carries none."""
+    if role_suitability_class in FILE_SERVICE_ROLE_CLASSES and not BL169_WORKSPACE_PATH_CONTRACT_RELEASED:
+        return (WORKSPACE_PATH_MISMATCH,)
+    return ()
+
+
 class AssessmentStoreError(RuntimeError):
     """The store refused: no path, not openable, or a conflicting write."""
 
@@ -334,6 +382,11 @@ class QualificationRun:
         """Whether a domain-v1 identity binds every constitutive fact of this run."""
         return (self.assessment_intent is None and self.role_suitability_class is None
                 and all(item.legacy_representable for item in self.observations))
+
+    @property
+    def integration_notes(self) -> tuple[IntegrationNote, ...]:
+        """Derived, never stored and outside the identity (WO-2-G)."""
+        return integration_notes(self.role_suitability_class)
 
     def identity_under(self, domain: str) -> str:
         """The qualification identity of this content under one identity domain.
@@ -801,8 +854,20 @@ def read_run_conditions(db_path: str | Path, run_identity: str) -> dict[str, Any
     return None if row is None else json.loads(row[0]).get("run_conditions")
 
 
+def read_integration_notes(db_path: str | Path, run_identity: str) -> tuple[IntegrationNote, ...] | None:
+    """The integration notes of one recorded run (WO-2-G), or `None` if it is absent. Read-only."""
+    path = _require_ok(_require_path(db_path)).db_path
+    with closing(connect_read(path)) as conn:
+        row = conn.execute("SELECT role_suitability_class FROM qualification_runs WHERE run_identity = ?",
+                           (run_identity,)).fetchone()
+    return None if row is None else integration_notes(row[0])
+
+
 def read_run(db_path: str | Path, run_identity: str) -> dict[str, Any] | None:
-    """The stored run as plain JSON values, or `None`. Read-only."""
+    """The stored run as plain JSON values, or `None`. Read-only.
+
+    `integration_notes` is derived from the stored role suitability class (WO-2-G), not a column.
+    """
     path = _require_ok(_require_path(db_path)).db_path
     with closing(connect_read(path)) as conn:
         conn.row_factory = sqlite3.Row
@@ -813,6 +878,7 @@ def read_run(db_path: str | Path, run_identity: str) -> dict[str, Any] | None:
         observations = conn.execute(f"SELECT {_OBSERVATION_COLUMNS} FROM observations "
                                     "WHERE run_identity = ? ORDER BY ordinal", (run_identity,)).fetchall()
     result = dict(run)
+    result["integration_notes"] = [note.to_dict() for note in integration_notes(result["role_suitability_class"])]
     result["observations"] = [
         {key: item[key] for key in item.keys() if key not in ("run_identity",)}
         for item in observations

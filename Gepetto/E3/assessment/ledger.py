@@ -13,6 +13,9 @@ selected. Its ledger states the selection from the run's snapshot
 (`stages_selected`, `stages_skipped`; null for a run of every stage), so a
 stage that has no rows reads NOT_SELECTED, never as failed or empty;
 `--subject` lists every block run of the Subject this way.
+
+The run header shows the record's integration notes (BL-158 WO-2-G), e.g. the
+workspace-path deployment-contract mismatch of a File Service role class.
 """
 from __future__ import annotations
 
@@ -71,6 +74,7 @@ def run_ledger(db_path: str | Path, run_identity: str) -> dict[str, Any]:
         "workload_suitability": run["workload_suitability"], "role_qualification": run["role_qualification"],
         "termination": {"reason": run["termination_reason"], "stage": run["termination_stage"]},
         **_selection(db_path, run_identity),
+        "integration_notes": run["integration_notes"],
         "rows": rows,
         "footer": {
             "observations": len(rows),
@@ -123,6 +127,8 @@ def render(ledger: dict[str, Any]) -> str:
         + (f"  mode {ledger['runner_mode']}" if ledger.get("runner_mode") else ""),
         *([f"block run: selected {', '.join(ledger['stages_selected'])}; "
            f"NOT_SELECTED {', '.join(ledger['stages_skipped']) or '-'}"] if ledger.get("stages_selected") else []),
+        *(f"integration note: {assessment_db.render_integration_note(note)}"
+          for note in ledger.get("integration_notes") or ()),
         line(headers), line(["-" * width for width in widths]), *(line(cells) for cells in body),
         f"{footer['observations']} observations  outcomes {json.dumps(footer['outcomes'])}  "
         f"D9 {json.dumps(footer['attributions'])}",

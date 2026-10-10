@@ -1087,6 +1087,16 @@ It then makes one `record_run` call.
 | `scope_inconsistent` | files disagree: claim vs summary, Subject identity, refs vs rows, missing or mismatching result; or a value outside the closed store contract | nothing |
 | `store_refused` | the store is not usable, or the run is already recorded with other content | nothing |
 
+### Integration notes (BL-158 AP-2 WO-2-G, PL ruling 2026-10-10)
+
+A qualification record carries `integration_notes`: typed notes about the deployment it would be adopted into, not about the run (`assessment_db.IntegrationNote`, kind `IntegrationNoteKind`).
+
+- **The one note today.** `{kind: DEPLOYMENT_CONTRACT_MISMATCH, contract: workspace-path, findings: [F158-49, F158-50], owner: BL-169}` (`assessment_db.WORKSPACE_PATH_MISMATCH`). The harness addresses the workspace as `/workspace` and redacts host paths; production does neither until BL-169 (EC Workspace Path Contract).
+- **Who carries it.** Every record whose `role_suitability_class` is in `FILE_SERVICE_ROLE_CLASSES` (APPROVAL_GATED_WORKER, AUTONOMOUS_WORKER: the roles that run with the File Service tool set). CHAT carries none. A run without a class (before BL-158, or a block run without the governance stage) carries none.
+- **Where it lives.** It is derived (`assessment_db.integration_notes(role_suitability_class)`), never stored: no column, schema 4 unchanged. It is not part of `qualification_identity` and changes no verdict (`workload_suitability`, `role_qualification`, the rows). A recorded run is immutable, so a stored note could not be removed when its cause is gone.
+- **Where it shows.** `QualificationRun.integration_notes` and `PublishResult.integration_notes` at publish time (`publish` and `qualify` print `integration_notes`); `read_run` / `read_integration_notes`; the `ledger` run header (`integration note: …`, JSON `integration_notes`); `handoff`, whose result carries the notes and whose CLI prints each as `warning: integration note …` on stderr and proceeds (exit code unchanged).
+- **Removal.** Only by the single constant `assessment_db.BL169_WORKSPACE_PATH_CONTRACT_RELEASED`, set `True` when BL-169 is RELEASED. That removes the note from every record at once, including records published before the release.
+
 ### Failures (all fail closed)
 
 `AssessmentStoreError` is raised when:

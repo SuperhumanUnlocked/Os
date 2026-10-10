@@ -48,6 +48,10 @@ profile, planned revision and action but another `handed_off_at` refuses with
 
 The Registry and governance paths are always explicit. There is no default, so
 no caller reaches a productive database by omission.
+
+**Integration notes (BL-158 WO-2-G).** The result carries the ruled run's
+integration notes (`assessment_db.integration_notes`). They warn and never
+refuse: the handoff proceeds and the CLI prints each note on stderr.
 """
 from __future__ import annotations
 
@@ -122,6 +126,7 @@ class HandoffResult:
     applied: bool
     recorded: assessment_db.RecordOutcome | None = None
     differing_columns: tuple[str, ...] = ()
+    integration_notes: tuple[assessment_db.IntegrationNote, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -130,6 +135,7 @@ class HandoffResult:
             "profile_revision": self.profile_revision, "applied": self.applied,
             "recorded": None if self.recorded is None else self.recorded.value,
             "differing_columns": list(self.differing_columns),
+            "integration_notes": [note.to_dict() for note in self.integration_notes],
         }
 
 
@@ -231,6 +237,8 @@ class HandoffPlan:
     differing_columns: tuple[str, ...]
     #: What `--apply` hands EC: the projection (CREATE) or the merged update (UPDATE).
     request: Mapping[str, Any]
+    #: The ruled run's integration notes (WO-2-G): a warning, never a refusal.
+    integration_notes: tuple[assessment_db.IntegrationNote, ...] = ()
 
 
 def _require(path: str | Path, kind: HandoffFailure, what: str) -> Path:
@@ -314,9 +322,10 @@ def plan_handoff(
             payload = project_recorded_run(store, ruling["run_identity"], placement)
         except ProjectionError as error:
             raise HandoffError(HandoffFailure.PROJECTION_REFUSED, str(error)) from error
+        notes = assessment_db.read_integration_notes(store, ruling["run_identity"]) or ()
     action, revision, differing, request = plan_projection(
         payload, registry=registry, governance=governance, python=python)
-    return HandoffPlan(ruling, payload, action, revision, differing, request)
+    return HandoffPlan(ruling, payload, action, revision, differing, request, notes)
 
 
 def handoff(
@@ -336,7 +345,8 @@ def handoff(
     result = dict(action=plan.action, ruling_identity=ruling_identity,
                   run_identity=plan.ruling["run_identity"],
                   runtime_profile_id=plan.payload["runtime_profile_id"],
-                  profile_revision=plan.profile_revision, differing_columns=plan.differing_columns)
+                  profile_revision=plan.profile_revision, differing_columns=plan.differing_columns,
+                  integration_notes=plan.integration_notes)
     if not apply or plan.action is HandoffAction.UNCHANGED:
         return HandoffResult(**result, applied=False)
     # Refuse before EC writes, not after: a write the store then cannot record is untraced.

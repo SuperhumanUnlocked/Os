@@ -321,6 +321,9 @@ def test_the_cli_publishes_an_explicit_scope(tmp_path, store, capsys):
     assert cli.main(["--db", str(store), "publish", "--scope", str(root)]) == 0
     out = json.loads(capsys.readouterr().out)
     assert (out["outcome"], out["run_identity"]) == ("recorded", result["run_id"])
+    # WO-2-G: a worker-class record states the workspace-path mismatch at publish time.
+    assert result["role_suitability_class"] in db.FILE_SERVICE_ROLE_CLASSES
+    assert out["integration_notes"] == [db.WORKSPACE_PATH_MISMATCH.to_dict()]
     assert cli.main(["--db", str(store), "publish", "--scope", str(root)]) == 0
     assert json.loads(capsys.readouterr().out)["outcome"] == "already_recorded"
     assert cli.main(["--db", str(store), "publish", "--scope", str(tmp_path / "absent")]) == 1

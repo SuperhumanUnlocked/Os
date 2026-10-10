@@ -487,3 +487,54 @@ def test_equal_names_are_accepted_across_runtime_families(store, snapshot, regis
     created = ec_handoff.handoff(store, k3, other, registry=registry, governance=governance, apply=True, now=NOW)
     assert created.action is HandoffAction.CREATE
     assert ec_row(registry, "vllm-qwen38-k3").model_display_name == ec_row(registry).model_display_name
+
+
+# --- integration notes (BL-158 AP-2 WO-2-G) ----------------------------------------------
+
+def ruled_as(store, snapshot, role_suitability_class):
+    """A current, qualifying run of one role class, ruled on."""
+    db.record_run(store, run(snapshot, subject=subject(), method_plan_identity=plan_identity(),
+                             assessment_intent="NEW", role_suitability_class=role_suitability_class))
+    ruling, _ = db.rule_on_run(store, "method-v2-0001", ruled_by="operator", rationale="pilot",
+                               ruled_on="2026-10-04T14:00:00+00:00", method_plan_identity=plan_identity())
+    return ruling.ruling_identity
+
+
+WORKSPACE_NOTE = {"kind": "DEPLOYMENT_CONTRACT_MISMATCH", "contract": "workspace-path",
+                  "findings": ["F158-49", "F158-50"], "owner": "BL-169"}
+
+
+@pytest.mark.parametrize("role_class", ["APPROVAL_GATED_WORKER", "AUTONOMOUS_WORKER"])
+def test_a_worker_handoff_warns_of_the_workspace_contract_and_proceeds(store, snapshot, registry, governance,
+                                                                       tmp_path, capsys, role_class):
+    ruling = ruled_as(store, snapshot, role_class)
+    planned = ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance)
+    assert planned.integration_notes == (db.WORKSPACE_PATH_MISMATCH,)
+    assert planned.to_dict()["integration_notes"] == [WORKSPACE_NOTE]
+    placement = tmp_path / "placement.json"
+    placement.write_text(json.dumps(PLACEMENT), encoding="utf-8")
+    assert cli.main(["handoff", "--ruling", ruling, "--placement", str(placement), "--registry", str(registry),
+                     "--governance", str(governance), "--db", str(store), "--apply"]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert err.splitlines() == ["warning: integration note DEPLOYMENT_CONTRACT_MISMATCH contract=workspace-path "
+                                "findings=F158-49,F158-50 owner=BL-169"]
+    applied = json.loads(out)
+    assert (applied["action"], applied["applied"], applied["integration_notes"]) == ("CREATE", True, [WORKSPACE_NOTE])
+    assert rows(registry) == [("vllm-qwen38-k0", "assessment")] and len(handoffs(store)) == 1
+
+
+def test_a_chat_handoff_carries_no_note(store, snapshot, registry, governance, tmp_path, capsys):
+    ruling = ruled_as(store, snapshot, "CHAT")
+    assert ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance).integration_notes == ()
+    placement = tmp_path / "placement.json"
+    placement.write_text(json.dumps(PLACEMENT), encoding="utf-8")
+    assert cli.main(["handoff", "--ruling", ruling, "--placement", str(placement), "--registry", str(registry),
+                     "--governance", str(governance), "--db", str(store)]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert err == "" and json.loads(out)["integration_notes"] == []
+
+
+def test_the_release_constant_alone_removes_the_note(store, snapshot, registry, governance, monkeypatch):
+    ruling = ruled_as(store, snapshot, "APPROVAL_GATED_WORKER")
+    monkeypatch.setattr(db, "BL169_WORKSPACE_PATH_CONTRACT_RELEASED", True)
+    assert ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance).integration_notes == ()
