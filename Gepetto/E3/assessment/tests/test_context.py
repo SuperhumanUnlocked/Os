@@ -291,11 +291,12 @@ def test_op1_on_a_recorded_run_and_ledger_operational(tmp_path, store, capsys):
     assert stages["tool_use"]["throughput"]["END_TO_END"]["n"] == 19   # 20 active cases (WO-2-E), one raises
     assert vector["run"]["termination"] == result["termination"]
     assert vector["run"]["rows"] == len(result["instruments"])
-    # No new metrics key: OP1 reads the WO-1-D1 ledger keys only.
+    # OP1 reads the WO-1-D1 ledger keys only; WO-3-B added the reasoning/answer split and the cap kind.
     assert set(runner.METRIC_KEYS) == {
         "wall_seconds", "ttcr_seconds", "input_tokens", "output_tokens", "total_tokens", "reasoning_tokens",
         "throughput_tokens_per_second", "throughput_kind", "throughput_reason", "ttft_seconds", "ttft_reason",
-        "finish_reason", "observed_wall_ms", "deadline_ms", "scorer_wall_seconds"}
+        "finish_reason", "observed_wall_ms", "deadline_ms", "scorer_wall_seconds",
+        "tokens_reasoning", "tokens_answer", "completion_cap_kind"}
     # The same derivation over the stored rows.
     publish.publish_method_v2_run(evidence_scope=root, db_path=store)
     stored = ledger_module.operational_view(store, result["run_id"])

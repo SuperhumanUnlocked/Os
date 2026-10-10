@@ -51,10 +51,13 @@ from .records import (
     CalibrationObservation,
     CalibrationOutcome,
     CalibrationStoppingReason,
+    CompletionCapKind,
     EvaluationStatus,
     FailureOrigin,
     MeasurementObservation,
     TaskEvaluation,
+    completion_cap_kind,
+    token_split,
 )
 from .scoring import AssessmentEvaluationError, evaluate_task, measure_result
 
@@ -83,6 +86,7 @@ __all__ = [
     "CalibrationObservation",
     "CalibrationOutcome",
     "CalibrationStoppingReason",
+    "CompletionCapKind",
     "EvaluationStatus",
     "FailureOrigin",
     "MeasurementObservation",
@@ -95,6 +99,7 @@ __all__ = [
     "V1TaskInventory",
     "canonical_json",
     "catalog_portfolio_entries",
+    "completion_cap_kind",
     "evaluate_task",
     "measure_result",
     "private_task_entries",
@@ -105,5 +110,6 @@ __all__ = [
     "run_context_sweep",
     "scale_context_task",
     "serialize",
+    "token_split",
     "v2_task_inventory",
 ]

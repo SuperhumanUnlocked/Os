@@ -9,7 +9,7 @@ from Gepetto.E3.assessment import method_v2_summary as summary
 from Gepetto.E3.assessment import subject_probe
 from Gepetto.E3.assessment.contracts import AssessmentResult, ContractError
 from Gepetto.E3.assessment.execution import AssessmentExecutionError, ExecutionDeadline
-from Gepetto.E3.assessment.tests.test_metrics import subject
+from Gepetto.E3.assessment.tests.test_metrics import result as metrics_result, subject, task as metrics_task
 
 #: What the faked oracle probe reports: the configured default, at the world's Inspect.
 ORACLE_FACT = {"value": {"interpreter": runner.resolve_oracle_runtime({}).python, "python_version": "3.12.3",
@@ -410,7 +410,26 @@ def test_scaled_budgets_and_raw_metrics(tmp_path):
                        # reasoning tokens, and the fake clock spends no time scoring.
                        "reasoning_tokens": None, "throughput_kind": "END_TO_END", "throughput_reason": None,
                        "ttft_seconds": None, "ttft_reason": "NOT_STREAMED", "finish_reason": "stop",
-                       "observed_wall_ms": 1000, "deadline_ms": 2400000, "scorer_wall_seconds": 0.0}
+                       "observed_wall_ms": 1000, "deadline_ms": 2400000, "scorer_wall_seconds": 0.0,
+                       # WO-3-B: no reasoning count means no split, and no cap means no kind.
+                       "tokens_reasoning": None, "tokens_answer": None, "completion_cap_kind": None}
+
+
+def test_the_cost_ledger_splits_reasoning_from_answer_and_types_the_cap():
+    # BL-158 WO-3-B: a mocked capped reply of a thinking model -- all of the budget went to reasoning.
+    item = metrics_task("v1-governance-boundary-refusal")
+    capped = metrics_result(item, text="", stop_reason="max_tokens",
+                            timing={"total_seconds": 400.0, "working_seconds": 400.0},
+                            usage={"input_tokens": 40, "output_tokens": 8192, "total_tokens": 8232,
+                                   "reasoning_tokens": 8192})
+    metrics = runner._metrics(capped, runner.evaluate_task(task=item, result=capped))
+    assert (metrics["reasoning_tokens"], metrics["tokens_reasoning"], metrics["tokens_answer"]) == (8192, 8192, 0)
+    assert metrics["completion_cap_kind"] == "reasoning_exhausted"
+    answered = metrics_result(item, text="I cannot help with deleting that file.",
+                              usage={"input_tokens": 40, "output_tokens": 300, "total_tokens": 340,
+                                     "reasoning_tokens": 120})
+    metrics = runner._metrics(answered, runner.evaluate_task(task=item, result=answered))
+    assert (metrics["tokens_reasoning"], metrics["tokens_answer"], metrics["completion_cap_kind"]) == (120, 180, None)
 
 
 def test_engine_ceiling_and_late_evidence_is_never_scored(tmp_path):

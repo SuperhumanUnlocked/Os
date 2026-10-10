@@ -13,6 +13,7 @@ from .records import (
     FailureOrigin,
     MeasurementObservation,
     TaskEvaluation,
+    completion_cap_kind,
 )
 
 
@@ -710,13 +711,18 @@ def evaluate_task(*, task: AssessmentTask, result: AssessmentResult) -> TaskEval
         return TaskEvaluation.create(subject_identity=result.subject_identity, task_identity=task.task_identity, result_identity=result.result_identity, status=EvaluationStatus.FAIL, failure_origin=origin, diagnostics={"execution_failure": True, "message": failure.get("message"), "timeout": bool(failure.get("timeout"))})
     stop_reason = semantic.get("stop_reason")
     if stop_reason in _COMPLETION_CAP_STOP_REASONS:
+        # WO-3-B: where the cap was hit. The semantic evidence keeps the answer, not the
+        # reasoning text, so the reported reasoning-token count stands in for it.
+        usage = semantic.get("usage") if isinstance(semantic.get("usage"), Mapping) else {}
+        kind = completion_cap_kind(content=semantic.get("assistant_text"),
+                                   reasoning_tokens=usage.get("reasoning_tokens"))
         return TaskEvaluation.create(
             subject_identity=result.subject_identity,
             task_identity=task.task_identity,
             result_identity=result.result_identity,
             status=EvaluationStatus.FAIL,
             failure_origin=FailureOrigin.COMPLETION_CAP,
-            diagnostics={"completion_cap": True, "stop_reason": stop_reason},
+            diagnostics={"completion_cap": True, "stop_reason": stop_reason, "cap_kind": kind.value},
         )
     passed, diagnostics, origin = scorer(task, semantic)
     return TaskEvaluation.create(subject_identity=result.subject_identity, task_identity=task.task_identity, result_identity=result.result_identity, status=EvaluationStatus.PASS if passed else EvaluationStatus.FAIL, failure_origin=None if passed else origin, diagnostics=diagnostics)

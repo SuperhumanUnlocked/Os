@@ -69,7 +69,7 @@ from .oracle_runtime import (
     version_mismatch,
 )
 from .provenance_snapshot import SUBJECT_FACTS, capture_instrument_snapshot
-from .records import EvaluationStatus, FailureOrigin
+from .records import EvaluationStatus, FailureOrigin, token_split
 from .scoring import attribute_observation, evaluate_task, measure_result
 from .subject_probe import DeviceAgentTarget, probe_subject_facts
 
@@ -126,10 +126,14 @@ def _milliseconds(start, clock):
 #: Every key of `observations.metrics_json` (WO-1-D1, the D5 cost ledger). All
 #: stay outside the qualification identity, by design. A value that cannot be
 #: observed is null, never zero; `*_reason` says why for TTFT and throughput.
+#: WO-3-B: `tokens_reasoning`/`tokens_answer` split `output_tokens` (`records.token_split`;
+#: `tokens_reasoning` equals `reasoning_tokens`, kept for the ledger), and
+#: `completion_cap_kind` names where a COMPLETION_CAP was hit (`records.CompletionCapKind`).
 METRIC_KEYS = (
     "wall_seconds", "ttcr_seconds", "input_tokens", "output_tokens", "total_tokens", "reasoning_tokens",
     "throughput_tokens_per_second", "throughput_kind", "throughput_reason", "ttft_seconds", "ttft_reason",
     "finish_reason", "observed_wall_ms", "deadline_ms", "scorer_wall_seconds",
+    "tokens_reasoning", "tokens_answer", "completion_cap_kind",
 )
 
 
@@ -193,6 +197,10 @@ def _metrics(result, evaluation=None):
         metrics["throughput_kind"] = timing.get("throughput_kind") or "END_TO_END"
     elif metrics["throughput_reason"] is None:
         metrics["throughput_reason"] = "NOT_DERIVABLE"
+    metrics["tokens_reasoning"], metrics["tokens_answer"] = token_split(metrics["output_tokens"],
+                                                                        metrics["reasoning_tokens"])
+    if evaluation is not None and evaluation.failure_origin is FailureOrigin.COMPLETION_CAP:
+        metrics["completion_cap_kind"] = evaluation.diagnostics.get("cap_kind")
     return metrics
 
 

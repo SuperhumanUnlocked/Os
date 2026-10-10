@@ -660,6 +660,44 @@ def test_the_key_is_sent_and_the_declared_sampling_reaches_the_runtime():
     assert (body["model"], body["temperature"]) == ("model", 0.0)
 
 
+def test_generation_checks_send_the_pretest_budget_and_the_subjects_extra_body():
+    # BL-158 WO-3-B (PL ruling): every generation check gets 8192 tokens, whatever the Subject
+    # declares; P6's cap and P8's probe keep their task-bound budgets. The Subject's
+    # `extra_body` (per-request runtime fields) reaches the wire, but never a field the check owns.
+    runtime = FakeRuntime()
+    value = pretest_subject(sampling_parameters={
+        "temperature": 0.6, "max_tokens": 1024,
+        "extra_body": {"thinking_token_budget": 4096, "chat_template_kwargs": {"reasoning_effort": "medium"},
+                       "max_tokens": 1, "messages": [], "model": "other"}})
+    for check in ("P2", "P3", "P4", "P5a", "P5b", "P6", "P7", "P8"):
+        assert pretest(check, runtime, value)[0] == "PASS", check
+    budgets = {route: body.get("max_tokens") for route, _auth, body in runtime.seen if body}
+    assert budgets == {"plain": 8192, "system": 8192, "reasoning": 8192, "tool_call": 8192, "tool_result": 8192,
+                       "worker_tool_call": 8192, "stop": 8192, "cap": 8, "context": 8192, "stream": 256}
+    sent = [body for _route, _auth, body in runtime.seen if body and "messages" in body]
+    assert all(body["thinking_token_budget"] == 4096 and body["model"] == "model" and body["messages"]
+               and body["chat_template_kwargs"] == {"reasoning_effort": "medium"} for body in sent)
+
+
+@pytest.mark.parametrize("check,route,reply,kind", [
+    # A thinking model capped inside its reasoning: no answer, the reasoning field is full.
+    ("P2", "plain", completion(None, "length", reasoning_content="First, a lighthouse is"), "REASONING_EXHAUSTED"),
+    ("P7", "context", completion("<think>The archive code appears", "length"), "REASONING_EXHAUSTED"),
+    ("P2", "plain", completion("A lighthouse stands", "length", reasoning_content="ok"), "ANSWER_TRUNCATED"),
+    ("P5b", "worker_tool_call", completion(None, "length", reasoning_content="I should read"),
+     "REASONING_EXHAUSTED"),
+])
+def test_a_capped_reply_names_where_the_cap_was_hit(check, route, reply, kind):
+    outcome, evaluation, verdict, result = pretest(check, FakeRuntime(**{route: lambda b: reply}))
+    observations = list(evaluation.diagnostics["observations"])
+    assert observations[observations.index("COMPLETION_CAP_REACHED") + 1] == kind
+    assert evaluation.diagnostics["cap_kind"] == kind.lower()
+    assert evaluation.failure_origin.value == "completion_cap" and verdict["attribution"] == "COUPLED"
+    # The D9 outcome is unchanged by the kind: P2 has no repeat (UNAVAILABLE); P5b/P7 repeat
+    # once, and a cap that recurs FAILs as COUPLED (WO-1-C2b).
+    assert outcome == ("UNAVAILABLE" if check == "P2" else "FAIL")
+
+
 def fault(status, payload):
     return lambda body: (status, payload)
 

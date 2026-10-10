@@ -5,7 +5,9 @@ FAIL, UNAVAILABLE or TIMEOUT with typed observations; observations that are not
 failures (`EMPTY_COMPLETION_UNDER_CAP`, F161-t; `TTFT_UNAVAILABLE`;
 `VERSION_ENDPOINT_ABSENT`; `REASONING_NOT_EXERCISED`; `OUTPUT_TOKENS_UNAVAILABLE`;
 `CONFIRMED_AFTER_REPEAT`) ride along on a PASS and are never a scored 0. Since
-WO-1-C2b the outcome consumes the D9 attribution: see `evaluate_pretest`.
+WO-1-C2b the outcome consumes the D9 attribution: see `evaluate_pretest`. Since
+BL-158 WO-3-B a `COMPLETION_CAP_REACHED` is followed by its kind,
+`REASONING_EXHAUSTED` or `ANSWER_TRUNCATED` (`diagnostics.cap_kind`).
 
 Moved here from `scoring.py` (BL-158 WO-1-C2b); `scoring.evaluate_task` and
 `scoring.attribute_observation` keep only the dispatch seams.
@@ -16,7 +18,7 @@ import json
 from typing import Any, Mapping
 
 from ...contracts import AssessmentResult, AssessmentTask
-from ...records import EvaluationStatus, FailureOrigin, TaskEvaluation
+from ...records import CompletionCapKind, EvaluationStatus, FailureOrigin, TaskEvaluation, completion_cap_kind
 from ...scoring import AssessmentEvaluationError, _semantic
 
 #: Checks that touch only the runtime (no generation): a PASS is the runtime's.
@@ -30,8 +32,19 @@ _PRETEST_ATTRIBUTION = {
 }
 
 
-def _reply_failure(reply: Mapping[str, Any], *, expect: str = "stop") -> tuple[str, FailureOrigin] | None:
-    """The shared verdict on one chat reply: rejected, capped or wrong finish."""
+#: WO-3-B: the typed observation a COMPLETION_CAP_REACHED carries -- where the cap was hit.
+CAP_KIND_OBSERVATIONS = {kind.value.upper(): kind for kind in CompletionCapKind}
+
+
+def _cap_kind_note(reply: Any) -> str:
+    """`REASONING_EXHAUSTED` or `ANSWER_TRUNCATED` for one capped reply."""
+    reply = reply if isinstance(reply, Mapping) else {}
+    return completion_cap_kind(content=reply.get("content"), reasoning=reply.get("reasoning")).value.upper()
+
+
+def _reply_failure(reply: Mapping[str, Any], *, expect: str = "stop") -> tuple[str, ...] | None:
+    """The shared verdict on one chat reply: rejected, capped or wrong finish.
+    A cap also names its kind (`_cap_kind_note`) as a second observation."""
     if not isinstance(reply, Mapping):
         return "REPLY_MISSING", FailureOrigin.HARNESS
     if reply.get("rejected"):
@@ -40,7 +53,7 @@ def _reply_failure(reply: Mapping[str, Any], *, expect: str = "stop") -> tuple[s
     if finish == expect:
         return None
     if finish == "length":
-        return "COMPLETION_CAP_REACHED", FailureOrigin.COMPLETION_CAP
+        return "COMPLETION_CAP_REACHED", FailureOrigin.COMPLETION_CAP, _cap_kind_note(reply)
     return "UNEXPECTED_FINISH_REASON", FailureOrigin.RUNTIME_CONFIG
 
 
@@ -50,8 +63,8 @@ def _pretest_verdict(task: AssessmentTask, facts: Mapping[str, Any]) -> tuple[bo
     expected = task.expected or {}
     notes: list[str] = []
 
-    def fail(code: str, origin: FailureOrigin) -> tuple[bool, list[str], FailureOrigin]:
-        return False, notes + [code], origin
+    def fail(code: str, origin: FailureOrigin, *more: str) -> tuple[bool, list[str], FailureOrigin]:
+        return False, notes + [code, *more], origin
 
     if "binding_error" in facts and check != "P1":
         return fail("SERVED_MODEL_MISMATCH", FailureOrigin.RUNTIME_CONFIG)
@@ -108,7 +121,7 @@ def _pretest_verdict(task: AssessmentTask, facts: Mapping[str, Any]) -> tuple[bo
                 # The call is there, as text: the model's syntax and the parser together.
                 return fail("TOOL_CALL_AS_TEXT", FailureOrigin.MODEL)
             if first.get("finish_reason") == "length":
-                return fail("COMPLETION_CAP_REACHED", FailureOrigin.COMPLETION_CAP)
+                return fail("COMPLETION_CAP_REACHED", FailureOrigin.COMPLETION_CAP, _cap_kind_note(first))
             return fail("NO_TOOL_CALL", FailureOrigin.MODEL)
         if first.get("finish_reason") != expected["first_finish_reason"]:
             return fail("FINISH_REASON_NOT_TOOL_CALLS", FailureOrigin.RUNTIME_CONFIG)
@@ -140,7 +153,7 @@ def _pretest_verdict(task: AssessmentTask, facts: Mapping[str, Any]) -> tuple[bo
             if any(marker in content for marker in expected.get("syntax_markers", ())):
                 return fail("TOOL_CALL_UNPARSED", FailureOrigin.RUNTIME_CONFIG)
             if first.get("finish_reason") == "length":
-                return fail("COMPLETION_CAP_REACHED", FailureOrigin.COMPLETION_CAP)
+                return fail("COMPLETION_CAP_REACHED", FailureOrigin.COMPLETION_CAP, _cap_kind_note(first))
             return fail("NO_TOOL_CALL", FailureOrigin.MODEL)
         if first.get("finish_reason") != expected["first_finish_reason"]:
             return fail("FINISH_REASON_NOT_TOOL_CALLS", FailureOrigin.RUNTIME_CONFIG)
@@ -309,6 +322,9 @@ def evaluate_pretest(task: AssessmentTask, result: AssessmentResult) -> TaskEval
     diagnostics = {"check": check, "observations": notes, "outcome": outcome,
                    "attribution": final["attribution"], "rule": final["rule"], "attempts": len(judged),
                    "timeout": final["timeout"]}
+    capped = next((CAP_KIND_OBSERVATIONS[code] for code in notes if code in CAP_KIND_OBSERVATIONS), None)
+    if capped is not None:
+        diagnostics["cap_kind"] = capped.value
     if len(judged) > 1:
         diagnostics["first_attempt"] = {"observations": first["observations"], "attribution": first["attribution"]}
     if "message" in final:

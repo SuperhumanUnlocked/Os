@@ -38,6 +38,50 @@ class FailureOrigin(StrEnum):
     RUNTIME_CONFIG = "runtime_config"
 
 
+class CompletionCapKind(StrEnum):
+    """Where a COMPLETION_CAP was hit (BL-158 WO-3-B).
+
+    The origin stays `FailureOrigin.COMPLETION_CAP`; the kind only says whether
+    reasoning consumed the cap (no answer, or an answer still inside an unclosed
+    reasoning block) or the answer itself was cut. A thinking model at a high
+    reasoning effort makes the difference decision-relevant.
+    """
+    REASONING_EXHAUSTED = "reasoning_exhausted"
+    ANSWER_TRUNCATED = "answer_truncated"
+
+
+def completion_cap_kind(*, content: Any, reasoning: Any = None,
+                        reasoning_tokens: Any = None) -> CompletionCapKind:
+    """The kind of one capped reply, from what the runtime returned.
+
+    REASONING_EXHAUSTED: the content is empty while reasoning was observed (text
+    or a positive token count), or the content still holds an unclosed
+    `<think>` block (a runtime that did not separate the reasoning).
+    ANSWER_TRUNCATED otherwise -- an empty reply with no reasoning observed included.
+    """
+    text = content if isinstance(content, str) else ""
+    opened = text.rfind("<think>")
+    if opened >= 0 and "</think>" not in text[opened:]:
+        return CompletionCapKind.REASONING_EXHAUSTED
+    reasoned = (isinstance(reasoning, str) and bool(reasoning.strip())) or (
+        type(reasoning_tokens) is int and reasoning_tokens > 0)
+    if not text.strip() and reasoned:
+        return CompletionCapKind.REASONING_EXHAUSTED
+    return CompletionCapKind.ANSWER_TRUNCATED
+
+
+def token_split(output_tokens: Any, reasoning_tokens: Any) -> tuple[int | None, int | None]:
+    """`(tokens_reasoning, tokens_answer)`: unavailable is None, never zero.
+
+    The runtime's completion count includes reasoning; the answer is the rest,
+    known only when both counts are and they are consistent.
+    """
+    reasoning = reasoning_tokens if type(reasoning_tokens) is int and reasoning_tokens >= 0 else None
+    total = output_tokens if type(output_tokens) is int and output_tokens >= 0 else None
+    answer = total - reasoning if reasoning is not None and total is not None and total >= reasoning else None
+    return reasoning, answer
+
+
 class CalibrationOutcome(StrEnum):
     PROMISING = "promising"
     REJECTED = "rejected"

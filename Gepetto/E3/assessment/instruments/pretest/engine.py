@@ -41,8 +41,14 @@ from ...records import FailureOrigin
 
 _PRETEST_RESPONSE_LIMIT = 4 * 1024 * 1024
 _PRETEST_TEXT_LIMIT = 4000
-_PRETEST_SAMPLING_KEYS = ("temperature", "top_p", "seed", "presence_penalty", "frequency_penalty", "max_tokens")
-_PRETEST_DEFAULT_MAX_TOKENS = 1024
+_PRETEST_SAMPLING_KEYS = ("temperature", "top_p", "seed", "presence_penalty", "frequency_penalty")
+#: Every generation check's completion budget (BL-158 WO-3-B, PL ruling): a thinking model
+#: spends its reasoning inside it. Not a Subject value and not in any task identity; P6's cap
+#: (8) and P8's decode probe (256) keep their own, task-bound budgets.
+_PRETEST_GENERATION_MAX_TOKENS = 8192
+#: Request fields a Subject's `extra_body` may not replace: the check owns them.
+_PRETEST_OWNED_FIELDS = frozenset({"model", "messages", "tools", "tool_choice", "stream", "stream_options",
+                                   "max_tokens", "stop"})
 # Whole words only: a bare "oom" substring also matches "boom" or "room" (WO-1-C2b).
 _PRETEST_OOM = re.compile(r"\b(?:out of memory|cuda error|oom)\b")
 
@@ -161,11 +167,20 @@ class _PretestSession:
         return self.model
 
     def sampling(self, **overrides: Any) -> dict[str, Any]:
-        """The Subject's own declared sampling, so the check sees what production sends."""
+        """The Subject's own declared sampling, so the check sees what production sends.
+
+        The Subject's `extra_body` (per-request runtime fields such as vLLM's
+        `thinking_token_budget` or `chat_template_kwargs`, WO-3-B) is merged as Inspect
+        merges it, except the fields the check owns. `max_tokens` is the check's
+        (`_PRETEST_GENERATION_MAX_TOKENS` unless the check names its own).
+        """
         declared = _plain(self.subject.sampling_parameters)
-        values = {key: declared[key] for key in _PRETEST_SAMPLING_KEYS
-                  if isinstance(declared, Mapping) and declared.get(key) is not None}
-        values.setdefault("max_tokens", _PRETEST_DEFAULT_MAX_TOKENS)
+        declared = declared if isinstance(declared, Mapping) else {}
+        extra = declared.get("extra_body")
+        values = {key: value for key, value in (extra.items() if isinstance(extra, Mapping) else ())
+                  if key not in _PRETEST_OWNED_FIELDS}
+        values |= {key: declared[key] for key in _PRETEST_SAMPLING_KEYS if declared.get(key) is not None}
+        values["max_tokens"] = _PRETEST_GENERATION_MAX_TOKENS
         return values | overrides
 
     def chat(self, messages: list, **extra: Any) -> dict[str, Any]:

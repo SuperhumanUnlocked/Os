@@ -249,6 +249,16 @@ def test_a_block_without_judged_stages_needs_neither(tmp_path, store, calls):
     assert len(calls) == 1
 
 
+def test_a_pretest_only_block_needs_no_judge_and_is_recorded(tmp_path, store, calls, capsys):
+    # BL-158 WO-3-B: the pretest phase's run on the frozen start set, as the operator types it.
+    assert qualify(tmp_path, store, "--runner-mode", "CALIBRATION", "--stages", "pretest",
+                   no_judge=False) == cli.EXIT_OK
+    assert len(calls) == 1 and calls[0]["stages"] == ("pretest",)
+    out = json.loads(capsys.readouterr().out)
+    assert (out["outcome"], out["stages_selected"], out["role_qualification"]) == (
+        "recorded", ["pretest"], "INCOMPLETE")
+
+
 def test_no_judge_and_a_judge_exclude_each_other(tmp_path, store, calls, capsys):
     assert qualify(tmp_path, store, "--no-judge", "--judge", "agent-cli:claude-code",
                    "--judge-model", "claude-opus-5-5") == cli.EXIT_USAGE

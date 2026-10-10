@@ -154,6 +154,29 @@ def test_a_block_without_governance_has_no_role_class_for_a_typed_reason(tmp_pat
     assert result["workload_suitability"] == "INCOMPLETE"
 
 
+def test_a_pretest_only_block_runs_the_cost_probe_and_the_ten_checks(tmp_path):
+    # BL-158 WO-3-B: the pretest phase's own run, P1-P9 with P5a/P5b, and nothing else.
+    result, engine = block(tmp_path, ["pretest"])
+    assert [c[0] for c in engine.calls] == ["method-v2-cost-probe"] * 2 + PRETEST_IDS
+    assert len(PRETEST_IDS) == 10
+    assert (result["stages_selected"], result["stages_skipped"]) == (["pretest"], STAGES[1:])
+    assert (result["termination"], result["role_qualification"], result["workload_suitability"]) == (
+        {"reason": "CALIBRATION_COMPLETE", "stage": None}, "INCOMPLETE", "INCOMPLETE")
+    assert result["role_suitability_class"] is None and result["role_suitability"]["reason"] == NOT_SELECTED
+    assert result["subject_budget_ms"] == 180000
+    assert {row["instrument"] for row in result["instruments"]} == {"cost-probe", "pretest"}
+
+
+def test_a_pretest_only_block_publishes_its_rows_only(tmp_path, store):
+    result, _ = block(tmp_path, ["pretest"])
+    assert publish.publish_method_v2_run(evidence_scope=tmp_path, db_path=store).outcome.value == "recorded"
+    stored = db.read_run(store, result["run_id"])
+    assert (stored["role_qualification"], stored["termination_reason"]) == ("INCOMPLETE", "CALIBRATION_COMPLETE")
+    assert {item["instrument"] for item in stored["observations"]} == {"cost-probe", "pretest"}
+    assert [item["task_id"] for item in stored["observations"] if item["instrument"] == "pretest"] == PRETEST_IDS
+    assert db.read_run_conditions(store, result["run_id"])["stages_skipped"] == STAGES[1:]
+
+
 def test_a_pretest_failure_stops_a_block_too(tmp_path):
     result, engine = block(tmp_path, ["governance-v2"], behavior={PRETEST_IDS[0]: (1, "fail")})
     assert [c[0] for c in engine.calls] == ["method-v2-cost-probe"] * 2 + [PRETEST_IDS[0]]
