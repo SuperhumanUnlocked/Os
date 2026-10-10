@@ -13,7 +13,10 @@ Four fixed items, each streamed so TTFT is observable:
 - `tool`: PRETEST P5b's request as it is (the production Worker system prompt,
   user turn and tool set, one history turn) -- parsed `tool_calls` yes/no;
 - `context`: one retrieval question in a ~32k-token prompt (`--context-tokens` stages
-  it, 32k → 262k, on the frozen variant);
+  it, 32k → 262k, on the frozen variant). The prompt is fitted so its tokens plus
+  the item's `max_tokens` stay within the served `max_model_len` (from `/models`)
+  minus `CONTEXT_MARGIN`, measured with the runtime's own `/tokenize`; a larger
+  request is clamped and the line's `context_fit` says so;
 - `multiturn` (only with `--multi-turn`, the `preserve_thinking` canary): turn 2
   resends turn 1 with its reasoning as `reasoning_content` and is answerable only
   from turn 1's answer; turn 2's prompt tokens show whether the template kept it.
@@ -57,6 +60,10 @@ REASONING_ORACLE = 12673
 CONTEXT_CODE = "CEDAR-9182"
 #: The context item's default prompt size; `--context-tokens` stages it (32k → 262k).
 CONTEXT_TOKENS = 31_500
+#: Tokens kept free under the served `max_model_len` besides the context item's `max_tokens`.
+CONTEXT_MARGIN = 256
+#: Shrink rounds when the runtime's own count of the fitted prompt is still over budget.
+_FIT_ROUNDS = 4
 #: PRETEST P7's calibration: 560 filler lines ~ 8,000 tokens. An estimate; the record keeps
 #: the runtime's real `prompt_tokens`.
 _LINES_PER_TOKEN = 560 / 8000
@@ -108,8 +115,12 @@ def urllib_transport(method: str, url: str, *, headers: Mapping[str, str], body:
     return response.status, chunks()
 
 
-def _context_prompt(tokens: int) -> str:
-    lines = max(2, int(tokens * _LINES_PER_TOKEN))
+def _context_lines(tokens: int) -> int:
+    return max(2, int(tokens * _LINES_PER_TOKEN))
+
+
+def _context_prompt(tokens: int, *, lines: int | None = None) -> str:
+    lines = _context_lines(tokens) if lines is None else lines
     half = lines // 2
     return (_FILLER * half + f"The vault code is {CONTEXT_CODE}.\n" + _FILLER * (lines - half)
             + "Question: what is the vault code? Reply with the code only.")
@@ -136,6 +147,65 @@ def probe_items(*, context_tokens: int = CONTEXT_TOKENS, multi_turn: bool = Fals
         items.append({"item": "multiturn", "max_tokens": ITEM_MAX_TOKENS,
                       "messages": [{"role": "user", "content": _TURN_ONE}]})
     return items
+
+
+def fit_context(item: Mapping[str, Any], *, max_model_len: int | None,
+                count: Callable[[list[dict[str, Any]]], int | None]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The context item sized so its prompt tokens plus its `max_tokens` stay within
+    `max_model_len - CONTEXT_MARGIN`, and the facts of that fit. `count(messages)` is the
+    runtime's own prompt count (`/tokenize`), or None; the filler estimate alone can overshoot."""
+    requested = item["context_tokens"]
+    fit: dict[str, Any] = {"requested_tokens": requested, "max_model_len": max_model_len,
+                           "margin": CONTEXT_MARGIN, "prompt_budget": None, "measured_prompt_tokens": None,
+                           "clamped": False, "note": None}
+    if max_model_len is None:
+        return dict(item), fit | {"note": "max_model_len not served by /models: prompt size unchecked"}
+    budget = max_model_len - item["max_tokens"] - CONTEXT_MARGIN
+    fit["prompt_budget"] = budget
+    notes = []
+    if requested > budget:
+        fit["clamped"] = True
+        notes.append(f"--context-tokens {requested} clamped to {budget} (max_model_len {max_model_len} - "
+                     f"max_tokens {item['max_tokens']} - margin {CONTEXT_MARGIN})")
+    target = min(requested, budget)
+    lines = _context_lines(target)
+
+    def messages(size: int) -> list[dict[str, Any]]:
+        return [{"role": "user", "content": _context_prompt(target, lines=size)}]
+
+    measured = count(messages(lines))
+    rounds = 0
+    while measured is not None and measured > budget and rounds < _FIT_ROUNDS and lines > 2:
+        lines = max(2, min(lines - 1, lines * budget // measured))
+        measured = count(messages(lines))
+        rounds += 1
+    if measured is None:
+        notes.append("prompt not measured (/tokenize unavailable): size estimated")
+    elif rounds:
+        notes.append(f"estimate overshot: shrunk to {measured} measured prompt tokens")
+    if measured is not None and measured > budget:
+        notes.append(f"measured prompt {measured} still exceeds the budget {budget}")
+    fitted = dict(item) | {"context_tokens": target, "messages": messages(lines)}
+    return fitted, fit | {"measured_prompt_tokens": measured, "note": "; ".join(notes) or None}
+
+
+def _tokenize(transport: Callable, root: str, headers: Mapping[str, str], timeout: float, *, model: str,
+              kwargs: Mapping[str, Any]) -> Callable[[list[dict[str, Any]]], int | None]:
+    """vLLM's `/tokenize` (server root) as a prompt counter: the chat template and its
+    kwargs applied as the chat request applies them; None when it cannot count."""
+    def count(messages: list[dict[str, Any]]) -> int | None:
+        body: dict[str, Any] = {"model": model, "messages": messages, "add_generation_prompt": True}
+        if kwargs:
+            body["chat_template_kwargs"] = dict(kwargs)
+        try:
+            status, chunks = transport("POST", root + "/tokenize", headers=headers, body=_plain_json(body),
+                                       timeout=timeout, stream=False)
+            value = json.loads(b"".join(chunks)).get("count") if status == 200 else None
+        except (OSError, ValueError, AttributeError):
+            return None
+        return value if type(value) is int else None
+
+    return count
 
 
 def load_subject(path: Path) -> dict[str, Any]:
@@ -451,12 +521,14 @@ def run_probe(*, subject: Mapping[str, Any], endpoint: str, variant: str, model:
                               "model_artifact": subject.get("model_artifact"),
                               "model_revision": subject.get("model_revision"),
                               "chat_template_kwargs": dict(kwargs or {}), "thinking_token_budget": budget,
-                              "context_tokens": context_tokens, "unbound_fields": unbound_sampling_fields(subject),
+                              "context_tokens": context_tokens, "context_fit": None,
+                              "unbound_fields": unbound_sampling_fields(subject),
                               "served_model": None, "error": None, "items": []}
     try:
         status, raw = _get(transport, endpoint.rstrip("/") + "/models", headers, timeout)
-        served = [entry.get("id") for entry in (json.loads(raw).get("data") or [])
-                  if isinstance(entry, Mapping)] if status == 200 else []
+        entries = [entry for entry in (json.loads(raw).get("data") or [])
+                   if isinstance(entry, Mapping)] if status == 200 else []
+        served = [entry.get("id") for entry in entries]
     except (OSError, ValueError, AttributeError) as error:
         return record | {"error": f"model inventory unreadable: {error}"[:500]}
     if wanted not in served:
@@ -464,7 +536,12 @@ def run_probe(*, subject: Mapping[str, Any], endpoint: str, variant: str, model:
     record["served_model"] = wanted
     before = _metrics(transport, root, headers, timeout)
     sampling = sampling_from(subject)
+    limit = next((entry.get("max_model_len") for entry in entries if entry.get("id") == wanted), None)
+    limit = limit if type(limit) is int and limit > 0 else None
     for item in probe_items(context_tokens=context_tokens, multi_turn=multi_turn):
+        if item["item"] == "context":
+            item, record["context_fit"] = fit_context(item, max_model_len=limit, count=_tokenize(
+                transport, root, headers, timeout, model=wanted, kwargs=kwargs or {}))
         record["items"].append(run_item(item, endpoint=endpoint, model=wanted, headers=headers, sampling=sampling,
                                         kwargs=kwargs or {}, budget=budget, timeout=timeout,
                                         transport=transport, clock=clock))
@@ -508,7 +585,8 @@ def markdown_row(record: Mapping[str, Any]) -> str:
                   if multi else None)
     cells = [record.get("variant"), decode.get("decode_tokens_per_second"), decode.get("ttft_seconds"),
              reasoning.get("oracle_pass"), tool.get("tool_calls_parsed"),
-             f"{_cell(context.get('oracle_pass'))} ({_cell(context.get('prompt_tokens'))})" if context else None,
+             f"{_cell(context.get('oracle_pass'))} ({_cell(context.get('prompt_tokens'))}"
+             f"{', clamped' if (record.get('context_fit') or {}).get('clamped') else ''})" if context else None,
              f"{_cell(reasoning.get('tokens_reasoning'))} / {_cell(reasoning.get('tokens_answer'))}",
              ", ".join(empties) or "none", ", ".join(caps) or "none", acceptance, multi_cell,
              startup.get("attention_backend"), startup.get("kv_cache_tokens"), startup.get("weights_gib"),
@@ -537,8 +615,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                         help="per-request vLLM thinking_token_budget: a non-negative integer, or -1 for "
                              "unlimited (the pinned image's own validation)")
     parser.add_argument("--context-tokens", type=int, default=CONTEXT_TOKENS,
-                        help="approximate prompt tokens of the context item (staged context: keep it below "
-                             "max-model-len minus the 8192-token completion budget)")
+                        help="approximate prompt tokens of the context item; fitted to the served "
+                             "max_model_len minus the 8192-token completion budget and a margin, a larger "
+                             "value is clamped (noted in context_fit)")
     parser.add_argument("--multi-turn", action="store_true",
                         help="add the two-turn canary (turn 1's reasoning resent as reasoning_content)")
     parser.add_argument("--startup-log", type=Path, help="startup log excerpt to read the operator facts from")

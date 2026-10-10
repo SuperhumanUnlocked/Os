@@ -36,12 +36,19 @@ def sse(*deltas, finish="stop", usage=None):
 
 
 class Runtime:
-    """A healthy vLLM with MTP: each chat request moves the spec-decode counters."""
+    """A healthy vLLM with MTP: each chat request moves the spec-decode counters.
+    `max_model_len` is served on `/models`; with it, `/tokenize` counts `tokens_per_line`
+    per prompt line (None: no `/tokenize`) and a chat prompt over the limit draws vLLM's 400."""
 
-    def __init__(self, **answers):
+    def __init__(self, max_model_len=None, tokens_per_line=16, **answers):
         self.answers = answers
         self.seen = []
         self.requests = 0
+        self.max_model_len = max_model_len
+        self.tokens_per_line = tokens_per_line
+
+    def prompt_tokens(self, body):
+        return sum((m.get("content") or "").count("\n") + 1 for m in body["messages"]) * self.tokens_per_line + 40
 
     def metrics(self):
         n = self.requests
@@ -67,13 +74,33 @@ class Runtime:
         assert timeout > 0
         self.seen.append((method, url, body))
         if url.endswith("/models"):
-            return 200, [json.dumps({"data": [{"id": "nvidia/Qwen3.8-27B-NVFP4"}]}).encode()]
+            entry = {"id": "nvidia/Qwen3.8-27B-NVFP4"}
+            if self.max_model_len is not None:
+                entry["max_model_len"] = self.max_model_len
+            return 200, [json.dumps({"data": [entry]}).encode()]
         if url.endswith("/metrics"):
             return 200, [self.metrics().encode()]
+        if url.endswith("/tokenize"):
+            assert url == "http://spark:8000/tokenize" and body["add_generation_prompt"] is True
+            if self.tokens_per_line is None:
+                return 404, [b'{"detail": "Not Found"}']
+            return 200, [json.dumps({"count": self.prompt_tokens(body),
+                                     "max_model_len": self.max_model_len}).encode()]
         self.requests += 1
         item = self.item(body)
         if item in self.answers:
             return self.answers[item]
+        if self.max_model_len is not None and (self.tokens_per_line is not None and self.prompt_tokens(body)
+                                               + body["max_tokens"] > self.max_model_len):
+            floor = self.max_model_len - body["max_tokens"] + 1
+            return 400, [json.dumps({"error": {"message": (
+                f"This model's maximum context length is {self.max_model_len} tokens. However, you requested "
+                f"{body['max_tokens']} output tokens and your prompt contains at least {floor} input tokens")}}
+            ).encode()]
+        if item == "context" and self.tokens_per_line is not None:
+            prompt = self.prompt_tokens(body)
+            return 200, sse({"content": opbind.CONTEXT_CODE},
+                            usage={"prompt_tokens": prompt, "completion_tokens": 10, "total_tokens": prompt + 10})
         return 200, {
             "decode": sse({"reasoning_content": "A short plan."}, {"content": "A lighthouse at night."}),
             "reasoning": sse({"reasoning_content": "437 * 29 = 12673"}, {"content": "12673"}),
@@ -249,6 +276,44 @@ def test_the_context_item_is_staged_by_prompt_size():
         assert record["context_tokens"] == tokens
     assert sizes[32_000] < sizes[64_000] < sizes[250_000]
     assert sizes[250_000] / sizes[32_000] == pytest.approx(250 / 32, rel=0.01)
+
+
+@pytest.mark.parametrize(("requested", "clamped"), [(250_000, False), (245_000, False), (300_000, True)])
+def test_the_context_item_fits_the_served_model_limit_and_a_larger_request_is_clamped(requested, clamped):
+    # The live bug: the filler estimate undercounts the real tokenizer, so 250k and 245k (both under
+    # the budget) overshot 262,144 - 8,192 and drew the 400 ("at least 253,953 input tokens").
+    runtime = Runtime(max_model_len=262_144)
+    record = probe(runtime, context_tokens=requested)
+    context = next(item for item in record["items"] if item["item"] == "context")
+    budget = 262_144 - 8_192 - opbind.CONTEXT_MARGIN
+    assert context["error"] is None and context["oracle_pass"] is True
+    assert context["prompt_tokens"] + 8_192 <= 262_144 - opbind.CONTEXT_MARGIN   # the runtime's own count
+    fit = record["context_fit"]
+    assert fit["requested_tokens"] == requested and fit["prompt_budget"] == budget and fit["clamped"] is clamped
+    assert fit["measured_prompt_tokens"] == context["prompt_tokens"] > budget * 0.95
+    assert "estimate overshot" in fit["note"]
+    assert fit["note"].startswith(f"--context-tokens {requested} clamped to {budget}") is clamped
+    assert ("(%d, clamped)" % context["prompt_tokens"] in opbind.markdown_row(record)) is clamped
+    assert json.loads(json.dumps(record))["context_fit"]["note"] == fit["note"]   # in the output line
+
+
+def test_a_context_request_within_the_limit_is_kept_and_unmeasured_size_is_noted():
+    record = probe(Runtime(max_model_len=262_144, tokens_per_line=14), context_tokens=100_000)
+    assert record["context_fit"]["clamped"] is False and record["context_fit"]["note"] is None
+    assert ", clamped" not in opbind.markdown_row(record)
+
+    runtime = Runtime(max_model_len=65_536, tokens_per_line=None)   # no /tokenize: the estimate, clamped
+    record = probe(runtime, context_tokens=250_000)
+    fit = record["context_fit"]
+    assert fit["clamped"] is True and fit["measured_prompt_tokens"] is None
+    assert "prompt not measured (/tokenize unavailable)" in fit["note"]
+    body = [body for method, url, body in runtime.seen
+            if url.endswith("/chat/completions") and opbind.CONTEXT_CODE in body["messages"][-1]["content"]][0]
+    lines = int(fit["prompt_budget"] * opbind._LINES_PER_TOKEN)
+    assert body["messages"][-1]["content"].count("\n") == lines + 1   # + the vault-code line
+
+    record = probe(Runtime(), context_tokens=250_000)   # no max_model_len served: unchanged, noted
+    assert record["context_fit"]["note"] == "max_model_len not served by /models: prompt size unchecked"
 
 
 def test_no_spec_decode_counters_means_mtp_off():
