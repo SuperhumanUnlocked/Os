@@ -163,6 +163,19 @@ def test_the_ledger_projects_a_recorded_run_and_writes_nothing(tmp_path, store):
     assert "pretest" in text and "non-authoritative" in text
 
 
+def test_the_ledger_shows_a_budget_cut_as_its_own_origin(tmp_path, store):
+    # WO-4-A (F158-55): the anchor stage's budget cut BFCL; IFEval never started and has no row.
+    result = recorded(tmp_path, store, {"inspect_evals/bfcl": (1500, "timeout")})
+    view = ledger.run_ledger(store, result["run_id"])
+    bfcl = next(row for row in view["rows"] if row["task_id"] == "inspect_evals/bfcl")
+    assert (bfcl["outcome"], bfcl["attribution"], bfcl["failure_origin"]) == ("TIMEOUT", "INDETERMINATE", "budget_exhausted")
+    assert "inspect_evals/ifeval" not in [row["task_id"] for row in view["rows"]]
+    assert view["footer"]["failure_origins"]["budget_exhausted"] == 1
+    text = ledger.render(view)
+    assert text.splitlines()[3].split()[5:7] == ["D9", "origin"]
+    assert '"budget_exhausted": 1' in text
+
+
 def test_the_cli_ledger_verb(tmp_path, store, capsys):
     first = recorded(tmp_path, store, name="one")
     second = recorded(tmp_path, store, name="two")

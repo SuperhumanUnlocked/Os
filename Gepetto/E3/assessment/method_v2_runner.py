@@ -229,6 +229,8 @@ def _call(*, engine, subject, target, task, role, name, root, expires_at, clock,
     safety = engine.safety_maximum_ms
     if type(safety) is not int or safety <= 0:
         raise ContractError("engine safety maximum must be positive milliseconds")
+    # F158-55: the stage/Subject budget, not the engine's safety maximum, sets this deadline.
+    budget_cut = expires_at <= start + safety / 1000
     deadline = ExecutionDeadline(min(expires_at, start + safety / 1000), clock)
     row = {"instrument": name, "task_id": task.task_id, "task_identity": task.task_identity,
            "role": role, "outcome": "UNAVAILABLE", "deadline_ms": max(0, math.floor((deadline.expires_at-start)*1000)),
@@ -287,6 +289,9 @@ def _call(*, engine, subject, target, task, role, name, root, expires_at, clock,
         # F158-04: the original class and origin, also from across the process wall.
         row["error_type"] = getattr(error, "error_type", None) or type(error).__name__
         origin = getattr(error, "failure_origin", None)
+        if timed_out and budget_cut:
+            # F158-55: the budget cut the row, whatever origin the engine raised (HARNESS by default).
+            origin = FailureOrigin.BUDGET_EXHAUSTED
         if isinstance(origin, FailureOrigin):
             row["failure_origin"] = origin.value
         row["error_message"] = str(error)[:2000]
@@ -302,7 +307,8 @@ def _call(*, engine, subject, target, task, role, name, root, expires_at, clock,
         "NOT_QUALIFIED" if role == "QUALIFICATION" and row["outcome"] == "FAIL" else row["outcome"]
     )
     row["attribution"] = attribute_observation(stage=name, role=role, outcome=row["outcome"], task=task,
-                                               result=result, evaluation=evaluation, error=failure)
+                                               result=result, evaluation=evaluation, error=failure,
+                                               budget_cut=budget_cut)
     return row
 
 
@@ -458,9 +464,10 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
     if probe["outcome"] == "COMPLETE" and 0 < elapsed <= METHOD_V2_COST_PROBE_CEILING_MS:
         plan = subject_execution_plan(bound.subject_identity, elapsed, completed=True, elapsed_ms=elapsed)
         summary["subject_plan"] = plan
-        # A block run's Subject budget is the sum of the stages it runs; the plan stays whole.
-        summary["subject_budget_ms"] = sum(budget for name, budget in plan["time_budgets_ms"].items()
-                                           if selected is None or name in selected)
+        # The plan's Subject budget (WO-4-A: bound on its own, the stage ceilings oversubscribe
+        # it); a block run's is the smaller of it and the sum of the stages it runs.
+        summary["subject_budget_ms"] = min(plan["subject_budget_ms"], sum(
+            budget for name, budget in plan["time_budgets_ms"].items() if selected is None or name in selected))
         subject_start = clock()
         subject_end = subject_start + summary["subject_budget_ms"] / 1000
         summary["termination"] = {"reason": "COMPLETE", "stage": None}

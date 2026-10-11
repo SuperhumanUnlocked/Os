@@ -7,6 +7,8 @@ the method's stage budgets. One derivation serves two inputs:
   at run end (derived, outside every identity);
 - `operational_from_run(run)`: the same measures over a stored run, for
   `ledger --operational` (read-only, non-authoritative).
+- `budget_replay(rows, ...)`: the deadline rows of a run recorded before F158-55,
+  re-derived as `budget_exhausted` (BL-158 WO-4-A; derived, nothing written).
 
 Per stage, in run order: `rows`, `outcomes`, `wall_ms` `{sum, max, tasks}`
 (each row's `observed_wall_ms`), `budget_ms` `{reference, scaled}` with
@@ -151,6 +153,41 @@ def operational_from_run(run: Mapping[str, Any]) -> dict[str, Any]:
     return measures | {"run_identity": run.get("run_identity"),
                        "reference_matches_run_plan": run.get("method_plan_identity") == plan,
                        "authoritative": False}
+
+
+#: The derived budget replay (BL-158 WO-4-A, F158-55): its schema, outside every identity.
+BUDGET_REPLAY_SCHEMA = "budget-replay-v1"
+
+
+def budget_replay(rows: Iterable[Mapping[str, Any]], *, safety_maximum_ms: int,
+                  run_identity: str | None = None) -> dict[str, Any]:
+    """Re-attribute the deadline rows of a run recorded before F158-55, as a derived view.
+
+    A row qualifies when its recorded D9 rule is `deadline` and its `deadline_ms` is below the
+    engine's `safety_maximum_ms`, so the stage or Subject budget set the deadline: the derived
+    origin is `budget_exhausted`, the attribution stays INDETERMINATE. `rows` are summary rows
+    or stored observations; nothing is written and the recorded row is never changed.
+    """
+    replayed = []
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        attribution = row.get("attribution") if isinstance(row.get("attribution"), Mapping) else {}
+        metrics = row.get("metrics") if isinstance(row.get("metrics"), Mapping) else {}
+        deadline = row.get("deadline_ms", metrics.get("deadline_ms"))
+        if (attribution.get("basis") or {}).get("rule") != "deadline" or _number(deadline) is None:
+            continue
+        budget = deadline < safety_maximum_ms
+        replayed.append({
+            "stage": row.get("instrument"), "task_id": row.get("task_id"), "task_identity": row.get("task_identity"),
+            "outcome": row.get("outcome"), "termination": row.get("termination"), "deadline_ms": deadline,
+            "observed_wall_ms": row.get("observed_wall_ms", metrics.get("observed_wall_ms")),
+            "recorded": {"attribution": attribution.get("attribution"), "failure_origin": attribution.get("failure_origin")},
+            "derived": {"attribution": "INDETERMINATE",
+                        "failure_origin": "budget_exhausted" if budget else attribution.get("failure_origin"),
+                        "deadline_set_by": "BUDGET" if budget else "ENGINE_SAFETY_MAXIMUM"}})
+    return {"schema": BUDGET_REPLAY_SCHEMA, "derived": True, "authoritative": False, "run_identity": run_identity,
+            "safety_maximum_ms": safety_maximum_ms, "rows": replayed}
 
 
 def render_operational(view: Mapping[str, Any]) -> str:

@@ -207,7 +207,7 @@ def test_a_retry_is_already_recorded_and_keeps_the_first_time(tmp_path, store):
     ({"v1-context-distributed-facts": (1, "timeout")}, ("INCOMPLETE", "NOT_QUALIFIED", "GATE_INCOMPLETE", "required-context")),
     ({"v2-repository-maintenance": (1, "fail")}, ("PASS", "NOT_QUALIFIED", "COMPLETE", None)),
     ({"v1-tool-read-range-wire": (1, "error")}, ("PASS", "QUALIFIED", "COMPLETE", None)),
-    ({"inspect_evals/bfcl": (700, "pass")}, ("PASS", "QUALIFIED", "STAGE_EXHAUSTED", "external-anchors")),
+    ({"inspect_evals/bfcl": (1501, "pass")}, ("PASS", "QUALIFIED", "STAGE_EXHAUSTED", "external-anchors")),
 ])
 def test_every_terminal_state_is_published_as_written(tmp_path, store, behavior, terminal):
     root, result = scope_of(tmp_path, behavior)

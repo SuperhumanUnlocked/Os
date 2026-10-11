@@ -16,16 +16,22 @@ def test_ruled_order_roles_and_shared_anchor_budget():
         ("required-context", "GATE", 300000),
         ("instruction", "CAPABILITY", 900000),  # BL-158 WO-1-F1a: after the GATEs
         ("reasoning", "CAPABILITY", 1800000),   # BL-158 WO-1-F2: after instruction
-        ("coding", "CAPABILITY", 4200000),      # BL-158 WO-1-F3a-2 (+ WO-1-F3b slice): after reasoning
+        ("coding", "CAPABILITY", 6000000),      # BL-158 WO-1-F3a-2 (+ WO-1-F3b slice): after reasoning; DP26
         ("tool_use", "CAPABILITY", 1800000),    # BL-158 WO-1-F4: after coding
         ("reliability", "CAPABILITY", 600000),  # BL-158 WO-1-F5: RF1, after tool_use
         ("context", "CAPABILITY", 600000),      # BL-158 WO-1-F6: the Context screen, after reliability
         ("grounded-unknown-provenance", "REGRESSION_SENTINEL", 150000),
         ("tool-read-range-wire", "REGRESSION_SENTINEL", 60000),
         ("repository-maintenance", "QUALIFICATION", 900000),
-        ("external-anchors", "ANCHOR", 600000),
+        ("external-anchors", "ANCHOR", 1500000),  # WO-4-A, DP26
     ]
-    assert sum(s["reference_budget_ms"] for s in plan["stages"]) == plan["reference_core_ms"] == 13290000
+    assert sum(s["reference_budget_ms"] for s in plan["stages"]) == plan["reference_core_ms"] == 15990000
+    # WO-4-A: the Subject budget is bound on its own and stays 13,290 s; the DP26 ceilings
+    # oversubscribe it, and no single stage ceiling exceeds it.
+    assert plan["reference_subject_budget_ms"] == method.METHOD_V2_SUBJECT_BUDGET_MS == 13290000
+    assert max(s["reference_budget_ms"] for s in plan["stages"]) <= plan["reference_subject_budget_ms"]
+    assert plan["provisional_ceilings"]["marker"] == "DEEP_CEILING_PROVISIONAL"
+    assert plan["provisional_ceilings"]["stages"] == ["coding", "external-anchors"]
     # F158-06: the runner schedules IFEval in every run; the contract says so and binds it.
     assert plan["anchors"]["ifeval"]["schedule"] == "UNCONDITIONAL"
     assert "pending_task_implementations" not in plan
@@ -43,6 +49,10 @@ def test_cost_scaling_changes_time_only_and_clamps_both_ends():
     slow = method.subject_time_budgets(reference * 2, completed=True, elapsed_ms=reference * 2)
     assert base == fast
     assert slow == {stage: ms * 2 for stage, ms in base.items()}
+    # WO-4-A: the Subject budget scales like a stage ceiling, never as their sum.
+    plan = method.subject_execution_plan(method.METHOD_V2_REFERENCE_SUBJECT, reference * 2, completed=True,
+                                         elapsed_ms=reference * 2)
+    assert plan["subject_budget_ms"] == 2 * method.METHOD_V2_SUBJECT_BUDGET_MS < sum(plan["time_budgets_ms"].values())
     assert method.subject_cost_factor(reference * 2 + 1, completed=True, elapsed_ms=reference * 2 + 1) == Fraction(2)
     assert method.execution_contract() == before
     assert method.plan_identity() == identity
@@ -228,7 +238,7 @@ def test_subject_plan_binds_actual_time_budgets_and_preserves_reference_factor()
         assert measured["subject_factor"] == {"numerator": factor.numerator, "denominator": factor.denominator}
         assert measured["time_budgets_ms"] == other["time_budgets_ms"]
         assert measured["probe_cost_ms"] == fresh
-    assert method.plan_identity() == "sha256:da3ec6de6d2c0f7e657a2938756c5a557704dd345b2ade8f3f276952e5a63f0a"
+    assert method.plan_identity() == "sha256:c06eb2ab79ed0985e2d260c848cf76639ae81a87562ad2cc902fe0eeed6c8d18"
 
 
 def test_cost_probe_is_a_separate_roundtrippable_fixed_instrument():

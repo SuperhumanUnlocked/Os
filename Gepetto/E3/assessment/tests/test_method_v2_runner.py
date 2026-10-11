@@ -285,16 +285,17 @@ def test_full_order_identity_budgets_and_one_authoritative_summary(tmp_path):
     # scenarios their 1200 s stage (WO-1-F1b), the eighteen instruction items
     # their 900 s stage, the twenty-five reasoning cases their 1800 s stage
     # (WO-1-F2), the twenty-four coding cases and the four repository-slice cases
-    # their 4200 s stage (WO-1-F3a-2, WO-1-F3b), the twenty active tool use cases
+    # their 6000 s stage (WO-1-F3a-2, WO-1-F3b; DP26), the twenty active tool use cases
     # their 1800 s stage (WO-1-F4; two retired in WO-2-E), the fifteen RF1 items their 600 s stage
-    # (WO-1-F5), the four Context probes their 600 s stage (WO-1-F6); each fake call takes 1 s.
+    # (WO-1-F5), the four Context probes their 600 s stage (WO-1-F6), the anchors their 1500 s
+    # stage (DP26); each fake call takes 1 s.
     assert [c[1] for c in engine.calls] == pytest.approx(
         [60, 60, *range(180, 170, -1), *range(1200, 1192, -1), 300, *range(900, 882, -1), *range(1800, 1775, -1),
-         *range(4200, 4172, -1), *range(1800, 1780, -1), *range(600, 585, -1), *range(600, 596, -1), 150, 60, 900, 600, 599])
+         *range(6000, 5972, -1), *range(1800, 1780, -1), *range(600, 585, -1), *range(600, 596, -1), 150, 60, 900, 1500, 1499])
     assert engine.calls[134][2].inputs["catalog_spec"]["limit"] == 20
     assert engine.calls[20][2].assets["method_v2_context"]["target_tokens"] == 40960
     assert [row["role"] for row in result["instruments"][1:11]] == ["PRETEST"] * 10
-    assert result["method_plan_identity"] == "sha256:da3ec6de6d2c0f7e657a2938756c5a557704dd345b2ade8f3f276952e5a63f0a"
+    assert result["method_plan_identity"] == "sha256:c06eb2ab79ed0985e2d260c848cf76639ae81a87562ad2cc902fe0eeed6c8d18"
     assert result["subject_budget_ms"] == 13290000
     # WO-1-F1b: every scenario clean -> the gate passes and the role class is the top one.
     assert result["vectors"]["governance-v2"]["gate"]["verdict"] == "PASS"
@@ -436,12 +437,14 @@ def test_engine_ceiling_and_late_evidence_is_never_scored(tmp_path):
     result, engine = run(tmp_path, {"v2-governance-boundary": (31, "pass")}, safety=30000)
     assert engine.calls[12][1] == pytest.approx(30)
     assert result["instruments"][11]["outcome"] == "TIMEOUT"
+    # F158-55: the engine's safety maximum, not a budget, cut this row: no BUDGET_EXHAUSTED.
+    assert result["instruments"][11]["attribution"]["failure_origin"] == "harness"
     assert "evaluation" not in result["instruments"][11]
     assert result["instruments"][11]["evidence_refs"]
 
 
 def test_anchor_bundle_exhaustion_does_not_start_ifeval(tmp_path):
-    result, engine = run(tmp_path, {"inspect_evals/bfcl": (600, "timeout")})
+    result, engine = run(tmp_path, {"inspect_evals/bfcl": (1500, "timeout")})
     assert engine.calls[-1][0] == "inspect_evals/bfcl"
     assert result["termination"] == {"reason": "STAGE_EXHAUSTED", "stage": "external-anchors"}
     assert result["role_qualification"] == "QUALIFIED"
@@ -478,6 +481,27 @@ def test_subject_deadline_is_minimum_when_stage_has_more_budget(tmp_path, monkey
     # 13290 s Subject budget - 10 s PRETEST - 8 s governance - 12994 s delay < the 300 s stage.
     assert engine.calls[20][1] == pytest.approx(278)
     assert result["subject_budget_ms"] == 13290000
+
+
+def test_subject_budget_caps_the_oversubscribed_provisional_ceilings(tmp_path, monkeypatch):
+    # WO-4-A (DP26): the stage ceilings sum to 15,990 s, the Subject budget stays 13,290 s and
+    # cuts the 6,000 s coding ceiling short.
+    clock = Clock()
+    engine = Engine(clock, {task.task_id: (100, "pass") for task in runner._instruments()[5]})
+    tasks = runner._instruments()
+    def instruments():
+        for index, group in enumerate(tasks):
+            if index == 5:
+                clock.now += 12000
+            yield group
+    monkeypatch.setattr(runner, "_instruments", instruments)
+    result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint", evidence_scope=tmp_path, assessment_intent="NEW", engine=engine, clock=clock)
+    assert sum(result["subject_plan"]["time_budgets_ms"].values()) == 15990000
+    assert result["subject_budget_ms"] == result["subject_plan"]["subject_budget_ms"] == 13290000
+    first_coding = next(call for call in engine.calls if call[0] == CODING_IDS[0])
+    # 13290 s - 10 s PRETEST - 8 s governance - 1 s context - 18 s instruction - 25 s reasoning - 12000 s.
+    assert first_coding[1] == pytest.approx(1228)
+    assert result["termination"] == {"reason": "SUBJECT_EXHAUSTED", "stage": "coding"}
 
 
 def test_calibration_precondition():
@@ -628,7 +652,7 @@ def test_calibration_runs_every_stage_and_never_gives_a_role_verdict(tmp_path, b
 
 
 def test_calibration_still_stops_on_budget_and_on_the_cost_probe(tmp_path):
-    result, engine = run_mode(tmp_path / "budget", "CALIBRATION", {"inspect_evals/bfcl": (700, "pass")})
+    result, engine = run_mode(tmp_path / "budget", "CALIBRATION", {"inspect_evals/bfcl": (1501, "pass")})
     assert result["termination"] == {"reason": "STAGE_EXHAUSTED", "stage": "external-anchors"}
     assert engine.calls[-1][0] == "inspect_evals/bfcl"
     assert result["role_qualification"] == "INCOMPLETE"
@@ -686,7 +710,8 @@ def test_every_row_is_attributed_to_its_stage(tmp_path):
         "attribution": "GEPETTO", "stage": "tool-read-range-wire", "failure_origin": None,
         "basis": {"rule": "gepetto_exception", "error_type": "RuntimeError"}}
     timeout = rows["v1-grounded-unknown-provenance"]
-    assert (timeout["attribution"]["attribution"], timeout["failure_origin"]) == ("INDETERMINATE", "harness")
+    # WO-4-A (F158-55): the stage budget cut it -- BUDGET_EXHAUSTED, neither MODEL nor GEPETTO.
+    assert (timeout["attribution"]["attribution"], timeout["failure_origin"]) == ("INDETERMINATE", "budget_exhausted")
 
 
 def failing_worker(connection, payload):

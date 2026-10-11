@@ -30,7 +30,8 @@ from . import assessment_db
 COLUMNS = (
     ("instrument", "instrument"), ("task_id", "task"), ("role", "role"), ("outcome", "outcome"),
     ("disposition", "disposition"),
-    ("attribution", "D9"), ("wall_seconds", "wall s"), ("input_tokens", "in"), ("output_tokens", "out"),
+    ("attribution", "D9"), ("failure_origin", "origin"), ("wall_seconds", "wall s"), ("input_tokens", "in"),
+    ("output_tokens", "out"),
     ("reasoning_tokens", "reason"), ("throughput_tokens_per_second", "tok/s"), ("throughput_kind", "kind"),
     ("ttft_seconds", "ttft s"), ("finish_reason", "finish"), ("deadline_ms", "deadline ms"),
     ("observed_wall_ms", "observed ms"), ("scorer_wall_seconds", "scorer s"),
@@ -47,7 +48,9 @@ def _row(observation: dict[str, Any]) -> dict[str, Any]:
         "task_id": observation["task_id"], "outcome": observation["outcome"],
         "disposition": observation["disposition"], "attribution": attribution.get("attribution"),
         "attribution_rule": (attribution.get("basis") or {}).get("rule"),
-        **{key: metrics.get(key) for key, _header in COLUMNS[6:]},
+        # WO-4-A (F158-55): the D9 origin, so a budget cut reads budget_exhausted, not harness.
+        "failure_origin": attribution.get("failure_origin"),
+        **{key: metrics.get(key) for key, _header in COLUMNS[7:]},
         "throughput_reason": metrics.get("throughput_reason"), "ttft_reason": metrics.get("ttft_reason"),
     }
 
@@ -81,6 +84,8 @@ def run_ledger(db_path: str | Path, run_identity: str) -> dict[str, Any]:
             "totals": {key: _total(rows, key) for key in _SUMMED},
             "outcomes": dict(sorted(Counter(row["outcome"] for row in rows).items())),
             "attributions": dict(sorted(Counter(str(row["attribution"]) for row in rows).items())),
+            "failure_origins": dict(sorted(Counter(row["failure_origin"] for row in rows
+                                                   if row["failure_origin"]).items())),
         },
         "authoritative": False,
     }
@@ -131,7 +136,7 @@ def render(ledger: dict[str, Any]) -> str:
           for note in ledger.get("integration_notes") or ()),
         line(headers), line(["-" * width for width in widths]), *(line(cells) for cells in body),
         f"{footer['observations']} observations  outcomes {json.dumps(footer['outcomes'])}  "
-        f"D9 {json.dumps(footer['attributions'])}",
+        f"D9 {json.dumps(footer['attributions'])}  origins {json.dumps(footer['failure_origins'])}",
         f"totals  {totals}",
         "(non-authoritative projection of the store; the evidence is the run's scope)",
     ])

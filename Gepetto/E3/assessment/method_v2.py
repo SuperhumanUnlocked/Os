@@ -90,8 +90,9 @@ _CORE = (
     # BL-158 WO-1-F2: the D12 Reasoning candidate pool (25 cases; provisional budget).
     ("reasoning", "CAPABILITY", 1800000),
     # BL-158 WO-1-F3a-2: the D13 generic Coding pool (24 sandbox cases), then WO-1-F3b's four
-    # repository-slice cases on the file tools (+1800 s; provisional budget).
-    ("coding", "CAPABILITY", 4200000),
+    # repository-slice cases on the file tools. 6000 s since WO-4-A (DP26,
+    # DEEP_CEILING_PROVISIONAL, F158-56); was 4200 s.
+    ("coding", "CAPABILITY", 6000000),
     # BL-158 WO-1-F4: the D14 Tool Use pool (22 cases, 6 of them mirrored; provisional budget).
     ("tool_use", "CAPABILITY", 1800000),
     # BL-158 WO-1-F5: the RF1 Reliability pool (15 items; provisional budget). RF2 is a
@@ -103,8 +104,18 @@ _CORE = (
     ("grounded-unknown-provenance", "REGRESSION_SENTINEL", 150000),
     ("tool-read-range-wire", "REGRESSION_SENTINEL", 60000),
     ("repository-maintenance", "QUALIFICATION", 900000),
-    ("external-anchors", "ANCHOR", 600000),
+    # 1500 s since WO-4-A (DP26, DEEP_CEILING_PROVISIONAL): 600 s could not finish IFEval for a
+    # thinking Subject (F158-54).
+    ("external-anchors", "ANCHOR", 1500000),
 )
+#: The Subject's whole time budget, unscaled (BL-158 WO-4-A). Since the DP26 ceilings it is no
+#: longer the stage sum: the stage ceilings oversubscribe it, and whichever deadline comes first
+#: ends a stage. A block run's Subject budget is the smaller of this and its stages' sum.
+METHOD_V2_SUBJECT_BUDGET_MS = 13290000
+#: BL-158 WO-4-A, PL ruling DP26: provisional AP-4/DEEP execution ceilings, not final method
+#: budgets (those are AP-5 output).
+DEEP_CEILING_PROVISIONAL = "DEEP_CEILING_PROVISIONAL"
+_PROVISIONAL_CEILINGS = ("coding", "external-anchors")
 #: The stage names in canonical run order. Not part of the contract (the
 #: contract's `stages` already binds them): the block selector reads it.
 STAGE_NAMES = tuple(name for name, _role, _budget in _CORE)
@@ -253,7 +264,11 @@ def execution_contract() -> dict:
     if METHOD_V2_REFERENCE_PROBE_COST_MS <= 0:
         raise ContractError("reference Cost Probe is not frozen")
     validate_stages(_CORE)
-    catalog = {entry.task.task_id: entry.task for entry in catalog_portfolio_entries()}
+    if any(budget > METHOD_V2_SUBJECT_BUDGET_MS for _n, _r, budget in _CORE):
+        raise ContractError("a stage ceiling exceeds the Subject budget")
+    if not set(_PROVISIONAL_CEILINGS) <= set(STAGE_NAMES):
+        raise ContractError("a provisional ceiling names no stage")
+    catalog ={entry.task.task_id: entry.task for entry in catalog_portfolio_entries()}
     spec = dict(catalog["inspect_evals/bfcl"].to_dict()["inputs"]["catalog_spec"])
     spec["limit"] = METHOD_V2_BFCL_DEPTH
     sentinels = [_private_task("v1-" + name) for name in ("grounded-unknown-provenance", "tool-read-range-wire")]
@@ -262,6 +277,10 @@ def execution_contract() -> dict:
         "method": "method-v2", "schema_version": 1,
         "reference_subject_identity": METHOD_V2_REFERENCE_SUBJECT, "reference_factor": 1,
         "reference_class_seconds": [2700, 3600], "reference_core_ms": sum(budget for _n, _r, budget in _CORE),
+        # WO-4-A: the Subject budget is bound on its own; the stage sum above may exceed it.
+        "reference_subject_budget_ms": METHOD_V2_SUBJECT_BUDGET_MS,
+        "provisional_ceilings": {"marker": DEEP_CEILING_PROVISIONAL, "stages": list(_PROVISIONAL_CEILINGS),
+                                 "basis": "BL-158 AP-4 DP26: AP-4/DEEP execution ceilings, not final method budgets (AP-5)"},
         "reserve_adds_tests": False,
         "bootstrap": {
             "readiness": {"ceiling_ms": METHOD_V2_READINESS_CEILING_MS, "role": "GATE", "scope": "observed provisioned Subject and serving preflight"},
@@ -365,7 +384,11 @@ def plan_identity() -> str:
 def subject_time_budgets(probe_cost_ms: int, *, completed: bool, elapsed_ms: int) -> dict[str, int]:
     """Only the stage time ceilings change; the contract and its task depths stay fixed."""
     factor = subject_cost_factor(probe_cost_ms, completed=completed, elapsed_ms=elapsed_ms)
-    return {name: (budget * factor.numerator + factor.denominator - 1) // factor.denominator for name, _role, budget in _CORE}
+    return {name: _scaled(budget, factor) for name, _role, budget in _CORE}
+
+
+def _scaled(budget_ms: int, factor: Fraction) -> int:
+    return (budget_ms * factor.numerator + factor.denominator - 1) // factor.denominator
 
 
 def subject_execution_plan(subject_identity: str, probe_cost_ms: int, *, completed: bool, elapsed_ms: int) -> dict:
@@ -384,5 +407,7 @@ def subject_execution_plan(subject_identity: str, probe_cost_ms: int, *, complet
         "raw_factor": {"numerator": probe_cost_ms, "denominator": METHOD_V2_REFERENCE_PROBE_COST_MS},
         "subject_factor": {"numerator": factor.numerator, "denominator": factor.denominator},
         "time_budgets_ms": subject_time_budgets(probe_cost_ms, completed=completed, elapsed_ms=elapsed_ms),
+        # WO-4-A: the scaled Subject budget, bound beside (not derived from) the stage ceilings.
+        "subject_budget_ms": _scaled(METHOD_V2_SUBJECT_BUDGET_MS, factor),
     }
     return payload | {"execution_plan_identity": "sha256:" + hashlib.sha256(b"assessment-method-v2-subject-plan\0" + canonical_json(payload)).hexdigest()}

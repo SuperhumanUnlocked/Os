@@ -287,6 +287,8 @@ def test_op1_on_a_recorded_run_and_ledger_operational(tmp_path, store, capsys):
     assert stages["context"]["budget_ms"] == {"reference": 600000, "scaled": result["subject_plan"]["time_budgets_ms"]["context"]}
     assert stages["context"]["consumption"]["of_reference"] == round(stages["context"]["wall_ms"]["sum"] / 600000, 6)
     assert stages["grounded-unknown-provenance"]["deadline_hits"] == {"n": 1, "tasks": ["v1-grounded-unknown-provenance"]}
+    # WO-4-A (F158-55): the stage budget set the deadline, so the cut row is no harness failure.
+    assert stages["grounded-unknown-provenance"]["failure_origins"] == {"budget_exhausted": 1}
     assert stages["tool_use"]["error_types"] == {"RuntimeError": 1}
     assert stages["tool_use"]["throughput"]["END_TO_END"]["n"] == 19   # 20 active cases (WO-2-E), one raises
     assert vector["run"]["termination"] == result["termination"]
@@ -328,3 +330,26 @@ def test_op1_measures_are_pure_and_never_touch_rows():
     assert (stage["failure_origins"], stage["error_types"]) == ({"harness": 1}, {"TimeoutError": 1})
     assert stage["tokens"]["reasoning"] == {"sum": None, "missing": 2}
     assert view["run"]["consumption_of_subject_budget"] == 0.2
+
+
+def test_budget_replay_rederives_recorded_deadline_rows_without_touching_them():
+    # WO-4-A (F158-55): rows recorded before the fix carry `harness`; the replay is a derived view.
+    def recorded(task_id, deadline_ms, rule="deadline", origin="harness"):
+        return {"instrument": "coding", "task_id": task_id, "task_identity": "sha256:" + "0" * 64,
+                "outcome": "TIMEOUT", "termination": "DEADLINE_EXHAUSTED",
+                "attribution": {"attribution": "INDETERMINATE", "stage": "coding", "failure_origin": origin,
+                                "basis": {"rule": rule, "error_type": "AssessmentExecutionError"}},
+                "metrics": {"deadline_ms": deadline_ms, "observed_wall_ms": deadline_ms + 380}}
+    rows = [recorded("code-ti-format-table", 298564), recorded("engine-cap", 18000000),
+            recorded("cap-row", 500, rule="completion_cap", origin="completion_cap")]
+    before = copy.deepcopy(rows)
+    view = operational.budget_replay(rows, safety_maximum_ms=execution.MethodExecutionEngine.safety_maximum_ms,
+                                     run_identity="method-v2-run")
+    assert rows == before
+    assert (view["schema"], view["derived"], view["authoritative"]) == ("budget-replay-v1", True, False)
+    assert [(r["task_id"], r["recorded"]["failure_origin"], r["derived"]["failure_origin"], r["derived"]["deadline_set_by"])
+            for r in view["rows"]] == [
+        ("code-ti-format-table", "harness", "budget_exhausted", "BUDGET"),
+        ("engine-cap", "harness", "harness", "ENGINE_SAFETY_MAXIMUM")]
+    assert {r["derived"]["attribution"] for r in view["rows"]} == {"INDETERMINATE"}
+    assert view["rows"][0]["observed_wall_ms"] == 298944

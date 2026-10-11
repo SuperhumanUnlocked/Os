@@ -464,7 +464,7 @@ def test_a_capped_reply_is_coupled_never_a_fail():
 
 def test_the_stage_sits_after_reasoning_and_the_plan_binds_every_case():
     stages = [(s["instrument"], s["role"], s["reference_budget_ms"]) for s in method.execution_contract()["stages"]]
-    assert stages[stages.index(("reasoning", "CAPABILITY", 1800000)) + 1] == ("coding", "CAPABILITY", 4200000)
+    assert stages[stages.index(("reasoning", "CAPABILITY", 1800000)) + 1] == ("coding", "CAPABILITY", 6000000)
     capability = method.execution_contract()["capability"]
     assert capability["coding"] == [{"case": t.task_id, "dimension": t.assets["coding_item"]["dimension"],
                                      "task_identity": t.task_identity} for t in TASKS.values()]
@@ -496,11 +496,22 @@ def test_no_coding_outcome_stops_the_run(tmp_path, mode):
 
 
 def test_an_exhausted_coding_stage_ends_only_itself(tmp_path):
-    result, engine = run(tmp_path, behavior={"code-gen-roman": (4201, "pass")})
+    result, engine = run(tmp_path, behavior={"code-gen-roman": (6001, "pass")})
     assert [c[0] for c in engine.calls if c[0] in POOL] == list(POOL)[:3]
     assert result["capability_stages_exhausted"] == ["coding"]
     assert result["termination"] == {"reason": "COMPLETE", "stage": None}
     assert result["vectors"]["coding"]["cases"][3]["reason"] == "NOT_RUN"
+    # WO-4-A (F158-55): the row the budget cut is BUDGET_EXHAUSTED, INDETERMINATE -- neither MODEL
+    # nor GEPETTO; the rows it never let start keep NOT_RUN and carry no origin.
+    cut = next(row for row in result["instruments"] if row["task_id"] == "code-gen-roman")
+    assert (cut["outcome"], cut["termination"], cut["failure_origin"]) == ("TIMEOUT", "DEADLINE_EXHAUSTED", "budget_exhausted")
+    assert (cut["attribution"]["attribution"], cut["attribution"]["failure_origin"]) == ("INDETERMINATE", "budget_exhausted")
+    cases = {entry["case"]: entry for entry in result["vectors"]["coding"]["cases"]}
+    assert (cases["code-gen-roman"]["failure_origin"], cases["code-gen-roman"]["attribution"]) == (
+        "budget_exhausted", "INDETERMINATE")
+    assert (cases[list(POOL)[3]]["failure_origin"], cases[list(POOL)[3]]["attribution"]) == (None, None)
+    coding = next(s for s in result["vectors"]["operational"]["stages"] if s["stage"] == "coding")
+    assert coding["failure_origins"] == {"budget_exhausted": 1}
 
 
 def test_the_vector_of_a_run(tmp_path):

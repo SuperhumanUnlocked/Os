@@ -849,6 +849,7 @@ def attribute_observation(
     result: AssessmentResult | None = None,
     evaluation: TaskEvaluation | None = None,
     error: BaseException | None = None,
+    budget_cut: bool = False,
 ) -> dict[str, Any]:
     """THE D9 attribution of one observation row, PASS rows included.
 
@@ -857,6 +858,8 @@ def attribute_observation(
     only deterministic facts (no message, no time), `failure_origin` is the
     fine-grained `FailureOrigin` value or None. GEPETTO never scores as model
     inability; MODEL needs a known-good Gepetto path (`_known_good`).
+    `budget_cut`: the row's deadline was its stage or Subject budget, so a
+    timeout is `BUDGET_EXHAUSTED` (F158-55), whatever origin the engine raised.
     """
     def verdict(attribution: str, rule: str, origin: FailureOrigin | str | None = None,
                 **evidence: Any) -> dict[str, Any]:
@@ -868,7 +871,8 @@ def attribute_observation(
         origin = getattr(error, "failure_origin", None)
         error_type = getattr(error, "error_type", None) or type(error).__name__
         if isinstance(error, TimeoutError) or getattr(error, "timeout", False):
-            return verdict("INDETERMINATE", "deadline", origin, error_type=error_type)
+            return verdict("INDETERMINATE", "deadline", FailureOrigin.BUDGET_EXHAUSTED if budget_cut else origin,
+                           error_type=error_type)
         if origin in (FailureOrigin.MODEL, FailureOrigin.POLICY_TASK):
             return verdict("INDETERMINATE", "model_origin_without_result", origin, error_type=error_type)
         # Raised inside Gepetto's runner, engine, harness or scorer: system-owned.
