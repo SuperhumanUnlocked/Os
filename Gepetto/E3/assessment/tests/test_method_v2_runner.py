@@ -742,6 +742,34 @@ def test_a_typed_failure_survives_the_process_wall(tmp_path, monkeypatch):
     assert AssessmentExecutionError("local").error_type == "AssessmentExecutionError"
 
 
+def overrides_worker(connection, payload):
+    """A spawned worker that reports the request overrides it was handed (BL-158 WO-4-B)."""
+    connection.send({"error": "Echo", "message": json.dumps(payload.get("request_overrides"), sort_keys=True),
+                     "failure_origin": None, "timeout": False})
+    connection.close()
+
+
+def test_request_overrides_cross_the_process_wall_and_never_reach_pretest(tmp_path, monkeypatch):
+    """WO-4-B (DP28): the overrides travel in the worker payload; a PRETEST task refuses them."""
+    from multiprocessing import Pipe
+
+    from Gepetto.E3.assessment import execution
+    check = runner.pretest_tasks()[0]
+    reader, writer = Pipe(duplex=False)
+    execution._method_worker(writer, {"task": check.to_dict(), "subject": subject().to_dict(),
+                                      "target": {"endpoint": "http://127.0.0.1:9/v1"}, "evidence_dir": str(tmp_path),
+                                      "expires_at": time.monotonic() + 60, "request_overrides": {"max_tokens": 16384}})
+    assert "never overrides" in reader.recv()["message"]
+    monkeypatch.setattr(execution, "_method_worker", overrides_worker)
+    for overrides, echoed in (({"reasoning_effort": "xhigh"}, '{"reasoning_effort": "xhigh"}'), (None, "null")):
+        with pytest.raises(AssessmentExecutionError) as caught:
+            execution.MethodExecutionEngine().execute(
+                subject=subject(), task=runner.cost_probe_task(), target=execution.AssessmentExecutionTarget(
+                    "http://unused"), evidence_dir=tmp_path, deadline=ExecutionDeadline(time.monotonic() + 60),
+                request_overrides=overrides)
+        assert str(caught.value) == echoed
+
+
 def test_the_worker_runs_a_pretest_check_through_the_pretest_engine(tmp_path):
     """WO-1-C2: the process wall dispatches PRETEST tasks to `PretestExecutionEngine`.
     A refused local port proves it without any model: the check is typed UNREACHABLE."""

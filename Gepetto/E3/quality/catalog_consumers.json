@@ -2416,7 +2416,9 @@
    ]
   },
   "Gepetto/E3/assessment/opbind.py": {
-   "production": [],
+   "production": [
+    "Gepetto/E3/assessment/method_v2_selection.py"
+   ],
    "providers": [],
    "tests": [
     "Gepetto/E3/assessment/tests/test_opbind.py",

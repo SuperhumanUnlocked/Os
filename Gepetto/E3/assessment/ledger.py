@@ -15,7 +15,9 @@ stage that has no rows reads NOT_SELECTED, never as failed or empty;
 `--subject` lists every block run of the Subject this way.
 
 The run header shows the record's integration notes (BL-158 WO-2-G), e.g. the
-workspace-path deployment-contract mismatch of a File Service role class.
+workspace-path deployment-contract mismatch of a File Service role class, an item
+selection (`tasks_selected`, WO-4-B) and the run's markers: `CALIBRATION_OVERRIDE`
+with the overrides it ran under, so `--subject` shows the marker per run.
 """
 from __future__ import annotations
 
@@ -57,7 +59,8 @@ def _row(observation: dict[str, Any]) -> dict[str, Any]:
 
 def _selection(db_path: str | Path, run_identity: str) -> dict[str, Any]:
     conditions = assessment_db.read_run_conditions(db_path, run_identity) or {}
-    return {key: conditions.get(key) for key in ("runner_mode", "stages_selected", "stages_skipped")}
+    return {key: conditions.get(key) for key in ("runner_mode", "stages_selected", "stages_skipped",
+                                                 "tasks_selected", "tasks_skipped", "overrides")}
 
 
 def _total(rows: list[dict[str, Any]], key: str) -> dict[str, Any]:
@@ -77,6 +80,8 @@ def run_ledger(db_path: str | Path, run_identity: str) -> dict[str, Any]:
         "workload_suitability": run["workload_suitability"], "role_qualification": run["role_qualification"],
         "termination": {"reason": run["termination_reason"], "stage": run["termination_stage"]},
         **_selection(db_path, run_identity),
+        # WO-4-B: CALIBRATION_OVERRIDE marks a run that is never qualification, role or handoff truth.
+        "run_markers": run["run_markers"],
         "integration_notes": run["integration_notes"],
         "rows": rows,
         "footer": {
@@ -132,6 +137,10 @@ def render(ledger: dict[str, Any]) -> str:
         + (f"  mode {ledger['runner_mode']}" if ledger.get("runner_mode") else ""),
         *([f"block run: selected {', '.join(ledger['stages_selected'])}; "
            f"NOT_SELECTED {', '.join(ledger['stages_skipped']) or '-'}"] if ledger.get("stages_selected") else []),
+        *([f"task selection: {', '.join(ledger['tasks_selected'])}; "
+           f"NOT_SELECTED {len(ledger['tasks_skipped'] or ())} items"] if ledger.get("tasks_selected") else []),
+        *(f"marker {marker}: overrides {json.dumps(ledger.get('overrides'), sort_keys=True)} "
+          "(never qualification, role or handoff truth)" for marker in ledger.get("run_markers") or ()),
         *(f"integration note: {assessment_db.render_integration_note(note)}"
           for note in ledger.get("integration_notes") or ()),
         line(headers), line(["-" * width for width in widths]), *(line(cells) for cells in body),

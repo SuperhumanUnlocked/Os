@@ -34,7 +34,10 @@ qualification identity binds; the summary must restate them exactly
 (`_check_run_conditions`). A CALIBRATION block run (BL-158 WO-2-A) adds its
 stage selection (`stages_selected`, `stages_skipped`) to both; a summary that
 states a selection its snapshot does not bind, or that holds a row of a
-skipped stage, is `scope_inconsistent`.
+skipped stage, is `scope_inconsistent`. An item selection (WO-4-B) binds
+`tasks_selected` / `tasks_skipped` the same way (no row of a skipped item), and
+calibration `overrides` likewise; the summary's `run_markers` must be the ones its
+conditions give (`CALIBRATION_OVERRIDE` with overrides, else none).
 
 The result carries the record's integration notes (BL-158 WO-2-G): a run of a
 File Service role class records the workspace-path deployment-contract
@@ -61,9 +64,9 @@ from .assessment_db import (
 from .contracts import AssessmentResult, AssessmentSubject, ContractError
 from .instruments.judge.record import RESULT_JUDGE_KEYS, validate_judge_json
 from .method_v2_overlays import overlay_disagreements
-from .method_v2_selection import SELECTION_CONDITIONS
+from .method_v2_selection import OVERRIDE_CONDITIONS, SELECTION_CONDITIONS, TASK_CONDITIONS
 from .method_v2_summary import SNAPSHOT_NAME, SUMMARY_NAME
-from .provenance_snapshot import COST_PROBE_CONDITIONS, InstrumentSnapshot, run_conditions
+from .provenance_snapshot import COST_PROBE_CONDITIONS, InstrumentSnapshot, run_conditions, run_markers
 
 CLAIM_NAME = ".method-v2-run"
 SUMMARY_SCHEMA = "assessment-summary-v2"
@@ -174,7 +177,7 @@ def _check_run_conditions(summary: dict, conditions: Any) -> None:
     run can never carry a role verdict or end COMPLETE. A block run's
     selection is bound the same way, and no row may belong to a skipped stage.
     """
-    unbound = [key for key in (*SELECTION_CONDITIONS, *COST_PROBE_CONDITIONS)
+    unbound = [key for key in (*SELECTION_CONDITIONS, *TASK_CONDITIONS, *OVERRIDE_CONDITIONS, *COST_PROBE_CONDITIONS)
                if key in summary and key not in (conditions or {})]
     if unbound:
         raise _inconsistent(f"the summary states {unbound}, which its snapshot does not bind")
@@ -197,6 +200,13 @@ def _check_run_conditions(summary: dict, conditions: Any) -> None:
     ran = sorted({row.get("instrument") for row in summary.get("instruments") or () if isinstance(row, dict)} & skipped)
     if ran:
         raise _inconsistent(f"the summary holds rows of stages its selection skipped: {ran}")
+    # BL-158 WO-4-B: no row of an item the task selection skipped; the marker follows the overrides.
+    unselected = set(conditions.get("tasks_skipped", ()))
+    ran = sorted({row.get("task_id") for row in summary.get("instruments") or () if isinstance(row, dict)} & unselected)
+    if ran:
+        raise _inconsistent(f"the summary holds rows of tasks its selection skipped: {ran}")
+    if summary.get("run_markers", []) != run_markers(conditions):
+        raise _inconsistent(f"the summary's run_markers {summary.get('run_markers')} do not follow its run conditions")
 
 
 def build_qualification_run(evidence_scope: str | Path, *, recorded_at: str) -> QualificationRun:

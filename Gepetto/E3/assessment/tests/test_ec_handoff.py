@@ -241,6 +241,22 @@ def test_a_calibration_run_never_becomes_handoff_eligible(store, snapshot, regis
     assert registry.read_bytes() == before and rows(registry) == [] and handoffs(store) == []
 
 
+def test_a_run_with_calibration_overrides_is_refused_typed_before_ec(store, registry, governance):
+    """BL-158 WO-4-B (DP28): even a ruling that somehow names a run carrying CALIBRATION_OVERRIDE is
+    never handed off -- plan or apply, before EC is asked."""
+    marked = provenance_snapshot.capture_instrument_snapshot(conditions={
+        "runner_mode": "CALIBRATION", "readiness_evidence": ["readiness.json"], "frozen_confirmation": True,
+        "calibration_completed": False, "calibration_evidence": [], "overrides": {"max_tokens": 16384}})
+    ruling = ruled(store, marked)
+    assert db.read_run_markers(store, "method-v2-0001") == ["CALIBRATION_OVERRIDE"]
+    before = registry.read_bytes()
+    for apply in (False, True):
+        with pytest.raises(HandoffError) as caught:
+            ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, apply=apply)
+        assert caught.value.kind is HandoffFailure.CALIBRATION_OVERRIDE
+    assert registry.read_bytes() == before and rows(registry) == [] and handoffs(store) == []
+
+
 def test_a_projection_refusal_is_refused_before_ec(store, snapshot, registry, governance):
     ruling = ruled(store, snapshot, launch={"chat_template": "/custom.jinja"})
     with pytest.raises(HandoffError) as caught:

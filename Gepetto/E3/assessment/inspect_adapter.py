@@ -146,8 +146,37 @@ def _sample_target(task: AssessmentTask) -> str | list[str]:
     return canonical_json(expected).decode("utf-8")
 
 
-def _generate_config(subject: AssessmentSubject) -> GenerateConfig:
-    sampling = _plain(subject.sampling_parameters)
+#: BL-158 WO-4-B (DP28): the calibration overrides that reach a request as chat template
+#: arguments; `max_tokens` replaces the completion budget. The allowlist is checked by
+#: `method_v2_selection`; anything else is refused here too.
+_CHAT_TEMPLATE_OVERRIDES = ("reasoning_effort", "preserve_thinking")
+
+
+def apply_request_overrides(sampling: Mapping[str, Any], overrides: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The Subject's sampling with one run's calibration overrides applied, as a new mapping.
+
+    `reasoning_effort` / `preserve_thinking` join `extra_body.chat_template_kwargs` (a request
+    value wins over the server's default kwargs); `max_tokens` replaces the budget. The Subject
+    itself, and so `subject_identity`, is untouched: the overrides are a run condition.
+    """
+    merged = dict(sampling)
+    if not overrides:
+        return merged
+    unknown = sorted(set(overrides) - {*_CHAT_TEMPLATE_OVERRIDES, "max_tokens"})
+    if unknown:
+        raise AssessmentExecutionError(f"unknown request overrides {unknown}")
+    if "max_tokens" in overrides:
+        merged["max_tokens"] = overrides["max_tokens"]
+    kwargs = {name: overrides[name] for name in _CHAT_TEMPLATE_OVERRIDES if name in overrides}
+    if kwargs:
+        extra = dict(merged.get("extra_body") or {})
+        extra["chat_template_kwargs"] = dict(extra.get("chat_template_kwargs") or {}) | kwargs
+        merged["extra_body"] = extra
+    return merged
+
+
+def _generate_config(subject: AssessmentSubject, overrides: Mapping[str, Any] | None = None) -> GenerateConfig:
+    sampling = apply_request_overrides(_plain(subject.sampling_parameters), overrides)
     try:
         return GenerateConfig(**sampling)
     except (TypeError, ValueError) as error:
@@ -878,6 +907,7 @@ class InspectExecutionEngine:
         *,
         generation_timeout_seconds: int = V1_GENERATION_TIMEOUT_SECONDS,
         oracle_runtime: OracleRuntime | None = None,
+        request_overrides: Mapping[str, Any] | None = None,
     ) -> None:
         if (
             isinstance(generation_timeout_seconds, bool)
@@ -890,6 +920,8 @@ class InspectExecutionEngine:
         self._generation_timeout_seconds = generation_timeout_seconds
         #: The run's resolved oracle runtime (WO-1-D2); None resolves at use.
         self._oracle_runtime = oracle_runtime
+        #: One CALIBRATION run's request overrides (WO-4-B, DP28); None: the Subject's sampling.
+        self._request_overrides = dict(request_overrides) if request_overrides else None
 
     @property
     def generation_timeout_seconds(self) -> int:
@@ -1015,7 +1047,7 @@ class InspectExecutionEngine:
                                  task.assets["time_limit_seconds"]) if ap2 else self._generation_timeout_seconds
         if deadline is not None:
             generation_seconds = min(self._generation_timeout_seconds, deadline.remaining_seconds())
-        config = _generate_config(subject).merge(
+        config = _generate_config(subject, self._request_overrides).merge(
             GenerateConfig(
                 # The retry deadline, and the whole of the retry decision.
                 # Inspect documents `timeout` as the budget for an entire request

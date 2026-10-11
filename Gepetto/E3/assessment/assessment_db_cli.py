@@ -3,7 +3,8 @@
 
     python -m Gepetto.E3.assessment.assessment_db_cli qualify --subject SUBJECT.json \\
         --endpoint URL --scope EVIDENCE_SCOPE --intent NEW|UPDATE \\
-        [--runner-mode NORMAL|CALIBRATION [--stages NAME[,NAME...]]] \\
+        [--runner-mode NORMAL|CALIBRATION [--stages NAME[,NAME...] | --tasks ID[,ID...]|@FILE]
+         [--reasoning-effort xhigh|medium|low] [--preserve-thinking true|false] [--max-tokens N]] \\
         [--agent-url URL --workload NAME] [--api-key-env VAR] [--judge SPEC --judge-model ID | --no-judge] \\
         [--db PATH]
     python -m Gepetto.E3.assessment.assessment_db_cli judge --scope EVIDENCE_SCOPE --judge SPEC \\
@@ -32,7 +33,15 @@ rulable. `--stages` (CALIBRATION only, BL-158 AP-2 WO-2-A) runs one block of
 stages: PRETEST first, then the named stages in plan order; an unknown,
 repeated or empty name, or `--stages` without CALIBRATION, is refused before
 anything is read or run (stderr names the `StageSelectionRefusal`, exit 2).
-Each block is its own scope and its own INCOMPLETE run.
+Each block is its own scope and its own INCOMPLETE run. `--tasks` (CALIBRATION
+only, BL-158 AP-4 WO-4-B, DP28) selects items instead: their stages run, PRETEST
+first and whole, and inside them only the named items; an unknown, repeated or
+PRETEST id, or `--tasks` with `--stages`, is refused before anything is read or run.
+`--reasoning-effort`, `--preserve-thinking` and `--max-tokens` are the typed
+calibration overrides (CALIBRATION only; `--max-tokens` must fit the Subject's
+`max_model_len`); they apply to every selected non-PRETEST request, are recorded
+in `run_conditions.overrides`, and mark the run `CALIBRATION_OVERRIDE`: never
+qualification, role or handoff truth. A repeat is a separate scope.
 
 `judge` is the judge pass (BL-158 WO-1-E2, `instruments/judge/scope_pass.py`): run ->
 judge -> publish. It judges every row of one terminated, unpublished scope whose
@@ -114,11 +123,14 @@ from .instruments.judge.scope_pass import (
 from .instruments.judge.selection import JudgeSpec, parse_judge_spec
 from .method_v2 import RunnerMode, intent_refusal, plan_identity
 from .method_v2_publish import PublishError, publish_method_v2_run
-from .method_v2_runner import QualificationReadySubject, refuse_userinfo, run_method_v2
+from .method_v2_runner import QualificationReadySubject, refuse_userinfo, run_method_v2, task_catalog
 from .method_v2_selection import (
     StageSelectionError,
     parse_stage_list,
+    parse_task_list,
+    select_overrides,
     select_stages,
+    select_tasks,
     stage_names,
 )
 from .oracle_runtime import OracleConfigError, resolve_oracle_runtime
@@ -308,14 +320,19 @@ def _plan_tasks() -> dict:
 JUDGE_REQUIRED = "JUDGE_REQUIRED"
 
 
-def _judged_stages(stages) -> list[str]:
-    """The stages a run executes (`stages` None: every stage) whose tasks declare a Judge rubric."""
+def _judged_stages(stages, tasks=None) -> list[str]:
+    """The stages a run executes (`stages` None: every stage) whose run tasks declare a Judge rubric.
+
+    `tasks` (WO-4-B) limits a stage to its selected items; PRETEST always runs whole.
+    """
     from .method_v2 import execution_contract
     from .method_v2_runner import _instruments
 
     names = [stage["instrument"] for stage in execution_contract()["stages"]]
-    return [name for name, tasks in zip(names, _instruments(), strict=True)
-            if (stages is None or name in stages) and any(task.assets.get("judge_rubric") for task in tasks)]
+    return [name for name, group in zip(names, _instruments(), strict=True)
+            if (stages is None or name in stages) and any(
+                task.assets.get("judge_rubric") for task in group
+                if tasks is None or name == "pretest" or task.task_id in tasks)]
 
 
 def _run_judge_pass(args, spec: JudgeSpec, *, adjudicate: bool = False, rubric: str | None = None) -> dict:
@@ -403,6 +420,17 @@ def _qualify(args) -> int:
                                                                 runner_mode=args.runner_mode)
     except StageSelectionError as error:
         raise _UsageError(f"--stages: {error}") from error
+    # WO-4-B: an item selection likewise; its stages are derived from the named tasks.
+    tasks = None
+    if args.tasks is not None:
+        try:
+            chosen = select_tasks(parse_task_list(args.tasks), runner_mode=args.runner_mode,
+                                  catalog=task_catalog(), stages=stages)
+        except StageSelectionError as error:
+            raise _UsageError(f"--tasks: {error}") from error
+        except OSError as error:
+            raise _UsageError(f"--tasks: the task file is unreadable: {error}") from error
+        stages, tasks = chosen
     # F158-09: credentials never travel in a URL that would be persisted.
     for value, field in ((args.endpoint, "--endpoint"), (args.agent_url, "--agent-url")):
         if value is not None:
@@ -416,12 +444,21 @@ def _qualify(args) -> int:
     except OracleConfigError as error:
         raise _UsageError(str(error)) from error
     ready = read_subject_input(args.subject)
+    # WO-4-B: the calibration overrides, fitted to the Subject's declared max_model_len, before any call.
+    try:
+        overrides = select_overrides(
+            {"reasoning_effort": args.reasoning_effort, "max_tokens": args.max_tokens,
+             "preserve_thinking": None if args.preserve_thinking is None else args.preserve_thinking == "true"},
+            runner_mode=args.runner_mode,
+            max_model_len=ready.subject.effective_launch_parameters.get("max_model_len"))
+    except StageSelectionError as error:
+        raise _UsageError(f"overrides: {error}") from error
     # The Judge is checked before the run: a bad spec or a self-judging Judge runs nothing.
     judge = _judge_spec(args)
     if judge is not None and args.no_judge:
         raise _UsageError("--no-judge and --judge exclude each other")
     # L158-05: a run with judged rows needs its Judge before publish, or an explicit --no-judge.
-    judged = _judged_stages(stages)
+    judged = _judged_stages(stages, tasks)
     if judge is None and judged and not args.no_judge:
         raise _UsageError(f"{JUDGE_REQUIRED}: stages {judged} declare Judge rubrics; give --judge SPEC "
                           "--judge-model ID, or --no-judge to publish them NOT_JUDGED")
@@ -449,7 +486,8 @@ def _qualify(args) -> int:
     try:
         summary = run_method_v2(subject=ready, endpoint=args.endpoint, evidence_scope=args.scope,
                                 assessment_intent=args.intent, runner_mode=RunnerMode(args.runner_mode),
-                                api_key=api_key, device_agent=agent, oracle=oracle, stages=stages)
+                                api_key=api_key, device_agent=agent, oracle=oracle,
+                                stages=None if tasks is not None else stages, tasks=tasks, overrides=overrides)
     except Exception as error:
         print(f"run failed: {type(error).__name__}: {error}", file=sys.stderr)
         return EXIT_RUN_FAILED
@@ -484,6 +522,15 @@ def build_parser() -> argparse.ArgumentParser:
     qualify.add_argument("--stages", default=None, metavar="NAME[,NAME...]",
                          help="CALIBRATION only: run one block of stages; pretest always runs first, the rest "
                               f"in plan order. Stages: {', '.join(stage_names())}")
+    qualify.add_argument("--tasks", default=None, metavar="ID[,ID...]|@FILE",
+                         help="CALIBRATION only: run these items (their stages derived, pretest first and whole); "
+                              "@FILE lists ids by comma or line, # comments")
+    qualify.add_argument("--reasoning-effort", default=None, choices=["xhigh", "medium", "low"],
+                         help="CALIBRATION override: chat_template_kwargs.reasoning_effort per request")
+    qualify.add_argument("--preserve-thinking", default=None, choices=["true", "false"],
+                         help="CALIBRATION override: chat_template_kwargs.preserve_thinking per request")
+    qualify.add_argument("--max-tokens", type=int, default=None, metavar="N",
+                         help="CALIBRATION override: the request's max_tokens, fitted to the Subject's max_model_len")
     qualify.add_argument("--agent-url", default=None, help="device agent base URL (with --workload)")
     qualify.add_argument("--workload", default=None, help="the Subject's workload name on that agent")
     qualify.add_argument("--api-key-env", default=None,

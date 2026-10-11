@@ -28,7 +28,10 @@ A CALIBRATION block run (BL-158 AP-2, WO-2-A) adds `stages_selected` and
 `stages_skipped` (`method_v2_selection.SELECTION_CONDITIONS`); a run of every
 stage states neither, so its snapshot is what it was before. Since BL-158 WO-2-C
 a run also states `cost_probe: {warm_up}` (`COST_PROBE_CONDITIONS`, F158-42):
-its Cost Probe followed one discarded warm-up request.
+its Cost Probe followed one discarded warm-up request. A CALIBRATION item selection
+(BL-158 WO-4-B) adds `tasks_selected` and `tasks_skipped` beside its stage pair
+(`TASK_CONDITIONS`), and calibration overrides add `overrides`, the checked allowlist
+values verbatim (`OVERRIDE_CONDITIONS`).
 
 A run also binds the QUALIFICATION oracle's interpreter (`oracle_runtime`,
 BL-158 WO-1-D2, F158-08): what one local probe at run start found -- the
@@ -213,14 +216,22 @@ def _references(value: Any, *, field: str, required: bool) -> list[str]:
 def run_conditions(supplied: Mapping[str, Any]) -> dict[str, Any]:
     """The closed, checked `run_conditions` section of a run's snapshot."""
     from .method_v2 import RunnerMode
-    from .method_v2_selection import SELECTION_CONDITIONS, check_selection
+    from .method_v2_selection import (
+        OVERRIDE_CONDITIONS,
+        SELECTION_CONDITIONS,
+        TASK_CONDITIONS,
+        check_overrides,
+        check_selection,
+        check_task_selection,
+    )
 
     optional = set(supplied) - set(RUN_CONDITIONS) if isinstance(supplied, Mapping) else set()
     if not isinstance(supplied, Mapping) or not set(RUN_CONDITIONS) <= set(supplied) or optional - {
-            *SELECTION_CONDITIONS, *COST_PROBE_CONDITIONS} or optional & set(SELECTION_CONDITIONS) not in (
-            set(), set(SELECTION_CONDITIONS)):
-        raise ContractError(f"run conditions must be exactly {list(RUN_CONDITIONS)}, "
-                            f"optionally with {list(SELECTION_CONDITIONS)} and {list(COST_PROBE_CONDITIONS)}")
+            *SELECTION_CONDITIONS, *TASK_CONDITIONS, *OVERRIDE_CONDITIONS, *COST_PROBE_CONDITIONS} or any(
+            optional & set(pair) not in (set(), set(pair)) for pair in (SELECTION_CONDITIONS, TASK_CONDITIONS)):
+        raise ContractError(f"run conditions must be exactly {list(RUN_CONDITIONS)}, optionally with "
+                            f"{list(SELECTION_CONDITIONS)}, {list(TASK_CONDITIONS)}, {list(OVERRIDE_CONDITIONS)} "
+                            f"and {list(COST_PROBE_CONDITIONS)}")
     if supplied["runner_mode"] not in {mode.value for mode in RunnerMode}:
         raise ContractError(f"unknown runner mode {supplied['runner_mode']!r}")
     for flag in ("frozen_confirmation", "calibration_completed"):
@@ -236,7 +247,23 @@ def run_conditions(supplied: Mapping[str, Any]) -> dict[str, Any]:
         "runner_mode": str(supplied["runner_mode"]),
     } | (check_selection(supplied, runner_mode=supplied["runner_mode"])
          if "stages_selected" in supplied else {}) | (
+        # BL-158 WO-4-B (DP28): the item selection and the calibration overrides, CALIBRATION only.
+        check_task_selection(supplied, runner_mode=supplied["runner_mode"])
+        if "tasks_selected" in supplied else {}) | (
+        {"overrides": check_overrides(supplied["overrides"], runner_mode=supplied["runner_mode"])}
+        if "overrides" in supplied else {}) | (
         {"cost_probe": _cost_probe(supplied["cost_probe"])} if "cost_probe" in supplied else {})
+
+
+
+#: BL-158 WO-4-B (DP28): the marker of a run with calibration overrides. Such a run is never
+#: qualification, role or handoff truth; ledger and handoff show or refuse it.
+CALIBRATION_OVERRIDE = "CALIBRATION_OVERRIDE"
+
+
+def run_markers(conditions: Mapping[str, Any] | None) -> list[str]:
+    """The run's typed markers, derived from its run conditions: `CALIBRATION_OVERRIDE` or none."""
+    return [CALIBRATION_OVERRIDE] if isinstance(conditions, Mapping) and conditions.get("overrides") else []
 
 
 def _cost_probe(value: Any) -> dict[str, bool]:

@@ -153,13 +153,17 @@ def _method_worker(connection, payload):
         subject = AssessmentSubject.from_dict(payload["subject"])
         target = AssessmentExecutionTarget(**payload["target"])
         deadline = ExecutionDeadline(payload["expires_at"])
+        # BL-158 WO-4-B (DP28): one CALIBRATION run's request overrides, plain values.
+        overrides = payload.get("request_overrides")
         if "catalog_spec" in task.inputs:
             from .catalog_engine import CatalogExecutionEngine, CatalogTaskSpec
             spec = dict(task.inputs["catalog_spec"])
             spec.pop("schema_version")
-            engine = CatalogExecutionEngine([CatalogTaskSpec(**spec)])
+            engine = CatalogExecutionEngine([CatalogTaskSpec(**spec)], request_overrides=overrides)
         elif task.assets.get("engine") == "pretest":
             # BL-158 WO-1-C2: protocol-level checks, same wall and deadline.
+            if overrides:
+                raise AssessmentExecutionError("PRETEST runs the bound Subject's sampling, never overrides")
             from .instruments.pretest.engine import PretestExecutionEngine
             engine = PretestExecutionEngine()
         else:
@@ -168,7 +172,7 @@ def _method_worker(connection, payload):
             if oracle is not None:
                 from .oracle_runtime import OracleRuntime
                 oracle = OracleRuntime(**oracle)
-            engine = InspectExecutionEngine(oracle_runtime=oracle)
+            engine = InspectExecutionEngine(oracle_runtime=oracle, request_overrides=overrides)
         deadline.remaining_seconds()
         target = engine.preflight_target(subject=subject, target=target)
         result = engine.execute(subject=subject, task=task, target=target,
@@ -219,7 +223,8 @@ class MethodExecutionEngine:
         #: The run's resolved `oracle_runtime.OracleRuntime` (WO-1-D2), or None.
         self.oracle_runtime = oracle_runtime
 
-    def execute(self, *, subject, task, target, evidence_dir, deadline):
+    def execute(self, *, subject, task, target, evidence_dir, deadline, request_overrides=None):
+        """`request_overrides` (BL-158 WO-4-B): a CALIBRATION run's overrides for this task only."""
         from dataclasses import asdict
         context = multiprocessing.get_context("spawn")
         reader, writer = context.Pipe(duplex=False)
@@ -228,6 +233,8 @@ class MethodExecutionEngine:
                    "expires_at": deadline.expires_at}
         if self.oracle_runtime is not None:
             payload["oracle_runtime"] = self.oracle_runtime.to_dict()
+        if request_overrides:
+            payload["request_overrides"] = dict(request_overrides)
         process = context.Process(target=_method_worker, args=(writer, payload))
         try:
             deadline.remaining_seconds()

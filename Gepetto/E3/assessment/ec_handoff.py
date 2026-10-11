@@ -49,6 +49,10 @@ profile, planned revision and action but another `handed_off_at` refuses with
 The Registry and governance paths are always explicit. There is no default, so
 no caller reaches a productive database by omission.
 
+**Calibration overrides (BL-158 WO-4-B, DP28).** A ruling whose run carries the
+marker `CALIBRATION_OVERRIDE` (`assessment_db.read_run_markers`) is refused
+(`calibration_override`) before EC is asked, plan or `--apply` alike.
+
 **Integration notes (BL-158 WO-2-G).** The result carries the ruled run's
 integration notes (`assessment_db.integration_notes`). They warn and never
 refuse: the handoff proceeds and the CLI prints each note on stderr.
@@ -106,6 +110,8 @@ class HandoffFailure(StrEnum):
     PLACEMENT_INCOMPLETE = "placement_incomplete"
     DISPLAY_NAME_COLLISION = "display_name_collision"
     EC_REFUSED = "ec_refused"
+    #: BL-158 WO-4-B (DP28): the ruled run ran with calibration overrides.
+    CALIBRATION_OVERRIDE = "calibration_override"
 
 
 class HandoffError(RuntimeError):
@@ -318,6 +324,11 @@ def plan_handoff(
         ruling = assessment_db.read_ruling(store, ruling_identity)
         if ruling is None:
             raise HandoffError(HandoffFailure.NO_RULING, f"no recorded ruling {ruling_identity!r}")
+        # WO-4-B (DP28): a run with calibration overrides is never handoff truth, whatever was ruled.
+        if assessment_db.CALIBRATION_OVERRIDE in (assessment_db.read_run_markers(store, ruling["run_identity"]) or ()):
+            raise HandoffError(HandoffFailure.CALIBRATION_OVERRIDE,
+                               f"run {ruling['run_identity']} carries {assessment_db.CALIBRATION_OVERRIDE}; "
+                               "it is never handoff truth")
         try:
             payload = project_recorded_run(store, ruling["run_identity"], placement)
         except ProjectionError as error:

@@ -49,7 +49,7 @@ from Gepetto.persistence.runner import MigrationError, MigrationRunner
 from Gepetto.persistence.snapshot import SnapshotError, snapshot_database
 
 from .contracts import AssessmentSubject, ContractError, canonical_json
-from .provenance_snapshot import InstrumentSnapshot
+from .provenance_snapshot import CALIBRATION_OVERRIDE, InstrumentSnapshot, run_markers  # noqa: F401 (re-export)
 from .records import AdoptionRuling
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
@@ -854,6 +854,16 @@ def read_run_conditions(db_path: str | Path, run_identity: str) -> dict[str, Any
     return None if row is None else json.loads(row[0]).get("run_conditions")
 
 
+def read_run_markers(db_path: str | Path, run_identity: str) -> list[str] | None:
+    """The typed markers of one recorded run (BL-158 WO-4-B: `CALIBRATION_OVERRIDE`), or `None` if absent.
+
+    Derived from the run's snapshot conditions, never a column. Read-only.
+    """
+    if read_run(db_path, run_identity) is None:
+        return None
+    return run_markers(read_run_conditions(db_path, run_identity))
+
+
 def read_integration_notes(db_path: str | Path, run_identity: str) -> tuple[IntegrationNote, ...] | None:
     """The integration notes of one recorded run (WO-2-G), or `None` if it is absent. Read-only."""
     path = _require_ok(_require_path(db_path)).db_path
@@ -866,7 +876,8 @@ def read_integration_notes(db_path: str | Path, run_identity: str) -> tuple[Inte
 def read_run(db_path: str | Path, run_identity: str) -> dict[str, Any] | None:
     """The stored run as plain JSON values, or `None`. Read-only.
 
-    `integration_notes` is derived from the stored role suitability class (WO-2-G), not a column.
+    `integration_notes` is derived from the stored role suitability class (WO-2-G), not a column;
+    `run_markers` from the run's snapshot conditions (WO-4-B), not a column either.
     """
     path = _require_ok(_require_path(db_path)).db_path
     with closing(connect_read(path)) as conn:
@@ -877,8 +888,11 @@ def read_run(db_path: str | Path, run_identity: str) -> dict[str, Any] | None:
             return None
         observations = conn.execute(f"SELECT {_OBSERVATION_COLUMNS} FROM observations "
                                     "WHERE run_identity = ? ORDER BY ordinal", (run_identity,)).fetchall()
+        snapshot = conn.execute("SELECT payload_json FROM instrument_snapshots WHERE snapshot_id = ?",
+                                (run["snapshot_id"],)).fetchone()
     result = dict(run)
     result["integration_notes"] = [note.to_dict() for note in integration_notes(result["role_suitability_class"])]
+    result["run_markers"] = run_markers(None if snapshot is None else json.loads(snapshot[0]).get("run_conditions"))
     result["observations"] = [
         {key: item[key] for key in item.keys() if key not in ("run_identity",)}
         for item in observations

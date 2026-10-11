@@ -286,6 +286,8 @@ def test_the_context_item_fits_the_served_model_limit_and_a_larger_request_is_cl
     record = probe(runtime, context_tokens=requested)
     context = next(item for item in record["items"] if item["item"] == "context")
     budget = 262_144 - 8_192 - opbind.CONTEXT_MARGIN
+    # WO-4-B: the fit rule is one function, which `qualify --max-tokens` reuses.
+    assert opbind.prompt_budget(8_192, max_model_len=262_144) == budget
     assert context["error"] is None and context["oracle_pass"] is True
     assert context["prompt_tokens"] + 8_192 <= 262_144 - opbind.CONTEXT_MARGIN   # the runtime's own count
     fit = record["context_fit"]

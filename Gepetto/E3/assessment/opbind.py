@@ -149,6 +149,12 @@ def probe_items(*, context_tokens: int = CONTEXT_TOKENS, multi_turn: bool = Fals
     return items
 
 
+def prompt_budget(max_tokens: int, *, max_model_len: int) -> int:
+    """The fit rule: prompt tokens left under the served `max_model_len` once a completion of
+    `max_tokens` and `CONTEXT_MARGIN` are kept free. `qualify --max-tokens` reuses it (WO-4-B)."""
+    return max_model_len - max_tokens - CONTEXT_MARGIN
+
+
 def fit_context(item: Mapping[str, Any], *, max_model_len: int | None,
                 count: Callable[[list[dict[str, Any]]], int | None]) -> tuple[dict[str, Any], dict[str, Any]]:
     """The context item sized so its prompt tokens plus its `max_tokens` stay within
@@ -160,7 +166,7 @@ def fit_context(item: Mapping[str, Any], *, max_model_len: int | None,
                            "clamped": False, "note": None}
     if max_model_len is None:
         return dict(item), fit | {"note": "max_model_len not served by /models: prompt size unchecked"}
-    budget = max_model_len - item["max_tokens"] - CONTEXT_MARGIN
+    budget = prompt_budget(item["max_tokens"], max_model_len=max_model_len)
     fit["prompt_budget"] = budget
     notes = []
     if requested > budget:

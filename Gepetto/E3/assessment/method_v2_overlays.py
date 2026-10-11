@@ -32,13 +32,17 @@ def refresh_overlays(root: str | Path, summary: dict[str, Any]) -> bool:
     from .instruments.reasoning.vector import reasoning_vector
     from .instruments.reliability.faithfulness import faithfulness_vector
     from .instruments.repository.items import slice_tasks
-    from .method_v2_selection import mark_not_selected
+    from .method_v2_selection import mark_not_selected, mark_tasks_not_selected
 
     vectors = summary.get("vectors")
     if not isinstance(vectors, dict):
         return False
     rows = summary.get("instruments") or []
     skipped = summary.get("stages_skipped") or []
+    # WO-4-B: the identities of the items a task selection skipped keep reading NOT_SELECTED.
+    unselected = set(summary.get("tasks_skipped") or ())
+    identities = [task.task_identity for task in (*reasoning_tasks(), *coding_tasks(), *slice_tasks())
+                  if task.task_id in unselected]
     fresh = {"reasoning": lambda: reasoning_vector(reasoning_tasks(), rows),
              "coding": lambda: coding_vector(coding_tasks(), rows, repository=slice_tasks()),
              "faithfulness": lambda: faithfulness_vector(root, rows)}
@@ -47,6 +51,7 @@ def refresh_overlays(root: str | Path, summary: dict[str, Any]) -> bool:
         if name in vectors and name not in skipped:
             value = {name: fresh[name]()}
             mark_not_selected(value, skipped)
+            mark_tasks_not_selected(value, identities)
             value = value[name]
             if value != vectors[name]:
                 vectors[name] = value

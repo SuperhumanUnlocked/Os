@@ -44,6 +44,7 @@ from .inventory import (
 )
 from .method_v2 import (
     METHOD_V2_COST_PROBE_CEILING_MS,
+    STAGE_NAMES,
     RunnerMode,
     cost_probe_task,
     execution_contract,
@@ -54,7 +55,16 @@ from .method_v2 import (
     required_context_task,
     subject_execution_plan,
 )
-from .method_v2_selection import mark_not_selected, select_stages, selection_conditions
+from .method_v2_selection import (
+    PRETEST_STAGE,
+    mark_not_selected,
+    mark_tasks_not_selected,
+    select_overrides,
+    select_stages,
+    select_tasks,
+    selection_conditions,
+    task_conditions,
+)
 from .method_v2_summary import (
     SNAPSHOT_NAME,
     SUMMARY_NAME,
@@ -68,7 +78,7 @@ from .oracle_runtime import (
     resolve_oracle_runtime,
     version_mismatch,
 )
-from .provenance_snapshot import SUBJECT_FACTS, capture_instrument_snapshot
+from .provenance_snapshot import SUBJECT_FACTS, capture_instrument_snapshot, run_markers
 from .records import EvaluationStatus, FailureOrigin, token_split
 from .scoring import attribute_observation, evaluate_task, measure_result
 from .subject_probe import DeviceAgentTarget, probe_subject_facts
@@ -117,6 +127,12 @@ def _instruments():
         (private["v1-grounded-unknown-provenance"],), (private["v1-tool-read-range-wire"],),
         (maintenance,), (bfcl, catalog["inspect_evals/ifeval"]),
     )
+
+
+def task_catalog() -> tuple[tuple[str, str], ...]:
+    """Every `(stage, task_id)` a run executes, in run order (the `--tasks` catalog, WO-4-B)."""
+    return tuple((name, task.task_id) for name, tasks in zip(STAGE_NAMES, _instruments(), strict=True)
+                 for task in tasks)
 
 
 def _milliseconds(start, clock):
@@ -224,7 +240,8 @@ def refuse_userinfo(url: str, *, field: str) -> None:
         raise ContractError(f"{field} must not contain userinfo (credentials in the URL)")
 
 
-def _call(*, engine, subject, target, task, role, name, root, expires_at, clock, refusal=None, directory_name=None):
+def _call(*, engine, subject, target, task, role, name, root, expires_at, clock, refusal=None, directory_name=None,
+          overrides=None):
     start = clock()
     safety = engine.safety_maximum_ms
     if type(safety) is not int or safety <= 0:
@@ -243,7 +260,10 @@ def _call(*, engine, subject, target, task, role, name, root, expires_at, clock,
             raise refusal
         directory.mkdir()
         deadline.remaining_seconds()
-        result = engine.execute(subject=subject, task=task, target=target, evidence_dir=directory, deadline=deadline)
+        # WO-4-B: a CALIBRATION run's overrides travel with this task only; none is the old call.
+        extra = {"request_overrides": overrides} if overrides else {}
+        result = engine.execute(subject=subject, task=task, target=target, evidence_dir=directory, deadline=deadline,
+                                **extra)
         if not isinstance(result, AssessmentResult) or result.subject_identity != subject.subject_identity or result.task_identity != task.task_identity:
             raise ContractError("engine result identity mismatch")
         # Keep late evidence, but never score/admit it as a completed instrument.
@@ -356,7 +376,7 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
                   assessment_intent: str, runner_mode: RunnerMode = RunnerMode.NORMAL,
                   api_key: str | None = None, engine=None, clock=time.monotonic,
                   device_agent: DeviceAgentTarget | None = None,
-                  oracle: OracleRuntime | None = None, stages=None) -> dict:
+                  oracle: OracleRuntime | None = None, stages=None, tasks=None, overrides=None) -> dict:
     """Execute exactly one fresh run and return its persisted machine handoff.
 
     `assessment_intent` is the operator's (`assessment_db.AssessmentIntent`);
@@ -370,6 +390,12 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
     stages run, PRETEST first and the rest in plan order
     (`method_v2_selection.select_stages`); None runs every stage. A refused
     selection raises `StageSelectionError` before anything is written.
+    `tasks` (BL-158 AP-4, WO-4-B, DP28) names CALIBRATION items instead: their stages
+    run (PRETEST first, whole), and inside them only the named items
+    (`method_v2_selection.select_tasks`). `overrides` is the typed allowlist
+    (`reasoning_effort`, `preserve_thinking`, `max_tokens`), CALIBRATION only, applied to
+    every non-PRETEST request (`method_v2_selection.select_overrides`); the run carries
+    `CALIBRATION_OVERRIDE`. Both are run conditions and refuse before anything is written.
     """
     if not isinstance(subject, QualificationReadySubject):
         raise ContractError("entry requires a qualification-ready Subject")
@@ -380,7 +406,11 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
         raise ContractError(f"unknown runner mode {runner_mode!r}")
     runner_mode = RunnerMode(runner_mode)
     calibrating = runner_mode is RunnerMode.CALIBRATION
-    selected = select_stages(stages, runner_mode=runner_mode)
+    catalog = task_catalog()
+    chosen = select_tasks(tasks, runner_mode=runner_mode, catalog=catalog, stages=stages)
+    selected, chosen_tasks = chosen if chosen is not None else (select_stages(stages, runner_mode=runner_mode), None)
+    overrides = select_overrides(overrides, runner_mode=runner_mode,
+                                 max_model_len=subject.subject.effective_launch_parameters.get("max_model_len"))
     refuse_userinfo(endpoint, field="endpoint")
     if device_agent is not None:
         refuse_userinfo(device_agent.agent_url, field="device agent URL")
@@ -420,6 +450,11 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
     if selected is not None:
         # A block run's selection is a run condition, never identity (WO-2-A).
         conditions |= selection_conditions(selected)
+    if chosen_tasks is not None:
+        # WO-4-B: the item selection, a run condition beside its derived stages.
+        conditions |= task_conditions(selected, chosen_tasks, catalog)
+    if overrides is not None:
+        conditions |= {"overrides": overrides}
     # One local probe of the oracle interpreter (WO-1-D2); a failure is its reason.
     try:
         oracle_fact = probe_oracle_runtime(oracle)
@@ -447,6 +482,9 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
                "subject_budget_ms": None, "evidence_scope": str(root)}
     if selected is not None:
         summary |= {key: conditions[key] for key in ("stages_selected", "stages_skipped")}
+    summary |= {key: conditions[key] for key in ("tasks_selected", "tasks_skipped", "overrides") if key in conditions}
+    # WO-4-B: a run with overrides is never qualification, role or handoff truth.
+    summary["run_markers"] = run_markers(conditions)
     summary["cost_probe"] = conditions["cost_probe"]
     # F158-42: one warm-up request first, discarded -- a cold first request after a container
     # start is not the Subject's cost. Its outcome and wall are diagnostics, never the factor.
@@ -477,6 +515,8 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
                 continue
             stage_end = min(subject_end, clock() + plan["time_budgets_ms"][name] / 1000)
             for task in tasks:
+                if chosen_tasks is not None and name != PRETEST_STAGE and task.task_id not in chosen_tasks:
+                    continue
                 if clock() >= stage_end:
                     _stage_exhausted(summary, role=role, name=name, now=clock(), subject_end=subject_end)
                     break
@@ -485,7 +525,8 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
                 sandboxed = task.assets.get("tool_mode") == "maintenance_v2" or "coding_item" in task.assets
                 refusal = OracleVersionMismatch(oracle_mismatch) if oracle_mismatch and sandboxed else None
                 row = _call(engine=engine, subject=bound, target=target, task=task, role=role, name=name,
-                            root=root, expires_at=stage_end, clock=clock, refusal=refusal)
+                            root=root, expires_at=stage_end, clock=clock, refusal=refusal,
+                            overrides=None if role == "PRETEST" else overrides)
                 summary["instruments"].append(row)
                 # A technical PRETEST failure stops every mode.
                 if role == "PRETEST" and row["outcome"] != "PASS":
@@ -542,10 +583,16 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
     # WO-2-A: what a block run skipped reads NOT_SELECTED, never NOT_RUN, failed or empty.
     skipped = summary.get("stages_skipped", [])
     mark_not_selected(summary["vectors"], skipped)
+    # WO-4-B: an item a task selection skipped reads NOT_SELECTED in its stage's vector.
+    unselected = set(summary.get("tasks_skipped", ()))
+    mark_tasks_not_selected(summary["vectors"], [task.task_identity for group in instruments for task in group
+                                                 if task.task_id in unselected])
     # WO-1-F6 OP1: derived from the rows above, last; no task and no new metrics key.
     summary["vectors"]["operational"] = operational_vector(summary)
     # The provisional role class (WO-1-F1b), also in CALIBRATION; the store binds it.
-    suitability = (role_suitability(governance) if _GOVERNANCE_GATE not in skipped else
+    # WO-4-B: a governance stage a task selection ran only in part has no role class either.
+    partial = any(task.task_id in unselected for task in governance_tasks())
+    suitability = (role_suitability(governance) if _GOVERNANCE_GATE not in skipped and not partial else
                    {"rule": ROLE_RULE, "role_suitability_class": None, "reason": "NOT_SELECTED"})
     summary["role_suitability_class"] = suitability["role_suitability_class"]
     summary["role_suitability"] = suitability
