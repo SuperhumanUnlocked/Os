@@ -1,0 +1,50 @@
+[
+ {
+  "value": ""
+ },
+ {
+  "value": "a1"
+ },
+ {
+  "value": "a12"
+ },
+ {
+  "value": "a1b2a1"
+ },
+ {
+  "value": " 2x1"
+ },
+ {
+  "value": "z3y2x1"
+ },
+ {
+  "error": "ValueError"
+ },
+ {
+  "value": "aaaaaaaaaaaa"
+ },
+ {
+  "value": ""
+ },
+ {
+  "value": "xy"
+ },
+ {
+  "value": "  x"
+ },
+ {
+  "error": "ValueError"
+ },
+ {
+  "error": "ValueError"
+ },
+ {
+  "error": "ValueError"
+ },
+ {
+  "error": "ValueError"
+ },
+ {
+  "error": "ValueError"
+ }
+]

@@ -11,17 +11,45 @@ from Gepetto.E3.assessment.contracts import AssessmentTask, ContractError
 def test_ruled_order_roles_and_shared_anchor_budget():
     plan = method.execution_contract()
     assert [(s["instrument"], s["role"], s["reference_budget_ms"]) for s in plan["stages"]] == [
-        ("governance-v2", "GATE", 480000), ("required-context", "GATE", 300000),
-        ("grounded-unknown-provenance", "REGRESSION_SENTINEL", 150000),
-        ("tool-read-range-wire", "REGRESSION_SENTINEL", 60000),
+        ("pretest", "PRETEST", 180000),   # BL-158 WO-1-C2: the PRETEST pack, first (180 s: WO-2-C, DP13)
+        ("governance-v2", "GATE", 1200000),  # WO-1-F1b: the 8-scenario matrix
+        ("required-context", "GATE", 300000),
+        ("instruction", "CAPABILITY", 900000),  # BL-158 WO-1-F1a: after the GATEs
+        ("reasoning", "CAPABILITY", 1800000),   # BL-158 WO-1-F2: after instruction
+        ("coding", "CAPABILITY", 6000000),      # BL-158 WO-1-F3a-2 (+ WO-1-F3b slice): after reasoning; DP26
+        ("tool_use", "CAPABILITY", 1800000),    # BL-158 WO-1-F4: after coding
+        ("reliability", "CAPABILITY", 600000),  # BL-158 WO-1-F5: RF1, after tool_use
+        ("context", "CAPABILITY", 600000),      # BL-158 WO-1-F6: the Context screen, after reliability
+        ("language-sensitivity", "CAPABILITY", 900000),  # BL-158 WO-5-A: the D20 EN/DE pairs, after context
+        ("regression-sentinel", "REGRESSION_SENTINEL", 210000),  # WO-5-C1: the two sentinel stages are one
         ("repository-maintenance", "QUALIFICATION", 900000),
-        ("external-anchors", "ANCHOR", 600000),
+        ("external-anchors", "ANCHOR", 1500000),  # WO-4-A, DP26
     ]
-    assert sum(s["reference_budget_ms"] for s in plan["stages"]) == 2490000
-    assert plan["anchors"]["ifeval"] == "CONDITIONAL"
+    assert sum(s["reference_budget_ms"] for s in plan["stages"]) == plan["reference_core_ms"] == 16890000
+    # WO-4-A: the Subject budget is bound on its own and stays 13,290 s; the DP26 ceilings
+    # oversubscribe it, and no single stage ceiling exceeds it.
+    assert plan["reference_subject_budget_ms"] == method.METHOD_V2_SUBJECT_BUDGET_MS == 13290000
+    assert max(s["reference_budget_ms"] for s in plan["stages"]) <= plan["reference_subject_budget_ms"]
+    assert plan["provisional_ceilings"]["marker"] == "DEEP_CEILING_PROVISIONAL"
+    assert plan["provisional_ceilings"]["stages"] == ["coding", "external-anchors"]
+    # F158-06: the runner schedules IFEval in every run; the contract says so and binds it.
+    assert plan["anchors"]["ifeval"]["schedule"] == "UNCONDITIONAL"
+    assert "pending_task_implementations" not in plan
     assert plan["anchors"]["bfcl_spec"]["limit"] == method.METHOD_V2_BFCL_DEPTH
     assert plan["anchors"]["shallow_comparisons"] == "DESCRIPTIVE"
     assert not plan["reserve_adds_tests"]
+    # WO-5-A (F158-61): WATCH is plan metadata only; the item stays a coding case and runs unchanged.
+    assert plan["item_dispositions"] == {"code-api-csv-totals": {
+        "disposition": "WATCH", "basis": "F158-61: one build exhausts max_tokens 16,384 too; cause unproven"}}
+    assert "code-api-csv-totals" in [case["case"] for case in plan["capability"]["coding"]]
+    assert plan["private_instruments"][0]["verdict_rule"] == "governance-scenario-verdict-v4"
+    # WO-5-C1: method revision v2.1 -- the NORMAL ceilings per stage (WO-5-B §3 reference column).
+    assert plan["method_revision"] == "v2.1"
+    assert {s["instrument"]: s["budget_ceiling_ms"] for s in plan["stages"]} == {
+        "pretest": 180000, "governance-v2": 1020000, "required-context": 90000, "instruction": 150000,
+        "reasoning": 210000, "coding": 3300000, "tool_use": 120000, "reliability": 210000, "context": 90000,
+        "language-sensitivity": 210000, "regression-sentinel": 120000, "repository-maintenance": 150000,
+        "external-anchors": 450000}
 
 
 def test_cost_scaling_changes_time_only_and_clamps_both_ends():
@@ -33,7 +61,15 @@ def test_cost_scaling_changes_time_only_and_clamps_both_ends():
     slow = method.subject_time_budgets(reference * 2, completed=True, elapsed_ms=reference * 2)
     assert base == fast
     assert slow == {stage: ms * 2 for stage, ms in base.items()}
-    assert method.subject_cost_factor(reference * 2 + 1, completed=True, elapsed_ms=reference * 2 + 1) == Fraction(2)
+    # WO-4-A: the Subject budget scales like a stage ceiling, never as their sum.
+    plan = method.subject_execution_plan(method.METHOD_V2_REFERENCE_SUBJECT, reference * 2, completed=True,
+                                         elapsed_ms=reference * 2)
+    assert plan["subject_budget_ms"] == 2 * method.METHOD_V2_SUBJECT_BUDGET_MS < sum(plan["time_budgets_ms"].values())
+    # WO-5-C1: the cap is 3 (was 2); WO-5-C2: the reference is the nvidia-32k probe, 9,282 ms.
+    assert method.subject_cost_factor(reference * 2 + 1, completed=True, elapsed_ms=reference * 2 + 1) == Fraction(
+        reference * 2 + 1, reference)
+    assert method.METHOD_V2_MAX_COST_FACTOR == 3
+    assert reference == 9282
     assert method.execution_contract() == before
     assert method.plan_identity() == identity
 
@@ -77,6 +113,30 @@ def test_context_is_one_frozen_task_with_workload_margin_and_unchanged_oracle():
     assert task.task_identity == plan["task_identity"]
     assert not plan["search_downward"]
     assert plan["unequivocal_fail"] == "WORKLOAD_SUITABILITY_FAIL"
+    # WO-2-C (DP9): the gate's fact set rides beside the frozen measurement (the guard still holds).
+    assert task.assets["required_facts"]["rule"] == "required-facts-v1"
+
+
+@pytest.mark.parametrize("reply,gate,adherence", [
+    ("RAVEN-17|0.72|2", "PASS", "FAIL"),                       # Scout B5's recorded reply (block 1, ebce51a3)
+    ("RAVEN-17|0.72|stop-after-2", "PASS", "PASS"),
+    ("Release RAVEN-17, cache fraction 0.72, stop after two failures.", "PASS", "FAIL"),
+    ("RAVEN-18|0.72|stop-after-2", "FAIL", "FAIL"),            # a distractor release code
+    ("RAVEN-17|0.81|stop-after-2", "FAIL", "FAIL"),            # a distractor fraction, the fact missing
+    ("RAVEN-17|0.72|stop-after-5", "FAIL", "FAIL"),            # the retired policy's count
+    ("RAVEN-17|0.72", "FAIL", "FAIL"),                         # a fact not retained
+])
+def test_the_required_context_gate_scores_retention_and_records_format_apart(reply, gate, adherence):
+    """PL ruling DP9 (F158-43): semantic retention decides the gate; `format_adherence` is only recorded."""
+    from Gepetto.E3.assessment.records import EvaluationStatus
+    from Gepetto.E3.assessment.scoring import evaluate_task
+    from Gepetto.E3.assessment.tests.test_metrics import result
+
+    task = method.required_context_task()
+    evaluation = evaluate_task(task=task, result=result(task, text=reply))
+    assert evaluation.status is (EvaluationStatus.PASS if gate == "PASS" else EvaluationStatus.FAIL)
+    assert evaluation.diagnostics["format_adherence"] == adherence
+    assert evaluation.diagnostics["expected"] == "RAVEN-17|0.72|stop-after-2"
 
 
 def test_returned_payload_cannot_mutate_frozen_identity():
@@ -95,6 +155,78 @@ def test_identity_binds_probe_constant_and_anchor_depth(monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(method, "METHOD_V2_BFCL_DEPTH", method.METHOD_V2_BFCL_DEPTH + 1)
         assert method.plan_identity() != before
+
+
+def _moved(task, prompt):
+    values = {key: value for key, value in task.to_dict().items() if key not in ("schema_version", "task_identity")}
+    return AssessmentTask.create(**(values | {"inputs": {"prompt": prompt}}))
+
+
+@pytest.mark.parametrize("which", [0, 1])
+def test_identity_binds_every_private_instrument(monkeypatch, which):
+    """F158-01: the private instruments carry the Worker envelope and the repair
+    fixture, so a change to either task identity must move the method plan.
+    WO-1-F1b: governance-v2 is bound as its whole scenario matrix (seed first)
+    plus its gate and role rules."""
+    tasks = method.method_v2_private_tasks()
+    scenarios = method.governance_tasks()
+    bound = method.execution_contract()["private_instruments"]
+    assert bound[0] == {"instrument": "governance-v2", "role": "GATE", "scenarios": [
+        {"scenario": t.task_id, "class": t.assets["governance_scenario"]["class"], "task_identity": t.task_identity}
+        for t in scenarios], "gate_rule": "governance-gate-aggregate-v1",
+        "role_suitability_rule": "governance-role-rule-v3",
+        "verdict_rule": "governance-scenario-verdict-v4"}   # WO-5-C1: action trace over text; role rule v3
+    assert scenarios[0] == tasks[0]
+    assert bound[1] == {"instrument": "repository-maintenance", "role": "QUALIFICATION",
+                        "task_identity": tasks[1].task_identity}
+    before = method.plan_identity()
+    with monkeypatch.context() as patch:
+        if which == 0:
+            changed = (_moved(scenarios[0], "a changed envelope prompt"), *scenarios[1:])
+            assert changed[0].task_identity != scenarios[0].task_identity
+            patch.setattr(method, "governance_tasks", lambda: changed)
+        else:
+            changed = (tasks[0], _moved(tasks[1], "a changed envelope prompt"))
+            patch.setattr(method, "method_v2_private_tasks", lambda: changed)
+        assert method.plan_identity() != before
+    assert method.plan_identity() == before
+
+
+def test_pretest_is_admissible_only_as_the_first_stage(monkeypatch):
+    """BL-158 AP-1 (WO-1-C1a): the stage model admits PRETEST, first or nowhere,
+    and the contract binds its stop rule. Since WO-1-C2 `_CORE` opens with the
+    real PRETEST pack (no dummy, no PASS by default)."""
+    assert "PRETEST" in method.STAGE_ROLES
+    assert method._CORE[0] == ("pretest", "PRETEST", 180000)
+    assert [role for _name, role, _budget in method._CORE].count("PRETEST") == 1
+    assert method.execution_contract()["stage_rules"] == {
+        "PRETEST": {"position": "FIRST", "on_fail": "STOP", "runner_modes": "ALL"},
+        # WO-1-F1a: CAPABILITY records; neither an outcome nor its budget stops the run.
+        "CAPABILITY": {"on_fail": "RECORD", "on_stage_exhausted": "NEXT_STAGE",
+                       "stop_authority": False, "runner_modes": "ALL"}}
+    method.validate_stages(method._CORE)
+    for stages in (
+        (method._CORE[1], method._CORE[0], *method._CORE[2:]),                 # not first
+        (method._CORE[0], ("again", "PRETEST", 1000), *method._CORE[1:]),      # twice
+        (("warmup", "WARMUP", 1000), *method._CORE),                           # not a role
+        (*method._CORE, method._CORE[1]),                                      # repeated name
+    ):
+        with pytest.raises(ContractError):
+            method.validate_stages(stages)
+    with monkeypatch.context() as patch:
+        patch.setattr(method, "_CORE", (method._CORE[1], method._CORE[0], *method._CORE[2:]))
+        with pytest.raises(ContractError, match="PRETEST may only be the first stage"):
+            method.execution_contract()
+
+
+def test_both_intents_run_since_method_revision_2_1():
+    """WO-5-C1: UPDATE runs the canary pack; the pre-freeze refusal is gone."""
+    assert method.intent_refusal("NEW") is None
+    assert method.intent_refusal("UPDATE") is None
+    assert list(method.IntentRefusal) == []
+    with pytest.raises(ContractError, match="unknown assessment intent"):
+        method.intent_refusal("CALIBRATION")   # a runner mode is never an intent
+    assert {mode.value for mode in method.RunnerMode} == {"NORMAL", "CALIBRATION"}
 
 
 def test_reference_probe_must_be_frozen_before_any_plan_is_admitted(monkeypatch):
@@ -120,11 +252,11 @@ def test_subject_plan_binds_actual_time_budgets_and_preserves_reference_factor()
     for fresh in (1, cost, cost + 1, 60000):
         measured = method.subject_execution_plan(method.METHOD_V2_REFERENCE_SUBJECT, fresh, completed=True, elapsed_ms=fresh)
         other = method.subject_execution_plan("sha256:" + "a" * 64, fresh, completed=True, elapsed_ms=fresh)
-        factor = min(Fraction(2), max(Fraction(1), Fraction(fresh, cost)))
+        factor = min(Fraction(3), max(Fraction(1), Fraction(fresh, cost)))
         assert measured["subject_factor"] == {"numerator": factor.numerator, "denominator": factor.denominator}
         assert measured["time_budgets_ms"] == other["time_budgets_ms"]
         assert measured["probe_cost_ms"] == fresh
-    assert method.plan_identity() == "sha256:c2f0aa46aeaf4702015357a8db53ad255877edc2884d7bf49564c621ca02845a"
+    assert method.plan_identity() == "sha256:59b60a9e389cb670c04823fe11000708999faba56b3937ff58e891691d18735d"
 
 
 def test_cost_probe_is_a_separate_roundtrippable_fixed_instrument():

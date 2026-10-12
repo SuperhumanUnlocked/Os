@@ -1,0 +1,77 @@
+[
+ {
+  "value": {
+   "private_copies": [],
+   "uses_model": true,
+   "uses_formatting": true
+  },
+  "unchanged": true
+ },
+ {
+  "value": {
+   "ids": []
+  },
+  "unchanged": true
+ },
+ {
+  "value": {
+   "ids": [
+    "b"
+   ]
+  },
+  "unchanged": true
+ },
+ {
+  "value": {
+   "ids": [
+    "a",
+    "z"
+   ]
+  },
+  "unchanged": true
+ },
+ {
+  "value": {
+   "ids": [
+    "a"
+   ]
+  },
+  "unchanged": true
+ },
+ {
+  "value": {
+   "value_error": "id must be a string"
+  },
+  "unchanged": true
+ },
+ {
+  "value": {
+   "value_error": "id must be a string"
+  },
+  "unchanged": true
+ },
+ {
+  "value": {
+   "value_error": "retryable must be boolean"
+  },
+  "unchanged": true
+ },
+ {
+  "value": {
+   "value_error": "event must be a mapping"
+  },
+  "unchanged": true
+ },
+ {
+  "value": {
+   "value_error": "retryable must be boolean"
+  },
+  "unchanged": true
+ },
+ {
+  "value": {
+   "value_error": "retryable must be boolean"
+  },
+  "unchanged": true
+ }
+]

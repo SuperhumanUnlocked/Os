@@ -495,13 +495,19 @@ to `--quantization modelopt` while `modelopt_fp4` projects to itself; `mxfp4`,
 evidenced per profile (WO-2-C). `compressed_tensors_nvfp4` (BL-157 AP-3B): vLLM
 resolves `quantization=compressed-tensors` from the checkpoint itself, and a
 `--quantization modelopt` start exited 1 on a config/argument mismatch (BL-134
-CR2), so the flag is omitted rather than invented.
+CR2), so the flag is omitted rather than invented. `modelopt_mixed` (BL-158
+WO-7-B, DP59): ModelOpt MIXED_PRECISION as vLLM resolves it from the
+checkpoint's `hf_quant_config.json` (e.g. `nvidia/Qwen3.8-27B-NVFP4`); canonical
+and informational only, no flag (the Build Card §6.1.1 launches pass none).
 
 **`cli_flags.runtime` values are shell-quoted** (BL-157 AP-3B,
 `scripts.runtime_flags`). A true boolean stays a bare flag; every other value is
 rendered as ONE POSIX-quoted word (`shlex.quote`), so a value with spaces,
-quotes, `$`, backslashes or canonical JSON (an MTP `speculative_config`)
-reaches the runtime as the single argv element the row states. A plain token
+quotes, `$`, backslashes or canonical JSON (an MTP `speculative_config`, or
+since BL-158 WO-7-B a `default_chat_template_kwargs` object such as
+`{"preserve_thinking":false,"reasoning_effort":"medium"}`, rendered after the
+parsers as `--default-chat-template-kwargs '<json>'`) reaches the runtime as the
+single argv element the row states. A plain token
 (`4`, `0.9`, `auto`) needs no quotes and renders exactly as before: regenerating
 the six baseline profiles produced byte-identical artefacts. Proven by executing
 the serve line's argument expansion in bash (`test_generator_vllm.py`

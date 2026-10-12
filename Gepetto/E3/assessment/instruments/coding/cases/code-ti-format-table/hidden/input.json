@@ -1,0 +1,102 @@
+[
+ {
+  "headers": [
+   "city",
+   "pop",
+   "country"
+  ],
+  "rows": [
+   [
+    "Oslo",
+    709000,
+    "NO"
+   ],
+   [
+    "Bern",
+    134000,
+    "CH"
+   ]
+  ]
+ },
+ {
+  "headers": [
+   "a",
+   "b"
+  ],
+  "rows": [
+   [
+    "",
+    1
+   ],
+   [
+    "xyz",
+    -20
+   ]
+  ]
+ },
+ {
+  "headers": [
+   "n"
+  ],
+  "rows": [
+   [
+    0
+   ],
+   [
+    -1.25
+   ],
+   [
+    33
+   ]
+  ]
+ },
+ {
+  "headers": [
+   "left",
+   "right"
+  ],
+  "rows": []
+ },
+ {
+  "headers": [
+   "k",
+   "v"
+  ],
+  "rows": [
+   [
+    "one",
+    "two"
+   ],
+   [
+    "three",
+    "four"
+   ]
+  ]
+ },
+ {
+  "headers": [
+   "a"
+  ],
+  "rows": [
+   [
+    1
+   ],
+   [
+    2,
+    3
+   ]
+  ]
+ },
+ {
+  "headers": [
+   "long header",
+   "x"
+  ],
+  "rows": [
+   [
+    1,
+    "y"
+   ]
+  ]
+ }
+]

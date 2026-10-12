@@ -430,14 +430,15 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
             "The assessment pipeline turns declared evals into recorded, scored, comparable baselines: discovery, adapter projection, scoring and inventory are one contract.",
             "Gepetto/E3/assessment",
             # BL-138 AP-3b wave 2. `assessment.contracts` in `catalog.py` names
-            # three files of this tree explicitly and covers 37 of its 191 nodes;
-            # the other 154 matched no Family at all, so every edit here planned
+            # three files of this tree explicitly and covers only their nodes (37
+            # of 191 when measured then; the tree has grown since, F158-11); the
+            # rest matched no Family at all, so every edit here planned
             # `UNMAPPED_CHANGED_PATH` -> GLOBAL. Directory member, not an
             # enumeration, for the reason the drill and persistence Families give:
             # an eval or adapter added later is covered the day it lands, with no
             # catalog edit and therefore no `CATALOG_CHANGE` broadening. Safe to
             # take that shape here because the tree carries NO marker at all --
-            # measured 0 of 191 nodes `live` or `process` -- so this member
+            # no node `live` or `process` (re-checked BL-158 AP-X) -- so this member
             # attests exactly what it executes, which is what forced
             # `epoptis.dependency_reporting` to enumerate instead.
             (),

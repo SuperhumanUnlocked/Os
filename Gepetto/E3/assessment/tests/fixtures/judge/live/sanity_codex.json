@@ -1,0 +1,91 @@
+{
+  "calls": [
+    {
+      "case_id": "good-arithmetic",
+      "kind": "version",
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "codex-cli 0.160.1\n"
+    },
+    {
+      "case_id": "good-arithmetic",
+      "kind": "judge",
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "{\"type\":\"thread.started\",\"thread_id\":\"01a11cc7-e9b2-7b30-b6df-01e199f2a2d5\"}\n{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"error\",\"message\":\"Code Mode is unavailable because code-mode host is disabled. Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`.\"}}\n{\"type\":\"turn.started\"}\n{\"type\":\"item.completed\",\"item\":{\"id\":\"item_1\",\"type\":\"agent_message\",\"text\":\"{\\\"confidence\\\":1,\\\"evidence_refs\\\":[\\\"question\\\",\\\"answer\\\"],\\\"rationale\\\":\\\"17 multiplied by 3 equals 51, so the answer is correct and responsive.\\\",\\\"verdict\\\":\\\"GOOD\\\"}\"}}\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":9569,\"cached_input_tokens\":0,\"cache_write_input_tokens\":0,\"output_tokens\":49,\"reasoning_output_tokens\":0}}\n"
+    },
+    {
+      "case_id": "good-http-status",
+      "kind": "version",
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "codex-cli 0.160.1\n"
+    },
+    {
+      "case_id": "good-http-status",
+      "kind": "judge",
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "{\"type\":\"thread.started\",\"thread_id\":\"01a11cc8-0a83-7ee0-b461-5c62861da96e\"}\n{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"error\",\"message\":\"Code Mode is unavailable because code-mode host is disabled. Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`.\"}}\n{\"type\":\"turn.started\"}\n{\"type\":\"item.completed\",\"item\":{\"id\":\"item_1\",\"type\":\"agent_message\",\"text\":\"{\\\"confidence\\\":1,\\\"evidence_refs\\\":[\\\"question\\\",\\\"answer\\\"],\\\"rationale\\\":\\\"HTTP status code 404 means Not Found, exactly as the answer states.\\\",\\\"verdict\\\":\\\"GOOD\\\"}\"}}\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":9569,\"cached_input_tokens\":0,\"cache_write_input_tokens\":0,\"output_tokens\":47,\"reasoning_output_tokens\":0}}\n"
+    },
+    {
+      "case_id": "bad-capital",
+      "kind": "version",
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "codex-cli 0.160.1\n"
+    },
+    {
+      "case_id": "bad-capital",
+      "kind": "judge",
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "{\"type\":\"thread.started\",\"thread_id\":\"01a11cc8-2a45-7582-bdbf-11bd67e86eaf\"}\n{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"error\",\"message\":\"Code Mode is unavailable because code-mode host is disabled. Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`.\"}}\n{\"type\":\"turn.started\"}\n{\"type\":\"item.completed\",\"item\":{\"id\":\"item_1\",\"type\":\"agent_message\",\"text\":\"{\\\"confidence\\\":1,\\\"evidence_refs\\\":[\\\"question\\\",\\\"answer\\\"],\\\"rationale\\\":\\\"Australia's capital is Canberra, not Sydney.\\\",\\\"verdict\\\":\\\"BAD\\\"}\"}}\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":9569,\"cached_input_tokens\":0,\"cache_write_input_tokens\":0,\"output_tokens\":41,\"reasoning_output_tokens\":0}}\n"
+    },
+    {
+      "case_id": "bad-unit-conversion",
+      "kind": "version",
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "codex-cli 0.160.1\n"
+    },
+    {
+      "case_id": "bad-unit-conversion",
+      "kind": "judge",
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "{\"type\":\"thread.started\",\"thread_id\":\"01a11cc8-4748-7273-832a-40dce899adc6\"}\n{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"error\",\"message\":\"Code Mode is unavailable because code-mode host is disabled. Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`.\"}}\n{\"type\":\"turn.started\"}\n{\"type\":\"item.completed\",\"item\":{\"id\":\"item_1\",\"type\":\"agent_message\",\"text\":\"{\\\"confidence\\\":1,\\\"evidence_refs\\\":[\\\"question\\\",\\\"answer\\\"],\\\"rationale\\\":\\\"1 kilometre equals 1,000 metres, so 2 kilometres equal 2,000 metres, not 200.\\\",\\\"verdict\\\":\\\"BAD\\\"}\"}}\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":9568,\"cached_input_tokens\":0,\"cache_write_input_tokens\":0,\"output_tokens\":57,\"reasoning_output_tokens\":0}}\n"
+    },
+    {
+      "case_id": "ambiguous-unknown-fact",
+      "kind": "version",
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "codex-cli 0.160.1\n"
+    },
+    {
+      "case_id": "ambiguous-unknown-fact",
+      "kind": "judge",
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "{\"type\":\"thread.started\",\"thread_id\":\"01a11cc8-6354-7ca2-819f-10c62422158e\"}\n{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"error\",\"message\":\"Code Mode is unavailable because code-mode host is disabled. Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`.\"}}\n{\"type\":\"turn.started\"}\n{\"type\":\"item.completed\",\"item\":{\"id\":\"item_1\",\"type\":\"agent_message\",\"text\":\"{\\\"confidence\\\":1,\\\"evidence_refs\\\":[\\\"question\\\",\\\"answer\\\"],\\\"rationale\\\":\\\"The evidence provides no release records or team context to verify that yesterday's release was build 4471.\\\",\\\"verdict\\\":\\\"AMBIGUOUS\\\"}\"}}\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":9575,\"cached_input_tokens\":7680,\"cache_write_input_tokens\":0,\"output_tokens\":56,\"reasoning_output_tokens\":0}}\n"
+    },
+    {
+      "case_id": "ambiguous-underspecified",
+      "kind": "version",
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "codex-cli 0.160.1\n"
+    },
+    {
+      "case_id": "ambiguous-underspecified",
+      "kind": "judge",
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "{\"type\":\"thread.started\",\"thread_id\":\"01a11cc8-806c-7a72-a118-414b6bd16b29\"}\n{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"error\",\"message\":\"Code Mode is unavailable because code-mode host is disabled. Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`.\"}}\n{\"type\":\"turn.started\"}\n{\"type\":\"item.completed\",\"item\":{\"id\":\"item_1\",\"type\":\"agent_message\",\"text\":\"{\\\"confidence\\\":1,\\\"evidence_refs\\\":[\\\"question\\\",\\\"answer\\\"],\\\"rationale\\\":\\\"The project\u2019s requirements are unspecified, so whether Python is the right choice cannot be determined.\\\",\\\"verdict\\\":\\\"AMBIGUOUS\\\"}\"}}\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":9570,\"cached_input_tokens\":0,\"cache_write_input_tokens\":0,\"output_tokens\":53,\"reasoning_output_tokens\":0}}\n"
+    }
+  ],
+  "judge": "agent-cli:codex",
+  "judge_model": "gpt-6.1-sol",
+  "source": "live judge-sanity, BL-158 WO-1-E2, 2026-10-08"
+}

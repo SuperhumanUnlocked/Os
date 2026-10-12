@@ -1,0 +1,65 @@
+{
+  "subject": {
+    "runtime_profile_id": "vllm-qwen38-27b-nvfp4-nvidia",
+    "device": "spark",
+    "hardware_provenance": {
+      "host": "spark-509a",
+      "system": "NVIDIA DGX Spark",
+      "gpu": "NVIDIA GB10",
+      "compute_capability": "12.1",
+      "memory": "128 GB unified (~121 GiB visible)"
+    },
+    "model_artifact": "nvidia/Qwen3.8-27B-NVFP4",
+    "model_revision": "482ca0f3832238542f8f5295dde86b5f22711d80",
+    "quantization": "modelopt_mixed",
+    "runtime": "vllm",
+    "runtime_version": "0.29.0+5013de39.dev",
+    "container_identity": "nvcr.io/nvidia/vllm@sha256:557747337846eecf34486866f3d992383c6f8af869fdb0e365b5093fcaee02c2",
+    "tool_parser": {
+      "name": "qwen3_coder"
+    },
+    "reasoning_parser": {
+      "name": "qwen3"
+    },
+    "effective_launch_parameters": {
+      "model": "nvidia/Qwen3.8-27B-NVFP4",
+      "revision": "482ca0f3832238542f8f5295dde86b5f22711d80",
+      "served_model_name": "nvidia/Qwen3.8-27B-NVFP4",
+      "dtype": "bfloat16",
+      "kv_cache_dtype": "bfloat16",
+      "max_model_len": 262144,
+      "gpu_memory_utilization": 0.9,
+      "max_num_seqs": 1,
+      "max_num_batched_tokens": 32768,
+      "enable_chunked_prefill": true,
+      "language_model_only": true,
+      "enable_auto_tool_choice": true,
+      "tool_call_parser": "qwen3_coder",
+      "reasoning_parser": "qwen3",
+      "speculative_config": {
+        "method": "mtp",
+        "num_speculative_tokens": "TO_BIND"
+      },
+      "default_chat_template_kwargs": {
+        "reasoning_effort": "medium",
+        "preserve_thinking": false
+      }
+    },
+    "sampling_parameters": {
+      "temperature": 1.0,
+      "top_p": 0.95,
+      "top_k": 20,
+      "max_tokens": 8192,
+      "extra_body": {
+        "thinking_token_budget": "TO_BIND"
+      }
+    }
+  },
+  "readiness_evidence": [
+    "D:\\Gepetto_PM\\BL-158_Qwen38_Build_Card.md §1 (DP18 comparison set, local revision, completeness by stat -L) and §2.1 (build identity and recipe, WO-3-A 2026-10-10)",
+    "D:\\Gepetto_PM\\BL-158_Qwen38_Build_Card.md §3.1 (runtime support in the pinned image at upstream v0.29.0; to be confirmed live)"
+  ],
+  "frozen_confirmation": false,
+  "calibration_completed": false,
+  "calibration_evidence": []
+}

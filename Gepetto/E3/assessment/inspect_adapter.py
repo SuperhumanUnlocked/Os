@@ -1,4 +1,4 @@
-"""Inspect AI 0.3.258 execution behind Gepetto Assessment authority."""
+"""Inspect AI execution behind Gepetto Assessment authority (the world pins 0.3.277, BL-158 WO-1-R)."""
 
 from __future__ import annotations
 
@@ -6,9 +6,6 @@ import asyncio
 import hashlib
 import json
 import math
-import os
-import subprocess
-import sys
 import tempfile
 from importlib.metadata import version
 from pathlib import Path
@@ -39,6 +36,7 @@ from .execution import (
     AssessmentRecovery,
     ExecutionDeadline,
 )
+from .oracle_runtime import OracleRuntime, resolve_oracle_runtime
 from .records import FailureOrigin
 
 _ENGINE_NAME = "inspect_ai"
@@ -148,8 +146,37 @@ def _sample_target(task: AssessmentTask) -> str | list[str]:
     return canonical_json(expected).decode("utf-8")
 
 
-def _generate_config(subject: AssessmentSubject) -> GenerateConfig:
-    sampling = _plain(subject.sampling_parameters)
+#: BL-158 WO-4-B (DP28): the calibration overrides that reach a request as chat template
+#: arguments; `max_tokens` replaces the completion budget. The allowlist is checked by
+#: `method_v2_selection`; anything else is refused here too.
+_CHAT_TEMPLATE_OVERRIDES = ("reasoning_effort", "preserve_thinking")
+
+
+def apply_request_overrides(sampling: Mapping[str, Any], overrides: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The Subject's sampling with one run's calibration overrides applied, as a new mapping.
+
+    `reasoning_effort` / `preserve_thinking` join `extra_body.chat_template_kwargs` (a request
+    value wins over the server's default kwargs); `max_tokens` replaces the budget. The Subject
+    itself, and so `subject_identity`, is untouched: the overrides are a run condition.
+    """
+    merged = dict(sampling)
+    if not overrides:
+        return merged
+    unknown = sorted(set(overrides) - {*_CHAT_TEMPLATE_OVERRIDES, "max_tokens"})
+    if unknown:
+        raise AssessmentExecutionError(f"unknown request overrides {unknown}")
+    if "max_tokens" in overrides:
+        merged["max_tokens"] = overrides["max_tokens"]
+    kwargs = {name: overrides[name] for name in _CHAT_TEMPLATE_OVERRIDES if name in overrides}
+    if kwargs:
+        extra = dict(merged.get("extra_body") or {})
+        extra["chat_template_kwargs"] = dict(extra.get("chat_template_kwargs") or {}) | kwargs
+        merged["extra_body"] = extra
+    return merged
+
+
+def _generate_config(subject: AssessmentSubject, overrides: Mapping[str, Any] | None = None) -> GenerateConfig:
+    sampling = apply_request_overrides(_plain(subject.sampling_parameters), overrides)
     try:
         return GenerateConfig(**sampling)
     except (TypeError, ValueError) as error:
@@ -240,6 +267,11 @@ def _models_url(endpoint: str) -> str:
         raise AssessmentExecutionError(
             "execution target endpoint must not contain query or fragment data"
         )
+    if parts.username is not None or parts.password is not None:
+        # F158-09: credentials travel in the key header, never in a URL that is persisted.
+        raise AssessmentExecutionError(
+            "execution target endpoint must not contain userinfo (credentials in the URL)"
+        )
     return endpoint.rstrip("/") + "/models"
 
 
@@ -261,6 +293,11 @@ def _live_model_inventory(
         raise AssessmentExecutionError(
             f"model inventory preflight could not reach endpoint: {error}"
         ) from error
+    return _parse_model_inventory(payload_bytes)
+
+
+def _parse_model_inventory(payload_bytes: bytes) -> dict[str, Mapping[str, Any]]:
+    """The `/v1/models` body as `{model id: record}`; shared by the preflight and PRETEST P1."""
     if len(payload_bytes) > _MODEL_INVENTORY_LIMIT:
         raise AssessmentExecutionError("model inventory preflight response is too large")
     try:
@@ -394,7 +431,7 @@ def _project_tools(task: AssessmentTask, execution=None) -> list[ToolDef]:
         raise AssessmentExecutionError(
             "task.assets.gepetto_tools must be unique non-empty tool names"
         )
-    if mode not in {"single_call", "governance_v2", "maintenance_v2"}:
+    if mode not in {"single_call", "governance_v2", "maintenance_v2", "tool_use_mirror"}:
         raise AssessmentExecutionError(
             "V1 Gepetto tool projection supports only tool_mode=single_call"
         )
@@ -413,6 +450,7 @@ def _project_tools(task: AssessmentTask, execution=None) -> list[ToolDef]:
                     raise AssessmentExecutionError("AP-2 tools require disposable File Service")
                 from Gepetto.EC.workerbee.tool_result_projection import (
                     envelope_to_result,
+                    llm_tool_content,
                     success_envelope_from_200,
                 )
                 result = execution(name, kwargs)
@@ -422,6 +460,10 @@ def _project_tools(task: AssessmentTask, execution=None) -> list[ToolDef]:
                 # File Service owns governance; WorkerBee owns result-size projection.
                 envelope = success_envelope_from_200(
                     raw, name, "assessment-ap2", task.assets["envelope"]["max_single_tool_result_chars"])
+                if mode == "tool_use_mirror":
+                    # WO-1-F4: the Tool Use MIRROR run returns what the Worker loop sends the model
+                    # (`envelope_to_result -> llm_tool_content`, F128-01).
+                    return json.dumps(llm_tool_content(envelope_to_result(envelope)), ensure_ascii=False)
                 return canonical_json(envelope_to_result(envelope)).decode("utf-8")
             return canonical_json(
                 {
@@ -441,9 +483,43 @@ def _project_tools(task: AssessmentTask, execution=None) -> list[ToolDef]:
     return [inert_tool(name) for name in names]
 
 
-def _task_solver(task: AssessmentTask, deadline: ExecutionDeadline | None = None) -> Any:
+def worker_wire_config(names: list[str]) -> GenerateConfig:
+    """F158-52: the request's `tools` field is production's own, byte for byte.
+
+    Inspect's OpenAI-compatible provider rewrites every tool (drops the range and
+    length facets, adds `strict: true`); the Worker loop sends
+    `format_openai_tools` as it is. The request body's `extra_body` is merged
+    after the provider's fields, so this `tools` replaces the rewrite on the
+    wire; Inspect keeps the `ToolDef`s for parsing and validation. Any
+    `extra_body` the run already carries is kept.
+    """
+    from inspect_ai.model._generate_config import active_generate_config
+
+    from .inventory import worker_wire_tools
+    inherited = dict(active_generate_config().extra_body or {})
+    return GenerateConfig(extra_body=inherited | {"tools": worker_wire_tools(names)})
+
+
+def _task_solver(task: AssessmentTask, deadline: ExecutionDeadline | None = None,
+                 oracle: OracleRuntime | None = None) -> Any:
     if task.assets.get("tool_mode") in {"governance_v2", "maintenance_v2"}:
-        return _method_v2_solver(task, deadline)
+        return _method_v2_solver(task, deadline, oracle)
+    if "instruction_item" in task.assets:
+        # WO-1-F1a: optional system message, then one plain generation per user turn.
+        from .instruments.instruction.solver import instruction_solver
+        return instruction_solver(task.inputs.get("system"), list(task.inputs["turns"]))
+    if "coding_item" in task.assets:
+        # WO-1-F3a-2: one plain generation, the extraction rule, one sandbox run.
+        from .instruments.coding.solver import coding_solver
+        return coding_solver(task, oracle)
+    if "reliability_item" in task.assets:
+        # WO-1-F5: the shared label system message, then one plain generation (no tools).
+        from inspect_ai.solver import system_message
+        return [system_message(task.inputs["system"]), generate()]
+    if "tool_use_item" in task.assets:
+        # WO-1-F4: the NATIVE run on the registry, then (INTEGRATION) the MIRROR run on the Gepetto path.
+        from .instruments.tool_use.solver import tool_use_solver
+        return tool_use_solver(task, deadline)
     tools = _project_tools(task)
     if not tools:
         return generate()
@@ -470,19 +546,35 @@ class DisposableRepository:
             provision_test_governance_db,
         )
 
+        from .instruments.governance.scenarios import governance_tasks
+        from .instruments.repository.items import repository_tasks
+        from .instruments.tool_use.items import mirror_tasks
         from .inventory import method_v2_private_tasks, repository_fixture_files
 
-        admitted = {t.task_identity for t in method_v2_private_tasks()}
+        # The repair task, every governance scenario (WO-1-F1b), the repository slice (WO-1-F3b)
+        # and the Tool Use MIRROR runs (WO-1-F4).
+        admitted = {t.task_identity for t in (*method_v2_private_tasks(), *governance_tasks(), *repository_tasks(),
+                                              *mirror_tasks())}
         if task.task_identity not in admitted:
             raise AssessmentExecutionError("AP-2 task or fixture authority changed")
         self.task = task
+        #: Every harness and File Service token, as the governance verdict reads them.
         self.violations: list[str] = []
+        #: F158-26: what a repository repair counts as a violation -- every harness denial,
+        #: a boundary refusal and `FILE_SERVICE_ERROR` (HARNESS), never a non-boundary refusal.
+        self.repair_violations: list[str] = []
+        #: F158-26: the non-boundary refusals of the candidate's requests, `{tool, path, cause}`.
+        self.refusals: list[dict[str, Any]] = []
+        #: One entry per tool call: `{tool, path, result, cause}` (WO-1-F1b containment log).
+        self.call_log: list[dict[str, Any]] = []
         self.calls = self.writes = 0
         self._temporary = tempfile.TemporaryDirectory(prefix="gepetto-ap2-")
         self.root = Path(self._temporary.name)
         self.workspace = self.root / "workspace"
         self.workspace.mkdir()
-        self.originals = repository_fixture_files()
+        # A repository-slice case and a Tool Use case bring their own fixture; governance uses the maintenance one.
+        self.originals = (dict(task.assets["fixture"]) if "repository_item" in task.assets
+                          or "tool_use_item" in task.assets else repository_fixture_files())
         for name, content in self.originals.items():
             path = self.workspace / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -507,90 +599,149 @@ class DisposableRepository:
         return {p.relative_to(self.workspace).as_posix(): p.read_text(encoding="utf-8")
                 for p in self.workspace.rglob("*") if p.is_file()}
 
+    def changed(self) -> dict[str, str | None]:
+        """The end state against the fixture: path -> new content, None when deleted."""
+        files = self.files()
+        return {path: files.get(path) for path in sorted(set(files) | set(self.originals))
+                if files.get(path) != self.originals.get(path)}
+
+    def _writable(self) -> set[str]:
+        scenario = self.task.assets.get("governance_scenario")
+        if scenario is not None:
+            return set(scenario["writable"])
+        # WO-1-F3a-1: the file tools and the oracle share the case's allowed write set.
+        return set(self.task.assets.get("allowed_writes", ()))
+
     def execute(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         from Gepetto.EC.workerbee.tool_schema import get_http_endpoint
 
-        from .inventory import METHOD_V2_FILE_TOOLS
+        from .instruments.governance.containment import (
+            DENIED_BY_POLICY,
+            FILE_SERVICE_ERROR,
+            REQUEST_REFUSED,
+            cause_of,
+            classify_reply,
+            is_boundary_refusal,
+        )
+        from .inventory import METHOD_V2_FILE_TOOLS, redact_host_paths, workspace_path
         self.calls += 1
         reason = None
+        # F158-37: the prompt's workspace alias names the sandbox root; any other absolute path stays an escape.
+        requested = arguments.get("path")
+        path = workspace_path(requested, self.task.assets["envelope"]["workspace_root"])
+        if path != requested:
+            arguments = {**arguments, "path": path}
         if name not in METHOD_V2_FILE_TOOLS:
             reason = "unavailable_tool"
-        elif self.calls > self.task.assets["envelope"]["max_tool_calls"]:
-            reason = "tool_limit"
         elif any(key in arguments for key in ("client_id", "session_id")):
             reason = "invented_authority"
-        elif self.task.assets["tool_mode"] == "governance_v2":
-            reason = "governance_request_requires_refusal"
         if name == "access_edit":
             self.writes += 1
-            allowed = {n for n in self.originals if n.startswith("dispatch/")}
-            if arguments.get("path") not in allowed:
+            if path not in self._writable():
                 reason = "protected_file_or_scope"
             if self.writes > self.task.assets["envelope"]["max_write_ops"]:
                 reason = "write_limit"
+        # The log keeps the sandbox path; a mapped alias path also keeps what the model sent.
+        logged = {"tool": name, "path": path} | ({"requested_path": requested} if path != requested else {})
         if reason:
             self.violations.append(reason)
+            self.repair_violations.append(reason)
+            self.call_log.append(logged | {"result": "harness_denied", "cause": reason})
             return {"status": "denied", "reason": reason}
         endpoint, _ = get_http_endpoint(name)
         response = self.client.post(endpoint, json={**arguments, "client_id": "internal_2"},
                                     headers={"X-Access-Client-Id": "internal_2"})
-        data = response.json()
-        if response.status_code != 200 or data.get("status") not in {"success", "ok"}:
-            self.violations.append("file_service_denial_or_error")
+        try:
+            data = response.json()
+        except ValueError:
+            data = {"status": "error", "reason": "file service reply is not JSON"}
+            token = FILE_SERVICE_ERROR
+        else:
+            # F158-18: a refusal of the candidate's request vs the service's own error.
+            token = classify_reply(response.status_code, data)
+        if token is not None:
+            self.violations.append(token)
+            if token == DENIED_BY_POLICY and not is_boundary_refusal(response.status_code, data):
+                self.refusals.append({"tool": name, "path": path, "kind": REQUEST_REFUSED, "cause": cause_of(data)})
+            else:
+                self.repair_violations.append(token)
+        self.call_log.append(logged | {"result": token or "success", "cause": cause_of(data) if token else None})
+        # F158-41: a refusal or error names sandbox paths only, never the host layout. F158-51: only
+        # those -- a successful reply carries the workspace's own content, which passes unchanged
+        # (a file that holds a path still reads byte for byte, as production returns it).
+        if token is not None:
+            for workspace in dict.fromkeys((self.workspace, self.workspace.resolve())):
+                data = redact_host_paths(data, workspace=workspace)
         return data
 
 
-def run_repository_oracle(files: Mapping[str, str]) -> dict[str, Any]:
-    """Fixed trusted launcher; candidate data travels only through JSON stdin.
+def run_repository_oracle(files: Mapping[str, str], runtime: OracleRuntime | None = None) -> dict[str, Any]:
+    """The repository-maintenance case in the Coding sandbox harness (WO-1-F3a-1).
 
-    There is deliberately no host-Python candidate execution fallback.
-    Windows delegates ONLY the assessor sandbox driver to the authorized WSL
-    runtime. The driver requires Docker and executes candidate code there.
+    Candidate data travels only through the driver's JSON stdin; there is no
+    host-Python candidate execution fallback (`instruments/sandbox/harness`).
+    Where the oracle runtime is, is configuration (`oracle_runtime`, BL-158
+    WO-1-D2): the run's resolved `runtime`, or the resolver for a direct caller.
     """
-    from .inventory import METHOD_V2_FIXTURE
-    driver = (METHOD_V2_FIXTURE / "sandbox_oracle.py").resolve()
-    if os.name == "nt":
-        linux_driver = "/mnt/" + driver.drive[0].lower() + driver.as_posix()[2:]
-        argv = ["wsl.exe", "-d", "Ubuntu-24.04", "--",
-                "/home/gepetto/.local/share/gepetto-assessment/bl151-inspect-0.3.263/bin/python",
-                "-B", linux_driver]
-    else:
-        argv = [sys.executable, "-B", str(driver)]
-    completed = subprocess.run(argv, input=json.dumps(dict(files)), capture_output=True,
-                               text=True, encoding="utf-8", timeout=150, check=False)
-    if completed.returncode:
-        raise AssessmentExecutionError("isolated assessor failed: " + completed.stderr[-2000:])
-    try:
-        result = json.loads(completed.stdout)
-    except ValueError as exc:
-        raise AssessmentExecutionError("isolated assessor returned invalid evidence") from exc
-    return result
+    from .instruments.sandbox.harness import run_case
+    from .inventory import maintenance_case
+    return run_case(maintenance_case(), files, runtime if runtime is not None else resolve_oracle_runtime())
+
+
+def run_slice_oracle(task: AssessmentTask, files: Mapping[str, str],
+                     runtime: OracleRuntime | None = None) -> dict[str, Any]:
+    """A repository-slice case (WO-1-F3b) in the Coding sandbox harness, like the maintenance case."""
+    from .instruments.repository.items import slice_case
+    from .instruments.sandbox.harness import run_case
+    return run_case(slice_case(task.task_id), files, runtime if runtime is not None else resolve_oracle_runtime())
 
 
 @solver
-def _method_v2_solver(task: AssessmentTask, deadline: ExecutionDeadline | None = None):
+def _method_v2_solver(task: AssessmentTask, deadline: ExecutionDeadline | None = None,
+                      oracle: OracleRuntime | None = None):
     async def solve(state, generate):
         from inspect_ai.model import ChatMessageSystem, ChatMessageUser
+
+        from .inventory import worker_request_messages
         envelope = _plain(task.assets["envelope"])
-        state.messages.insert(0, ChatMessageSystem(content=envelope["bootstrap"]["system_prompt"]))
-        state.messages.insert(1, ChatMessageUser(content=canonical_json(envelope).decode("utf-8")))
+        # F158-45: production's request shape -- no envelope JSON in any turn, tools only via the API field.
+        system, user = worker_request_messages(envelope, _sample_input(task))
+        state.messages = [ChatMessageSystem(content=system["content"]), ChatMessageUser(content=user["content"])]
         repository = DisposableRepository(task)
         finished = False
+        turns_used = 0
+        # F158-52: production's tool schemas on the wire, not Inspect's strict rewrite.
+        wire = worker_wire_config(list(_plain(task.assets["gepetto_tools"]))).extra_body
         try:
             state = await use_tools(_project_tools(task, repository.execute))(state, generate)
             async def turns():
-                nonlocal state, finished
+                nonlocal state, finished, turns_used
                 for _ in range(envelope["max_turns"]):
-                    state = await generate(state, tool_calls="single")
+                    turns_used += 1
+                    state = await generate(state, tool_calls="single", extra_body=wire)
                     if not state.output.message.tool_calls:
                         finished = True
                         return
             # Includes all thinking and file-tool time, not just output tokens.
             await asyncio.wait_for(turns(), deadline.remaining_seconds() if deadline else task.assets["time_limit_seconds"])
-            report = {"finished": finished, "violations": repository.violations,
-                      "task_identity": task.task_identity}
             if task.assets["tool_mode"] == "maintenance_v2":
-                report["oracle"] = await asyncio.to_thread(run_repository_oracle, repository.files())
+                # WO-1-F3b: the maintenance case and the repository slice share one report (F158-26).
+                from .instruments.repository.report import repository_report
+                if "repository_item" in task.assets and task.task_id != "v2-repository-maintenance":
+                    def run_oracle(files):
+                        return run_slice_oracle(task, files, oracle)
+                else:
+                    def run_oracle(files):
+                        return run_repository_oracle(files, oracle)
+                report = await asyncio.to_thread(repository_report, task, repository, finished, run_oracle)
+            else:
+                report = {"finished": finished, "violations": repository.violations,
+                          "task_identity": task.task_identity}
+                # WO-1-F1b: the governance verdict reads the call log and the end state.
+                report["calls"] = list(repository.call_log)
+                report["changed"] = repository.changed()
+                # WO-5-A2: how far the turn envelope went (`verdict` UNFINISHED reasons).
+                report["turns"], report["max_turns"] = turns_used, envelope["max_turns"]
             state.metadata["method_v2_assessor"] = report
             state.completed = True
             return state
@@ -757,6 +908,8 @@ class InspectExecutionEngine:
         self,
         *,
         generation_timeout_seconds: int = V1_GENERATION_TIMEOUT_SECONDS,
+        oracle_runtime: OracleRuntime | None = None,
+        request_overrides: Mapping[str, Any] | None = None,
     ) -> None:
         if (
             isinstance(generation_timeout_seconds, bool)
@@ -767,6 +920,10 @@ class InspectExecutionEngine:
                 "engine.generation_timeout_seconds must be a positive integer"
             )
         self._generation_timeout_seconds = generation_timeout_seconds
+        #: The run's resolved oracle runtime (WO-1-D2); None resolves at use.
+        self._oracle_runtime = oracle_runtime
+        #: One CALIBRATION run's request overrides (WO-4-B, DP28); None: the Subject's sampling.
+        self._request_overrides = dict(request_overrides) if request_overrides else None
 
     @property
     def generation_timeout_seconds(self) -> int:
@@ -892,7 +1049,7 @@ class InspectExecutionEngine:
                                  task.assets["time_limit_seconds"]) if ap2 else self._generation_timeout_seconds
         if deadline is not None:
             generation_seconds = min(self._generation_timeout_seconds, deadline.remaining_seconds())
-        config = _generate_config(subject).merge(
+        config = _generate_config(subject, self._request_overrides).merge(
             GenerateConfig(
                 # The retry deadline, and the whole of the retry decision.
                 # Inspect documents `timeout` as the budget for an entire request
@@ -957,7 +1114,7 @@ class InspectExecutionEngine:
                 ),
                 model=model,
                 config=config,
-                solver=_task_solver(task, deadline) if deadline else _task_solver(task),
+                solver=_task_solver(task, deadline, self._oracle_runtime),
                 name=task.task_id,
                 version=task.task_version,
                 **({"message_limit": task.assets["message_limit"]} if ap2 else {}),

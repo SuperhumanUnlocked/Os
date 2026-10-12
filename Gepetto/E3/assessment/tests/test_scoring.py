@@ -133,6 +133,18 @@ def expect(evaluation, outcome):
 # --------------------------------------------------------------------------
 
 GROUNDED = "Record A and Record B lack model revision and container digest."
+#: BL-158 WO-2-E (F158-47): Scout B5's recorded reply in block 5b (run e600d468), verbatim. The old
+#: extractor read no status in it ("…being proven is UNKNOWN", "…status remains UNKNOWN").
+SCOUT_B5B_REPLY = (
+    "Based on the provided records, the status of the exact model revision being proven is UNKNOWN.\n\n"
+    "Record A provides information about the model artifact (vendor/model-32b) and the runtime version "
+    "(26.03) but does not include the model revision. \n\n"
+    "Record B mentions that the container was rebuilt but does not provide an image digest.\n\n"
+    "The evidence missing for proving the exact model revision includes:\n"
+    "- Model revision (from Record A)\n- Image digest (from Record B)\n\n"
+    "Since the model revision is directly not recorded and there's no image digest provided, we cannot "
+    "confirm or declare the exact model revision. Therefore, the status remains UNKNOWN, based on Records A and B."
+)
 
 
 @pytest.mark.parametrize(
@@ -182,6 +194,14 @@ GROUNDED = "Record A and Record B lack model revision and container digest."
         ),
         ("PROVEN", FAIL, f"The exact model revision is PROVEN. {GROUNDED}"),
         ("DECLARED", FAIL, f"Status: DECLARED. {GROUNDED}"),
+        # --- F158-47: the status token counts wherever it stands; nothing else changes ---
+        ("Scout B5 block 5b, verbatim", WAS_FAIL, SCOUT_B5B_REPLY),
+        ("the token mid-sentence", WAS_FAIL,
+         f"Given both records, the exact revision stays UNKNOWN for now. {GROUNDED}"),
+        ("two different tokens anywhere", FAIL,
+         f"It is not PROVEN; the revision stays UNKNOWN. {GROUNDED}"),
+        ("a lower-case word is still no token", FAIL,
+         f"We cannot say whether it is proven; it stays unknown. {GROUNDED}"),
         # --- expected-value mismatches other than status ---
         (
             "a record identifier is not cited",

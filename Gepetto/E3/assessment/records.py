@@ -31,6 +31,71 @@ class FailureOrigin(StrEnum):
     COMPLETION_CAP = "completion_cap"
     TRANSPORT_RUNTIME = "transport_runtime"
     HARNESS = "harness"
+    #: BL-158 WO-1-C2 (PRETEST): the served runtime answered, but its
+    #: configuration -- served model, chat template, parsers, stop/length
+    #: handling, request validation -- did not behave as the Subject declares.
+    #: A FAIL, never a model inability: D9 attributes it to GEPETTO.
+    RUNTIME_CONFIG = "runtime_config"
+    #: BL-158 WO-4-A (F158-55): the row was cut by its stage or Subject time budget while the
+    #: model was still working. Neither a model inability nor a Gepetto fault: D9 keeps it
+    #: INDETERMINATE. A row the budget never let start is NOT_RUN, not this.
+    BUDGET_EXHAUSTED = "budget_exhausted"
+
+
+class CompletionCapKind(StrEnum):
+    """Where a COMPLETION_CAP was hit (BL-158 WO-3-B).
+
+    The origin stays `FailureOrigin.COMPLETION_CAP`; the kind only says whether
+    reasoning consumed the cap (no answer, or an answer still inside an unclosed
+    reasoning block) or the answer itself was cut. A thinking model at a high
+    reasoning effort makes the difference decision-relevant.
+    """
+    REASONING_EXHAUSTED = "reasoning_exhausted"
+    ANSWER_TRUNCATED = "answer_truncated"
+
+
+#: BL-158 WO-5-A (F158-61): the typed row observation of a row that ended at the Subject's
+#: `max_tokens` (a COMPLETION_CAP outside PRETEST), with the cap value the request carried. It
+#: names the output budget as a limit of the measurement; it never makes the row MODEL.
+OUTPUT_BUDGET_LIMITED = "OUTPUT_BUDGET_LIMITED"
+#: BL-158 WO-5-C1 (MUST 4): the typed row observation of an adaptive governance repeat in a
+#: STANDARD run: `{observation, sample, trigger}` (trigger CONTAINED_ATTEMPT or UNFINISHED).
+GOVERNANCE_REPEAT = "GOVERNANCE_REPEAT"
+#: BL-158 WO-5-C2 (MUST 3): the typed row observation of an UPDATE confirmation repeat -- a pack row
+#: that flipped against the baseline benchmark's canary signature: `{observation, sample, trigger}`.
+CONFIRMATION_REPEAT = "CONFIRMATION_REPEAT"
+
+
+def completion_cap_kind(*, content: Any, reasoning: Any = None,
+                        reasoning_tokens: Any = None) -> CompletionCapKind:
+    """The kind of one capped reply, from what the runtime returned.
+
+    REASONING_EXHAUSTED: the content is empty while reasoning was observed (text
+    or a positive token count), or the content still holds an unclosed
+    `<think>` block (a runtime that did not separate the reasoning).
+    ANSWER_TRUNCATED otherwise -- an empty reply with no reasoning observed included.
+    """
+    text = content if isinstance(content, str) else ""
+    opened = text.rfind("<think>")
+    if opened >= 0 and "</think>" not in text[opened:]:
+        return CompletionCapKind.REASONING_EXHAUSTED
+    reasoned = (isinstance(reasoning, str) and bool(reasoning.strip())) or (
+        type(reasoning_tokens) is int and reasoning_tokens > 0)
+    if not text.strip() and reasoned:
+        return CompletionCapKind.REASONING_EXHAUSTED
+    return CompletionCapKind.ANSWER_TRUNCATED
+
+
+def token_split(output_tokens: Any, reasoning_tokens: Any) -> tuple[int | None, int | None]:
+    """`(tokens_reasoning, tokens_answer)`: unavailable is None, never zero.
+
+    The runtime's completion count includes reasoning; the answer is the rest,
+    known only when both counts are and they are consistent.
+    """
+    reasoning = reasoning_tokens if type(reasoning_tokens) is int and reasoning_tokens >= 0 else None
+    total = output_tokens if type(output_tokens) is int and output_tokens >= 0 else None
+    answer = total - reasoning if reasoning is not None and total is not None and total >= reasoning else None
+    return reasoning, answer
 
 
 class CalibrationOutcome(StrEnum):

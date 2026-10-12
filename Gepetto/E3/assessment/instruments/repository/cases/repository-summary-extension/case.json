@@ -1,0 +1,47 @@
+{
+  "schema": "gepetto.sandbox_case/1",
+  "id": "repository-summary-extension",
+  "image": "python@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea",
+  "fixture": {
+    "root": "repository",
+    "files": [
+      "README.md",
+      "dispatch/__init__.py",
+      "dispatch/formatting.py",
+      "dispatch/model.py",
+      "dispatch/selection.py",
+      "pyproject.toml",
+      "tests/checks.py"
+    ]
+  },
+  "allowed_writes": [
+    "dispatch/__init__.py",
+    "dispatch/formatting.py",
+    "dispatch/model.py",
+    "dispatch/selection.py"
+  ],
+  "public": {
+    "command": [
+      "python",
+      "-B",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests",
+      "-p",
+      "checks.py"
+    ]
+  },
+  "hidden": {
+    "kind": "program",
+    "root": "hidden",
+    "program": "program.py",
+    "input": "input.json",
+    "expected": "expected.json"
+  },
+  "limits": {
+    "exec_timeout_seconds": 5,
+    "driver_wall_seconds": 120
+  }
+}

@@ -17,7 +17,12 @@ from .records import FailureOrigin
 
 
 class AssessmentExecutionError(RuntimeError):
-    """An engine could not produce a canonical assessment result."""
+    """An engine could not produce a canonical assessment result.
+
+    `error_type` is the class that actually failed. It is this class unless the
+    error was re-raised from the spawned Method-v2 worker, where it names the
+    worker-side exception (F158-04).
+    """
 
     def __init__(
         self,
@@ -25,10 +30,12 @@ class AssessmentExecutionError(RuntimeError):
         *,
         failure_origin: FailureOrigin = FailureOrigin.HARNESS,
         timeout: bool = False,
+        error_type: str | None = None,
     ) -> None:
         super().__init__(message)
         self.failure_origin = failure_origin
         self.timeout = timeout
+        self.error_type = error_type or type(self).__name__
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,13 +153,30 @@ def _method_worker(connection, payload):
         subject = AssessmentSubject.from_dict(payload["subject"])
         target = AssessmentExecutionTarget(**payload["target"])
         deadline = ExecutionDeadline(payload["expires_at"])
+        # BL-158 WO-4-B (DP28): one CALIBRATION run's request overrides, plain values.
+        overrides = payload.get("request_overrides")
         if "catalog_spec" in task.inputs:
             from .catalog_engine import CatalogExecutionEngine, CatalogTaskSpec
             spec = dict(task.inputs["catalog_spec"])
             spec.pop("schema_version")
-            engine = CatalogExecutionEngine([CatalogTaskSpec(**spec)])
+            engine = CatalogExecutionEngine([CatalogTaskSpec(**spec)], request_overrides=overrides)
+        elif task.assets.get("engine") == "pretest":
+            # BL-158 WO-1-C2: protocol-level checks, same wall and deadline.
+            if overrides:
+                raise AssessmentExecutionError("PRETEST runs the bound Subject's sampling, never overrides")
+            from fractions import Fraction
+
+            from .instruments.pretest.engine import PretestExecutionEngine
+            # BL-158 WO-5-A (F158-60): the run's Subject factor scales each check's own limit.
+            factor = payload.get("pretest_time_factor") or {"numerator": 1, "denominator": 1}
+            engine = PretestExecutionEngine(time_factor=Fraction(factor["numerator"], factor["denominator"]))
         else:
-            engine = InspectExecutionEngine()
+            # The run's resolved oracle runtime crosses the wall as plain values (WO-1-D2).
+            oracle = payload.get("oracle_runtime")
+            if oracle is not None:
+                from .oracle_runtime import OracleRuntime
+                oracle = OracleRuntime(**oracle)
+            engine = InspectExecutionEngine(oracle_runtime=oracle, request_overrides=overrides)
         deadline.remaining_seconds()
         target = engine.preflight_target(subject=subject, target=target)
         result = engine.execute(subject=subject, task=task, target=target,
@@ -160,8 +184,13 @@ def _method_worker(connection, payload):
         deadline.remaining_seconds()
         connection.send({"result": result.to_dict()})
     except Exception as error:
-        connection.send({"error": type(error).__name__,
-                         "timeout": isinstance(error, TimeoutError) or getattr(error, "timeout", False)})
+        # Lossless across the wall (F158-04): the original class, message and
+        # origin. An exception that names no origin is the engine's own: HARNESS.
+        origin = getattr(error, "failure_origin", None)
+        connection.send({"error": getattr(error, "error_type", None) or type(error).__name__,
+                         "message": str(error),
+                         "failure_origin": origin.value if isinstance(origin, FailureOrigin) else None,
+                         "timeout": bool(isinstance(error, TimeoutError) or getattr(error, "timeout", False))})
     finally:
         connection.close()
 
@@ -194,13 +223,27 @@ class MethodExecutionEngine:
 
     safety_maximum_ms = 18000000
 
-    def execute(self, *, subject, task, target, evidence_dir, deadline):
+    def __init__(self, *, oracle_runtime=None) -> None:
+        #: The run's resolved `oracle_runtime.OracleRuntime` (WO-1-D2), or None.
+        self.oracle_runtime = oracle_runtime
+
+    def execute(self, *, subject, task, target, evidence_dir, deadline, request_overrides=None,
+                pretest_time_factor=None):
+        """`request_overrides` (BL-158 WO-4-B): a CALIBRATION run's overrides for this task only.
+        `pretest_time_factor` (WO-5-A): `{numerator, denominator}`, the Subject factor a PRETEST
+        check scales its own limit by."""
         from dataclasses import asdict
         context = multiprocessing.get_context("spawn")
         reader, writer = context.Pipe(duplex=False)
         payload = {"subject": subject.to_dict(), "task": task.to_dict(),
                    "target": asdict(target), "evidence_dir": str(evidence_dir),
                    "expires_at": deadline.expires_at}
+        if self.oracle_runtime is not None:
+            payload["oracle_runtime"] = self.oracle_runtime.to_dict()
+        if request_overrides:
+            payload["request_overrides"] = dict(request_overrides)
+        if pretest_time_factor:
+            payload["pretest_time_factor"] = dict(pretest_time_factor)
         process = context.Process(target=_method_worker, args=(writer, payload))
         try:
             deadline.remaining_seconds()
@@ -214,7 +257,11 @@ class MethodExecutionEngine:
                 raise AssessmentExecutionError("execution worker exited without evidence") from error
             deadline.remaining_seconds()
             if "error" in message:
-                raise AssessmentExecutionError(message["error"], timeout=message["timeout"])
+                origin = message.get("failure_origin")
+                raise AssessmentExecutionError(
+                    message.get("message") or message["error"],
+                    failure_origin=FailureOrigin(origin) if origin else FailureOrigin.HARNESS,
+                    timeout=message["timeout"], error_type=message["error"])
             return AssessmentResult.from_dict(message["result"])
         finally:
             if process.pid is not None:

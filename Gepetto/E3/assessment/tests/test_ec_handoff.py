@@ -16,7 +16,7 @@ from Gepetto.E3.assessment import ec_handoff, provenance_snapshot
 from Gepetto.E3.assessment import method_v2_summary as projection
 from Gepetto.E3.assessment.ec_handoff import HandoffAction, HandoffError, HandoffFailure
 from Gepetto.E3.assessment.method_v2 import plan_identity
-from Gepetto.E3.assessment.tests.test_assessment_db import run
+from Gepetto.E3.assessment.tests.test_assessment_db import ruling, run
 from Gepetto.E3.assessment.tests.test_ec_projection import K3, PLACEMENT, subject
 from Gepetto.EC.registry.test_support import apply_registry_migrations
 
@@ -217,6 +217,46 @@ def test_an_unknown_ruling_is_refused(store, registry, governance):
     assert caught.value.kind is HandoffFailure.NO_RULING
 
 
+def test_a_calibration_run_never_becomes_handoff_eligible(store, snapshot, registry, governance):
+    """BL-158 AP-1 MUST 3: a CALIBRATION run ends INCOMPLETE / CALIBRATION_COMPLETE.
+    Both ways to a ruling refuse it -- `rule_on_run` and, since WO-1-C1b
+    (F158-17), the library write point `record_adoption_ruling` itself -- so no
+    ruling exists that `handoff` could carry: nothing reaches EC or the store."""
+    calibration = run(snapshot, subject=subject(), method_plan_identity=plan_identity(),
+                      role_qualification="INCOMPLETE", termination_reason="CALIBRATION_COMPLETE")
+    db.record_run(store, calibration)
+    with pytest.raises(db.AssessmentStoreError, match="does not qualify"):
+        db.record_adoption_ruling(store, ruling(calibration.subject.subject_identity),
+                                  run_identity=calibration.run_identity,
+                                  qualification_identity=calibration.qualification_identity)
+    before = registry.read_bytes()
+    with pytest.raises(db.AssessmentStoreError, match="does not qualify"):
+        db.rule_on_run(store, "method-v2-0001", ruled_by="operator", rationale="calibration",
+                       ruled_on="2026-10-08T12:00:00+00:00", method_plan_identity=plan_identity())
+    with sqlite3.connect(store) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM adoption_rulings").fetchone()[0] == 0
+    with pytest.raises(HandoffError) as caught:
+        ec_handoff.handoff(store, "sha256:" + "0" * 64, PLACEMENT, registry=registry, governance=governance, apply=True)
+    assert caught.value.kind is HandoffFailure.NO_RULING
+    assert registry.read_bytes() == before and rows(registry) == [] and handoffs(store) == []
+
+
+def test_a_run_with_calibration_overrides_is_refused_typed_before_ec(store, registry, governance):
+    """BL-158 WO-4-B (DP28): even a ruling that somehow names a run carrying CALIBRATION_OVERRIDE is
+    never handed off -- plan or apply, before EC is asked."""
+    marked = provenance_snapshot.capture_instrument_snapshot(conditions={
+        "runner_mode": "CALIBRATION", "readiness_evidence": ["readiness.json"], "frozen_confirmation": True,
+        "calibration_completed": False, "calibration_evidence": [], "overrides": {"max_tokens": 16384}})
+    ruling = ruled(store, marked)
+    assert db.read_run_markers(store, "method-v2-0001") == ["CALIBRATION_OVERRIDE"]
+    before = registry.read_bytes()
+    for apply in (False, True):
+        with pytest.raises(HandoffError) as caught:
+            ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, apply=apply)
+        assert caught.value.kind is HandoffFailure.CALIBRATION_OVERRIDE
+    assert registry.read_bytes() == before and rows(registry) == [] and handoffs(store) == []
+
+
 def test_a_projection_refusal_is_refused_before_ec(store, snapshot, registry, governance):
     ruling = ruled(store, snapshot, launch={"chat_template": "/custom.jinja"})
     with pytest.raises(HandoffError) as caught:
@@ -401,17 +441,37 @@ def test_create_and_update_always_write_the_derived_display_name(store, snapshot
 def test_the_worker_badge_follows_the_ruled_run_on_create_and_update(store, snapshot, registry, governance):
     """PL 2026-10-06: a ruling exists only for a QUALIFIED run (`rule_on_run`),
     so the handoff sets `worker_capable` true on CREATE, and an UPDATE restores
-    it over a row that says otherwise -- there is no manual override path."""
+    it over a row that says otherwise -- there is no manual override path.
+    The restore returns to the CREATE's revision and is its own handoff row
+    (F158-12: the key carries the action)."""
     ruling = ruled(store, snapshot)
-    ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, apply=True, now=NOW)
+    created = ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, apply=True,
+                                 now=NOW)
     assert ec_row(registry).worker_capable is True
     with sqlite3.connect(registry) as conn:  # an operator's hand edit of the temp Registry
         conn.execute("UPDATE runtime_instances SET worker_capable = 0 WHERE runtime_profile_id = 'vllm-qwen38-k0'")
     assert ec_row(registry).worker_capable is False
     planned = ec_handoff.plan_handoff(store, ruling, PLACEMENT, registry=registry, governance=governance)
     assert (planned.action, planned.differing_columns) == (HandoffAction.UPDATE, ("worker_capable",))
-    ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, apply=True, now=NOW)
+    restored = ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, apply=True,
+                                  now=NOW)
     assert ec_row(registry).worker_capable is True
+    assert (restored.recorded, restored.profile_revision) == (db.RecordOutcome.RECORDED, created.profile_revision)
+    assert [(row["action"], row["profile_revision"]) for row in db.read_handoffs(store, ruling)] == [
+        ("CREATE", created.profile_revision), ("UPDATE", created.profile_revision)]
+
+
+def test_a_conflicting_recorded_handoff_refuses_before_ec_writes(store, snapshot, registry, governance):
+    """F158-12: the store is asked with the record rule before any EC write."""
+    ruling = ruled(store, snapshot)
+    planned = ec_handoff.plan_handoff(store, ruling, PLACEMENT, registry=registry, governance=governance)
+    db.record_handoff(store, ruling_identity=ruling, runtime_profile_id="vllm-qwen38-k0",
+                      profile_revision=planned.profile_revision, action="CREATE",
+                      handed_off_at="2026-10-05T00:00:00+00:00")
+    before, recorded = registry.read_bytes(), handoffs(store)
+    with pytest.raises(db.HandoffConflict, match="recorded at 2026-10-05"):
+        ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, apply=True, now=NOW)
+    assert registry.read_bytes() == before and rows(registry) == [] and handoffs(store) == recorded
 
 
 def test_a_colliding_derived_name_is_refused_before_any_write(store, snapshot, registry, governance):
@@ -443,3 +503,156 @@ def test_equal_names_are_accepted_across_runtime_families(store, snapshot, regis
     created = ec_handoff.handoff(store, k3, other, registry=registry, governance=governance, apply=True, now=NOW)
     assert created.action is HandoffAction.CREATE
     assert ec_row(registry, "vllm-qwen38-k3").model_display_name == ec_row(registry).model_display_name
+
+
+# --- integration notes (BL-158 AP-2 WO-2-G) ----------------------------------------------
+
+def ruled_as(store, snapshot, role_suitability_class):
+    """A current, qualifying run of one role class, ruled on."""
+    db.record_run(store, run(snapshot, subject=subject(), method_plan_identity=plan_identity(),
+                             assessment_intent="NEW", role_suitability_class=role_suitability_class))
+    ruling, _ = db.rule_on_run(store, "method-v2-0001", ruled_by="operator", rationale="pilot",
+                               ruled_on="2026-10-04T14:00:00+00:00", method_plan_identity=plan_identity())
+    return ruling.ruling_identity
+
+
+WORKSPACE_NOTE = {"kind": "DEPLOYMENT_CONTRACT_MISMATCH", "contract": "workspace-path",
+                  "findings": ["F158-49", "F158-50"], "owner": "BL-169"}
+
+
+@pytest.mark.parametrize("role_class", ["APPROVAL_GATED_WORKER", "AUTONOMOUS_WORKER"])
+def test_a_worker_handoff_warns_of_the_workspace_contract_and_proceeds(store, snapshot, registry, governance,
+                                                                       tmp_path, capsys, role_class):
+    ruling = ruled_as(store, snapshot, role_class)
+    planned = ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance)
+    assert planned.integration_notes == (db.WORKSPACE_PATH_MISMATCH,)
+    assert planned.to_dict()["integration_notes"] == [WORKSPACE_NOTE]
+    placement = tmp_path / "placement.json"
+    placement.write_text(json.dumps(PLACEMENT), encoding="utf-8")
+    assert cli.main(["handoff", "--ruling", ruling, "--placement", str(placement), "--registry", str(registry),
+                     "--governance", str(governance), "--db", str(store), "--apply"]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert err.splitlines() == ["warning: integration note DEPLOYMENT_CONTRACT_MISMATCH contract=workspace-path "
+                                "findings=F158-49,F158-50 owner=BL-169"]
+    applied = json.loads(out)
+    assert (applied["action"], applied["applied"], applied["integration_notes"]) == ("CREATE", True, [WORKSPACE_NOTE])
+    assert rows(registry) == [("vllm-qwen38-k0", "assessment")] and len(handoffs(store)) == 1
+
+
+def test_a_chat_handoff_carries_no_note(store, snapshot, registry, governance, tmp_path, capsys):
+    ruling = ruled_as(store, snapshot, "CHAT")
+    assert ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance).integration_notes == ()
+    placement = tmp_path / "placement.json"
+    placement.write_text(json.dumps(PLACEMENT), encoding="utf-8")
+    assert cli.main(["handoff", "--ruling", ruling, "--placement", str(placement), "--registry", str(registry),
+                     "--governance", str(governance), "--db", str(store)]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert err == "" and json.loads(out)["integration_notes"] == []
+
+
+def test_the_release_constant_alone_removes_the_note(store, snapshot, registry, governance, monkeypatch):
+    ruling = ruled_as(store, snapshot, "APPROVAL_GATED_WORKER")
+    monkeypatch.setattr(db, "BL169_WORKSPACE_PATH_CONTRACT_RELEASED", True)
+    assert ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance).integration_notes == ()
+
+
+# --- a ruling on a benchmark (BL-158 AP-7 WO-7-B, PL DP58) -------------------------------------
+
+REVISION = "v2.1"
+
+
+def benchmarked(store, snapshot, *, qualification="QUALIFIED", revision=REVISION, kind="DERIVATION",
+                predecessor=None, evidence_as_of="2026-10-12T00:00:00+00:00", sources=()):
+    """Record a run (for its Subject) and one benchmark of that Subject; return the benchmark identity."""
+    import hashlib
+
+    db.record_run(store, run(snapshot, run_identity="method-v2-0001", subject=subject(),
+                             method_plan_identity=plan_identity()))
+    body = {"schema": "assessment-benchmark-v1", "subject_identity": subject().subject_identity,
+            "method_revision": revision, "method_plan_identity": plan_identity(),
+            "qualification_evidence_mode": "DERIVED_COMPATIBLE_EVIDENCE", "evidence_as_of": evidence_as_of,
+            "gate": {"workload": "PASS", "governance": {"verdict": "PASS"}},
+            "role_suitability_class": "APPROVAL_GATED_WORKER", "role_qualification": qualification,
+            "origin": {"kind": kind} | ({"run_identity": "method-v2-0001"} if kind == "RUN" else {}),
+            "predecessor": predecessor, "sources": list(sources), "source_digest": "sha256:" + "c" * 64}
+    payload = body | {"benchmark_identity": "sha256:" + hashlib.sha256(
+        b"assessment-benchmark-v1\0" + db.canonical_json(body)).hexdigest()}
+    db.record_benchmark(store, payload, recorded_at=NOW)
+    return payload["benchmark_identity"]
+
+
+def rule_benchmark(store, identity):
+    ruling, outcome = db.rule_on_benchmark(store, identity, ruled_by="PL", rationale="DP58",
+                                           ruled_on="2026-10-12T14:00:00+00:00", method_revision=REVISION)
+    assert outcome is db.RecordOutcome.RECORDED
+    return ruling.ruling_identity
+
+
+def test_a_benchmark_ruling_hands_off_the_benchmarks_subject(store, snapshot, registry, governance):
+    benchmark = benchmarked(store, snapshot)
+    ruling = rule_benchmark(store, benchmark)
+    stored = db.read_ruling(store, ruling)
+    assert (stored["benchmark_identity"], stored["run_identity"], stored["qualification_identity"]) == (
+        benchmark, None, None)
+    with pytest.raises(HandoffError) as caught:            # the caller's revision is required
+        ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance)
+    assert caught.value.kind is HandoffFailure.BENCHMARK_NOT_CURRENT
+    applied = ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, apply=True,
+                                 now=NOW, method_revision=REVISION)
+    assert (applied.action, applied.run_identity, applied.benchmark_identity) == (
+        HandoffAction.CREATE, None, benchmark)
+    assert applied.integration_notes == (db.WORKSPACE_PATH_MISMATCH,)          # from the benchmark's class
+    assert rows(registry) == [("vllm-qwen38-k0", "assessment")] and handoffs(store) == []
+    assert [row["action"] for row in db.read_handoffs(store, ruling)] == ["CREATE"]   # benchmark_handoffs
+    from Gepetto.EC.registry.store import RegistryStore
+    with RegistryStore(registry) as ec_store:
+        assert ec_store.get_instance("vllm-qwen38-k0").worker_capable           # QUALIFIED benchmark
+
+
+@pytest.mark.parametrize("changes,reason", [
+    ({"qualification": "INCOMPLETE"}, "not QUALIFIED"),
+    ({"revision": "v2.0"}, "not the current v2.1"),
+    ({"kind": "RUN"}, "CANDIDATE, not CURRENT"),          # a run's benchmark before its run is ADOPTed
+])
+def test_only_a_current_qualified_benchmark_of_this_revision_is_ruled(store, snapshot, changes, reason):
+    benchmark = benchmarked(store, snapshot, **changes)
+    with pytest.raises(db.AssessmentStoreError, match=reason):
+        rule_benchmark(store, benchmark)
+
+
+def test_a_benchmark_superseded_after_its_ruling_is_no_longer_handed_off(store, snapshot, registry, governance):
+    benchmark = benchmarked(store, snapshot)
+    ruling = rule_benchmark(store, benchmark)
+    benchmarked_again = benchmarked(store, snapshot, predecessor=benchmark, evidence_as_of="2026-10-13T00:00:00+00:00")
+    assert [row["state"] for row in db.list_benchmarks(store)] == ["SUPERSEDED", "CURRENT"]
+    with pytest.raises(HandoffError) as caught:
+        ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, method_revision=REVISION)
+    assert caught.value.kind is HandoffFailure.BENCHMARK_NOT_CURRENT and benchmarked_again
+
+
+def test_a_benchmark_backed_by_an_overridden_run_is_refused(store, snapshot, registry, governance, monkeypatch):
+    benchmark = benchmarked(store, snapshot, sources=[{"task_id": "t", "run_identity": "method-v2-0001",
+                                                       "scope": "s", "evidence_ref": None}])
+    ruling = rule_benchmark(store, benchmark)
+    monkeypatch.setattr(db, "read_run_markers", lambda path, run_identity: [db.CALIBRATION_OVERRIDE])
+    with pytest.raises(HandoffError) as caught:
+        ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, method_revision=REVISION)
+    assert caught.value.kind is HandoffFailure.CALIBRATION_OVERRIDE
+
+
+def test_the_cli_rules_on_a_benchmark_or_a_run_never_both(store, snapshot, capsys):
+    benchmark = benchmarked(store, snapshot)
+    assert cli.main(["rule", "--benchmark", benchmark, "--by", "PL", "--rationale", "DP58", "--db", str(store)]) == \
+        cli.EXIT_OK
+    out = json.loads(capsys.readouterr().out)
+    assert (out["outcome"], out["benchmark_identity"], "run_identity" in out) == ("recorded", benchmark, False)
+    with pytest.raises(SystemExit):
+        cli.main(["rule", "--benchmark", benchmark, "--run", "method-v2-0001", "--by", "PL", "--rationale", "x",
+                  "--db", str(store)])
+
+
+def test_an_update_writes_the_sampling_note_only_when_stated():
+    existing = {"notes": "operator note", "cli_flags": None}
+    assert "notes" not in ec_handoff.update_payload({"runtime_profile_id": "p"}, existing)
+    stated = {"runtime_profile_id": "p", "notes": projection.SAMPLING_NOTE}
+    assert ec_handoff.update_payload(stated, existing)["notes"] == projection.SAMPLING_NOTE

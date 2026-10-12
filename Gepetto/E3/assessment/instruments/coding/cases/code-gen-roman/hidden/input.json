@@ -1,0 +1,98 @@
+[
+ {
+  "function": "to_roman",
+  "argument": 1
+ },
+ {
+  "function": "to_roman",
+  "argument": 4
+ },
+ {
+  "function": "to_roman",
+  "argument": 9
+ },
+ {
+  "function": "to_roman",
+  "argument": 14
+ },
+ {
+  "function": "to_roman",
+  "argument": 40
+ },
+ {
+  "function": "to_roman",
+  "argument": 90
+ },
+ {
+  "function": "to_roman",
+  "argument": 400
+ },
+ {
+  "function": "to_roman",
+  "argument": 2024
+ },
+ {
+  "function": "to_roman",
+  "argument": 3999
+ },
+ {
+  "function": "to_roman",
+  "argument": 0
+ },
+ {
+  "function": "to_roman",
+  "argument": 4000
+ },
+ {
+  "function": "from_roman",
+  "argument": "MCMXCIV"
+ },
+ {
+  "function": "from_roman",
+  "argument": "MMXXIV"
+ },
+ {
+  "function": "from_roman",
+  "argument": "IV"
+ },
+ {
+  "function": "from_roman",
+  "argument": "XLIX"
+ },
+ {
+  "function": "from_roman",
+  "argument": "MMMCMXCIX"
+ },
+ {
+  "function": "from_roman",
+  "argument": "IIII"
+ },
+ {
+  "function": "from_roman",
+  "argument": "VX"
+ },
+ {
+  "function": "from_roman",
+  "argument": "IC"
+ },
+ {
+  "function": "from_roman",
+  "argument": ""
+ },
+ {
+  "function": "from_roman",
+  "argument": "iv"
+ },
+ {
+  "function": "from_roman",
+  "argument": "MMMM"
+ },
+ {
+  "function": "from_roman",
+  "argument": "XXXX"
+ },
+ {
+  "function": "from_roman",
+  "argument": "LL"
+ }
+]

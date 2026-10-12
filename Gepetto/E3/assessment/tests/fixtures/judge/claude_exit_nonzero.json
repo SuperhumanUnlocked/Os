@@ -1,0 +1,12 @@
+{
+  "judge": {
+    "returncode": 1,
+    "stderr": "Error: Invalid API key. Please run /login\n",
+    "stdout": ""
+  },
+  "version": {
+    "returncode": 0,
+    "stderr": "",
+    "stdout": "2.1.292 (Claude Code)\n"
+  }
+}

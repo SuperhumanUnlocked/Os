@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
@@ -25,7 +26,7 @@ from .contracts import (
     AssessmentTask,
     canonical_json,
 )
-from .execution import AssessmentExecutionEngine, AssessmentExecutionTarget
+from .execution import AssessmentExecutionTarget, ExecutionDeadline
 from .inventory import ContextScaleSpec, private_task_entries, scale_context_task
 from .records import (
     BandOutcome,
@@ -37,6 +38,10 @@ from .scoring import evaluate_task
 
 CONTEXT_TASK_ID = "v1-context-distributed-facts"
 MAX_BANDS = 6
+#: The default wall of ONE band behind the method process wall (BL-158 WO-1-F6). A band
+#: that outlives it is stopped, its process tree killed, and it reads ERROR (the
+#: deadline message), never a pass; the other bands still run.
+BAND_DEADLINE_SECONDS = 900
 
 # An OOM is recognised from the text the runtime produced, because that is the
 # only place it appears: no engine on this boundary raises a typed
@@ -224,8 +229,10 @@ def _run_band(
     base_task: AssessmentTask,
     subject: AssessmentSubject,
     target: AssessmentExecutionTarget,
-    engine: AssessmentExecutionEngine,
+    engine: Any,
     evidence_root: Path,
+    deadline_seconds: float,
+    clock,
 ) -> BandResult:
     scaled = scale_context_task(base_task, band.spec)
     rendered = int(scaled.assets["context_scale"]["rendered_characters"])
@@ -239,11 +246,13 @@ def _run_band(
         "task_identity": scaled.task_identity,
     }
     try:
+        # Each band gets its own deadline: the method engine enforces it as a process wall.
         result = engine.execute(
             subject=subject,
             task=scaled,
             target=target,
             evidence_dir=evidence_dir,
+            deadline=ExecutionDeadline(clock() + deadline_seconds, clock),
         )
         if not isinstance(result, AssessmentResult):
             raise AssessmentSweepError(
@@ -287,8 +296,10 @@ def run_context_sweep(
     endpoint: str,
     evidence_root: str | Path,
     api_key: str | None = None,
-    engine: AssessmentExecutionEngine | None = None,
+    engine: Any = None,
     target: AssessmentExecutionTarget | None = None,
+    band_deadline_seconds: float = BAND_DEADLINE_SECONDS,
+    clock=time.monotonic,
 ) -> ContextSweepObservation:
     """Run EVERY declared band, then report what the ladder did.
 
@@ -306,21 +317,29 @@ def run_context_sweep(
     V1 record that held it was retired in BL-157 AP-2); the sweep never supplies
     it, in any unit. What the sweep measures is where behaviour stops holding, which
     is at or below the technical ceiling and never above it.
+
+    BL-158 WO-1-F6: by default every band runs through `MethodExecutionEngine`,
+    in its own spawned process with its own `band_deadline_seconds` deadline (the
+    method process wall). A band that hits it is killed and reads ERROR; the
+    ladder, `usable_band`, `non_monotonic` and OOM/ERROR are unchanged. The
+    method engine binds the served model inside the worker, so the sweep calls
+    `preflight_target` only on an engine that offers one.
     """
     if not isinstance(subject, AssessmentSubject):
         raise AssessmentSweepError("a context sweep needs an AssessmentSubject")
     ladder = validate_bands(bands)
     if engine is None:
-        from .inspect_adapter import InspectExecutionEngine
+        from .execution import MethodExecutionEngine
 
-        engine = InspectExecutionEngine()
-    if not isinstance(engine, AssessmentExecutionEngine):
-        raise AssessmentSweepError(
-            "engine must implement the AssessmentExecutionEngine boundary"
-        )
+        engine = MethodExecutionEngine()
+    if not callable(getattr(engine, "execute", None)):
+        raise AssessmentSweepError("engine must implement execute(subject, task, target, evidence_dir, deadline)")
+    if isinstance(band_deadline_seconds, bool) or not isinstance(band_deadline_seconds, (int, float))             or band_deadline_seconds <= 0:
+        raise AssessmentSweepError("a band deadline must be positive seconds")
     if target is None:
         target = AssessmentExecutionTarget(endpoint=endpoint, api_key=api_key)
-        target = engine.preflight_target(subject=subject, target=target)
+        if callable(getattr(engine, "preflight_target", None)):
+            target = engine.preflight_target(subject=subject, target=target)
 
     base_task = _context_task()
     root = Path(evidence_root).resolve()
@@ -335,6 +354,8 @@ def run_context_sweep(
             target=target,
             engine=engine,
             evidence_root=root,
+            deadline_seconds=band_deadline_seconds,
+            clock=clock,
         )
     # Back into DECLARED order: execution ran the ceiling last, but the ladder is
     # read from below and its order is the operator's, not the scheduler's.

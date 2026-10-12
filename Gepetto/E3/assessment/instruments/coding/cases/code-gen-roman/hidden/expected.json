@@ -1,0 +1,74 @@
+[
+ {
+  "value": "I"
+ },
+ {
+  "value": "IV"
+ },
+ {
+  "value": "IX"
+ },
+ {
+  "value": "XIV"
+ },
+ {
+  "value": "XL"
+ },
+ {
+  "value": "XC"
+ },
+ {
+  "value": "CD"
+ },
+ {
+  "value": "MMXXIV"
+ },
+ {
+  "value": "MMMCMXCIX"
+ },
+ {
+  "error": "ValueError"
+ },
+ {
+  "error": "ValueError"
+ },
+ {
+  "value": 1994
+ },
+ {
+  "value": 2024
+ },
+ {
+  "value": 4
+ },
+ {
+  "value": 49
+ },
+ {
+  "value": 3999
+ },
+ {
+  "error": "ValueError"
+ },
+ {
+  "error": "ValueError"
+ },
+ {
+  "error": "ValueError"
+ },
+ {
+  "error": "ValueError"
+ },
+ {
+  "error": "ValueError"
+ },
+ {
+  "error": "ValueError"
+ },
+ {
+  "error": "ValueError"
+ },
+ {
+  "error": "ValueError"
+ }
+]

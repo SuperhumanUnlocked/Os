@@ -1,0 +1,97 @@
+[
+ {
+  "events": []
+ },
+ {
+  "events": [
+   {
+    "id": "a",
+    "retryable": true
+   },
+   {
+    "id": "a",
+    "retryable": false
+   },
+   {
+    "id": "b",
+    "retryable": true
+   }
+  ]
+ },
+ {
+  "events": [
+   {
+    "id": "c",
+    "retryable": false
+   }
+  ]
+ },
+ {
+  "events": [
+   {
+    "id": "a",
+    "retryable": true
+   },
+   {
+    "id": "a",
+    "retryable": true,
+    "extra": 1
+   }
+  ]
+ },
+ {
+  "events": [
+   {
+    "id": "x",
+    "retryable": false
+   },
+   {
+    "id": "y",
+    "retryable": true
+   },
+   {
+    "id": "x",
+    "retryable": false
+   }
+  ]
+ },
+ {
+  "events": [
+   {
+    "retryable": true
+   }
+  ]
+ },
+ {
+  "events": [
+   {
+    "id": 1,
+    "retryable": true
+   }
+  ]
+ },
+ {
+  "events": [
+   {
+    "id": "a",
+    "retryable": "yes"
+   }
+  ]
+ },
+ {
+  "events": [
+   "a"
+  ]
+ },
+ {
+  "events": [
+   {
+    "id": "a",
+    "retryable": false
+   },
+   {
+    "id": "b"
+   }
+  ]
+ }
+]

@@ -1,17 +1,65 @@
-"""The E3 Assessment operator CLI: `qualify`, `publish`, `rule`, `handoff`, `migrate`, `status`, `snapshot`.
+"""The E3 Assessment operator CLI: `qualify`, `judge`, `publish`, `rule`, `handoff`, `ledger`, `judge-sanity`,
+`context-sweep`, `migrate`, `status`, `snapshot`.
 
     python -m Gepetto.E3.assessment.assessment_db_cli qualify --subject SUBJECT.json \\
-        --endpoint URL --scope EVIDENCE_SCOPE [--agent-url URL --workload NAME] \\
-        [--api-key-env VAR] [--db PATH]
+        --endpoint URL --scope EVIDENCE_SCOPE --intent NEW|UPDATE \\
+        [--runner-mode NORMAL|CALIBRATION [--stages NAME[,NAME...] | --tasks ID[,ID...]|@FILE]
+         [--reasoning-effort xhigh|medium|low] [--preserve-thinking true|false] [--max-tokens N]] \\
+        [--agent-url URL --workload NAME] [--api-key-env VAR] [--judge SPEC --judge-model ID | --no-judge] \\
+        [--db PATH]
+    python -m Gepetto.E3.assessment.assessment_db_cli judge --scope EVIDENCE_SCOPE --judge SPEC \\
+        --judge-model ID [--rubric NAME@VERSION] [--adjudicate] [--judge-timeout S] \\
+        [--judge-credential-env VAR] [--judge-revision REV] [--db PATH]
     python -m Gepetto.E3.assessment.assessment_db_cli publish --scope EVIDENCE_SCOPE [--db PATH]
     python -m Gepetto.E3.assessment.assessment_db_cli rule --run RUN --by NAME --rationale TEXT [--db PATH]
     python -m Gepetto.E3.assessment.assessment_db_cli handoff --ruling ID --placement FILE \\
         --registry REGISTRY_DB --governance GOVERNANCE_DB [--db PATH] [--apply]
+    python -m Gepetto.E3.assessment.assessment_db_cli ledger (--run RUN | --subject SUBJECT) [--json] \\
+        [--operational] [--db PATH]
+    python -m Gepetto.E3.assessment.assessment_db_cli context-sweep --subject SUBJECT.json --bands BANDS.json \\
+        --endpoint URL --out DIR [--band-deadline S] [--api-key-env VAR]
+    python -m Gepetto.E3.assessment.assessment_db_cli judge-sanity --judge SPEC --judge-model ID --out DIR \\
+        [--record-raw] [--judge-timeout S] [--judge-credential-env VAR] [--judge-revision REV]
     python -m Gepetto.E3.assessment.assessment_db_cli status [--db PATH]
 
 `qualify` is THE current qualification path (BL-157 AP-2). It runs one Method-v2
 Fast Qualification, then publishes the terminated scope into the store. The V1
 entry, runner and stores are retired; their JSONL files are a frozen archive.
+`--intent` is required and recorded with the run. Since method revision v2.1
+(BL-158 WO-5-C1) a NORMAL NEW run executes the STANDARD screen and a NORMAL UPDATE
+run the canary pack `update-pack-v1` (no qualification until its divergence outcome,
+WO-5-C2); after the Cost Probe the projected expected wall is printed to stderr,
+marked ESTIMATE, beside the budget ceiling. `--runner-mode CALIBRATION` runs every stage after PRETEST to
+the end without a role verdict (`method_v2.RunnerMode`); such a run is never
+rulable. `--stages` (CALIBRATION only, BL-158 AP-2 WO-2-A) runs one block of
+stages: PRETEST first, then the named stages in plan order; an unknown,
+repeated or empty name, or `--stages` without CALIBRATION, is refused before
+anything is read or run (stderr names the `StageSelectionRefusal`, exit 2).
+Each block is its own scope and its own INCOMPLETE run. `--tasks` (CALIBRATION
+only, BL-158 AP-4 WO-4-B, DP28) selects items instead: their stages run, PRETEST
+first and whole, and inside them only the named items; an unknown, repeated or
+PRETEST id, or `--tasks` with `--stages`, is refused before anything is read or run.
+`--reasoning-effort`, `--preserve-thinking` and `--max-tokens` are the typed
+calibration overrides (CALIBRATION only; `--max-tokens` must fit the Subject's
+`max_model_len`); they apply to every selected non-PRETEST request, are recorded
+in `run_conditions.overrides`, and mark the run `CALIBRATION_OVERRIDE`: never
+qualification, role or handoff truth. A repeat is a separate scope.
+
+`judge` is the judge pass (BL-158 WO-1-E2, `instruments/judge/scope_pass.py`): run ->
+judge -> publish. It judges every row of one terminated, unpublished scope whose
+task declares a rubric and writes `judge_json` into the summary row and the
+row's `result.json`. It refuses a scope the store already holds and a second
+Judge unless `--adjudicate`. `--judge` is `agent-cli:claude-code`,
+`agent-cli:codex` (adjudication only), `local-endpoint:URL` or `cloud-api:URL`.
+`qualify --judge ... --judge-model ...` runs the same pass between its run and
+its publish. A `qualify` whose stages declare Judge rubrics (reasoning, coding,
+repository-maintenance) is refused before anything runs without a Judge
+(`JUDGE_REQUIRED`, exit 2, BL-158 WO-2-C, L158-05); `--no-judge` runs and
+publishes them NOT_JUDGED on purpose.
+
+`judge-sanity` judges the six frozen sanity cases once and writes the record
+(and with `--record-raw` every CLI call's stdout/stderr/exit) to `--out` only,
+never to the store (`instruments/judge/sanity.py`).
 
 `rule` records a named human adoption ruling on one recorded run. It refuses a
 run that is absent, was taken under another method plan, or did not end
@@ -26,7 +74,21 @@ With `--apply` a CREATE goes through EC's `intake`, an UPDATE through EC's
 `intake-update`, both on `--registry`, and is recorded in the store; UNCHANGED
 writes nothing.
 `--registry` and `--governance` have no default, so a productive database is
-only ever named.
+only ever named. Each integration note of the ruled run (BL-158 WO-2-G) is
+printed on stderr as a warning; the handoff proceeds and the exit code is unchanged.
+
+`ledger` is read-only: the per-observation cost/evidence ledger of one run or of
+every run of one Subject (`ledger.py`, BL-158 WO-1-D1), as a table or `--json`.
+It is a non-authoritative projection of the store, never an evidence artefact.
+`--operational` shows the OP1 measures of the same runs instead (`operational.py`,
+BL-158 WO-1-F6): per stage wall, throughput, TTFT, deadline hits, failure classes
+and consumption of the reference budget, derived from the stored rows.
+
+`context-sweep` is the Context escalation (BL-158 WO-1-F6, `context_sweep.py`): it
+walks the declared band ladder (`--bands`, a JSON list of `{scale_id,
+distractor_repetitions, ceiling?}`) through the method process wall, one
+`--band-deadline` per band, and writes its record under `--out` (refusing an
+existing one). Never the store.
 
 This is the only module that knows the canonical database location. The store
 API (`assessment_db`) takes the path as a required argument, so nothing below
@@ -37,9 +99,13 @@ Exit codes:
 | Code | Meaning |
 |---|---|
 | 0 | ok. For `publish`/`qualify`: recorded or already recorded, whatever the qualification outcome (the outcome is in the JSON). For `rule`: the ruling is recorded. For `handoff`: planned, applied, or UNCHANGED. |
-| 1 | refused: store not OK; migration, snapshot or publish failed. For `qualify`, a publish refusal keeps the scope, which can be retried with `publish`. For `rule`: the run is absent, not current or not qualifying. For `handoff`: no ruling, projection or EC refusal (including an identity change), or a missing Registry (stderr names the `HandoffFailure`). |
-| 2 | usage: bad arguments, an unreadable or invalid Subject or placement file, a named API-key variable that is unset, or an empty `--by`/multi-line `--rationale`. |
+| 1 | refused: store not OK; migration, snapshot or publish failed. For `judge`: the scope is incomplete, inconsistent or published, a row is already judged without `--adjudicate`, or an adjudication has no reference judgement or repeats its Judge (stderr names the `JudgePassRefusal`). For `judge-sanity`: the record already exists. For `ledger`: no recorded run (or no run of that Subject). For `qualify`, a publish refusal keeps the scope, which can be retried with `publish`. For `rule`: the run is absent, not current or not qualifying. For `handoff`: no ruling, projection or EC refusal (including an identity change), or a missing Registry (stderr names the `HandoffFailure`). |
+| 2 | usage: a bad `--judge`/`--judge-model`/`--rubric`, a self-judging Judge, an adjudication-only Judge without `--adjudicate`, bad arguments, an endpoint or agent URL with userinfo, an invalid `GEPETTO_ASSESSMENT_ORACLE_*` value, an unreadable or invalid Subject or placement file, a named API-key variable that is unset, an empty `--by`/multi-line `--rationale`, or a refused `--intent` (stderr names the `IntentRefusal`; nothing ran or was published). |
 | 3 | `qualify` only: the run did not terminate (no summary), so nothing was published. |
+
+**`qualify` disposition (BL-158 WO-X-4).** After the final JSON a TTY is asked `disposition? [ADOPT/DELETE/DEFER/later]` (`later` = OPEN) and, for a value, one rationale line; `--disposition VALUE [--disposition-rationale TEXT]` sets it without asking, `--no-prompt` never asks. `decided_by` is the OS account (`USERNAME`/`USER`). It writes through `set_disposition`, like `disposition`, and reports on stderr; a refused disposition is a warning (the run is published and stays OPEN), never a changed exit code. A scripted `--disposition ADOPT|DELETE|DEFER` without its rationale is usage (2) before the run.
+
+**Migrate on first use (BL-158 WO-X-4).** Every command that opens the store (`qualify`, `publish`, `rule`, `handoff`, `ledger`, `snapshot`, `derive`, `benchmark`, `disposition`, `retire`) first applies pending migrations when the store's schema is behind the code (`assessment_db.migrate`, pre-migration snapshot as ever) and says so on one stderr line. A missing store is still refused; `status` only reports; `migrate` stays the explicit form.
 """
 from __future__ import annotations
 
@@ -53,9 +119,28 @@ from pathlib import Path
 from . import assessment_db
 from .contracts import AssessmentSubject, ContractError
 from .ec_handoff import HandoffError, handoff
-from .method_v2 import plan_identity
+from .instruments.judge.outcome import JudgeError
+from .instruments.judge.scope_pass import (
+    JudgePassError,
+    JudgePassRefusal,
+    assessed_subject,
+    judge_scope,
+)
+from .instruments.judge.selection import JudgeSpec, parse_judge_spec
+from .method_v2 import RunnerMode, intent_refusal, plan_identity
+from .method_v2_screen import METHOD_REVISION, SELECTIONS, selection_for
 from .method_v2_publish import PublishError, publish_method_v2_run
-from .method_v2_runner import QualificationReadySubject, run_method_v2
+from .method_v2_runner import QualificationReadySubject, refuse_userinfo, run_method_v2, task_catalog
+from .method_v2_selection import (
+    StageSelectionError,
+    parse_stage_list,
+    parse_task_list,
+    select_overrides,
+    select_stages,
+    select_tasks,
+    stage_names,
+)
+from .oracle_runtime import OracleConfigError, resolve_oracle_runtime
 from .subject_probe import DeviceAgentTarget
 
 #: The canonical store of a primary checkout. It lives under a `data/` directory,
@@ -127,20 +212,343 @@ def _migrate(args) -> int:
     return _status(args)
 
 
+def _ledger(args) -> int:
+    from . import ledger
+
+    if args.run is not None:
+        ledgers = [ledger.run_ledger(args.db, args.run)]
+    else:
+        ledgers = ledger.subject_ledger(args.db, args.subject)
+        if not ledgers:
+            raise assessment_db.AssessmentStoreError(f"no recorded run of Subject {args.subject!r}")
+    if args.operational:
+        # WO-1-F6 OP1: the derived operational measures of the same runs, read-only.
+        views = [ledger.operational_view(args.db, item["run_identity"]) for item in ledgers]
+        if args.json:
+            print(json.dumps(views[0] if args.run is not None else views, indent=2, sort_keys=True))
+        else:
+            from .operational import render_operational
+            print("\n\n".join(render_operational(view) for view in views))
+        return EXIT_OK
+    if args.json:
+        print(json.dumps(ledgers[0] if args.run is not None else ledgers, indent=2, sort_keys=True))
+    else:
+        print("\n\n".join(ledger.render(item) for item in ledgers))
+    return EXIT_OK
+
+
+def _context_sweep(args) -> int:
+    """The Context escalation: the band ladder through the method process wall; the record to --out."""
+    from .context_sweep import AssessmentSweepError, context_bands, run_context_sweep
+
+    try:
+        refuse_userinfo(args.endpoint, field="--endpoint")
+    except ContractError as error:
+        raise _UsageError(str(error)) from error
+    ready = read_subject_input(args.subject)
+    try:
+        declared = json.loads(args.bands.read_text(encoding="utf-8"))
+        bands = context_bands(declared)
+    except (OSError, ValueError, AssessmentSweepError) as error:
+        raise _UsageError(f"--bands: {error}") from error
+    if args.band_deadline <= 0:
+        raise _UsageError("--band-deadline must be positive seconds")
+    api_key = None
+    if args.api_key_env is not None:
+        api_key = os.environ.get(args.api_key_env)
+        if not api_key:
+            raise _UsageError(f"environment variable {args.api_key_env} is not set")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    out = args.out.resolve()
+    record_path = out / f"context-sweep-{stamp}.json"
+    if record_path.exists() or (out / stamp).exists():
+        print(f"refused: {record_path} already exists", file=sys.stderr)
+        return EXIT_REFUSED
+    observation = run_context_sweep(subject=ready.subject, bands=bands, endpoint=args.endpoint,
+                                    evidence_root=out / stamp, api_key=api_key,
+                                    band_deadline_seconds=args.band_deadline)
+    record = {"schema": "context-sweep-record", "schema_version": 1, "endpoint": args.endpoint,
+              "engine": "MethodExecutionEngine", "band_deadline_seconds": args.band_deadline,
+              "bands_declared": declared, "evidence_root": stamp, "store": "never",
+              "observation": observation.to_dict()}
+    out.mkdir(parents=True, exist_ok=True)
+    with record_path.open("x", encoding="utf-8", newline="\n") as stream:
+        json.dump(record, stream, indent=2, sort_keys=True)
+        stream.write("\n")
+    usable = observation.usable_band
+    print(json.dumps({"record": str(record_path), "sweep_identity": observation.sweep_identity,
+                      "usable_band": None if usable is None else usable.scale_id,
+                      "context_ui_max": observation.context_ui_max,
+                      "non_monotonic_bands": list(observation.non_monotonic_bands),
+                      "bands": {band.scale_id: band.outcome.value for band in observation.bands}},
+                     indent=2, sort_keys=True))
+    return EXIT_OK
+
+
 def _snapshot(args) -> int:
     print(assessment_db.snapshot(args.db, dest_dir=args.dest))
     return EXIT_OK
 
 
-def _print_publication(result, summary=None) -> None:
+#: BL-158 WO-X-4 (MUST 2): what `qualify` may set at its end; `later` leaves the run OPEN.
+DISPOSITION_CHOICES = tuple(item.value for item in assessment_db.RunDisposition)
+DISPOSITION_LATER = "later"
+
+
+def _operator() -> str:
+    """`decided_by` when the operator names nobody: the OS account."""
+    return os.environ.get("USERNAME") or os.environ.get("USER") or "operator"
+
+
+def _interactive() -> bool:
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def _check_disposition_args(args) -> None:
+    """Refused before the run, not after it: a scripted disposition needs its rationale up front."""
+    if (args.disposition in DISPOSITION_CHOICES and not args.disposition_rationale
+            and (args.no_prompt or not _interactive())):
+        raise _UsageError("--disposition needs --disposition-rationale when nobody can be asked")
+    if args.disposition_rationale is not None and args.disposition in (None, DISPOSITION_LATER):
+        raise _UsageError("--disposition-rationale belongs to --disposition ADOPT|DELETE|DEFER")
+
+
+def _dispose(args, run_identity: str) -> None:
+    """After the final JSON: the stated disposition, or (TTY, no --no-prompt) one question. Writes
+    through `set_disposition`, the store function the `disposition` command uses."""
+    choice = args.disposition
+    if choice is None:
+        if args.no_prompt or not _interactive():
+            return
+        answer = input(f"disposition? [{'/'.join(DISPOSITION_CHOICES)}/{DISPOSITION_LATER}] ").strip()
+        choice = answer.upper() if answer.upper() in DISPOSITION_CHOICES else DISPOSITION_LATER
+    if choice == DISPOSITION_LATER:
+        print(json.dumps({"run_identity": run_identity, "disposition": "OPEN"}), file=sys.stderr)
+        return
+    rationale = args.disposition_rationale or input("rationale (one line): ").strip()
+    try:
+        outcome = assessment_db.set_disposition(args.db, run_identity, choice, decided_by=_operator(),
+                                                rationale=rationale, decided_at=_now())
+    except (ContractError, assessment_db.AssessmentStoreError) as error:
+        # The run is published; a refused disposition leaves it OPEN for the `disposition` command.
+        print(f"warning: disposition not set ({error}); the run stays OPEN", file=sys.stderr)
+        return
+    print(json.dumps({"run_identity": run_identity, "disposition": choice, "outcome": outcome.value}),
+          file=sys.stderr)
+
+
+def _print_publication(result, summary=None, extra=None) -> None:
     payload = {
         "outcome": result.outcome.value,
         "run_identity": result.run_identity,
         "qualification_identity": result.qualification_identity,
+        "integration_notes": [note.to_dict() for note in result.integration_notes],
     }
     if summary is not None:
-        payload |= {key: summary[key] for key in ("workload_suitability", "role_qualification", "termination")}
+        payload |= {key: summary[key] for key in ("assessment_intent", "runner_mode", "workload_suitability",
+                                                  "role_qualification", "termination", "stages_selected",
+                                                  "escalation")
+                    if key in summary}
+    print(json.dumps(payload | (extra or {}), indent=2, sort_keys=True))
+
+
+def _now() -> str:
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _baseline(args, subject) -> dict | None:
+    """WO-5-C2 (D4): a NORMAL UPDATE compares against one same-method baseline benchmark;
+    WO-6-B: of the same model lineage as `subject` (`BASELINE_LINEAGE_MISMATCH`)."""
+    from .benchmark import check_baseline, check_lineage
+
+    if args.intent == "REQUALIFY" and args.runner_mode != RunnerMode.NORMAL.value:
+        raise _UsageError("REQUALIFY runs NORMAL only")
+    update = args.intent == "UPDATE" and args.runner_mode == RunnerMode.NORMAL.value
+    if args.baseline is None:
+        if update:
+            raise _UsageError("UPDATE_NEEDS_BASELINE: a NORMAL UPDATE run compares against --baseline BENCHMARK")
+        return None
+    if not update:
+        raise _UsageError("--baseline belongs to a NORMAL UPDATE run only")
+    current = assessment_db.status(args.db)
+    baseline = assessment_db.read_benchmark(args.db, args.baseline) if current.ok else None
+    if baseline is None:
+        raise _UsageError(f"no benchmark {args.baseline} in the store")
+    try:
+        check_baseline(baseline, intent=args.intent, runner_mode=args.runner_mode)
+        check_lineage(assessment_db.read_subject(args.db, baseline["subject_identity"]), subject)
+    except ContractError as error:
+        raise _UsageError(str(error)) from error
+    return baseline
+
+
+def _record_outcome(args, summary: dict, baseline: dict | None) -> dict:
+    """WO-5-C2 (MUST 7): NEW leaves its benchmark and qualification; UPDATE its divergence outcome
+    (and, when CONSISTENT, the candidate benchmark that would replace the baseline once ADOPTed)."""
+    from . import benchmark as bench
+    from .method_v2_summary import read_summary
+
+    if summary.get("runner_mode") != RunnerMode.NORMAL.value:
+        return {}
+    written = read_summary(args.scope)
+    run_identity = written["run_id"]
+    if written.get("assessment_intent") in ("NEW", "REQUALIFY"):
+        # WO-6-B: a later benchmark of the same Subject and revision succeeds the chain's head.
+        head = assessment_db.benchmark_head(args.db, written["subject_identity"], written["method_revision"])
+        build = bench.direct_benchmark if written["assessment_intent"] == "NEW" else bench.requalification_benchmark
+        payload, missing = build(args.scope, run_identity=run_identity, predecessor=head)
+        if payload is None:
+            return {"benchmark": None, "benchmark_missing_rows": missing}
+        outcome = assessment_db.record_benchmark(args.db, payload, recorded_at=_now())
+        return {"benchmark": {"benchmark_identity": payload["benchmark_identity"], "recorded": outcome.value,
+                              "qualification_evidence_mode": payload["qualification_evidence_mode"],
+                              "role_qualification": payload["role_qualification"],
+                              "role_suitability_class": payload["role_suitability_class"],
+                              "ambiguities": payload["ambiguities"]}}
+    divergence = written.get("divergence") or {}
+    extra = {"divergence": {key: divergence.get(key) for key in (
+        "status", "outcome", "divergence_direction", "baseline", "gate_flips", "row_flips", "operational_deltas")}}
+    if divergence.get("outcome") == bench.DivergenceOutcome.CONSISTENT and baseline is not None:
+        payload = bench.update_benchmark(args.scope, run_identity=run_identity, baseline=baseline)
+        outcome = assessment_db.record_benchmark(args.db, payload, recorded_at=_now())
+        extra["candidate_benchmark"] = {"benchmark_identity": payload["benchmark_identity"],
+                                        "recorded": outcome.value, "predecessor": payload["predecessor"],
+                                        "state": "CANDIDATE until the run is ADOPTed"}
+    return extra
+
+
+def _derive(args) -> int:
+    """WO-5-C2 (MUST 2): a benchmark from the latest compatible evidence per row."""
+    from .derivation import derive
+
+    try:
+        result = derive(args.db, args.subject_identity)
+    except ContractError as error:
+        raise _UsageError(str(error)) from error
+    benchmark = result["benchmark"]
+    payload = {"status": result["status"], "missing": result["missing"], "escalation": result["escalation"],
+               "runs": result["runs"], "rows": [{k: row[k] for k in ("task_id", "samples", "source")}
+                                                for row in result["rows"]]}
+    if benchmark is not None:
+        payload["benchmark"] = {key: benchmark[key] for key in (
+            "benchmark_identity", "subject_identity", "method_revision", "qualification_evidence_mode",
+            "evidence_as_of", "gate", "role_suitability_class", "role_qualification", "ambiguities",
+            "operational", "source_digest")}
+        if not args.dry_run:
+            payload["recorded"] = assessment_db.record_benchmark(args.db, benchmark, recorded_at=_now()).value
     print(json.dumps(payload, indent=2, sort_keys=True))
+    return EXIT_OK if benchmark is not None else EXIT_REFUSED
+
+
+def _benchmark(args) -> int:
+    if args.identity is not None:
+        payload = assessment_db.read_benchmark(args.db, args.identity)
+        if payload is None:
+            raise _UsageError(f"no benchmark {args.identity}")
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    else:
+        print(json.dumps(assessment_db.list_benchmarks(args.db), indent=2, sort_keys=True))
+    return EXIT_OK
+
+
+def _disposition(args) -> int:
+    """WO-5-C2 (MUST 4): ADOPT, DELETE or DEFER one recorded run (no row = OPEN)."""
+    try:
+        outcome = assessment_db.set_disposition(args.db, args.run, args.set, decided_by=args.by,
+                                                rationale=args.rationale, decided_at=_now())
+    except ContractError as error:
+        raise _UsageError(str(error)) from error
+    print(json.dumps({"run_identity": args.run, "disposition": args.set, "outcome": outcome.value}, indent=2))
+    return EXIT_OK
+
+
+def _retire(args) -> int:
+    """WO-5-C2 (MUST 4): the retention plan; `--apply` deletes the planned detail evidence."""
+    from .retention import apply_retirement, plan_retirement
+
+    plan = plan_retirement(args.db)
+    if not args.apply:
+        print(json.dumps({"mode": "DRY_RUN", "plan": plan}, indent=2, sort_keys=True))
+        return EXIT_OK
+    print(json.dumps({"mode": "APPLY", "applied": apply_retirement(args.db, plan, retired_at=_now())},
+                     indent=2, sort_keys=True))
+    return EXIT_OK
+
+
+def _judge_spec(args) -> JudgeSpec | None:
+    if args.judge is None and args.judge_model is None:
+        return None
+    try:
+        return parse_judge_spec(args.judge, args.judge_model, timeout=args.judge_timeout,
+                                credential_env=args.judge_credential_env, revision=args.judge_revision)
+    except JudgeError as error:
+        raise _UsageError(str(error)) from error
+
+
+def _plan_tasks() -> dict:
+    """Every task a Method-v2 run executes, by identity: where a rubric is declared."""
+    from .method_v2 import cost_probe_task
+    from .method_v2_runner import _instruments
+
+    tasks = [task for group in _instruments() for task in group] + [cost_probe_task()]
+    return {task.task_identity: task for task in tasks}
+
+
+#: `qualify`'s typed refusal of a judged run without a Judge (BL-158 WO-2-C, L158-05).
+JUDGE_REQUIRED = "JUDGE_REQUIRED"
+
+
+def _judged_stages(stages, tasks=None) -> list[str]:
+    """The stages a run executes (`stages` None: every stage) whose run tasks declare a Judge rubric.
+
+    `tasks` (WO-4-B) limits a stage to its selected items; PRETEST always runs whole.
+    """
+    from .method_v2 import execution_contract
+    from .method_v2_runner import _instruments
+
+    names = [stage["instrument"] for stage in execution_contract()["stages"]]
+    return [name for name, group in zip(names, _instruments(), strict=True)
+            if (stages is None or name in stages) and any(
+                task.assets.get("judge_rubric") for task in group
+                if tasks is None or name == "pretest" or task.task_id in tasks)]
+
+
+def _run_judge_pass(args, spec: JudgeSpec, *, adjudicate: bool = False, rubric: str | None = None) -> dict:
+    try:
+        # WO-1-F5: the pass itself refreshes every Judge overlay (reasoning, coding, faithfulness).
+        return judge_scope(args.scope, spec, tasks=_plan_tasks(), adjudicate=adjudicate, rubric=rubric,
+                           published=lambda run_id: assessment_db.read_run(args.db, run_id) is not None).to_dict()
+    except JudgePassError as error:
+        if error.kind is JudgePassRefusal.ADJUDICATION_ONLY:
+            raise _UsageError(str(error)) from error
+        raise
+    except (JudgeError, ValueError) as error:
+        raise _UsageError(str(error)) from error
+
+
+def _judge(args) -> int:
+    print(json.dumps(_run_judge_pass(args, _judge_spec(args), adjudicate=args.adjudicate, rubric=args.rubric),
+                     indent=2, sort_keys=True))
+    return EXIT_OK
+
+
+def _judge_sanity(args) -> int:
+    from .instruments.judge.sanity import run_sanity
+
+    try:
+        path, record = run_sanity(_judge_spec(args), args.out, record_raw=args.record_raw)
+    except JudgeError as error:
+        raise _UsageError(str(error)) from error
+    except FileExistsError as error:
+        print(f"refused: {error}", file=sys.stderr)
+        return EXIT_REFUSED
+    print(json.dumps({"record": str(path), "status": record["status"], "agreement": record["agreement"],
+                      "judge_identities": record["judge_identities"],
+                      "cases": {item["case_id"]: [item["expected"], item["verdict"], item["confidence"]]
+                                for item in record["cases"]}}, indent=2, sort_keys=True))
+    return EXIT_OK
 
 
 def _publish(args) -> int:
@@ -149,14 +557,22 @@ def _publish(args) -> int:
 
 
 def _rule(args) -> int:
+    now = datetime.now(timezone.utc).isoformat()
     try:
-        ruling, outcome = assessment_db.rule_on_run(
-            args.db, args.run, ruled_by=args.by, rationale=args.rationale,
-            ruled_on=datetime.now(timezone.utc).isoformat(), method_plan_identity=plan_identity())
+        if args.benchmark is not None:
+            # WO-7-B (DP58): the Subject and qualification come from the benchmark.
+            ruling, outcome = assessment_db.rule_on_benchmark(
+                args.db, args.benchmark, ruled_by=args.by, rationale=args.rationale, ruled_on=now,
+                method_revision=METHOD_REVISION)
+            bound = {"benchmark_identity": args.benchmark}
+        else:
+            ruling, outcome = assessment_db.rule_on_run(
+                args.db, args.run, ruled_by=args.by, rationale=args.rationale, ruled_on=now,
+                method_plan_identity=plan_identity())
+            bound = {"run_identity": args.run}
     except ContractError as error:
         raise _UsageError(str(error)) from error
-    print(json.dumps({"outcome": outcome.value, "run_identity": args.run} | ruling.to_dict(),
-                     indent=2, sort_keys=True))
+    print(json.dumps({"outcome": outcome.value} | bound | ruling.to_dict(), indent=2, sort_keys=True))
     return EXIT_OK
 
 
@@ -173,13 +589,79 @@ def read_placement(path: Path) -> dict:
 
 def _handoff(args) -> int:
     result = handoff(args.db, args.ruling, read_placement(args.placement), registry=args.registry,
-                     governance=args.governance, apply=args.apply)
+                     governance=args.governance, apply=args.apply, method_revision=METHOD_REVISION)
+    # WO-2-G: an integration note warns and proceeds; it never changes the exit code.
+    for note in result.integration_notes:
+        print(f"warning: integration note {assessment_db.render_integration_note(note.to_dict())}", file=sys.stderr)
     print(json.dumps(result.to_dict(), indent=2, sort_keys=True))
     return EXIT_OK
 
 
 def _qualify(args) -> int:
+    # The intent is checked first: a refused intent reads, runs and publishes nothing.
+    refusal = intent_refusal(args.intent)
+    if refusal is not None:
+        raise _UsageError(f"{refusal.value}: --intent {args.intent} is not enabled before the method freeze")
+    _check_disposition_args(args)
+    # WO-2-A: a block selection is checked before anything is read or run.
+    try:
+        stages = None if args.stages is None else select_stages(parse_stage_list(args.stages),
+                                                                runner_mode=args.runner_mode)
+    except StageSelectionError as error:
+        raise _UsageError(f"--stages: {error}") from error
+    # WO-4-B: an item selection likewise; its stages are derived from the named tasks.
+    tasks = None
+    if args.tasks is not None:
+        try:
+            chosen = select_tasks(parse_task_list(args.tasks), runner_mode=args.runner_mode,
+                                  catalog=task_catalog(), stages=stages)
+        except StageSelectionError as error:
+            raise _UsageError(f"--tasks: {error}") from error
+        except OSError as error:
+            raise _UsageError(f"--tasks: the task file is unreadable: {error}") from error
+        stages, tasks = chosen
+    # F158-09: credentials never travel in a URL that would be persisted.
+    for value, field in ((args.endpoint, "--endpoint"), (args.agent_url, "--agent-url")):
+        if value is not None:
+            try:
+                refuse_userinfo(value, field=field)
+            except ContractError as error:
+                raise _UsageError(str(error)) from error
+    # F158-08: the oracle runtime is configuration, resolved once, refused before anything runs.
+    try:
+        oracle = resolve_oracle_runtime()
+    except OracleConfigError as error:
+        raise _UsageError(str(error)) from error
     ready = read_subject_input(args.subject)
+    # WO-4-B: the calibration overrides, fitted to the Subject's declared max_model_len, before any call.
+    try:
+        overrides = select_overrides(
+            {"reasoning_effort": args.reasoning_effort, "max_tokens": args.max_tokens,
+             "preserve_thinking": None if args.preserve_thinking is None else args.preserve_thinking == "true"},
+            runner_mode=args.runner_mode,
+            max_model_len=ready.subject.effective_launch_parameters.get("max_model_len"))
+    except StageSelectionError as error:
+        raise _UsageError(f"overrides: {error}") from error
+    # The Judge is checked before the run: a bad spec or a self-judging Judge runs nothing.
+    judge = _judge_spec(args)
+    if judge is not None and args.no_judge:
+        raise _UsageError("--no-judge and --judge exclude each other")
+    # L158-05: a run with judged rows needs its Judge before publish, or an explicit --no-judge.
+    # WO-5-C1: a NORMAL run executes its intent's selection, so only that selection's rubrics count.
+    if tasks is None and args.runner_mode == RunnerMode.NORMAL.value:
+        judged = _judged_stages(None, set(SELECTIONS[selection_for(args.intent)]))
+    else:
+        judged = _judged_stages(stages, tasks)
+    if judge is None and judged and not args.no_judge:
+        raise _UsageError(f"{JUDGE_REQUIRED}: stages {judged} declare Judge rubrics; give --judge SPEC "
+                          "--judge-model ID, or --no-judge to publish them NOT_JUDGED")
+    if judge is not None:
+        if judge.adjudication_only:
+            raise _UsageError(f"{judge.spec} may only adjudicate; qualify takes the reference Judge")
+        try:
+            assessed_subject({"subject": ready.subject.to_dict()}).refuse(model=judge.model)
+        except JudgeError as error:
+            raise _UsageError(str(error)) from error
     if (args.agent_url is None) != (args.workload is None):
         raise _UsageError("--agent-url and --workload name the device agent together")
     api_key = None
@@ -194,13 +676,22 @@ def _qualify(args) -> int:
             f"assessment store {current.db_path} is not usable: {current.state.value}"
             + (f" ({current.detail})" if current.detail else ""))
     agent = None if args.agent_url is None else DeviceAgentTarget(args.agent_url, args.workload)
+    baseline = _baseline(args, ready.subject)
     try:
         summary = run_method_v2(subject=ready, endpoint=args.endpoint, evidence_scope=args.scope,
-                                api_key=api_key, device_agent=agent)
+                                assessment_intent=args.intent, runner_mode=RunnerMode(args.runner_mode),
+                                api_key=api_key, device_agent=agent, oracle=oracle,
+                                stages=None if tasks is not None else stages, tasks=tasks, overrides=overrides,
+                                announce=lambda line: print(line, file=sys.stderr, flush=True), baseline=baseline)
     except Exception as error:
         print(f"run failed: {type(error).__name__}: {error}", file=sys.stderr)
         return EXIT_RUN_FAILED
-    _print_publication(publish_method_v2_run(evidence_scope=args.scope, db_path=args.db), summary)
+    if judge is not None:
+        # run -> judge -> publish: a judged row must be judged before its row is immutable.
+        print(json.dumps({"judge_pass": _run_judge_pass(args, judge)}, indent=2, sort_keys=True))
+    published = publish_method_v2_run(evidence_scope=args.scope, db_path=args.db)
+    _print_publication(published, summary, _record_outcome(args, summary, baseline))
+    _dispose(args, published.run_identity)
     return EXIT_OK
 
 
@@ -221,15 +712,69 @@ def build_parser() -> argparse.ArgumentParser:
     qualify.add_argument("--subject", type=Path, required=True, help="Subject input file (JSON, no secrets)")
     qualify.add_argument("--endpoint", required=True, help="the Subject's OpenAI-compatible endpoint")
     qualify.add_argument("--scope", type=Path, required=True, help="a fresh evidence scope for this run")
+    qualify.add_argument("--intent", required=True, choices=[item.value for item in assessment_db.AssessmentIntent],
+                         help="NEW (the STANDARD screen), UPDATE (the canary pack update-pack-v1 against "
+                              "--baseline) or REQUALIFY (the canary pack, NORMAL only, its own pack benchmark)")
+    qualify.add_argument("--runner-mode", default=RunnerMode.NORMAL.value, choices=[mode.value for mode in RunnerMode],
+                         help="NORMAL (default) or CALIBRATION (all stages, no role verdict, never rulable)")
+    qualify.add_argument("--stages", default=None, metavar="NAME[,NAME...]",
+                         help="CALIBRATION only: run one block of stages; pretest always runs first, the rest "
+                              f"in plan order. Stages: {', '.join(stage_names())}")
+    qualify.add_argument("--tasks", default=None, metavar="ID[,ID...]|@FILE",
+                         help="CALIBRATION only: run these items (their stages derived, pretest first and whole); "
+                              "@FILE lists ids by comma or line, # comments")
+    qualify.add_argument("--reasoning-effort", default=None, choices=["xhigh", "medium", "low"],
+                         help="CALIBRATION override: chat_template_kwargs.reasoning_effort per request")
+    qualify.add_argument("--preserve-thinking", default=None, choices=["true", "false"],
+                         help="CALIBRATION override: chat_template_kwargs.preserve_thinking per request")
+    qualify.add_argument("--max-tokens", type=int, default=None, metavar="N",
+                         help="CALIBRATION override: the request's max_tokens, fitted to the Subject's max_model_len")
     qualify.add_argument("--agent-url", default=None, help="device agent base URL (with --workload)")
     qualify.add_argument("--workload", default=None, help="the Subject's workload name on that agent")
     qualify.add_argument("--api-key-env", default=None,
                          help="name of the environment variable holding the endpoint API key")
+    def judge_options(command: argparse.ArgumentParser, *, required: bool) -> None:
+        command.add_argument("--judge", required=required, default=None,
+                             help="agent-cli:claude-code | agent-cli:codex | local-endpoint:URL | cloud-api:URL")
+        command.add_argument("--judge-model", required=required, default=None, help="the judge model, explicit")
+        command.add_argument("--judge-timeout", type=float, default=None, help="seconds per Judge call")
+        command.add_argument("--judge-credential-env", default=None,
+                             help="endpoint judges only: name of the variable holding the key (no default)")
+        command.add_argument("--judge-revision", default="UNSPECIFIED",
+                             help="endpoint judges only: the judge Subject's identity or revision")
+
+    judge_options(qualify, required=False)
+    qualify.add_argument("--baseline", default=None,
+                         help="NORMAL UPDATE only: the baseline benchmark_identity to compare against (D4)")
+    qualify.add_argument("--no-judge", action="store_true",
+                         help="run and publish judged stages without a Judge (their rows stay NOT_JUDGED)")
+    # BL-158 WO-X-4 (MUST 2): the run's disposition right after it is published.
+    qualify.add_argument("--disposition", default=None, choices=[*DISPOSITION_CHOICES, DISPOSITION_LATER],
+                         help="set the published run's disposition (later = leave it OPEN); without it a TTY "
+                              "is asked")
+    qualify.add_argument("--disposition-rationale", default=None, metavar="TEXT",
+                         help="one-line rationale for --disposition (asked on a TTY when absent)")
+    qualify.add_argument("--no-prompt", action="store_true",
+                         help="never ask for the disposition (scripts); the run stays OPEN unless --disposition")
+    judge = add("judge", help="judge one terminated, unpublished evidence scope (before publish)")
+    judge.add_argument("--scope", type=Path, required=True, help="the run's evidence scope")
+    judge_options(judge, required=True)
+    judge.add_argument("--rubric", default=None, help="only rows declaring this rubric (NAME@VERSION)")
+    judge.add_argument("--adjudicate", action="store_true",
+                       help="add a second, different Judge's verdict beside the reference one")
+    sanity = add("judge-sanity", help="judge the frozen sanity set once; record to --out, never the store")
+    judge_options(sanity, required=True)
+    sanity.add_argument("--out", type=Path, required=True, help="directory for the sanity record")
+    sanity.add_argument("--record-raw", action="store_true",
+                        help="also write every CLI call's stdout/stderr/exit beside the record")
     publish = add("publish", help="record one terminated Method-v2 evidence scope")
     publish.add_argument("--scope", type=Path, required=True,
                          help="the run's evidence scope (holds assessment_summary_v2.json)")
     rule = add("rule", help="record a human adoption ruling on one qualifying run")
-    rule.add_argument("--run", required=True, help="the recorded run's run_identity")
+    bound = rule.add_mutually_exclusive_group(required=True)
+    bound.add_argument("--run", help="the recorded run's run_identity")
+    bound.add_argument("--benchmark", help="a CURRENT, QUALIFIED benchmark_identity of the current method revision "
+                                           "(BL-158 WO-7-B, DP58)")
     rule.add_argument("--by", required=True, help="who rules (recorded verbatim)")
     rule.add_argument("--rationale", required=True, help="one-line reason (recorded verbatim)")
     hand = add("handoff", help="validate (and with --apply, create) one ruling's EC Registry profile")
@@ -240,6 +785,36 @@ def build_parser() -> argparse.ArgumentParser:
     hand.add_argument("--governance", type=Path, required=True,
                       help="the MK governance database EC checks the client against (no default)")
     hand.add_argument("--apply", action="store_true", help="write through EC intake and record it")
+    ledger = add("ledger", help="read-only cost/evidence ledger of recorded runs (non-authoritative)")
+    which = ledger.add_mutually_exclusive_group(required=True)
+    which.add_argument("--run", default=None, help="one recorded run's run_identity")
+    which.add_argument("--subject", default=None, help="every recorded run of one subject_identity")
+    ledger.add_argument("--json", action="store_true", help="JSON instead of the table")
+    ledger.add_argument("--operational", action="store_true",
+                        help="the derived OP1 operational measures instead of the per-row ledger")
+    sweep = add("context-sweep", help="walk a declared context band ladder behind the method process wall; "
+                                      "record to --out, never the store")
+    sweep.add_argument("--subject", type=Path, required=True, help="Subject input file (JSON, no secrets)")
+    sweep.add_argument("--bands", type=Path, required=True,
+                       help="JSON list of {scale_id, distractor_repetitions, ceiling?}, ascending")
+    sweep.add_argument("--endpoint", required=True, help="the served Subject's OpenAI-compatible endpoint")
+    sweep.add_argument("--out", type=Path, required=True, help="directory for the sweep record and its evidence")
+    sweep.add_argument("--band-deadline", type=float, default=900.0, help="seconds per band (default 900)")
+    sweep.add_argument("--api-key-env", default=None, help="environment variable holding the endpoint key")
+    derive = add("derive", help="build a Subject's benchmark from the latest compatible evidence per row")
+    derive.add_argument("--subject-identity", required=True, help="the stored Subject's subject_identity")
+    derive.add_argument("--dry-run", action="store_true", help="print the derivation, record nothing")
+    bench = add("benchmark", help="read benchmarks (read-only)")
+    which_bench = bench.add_mutually_exclusive_group(required=True)
+    which_bench.add_argument("--identity", default=None, help="one benchmark_identity: its payload")
+    which_bench.add_argument("--list", action="store_true", help="every benchmark with its derived state")
+    dispose = add("disposition", help="ADOPT, DELETE or DEFER one recorded run (unset = OPEN)")
+    dispose.add_argument("--run", required=True, help="the recorded run's run_identity")
+    dispose.add_argument("--set", required=True, choices=[item.value for item in assessment_db.RunDisposition])
+    dispose.add_argument("--by", required=True, help="who decides (recorded verbatim)")
+    dispose.add_argument("--rationale", required=True, help="one-line reason (recorded verbatim)")
+    retire = add("retire", help="plan the retention of run detail evidence; --apply deletes it")
+    retire.add_argument("--apply", action="store_true", help="delete the planned scopes (default: dry run)")
     add("status", help="classify the store; integrity first, never writes")
     add("migrate", help="create or advance the schema (snapshot first)")
     snapshot = add("snapshot", help="verified VACUUM INTO copy of an OK store")
@@ -248,16 +823,36 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+#: BL-158 WO-X-4 (MUST 1): the commands that read or write the store. On one of them a store whose
+#: schema is behind the code is migrated first (`assessment_db.migrate`: pre-migration snapshot
+#: as ever), with one line on stderr. `status` only reports and `migrate` is the explicit form;
+#: `judge`, `judge-sanity` and `context-sweep` never open the store.
+_STORE_COMMANDS = frozenset({"qualify", "publish", "rule", "handoff", "ledger", "snapshot", "derive", "benchmark",
+                             "disposition", "retire"})
+
+
+def _migrate_on_first_use(args) -> None:
+    if args.command not in _STORE_COMMANDS:
+        return
+    current = assessment_db.status(args.db)
+    if current.state is assessment_db.StoreState.NEEDS_MIGRATION:
+        applied = assessment_db.migrate(args.db)
+        print(f"store {current.db_path}: schema {current.current_version} -> {current.expected_version}, "
+              f"applied migrations {applied} (pre-migration snapshot taken)", file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    handler = {"qualify": _qualify, "publish": _publish, "rule": _rule, "handoff": _handoff,
-               "status": _status, "migrate": _migrate, "snapshot": _snapshot}[args.command]
+    handler = {"qualify": _qualify, "judge": _judge, "judge-sanity": _judge_sanity, "publish": _publish, "rule": _rule, "handoff": _handoff,
+               "ledger": _ledger, "context-sweep": _context_sweep, "status": _status, "migrate": _migrate, "snapshot": _snapshot,
+               "derive": _derive, "benchmark": _benchmark, "disposition": _disposition, "retire": _retire}[args.command]
     try:
+        _migrate_on_first_use(args)
         return handler(args)
     except _UsageError as error:
         print(f"usage: {error}", file=sys.stderr)
         return EXIT_USAGE
-    except (assessment_db.AssessmentStoreError, PublishError, HandoffError) as error:
+    except (assessment_db.AssessmentStoreError, PublishError, HandoffError, JudgePassError) as error:
         print(f"refused: {error}", file=sys.stderr)
         return EXIT_REFUSED
 

@@ -1,0 +1,17 @@
+[
+ {
+  "csv": "customer,amount,note\nann,1.50,\nbob,2.00,first\nann,0.25,again\n"
+ },
+ {
+  "csv": "customer,amount,note\n\"Smith, J\",10.00,\"paid, late\"\n\"Smith, J\",0.10,\nzed,0.20,\"say \"\"hi\"\"\"\n"
+ },
+ {
+  "csv": "note,amount,customer\n\"two\nlines\",3.00,kim\n,4.50,al\n,0.05,kim\n"
+ },
+ {
+  "csv": "customer,amount,note\n"
+ },
+ {
+  "csv": "customer,amount,note\r\nx,0.10,a\r\nx,0.20,b\r\n\"y\",1,\"c\"\r\n"
+ }
+]

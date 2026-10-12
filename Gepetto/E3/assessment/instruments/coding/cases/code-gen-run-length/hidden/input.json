@@ -1,0 +1,66 @@
+[
+ {
+  "function": "encode",
+  "argument": ""
+ },
+ {
+  "function": "encode",
+  "argument": "a"
+ },
+ {
+  "function": "encode",
+  "argument": "aaaaaaaaaaaa"
+ },
+ {
+  "function": "encode",
+  "argument": "abba"
+ },
+ {
+  "function": "encode",
+  "argument": "  x"
+ },
+ {
+  "function": "encode",
+  "argument": "zzzyyx"
+ },
+ {
+  "function": "encode",
+  "argument": "a1"
+ },
+ {
+  "function": "decode",
+  "argument": "a12"
+ },
+ {
+  "function": "decode",
+  "argument": ""
+ },
+ {
+  "function": "decode",
+  "argument": "x1y1"
+ },
+ {
+  "function": "decode",
+  "argument": " 2x1"
+ },
+ {
+  "function": "decode",
+  "argument": "a"
+ },
+ {
+  "function": "decode",
+  "argument": "3a"
+ },
+ {
+  "function": "decode",
+  "argument": "a0"
+ },
+ {
+  "function": "decode",
+  "argument": "a01"
+ },
+ {
+  "function": "decode",
+  "argument": "ab2"
+ }
+]

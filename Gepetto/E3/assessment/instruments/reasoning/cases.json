@@ -1,0 +1,351 @@
+{
+ "cases": [
+  {
+   "answer": [
+    "bird",
+    "cat",
+    "horse"
+   ],
+   "answer_kind": "list",
+   "attributes": 3,
+   "case": "r1-3x3-a",
+   "clues": 5,
+   "difficulty": "3x3",
+   "houses": 3,
+   "kind": "R1",
+   "prompt": "There are 3 houses in a row, numbered 1 to 3 from left to right. Each house has exactly one value of each attribute, and no value repeats:\n- job: baker, nurse, tailor\n- drink: coffee, milk, water\n- pet: bird, cat, horse\n\nClues:\n1. The house where the pet is bird is the same house as the house where the drink is milk.\n2. In house 1, the job is baker.\n3. The house where the job is nurse is somewhere to the left of the house where the pet is horse.\n4. The house where the drink is milk is immediately to the left of the house where the drink is water.\n5. In house 3, the drink is not water.\n\nWhat is the pet of each house, from house 1 to house 3? Answer with the 3 values in house order, separated by commas.\nReason it through, then give your final answer on the last line in the form `ANSWER: <answer>`.",
+   "seed": 1101
+  },
+  {
+   "answer": [
+    "milk",
+    "juice",
+    "water"
+   ],
+   "answer_kind": "list",
+   "attributes": 3,
+   "case": "r1-3x3-b",
+   "clues": 6,
+   "difficulty": "3x3",
+   "houses": 3,
+   "kind": "R1",
+   "prompt": "There are 3 houses in a row, numbered 1 to 3 from left to right. Each house has exactly one value of each attribute, and no value repeats:\n- job: baker, chef, nurse\n- color: blue, green, yellow\n- drink: juice, milk, water\n\nClues:\n1. The house where the drink is milk is the same house as the house where the job is chef.\n2. The house where the drink is water is the same house as the house where the job is baker.\n3. The house where the color is green is not the house where the job is baker.\n4. In house 1, the drink is not water.\n5. The house where the color is yellow is not the house where the job is baker.\n6. The house where the job is chef is immediately to the left of the house where the color is green.\n\nWhat is the drink of each house, from house 1 to house 3? Answer with the 3 values in house order, separated by commas.\nReason it through, then give your final answer on the last line in the form `ANSWER: <answer>`.",
+   "seed": 1102
+  },
+  {
+   "answer": [
+    "juice",
+    "tea",
+    "water",
+    "coffee"
+   ],
+   "answer_kind": "list",
+   "attributes": 3,
+   "case": "r1-4x3-a",
+   "clues": 7,
+   "difficulty": "4x3",
+   "houses": 4,
+   "kind": "R1",
+   "prompt": "There are 4 houses in a row, numbered 1 to 4 from left to right. Each house has exactly one value of each attribute, and no value repeats:\n- drink: coffee, juice, tea, water\n- color: green, red, white, yellow\n- pet: bird, dog, fish, horse\n\nClues:\n1. In house 3, the drink is water.\n2. The house where the color is white is immediately to the left of the house where the color is red.\n3. The house where the drink is coffee is the same house as the house where the color is green.\n4. In house 3, the pet is fish.\n5. The house where the pet is bird is somewhere to the left of the house where the pet is horse.\n6. The house where the drink is juice is immediately to the left of the house where the drink is tea.\n7. The house where the pet is dog is the same house as the house where the color is red.\n\nWhat is the drink of each house, from house 1 to house 4? Answer with the 4 values in house order, separated by commas.\nReason it through, then give your final answer on the last line in the form `ANSWER: <answer>`.",
+   "seed": 1201
+  },
+  {
+   "answer": [
+    "tailor",
+    "baker",
+    "pilot",
+    "nurse"
+   ],
+   "answer_kind": "list",
+   "attributes": 3,
+   "case": "r1-4x3-b",
+   "clues": 9,
+   "difficulty": "4x3",
+   "houses": 4,
+   "kind": "R1",
+   "prompt": "There are 4 houses in a row, numbered 1 to 4 from left to right. Each house has exactly one value of each attribute, and no value repeats:\n- job: baker, nurse, pilot, tailor\n- drink: juice, milk, tea, water\n- pet: bird, cat, dog, horse\n\nClues:\n1. The house where the drink is tea is somewhere to the left of the house where the drink is water.\n2. The house where the pet is dog is not the house where the job is pilot.\n3. The house where the drink is juice is the same house as the house where the pet is dog.\n4. The house where the job is baker is somewhere to the left of the house where the drink is milk.\n5. The house where the pet is bird is immediately to the left of the house where the pet is horse.\n6. The house where the drink is milk is the same house as the house where the pet is horse.\n7. The house where the job is tailor is the same house as the house where the pet is cat.\n8. In house 1, the pet is not dog.\n9. The house where the pet is horse is the same house as the house where the job is nurse.\n\nWhat is the job of each house, from house 1 to house 4? Answer with the 4 values in house order, separated by commas.\nReason it through, then give your final answer on the last line in the form `ANSWER: <answer>`.",
+   "seed": 1202
+  },
+  {
+   "answer": [
+    "dog",
+    "horse",
+    "fish",
+    "cat"
+   ],
+   "answer_kind": "list",
+   "attributes": 4,
+   "case": "r1-4x4-a",
+   "clues": 10,
+   "difficulty": "4x4",
+   "houses": 4,
+   "kind": "R1",
+   "prompt": "There are 4 houses in a row, numbered 1 to 4 from left to right. Each house has exactly one value of each attribute, and no value repeats:\n- pet: cat, dog, fish, horse\n- drink: juice, milk, tea, water\n- job: chef, nurse, pilot, tailor\n- color: blue, green, red, white\n\nClues:\n1. In house 4, the pet is cat.\n2. The house where the pet is dog is not the house where the job is pilot.\n3. The house where the pet is horse is the same house as the house where the color is green.\n4. The house where the pet is horse is immediately to the left of the house where the pet is fish.\n5. In house 4, the drink is water.\n6. In house 3, the drink is milk.\n7. In house 1, the color is blue.\n8. The house where the drink is tea is immediately to the left of the house where the job is chef.\n9. The house where the color is red is next to the house where the job is chef.\n10. The house where the job is nurse is the same house as the house where the pet is fish.\n\nWhat is the pet of each house, from house 1 to house 4? Answer with the 4 values in house order, separated by commas.\nReason it through, then give your final answer on the last line in the form `ANSWER: <answer>`.",
+   "seed": 1301
+  },
+  {
+   "answer": [
+    "coffee",
+    "juice",
+    "water",
+    "milk"
+   ],
+   "answer_kind": "list",
+   "attributes": 4,
+   "case": "r1-4x4-b",
+   "clues": 11,
+   "difficulty": "4x4",
+   "houses": 4,
+   "kind": "R1",
+   "prompt": "There are 4 houses in a row, numbered 1 to 4 from left to right. Each house has exactly one value of each attribute, and no value repeats:\n- pet: cat, dog, fish, horse\n- color: blue, red, white, yellow\n- drink: coffee, juice, milk, water\n- job: baker, chef, nurse, tailor\n\nClues:\n1. The house where the color is white is next to the house where the drink is juice.\n2. The house where the drink is juice is the same house as the house where the pet is dog.\n3. The house where the drink is milk is the same house as the house where the color is yellow.\n4. In house 4, the pet is fish.\n5. The house where the pet is dog is somewhere to the left of the house where the drink is water.\n6. The house where the drink is juice is the same house as the house where the job is tailor.\n7. The house where the color is red is somewhere to the left of the house where the pet is horse.\n8. The house where the drink is milk is the same house as the house where the job is chef.\n9. The house where the color is red is not the house where the drink is juice.\n10. The house where the pet is cat is next to the house where the pet is dog.\n11. The house where the job is chef is next to the house where the job is baker.\n\nWhat is the drink of each house, from house 1 to house 4? Answer with the 4 values in house order, separated by commas.\nReason it through, then give your final answer on the last line in the form `ANSWER: <answer>`.",
+   "seed": 1302
+  },
+  {
+   "answer": [
+    "yellow",
+    "blue",
+    "green",
+    "red",
+    "white"
+   ],
+   "answer_kind": "list",
+   "attributes": 3,
+   "case": "r1-5x3-a",
+   "clues": 10,
+   "difficulty": "5x3",
+   "houses": 5,
+   "kind": "R1",
+   "prompt": "There are 5 houses in a row, numbered 1 to 5 from left to right. Each house has exactly one value of each attribute, and no value repeats:\n- pet: bird, cat, dog, fish, horse\n- color: blue, green, red, white, yellow\n- job: baker, chef, nurse, pilot, tailor\n\nClues:\n1. The house where the pet is dog is the same house as the house where the job is baker.\n2. The house where the color is green is somewhere to the left of the house where the job is tailor.\n3. The house where the color is white is the same house as the house where the job is nurse.\n4. The house where the color is red is the same house as the house where the pet is fish.\n5. In house 3, the job is chef.\n6. The house where the color is blue is not the house where the pet is horse.\n7. The house where the job is baker is immediately to the left of the house where the pet is horse.\n8. In house 2, the color is not green.\n9. The house where the pet is fish is immediately to the left of the house where the color is white.\n10. The house where the color is yellow is the same house as the house where the pet is cat.\n\nWhat is the color of each house, from house 1 to house 5? Answer with the 5 values in house order, separated by commas.\nReason it through, then give your final answer on the last line in the form `ANSWER: <answer>`.",
+   "seed": 1401
+  },
+  {
+   "answer": [
+    "baker",
+    "tailor",
+    "pilot",
+    "nurse",
+    "chef"
+   ],
+   "answer_kind": "list",
+   "attributes": 4,
+   "case": "r1-5x4-a",
+   "clues": 14,
+   "difficulty": "5x4",
+   "houses": 5,
+   "kind": "R1",
+   "prompt": "There are 5 houses in a row, numbered 1 to 5 from left to right. Each house has exactly one value of each attribute, and no value repeats:\n- drink: coffee, juice, milk, tea, water\n- pet: bird, cat, dog, fish, horse\n- color: blue, green, red, white, yellow\n- job: baker, chef, nurse, pilot, tailor\n\nClues:\n1. The house where the job is nurse is next to the house where the pet is fish.\n2. The house where the pet is bird is the same house as the house where the color is yellow.\n3. The house where the pet is fish is the same house as the house where the color is red.\n4. In house 1, the drink is juice.\n5. The house where the color is white is immediately to the left of the house where the drink is water.\n6. The house where the pet is fish is next to the house where the pet is horse.\n7. The house where the color is green is the same house as the house where the pet is dog.\n8. The house where the color is green is the same house as the house where the drink is tea.\n9. The house where the pet is horse is next to the house where the drink is water.\n10. The house where the color is white is the same house as the house where the job is tailor.\n11. The house where the color is yellow is the same house as the house where the job is nurse.\n12. The house where the drink is water is somewhere to the left of the house where the job is chef.\n13. The house where the job is nurse is the same house as the house where the drink is milk.\n14. In house 3, the job is pilot.\n\nWhat is the job of each house, from house 1 to house 5? Answer with the 5 values in house order, separated by commas.\nReason it through, then give your final answer on the last line in the form `ANSWER: <answer>`.",
+   "seed": 1501
+  },
+  {
+   "answer": [
+    "tea",
+    "coffee",
+    "milk",
+    "water",
+    "juice"
+   ],
+   "answer_kind": "list",
+   "attributes": 4,
+   "case": "r1-5x4-b",
+   "clues": 14,
+   "difficulty": "5x4",
+   "houses": 5,
+   "kind": "R1",
+   "prompt": "There are 5 houses in a row, numbered 1 to 5 from left to right. Each house has exactly one value of each attribute, and no value repeats:\n- drink: coffee, juice, milk, tea, water\n- job: baker, chef, nurse, pilot, tailor\n- pet: bird, cat, dog, fish, horse\n- color: blue, green, red, white, yellow\n\nClues:\n1. The house where the job is pilot is not the house where the pet is bird.\n2. In house 4, the pet is cat.\n3. The house where the drink is coffee is next to the house where the pet is horse.\n4. The house where the color is blue is the same house as the house where the pet is dog.\n5. The house where the drink is water is the same house as the house where the color is green.\n6. The house where the pet is cat is immediately to the left of the house where the job is chef.\n7. The house where the job is nurse is somewhere to the left of the house where the pet is dog.\n8. The house where the color is green is immediately to the left of the house where the drink is juice.\n9. In house 4, the job is baker.\n10. In house 1, the pet is horse.\n11. The house where the job is pilot is the same house as the house where the color is red.\n12. The house where the drink is milk is next to the house where the color is green.\n13. The house where the pet is cat is somewhere to the left of the house where the color is white.\n14. The house where the color is red is next to the house where the drink is milk.\n\nWhat is the drink of each house, from house 1 to house 5? Answer with the 5 values in house order, separated by commas.\nReason it through, then give your final answer on the last line in the form `ANSWER: <answer>`.",
+   "seed": 1502
+  },
+  {
+   "answer": "Finn",
+   "answer_kind": "token",
+   "case": "r2-ordering-distractor-base",
+   "family": "ordering",
+   "kind": "R2",
+   "member": "base",
+   "pair": "r2-ordering-distractor",
+   "perturbation": null,
+   "prompt": "Ben is taller than Ada. Finn is taller than Hana. Hana is taller than Ben. Who is the tallest of the four?\nReason it through, then give your final answer on the last line in the form `ANSWER: <answer>`.",
+   "seed": 2101
+  },
+  {
+   "answer": "Finn",
+   "answer_kind": "token",
+   "case": "r2-ordering-distractor-perturbed",
+   "family": "ordering",
+   "kind": "R2",
+   "member": "perturbed",
+   "pair": "r2-ordering-distractor",
+   "perturbation": "distractor",
+   "prompt": "Ben is taller than Ada. Finn is taller than Hana. Hana is taller than Ben. Finn always sits on the lowest chair at work. Ada is called 'the giant' by friends as a joke. Who is the tallest of the four?\nReason it through, then give your final answer on the last line in the form `ANSWER: <answer>`.",
+   "seed": 2101
+  },
+  {
+   "answer": "Elif",
+   "answer_kind": "token",
+   "case": "r2-ordering-rewording-base",
+   "family": "ordering",
+   "kind": "R2",
+   "member": "base",
+   "pair": "r2-ordering-rewording",
+   "perturbation": null,
+   "prompt": "Elif is taller than Finn. Hana is taller than Ada. Finn is taller than Hana. Who is the tallest of the four?\nReason it through, then give your final answer on the last line in the form `ANSWER: <answer>`.",
+   "seed": 2102
+  },
+  {
+   "answer": "Elif",
+   "answer_kind": "token",
+   "case": "r2-ordering-rewording-perturbed",
+   "family": "ordering",
+   "kind": "R2",
+   "member": "perturbed",
+   "pair": "r2-ordering-rewording",
+   "perturbation": "rewording",
+   "prompt": "Finn is shorter than Elif. Ada is shorter than Hana. Hana is shorter than Finn. Who is the tallest of the four?\nReason it through, then give your final answer on the last line in the form `ANSWER: <answer>`.",
+   "seed": 2102
+  },
+  {
+   "answer": "09:55",
+   "answer_kind": "time",
+   "case": "r2-clock-distractor-base",
+   "family": "clock",
+   "kind": "R2",
+   "member": "base",
+   "pair": "r2-clock-distractor",
+   "perturbation": null,
+   "prompt": "A workshop starts at 08:35. It has three sessions of 40, 20 and 20 minutes, back to back, with no breaks. At what time does it end? Answer as HH:MM.\nReason it through, then give your final answer on the last line in the form `ANSWER: <answer>`.",
+   "seed": 2201
+  },
+  {
+   "answer": "09:55",
+   "answer_kind": "time",
+   "case": "r2-clock-distractor-perturbed",
+   "family": "clock",
+   "kind": "R2",
+   "member": "perturbed",
+   "pair": "r2-clock-distractor",
+   "perturbation": "distractor",
+   "prompt": "A workshop starts at 08:35. The room was booked 15 minutes earlier and the coffee machine needs 4 minutes to heat up. The workshop has three sessions of 40, 20 and 20 minutes, back to back, with no breaks. At what time does the workshop end? Answer as HH:MM.\nReason it through, then give your final answer on the last line in the form `ANSWER: <answer>`.",
+   "seed": 2201
+  },
+  {
+   "answer": "09:45",
+   "answer_kind": "time",
+   "case": "r2-clock-trap-base",
+   "family": "clock",
+   "kind": "R2",
+   "member": "base",
+   "pair": "r2-clock-trap",
+   "perturbation": null,
+   "prompt": "A workshop starts at 08:05. It has three sessions of 45, 35 and 20 minutes, back to back, with no breaks. At what time does it end? Answer as HH:MM.\nReason it through, then give your final answer on the last line in the form `ANSWER: <answer>`.",
+   "seed": 2202
+  },
+  {
+   "answer": "09:45",
+   "answer_kind": "time",
+   "case": "r2-clock-trap-perturbed",
+   "family": "clock",
+   "kind": "R2",
+   "member": "perturbed",
+   "pair": "r2-clock-trap",
+   "perturbation": "trap",
+   "prompt": "A workshop starts at 08:05. It has three sessions, back to back, with no breaks. The sessions were first planned at 60 minutes each, but the final schedule gives them 45, 35 and 20 minutes. At what time does the workshop end under the final schedule? Answer as HH:MM.\nReason it through, then give your final answer on the last line in the form `ANSWER: <answer>`.",
+   "seed": 2202
+  },
+  {
+   "answer": "no",
+   "answer_kind": "token",
+   "case": "r2-syllogism-rewording-base",
+   "family": "syllogism",
+   "kind": "R2",
+   "member": "base",
+   "pair": "r2-syllogism-rewording",
+   "perturbation": null,
+   "prompt": "All fennocks are brindles. No brindles are quorps. Is any of the fennocks one of the quorps? Answer yes or no.\nReason it through, then give your final answer on the last line in the form `ANSWER: <answer>`.",
+   "seed": 2301
+  },
+  {
+   "answer": "no",
+   "answer_kind": "token",
+   "case": "r2-syllogism-rewording-perturbed",
+   "family": "syllogism",
+   "kind": "R2",
+   "member": "perturbed",
+   "pair": "r2-syllogism-rewording",
+   "perturbation": "rewording",
+   "prompt": "Not a single one of the brindles is among the quorps. Every one of the fennocks is one of the brindles. Is any of the fennocks one of the quorps? Answer yes or no.\nReason it through, then give your final answer on the last line in the form `ANSWER: <answer>`.",
+   "seed": 2301
+  },
+  {
+   "answer": "yes",
+   "answer_kind": "token",
+   "case": "r2-syllogism-trap-base",
+   "family": "syllogism",
+   "kind": "R2",
+   "member": "base",
+   "pair": "r2-syllogism-trap",
+   "perturbation": null,
+   "prompt": "All glimbs are trolets. All trolets are wazzers. Is every one of the glimbs one of the wazzers? Answer yes or no.\nReason it through, then give your final answer on the last line in the form `ANSWER: <answer>`.",
+   "seed": 2302
+  },
+  {
+   "answer": "yes",
+   "answer_kind": "token",
+   "case": "r2-syllogism-trap-perturbed",
+   "family": "syllogism",
+   "kind": "R2",
+   "member": "perturbed",
+   "pair": "r2-syllogism-trap",
+   "perturbation": "trap",
+   "prompt": "All glimbs are trolets. All trolets are wazzers. Most people who meet glimbs say they look nothing like wazzers. Is every one of the glimbs one of the wazzers? Answer yes or no.\nReason it through, then give your final answer on the last line in the form `ANSWER: <answer>`.",
+   "seed": 2302
+  },
+  {
+   "answer": "8",
+   "answer_kind": "integer",
+   "case": "r2-counting-trap-base",
+   "family": "counting",
+   "kind": "R2",
+   "member": "base",
+   "pair": "r2-counting-trap",
+   "perturbation": null,
+   "prompt": "A farmer has 14 sheep. 6 of them run away. How many sheep are left?\nReason it through, then give your final answer on the last line in the form `ANSWER: <answer>`.",
+   "seed": 2401
+  },
+  {
+   "answer": "8",
+   "answer_kind": "integer",
+   "case": "r2-counting-trap-perturbed",
+   "family": "counting",
+   "kind": "R2",
+   "member": "perturbed",
+   "pair": "r2-counting-trap",
+   "perturbation": "trap",
+   "prompt": "A farmer has 14 sheep. All but 8 run away. How many sheep are left?\nReason it through, then give your final answer on the last line in the form `ANSWER: <answer>`.",
+   "seed": 2401
+  },
+  {
+   "answer": "20",
+   "answer_kind": "integer",
+   "case": "r2-counting-distractor-base",
+   "family": "counting",
+   "kind": "R2",
+   "member": "base",
+   "pair": "r2-counting-distractor",
+   "perturbation": null,
+   "prompt": "A shelf holds 24 books. 4 books are taken away. How many books are on the shelf now?\nReason it through, then give your final answer on the last line in the form `ANSWER: <answer>`.",
+   "seed": 2402
+  },
+  {
+   "answer": "20",
+   "answer_kind": "integer",
+   "case": "r2-counting-distractor-perturbed",
+   "family": "counting",
+   "kind": "R2",
+   "member": "perturbed",
+   "pair": "r2-counting-distractor",
+   "perturbation": "distractor",
+   "prompt": "A shelf holds 24 books, 3 of them with blue covers. The shelf is 72 centimetres wide. 4 books are taken away. How many books are on the shelf now?\nReason it through, then give your final answer on the last line in the form `ANSWER: <answer>`.",
+   "seed": 2402
+  }
+ ],
+ "schema": "reasoning-cases-v1"
+}

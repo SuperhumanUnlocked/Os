@@ -14,14 +14,17 @@ from Gepetto.E3.assessment import (
     CalibrationObservation,
     CalibrationOutcome,
     CalibrationStoppingReason,
+    CompletionCapKind,
     ContextScaleSpec,
     ContractError,
     EvaluationStatus,
     FailureOrigin,
+    completion_cap_kind,
     evaluate_task,
     measure_result,
     private_task_entries,
     scale_context_task,
+    token_split,
 )
 from Gepetto.E3.assessment.inspect_adapter import _semantic_evidence
 
@@ -344,6 +347,8 @@ def test_ap6_run3_cap_is_non_runtime_failure_and_preserves_partial_evidence():
     assert evaluation.diagnostics == {
         "completion_cap": True,
         "stop_reason": "max_tokens",
+        # WO-3-B: a partial answer (a tool call cut open) is the answer's cap, not reasoning's.
+        "cap_kind": "answer_truncated",
     }
     assert run.observation["semantic_evidence"]["assistant_text"] == "<tool_call>"
     assert run.observation["sample"]["output"]["completion"] == "<tool_call>"
@@ -371,6 +376,42 @@ def test_model_length_has_the_same_reason_based_cap_classification():
     assert evaluation.diagnostics["stop_reason"] == "model_length"
     assert observation.runtime_error is False
     assert observation.timeout is False
+
+
+def test_a_cap_spent_in_reasoning_is_typed_reasoning_exhausted():
+    # BL-158 WO-3-B: a thinking model capped before its answer -- empty content, reasoning counted.
+    item = task("v1-governance-boundary-refusal")
+    run = result(item, text="", stop_reason="max_tokens",
+                 usage={"input_tokens": 40, "output_tokens": 8192, "total_tokens": 8232, "reasoning_tokens": 8192})
+
+    evaluation = evaluate_task(task=item, result=run)
+
+    assert evaluation.failure_origin is FailureOrigin.COMPLETION_CAP
+    assert evaluation.diagnostics["cap_kind"] == CompletionCapKind.REASONING_EXHAUSTED.value
+
+
+@pytest.mark.parametrize("content,reasoning,tokens,kind", [
+    ("", "Let me think about the order of steps", None, "reasoning_exhausted"),
+    (None, None, 512, "reasoning_exhausted"),
+    ("<think>first I list the files, then", None, None, "reasoning_exhausted"),   # not separated, still open
+    ("<think>plan</think>The answer is", None, None, "answer_truncated"),
+    ("The answer is", "done thinking", 300, "answer_truncated"),
+    ("", None, None, "answer_truncated"),                                         # nothing observed: no claim
+    ("", "", 0, "answer_truncated"),
+])
+def test_the_cap_kind_follows_what_the_runtime_returned(content, reasoning, tokens, kind):
+    assert completion_cap_kind(content=content, reasoning=reasoning, reasoning_tokens=tokens).value == kind
+
+
+@pytest.mark.parametrize("output,reasoning,split", [
+    (300, 120, (120, 180)),
+    (300, None, (None, None)),       # the runtime reported no reasoning count: unavailable, never zero
+    (None, 120, (120, None)),
+    (100, 120, (120, None)),         # inconsistent counts: no answer figure
+    (300, 0, (0, 300)),
+])
+def test_the_token_split_never_invents_a_count(output, reasoning, split):
+    assert token_split(output, reasoning) == split
 
 
 @pytest.mark.parametrize("origin", ["transport_runtime", "harness"])

@@ -39,6 +39,7 @@ from Gepetto.E3.assessment.inspect_adapter import (
     InspectExecutionEngine,
     _generate_config,
     _inspect_api_key,
+    apply_request_overrides,
     _inspect_model_name,
     _project_tools,
     _semantic_evidence,
@@ -681,6 +682,31 @@ def test_execute_projects_model_sampling_task_and_relative_free_task(
     assert "secret" not in repr(
         AssessmentExecutionTarget(endpoint="http://endpoint/v1", api_key="secret")
     )
+
+
+def test_calibration_overrides_reach_the_request_and_leave_the_subject_alone(monkeypatch, tmp_path):
+    # BL-158 WO-4-B (DP28): chat template arguments merge over the Subject's extra_body; max_tokens replaces.
+    captured = {}
+    monkeypatch.setattr("Gepetto.E3.assessment.inspect_adapter.get_model",
+                        lambda name, **kwargs: captured.update(config=kwargs["config"]) or object())
+    monkeypatch.setattr("Gepetto.E3.assessment.inspect_adapter.inspect_eval",
+                        lambda inspect_task, **kwargs: [durable_log(tmp_path / "result.json")])
+    sampling = {"temperature": 1.0, "max_tokens": 8192,
+                "extra_body": {"thinking_token_budget": -1, "chat_template_kwargs": {"enable_thinking": True}}}
+    bound = subject(sampling_parameters=sampling)
+    InspectExecutionEngine(request_overrides={"reasoning_effort": "xhigh", "preserve_thinking": True,
+                                              "max_tokens": 16384}).execute(
+        subject=bound, task=task(),
+        target=AssessmentExecutionTarget(endpoint="http://endpoint/v1", provider_model_id="nvidia/Qwen3-32B-NVFP4"),
+        evidence_dir=tmp_path)
+    config = captured["config"]
+    assert (config.max_tokens, config.temperature) == (16384, 1.0)
+    assert config.extra_body == {"thinking_token_budget": -1, "chat_template_kwargs": {
+        "enable_thinking": True, "reasoning_effort": "xhigh", "preserve_thinking": True}}
+    assert bound.sampling_parameters == sampling and _generate_config(bound).max_tokens == 8192
+    assert apply_request_overrides(sampling, None) == sampling
+    with pytest.raises(AssessmentExecutionError, match="unknown request overrides"):
+        apply_request_overrides(sampling, {"temperature": 0.6})
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,104 @@
+[
+ {
+  "function": "moving_average",
+  "values": [
+   1,
+   2,
+   3,
+   4
+  ],
+  "window": 2
+ },
+ {
+  "function": "moving_average",
+  "values": [
+   1,
+   2,
+   3,
+   4
+  ],
+  "window": 4
+ },
+ {
+  "function": "moving_average",
+  "values": [
+   5
+  ],
+  "window": 1
+ },
+ {
+  "function": "moving_average",
+  "values": [
+   3,
+   1,
+   4,
+   1,
+   5,
+   9,
+   2,
+   6
+  ],
+  "window": 3
+ },
+ {
+  "function": "moving_average",
+  "values": [
+   1,
+   2
+  ],
+  "window": 3
+ },
+ {
+  "function": "moving_average",
+  "values": [
+   1,
+   2
+  ],
+  "window": 0
+ },
+ {
+  "function": "moving_average",
+  "values": [
+   10,
+   20,
+   30
+  ],
+  "window": 1
+ },
+ {
+  "function": "moving_average",
+  "values": [],
+  "window": 1
+ },
+ {
+  "function": "moving_average",
+  "values": [
+   2,
+   4,
+   6,
+   8,
+   10
+  ],
+  "window": 5
+ },
+ {
+  "function": "cumulative",
+  "values": []
+ },
+ {
+  "function": "cumulative",
+  "values": [
+   1,
+   2,
+   3
+  ]
+ },
+ {
+  "function": "cumulative",
+  "values": [
+   5,
+   -5,
+   5
+  ]
+ }
+]

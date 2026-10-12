@@ -41,10 +41,21 @@ the HF-cache mount), or EC refuses before any write.
 file, both against the target Registry and the named governance database. The
 Assessment store then records `ruling_identity`, `runtime_profile_id`, the
 resulting `profile_revision` and the action. UNCHANGED writes and records
-nothing.
+nothing. Before EC writes, the store is asked with the same rule
+(`assessment_db.check_handoff`): a recorded handoff with the same ruling,
+profile, planned revision and action but another `handed_off_at` refuses with
+`HandoffConflict`, and EC is never called (F158-12).
 
 The Registry and governance paths are always explicit. There is no default, so
 no caller reaches a productive database by omission.
+
+**Calibration overrides (BL-158 WO-4-B, DP28).** A ruling whose run carries the
+marker `CALIBRATION_OVERRIDE` (`assessment_db.read_run_markers`) is refused
+(`calibration_override`) before EC is asked, plan or `--apply` alike.
+
+**Integration notes (BL-158 WO-2-G).** The result carries the ruled run's
+integration notes (`assessment_db.integration_notes`). They warn and never
+refuse: the handoff proceeds and the CLI prints each note on stderr.
 """
 from __future__ import annotations
 
@@ -64,6 +75,7 @@ from typing import Any, Mapping
 from . import assessment_db
 from .contracts import canonical_json
 from .method_v2_summary import (
+    NOTE_COLUMNS,
     PLACEMENT_KEYS,
     PROJECTED_COLUMNS,
     QUALIFICATION_COLUMNS,
@@ -99,6 +111,10 @@ class HandoffFailure(StrEnum):
     PLACEMENT_INCOMPLETE = "placement_incomplete"
     DISPLAY_NAME_COLLISION = "display_name_collision"
     EC_REFUSED = "ec_refused"
+    #: BL-158 WO-4-B (DP28): the ruled run ran with calibration overrides.
+    CALIBRATION_OVERRIDE = "calibration_override"
+    #: BL-158 WO-7-B (DP58): the ruled benchmark is no longer CURRENT / QUALIFIED / of this revision.
+    BENCHMARK_NOT_CURRENT = "benchmark_not_current"
 
 
 class HandoffError(RuntimeError):
@@ -113,20 +129,25 @@ class HandoffError(RuntimeError):
 class HandoffResult:
     action: HandoffAction
     ruling_identity: str
-    run_identity: str
+    run_identity: str | None
     runtime_profile_id: str
     profile_revision: str
     applied: bool
     recorded: assessment_db.RecordOutcome | None = None
     differing_columns: tuple[str, ...] = ()
+    integration_notes: tuple[assessment_db.IntegrationNote, ...] = ()
+    #: WO-7-B: set for a benchmark-bound ruling (`run_identity` is then None).
+    benchmark_identity: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "action": self.action.value, "ruling_identity": self.ruling_identity,
-            "run_identity": self.run_identity, "runtime_profile_id": self.runtime_profile_id,
+            "run_identity": self.run_identity, "benchmark_identity": self.benchmark_identity,
+            "runtime_profile_id": self.runtime_profile_id,
             "profile_revision": self.profile_revision, "applied": self.applied,
             "recorded": None if self.recorded is None else self.recorded.value,
             "differing_columns": list(self.differing_columns),
+            "integration_notes": [note.to_dict() for note in self.integration_notes],
         }
 
 
@@ -200,7 +221,8 @@ def update_payload(payload: Mapping[str, Any], existing: Mapping[str, Any]) -> d
     """
     update = {column: payload.get(column) for column in OWNED_COLUMNS}
     update["cli_flags"] = merged_cli_flags(existing.get("cli_flags"), payload.get("cli_flags"))
-    update.update({column: payload[column] for column in PLACEMENT_KEYS | QUALIFICATION_COLUMNS
+    # WO-7-B: the sampling note likewise (stated only when the projection accepted server defaults).
+    update.update({column: payload[column] for column in PLACEMENT_KEYS | QUALIFICATION_COLUMNS | NOTE_COLUMNS
                    if column in payload})
     return update
 
@@ -228,6 +250,8 @@ class HandoffPlan:
     differing_columns: tuple[str, ...]
     #: What `--apply` hands EC: the projection (CREATE) or the merged update (UPDATE).
     request: Mapping[str, Any]
+    #: The ruled run's integration notes (WO-2-G): a warning, never a refusal.
+    integration_notes: tuple[assessment_db.IntegrationNote, ...] = ()
 
 
 def _require(path: str | Path, kind: HandoffFailure, what: str) -> Path:
@@ -292,6 +316,39 @@ def plan_projection(
     return action, revision, differing, request
 
 
+def _refuse_override(store: Path, run_identity: str) -> None:
+    if assessment_db.CALIBRATION_OVERRIDE in (assessment_db.read_run_markers(store, run_identity) or ()):
+        raise HandoffError(HandoffFailure.CALIBRATION_OVERRIDE,
+                           f"run {run_identity} carries {assessment_db.CALIBRATION_OVERRIDE}; "
+                           "it is never handoff truth")
+
+
+def _benchmark_projection(store: Path, benchmark_identity: str, placement: Mapping[str, Any],
+                          method_revision: str | None):
+    """WO-7-B (DP58): a benchmark ruling projects the benchmark's Subject with its qualification, only
+    while the benchmark is still CURRENT / QUALIFIED / of this revision, and only if no run backing it
+    carried calibration overrides (a derivation never admits one; checked anyway)."""
+    from .method_v2_summary import project_benchmark
+
+    if method_revision is None:
+        raise HandoffError(HandoffFailure.BENCHMARK_NOT_CURRENT,
+                           "a benchmark ruling is handed off against the caller's current method revision")
+    row = next((item for item in assessment_db.list_benchmarks(store)
+                if item["benchmark_identity"] == benchmark_identity), None)
+    refusal = assessment_db.benchmark_ruling_refusal(row, method_revision=method_revision)
+    if refusal is not None:
+        raise HandoffError(HandoffFailure.BENCHMARK_NOT_CURRENT, f"benchmark {benchmark_identity}: {refusal}")
+    payload = assessment_db.read_benchmark(store, benchmark_identity)
+    for run_identity in sorted({source["run_identity"] for source in payload.get("sources") or ()
+                                if source.get("run_identity")}):
+        _refuse_override(store, run_identity)
+    try:
+        projected = project_benchmark(store, benchmark_identity, placement)
+    except ProjectionError as error:
+        raise HandoffError(HandoffFailure.PROJECTION_REFUSED, str(error)) from error
+    return projected, assessment_db.integration_notes(row["role_suitability_class"])
+
+
 def plan_handoff(
     db_path: str | Path,
     ruling_identity: str,
@@ -300,6 +357,7 @@ def plan_handoff(
     registry: str | Path,
     governance: str | Path,
     python: str = sys.executable,
+    method_revision: str | None = None,
 ) -> HandoffPlan:
     """Decide CREATE / UPDATE / UNCHANGED with EC's own checks. Opens no live database."""
     with tempfile.TemporaryDirectory(prefix="gepetto-handoff-store-") as scratch:
@@ -307,13 +365,19 @@ def plan_handoff(
         ruling = assessment_db.read_ruling(store, ruling_identity)
         if ruling is None:
             raise HandoffError(HandoffFailure.NO_RULING, f"no recorded ruling {ruling_identity!r}")
-        try:
-            payload = project_recorded_run(store, ruling["run_identity"], placement)
-        except ProjectionError as error:
-            raise HandoffError(HandoffFailure.PROJECTION_REFUSED, str(error)) from error
+        if ruling["benchmark_identity"] is not None:
+            payload, notes = _benchmark_projection(store, ruling["benchmark_identity"], placement, method_revision)
+        else:
+            # WO-4-B (DP28): a run with calibration overrides is never handoff truth, whatever was ruled.
+            _refuse_override(store, ruling["run_identity"])
+            try:
+                payload = project_recorded_run(store, ruling["run_identity"], placement)
+            except ProjectionError as error:
+                raise HandoffError(HandoffFailure.PROJECTION_REFUSED, str(error)) from error
+            notes = assessment_db.read_integration_notes(store, ruling["run_identity"]) or ()
     action, revision, differing, request = plan_projection(
         payload, registry=registry, governance=governance, python=python)
-    return HandoffPlan(ruling, payload, action, revision, differing, request)
+    return HandoffPlan(ruling, payload, action, revision, differing, request, notes)
 
 
 def handoff(
@@ -326,20 +390,27 @@ def handoff(
     apply: bool = False,
     now: str | None = None,
     python: str = sys.executable,
+    method_revision: str | None = None,
 ) -> HandoffResult:
-    """Plan, and with `apply` carry out, one ruling's handoff to EC."""
+    """Plan, and with `apply` carry out, one ruling's handoff to EC. `method_revision` (the
+    caller's current one) is required for a benchmark-bound ruling (WO-7-B)."""
     plan = plan_handoff(db_path, ruling_identity, placement, registry=registry, governance=governance,
-                        python=python)
+                        python=python, method_revision=method_revision)
     result = dict(action=plan.action, ruling_identity=ruling_identity,
-                  run_identity=plan.ruling["run_identity"],
+                  run_identity=plan.ruling["run_identity"], benchmark_identity=plan.ruling["benchmark_identity"],
                   runtime_profile_id=plan.payload["runtime_profile_id"],
-                  profile_revision=plan.profile_revision, differing_columns=plan.differing_columns)
+                  profile_revision=plan.profile_revision, differing_columns=plan.differing_columns,
+                  integration_notes=plan.integration_notes)
     if not apply or plan.action is HandoffAction.UNCHANGED:
         return HandoffResult(**result, applied=False)
     # Refuse before EC writes, not after: a write the store then cannot record is untraced.
     current = assessment_db.status(db_path)
     if not current.ok:
         raise assessment_db.AssessmentStoreError(f"assessment store {current.db_path} is not usable")
+    stamp = now or datetime.now(timezone.utc).isoformat()
+    assessment_db.check_handoff(
+        db_path, ruling_identity=ruling_identity, runtime_profile_id=plan.payload["runtime_profile_id"],
+        profile_revision=plan.profile_revision, action=plan.action.value, handed_off_at=stamp)
     registry, governance = Path(registry), Path(governance)
     with tempfile.TemporaryDirectory(prefix="gepetto-handoff-") as scratch:
         directory = Path(scratch)
@@ -355,6 +426,5 @@ def handoff(
     revision = ec_profile_revision(row)
     recorded = assessment_db.record_handoff(
         db_path, ruling_identity=ruling_identity, runtime_profile_id=row["runtime_profile_id"],
-        profile_revision=revision, action=plan.action.value,
-        handed_off_at=now or datetime.now(timezone.utc).isoformat())
+        profile_revision=revision, action=plan.action.value, handed_off_at=stamp)
     return HandoffResult(**(result | {"profile_revision": revision}), applied=True, recorded=recorded)

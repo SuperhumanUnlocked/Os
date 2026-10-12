@@ -6,6 +6,7 @@ refused by EC itself before anything is written.
 """
 import json
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -141,6 +142,12 @@ def test_a_recorded_run_is_projected_from_the_store(tmp_path):
         projection.project_ec_intake(subject(), PLACEMENT, role_qualification=recorded.role_qualification)
     with pytest.raises(db.AssessmentStoreError, match="no recorded run"):
         projection.project_recorded_run(store, "method-v2-absent", PLACEMENT)
+    # BL-158 AP-1: an INCOMPLETE run with a suitability class projects worker_capable false.
+    incomplete = run(provenance_snapshot.capture_instrument_snapshot(), subject=subject(),
+                     run_identity="method-v2-0002", role_qualification="INCOMPLETE",
+                     role_suitability_class="AUTONOMOUS_WORKER")
+    db.record_run(store, incomplete)
+    assert projection.project_recorded_run(store, incomplete.run_identity, PLACEMENT)["worker_capable"] is False
 
 
 # --- classified refusals ------------------------------------------------------------
@@ -239,15 +246,31 @@ def test_an_image_tag_that_cannot_be_composed_is_refused(identity, tag):
         ("placement.image_tag", RefusalCause.IMAGE_TAG_NOT_COMPOSABLE)}
 
 
-@pytest.mark.parametrize("role,badge", [("QUALIFIED", True), ("NOT_QUALIFIED", False), (None, None)])
+@pytest.mark.parametrize("role,badge", [("QUALIFIED", True), ("NOT_QUALIFIED", False), ("INCOMPLETE", False),
+                                        (None, None)])
 def test_the_worker_badge_is_the_runs_qualification(role, badge):
     """PL 2026-10-06: `worker_capable` is derived from the run, never typed;
-    NOT_QUALIFIED never sets it; without a run (pure projection) it is not stated."""
+    NOT_QUALIFIED and INCOMPLETE (BL-158 AP-1) never set it; without a run
+    (pure projection) it is not stated."""
     payload = projection.project_ec_intake(subject(), PLACEMENT, role_qualification=role)
     assert payload.get("worker_capable") is badge
     assert projection.QUALIFICATION_COLUMNS == {"worker_capable"}
     with pytest.raises(ContractError):
         projection.project_ec_intake(subject(), PLACEMENT, role_qualification="WORKER")
+
+
+@pytest.mark.parametrize("suitability", sorted(db.ROLE_SUITABILITY_CLASSES))
+@pytest.mark.parametrize("role", ["QUALIFIED", "INCOMPLETE"])
+def test_the_suitability_class_passes_through_unchanged(suitability, role):
+    """BL-158 AP-1: EC has no suitability column. The class is checked and changes
+    no projected value -- `worker_capable` stays the run's role verdict."""
+    plain = projection.project_ec_intake(subject(), PLACEMENT, role_qualification=role)
+    assert projection.project_ec_intake(subject(), PLACEMENT, role_qualification=role,
+                                        role_suitability_class=suitability) == plain
+    assert "role_suitability_class" not in plain
+    with pytest.raises(ContractError, match="role_suitability_class"):
+        projection.project_ec_intake(subject(), PLACEMENT, role_qualification=role,
+                                     role_suitability_class="WORKER")
 
 
 @pytest.mark.parametrize("suffix", ["", "two words", "x" * 33, 3])
@@ -302,8 +325,69 @@ def test_a_known_structured_flag_is_projected_as_canonical_json():
     compilation = {"mode": 0, "cudagraph_mode": "FULL_DECODE_ONLY", "cudagraph_capture_sizes": [4]}
     payload = projection.project_ec_intake(subject(launch={"compilation_config": compilation}), PLACEMENT)
     assert json.loads(payload["cli_flags"]["runtime"]["compilation_config"]) == compilation
-    assert projection.STRUCTURED_LAUNCH_PARAMETERS == {"compilation_config", "limit_mm_per_prompt",
-                                                       "speculative_config"}
+    assert projection.STRUCTURED_LAUNCH_PARAMETERS == {"compilation_config", "default_chat_template_kwargs",
+                                                       "limit_mm_per_prompt", "speculative_config"}   # WO-7-B
+
+
+# --- BL-158 AP-7 WO-7-B (DP59): the Qwen3.8 nvidia-32k Subject has a lossless EC form ----------
+
+NVIDIA = {"model_artifact": "nvidia/Qwen3.8-27B-NVFP4", "model_revision": "482ca0f3832238542f8f5295dde86b5f22711d80"}
+KWARGS = {"reasoning_effort": "medium", "preserve_thinking": False}
+
+
+def test_default_chat_template_kwargs_reach_the_serve_line_after_the_parsers():
+    payload = projection.project_ec_intake(subject(launch={"default_chat_template_kwargs": KWARGS}), PLACEMENT)
+    flag = payload["cli_flags"]["runtime"]["default_chat_template_kwargs"]
+    assert flag == '{"preserve_thinking":false,"reasoning_effort":"medium"}'
+    plan = plan_intake(payload, created_via="assessment", now=NOW)
+    assert plan.ok, plan.refusals
+    script = _script(payload)
+    line = "--default-chat-template-kwargs '{\"preserve_thinking\":false,\"reasoning_effort\":\"medium\"}'"
+    assert line in script and script.index("--reasoning-parser qwen3") < script.index(line)
+
+
+def test_modelopt_mixed_is_a_canonical_token_without_a_flag():
+    payload = projection.project_ec_intake(subject(quantization="modelopt_mixed"), PLACEMENT)
+    assert payload["quantization"] == "modelopt_mixed" and "--quantization" not in _script(payload)
+
+
+@pytest.mark.parametrize("changes,sampling", [
+    (NVIDIA, {"top_p": 0.95, "top_k": 20, "extra_body": {"thinking_token_budget": -1}}),   # generation_config
+    ({}, {"top_p": 1.0, "top_k": 0}),                                                        # vLLM's own defaults
+    (NVIDIA, {"extra_body": {"thinking_token_budget": -1}}),
+])
+def test_sampling_at_the_servers_default_is_accepted_and_noted(changes, sampling):
+    payload = projection.project_ec_intake(
+        subject(**changes, sampling_parameters={"temperature": 1.0, "max_tokens": 32768} | sampling), PLACEMENT)
+    assert payload["notes"] == projection.SAMPLING_NOTE == "sampling_note = defaults; per-role knobs -> BL-127 (F158-53)"
+    assert (payload["default_temperature"], payload["default_max_tokens"]) == (1.0, 32768)
+    plan = plan_intake(payload, created_via="assessment", now=NOW)
+    assert plan.ok, plan.refusals
+
+
+@pytest.mark.parametrize("changes,sampling,field", [
+    (NVIDIA, {"top_p": 0.9}, "top_p"),                                     # not the checkpoint's 0.95
+    ({}, {"top_k": 20}, "top_k"),                                          # 20 is no default of this checkpoint
+    (NVIDIA | {"launch": {"generation_config": "vllm"}}, {"top_p": 0.95}, "top_p"),   # checkpoint defaults off
+    (NVIDIA, {"extra_body": {"thinking_token_budget": 8192}}, "extra_body"),
+    (NVIDIA, {"extra_body": {"thinking_token_budget": -1, "chat_template_kwargs": {}}}, "extra_body"),
+])
+def test_sampling_off_the_servers_default_stays_refused(changes, sampling, field):
+    value = subject(**changes, sampling_parameters={"temperature": 1.0, "max_tokens": 32768} | sampling)
+    assert refused(value) == {(f"sampling_parameters.{field}", RefusalCause.UNSUPPORTED_SAMPLING)}
+
+
+def test_without_a_default_key_no_note_is_written():
+    assert "notes" not in projection.project_ec_intake(subject(), PLACEMENT)
+
+
+def _script(payload):
+    """The generated start script of one projected payload (EC's intake + generator, dry run, in memory)."""
+    plan = plan_intake(payload, created_via="assessment", now=NOW)
+    assert plan.ok, plan.refusals
+    release = generate_client_release([plan.candidate], Path("."), client_id="internal_2", dry_run=True)
+    assert not release.refusals
+    return next(item.content for item in release.files if item.path == "vllm_qwen38_start.sh")
 
 
 MOUNT = {"mounts": {"hf_cache": "/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface"}}

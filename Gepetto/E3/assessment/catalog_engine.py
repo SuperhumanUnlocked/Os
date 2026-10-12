@@ -1221,7 +1221,10 @@ class CatalogExecutionEngine:
         *,
         max_connections: int = QUALITY_MAX_CONNECTIONS,
         generation_timeout_seconds: int = QUALITY_GENERATION_TIMEOUT_SECONDS,
+        request_overrides: Mapping[str, Any] | None = None,
     ) -> None:
+        #: One CALIBRATION run's request overrides (BL-158 WO-4-B, DP28); None: the Subject's sampling.
+        self._request_overrides = dict(request_overrides) if request_overrides else None
         indexed: dict[str, CatalogTaskSpec] = {}
         for spec in specs:
             if not isinstance(spec, CatalogTaskSpec):
@@ -1411,7 +1414,7 @@ class CatalogExecutionEngine:
         generation_seconds = self._generation_timeout_seconds
         if deadline is not None:
             generation_seconds = min(generation_seconds, deadline.remaining_seconds())
-        config = _generate_config(subject).merge(
+        config = _generate_config(subject, self._request_overrides).merge(
             GenerateConfig(
                 seed=spec.seed,
                 max_connections=self._max_connections,

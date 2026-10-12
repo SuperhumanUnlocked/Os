@@ -150,6 +150,7 @@ class TestQuantizationTokens:
         ("modelopt_fp4", "modelopt_fp4"),
         ("FP8_checkpoint", "fp8_checkpoint"),
         ("compressed_tensors_NVFP4", "compressed_tensors_nvfp4"),
+        ("modelopt_mixed", "modelopt_mixed"),                  # BL-158 WO-7-B
     ])
     def test_every_manifest_token_maps(self, raw, canonical):
         assert canonical_quantization(raw) == canonical

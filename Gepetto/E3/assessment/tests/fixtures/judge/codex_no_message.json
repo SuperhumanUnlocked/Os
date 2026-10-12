@@ -1,0 +1,12 @@
+{
+  "judge": {
+    "returncode": 0,
+    "stderr": "",
+    "stdout": "{\"type\": \"thread.started\", \"thread_id\": \"00000000-0000-4000-8000-000000000000\"}\n{\"type\": \"turn.started\"}\n{\"type\": \"turn.completed\", \"usage\": {\"input_tokens\": 400, \"output_tokens\": 60}}\n"
+  },
+  "version": {
+    "returncode": 0,
+    "stderr": "",
+    "stdout": "codex-cli 0.160.1\n"
+  }
+}

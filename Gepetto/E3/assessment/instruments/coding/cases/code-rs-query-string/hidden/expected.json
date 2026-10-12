@@ -1,0 +1,29 @@
+[
+ {
+  "value": "a=1&b=x%20y"
+ },
+ {
+  "value": "tag=a&tag=b"
+ },
+ {
+  "value": "flag=true&off=false"
+ },
+ {
+  "value": "q=a%26b%3Dc%2Fd&%C3%BC=%C3%B6"
+ },
+ {
+  "value": "tags=x&tags=y%20z"
+ },
+ {
+  "value": "t=3&t=1"
+ },
+ {
+  "value": "l=true&l=false"
+ },
+ {
+  "value": ""
+ },
+ {
+  "value": "a=2&z=1"
+ }
+]

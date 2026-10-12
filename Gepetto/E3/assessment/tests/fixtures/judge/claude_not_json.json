@@ -1,0 +1,12 @@
+{
+  "judge": {
+    "returncode": 0,
+    "stderr": "",
+    "stdout": "Sure. The verdict is SUPPORTED.\n"
+  },
+  "version": {
+    "returncode": 0,
+    "stderr": "",
+    "stdout": "2.1.292 (Claude Code)\n"
+  }
+}

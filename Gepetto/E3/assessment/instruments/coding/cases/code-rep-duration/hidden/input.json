@@ -1,0 +1,82 @@
+[
+ {
+  "function": "parse",
+  "argument": "1h30m"
+ },
+ {
+  "function": "parse",
+  "argument": "45s"
+ },
+ {
+  "function": "parse",
+  "argument": "2h5s"
+ },
+ {
+  "function": "parse",
+  "argument": "2m"
+ },
+ {
+  "function": "parse",
+  "argument": "1h1m1s"
+ },
+ {
+  "function": "parse",
+  "argument": "0s"
+ },
+ {
+  "function": "parse",
+  "argument": "90m"
+ },
+ {
+  "function": "parse",
+  "argument": ""
+ },
+ {
+  "function": "parse",
+  "argument": "10"
+ },
+ {
+  "function": "parse",
+  "argument": "1m1h"
+ },
+ {
+  "function": "parse",
+  "argument": "1h1h"
+ },
+ {
+  "function": "parse",
+  "argument": "h"
+ },
+ {
+  "function": "parse",
+  "argument": "1d"
+ },
+ {
+  "function": "format",
+  "argument": 0
+ },
+ {
+  "function": "format",
+  "argument": 59
+ },
+ {
+  "function": "format",
+  "argument": 60
+ },
+ {
+  "function": "format",
+  "argument": 3600
+ },
+ {
+  "function": "format",
+  "argument": 5400
+ },
+ {
+  "function": "format",
+  "argument": 3661
+ },
+ {
+  "function": "format",
+  "argument": -1
+ }
+]

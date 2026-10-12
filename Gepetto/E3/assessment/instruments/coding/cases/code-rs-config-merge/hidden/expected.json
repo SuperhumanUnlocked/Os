@@ -1,0 +1,98 @@
+[
+ {
+  "value": {
+   "result": {
+    "a": {
+     "x": 1,
+     "y": 3
+    }
+   },
+   "arguments_unchanged": true
+  }
+ },
+ {
+  "value": {
+   "result": {
+    "l": [
+     3,
+     null
+    ]
+   },
+   "arguments_unchanged": true
+  }
+ },
+ {
+  "value": {
+   "result": {
+    "b": 2
+   },
+   "arguments_unchanged": true
+  }
+ },
+ {
+  "value": {
+   "result": {
+    "a": 1
+   },
+   "arguments_unchanged": true
+  }
+ },
+ {
+  "value": {
+   "result": {
+    "a": {
+     "b": {
+      "d": 2
+     }
+    }
+   },
+   "arguments_unchanged": true
+  }
+ },
+ {
+  "value": {
+   "result": {
+    "a": 5
+   },
+   "arguments_unchanged": true
+  }
+ },
+ {
+  "value": {
+   "result": {
+    "a": {
+     "x": 1
+    }
+   },
+   "arguments_unchanged": true
+  }
+ },
+ {
+  "value": {
+   "result": {
+    "n": {
+     "deep": [
+      1,
+      {
+       "k": "v"
+      }
+     ]
+    }
+   },
+   "arguments_unchanged": true
+  }
+ },
+ {
+  "value": {
+   "result": {
+    "keep": {
+     "inner": [
+      1
+     ],
+     "more": true
+    }
+   },
+   "arguments_unchanged": true
+  }
+ }
+]

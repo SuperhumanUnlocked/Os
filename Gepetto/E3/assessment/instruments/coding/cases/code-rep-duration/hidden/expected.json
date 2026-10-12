@@ -1,0 +1,62 @@
+[
+ {
+  "value": 5400
+ },
+ {
+  "value": 45
+ },
+ {
+  "value": 7205
+ },
+ {
+  "value": 120
+ },
+ {
+  "value": 3661
+ },
+ {
+  "value": 0
+ },
+ {
+  "value": 5400
+ },
+ {
+  "error": "ValueError"
+ },
+ {
+  "error": "ValueError"
+ },
+ {
+  "error": "ValueError"
+ },
+ {
+  "error": "ValueError"
+ },
+ {
+  "error": "ValueError"
+ },
+ {
+  "error": "ValueError"
+ },
+ {
+  "value": "0s"
+ },
+ {
+  "value": "59s"
+ },
+ {
+  "value": "1m"
+ },
+ {
+  "value": "1h"
+ },
+ {
+  "value": "1h30m"
+ },
+ {
+  "value": "1h1m1s"
+ },
+ {
+  "error": "ValueError"
+ }
+]

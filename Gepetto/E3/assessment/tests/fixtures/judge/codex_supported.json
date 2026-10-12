@@ -1,0 +1,12 @@
+{
+  "judge": {
+    "returncode": 0,
+    "stderr": "",
+    "stdout": "{\"type\": \"thread.started\", \"thread_id\": \"00000000-0000-4000-8000-000000000000\"}\n{\"type\": \"turn.started\"}\n{\"type\": \"item.completed\", \"item\": {\"id\": \"item_0\", \"type\": \"agent_message\", \"text\": \"{\\\"verdict\\\": \\\"SUPPORTED\\\", \\\"confidence\\\": 0.9, \\\"rationale\\\": \\\"The log shows the claimed exit code.\\\", \\\"evidence_refs\\\": [\\\"claim\\\", \\\"log\\\"]}\"}}\n{\"type\": \"turn.completed\", \"usage\": {\"input_tokens\": 400, \"output_tokens\": 60}}\n"
+  },
+  "version": {
+    "returncode": 0,
+    "stderr": "",
+    "stdout": "codex-cli 0.160.1\n"
+  }
+}

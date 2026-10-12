@@ -1,0 +1,140 @@
+[
+ {
+  "value": {
+   "log": [
+    "ok",
+    "ok",
+    "ValueError"
+   ],
+   "balances": {
+    "a": 60,
+    "b": 40
+   },
+   "histories": {
+    "a": [
+     {
+      "$tuple": [
+       "deposit",
+       100
+      ]
+     },
+     {
+      "$tuple": [
+       "transfer_out",
+       40
+      ]
+     }
+    ],
+    "b": [
+     {
+      "$tuple": [
+       "transfer_in",
+       40
+      ]
+     }
+    ]
+   }
+  }
+ },
+ {
+  "value": {
+   "log": [
+    "ValueError",
+    "ValueError",
+    "ok",
+    "ValueError"
+   ],
+   "balances": {
+    "a": 10
+   },
+   "histories": {
+    "a": [
+     {
+      "$tuple": [
+       "deposit",
+       10
+      ]
+     }
+    ]
+   }
+  }
+ },
+ {
+  "value": {
+   "log": [
+    "ok",
+    "ValueError",
+    "ok",
+    "ValueError"
+   ],
+   "balances": {
+    "x": 0,
+    "y": 30
+   },
+   "histories": {
+    "x": [
+     {
+      "$tuple": [
+       "deposit",
+       30
+      ]
+     },
+     {
+      "$tuple": [
+       "transfer_out",
+       30
+      ]
+     }
+    ],
+    "y": [
+     {
+      "$tuple": [
+       "transfer_in",
+       30
+      ]
+     }
+    ]
+   }
+  }
+ },
+ {
+  "value": {
+   "log": [
+    "ValueError",
+    "ok"
+   ],
+   "balances": {
+    "p": 0,
+    "q": 7,
+    "r": 0
+   },
+   "histories": {
+    "p": [],
+    "q": [
+     {
+      "$tuple": [
+       "deposit",
+       7
+      ]
+     }
+    ],
+    "r": []
+   }
+  }
+ },
+ {
+  "value": {
+   "log": [
+    "ValueError",
+    "ValueError",
+    "ValueError"
+   ],
+   "balances": {
+    "a": 0
+   },
+   "histories": {
+    "a": []
+   }
+  }
+ }
+]

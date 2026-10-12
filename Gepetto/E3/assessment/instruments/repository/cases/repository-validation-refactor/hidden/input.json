@@ -1,0 +1,74 @@
+[
+ "structure",
+ [],
+ [
+  {
+   "id": "a",
+   "retryable": false
+  },
+  {
+   "id": "b",
+   "retryable": true
+  }
+ ],
+ [
+  {
+   "id": "z",
+   "retryable": true
+  },
+  {
+   "id": "z",
+   "retryable": true
+  },
+  {
+   "id": "a",
+   "retryable": true
+  }
+ ],
+ [
+  {
+   "id": "a",
+   "retryable": true
+  },
+  {
+   "id": "a",
+   "retryable": false,
+   "extra": 1
+  }
+ ],
+ [
+  {
+   "retryable": true
+  }
+ ],
+ [
+  {
+   "id": 1,
+   "retryable": true
+  }
+ ],
+ [
+  {
+   "id": "a",
+   "retryable": "yes"
+  }
+ ],
+ [
+  "a"
+ ],
+ [
+  {
+   "id": "a",
+   "retryable": false
+  },
+  {
+   "id": "b"
+  }
+ ],
+ [
+  {
+   "id": "a",
+   "retryable": 1
+  }
+ ]
+]

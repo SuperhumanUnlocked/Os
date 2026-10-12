@@ -1,0 +1,91 @@
+[
+ {
+  "value": [
+   {
+    "result": [
+     "x"
+    ]
+   },
+   {
+    "result": [
+     "x"
+    ]
+   },
+   {
+    "result": [
+     "y"
+    ]
+   }
+  ]
+ },
+ {
+  "value": [
+   {
+    "result": [
+     "a",
+     "b"
+    ],
+    "argument_unchanged": true,
+    "same_object": false
+   },
+   {
+    "result": [
+     "a"
+    ],
+    "argument_unchanged": true,
+    "same_object": false
+   },
+   {
+    "result": [
+     "a"
+    ],
+    "argument_unchanged": true,
+    "same_object": false
+   }
+  ]
+ },
+ {
+  "value": [
+   {
+    "result": [
+     "new"
+    ],
+    "argument_unchanged": true,
+    "same_object": false
+   },
+   {
+    "result": [
+     "k"
+    ]
+   },
+   {
+    "result": [
+     "k"
+    ],
+    "argument_unchanged": true,
+    "same_object": false
+   }
+  ]
+ },
+ {
+  "value": [
+   {
+    "result": [
+     "tag",
+     "other"
+    ],
+    "argument_unchanged": true,
+    "same_object": false
+   },
+   {
+    "result": [
+     "tag",
+     "other",
+     "third"
+    ],
+    "argument_unchanged": true,
+    "same_object": false
+   }
+  ]
+ }
+]
