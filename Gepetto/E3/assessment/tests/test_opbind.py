@@ -11,7 +11,7 @@ import pytest
 from Gepetto.E3.assessment import method_v2, opbind
 from Gepetto.E3.assessment.method_v2 import pretest_tasks
 
-PLAN = "sha256:c06eb2ab79ed0985e2d260c848cf76639ae81a87562ad2cc902fe0eeed6c8d18"
+PLAN = "sha256:8a73281a4b3178dc19f4afee282c750587e2c64797bd93b554eab6389d13f7cf"
 ENDPOINT = "http://spark:8000/v1"
 SUBJECT = {
     "model_artifact": "nvidia/Qwen3.8-27B-NVFP4", "model_revision": "482ca0f3832238542f8f5295dde86b5f22711d80",

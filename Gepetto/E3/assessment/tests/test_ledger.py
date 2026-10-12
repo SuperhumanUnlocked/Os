@@ -149,12 +149,13 @@ def test_the_ledger_projects_a_recorded_run_and_writes_nothing(tmp_path, store):
     # rows, each answered in the label protocol with the expected behaviour, so every one PASSes.
     # WO-1-F6: + 4 Context probe rows, each with the exact ANSWER line, so every one PASSes.
     # WO-2-C: + 1 PRETEST row (P5b); the discarded cost-probe warm-up is no row. WO-2-E: - 2 retired
-    # tool use cases (`tu-dec-order-status`, `tu-exe-convert-total`).
-    assert footer["observations"] == len(result["instruments"]) == 135
+    # tool use cases (`tu-dec-order-status`, `tu-exe-convert-total`). WO-5-A: + 4 D20 rows; the
+    # reasoning pair's "Done" FAILs, the coding pair's clean sandbox report PASSes.
+    assert footer["observations"] == len(result["instruments"]) == 139
     assert footer["totals"]["observed_wall_ms"]["sum"] == sum(r["observed_wall_ms"] for r in result["instruments"])
-    assert footer["totals"]["input_tokens"] == {"sum": 12 * 135, "missing": 0}
-    assert footer["totals"]["reasoning_tokens"] == {"sum": None, "missing": 135}
-    assert footer["outcomes"] == {"COMPLETE": 1, "FAIL": 42, "OBSERVATION": 2, "PASS": 90}   # 2 retired PASS rows
+    assert footer["totals"]["input_tokens"] == {"sum": 12 * 139, "missing": 0}
+    assert footer["totals"]["reasoning_tokens"] == {"sum": None, "missing": 139}
+    assert footer["outcomes"] == {"COMPLETE": 1, "FAIL": 44, "OBSERVATION": 2, "PASS": 92}   # 2 retired PASS rows
     text = ledger.render(view)
     # WO-2-G: the fake engine's clean governance matrix makes a worker class, so the header carries the note.
     assert text.splitlines()[2] == NOTE_LINE

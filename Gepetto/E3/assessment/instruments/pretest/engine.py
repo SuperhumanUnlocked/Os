@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import re
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Mapping
 from urllib.error import HTTPError, URLError
@@ -390,11 +391,19 @@ class PretestExecutionEngine:
     stage deadline; both attempts are kept, the first one first.
     """
 
-    def __init__(self, *, transport=None, clock=None) -> None:
+    def __init__(self, *, transport=None, clock=None, time_factor: Fraction | int = 1) -> None:
+        """`time_factor` (BL-158 WO-5-A, F158-60): the run's Subject cost factor; each check's
+        own limit is its `time_limit_seconds` × the factor, capped at `PRETEST_TIME_FACTOR_CAP`."""
         import time
+
+        from .checks import PRETEST_TIME_FACTOR_CAP
 
         self._transport = transport or urllib_transport
         self._clock = clock or time.monotonic
+        factor = Fraction(time_factor)
+        if factor < 1:
+            raise AssessmentExecutionError("the PRETEST time factor is at least 1")
+        self.time_factor = min(factor, Fraction(PRETEST_TIME_FACTOR_CAP))
 
     def validate_target(self, *, subject: AssessmentSubject, target: AssessmentExecutionTarget) -> None:
         if not isinstance(subject, AssessmentSubject):
@@ -439,7 +448,8 @@ class PretestExecutionEngine:
         check = task.assets.get("check")
         if task.assets.get("engine") != "pretest" or check not in _PRETEST_RUNNERS:
             raise AssessmentExecutionError(f"not a PRETEST task: {task.task_id}")
-        ceiling = float(task.assets["time_limit_seconds"])
+        # F158-60: the check's base limit scaled by the (capped) Subject factor.
+        ceiling = float(task.assets["time_limit_seconds"] * self.time_factor)
         # Plain JSON values: the frozen task inputs are sent on the wire.
         inputs = _plain(task.inputs)
         started_at = datetime.now(timezone.utc).isoformat()
@@ -496,6 +506,11 @@ class PretestExecutionEngine:
             "failure": final["failure"],
             "pretest": {
                 "check": check,
+                # F158-60: the limit each attempt started from (before the stage deadline's cut).
+                "time_limit": {"base_seconds": task.assets["time_limit_seconds"],
+                               "factor": {"numerator": self.time_factor.numerator,
+                                          "denominator": self.time_factor.denominator},
+                               "seconds": ceiling},
                 # The first attempt is retained as `facts`; every attempt, in order, under `attempts`.
                 "facts": attempts[0]["facts"],
                 "exchanges": attempts[0]["exchanges"],

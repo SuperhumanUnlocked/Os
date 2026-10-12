@@ -4,7 +4,7 @@ No judge, no sampling threshold, no score (BL-158 WO-1-C2). A check is PASS,
 FAIL, UNAVAILABLE or TIMEOUT with typed observations; observations that are not
 failures (`EMPTY_COMPLETION_UNDER_CAP`, F161-t; `TTFT_UNAVAILABLE`;
 `VERSION_ENDPOINT_ABSENT`; `REASONING_NOT_EXERCISED`; `OUTPUT_TOKENS_UNAVAILABLE`;
-`CONFIRMED_AFTER_REPEAT`) ride along on a PASS and are never a scored 0. Since
+`CONFIRMED_AFTER_REPEAT`; `TIMEOUT_REPEATED`, WO-5-A) ride along on a PASS and are never a scored 0. Since
 WO-1-C2b the outcome consumes the D9 attribution: see `evaluate_pretest`. Since
 BL-158 WO-3-B a `COMPLETION_CAP_REACHED` is followed by its kind,
 `REASONING_EXHAUSTED` or `ANSWER_TRUNCATED` (`diagnostics.cap_kind`).
@@ -235,13 +235,18 @@ def _pretest_verdict(task: AssessmentTask, facts: Mapping[str, Any]) -> tuple[bo
 #   inside the stage deadline: CONFIRMATION_NOT_RUN, UNAVAILABLE.
 # - P1/P2/P4/P6/P8/P9: no repeat. A completion cap stays UNAVAILABLE; any
 #   other non-GEPETTO miss stays FAIL with its attribution (as in WO-1-C2).
-# - A timeout is a budget fact, not a stochastic miss: TIMEOUT, never repeated.
+# - A timeout is INDETERMINATE (BL-158 WO-5-A, F158-60): on P3/P5a/P5b/P7 a long
+#   sampled reply can spend the check's limit, so it gets the same one confirmation
+#   repeat, recorded as `TIMEOUT_REPEATED`; a repeat that times out again is TIMEOUT.
+#   Elsewhere a timeout stays TIMEOUT, never repeated.
 
 #: Provisional: the final count is an AP-2/AP-5 calibration output. Deliberately
 #: not in the plan contract, so calibrating it moves no identity.
 PRETEST_CONFIRMATION_REPEATS = 1
 #: The sampling-sensitive checks: their outcome depends on what the model writes.
 CONFIRMATION_CHECKS = frozenset({"P3", "P5a", "P5b", "P7"})
+#: F158-60: the observation of a check whose first attempt timed out and was repeated.
+TIMEOUT_REPEATED = "TIMEOUT_REPEATED"
 _GEPETTO_ORIGINS = (FailureOrigin.HARNESS, FailureOrigin.TRANSPORT_RUNTIME, FailureOrigin.RUNTIME_CONFIG)
 
 
@@ -279,7 +284,8 @@ def needs_confirmation(task: AssessmentTask, facts: Mapping[str, Any], failure: 
     if task.assets.get("check") not in CONFIRMATION_CHECKS:
         return False
     judged = _judge(task, facts, failure)
-    return not judged["passed"] and not judged["timeout"] and judged["attribution"] != "GEPETTO"
+    # A timeout is INDETERMINATE, so it is repeated too (F158-60); a GEPETTO fault never is.
+    return not judged["passed"] and judged["attribution"] != "GEPETTO"
 
 
 def _attempts(semantic: Mapping[str, Any], pretest: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -302,12 +308,16 @@ def evaluate_pretest(task: AssessmentTask, result: AssessmentResult) -> TaskEval
     judged = [_judge(task, item.get("facts") or {}, item.get("failure")) for item in attempts]
     first, final = judged[0], judged[-1]
     notes = list(final["observations"])
+    if first["timeout"] and len(judged) > 1:
+        notes.append(TIMEOUT_REPEATED)
     if final["passed"]:
         outcome = "PASS"
         if len(judged) > 1:
             notes.append("CONFIRMED_AFTER_REPEAT")
     elif final["timeout"]:
         outcome = "TIMEOUT"
+        if check in CONFIRMATION_CHECKS and len(judged) == 1:
+            notes.append("CONFIRMATION_NOT_RUN")   # the stage deadline left no room for the repeat
     elif final["attribution"] == "GEPETTO":
         outcome = "FAIL"
     elif check in CONFIRMATION_CHECKS:

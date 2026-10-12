@@ -4,15 +4,16 @@ The runtime is the offline fake of `test_method_v2_private` (no socket, no model
 A confirmation repeat is proven by a runtime whose answers are scripted per call.
 """
 import ast
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
 
 from Gepetto.E3.assessment import method_v2_runner as runner
-from Gepetto.E3.assessment.execution import AssessmentExecutionTarget, ExecutionDeadline
+from Gepetto.E3.assessment.execution import AssessmentExecutionError, AssessmentExecutionTarget, ExecutionDeadline
 from Gepetto.E3.assessment.instruments.pretest import verdict
-from Gepetto.E3.assessment.instruments.pretest.checks import pretest_tasks
-from Gepetto.E3.assessment.instruments.pretest.engine import PretestExecutionEngine
+from Gepetto.E3.assessment.instruments.pretest.checks import PRETEST_TIME_FACTOR_CAP, pretest_tasks
+from Gepetto.E3.assessment.instruments.pretest.engine import PretestExecutionEngine, PretestTransportError
 from Gepetto.E3.assessment.scoring import attribute_observation, evaluate_task
 from Gepetto.E3.assessment.tests.test_method_v2_private import (
     ENDPOINT,
@@ -225,6 +226,63 @@ def test_no_stage_time_left_means_no_repeat_and_no_verdict():
     assert evaluation.diagnostics["outcome"] == "UNAVAILABLE"
     assert "CONFIRMATION_NOT_RUN" in evaluation.diagnostics["observations"]
     assert d9["attribution"] == "INDETERMINATE"
+
+
+# --- BL-158 WO-5-A (F158-60): scaled per-check limits, one repeat on a timeout ----------
+
+@pytest.mark.parametrize("factor,seconds", [(1, 15.0), (Fraction(3, 2), 22.5), (2, 30.0), (5, 45.0)])
+def test_a_checks_own_limit_scales_with_the_capped_subject_factor(factor, seconds):
+    seen = []
+
+    class Recording(FakeRuntime):
+        def __call__(self, method, url, *, headers, body, timeout, stream):
+            seen.append(timeout)
+            return super().__call__(method, url, headers=headers, body=body, timeout=timeout, stream=stream)
+
+    task = next(t for t in pretest_tasks() if t.assets["check"] == "P3")
+    result = PretestExecutionEngine(transport=Recording(), clock=Ticking(0.0), time_factor=factor).execute(
+        subject=pretest_subject(), task=task, target=AssessmentExecutionTarget(ENDPOINT), evidence_dir=None)
+    assert task.assets["time_limit_seconds"] == 15          # the base is unchanged (WO-5-B derives it)
+    assert seen[0] == seconds
+    assert result.observation["semantic_evidence"]["pretest"]["time_limit"]["seconds"] == seconds
+    with pytest.raises(AssessmentExecutionError):
+        PretestExecutionEngine(time_factor=Fraction(1, 2))
+
+
+def test_the_plan_binds_the_factor_cap_and_the_base_limits_stay():
+    from Gepetto.E3.assessment import method_v2
+
+    scaling = method_v2.execution_contract()["scaling"]["pretest_checks"]
+    assert scaling["factor_cap"] == PRETEST_TIME_FACTOR_CAP == 3
+    assert {entry["check"]: entry["time_limit_seconds"] for entry in method_v2.execution_contract()["pretest"]} == {
+        "P1": 10, "P2": 10, "P3": 15, "P4": 15, "P5a": 15, "P5b": 30, "P6": 10, "P7": 20, "P8": 10, "P9": 10}
+
+
+def _timeout(_body):
+    raise PretestTransportError("TIMEOUT", "timed out", timeout=True)
+
+
+def _orchid(body):
+    return completion("ORCHID-7 " + ("Blue." if len(body["messages"]) == 2 else "Apple."))
+
+
+@pytest.mark.parametrize("script,outcome,observations", [
+    ([_timeout, _orchid], "PASS", ["TIMEOUT_REPEATED", "CONFIRMED_AFTER_REPEAT"]),
+    ([_timeout], "TIMEOUT", ["TIMEOUT", "TIMEOUT_REPEATED"]),
+])
+def test_a_timeout_on_a_sampling_check_is_repeated_once_and_recorded(script, outcome, observations):
+    evaluation, d9, result = run_check("P3", Scripted(system=list(script)))
+    assert len(result.observation["semantic_evidence"]["pretest"]["attempts"]) == 2
+    assert (evaluation.diagnostics["outcome"], list(evaluation.diagnostics["observations"])) == (outcome, observations)
+    assert evaluation.diagnostics["first_attempt"]["attribution"] == "INDETERMINATE"
+    assert d9["attribution"] == ("COUPLED" if outcome == "PASS" else "INDETERMINATE")
+
+
+def test_a_timeout_elsewhere_is_never_repeated():
+    evaluation, _d9, result = run_check("P2", FakeRuntime(plain=_timeout))
+    assert len(result.observation["semantic_evidence"]["pretest"]["attempts"]) == 1
+    assert evaluation.diagnostics["outcome"] == "TIMEOUT"
+    assert "TIMEOUT_REPEATED" not in evaluation.diagnostics["observations"]
 
 
 # --- the runner consumes the verdict's outcome ------------------------------------------

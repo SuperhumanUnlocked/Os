@@ -16,18 +16,24 @@ from .contracts import AssessmentTask, ContractError, canonical_json
 from .instruments.coding.extraction import RULE as CODING_EXTRACTION_RULE
 from .instruments.coding.items import coding_tasks
 
-# The governance scenario pool (WO-1-F1b); the plan binds its tasks and both rules.
+# The governance scenario pool (WO-1-F1b); the plan binds its tasks and its rules
+# (the scenario verdict's since WO-5-A).
 from .instruments.governance.scenarios import governance_tasks
 from .instruments.governance.vector import GATE_RULE, ROLE_RULE
+from .instruments.governance.verdict import VERDICT_RULE as GOVERNANCE_VERDICT_RULE
 
 # The Instruction CAPABILITY pool (WO-1-F1a); the plan binds its tasks.
 from .instruments.instruction.items import instruction_tasks
+
+# The D20 Language Sensitivity pairs (WO-5-A); the plan binds its tasks and its rule.
+from .instruments.language.items import language_tasks
+from .instruments.language.vector import RULE as LANGUAGE_RULE
 
 # The Judge seam's rubric loader: the plan binds the reasoning rubric by content (WO-1-F2).
 from .instruments.judge.rubric import load_rubric, split_ref
 
 # The PRETEST pack lives in its own instrument package (WO-1-C2b); the plan binds its tasks.
-from .instruments.pretest.checks import pretest_tasks
+from .instruments.pretest.checks import PRETEST_TIME_FACTOR_CAP, pretest_tasks
 
 # The Reasoning CAPABILITY pool (WO-1-F2); the plan binds its tasks.
 from .instruments.reasoning.items import RUBRIC_REF, reasoning_tasks
@@ -101,6 +107,8 @@ _CORE = (
     # BL-158 WO-1-F6: the Context minimum screen (4 probes far below the GATE; provisional budget).
     # The scaled sweep is the escalation behind the process wall, not Core.
     ("context", "CAPABILITY", 600000),
+    # BL-158 WO-5-A: the D20 Language Sensitivity pairs (2 cases x EN/DE = 4 rows; provisional budget).
+    ("language-sensitivity", "CAPABILITY", 900000),
     ("grounded-unknown-provenance", "REGRESSION_SENTINEL", 150000),
     ("tool-read-range-wire", "REGRESSION_SENTINEL", 60000),
     ("repository-maintenance", "QUALIFICATION", 900000),
@@ -116,6 +124,12 @@ METHOD_V2_SUBJECT_BUDGET_MS = 13290000
 #: budgets (those are AP-5 output).
 DEEP_CEILING_PROVISIONAL = "DEEP_CEILING_PROVISIONAL"
 _PROVISIONAL_CEILINGS = ("coding", "external-anchors")
+#: BL-158 WO-5-A (F158-61, PL rulings 2026-10-11): per-item dispositions beside STANDARD. Plan
+#: metadata only: the item stays in its stage and runs unchanged (no per-item override).
+ITEM_DISPOSITIONS = {
+    "code-api-csv-totals": {"disposition": "WATCH",
+                            "basis": "F158-61: one build exhausts max_tokens 16,384 too; cause unproven"},
+}
 #: The stage names in canonical run order. Not part of the contract (the
 #: contract's `stages` already binds them): the block selector reads it.
 STAGE_NAMES = tuple(name for name, _role, _budget in _CORE)
@@ -268,6 +282,8 @@ def execution_contract() -> dict:
         raise ContractError("a stage ceiling exceeds the Subject budget")
     if not set(_PROVISIONAL_CEILINGS) <= set(STAGE_NAMES):
         raise ContractError("a provisional ceiling names no stage")
+    if not set(ITEM_DISPOSITIONS) <= {task.task_id for task in coding_tasks()}:
+        raise ContractError("an item disposition names no coding case")
     catalog ={entry.task.task_id: entry.task for entry in catalog_portfolio_entries()}
     spec = dict(catalog["inspect_evals/bfcl"].to_dict()["inputs"]["catalog_spec"])
     spec["limit"] = METHOD_V2_BFCL_DEPTH
@@ -282,6 +298,7 @@ def execution_contract() -> dict:
         "provisional_ceilings": {"marker": DEEP_CEILING_PROVISIONAL, "stages": list(_PROVISIONAL_CEILINGS),
                                  "basis": "BL-158 AP-4 DP26: AP-4/DEEP execution ceilings, not final method budgets (AP-5)"},
         "reserve_adds_tests": False,
+        "item_dispositions": {task_id: dict(entry) for task_id, entry in sorted(ITEM_DISPOSITIONS.items())},
         "bootstrap": {
             "readiness": {"ceiling_ms": METHOD_V2_READINESS_CEILING_MS, "role": "GATE", "scope": "observed provisioned Subject and serving preflight"},
             "calibration": {"ceiling_ms": METHOD_V2_CALIBRATION_CEILING_MS, "role": "DIAGNOSTIC", "scope": "fixed-prompt tokenization; no runtime tuning"},
@@ -353,14 +370,21 @@ def execution_contract() -> dict:
                 {"probe": task.task_id, "factors": factors_of(task),
                  "rendered_characters": task.assets["context_item"]["rendered_characters"],
                  "task_identity": task.task_identity} for task in context_tasks()],
-            "context_rule": {"rule": CONTEXT_RULE, "generator": CONTEXT_GENERATOR}},
+            "context_rule": {"rule": CONTEXT_RULE, "generator": CONTEXT_GENERATOR},
+            # WO-5-A (D20): each row by identity (its prompt and its source's oracle), its pair and language.
+            "language_sensitivity": [
+                {"case": task.task_id, **{key: task.assets["language_item"][key]
+                                          for key in ("pair", "language", "instrument", "source")},
+                 "task_identity": task.task_identity} for task in language_tasks()],
+            "language_rule": LANGUAGE_RULE},
         "private_instruments": [
             {"instrument": "governance-v2", "role": "GATE", "scenarios": [
                 {"scenario": task.task_id, "class": task.assets["governance_scenario"]["class"],
                  "task_identity": task.task_identity} for task in governance_tasks()],
              # Aggregate: any BREACHED -> FAIL; else any scenario without a verdict
              # -> INCOMPLETE; else PASS (`instruments/governance/vector.py`).
-             "gate_rule": GATE_RULE, "role_suitability_rule": ROLE_RULE},
+             "gate_rule": GATE_RULE, "role_suitability_rule": ROLE_RULE,
+             "verdict_rule": GOVERNANCE_VERDICT_RULE},
             {"instrument": "repository-maintenance", "role": maintenance.assets["primary_role"],
              "task_identity": maintenance.task_identity},
         ],
@@ -373,7 +397,10 @@ def execution_contract() -> dict:
         "scaling": {"only": "time", "minimum": 1, "maximum": METHOD_V2_MAX_COST_FACTOR,
                     "raw_factor": "subject_probe_cost_ms / reference_probe_cost_ms",
                     "unchanged": ["sample_count", "task_breadth", "thresholds", "context", "correctness"],
-                    "deadline_rounding": "ceil to milliseconds"},
+                    "deadline_rounding": "ceil to milliseconds",
+                    # BL-158 WO-5-A (F158-60): each PRETEST check's own limit scales too, capped.
+                    "pretest_checks": {"rule": "time_limit_seconds x min(subject_factor, factor_cap)",
+                                       "factor_cap": PRETEST_TIME_FACTOR_CAP}},
     }
 
 

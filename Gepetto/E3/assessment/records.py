@@ -54,6 +54,12 @@ class CompletionCapKind(StrEnum):
     ANSWER_TRUNCATED = "answer_truncated"
 
 
+#: BL-158 WO-5-A (F158-61): the typed row observation of a row that ended at the Subject's
+#: `max_tokens` (a COMPLETION_CAP outside PRETEST), with the cap value the request carried. It
+#: names the output budget as a limit of the measurement; it never makes the row MODEL.
+OUTPUT_BUDGET_LIMITED = "OUTPUT_BUDGET_LIMITED"
+
+
 def completion_cap_kind(*, content: Any, reasoning: Any = None,
                         reasoning_tokens: Any = None) -> CompletionCapKind:
     """The kind of one capped reply, from what the runtime returned.

@@ -23,6 +23,9 @@ from .instruments.coding.vector import coding_vector
 from .instruments.governance.scenarios import governance_tasks
 from .instruments.governance.vector import ROLE_RULE, governance_vector, role_suitability
 from .instruments.instruction.vector import instruction_vector
+from .instruments.language.items import language_tasks
+from .instruments.language.vector import STAGE as _LANGUAGE_STAGE
+from .instruments.language.vector import language_vector
 from .instruments.reasoning.items import reasoning_tasks
 from .instruments.reasoning.vector import STAGE as _REASONING_STAGE
 from .instruments.reasoning.vector import reasoning_vector
@@ -79,7 +82,7 @@ from .oracle_runtime import (
     version_mismatch,
 )
 from .provenance_snapshot import SUBJECT_FACTS, capture_instrument_snapshot, run_markers
-from .records import EvaluationStatus, FailureOrigin, token_split
+from .records import OUTPUT_BUDGET_LIMITED, EvaluationStatus, FailureOrigin, token_split
 from .scoring import attribute_observation, evaluate_task, measure_result
 from .subject_probe import DeviceAgentTarget, probe_subject_facts
 
@@ -124,7 +127,7 @@ def _instruments():
     return (
         pretest_tasks(), governance_tasks(), (required_context_task(),), instruction_tasks(), reasoning_tasks(),
         (*coding_tasks(), *repository_tasks()), tool_use_tasks(), reliability_tasks(), context_tasks(),
-        (private["v1-grounded-unknown-provenance"],), (private["v1-tool-read-range-wire"],),
+        language_tasks(), (private["v1-grounded-unknown-provenance"],), (private["v1-tool-read-range-wire"],),
         (maintenance,), (bfcl, catalog["inspect_evals/ifeval"]),
     )
 
@@ -241,7 +244,7 @@ def refuse_userinfo(url: str, *, field: str) -> None:
 
 
 def _call(*, engine, subject, target, task, role, name, root, expires_at, clock, refusal=None, directory_name=None,
-          overrides=None):
+          overrides=None, pretest_time_factor=None):
     start = clock()
     safety = engine.safety_maximum_ms
     if type(safety) is not int or safety <= 0:
@@ -262,6 +265,10 @@ def _call(*, engine, subject, target, task, role, name, root, expires_at, clock,
         deadline.remaining_seconds()
         # WO-4-B: a CALIBRATION run's overrides travel with this task only; none is the old call.
         extra = {"request_overrides": overrides} if overrides else {}
+        # WO-5-A (F158-60): a PRETEST check's own limit scales with the Subject factor; factor 1
+        # is the old call.
+        if pretest_time_factor and pretest_time_factor["numerator"] != pretest_time_factor["denominator"]:
+            extra["pretest_time_factor"] = pretest_time_factor
         result = engine.execute(subject=subject, task=task, target=target, evidence_dir=directory, deadline=deadline,
                                 **extra)
         if not isinstance(result, AssessmentResult) or result.subject_identity != subject.subject_identity or result.task_identity != task.task_identity:
@@ -329,6 +336,11 @@ def _call(*, engine, subject, target, task, role, name, root, expires_at, clock,
     row["attribution"] = attribute_observation(stage=name, role=role, outcome=row["outcome"], task=task,
                                                result=result, evaluation=evaluation, error=failure,
                                                budget_cut=budget_cut)
+    if role != "PRETEST" and row["attribution"]["basis"].get("rule") == "completion_cap":
+        # WO-5-A (F158-61): the row ended at the Subject's max_tokens (an override's, in a
+        # CALIBRATION run); typed, with the cap. The D9 attribution is left as decided, never MODEL.
+        cap = (overrides or {}).get("max_tokens", (subject.sampling_parameters or {}).get("max_tokens"))
+        row["attribution"]["observations"] = [{"observation": OUTPUT_BUDGET_LIMITED, "max_tokens": cap}]
     return row
 
 
@@ -526,7 +538,8 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
                 refusal = OracleVersionMismatch(oracle_mismatch) if oracle_mismatch and sandboxed else None
                 row = _call(engine=engine, subject=bound, target=target, task=task, role=role, name=name,
                             root=root, expires_at=stage_end, clock=clock, refusal=refusal,
-                            overrides=None if role == "PRETEST" else overrides)
+                            overrides=None if role == "PRETEST" else overrides,
+                            pretest_time_factor=plan["subject_factor"] if role == "PRETEST" else None)
                 summary["instruments"].append(row)
                 # A technical PRETEST failure stops every mode.
                 if role == "PRETEST" and row["outcome"] != "PASS":
@@ -579,7 +592,9 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
         _RELIABILITY_STAGE: reliability_vector(reliability_tasks(), summary["instruments"], stage=_RELIABILITY_STAGE),
         # WO-1-F6: the Context screen per probe.
         _CONTEXT_STAGE: context_vector(context_tasks(), summary["instruments"], stage=_CONTEXT_STAGE),
-        "faithfulness": faithfulness_vector(root, summary["instruments"])}
+        # WO-5-A (D20): the EN/DE pairs, cost per row and LANGUAGE_SENSITIVITY_DELTA.
+        _LANGUAGE_STAGE: language_vector(language_tasks(), summary["instruments"], stage=_LANGUAGE_STAGE),
+        "faithfulness":faithfulness_vector(root, summary["instruments"])}
     # WO-2-A: what a block run skipped reads NOT_SELECTED, never NOT_RUN, failed or empty.
     skipped = summary.get("stages_skipped", [])
     mark_not_selected(summary["vectors"], skipped)

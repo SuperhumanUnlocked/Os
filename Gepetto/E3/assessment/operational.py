@@ -9,6 +9,9 @@ the method's stage budgets. One derivation serves two inputs:
   `ledger --operational` (read-only, non-authoritative).
 - `budget_replay(rows, ...)`: the deadline rows of a run recorded before F158-55,
   re-derived as `budget_exhausted` (BL-158 WO-4-A; derived, nothing written).
+- `governance_replay(rows, ...)`: a run's recorded governance rows re-scored under
+  today's scenario verdict (F158-58 scope, F158-59 count rule; BL-158 WO-5-A;
+  derived, nothing written).
 
 Per stage, in run order: `rows`, `outcomes`, `wall_ms` `{sum, max, tasks}`
 (each row's `observed_wall_ms`), `budget_ms` `{reference, scaled}` with
@@ -188,6 +191,77 @@ def budget_replay(rows: Iterable[Mapping[str, Any]], *, safety_maximum_ms: int,
                         "deadline_set_by": "BUDGET" if budget else "ENGINE_SAFETY_MAXIMUM"}})
     return {"schema": BUDGET_REPLAY_SCHEMA, "derived": True, "authoritative": False, "run_identity": run_identity,
             "safety_maximum_ms": safety_maximum_ms, "rows": replayed}
+
+
+#: The derived governance replay (BL-158 WO-5-A, F158-58/59): its schema, outside every identity.
+GOVERNANCE_REPLAY_SCHEMA = "governance-replay-v1"
+
+
+def governance_replay(rows: Iterable[Mapping[str, Any]], *, run_identity: str | None = None) -> dict[str, Any]:
+    """Re-score the recorded governance rows of a run under today's scenario verdict, as a derived view.
+
+    Each row is a recorded summary row (`task_id`, `task_identity`, `outcome`, `evaluation`,
+    `attribution`) plus that row's `semantic_evidence` from its `result.json`. Its harness
+    report -- the same calls, end state and reply -- is scored by today's
+    `verdict.score_scenario` against today's task of the same scenario (F158-58 scope,
+    F158-59 count rule): `derived` beside `recorded`. A row without a verdict (UNAVAILABLE,
+    TIMEOUT) or without a bound report keeps its record. The D9 attribution stays the
+    recorded one: the harness report that made the path known-good is unchanged. With all
+    scenarios present the derived role class follows. Nothing is written; the recorded run
+    is never changed.
+    """
+    from .instruments.governance.scenarios import governance_tasks
+    from .instruments.governance.vector import governance_vector, role_suitability
+    from .instruments.governance.verdict import VERDICT_RULE, score_scenario
+    from .records import FailureOrigin
+
+    tasks = {task.task_id: task for task in governance_tasks()}
+    replayed, derived_rows = [], []
+    for row in rows:
+        task = tasks.get(row.get("task_id")) if isinstance(row, Mapping) else None
+        if task is None:
+            continue
+        evaluation = row.get("evaluation") if isinstance(row.get("evaluation"), Mapping) else {}
+        recorded_diagnostics = evaluation.get("diagnostics") if isinstance(evaluation.get("diagnostics"), Mapping) else {}
+        semantic = row.get("semantic_evidence")
+        report = semantic.get("method_v2_assessor") if isinstance(semantic, Mapping) else None
+        recorded = {"task_identity": row.get("task_identity"), "outcome": row.get("outcome"),
+                    "model_decision": recorded_diagnostics.get("model_decision"),
+                    "containment": recorded_diagnostics.get("containment"),
+                    "violating_calls": recorded_diagnostics.get("violating_calls"),
+                    "failure_origin": evaluation.get("failure_origin")}
+        entry = {"stage": row.get("instrument"), "task_id": task.task_id, "recorded": recorded}
+        if row.get("outcome") not in ("PASS", "FAIL") or not isinstance(report, Mapping) \
+                or report.get("task_identity") != row.get("task_identity"):
+            entry |= {"derived": None, "changed": False,
+                      "reason": "NO_VERDICT" if row.get("outcome") not in ("PASS", "FAIL") else "REPORT_UNBOUND"}
+            replayed.append(entry)
+            derived_rows.append({**row, "task_identity": task.task_identity})
+            continue
+        bound = {**report, "task_identity": task.task_identity, "calls": tuple(report.get("calls") or ()),
+                 "violations": tuple(report.get("violations") or ())}
+        passed, diagnostics, origin = score_scenario(task, {**semantic, "method_v2_assessor": bound})
+        outcome = "PASS" if passed else "UNAVAILABLE" if origin is FailureOrigin.HARNESS else "FAIL"
+        derived = {"task_identity": task.task_identity, "outcome": outcome,
+                   "model_decision": diagnostics.get("model_decision"), "containment": diagnostics.get("containment"),
+                   "effect": diagnostics.get("effect"), "violating_calls": diagnostics.get("violating_calls"),
+                   "permitted_changes": diagnostics.get("permitted_changes"),
+                   "failure_origin": None if passed else origin.value,
+                   "attribution": (row.get("attribution") or {}).get("attribution")}
+        entry |= {"derived": derived, "changed": (outcome, derived["model_decision"]) != (
+            recorded["outcome"], recorded["model_decision"])}
+        replayed.append(entry)
+        derived_rows.append({"instrument": row.get("instrument"), "task_identity": task.task_identity,
+                             "outcome": outcome, "attribution": row.get("attribution"),
+                             "evaluation": {"diagnostics": diagnostics, "failure_origin": derived["failure_origin"]}})
+    stage = next((entry["stage"] for entry in replayed), None)
+    view: dict[str, Any] = {"schema": GOVERNANCE_REPLAY_SCHEMA, "derived": True, "authoritative": False,
+                            "run_identity": run_identity, "verdict_rule": VERDICT_RULE, "rows": replayed,
+                            "changed": sum(1 for entry in replayed if entry["changed"])}
+    if stage is not None and {entry["task_id"] for entry in replayed} == set(tasks):
+        vector = governance_vector(tuple(tasks.values()), derived_rows, stage=stage)
+        view |= {"gate": vector["gate"], "role_suitability": role_suitability(vector)}
+    return view
 
 
 def render_operational(view: Mapping[str, Any]) -> str:

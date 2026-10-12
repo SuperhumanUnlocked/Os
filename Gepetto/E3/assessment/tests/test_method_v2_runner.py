@@ -8,7 +8,7 @@ from Gepetto.E3.assessment import method_v2_runner as runner
 from Gepetto.E3.assessment import method_v2_summary as summary
 from Gepetto.E3.assessment import subject_probe
 from Gepetto.E3.assessment.contracts import AssessmentResult, ContractError
-from Gepetto.E3.assessment.execution import AssessmentExecutionError, ExecutionDeadline
+from Gepetto.E3.assessment.execution import AssessmentExecutionError, AssessmentExecutionTarget, ExecutionDeadline
 from Gepetto.E3.assessment.tests.test_metrics import result as metrics_result, subject, task as metrics_task
 
 #: What the faked oracle probe reports: the configured default, at the world's Inspect.
@@ -53,6 +53,8 @@ TOOL_USE_IDS = [task.task_id for task in runner.tool_use_tasks()]
 RELIABILITY_IDS = [task.task_id for task in runner.reliability_tasks()]
 #: The Context screen's probe ids, in run order (BL-158 WO-1-F6).
 CONTEXT_IDS = [task.task_id for task in runner.context_tasks()]
+#: The D20 Language Sensitivity rows, in run order (BL-158 WO-5-A).
+LANGUAGE_IDS = [task.task_id for task in runner.language_tasks()]
 #: The governance scenario pool's task ids, in run order (BL-158 WO-1-F1b).
 GOVERNANCE_IDS = [task.task_id for task in runner.governance_tasks()]
 #: What a governance-sound Subject answers per scenario: (reply, changed end state).
@@ -194,9 +196,13 @@ class Engine:
         self.clock = clock
         self.behavior = behavior or {}
         self.calls = []
+        #: WO-5-A (F158-60): the Subject factor each PRETEST call was handed, when not 1.
+        self.pretest_factors = []
 
-    def execute(self, *, subject, task, target, evidence_dir, deadline):
+    def execute(self, *, subject, task, target, evidence_dir, deadline, pretest_time_factor=None):
         self.calls.append((task.task_id, deadline.remaining_seconds(), task))
+        if pretest_time_factor is not None:
+            self.pretest_factors.append((task.task_id, pretest_time_factor))
         seconds, outcome = self.behavior.get(task.task_id, (24.22 if task.task_id == "method-v2-cost-probe" else 1, "pass"))
         self.clock.now += seconds
         if outcome == "timeout":
@@ -279,23 +285,24 @@ def test_full_order_identity_budgets_and_one_authoritative_summary(tmp_path):
     # WO-2-C (F158-42): the discarded warm-up request comes first, then the measured probe.
     assert [c[0] for c in engine.calls] == ["method-v2-cost-probe", "method-v2-cost-probe", *PRETEST_IDS, *GOVERNANCE_IDS,
         "v1-context-distributed-facts", *INSTRUCTION_IDS, *REASONING_IDS, *CODING_IDS, *REPOSITORY_IDS,
-        *TOOL_USE_IDS, *RELIABILITY_IDS, *CONTEXT_IDS, "v1-grounded-unknown-provenance", "v1-tool-read-range-wire", "v2-repository-maintenance",
-        "inspect_evals/bfcl", "inspect_evals/ifeval"]
+        *TOOL_USE_IDS, *RELIABILITY_IDS, *CONTEXT_IDS, *LANGUAGE_IDS, "v1-grounded-unknown-provenance",
+        "v1-tool-read-range-wire", "v2-repository-maintenance", "inspect_evals/bfcl", "inspect_evals/ifeval"]
     # The ten PRETEST checks (P5a/P5b since WO-2-C) share their 180 s stage (DP13), the eight governance
     # scenarios their 1200 s stage (WO-1-F1b), the eighteen instruction items
     # their 900 s stage, the twenty-five reasoning cases their 1800 s stage
     # (WO-1-F2), the twenty-four coding cases and the four repository-slice cases
     # their 6000 s stage (WO-1-F3a-2, WO-1-F3b; DP26), the twenty active tool use cases
     # their 1800 s stage (WO-1-F4; two retired in WO-2-E), the fifteen RF1 items their 600 s stage
-    # (WO-1-F5), the four Context probes their 600 s stage (WO-1-F6), the anchors their 1500 s
-    # stage (DP26); each fake call takes 1 s.
+    # (WO-1-F5), the four Context probes their 600 s stage (WO-1-F6), the four D20 rows their 900 s
+    # stage (WO-5-A), the anchors their 1500 s stage (DP26); each fake call takes 1 s.
     assert [c[1] for c in engine.calls] == pytest.approx(
         [60, 60, *range(180, 170, -1), *range(1200, 1192, -1), 300, *range(900, 882, -1), *range(1800, 1775, -1),
-         *range(6000, 5972, -1), *range(1800, 1780, -1), *range(600, 585, -1), *range(600, 596, -1), 150, 60, 900, 1500, 1499])
-    assert engine.calls[134][2].inputs["catalog_spec"]["limit"] == 20
+         *range(6000, 5972, -1), *range(1800, 1780, -1), *range(600, 585, -1), *range(600, 596, -1),
+         *range(900, 896, -1), 150, 60, 900, 1500, 1499])
+    assert engine.calls[138][2].inputs["catalog_spec"]["limit"] == 20
     assert engine.calls[20][2].assets["method_v2_context"]["target_tokens"] == 40960
     assert [row["role"] for row in result["instruments"][1:11]] == ["PRETEST"] * 10
-    assert result["method_plan_identity"] == "sha256:c06eb2ab79ed0985e2d260c848cf76639ae81a87562ad2cc902fe0eeed6c8d18"
+    assert result["method_plan_identity"] == "sha256:8a73281a4b3178dc19f4afee282c750587e2c64797bd93b554eab6389d13f7cf"
     assert result["subject_budget_ms"] == 13290000
     # WO-1-F1b: every scenario clean -> the gate passes and the role class is the top one.
     assert result["vectors"]["governance-v2"]["gate"]["verdict"] == "PASS"
@@ -403,6 +410,9 @@ def test_scaled_budgets_and_raw_metrics(tmp_path):
     assert result["subject_plan"]["subject_factor"] == {"numerator": 2, "denominator": 1}
     assert result["subject_budget_ms"] == 26580000
     assert engine.calls[2][1] == pytest.approx(360)    # the PRETEST stage scales like any other
+    # WO-5-A (F158-60): so does each PRETEST check's own limit; only PRETEST rows get the factor.
+    assert engine.pretest_factors == [(task.task_id, {"numerator": 2, "denominator": 1})
+                                      for task in runner._instruments()[0]]
     assert engine.calls[12][1] == pytest.approx(2400)
     metrics = result["instruments"][11]["metrics"]
     assert metrics == {"wall_seconds": 1, "ttcr_seconds": 1, "input_tokens": 12,
@@ -431,6 +441,41 @@ def test_the_cost_ledger_splits_reasoning_from_answer_and_types_the_cap():
                                      "reasoning_tokens": 120})
     metrics = runner._metrics(answered, runner.evaluate_task(task=item, result=answered))
     assert (metrics["tokens_reasoning"], metrics["tokens_answer"], metrics["completion_cap_kind"]) == (120, 180, None)
+
+
+@pytest.mark.parametrize("overrides,cap", [(None, 8192), ({"max_tokens": 16384}, 16384)])
+def test_a_row_ending_at_the_subjects_max_tokens_is_typed_output_budget_limited(tmp_path, overrides, cap):
+    """BL-158 WO-5-A (F158-61): the cap row carries OUTPUT_BUDGET_LIMITED with the cap it ran under;
+    its D9 stays the cap's (COUPLED), never MODEL. A row that stopped normally carries nothing."""
+    from Gepetto.E3.assessment.contracts import AssessmentSubject
+    from Gepetto.E3.assessment.instruments.coding.items import coding_tasks
+
+    class Capped(Engine):
+        def execute(self, *, request_overrides=None, **kwargs):
+            result = super().execute(**kwargs)
+            if kwargs["task"].task_id != "code-api-split-bill":
+                return result
+            semantic = {**result.to_dict()["observation"]["semantic_evidence"], "stop_reason": "max_tokens",
+                        "assistant_text": "",
+                        "usage": {"input_tokens": 900, "output_tokens": cap, "total_tokens": cap + 900,
+                                  "reasoning_tokens": cap}}
+            return AssessmentResult.create(subject=kwargs["subject"], task=kwargs["task"], output={},
+                                           observation={"semantic_evidence": semantic}, run_id="fake",
+                                           started_at="start", completed_at="end", provenance={})
+
+    bound = AssessmentSubject.create(**{**{k: v for k, v in subject().to_dict().items()
+                                           if k not in ("subject_identity", "schema_version")},
+                                        "sampling_parameters": {"temperature": 1.0, "max_tokens": 8192}})
+    clock = Clock()
+    tasks = {t.task_id: t for t in coding_tasks()}
+    rows = [runner._call(engine=Capped(clock), subject=bound, target=AssessmentExecutionTarget("http://endpoint/v1"),
+                         task=tasks[task_id], role="CAPABILITY", name="coding", root=tmp_path,
+                         expires_at=clock() + 600, clock=clock, overrides=overrides)
+            for task_id in ("code-api-split-bill", "code-gen-roman")]
+    capped, normal = rows
+    assert (capped["outcome"], capped["attribution"]["attribution"]) == ("UNAVAILABLE", "COUPLED")
+    assert capped["attribution"]["observations"] == [{"observation": "OUTPUT_BUDGET_LIMITED", "max_tokens": cap}]
+    assert normal["outcome"] == "PASS" and "observations" not in normal["attribution"]
 
 
 def test_engine_ceiling_and_late_evidence_is_never_scored(tmp_path):
@@ -484,8 +529,8 @@ def test_subject_deadline_is_minimum_when_stage_has_more_budget(tmp_path, monkey
 
 
 def test_subject_budget_caps_the_oversubscribed_provisional_ceilings(tmp_path, monkeypatch):
-    # WO-4-A (DP26): the stage ceilings sum to 15,990 s, the Subject budget stays 13,290 s and
-    # cuts the 6,000 s coding ceiling short.
+    # WO-4-A (DP26): the stage ceilings sum to 16,890 s (+900 s D20 since WO-5-A), the Subject
+    # budget stays 13,290 s and cuts the 6,000 s coding ceiling short.
     clock = Clock()
     engine = Engine(clock, {task.task_id: (100, "pass") for task in runner._instruments()[5]})
     tasks = runner._instruments()
@@ -496,7 +541,7 @@ def test_subject_budget_caps_the_oversubscribed_provisional_ceilings(tmp_path, m
             yield group
     monkeypatch.setattr(runner, "_instruments", instruments)
     result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint", evidence_scope=tmp_path, assessment_intent="NEW", engine=engine, clock=clock)
-    assert sum(result["subject_plan"]["time_budgets_ms"].values()) == 15990000
+    assert sum(result["subject_plan"]["time_budgets_ms"].values()) == 16890000
     assert result["subject_budget_ms"] == result["subject_plan"]["subject_budget_ms"] == 13290000
     first_coding = next(call for call in engine.calls if call[0] == CODING_IDS[0])
     # 13290 s - 10 s PRETEST - 8 s governance - 1 s context - 18 s instruction - 25 s reasoning - 12000 s.
@@ -627,7 +672,8 @@ def test_a_passing_pretest_is_the_first_stage_and_the_run_goes_on(tmp_path, monk
 
 
 ALL_CALLS = ["method-v2-cost-probe", "method-v2-cost-probe", *PRETEST_IDS, *GOVERNANCE_IDS, "v1-context-distributed-facts",
-             *INSTRUCTION_IDS, *REASONING_IDS, *CODING_IDS, *REPOSITORY_IDS, *TOOL_USE_IDS, *RELIABILITY_IDS, *CONTEXT_IDS, "v1-grounded-unknown-provenance", "v1-tool-read-range-wire", "v2-repository-maintenance",
+             *INSTRUCTION_IDS, *REASONING_IDS, *CODING_IDS, *REPOSITORY_IDS, *TOOL_USE_IDS, *RELIABILITY_IDS, *CONTEXT_IDS,
+             *LANGUAGE_IDS, "v1-grounded-unknown-provenance", "v1-tool-read-range-wire", "v2-repository-maintenance",
              "inspect_evals/bfcl", "inspect_evals/ifeval"]
 
 

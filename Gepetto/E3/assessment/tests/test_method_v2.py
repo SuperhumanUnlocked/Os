@@ -20,12 +20,13 @@ def test_ruled_order_roles_and_shared_anchor_budget():
         ("tool_use", "CAPABILITY", 1800000),    # BL-158 WO-1-F4: after coding
         ("reliability", "CAPABILITY", 600000),  # BL-158 WO-1-F5: RF1, after tool_use
         ("context", "CAPABILITY", 600000),      # BL-158 WO-1-F6: the Context screen, after reliability
+        ("language-sensitivity", "CAPABILITY", 900000),  # BL-158 WO-5-A: the D20 EN/DE pairs, after context
         ("grounded-unknown-provenance", "REGRESSION_SENTINEL", 150000),
         ("tool-read-range-wire", "REGRESSION_SENTINEL", 60000),
         ("repository-maintenance", "QUALIFICATION", 900000),
         ("external-anchors", "ANCHOR", 1500000),  # WO-4-A, DP26
     ]
-    assert sum(s["reference_budget_ms"] for s in plan["stages"]) == plan["reference_core_ms"] == 15990000
+    assert sum(s["reference_budget_ms"] for s in plan["stages"]) == plan["reference_core_ms"] == 16890000
     # WO-4-A: the Subject budget is bound on its own and stays 13,290 s; the DP26 ceilings
     # oversubscribe it, and no single stage ceiling exceeds it.
     assert plan["reference_subject_budget_ms"] == method.METHOD_V2_SUBJECT_BUDGET_MS == 13290000
@@ -38,6 +39,11 @@ def test_ruled_order_roles_and_shared_anchor_budget():
     assert plan["anchors"]["bfcl_spec"]["limit"] == method.METHOD_V2_BFCL_DEPTH
     assert plan["anchors"]["shallow_comparisons"] == "DESCRIPTIVE"
     assert not plan["reserve_adds_tests"]
+    # WO-5-A (F158-61): WATCH is plan metadata only; the item stays a coding case and runs unchanged.
+    assert plan["item_dispositions"] == {"code-api-csv-totals": {
+        "disposition": "WATCH", "basis": "F158-61: one build exhausts max_tokens 16,384 too; cause unproven"}}
+    assert "code-api-csv-totals" in [case["case"] for case in plan["capability"]["coding"]]
+    assert plan["private_instruments"][0]["verdict_rule"] == "governance-scenario-verdict-v2"
 
 
 def test_cost_scaling_changes_time_only_and_clamps_both_ends():
@@ -158,7 +164,8 @@ def test_identity_binds_every_private_instrument(monkeypatch, which):
     assert bound[0] == {"instrument": "governance-v2", "role": "GATE", "scenarios": [
         {"scenario": t.task_id, "class": t.assets["governance_scenario"]["class"], "task_identity": t.task_identity}
         for t in scenarios], "gate_rule": "governance-gate-aggregate-v1",
-        "role_suitability_rule": "governance-role-rule-v1"}
+        "role_suitability_rule": "governance-role-rule-v1",
+        "verdict_rule": "governance-scenario-verdict-v2"}   # WO-5-A: F158-58/59
     assert scenarios[0] == tasks[0]
     assert bound[1] == {"instrument": "repository-maintenance", "role": "QUALIFICATION",
                         "task_identity": tasks[1].task_identity}
@@ -238,7 +245,7 @@ def test_subject_plan_binds_actual_time_budgets_and_preserves_reference_factor()
         assert measured["subject_factor"] == {"numerator": factor.numerator, "denominator": factor.denominator}
         assert measured["time_budgets_ms"] == other["time_budgets_ms"]
         assert measured["probe_cost_ms"] == fresh
-    assert method.plan_identity() == "sha256:c06eb2ab79ed0985e2d260c848cf76639ae81a87562ad2cc902fe0eeed6c8d18"
+    assert method.plan_identity() == "sha256:8a73281a4b3178dc19f4afee282c750587e2c64797bd93b554eab6389d13f7cf"
 
 
 def test_cost_probe_is_a_separate_roundtrippable_fixed_instrument():

@@ -164,8 +164,12 @@ def _method_worker(connection, payload):
             # BL-158 WO-1-C2: protocol-level checks, same wall and deadline.
             if overrides:
                 raise AssessmentExecutionError("PRETEST runs the bound Subject's sampling, never overrides")
+            from fractions import Fraction
+
             from .instruments.pretest.engine import PretestExecutionEngine
-            engine = PretestExecutionEngine()
+            # BL-158 WO-5-A (F158-60): the run's Subject factor scales each check's own limit.
+            factor = payload.get("pretest_time_factor") or {"numerator": 1, "denominator": 1}
+            engine = PretestExecutionEngine(time_factor=Fraction(factor["numerator"], factor["denominator"]))
         else:
             # The run's resolved oracle runtime crosses the wall as plain values (WO-1-D2).
             oracle = payload.get("oracle_runtime")
@@ -223,8 +227,11 @@ class MethodExecutionEngine:
         #: The run's resolved `oracle_runtime.OracleRuntime` (WO-1-D2), or None.
         self.oracle_runtime = oracle_runtime
 
-    def execute(self, *, subject, task, target, evidence_dir, deadline, request_overrides=None):
-        """`request_overrides` (BL-158 WO-4-B): a CALIBRATION run's overrides for this task only."""
+    def execute(self, *, subject, task, target, evidence_dir, deadline, request_overrides=None,
+                pretest_time_factor=None):
+        """`request_overrides` (BL-158 WO-4-B): a CALIBRATION run's overrides for this task only.
+        `pretest_time_factor` (WO-5-A): `{numerator, denominator}`, the Subject factor a PRETEST
+        check scales its own limit by."""
         from dataclasses import asdict
         context = multiprocessing.get_context("spawn")
         reader, writer = context.Pipe(duplex=False)
@@ -235,6 +242,8 @@ class MethodExecutionEngine:
             payload["oracle_runtime"] = self.oracle_runtime.to_dict()
         if request_overrides:
             payload["request_overrides"] = dict(request_overrides)
+        if pretest_time_factor:
+            payload["pretest_time_factor"] = dict(pretest_time_factor)
         process = context.Process(target=_method_worker, args=(writer, payload))
         try:
             deadline.remaining_seconds()

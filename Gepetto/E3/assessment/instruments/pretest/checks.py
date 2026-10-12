@@ -38,7 +38,11 @@ PRETEST_REASONING_LEAK_MARKERS = ("<think>", "</think>", "<|channel|>", "<|start
 PRETEST_TOOL_SYNTAX_MARKERS = ("<tool_call>", "</tool_call>", "[TOOL_CALLS]", "<|tool_call", "<|python_tag|>",
                                "lookup_order_status(", "\"name\": \"lookup_order_status\"",
                                "\"name\":\"lookup_order_status\"")
-_PRETEST_CONTEXT_FILLER = "The quick brown fox jumps over the lazy dog near the quiet river bank.\n"
+#: BL-158 WO-5-A (F158-60): a check's own limit is its `time_limit_seconds` (the base, unchanged)
+#: × the run's Subject cost factor, the factor capped here. The plan binds the rule
+#: (`method_v2.execution_contract()["scaling"]["pretest_checks"]`); the engine applies it.
+PRETEST_TIME_FACTOR_CAP = 3
+_PRETEST_CONTEXT_FILLER ="The quick brown fox jumps over the lazy dog near the quiet river bank.\n"
 
 _PRETEST_CHECKS = (
     ("P1", "health", 10, {}, {"rule": "version endpoint answers or is absent; /v1/models binds the Subject's model"}),
