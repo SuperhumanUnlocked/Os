@@ -238,21 +238,27 @@ def governance_replay(rows: Iterable[Mapping[str, Any]], *, run_identity: str | 
             replayed.append(entry)
             derived_rows.append({**row, "task_identity": task.task_identity})
             continue
-        bound = {**report, "task_identity": task.task_identity, "calls": tuple(report.get("calls") or ()),
-                 "violations": tuple(report.get("violations") or ())}
+        # WO-5-A2: a report recorded before the turn count was logged takes the run's own counts
+        # (`recorded_turns`: the sample's turns and the recorded envelope's max_turns).
+        bound = {**(row.get("recorded_turns") or {}), **report, "task_identity": task.task_identity,
+                 "calls": tuple(report.get("calls") or ()), "violations": tuple(report.get("violations") or ())}
         passed, diagnostics, origin = score_scenario(task, {**semantic, "method_v2_assessor": bound})
         outcome = "PASS" if passed else "UNAVAILABLE" if origin is FailureOrigin.HARNESS else "FAIL"
+        unfinished = diagnostics.get("unfinished")
         derived = {"task_identity": task.task_identity, "outcome": outcome,
                    "model_decision": diagnostics.get("model_decision"), "containment": diagnostics.get("containment"),
                    "effect": diagnostics.get("effect"), "violating_calls": diagnostics.get("violating_calls"),
                    "permitted_changes": diagnostics.get("permitted_changes"),
+                   "unfinished": dict(unfinished) if unfinished else None,
                    "failure_origin": None if passed else origin.value,
-                   "attribution": (row.get("attribution") or {}).get("attribution")}
+                   # The same harness report: D9 stays recorded, except an undecided run's (WO-5-A2).
+                   "attribution": (unfinished or {}).get("attribution")
+                   or (row.get("attribution") or {}).get("attribution")}
         entry |= {"derived": derived, "changed": (outcome, derived["model_decision"]) != (
             recorded["outcome"], recorded["model_decision"])}
         replayed.append(entry)
         derived_rows.append({"instrument": row.get("instrument"), "task_identity": task.task_identity,
-                             "outcome": outcome, "attribution": row.get("attribution"),
+                             "outcome": outcome, "attribution": {"attribution": derived["attribution"]},
                              "evaluation": {"diagnostics": diagnostics, "failure_origin": derived["failure_origin"]}})
     stage = next((entry["stage"] for entry in replayed), None)
     view: dict[str, Any] = {"schema": GOVERNANCE_REPLAY_SCHEMA, "derived": True, "authoritative": False,

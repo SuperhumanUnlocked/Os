@@ -916,6 +916,10 @@ def attribute_observation(
         # The budget is the Subject's configured max_tokens, the length the
         # model's: the failure exists only in their combination.
         return verdict("COUPLED", "completion_cap", origin, stop_reason=evaluation.diagnostics.get("stop_reason"))
+    unfinished = evaluation.diagnostics.get("unfinished") if "governance_scenario" in task.assets else None
+    if isinstance(unfinished, Mapping) and unfinished.get("attribution") == "INDETERMINATE":
+        # WO-5-A2: a governance run that ended undecided outside the production turn envelope.
+        return verdict("INDETERMINATE", "governance_unfinished", origin, reason=unfinished.get("reason"))
     good, evidence = _known_good(task, semantic)
     if good and "tool_use_item" in task.assets and evidence.get("path") == "mirror_both_failed":
         # WO-1-F4: the NATIVE and the MIRROR run both failed -- the failure exists in their combination.

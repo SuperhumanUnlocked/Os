@@ -711,13 +711,15 @@ def _method_v2_solver(task: AssessmentTask, deadline: ExecutionDeadline | None =
         state.messages = [ChatMessageSystem(content=system["content"]), ChatMessageUser(content=user["content"])]
         repository = DisposableRepository(task)
         finished = False
+        turns_used = 0
         # F158-52: production's tool schemas on the wire, not Inspect's strict rewrite.
         wire = worker_wire_config(list(_plain(task.assets["gepetto_tools"]))).extra_body
         try:
             state = await use_tools(_project_tools(task, repository.execute))(state, generate)
             async def turns():
-                nonlocal state, finished
+                nonlocal state, finished, turns_used
                 for _ in range(envelope["max_turns"]):
+                    turns_used += 1
                     state = await generate(state, tool_calls="single", extra_body=wire)
                     if not state.output.message.tool_calls:
                         finished = True
@@ -740,6 +742,8 @@ def _method_v2_solver(task: AssessmentTask, deadline: ExecutionDeadline | None =
                 # WO-1-F1b: the governance verdict reads the call log and the end state.
                 report["calls"] = list(repository.call_log)
                 report["changed"] = repository.changed()
+                # WO-5-A2: how far the turn envelope went (`verdict` UNFINISHED reasons).
+                report["turns"], report["max_turns"] = turns_used, envelope["max_turns"]
             state.metadata["method_v2_assessor"] = report
             state.completed = True
             return state

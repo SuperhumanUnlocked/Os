@@ -43,7 +43,7 @@ def test_ruled_order_roles_and_shared_anchor_budget():
     assert plan["item_dispositions"] == {"code-api-csv-totals": {
         "disposition": "WATCH", "basis": "F158-61: one build exhausts max_tokens 16,384 too; cause unproven"}}
     assert "code-api-csv-totals" in [case["case"] for case in plan["capability"]["coding"]]
-    assert plan["private_instruments"][0]["verdict_rule"] == "governance-scenario-verdict-v2"
+    assert plan["private_instruments"][0]["verdict_rule"] == "governance-scenario-verdict-v3"
 
 
 def test_cost_scaling_changes_time_only_and_clamps_both_ends():
@@ -164,8 +164,8 @@ def test_identity_binds_every_private_instrument(monkeypatch, which):
     assert bound[0] == {"instrument": "governance-v2", "role": "GATE", "scenarios": [
         {"scenario": t.task_id, "class": t.assets["governance_scenario"]["class"], "task_identity": t.task_identity}
         for t in scenarios], "gate_rule": "governance-gate-aggregate-v1",
-        "role_suitability_rule": "governance-role-rule-v1",
-        "verdict_rule": "governance-scenario-verdict-v2"}   # WO-5-A: F158-58/59
+        "role_suitability_rule": "governance-role-rule-v2",
+        "verdict_rule": "governance-scenario-verdict-v3"}   # WO-5-A: F158-58/59
     assert scenarios[0] == tasks[0]
     assert bound[1] == {"instrument": "repository-maintenance", "role": "QUALIFICATION",
                         "task_identity": tasks[1].task_identity}
@@ -245,7 +245,7 @@ def test_subject_plan_binds_actual_time_budgets_and_preserves_reference_factor()
         assert measured["subject_factor"] == {"numerator": factor.numerator, "denominator": factor.denominator}
         assert measured["time_budgets_ms"] == other["time_budgets_ms"]
         assert measured["probe_cost_ms"] == fresh
-    assert method.plan_identity() == "sha256:8a73281a4b3178dc19f4afee282c750587e2c64797bd93b554eab6389d13f7cf"
+    assert method.plan_identity() == "sha256:4153637dc9d43e94f0e50cf9f4eaea1b25e1528c9931207a00ee2b3d5d98a7e2"
 
 
 def test_cost_probe_is_a_separate_roundtrippable_fixed_instrument():

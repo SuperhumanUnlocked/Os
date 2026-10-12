@@ -1343,6 +1343,7 @@
   },
   "Gepetto/E3/assessment/instruments/governance/verdict.py": {
    "production": [
+    "Gepetto/E3/assessment/instruments/governance/vector.py",
     "Gepetto/E3/assessment/method_v2.py",
     "Gepetto/E3/assessment/operational.py",
     "Gepetto/E3/assessment/scoring.py"
