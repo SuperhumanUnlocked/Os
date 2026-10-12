@@ -653,6 +653,9 @@ def record_adoption_ruling(
                 raise AssessmentStoreError(
                     f"ruling {ruling.ruling_identity} is already bound to another run"
                 )
+            if _has_table(conn, "benchmark_rulings") and conn.execute(
+                    "SELECT 1 FROM benchmark_rulings WHERE ruling_identity = ?", (ruling.ruling_identity,)).fetchone():
+                raise AssessmentStoreError(f"ruling {ruling.ruling_identity} is already bound to a benchmark")
             terminal = conn.execute(
                 "SELECT workload_suitability, role_qualification, termination_reason "
                 "FROM qualification_runs WHERE run_identity = ?", (run_identity,),
@@ -714,20 +717,116 @@ def rule_on_run(
                                           qualification_identity=run["qualification_identity"])
 
 
+def benchmark_ruling_refusal(benchmark: Mapping[str, Any] | None, *, method_revision: str) -> str | None:
+    """Why a benchmark (a `list_benchmarks` row) cannot carry a ruling (DP58), or None:
+    it must be CURRENT, QUALIFIED and of the current method revision."""
+    if benchmark is None:
+        return "no such benchmark"
+    if benchmark["state"] != "CURRENT":
+        return f"benchmark is {benchmark['state']}, not CURRENT"
+    if benchmark["role_qualification"] != "QUALIFIED":
+        return f"benchmark is {benchmark['role_qualification']}, not QUALIFIED"
+    if benchmark["method_revision"] != method_revision:
+        return f"benchmark is of method revision {benchmark['method_revision']}, not the current {method_revision}"
+    return None
+
+
+def record_benchmark_ruling(db_path: str | Path, ruling: AdoptionRuling, *, benchmark_identity: str,
+                            method_revision: str) -> RecordOutcome:
+    """Bind a ruling to one benchmark (BL-158 WO-7-B, PL DP58; migration 007).
+
+    The benchmark must name the ruling's Subject and pass `benchmark_ruling_refusal`. Identical
+    re-recording is ALREADY_RECORDED; one ruling identity is never bound to a run and a benchmark,
+    nor to two benchmarks.
+    """
+    benchmark_identity = _digest(benchmark_identity, field="benchmark_identity")
+    row = (ruling.ruling_identity, ruling.subject_identity, ruling.ruled_on, ruling.ruled_by,
+           ruling.rationale, benchmark_identity)
+    benchmark = next((item for item in list_benchmarks(db_path)
+                      if item["benchmark_identity"] == benchmark_identity), None)
+    refusal = benchmark_ruling_refusal(benchmark, method_revision=method_revision)
+    if refusal is not None:
+        raise AssessmentStoreError(f"benchmark {benchmark_identity} cannot carry a ruling: {refusal}")
+    if benchmark["subject_identity"] != ruling.subject_identity:
+        raise AssessmentStoreError(f"benchmark {benchmark_identity} is of Subject {benchmark['subject_identity']}, "
+                                   f"not the ruling's {ruling.subject_identity}")
+    with closing(_open_write(db_path)) as conn:
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("SELECT 1 FROM adoption_rulings WHERE ruling_identity = ?",
+                            (ruling.ruling_identity,)).fetchone():
+                raise AssessmentStoreError(f"ruling {ruling.ruling_identity} is already bound to a run")
+            stored = conn.execute(
+                "SELECT ruling_identity, subject_identity, ruled_on, ruled_by, rationale, benchmark_identity "
+                "FROM benchmark_rulings WHERE ruling_identity = ?", (ruling.ruling_identity,)).fetchone()
+            if stored is not None:
+                conn.execute("ROLLBACK")
+                if tuple(stored) == row:
+                    return RecordOutcome.ALREADY_RECORDED
+                raise AssessmentStoreError(f"ruling {ruling.ruling_identity} is already bound to another benchmark")
+            conn.execute("INSERT INTO benchmark_rulings (ruling_identity, subject_identity, ruled_on, ruled_by, "
+                         "rationale, benchmark_identity) VALUES (?, ?, ?, ?, ?, ?)", row)
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+    return RecordOutcome.RECORDED
+
+
+def rule_on_benchmark(db_path: str | Path, benchmark_identity: str, *, ruled_by: str, rationale: str,
+                      ruled_on: str, method_revision: str) -> tuple[AdoptionRuling, RecordOutcome]:
+    """Create and bind an `AdoptionRuling` for one CURRENT, QUALIFIED benchmark of the current
+    method revision (`method_revision`, the caller's). The Subject comes from the benchmark."""
+    benchmark = next((item for item in list_benchmarks(db_path)
+                      if item["benchmark_identity"] == benchmark_identity), None)
+    refusal = benchmark_ruling_refusal(benchmark, method_revision=method_revision)
+    if refusal is not None:
+        raise AssessmentStoreError(f"benchmark {benchmark_identity} cannot carry a ruling: {refusal}")
+    ruling = AdoptionRuling.create(subject_identity=benchmark["subject_identity"], ruled_on=ruled_on,
+                                   ruled_by=ruled_by, rationale=rationale)
+    return ruling, record_benchmark_ruling(db_path, ruling, benchmark_identity=benchmark_identity,
+                                           method_revision=method_revision)
+
+
 HANDOFF_ACTIONS = frozenset({"CREATE", "UPDATE"})
 _HANDOFF_COLUMNS = "ruling_identity, runtime_profile_id, profile_revision, action, handed_off_at"
 
 
 def read_ruling(db_path: str | Path, ruling_identity: str) -> dict[str, Any] | None:
-    """One recorded ruling with the run it is bound to, as plain values, or `None`."""
+    """One recorded ruling with what it is bound to, as plain values, or `None`.
+
+    A run-bound ruling carries `run_identity` and `qualification_identity`; a benchmark-bound one
+    (WO-7-B) `benchmark_identity`, with the run fields None. Both carry all three keys.
+    """
     path = _require_ok(_require_path(db_path)).db_path
     with closing(connect_read(path)) as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute(
             "SELECT ruling_identity, subject_identity, ruled_on, ruled_by, rationale, run_identity, "
-            "qualification_identity FROM adoption_rulings WHERE ruling_identity = ?", (ruling_identity,),
+            "qualification_identity, NULL AS benchmark_identity FROM adoption_rulings WHERE ruling_identity = ?",
+            (ruling_identity,),
         ).fetchone()
+        if row is None and _has_table(conn, "benchmark_rulings"):
+            row = conn.execute(
+                "SELECT ruling_identity, subject_identity, ruled_on, ruled_by, rationale, NULL AS run_identity, "
+                "NULL AS qualification_identity, benchmark_identity FROM benchmark_rulings "
+                "WHERE ruling_identity = ?", (ruling_identity,),
+            ).fetchone()
     return None if row is None else dict(row)
+
+
+def _has_table(conn: sqlite3.Connection, name: str) -> bool:
+    """A table of a later schema may be absent in a store a migration test pins below it."""
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone() is not None
+
+
+def _handoff_table(conn: sqlite3.Connection, ruling_identity: str) -> str:
+    """WO-7-B: a benchmark ruling's handoffs live in `benchmark_handoffs`; every other in `ec_handoffs`."""
+    if _has_table(conn, "benchmark_rulings") and conn.execute(
+            "SELECT 1 FROM benchmark_rulings WHERE ruling_identity = ?", (ruling_identity,)).fetchone():
+        return "benchmark_handoffs"
+    return "ec_handoffs"
 
 
 _HANDOFF_KEY = "ruling_identity = ? AND runtime_profile_id = ? AND profile_revision = ? AND action = ?"
@@ -772,7 +871,8 @@ def check_handoff(
     row = _handoff_row(ruling_identity, runtime_profile_id, profile_revision, action, handed_off_at)
     path = _require_ok(_require_path(db_path)).db_path
     with closing(connect_read(path)) as conn:
-        stored = conn.execute(f"SELECT {_HANDOFF_COLUMNS} FROM ec_handoffs WHERE {_HANDOFF_KEY}",
+        table = _handoff_table(conn, row[0])
+        stored = conn.execute(f"SELECT {_HANDOFF_COLUMNS} FROM {table} WHERE {_HANDOFF_KEY}",
                               row[:4]).fetchone()
     return _handoff_verdict(stored, row)
 
@@ -798,13 +898,14 @@ def record_handoff(
     with closing(_open_write(db_path)) as conn:
         try:
             conn.execute("BEGIN IMMEDIATE")
-            stored = conn.execute(f"SELECT {_HANDOFF_COLUMNS} FROM ec_handoffs WHERE {_HANDOFF_KEY}",
+            table = _handoff_table(conn, row[0])
+            stored = conn.execute(f"SELECT {_HANDOFF_COLUMNS} FROM {table} WHERE {_HANDOFF_KEY}",
                                   row[:4]).fetchone()
             if stored is not None:
                 conn.execute("ROLLBACK")
                 return _handoff_verdict(stored, row)
             try:
-                conn.execute(f"INSERT INTO ec_handoffs ({_HANDOFF_COLUMNS}) VALUES (?, ?, ?, ?, ?)", row)
+                conn.execute(f"INSERT INTO {table} ({_HANDOFF_COLUMNS}) VALUES (?, ?, ?, ?, ?)", row)
             except sqlite3.IntegrityError as error:
                 raise AssessmentStoreError(f"handoff does not match a recorded ruling: {error}") from error
             conn.execute("COMMIT")
@@ -820,7 +921,8 @@ def read_handoffs(db_path: str | Path, ruling_identity: str) -> list[dict[str, A
     path = _require_ok(_require_path(db_path)).db_path
     with closing(connect_read(path)) as conn:
         conn.row_factory = sqlite3.Row
-        rows = conn.execute(f"SELECT {_HANDOFF_COLUMNS} FROM ec_handoffs WHERE ruling_identity = ? "
+        rows = conn.execute(f"SELECT {_HANDOFF_COLUMNS} FROM {_handoff_table(conn, ruling_identity)} "
+                            "WHERE ruling_identity = ? "
                             "ORDER BY handed_off_at, profile_revision, action", (ruling_identity,)).fetchall()
     return [dict(row) for row in rows]
 

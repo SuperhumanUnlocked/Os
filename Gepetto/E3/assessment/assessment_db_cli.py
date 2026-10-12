@@ -124,7 +124,7 @@ from .instruments.judge.scope_pass import (
 )
 from .instruments.judge.selection import JudgeSpec, parse_judge_spec
 from .method_v2 import RunnerMode, intent_refusal, plan_identity
-from .method_v2_screen import SELECTIONS, selection_for
+from .method_v2_screen import METHOD_REVISION, SELECTIONS, selection_for
 from .method_v2_publish import PublishError, publish_method_v2_run
 from .method_v2_runner import QualificationReadySubject, refuse_userinfo, run_method_v2, task_catalog
 from .method_v2_selection import (
@@ -506,14 +506,22 @@ def _publish(args) -> int:
 
 
 def _rule(args) -> int:
+    now = datetime.now(timezone.utc).isoformat()
     try:
-        ruling, outcome = assessment_db.rule_on_run(
-            args.db, args.run, ruled_by=args.by, rationale=args.rationale,
-            ruled_on=datetime.now(timezone.utc).isoformat(), method_plan_identity=plan_identity())
+        if args.benchmark is not None:
+            # WO-7-B (DP58): the Subject and qualification come from the benchmark.
+            ruling, outcome = assessment_db.rule_on_benchmark(
+                args.db, args.benchmark, ruled_by=args.by, rationale=args.rationale, ruled_on=now,
+                method_revision=METHOD_REVISION)
+            bound = {"benchmark_identity": args.benchmark}
+        else:
+            ruling, outcome = assessment_db.rule_on_run(
+                args.db, args.run, ruled_by=args.by, rationale=args.rationale, ruled_on=now,
+                method_plan_identity=plan_identity())
+            bound = {"run_identity": args.run}
     except ContractError as error:
         raise _UsageError(str(error)) from error
-    print(json.dumps({"outcome": outcome.value, "run_identity": args.run} | ruling.to_dict(),
-                     indent=2, sort_keys=True))
+    print(json.dumps({"outcome": outcome.value} | bound | ruling.to_dict(), indent=2, sort_keys=True))
     return EXIT_OK
 
 
@@ -530,7 +538,7 @@ def read_placement(path: Path) -> dict:
 
 def _handoff(args) -> int:
     result = handoff(args.db, args.ruling, read_placement(args.placement), registry=args.registry,
-                     governance=args.governance, apply=args.apply)
+                     governance=args.governance, apply=args.apply, method_revision=METHOD_REVISION)
     # WO-2-G: an integration note warns and proceeds; it never changes the exit code.
     for note in result.integration_notes:
         print(f"warning: integration note {assessment_db.render_integration_note(note.to_dict())}", file=sys.stderr)
@@ -702,7 +710,10 @@ def build_parser() -> argparse.ArgumentParser:
     publish.add_argument("--scope", type=Path, required=True,
                          help="the run's evidence scope (holds assessment_summary_v2.json)")
     rule = add("rule", help="record a human adoption ruling on one qualifying run")
-    rule.add_argument("--run", required=True, help="the recorded run's run_identity")
+    bound = rule.add_mutually_exclusive_group(required=True)
+    bound.add_argument("--run", help="the recorded run's run_identity")
+    bound.add_argument("--benchmark", help="a CURRENT, QUALIFIED benchmark_identity of the current method revision "
+                                           "(BL-158 WO-7-B, DP58)")
     rule.add_argument("--by", required=True, help="who rules (recorded verbatim)")
     rule.add_argument("--rationale", required=True, help="one-line reason (recorded verbatim)")
     hand = add("handoff", help="validate (and with --apply, create) one ruling's EC Registry profile")

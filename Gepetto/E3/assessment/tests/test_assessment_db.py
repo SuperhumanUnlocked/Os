@@ -46,7 +46,7 @@ def snapshot():
 @pytest.fixture
 def store(tmp_path):
     path = tmp_path / "assessment.db"
-    assert db.migrate(path) == [1, 2, 3, 4, 5, 6]
+    assert db.migrate(path) == [1, 2, 3, 4, 5, 6, 7]
     return path
 
 
@@ -110,10 +110,10 @@ def test_only_the_cli_names_the_canonical_path():
 def test_migrate_creates_a_wal_store_and_is_idempotent(tmp_path):
     path = tmp_path / "assessment.db"
     assert db.status(path).state is db.StoreState.DB_MISSING
-    assert db.migrate(path) == [1, 2, 3, 4, 5, 6]
+    assert db.migrate(path) == [1, 2, 3, 4, 5, 6, 7]
     assert db.migrate(path) == []
     current = db.status(path)
-    assert current.ok and current.current_version == current.expected_version == 6   # WO-6-B
+    assert current.ok and current.current_version == current.expected_version == 7   # WO-7-B
     with sqlite3.connect(path) as conn:
         assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     assert counts(path) == dict.fromkeys(counts(path), 0)
@@ -131,7 +131,7 @@ def test_opening_fails_closed_on_corruption_and_on_a_newer_schema(tmp_path, snap
     newer = tmp_path / "newer.db"
     db.migrate(newer)
     with sqlite3.connect(newer) as conn:
-        conn.execute("INSERT INTO _schema_version VALUES (7, '2026-10-04T00:00:00+00:00', 'future')")
+        conn.execute("INSERT INTO _schema_version VALUES (8, '2026-10-04T00:00:00+00:00', 'future')")
     assert db.status(newer).state is db.StoreState.CODE_TOO_OLD
     with pytest.raises(db.AssessmentStoreError, match="code_too_old"):
         db.record_run(newer, run(snapshot))
@@ -460,7 +460,7 @@ def test_migration_3_keeps_every_schema_2_row_and_identity(tmp_path, monkeypatch
     before = _dump(path)
     assert db.status(path).state is db.StoreState.NEEDS_MIGRATION
 
-    assert db.migrate(path) == [3, 4, 5, 6]
+    assert db.migrate(path) == [3, 4, 5, 6, 7]
     after = _dump(path)
     # Added columns only: every stored byte of every row survives, the new ones are NULL.
     extra = {"qualification_runs": 3, "observations": 2}
@@ -601,7 +601,7 @@ def test_migration_4_keeps_every_legacy_handoff_row(tmp_path, monkeypatch, snaps
         with pytest.raises(sqlite3.IntegrityError):  # schema 3: the action is not in the key
             conn.execute("INSERT INTO ec_handoffs VALUES (?, ?, ?, ?, ?)", legacy[:3] + ("UPDATE", legacy[4]))
     before = _dump(path)
-    assert db.migrate(path) == [4, 5, 6]
+    assert db.migrate(path) == [4, 5, 6, 7]
     assert _dump(path) == before, "the rebuild copies every row byte for byte"
     with sqlite3.connect(path) as conn:
         key = [row[1] for row in sorted(conn.execute("PRAGMA table_info(ec_handoffs)").fetchall(),
@@ -701,7 +701,10 @@ def test_migration_6_lifts_one_benchmark_per_subject_and_allows_one_successor(tm
     before = _dump(path)
     with sqlite3.connect(path) as conn:
         stored = conn.execute("SELECT * FROM benchmarks").fetchall()
-    assert db.migrate(path) == [6]
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "MIGRATIONS_DIR", _migrations_up_to(tmp_path, 6))
+        assert db.migrate(path) == [6]
+        ok = db.status(path).ok
     assert _dump(path) == before
     with sqlite3.connect(path) as conn:
         conn.execute("PRAGMA foreign_keys = ON")
@@ -716,4 +719,30 @@ def test_migration_6_lifts_one_benchmark_per_subject_and_allows_one_successor(tm
                          _benchmark_values(third, owner, "sha256:" + "9" * 64))
         indexes = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
     assert {"benchmarks_one_successor", "benchmarks_by_subject_revision"} <= indexes
+    assert ok
+
+
+# --- schema 7: rulings on benchmarks (BL-158 AP-7 WO-7-B, PL DP58) --------------------------------
+
+def test_migration_7_only_adds_the_benchmark_ruling_tables(tmp_path, monkeypatch, snapshot):
+    path = tmp_path / "legacy" / "assessment.db"
+    path.parent.mkdir()
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "MIGRATIONS_DIR", _migrations_up_to(tmp_path, 6))
+        assert db.migrate(path) == [1, 2, 3, 4, 5, 6]
+        _ruled_store(path, snapshot)
+    before = _dump(path)
+    with sqlite3.connect(path) as conn:
+        schema = {row[0]: row[1] for row in conn.execute("SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL")}
+    assert db.migrate(path) == [7]
+    assert _dump(path) == before, "schema 7 only adds tables"
+    with sqlite3.connect(path) as conn:
+        after = {row[0]: row[1] for row in conn.execute("SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL")}
+        conn.execute("PRAGMA foreign_keys = ON")
+        with pytest.raises(sqlite3.IntegrityError):      # a benchmark ruling names a stored benchmark
+            conn.execute("INSERT INTO benchmark_rulings VALUES (?, ?, ?, ?, ?, ?)",
+                         ("sha256:" + "1" * 64, subject().subject_identity, "2026-10-12T00:00:00+00:00", "PL",
+                          "DP58", "sha256:" + "2" * 64))
+    assert {name: sql for name, sql in after.items() if name in schema} == schema, "no existing object changes"
+    assert set(after) - set(schema) == {"benchmark_rulings", "benchmark_handoffs", "benchmark_handoffs_by_profile"}
     assert db.status(path).ok

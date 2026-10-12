@@ -157,6 +157,9 @@ CANONICAL_QUANTIZATIONS: frozenset[str] = frozenset({
     "modelopt_nvfp4",
     "fp8_checkpoint",
     "compressed_tensors_nvfp4",
+    # BL-158 WO-7-B (DP59): ModelOpt MIXED_PRECISION (hf_quant_config), as vLLM
+    # resolves e.g. nvidia/Qwen3.8-27B-NVFP4; self-describing, informational only.
+    "modelopt_mixed",
 })
 
 # Explicit, literal ingest mapping from the BL-052 manifest spellings to
@@ -176,6 +179,8 @@ QUANTIZATION_INGEST_MAP: dict[str, str] = {
     "FP8_checkpoint": "fp8_checkpoint",
     # Llama-4-Scout qualification candidate (manifest L282)
     "compressed_tensors_NVFP4": "compressed_tensors_nvfp4",
+    # BL-158 WO-7-B: the canonical spelling itself (vLLM's `quantization=modelopt_mixed`)
+    "modelopt_mixed": "modelopt_mixed",
 }
 
 

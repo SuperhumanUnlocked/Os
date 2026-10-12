@@ -290,7 +290,7 @@ class TestStartScript:
         modelopt_fp4 projects to itself. No rule derives one from the other."""
         assert expected in build_start_script(_row(quantization=token))
 
-    @pytest.mark.parametrize("token", ["mxfp4", "fp8_checkpoint", "compressed_tensors_nvfp4"])
+    @pytest.mark.parametrize("token", ["mxfp4", "fp8_checkpoint", "compressed_tensors_nvfp4", "modelopt_mixed"])
     def test_self_describing_quantization_emits_no_flag(self, token):
         assert "--quantization" not in build_start_script(_row(quantization=token))
 
@@ -501,6 +501,8 @@ class TestRuntimeFlagArgvRoundtrip:
         "dollar": "$HOME `id` $(id)",
         "backslash": r"C:\path\to\x \n",
         "speculative_config": '{"draft":{"tensor_parallel_size":1},"method":"mtp","num_speculative_tokens":3}',
+        # BL-158 WO-7-B (DP59): Build Card §6.1.1's `--default-chat-template-kwargs`
+        "default_chat_template_kwargs": '{"preserve_thinking":false,"reasoning_effort":"medium"}',
         "glob": "*.json ?",
         "number": 4,
         "fraction": 0.9,

@@ -59,6 +59,10 @@ QUANTIZATION_FLAG: dict[str, Optional[str]] = {
     # the model config (compressed-tensors) does not match" (BL-134 CR2,
     # four NVFP4 compressed-tensors builds on the Spark).
     "compressed_tensors_nvfp4": None,
+    # BL-158 WO-7-B (DP59): ModelOpt MIXED_PRECISION -- the checkpoint's
+    # hf_quant_config.json carries it and vLLM resolves `modelopt_mixed` itself;
+    # the BL-158 Qwen3.8 nvidia launches (Build Card §6.1.1) pass no --quantization.
+    "modelopt_mixed": None,
 }
 
 # Operator range for the sole overridable. No canonical column carries the

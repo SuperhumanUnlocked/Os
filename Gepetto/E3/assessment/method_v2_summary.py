@@ -104,7 +104,10 @@ _PLACEMENT_KEYS = frozenset({"container_name", "host", "port"})
 #: canonical JSON argument (PL ruling E-1). Any other object/array launch value
 #: is refused: rendered as `--<key> '<json>'` it would be a serve flag the
 #: Subject never launched with (WO-4-A G2, e.g. a container environment block).
-STRUCTURED_LAUNCH_PARAMETERS = frozenset({"compilation_config", "limit_mm_per_prompt", "speculative_config"})
+#: BL-158 WO-7-B (DP59): `default_chat_template_kwargs` (vLLM `--default-chat-template-kwargs`,
+#: the server default of the request's `chat_template_kwargs`, Build Card §6.1.1).
+STRUCTURED_LAUNCH_PARAMETERS = frozenset({"compilation_config", "default_chat_template_kwargs",
+                                          "limit_mm_per_prompt", "speculative_config"})
 
 #: The launch-key table for the FACT_SHEET and the tests: key -> (class, target).
 LAUNCH_PARAMETERS: Mapping[str, tuple[FieldClass, str]] = MappingProxyType({
@@ -129,6 +132,26 @@ LAUNCH_PARAMETERS: Mapping[str, tuple[FieldClass, str]] = MappingProxyType({
 SAMPLING_COLUMNS: Mapping[str, str] = MappingProxyType({
     "temperature": "default_temperature", "max_tokens": "default_max_tokens",
 })
+#: BL-158 WO-7-B (DP59): request sampling the productive path does not send is accepted when the
+#: Subject's value IS the server's own default, so not sending it is lossless: the checkpoint's
+#: `generation_config` value where it declares one (vLLM serves it under the default
+#: `--generation-config auto`), else vLLM's `SamplingParams` default (v0.29.0
+#: `sampling_params.py:256-259`). Any other value stays refused (F158-53: per-role knobs -> BL-127).
+SERVER_DEFAULT_SAMPLING: Mapping[str, Any] = MappingProxyType({"top_p": 1.0, "top_k": 0})
+#: `extra_body` keys with their vLLM default: `thinking_token_budget` -1 validates to None, unlimited
+#: (`sampling_params.py:51-71`).
+SERVER_DEFAULT_EXTRA_BODY: Mapping[str, Any] = MappingProxyType({"thinking_token_budget": -1})
+#: The checkpoints' `generation_config.json` sampling, by (model_artifact, model_revision).
+GENERATION_CONFIG_SAMPLING: Mapping[tuple[str, str], Mapping[str, Any]] = MappingProxyType({
+    # https://huggingface.co/nvidia/Qwen3.8-27B-NVFP4/raw/482ca0f3832238542f8f5295dde86b5f22711d80/generation_config.json
+    ("nvidia/Qwen3.8-27B-NVFP4", "482ca0f3832238542f8f5295dde86b5f22711d80"):
+        MappingProxyType({"temperature": 1.0, "top_k": 20, "top_p": 0.95}),
+})
+#: The profile column the accepted defaults are recorded in (descriptive, not generator-relevant),
+#: written only when stated, so an UPDATE never clears an operator's note.
+NOTE_COLUMNS: frozenset[str] = frozenset({"notes"})
+#: ASCII on purpose: EC's CLI prints the column on a Windows console (cp1252).
+SAMPLING_NOTE = "sampling_note = defaults; per-role knobs -> BL-127 (F158-53)"
 
 #: Operator placement input: closed keys, `client_id` required. Which of the
 #: others an emitter needs, and the script names it expects, is EC's answer
@@ -307,10 +330,32 @@ def _launch(subject: dict, columns: dict, refusals: list) -> dict:
     return runtime
 
 
-def _sampling(sampling: dict, columns: dict, refusals: list) -> None:
+def _server_defaults(subject: dict) -> dict[str, Any]:
+    """The sampling the server applies when a request names none (WO-7-B)."""
+    defaults = dict(SERVER_DEFAULT_SAMPLING)
+    if subject["effective_launch_parameters"].get("generation_config", "auto") == "auto":
+        defaults.update(GENERATION_CONFIG_SAMPLING.get((subject["model_artifact"], subject["model_revision"]), {}))
+    return defaults
+
+
+def _sampling(subject: dict, columns: dict, refusals: list) -> None:
+    sampling = subject["sampling_parameters"]
+    defaults, accepted = _server_defaults(subject), False
     for key in sorted(set(sampling) - set(SAMPLING_COLUMNS)):
-        refusals.append(ProjectionRefusal(f"sampling_parameters.{key}", RefusalCause.UNSUPPORTED_SAMPLING,
-                                          "the productive request path sends only temperature and max_tokens"))
+        value, field = sampling[key], f"sampling_parameters.{key}"
+        if key == "extra_body" and isinstance(value, Mapping) and value and all(
+                name in SERVER_DEFAULT_EXTRA_BODY and item == SERVER_DEFAULT_EXTRA_BODY[name]
+                and type(item) is type(SERVER_DEFAULT_EXTRA_BODY[name]) for name, item in value.items()):
+            accepted = True             # WO-7-B: vLLM's own default, not sending it is lossless
+        elif key in defaults and _is_number(value) and value == defaults[key]:
+            accepted = True             # WO-7-B: the server's default for this checkpoint
+        else:
+            refusals.append(ProjectionRefusal(
+                field, RefusalCause.UNSUPPORTED_SAMPLING,
+                "the productive request path sends only temperature and max_tokens; another key is accepted "
+                f"only at the server's default ({dict(defaults)}, extra_body {dict(SERVER_DEFAULT_EXTRA_BODY)})"))
+    if accepted:
+        columns["notes"] = SAMPLING_NOTE
     for key, column in SAMPLING_COLUMNS.items():
         value = sampling.get(key)
         valid = (_is_number(value) if key == "temperature"
@@ -386,7 +431,7 @@ def project_ec_intake(subject: AssessmentSubject, placement: Mapping[str, Any], 
     for field in ("tool_parser", "reasoning_parser"):
         columns[field] = _parser(value[field], field=field, tokens=PARSER_TOKENS, refusals=refusals)
     runtime_flags = _launch(value, columns, refusals)
-    _sampling(value["sampling_parameters"], columns, refusals)
+    _sampling(value, columns, refusals)
     placed, container = _placement(placement, refusals)
     columns.update(placed)
     image_tag = placement.get(PLACEMENT_IMAGE_TAG) if isinstance(placement, Mapping) else None
@@ -452,6 +497,18 @@ def ec_profile_revision(row: Mapping[str, Any]) -> str:
 
     fields = GENERATOR_RELEVANT_PROFILE_FIELDS | OPTIONAL_GENERATOR_RELEVANT_FIELDS
     return profile_revision(SimpleNamespace(**{name: row.get(name) for name in fields}))
+
+
+def project_benchmark(db_path: str | Path, benchmark_identity: str, placement: Mapping[str, Any]) -> dict[str, Any]:
+    """`project_ec_intake` for the Subject of one benchmark, with its qualification (WO-7-B). Reads the store only."""
+    from .assessment_db import AssessmentStoreError, read_benchmark, read_subject
+
+    benchmark = read_benchmark(db_path, benchmark_identity)
+    if benchmark is None:
+        raise AssessmentStoreError(f"no benchmark {benchmark_identity!r}")
+    subject = read_subject(db_path, benchmark["subject_identity"])
+    return project_ec_intake(subject, placement, role_qualification=benchmark["role_qualification"],
+                             role_suitability_class=benchmark.get("role_suitability_class"))
 
 
 def project_recorded_run(db_path: str | Path, run_identity: str, placement: Mapping[str, Any]) -> dict[str, Any]:

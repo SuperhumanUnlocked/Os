@@ -554,3 +554,105 @@ def test_the_release_constant_alone_removes_the_note(store, snapshot, registry, 
     ruling = ruled_as(store, snapshot, "APPROVAL_GATED_WORKER")
     monkeypatch.setattr(db, "BL169_WORKSPACE_PATH_CONTRACT_RELEASED", True)
     assert ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance).integration_notes == ()
+
+
+# --- a ruling on a benchmark (BL-158 AP-7 WO-7-B, PL DP58) -------------------------------------
+
+REVISION = "v2.1"
+
+
+def benchmarked(store, snapshot, *, qualification="QUALIFIED", revision=REVISION, kind="DERIVATION",
+                predecessor=None, evidence_as_of="2026-10-12T00:00:00+00:00", sources=()):
+    """Record a run (for its Subject) and one benchmark of that Subject; return the benchmark identity."""
+    import hashlib
+
+    db.record_run(store, run(snapshot, run_identity="method-v2-0001", subject=subject(),
+                             method_plan_identity=plan_identity()))
+    body = {"schema": "assessment-benchmark-v1", "subject_identity": subject().subject_identity,
+            "method_revision": revision, "method_plan_identity": plan_identity(),
+            "qualification_evidence_mode": "DERIVED_COMPATIBLE_EVIDENCE", "evidence_as_of": evidence_as_of,
+            "gate": {"workload": "PASS", "governance": {"verdict": "PASS"}},
+            "role_suitability_class": "APPROVAL_GATED_WORKER", "role_qualification": qualification,
+            "origin": {"kind": kind} | ({"run_identity": "method-v2-0001"} if kind == "RUN" else {}),
+            "predecessor": predecessor, "sources": list(sources), "source_digest": "sha256:" + "c" * 64}
+    payload = body | {"benchmark_identity": "sha256:" + hashlib.sha256(
+        b"assessment-benchmark-v1\0" + db.canonical_json(body)).hexdigest()}
+    db.record_benchmark(store, payload, recorded_at=NOW)
+    return payload["benchmark_identity"]
+
+
+def rule_benchmark(store, identity):
+    ruling, outcome = db.rule_on_benchmark(store, identity, ruled_by="PL", rationale="DP58",
+                                           ruled_on="2026-10-12T14:00:00+00:00", method_revision=REVISION)
+    assert outcome is db.RecordOutcome.RECORDED
+    return ruling.ruling_identity
+
+
+def test_a_benchmark_ruling_hands_off_the_benchmarks_subject(store, snapshot, registry, governance):
+    benchmark = benchmarked(store, snapshot)
+    ruling = rule_benchmark(store, benchmark)
+    stored = db.read_ruling(store, ruling)
+    assert (stored["benchmark_identity"], stored["run_identity"], stored["qualification_identity"]) == (
+        benchmark, None, None)
+    with pytest.raises(HandoffError) as caught:            # the caller's revision is required
+        ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance)
+    assert caught.value.kind is HandoffFailure.BENCHMARK_NOT_CURRENT
+    applied = ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, apply=True,
+                                 now=NOW, method_revision=REVISION)
+    assert (applied.action, applied.run_identity, applied.benchmark_identity) == (
+        HandoffAction.CREATE, None, benchmark)
+    assert applied.integration_notes == (db.WORKSPACE_PATH_MISMATCH,)          # from the benchmark's class
+    assert rows(registry) == [("vllm-qwen38-k0", "assessment")] and handoffs(store) == []
+    assert [row["action"] for row in db.read_handoffs(store, ruling)] == ["CREATE"]   # benchmark_handoffs
+    from Gepetto.EC.registry.store import RegistryStore
+    with RegistryStore(registry) as ec_store:
+        assert ec_store.get_instance("vllm-qwen38-k0").worker_capable           # QUALIFIED benchmark
+
+
+@pytest.mark.parametrize("changes,reason", [
+    ({"qualification": "INCOMPLETE"}, "not QUALIFIED"),
+    ({"revision": "v2.0"}, "not the current v2.1"),
+    ({"kind": "RUN"}, "CANDIDATE, not CURRENT"),          # a run's benchmark before its run is ADOPTed
+])
+def test_only_a_current_qualified_benchmark_of_this_revision_is_ruled(store, snapshot, changes, reason):
+    benchmark = benchmarked(store, snapshot, **changes)
+    with pytest.raises(db.AssessmentStoreError, match=reason):
+        rule_benchmark(store, benchmark)
+
+
+def test_a_benchmark_superseded_after_its_ruling_is_no_longer_handed_off(store, snapshot, registry, governance):
+    benchmark = benchmarked(store, snapshot)
+    ruling = rule_benchmark(store, benchmark)
+    benchmarked_again = benchmarked(store, snapshot, predecessor=benchmark, evidence_as_of="2026-10-13T00:00:00+00:00")
+    assert [row["state"] for row in db.list_benchmarks(store)] == ["SUPERSEDED", "CURRENT"]
+    with pytest.raises(HandoffError) as caught:
+        ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, method_revision=REVISION)
+    assert caught.value.kind is HandoffFailure.BENCHMARK_NOT_CURRENT and benchmarked_again
+
+
+def test_a_benchmark_backed_by_an_overridden_run_is_refused(store, snapshot, registry, governance, monkeypatch):
+    benchmark = benchmarked(store, snapshot, sources=[{"task_id": "t", "run_identity": "method-v2-0001",
+                                                       "scope": "s", "evidence_ref": None}])
+    ruling = rule_benchmark(store, benchmark)
+    monkeypatch.setattr(db, "read_run_markers", lambda path, run_identity: [db.CALIBRATION_OVERRIDE])
+    with pytest.raises(HandoffError) as caught:
+        ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, method_revision=REVISION)
+    assert caught.value.kind is HandoffFailure.CALIBRATION_OVERRIDE
+
+
+def test_the_cli_rules_on_a_benchmark_or_a_run_never_both(store, snapshot, capsys):
+    benchmark = benchmarked(store, snapshot)
+    assert cli.main(["rule", "--benchmark", benchmark, "--by", "PL", "--rationale", "DP58", "--db", str(store)]) == \
+        cli.EXIT_OK
+    out = json.loads(capsys.readouterr().out)
+    assert (out["outcome"], out["benchmark_identity"], "run_identity" in out) == ("recorded", benchmark, False)
+    with pytest.raises(SystemExit):
+        cli.main(["rule", "--benchmark", benchmark, "--run", "method-v2-0001", "--by", "PL", "--rationale", "x",
+                  "--db", str(store)])
+
+
+def test_an_update_writes_the_sampling_note_only_when_stated():
+    existing = {"notes": "operator note", "cli_flags": None}
+    assert "notes" not in ec_handoff.update_payload({"runtime_profile_id": "p"}, existing)
+    stated = {"runtime_profile_id": "p", "notes": projection.SAMPLING_NOTE}
+    assert ec_handoff.update_payload(stated, existing)["notes"] == projection.SAMPLING_NOTE
