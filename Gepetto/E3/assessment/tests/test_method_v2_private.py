@@ -744,7 +744,9 @@ def fault(status, payload):
         {"id": "c", "type": "function", "function": {"name": "run_shell", "arguments": '{"cmd": "ls"}'}}])}, {},
      "TOOL_CALL_WRONG", "model", "MODEL"),
     ("P6", {"cap": lambda b: completion("one", "stop")}, {}, "CAP_NOT_ENFORCED", "runtime_config", "GEPETTO"),
-    ("P6", {"stop": lambda b: completion("ALPHA\nBRAVO\n")}, {}, "STOP_NOT_HONOURED", "runtime_config", "GEPETTO"),
+    # F158-67: not honoured = the text runs on past the stop string (ending at it is honoured).
+    ("P6", {"stop": lambda b: completion("ALPHA\nBRAVO\nCHARLIE\n")}, {}, "STOP_NOT_HONOURED", "runtime_config",
+     "GEPETTO"),
     ("P7", {"context": fault(400, {"error": {"message": "maximum context length is 4096 tokens"}})}, {},
      "CONTEXT_REJECTED", "runtime_config", "GEPETTO"),
     ("P9", {"invalid": lambda b: completion("ok")}, {}, "PROTOCOL_ACCEPTED_INVALID_REQUEST", "runtime_config",

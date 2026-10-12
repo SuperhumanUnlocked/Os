@@ -169,6 +169,26 @@ def test_the_other_checks_never_repeat(check, faults, outcome, attribution):
     assert (evaluation.diagnostics["outcome"], d9["attribution"]) == (outcome, attribution)
 
 
+@pytest.mark.parametrize("reply,outcome", [
+    # F158-67 (WO-6-E): GPT-OSS / Harmony -- the stop fires inside the reasoning, the token-derived
+    # reasoning keeps the stop string at its end, no final answer: honoured.
+    (completion("", "stop", reasoning="The user asks to write the words ALPHA, then BRAVO"), "PASS"),
+    # Qwen3 -- text-derived reasoning, the stop string truncated away (the shape that always passed).
+    (completion("", "stop", reasoning="The user wants me to write three words:\n1. ALPHA\n2. "), "PASS"),
+    (completion("ALPHA\nBRAVO"), "PASS"),                                   # content ends at the stop string
+    # Not honoured: the text runs on past the stop string, in either field.
+    (completion("", "stop", reasoning="ALPHA, then BRAVO, then CHARLIE"), "FAIL"),
+    (completion("ALPHA\nBRAVO\nCHARLIE"), "FAIL"),
+    (completion("ALPHA BRAVO CHARLIE BRAVO"), "FAIL"),                     # past the first one
+])
+def test_p6_judges_continuation_past_the_stop_string_not_its_presence(reply, outcome):
+    evaluation, d9, _result = run_check("P6", FakeRuntime(stop=lambda b, r=reply: r))
+    assert evaluation.diagnostics["outcome"] == outcome
+    if outcome == "FAIL":
+        assert "STOP_NOT_HONOURED" in evaluation.diagnostics["observations"]
+        assert (d9["attribution"], evaluation.failure_origin) == ("GEPETTO", "runtime_config")
+
+
 def test_the_repeat_constant_is_provisional_and_outside_the_plan():
     from Gepetto.E3.assessment import method_v2
 

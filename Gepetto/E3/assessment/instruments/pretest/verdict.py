@@ -179,9 +179,14 @@ def _pretest_verdict(task: AssessmentTask, facts: Mapping[str, Any]) -> tuple[bo
         failed = _reply_failure(stop, expect=expected["stop"]["finish_reason"])
         if failed:
             return fail(*failed)
+        # F158-67 (WO-6-E): not honoured = the text runs on past the (first) stop string. vLLM
+        # matches `stop` on every channel and truncates only the text; a parser that reads token
+        # ids (Harmony / openai_gptoss) keeps the stop string at the end of its field, which passes.
         absent = expected["stop"]["absent"]
-        if absent in str(stop.get("content") or "") or absent in str(stop.get("reasoning") or ""):
-            return fail("STOP_NOT_HONOURED", FailureOrigin.RUNTIME_CONFIG)
+        for text in (str(stop.get("content") or ""), str(stop.get("reasoning") or "")):
+            at = text.find(absent)
+            if at != -1 and text[at + len(absent):].strip():
+                return fail("STOP_NOT_HONOURED", FailureOrigin.RUNTIME_CONFIG)
         if not isinstance(cap, Mapping) or cap.get("rejected"):
             return fail("REQUEST_REJECTED", FailureOrigin.RUNTIME_CONFIG)
         if cap.get("finish_reason") != expected["cap"]["finish_reason"]:
