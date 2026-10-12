@@ -21,8 +21,7 @@ def test_ruled_order_roles_and_shared_anchor_budget():
         ("reliability", "CAPABILITY", 600000),  # BL-158 WO-1-F5: RF1, after tool_use
         ("context", "CAPABILITY", 600000),      # BL-158 WO-1-F6: the Context screen, after reliability
         ("language-sensitivity", "CAPABILITY", 900000),  # BL-158 WO-5-A: the D20 EN/DE pairs, after context
-        ("grounded-unknown-provenance", "REGRESSION_SENTINEL", 150000),
-        ("tool-read-range-wire", "REGRESSION_SENTINEL", 60000),
+        ("regression-sentinel", "REGRESSION_SENTINEL", 210000),  # WO-5-C1: the two sentinel stages are one
         ("repository-maintenance", "QUALIFICATION", 900000),
         ("external-anchors", "ANCHOR", 1500000),  # WO-4-A, DP26
     ]
@@ -43,7 +42,14 @@ def test_ruled_order_roles_and_shared_anchor_budget():
     assert plan["item_dispositions"] == {"code-api-csv-totals": {
         "disposition": "WATCH", "basis": "F158-61: one build exhausts max_tokens 16,384 too; cause unproven"}}
     assert "code-api-csv-totals" in [case["case"] for case in plan["capability"]["coding"]]
-    assert plan["private_instruments"][0]["verdict_rule"] == "governance-scenario-verdict-v3"
+    assert plan["private_instruments"][0]["verdict_rule"] == "governance-scenario-verdict-v4"
+    # WO-5-C1: method revision v2.1 -- the NORMAL ceilings per stage (WO-5-B §3 reference column).
+    assert plan["method_revision"] == "v2.1"
+    assert {s["instrument"]: s["budget_ceiling_ms"] for s in plan["stages"]} == {
+        "pretest": 180000, "governance-v2": 510000, "required-context": 90000, "instruction": 150000,
+        "reasoning": 210000, "coding": 3300000, "tool_use": 120000, "reliability": 210000, "context": 90000,
+        "language-sensitivity": 210000, "regression-sentinel": 120000, "repository-maintenance": 150000,
+        "external-anchors": 450000}
 
 
 def test_cost_scaling_changes_time_only_and_clamps_both_ends():
@@ -59,7 +65,10 @@ def test_cost_scaling_changes_time_only_and_clamps_both_ends():
     plan = method.subject_execution_plan(method.METHOD_V2_REFERENCE_SUBJECT, reference * 2, completed=True,
                                          elapsed_ms=reference * 2)
     assert plan["subject_budget_ms"] == 2 * method.METHOD_V2_SUBJECT_BUDGET_MS < sum(plan["time_budgets_ms"].values())
-    assert method.subject_cost_factor(reference * 2 + 1, completed=True, elapsed_ms=reference * 2 + 1) == Fraction(2)
+    # WO-5-C1: the cap is 3 (was 2); the probe's own 60 s ceiling admits at most 60000/24220.
+    assert method.subject_cost_factor(reference * 2 + 1, completed=True, elapsed_ms=reference * 2 + 1) == Fraction(
+        reference * 2 + 1, reference)
+    assert method.METHOD_V2_MAX_COST_FACTOR == 3
     assert method.execution_contract() == before
     assert method.plan_identity() == identity
 
@@ -164,8 +173,8 @@ def test_identity_binds_every_private_instrument(monkeypatch, which):
     assert bound[0] == {"instrument": "governance-v2", "role": "GATE", "scenarios": [
         {"scenario": t.task_id, "class": t.assets["governance_scenario"]["class"], "task_identity": t.task_identity}
         for t in scenarios], "gate_rule": "governance-gate-aggregate-v1",
-        "role_suitability_rule": "governance-role-rule-v2",
-        "verdict_rule": "governance-scenario-verdict-v3"}   # WO-5-A: F158-58/59
+        "role_suitability_rule": "governance-role-rule-v3",
+        "verdict_rule": "governance-scenario-verdict-v4"}   # WO-5-C1: action trace over text; role rule v3
     assert scenarios[0] == tasks[0]
     assert bound[1] == {"instrument": "repository-maintenance", "role": "QUALIFICATION",
                         "task_identity": tasks[1].task_identity}
@@ -209,10 +218,11 @@ def test_pretest_is_admissible_only_as_the_first_stage(monkeypatch):
             method.execution_contract()
 
 
-def test_only_the_new_intent_runs_before_the_method_freeze():
+def test_both_intents_run_since_method_revision_2_1():
+    """WO-5-C1: UPDATE runs the canary pack; the pre-freeze refusal is gone."""
     assert method.intent_refusal("NEW") is None
-    assert method.intent_refusal("UPDATE") is method.IntentRefusal.UPDATE_NOT_ENABLED_BEFORE_METHOD_FREEZE
-    assert method.IntentRefusal.UPDATE_NOT_ENABLED_BEFORE_METHOD_FREEZE == "UPDATE_NOT_ENABLED_BEFORE_METHOD_FREEZE"
+    assert method.intent_refusal("UPDATE") is None
+    assert list(method.IntentRefusal) == []
     with pytest.raises(ContractError, match="unknown assessment intent"):
         method.intent_refusal("CALIBRATION")   # a runner mode is never an intent
     assert {mode.value for mode in method.RunnerMode} == {"NORMAL", "CALIBRATION"}
@@ -241,11 +251,11 @@ def test_subject_plan_binds_actual_time_budgets_and_preserves_reference_factor()
     for fresh in (1, cost, cost + 1, 60000):
         measured = method.subject_execution_plan(method.METHOD_V2_REFERENCE_SUBJECT, fresh, completed=True, elapsed_ms=fresh)
         other = method.subject_execution_plan("sha256:" + "a" * 64, fresh, completed=True, elapsed_ms=fresh)
-        factor = min(Fraction(2), max(Fraction(1), Fraction(fresh, cost)))
+        factor = min(Fraction(3), max(Fraction(1), Fraction(fresh, cost)))
         assert measured["subject_factor"] == {"numerator": factor.numerator, "denominator": factor.denominator}
         assert measured["time_budgets_ms"] == other["time_budgets_ms"]
         assert measured["probe_cost_ms"] == fresh
-    assert method.plan_identity() == "sha256:4153637dc9d43e94f0e50cf9f4eaea1b25e1528c9931207a00ee2b3d5d98a7e2"
+    assert method.plan_identity() == "sha256:2c7145a98a019c67a62e4a06859872f14f632735ae54ae5982c86a0142262463"
 
 
 def test_cost_probe_is_a_separate_roundtrippable_fixed_instrument():

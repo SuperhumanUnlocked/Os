@@ -453,11 +453,12 @@ def test_qualify_judges_between_run_and_publish(tmp_path, store, ran, capsys, mo
     monkeypatch.setattr(cli, "judge_scope", lambda *args, **kwargs: original(*args, **kwargs, run=replay))
     assert qualify(tmp_path, store, "--judge", "agent-cli:claude-code", "--judge-model", "claude-opus-5-5") == 0
     out = capsys.readouterr().out
-    assert '"judge_pass"' in out and '"rows_judged": 14' in out
+    # WO-5-C1: the STANDARD screen judges r1-4x4-a, two slice rows and the maintenance case.
+    assert '"judge_pass"' in out and '"rows_judged": 4' in out
     assert runs(store) == 1
     with sqlite3.connect(store) as conn:
         judged = conn.execute("SELECT COUNT(*) FROM observations WHERE judge_json IS NOT NULL").fetchone()[0]
-    assert judged == 14 and len(replay.calls) == 2 * 14     # version + judgement per judged row
+    assert judged == 4 and len(replay.calls) == 2 * 4       # version + judgement per judged row
 
 
 def test_qualify_refuses_an_adjudication_only_or_self_judging_judge_before_running(tmp_path, store, ran):

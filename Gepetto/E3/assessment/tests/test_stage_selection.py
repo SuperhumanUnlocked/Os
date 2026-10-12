@@ -51,9 +51,9 @@ from Gepetto.E3.assessment.tests.test_method_v2_runner import (  # noqa: F401
 )
 from Gepetto.E3.assessment.tests.test_qualify import calls, qualify  # noqa: F401
 
-PLAN = "sha256:4153637dc9d43e94f0e50cf9f4eaea1b25e1528c9931207a00ee2b3d5d98a7e2"
+PLAN = "sha256:2c7145a98a019c67a62e4a06859872f14f632735ae54ae5982c86a0142262463"
 STAGES = ["pretest", "governance-v2", "required-context", "instruction", "reasoning", "coding", "tool_use",
-          "reliability", "context", "language-sensitivity", "grounded-unknown-provenance", "tool-read-range-wire",
+          "reliability", "context", "language-sensitivity", "regression-sentinel",   # WO-5-C1: one sentinel stage
           "repository-maintenance", "external-anchors"]
 BLOCK_1 = ["pretest", "governance-v2", "required-context"]
 FIRST, SECOND = "2026-10-09T10:00:00+00:00", "2026-10-09T11:00:00+00:00"
@@ -146,7 +146,7 @@ def test_a_block_runs_pretest_then_only_its_stages_and_records_the_selection(tmp
     assert result["vectors"]["faithfulness"]["entries"] == []
     assert result["vectors"]["operational"]["run"]["stages_not_selected"] == skipped
     assert [stage["stage"] for stage in result["vectors"]["operational"]["stages"]] == ["cost-probe", *BLOCK_1]
-    assert result["role_suitability_class"] == "AUTONOMOUS_WORKER"
+    assert result["role_suitability_class"] == "AUTONOMOUS_WORKER_ELIGIBLE"
 
 
 def test_a_block_without_governance_has_no_role_class_for_a_typed_reason(tmp_path):

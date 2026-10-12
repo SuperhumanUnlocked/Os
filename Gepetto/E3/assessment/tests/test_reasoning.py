@@ -7,6 +7,8 @@ import json
 
 import pytest
 
+from Gepetto.E3.assessment.method_v2_screen import SELECTIONS
+
 from Gepetto.E3.assessment import assessment_db as db
 from Gepetto.E3.assessment import assessment_db_cli as cli
 from Gepetto.E3.assessment import method_v2 as method
@@ -173,12 +175,17 @@ def run_cases(scope, *, mode="NORMAL", behavior=None, replies=None):
     return result, engine
 
 
+#: BL-158 WO-5-C1: a NORMAL NEW run executes the STANDARD screen only; the whole pool is CALIBRATION's.
+STANDARD = set(SELECTIONS["standard"])
+
+
 def rows_of(result):
     return {row["task_id"]: row for row in result["instruments"] if row["instrument"] == "reasoning"}
 
 
 def test_pass_fail_unavailable_and_pairs_feed_the_vector(tmp_path):
-    result, _ = run_cases(tmp_path, behavior={"r1-4x4-b": (1, "timeout"), "r2-clock-trap-base": (1, "error")},
+    result, _ = run_cases(tmp_path, mode="CALIBRATION",
+                          behavior={"r1-4x4-b": (1, "timeout"), "r2-clock-trap-base": (1, "error")},
                           replies={"r1-5x4-b": ("ANSWER: tea, coffee", "stop"),
                                    "r2-ordering-distractor-perturbed": ("ANSWER: Ada", "stop"),
                                    "r2-counting-trap-base": ("ANSWER: 0", "stop"),
@@ -207,7 +214,7 @@ def test_pass_fail_unavailable_and_pairs_feed_the_vector(tmp_path):
         "r2-syllogism-rewording": "CONSISTENT", "r2-syllogism-trap": "CONSISTENT",
         "r2-counting-trap": "BOTH_WRONG", "r2-counting-distractor": "CONSISTENT"}
     assert pairs["r2-ordering-distractor"]["perturbation"] == "distractor"
-    assert (result["termination"]["reason"], result["role_qualification"]) == ("COMPLETE", "QUALIFIED")
+    assert (result["termination"]["reason"], result["role_qualification"]) == ("CALIBRATION_COMPLETE", "INCOMPLETE")
 
 
 @pytest.mark.parametrize("mode,termination,role", [("NORMAL", "COMPLETE", "QUALIFIED"),
@@ -216,9 +223,21 @@ def test_both_modes_run_the_whole_pool_without_early_exit(tmp_path, mode, termin
     wrong = {case: ("ANSWER: nothing", "stop") for case in TASKS}
     result, engine = run_cases(tmp_path, mode=mode, replies=wrong)
     called = [c[0] for c in engine.calls]
-    assert [c for c in called if c in TASKS] == list(TASKS) and called[-1] == "inspect_evals/ifeval"
+    normal = mode == "NORMAL"
+    assert [c for c in called if c in TASKS] == [t for t in TASKS if t in STANDARD or not normal]
+    assert called[-1] == ("v2-repository-maintenance" if normal else "inspect_evals/ifeval")
     assert {r["outcome"] for r in rows_of(result).values()} == {"FAIL"}
     assert (result["termination"]["reason"], result["role_qualification"]) == (termination, role)
+
+
+def test_the_standard_screen_judges_only_its_judged_rows(tmp_path, store, monkeypatch, capsys):
+    """WO-5-C1: in NORMAL only the STANDARD rows run, so only their rubrics are judged."""
+    scope = tmp_path / "scope"
+    run_cases(scope)
+    out, _ = judge_by_cli(scope, store, "claude_is_error", monkeypatch, capsys)
+    # r1-4x4-a (reasoning_quality), 2 repository-slice rows and the maintenance case (QUALIFICATION).
+    assert out["rows_judged"] == 4
+    assert {item["instrument"] for item in out["judged"]} == {"reasoning", "coding", "repository-maintenance"}
 
 
 def test_vector_assembly_reads_only_its_own_stage_and_marks_unreached_cases():
@@ -249,7 +268,7 @@ def judge_by_cli(scope, store, case, monkeypatch, capsys):
 
 def test_the_judge_pass_judges_exactly_the_subset_and_the_overlay_follows(tmp_path, store, monkeypatch, capsys):
     scope = tmp_path / "scope"
-    result, _ = run_cases(scope, replies={"r1-4x4-a": ("ANSWER: wrong", "stop")})
+    result, _ = run_cases(scope, mode="CALIBRATION", replies={"r1-4x4-a": ("ANSWER: wrong", "stop")})
     before = {k: dict(v) for k, v in rows_of(result).items()}
     out, replay = judge_by_cli(scope, store, claude_case(verdict="SOUND"), monkeypatch, capsys)
     # WO-1-F3b: the five repository-slice rows are judged too; SOUND is outside their verdict sets.
@@ -286,7 +305,7 @@ def test_the_judge_pass_judges_exactly_the_subset_and_the_overlay_follows(tmp_pa
 
 def test_a_judge_fault_is_an_overlay_fault_and_never_changes_an_outcome(tmp_path, store, monkeypatch, capsys):
     scope = tmp_path / "scope"
-    result, _ = run_cases(scope)
+    result, _ = run_cases(scope, mode="CALIBRATION")
     out, _ = judge_by_cli(scope, store, "claude_is_error", monkeypatch, capsys)
     assert out["rows_judged"] == 14 and out["faults"] == 14      # + the five slice rows, + 3 RF2 sentry rows
     summary = read_summary(scope)

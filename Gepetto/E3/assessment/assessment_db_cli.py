@@ -25,9 +25,11 @@
 `qualify` is THE current qualification path (BL-157 AP-2). It runs one Method-v2
 Fast Qualification, then publishes the terminated scope into the store. The V1
 entry, runner and stores are retired; their JSONL files are a frozen archive.
-`--intent` is required and recorded with the run. UPDATE is refused before
-anything runs (`UPDATE_NOT_ENABLED_BEFORE_METHOD_FREEZE`, exit 2) until the
-method is frozen. `--runner-mode CALIBRATION` runs every stage after PRETEST to
+`--intent` is required and recorded with the run. Since method revision v2.1
+(BL-158 WO-5-C1) a NORMAL NEW run executes the STANDARD screen and a NORMAL UPDATE
+run the canary pack `update-pack-v1` (no qualification until its divergence outcome,
+WO-5-C2); after the Cost Probe the projected expected wall is printed to stderr,
+marked ESTIMATE, beside the budget ceiling. `--runner-mode CALIBRATION` runs every stage after PRETEST to
 the end without a role verdict (`method_v2.RunnerMode`); such a run is never
 rulable. `--stages` (CALIBRATION only, BL-158 AP-2 WO-2-A) runs one block of
 stages: PRETEST first, then the named stages in plan order; an unknown,
@@ -122,6 +124,7 @@ from .instruments.judge.scope_pass import (
 )
 from .instruments.judge.selection import JudgeSpec, parse_judge_spec
 from .method_v2 import RunnerMode, intent_refusal, plan_identity
+from .method_v2_screen import SELECTIONS, selection_for
 from .method_v2_publish import PublishError, publish_method_v2_run
 from .method_v2_runner import QualificationReadySubject, refuse_userinfo, run_method_v2, task_catalog
 from .method_v2_selection import (
@@ -458,7 +461,11 @@ def _qualify(args) -> int:
     if judge is not None and args.no_judge:
         raise _UsageError("--no-judge and --judge exclude each other")
     # L158-05: a run with judged rows needs its Judge before publish, or an explicit --no-judge.
-    judged = _judged_stages(stages, tasks)
+    # WO-5-C1: a NORMAL run executes its intent's selection, so only that selection's rubrics count.
+    if tasks is None and args.runner_mode == RunnerMode.NORMAL.value:
+        judged = _judged_stages(None, set(SELECTIONS[selection_for(args.intent)]))
+    else:
+        judged = _judged_stages(stages, tasks)
     if judge is None and judged and not args.no_judge:
         raise _UsageError(f"{JUDGE_REQUIRED}: stages {judged} declare Judge rubrics; give --judge SPEC "
                           "--judge-model ID, or --no-judge to publish them NOT_JUDGED")
@@ -487,7 +494,8 @@ def _qualify(args) -> int:
         summary = run_method_v2(subject=ready, endpoint=args.endpoint, evidence_scope=args.scope,
                                 assessment_intent=args.intent, runner_mode=RunnerMode(args.runner_mode),
                                 api_key=api_key, device_agent=agent, oracle=oracle,
-                                stages=None if tasks is not None else stages, tasks=tasks, overrides=overrides)
+                                stages=None if tasks is not None else stages, tasks=tasks, overrides=overrides,
+                                announce=lambda line: print(line, file=sys.stderr, flush=True))
     except Exception as error:
         print(f"run failed: {type(error).__name__}: {error}", file=sys.stderr)
         return EXIT_RUN_FAILED
@@ -516,7 +524,7 @@ def build_parser() -> argparse.ArgumentParser:
     qualify.add_argument("--endpoint", required=True, help="the Subject's OpenAI-compatible endpoint")
     qualify.add_argument("--scope", type=Path, required=True, help="a fresh evidence scope for this run")
     qualify.add_argument("--intent", required=True, choices=[item.value for item in assessment_db.AssessmentIntent],
-                         help="NEW (first assessment of a Subject) or UPDATE (refused until the method freeze)")
+                         help="NEW (the STANDARD screen) or UPDATE (the canary pack update-pack-v1)")
     qualify.add_argument("--runner-mode", default=RunnerMode.NORMAL.value, choices=[mode.value for mode in RunnerMode],
                          help="NORMAL (default) or CALIBRATION (all stages, no role verdict, never rulable)")
     qualify.add_argument("--stages", default=None, metavar="NAME[,NAME...]",

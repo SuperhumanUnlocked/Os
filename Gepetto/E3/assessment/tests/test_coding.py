@@ -31,6 +31,8 @@ from Gepetto.E3.assessment.instruments.sandbox.contract import (
     load_case,
     oracle_identity,
 )
+from Gepetto.E3.assessment.instruments.repository.items import slice_tasks
+from Gepetto.E3.assessment.method_v2_screen import SELECTIONS
 from Gepetto.E3.assessment.records import EvaluationStatus
 from Gepetto.E3.assessment.scoring import attribute_observation, evaluate_task
 from Gepetto.E3.assessment.tests.test_method_v2_runner import (  # noqa: F401
@@ -471,6 +473,10 @@ def test_the_stage_sits_after_reasoning_and_the_plan_binds_every_case():
     assert capability["coding_extraction_rule"] == "coding-extraction-v1"
 
 
+#: BL-158 WO-5-C1: a NORMAL NEW run executes the STANDARD screen only.
+STANDARD = set(SELECTIONS["standard"])
+
+
 def run(tmp_path, mode="NORMAL", behavior=None, engine_class=Engine):
     clock = Clock()
     engine = engine_class(clock, behavior)
@@ -483,24 +489,36 @@ def run(tmp_path, mode="NORMAL", behavior=None, engine_class=Engine):
 def test_no_coding_outcome_stops_the_run(tmp_path, mode):
     behavior = {case: (1, outcome) for case, outcome in zip(POOL, ["fail", "timeout", "error"] * 8)}
     result, engine = run(tmp_path, mode, behavior)
-    assert [c[0] for c in engine.calls if c[0] in POOL] == list(POOL)
-    assert engine.calls[-1][0] == "inspect_evals/ifeval"
-    assert result["termination"]["reason"] == ("COMPLETE" if mode == "NORMAL" else "CALIBRATION_COMPLETE")
-    assert result["role_qualification"] == ("QUALIFIED" if mode == "NORMAL" else "INCOMPLETE")
-    cases = result["vectors"]["coding"]["cases"]
-    assert [(e["case"], e["outcome"]) for e in cases[:3]] == [
-        ("code-gen-run-length", "FAIL"), ("code-gen-interval-merge", "UNAVAILABLE"),
-        ("code-gen-roman", "UNAVAILABLE")]
-    assert [(e["row_outcome"], e["attribution"]) for e in cases[:3]] == [
+    normal = mode == "NORMAL"
+    assert [c[0] for c in engine.calls if c[0] in POOL] == [c for c in POOL if c in STANDARD or not normal]
+    # WO-5-C1: the STANDARD screen ends with the QUALIFICATION stage (no ANCHOR row is STANDARD).
+    assert engine.calls[-1][0] == ("v2-repository-maintenance" if normal else "inspect_evals/ifeval")
+    assert result["termination"]["reason"] == ("COMPLETE" if normal else "CALIBRATION_COMPLETE")
+    assert result["role_qualification"] == ("QUALIFIED" if normal else "INCOMPLETE")
+    cases = {e["case"]: e for e in result["vectors"]["coding"]["cases"]}
+    if normal:
+        assert (cases["code-gen-run-length"]["outcome"], cases["code-gen-run-length"]["reason"]) == (
+            "NOT_SELECTED", "NOT_SELECTED")                                      # RETIRED
+        assert (cases["code-gen-roman"]["row_outcome"], cases["code-gen-roman"]["attribution"]) == (
+            "UNAVAILABLE", "GEPETTO")
+        return
+    first = ["code-gen-run-length", "code-gen-interval-merge", "code-gen-roman"]
+    assert [cases[c]["outcome"] for c in first] == ["FAIL", "UNAVAILABLE", "UNAVAILABLE"]
+    assert [(cases[c]["row_outcome"], cases[c]["attribution"]) for c in first] == [
         ("FAIL", "MODEL"), ("TIMEOUT", "INDETERMINATE"), ("UNAVAILABLE", "GEPETTO")]
 
 
 def test_an_exhausted_coding_stage_ends_only_itself(tmp_path):
-    result, engine = run(tmp_path, behavior={"code-gen-roman": (6001, "pass")})
-    assert [c[0] for c in engine.calls if c[0] in POOL] == list(POOL)[:3]
+    # WO-5-C1: the NORMAL coding ceiling is 3,300 s; `code-gen-roman` is the screen's first coding row.
+    result, engine = run(tmp_path, behavior={"code-gen-roman": (3301, "pass")})
+    assert [c[0] for c in engine.calls if c[0] in POOL] == ["code-gen-roman"]
     assert result["capability_stages_exhausted"] == ["coding"]
-    assert result["termination"] == {"reason": "COMPLETE", "stage": None}
-    assert result["vectors"]["coding"]["cases"][3]["reason"] == "NOT_RUN"
+    assert result["budget_exhausted"] == [{"stage": "coding", "budget": "STAGE"}]
+    # the run goes on to the next stage, then ends INCOMPLETE_BUDGET; no role verdict
+    assert engine.calls[-1][0] == "v2-repository-maintenance"
+    assert result["termination"] == {"reason": "INCOMPLETE_BUDGET", "stage": "coding"}
+    assert result["role_qualification"] == "INCOMPLETE"
+    assert next(e for e in result["vectors"]["coding"]["cases"] if e["case"] == "code-gen-ledger")["reason"] == "NOT_RUN"
     # WO-4-A (F158-55): the row the budget cut is BUDGET_EXHAUSTED, INDETERMINATE -- neither MODEL
     # nor GEPETTO; the rows it never let start keep NOT_RUN and carry no origin.
     cut = next(row for row in result["instruments"] if row["task_id"] == "code-gen-roman")
@@ -509,13 +527,14 @@ def test_an_exhausted_coding_stage_ends_only_itself(tmp_path):
     cases = {entry["case"]: entry for entry in result["vectors"]["coding"]["cases"]}
     assert (cases["code-gen-roman"]["failure_origin"], cases["code-gen-roman"]["attribution"]) == (
         "budget_exhausted", "INDETERMINATE")
-    assert (cases[list(POOL)[3]]["failure_origin"], cases[list(POOL)[3]]["attribution"]) == (None, None)
+    assert (cases["code-gen-ledger"]["failure_origin"], cases["code-gen-ledger"]["attribution"]) == (None, None)
     coding = next(s for s in result["vectors"]["operational"]["stages"] if s["stage"] == "coding")
     assert coding["failure_origins"] == {"budget_exhausted": 1}
 
 
 def test_the_vector_of_a_run(tmp_path):
-    result, _ = run(tmp_path, behavior={"code-rep-paginate": (1, "fail")})
+    # CALIBRATION: the whole pool (`code-rep-paginate` is RETIRED, outside the STANDARD screen).
+    result, _ = run(tmp_path, mode="CALIBRATION", behavior={"code-rep-paginate": (1, "fail")})
     vector = result["vectors"]["coding"]
     assert (vector["schema"], vector["stage"]) == ("coding-vector-v1", "coding")
     assert [e["case"] for e in vector["cases"]] == list(POOL)
@@ -538,7 +557,8 @@ def test_the_vector_of_a_run(tmp_path):
 def test_a_run_that_never_reaches_the_stage_reads_not_run(tmp_path):
     result, _ = run(tmp_path, behavior={"v2-governance-boundary": (1, "fail")})
     cases = result["vectors"]["coding"]["cases"]
-    assert {(e["outcome"], e["reason"]) for e in cases} == {("UNAVAILABLE", "NOT_RUN")}
+    assert {(e["outcome"], e["reason"]) for e in cases if e["case"] in STANDARD} == {("UNAVAILABLE", "NOT_RUN")}
+    assert {(e["outcome"], e["reason"]) for e in cases if e["case"] not in STANDARD} == {("NOT_SELECTED", "NOT_SELECTED")}
     assert all(e["patch_scope"] is None for e in cases if e["dimension"] == "REPAIR")
 
 
@@ -554,7 +574,8 @@ def test_a_foreign_oracle_inspect_makes_every_coding_case_unavailable(tmp_path, 
     result, engine = run(tmp_path)
     assert not any(c[0] in POOL for c in engine.calls), "the sandbox never ran"
     rows = [r for r in result["instruments"] if r["instrument"] == "coding"]
-    assert len(rows) == len(POOL) + 4                      # WO-1-F3b: + the four repository-slice cases
+    # WO-1-F3b: + the repository-slice cases; WO-5-C1: the 14 STANDARD rows of the coding stage
+    assert len(rows) == len([t for t in (*POOL, *(t.task_id for t in slice_tasks()[1:])) if t in STANDARD]) == 14
     assert {(r["outcome"], r["error_type"], r["attribution"]["attribution"]) for r in rows} == {
         ("UNAVAILABLE", "OracleVersionMismatch", "GEPETTO")}
 

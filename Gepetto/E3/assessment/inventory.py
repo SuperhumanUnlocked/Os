@@ -762,7 +762,8 @@ def method_v2_envelope() -> dict[str, Any]:
                       "pre_task_context": bootstrap.pre_task_context},
         "client_id": "internal_2", "file_authority": "EC File Service",
         "tools": format_openai_tools(permissions.allowed_tools),
-        "max_tool_calls": 24, "max_write_ops": limits.max_write_ops_per_task,
+        # BL-158 WO-5-C1: no tool-call wall (production has none; was 24 calls).
+        "max_write_ops": limits.max_write_ops_per_task,
         "max_turns": limits.max_turns,
         "max_single_tool_result_chars": limits.max_single_tool_result_chars,
         "escalation_route": "project owner; separately authorized task",

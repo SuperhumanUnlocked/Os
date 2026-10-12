@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Mapping
@@ -120,6 +121,41 @@ class _PretestSession:
             headers["Authorization"] = f"Bearer {self.target.api_key}"
         return headers
 
+    def _drain(self, chunks, on_chunk, started: float) -> bytearray:
+        """The response body, read inside the check's own deadline end to end (BL-158 WO-5-C1).
+
+        The transport's `timeout` bounds each socket read, not the whole body: a streamed reply
+        that keeps sending (P8) used to run past its limit. The body is read on a reader thread
+        and the check waits only until its deadline; a chunk that arrives after it, or a read
+        still blocked at it, is the check's TIMEOUT. A reader left blocked ends with its socket
+        timeout; nothing it reads afterwards is used.
+        """
+        collected = bytearray()
+        outcome: dict[str, BaseException] = {}
+
+        def pump() -> None:
+            try:
+                for chunk in chunks:
+                    collected.extend(chunk)
+                    if on_chunk is not None:
+                        on_chunk(chunk, self.clock() - started)
+                    if len(collected) > _PRETEST_RESPONSE_LIMIT:
+                        raise PretestTransportError("PROTOCOL_INVALID_JSON", "response exceeds the PRETEST limit")
+                    if self.clock() > self.expires_at:
+                        raise PretestTransportError("TIMEOUT", "PRETEST check deadline exhausted while reading",
+                                                    timeout=True)
+            except BaseException as error:  # handed to the waiting check below
+                outcome["error"] = error
+
+        reader = threading.Thread(target=pump, name="pretest-read", daemon=True)
+        reader.start()
+        reader.join(max(0.0, self.expires_at - self.clock()))
+        if reader.is_alive():
+            raise PretestTransportError("TIMEOUT", "PRETEST check deadline exhausted while reading", timeout=True)
+        if "error" in outcome:
+            raise outcome["error"]
+        return collected
+
     def request(self, method: str, url: str, body: Any = None, *, stream: bool = False,
                 on_chunk=None) -> tuple[int, bytes, float]:
         remaining = self.expires_at - self.clock()
@@ -128,14 +164,8 @@ class _PretestSession:
         started = self.clock()
         status, chunks = self.transport(method, url, headers=self._headers(), body=body,
                                         timeout=remaining, stream=stream)
-        collected = bytearray()
         try:
-            for chunk in chunks:
-                collected.extend(chunk)
-                if on_chunk is not None:
-                    on_chunk(chunk, self.clock() - started)
-                if len(collected) > _PRETEST_RESPONSE_LIMIT:
-                    raise PretestTransportError("PROTOCOL_INVALID_JSON", "response exceeds the PRETEST limit")
+            collected = self._drain(chunks, on_chunk, started)
         except (OSError, TimeoutError) as error:
             hit = _is_timeout_failure(error)
             raise PretestTransportError("TIMEOUT" if hit else "UNREACHABLE", f"{type(error).__name__}: {error}",

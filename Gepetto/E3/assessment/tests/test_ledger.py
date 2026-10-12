@@ -45,11 +45,11 @@ def store(tmp_path):
     return path
 
 
-def recorded(tmp_path, store, behavior=None, name="scope"):
+def recorded(tmp_path, store, behavior=None, name="scope", mode="NORMAL"):
     root = tmp_path / name
     clock = Clock()
     result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint/v1", evidence_scope=root,
-                                  assessment_intent="NEW", engine=Engine(clock, behavior), clock=clock)
+                                  assessment_intent="NEW", runner_mode=mode, engine=Engine(clock, behavior), clock=clock)
     publish.publish_method_v2_run(evidence_scope=root, db_path=store, recorded_at=FIRST)
     return result
 
@@ -57,7 +57,8 @@ def recorded(tmp_path, store, behavior=None, name="scope"):
 # --- MUST 1: the keys, per row kind --------------------------------------------------
 
 def test_every_row_kind_carries_every_cost_key(tmp_path, store):
-    result = recorded(tmp_path, store, {"v1-tool-read-range-wire": (1, "error")})
+    # WO-5-C1: every row kind, the ANCHOR included, runs in CALIBRATION (BFCL is DEEP in NORMAL).
+    result = recorded(tmp_path, store, {"v1-tool-read-range-wire": (1, "error")}, mode="CALIBRATION")
     roles = {row["role"] for row in result["instruments"]}
     assert roles == {"DIAGNOSTIC", "PRETEST", "GATE", "CAPABILITY", "REGRESSION_SENTINEL", "QUALIFICATION", "ANCHOR"}
     stored = db.read_run(store, result["run_id"])["observations"]
@@ -131,7 +132,8 @@ def dump(path):
 
 
 def test_the_ledger_projects_a_recorded_run_and_writes_nothing(tmp_path, store):
-    result = recorded(tmp_path, store)
+    # WO-5-C1: the whole pool (139 rows) is CALIBRATION's; a NORMAL NEW run has the 60 STANDARD rows.
+    result = recorded(tmp_path, store, mode="CALIBRATION")
     before = dump(store)
     view = ledger.run_ledger(store, result["run_id"])
     assert dump(store) == before
@@ -166,7 +168,7 @@ def test_the_ledger_projects_a_recorded_run_and_writes_nothing(tmp_path, store):
 
 def test_the_ledger_shows_a_budget_cut_as_its_own_origin(tmp_path, store):
     # WO-4-A (F158-55): the anchor stage's budget cut BFCL; IFEval never started and has no row.
-    result = recorded(tmp_path, store, {"inspect_evals/bfcl": (1500, "timeout")})
+    result = recorded(tmp_path, store, {"inspect_evals/bfcl": (1500, "timeout")}, mode="CALIBRATION")
     view = ledger.run_ledger(store, result["run_id"])
     bfcl = next(row for row in view["rows"] if row["task_id"] == "inspect_evals/bfcl")
     assert (bfcl["outcome"], bfcl["attribution"], bfcl["failure_origin"]) == ("TIMEOUT", "INDETERMINATE", "budget_exhausted")

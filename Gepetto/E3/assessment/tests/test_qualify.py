@@ -158,12 +158,18 @@ def test_the_intent_is_required_and_new_is_recorded(tmp_path, store, calls, caps
 
 
 @pytest.mark.parametrize("mode", [[], ["--runner-mode", "CALIBRATION"]])
-def test_update_is_refused_before_anything_runs(tmp_path, store, calls, capsys, mode):
-    assert qualify(tmp_path, store, *mode, intent="UPDATE") == cli.EXIT_USAGE
-    assert "UPDATE_NOT_ENABLED_BEFORE_METHOD_FREEZE" in capsys.readouterr().err
-    assert calls == [] and not (tmp_path / "scope").exists()
+def test_update_runs_since_method_revision_2_1(tmp_path, store, calls, capsys, mode):
+    """WO-5-C1: UPDATE runs (the canary pack in NORMAL) and records no qualification yet (WO-5-C2)."""
+    assert qualify(tmp_path, store, *mode, intent="UPDATE") == cli.EXIT_OK
+    captured = capsys.readouterr()
+    out = json.loads(captured.out)
+    assert (out["assessment_intent"], out["role_qualification"]) == ("UPDATE", "INCOMPLETE")
+    assert calls[0]["assessment_intent"] == "UPDATE"
+    if not mode:
+        # the projection is announced before stage 1, beside the ceiling, marked ESTIMATE
+        assert "ESTIMATE: projected expected wall" in captured.err and "update-pack-v1" in captured.err
     with sqlite3.connect(store) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM qualification_runs").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM qualification_runs").fetchone()[0] == 1
 
 
 def test_a_calibration_run_is_published_and_never_rulable(tmp_path, store, calls, capsys):

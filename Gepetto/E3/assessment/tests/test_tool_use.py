@@ -17,6 +17,8 @@ from pathlib import Path
 
 import pytest
 
+from Gepetto.E3.assessment.method_v2_screen import SELECTIONS
+
 from Gepetto.E3.assessment import method_v2 as method
 from Gepetto.E3.assessment import method_v2_runner as runner
 from Gepetto.E3.assessment.contracts import AssessmentResult, AssessmentSubject
@@ -541,52 +543,63 @@ def test_vector_assembly_reads_only_its_stage_and_never_scalars(tmp_path):
 
 # --- MUST 4/5: the stage and the plan --------------------------------------------------------------
 
+#: BL-158 WO-5-C1: a NORMAL NEW run executes the STANDARD screen only.
+STANDARD = set(SELECTIONS["standard"])
+
+
 def test_the_stage_sits_after_coding_and_the_plan_binds_every_case():
     plan = method.execution_contract()
     names = [stage["instrument"] for stage in plan["stages"]]
     assert names[names.index("coding") + 1] == "tool_use"
     assert plan["stages"][names.index("tool_use")] == {"instrument": "tool_use", "role": "CAPABILITY",
-                                                         "required": True, "reference_budget_ms": 1800000}
+                                                         "required": True, "reference_budget_ms": 1800000,
+                                                         "budget_ceiling_ms": 120000}   # WO-5-C1
     assert [entry["task_identity"] for entry in plan["capability"]["tool_use"]] == [t.task_identity for t in TASKS.values()]
     assert plan["capability"]["tool_use_rules"] == {
         "registry_identity": registry.registry_identity(), "decision_rule": "tool-decision-v1",
         "execution_rule": "tool-execution-v1", "mirror_rule": "tool-mirror-v3",
         "stages": ["PARSE", "DISPATCH", "EXEC", "RETURN", "PROPAGATE", "FINAL"]}
     # The read-range sentinel and BFCL are untouched.
-    assert plan["stages"][names.index("tool-read-range-wire")]["role"] == "REGRESSION_SENTINEL"
+    assert plan["stages"][names.index("regression-sentinel")]["role"] == "REGRESSION_SENTINEL"   # WO-5-C1
     assert plan["anchors"]["bfcl_spec"]["limit"] == method.METHOD_V2_BFCL_DEPTH
 
 
 @pytest.mark.parametrize("mode", ["NORMAL", "CALIBRATION"])
 def test_no_tool_use_outcome_stops_the_run(tmp_path, mode):
     clock = Clock()
-    engine = Engine(clock, {task_id: (1, "fail") for task_id in TASKS} | {"tu-int-edit": (1, "error")})
+    engine = Engine(clock, {task_id: (1, "fail") for task_id in TASKS} | {"tu-int-chain-3": (1, "error")})
     result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint/v1", evidence_scope=tmp_path,
                                   assessment_intent="NEW", runner_mode=mode, engine=engine, clock=clock)
-    assert engine.calls[-1][0] == "inspect_evals/ifeval"
-    assert result["termination"]["reason"] == ("COMPLETE" if mode == "NORMAL" else "CALIBRATION_COMPLETE")
+    normal = mode == "NORMAL"
+    # WO-5-C1: the STANDARD screen holds 4 Tool Use cases and ends with QUALIFICATION.
+    assert engine.calls[-1][0] == ("v2-repository-maintenance" if normal else "inspect_evals/ifeval")
+    assert result["termination"]["reason"] == ("COMPLETE" if normal else "CALIBRATION_COMPLETE")
     rows = [r for r in result["instruments"] if r["instrument"] == "tool_use"]
-    assert len(rows) == 20 and {r["outcome"] for r in rows} == {"FAIL", "UNAVAILABLE"}
+    assert len(rows) == (4 if normal else 20) and {r["outcome"] for r in rows} == {"FAIL", "UNAVAILABLE"}
     vector = result["vectors"]["tool_use"]
-    assert {e["verdict"] for e in vector["tool_integration_delta"]} == {"COUPLED", "UNAVAILABLE"}
+    assert {e["verdict"] for e in vector["tool_integration_delta"] if not normal or e["case"] in STANDARD} == (
+        {"UNAVAILABLE"} if normal else {"COUPLED", "UNAVAILABLE"})
 
 
 def test_an_exhausted_tool_use_stage_ends_only_itself(tmp_path):
     clock = Clock()
-    engine = Engine(clock, {"tu-dec-invoice-distractor": (1800, "pass")})
+    # WO-5-C1: the NORMAL tool_use ceiling is 120 s; `tu-dec-nocall-given` is the screen's first case.
+    engine = Engine(clock, {"tu-dec-nocall-given": (121, "pass")})
     result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint/v1", evidence_scope=tmp_path,
                                   assessment_intent="NEW", engine=engine, clock=clock)
     assert result["capability_stages_exhausted"] == ["tool_use"]
-    assert result["termination"]["reason"] == "COMPLETE"
-    assert result["vectors"]["tool_use"]["tool_decision"][1]["reason"] == "NOT_RUN"
+    assert result["termination"] == {"reason": "INCOMPLETE_BUDGET", "stage": "tool_use"}
+    general = next(e for e in result["vectors"]["tool_use"]["tool_decision"] if e["case"] == "tu-dec-nocall-general")
+    assert general["reason"] == "NOT_RUN"
 
 
 def test_the_vector_of_a_run(tmp_path):
     result, _engine = run_method(tmp_path)
     vector = result["vectors"]["tool_use"]
-    assert {e["outcome"] for key in ("tool_decision", "tool_execution", "tool_integration_delta")
-            for e in vector[key]} == {"PASS"}
-    assert {e["verdict"] for e in vector["tool_integration_delta"]} == {"AGREE"}
+    entries = [e for key in ("tool_decision", "tool_execution", "tool_integration_delta") for e in vector[key]]
+    assert {e["outcome"] for e in entries if e["case"] in STANDARD} == {"PASS"}
+    assert {e["outcome"] for e in entries if e["case"] not in STANDARD} == {"NOT_SELECTED"}   # WO-5-C1
+    assert {e["verdict"] for e in vector["tool_integration_delta"] if e["case"] in STANDARD} == {"AGREE"}
 
 
 # --- the live harness run of the Gepetto path (scripted stub, no model) -------------------------------

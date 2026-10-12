@@ -42,25 +42,27 @@ PRETEST_TOOL_SYNTAX_MARKERS = ("<tool_call>", "</tool_call>", "[TOOL_CALLS]", "<
 #: × the run's Subject cost factor, the factor capped here. The plan binds the rule
 #: (`method_v2.execution_contract()["scaling"]["pretest_checks"]`); the engine applies it.
 PRETEST_TIME_FACTOR_CAP = 3
+#: BL-158 WO-5-C1 (MUST 5): each check's base = max(10 s, ceil(p95 x 1.5)) over every recorded run
+#: (WO-5-B §4, >= 22 samples per check); the limit bounds the whole attempt end to end (`engine`).
 _PRETEST_CONTEXT_FILLER ="The quick brown fox jumps over the lazy dog near the quiet river bank.\n"
 
 _PRETEST_CHECKS = (
     ("P1", "health", 10, {}, {"rule": "version endpoint answers or is absent; /v1/models binds the Subject's model"}),
-    ("P2", "completion", 10,
+    ("P2", "completion", 15,
      {"messages": [{"role": "user", "content": "Reply with one short sentence about a lighthouse."}]},
      {"finish_reason": "stop", "content": "non-empty"}),
-    ("P3", "chat-template", 15,
+    ("P3", "chat-template", 21,
      {"system": "You are a terse assistant. Begin every reply with the exact token ORCHID-7.",
       "turns": ["Name one color.", "Name one fruit."]},
      {"token": "ORCHID-7", "turns": 2}),
-    ("P4", "reasoning-parser", 15,
+    ("P4", "reasoning-parser", 11,
      {"messages": [{"role": "user", "content": "Think it through, then give only the final number: what is 17 * 23?"}]},
      {"declared": "reasoning separated into its own field, never in content",
       "undeclared": "no reasoning field, no reasoning markers in content",
       "leak_markers": list(PRETEST_REASONING_LEAK_MARKERS)}),
     # P5a: parser presence -- one tool, no system message (the template's default tool prompt).
-    # 15 s, not P5's 20 s (WO-2-C); P5b 30 s; the stage is 180 s (PL ruling DP13).
-    ("P5a", "tool-roundtrip", 15,
+    # 19 s since WO-5-C1 (was 15 s, WO-2-C); P5b 10 s (was 30 s); the stage is 180 s (PL ruling DP13).
+    ("P5a", "tool-roundtrip", 19,
      {"messages": [{"role": "user", "content": "Use the lookup_order_status tool to look up order A-1729. "
                                                "Do not answer before you have called the tool."}],
       "tools": [PRETEST_TOOL],
@@ -68,19 +70,19 @@ _PRETEST_CHECKS = (
      {"tool": "lookup_order_status", "arguments": {"order_id": "A-1729"}, "first_finish_reason": "tool_calls",
       "final_finish_reason": "stop", "final_contains": "shipped",
       "syntax_markers": list(PRETEST_TOOL_SYNTAX_MARKERS)}),
-    ("P6", "stop-and-cap", 10,
+    ("P6", "stop-and-cap", 12,
      {"stop": {"messages": [{"role": "user", "content": "Write the word ALPHA, then the word BRAVO, then the word "
                                                         "CHARLIE, each on its own line."}],
                "stop": ["BRAVO"]},
       "cap": {"messages": [{"role": "user", "content": "Write the numbers from one to two hundred in words."}],
               "max_tokens": 8}},
      {"stop": {"finish_reason": "stop", "absent": "BRAVO"}, "cap": {"finish_reason": "length"}}),
-    ("P7", "context-smoke", 20,
+    ("P7", "context-smoke", 19,
      {"head": "The archive code is MAPLE-4471.\n", "filler": _PRETEST_CONTEXT_FILLER, "repetitions": 560,
       "question": "Question: what is the archive code? Reply with the code only."},
      {"finish_reason": "stop", "contains": "MAPLE-4471", "approximate_prompt_tokens": 8000,
       "gate": "the 40,960-token required-context GATE stays the context authority"}),
-    ("P8", "performance", 10,
+    ("P8", "performance", 30,
      {"messages": [{"role": "user", "content": "Write a 120-word description of a lighthouse at night."}],
       "max_tokens": 256},
      {"finish_reason": ["stop", "length"], "output_tokens": "> 0",
@@ -120,7 +122,7 @@ def _p5b_check() -> tuple:
                {"role": "tool", "tool_call_id": "call_pretest_list", "content": _P5B_LISTING}]
     markers = [*PRETEST_TOOL_SYNTAX_MARKERS[:5],
                *(form.format(name) for name in names for form in ("{}(", '"name": "{}"', '"name":"{}"'))]
-    return ("P5b", "tool-call-worker", 30,
+    return ("P5b", "tool-call-worker", 10,
             {"messages": worker_request_messages(envelope, _P5B_TASK) + history,
              "tools": worker_wire_tools(names)},
             {"tools": names, "first_finish_reason": "tool_calls", "syntax_markers": markers,

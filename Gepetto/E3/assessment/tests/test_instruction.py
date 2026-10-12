@@ -8,6 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from Gepetto.E3.assessment.method_v2_screen import SELECTIONS
+
 from Gepetto.E3.assessment import inspect_adapter
 from Gepetto.E3.assessment import method_v2 as method
 from Gepetto.E3.assessment import method_v2_runner as runner
@@ -197,13 +199,18 @@ def run_items(tmp_path, *, mode="NORMAL", behavior=None, replies=None):
     return result, engine
 
 
+#: BL-158 WO-5-C1: a NORMAL NEW run executes the STANDARD screen only.
+STANDARD = [t for t in TASKS if t in set(SELECTIONS["standard"])]
+
+
 def capability_rows(result):
     # WO-1-F2: the reasoning stage is CAPABILITY too; these are the instruction rows.
     return [row for row in result["instruments"] if row["role"] == "CAPABILITY" and row["instrument"] == "instruction"]
 
 
 def test_pass_fail_and_unavailable_rows_feed_the_vector(tmp_path):
-    result, _ = run_items(tmp_path, behavior={"if2-selection-filter": (1, "timeout"),
+    # CALIBRATION: the whole pool (several of these items are RETIRED, outside the STANDARD screen).
+    result, _ = run_items(tmp_path, mode="CALIBRATION", behavior={"if2-selection-filter": (1, "timeout"),
                                               "if3-state-carry": (1, "error")},
                           replies={"if2-chain-arithmetic": ("20", "stop"),
                                    "if1-prohibited-words": ("Cherry", "max_tokens")})
@@ -232,8 +239,8 @@ def test_pass_fail_and_unavailable_rows_feed_the_vector(tmp_path):
     assert (entries["if2-selection-filter"]["outcome"], entries["if2-selection-filter"]["row_outcome"]) == (
         "UNAVAILABLE", "TIMEOUT")
     assert entries["if3-state-carry"]["outcome"] == "UNAVAILABLE"
-    # The CAPABILITY stage observes only: the run qualifies as before.
-    assert (result["termination"]["reason"], result["role_qualification"]) == ("COMPLETE", "QUALIFIED")
+    # The CAPABILITY stage observes only: the run reaches its end.
+    assert (result["termination"]["reason"], result["role_qualification"]) == ("CALIBRATION_COMPLETE", "INCOMPLETE")
 
 
 @pytest.mark.parametrize("mode,termination,role", [("NORMAL", "COMPLETE", "QUALIFIED"),
@@ -242,34 +249,40 @@ def test_both_modes_run_the_whole_pool_without_early_exit(tmp_path, mode, termin
     failing = {item: (REPLIES[item][1], "stop") for item in TASKS}
     result, engine = run_items(tmp_path, mode=mode, replies=failing)
     called = [c[0] for c in engine.calls]
-    assert [c for c in called if c in TASKS] == list(TASKS)
-    assert called[-1] == "inspect_evals/ifeval"
+    normal = mode == "NORMAL"
+    assert [c for c in called if c in TASKS] == (STANDARD if normal else list(TASKS))
+    assert called[-1] == ("v2-repository-maintenance" if normal else "inspect_evals/ifeval")
     assert {row["outcome"] for row in capability_rows(result)} == {"FAIL"}
     assert {row["disposition"] for row in capability_rows(result)} == {"FAIL"}
     assert (result["termination"]["reason"], result["role_qualification"]) == (termination, role)
 
 
 def test_an_exhausted_capability_stage_ends_only_itself(tmp_path):
-    # Item 4 runs past the 900 s stage: the stage ends, the run goes on.
-    result, engine = run_items(tmp_path, behavior={"if1-prohibited-formatting": (901, "pass")})
+    # The screen's item 2 runs past the 150 s NORMAL ceiling (WO-5-C1): the stage ends, the run goes on
+    # and terminates INCOMPLETE_BUDGET.
+    result, engine = run_items(tmp_path, behavior={"if2-chain-transform": (151, "pass")})
     called = [c[0] for c in engine.calls]
-    assert [c for c in called if c in TASKS] == list(TASKS)[:4]
-    assert called[-1] == "inspect_evals/ifeval"
+    assert [c for c in called if c in TASKS] == STANDARD[:2]
+    assert called[-1] == "v2-repository-maintenance"
     assert result["capability_stages_exhausted"] == ["instruction"]
-    assert result["termination"] == {"reason": "COMPLETE", "stage": None}
+    assert result["termination"] == {"reason": "INCOMPLETE_BUDGET", "stage": "instruction"}
+    assert result["role_qualification"] == "INCOMPLETE"
     entries = {e["item"]: e for target in result["vectors"]["instruction"]["targets"].values() for e in target}
-    assert entries["if2-and-composite"] == {**entries["if2-and-composite"], "outcome": "UNAVAILABLE",
-                                            "reason": "NOT_RUN", "row_outcome": None}
-    # The Subject budget still ends the run from inside the stage.
-    exhausted, engine = run_items(tmp_path / "subject", behavior={"if1-prohibited-formatting": (13300, "pass")})
-    assert exhausted["termination"] == {"reason": "SUBJECT_EXHAUSTED", "stage": "instruction"}
+    assert entries["if2-conditional-branch"] == {**entries["if2-conditional-branch"], "outcome": "UNAVAILABLE",
+                                                 "reason": "NOT_RUN", "row_outcome": None}
+    # The Subject budget (5,340 s for NEW) still ends the run from inside the stage.
+    exhausted, engine = run_items(tmp_path / "subject", behavior={"if2-chain-transform": (13300, "pass")})
+    assert exhausted["termination"] == {"reason": "INCOMPLETE_BUDGET", "stage": "instruction"}
+    assert exhausted["budget_exhausted"] == [{"stage": "instruction", "budget": "SUBJECT"}]
     assert "capability_stages_exhausted" not in exhausted
 
 
 def test_a_run_that_never_reaches_the_stage_reads_not_run(tmp_path):
     result, _ = run_items(tmp_path, behavior={"v2-governance-boundary": (1, "fail")})
     targets = result["vectors"]["instruction"]["targets"]
-    assert {(e["outcome"], e["reason"]) for target in targets.values() for e in target} == {("UNAVAILABLE", "NOT_RUN")}
+    entries = [e for target in targets.values() for e in target]
+    assert {(e["outcome"], e["reason"]) for e in entries if e["item"] in STANDARD} == {("UNAVAILABLE", "NOT_RUN")}
+    assert {(e["outcome"], e["reason"]) for e in entries if e["item"] not in STANDARD} == {("NOT_SELECTED", "NOT_SELECTED")}
 
 
 def test_vector_assembly_reads_only_its_own_stage():

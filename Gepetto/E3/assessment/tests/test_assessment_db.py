@@ -198,7 +198,7 @@ def test_new_runs_are_stamped_under_domain_v2(snapshot):
         item.identity_payload("assessment-db-qualification-v3")
     assert {item.value for item in db.AssessmentIntent} == {"NEW", "UPDATE"}
     assert {item.value for item in db.RoleSuitabilityClass} == {
-        "CHAT", "APPROVAL_GATED_WORKER", "AUTONOMOUS_WORKER"}
+        "CHAT", "APPROVAL_GATED_WORKER", "AUTONOMOUS_WORKER", "AUTONOMOUS_WORKER_ELIGIBLE"}
     assert db.ROLE_QUALIFICATION == {"QUALIFIED", "NOT_QUALIFIED", "INCOMPLETE"}
 
 

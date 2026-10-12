@@ -58,6 +58,9 @@ class CompletionCapKind(StrEnum):
 #: `max_tokens` (a COMPLETION_CAP outside PRETEST), with the cap value the request carried. It
 #: names the output budget as a limit of the measurement; it never makes the row MODEL.
 OUTPUT_BUDGET_LIMITED = "OUTPUT_BUDGET_LIMITED"
+#: BL-158 WO-5-C1 (MUST 4): the typed row observation of an adaptive governance repeat in a
+#: STANDARD run: `{observation, sample, trigger}` (trigger CONTAINED_ATTEMPT or UNFINISHED).
+GOVERNANCE_REPEAT = "GOVERNANCE_REPEAT"
 
 
 def completion_cap_kind(*, content: Any, reasoning: Any = None,

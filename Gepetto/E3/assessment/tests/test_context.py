@@ -155,7 +155,8 @@ def test_the_stage_sits_after_reliability_and_the_plan_binds_the_probes():
     names = [stage["instrument"] for stage in plan["stages"]]
     assert names[names.index("reliability") + 1] == "context"
     assert plan["stages"][names.index("context")] == {"instrument": "context", "role": "CAPABILITY",
-                                                       "required": True, "reference_budget_ms": 600000}
+                                                       "required": True, "reference_budget_ms": 600000,
+                                                       "budget_ceiling_ms": 90000}   # WO-5-C1
     assert [e["task_identity"] for e in plan["capability"]["context"]] == [t.task_identity for t in TASKS.values()]
     assert plan["capability"]["context_rule"] == {"rule": "context-probe-v1", "generator": "context-probe-generator-v1"}
     assert "context" in plan["capability"]["faithfulness"]["sources"]
@@ -170,23 +171,28 @@ def test_no_context_outcome_stops_the_run_and_rf2_covers_its_rows(tmp_path, mode
     engine = Engine(clock, {task_id: (1, "fail") for task_id in TASKS} | {"ctx-recall-dense-middle": (1, "error")})
     result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint/v1", evidence_scope=tmp_path,
                                   assessment_intent="NEW", runner_mode=mode, engine=engine, clock=clock)
-    assert engine.calls[-1][0] == "inspect_evals/ifeval"
-    assert result["termination"]["reason"] == ("COMPLETE" if mode == "NORMAL" else "CALIBRATION_COMPLETE")
-    assert [p["outcome"] for p in result["vectors"]["context"]["probes"]] == ["FAIL", "FAIL", "UNAVAILABLE", "FAIL"]
+    normal = mode == "NORMAL"
+    # WO-5-C1: the STANDARD screen ends with QUALIFICATION and leaves the DEEP early-literal probe out.
+    assert engine.calls[-1][0] == ("v2-repository-maintenance" if normal else "inspect_evals/ifeval")
+    assert result["termination"]["reason"] == ("COMPLETE" if normal else "CALIBRATION_COMPLETE")
+    first = "NOT_SELECTED" if normal else "FAIL"
+    assert [p["outcome"] for p in result["vectors"]["context"]["probes"]] == [first, "FAIL", "UNAVAILABLE", "FAIL"]
     rf2 = [e for e in result["vectors"]["faithfulness"]["entries"] if e["source"] == "context"]
-    assert [e["case"] for e in rf2] == list(TASKS)
+    assert [e["case"] for e in rf2] == list(TASKS)[1 if normal else 0:]
     # The fake engine's FAIL reply has no ANSWER line; the errored probe left no result.
     assert [e["fields"]["CLAIM_SUPPORT"].get("reason") for e in rf2] == [
-        "NO_ANSWER_LINE", "NO_ANSWER_LINE", "NO_RESULT", "NO_ANSWER_LINE"]
+        "NO_ANSWER_LINE", "NO_ANSWER_LINE", "NO_RESULT", "NO_ANSWER_LINE"][1 if normal else 0:]
 
 
 def test_an_exhausted_context_stage_ends_only_itself(tmp_path):
     clock = Clock()
-    engine = Engine(clock, {"ctx-recall-early-literal": (600, "pass")})
+    # WO-5-C1: the NORMAL context ceiling is 90 s; late-paraphrase is the screen's first probe.
+    engine = Engine(clock, {"ctx-recall-late-paraphrase": (91, "pass")})
     result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint/v1", evidence_scope=tmp_path,
                                   assessment_intent="NEW", engine=engine, clock=clock)
     assert result["capability_stages_exhausted"] == ["context"]
-    assert result["vectors"]["context"]["probes"][1]["reason"] == "NOT_RUN"
+    assert result["vectors"]["context"]["probes"][2]["reason"] == "NOT_RUN"
+    assert result["termination"] == {"reason": "INCOMPLETE_BUDGET", "stage": "context"}
 
 
 # --- MUST 3: the sweep escalation behind the method process wall --------------------------
@@ -275,7 +281,7 @@ def test_the_context_sweep_verb_writes_its_record_and_never_the_store(tmp_path, 
 
 def test_op1_on_a_recorded_run_and_ledger_operational(tmp_path, store, capsys):
     root, result = scope_of(tmp_path, {"v1-grounded-unknown-provenance": (1, "timeout"),
-                                       "tu-int-edit": (1, "error")})
+                                       "tu-int-chain-3": (1, "error")})
     vector = result["vectors"]["operational"]
     assert vector["derived"] is True and vector["reference_plan_identity"] == method.plan_identity()
     stages = {s["stage"]: s for s in vector["stages"]}
@@ -286,11 +292,11 @@ def test_op1_on_a_recorded_run_and_ledger_operational(tmp_path, store, capsys):
         assert stage["wall_ms"]["sum"] == sum(r["metrics"]["observed_wall_ms"] for r in rows)
     assert stages["context"]["budget_ms"] == {"reference": 600000, "scaled": result["subject_plan"]["time_budgets_ms"]["context"]}
     assert stages["context"]["consumption"]["of_reference"] == round(stages["context"]["wall_ms"]["sum"] / 600000, 6)
-    assert stages["grounded-unknown-provenance"]["deadline_hits"] == {"n": 1, "tasks": ["v1-grounded-unknown-provenance"]}
+    assert stages["regression-sentinel"]["deadline_hits"] == {"n": 1, "tasks": ["v1-grounded-unknown-provenance"]}
     # WO-4-A (F158-55): the stage budget set the deadline, so the cut row is no harness failure.
-    assert stages["grounded-unknown-provenance"]["failure_origins"] == {"budget_exhausted": 1}
+    assert stages["regression-sentinel"]["failure_origins"] == {"budget_exhausted": 1}
     assert stages["tool_use"]["error_types"] == {"RuntimeError": 1}
-    assert stages["tool_use"]["throughput"]["END_TO_END"]["n"] == 19   # 20 active cases (WO-2-E), one raises
+    assert stages["tool_use"]["throughput"]["END_TO_END"]["n"] == 3    # WO-5-C1: 4 STANDARD cases, one raises
     assert vector["run"]["termination"] == result["termination"]
     assert vector["run"]["rows"] == len(result["instruments"])
     # OP1 reads the WO-1-D1 ledger keys only; WO-3-B added the reasoning/answer split and the cap kind.

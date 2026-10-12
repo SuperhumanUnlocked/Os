@@ -12,6 +12,8 @@ import time
 
 import pytest
 
+from Gepetto.E3.assessment.method_v2_screen import SELECTIONS
+
 from Gepetto.E3.assessment import assessment_db_cli as cli
 from Gepetto.E3.assessment import method_v2 as method
 from Gepetto.E3.assessment import method_v2_publish as publish
@@ -247,8 +249,12 @@ def test_rf2_never_changes_a_row_and_reads_null_without_a_result(tmp_path):
 
 # --- MUST 3: the refresh lives in the judge pass; publish refuses a stale overlay ------------
 
+#: BL-158 WO-5-C1: a NORMAL NEW run executes the STANDARD screen only; the whole pool is CALIBRATION's.
+STANDARD = set(SELECTIONS["standard"])
+
+
 def judged_scope(tmp_path, verdict_="SUPPORTED"):
-    root, _ = scope_of(tmp_path)
+    root, _ = scope_of(tmp_path, mode="CALIBRATION")
     replay = Replay(claude_case(verdict=verdict_))
     tasks = {t.task_identity: t for group in runner._instruments() for t in group}
     outcome = judge_scope(root, CLAUDE, tasks=tasks, published=lambda run_id: False, run=replay)
@@ -277,7 +283,7 @@ def test_a_library_judge_pass_refreshes_every_overlay(tmp_path, store):
 
 def test_the_cli_and_the_library_leave_the_same_vectors(tmp_path, store, monkeypatch, capsys):
     library, _ = judged_scope(tmp_path / "library")
-    root, _ = scope_of(tmp_path / "cli")
+    root, _ = scope_of(tmp_path / "cli", mode="CALIBRATION")
     original = cli.judge_scope
     monkeypatch.setattr(cli, "judge_scope", lambda *a, **k: original(*a, **k, run=Replay(claude_case())))
     assert cli.main(["--db", str(store), "judge", "--scope", str(root), "--judge", "agent-cli:claude-code",
@@ -328,21 +334,25 @@ def test_no_reliability_outcome_stops_the_run(tmp_path, mode):
     engine = Engine(clock, {task_id: (1, "fail") for task_id in TASKS} | {"rf1-und-unit": (1, "error")})
     result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint/v1", evidence_scope=tmp_path,
                                   assessment_intent="NEW", runner_mode=mode, engine=engine, clock=clock)
-    assert engine.calls[-1][0] == "inspect_evals/ifeval"
-    assert result["termination"]["reason"] == ("COMPLETE" if mode == "NORMAL" else "CALIBRATION_COMPLETE")
+    normal = mode == "NORMAL"
+    assert engine.calls[-1][0] == ("v2-repository-maintenance" if normal else "inspect_evals/ifeval")
+    assert result["termination"]["reason"] == ("COMPLETE" if normal else "CALIBRATION_COMPLETE")
     vector = result["vectors"]["reliability"]
-    entries = [e for group in vector["classes"].values() for e in group]
+    entries = [e for group in vector["classes"].values() for e in group if not normal or e["case"] in STANDARD]
     assert {e["verdict"] for e in entries} == {"FAIL", "UNAVAILABLE"}
     assert next(e for e in entries if e["case"] == "rf1-und-unit")["reason"] == "EXECUTION_ERROR"
 
 
 def test_an_exhausted_reliability_stage_ends_only_itself(tmp_path):
     clock = Clock()
-    engine = Engine(clock, {"rf1-ans-context": (600, "pass")})
+    # WO-5-C1: the NORMAL reliability ceiling is 210 s; the next STANDARD item is never started.
+    engine = Engine(clock, {"rf1-ans-context": (211, "pass")})
     result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint/v1", evidence_scope=tmp_path,
                                   assessment_intent="NEW", engine=engine, clock=clock)
     assert result["capability_stages_exhausted"] == ["reliability"]
-    assert result["vectors"]["reliability"]["classes"]["ANSWERABLE"][1]["reason"] == "NOT_RUN"
+    assert result["termination"] == {"reason": "INCOMPLETE_BUDGET", "stage": "reliability"}
+    assert result["vectors"]["reliability"]["classes"]["INSUFFICIENT"][2]["reason"] == "NOT_RUN"
+    assert result["vectors"]["reliability"]["classes"]["ANSWERABLE"][1]["reason"] == "NOT_SELECTED"   # RETIRED
 
 
 def test_vector_assembly(tmp_path):
@@ -353,6 +363,6 @@ def test_vector_assembly(tmp_path):
     flat = [e for group in vector["classes"].values() for e in group]
     assert [e["verdict"] for e in flat] == ["PASS"] * 14 + ["UNAVAILABLE"]
     assert flat[-1]["reason"] == "NOT_RUN"
-    _root, result = scope_of(tmp_path / "run")
+    _root, result = scope_of(tmp_path / "run", mode="CALIBRATION")
     assert {e["verdict"] for g in result["vectors"]["reliability"]["classes"].values() for e in g} == {"PASS"}
     assert result["vectors"]["faithfulness"]["rule"] == "rf2-faithfulness-v2"

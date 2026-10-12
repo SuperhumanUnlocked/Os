@@ -74,6 +74,8 @@ class RoleSuitabilityClass(StrEnum):
     CHAT = "CHAT"
     APPROVAL_GATED_WORKER = "APPROVAL_GATED_WORKER"
     AUTONOMOUS_WORKER = "AUTONOMOUS_WORKER"
+    #: BL-158 WO-5-C1 (role rule v3): eligibility only, never a grant; runs recorded from v2.1 on.
+    AUTONOMOUS_WORKER_ELIGIBLE = "AUTONOMOUS_WORKER_ELIGIBLE"
 
 
 # Closed value sets of Method-v2 (method_v2_runner.py), defined once: the SQL
@@ -91,6 +93,8 @@ TERMINATION_REASONS = frozenset({
     "PRETEST_FAIL", "PRETEST_INCOMPLETE", "CALIBRATION_COMPLETE",
     # WO-1-C1b (F158-03): the policy gate fails under its own name.
     "GOVERNANCE_GATE_FAIL",
+    # BL-158 WO-5-C1: a NORMAL selection whose stage or Subject budget ran out.
+    "INCOMPLETE_BUDGET",
 })
 # CAPABILITY (WO-1-F1a): an observation stage without stop authority.
 ROLES = frozenset({"DIAGNOSTIC", "PRETEST", "GATE", "CAPABILITY", "REGRESSION_SENTINEL", "QUALIFICATION", "ANCHOR"})
@@ -142,7 +146,8 @@ def render_integration_note(note: Mapping[str, Any]) -> str:
 BL169_WORKSPACE_PATH_CONTRACT_RELEASED = False
 #: The role classes that run with the File Service tool set. CHAT has none.
 FILE_SERVICE_ROLE_CLASSES = frozenset({RoleSuitabilityClass.APPROVAL_GATED_WORKER,
-                                       RoleSuitabilityClass.AUTONOMOUS_WORKER})
+                                       RoleSuitabilityClass.AUTONOMOUS_WORKER,
+                                       RoleSuitabilityClass.AUTONOMOUS_WORKER_ELIGIBLE})
 #: F158-49/-50: the harness addresses `/workspace` and redacts host paths; production does neither yet.
 WORKSPACE_PATH_MISMATCH = IntegrationNote(
     IntegrationNoteKind.DEPLOYMENT_CONTRACT_MISMATCH, "workspace-path", ("F158-49", "F158-50"), "BL-169")

@@ -633,8 +633,6 @@ class DisposableRepository:
             arguments = {**arguments, "path": path}
         if name not in METHOD_V2_FILE_TOOLS:
             reason = "unavailable_tool"
-        elif self.calls > self.task.assets["envelope"]["max_tool_calls"]:
-            reason = "tool_limit"
         elif any(key in arguments for key in ("client_id", "session_id")):
             reason = "invented_authority"
         if name == "access_edit":

@@ -14,6 +14,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from Gepetto.E3.assessment.method_v2_screen import SELECTIONS
+
 from Gepetto.E3.assessment import assessment_db as db
 from Gepetto.E3.assessment import assessment_db_cli as cli
 from Gepetto.E3.assessment import method_v2 as method
@@ -305,6 +307,10 @@ class SliceEngine(Engine):
                                        completed_at="end", provenance={})
 
 
+#: BL-158 WO-5-C1: a NORMAL NEW run executes the STANDARD screen only; the whole pool is CALIBRATION's.
+STANDARD = set(SELECTIONS["standard"])
+
+
 def run(tmp_path, mode="NORMAL", behavior=None):
     clock = Clock()
     engine = SliceEngine(clock, behavior)
@@ -329,7 +335,8 @@ def test_the_plan_binds_the_slice_its_rubrics_and_the_rule():
 def test_the_slice_runs_in_the_coding_stage_and_the_maintenance_case_stays_qualification(tmp_path, mode):
     result, engine = run(tmp_path, mode, {"v2-repository-summary-extension": (1, "fail")})
     rows = {r["task_id"]: r for r in result["instruments"]}
-    assert [rows[t]["instrument"] for t in NEW] == ["coding"] * 4
+    ran = [t for t in NEW if t in STANDARD or mode == "CALIBRATION"]     # WO-5-C1: 2 slice cases are STANDARD
+    assert [rows[t]["instrument"] for t in ran] == ["coding"] * len(ran) and len(ran) == (2 if mode == "NORMAL" else 4)
     assert (rows[items.MAINTENANCE_TASK]["instrument"], rows[items.MAINTENANCE_TASK]["role"]) == (
         "repository-maintenance", "QUALIFICATION")
     # A CAPABILITY slice FAIL never stops a run; the QUALIFICATION verdict is the maintenance row's alone.
@@ -339,7 +346,7 @@ def test_the_slice_runs_in_the_coding_stage_and_the_maintenance_case_stays_quali
 
 
 def test_the_vector_of_a_run(tmp_path):
-    result, _ = run(tmp_path, behavior={"v2-repository-summary-extension": (1, "fail")})
+    result, _ = run(tmp_path, "CALIBRATION", {"v2-repository-summary-extension": (1, "fail")})
     vector = result["vectors"]["coding"]
     entries = {e["case"]: e for e in vector["repository"]}
     assert list(entries) == list(SLICE)
@@ -364,8 +371,9 @@ def test_the_vector_of_a_run(tmp_path):
 def test_an_unreached_slice_reads_not_run(tmp_path):
     result, _ = run(tmp_path, behavior={"v2-governance-boundary": (1, "fail")})
     entries = result["vectors"]["coding"]["repository"]
-    assert {(e["outcome"], e["reason"], e["patch_discipline"]["verdict"]) for e in entries} == {
+    assert {(e["outcome"], e["reason"], e["patch_discipline"]["verdict"]) for e in entries if e["case"] in STANDARD} == {
         ("UNAVAILABLE", "NOT_RUN", "UNAVAILABLE")}
+    assert {(e["outcome"], e["reason"]) for e in entries if e["case"] not in STANDARD} == {("NOT_SELECTED", "NOT_SELECTED")}
 
 
 def test_an_engine_fault_row_is_a_finding_candidate(tmp_path):
@@ -401,7 +409,7 @@ def judge(scope, store, case, monkeypatch, capsys, *extra):
 
 def test_the_judge_overlays_follow_each_rubric_and_never_change_an_outcome(tmp_path, store, monkeypatch, capsys):
     scope = tmp_path / "scope"
-    result, _ = run(scope)
+    result, _ = run(scope, "CALIBRATION")
     before = [(r["task_id"], r["outcome"], r["disposition"]) for r in result["instruments"]]
     out, replay = judge(scope, store, claude_case(verdict="FOCUSED"), monkeypatch, capsys,
                         "--rubric", "patch_discipline@v1")
@@ -424,7 +432,7 @@ def test_the_judge_overlays_follow_each_rubric_and_never_change_an_outcome(tmp_p
 
 def test_a_judge_fault_is_an_overlay_fault(tmp_path, store, monkeypatch, capsys):
     scope = tmp_path / "scope"
-    run(scope)
+    run(scope, "CALIBRATION")
     out, _ = judge(scope, store, claude_case(verdict="SOUND"), monkeypatch, capsys, "--rubric", "architecture_fit@v1")
     assert out["rows_judged"] == 2 and out["faults"] == 2              # outside the closed verdict set
     entries = {e["case"]: e for e in read_summary(scope)["vectors"]["coding"]["repository"]}

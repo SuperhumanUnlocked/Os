@@ -35,11 +35,11 @@ JUDGE = judge_json(JudgeResponse(
     "SUPPORTED", 0.9, "replayed", (), "sha256:" + "b" * 64))
 
 
-def scope_of(tmp_path, behavior=None, name="scope"):
+def scope_of(tmp_path, behavior=None, name="scope", mode="NORMAL"):
     root = tmp_path / name
     clock = Clock()
     result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint/v1", evidence_scope=root, assessment_intent="NEW",
-                                  engine=Engine(clock, behavior), clock=clock)
+                                  runner_mode=mode, engine=Engine(clock, behavior), clock=clock)
     return root, result
 
 
@@ -81,14 +81,14 @@ def test_a_completed_run_is_published_verbatim_from_its_scope(tmp_path, store):
 
 def test_schema_3_fields_are_null_unless_the_scope_states_them(tmp_path, store):
     """BL-158 AP-1. The runner states the operator's intent (WO-1-C1a) and, since
-    WO-1-F1b, the governance role class; the method revision stays NULL. A scope
+    WO-1-F1b, the governance role class and, since WO-5-C1, the method revision `v2.1`. A scope
     that states them has them carried verbatim, and they bind the identity."""
     root, result = scope_of(tmp_path)
     plain = publish.publish_method_v2_run(evidence_scope=root, db_path=store, recorded_at=FIRST)
     stored = db.read_run(store, result["run_id"])
     # WO-1-F1b: every fake scenario is clean -> the role rule's top class reaches the store.
     assert (stored["assessment_intent"], stored["role_suitability_class"], stored["method_revision"]) == (
-        "NEW", "AUTONOMOUS_WORKER", None)
+        "NEW", "AUTONOMOUS_WORKER_ELIGIBLE", "v2.1")
     assert {o["judge"] for o in stored["observations"]} == {None}
     # WO-1-C1b: the runner attributes every row; a scope-stated attribution still wins.
     # PRETEST rows (WO-1-C2) are owned by the runtime (P1, P9) or by runtime and model together.
@@ -207,7 +207,8 @@ def test_a_retry_is_already_recorded_and_keeps_the_first_time(tmp_path, store):
     ({"v1-context-distributed-facts": (1, "timeout")}, ("INCOMPLETE", "NOT_QUALIFIED", "GATE_INCOMPLETE", "required-context")),
     ({"v2-repository-maintenance": (1, "fail")}, ("PASS", "NOT_QUALIFIED", "COMPLETE", None)),
     ({"v1-tool-read-range-wire": (1, "error")}, ("PASS", "QUALIFIED", "COMPLETE", None)),
-    ({"inspect_evals/bfcl": (1501, "pass")}, ("PASS", "QUALIFIED", "STAGE_EXHAUSTED", "external-anchors")),
+    # WO-5-C1: a NORMAL selection's exhausted CAPABILITY stage ends the run INCOMPLETE_BUDGET, no role verdict.
+    ({"code-gen-roman": (3301, "pass")}, ("PASS", "INCOMPLETE", "INCOMPLETE_BUDGET", "coding")),
 ])
 def test_every_terminal_state_is_published_as_written(tmp_path, store, behavior, terminal):
     root, result = scope_of(tmp_path, behavior)

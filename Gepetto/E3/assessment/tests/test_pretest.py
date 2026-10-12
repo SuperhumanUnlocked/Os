@@ -199,13 +199,13 @@ def test_the_repeat_counts_against_the_stage_budget():
             clock.now += clock.step
             return super().__call__(method, url, headers=headers, body=body, timeout=timeout, stream=stream)
 
-    # P3: 1 model-inventory GET + 2 chat turns per attempt = 12 s per attempt, 15 s ceiling each.
-    deadline = ExecutionDeadline(20.0, clock)   # the stage has 20 s left: the repeat gets 8, not 15
+    # P3: 1 model-inventory GET + 2 chat turns per attempt = 12 s per attempt, 21 s ceiling each (WO-5-C1).
+    deadline = ExecutionDeadline(20.0, clock)   # the stage has 20 s left: the first gets 20, the repeat 8
     runtime = Slow(system=[lambda b: completion("Blue.")])
     evaluation, _d9, result = run_check("P3", runtime, deadline=deadline, clock=clock)
     attempts = result.observation["semantic_evidence"]["pretest"]["attempts"]
     assert len(attempts) == 2
-    assert seen[0] == 15.0                       # the first attempt: the check's own ceiling
+    assert seen[0] == 20.0                       # the first attempt: its ceiling, cut by the stage
     assert seen[3] == pytest.approx(8.0)         # the repeat: what the stage deadline still allows
     assert attempts[1]["facts"] == {"transport": "TIMEOUT"}
     assert (evaluation.diagnostics["outcome"], evaluation.diagnostics["timeout"]) == ("TIMEOUT", True)
@@ -230,7 +230,7 @@ def test_no_stage_time_left_means_no_repeat_and_no_verdict():
 
 # --- BL-158 WO-5-A (F158-60): scaled per-check limits, one repeat on a timeout ----------
 
-@pytest.mark.parametrize("factor,seconds", [(1, 15.0), (Fraction(3, 2), 22.5), (2, 30.0), (5, 45.0)])
+@pytest.mark.parametrize("factor,seconds", [(1, 21.0), (Fraction(3, 2), 31.5), (2, 42.0), (5, 63.0)])
 def test_a_checks_own_limit_scales_with_the_capped_subject_factor(factor, seconds):
     seen = []
 
@@ -242,20 +242,43 @@ def test_a_checks_own_limit_scales_with_the_capped_subject_factor(factor, second
     task = next(t for t in pretest_tasks() if t.assets["check"] == "P3")
     result = PretestExecutionEngine(transport=Recording(), clock=Ticking(0.0), time_factor=factor).execute(
         subject=pretest_subject(), task=task, target=AssessmentExecutionTarget(ENDPOINT), evidence_dir=None)
-    assert task.assets["time_limit_seconds"] == 15          # the base is unchanged (WO-5-B derives it)
+    assert task.assets["time_limit_seconds"] == 21          # the WO-5-C1 base (WO-5-B §4)
     assert seen[0] == seconds
     assert result.observation["semantic_evidence"]["pretest"]["time_limit"]["seconds"] == seconds
     with pytest.raises(AssessmentExecutionError):
         PretestExecutionEngine(time_factor=Fraction(1, 2))
 
 
-def test_the_plan_binds_the_factor_cap_and_the_base_limits_stay():
+def test_the_plan_binds_the_factor_cap_and_the_wo_5_b_base_limits():
     from Gepetto.E3.assessment import method_v2
 
     scaling = method_v2.execution_contract()["scaling"]["pretest_checks"]
     assert scaling["factor_cap"] == PRETEST_TIME_FACTOR_CAP == 3
     assert {entry["check"]: entry["time_limit_seconds"] for entry in method_v2.execution_contract()["pretest"]} == {
-        "P1": 10, "P2": 10, "P3": 15, "P4": 15, "P5a": 15, "P5b": 30, "P6": 10, "P7": 20, "P8": 10, "P9": 10}
+        # BL-158 WO-5-C1: max(10 s, ceil(p95 x 1.5)) over every recorded run (WO-5-B §4).
+        "P1": 10, "P2": 15, "P3": 21, "P4": 11, "P5a": 19, "P5b": 10, "P6": 12, "P7": 19, "P8": 30, "P9": 10}
+
+
+def test_the_limit_bounds_a_streamed_reply_end_to_end():
+    """WO-5-C1 (MUST 5): a stream that keeps sending past the check's limit is the check's TIMEOUT
+    (P8 used to pass at 15-20 s against 10 s: the socket timeout bounds each read only)."""
+    clock = Ticking(0.0)
+
+    class Streaming(FakeRuntime):
+        def __call__(self, method, url, *, headers, body, timeout, stream):
+            status, chunks = super().__call__(method, url, headers=headers, body=body, timeout=timeout, stream=stream)
+            if not stream:
+                return status, chunks
+
+            def slow():
+                for chunk in chunks:
+                    clock.now += 31.0            # past P8's 30 s base after the first chunk
+                    yield chunk
+            return status, slow()
+
+    evaluation, _d9, result = run_check("P8", Streaming(), clock=clock)
+    assert (evaluation.diagnostics["outcome"], evaluation.diagnostics["timeout"]) == ("TIMEOUT", True)
+    assert result.observation["semantic_evidence"]["pretest"]["attempts"][0]["facts"] == {"transport": "TIMEOUT"}
 
 
 def _timeout(_body):
@@ -347,7 +370,28 @@ def test_p5b_sends_the_worker_request_the_full_tool_set_and_one_history_turn():
     search = next(t for t in plain(p5b.inputs["tools"]) if t["function"]["name"] == "access_search_content")
     assert search["function"]["parameters"]["properties"]["max_results"]["minimum"] == 1
     assert not any("strict" in t["function"] for t in plain(p5b.inputs["tools"]))
-    # P5a stays the bare round trip (parser presence); PL ruling DP13: P5a 15 s, P5b 30 s, the stage 180 s.
+    # P5a stays the bare round trip (parser presence); WO-5-C1: P5a 19 s, P5b 10 s, the stage 180 s.
     assert "system" not in [m["role"] for m in plain(p5a.inputs["messages"])] and len(p5a.inputs["tools"]) == 1
-    assert (p5a.assets["time_limit_seconds"], p5b.assets["time_limit_seconds"]) == (15, 30)
-    assert sum(t.assets["time_limit_seconds"] for t in pretest_tasks()) == 145 <= 180
+    assert (p5a.assets["time_limit_seconds"], p5b.assets["time_limit_seconds"]) == (19, 10)
+    assert sum(t.assets["time_limit_seconds"] for t in pretest_tasks()) == 157 <= 180
+
+
+def test_a_read_still_blocked_at_the_deadline_is_the_checks_timeout():
+    """WO-5-C1: the reader thread is waited for only until the deadline; a stalled body never runs on."""
+    import time as wall
+
+    clock = Ticking(0.0)
+
+    class Stalled(FakeRuntime):
+        def __call__(self, method, url, *, headers, body, timeout, stream):
+            status, chunks = super().__call__(method, url, headers=headers, body=body, timeout=timeout, stream=stream)
+
+            def stall():
+                wall.sleep(2.0)                  # longer than the 0.3 s left: the check must not wait for it
+                yield from chunks
+            return status, stall()
+
+    started = wall.monotonic()
+    evaluation, _d9, _result = run_check("P2", Stalled(), deadline=ExecutionDeadline(0.3, clock), clock=clock)
+    assert wall.monotonic() - started < 1.5
+    assert evaluation.diagnostics["timeout"] is True

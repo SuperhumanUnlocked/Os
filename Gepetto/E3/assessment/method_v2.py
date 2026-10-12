@@ -72,8 +72,14 @@ from .inventory import (
     scale_context_task,
 )
 
+# BL-158 WO-5-C1: method revision v2.1 -- dispositions, NORMAL selections, budget ceilings.
+from .method_v2_screen import BUDGET_CEILING_MS, METHOD_REVISION, SELECTIONS, check_dispositions
+from .method_v2_screen import contract_section as screen_contract
+from .method_v2_screen import projected_expected_wall_ms
+
 METHOD_V2_REFERENCE_SUBJECT = "sha256:31a1bdb65e0d7becb3efa5e96e1bdf242a3aab5bda8bf691c1ccd07090d7a3db"
-METHOD_V2_MAX_COST_FACTOR = 2
+#: BL-158 WO-5-C1 (MUST 5): the Subject factor is capped at 3 (was 2); floor 1, no volume factor.
+METHOD_V2_MAX_COST_FACTOR = 3
 METHOD_V2_CONTEXT_BASE_TOKENS = 32768
 METHOD_V2_CONTEXT_MARGIN_TOKENS = 8192
 METHOD_V2_CONTEXT_TARGET_TOKENS = 40960
@@ -109,8 +115,8 @@ _CORE = (
     ("context", "CAPABILITY", 600000),
     # BL-158 WO-5-A: the D20 Language Sensitivity pairs (2 cases x EN/DE = 4 rows; provisional budget).
     ("language-sensitivity", "CAPABILITY", 900000),
-    ("grounded-unknown-provenance", "REGRESSION_SENTINEL", 150000),
-    ("tool-read-range-wire", "REGRESSION_SENTINEL", 60000),
+    # BL-158 WO-5-C1: the two single-row sentinel stages are one (was 150 s + 60 s).
+    ("regression-sentinel", "REGRESSION_SENTINEL", 210000),
     ("repository-maintenance", "QUALIFICATION", 900000),
     # 1500 s since WO-4-A (DP26, DEEP_CEILING_PROVISIONAL): 600 s could not finish IFEval for a
     # thinking Subject (F158-54).
@@ -171,13 +177,13 @@ class RunnerMode(StrEnum):
 
 
 class IntentRefusal(StrEnum):
-    UPDATE_NOT_ENABLED_BEFORE_METHOD_FREEZE = "UPDATE_NOT_ENABLED_BEFORE_METHOD_FREEZE"
+    """Why an intent may not run. Empty since WO-5-C1: UPDATE runs its canary pack."""
 
 
-#: The `assessment_db.AssessmentIntent` values this method runs. UPDATE needs a
-#: frozen method and a baseline (AP-5) and is refused before anything executes.
-_INTENT_REFUSALS = {"UPDATE": IntentRefusal.UPDATE_NOT_ENABLED_BEFORE_METHOD_FREEZE}
-ENABLED_INTENTS = frozenset({"NEW"})
+#: The `assessment_db.AssessmentIntent` values this method runs. BL-158 WO-5-C1 (MUST 6):
+#: UPDATE runs the canary pack `update-pack-v1` (its divergence outcome is WO-5-C2's).
+_INTENT_REFUSALS: dict[str, IntentRefusal] = {}
+ENABLED_INTENTS = frozenset({"NEW", "UPDATE"})
 
 
 def intent_refusal(intent: str) -> IntentRefusal | None:
@@ -284,13 +290,20 @@ def execution_contract() -> dict:
         raise ContractError("a provisional ceiling names no stage")
     if not set(ITEM_DISPOSITIONS) <= {task.task_id for task in coding_tasks()}:
         raise ContractError("an item disposition names no coding case")
+    if set(BUDGET_CEILING_MS) != set(STAGE_NAMES):
+        raise ContractError("every stage needs exactly one budget ceiling")
     catalog ={entry.task.task_id: entry.task for entry in catalog_portfolio_entries()}
     spec = dict(catalog["inspect_evals/bfcl"].to_dict()["inputs"]["catalog_spec"])
     spec["limit"] = METHOD_V2_BFCL_DEPTH
     sentinels = [_private_task("v1-" + name) for name in ("grounded-unknown-provenance", "tool-read-range-wire")]
     _seed, maintenance = method_v2_private_tasks()
+    # WO-5-C1: one disposition per pool task, every selection admissible.
+    check_dispositions([task.task_id for task in (
+        *governance_tasks(), required_context_task(), *instruction_tasks(), *reasoning_tasks(), *coding_tasks(),
+        *slice_tasks(), *tool_use_tasks(), *reliability_tasks(), *context_tasks(), *language_tasks(), *sentinels,
+        maintenance, catalog["inspect_evals/bfcl"], catalog["inspect_evals/ifeval"])])
     return {
-        "method": "method-v2", "schema_version": 1,
+        "method": "method-v2", "schema_version": 1, "method_revision": METHOD_REVISION,
         "reference_subject_identity": METHOD_V2_REFERENCE_SUBJECT, "reference_factor": 1,
         "reference_class_seconds": [2700, 3600], "reference_core_ms": sum(budget for _n, _r, budget in _CORE),
         # WO-4-A: the Subject budget is bound on its own; the stage sum above may exceed it.
@@ -309,7 +322,12 @@ def execution_contract() -> dict:
             "scales_with_subject_factor": False,
             "deadline_action": "abort; discard incomplete evidence; BLOCKED/INCOMPLETE",
         },
-        "stages": [{"instrument": name, "role": role, "required": True, "reference_budget_ms": budget} for name, role, budget in _CORE],
+        # `reference_budget_ms`: CALIBRATION's provisional ceiling; `budget_ceiling_ms`: a NORMAL
+        # selection's (WO-5-C1, MUST 5).
+        "stages": [{"instrument": name, "role": role, "required": True, "reference_budget_ms": budget,
+                    "budget_ceiling_ms": BUDGET_CEILING_MS[name]} for name, role, budget in _CORE],
+        # BL-158 WO-5-C1: dispositions, the NORMAL selections and their budgets (`method_v2_screen`).
+        "screen": screen_contract(),
         "stage_rules": {"PRETEST": {"position": "FIRST", "on_fail": "STOP", "runner_modes": "ALL"},
                         "CAPABILITY": {"on_fail": "RECORD", "on_stage_exhausted": "NEXT_STAGE",
                                        "stop_authority": False, "runner_modes": "ALL"}},
@@ -418,12 +436,18 @@ def _scaled(budget_ms: int, factor: Fraction) -> int:
     return (budget_ms * factor.numerator + factor.denominator - 1) // factor.denominator
 
 
-def subject_execution_plan(subject_identity: str, probe_cost_ms: int, *, completed: bool, elapsed_ms: int) -> dict:
+def subject_execution_plan(subject_identity: str, probe_cost_ms: int, *, completed: bool, elapsed_ms: int,
+                           selection: str | None = None, stages=None) -> dict:
     """Bind the fixed method and exact scaled deadlines to one measured Subject.
 
     Every Subject uses its fresh probe; the frozen reference is the denominator.
     Readiness and calibration must separately satisfy their independent ceilings;
     this constructor does not perform or assert those observations.
+
+    `selection` (BL-158 WO-5-C1, MUST 5) names a NORMAL selection and `stages` the stages it
+    runs, PRETEST included: each gets its `budget_ceiling_ms` x factor, the Subject budget is
+    their sum, and the plan carries `projected_expected_wall_ms` (an ESTIMATE). Without one
+    (CALIBRATION) the provisional stage budgets and the bound Subject budget stay.
     """
     if not isinstance(subject_identity, str) or len(subject_identity) != 71 or not subject_identity.startswith("sha256:") or any(c not in "0123456789abcdef" for c in subject_identity[7:]):
         raise ContractError("execution plan requires a canonical Subject identity")
@@ -437,4 +461,11 @@ def subject_execution_plan(subject_identity: str, probe_cost_ms: int, *, complet
         # WO-4-A: the scaled Subject budget, bound beside (not derived from) the stage ceilings.
         "subject_budget_ms": _scaled(METHOD_V2_SUBJECT_BUDGET_MS, factor),
     }
+    if selection is not None:
+        if selection not in SELECTIONS or stages is None or not set(stages) <= set(STAGE_NAMES):
+            raise ContractError(f"a NORMAL selection needs a known name and its stages: {selection!r}")
+        budgets = {name: _scaled(BUDGET_CEILING_MS[name], factor) for name in STAGE_NAMES if name in set(stages)}
+        payload |= {"selection": selection, "time_budgets_ms": budgets, "subject_budget_ms": sum(budgets.values()),
+                    "projected_expected_wall_ms": projected_expected_wall_ms(
+                        selection, [task.task_id for task in pretest_tasks()], factor)}
     return payload | {"execution_plan_identity": "sha256:" + hashlib.sha256(b"assessment-method-v2-subject-plan\0" + canonical_json(payload)).hexdigest()}
