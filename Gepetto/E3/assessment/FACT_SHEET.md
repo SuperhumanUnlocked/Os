@@ -853,7 +853,7 @@ A driver that exits non-zero or answers without a JSON object is still `Assessme
 ### Registered catalog instruments and inventory identity
 
 V2 is not private-only: alongside the private set it admits four registered
-`inspect_evals` catalog tasks, all frozen at **`inspect_evals` 0.23.0** (BL-158 WO-1-R re-froze them with `D:\Gepetto_Evidence\BL-134\wo5c_freeze.py`; every task version, dataset revision, materialized digest, choice seed and completed parameter set re-measured identical to 0.21.0)
+`inspect_evals` catalog tasks, all frozen at **`inspect_evals` 0.23.0** (BL-158 WO-1-R re-froze them with the out-of-tree BL-134 script `wo5c_freeze.py`, retired at BL-158 AP-X (F158-21, 2026-10-13); every task version, dataset revision, materialized digest, choice seed and completed parameter set re-measured identical to 0.21.0)
 (`inventory.py`, `INVENTORY_VERSION = "2.0.0"`, `requires_inspect_evals = True`).
 
 | Task | Task version | Dimension |
@@ -1048,6 +1048,13 @@ The summary carries no EC projection: placement is operator input at adoption, s
 | `assessment_db.read_run_subject(db_path, run_identity)` | The recorded `AssessmentSubject` (identity re-verified by `from_dict`), or `None`. Read-only. |
 | `assessment_db.read_run`, `status`, `migrate`, `snapshot` | as named |
 | `provenance_snapshot.capture_instrument_snapshot(*, observed_subject_facts=None)` | Local, deterministic, no network, no timestamps, no paths. Captures: the assessment world's pyproject/lock digests (CRLF-normalized), Inspect package versions, git HEAD plus clean/dirty, method plan, inventory and task identities, catalog dataset revisions and digests, and assessment-host facts. Subject `container_image_id`/`driver_version`/`kernel`/`runtime_version` are supplied by the caller in one of three shapes: `{value, source}` → OBSERVED; `{value, source, declared}` → OBSERVED plus `declared` and an exact `equal_to_declared`; `{reason}` → UNKNOWN with that reason. An omitted fact is UNKNOWN as "not observed for this run". For Method-v2 the caller is the run-start probe (§8b). `oracle_runtime=` adds the oracle runtime fact (§8b) in the shapes `{value, source, declared}` or `{reason}`; a snapshot not given one has no such key, so its `snapshot_id` is unchanged. |
+
+**Operator friction (BL-158 AP-X WO-X-4).**
+- **Migrate on first use.** Every command that opens the store (`qualify`, `publish`, `rule`, `handoff`, `ledger`, `snapshot`, `derive`, `benchmark`, `disposition`, `retire`) first applies pending migrations when the store's schema is behind the code (`assessment_db.migrate`, pre-migration snapshot as ever) and logs one stderr line. `status` only reports, `migrate` stays the explicit form, a missing store is still refused, and `judge` / `judge-sanity` / `context-sweep` never open the store.
+- **`qualify` disposition, the prompt.** After the final JSON a TTY is asked `disposition? [ADOPT/DELETE/DEFER/later]` (`later` = OPEN) and, for a value, one rationale line.
+- **`qualify` disposition, the flags.** `--disposition VALUE [--disposition-rationale TEXT]` sets it without asking; `--no-prompt` never asks.
+- **`qualify` disposition, the write.** It goes through `set_disposition`, with `decided_by` from `USERNAME`/`USER`.
+- **`qualify` disposition, errors.** A scripted value without a rationale is usage before the run. A refused disposition only warns: the run stays OPEN and the exit code is unchanged.
 
 ### `qualify --subject` file
 
@@ -1590,7 +1597,7 @@ worlds*; this section is the Assessment side.
 | One venv, in the **primary** worktree. Its interpreter is derived from the root one: `<X>\.venv\Scripts\python.exe` → `<X>\Gepetto\E3\assessment\.venv\Scripts\python.exe`. Lane 2 has no venv and binds the primary's by passing `-CanonicalPython` (the primary's root interpreter) | `quality/worlds.py` `world_interpreter`; `tools/lane-exec.ps1` help |
 | No service runs from this world; every service launcher binds the root `.venv` | `Gepetto/setup.ps1` step 11; `Gepetto/bin/gepetto.cmd` |
 
-**Engine versions (BL-158 WO-1-R, 2026-10-08).** `inspect-ai` 0.3.277 and `inspect-evals` 0.23.0 (floors `>=0.3.277` / `>=0.23.0`), Python 3.14.7, locked and synced with uv 0.12.23 (`required-version >=0.12.17`). The refresh moved only these two packages; neither is in the root lock, and no transitive package moved. Every run's snapshot binds the installed versions (`provenance_snapshot`), and the catalog specs pin the `inspect_evals` version, so the next upgrade refuses to run until the portfolio is re-frozen (`D:\Gepetto_Evidence\BL-134\wo5c_freeze.py`).
+**Engine versions (BL-158 WO-1-R, 2026-10-08).** `inspect-ai` 0.3.277 and `inspect-evals` 0.23.0 (floors `>=0.3.277` / `>=0.23.0`), Python 3.14.7, locked and synced with uv 0.12.23 (`required-version >=0.12.17`). The refresh moved only these two packages; neither is in the root lock, and no transitive package moved. Every run's snapshot binds the installed versions (`provenance_snapshot`), and the catalog specs pin the `inspect_evals` version, so the next upgrade refuses to run until the portfolio is re-frozen (the construct-twice procedure of the retired `wo5c_freeze.py`; its successor is open, F158-21).
 
 **Oracle interpreter.** The QUALIFICATION oracle (the sandbox driver `instruments/sandbox/driver.py`, §6) runs outside this world, in WSL, at the same `inspect_ai` as this world. Where it runs is configuration (F158-08, WO-1-D2), read **once per run** by `oracle_runtime.resolve_oracle_runtime` (the `qualify` CLI resolves it before the Subject file is read; `run_method_v2` resolves it when not given one) and handed across the process wall in the worker payload:
 

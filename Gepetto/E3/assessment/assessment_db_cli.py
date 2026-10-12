@@ -102,6 +102,10 @@ Exit codes:
 | 1 | refused: store not OK; migration, snapshot or publish failed. For `judge`: the scope is incomplete, inconsistent or published, a row is already judged without `--adjudicate`, or an adjudication has no reference judgement or repeats its Judge (stderr names the `JudgePassRefusal`). For `judge-sanity`: the record already exists. For `ledger`: no recorded run (or no run of that Subject). For `qualify`, a publish refusal keeps the scope, which can be retried with `publish`. For `rule`: the run is absent, not current or not qualifying. For `handoff`: no ruling, projection or EC refusal (including an identity change), or a missing Registry (stderr names the `HandoffFailure`). |
 | 2 | usage: a bad `--judge`/`--judge-model`/`--rubric`, a self-judging Judge, an adjudication-only Judge without `--adjudicate`, bad arguments, an endpoint or agent URL with userinfo, an invalid `GEPETTO_ASSESSMENT_ORACLE_*` value, an unreadable or invalid Subject or placement file, a named API-key variable that is unset, an empty `--by`/multi-line `--rationale`, or a refused `--intent` (stderr names the `IntentRefusal`; nothing ran or was published). |
 | 3 | `qualify` only: the run did not terminate (no summary), so nothing was published. |
+
+**`qualify` disposition (BL-158 WO-X-4).** After the final JSON a TTY is asked `disposition? [ADOPT/DELETE/DEFER/later]` (`later` = OPEN) and, for a value, one rationale line; `--disposition VALUE [--disposition-rationale TEXT]` sets it without asking, `--no-prompt` never asks. `decided_by` is the OS account (`USERNAME`/`USER`). It writes through `set_disposition`, like `disposition`, and reports on stderr; a refused disposition is a warning (the run is published and stays OPEN), never a changed exit code. A scripted `--disposition ADOPT|DELETE|DEFER` without its rationale is usage (2) before the run.
+
+**Migrate on first use (BL-158 WO-X-4).** Every command that opens the store (`qualify`, `publish`, `rule`, `handoff`, `ledger`, `snapshot`, `derive`, `benchmark`, `disposition`, `retire`) first applies pending migrations when the store's schema is behind the code (`assessment_db.migrate`, pre-migration snapshot as ever) and says so on one stderr line. A missing store is still refused; `status` only reports; `migrate` stays the explicit form.
 """
 from __future__ import annotations
 
@@ -284,6 +288,53 @@ def _context_sweep(args) -> int:
 def _snapshot(args) -> int:
     print(assessment_db.snapshot(args.db, dest_dir=args.dest))
     return EXIT_OK
+
+
+#: BL-158 WO-X-4 (MUST 2): what `qualify` may set at its end; `later` leaves the run OPEN.
+DISPOSITION_CHOICES = tuple(item.value for item in assessment_db.RunDisposition)
+DISPOSITION_LATER = "later"
+
+
+def _operator() -> str:
+    """`decided_by` when the operator names nobody: the OS account."""
+    return os.environ.get("USERNAME") or os.environ.get("USER") or "operator"
+
+
+def _interactive() -> bool:
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def _check_disposition_args(args) -> None:
+    """Refused before the run, not after it: a scripted disposition needs its rationale up front."""
+    if (args.disposition in DISPOSITION_CHOICES and not args.disposition_rationale
+            and (args.no_prompt or not _interactive())):
+        raise _UsageError("--disposition needs --disposition-rationale when nobody can be asked")
+    if args.disposition_rationale is not None and args.disposition in (None, DISPOSITION_LATER):
+        raise _UsageError("--disposition-rationale belongs to --disposition ADOPT|DELETE|DEFER")
+
+
+def _dispose(args, run_identity: str) -> None:
+    """After the final JSON: the stated disposition, or (TTY, no --no-prompt) one question. Writes
+    through `set_disposition`, the store function the `disposition` command uses."""
+    choice = args.disposition
+    if choice is None:
+        if args.no_prompt or not _interactive():
+            return
+        answer = input(f"disposition? [{'/'.join(DISPOSITION_CHOICES)}/{DISPOSITION_LATER}] ").strip()
+        choice = answer.upper() if answer.upper() in DISPOSITION_CHOICES else DISPOSITION_LATER
+    if choice == DISPOSITION_LATER:
+        print(json.dumps({"run_identity": run_identity, "disposition": "OPEN"}), file=sys.stderr)
+        return
+    rationale = args.disposition_rationale or input("rationale (one line): ").strip()
+    try:
+        outcome = assessment_db.set_disposition(args.db, run_identity, choice, decided_by=_operator(),
+                                                rationale=rationale, decided_at=_now())
+    except (ContractError, assessment_db.AssessmentStoreError) as error:
+        # The run is published; a refused disposition leaves it OPEN for the `disposition` command.
+        print(f"warning: disposition not set ({error}); the run stays OPEN", file=sys.stderr)
+        return
+    print(json.dumps({"run_identity": run_identity, "disposition": choice, "outcome": outcome.value}),
+          file=sys.stderr)
 
 
 def _print_publication(result, summary=None, extra=None) -> None:
@@ -551,6 +602,7 @@ def _qualify(args) -> int:
     refusal = intent_refusal(args.intent)
     if refusal is not None:
         raise _UsageError(f"{refusal.value}: --intent {args.intent} is not enabled before the method freeze")
+    _check_disposition_args(args)
     # WO-2-A: a block selection is checked before anything is read or run.
     try:
         stages = None if args.stages is None else select_stages(parse_stage_list(args.stages),
@@ -639,6 +691,7 @@ def _qualify(args) -> int:
         print(json.dumps({"judge_pass": _run_judge_pass(args, judge)}, indent=2, sort_keys=True))
     published = publish_method_v2_run(evidence_scope=args.scope, db_path=args.db)
     _print_publication(published, summary, _record_outcome(args, summary, baseline))
+    _dispose(args, published.run_identity)
     return EXIT_OK
 
 
@@ -695,6 +748,14 @@ def build_parser() -> argparse.ArgumentParser:
                          help="NORMAL UPDATE only: the baseline benchmark_identity to compare against (D4)")
     qualify.add_argument("--no-judge", action="store_true",
                          help="run and publish judged stages without a Judge (their rows stay NOT_JUDGED)")
+    # BL-158 WO-X-4 (MUST 2): the run's disposition right after it is published.
+    qualify.add_argument("--disposition", default=None, choices=[*DISPOSITION_CHOICES, DISPOSITION_LATER],
+                         help="set the published run's disposition (later = leave it OPEN); without it a TTY "
+                              "is asked")
+    qualify.add_argument("--disposition-rationale", default=None, metavar="TEXT",
+                         help="one-line rationale for --disposition (asked on a TTY when absent)")
+    qualify.add_argument("--no-prompt", action="store_true",
+                         help="never ask for the disposition (scripts); the run stays OPEN unless --disposition")
     judge = add("judge", help="judge one terminated, unpublished evidence scope (before publish)")
     judge.add_argument("--scope", type=Path, required=True, help="the run's evidence scope")
     judge_options(judge, required=True)
@@ -762,12 +823,31 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+#: BL-158 WO-X-4 (MUST 1): the commands that read or write the store. On one of them a store whose
+#: schema is behind the code is migrated first (`assessment_db.migrate`: pre-migration snapshot
+#: as ever), with one line on stderr. `status` only reports and `migrate` is the explicit form;
+#: `judge`, `judge-sanity` and `context-sweep` never open the store.
+_STORE_COMMANDS = frozenset({"qualify", "publish", "rule", "handoff", "ledger", "snapshot", "derive", "benchmark",
+                             "disposition", "retire"})
+
+
+def _migrate_on_first_use(args) -> None:
+    if args.command not in _STORE_COMMANDS:
+        return
+    current = assessment_db.status(args.db)
+    if current.state is assessment_db.StoreState.NEEDS_MIGRATION:
+        applied = assessment_db.migrate(args.db)
+        print(f"store {current.db_path}: schema {current.current_version} -> {current.expected_version}, "
+              f"applied migrations {applied} (pre-migration snapshot taken)", file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     handler = {"qualify": _qualify, "judge": _judge, "judge-sanity": _judge_sanity, "publish": _publish, "rule": _rule, "handoff": _handoff,
                "ledger": _ledger, "context-sweep": _context_sweep, "status": _status, "migrate": _migrate, "snapshot": _snapshot,
                "derive": _derive, "benchmark": _benchmark, "disposition": _disposition, "retire": _retire}[args.command]
     try:
+        _migrate_on_first_use(args)
         return handler(args)
     except _UsageError as error:
         print(f"usage: {error}", file=sys.stderr)

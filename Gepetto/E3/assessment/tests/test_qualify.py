@@ -279,3 +279,88 @@ def test_the_judged_stages_are_the_rubric_bearing_ones():
     assert cli._judged_stages(None) == ["reasoning", "coding", "repository-maintenance"]
     assert cli._judged_stages(("pretest", "governance-v2", "required-context")) == []
     assert cli._judged_stages(("pretest", "tool_use", "repository-maintenance")) == ["repository-maintenance"]
+
+
+# --- BL-158 WO-X-4: migrate on first use, the disposition at the end of qualify ---------------------
+
+def test_a_store_behind_the_code_is_migrated_on_first_use(tmp_path, monkeypatch, capsys):
+    from Gepetto.E3.assessment.tests.test_assessment_db import _migrations_up_to
+
+    path = tmp_path / "behind" / "assessment.db"
+    path.parent.mkdir()
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "MIGRATIONS_DIR", _migrations_up_to(tmp_path, 6))
+        assert db.migrate(path) == [1, 2, 3, 4, 5, 6]
+    assert db.status(path).state is db.StoreState.NEEDS_MIGRATION
+    assert cli.main(["--db", str(path), "benchmark", "--list"]) == cli.EXIT_OK
+    err = capsys.readouterr().err
+    assert "schema 6 -> 7, applied migrations [7]" in err and db.status(path).ok
+    assert list((path.parent / "snapshots").glob("*.pre_migration.snapshot.db"))
+    assert cli.main(["--db", str(path), "benchmark", "--list"]) == cli.EXIT_OK      # up to date: silent
+    assert capsys.readouterr().err == ""
+
+
+def test_status_never_migrates(tmp_path, monkeypatch):
+    from Gepetto.E3.assessment.tests.test_assessment_db import _migrations_up_to
+
+    path = tmp_path / "assessment.db"
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "MIGRATIONS_DIR", _migrations_up_to(tmp_path, 6))
+        db.migrate(path)
+    assert cli.main(["--db", str(path), "status"]) == cli.EXIT_REFUSED
+    assert db.status(path).state is db.StoreState.NEEDS_MIGRATION
+
+
+def _disposition(store):
+    return {run: (row["disposition"], row["decided_by"], row["rationale"])
+            for run, row in db.read_dispositions(store).items()}
+
+
+def test_qualify_sets_a_stated_disposition_through_the_store_function(tmp_path, store, calls, monkeypatch, capsys):
+    monkeypatch.setenv("USERNAME", "mirko")
+    assert qualify(tmp_path, store, "--disposition", "ADOPT", "--disposition-rationale", "WO-X-4") == cli.EXIT_OK
+    out = capsys.readouterr()
+    run = json.loads(out.out)["run_identity"]
+    assert _disposition(store) == {run: ("ADOPT", "mirko", "WO-X-4")}
+    assert json.loads(out.err.strip().splitlines()[-1]) == {"run_identity": run, "disposition": "ADOPT",
+                                                            "outcome": "recorded"}
+
+
+def test_a_scripted_disposition_without_rationale_is_usage_before_the_run(tmp_path, store, calls):
+    assert qualify(tmp_path, store, "--disposition", "DEFER") == cli.EXIT_USAGE
+    assert calls == [] and not (tmp_path / "scope").exists()
+    assert qualify(tmp_path, store, "--disposition", "later", "--disposition-rationale", "x") == cli.EXIT_USAGE
+
+
+def test_a_tty_is_asked_once_and_later_leaves_the_run_open(tmp_path, store, calls, monkeypatch, capsys):
+    answers = iter(["later"])
+    monkeypatch.setattr(cli, "_interactive", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
+    assert qualify(tmp_path, store) == cli.EXIT_OK
+    assert _disposition(store) == {} and '"disposition": "OPEN"' in capsys.readouterr().err
+
+
+def test_a_tty_answer_sets_the_disposition_and_asks_the_rationale(tmp_path, store, calls, monkeypatch, capsys):
+    prompts, answers = [], iter(["defer", "wait for EPOPTIS"])
+    monkeypatch.setenv("USERNAME", "op")
+    monkeypatch.setattr(cli, "_interactive", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt: prompts.append(prompt) or next(answers))
+    assert qualify(tmp_path, store) == cli.EXIT_OK
+    run = json.loads(capsys.readouterr().out)["run_identity"]
+    assert _disposition(store) == {run: ("DEFER", "op", "wait for EPOPTIS")}
+    assert prompts == ["disposition? [ADOPT/DELETE/DEFER/later] ", "rationale (one line): "]
+
+
+def test_no_prompt_never_asks(tmp_path, store, calls, monkeypatch):
+    monkeypatch.setattr(cli, "_interactive", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt: pytest.fail("asked"))
+    assert qualify(tmp_path, store, "--no-prompt") == cli.EXIT_OK
+    assert _disposition(store) == {}
+
+
+def test_a_refused_disposition_warns_and_keeps_the_exit_code(tmp_path, store, calls, monkeypatch, capsys):
+    answers = iter(["ADOPT", ""])                          # an empty rationale is refused by the store
+    monkeypatch.setattr(cli, "_interactive", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
+    assert qualify(tmp_path, store) == cli.EXIT_OK
+    assert _disposition(store) == {} and "disposition not set" in capsys.readouterr().err

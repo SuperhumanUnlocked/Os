@@ -253,11 +253,12 @@ class _FrozenCatalogTask:
     """One registered catalog task, frozen to what the engine measured.
 
     Plain data on purpose. Every value here was read back off
-    `CatalogExecutionEngine.construct()` by
-    `D:\\Gepetto_Evidence\\BL-134\\wo5c_freeze.py`, which constructs each task
-    twice and refuses to emit anything whose digest moved between the two. Nothing
-    in this literal was copied from a document; re-running that script is how it is
-    re-derived after an `inspect_evals` upgrade.
+    `CatalogExecutionEngine.construct()` by the out-of-tree BL-134 script
+    `wo5c_freeze.py`, which constructed each task twice and refused to emit
+    anything whose digest moved between the two. Nothing in this literal was
+    copied from a document. The script was retired at BL-158 AP-X (F158-21,
+    2026-10-13); re-deriving after the next `inspect_evals` upgrade needs its
+    successor procedure (the same construct-twice rule).
 
     `params` is the engine's completed set, not the caller's overrides -- the
     upstream defaults are written in so an upstream release that changes one
@@ -282,7 +283,7 @@ class _FrozenCatalogTask:
 # generation seed, one choice-ordering seed. `limit` is deliberately small --
 # these are comparability anchors across Subjects, not leaderboard scores.
 # BL-158 WO-1-R re-froze all four onto `inspect_evals` 0.23.0 with
-# `wo5c_freeze.py`: every task version, dataset revision, materialized digest,
+# `wo5c_freeze.py` (retired at AP-X, F158-21): every task version, dataset revision, materialized digest,
 # choice seed and completed parameter set re-measured identical to 0.21.0; only
 # the version literal moved.
 _CATALOG_LIMIT = 10
