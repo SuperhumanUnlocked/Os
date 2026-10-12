@@ -44,6 +44,9 @@ def test_the_canary_pack_is_34_standard_rows_over_every_block():
     assert {stage_of[task] for task in pack} == set(method.STAGE_NAMES) - {"pretest", "external-anchors"}
     assert all(screen.DISPOSITIONS[task] is screen.Disposition.STANDARD for task in pack)   # no DEEP row in UPDATE
     assert screen.INTENT_SELECTION == {"NEW": "standard", "UPDATE": "update-pack-v1"}
+    # WO-6-B: REQUALIFY executes the UPDATE selection; it stays outside the plan (identity unchanged)
+    assert screen.selection_for("REQUALIFY") == "update-pack-v1"
+    assert "REQUALIFY" not in screen.contract_section()["intent_selection"]
 
 
 def test_no_selection_may_hold_a_retired_or_invalid_row(monkeypatch):

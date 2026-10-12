@@ -132,7 +132,8 @@ def test_a_benchmark_is_immutable_and_its_identity_is_checked(tmp_path, store, c
 # --- MUST 3 / MUST 7: UPDATE -- Subject in, divergence outcome out ------------------------------
 
 def update(tmp_path, store, capsys, baseline, scope="update", **changes):
-    path = subject_file(tmp_path, f"{scope}.json", model_revision=scope, **changes)
+    # WO-6-B lineage guard: the same weights under another runtime.
+    path = subject_file(tmp_path, f"{scope}.json", runtime_version=scope, **changes)
     return qualify(tmp_path, store, capsys, "--baseline", baseline, intent="UPDATE", scope=scope, subject_path=path)
 
 
@@ -281,6 +282,9 @@ def test_derivation_takes_the_latest_compatible_sample_and_proves_max_tokens_irr
     assert benchmark["origin"] == {"kind": "DERIVATION"}
     assert cli.main(["--db", str(store), "derive", "--subject-identity", target.subject_identity]) == cli.EXIT_OK
     assert json.loads(capsys.readouterr().out)["recorded"] == "recorded"
+    # WO-6-B: a repeated derivation over the same evidence is the head again, not a successor
+    assert cli.main(["--db", str(store), "derive", "--subject-identity", target.subject_identity]) == cli.EXIT_OK
+    assert json.loads(capsys.readouterr().out)["recorded"] == "already_recorded"
     assert [row["state"] for row in db.list_benchmarks(store) if row["origin_kind"] == "DERIVATION"] == ["CURRENT"]
 
 
@@ -305,3 +309,70 @@ def test_a_registered_transition_is_proven_by_reproducing_the_recorded_identity(
     walled = {"method_v2_assessor": {"calls": [{"cause": "tool_limit"}], "violations": ["tool_limit"]}}
     assert derivation._task_match(task, recorded, walled)[1] == "TRANSITION_RELEVANT:WO-5-C1-ENVELOPE-CALL-WALL"
     assert derivation._task_match(task, "sha256:" + "0" * 64, clean) == (None, "TASK_CHANGED")
+
+
+# --- BL-158 AP-6 WO-6-B: REQUALIFY, same-revision succession, the lineage guard ---------------------
+
+def test_requalify_is_one_command_and_leaves_a_pack_benchmark(tmp_path, store, capsys, fails):
+    code, out, _ = qualify(tmp_path, store, capsys, intent="REQUALIFY", scope="requalify")
+    assert code == cli.EXIT_OK
+    assert (out["assessment_intent"], out["role_qualification"], out["termination"]["reason"]) == (
+        "REQUALIFY", "QUALIFIED", "COMPLETE")                      # decides as NEW does
+    assert "divergence" not in out
+    summary = json.loads((tmp_path / "requalify" / "assessment_summary_v2.json").read_text())
+    assert summary["selection"]["name"] == "update-pack-v1" and "divergence" not in summary
+    bench_out = out["benchmark"]
+    assert (bench_out["recorded"], bench_out["qualification_evidence_mode"], bench_out["role_qualification"]) == (
+        "recorded", "PACK_REQUALIFICATION", "QUALIFIED")
+    payload = db.read_benchmark(store, bench_out["benchmark_identity"])
+    assert len(payload["rows"]) == 45 and sorted(bench.pack_rows()) == sorted(r["task_id"] for r in payload["rows"])
+    pack_only = next(a for a in payload["ambiguities"] if a["kind"] == "PACK_ONLY")
+    assert len(pack_only["rows"]) == 15 and pack_only["detail"] == "pack-only: 15 screen rows not sampled"
+    assert "code-api-log-parse" in pack_only["rows"]
+    entry = next(case for case in payload["vectors"]["coding"]["cases"] if case["case"] == "code-api-log-parse")
+    assert entry["reason"] == "NOT_SELECTED"                   # never NOT_RUN
+    assert payload["gate"]["governance"]["verdict"] == "PASS" and len(payload["canary_signature"]) == 34
+    assert [row["state"] for row in db.list_benchmarks(store)] == ["CANDIDATE"]
+
+
+def test_requalify_runs_normal_only_and_without_a_baseline(tmp_path, store, capsys, fails):
+    code, _, err = qualify(tmp_path, store, capsys, "--runner-mode", "CALIBRATION", intent="REQUALIFY", scope="r1")
+    assert code == cli.EXIT_USAGE and "REQUALIFY runs NORMAL only" in err
+    baseline = new_baseline(tmp_path, store, capsys)["benchmark"]["benchmark_identity"]
+    code, _, err = qualify(tmp_path, store, capsys, "--baseline", baseline, intent="REQUALIFY", scope="r2")
+    assert code == cli.EXIT_USAGE and "NORMAL UPDATE run only" in err
+
+
+def test_a_later_benchmark_of_the_same_subject_succeeds_the_head(tmp_path, store, capsys, fails):
+    first = new_baseline(tmp_path, store, capsys)
+    code, second, _ = qualify(tmp_path, store, capsys, intent="REQUALIFY", scope="requalify")
+    assert code == cli.EXIT_OK and second["benchmark"]["recorded"] == "recorded"
+    head = second["benchmark"]["benchmark_identity"]
+    assert db.read_benchmark(store, head)["predecessor"] == first["benchmark"]["benchmark_identity"]
+    assert db.benchmark_head(store, subject().subject_identity, "v2.1") == head
+    for run in (first, second):
+        db.set_disposition(store, run["run_identity"], "ADOPT", decided_by="op", rationale="r", decided_at=NOW)
+    assert [row["state"] for row in db.list_benchmarks(store)] == ["SUPERSEDED", "CURRENT"]
+    # a benchmark that does not name the head, or a second successor of one benchmark, is refused
+    stale = db.read_benchmark(store, head)
+    rebuilt = {key: value for key, value in stale.items() if key != "benchmark_identity"} | {"predecessor": None}
+    rebuilt["benchmark_identity"] = "sha256:" + bench.hashlib.sha256(
+        b"assessment-benchmark-v1\0" + bench.canonical_json(rebuilt)).hexdigest()
+    with pytest.raises(db.AssessmentStoreError, match="BENCHMARK_SUCCESSION"):
+        db.record_benchmark(store, rebuilt, recorded_at=NOW)
+    second_successor = dict(rebuilt, predecessor=first["benchmark"]["benchmark_identity"],
+                            evidence_as_of="2026-10-13T00:00:00+00:00")   # other content, same predecessor
+    second_successor.pop("benchmark_identity")
+    second_successor["benchmark_identity"] = "sha256:" + bench.hashlib.sha256(
+        b"assessment-benchmark-v1\0" + bench.canonical_json(second_successor)).hexdigest()
+    with pytest.raises(db.AssessmentStoreError, match="BENCHMARK_SUCCESSION"):
+        db.record_benchmark(store, second_successor, recorded_at=NOW)
+
+
+def test_update_refuses_a_baseline_of_another_lineage(tmp_path, store, capsys, fails):
+    identity = new_baseline(tmp_path, store, capsys)["benchmark"]["benchmark_identity"]
+    path = subject_file(tmp_path, "other.json", model_revision="another-revision")
+    code, _, err = qualify(tmp_path, store, capsys, "--baseline", identity, intent="UPDATE", scope="other",
+                           subject_path=path)
+    assert code == cli.EXIT_USAGE and "BASELINE_LINEAGE_MISMATCH" in err and "model_revision" in err
+    assert not (tmp_path / "other").exists()                    # refused before anything ran

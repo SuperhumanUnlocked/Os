@@ -116,6 +116,11 @@ _UPDATE_PACK_V1 = (
 SELECTIONS: Mapping[str, tuple[str, ...]] = {STANDARD_SELECTION: _STANDARD, UPDATE_PACK: _UPDATE_PACK_V1}
 #: Which selection a NORMAL run of each intent executes.
 INTENT_SELECTION = {"NEW": STANDARD_SELECTION, "UPDATE": UPDATE_PACK}
+#: BL-158 WO-6-B (DP55): REQUALIFY executes the UPDATE selection unchanged -- PRETEST, the Cost Probe
+#: and `update-pack-v1` with the adaptive governance repeats; it differs from UPDATE only in what is
+#: recorded (its own PACK_REQUALIFICATION benchmark instead of a divergence against a baseline). The
+#: plan binds what executes, so it stays outside `intent_selection` and the plan identity holds.
+REQUALIFY_SELECTION = UPDATE_PACK
 
 #: Per-stage ceilings of a NORMAL selection, unscaled (WO-5-B §3 reference column). WO-5-C2 (C1
 #: decision 3): governance = ceil₃₀(3 samples x 1.5 x its single-sample reference, 224,383 ms) =
@@ -185,6 +190,8 @@ def check_dispositions(pool: Iterable[str]) -> None:
 
 
 def selection_for(intent: str) -> str:
+    if intent == "REQUALIFY":
+        return REQUALIFY_SELECTION
     try:
         return INTENT_SELECTION[intent]
     except KeyError:

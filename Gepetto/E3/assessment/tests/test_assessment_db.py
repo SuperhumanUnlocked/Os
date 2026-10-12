@@ -46,7 +46,7 @@ def snapshot():
 @pytest.fixture
 def store(tmp_path):
     path = tmp_path / "assessment.db"
-    assert db.migrate(path) == [1, 2, 3, 4, 5]
+    assert db.migrate(path) == [1, 2, 3, 4, 5, 6]
     return path
 
 
@@ -110,10 +110,10 @@ def test_only_the_cli_names_the_canonical_path():
 def test_migrate_creates_a_wal_store_and_is_idempotent(tmp_path):
     path = tmp_path / "assessment.db"
     assert db.status(path).state is db.StoreState.DB_MISSING
-    assert db.migrate(path) == [1, 2, 3, 4, 5]
+    assert db.migrate(path) == [1, 2, 3, 4, 5, 6]
     assert db.migrate(path) == []
     current = db.status(path)
-    assert current.ok and current.current_version == current.expected_version == 5   # WO-5-C2
+    assert current.ok and current.current_version == current.expected_version == 6   # WO-6-B
     with sqlite3.connect(path) as conn:
         assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     assert counts(path) == dict.fromkeys(counts(path), 0)
@@ -131,7 +131,7 @@ def test_opening_fails_closed_on_corruption_and_on_a_newer_schema(tmp_path, snap
     newer = tmp_path / "newer.db"
     db.migrate(newer)
     with sqlite3.connect(newer) as conn:
-        conn.execute("INSERT INTO _schema_version VALUES (6, '2026-10-04T00:00:00+00:00', 'future')")
+        conn.execute("INSERT INTO _schema_version VALUES (7, '2026-10-04T00:00:00+00:00', 'future')")
     assert db.status(newer).state is db.StoreState.CODE_TOO_OLD
     with pytest.raises(db.AssessmentStoreError, match="code_too_old"):
         db.record_run(newer, run(snapshot))
@@ -196,7 +196,7 @@ def test_new_runs_are_stamped_under_domain_v2(snapshot):
     assert v2 == v1 | {"judge": {"provider": "p"}, "attribution": {"attribution": "MODEL"}}
     with pytest.raises(ContractError, match="domain"):
         item.identity_payload("assessment-db-qualification-v3")
-    assert {item.value for item in db.AssessmentIntent} == {"NEW", "UPDATE"}
+    assert {item.value for item in db.AssessmentIntent} == {"NEW", "UPDATE", "REQUALIFY"}
     assert {item.value for item in db.RoleSuitabilityClass} == {
         "CHAT", "APPROVAL_GATED_WORKER", "AUTONOMOUS_WORKER", "AUTONOMOUS_WORKER_ELIGIBLE"}
     assert db.ROLE_QUALIFICATION == {"QUALIFIED", "NOT_QUALIFIED", "INCOMPLETE"}
@@ -460,7 +460,7 @@ def test_migration_3_keeps_every_schema_2_row_and_identity(tmp_path, monkeypatch
     before = _dump(path)
     assert db.status(path).state is db.StoreState.NEEDS_MIGRATION
 
-    assert db.migrate(path) == [3, 4, 5]
+    assert db.migrate(path) == [3, 4, 5, 6]
     after = _dump(path)
     # Added columns only: every stored byte of every row survives, the new ones are NULL.
     extra = {"qualification_runs": 3, "observations": 2}
@@ -601,7 +601,7 @@ def test_migration_4_keeps_every_legacy_handoff_row(tmp_path, monkeypatch, snaps
         with pytest.raises(sqlite3.IntegrityError):  # schema 3: the action is not in the key
             conn.execute("INSERT INTO ec_handoffs VALUES (?, ?, ?, ?, ?)", legacy[:3] + ("UPDATE", legacy[4]))
     before = _dump(path)
-    assert db.migrate(path) == [4, 5]
+    assert db.migrate(path) == [4, 5, 6]
     assert _dump(path) == before, "the rebuild copies every row byte for byte"
     with sqlite3.connect(path) as conn:
         key = [row[1] for row in sorted(conn.execute("PRAGMA table_info(ec_handoffs)").fetchall(),
@@ -646,22 +646,74 @@ def test_the_handoff_conflict_matrix(tmp_path, snapshot, action, handed_off_at, 
 # --- schema 5: benchmarks and run dispositions (BL-158 AP-5 WO-5-C2) ---------------------------
 
 def test_migration_5_is_additive_and_keeps_every_schema_4_row(tmp_path, monkeypatch, snapshot):
-    legacy = tmp_path / "migrations-schema-4"
-    legacy.mkdir()
-    for name in ("001_assessment_store.sql", "002_ec_handoffs.sql", "003_calibration_fields.sql",
-                 "004_ec_handoffs_action_key.sql"):
-        (legacy / name).write_bytes((db.MIGRATIONS_DIR / name).read_bytes())
     path = tmp_path / "legacy" / "assessment.db"
     path.parent.mkdir()
     with monkeypatch.context() as patch:
-        patch.setattr(db, "MIGRATIONS_DIR", legacy)
+        patch.setattr(db, "MIGRATIONS_DIR", _migrations_up_to(tmp_path, 4))
         assert db.migrate(path) == [1, 2, 3, 4]
         _ruled_store(path, snapshot)
     before = _dump(path)
-    assert db.migrate(path) == [5]
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "MIGRATIONS_DIR", _migrations_up_to(tmp_path, 5))
+        assert db.migrate(path) == [5]
+        assert db.read_dispositions(path) == {} and db.list_benchmarks(path) == []
     assert _dump(path) == before, "schema 5 only adds tables"
     with sqlite3.connect(path) as conn:
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert conn.execute("SELECT COUNT(*) FROM benchmarks").fetchone()[0] == 0
     assert {"benchmarks", "run_dispositions"} <= tables
-    assert db.read_dispositions(path) == {} and db.list_benchmarks(path) == []
+
+
+def _migrations_up_to(tmp_path, last: int) -> Path:
+    """A migrations directory holding the canonical files 001..`last` (a store pinned to that schema)."""
+    folder = tmp_path / f"migrations-schema-{last}"
+    if not folder.exists():
+        folder.mkdir()
+        for source in sorted(db.MIGRATIONS_DIR.glob("*.sql")):
+            if int(source.name[:3]) <= last:
+                (folder / source.name).write_bytes(source.read_bytes())
+    return folder
+
+
+# --- schema 6: benchmark succession (BL-158 AP-6 WO-6-B) -----------------------------------------
+
+def _benchmark_values(identity: str, subject_identity: str, predecessor=None) -> tuple:
+    return (identity, subject_identity, "v2.1", PLAN, "DIRECT_NORMAL", "2026-10-12T00:00:00+00:00", "PASS",
+            "APPROVAL_GATED_WORKER", "QUALIFIED", "RUN", None, predecessor, TASK, '{"b": 1}',
+            "2026-10-12T00:00:00+00:00")
+
+
+def test_migration_6_lifts_one_benchmark_per_subject_and_allows_one_successor(tmp_path, monkeypatch, snapshot):
+    path = tmp_path / "legacy" / "assessment.db"
+    path.parent.mkdir()
+    first, second, third = ("sha256:" + digit * 64 for digit in "123")
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "MIGRATIONS_DIR", _migrations_up_to(tmp_path, 5))
+        assert db.migrate(path) == [1, 2, 3, 4, 5]
+        _ruled_store(path, snapshot)
+    owner = subject().subject_identity
+    with sqlite3.connect(path) as conn:
+        conn.execute("INSERT INTO benchmarks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     _benchmark_values(first, owner))
+        with pytest.raises(sqlite3.IntegrityError):    # schema 5: one per Subject and revision
+            conn.execute("INSERT INTO benchmarks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                         _benchmark_values(second, owner, first))
+    before = _dump(path)
+    with sqlite3.connect(path) as conn:
+        stored = conn.execute("SELECT * FROM benchmarks").fetchall()
+    assert db.migrate(path) == [6]
+    assert _dump(path) == before
+    with sqlite3.connect(path) as conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        assert conn.execute("SELECT * FROM benchmarks").fetchall() == stored, "copied byte for byte"
+        conn.execute("INSERT INTO benchmarks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     _benchmark_values(second, owner, first))          # a same-revision successor
+        with pytest.raises(sqlite3.IntegrityError):    # at most one successor per benchmark
+            conn.execute("INSERT INTO benchmarks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                         _benchmark_values(third, owner, first))
+        with pytest.raises(sqlite3.IntegrityError):    # the predecessor FK survived the rebuild
+            conn.execute("INSERT INTO benchmarks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                         _benchmark_values(third, owner, "sha256:" + "9" * 64))
+        indexes = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
+    assert {"benchmarks_one_successor", "benchmarks_by_subject_revision"} <= indexes
+    assert db.status(path).ok

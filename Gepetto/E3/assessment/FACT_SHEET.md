@@ -96,6 +96,7 @@ The plan binds `method_revision = "v2.1"` and a `screen` section (`method_v2_scr
 | Dispositions | One per non-PRETEST pool task (`screen.dispositions`, from the WO-5-B item table): **STANDARD** 49 (+ Cost Probe + 10 PRETEST = 60 rows: governance 7, required-context 1, capability 34, D20 4, sentinels 2, maintenance 1), **DEEP** 16 (BFCL since DP47, IFEval, ...), **RETIRED** 61 (task files kept, never selected), **INVALID_PENDING_LABEL_REVIEW** 2 (`rf1-und-room`, `rf1-cfl-stale-price`: kept, never selected, never qualification evidence). `code-api-csv-totals` keeps its WATCH metadata (`item_dispositions`). |
 | NORMAL NEW | the selection `standard`: PRETEST, then each stage that holds a STANDARD row, only those rows; `external-anchors` does not run |
 | NORMAL UPDATE | the selection `update-pack-v1` (WO-5-B §9: every block, every vector field, the full governance GATE and the required-context GATE; 34 rows since WO-5-C2 -- BFCL left: a DEEP row never runs in UPDATE) |
+| NORMAL REQUALIFY | (BL-158 WO-6-B, DP55) the same selection as UPDATE (`REQUALIFY_SELECTION = update-pack-v1`, kept outside the plan's `intent_selection`, so the plan identity `59b60a9e…` holds); NORMAL only |
 | CALIBRATION | unchanged: the whole pool, every disposition, the provisional stage budgets, no repeats |
 | Not selected | an item outside the selection reads `NOT_SELECTED` in its vector, a stage without one `{status: NOT_SELECTED}`; the governance gate and role rule ignore an unselected scenario; `summary.selection = {name, tasks, stages}` (a plan-bound selection, not a run condition) |
 | Stages | the two sentinel stages are one, `regression-sentinel` (REGRESSION_SENTINEL, both sentinels; CALIBRATION budget 210 s = 150 + 60) |
@@ -1078,7 +1079,7 @@ One JSON object with closed keys. It holds no secrets: the endpoint API key come
 
 Any other key is a usage error (exit 2).
 
-### Tables (schema 5)
+### Tables (schema 6)
 
 | Table | Content |
 |---|---|
@@ -1087,7 +1088,7 @@ Any other key is a usage error (exit 2).
 | `qualification_runs` | `run_identity` (PK); `qualification_identity`; subject and snapshot FKs; `method_plan_identity`; terminal outcome (`workload_suitability`, `role_qualification`, `termination_reason`/`_stage`); `recorded_at` (UTC); `origin_evidence_locator`; (migration 003) `assessment_intent`, `role_suitability_class`, `method_revision`, each NULL when not stated |
 | `observations` | `(run_identity, ordinal)` (PK). Per instrument: task, role, outcome, disposition, termination, `result_identity` (NULL when no result was produced), failure, metrics, evidence refs; (migration 003) `judge_json`, `attribution_json`, each NULL when not stated |
 | `adoption_rulings` | the `AdoptionRuling` fields plus `run_identity` and `qualification_identity`, under the composite FK |
-| `benchmarks` (migration 005) | one per `(subject_identity, method_revision)`, immutable: `benchmark_identity` (PK), Subject FK, `method_revision`, `method_plan_identity`, `qualification_evidence_mode`, `evidence_as_of`, `gate_verdict`, `role_suitability_class`, `role_qualification`, `origin_kind` (`RUN` or `DERIVATION`) and `origin_run_identity`, `predecessor_identity` (FK, the replaced baseline), `source_digest`, the canonical `assessment-benchmark-v1` payload, `recorded_at` |
+| `benchmarks` (migration 005; 006 lifts the one-per-`(subject_identity, method_revision)` uniqueness for a successor chain and adds `UNIQUE (predecessor_identity)`) | every row immutable: `benchmark_identity` (PK), Subject FK, `method_revision`, `method_plan_identity`, `qualification_evidence_mode`, `evidence_as_of`, `gate_verdict`, `role_suitability_class`, `role_qualification`, `origin_kind` (`RUN` or `DERIVATION`) and `origin_run_identity`, `predecessor_identity` (FK, the replaced baseline), `source_digest`, the canonical `assessment-benchmark-v1` payload, `recorded_at` |
 | `run_dispositions` (migration 005) | `run_identity` (PK, FK), `disposition` (`ADOPT`, `DELETE`, `DEFER`; no row = OPEN), `decided_by`, `rationale`, `decided_at`, `retired_at` (set by `retire --apply`) |
 | `ec_handoffs` (migration 002) | `ruling_identity` (FK → `adoption_rulings`), `runtime_profile_id`, EC `profile_revision` (64 hex), `action` (`CREATE` or `UPDATE`), `handed_off_at` (UTC). PK `(ruling_identity, runtime_profile_id, profile_revision, action)` since migration 004. No EC column holds an E³ identity, so this is the only trace. |
 
@@ -1105,6 +1106,31 @@ Evidence (rows) → **Benchmark** (a compact snapshot per Subject and method rev
 | Disposition (`disposition --run ID --set ADOPT\|DELETE\|DEFER --by --rationale`) | Every NEW, UPDATE and CALIBRATION run; no row = OPEN; DEFER may become ADOPT or DELETE, those two are final. Benchmark state, derived: a run's benchmark is CURRENT once its run is ADOPTed (DELETE: DELETED, else CANDIDATE), a derived one when recorded; an accepted benchmark whose successor is accepted is SUPERSEDED -- the successor replaces the baseline, the predecessor is kept (`benchmark --list`). |
 | Retention (`retention.py`, `retire [--apply]`) | Detail evidence = the run's scope directory; run rows and benchmark rows always stay. ADOPT: kept while it backs the CURRENT benchmark or its immediate predecessor; retired once it backs only older generations (their comparison closed). DELETE: retired, unless it still backs a CURRENT, CANDIDATE or immediate-predecessor benchmark (`PROTECTED_BY_BENCHMARK`). DEFER / OPEN: kept. `retire` prints the plan; `--apply` deletes only directories holding a run claim and summary, and records `retired_at`. |
 
+**REQUALIFY intent (BL-158 AP-6 WO-6-B, PL ruling DP55).** This intent is for a model that is already productive and has to be requalified under a new method revision or a new runtime; it is the BL-166 C13 pattern.
+- **Command:** one command, `qualify --intent REQUALIFY --subject FILE --endpoint URL --scope DIR` (`--judge …` or `--no-judge` as for NEW). NORMAL only: CALIBRATION or `--baseline` is a usage refusal.
+- **Execution:** Cost Probe → PRETEST (a FAIL stops) → `update-pack-v1`, 34 rows, with the v2.1 adaptive governance repeats. This is the UPDATE selection unchanged, and it runs within the same stage ceilings.
+- **Decision:** it decides as NEW does. The gate, role rule v3, early exits, `INCOMPLETE_BUDGET` and `ESCALATION_REQUIRED` are unchanged. There is no divergence step and no confirmation repeat.
+- **Store:** the summary and the store record `assessment_intent = REQUALIFY`.
+- **Plan identity:** what executes is the plan's existing `update-pack-v1`, so REQUALIFY is not part of `intent_selection` and the plan identity is unchanged.
+
+**`PACK_REQUALIFICATION` (WO-6-B).** This is the evidence mode of a REQUALIFY run's own benchmark (`benchmark.requalification_benchmark`).
+- **Rows:** 45: the Cost Probe, the 10 PRETEST checks and the 34 pack rows. These are read exactly as a NEW benchmark reads its rows: gate, role class, vectors rebuilt from the rows, per-stage operational, ambiguities and the canary signature. They form a valid UPDATE baseline.
+- **Unsampled rows:** the 15 STANDARD screen rows outside the pack are never inherited. They are named in the ambiguity `PACK_ONLY` ("pack-only: 15 screen rows not sampled"), and their vector entries read `NOT_SELECTED`.
+- **State:** the benchmark is CANDIDATE until its run is ADOPTed.
+- **UPDATE against it:** a CONSISTENT UPDATE against a pack-only baseline keeps those rows named the same way.
+
+**Same-revision successor (WO-6-B, migration 006).** Per Subject and method revision, the benchmarks form a chain.
+- **Head rule:** a new benchmark (NEW, REQUALIFY or `derive`) of a (Subject, revision) that already has one names the chain's head as `predecessor` (`assessment_db.benchmark_head`). Anything else is refused with `BENCHMARK_SUCCESSION`.
+- **One successor:** a benchmark has at most one successor. This is enforced by `UNIQUE (predecessor_identity)` and by a check in `record_benchmark`.
+- **Repeats:** a successor equal to its head except for the link (a repeated `derive`) is the head again: `ALREADY_RECORDED`.
+- **States:** the predecessor turns SUPERSEDED once the successor is accepted (an ADOPTed run, or a derivation). Every row stays immutable.
+- **First benchmark of a Subject:** it may name another Subject's baseline as its predecessor (a CONSISTENT UPDATE candidate) or none.
+- **Migration 006:** it rebuilds `benchmarks` (build, copy, drop, rename). No row content changes; this was rehearsed on a byte copy of the canonical store.
+
+**Lineage guard (WO-6-B).** `qualify --intent UPDATE --baseline` compares one model lineage only.
+- **Rule:** the baseline's Subject and the candidate must share `model_artifact` and `model_revision` (the weights repo and revision). Only runtime and configuration facts may differ.
+- **Refusal:** anything else is `BASELINE_LINEAGE_MISMATCH` (exit 2, before anything runs), and a new lineage needs NEW. The same-method-revision check (`BASELINE_METHOD_REVISION_MISMATCH`) stays.
+
 ### Schema 3 and identity domain v2 (BL-158 AP-1)
 
 Migration `003_calibration_fields.sql` only adds nullable columns, so a schema-2 row keeps every stored value and its `qualification_identity` byte for byte. Nothing is backfilled, recomputed or restamped. `migrate` snapshots the store first, as for every migration.
@@ -1113,7 +1139,7 @@ Migration `003_calibration_fields.sql` only adds nullable columns, so a schema-2
 |---|---|
 | Identity domain | Runs recorded from schema 3 on are stamped `assessment-db-qualification-v2` (`QUALIFICATION_DOMAIN`): the v1 payload plus `assessment_intent`, `role_suitability_class` and each observation's `judge` and `attribution`. `metrics`, evidence refs, `recorded_at`, `origin_evidence_locator` and `method_revision` stay outside. |
 | Legacy rows | Rows recorded under `assessment-db-qualification-v1` (`QUALIFICATION_DOMAIN_V1`) stay readable with their stored identity. A ruling binds a stored row by that identity. `QualificationRun.identity_under(domain)` computes either domain; v1 is only compared against, never written. |
-| `assessment_intent` | `AssessmentIntent`: `NEW` or `UPDATE`. The run's own intent; **not** `ec_handoff.HandoffAction`, which is EC's Registry decision (CREATE/UPDATE/UNCHANGED). |
+| `assessment_intent` | `AssessmentIntent`: `NEW`, `UPDATE` or (BL-158 WO-6-B) `REQUALIFY`. The run's own intent; **not** `ec_handoff.HandoffAction`, which is EC's Registry decision (CREATE/UPDATE/UNCHANGED). |
 | `role_suitability_class` | `RoleSuitabilityClass`: `CHAT`, `APPROVAL_GATED_WORKER` or `AUTONOMOUS_WORKER`. No EC column; never projected (§8d Worker badge). |
 | `method_revision` | One-line human-readable label of the plan. Never replaces `method_plan_identity` and binds nothing. |
 | `judge`, `attribution` | JSON objects or absent; their shapes are the producing runner's. |

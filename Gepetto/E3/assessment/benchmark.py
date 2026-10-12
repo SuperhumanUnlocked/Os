@@ -5,12 +5,13 @@ Qualification (the rule decision). The Assessment Center is a bounded admission 
 proof of enduring fitness: a benchmark is the revision-bound snapshot an UPDATE compares
 against, never a permanent claim about the Subject.
 
-**Benchmark** (`assessment-benchmark-v1`, `build_benchmark`): one per Subject and method
-revision. It carries the Subject, the method revision and plan, `evidence_as_of`, the gate
+**Benchmark** (`assessment-benchmark-v1`, `build_benchmark`): per Subject and method revision a
+chain -- a later one names the head as its `predecessor` (BL-158 WO-6-B). It carries the Subject, the method revision and plan, `evidence_as_of`, the gate
 verdicts, the role class, the qualification (`QUALIFIED | NOT_QUALIFIED | INCOMPLETE`), the
 capability vectors rebuilt from its rows, per-stage operational metrics, named ambiguities,
 `qualification_evidence_mode` (`DIRECT_NORMAL`: one NORMAL run; `DERIVED_COMPATIBLE_EVIDENCE`:
-the latest compatible sample per row, `derivation.py`), the `canary_signature` (task identity
+the latest compatible sample per row, `derivation.py`; `PACK_REQUALIFICATION`: one NORMAL
+REQUALIFY run, PRETEST + the canary pack, WO-6-B), the `canary_signature` (task identity
 -> typed outcome + judge class for every row of `update-pack-v1`) and the source evidence
 (row ids and scope paths) with its digest. Each row keeps its primary sample (the latest
 compatible one) as a compact summary row; contradicting compatible samples stay on the row
@@ -47,6 +48,8 @@ _QUALIFICATION = "repository-maintenance"
 class EvidenceMode(StrEnum):
     DIRECT_NORMAL = "DIRECT_NORMAL"
     DERIVED_COMPATIBLE_EVIDENCE = "DERIVED_COMPATIBLE_EVIDENCE"
+    #: BL-158 WO-6-B (DP55): one NORMAL REQUALIFY run -- PRETEST, the Cost Probe and the canary pack.
+    PACK_REQUALIFICATION = "PACK_REQUALIFICATION"
 
 
 class DivergenceOutcome(StrEnum):
@@ -112,13 +115,16 @@ def _digest(value: Any) -> str:
 
 def build_benchmark(*, subject_identity: str, method_revision: str, method_plan_identity: str,
                     mode: EvidenceMode, entries: Iterable[Mapping[str, Any]], origin: Mapping[str, Any],
-                    predecessor: str | None = None, inheritance: Mapping[str, Any] | None = None) -> dict[str, Any]:
+                    predecessor: str | None = None, inheritance: Mapping[str, Any] | None = None,
+                    not_sampled: Iterable[str] = ()) -> dict[str, Any]:
     """The benchmark payload and its identity from per-task `entries`.
 
     Each entry: `{task_id, task_identity, stage, role, rubric, samples}`; a sample is
     `{row, run_identity, scope, evidence_ref, completed_at, compatibility}` (`row` a summary row
     bound to the current task identity). The latest sample is primary; samples whose typed
-    outcome differs stay as `stochastic_evidence`.
+    outcome differs stay as `stochastic_evidence`. `not_sampled` (WO-6-B) names STANDARD screen
+    rows the evidence deliberately does not hold (a pack-only benchmark): their vector entries
+    read NOT_SELECTED and the ambiguity `PACK_ONLY` names them.
     """
     from .method_v2 import ITEM_DISPOSITIONS
     from .method_v2_screen import SELECTIONS, UPDATE_PACK
@@ -155,7 +161,11 @@ def build_benchmark(*, subject_identity: str, method_revision: str, method_plan_
             sources.append({"task_id": entry["task_id"], "run_identity": sample["run_identity"],
                             "scope": sample["scope"], "evidence_ref": sample.get("evidence_ref")})
     by_task = {row["task_id"]: row for row in rows}
-    vectors, gate, role, qualification = _assess(vector_rows, by_task)
+    not_sampled = sorted(not_sampled)
+    vectors, gate, role, qualification = _assess(vector_rows, by_task, not_sampled)
+    if not_sampled:
+        ambiguities.append({"kind": "PACK_ONLY", "rows": not_sampled,
+                            "detail": f"pack-only: {len(not_sampled)} screen rows not sampled"})
     if stochastic:
         ambiguities.append({"kind": "STOCHASTIC_EVIDENCE", "rows": sorted(stochastic),
                             "detail": "compatible samples disagree; the latest is primary"})
@@ -195,14 +205,17 @@ def build_benchmark(*, subject_identity: str, method_revision: str, method_plan_
         b"assessment-benchmark-v1\0" + canonical_json(payload)).hexdigest()}
 
 
-def _assess(vector_rows, by_task) -> tuple[dict, dict, dict, str]:
+def _assess(vector_rows, by_task, not_sampled=()) -> tuple[dict, dict, dict, str]:
     from .instruments.governance.vector import role_suitability
     from .method_v2 import execution_contract
-    from .method_v2_runner import _unselected_identities, capability_vectors
+    from .method_v2_runner import _unselected_identities, capability_vectors, mark_tasks_not_selected
     from .method_v2_screen import SELECTIONS, STANDARD_SELECTION
 
-    skipped = _unselected_identities(execution_contract(), set(SELECTIONS[STANDARD_SELECTION]))
+    skipped = _unselected_identities(execution_contract(), set(SELECTIONS[STANDARD_SELECTION]) - set(not_sampled))
     vectors = capability_vectors(vector_rows, not_selected=skipped)
+    if not_sampled:
+        # WO-6-B: a pack-only benchmark's unsampled screen rows read NOT_SELECTED in every block.
+        mark_tasks_not_selected(vectors, _unselected_identities(execution_contract(), set(by_task)))
     governance = vectors[_GOVERNANCE]
     role = role_suitability(governance)
     workload = _verdict_of(by_task[_WORKLOAD_TASK]["outcome"]) if _WORKLOAD_TASK in by_task else "INCOMPLETE"
@@ -249,6 +262,20 @@ def check_baseline(baseline: Any, *, intent: str, runner_mode: Any) -> None:
     if baseline.get("method_revision") != METHOD_REVISION:
         raise ContractError(f"BASELINE_METHOD_REVISION_MISMATCH: baseline {baseline.get('method_revision')!r}, "
                             f"method {METHOD_REVISION!r}; a mismatch needs a new same-method baseline or NEW (D4)")
+
+
+#: BL-158 WO-6-B: the Subject fields that name the model lineage (weights repo and revision).
+LINEAGE_FIELDS = ("model_artifact", "model_revision")
+
+
+def check_lineage(baseline_subject: Any, candidate_subject: Any) -> None:
+    """An UPDATE compares one model lineage only: baseline and candidate share the weights repo
+    and revision; only runtime and configuration facts may differ (`BASELINE_LINEAGE_MISMATCH`)."""
+    moved = {field: [getattr(baseline_subject, field), getattr(candidate_subject, field)]
+             for field in LINEAGE_FIELDS if getattr(baseline_subject, field) != getattr(candidate_subject, field)}
+    if moved:
+        raise ContractError(f"BASELINE_LINEAGE_MISMATCH: {moved}; an UPDATE compares the same weights under "
+                            "another runtime or configuration, a new lineage needs NEW")
 
 
 def _signature(baseline: Mapping[str, Any]) -> Mapping[str, Mapping[str, Any]]:
@@ -414,8 +441,9 @@ def standard_rows() -> list[str]:
     return [cost_probe_task().task_id, *(task.task_id for task in pretest_tasks()), *SELECTIONS[STANDARD_SELECTION]]
 
 
-def direct_benchmark(scope, *, run_identity: str) -> tuple[dict | None, list[str]]:
-    """A NORMAL NEW run's own benchmark (`DIRECT_NORMAL`), or `(None, missing rows)`."""
+def direct_benchmark(scope, *, run_identity: str, predecessor: str | None = None) -> tuple[dict | None, list[str]]:
+    """A NORMAL NEW run's own benchmark (`DIRECT_NORMAL`), or `(None, missing rows)`. `predecessor`
+    is the head of the Subject's same-revision chain (`assessment_db.benchmark_head`, WO-6-B)."""
     from .method_v2_summary import read_summary
 
     summary = read_summary(scope)
@@ -426,18 +454,48 @@ def direct_benchmark(scope, *, run_identity: str) -> tuple[dict | None, list[str
         return None, missing
     return build_benchmark(subject_identity=summary["subject_identity"], method_revision=summary["method_revision"],
                            method_plan_identity=summary["method_plan_identity"], mode=EvidenceMode.DIRECT_NORMAL,
-                           entries=entries, origin={"kind": "RUN", "run_identity": run_identity}), []
+                           entries=entries, origin={"kind": "RUN", "run_identity": run_identity},
+                           predecessor=predecessor), []
 
 
-def update_benchmark(scope, *, run_identity: str, baseline: Mapping[str, Any]) -> dict:
-    """A CONSISTENT UPDATE run's candidate benchmark: its pack rows, the baseline's other rows inherited (D4)."""
+def pack_rows() -> list[str]:
+    """The rows of a pack run, in STANDARD order: the Cost Probe, the PRETEST pack, `update-pack-v1`."""
     from .method_v2_screen import SELECTIONS, UPDATE_PACK
+
+    tasks, _, _ = benchmark_rows_scope()
+    pack = set(SELECTIONS[UPDATE_PACK])
+    return [row for row in standard_rows()
+            if row in pack or tasks[row].assets.get("engine") == "pretest" or row == "method-v2-cost-probe"]
+
+
+def requalification_benchmark(scope, *, run_identity: str,
+                              predecessor: str | None = None) -> tuple[dict | None, list[str]]:
+    """A NORMAL REQUALIFY run's own benchmark (`PACK_REQUALIFICATION`, BL-158 WO-6-B, DP55), or
+    `(None, missing rows)`: the pack rows as NEW reads them; the STANDARD rows outside the pack are
+    named `PACK_ONLY`, never inherited."""
     from .method_v2_summary import read_summary
 
     summary = read_summary(scope)
     tasks, stages, roles = benchmark_rows_scope()
-    pack = [row for row in standard_rows() if row in set(SELECTIONS[UPDATE_PACK]) or tasks[row].assets.get(
-        "engine") == "pretest" or row == "method-v2-cost-probe"]
+    rows = pack_rows()
+    entries, missing = entries_from_scope(scope, run_identity=run_identity, tasks=tasks, stages=stages, roles=roles,
+                                          selection=rows)
+    if missing:
+        return None, missing
+    return build_benchmark(subject_identity=summary["subject_identity"], method_revision=summary["method_revision"],
+                           method_plan_identity=summary["method_plan_identity"],
+                           mode=EvidenceMode.PACK_REQUALIFICATION, entries=entries,
+                           origin={"kind": "RUN", "run_identity": run_identity}, predecessor=predecessor,
+                           not_sampled=[row for row in standard_rows() if row not in rows]), []
+
+
+def update_benchmark(scope, *, run_identity: str, baseline: Mapping[str, Any]) -> dict:
+    """A CONSISTENT UPDATE run's candidate benchmark: its pack rows, the baseline's other rows inherited (D4)."""
+    from .method_v2_summary import read_summary
+
+    summary = read_summary(scope)
+    tasks, stages, roles = benchmark_rows_scope()
+    pack = pack_rows()
     entries, missing = entries_from_scope(scope, run_identity=run_identity, tasks=tasks, stages=stages, roles=roles,
                                           selection=pack)
     if missing:
@@ -453,10 +511,14 @@ def update_benchmark(scope, *, run_identity: str, baseline: Mapping[str, Any]) -
                                      "scope": row["primary"]["scope"], "evidence_ref": row["primary"]["evidence_ref"],
                                      "completed_at": row["primary"]["completed_at"],
                                      "compatibility": ["INHERITED"]}]})
+    # WO-6-B: a pack-only baseline has nothing to inherit for its PACK_ONLY rows; they stay named.
+    held = {entry["task_id"] for entry in entries}
+    not_sampled = [row for row in standard_rows() if row not in held]
     return build_benchmark(subject_identity=summary["subject_identity"], method_revision=summary["method_revision"],
                            method_plan_identity=summary["method_plan_identity"], mode=EvidenceMode.DIRECT_NORMAL,
                            entries=entries, origin={"kind": "RUN", "run_identity": run_identity},
                            predecessor=baseline["benchmark_identity"],
                            inheritance={"baseline": baseline["benchmark_identity"],
                                         "inherited_rows": sorted(r["task_id"] for r in baseline["rows"]
-                                                                 if r["task_id"] not in carried)})
+                                                                 if r["task_id"] not in carried)},
+                           not_sampled=not_sampled)

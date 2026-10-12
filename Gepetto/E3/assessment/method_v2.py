@@ -186,7 +186,8 @@ class IntentRefusal(StrEnum):
 #: The `assessment_db.AssessmentIntent` values this method runs. BL-158 WO-5-C1 (MUST 6):
 #: UPDATE runs the canary pack `update-pack-v1` (its divergence outcome is WO-5-C2's).
 _INTENT_REFUSALS: dict[str, IntentRefusal] = {}
-ENABLED_INTENTS = frozenset({"NEW", "UPDATE"})
+#: BL-158 WO-6-B (DP55): REQUALIFY runs the canary pack too, NORMAL only, no baseline.
+ENABLED_INTENTS = frozenset({"NEW", "UPDATE", "REQUALIFY"})
 
 
 def intent_refusal(intent: str) -> IntentRefusal | None:

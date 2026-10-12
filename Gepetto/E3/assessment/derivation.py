@@ -238,9 +238,11 @@ def derive(db_path: str | Path, subject_identity: str) -> dict[str, Any]:
     entries = [{"task_id": task, "task_identity": tasks[task].task_identity, "stage": stages[task],
                 "role": roles[task], "rubric": tasks[task].assets.get("judge_rubric"), "samples": samples[task]}
                for task in wanted]
+    # WO-6-B: a later derivation of the same Subject and revision succeeds the chain's head.
     benchmark = build_benchmark(subject_identity=subject_identity, method_revision=METHOD_REVISION,
                                 method_plan_identity=plan_identity(), mode=EvidenceMode.DERIVED_COMPATIBLE_EVIDENCE,
-                                entries=entries, origin={"kind": "DERIVATION"})
+                                entries=entries, origin={"kind": "DERIVATION"},
+                                predecessor=db.benchmark_head(db_path, subject_identity, METHOD_REVISION))
     return {"status": "COMPLETE", "benchmark": benchmark, "missing": [], "rows": report_rows, "runs": runs_seen,
             "escalation": None}
 

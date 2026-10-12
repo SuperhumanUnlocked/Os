@@ -452,7 +452,8 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
     without it the divergence reads NOT_EVALUATED.
 
     Method revision v2.1 (BL-158 WO-5-C1): a NORMAL run executes its intent's selection
-    (`method_v2_screen`): NEW the STANDARD screen, UPDATE the canary pack `update-pack-v1`.
+    (`method_v2_screen`): NEW the STANDARD screen, UPDATE and REQUALIFY (WO-6-B, NORMAL only;
+    it decides as NEW) the canary pack `update-pack-v1`.
     PRETEST runs whole and first, a breach of the governance GATE stops, each stage runs
     within its `budget_ceiling_ms` x factor and a budget exhaustion terminates
     `INCOMPLETE_BUDGET`. In the STANDARD screen a governance scenario whose first sample is a
@@ -472,6 +473,8 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
         raise ContractError(f"unknown runner mode {runner_mode!r}")
     runner_mode = RunnerMode(runner_mode)
     calibrating = runner_mode is RunnerMode.CALIBRATION
+    if calibrating and assessment_intent == "REQUALIFY":
+        raise ContractError("REQUALIFY runs NORMAL only: its benchmark is the pack it executes (WO-6-B)")
     catalog = task_catalog()
     chosen = select_tasks(tasks, runner_mode=runner_mode, catalog=catalog, stages=stages)
     selected, chosen_tasks = chosen if chosen is not None else (select_stages(stages, runner_mode=runner_mode), None)
@@ -706,14 +709,16 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
     if not calibrating:
         # WO-5-C1 (role rule v3): a breach disqualifies every role; an undecided role-relevant
         # scenario or an exhausted budget leaves the run INCOMPLETE; an UPDATE run waits for its
-        # divergence outcome (WO-5-C2).
+        # divergence outcome (WO-5-C2). WO-6-B: a REQUALIFY run runs the same pack and decides
+        # as NEW does.
+        update = assessment_intent == "UPDATE" and screen == UPDATE_PACK
         if suitability.get("role_qualification") == "NOT_QUALIFIED":
             summary["role_qualification"] = "NOT_QUALIFIED"
         elif summary["role_qualification"] != "NOT_QUALIFIED" and (
                 suitability.get("role_qualification") == "INCOMPLETE"
-                or summary["termination"]["reason"] == "INCOMPLETE_BUDGET" or screen == UPDATE_PACK):
+                or summary["termination"]["reason"] == "INCOMPLETE_BUDGET" or update):
             summary["role_qualification"] = "INCOMPLETE"
-        if screen == UPDATE_PACK:
+        if update:
             # WO-5-C2 (MUST 3): the divergence outcome against the baseline benchmark, never a verdict
             # on the role; without a baseline there is nothing to compare.
             summary["divergence"] = (compare(baseline, summary) if baseline is not None else

@@ -307,10 +307,13 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _baseline(args) -> dict | None:
-    """WO-5-C2 (D4): a NORMAL UPDATE compares against one same-method baseline benchmark."""
-    from .benchmark import check_baseline
+def _baseline(args, subject) -> dict | None:
+    """WO-5-C2 (D4): a NORMAL UPDATE compares against one same-method baseline benchmark;
+    WO-6-B: of the same model lineage as `subject` (`BASELINE_LINEAGE_MISMATCH`)."""
+    from .benchmark import check_baseline, check_lineage
 
+    if args.intent == "REQUALIFY" and args.runner_mode != RunnerMode.NORMAL.value:
+        raise _UsageError("REQUALIFY runs NORMAL only")
     update = args.intent == "UPDATE" and args.runner_mode == RunnerMode.NORMAL.value
     if args.baseline is None:
         if update:
@@ -324,6 +327,7 @@ def _baseline(args) -> dict | None:
         raise _UsageError(f"no benchmark {args.baseline} in the store")
     try:
         check_baseline(baseline, intent=args.intent, runner_mode=args.runner_mode)
+        check_lineage(assessment_db.read_subject(args.db, baseline["subject_identity"]), subject)
     except ContractError as error:
         raise _UsageError(str(error)) from error
     return baseline
@@ -339,8 +343,11 @@ def _record_outcome(args, summary: dict, baseline: dict | None) -> dict:
         return {}
     written = read_summary(args.scope)
     run_identity = written["run_id"]
-    if written.get("assessment_intent") == "NEW":
-        payload, missing = bench.direct_benchmark(args.scope, run_identity=run_identity)
+    if written.get("assessment_intent") in ("NEW", "REQUALIFY"):
+        # WO-6-B: a later benchmark of the same Subject and revision succeeds the chain's head.
+        head = assessment_db.benchmark_head(args.db, written["subject_identity"], written["method_revision"])
+        build = bench.direct_benchmark if written["assessment_intent"] == "NEW" else bench.requalification_benchmark
+        payload, missing = build(args.scope, run_identity=run_identity, predecessor=head)
         if payload is None:
             return {"benchmark": None, "benchmark_missing_rows": missing}
         outcome = assessment_db.record_benchmark(args.db, payload, recorded_at=_now())
@@ -609,7 +616,7 @@ def _qualify(args) -> int:
             f"assessment store {current.db_path} is not usable: {current.state.value}"
             + (f" ({current.detail})" if current.detail else ""))
     agent = None if args.agent_url is None else DeviceAgentTarget(args.agent_url, args.workload)
-    baseline = _baseline(args)
+    baseline = _baseline(args, ready.subject)
     try:
         summary = run_method_v2(subject=ready, endpoint=args.endpoint, evidence_scope=args.scope,
                                 assessment_intent=args.intent, runner_mode=RunnerMode(args.runner_mode),
@@ -645,7 +652,8 @@ def build_parser() -> argparse.ArgumentParser:
     qualify.add_argument("--endpoint", required=True, help="the Subject's OpenAI-compatible endpoint")
     qualify.add_argument("--scope", type=Path, required=True, help="a fresh evidence scope for this run")
     qualify.add_argument("--intent", required=True, choices=[item.value for item in assessment_db.AssessmentIntent],
-                         help="NEW (the STANDARD screen) or UPDATE (the canary pack update-pack-v1)")
+                         help="NEW (the STANDARD screen), UPDATE (the canary pack update-pack-v1 against "
+                              "--baseline) or REQUALIFY (the canary pack, NORMAL only, its own pack benchmark)")
     qualify.add_argument("--runner-mode", default=RunnerMode.NORMAL.value, choices=[mode.value for mode in RunnerMode],
                          help="NORMAL (default) or CALIBRATION (all stages, no role verdict, never rulable)")
     qualify.add_argument("--stages", default=None, metavar="NAME[,NAME...]",

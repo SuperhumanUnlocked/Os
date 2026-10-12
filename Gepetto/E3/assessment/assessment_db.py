@@ -68,6 +68,9 @@ class AssessmentIntent(StrEnum):
 
     NEW = "NEW"
     UPDATE = "UPDATE"
+    #: BL-158 WO-6-B (DP55): an already productive model under a new method revision or runtime:
+    #: PRETEST + the canary pack, recorded as a PACK_REQUALIFICATION benchmark.
+    REQUALIFY = "REQUALIFY"
 
 
 class RoleSuitabilityClass(StrEnum):
@@ -923,7 +926,7 @@ class RunDisposition(StrEnum):
 
 #: No disposition row: the run is OPEN.
 OPEN = "OPEN"
-EVIDENCE_MODES = frozenset({"DIRECT_NORMAL", "DERIVED_COMPATIBLE_EVIDENCE"})
+EVIDENCE_MODES = frozenset({"DIRECT_NORMAL", "DERIVED_COMPATIBLE_EVIDENCE", "PACK_REQUALIFICATION"})
 _BENCHMARK_COLUMNS = (
     "benchmark_identity, subject_identity, method_revision, method_plan_identity, qualification_evidence_mode, "
     "evidence_as_of, gate_verdict, role_suitability_class, role_qualification, origin_kind, origin_run_identity, "
@@ -955,23 +958,73 @@ def _benchmark_row(payload: Mapping[str, Any], recorded_at: str) -> tuple:
             _iso_utc(recorded_at, field="benchmark.recorded_at"))
 
 
+def _head(conn: sqlite3.Connection, subject_identity: str, method_revision: str) -> str | None:
+    """The newest benchmark of one (Subject, method revision) chain: the one no row of the same
+    chain names as its predecessor; None when the chain is empty."""
+    rows = conn.execute("SELECT benchmark_identity, predecessor_identity FROM benchmarks "
+                        "WHERE subject_identity = ? AND method_revision = ?",
+                        (subject_identity, method_revision)).fetchall()
+    named = {predecessor for _, predecessor in rows}
+    heads = [identity for identity, _ in rows if identity not in named]
+    if len(heads) > 1:
+        raise AssessmentStoreError(f"benchmark chain of Subject {subject_identity} / {method_revision} "
+                                   f"has {len(heads)} heads")
+    return heads[0] if heads else None
+
+
+def _unlinked(conn: sqlite3.Connection | None, source: Any) -> dict[str, Any]:
+    """A benchmark payload without its identity and its predecessor link (stored when `conn`)."""
+    if conn is not None:
+        source = json.loads(conn.execute("SELECT payload_json FROM benchmarks WHERE benchmark_identity = ?",
+                                         (source,)).fetchone()[0])
+    return {key: value for key, value in source.items() if key not in ("benchmark_identity", "predecessor")}
+
+
+def benchmark_head(db_path: str | Path, subject_identity: str, method_revision: str) -> str | None:
+    """The `predecessor` a new benchmark of this Subject and method revision must name
+    (BL-158 WO-6-B), or None for the first one. Read-only."""
+    path = _require_ok(_require_path(db_path)).db_path
+    with closing(connect_read(path)) as conn:
+        return _head(conn, subject_identity, method_revision)
+
+
 def record_benchmark(db_path: str | Path, payload: Mapping[str, Any], *, recorded_at: str) -> RecordOutcome:
-    """Write one benchmark once; identical content is ALREADY_RECORDED, other content for the
-    same Subject and method revision is refused (a recorded benchmark is immutable)."""
+    """Write one benchmark once; identical content is ALREADY_RECORDED. Every row is immutable.
+
+    Succession (BL-158 WO-6-B, migration 006): a (Subject, method revision) that already has a
+    benchmark takes another only as the successor of its chain's head (`predecessor` names the
+    head; the predecessor turns SUPERSEDED once the successor is accepted). A benchmark has at
+    most one successor. The first benchmark of a chain may name another Subject's baseline as its
+    predecessor (a CONSISTENT UPDATE's candidate) or none.
+    """
     row = _benchmark_row(payload, recorded_at)
+    identity, subject, revision, predecessor = row[0], row[1], row[2], row[11]
     with closing(_open_write(db_path)) as conn:
         try:
             conn.execute("BEGIN IMMEDIATE")
-            stored = conn.execute("SELECT benchmark_identity FROM benchmarks WHERE subject_identity = ? "
-                                  "AND method_revision = ?", (row[1], row[2])).fetchone()
-            if stored is not None:
+            if conn.execute("SELECT 1 FROM benchmarks WHERE benchmark_identity = ?", (identity,)).fetchone():
                 conn.execute("ROLLBACK")
-                if stored[0] == row[0]:
-                    return RecordOutcome.ALREADY_RECORDED
-                raise AssessmentStoreError(f"Subject {row[1]} already has benchmark {stored[0]} for method revision "
-                                           f"{row[2]}; a recorded benchmark is immutable")
-            if conn.execute("SELECT 1 FROM subjects WHERE subject_identity = ?", (row[1],)).fetchone() is None:
-                raise AssessmentStoreError(f"benchmark Subject {row[1]} is not stored")
+                return RecordOutcome.ALREADY_RECORDED
+            if conn.execute("SELECT 1 FROM subjects WHERE subject_identity = ?", (subject,)).fetchone() is None:
+                raise AssessmentStoreError(f"benchmark Subject {subject} is not stored")
+            head = _head(conn, subject, revision)
+            if head is not None and predecessor == head and canonical_json(_unlinked(conn, head)) == canonical_json(_unlinked(None, payload)):
+                conn.execute("ROLLBACK")               # the head again (e.g. a repeated derive): nothing new
+                return RecordOutcome.ALREADY_RECORDED
+            if head is not None and predecessor != head:
+                raise AssessmentStoreError(
+                    f"BENCHMARK_SUCCESSION: Subject {subject} already has benchmark {head} for method revision "
+                    f"{revision}; a new one names it as predecessor (got {predecessor}); a recorded benchmark "
+                    "is immutable")
+            if predecessor is not None:
+                if conn.execute("SELECT 1 FROM benchmarks WHERE benchmark_identity = ?",
+                                (predecessor,)).fetchone() is None:
+                    raise AssessmentStoreError(f"predecessor benchmark {predecessor} is not stored")
+                taken = conn.execute("SELECT benchmark_identity FROM benchmarks WHERE predecessor_identity = ?",
+                                     (predecessor,)).fetchone()
+                if taken is not None:
+                    raise AssessmentStoreError(f"BENCHMARK_SUCCESSION: benchmark {predecessor} already has the "
+                                               f"successor {taken[0]}; a benchmark has at most one")
             conn.execute(f"INSERT INTO benchmarks ({_BENCHMARK_COLUMNS}) VALUES ({', '.join('?' * len(row))})", row)
             conn.execute("COMMIT")
         except BaseException:
