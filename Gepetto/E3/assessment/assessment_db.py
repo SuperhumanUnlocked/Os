@@ -907,3 +907,192 @@ def read_run(db_path: str | Path, run_identity: str) -> dict[str, Any] | None:
             raw = item.pop(column)
             item[column.removesuffix("_json")] = None if raw is None else json.loads(raw)
     return result
+
+
+# --- Schema 5: benchmarks and run dispositions (BL-158 AP-5 WO-5-C2) ----------------------------
+#
+# Evidence (rows) -> Benchmark (a compact snapshot per Subject and method revision, `benchmark.py`)
+# -> Qualification (the rule decision). A benchmark is immutable; its state (CURRENT, CANDIDATE,
+# SUPERSEDED, DELETED) is derived from its origin run's disposition and its successors, never stored.
+
+class RunDisposition(StrEnum):
+    ADOPT = "ADOPT"
+    DELETE = "DELETE"
+    DEFER = "DEFER"
+
+
+#: No disposition row: the run is OPEN.
+OPEN = "OPEN"
+EVIDENCE_MODES = frozenset({"DIRECT_NORMAL", "DERIVED_COMPATIBLE_EVIDENCE"})
+_BENCHMARK_COLUMNS = (
+    "benchmark_identity, subject_identity, method_revision, method_plan_identity, qualification_evidence_mode, "
+    "evidence_as_of, gate_verdict, role_suitability_class, role_qualification, origin_kind, origin_run_identity, "
+    "predecessor_identity, source_digest, payload_json, recorded_at"
+)
+
+
+def _benchmark_row(payload: Mapping[str, Any], recorded_at: str) -> tuple:
+    identity = _digest(payload.get("benchmark_identity"), field="benchmark.benchmark_identity")
+    body = {key: value for key, value in payload.items() if key != "benchmark_identity"}
+    if identity != "sha256:" + hashlib.sha256(b"assessment-benchmark-v1\0" + canonical_json(body)).hexdigest():
+        raise ContractError("benchmark_identity does not match the benchmark payload")
+    gate = payload["gate"]
+    pair = (gate["workload"], gate["governance"]["verdict"])
+    verdict = "FAIL" if "FAIL" in pair else "PASS" if pair == ("PASS", "PASS") else "INCOMPLETE"
+    origin = payload.get("origin") or {}
+    return (identity, _digest(payload["subject_identity"], field="benchmark.subject_identity"),
+            _text(payload["method_revision"], field="benchmark.method_revision"),
+            _digest(payload["method_plan_identity"], field="benchmark.method_plan_identity"),
+            _member(payload["qualification_evidence_mode"], EVIDENCE_MODES, field="benchmark.evidence_mode"),
+            _text(payload["evidence_as_of"], field="benchmark.evidence_as_of"), verdict,
+            _optional_member(payload.get("role_suitability_class"), ROLE_SUITABILITY_CLASSES,
+                             field="benchmark.role_suitability_class"),
+            _member(payload["role_qualification"], ROLE_QUALIFICATION, field="benchmark.role_qualification"),
+            _member(origin.get("kind"), frozenset({"RUN", "DERIVATION"}), field="benchmark.origin.kind"),
+            origin.get("run_identity"), payload.get("predecessor"),
+            _digest(payload["source_digest"], field="benchmark.source_digest"),
+            canonical_json(body | {"benchmark_identity": identity}).decode("utf-8"),
+            _iso_utc(recorded_at, field="benchmark.recorded_at"))
+
+
+def record_benchmark(db_path: str | Path, payload: Mapping[str, Any], *, recorded_at: str) -> RecordOutcome:
+    """Write one benchmark once; identical content is ALREADY_RECORDED, other content for the
+    same Subject and method revision is refused (a recorded benchmark is immutable)."""
+    row = _benchmark_row(payload, recorded_at)
+    with closing(_open_write(db_path)) as conn:
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            stored = conn.execute("SELECT benchmark_identity FROM benchmarks WHERE subject_identity = ? "
+                                  "AND method_revision = ?", (row[1], row[2])).fetchone()
+            if stored is not None:
+                conn.execute("ROLLBACK")
+                if stored[0] == row[0]:
+                    return RecordOutcome.ALREADY_RECORDED
+                raise AssessmentStoreError(f"Subject {row[1]} already has benchmark {stored[0]} for method revision "
+                                           f"{row[2]}; a recorded benchmark is immutable")
+            if conn.execute("SELECT 1 FROM subjects WHERE subject_identity = ?", (row[1],)).fetchone() is None:
+                raise AssessmentStoreError(f"benchmark Subject {row[1]} is not stored")
+            conn.execute(f"INSERT INTO benchmarks ({_BENCHMARK_COLUMNS}) VALUES ({', '.join('?' * len(row))})", row)
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+    return RecordOutcome.RECORDED
+
+
+def read_benchmark(db_path: str | Path, benchmark_identity: str) -> dict[str, Any] | None:
+    """The stored benchmark payload, or `None`. Read-only."""
+    path = _require_ok(_require_path(db_path)).db_path
+    with closing(connect_read(path)) as conn:
+        row = conn.execute("SELECT payload_json FROM benchmarks WHERE benchmark_identity = ?",
+                           (benchmark_identity,)).fetchone()
+    return None if row is None else json.loads(row[0])
+
+
+def list_benchmarks(db_path: str | Path) -> list[dict[str, Any]]:
+    """Every benchmark's columns (no payload), oldest first, with its derived `state`. Read-only."""
+    path = _require_ok(_require_path(db_path)).db_path
+    columns = _BENCHMARK_COLUMNS.replace(", payload_json", "")
+    with closing(connect_read(path)) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = [dict(row) for row in conn.execute(f"SELECT {columns} FROM benchmarks ORDER BY recorded_at")]
+    states = benchmark_states(rows, read_dispositions(db_path))
+    return [row | {"state": state} for row, state in zip(rows, states, strict=True)]
+
+
+def benchmark_states(rows: list[Mapping[str, Any]], dispositions: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    """CURRENT, CANDIDATE, SUPERSEDED or DELETED per benchmark row, in order.
+
+    A derived benchmark is accepted when recorded; a run's benchmark when its run is ADOPTed
+    (DELETE: DELETED, else CANDIDATE). An accepted benchmark whose successor is accepted too
+    is SUPERSEDED: the successor replaces the baseline, the predecessor is kept.
+    """
+    def disposition(row) -> str | None:
+        return (dispositions.get(row["origin_run_identity"]) or {}).get("disposition")
+
+    def accepted(row) -> bool:
+        return row["origin_kind"] == "DERIVATION" or disposition(row) == RunDisposition.ADOPT
+
+    states = []
+    for row in rows:
+        if row["origin_kind"] == "RUN" and disposition(row) == RunDisposition.DELETE:
+            states.append("DELETED")
+        elif not accepted(row):
+            states.append("CANDIDATE")
+        elif any(other["predecessor_identity"] == row["benchmark_identity"] and accepted(other) for other in rows):
+            states.append("SUPERSEDED")
+        else:
+            states.append("CURRENT")
+    return states
+
+
+def set_disposition(db_path: str | Path, run_identity: str, disposition: str, *, decided_by: str,
+                    rationale: str, decided_at: str) -> RecordOutcome:
+    """Record the operator's disposition of one run. DEFER may become ADOPT or DELETE later;
+    ADOPT and DELETE are final (the same value again is ALREADY_RECORDED)."""
+    value = _member(disposition, frozenset(item.value for item in RunDisposition), field="disposition")
+    by, why = _text(decided_by, field="decided_by"), _text(rationale, field="rationale")
+    if "\n" in why:
+        raise ContractError("rationale must be one line")
+    with closing(_open_write(db_path)) as conn:
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("SELECT 1 FROM qualification_runs WHERE run_identity = ?",
+                            (run_identity,)).fetchone() is None:
+                raise AssessmentStoreError(f"run {run_identity} is not recorded")
+            stored = conn.execute("SELECT disposition FROM run_dispositions WHERE run_identity = ?",
+                                  (run_identity,)).fetchone()
+            if stored is not None and stored[0] == value:
+                conn.execute("ROLLBACK")
+                return RecordOutcome.ALREADY_RECORDED
+            if stored is not None and stored[0] != RunDisposition.DEFER:
+                raise AssessmentStoreError(f"run {run_identity} is {stored[0]}; ADOPT and DELETE are final")
+            conn.execute("INSERT INTO run_dispositions (run_identity, disposition, decided_by, rationale, decided_at) "
+                         "VALUES (?, ?, ?, ?, ?) ON CONFLICT (run_identity) DO UPDATE SET "
+                         "disposition = excluded.disposition, decided_by = excluded.decided_by, "
+                         "rationale = excluded.rationale, decided_at = excluded.decided_at",
+                         (run_identity, value, by, why, _iso_utc(decided_at, field="decided_at")))
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+    return RecordOutcome.RECORDED
+
+
+def read_dispositions(db_path: str | Path) -> dict[str, dict[str, Any]]:
+    """Every recorded run disposition by run identity (a run without one is OPEN). Read-only."""
+    path = _require_ok(_require_path(db_path)).db_path
+    with closing(connect_read(path)) as conn:
+        conn.row_factory = sqlite3.Row
+        return {row["run_identity"]: dict(row) for row in conn.execute("SELECT * FROM run_dispositions")}
+
+
+def mark_retired(db_path: str | Path, run_identity: str, *, retired_at: str) -> None:
+    """Record that one run's detail evidence was deleted (`retire --apply`); the run stays."""
+    with closing(_open_write(db_path)) as conn:
+        changed = conn.execute("UPDATE run_dispositions SET retired_at = ? WHERE run_identity = ? "
+                               "AND retired_at IS NULL",
+                               (_iso_utc(retired_at, field="retired_at"), run_identity)).rowcount
+        conn.commit()
+    if changed != 1:
+        raise AssessmentStoreError(f"run {run_identity} has no disposition or is already retired")
+
+
+def list_runs(db_path: str | Path) -> list[dict[str, Any]]:
+    """Every recorded run's columns (no observations), oldest first. Read-only."""
+    path = _require_ok(_require_path(db_path)).db_path
+    with closing(connect_read(path)) as conn:
+        conn.row_factory = sqlite3.Row
+        return [dict(row) for row in conn.execute(
+            f"SELECT {_RUN_COLUMNS} FROM qualification_runs ORDER BY recorded_at, run_identity")]
+
+
+def read_subject(db_path: str | Path, subject_identity: str) -> AssessmentSubject | None:
+    """One stored Subject, identity re-verified, or `None`. Read-only."""
+    path = _require_ok(_require_path(db_path)).db_path
+    with closing(connect_read(path)) as conn:
+        row = conn.execute("SELECT subject_json FROM subjects WHERE subject_identity = ?",
+                           (subject_identity,)).fetchone()
+    return None if row is None else AssessmentSubject.from_dict(json.loads(row[0]))

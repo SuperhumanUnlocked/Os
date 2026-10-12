@@ -86,8 +86,11 @@ METHOD_V2_CONTEXT_TARGET_TOKENS = 40960
 METHOD_V2_READINESS_CEILING_MS = 120000
 METHOD_V2_CALIBRATION_CEILING_MS = 60000
 METHOD_V2_COST_PROBE_CEILING_MS = 60000
-# Measured wall-cost reference, rounded upward to milliseconds.
-METHOD_V2_REFERENCE_PROBE_COST_MS = 24220
+# Measured wall-cost reference, rounded upward to milliseconds. BL-158 WO-5-C2 (C1 decision 1):
+# re-based on the nvidia-32k Cost Probe (`ap5/nvidia-32k/measure`, 9,282 ms), the Subject the
+# budget ceilings and the projection are measured on; was 24,220 ms (a cold early probe), which
+# clamped every observed Subject to factor 1 and capped the reachable factor at 2.48.
+METHOD_V2_REFERENCE_PROBE_COST_MS = 9282
 METHOD_V2_BFCL_DEPTH = 20
 
 _CORE = (

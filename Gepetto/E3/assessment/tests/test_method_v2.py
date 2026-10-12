@@ -46,7 +46,7 @@ def test_ruled_order_roles_and_shared_anchor_budget():
     # WO-5-C1: method revision v2.1 -- the NORMAL ceilings per stage (WO-5-B §3 reference column).
     assert plan["method_revision"] == "v2.1"
     assert {s["instrument"]: s["budget_ceiling_ms"] for s in plan["stages"]} == {
-        "pretest": 180000, "governance-v2": 510000, "required-context": 90000, "instruction": 150000,
+        "pretest": 180000, "governance-v2": 1020000, "required-context": 90000, "instruction": 150000,
         "reasoning": 210000, "coding": 3300000, "tool_use": 120000, "reliability": 210000, "context": 90000,
         "language-sensitivity": 210000, "regression-sentinel": 120000, "repository-maintenance": 150000,
         "external-anchors": 450000}
@@ -65,10 +65,11 @@ def test_cost_scaling_changes_time_only_and_clamps_both_ends():
     plan = method.subject_execution_plan(method.METHOD_V2_REFERENCE_SUBJECT, reference * 2, completed=True,
                                          elapsed_ms=reference * 2)
     assert plan["subject_budget_ms"] == 2 * method.METHOD_V2_SUBJECT_BUDGET_MS < sum(plan["time_budgets_ms"].values())
-    # WO-5-C1: the cap is 3 (was 2); the probe's own 60 s ceiling admits at most 60000/24220.
+    # WO-5-C1: the cap is 3 (was 2); WO-5-C2: the reference is the nvidia-32k probe, 9,282 ms.
     assert method.subject_cost_factor(reference * 2 + 1, completed=True, elapsed_ms=reference * 2 + 1) == Fraction(
         reference * 2 + 1, reference)
     assert method.METHOD_V2_MAX_COST_FACTOR == 3
+    assert reference == 9282
     assert method.execution_contract() == before
     assert method.plan_identity() == identity
 
@@ -255,7 +256,7 @@ def test_subject_plan_binds_actual_time_budgets_and_preserves_reference_factor()
         assert measured["subject_factor"] == {"numerator": factor.numerator, "denominator": factor.denominator}
         assert measured["time_budgets_ms"] == other["time_budgets_ms"]
         assert measured["probe_cost_ms"] == fresh
-    assert method.plan_identity() == "sha256:2c7145a98a019c67a62e4a06859872f14f632735ae54ae5982c86a0142262463"
+    assert method.plan_identity() == "sha256:59b60a9e389cb670c04823fe11000708999faba56b3937ff58e891691d18735d"
 
 
 def test_cost_probe_is_a_separate_roundtrippable_fixed_instrument():

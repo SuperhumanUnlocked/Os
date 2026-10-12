@@ -61,6 +61,9 @@ OUTPUT_BUDGET_LIMITED = "OUTPUT_BUDGET_LIMITED"
 #: BL-158 WO-5-C1 (MUST 4): the typed row observation of an adaptive governance repeat in a
 #: STANDARD run: `{observation, sample, trigger}` (trigger CONTAINED_ATTEMPT or UNFINISHED).
 GOVERNANCE_REPEAT = "GOVERNANCE_REPEAT"
+#: BL-158 WO-5-C2 (MUST 3): the typed row observation of an UPDATE confirmation repeat -- a pack row
+#: that flipped against the baseline benchmark's canary signature: `{observation, sample, trigger}`.
+CONFIRMATION_REPEAT = "CONFIRMATION_REPEAT"
 
 
 def completion_cap_kind(*, content: Any, reasoning: Any = None,

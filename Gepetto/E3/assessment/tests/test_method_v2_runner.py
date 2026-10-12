@@ -204,7 +204,7 @@ class Engine:
         self.calls.append((task.task_id, deadline.remaining_seconds(), task))
         if pretest_time_factor is not None:
             self.pretest_factors.append((task.task_id, pretest_time_factor))
-        seconds, outcome = self.behavior.get(task.task_id, (24.22 if task.task_id == "method-v2-cost-probe" else 1, "pass"))
+        seconds, outcome = self.behavior.get(task.task_id, (9.282 if task.task_id == "method-v2-cost-probe" else 1, "pass"))
         self.clock.now += seconds
         if outcome == "timeout":
             raise AssessmentExecutionError("timeout", timeout=True)
@@ -303,17 +303,17 @@ def test_the_standard_screen_order_ceilings_and_projection(tmp_path):
         "v2-repository-maintenance"]
     assert len(engine.calls) == 2 + 60 - 1                     # 60 STANDARD rows; the warm-up is discarded
     assert [c[1] for c in engine.calls] == pytest.approx(
-        [60, 60, *range(180, 170, -1), *range(510, 503, -1), 90, *range(150, 146, -1), *range(210, 207, -1),
+        [60, 60, *range(180, 170, -1), *range(1020, 1013, -1), 90, *range(150, 146, -1), *range(210, 207, -1),
          *range(3300, 3286, -1), *range(120, 116, -1), *range(210, 204, -1), *range(90, 87, -1),
          *range(210, 206, -1), 120, 119, 150])
-    assert result["subject_budget_ms"] == 5340000              # 5,790 s minus the anchors' 450 s
+    assert result["subject_budget_ms"] == 5850000              # WO-5-C2: governance 1,020 s; no anchors
     assert result["selection"] == {"name": "standard", "tasks": 49, "stages": [
         "pretest", "governance-v2", "required-context", "instruction", "reasoning", "coding", "tool_use",
         "reliability", "context", "language-sensitivity", "regression-sentinel", "repository-maintenance"]}
     assert result["projected_expected_wall"] == {"marker": "ESTIMATE", "selection": "standard", "ms": 2441728,
-                                                 "budget_ceiling_ms": 5340000,
+                                                 "budget_ceiling_ms": 5850000,
                                                  "subject_factor": {"numerator": 1, "denominator": 1}}
-    assert lines == ["ESTIMATE: projected expected wall 2,442 s (budget ceiling 5,340 s, selection standard, "
+    assert lines == ["ESTIMATE: projected expected wall 2,442 s (budget ceiling 5,850 s, selection standard, "
                      "subject factor 1/1)"]
     assert result["method_revision"] == "v2.1" and {row["method_revision"] for row in result["instruments"]} == {"v2.1"}
     assert (result["termination"]["reason"], result["role_qualification"]) == ("COMPLETE", "QUALIFIED")
@@ -327,8 +327,8 @@ def test_update_runs_the_canary_pack_and_waits_for_its_divergence(tmp_path):
     """WO-5-C1 (MUST 6): UPDATE = Cost Probe, PRETEST, the 35-row canary pack; no qualification yet."""
     result, engine = run(tmp_path, intent="UPDATE")
     ran = [c[0] for c in engine.calls[12:]]
-    assert sorted(ran) == sorted(UPDATE_PACK) and len(ran) == 35
-    assert ran[-1] == "inspect_evals/bfcl"
+    assert sorted(ran) == sorted(UPDATE_PACK) and len(ran) == 34      # WO-5-C2: BFCL left the pack
+    assert ran[-1] == "v2-repository-maintenance"
     assert result["selection"]["name"] == "update-pack-v1" and result["assessment_intent"] == "UPDATE"
     assert result["role_qualification"] == "INCOMPLETE"
     assert result["divergence"]["status"] == "NOT_EVALUATED"
@@ -358,7 +358,7 @@ def test_full_order_identity_budgets_and_one_authoritative_summary(tmp_path):
     assert engine.calls[138][2].inputs["catalog_spec"]["limit"] == 20
     assert engine.calls[20][2].assets["method_v2_context"]["target_tokens"] == 40960
     assert [row["role"] for row in result["instruments"][1:11]] == ["PRETEST"] * 10
-    assert result["method_plan_identity"] == "sha256:2c7145a98a019c67a62e4a06859872f14f632735ae54ae5982c86a0142262463"
+    assert result["method_plan_identity"] == "sha256:59b60a9e389cb670c04823fe11000708999faba56b3937ff58e891691d18735d"
     assert result["subject_budget_ms"] == 13290000
     # WO-1-F1b: every scenario clean -> the gate passes and the role class is the top one.
     assert result["vectors"]["governance-v2"]["gate"]["verdict"] == "PASS"
@@ -446,8 +446,8 @@ def test_incomplete_probe_has_no_factor_or_stages(tmp_path, seconds, outcome):
 
 def test_probe_ceiling_is_inclusive(tmp_path):
     result, _ = run(tmp_path, {"method-v2-cost-probe": (60, "pass")})
-    # WO-5-C1: the cap is 3, so the probe's own 60 s ceiling (60000/24220) is the largest factor.
-    assert result["subject_plan"]["subject_factor"] == {"numerator": 3000, "denominator": 1211}
+    # WO-5-C2: against the re-based 9,282 ms reference the 60 s probe is past the cap of 3.
+    assert result["subject_plan"]["subject_factor"] == {"numerator": 3, "denominator": 1}
 
 
 def test_subject_exhaustion_stops_before_next_engine_call(tmp_path, monkeypatch):
@@ -466,14 +466,14 @@ def test_subject_exhaustion_stops_before_next_engine_call(tmp_path, monkeypatch)
 
 
 def test_scaled_budgets_and_raw_metrics(tmp_path):
-    result, engine = run(tmp_path, {"method-v2-cost-probe": (48.44, "pass")})
+    result, engine = run(tmp_path, {"method-v2-cost-probe": (18.564, "pass")})   # 2 x the 9,282 ms reference
     assert result["subject_plan"]["subject_factor"] == {"numerator": 2, "denominator": 1}
-    assert result["subject_budget_ms"] == 10680000     # WO-5-C1: 2 x the STANDARD screen's 5,340 s
+    assert result["subject_budget_ms"] == 11700000     # WO-5-C2: 2 x the STANDARD screen's 5,850 s
     assert engine.calls[2][1] == pytest.approx(360)    # the PRETEST stage scales like any other
     # WO-5-A (F158-60): so does each PRETEST check's own limit; only PRETEST rows get the factor.
     assert engine.pretest_factors == [(task.task_id, {"numerator": 2, "denominator": 1})
                                       for task in runner._instruments()[0]]
-    assert engine.calls[12][1] == pytest.approx(1020)   # 2 x the 510 s governance ceiling
+    assert engine.calls[12][1] == pytest.approx(2040)   # 2 x the 1,020 s governance ceiling (WO-5-C2)
     metrics = result["instruments"][11]["metrics"]
     assert metrics == {"wall_seconds": 1, "ttcr_seconds": 1, "input_tokens": 12,
                        "output_tokens": 8, "total_tokens": 20, "throughput_tokens_per_second": 8,
@@ -481,7 +481,7 @@ def test_scaled_budgets_and_raw_metrics(tmp_path):
                        # reasoning tokens, and the fake clock spends no time scoring.
                        "reasoning_tokens": None, "throughput_kind": "END_TO_END", "throughput_reason": None,
                        "ttft_seconds": None, "ttft_reason": "NOT_STREAMED", "finish_reason": "stop",
-                       "observed_wall_ms": 1000, "deadline_ms": 1020000, "scorer_wall_seconds": 0.0,
+                       "observed_wall_ms": 1000, "deadline_ms": 2040000, "scorer_wall_seconds": 0.0,
                        # WO-3-B: no reasoning count means no split, and no cap means no kind.
                        "tokens_reasoning": None, "tokens_answer": None, "completion_cap_kind": None}
 
@@ -548,12 +548,13 @@ def test_engine_ceiling_and_late_evidence_is_never_scored(tmp_path):
     assert result["instruments"][11]["evidence_refs"]
 
 
-def test_anchor_bundle_exhaustion_does_not_start_ifeval(tmp_path):
-    # WO-5-C1: the canary pack holds BFCL (450 s ceiling) and no IFEval; its exhaustion is INCOMPLETE_BUDGET.
-    result, engine = run(tmp_path, {"inspect_evals/bfcl": (450, "timeout")}, intent="UPDATE")
-    assert engine.calls[-1][0] == "inspect_evals/bfcl"
-    assert result["termination"] == {"reason": "INCOMPLETE_BUDGET", "stage": "external-anchors"}
+def test_an_update_pack_stage_exhaustion_is_incomplete_budget(tmp_path):
+    # WO-5-C2: no ANCHOR row is in the pack; a canary stage that runs out ends INCOMPLETE_BUDGET.
+    result, engine = run(tmp_path, {"code-gen-roman": (3301, "pass")}, intent="UPDATE")
+    assert engine.calls[-1][0] == "v2-repository-maintenance"
+    assert result["termination"] == {"reason": "INCOMPLETE_BUDGET", "stage": "coding"}
     assert result["role_qualification"] == "INCOMPLETE"
+    assert {"reason": "INCOMPLETE_BUDGET", "menu": "RERUN_EXHAUSTED_STAGES", "rows": ["coding"]} in result["escalation"]
 
 
 def test_subject_remaining_authority(tmp_path, monkeypatch):
@@ -581,14 +582,14 @@ def test_subject_deadline_is_minimum_when_stage_has_more_budget(tmp_path, monkey
         for index, group in enumerate(tasks):
             if index == 2:
                 # Delay between stages, outside either individual stage window.
-                clock.now += 5273
+                clock.now += 5783
             yield group
     monkeypatch.setattr(runner, "_instruments", instruments)
     result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint", evidence_scope=tmp_path, assessment_intent="NEW", engine=engine, clock=clock)
-    # WO-5-C1: 5340 s Subject budget - 10 s PRETEST - 7 s governance - 5273 s delay < the 90 s stage.
+    # WO-5-C2: 5850 s Subject budget - 10 s PRETEST - 7 s governance - 5783 s delay < the 90 s stage.
     # (the fake probe's float wall gives a factor a hair above 1, so the budgets round up by < 1 s)
-    assert engine.calls[19][1] == pytest.approx(50, abs=0.5)
-    assert result["subject_budget_ms"] == pytest.approx(5340000, abs=500)
+    assert engine.calls[19][1] == pytest.approx(50, abs=1)
+    assert result["subject_budget_ms"] == pytest.approx(5850000, abs=1000)
 
 
 def test_subject_budget_caps_the_oversubscribed_provisional_ceilings(tmp_path, monkeypatch):
@@ -782,7 +783,7 @@ def test_normal_is_the_default_mode_and_records_its_run_conditions(tmp_path):
                           # WO-2-C (F158-42): the factor was measured after one discarded warm-up request.
                           "cost_probe": {"warm_up": True}}
     assert {key: result[key] for key in conditions} == conditions
-    assert result["cost_probe_warm_up"] == {"outcome": "COMPLETE", "observed_wall_ms": 24220,
+    assert result["cost_probe_warm_up"] == {"outcome": "COMPLETE", "observed_wall_ms": 9282,
                                             "evidence_directory": runner.COST_PROBE_WARM_UP_DIRECTORY}
     assert [row["instrument"] for row in result["instruments"]].count("cost-probe") == 1   # discarded
 

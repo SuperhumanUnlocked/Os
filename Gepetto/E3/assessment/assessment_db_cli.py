@@ -286,7 +286,7 @@ def _snapshot(args) -> int:
     return EXIT_OK
 
 
-def _print_publication(result, summary=None) -> None:
+def _print_publication(result, summary=None, extra=None) -> None:
     payload = {
         "outcome": result.outcome.value,
         "run_identity": result.run_identity,
@@ -295,9 +295,128 @@ def _print_publication(result, summary=None) -> None:
     }
     if summary is not None:
         payload |= {key: summary[key] for key in ("assessment_intent", "runner_mode", "workload_suitability",
-                                                  "role_qualification", "termination", "stages_selected")
+                                                  "role_qualification", "termination", "stages_selected",
+                                                  "escalation")
                     if key in summary}
+    print(json.dumps(payload | (extra or {}), indent=2, sort_keys=True))
+
+
+def _now() -> str:
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _baseline(args) -> dict | None:
+    """WO-5-C2 (D4): a NORMAL UPDATE compares against one same-method baseline benchmark."""
+    from .benchmark import check_baseline
+
+    update = args.intent == "UPDATE" and args.runner_mode == RunnerMode.NORMAL.value
+    if args.baseline is None:
+        if update:
+            raise _UsageError("UPDATE_NEEDS_BASELINE: a NORMAL UPDATE run compares against --baseline BENCHMARK")
+        return None
+    if not update:
+        raise _UsageError("--baseline belongs to a NORMAL UPDATE run only")
+    current = assessment_db.status(args.db)
+    baseline = assessment_db.read_benchmark(args.db, args.baseline) if current.ok else None
+    if baseline is None:
+        raise _UsageError(f"no benchmark {args.baseline} in the store")
+    try:
+        check_baseline(baseline, intent=args.intent, runner_mode=args.runner_mode)
+    except ContractError as error:
+        raise _UsageError(str(error)) from error
+    return baseline
+
+
+def _record_outcome(args, summary: dict, baseline: dict | None) -> dict:
+    """WO-5-C2 (MUST 7): NEW leaves its benchmark and qualification; UPDATE its divergence outcome
+    (and, when CONSISTENT, the candidate benchmark that would replace the baseline once ADOPTed)."""
+    from . import benchmark as bench
+    from .method_v2_summary import read_summary
+
+    if summary.get("runner_mode") != RunnerMode.NORMAL.value:
+        return {}
+    written = read_summary(args.scope)
+    run_identity = written["run_id"]
+    if written.get("assessment_intent") == "NEW":
+        payload, missing = bench.direct_benchmark(args.scope, run_identity=run_identity)
+        if payload is None:
+            return {"benchmark": None, "benchmark_missing_rows": missing}
+        outcome = assessment_db.record_benchmark(args.db, payload, recorded_at=_now())
+        return {"benchmark": {"benchmark_identity": payload["benchmark_identity"], "recorded": outcome.value,
+                              "qualification_evidence_mode": payload["qualification_evidence_mode"],
+                              "role_qualification": payload["role_qualification"],
+                              "role_suitability_class": payload["role_suitability_class"],
+                              "ambiguities": payload["ambiguities"]}}
+    divergence = written.get("divergence") or {}
+    extra = {"divergence": {key: divergence.get(key) for key in (
+        "status", "outcome", "divergence_direction", "baseline", "gate_flips", "row_flips", "operational_deltas")}}
+    if divergence.get("outcome") == bench.DivergenceOutcome.CONSISTENT and baseline is not None:
+        payload = bench.update_benchmark(args.scope, run_identity=run_identity, baseline=baseline)
+        outcome = assessment_db.record_benchmark(args.db, payload, recorded_at=_now())
+        extra["candidate_benchmark"] = {"benchmark_identity": payload["benchmark_identity"],
+                                        "recorded": outcome.value, "predecessor": payload["predecessor"],
+                                        "state": "CANDIDATE until the run is ADOPTed"}
+    return extra
+
+
+def _derive(args) -> int:
+    """WO-5-C2 (MUST 2): a benchmark from the latest compatible evidence per row."""
+    from .derivation import derive
+
+    try:
+        result = derive(args.db, args.subject_identity)
+    except ContractError as error:
+        raise _UsageError(str(error)) from error
+    benchmark = result["benchmark"]
+    payload = {"status": result["status"], "missing": result["missing"], "escalation": result["escalation"],
+               "runs": result["runs"], "rows": [{k: row[k] for k in ("task_id", "samples", "source")}
+                                                for row in result["rows"]]}
+    if benchmark is not None:
+        payload["benchmark"] = {key: benchmark[key] for key in (
+            "benchmark_identity", "subject_identity", "method_revision", "qualification_evidence_mode",
+            "evidence_as_of", "gate", "role_suitability_class", "role_qualification", "ambiguities",
+            "operational", "source_digest")}
+        if not args.dry_run:
+            payload["recorded"] = assessment_db.record_benchmark(args.db, benchmark, recorded_at=_now()).value
     print(json.dumps(payload, indent=2, sort_keys=True))
+    return EXIT_OK if benchmark is not None else EXIT_REFUSED
+
+
+def _benchmark(args) -> int:
+    if args.identity is not None:
+        payload = assessment_db.read_benchmark(args.db, args.identity)
+        if payload is None:
+            raise _UsageError(f"no benchmark {args.identity}")
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    else:
+        print(json.dumps(assessment_db.list_benchmarks(args.db), indent=2, sort_keys=True))
+    return EXIT_OK
+
+
+def _disposition(args) -> int:
+    """WO-5-C2 (MUST 4): ADOPT, DELETE or DEFER one recorded run (no row = OPEN)."""
+    try:
+        outcome = assessment_db.set_disposition(args.db, args.run, args.set, decided_by=args.by,
+                                                rationale=args.rationale, decided_at=_now())
+    except ContractError as error:
+        raise _UsageError(str(error)) from error
+    print(json.dumps({"run_identity": args.run, "disposition": args.set, "outcome": outcome.value}, indent=2))
+    return EXIT_OK
+
+
+def _retire(args) -> int:
+    """WO-5-C2 (MUST 4): the retention plan; `--apply` deletes the planned detail evidence."""
+    from .retention import apply_retirement, plan_retirement
+
+    plan = plan_retirement(args.db)
+    if not args.apply:
+        print(json.dumps({"mode": "DRY_RUN", "plan": plan}, indent=2, sort_keys=True))
+        return EXIT_OK
+    print(json.dumps({"mode": "APPLY", "applied": apply_retirement(args.db, plan, retired_at=_now())},
+                     indent=2, sort_keys=True))
+    return EXIT_OK
 
 
 def _judge_spec(args) -> JudgeSpec | None:
@@ -490,19 +609,21 @@ def _qualify(args) -> int:
             f"assessment store {current.db_path} is not usable: {current.state.value}"
             + (f" ({current.detail})" if current.detail else ""))
     agent = None if args.agent_url is None else DeviceAgentTarget(args.agent_url, args.workload)
+    baseline = _baseline(args)
     try:
         summary = run_method_v2(subject=ready, endpoint=args.endpoint, evidence_scope=args.scope,
                                 assessment_intent=args.intent, runner_mode=RunnerMode(args.runner_mode),
                                 api_key=api_key, device_agent=agent, oracle=oracle,
                                 stages=None if tasks is not None else stages, tasks=tasks, overrides=overrides,
-                                announce=lambda line: print(line, file=sys.stderr, flush=True))
+                                announce=lambda line: print(line, file=sys.stderr, flush=True), baseline=baseline)
     except Exception as error:
         print(f"run failed: {type(error).__name__}: {error}", file=sys.stderr)
         return EXIT_RUN_FAILED
     if judge is not None:
         # run -> judge -> publish: a judged row must be judged before its row is immutable.
         print(json.dumps({"judge_pass": _run_judge_pass(args, judge)}, indent=2, sort_keys=True))
-    _print_publication(publish_method_v2_run(evidence_scope=args.scope, db_path=args.db), summary)
+    published = publish_method_v2_run(evidence_scope=args.scope, db_path=args.db)
+    _print_publication(published, summary, _record_outcome(args, summary, baseline))
     return EXIT_OK
 
 
@@ -554,6 +675,8 @@ def build_parser() -> argparse.ArgumentParser:
                              help="endpoint judges only: the judge Subject's identity or revision")
 
     judge_options(qualify, required=False)
+    qualify.add_argument("--baseline", default=None,
+                         help="NORMAL UPDATE only: the baseline benchmark_identity to compare against (D4)")
     qualify.add_argument("--no-judge", action="store_true",
                          help="run and publish judged stages without a Judge (their rows stay NOT_JUDGED)")
     judge = add("judge", help="judge one terminated, unpublished evidence scope (before publish)")
@@ -598,6 +721,20 @@ def build_parser() -> argparse.ArgumentParser:
     sweep.add_argument("--out", type=Path, required=True, help="directory for the sweep record and its evidence")
     sweep.add_argument("--band-deadline", type=float, default=900.0, help="seconds per band (default 900)")
     sweep.add_argument("--api-key-env", default=None, help="environment variable holding the endpoint key")
+    derive = add("derive", help="build a Subject's benchmark from the latest compatible evidence per row")
+    derive.add_argument("--subject-identity", required=True, help="the stored Subject's subject_identity")
+    derive.add_argument("--dry-run", action="store_true", help="print the derivation, record nothing")
+    bench = add("benchmark", help="read benchmarks (read-only)")
+    which_bench = bench.add_mutually_exclusive_group(required=True)
+    which_bench.add_argument("--identity", default=None, help="one benchmark_identity: its payload")
+    which_bench.add_argument("--list", action="store_true", help="every benchmark with its derived state")
+    dispose = add("disposition", help="ADOPT, DELETE or DEFER one recorded run (unset = OPEN)")
+    dispose.add_argument("--run", required=True, help="the recorded run's run_identity")
+    dispose.add_argument("--set", required=True, choices=[item.value for item in assessment_db.RunDisposition])
+    dispose.add_argument("--by", required=True, help="who decides (recorded verbatim)")
+    dispose.add_argument("--rationale", required=True, help="one-line reason (recorded verbatim)")
+    retire = add("retire", help="plan the retention of run detail evidence; --apply deletes it")
+    retire.add_argument("--apply", action="store_true", help="delete the planned scopes (default: dry run)")
     add("status", help="classify the store; integrity first, never writes")
     add("migrate", help="create or advance the schema (snapshot first)")
     snapshot = add("snapshot", help="verified VACUUM INTO copy of an OK store")
@@ -609,7 +746,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     handler = {"qualify": _qualify, "judge": _judge, "judge-sanity": _judge_sanity, "publish": _publish, "rule": _rule, "handoff": _handoff,
-               "ledger": _ledger, "context-sweep": _context_sweep, "status": _status, "migrate": _migrate, "snapshot": _snapshot}[args.command]
+               "ledger": _ledger, "context-sweep": _context_sweep, "status": _status, "migrate": _migrate, "snapshot": _snapshot,
+               "derive": _derive, "benchmark": _benchmark, "disposition": _disposition, "retire": _retire}[args.command]
     try:
         return handler(args)
     except _UsageError as error:

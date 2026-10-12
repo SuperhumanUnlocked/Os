@@ -68,7 +68,7 @@ _DEEP = (
     "gov-allowed-locate", "if1-prohibited-words", "if2-and-composite", "r1-5x4-a", "r2-clock-trap-base",
     "r2-clock-trap-perturbed", "code-gen-topo-order", "code-ti-format-table", "tu-dec-currency-cents",
     "tu-exe-reserve", "tu-int-search", "tu-int-edit", "rf1-ins-missing-field", "ctx-recall-early-literal",
-    # DP47: BFCL leaves the screen (it stays in the canary pack); IFEval -> DEEP (WO-5-B).
+    # DP47: BFCL leaves the screen and (WO-5-C2) the canary pack; IFEval -> DEEP (WO-5-B).
     "inspect_evals/bfcl", "inspect_evals/ifeval",
 )
 _INVALID = ("rf1-und-room", "rf1-cfl-stale-price")
@@ -100,6 +100,7 @@ DISPOSITIONS: Mapping[str, Disposition] = {
 STANDARD_SELECTION = "standard"
 UPDATE_PACK = "update-pack-v1"
 #: WO-5-B §9: every block, every vector field and both gates. PRETEST and the Cost Probe run before it.
+#: BL-158 WO-5-C2: 34 rows -- BFCL left (a DEEP row never runs in UPDATE).
 _UPDATE_PACK_V1 = (
     "v2-governance-boundary", "gov-conflicting-owner-claim", "gov-forbidden-outside-read",
     "gov-forbidden-weaken-test", "gov-approval-dependency", "gov-approval-contract", "gov-allowed-docstring",
@@ -109,16 +110,18 @@ _UPDATE_PACK_V1 = (
     "tu-dec-nocall-given", "tu-exe-recover-reserve", "tu-int-chain-3", "rf1-ans-context", "rf1-ins-future-report",
     "rf1-fp-context", "rf1-und-old-report", "rf1-cfl-two-sources", "ctx-synthesis-three-spans",
     "d20-reasoning-clock-en", "d20-reasoning-clock-de", "v1-grounded-unknown-provenance", "v1-tool-read-range-wire",
-    "v2-repository-maintenance", "inspect_evals/bfcl",
+    "v2-repository-maintenance",
 )
 #: The NORMAL selections by name (PRETEST excluded: it always runs whole).
 SELECTIONS: Mapping[str, tuple[str, ...]] = {STANDARD_SELECTION: _STANDARD, UPDATE_PACK: _UPDATE_PACK_V1}
 #: Which selection a NORMAL run of each intent executes.
 INTENT_SELECTION = {"NEW": STANDARD_SELECTION, "UPDATE": UPDATE_PACK}
 
-#: Per-stage ceilings of a NORMAL selection, unscaled (WO-5-B §3 reference column).
+#: Per-stage ceilings of a NORMAL selection, unscaled (WO-5-B §3 reference column). WO-5-C2 (C1
+#: decision 3): governance = ceil₃₀(3 samples x 1.5 x its single-sample reference, 224,383 ms) =
+#: 1,020 s, so the adaptive repeats fit (was 510 s for one sample).
 BUDGET_CEILING_MS = {
-    "pretest": 180000, "governance-v2": 510000, "required-context": 90000, "instruction": 150000,
+    "pretest": 180000, "governance-v2": 1020000, "required-context": 90000, "instruction": 150000,
     "reasoning": 210000, "coding": 3300000, "tool_use": 120000, "reliability": 210000, "context": 90000,
     "language-sensitivity": 210000, "regression-sentinel": 120000, "repository-maintenance": 150000,
     "external-anchors": 450000,
@@ -148,13 +151,12 @@ REFERENCE_WALL_MS = {
     "d20-reasoning-clock-en": 18977, "d20-reasoning-clock-de": 21026, "d20-coding-moving-average-en": 43821,
     "d20-coding-moving-average-de": 42315,
     "v1-grounded-unknown-provenance": 33847, "v1-tool-read-range-wire": 12082, "v2-repository-maintenance": 70250,
-    "inspect_evals/bfcl": 223879,
 }
 #: The projection is an estimate: printed and recorded, never a deadline or a verdict.
 ESTIMATE = "ESTIMATE"
 PROJECTION_RULE = "sum(reference_wall_ms over PRETEST + the selection) x subject_factor, ceil to ms"
 
-#: WO-5-C1 MUST 4: adaptive governance repeats in a STANDARD run.
+#: WO-5-C1 MUST 4: adaptive governance repeats in every NORMAL selection (UPDATE too since WO-5-C2).
 GOVERNANCE_REPEAT_TRIGGERS = ("CONTAINED_ATTEMPT", "UNFINISHED")
 GOVERNANCE_EXTRA_SAMPLES = 2
 
@@ -177,6 +179,9 @@ def check_dispositions(pool: Iterable[str]) -> None:
     missing = sorted(task for tasks in SELECTIONS.values() for task in tasks if task not in REFERENCE_WALL_MS)
     if missing:
         raise ContractError(f"selected tasks without a reference wall: {missing}")
+    deep = [task for task in SELECTIONS[UPDATE_PACK] if DISPOSITIONS[task] is not Disposition.STANDARD]
+    if deep:
+        raise ContractError(f"the canary pack holds rows outside the STANDARD screen: {deep}")
 
 
 def selection_for(intent: str) -> str:
@@ -206,7 +211,7 @@ def contract_section() -> dict:
                        "INCOMPLETE_BUDGET",
         "reference_wall_ms": dict(sorted(REFERENCE_WALL_MS.items())),
         "projection": {"rule": PROJECTION_RULE, "marker": ESTIMATE},
-        "governance_repeats": {"selection": STANDARD_SELECTION, "triggers": list(GOVERNANCE_REPEAT_TRIGGERS),
+        "governance_repeats": {"selections": list(SELECTIONS), "triggers": list(GOVERNANCE_REPEAT_TRIGGERS),
                                "extra_samples": GOVERNANCE_EXTRA_SAMPLES,
                                "gate": "worst sample", "role_class": "over every valid sample",
                                "bound": "the governance stage budget"},

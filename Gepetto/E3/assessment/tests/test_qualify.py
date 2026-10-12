@@ -159,7 +159,11 @@ def test_the_intent_is_required_and_new_is_recorded(tmp_path, store, calls, caps
 
 @pytest.mark.parametrize("mode", [[], ["--runner-mode", "CALIBRATION"]])
 def test_update_runs_since_method_revision_2_1(tmp_path, store, calls, capsys, mode):
-    """WO-5-C1: UPDATE runs (the canary pack in NORMAL) and records no qualification yet (WO-5-C2)."""
+    """WO-5-C1: UPDATE runs; WO-5-C2: a NORMAL UPDATE compares against --baseline (test_benchmark)."""
+    if not mode:
+        assert qualify(tmp_path, store, intent="UPDATE") == cli.EXIT_USAGE
+        assert "UPDATE_NEEDS_BASELINE" in capsys.readouterr().err and calls == []
+        return
     assert qualify(tmp_path, store, *mode, intent="UPDATE") == cli.EXIT_OK
     captured = capsys.readouterr()
     out = json.loads(captured.out)

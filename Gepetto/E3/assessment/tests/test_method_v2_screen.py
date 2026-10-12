@@ -37,12 +37,12 @@ def test_the_standard_screen_by_block():
     assert capability == 34
 
 
-def test_the_canary_pack_is_35_admissible_rows_over_every_block():
+def test_the_canary_pack_is_34_standard_rows_over_every_block():
     pack = screen.SELECTIONS["update-pack-v1"]
-    assert len(pack) == len(set(pack)) == 35
+    assert len(pack) == len(set(pack)) == 34                     # WO-5-C2: BFCL left the pack
     stage_of = {task: stage for stage, task in runner.task_catalog()}
-    assert {stage_of[task] for task in pack} == set(method.STAGE_NAMES) - {"pretest"}
-    assert all(screen.DISPOSITIONS[task] in (screen.Disposition.STANDARD, screen.Disposition.DEEP) for task in pack)
+    assert {stage_of[task] for task in pack} == set(method.STAGE_NAMES) - {"pretest", "external-anchors"}
+    assert all(screen.DISPOSITIONS[task] is screen.Disposition.STANDARD for task in pack)   # no DEEP row in UPDATE
     assert screen.INTENT_SELECTION == {"NEW": "standard", "UPDATE": "update-pack-v1"}
 
 
@@ -62,7 +62,7 @@ def test_the_plan_binds_revision_selections_ceilings_and_reference_walls(monkeyp
     contract = method.execution_contract()
     assert contract["method_revision"] == "v2.1" == screen.METHOD_REVISION
     assert contract["screen"]["budget_ceiling_ms"] == screen.BUDGET_CEILING_MS
-    assert sum(screen.BUDGET_CEILING_MS.values()) == 5790000                     # WO-5-B §3 reference column
+    assert sum(screen.BUDGET_CEILING_MS.values()) == 6300000     # WO-5-B §3 column, governance 1,020 s (WO-5-C2)
     assert contract["scaling"]["maximum"] == 3                                   # WO-5-C1: cap 3 (was 2)
     before = method.plan_identity()
     monkeypatch.setitem(screen.REFERENCE_WALL_MS, "r1-4x4-a", 1)
@@ -74,14 +74,14 @@ def test_a_selections_plan_runs_its_stages_within_their_ceilings_and_projects_it
     reference = method.METHOD_V2_REFERENCE_PROBE_COST_MS
     plan = method.subject_execution_plan(method.METHOD_V2_REFERENCE_SUBJECT, reference, completed=True,
                                          elapsed_ms=reference, selection="standard", stages=stages)
-    assert plan["time_budgets_ms"] == {"pretest": 180000, "governance-v2": 510000, "coding": 3300000}
-    assert plan["subject_budget_ms"] == 3990000
+    assert plan["time_budgets_ms"] == {"pretest": 180000, "governance-v2": 1020000, "coding": 3300000}
+    assert plan["subject_budget_ms"] == 4500000
     assert plan["projected_expected_wall_ms"] == screen.projected_expected_wall_ms("standard", PRETEST, Fraction(1)) \
         == 2441728
     slow = method.subject_execution_plan(method.METHOD_V2_REFERENCE_SUBJECT, 2 * reference, completed=True,
                                          elapsed_ms=2 * reference, selection="standard", stages=stages)
     assert slow["time_budgets_ms"]["coding"] == 6600000 and slow["projected_expected_wall_ms"] == 2 * 2441728
-    assert screen.projected_expected_wall_ms("update-pack-v1", PRETEST, Fraction(1)) == 1665953   # 1,571 s pack + 95 s PRETEST (WO-5-B §9)
+    assert screen.projected_expected_wall_ms("update-pack-v1", PRETEST, Fraction(1)) == 1442074   # WO-5-C2: without BFCL
     with pytest.raises(ContractError, match="NORMAL selection"):
         method.subject_execution_plan(method.METHOD_V2_REFERENCE_SUBJECT, reference, completed=True,
                                       elapsed_ms=reference, selection="everything", stages=stages)
