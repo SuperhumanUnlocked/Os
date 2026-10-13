@@ -16,6 +16,19 @@ import pytest
 import yaml
 
 
+@pytest.fixture(autouse=True)
+def _scratch_state_root(tmp_path_factory, monkeypatch):
+    """BL-162 WO-1b: Epoptis outputs default onto the state root. Seed the
+    ambient root to scratch so a test that omits ``cache_dir`` / ``--reports-dir``
+    lands there -- never under the operator's state root, never in the checkout.
+    """
+    from Gepetto.persistence import state_root
+
+    root = tmp_path_factory.mktemp("state-root")
+    monkeypatch.setitem(state_root._CACHE, None, root)
+    yield root
+
+
 def pytest_configure(config: pytest.Config) -> None:
     """Register the ``live`` marker locally.
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -16,8 +17,11 @@ from Gepetto.EC.bootstrap.preflight import run_preflight
 def test_campaign_identity_is_propagated_and_rejected_after_source_drift(
     tmp_path, monkeypatch
 ) -> None:
-    source = load_config().as_context()
-    source.pop("_bundle_root")
+    # The committed defaults, not the ambient config: the ambient one is the
+    # operator's instance (BL-162 WO-1b -- no test resolves it).
+    committed = Path(__file__).resolve().parents[3] / "config" / "runtime.json"
+    source = json.loads(committed.read_text(encoding="utf-8"))
+    monkeypatch.delenv("GEPETTO_INSTANCE_DIR", raising=False)
     config_dir = tmp_path / "config"
     config_dir.mkdir()
     (config_dir / "runtime.json").write_text(json.dumps(source), encoding="utf-8")

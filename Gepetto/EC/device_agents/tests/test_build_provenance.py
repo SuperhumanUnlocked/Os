@@ -1,8 +1,9 @@
-"""Bundle source provenance and the var/dist output convention."""
+"""Bundle source provenance and the dist output convention (state root, BL-162)."""
 
 import datetime
 import json
 import tarfile
+from pathlib import Path
 
 import pytest
 
@@ -154,13 +155,29 @@ class TestAdditiveCompatibility:
 
 
 class TestOutputConvention:
-    def test_default_path_is_under_var_dist(self):
+    """BL-162 WO-1b: the default destination is `dist_dir()` on the state root.
+    Each test seeds the ambient root to tmp, so none reads the operator's config."""
+
+    @pytest.fixture
+    def state(self, tmp_path, monkeypatch):
+        from Gepetto.persistence import state_root
+
+        root = tmp_path / "state-root"
+        monkeypatch.setitem(state_root._CACHE, None, root)
+        return root
+
+    def test_default_path_is_the_state_root_dist_dir(self, state):
         path = build.default_output_path("agent-1.0.2_profiles-2026.07.14.1")
-        assert path.parent.as_posix().endswith("Gepetto/var/dist")
+        assert path.parent == state / "dist"
         assert path.name == "bundle-agent-1.0.2_profiles-2026.07.14.1.tar.gz"
 
-    def test_default_path_is_inside_the_gitignored_var_tree(self):
-        assert "var" in build.default_output_path("r").parts
+    def test_the_default_is_never_inside_the_checkout(self, state):
+        checkout = Path(build.__file__).resolve().parents[3]
+        assert checkout not in build.default_output_path("r").parents
+        assert checkout not in build.default_profiles_output_path("c", "a" * 64).parents
+
+    def test_the_profiles_default_shares_the_dist_dir(self, state):
+        assert build.default_profiles_output_path("c", "a" * 64).parent == state / "dist"
 
     def test_explicit_output_still_wins(self, tmp_path):
         out = tmp_path / "custom" / "mine.tar.gz"

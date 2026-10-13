@@ -705,3 +705,63 @@ def test_the_watchlist_render_states_no_verdict():
 def test_a_watchlist_entry_with_no_subject_renders_without_inventing_one():
     md = render_markdown(_report_with_watchlist([{**_WATCH, "id": "httpxr-maturity", "subject": None}]))
     assert "— (no row)" in md
+
+
+# ---------------------------------------------------------------------------
+# BL-162 WO-1b: output defaults on the state root (the conftest seeds it)
+# ---------------------------------------------------------------------------
+
+
+class _Captured(Exception):
+    def __init__(self, path):
+        super().__init__(str(path))
+        self.path = Path(path)
+
+
+def _capture(path, *_a, **_k):
+    raise _Captured(path)
+
+
+class TestStateRootDefaults:
+    def test_the_defaults_are_epoptis_cache_and_reports(self, _scratch_state_root):
+        from Gepetto.Epoptis.dependency_reporting.report import default_output_dir
+
+        epoptis = _scratch_state_root / "epoptis"
+        assert default_output_dir("cache") == epoptis / "cache"
+        assert default_output_dir("reports") == epoptis / "reports"
+        assert not epoptis.exists()                       # a default, never a mkdir
+
+    def test_the_cache_default_is_used_when_none_is_given(
+        self, _scratch_state_root, manifest_factory, good_doc, monkeypatch, tmp_path
+    ):
+        from Gepetto.Epoptis.dependency_reporting import report as report_mod
+
+        monkeypatch.setattr(report_mod, "ResponseCache", _capture)
+        with pytest.raises(_Captured) as got:
+            generate_report(manifest_path=manifest_factory(good_doc), repo_root=tmp_path)
+        assert got.value.path == _scratch_state_root / "epoptis" / "cache"
+
+    def test_an_explicit_cache_dir_is_unchanged(
+        self, manifest_factory, good_doc, monkeypatch, tmp_path
+    ):
+        from Gepetto.Epoptis.dependency_reporting import report as report_mod
+
+        monkeypatch.setattr(report_mod, "ResponseCache", _capture)
+        with pytest.raises(_Captured) as got:
+            generate_report(manifest_path=manifest_factory(good_doc), repo_root=tmp_path,
+                            cache_dir=tmp_path / "mine")
+        assert got.value.path == tmp_path / "mine"
+
+    @pytest.mark.parametrize("explicit", [False, True])
+    def test_the_reports_dir_default_and_override(
+        self, _scratch_state_root, monkeypatch, tmp_path, explicit
+    ):
+        from Gepetto.Epoptis.dependency_reporting import report as report_mod
+
+        monkeypatch.setattr(report_mod, "generate_report", lambda **_k: {"run": {}})
+        monkeypatch.setattr(report_mod, "write_report", lambda _r, d: _capture(d))
+        argv = ["--reports-dir", str(tmp_path / "out")] if explicit else []
+        with pytest.raises(_Captured) as got:
+            report_mod.main(argv)
+        expected = tmp_path / "out" if explicit else _scratch_state_root / "epoptis" / "reports"
+        assert got.value.path == expected

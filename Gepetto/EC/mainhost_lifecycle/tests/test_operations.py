@@ -510,3 +510,24 @@ class TestOperationReport:
         assert "window-close" not in text
         assert "No lifecycle authority exists" not in text
         assert result.exit_code == result.exit_class.exit_code
+
+
+# BL-162 WO-1b: the lock dir follows paths.logs_dir; without a config it is the
+# bootstrap crash-log dir, never the checkout.
+
+
+def test_the_lock_dir_is_the_configs_logs_dir(tmp_path):
+    from Gepetto.EC.bootstrap.tests.support import make_config
+
+    config = make_config()
+    assert MainHostOperations()._lock_dir(config) == Path(config.paths.logs_dir).resolve()
+
+
+def test_without_a_config_the_lock_dir_is_the_crash_log_dir(tmp_path, monkeypatch):
+    from Gepetto.EC.bootstrap.__main__ import crash_log_dir
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    lock_dir = MainHostOperations()._lock_dir(None)
+    assert lock_dir == crash_log_dir() == tmp_path.resolve() / "Gepetto" / "log"
+    checkout = Path(operations_mod.__file__).resolve().parents[3]
+    assert checkout not in lock_dir.parents

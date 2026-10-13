@@ -109,27 +109,59 @@ class TestLogsDirIsNeverRelative:
         result = cli._logs_dir(make_config(), "")
         assert result.is_absolute()
 
-    def test_the_failed_config_fallback_is_absolute(self):
+    def test_the_failed_config_fallback_is_absolute(self, tmp_path, monkeypatch):
         """The exact smoke state: config `None`, bundle_root ``.
 
         This returned `var\\log` -- relative -- which is what put the lock under
-        the caller's CWD.
+        the caller's CWD. Since BL-162 GM-3 it is `%LOCALAPPDATA%\\Gepetto\\log`:
+        absolute, writable, and never inside the checkout.
         """
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
         result = cli._logs_dir(None, "")
         assert result.is_absolute(), f"{result} is relative; the lock would follow the CWD"
-        assert result == BUNDLE_ROOT / "var" / "log"
+        assert result == tmp_path.resolve() / "Gepetto" / "log"
+        assert BUNDLE_ROOT not in result.parents
 
     def test_the_fallback_does_not_move_with_the_cwd(self, tmp_path, monkeypatch):
         """Measured from two different working directories, including the one
         the operator was actually in."""
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "appdata"))
         monkeypatch.chdir(tmp_path)
         from_tmp = cli._logs_dir(None, "")
         monkeypatch.chdir(Path(os.environ.get("SystemRoot", "C:\\Windows")) / "System32")
         from_system32 = cli._logs_dir(None, "")
-        assert from_tmp == from_system32 == BUNDLE_ROOT / "var" / "log"
+        assert from_tmp == from_system32 == cli.crash_log_dir()
 
     def test_a_relative_bundle_root_is_still_resolved(self):
         assert cli._logs_dir(None, "Gepetto").is_absolute()
+
+    def test_a_relative_bundle_root_never_puts_the_fallback_in_the_checkout(self):
+        assert BUNDLE_ROOT not in cli._logs_dir(None, "Gepetto").parents
+
+    def test_without_localappdata_the_temp_dir_stands_in(self, monkeypatch):
+        import tempfile
+
+        monkeypatch.delenv("LOCALAPPDATA", raising=False)
+        assert cli.crash_log_dir() == (
+            Path(tempfile.gettempdir()) / "Gepetto" / "log").resolve()
+
+    def test_a_config_failure_names_the_fallback_path(self, tmp_path, monkeypatch):
+        """GM-3: the operator reads where the record went (it is not var/log).
+        The stop itself is unchanged -- preflight still fails on the error."""
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+        monkeypatch.setattr(cli.probes, "load_config_safely", lambda: (None, "boom"))
+
+        class _Stop(Exception):
+            pass
+
+        def _stop(*_a, **_k):
+            raise _Stop
+
+        monkeypatch.setattr(cli.probes, "observe_environment", _stop)
+        heard: list[str] = []
+        with pytest.raises(_Stop):
+            cli.run_campaign(cli.Progress(announce=heard.append))
+        assert any(str(cli.crash_log_dir()) in line for line in heard), heard
 
 
 # --------------------------------------------------------------------------- #

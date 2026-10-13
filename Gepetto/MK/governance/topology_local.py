@@ -30,10 +30,25 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from Gepetto.config.loader import instance_dir_override
+
 # config dir holds the gitignored live file + its tracked template.
 _MODULE_DIR = Path(__file__).resolve().parent
 _CONFIG_DIR = _MODULE_DIR / "config"
-DEFAULT_TOPOLOGY_PATH = _CONFIG_DIR / "client_topology.local.json"
+_TOPOLOGY_FILE = "client_topology.local.json"
+
+
+def resolve_topology_path() -> Path:
+    """The live topology file: in the named instance dir (``GEPETTO_INSTANCE_DIR``)
+    when one is set, else beside MK governance as before. The tracked template
+    always stays here -- it is a source artefact, not instance state."""
+    override = instance_dir_override()
+    return (override if override is not None else _CONFIG_DIR) / _TOPOLOGY_FILE
+
+
+# Resolved once at import: consumers bind it as a default argument, and the
+# instance dir is fixed for the life of a process.
+DEFAULT_TOPOLOGY_PATH = resolve_topology_path()
 TEMPLATE_TOPOLOGY_PATH = _CONFIG_DIR / "client_topology.local.template.json"
 
 

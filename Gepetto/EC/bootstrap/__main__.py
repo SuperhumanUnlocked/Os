@@ -21,7 +21,9 @@ do not open the UI.
 from __future__ import annotations
 
 import inspect
+import os
 import sys
+import tempfile
 import webbrowser
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -161,6 +163,12 @@ def run_campaign(
 
     progress("reading configuration")
     config, config_error = probes.load_config_safely()
+    if config is None:
+        # Same stop as before (preflight fails on the config error); this only
+        # tells the operator where its record lands, since it is not var/log.
+        progress(
+            f"configuration did not load -- campaign log and lock go to {crash_log_dir()}"
+        )
     environment = probes.observe_environment(config)
 
     # The slow one: preflight runs the persistence dry-run as a subprocess, and
@@ -197,18 +205,28 @@ def run_campaign(
     return apply(start, runtime, facts=slice_)
 
 
-# This module's own position, which is knowledge it is allowed to have: the
-# bundle root is two directories above `Gepetto/EC/bootstrap/`. Used only as the
-# last-resort logs anchor, so that a campaign whose config failed to load still
-# writes somewhere real instead of somewhere relative.
-_BUNDLE_ROOT = Path(__file__).resolve().parents[2]
+def crash_log_dir() -> Path:
+    """Where a campaign whose config failed to load writes its log and lock.
+
+    ``%LOCALAPPDATA%\\Gepetto\\log`` -- per-user and always writable, and never
+    inside the checkout (BL-162 GM-3): a release root is sealed, and a failed
+    start must not be the one thing that still writes into it. Off Windows
+    (no ``LOCALAPPDATA``) the system temp dir stands in. Absolute either way.
+    """
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    base = Path(local_app_data) if local_app_data else Path(tempfile.gettempdir())
+    return (base / "Gepetto" / "log").resolve()
 
 
 def _logs_dir(config: RuntimeConfig | None, bundle_root: str) -> Path:
     """Where the campaign writes its transition log, lock and pane capture.
 
-    Config owns the answer; the fallbacks exist so a campaign that is already
-    going to fail preflight still has somewhere to record why.
+    Config owns the answer (``paths.logs_dir``: the instance's explicit value,
+    else ``<data_dir>/log`` once the instance relocates its data, else the
+    in-bundle ``var/log``). Without a config there is no answer to own, so the
+    campaign that is already going to fail preflight records why under
+    ``crash_log_dir()``. ``bundle_root`` is no longer consulted: the checkout
+    is never the fallback.
 
     **Always absolute.** A relative answer here becomes a lock path under
     whatever directory the operator happened to be in -- and the operator is
@@ -219,7 +237,7 @@ def _logs_dir(config: RuntimeConfig | None, bundle_root: str) -> Path:
     """
     if config:
         return config.paths.logs_dir.resolve()
-    return (Path(bundle_root).resolve() if bundle_root else _BUNDLE_ROOT) / "var" / "log"
+    return crash_log_dir()
 
 
 # --- browser parity (IST 2.2) ----------------------------------------------
