@@ -382,7 +382,9 @@ def main(
 
     `release_check` is the R-3 stop (BL-162 AP-2): before START or RESTART
     takes the lifecycle lock -- RESTART takes it before its campaign's
-    preflight runs -- an invalid release manifest stops the boot with exit 1.
+    preflight runs -- a release root whose identity is not proven (invalid
+    manifest, failed probe, or a check that itself raised) stops the boot
+    with exit 1.
     The productive composition (neither `lifecycle` nor `campaign` injected)
     always gets `probes.check_release_identity`; an injected seam gets only
     what the test passes, so a fake never spawns the real check.
@@ -416,11 +418,15 @@ def main(
 
     assert verb is not None
     if verb in ("start", "restart") and release_check is not None:
-        stop = release_check()
+        try:
+            stop = release_check()
+        except Exception as exc:  # noqa: BLE001 - fail closed, never a traceback
+            stop = f"release identity probe failed: {type(exc).__name__}: {exc}"
         if stop is not None:
             print(
-                "gepetto: boot stopped -- the release manifest beside this code "
-                "is invalid (R-3); nothing was locked, stopped or spawned.",
+                "gepetto: boot stopped -- the release identity of this root "
+                "could not be proven (R-3); nothing was locked, stopped or "
+                "spawned.",
                 file=err,
             )
             print(stop, file=err)

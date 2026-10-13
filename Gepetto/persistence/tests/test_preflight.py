@@ -32,7 +32,12 @@ from pathlib import Path
 import pytest
 
 from Gepetto.persistence import state_root
-from Gepetto.persistence.cli import RELEASE_INVALID_MARKER, cmd_preflight, main
+from Gepetto.persistence.cli import (
+    RELEASE_INVALID_MARKER,
+    RELEASE_OK_MARKER,
+    cmd_preflight,
+    main,
+)
 from Gepetto.persistence.db_registry import DbSpec
 from Gepetto.persistence.identity import stamp_identity
 from Gepetto.persistence.resilience_policy import load_resilience_policy
@@ -407,10 +412,13 @@ def _code_root_with_manifest(tmp_path: Path, monkeypatch, text: str) -> Path:
 def _valid_manifest() -> str:
     return json.dumps({
         "schema_version": 1, "tag": "v-test", "commit": "c0ffee",
-        "source_digest": "s", "tree_digest": "t", "lock_digest": "l",
+        "source_digest": "sha256:" + "a" * 64,
+        "tree_digest": "sha256:" + "b" * 64,
+        "lock_digest": "sha256:" + "c" * 64,
         "python": "3.12", "uv_version": "0.9", "materializer_version": "1",
-        "caddy": {"version": "2", "sha256": "x"}, "venv_digest": "v",
-        "rehearsal": None, "materialized_at": "2026-10-13T00:00:00Z",
+        "caddy": {"version": "2", "sha256": "d" * 64},
+        "venv_digest": "sha256:" + "e" * 64,
+        "rehearsal": False, "materialized_at": "2026-10-13T00:00:00Z",
     })
 
 
@@ -435,7 +443,10 @@ class TestReleaseStop:
         root = _code_root_with_manifest(tmp_path, monkeypatch, _valid_manifest())
         assert cmd_preflight(_ns(dry_run=True), specs) == 0
         out = capsys.readouterr().out
-        assert f"release | v-test | commit=c0ffee | root={root.resolve()}" in out
+        assert (
+            f"{RELEASE_OK_MARKER} tag=v-test | commit=c0ffee | rehearsal=False "
+            f"| root={root.resolve()}"
+        ) in out
 
     def test_release_identity_subcommand_exit_classes(
         self, tmp_path, monkeypatch, capsys
@@ -446,7 +457,7 @@ class TestReleaseStop:
 
         _code_root_with_manifest(tmp_path, monkeypatch, _valid_manifest())
         assert main(["release-identity"], db_registry={}) == 0
-        assert "release | v-test |" in capsys.readouterr().out
+        assert capsys.readouterr().out.startswith(f"{RELEASE_OK_MARKER} tag=v-test |")
 
         (tmp_path / "release-root" / "release.json").write_text(
             "{}", encoding="utf-8"

@@ -243,13 +243,15 @@ def _spec(
     )
 
 
-# A complete manifest v1 for the F162-10 cases (BL-162 AP-2).
+# A valid manifest v1 for the F162-10/F162-25 cases (BL-162 AP-2).
 _RELEASE_DOC = {
     "schema_version": 1, "tag": "v-test", "commit": "c0ffee",
-    "source_digest": "s", "tree_digest": "t", "lock_digest": "l",
+    "source_digest": "sha256:" + "a" * 64, "tree_digest": "sha256:" + "b" * 64,
+    "lock_digest": "sha256:" + "c" * 64,
     "python": "3.12", "uv_version": "0.9", "materializer_version": "1",
-    "caddy": {"version": "2", "sha256": "x"}, "venv_digest": "v",
-    "rehearsal": None, "materialized_at": "2026-10-13T00:00:00Z",
+    "caddy": {"version": "2", "sha256": "d" * 64},
+    "venv_digest": "sha256:" + "e" * 64,
+    "rehearsal": False, "materialized_at": "2026-10-13T00:00:00Z",
 }
 
 
@@ -280,32 +282,50 @@ class TestCli:
         assert "selects zero tables under classes ['seedable-public']" in err
         assert "use the DB-specific export tool" in err
 
-    def test_a_production_root_refuses_and_names_it(
-        self, tmp_path, monkeypatch, capsys
+    @pytest.mark.parametrize("state_inside", [True, False])
+    @pytest.mark.parametrize("with_release", [True, False])
+    def test_a_git_less_root_refuses_regardless_of_state_root(
+        self, tmp_path, monkeypatch, capsys, state_inside, with_release
     ):
-        """F162-10: on a sealed release root the seed is part of the release;
-        export-baseline refuses before reading anything and writes nothing."""
-        root = tmp_path / "release-root"
+        """F162-25: not being production grants nothing. A root with no `.git`
+        is no provable checkout, wherever its state root lies."""
+        root = tmp_path / "plain-root"
         root.mkdir()
-        (root / "release.json").write_text(json.dumps(_RELEASE_DOC), encoding="utf-8")
+        if with_release:
+            (root / "release.json").write_text(json.dumps(_RELEASE_DOC), encoding="utf-8")
         monkeypatch.setattr(state_root, "_code_root", lambda: root)
-        monkeypatch.setitem(state_root._CACHE, None, tmp_path / "state")
+        monkeypatch.setitem(
+            state_root._CACHE, None,
+            root / "var" / "data" if state_inside else tmp_path / "state",
+        )
         spec = _spec(tmp_path, with_manifest=True)
         rc = cmd_export_baseline(argparse.Namespace(db="reg"), {"reg": spec})
         assert rc == 1
         assert not spec.baseline_path.exists()
         err = capsys.readouterr().err
-        assert "export-baseline refused: PRODUCTION_ROOT" in err
+        assert "export-baseline refused: NOT_DEV_CHECKOUT" in err
         assert str(root.resolve()) in err
 
-    def test_a_dev_root_with_a_manifest_still_exports(self, tmp_path, monkeypatch):
-        """Only production refuses: a manifest whose state root lies inside
-        the root is not production, so the dev behaviour is unchanged."""
-        root = tmp_path / "release-root"
-        root.mkdir()
-        (root / "release.json").write_text(json.dumps(_RELEASE_DOC), encoding="utf-8")
+    @pytest.mark.parametrize("body", [json.dumps(_RELEASE_DOC), "{"])
+    def test_a_manifest_beside_a_git_checkout_refuses(
+        self, tmp_path, monkeypatch, capsys, body
+    ):
+        root = tmp_path / "checkout"
+        (root / ".git").mkdir(parents=True)
+        (root / "release.json").write_text(body, encoding="utf-8")
         monkeypatch.setattr(state_root, "_code_root", lambda: root)
-        monkeypatch.setitem(state_root._CACHE, None, root / "var" / "data")
+        spec = _spec(tmp_path, with_manifest=True)
+        rc = cmd_export_baseline(argparse.Namespace(db="reg"), {"reg": spec})
+        assert rc == 1
+        assert not spec.baseline_path.exists()
+        err = capsys.readouterr().err
+        assert "NOT_DEV_CHECKOUT" in err and "release.json" in err
+        assert str(root.resolve()) in err
+
+    def test_a_plain_dev_checkout_exports(self, tmp_path, monkeypatch):
+        root = tmp_path / "checkout"
+        (root / ".git").mkdir(parents=True)
+        monkeypatch.setattr(state_root, "_code_root", lambda: root)
         spec = _spec(tmp_path, with_manifest=True)
         rc = cmd_export_baseline(argparse.Namespace(db="reg"), {"reg": spec})
         assert rc == 0

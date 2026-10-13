@@ -25,7 +25,9 @@ between a database and the backups beside it.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -170,6 +172,13 @@ _RELEASE_KEYS: frozenset[str] = frozenset({
 })
 # The identity reads these, after ``schema_version``; the rest is provenance.
 _IDENTITY_KEYS = ("tag", "commit", "source_digest", "tree_digest", "lock_digest")
+# Value rules of manifest v1 (concept v1.3 §3.2), checked in full: a manifest
+# is either structurally v1 or it is no identity at all.
+_TEXT_KEYS = ("tag", "commit", "python", "uv_version", "materializer_version")
+_DIGEST_KEYS = ("source_digest", "tree_digest", "lock_digest", "venv_digest")
+_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+_HEX64 = re.compile(r"[0-9a-f]{64}")
+_CADDY_KEYS: frozenset[str] = frozenset({"version", "sha256"})
 
 
 class ReleaseManifestError(RuntimeError):
@@ -188,7 +197,11 @@ class ReleaseManifestError(RuntimeError):
 
 @dataclass(frozen=True)
 class ReleaseIdentity:
-    """Who the running code is, read from its release manifest."""
+    """Who the running code is, read from its release manifest.
+
+    ``rehearsal`` is carried so status and activation can read a rehearsal
+    release; it never makes a root productive (``production_identity``).
+    """
 
     root: Path
     tag: str
@@ -196,6 +209,7 @@ class ReleaseIdentity:
     source_digest: str
     tree_digest: str
     lock_digest: str
+    rehearsal: bool
 
 
 def _code_root() -> Path:
@@ -214,12 +228,11 @@ def release_identity(*, root: Optional[Path] = None) -> Optional[ReleaseIdentity
 
     ``None`` when there is no ``release.json`` -- a development checkout.
     Raises ``ReleaseManifestError`` when the file exists but is unreadable,
-    not JSON, or not manifest v1 (wrong ``schema_version``, a missing or extra
-    key, an empty identity field). ``root`` is a test seam; production passes
-    nothing.
+    not JSON, or not structurally manifest v1 (``_validate_manifest``).
+    ``root`` is a test seam; production passes nothing.
     """
-    base = (_code_root() if root is None else Path(root)).resolve()
-    manifest = base / _RELEASE_MANIFEST_NAME
+    manifest = release_manifest_path(root=root)
+    base = manifest.parent
     try:
         raw = manifest.read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -230,9 +243,31 @@ def release_identity(*, root: Optional[Path] = None) -> Optional[ReleaseIdentity
         data = json.loads(raw)
     except ValueError as error:
         raise ReleaseManifestError(manifest, f"not valid JSON ({error})") from error
-    if not isinstance(data, dict):
-        raise ReleaseManifestError(manifest, "not a JSON object")
+    problem = _validate_manifest(data)
+    if problem is not None:
+        raise ReleaseManifestError(manifest, problem)
+    return ReleaseIdentity(
+        root=base,
+        rehearsal=data["rehearsal"],
+        **{key: data[key] for key in _IDENTITY_KEYS},
+    )
 
+
+def release_manifest_path(*, root: Optional[Path] = None) -> Path:
+    """Where the release manifest of ``root`` (default: this code) would be."""
+    base = (_code_root() if root is None else Path(root)).resolve()
+    return base / _RELEASE_MANIFEST_NAME
+
+
+def _validate_manifest(data: object) -> Optional[str]:
+    """The first way ``data`` is not manifest v1, or ``None`` when it is.
+
+    Full structural validation: the closed key set, then every value's type
+    and shape. Partial checking is how a hand-edited or truncated manifest
+    would pass as an identity, so nothing here is optional.
+    """
+    if not isinstance(data, dict):
+        return "not a JSON object"
     missing = sorted(_RELEASE_KEYS - data.keys())
     extra = sorted(data.keys() - _RELEASE_KEYS)
     if missing or extra:
@@ -241,18 +276,35 @@ def release_identity(*, root: Optional[Path] = None) -> Optional[ReleaseIdentity
             parts.append(f"missing keys {missing}")
         if extra:
             parts.append(f"unknown keys {extra}")
-        raise ReleaseManifestError(manifest, "; ".join(parts))
+        return "; ".join(parts)
     version = data["schema_version"]
     if type(version) is not int or version != _RELEASE_SCHEMA_VERSION:
-        raise ReleaseManifestError(
-            manifest,
-            f"schema_version {version!r}, expected {_RELEASE_SCHEMA_VERSION}",
-        )
-    for key in _IDENTITY_KEYS:
+        return f"schema_version {version!r}, expected {_RELEASE_SCHEMA_VERSION}"
+    for key in _TEXT_KEYS:
         value = data[key]
         if not isinstance(value, str) or not value.strip():
-            raise ReleaseManifestError(manifest, f"{key} must be a non-empty string")
-    return ReleaseIdentity(root=base, **{key: data[key] for key in _IDENTITY_KEYS})
+            return f"{key} must be a non-empty string"
+    for key in _DIGEST_KEYS:
+        value = data[key]
+        if not isinstance(value, str) or not _DIGEST.fullmatch(value):
+            return f"{key} must match sha256:<64 lowercase hex>"
+    if type(data["rehearsal"]) is not bool:
+        return "rehearsal must be a boolean"
+    caddy = data["caddy"]
+    if not isinstance(caddy, dict) or set(caddy) != _CADDY_KEYS:
+        return f"caddy must be an object with exactly {sorted(_CADDY_KEYS)}"
+    if not isinstance(caddy["version"], str) or not caddy["version"].strip():
+        return "caddy.version must be a non-empty string"
+    if not isinstance(caddy["sha256"], str) or not _HEX64.fullmatch(caddy["sha256"]):
+        return "caddy.sha256 must be 64 lowercase hex"
+    stamp = data["materialized_at"]
+    if not isinstance(stamp, str) or not stamp.strip():
+        return "materialized_at must be an ISO-8601 string"
+    try:
+        datetime.fromisoformat(stamp)
+    except ValueError:
+        return f"materialized_at {stamp!r} is not ISO-8601"
+    return None
 
 
 def _inside_vcs_tree(root: Path) -> bool:
@@ -270,9 +322,9 @@ def production_identity(
 ) -> Optional[ReleaseIdentity]:
     """The release identity iff this is a production root, else ``None``.
 
-    Production means all three: a valid release manifest beside the executing
-    code, no ``.git`` entry at or above that root, and a state root that lies
-    outside it. Fail-closed: a damaged manifest or an unresolvable state root
+    Production means all four: a valid release manifest beside the executing
+    code that is not a rehearsal, no ``.git`` entry at or above that root, and
+    a state root that lies outside it. Fail-closed: a damaged manifest or an unresolvable state root
     answers ``None`` (not production, therefore refuse) -- the boot is where a
     damaged manifest stops the host (R-3), not a device-mutating call.
 
@@ -284,7 +336,7 @@ def production_identity(
         ident = release_identity(root=root)
     except ReleaseManifestError:
         return None
-    if ident is None or _inside_vcs_tree(ident.root):
+    if ident is None or ident.rehearsal or _inside_vcs_tree(ident.root):
         return None
     try:
         state = resolve_state_root(bundle_root=bundle_root).resolve()
@@ -305,3 +357,21 @@ def is_production_root(
     gate at the caller; it never makes this answer True).
     """
     return production_identity(root=root, bundle_root=bundle_root) is not None
+
+
+def dev_checkout_refusal(*, root: Optional[Path] = None) -> Optional[str]:
+    """Why ``root`` (default: this code) may NOT write into its source tree.
+
+    ``None`` only for a provable development checkout: a ``.git`` entry at or
+    above the root AND no ``release.json`` beside the code. A separate
+    question from ``is_production_root``: a root that is not production is not
+    thereby a checkout, and a negative production verdict grants nothing.
+    Any manifest -- valid, damaged or rehearsal -- marks a release root.
+    """
+    manifest = release_manifest_path(root=root)
+    base = manifest.parent
+    if manifest.exists():
+        return f"{base} carries {_RELEASE_MANIFEST_NAME} (a release root, not a checkout)"
+    if not _inside_vcs_tree(base):
+        return f"{base} has no .git at or above it (not a development checkout)"
+    return None

@@ -400,21 +400,25 @@ class TestImportDiscipline:
         )
 
 
+def _digest(char: str) -> str:
+    return "sha256:" + char * 64
+
+
 def _manifest_doc(**overrides) -> dict:
-    """A complete manifest v1, as the AP-3 materializer will write it."""
+    """A structurally valid manifest v1 (concept v1.3 §3.2), not a rehearsal."""
     doc = {
         "schema_version": 1,
         "tag": "v2026.10.13",
         "commit": "4942fdf6",
-        "source_digest": "sha256:aa",
-        "tree_digest": "sha256:bb",
-        "lock_digest": "sha256:cc",
+        "source_digest": _digest("a"),
+        "tree_digest": _digest("b"),
+        "lock_digest": _digest("c"),
         "python": "3.12.7",
         "uv_version": "0.9.0",
         "materializer_version": "1",
-        "caddy": {"version": "2.8.4", "sha256": "dd"},
-        "venv_digest": "sha256:ee",
-        "rehearsal": None,
+        "caddy": {"version": "2.8.4", "sha256": "d" * 64},
+        "venv_digest": _digest("e"),
+        "rehearsal": False,
         "materialized_at": "2026-10-13T00:00:00Z",
     }
     doc.update(overrides)
@@ -443,8 +447,8 @@ class TestReleaseIdentity:
         ident = sr.release_identity(root=root)
         assert ident == sr.ReleaseIdentity(
             root=root.resolve(), tag="v2026.10.13", commit="4942fdf6",
-            source_digest="sha256:aa", tree_digest="sha256:bb",
-            lock_digest="sha256:cc",
+            source_digest=_digest("a"), tree_digest=_digest("b"),
+            lock_digest=_digest("c"), rehearsal=False,
         )
 
     def test_no_manifest_is_a_dev_checkout(self, tmp_path):
@@ -498,6 +502,102 @@ class TestReleaseIdentity:
         assert sr._code_root() == Path(sr.__file__).resolve().parents[2]
 
 
+class TestManifestStructure:
+    """F162-26: manifest v1 is validated in full; one rule per case."""
+
+    @pytest.mark.parametrize("key", ["tag", "commit", "python", "uv_version",
+                                     "materializer_version"])
+    @pytest.mark.parametrize("value", ["", "  ", 1, None, ["x"]])
+    def test_every_text_field_is_a_non_empty_string(self, tmp_path, key, value):
+        root = _release_root(tmp_path / "rel", _manifest_doc(**{key: value}))
+        with pytest.raises(sr.ReleaseManifestError, match=key):
+            sr.release_identity(root=root)
+
+    @pytest.mark.parametrize("key", ["source_digest", "tree_digest", "lock_digest",
+                                     "venv_digest"])
+    @pytest.mark.parametrize("value", [
+        "sha256:aa",                      # too short
+        "sha256:" + "A" * 64,             # upper-case hex
+        "sha512:" + "a" * 64,             # wrong algorithm
+        "a" * 64,                         # no prefix
+        "sha256:" + "a" * 64 + "\n",      # trailing newline
+        None,
+    ])
+    def test_every_digest_is_sha256_lowercase_hex(self, tmp_path, key, value):
+        root = _release_root(tmp_path / "rel", _manifest_doc(**{key: value}))
+        with pytest.raises(sr.ReleaseManifestError, match=key):
+            sr.release_identity(root=root)
+
+    @pytest.mark.parametrize("value", [None, 0, 1, "false", "true"])
+    def test_rehearsal_is_a_boolean(self, tmp_path, value):
+        root = _release_root(tmp_path / "rel", _manifest_doc(rehearsal=value))
+        with pytest.raises(sr.ReleaseManifestError, match="rehearsal"):
+            sr.release_identity(root=root)
+
+    @pytest.mark.parametrize("caddy", [
+        None,
+        "2.8.4",
+        {"version": "2.8.4"},
+        {"version": "2.8.4", "sha256": "d" * 64, "url": "x"},
+        {"version": "", "sha256": "d" * 64},
+        {"version": 2, "sha256": "d" * 64},
+        {"version": "2.8.4", "sha256": "d" * 63},
+        {"version": "2.8.4", "sha256": "sha256:" + "d" * 64},
+        {"version": "2.8.4", "sha256": "D" * 64},
+    ])
+    def test_caddy_is_a_version_and_a_64_hex_sha256(self, tmp_path, caddy):
+        root = _release_root(tmp_path / "rel", _manifest_doc(caddy=caddy))
+        with pytest.raises(sr.ReleaseManifestError, match="caddy"):
+            sr.release_identity(root=root)
+
+    @pytest.mark.parametrize("value", ["", "yesterday", "2026-13-01T00:00:00Z", 1760000000, None])
+    def test_materialized_at_is_iso_8601(self, tmp_path, value):
+        root = _release_root(tmp_path / "rel", _manifest_doc(materialized_at=value))
+        with pytest.raises(sr.ReleaseManifestError, match="materialized_at"):
+            sr.release_identity(root=root)
+
+    @pytest.mark.parametrize("value", [
+        "2026-10-13T00:00:00Z", "2026-10-13T00:00:00+02:00", "2026-10-13T00:00:00.123456Z",
+    ])
+    def test_iso_8601_timestamps_are_accepted(self, tmp_path, value):
+        root = _release_root(tmp_path / "rel", _manifest_doc(materialized_at=value))
+        assert sr.release_identity(root=root) is not None
+
+    def test_a_rehearsal_identity_is_readable(self, tmp_path):
+        root = _release_root(tmp_path / "rel", _manifest_doc(rehearsal=True))
+        assert sr.release_identity(root=root).rehearsal is True
+
+
+class TestDevCheckoutAuthority:
+    """F162-25: "may this root write into its source tree?" -- its own question,
+    answered yes only for a provable development checkout."""
+
+    def test_a_plain_git_checkout_may_write(self, tmp_path):
+        (tmp_path / "wt" / ".git").mkdir(parents=True)
+        assert sr.dev_checkout_refusal(root=tmp_path / "wt") is None
+
+    def test_a_git_less_root_refuses_and_names_it(self, tmp_path):
+        (tmp_path / "plain").mkdir()
+        reason = sr.dev_checkout_refusal(root=tmp_path / "plain")
+        assert reason is not None
+        assert str((tmp_path / "plain").resolve()) in reason
+        assert "no .git" in reason
+
+    @pytest.mark.parametrize("text", [None, "{", ""])
+    def test_any_manifest_beside_a_git_checkout_refuses(self, tmp_path, text):
+        """Valid, damaged or empty -- a manifest marks a release root."""
+        root = tmp_path / "wt"
+        (root / ".git").mkdir(parents=True)
+        body = json.dumps(_manifest_doc()) if text is None else text
+        (root / "release.json").write_text(body, encoding="utf-8")
+        reason = sr.dev_checkout_refusal(root=root)
+        assert reason is not None and "release.json" in reason
+
+    def test_this_checkout_is_a_dev_checkout(self):
+        """The default root: the Lane checkout the suite runs from."""
+        assert sr.dev_checkout_refusal() is None
+
+
 class TestProductionPredicate:
     """`is_production_root()`: manifest ∧ no `.git` at or above ∧ state outside.
 
@@ -510,6 +610,12 @@ class TestProductionPredicate:
         _set_ambient(tmp_path / "state")
         assert sr.is_production_root(root=root) is True
         assert sr.production_identity(root=root).root == root.resolve()
+
+    def test_a_rehearsal_release_is_never_production(self, tmp_path):
+        root = _release_root(tmp_path / "rel", _manifest_doc(rehearsal=True))
+        _set_ambient(tmp_path / "state")
+        assert sr.release_identity(root=root) is not None
+        assert sr.is_production_root(root=root) is False
 
     def test_no_manifest_is_not_production(self, tmp_path):
         (tmp_path / "rel").mkdir()

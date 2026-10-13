@@ -79,7 +79,7 @@ from Gepetto.persistence.snapshot_producer import produce_validated_snapshot
 from Gepetto.persistence.startup_integrity import IntegrityCategory, classify
 from Gepetto.persistence.state_root import (
     ReleaseManifestError,
-    production_identity,
+    dev_checkout_refusal,
     release_identity,
 )
 
@@ -630,15 +630,14 @@ def cmd_export_baseline(
     structural faults are not. Exit 0 on success; 1 on any block.
     """
     spec = db_registry[args.db]
-    # F162-10: the seed is a git-tracked file beside the code. On a production
-    # root that code is a sealed release, and an export would rewrite it in
-    # place. Asked before anything is read, so the refusal costs nothing.
-    production = production_identity()
-    if production is not None:
+    # F162-10/F162-25: the seed is a git-tracked file beside the code, so only
+    # a provable development checkout may write it. Asked as its own question
+    # -- "not production" grants nothing -- and before anything is read.
+    refusal = dev_checkout_refusal()
+    if refusal is not None:
         print(
-            f"{spec.name}: export-baseline refused: PRODUCTION_ROOT -- "
-            f"{production.root} is a sealed release root ({production.tag}); "
-            "export the baseline from a development checkout",
+            f"{spec.name}: export-baseline refused: NOT_DEV_CHECKOUT -- "
+            f"{refusal}; export the baseline from a development checkout",
             file=sys.stderr,
         )
         return 1
@@ -914,9 +913,12 @@ def cmd_recover(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int
 # Command: release-identity (R-3 boot check)
 # ==========================================================================
 
-# The marker a caller across a process boundary (the bootstrap) reads to tell
-# an invalid manifest apart from any other non-zero exit.
+# The probe protocol a caller across a process boundary (the bootstrap) reads.
+# A release root boots only on exit 0 WITH the OK line; exit 1 with the
+# INVALID line is the readable R-3 stop; anything else is a failed probe.
+RELEASE_OK_MARKER = "release | OK |"
 RELEASE_INVALID_MARKER = "release | INVALID |"
+RELEASE_DEV_MARKER = "release | DEV |"
 
 
 def _report_release_identity(*, announce_dev: bool = False) -> int:
@@ -937,10 +939,11 @@ def _report_release_identity(*, announce_dev: bool = False) -> int:
         return 1
     if ident is not None:
         print(
-            f"release | {ident.tag} | commit={ident.commit} | root={ident.root}"
+            f"{RELEASE_OK_MARKER} tag={ident.tag} | commit={ident.commit} "
+            f"| rehearsal={ident.rehearsal} | root={ident.root}"
         )
     elif announce_dev:
-        print("release | DEV | no release.json beside the executing code")
+        print(f"{RELEASE_DEV_MARKER} no release.json beside the executing code")
     return 0
 
 
@@ -949,8 +952,9 @@ def cmd_release_identity(
 ) -> int:
     """Read the release manifest beside the executing code (R-3).
 
-    Exit 0 with the identity on a release root, exit 0 with a DEV line on a
-    checkout (no manifest), exit 1 when a manifest exists and is invalid.
+    Exit 0 with the OK line on a release root, exit 0 with the DEV line on a
+    checkout (no manifest), exit 1 with the INVALID line when a manifest
+    exists and is not manifest v1.
     Reads one file; touches no database and no state root.
     """
     return _report_release_identity(announce_dev=True)
