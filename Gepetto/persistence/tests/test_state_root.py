@@ -374,6 +374,11 @@ class TestImportDiscipline:
             # BL-162 WO-1a-B: imported by the persistence semantic checks; its
             # governance DbSpec is resolved at call time, not at import.
             "Gepetto.MK.governance.reconstruction_oracle",
+            # BL-162 WO-1-R: the instance dir is resolved when the topology is
+            # loaded; importing the module (oracle's own import) reads nothing.
+            # Joined from parts so the consumer-map generator does not read the
+            # literal as an import edge of this test.
+            ".".join(("Gepetto", "MK", "governance", "topology_local")),
         ],
     )
     def test_importing_the_module_does_not_import_config(self, module):

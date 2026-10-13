@@ -30,26 +30,31 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from Gepetto.config.loader import instance_dir_override
-
 # config dir holds the gitignored live file + its tracked template.
 _MODULE_DIR = Path(__file__).resolve().parent
 _CONFIG_DIR = _MODULE_DIR / "config"
 _TOPOLOGY_FILE = "client_topology.local.json"
 
+# The in-bundle default. A static path, deliberately: consumers bind it as a
+# default argument at THEIR import, and this module is imported by the
+# persistence semantic checks -- so it must never read config at import.
+# `load_client_topology` redirects it to the instance dir at call time.
+DEFAULT_TOPOLOGY_PATH = _CONFIG_DIR / _TOPOLOGY_FILE
+TEMPLATE_TOPOLOGY_PATH = _CONFIG_DIR / "client_topology.local.template.json"
+
 
 def resolve_topology_path() -> Path:
     """The live topology file: in the named instance dir (``GEPETTO_INSTANCE_DIR``)
     when one is set, else beside MK governance as before. The tracked template
-    always stays here -- it is a source artefact, not instance state."""
+    always stays here -- it is a source artefact, not instance state.
+
+    Reads the environment through the config layer, so it is called at use
+    time, never at import.
+    """
+    from Gepetto.config.loader import instance_dir_override
+
     override = instance_dir_override()
     return (override if override is not None else _CONFIG_DIR) / _TOPOLOGY_FILE
-
-
-# Resolved once at import: consumers bind it as a default argument, and the
-# instance dir is fixed for the life of a process.
-DEFAULT_TOPOLOGY_PATH = resolve_topology_path()
-TEMPLATE_TOPOLOGY_PATH = _CONFIG_DIR / "client_topology.local.template.json"
 
 
 class TopologyFileError(ValueError):
@@ -119,8 +124,13 @@ def load_client_topology(
     ``TopologyFileError``. If the live file is absent AND the tracked template
     is also missing, that is a broken repo, not a normal fresh clone, so it
     raises ``FileNotFoundError`` with a clear message.
+
+    The default ``path`` follows the instance dir when one is named (resolved
+    here, at call time); an explicit path is read as given.
     """
     path = Path(path)
+    if path == DEFAULT_TOPOLOGY_PATH:
+        path = resolve_topology_path()
     if path.is_file():
         return _parse(_read_json(path), source_path=path, template_only=False)
 

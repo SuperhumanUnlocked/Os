@@ -121,8 +121,8 @@ def instance_dir_override() -> Optional[Path]:
 def resolve_instance_dir(bundle_root: Optional[Path] = None) -> Path:
     """The directory holding the machine-local sources.
 
-    ``GEPETTO_INSTANCE_DIR`` when set -- absolute only, validated exactly like
-    ``GEPETTO_UI_ROOT`` -- else ``<BundleRoot>/config``. Every
+    ``GEPETTO_INSTANCE_DIR`` when set -- absolute only, the same rule as the
+    other absolute-only path overrides -- else ``<BundleRoot>/config``. Every
     ``runtime.local.json`` read resolves here, as does a
     ``client_topology.local.json`` that lives outside the bundle, so one
     instance can be pointed at from any checkout or release.

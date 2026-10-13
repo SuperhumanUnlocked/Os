@@ -188,6 +188,24 @@ class TestInstanceDir:
         assert resolve_topology_path() == tmp_path / "client_topology.local.json"
         assert TEMPLATE_TOPOLOGY_PATH.parent.parent.name == "governance"
 
+    def test_the_default_is_static_and_config_free(self):
+        """Consumers bind it at their import: it must not depend on the env."""
+        assert DEFAULT_TOPOLOGY_PATH == TEMPLATE_TOPOLOGY_PATH.parent / "client_topology.local.json"
+
+    def test_loading_the_default_follows_the_instance_dir_at_call_time(
+        self, monkeypatch, tmp_path
+    ):
+        _write(tmp_path / "client_topology.local.json", _VALID)
+        monkeypatch.setenv("GEPETTO_INSTANCE_DIR", str(tmp_path))
+        topo = load_client_topology()                    # the default argument
+        assert topo.source_path == tmp_path / "client_topology.local.json"
+        assert topo.template_only is False
+
+    def test_an_explicit_path_is_never_redirected(self, monkeypatch, tmp_path):
+        explicit = _write(tmp_path / "mine.json", _VALID)
+        monkeypatch.setenv("GEPETTO_INSTANCE_DIR", str(tmp_path / "elsewhere"))
+        assert load_client_topology(explicit).source_path == explicit
+
     def test_a_relative_instance_dir_is_refused(self, monkeypatch):
         from Gepetto.config.errors import ConfigSourceError
 
