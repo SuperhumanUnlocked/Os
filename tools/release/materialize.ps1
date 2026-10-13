@@ -13,26 +13,54 @@
         3   tar.exe -xf <tar> -C releases\<id>\
         4   uv sync --frozen --no-dev --python-preference only-managed
         5   python -m compileall -q Gepetto
-        6   Caddy into the root                  (hook; filled in WO-3-B2)
-        6b  interpreter check                    (hook; filled in WO-3-B2)
+        6   Caddy: <ProdRoot>\tools\cache\caddy-<version>.zip when its
+            zip_sha256 matches (a mismatching cache is discarded), else the
+            lock's url downloaded once and verified -> cache; caddy.exe
+            extracted, verified against exe_sha256, copied to
+            Gepetto\EC\caddy\runtime\caddy.exe
+        6b  the uv-managed interpreter the venv was built on exists, lies
+            under `uv python dir`, and reports the manifest `python`, which is
+            also the release's .python-version pin
         7   release.files.sha256 -> tree_digest; venv_digest; release.json;
             self-check of everything written
-        8   seal                                 (hook; filled in WO-3-B2)
+        8   seal (below)
         9   print the activate command
 
     Every check that can refuse without touching the disk runs before step 1
     creates anything, and those refusals exit 2. Once releases\<id> exists, a
     failure names its step, removes that directory again and exits 1: a
     release directory either carries a complete, self-checked manifest or it
-    does not exist. Nothing outside releases\<id> and one temporary directory
-    is written; ProdRoot and releases\ are created when absent and kept.
+    does not exist. Nothing outside releases\<id>, the Caddy cache and one
+    temporary directory is written; ProdRoot, releases\ and tools\cache\ are
+    created when absent and kept.
 
     The archive is taken with core.autocrlf=false and core.eol=lf so its bytes
     -- and source_digest -- are a function of the commit and .gitattributes
     alone, not of the materializing machine's git configuration.
 
-    tools\release\caddy.lock ({version,url,sha256}) supplies the manifest's
-    caddy block. WO-3-B2 writes that file and installs the binary it names.
+    tools\release\caddy.lock ({version,url,zip_sha256,exe_sha256}) pins the
+    Caddy the release carries; the manifest's caddy block is {version,
+    sha256 = exe_sha256}. `url` is https:// or file:/// (an offline mirror;
+    the tests use it so they never touch the network) -- the hashes, not the
+    transport, are what the release trusts.
+
+    SEAL (step 8, OD1). One inheritable Deny ACE on the release root for the
+    operator principal (the SID of the account running this script) over
+    WriteData/AddFile, AppendData/AddSubdirectory, WriteExtendedAttributes,
+    WriteAttributes, Delete and DeleteSubdirectoriesAndFiles; every file and
+    directory below inherits it. Applied through .NET, not `icacls /deny`:
+    icacls adds SYNCHRONIZE to every deny ACE, which makes the sealed tree
+    unreadable (measured: Python could not open a sealed file), and its plain
+    (W,AD,WD,D) set leaves deletion open wherever the parent directory grants
+    FILE_DELETE_CHILD. Read and execute stay untouched; the owner keeps
+    WRITE_DAC, so no elevation is needed to seal or to unseal. The seal is
+    proven before step 9: creating a file in the sealed root must fail.
+
+    UNSEAL (AP-X-1 cleanup, or before removing a release):
+
+        icacls <ProdRoot>\releases\<id> /remove:d *<operator SID> /t
+
+    The SID and the exact command are printed at step 8.
 
 .PARAMETER Tag
     The git tag to materialize. Lightweight or annotated; a branch or a bare
@@ -49,9 +77,14 @@
     Names the release directory of a rehearsal. Only with -Rehearsal; defaults
     to the tag.
 
+.PARAMETER NoSeal
+    Skips step 8. For tests only, and refused outside -Rehearsal: a release
+    that may be activated is always sealed.
+
 .NOTES
     Exit codes: 0 materialized and self-checked; 1 a step failed and the partial
-    release was removed; 2 refused before anything was created.
+    release was removed (unsealed first when step 8 had begun); 2 refused before
+    anything was created.
 #>
 
 #Requires -Version 7.4
@@ -61,7 +94,8 @@ param(
     [Parameter(Mandatory = $true)][string]$Tag,
     [string]$ProdRoot = 'D:\Gepetto_Prod',
     [switch]$Rehearsal,
-    [string]$ReleaseId = ''
+    [string]$ReleaseId = '',
+    [switch]$NoSeal
 )
 
 Set-StrictMode -Version Latest
@@ -86,6 +120,16 @@ $TREE_EXCLUDED_FILES = @(
     $FILES_NAME
 )
 $VENV_DIGEST_DIRS = @('Lib/site-packages', 'Scripts')
+$CADDY_RELATIVE = 'Gepetto\EC\caddy\runtime\caddy.exe'
+$CADDY_LOCK_KEYS = 'exe_sha256,url,version,zip_sha256'
+# The seal's Deny mask. No SYNCHRONIZE and no READ_CONTROL: denying either
+# makes the tree unreadable. DeleteSubdirectoriesAndFiles is what stops a
+# delete granted through the parent's FILE_DELETE_CHILD.
+$SEAL_RIGHTS = [System.Security.AccessControl.FileSystemRights](
+    'WriteData, AppendData, WriteExtendedAttributes, WriteAttributes, Delete, DeleteSubdirectoriesAndFiles')
+
+$script:SealApplied = $false
+$script:OperatorSid = $null
 
 $script:UTF8 = [System.Text.UTF8Encoding]::new($false)
 
@@ -237,20 +281,155 @@ function Invoke-Git([string[]]$Arguments) {
 }
 
 # --------------------------------------------------------------------------- #
-# Hooks for WO-3-B2 (named now so the step order is fixed in one place)
+# Step 6: Caddy
 # --------------------------------------------------------------------------- #
 
-function Install-ReleaseCaddy([string]$ReleaseDir, $CaddyLock) {
-    # Step 6: WO-3-B2 places the caddy.lock binary at
-    # Gepetto\EC\caddy\runtime\caddy.exe and verifies its sha256.
+function Save-CaddyArchive([string]$Url, [string]$Destination) {
+    <# The one download of step 6. https:// goes over the network; file:/// is
+       an offline mirror (and the tests' stand-in). Either way the caller
+       verifies zip_sha256 before the bytes are trusted or cached. #>
+    $uri = [System.Uri]::new($Url)
+    if ($uri.Scheme -eq 'file') {
+        Copy-Item -LiteralPath $uri.LocalPath -Destination $Destination
+        return
+    }
+    $saved = $ProgressPreference
+    $ProgressPreference = 'SilentlyContinue'
+    try {
+        Invoke-WebRequest -Uri $Url -OutFile $Destination -TimeoutSec 600 | Out-Null
+    } finally {
+        $ProgressPreference = $saved
+    }
 }
 
-function Assert-ReleaseInterpreter([string]$ReleaseDir) {
-    # Step 6b: WO-3-B2 proves the release interpreter.
+function Install-ReleaseCaddy([string]$ReleaseDir, $CaddyLock, [string]$ProdRootDir, [string]$WorkDir) {
+    $cacheDir = Join-Path $ProdRootDir 'tools\cache'
+    [void][System.IO.Directory]::CreateDirectory($cacheDir)
+    $cached = Join-Path $cacheDir "caddy-$($CaddyLock.version).zip"
+
+    $source = $null
+    if (Test-Path -LiteralPath $cached -PathType Leaf) {
+        $actual = Get-Sha256Hex $cached
+        if ($actual -ceq $CaddyLock.zip_sha256) {
+            $source = 'cache hit'
+        } else {
+            Write-Host "[6] discarding the cached $cached (sha256 $actual, expected $($CaddyLock.zip_sha256))"
+            Remove-Item -LiteralPath $cached -Force
+        }
+    }
+    if (-not $source) {
+        # Exactly one download. Staged beside the cache entry and moved in only
+        # once verified, so a bad download is never cached.
+        $staging = "$cached.$PID.download"
+        try {
+            Save-CaddyArchive $CaddyLock.url $staging
+            $actual = Get-Sha256Hex $staging
+            if ($actual -cne $CaddyLock.zip_sha256) {
+                throw "zip_sha256 mismatch for $($CaddyLock.url): got $actual, caddy.lock pins $($CaddyLock.zip_sha256)"
+            }
+            [System.IO.File]::Move($staging, $cached, $true)
+        } finally {
+            Remove-Item -LiteralPath $staging -Force -ErrorAction SilentlyContinue
+        }
+        $source = "downloaded $($CaddyLock.url)"
+    }
+
+    $extracted = Join-Path $WorkDir 'caddy.exe'
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($cached)
+    try {
+        $entries = @($zip.Entries | Where-Object { $_.FullName -ceq 'caddy.exe' })
+        if ($entries.Count -ne 1) { throw "the Caddy archive carries $($entries.Count) root-level caddy.exe entries, expected 1" }
+        [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0], $extracted, $false)
+    } finally {
+        $zip.Dispose()
+    }
+    $actual = Get-Sha256Hex $extracted
+    if ($actual -cne $CaddyLock.exe_sha256) {
+        throw "exe_sha256 mismatch for caddy.exe: got $actual, caddy.lock pins $($CaddyLock.exe_sha256)"
+    }
+    $target = Join-Path $ReleaseDir $CADDY_RELATIVE
+    [void][System.IO.Directory]::CreateDirectory((Split-Path -Parent $target))
+    if (Test-Path -LiteralPath $target) { throw "the archive already carries $CADDY_RELATIVE" }
+    Copy-Item -LiteralPath $extracted -Destination $target
+    if ((Get-Sha256Hex $target) -cne $CaddyLock.exe_sha256) { throw "the copied caddy.exe does not match exe_sha256" }
+    Write-Host "[6] Caddy $($CaddyLock.version) ($source), caddy.exe $($CaddyLock.exe_sha256)"
+}
+
+# --------------------------------------------------------------------------- #
+# Step 6b: the interpreter
+# --------------------------------------------------------------------------- #
+
+function Assert-ReleaseInterpreter([string]$ReleaseDir, [string]$PythonVersion) {
+    <# The venv's base interpreter is the one the manifest names: uv-managed,
+       present, reporting `python`, and equal to the release's own pin. #>
+    $cfg = Join-Path $ReleaseDir '.venv\pyvenv.cfg'
+    if (-not (Test-Path -LiteralPath $cfg -PathType Leaf)) { throw ".venv\pyvenv.cfg is missing" }
+    $homeLine = @(Get-Content -LiteralPath $cfg | Where-Object { $_ -match '^\s*home\s*=' }) | Select-Object -First 1
+    if (-not $homeLine) { throw "pyvenv.cfg names no home interpreter" }
+    $homeDir = [System.IO.Path]::GetFullPath(($homeLine -split '=', 2)[1].Trim())
+    $managedRoot = [System.IO.Path]::GetFullPath(
+        "$(Invoke-Native 'uv python dir' $script:Uv @('python', 'dir') | Select-Object -First 1)".Trim()).TrimEnd('\') + '\'
+    if (-not $homeDir.StartsWith($managedRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "the venv's interpreter $homeDir is not uv-managed (not under $managedRoot)"
+    }
+    $base = Join-Path $homeDir 'python.exe'
+    if (-not (Test-Path -LiteralPath $base -PathType Leaf)) { throw "the managed interpreter is missing: $base" }
+    $reported = "$(Invoke-Native 'python --version' $base @('--version') | Select-Object -First 1)".Trim()
+    if ($reported -cne "Python $PythonVersion") {
+        throw "the managed interpreter $base reports '$reported', the manifest names $PythonVersion"
+    }
+    $pinFile = Join-Path $ReleaseDir '.python-version'
+    $pin = if (Test-Path -LiteralPath $pinFile) {
+        @(Get-Content -LiteralPath $pinFile | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') }) |
+            Select-Object -First 1
+    }
+    if ("$pin" -cne $PythonVersion) {
+        throw "the release pins Python '$pin' in .python-version but its interpreter is $PythonVersion; a release names one exact interpreter"
+    }
+    Write-Host "[6b] interpreter $base reports Python $PythonVersion (uv-managed, matches .python-version)"
+}
+
+# --------------------------------------------------------------------------- #
+# Step 8: the seal
+# --------------------------------------------------------------------------- #
+
+function Get-UnsealCommand([string]$ReleaseDir) {
+    return "icacls `"$ReleaseDir`" /remove:d *$($script:OperatorSid) /t"
 }
 
 function Protect-ReleaseRoot([string]$ReleaseDir) {
-    # Step 8: WO-3-B2 seals the release root.
+    $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+    $script:OperatorSid = $sid.Value
+    $rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
+        $sid, $SEAL_RIGHTS,
+        [System.Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit',
+        [System.Security.AccessControl.PropagationFlags]::None,
+        [System.Security.AccessControl.AccessControlType]::Deny)
+    $root = [System.IO.DirectoryInfo]::new($ReleaseDir)
+    $acl = [System.IO.FileSystemAclExtensions]::GetAccessControl($root)
+    $acl.AddAccessRule($rule)
+    $script:SealApplied = $true   # from here on, cleanup must unseal first
+    [System.IO.FileSystemAclExtensions]::SetAccessControl($root, $acl)
+
+    # Proof, not assumption: a sealed root refuses a new file and an append.
+    $probe = Join-Path $ReleaseDir '.seal-probe'
+    try {
+        [System.IO.File]::WriteAllText($probe, 'x')
+        Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+        throw 'the seal did not hold: a new file could be created in the release root'
+    } catch [System.UnauthorizedAccessException] { }
+    try {
+        [System.IO.File]::AppendAllText((Join-Path $ReleaseDir $MANIFEST_NAME), '')
+        throw "the seal did not hold: $MANIFEST_NAME could be opened for append"
+    } catch [System.UnauthorizedAccessException] { }
+    $principal = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+    Write-Host "[8] sealed for $principal ($($sid.Value)); unseal: $(Get-UnsealCommand $ReleaseDir)"
+}
+
+function Unprotect-ReleaseRoot([string]$ReleaseDir) {
+    if (-not $script:OperatorSid) { return }
+    $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+    & $icacls $ReleaseDir /remove:d "*$($script:OperatorSid)" /t /c /q | Out-Null
 }
 
 # --------------------------------------------------------------------------- #
@@ -268,12 +447,16 @@ function Read-CaddyLock([string]$Path) {
     }
     if ($lock -isnot [System.Collections.IDictionary]) { Stop-Refused "caddy.lock is not a JSON object: $Path" }
     $keys = @($lock.Keys | Sort-Object)
-    if (($keys -join ',') -ne 'sha256,url,version') {
-        Stop-Refused "caddy.lock must hold exactly {version,url,sha256}, found {$($keys -join ',')}"
+    if (($keys -join ',') -cne $CADDY_LOCK_KEYS) {
+        Stop-Refused "caddy.lock must hold exactly {$CADDY_LOCK_KEYS}, found {$($keys -join ',')}"
     }
-    if ($lock.version -isnot [string] -or -not $lock.version.Trim()) { Stop-Refused 'caddy.lock version must be a non-empty string' }
-    if ($lock.url -isnot [string] -or -not $lock.url.StartsWith('https://')) { Stop-Refused 'caddy.lock url must be an https URL' }
-    if ($lock.sha256 -isnot [string] -or $lock.sha256 -cnotmatch $HEX64) { Stop-Refused 'caddy.lock sha256 must be 64 lowercase hex' }
+    if ($lock.version -isnot [string] -or $lock.version -notmatch $SAFE_NAME) { Stop-Refused 'caddy.lock version must be a non-empty version string' }
+    if ($lock.url -isnot [string] -or -not ($lock.url.StartsWith('https://') -or $lock.url.StartsWith('file:///'))) {
+        Stop-Refused 'caddy.lock url must be an https:// or file:/// URL'
+    }
+    foreach ($key in @('zip_sha256', 'exe_sha256')) {
+        if ($lock[$key] -isnot [string] -or $lock[$key] -cnotmatch $HEX64) { Stop-Refused "caddy.lock $key must be 64 lowercase hex" }
+    }
     return $lock
 }
 
@@ -301,6 +484,7 @@ try {
         Stop-Refused "a rehearsal needs a non-default -ProdRoot (refusing $DEFAULT_PROD_ROOT)"
     }
     if ($ReleaseId -and -not $Rehearsal) { Stop-Refused '-ReleaseId names a rehearsal release; it needs -Rehearsal' }
+    if ($NoSeal -and -not $Rehearsal) { Stop-Refused '-NoSeal is for tests only and needs -Rehearsal; a release that may be activated is always sealed' }
     $id = if ($ReleaseId) { $ReleaseId } else { $Tag }
     if ($id -notmatch $SAFE_NAME) { Stop-Refused "release id '$id' is not a safe release name ($SAFE_NAME)" }
 
@@ -398,11 +582,13 @@ try {
     Invoke-Native 'compileall' $python @('-I', '-m', 'compileall', '-q', 'Gepetto') $releaseDir | Out-Null
     Write-Host '[5] compiled Gepetto'
 
-    # -- steps 6 / 6b: hooks (WO-3-B2) ---------------------------------------
+    # -- step 6: Caddy ---------------------------------------------------------
     $script:CurrentStep = '6 (caddy)'
-    Install-ReleaseCaddy $releaseDir $caddyLock
+    Install-ReleaseCaddy $releaseDir $caddyLock $prodFull $workDir
+
+    # -- step 6b: interpreter -------------------------------------------------
     $script:CurrentStep = '6b (interpreter check)'
-    Assert-ReleaseInterpreter $releaseDir
+    Assert-ReleaseInterpreter $releaseDir $pythonVersion
 
     # -- step 7: inventory, digests, manifest, self-check ----------------------
     $script:CurrentStep = '7 (inventory and manifest)'
@@ -423,7 +609,7 @@ try {
         python               = $pythonVersion
         uv_version           = $uvVersion
         materializer_version = $materializerVersion
-        caddy                = [ordered]@{ version = $caddyLock.version; sha256 = $caddyLock.sha256 }
+        caddy                = [ordered]@{ version = $caddyLock.version; sha256 = $caddyLock.exe_sha256 }
         venv_digest          = $venvDigest
         rehearsal            = [bool]$Rehearsal
         materialized_at      = [DateTime]::UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [System.Globalization.CultureInfo]::InvariantCulture)
@@ -453,15 +639,20 @@ try {
     if ((@($fresh) -join "`n") -cne ($listed -join "`n")) { throw "$FILES_NAME does not list exactly the release tree" }
     if (('sha256:' + (Get-Sha256Hex $filesPath)) -cne $treeDigest) { throw 'tree_digest does not recompute' }
     if (('sha256:' + (Get-TextSha256Hex (Get-VenvListing $releaseDir))) -cne $venvDigest) { throw 'venv_digest does not recompute' }
+    if ((Get-Sha256Hex (Join-Path $releaseDir $CADDY_RELATIVE)) -cne $caddyLock.exe_sha256) { throw 'caddy.exe does not match exe_sha256' }
     $reread = Get-Content -LiteralPath $manifestPath -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable
     foreach ($key in @('tree_digest', 'venv_digest', 'commit', 'source_digest', 'lock_digest')) {
         if ($reread[$key] -cne $manifest[$key]) { throw "release.json $key does not read back" }
     }
     Write-Host "[7] $($listed.Count) files, tree $treeDigest, venv $venvDigest; self-check passed"
 
-    # -- step 8: hook (WO-3-B2) ----------------------------------------------
+    # -- step 8: seal ----------------------------------------------------------
     $script:CurrentStep = '8 (seal)'
-    Protect-ReleaseRoot $releaseDir
+    if ($NoSeal) {
+        Write-Host '[8] NOT sealed (-NoSeal, rehearsal only)'
+    } else {
+        Protect-ReleaseRoot $releaseDir
+    }
 
     # -- step 9 ----------------------------------------------------------------
     $script:CurrentStep = '9 (report)'
@@ -478,6 +669,7 @@ try {
     [Console]::Error.WriteLine("materialize: FAILED at step $($script:CurrentStep): $($_.Exception.Message)")
     if ($created -and $releaseDir -and (Test-Path -LiteralPath $releaseDir)) {
         try {
+            if ($script:SealApplied) { Unprotect-ReleaseRoot $releaseDir }
             Remove-Item -LiteralPath $releaseDir -Recurse -Force
             [Console]::Error.WriteLine("materialize: removed the partial release $releaseDir")
         } catch {

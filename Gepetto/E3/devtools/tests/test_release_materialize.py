@@ -1,10 +1,16 @@
 """`tools/release/materialize.ps1` -- a git tag becomes a self-verifying release root.
 
-BL-162 AP-3 WO-3-B1. Every case drives the real script under PowerShell 7 against
-a scratch repository built in `tmp_path` (a copy of the script, a fixture
+BL-162 AP-3 WO-3-B1/B2. Every case drives the real script under PowerShell 7
+against a scratch repository built in `tmp_path` (a copy of the script, a fixture
 `caddy.lock`, a dependency-free uv project, a lightweight tag) and a scratch
 ProdRoot beside it. Nothing here reads or writes the operator's `D:\\Gepetto_Prod`;
 the default-ProdRoot refusal asserts that the directory is still absent after it.
+
+Nothing here touches the network either: the fixture lock's `url` is a
+`file:///` URI to a ZIP built below, so the script's one download is a local
+copy, and a case that must prove "no download happened" points the URL at a
+file that does not exist. Sealed releases are unsealed after every case with
+the documented `icacls ... /remove:d` command, so pytest can clean its tree.
 
 The oracle is independent of the script: the tree and venv listings are rebuilt
 here in Python from the rules of concept v1.4 section 3.2 step 7 and compared
@@ -14,11 +20,13 @@ byte for byte, and the manifest is judged by the WO-2-C reader itself.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import re
 import shutil
 import subprocess
+import zipfile
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -38,11 +46,22 @@ _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 EXIT_OK, EXIT_FAILED, EXIT_REFUSED = 0, 1, 2
 TAG = "v1.0.0"
-FIXTURE_CADDY = {
-    "version": "2.11.4",
-    "url": "https://example.invalid/caddy_2.11.4_windows_amd64.zip",
-    "sha256": "5" * 64,
-}
+CADDY_VERSION = "2.11.4"
+
+
+def _fixture_zip() -> tuple[bytes, bytes]:
+    """A stand-in for the upstream archive: same layout, deterministic bytes."""
+    exe = b"MZ fixture caddy " + CADDY_VERSION.encode() + b"\n"
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in (("LICENSE", b"license\n"), ("README.md", b"readme\n"), ("caddy.exe", exe)):
+            archive.writestr(zipfile.ZipInfo(name, date_time=(2026, 6, 2, 22, 32, 0)), data)
+    return buffer.getvalue(), exe
+
+
+FIXTURE_ZIP, FIXTURE_EXE = _fixture_zip()
+ZIP_SHA = hashlib.sha256(FIXTURE_ZIP).hexdigest()
+EXE_SHA = hashlib.sha256(FIXTURE_EXE).hexdigest()
 MANIFEST_KEYS = {
     "schema_version", "tag", "commit", "source_digest", "tree_digest", "lock_digest",
     "python", "uv_version", "materializer_version", "caddy", "venv_digest",
@@ -103,13 +122,27 @@ def _commit(repo: Path, message: str, tag: str | None = None) -> None:
         _git(repo, "tag", tag)  # lightweight
 
 
-def build_repo(base: Path, *, caddy_lock: bool = True) -> Path:
-    """A minimal repository the materializer can turn into a release."""
+def mirror_zip(base: Path) -> Path:
+    """The fixture archive where the lock's file:/// URL points."""
+    path = base / "mirror" / f"caddy_{CADDY_VERSION}_windows_amd64.zip"
+    _write(path, FIXTURE_ZIP)
+    return path
+
+
+def build_repo(
+    base: Path, *, caddy_lock: bool = True, lock: dict | None = None,
+    python_pin: bytes | None = None,
+) -> Path:
+    """A minimal repository the materializer can turn into a release.
+
+    `lock` overrides fields of the fixture caddy.lock; `python_pin` replaces the
+    `.python-version` copied from this repository.
+    """
     repo = base / "repo"
     repo.mkdir(parents=True)
     _git(repo, "init", "-q", "-b", "master")
     _write(repo / ".gitattributes", (REPO_ROOT / ".gitattributes").read_bytes())
-    _write(repo / ".python-version", (REPO_ROOT / ".python-version").read_bytes())
+    _write(repo / ".python-version", python_pin or (REPO_ROOT / ".python-version").read_bytes())
     _write(repo / "pyproject.toml", _PYPROJECT)
     _write(repo / "Gepetto" / "__init__.py", "")
     _write(repo / "Gepetto" / "core.py", "VALUE = 1\n")
@@ -117,7 +150,12 @@ def build_repo(base: Path, *, caddy_lock: bool = True) -> Path:
     _write(repo / "docs" / "with space.txt", "a path with a space\n")
     _write(repo / "tools" / "release" / "materialize.ps1", SCRIPT.read_bytes())
     if caddy_lock:
-        _write(repo / "tools" / "release" / "caddy.lock", json.dumps(FIXTURE_CADDY, indent=2) + "\n")
+        fields = {
+            "version": CADDY_VERSION, "url": mirror_zip(base).as_uri(),
+            "zip_sha256": ZIP_SHA, "exe_sha256": EXE_SHA,
+        }
+        fields.update(lock or {})
+        _write(repo / "tools" / "release" / "caddy.lock", json.dumps(fields, indent=2) + "\n")
     subprocess.run(
         [_UV, "lock", "--offline", "--project", str(repo)], cwd=repo, env=_child_env(base),
         capture_output=True, text=True, check=True, creationflags=_NO_WINDOW,
@@ -134,6 +172,29 @@ def materialize(repo: Path, temp: Path, *args: str) -> subprocess.CompletedProce
         capture_output=True, text=True, env=_child_env(temp), timeout=600,
         creationflags=_NO_WINDOW,
     )
+
+
+def operator_sid() -> str:
+    """The SID the script seals for: the account running these tests."""
+    out = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True,
+                         text=True, check=True, creationflags=_NO_WINDOW).stdout
+    return out.strip().rsplit(",", 1)[-1].strip('"')
+
+
+def unseal(release: Path) -> subprocess.CompletedProcess:
+    """The documented unseal (materialize.ps1 header), verbatim."""
+    return subprocess.run(
+        ["icacls", str(release), "/remove:d", f"*{operator_sid()}", "/t", "/c", "/q"],
+        capture_output=True, text=True, creationflags=_NO_WINDOW,
+    )
+
+
+@pytest.fixture(autouse=True)
+def _unseal_scratch_releases(tmp_path):
+    """Every release a case left sealed is unsealed, or pytest cannot remove it."""
+    yield
+    for release in tmp_path.glob("prod/releases/*"):
+        unseal(release)
 
 
 def _sha(path: Path) -> str:
@@ -193,7 +254,8 @@ def released(tmp_path_factory) -> Materialized:
     prod, temp = base / "prod", base / "temp"
     result = materialize(repo, temp, "-Tag", TAG, "-ProdRoot", str(prod))
     assert result.returncode == EXIT_OK, result.stdout + result.stderr
-    return Materialized(repo, prod, temp, prod / "releases" / TAG, result)
+    yield Materialized(repo, prod, temp, prod / "releases" / TAG, result)
+    unseal(prod / "releases" / TAG)
 
 
 # --------------------------------------------------------------------------- #
@@ -223,7 +285,7 @@ class TestHappyPath:
         assert doc["schema_version"] == 1 and doc["rehearsal"] is False
         assert re.fullmatch(r"[0-9a-f]{40}", doc["commit"])
         assert doc["materializer_version"] == _git(released.repo, "rev-parse", "HEAD:tools/release")
-        assert doc["caddy"] == {"version": FIXTURE_CADDY["version"], "sha256": FIXTURE_CADDY["sha256"]}
+        assert doc["caddy"] == {"version": CADDY_VERSION, "sha256": EXE_SHA}
         assert doc["lock_digest"] == "sha256:" + _sha(released.repo / "uv.lock")
         assert doc["python"] == (REPO_ROOT / ".python-version").read_text(encoding="utf-8").strip()
         uv_line = subprocess.run([_UV, "--version"], capture_output=True, text=True, check=True).stdout
@@ -259,6 +321,78 @@ class TestHappyPath:
         assert not (prod / "releases" / TAG).exists()
         ident = sr.release_identity(root=prod / "releases" / "r1")
         assert ident.rehearsal is True and ident.tag == TAG
+
+    # -- step 6: Caddy ---------------------------------------------------------
+
+    def test_caddy_is_the_locked_binary_downloaded_once_and_cached(self, released):
+        caddy = released.release / "Gepetto" / "EC" / "caddy" / "runtime" / "caddy.exe"
+        assert caddy.read_bytes() == FIXTURE_EXE
+        assert (released.prod / "tools" / "cache" / f"caddy-{CADDY_VERSION}.zip").read_bytes() == FIXTURE_ZIP
+        assert f"[6] Caddy {CADDY_VERSION} (downloaded file:///" in released.result.stdout
+        assert not list((released.prod / "tools" / "cache").glob("*.download"))
+
+    def test_a_cache_hit_skips_the_download(self, tmp_path):
+        """The URL names a file that does not exist: any download would fail."""
+        repo = build_repo(tmp_path, lock={"url": (tmp_path / "nowhere" / "caddy.zip").as_uri()})
+        prod = tmp_path / "prod"
+        _write(prod / "tools" / "cache" / f"caddy-{CADDY_VERSION}.zip", FIXTURE_ZIP)
+        result = materialize(repo, tmp_path / "temp", "-Tag", TAG, "-ProdRoot", str(prod),
+                             "-Rehearsal", "-ReleaseId", "r-cache", "-NoSeal")
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        assert f"[6] Caddy {CADDY_VERSION} (cache hit)" in result.stdout
+        assert (prod / "releases" / "r-cache" / "Gepetto" / "EC" / "caddy" / "runtime" / "caddy.exe").read_bytes() == FIXTURE_EXE
+
+    def test_a_corrupt_cache_is_discarded_and_replaced_by_one_download(self, tmp_path):
+        repo = build_repo(tmp_path)
+        prod = tmp_path / "prod"
+        cached = prod / "tools" / "cache" / f"caddy-{CADDY_VERSION}.zip"
+        _write(cached, b"not the archive")
+        result = materialize(repo, tmp_path / "temp", "-Tag", TAG, "-ProdRoot", str(prod),
+                             "-Rehearsal", "-ReleaseId", "r-corrupt", "-NoSeal")
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        assert "[6] discarding the cached" in result.stdout
+        assert "(downloaded file:///" in result.stdout
+        assert cached.read_bytes() == FIXTURE_ZIP
+
+    # -- step 6b: interpreter --------------------------------------------------
+
+    def test_the_managed_interpreter_is_proven(self, released):
+        version = released.manifest["python"]
+        assert f"reports Python {version} (uv-managed, matches .python-version)" in released.result.stdout
+
+    # -- step 8: seal ------------------------------------------------------------
+
+    def test_the_sealed_release_refuses_writes_and_still_runs(self, released):
+        release = released.release
+        with pytest.raises(PermissionError):
+            (release / "Gepetto" / "core.py").write_bytes(b"VALUE = 2\n")
+        with pytest.raises(PermissionError), (release / "release.json").open("ab"):
+            pass
+        with pytest.raises(PermissionError):
+            (release / "Gepetto" / "new.py").write_bytes(b"")
+        with pytest.raises(PermissionError):
+            (release / "docs" / "with space.txt").unlink()
+        with pytest.raises(PermissionError):
+            (release / "Gepetto" / "newdir").mkdir()
+        assert (release / "Gepetto" / "core.py").read_bytes() == b"VALUE = 1\n"
+        ran = subprocess.run(
+            [str(release / ".venv" / "Scripts" / "python.exe"), "-c", "import Gepetto.core as c; print(c.VALUE)"],
+            cwd=release, capture_output=True, text=True, creationflags=_NO_WINDOW,
+        )
+        assert ran.returncode == 0 and ran.stdout.strip() == "1", ran.stderr
+        assert f"; unseal: icacls \"{release}\" /remove:d *{operator_sid()} /t" in released.result.stdout
+
+    def test_the_documented_unseal_restores_writes(self, tmp_path):
+        repo = build_repo(tmp_path)
+        prod = tmp_path / "prod"
+        result = materialize(repo, tmp_path / "temp", "-Tag", TAG, "-ProdRoot", str(prod))
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        target = prod / "releases" / TAG / "Gepetto" / "core.py"
+        with pytest.raises(PermissionError):
+            target.write_bytes(b"VALUE = 2\n")
+        assert unseal(prod / "releases" / TAG).returncode == 0
+        target.write_bytes(b"VALUE = 2\n")
+        assert target.read_bytes() == b"VALUE = 2\n"
 
 
 # --------------------------------------------------------------------------- #
@@ -345,6 +479,24 @@ class TestRefusals:
         assert "tools/release has uncommitted changes" in result.stderr
         assert not (tmp_path / "prod").exists()
 
+    def test_no_seal_outside_a_rehearsal_is_refused(self, released, tmp_path):
+        result = materialize(released.repo, released.temp, "-Tag", TAG,
+                             "-ProdRoot", str(tmp_path / "prod"), "-NoSeal")
+        assert result.returncode == EXIT_REFUSED
+        assert "-NoSeal is for tests only and needs -Rehearsal" in result.stderr
+        assert not (tmp_path / "prod").exists()
+
+    def test_a_caddy_lock_without_both_hashes_is_refused(self, tmp_path):
+        """The B1 shape {version,url,sha256} names no archive digest."""
+        repo = build_repo(tmp_path, caddy_lock=False)
+        _write(repo / "tools" / "release" / "caddy.lock",
+               json.dumps({"version": CADDY_VERSION, "url": "https://example.invalid/c.zip", "sha256": EXE_SHA}))
+        _commit(repo, "old lock shape")
+        result = materialize(repo, tmp_path / "temp", "-Tag", TAG, "-ProdRoot", str(tmp_path / "prod"))
+        assert result.returncode == EXIT_REFUSED
+        assert "caddy.lock must hold exactly {exe_sha256,url,version,zip_sha256}" in result.stderr
+        assert not (tmp_path / "prod").exists()
+
 
 # --------------------------------------------------------------------------- #
 # A failed step removes the partial release
@@ -368,3 +520,41 @@ class TestAbortCleansUp:
         assert (prod / "releases").is_dir()
         assert not (prod / "releases" / "v-broken").exists()
         assert not list(temp.glob("gepetto-materialize-*"))
+
+    @pytest.mark.parametrize("corrupt_cache", [False, True], ids=["no-cache", "corrupt-cache"])
+    def test_a_zip_hash_mismatch_aborts_and_caches_nothing(self, tmp_path, corrupt_cache):
+        """With a corrupt cache the script discards it and downloads exactly once
+        more; that download mismatching too is the end, not a retry loop."""
+        repo = build_repo(tmp_path, lock={"zip_sha256": "0" * 64})
+        prod = tmp_path / "prod"
+        cached = prod / "tools" / "cache" / f"caddy-{CADDY_VERSION}.zip"
+        if corrupt_cache:
+            _write(cached, b"not the archive")
+        result = materialize(repo, tmp_path / "temp", "-Tag", TAG, "-ProdRoot", str(prod))
+        assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
+        assert "FAILED at step 6 (caddy): zip_sha256 mismatch" in result.stderr
+        assert result.stdout.count("[6] discarding the cached") == (1 if corrupt_cache else 0)
+        assert "removed the partial release" in result.stderr
+        assert not (prod / "releases" / TAG).exists()
+        assert not cached.exists()
+        assert not list(cached.parent.glob("*.download"))
+
+    def test_an_exe_hash_mismatch_aborts(self, tmp_path):
+        repo = build_repo(tmp_path, lock={"exe_sha256": "0" * 64})
+        prod = tmp_path / "prod"
+        result = materialize(repo, tmp_path / "temp", "-Tag", TAG, "-ProdRoot", str(prod))
+        assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
+        assert "FAILED at step 6 (caddy): exe_sha256 mismatch" in result.stderr
+        assert not (prod / "releases" / TAG).exists()
+        # The archive itself verified, so it stays cached for the next attempt.
+        assert (prod / "tools" / "cache" / f"caddy-{CADDY_VERSION}.zip").read_bytes() == FIXTURE_ZIP
+
+    def test_an_interpreter_that_is_not_the_pin_aborts(self, tmp_path):
+        """`3.14` lets uv pick any 3.14.x; a release names one exact interpreter."""
+        repo = build_repo(tmp_path, python_pin=b"3.14\n")
+        prod = tmp_path / "prod"
+        result = materialize(repo, tmp_path / "temp", "-Tag", TAG, "-ProdRoot", str(prod))
+        assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
+        assert "FAILED at step 6b (interpreter check)" in result.stderr
+        assert "pins Python '3.14'" in result.stderr
+        assert not (prod / "releases" / TAG).exists()
