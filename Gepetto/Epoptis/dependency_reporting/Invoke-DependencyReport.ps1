@@ -27,7 +27,8 @@
 .PARAMETER (none)
     Every argument is forwarded verbatim to the reporter module. Run with --help to
     see the reporter's own parameter surface (--manifest, --repo-root,
-    --reports-dir, --print-md).
+    --reports-dir, --cache-dir, --print-md). -ReportsDir <dir> and -CacheDir <dir>
+    are accepted as PowerShell-style spellings of --reports-dir / --cache-dir.
 
     --repo-root retargets WHAT IS OBSERVED. It never retargets which interpreter
     runs: the interpreter is always this worktree's canonical .venv. That split is
@@ -63,6 +64,15 @@ $ErrorActionPreference = 'Stop'
 # param() every token lands in $args verbatim, which is exactly the pass-through
 # this launcher promises.
 $reportArgs = @($args)
+
+# -CacheDir / -ReportsDir (BL-162): the productive invocation passes the output
+# dirs explicitly. Rewritten to the reporter's --cache-dir / --reports-dir here,
+# token by token, so the verbatim pass-through above stays intact; without them
+# nothing changes and the reporter keeps its module-local defaults.
+$flagAliases = @{ '-CacheDir' = '--cache-dir'; '-ReportsDir' = '--reports-dir' }
+$reportArgs = @(foreach ($token in $reportArgs) {
+    if ($token -is [string] -and $flagAliases.ContainsKey($token)) { $flagAliases[$token] } else { $token }
+})
 
 # Gepetto\Epoptis\dependency_reporting -> Gepetto\Epoptis -> Gepetto -> repo root
 $repoRoot = (Get-Item $PSScriptRoot).Parent.Parent.Parent.FullName

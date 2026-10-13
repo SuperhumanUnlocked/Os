@@ -10768,7 +10768,6 @@
     "Gepetto/EC/registry/tests/conftest.py",
     "Gepetto/EC/router/tests/_inventory_seam.py",
     "Gepetto/Epoptis/dependency_reporting/live_tests/conftest.py",
-    "Gepetto/Epoptis/dependency_reporting/tests/conftest.py",
     "Gepetto/Epoptis/dependency_reporting/tests/host_observation_cache.py",
     "Gepetto/M2/tests/conftest.py"
    ],
@@ -11367,7 +11366,6 @@
     "Gepetto/EC/registry/consistency_scan.py",
     "Gepetto/EC/registry/store.py",
     "Gepetto/EC/router/service.py",
-    "Gepetto/Epoptis/dependency_reporting/report.py",
     "Gepetto/M2/caller_gate.py",
     "Gepetto/M2/flow/stores/sqlite_pending_store.py",
     "Gepetto/M2/flow/stores/sqlite_result_store.py",
@@ -11400,8 +11398,7 @@
     "Gepetto/EC/file_service/tests/conftest.py",
     "Gepetto/EC/registry/test_support.py",
     "Gepetto/EC/registry/tests/_reconcile_probe.py",
-    "Gepetto/EC/registry/tests/conftest.py",
-    "Gepetto/Epoptis/dependency_reporting/tests/conftest.py"
+    "Gepetto/EC/registry/tests/conftest.py"
    ],
    "tests": [
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
@@ -11798,14 +11795,12 @@
     "Gepetto/EC/device_agents/deploy/single_flight.py",
     "Gepetto/EC/profiles/reconcile.py",
     "Gepetto/EC/registry/store.py",
-    "Gepetto/Epoptis/dependency_reporting/report.py",
     "Gepetto/persistence/db_registry.py"
    ],
    "providers": [
     "Gepetto/EC/file_service/tests/conftest.py",
     "Gepetto/EC/registry/tests/_reconcile_probe.py",
-    "Gepetto/EC/registry/tests/conftest.py",
-    "Gepetto/Epoptis/dependency_reporting/tests/conftest.py"
+    "Gepetto/EC/registry/tests/conftest.py"
    ],
    "tests": [
     "Gepetto/E3/assessment/tests/test_assessment_db.py",

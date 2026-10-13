@@ -61,7 +61,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import MANIFEST_FILENAME, REPORTS_DIRNAME
+from . import CACHE_DIRNAME, MANIFEST_FILENAME, REPORTS_DIRNAME
 from .adapters import (
     OBSERVATION_STATUSES,
     STATUS_MANAGER_FAILED,
@@ -92,17 +92,11 @@ from .worlds import UvWorldObserver
 
 MODULE_DIR = Path(__file__).resolve().parent
 
-# Output defaults live on the state root (BL-162): `<state root>/epoptis/cache`
-# and `/reports`, never inside the checkout Epoptis observes. An explicit
-# `cache_dir` / `--reports-dir` bypasses this and reads no config at all.
-_STATE_CACHE_DIRNAME = "cache"
-
-
-def default_output_dir(name: str, *, bundle_root: Path | None = None) -> Path:
-    """``epoptis_dir()/<name>`` -- the state-root default for an Epoptis output."""
-    from Gepetto.persistence.state_root import epoptis_dir
-
-    return epoptis_dir(bundle_root=bundle_root) / name
+# Output defaults are module-local (`.upstream_cache/`, `reports/`, both
+# gitignored): Epoptis observes the checkout it runs from and imports neither
+# persistence nor config (BL-162 PL ruling b). A productive invocation passes
+# `--cache-dir` / `--reports-dir` explicitly (Invoke-DependencyReport.ps1
+# `-CacheDir` / `-ReportsDir`).
 
 # Surfaces this report deliberately does not cover, with the ruling that
 # excluded them. Recorded in every report so a reader never has to guess
@@ -280,9 +274,7 @@ def generate_report(
     package_caps = manifest.comparison_caps(PEP440)
 
     roots = default_roots(root)
-    cache = ResponseCache(
-        Path(cache_dir) if cache_dir else default_output_dir(_STATE_CACHE_DIRNAME)
-    )
+    cache = ResponseCache(Path(cache_dir) if cache_dir else MODULE_DIR / CACHE_DIRNAME)
     adapters = adapters or AdapterSet.build(cache)
     observer = world_observer if world_observer is not None else UvWorldObserver()
 
@@ -561,6 +553,10 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument("--reports-dir", default=None, help="Output directory (default: module reports/).")
+    parser.add_argument(
+        "--cache-dir", default=None,
+        help="Upstream response cache directory (default: module .upstream_cache/).",
+    )
     parser.add_argument("--print-md", action="store_true", help="Print the rendered markdown to stdout.")
     parser.add_argument(
         "--verify-anchors",
@@ -582,6 +578,7 @@ def main(argv: list[str] | None = None) -> int:
         report = generate_report(
             manifest_path=Path(args.manifest) if args.manifest else None,
             repo_root=Path(args.repo_root) if args.repo_root else None,
+            cache_dir=Path(args.cache_dir) if args.cache_dir else None,
         )
     except ManifestError as exc:
         print(f"MANIFEST REJECTED: {exc}", file=sys.stderr)
@@ -592,9 +589,7 @@ def main(argv: list[str] | None = None) -> int:
         print("No report was written. The reporter would have published a blank it could not explain.", file=sys.stderr)
         return 3
 
-    reports_dir = (
-        Path(args.reports_dir) if args.reports_dir else default_output_dir(REPORTS_DIRNAME)
-    )
+    reports_dir = Path(args.reports_dir) if args.reports_dir else MODULE_DIR / REPORTS_DIRNAME
     written = write_report(report, reports_dir)
 
     run = report["run"]
