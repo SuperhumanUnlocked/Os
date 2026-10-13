@@ -651,6 +651,9 @@ class TestObservationScopeIsDeclaredAndPaired:
             "dev.quality_engine_tests",
             # BL-147 AP-4 WO-4-C: regenerates the consumer map from `git ls-files`.
             "dev.consumer_map_parity",
+            # BL-162 AP-3 WO-3-B1: rebuilds the release tree and venv listings
+            # of its scratch release with `rglob`.
+            "dev.release_tooling",
         } - {"dev.session_write_boundary"}
 
     def test_a_bounded_claim_outside_devinfra_is_refused_at_construction(self, catalog):

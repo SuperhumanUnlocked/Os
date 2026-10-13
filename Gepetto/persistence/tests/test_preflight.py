@@ -411,7 +411,7 @@ def _code_root_with_manifest(tmp_path: Path, monkeypatch, text: str) -> Path:
 
 def _valid_manifest() -> str:
     return json.dumps({
-        "schema_version": 1, "tag": "v-test", "commit": "c0ffee",
+        "schema_version": 1, "tag": "v-test", "commit": "c0ffee" + "0" * 34,
         "source_digest": "sha256:" + "a" * 64,
         "tree_digest": "sha256:" + "b" * 64,
         "lock_digest": "sha256:" + "c" * 64,
@@ -444,7 +444,7 @@ class TestReleaseStop:
         assert cmd_preflight(_ns(dry_run=True), specs) == 0
         out = capsys.readouterr().out
         assert (
-            f"{RELEASE_OK_MARKER} tag=v-test | commit=c0ffee | rehearsal=False "
+            f"{RELEASE_OK_MARKER} tag=v-test | commit={'c0ffee' + '0' * 34} | rehearsal=False "
             f"| root={root.resolve()}"
         ) in out
 

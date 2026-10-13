@@ -132,6 +132,7 @@ EXPECTED_IDS = (
     "dev.worktree_mode_observation",
     "dev.dev_binary_channel",
     "dev.consumer_map_parity",
+    "dev.release_tooling",
 )
 
 
@@ -233,7 +234,9 @@ class TestDevInfraFamilies:
         # Twenty-two since BL-147 AP-3: `dev.quality_engine_surface` split into
         # five module-aligned Families. Twenty-three since BL-147 AP-4 WO-4-C:
         # `dev.consumer_map_parity` pins the generated consumer map (PL R3).
-        assert len(DEV_INFRA_FAMILY_IDS) == len(set(DEV_INFRA_FAMILY_IDS)) == 23
+        # Twenty-four since BL-162 AP-3 WO-3-B1: `dev.release_tooling` claims
+        # `tools/release/**`, the materializer of release roots.
+        assert len(DEV_INFRA_FAMILY_IDS) == len(set(DEV_INFRA_FAMILY_IDS)) == 24
         assert all(catalog.family(family_id).owner == "E3" for family_id in EXPECTED_IDS)
         assert_catalog_owners(catalog)
 

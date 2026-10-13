@@ -3218,6 +3218,11 @@
    "providers": [],
    "tests": []
   },
+  "Gepetto/E3/devtools/tests/test_release_materialize.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
   "Gepetto/E3/quality/__init__.py": {
    "production": [
     "Gepetto/E3/quality/catalog.py",
@@ -10834,6 +10839,7 @@
     "Gepetto/E3/devtools/tests/test_lane_exec.py",
     "Gepetto/E3/devtools/tests/test_ownership_ratchet.py",
     "Gepetto/E3/devtools/tests/test_provenance.py",
+    "Gepetto/E3/devtools/tests/test_release_materialize.py",
     "Gepetto/E3/quality/tests/test_bootstrap_catalog.py",
     "Gepetto/E3/quality/tests/test_capability_catalog.py",
     "Gepetto/E3/quality/tests/test_catalog_map.py",
@@ -11412,6 +11418,7 @@
    ],
    "tests": [
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
+    "Gepetto/E3/devtools/tests/test_release_materialize.py",
     "Gepetto/EC/bootstrap/tests/test_campaign_reconcile.py",
     "Gepetto/EC/bootstrap/tests/test_release_stop.py",
     "Gepetto/EC/bootstrap/tests/test_spawn.py",
@@ -11818,6 +11825,7 @@
    ],
    "tests": [
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
+    "Gepetto/E3/devtools/tests/test_release_materialize.py",
     "Gepetto/EC/device_agents/tests/test_binding.py",
     "Gepetto/EC/device_agents/tests/test_build_provenance.py",
     "Gepetto/EC/device_agents/tests/test_deploy_single_flight.py",
@@ -12751,6 +12759,7 @@
      "Gepetto/E3/devtools/tests/test_mirror_parity.py",
      "Gepetto/E3/devtools/tests/test_ownership_ratchet.py",
      "Gepetto/E3/devtools/tests/test_provenance.py",
+     "Gepetto/E3/devtools/tests/test_release_materialize.py",
      "Gepetto/E3/quality/tests/conftest.py",
      "Gepetto/E3/quality/tests/test_bootstrap_catalog.py",
      "Gepetto/E3/quality/tests/test_capability_catalog.py",

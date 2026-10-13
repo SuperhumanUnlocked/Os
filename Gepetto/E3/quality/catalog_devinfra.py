@@ -84,6 +84,8 @@ DEV_INFRA_FAMILY_IDS: tuple[str, ...] = (
     # every `.py` change so an import edge the committed map lacks is red in the
     # plan that introduced it.
     "dev.consumer_map_parity",
+    # BL-162 AP-3 WO-3-B1. `tools/release/**`, the materializer of release roots.
+    "dev.release_tooling",
 )
 
 # BL-138 AP-7b. `source.py` maps live inode state onto Git's mode vocabulary,
@@ -189,6 +191,12 @@ IMPORT_BOUNDARY_TESTS = "Gepetto/E3/devtools/tests/test_import_boundaries.py"
 DEV_BINARY_FETCHER = "tools/fetch_dev_binaries.py"
 DEV_BINARY_MANIFEST = "tools/bin/manifest.toml"
 DEV_BINARY_TESTS = "Gepetto/E3/devtools/tests/test_fetch_dev_binaries.py"
+
+# BL-162 AP-3. The release tooling turns a tag into a sealed release root; the
+# whole directory is the surface, so the trigger is the prefix and every file
+# that joins it (activate, switch-back, caddy.lock) is claimed by construction.
+RELEASE_TOOLING = "tools/release/**"
+RELEASE_TOOLING_TESTS = "Gepetto/E3/devtools/tests/test_release_materialize.py"
 
 # BL-138 AP-10 WO-B, PL ownership invariant. Every newly collected node must be
 # Family-owned before acceptance, and the ratchet is what measures that -- but
@@ -902,5 +910,35 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
                 ),
             ),
             non_vacuity_required=True,
+        ),
+        # BL-162 AP-3 WO-3-B1. The oracle copies the script into a scratch
+        # repository in `tmp_path` and materializes into a scratch ProdRoot
+        # beside it; of the live repository it reads only the script and two
+        # pinned files it copies. Declared REPO_WIDE all the same: its digest
+        # oracle rebuilds the tree and venv listings with `rglob`, which the
+        # 6.7 detector refutes a BOUNDED claim on (the `assessment.evaluation_
+        # pipeline` precedent); over-declaring costs only an omission. The
+        # members drive pwsh, git and uv but run in seconds, so they carry no
+        # `process` marker -- that exemption is the dev-lanes and drill
+        # matrices' alone.
+        _family(
+            "dev.release_tooling",
+            "A release root is materialized only from a tag, only into a release directory that did not exist, and only as a whole: its release.json is exactly the manifest v1 the production reader accepts, naming the tag's full commit and the materializer's own tree; its file list and venv listing recompute to the recorded tree and venv digests; every refusal happens before anything is created, and a step that fails is named and leaves no partial release behind.",
+            (RELEASE_TOOLING, RELEASE_TOOLING_TESTS),
+            EdgeQuality.DERIVABLE_COMPLETE,
+            (
+                _member(f"{RELEASE_TOOLING_TESTS}::TestDigestsRecompute"),
+                _member(f"{RELEASE_TOOLING_TESTS}::TestRefusals"),
+                _member(f"{RELEASE_TOOLING_TESTS}::TestAbortCleansUp"),
+                # Every other member asserts a refusal or a recompute of what
+                # the happy path wrote; a materializer that refused everything
+                # would satisfy the refusals. This one proves a release is made.
+                _member(
+                    f"{RELEASE_TOOLING_TESTS}::TestHappyPath",
+                    role=MemberRole.NON_VACUITY,
+                ),
+            ),
+            non_vacuity_required=True,
+            observation_scope=ObservationScope.REPO_WIDE,
         ),
     )

@@ -245,7 +245,7 @@ def _spec(
 
 # A valid manifest v1 for the F162-10/F162-25 cases (BL-162 AP-2).
 _RELEASE_DOC = {
-    "schema_version": 1, "tag": "v-test", "commit": "c0ffee",
+    "schema_version": 1, "tag": "v-test", "commit": "c0ffee" + "0" * 34,
     "source_digest": "sha256:" + "a" * 64, "tree_digest": "sha256:" + "b" * 64,
     "lock_digest": "sha256:" + "c" * 64,
     "python": "3.12", "uv_version": "0.9", "materializer_version": "1",

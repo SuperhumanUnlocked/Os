@@ -404,12 +404,15 @@ def _digest(char: str) -> str:
     return "sha256:" + char * 64
 
 
+_COMMIT = "4942fdf6" + "0" * 32
+
+
 def _manifest_doc(**overrides) -> dict:
     """A structurally valid manifest v1 (concept v1.3 §3.2), not a rehearsal."""
     doc = {
         "schema_version": 1,
         "tag": "v2026.10.13",
-        "commit": "4942fdf6",
+        "commit": _COMMIT,
         "source_digest": _digest("a"),
         "tree_digest": _digest("b"),
         "lock_digest": _digest("c"),
@@ -446,7 +449,7 @@ class TestReleaseIdentity:
         root = _release_root(tmp_path / "rel")
         ident = sr.release_identity(root=root)
         assert ident == sr.ReleaseIdentity(
-            root=root.resolve(), tag="v2026.10.13", commit="4942fdf6",
+            root=root.resolve(), tag="v2026.10.13", commit=_COMMIT,
             source_digest=_digest("a"), tree_digest=_digest("b"),
             lock_digest=_digest("c"), rehearsal=False,
         )
@@ -526,6 +529,20 @@ class TestManifestStructure:
     def test_every_digest_is_sha256_lowercase_hex(self, tmp_path, key, value):
         root = _release_root(tmp_path / "rel", _manifest_doc(**{key: value}))
         with pytest.raises(sr.ReleaseManifestError, match=key):
+            sr.release_identity(root=root)
+
+    @pytest.mark.parametrize("value", [
+        "4942fdf6",                       # abbreviated sha
+        "4942FDF6" + "0" * 32,            # upper-case hex
+        _COMMIT + "0",                    # 41 chars
+        "g" * 40,                         # not hex
+        _COMMIT + "\n",                   # trailing newline
+        "v2026.10.13",                    # a tag name, not a commit
+    ])
+    def test_commit_is_the_full_40_hex_sha(self, tmp_path, value):
+        """PL (WO-3-B1): the materializer writes the tag's full commit sha."""
+        root = _release_root(tmp_path / "rel", _manifest_doc(commit=value))
+        with pytest.raises(sr.ReleaseManifestError, match="commit must be 40 lowercase hex"):
             sr.release_identity(root=root)
 
     @pytest.mark.parametrize("value", [None, 0, 1, "false", "true"])

@@ -178,6 +178,9 @@ _TEXT_KEYS = ("tag", "commit", "python", "uv_version", "materializer_version")
 _DIGEST_KEYS = ("source_digest", "tree_digest", "lock_digest", "venv_digest")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
+# The full object name of the tagged commit, never an abbreviation: a short sha
+# is ambiguous by construction and names no commit on its own (BL-162 WO-3-B1).
+_COMMIT = re.compile(r"[0-9a-f]{40}")
 _CADDY_KEYS: frozenset[str] = frozenset({"version", "sha256"})
 
 
@@ -284,6 +287,8 @@ def _validate_manifest(data: object) -> Optional[str]:
         value = data[key]
         if not isinstance(value, str) or not value.strip():
             return f"{key} must be a non-empty string"
+    if not _COMMIT.fullmatch(data["commit"]):
+        return "commit must be 40 lowercase hex (the full commit sha)"
     for key in _DIGEST_KEYS:
         value = data[key]
         if not isinstance(value, str) or not _DIGEST.fullmatch(value):
