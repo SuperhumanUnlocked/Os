@@ -19,6 +19,7 @@ from Gepetto.E3.assessment.method_v2 import plan_identity
 from Gepetto.E3.assessment.tests.test_assessment_db import ruling, run
 from Gepetto.E3.assessment.tests.test_ec_projection import K3, PLACEMENT, subject
 from Gepetto.EC.registry.test_support import apply_registry_migrations
+from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
 
 NOW = "2026-10-04T15:00:00+00:00"
 
@@ -38,10 +39,15 @@ def registry(tmp_path):
 
 @pytest.fixture
 def governance(tmp_path):
-    """A byte copy of the lane's MK governance.db: EC checks the client against
-    it, and no test opens the live file (BL-157 AP-4-pre, F3)."""
-    live = ec_handoff._REPO_ROOT / "Gepetto" / "MK" / "governance" / "data" / "governance.db"
-    return ec_handoff._copy_db(live, tmp_path / "governance")
+    """A scratch MK governance DB built from MK's own migrations and seeds: EC
+    checks the placement client against it. No live file is read or copied
+    (BL-157 AP-4-pre F3; BL-162 WO-1a-B)."""
+    directory = tmp_path / "governance"
+    directory.mkdir()
+    return provision_test_governance_db(
+        directory,
+        activate=[SlotActivation(slot=PLACEMENT["client_id"], display_name="handoff placement")],
+    )
 
 
 @pytest.fixture

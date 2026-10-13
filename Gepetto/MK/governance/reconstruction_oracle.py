@@ -18,7 +18,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY, expected_version
+from Gepetto.persistence.db_registry import (
+    DEFAULT_DB_REGISTRY,
+    db_file_name,
+    expected_version,
+)
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.seed import apply_seeds
 
@@ -30,7 +34,9 @@ from .topology_local import DEFAULT_TOPOLOGY_PATH
 _GOVERNANCE_DIR = Path(__file__).resolve().parent
 _MIGRATIONS_DIR = _GOVERNANCE_DIR / "migrations"
 _SEEDS_DIR = _GOVERNANCE_DIR / "seeds"
-_GOVERNANCE_SPEC = DEFAULT_DB_REGISTRY["governance"]
+# No module-level DbSpec: resolving it reads the runtime config, and this module
+# is imported by the persistence semantic checks. The spec is looked up at call
+# time (only its migrations matter here; the scratch DB lives in ``workdir``).
 
 
 @dataclass(frozen=True)
@@ -64,12 +70,12 @@ def build_reconstruction_oracle(
     ``workdir`` MUST be a scratch/temp directory -- the oracle never touches a
     live DB.
     """
-    db_path = workdir / "governance.db"
+    db_path = workdir / db_file_name("governance")
     MigrationRunner(db_path, _MIGRATIONS_DIR).migrate_up()
     apply_seeds(
         db_path,
         seeds_dir=_SEEDS_DIR,
-        expected_version=expected_version(_GOVERNANCE_SPEC),
+        expected_version=expected_version(DEFAULT_DB_REGISTRY["governance"]),
         force=False,
         db_name="governance",
     )

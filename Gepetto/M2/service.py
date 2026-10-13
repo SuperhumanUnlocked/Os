@@ -307,10 +307,9 @@ def select_instance(instances: Sequence[_Instance]) -> _Instance | None:
 # alter the /execute response. Physical DB = access.db (shared with S1 via WAL).
 # ============================================================================
 
-# access.db is code-relative to the file_service package (same deployment;
-# mirrors RegistryStore's _DEFAULT_DB_PATH pattern). Persistence bootstrap owns
-# its WAL mode + migration 005 (the execution_results table).
-_ACCESS_DB_PATH = Path(__file__).parent.parent / "EC" / "file_service" / "data" / "access.db"
+# access.db is the access DbSpec on the state root, read through
+# caller_gate.access_db_path() at call time (never at import). Persistence
+# bootstrap owns its WAL mode + migration 005 (the execution_results table).
 
 # Render subset persisted for rehydrate: identity + answer/content + model
 # + error + the completion-contract fields the UI renders beside them
@@ -347,18 +346,19 @@ def _get_result_store() -> "SQLiteResultStore | None":
     tests patch this function to a tmp store, bypassing the check.
     """
     global _RESULT_CAPTURE_READY
-    if not _ACCESS_DB_PATH.exists():
+    access_db = caller_gate.access_db_path()
+    if not access_db.exists():
         return None
     if _RESULT_CAPTURE_READY is None:
         try:
-            with sqlite3.connect(_ACCESS_DB_PATH, timeout=5.0) as conn:
+            with sqlite3.connect(access_db, timeout=5.0) as conn:
                 _RESULT_CAPTURE_READY = conn.execute(
                     "SELECT 1 FROM sqlite_master "
                     "WHERE type='table' AND name='execution_results'"
                 ).fetchone() is not None
         except Exception:
             _RESULT_CAPTURE_READY = False
-    return SQLiteResultStore(_ACCESS_DB_PATH) if _RESULT_CAPTURE_READY else None
+    return SQLiteResultStore(access_db) if _RESULT_CAPTURE_READY else None
 
 
 def _capture_payload(dto) -> str:

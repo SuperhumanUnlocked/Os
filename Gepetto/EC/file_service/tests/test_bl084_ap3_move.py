@@ -584,7 +584,8 @@ def governed(tmp_path):
         ],
     )
     service = AccessService(
-        config_dir=str(config_dir), mk_db_path=governance_db
+        config_dir=str(config_dir), mk_db_path=governance_db,
+        data_dir=workspace / "data",
     )
     return {"service": service, "workspace": workspace}
 

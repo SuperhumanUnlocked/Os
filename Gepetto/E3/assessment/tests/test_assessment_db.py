@@ -18,6 +18,8 @@ from Gepetto.E3.assessment import provenance_snapshot as provenance
 from Gepetto.E3.assessment.contracts import ContractError, canonical_json
 from Gepetto.E3.assessment.records import AdoptionRuling
 from Gepetto.E3.assessment.tests.test_metrics import subject
+from Gepetto.persistence import state_root
+from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY
 
 PACKAGE = Path(db.__file__).resolve().parent
 PLAN = "sha256:" + "a" * 64
@@ -32,10 +34,22 @@ def _canonical_state():
 
 
 @pytest.fixture(autouse=True, scope="module")
-def canonical_store_untouched():
-    before = _canonical_state()
-    yield
-    assert _canonical_state() == before
+def canonical_store_untouched(tmp_path_factory):
+    """The canonical store lives on the configured state root. Seed the ambient
+    root to scratch first, so nothing reads the operator's config or store, then
+    watch the canonical store. Self-contained: other modules import this fixture
+    alone."""
+    root = tmp_path_factory.mktemp("state-root")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setitem(state_root._CACHE, None, root)
+        before = _canonical_state()
+        yield root
+        assert _canonical_state() == before
+
+
+@pytest.fixture(scope="module")
+def scratch_state_root(canonical_store_untouched):
+    return canonical_store_untouched
 
 
 @pytest.fixture(scope="module")
@@ -99,10 +113,18 @@ def test_only_the_cli_names_the_canonical_path():
         names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
         names |= {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
         literals = {node.value for node in ast.walk(tree) if isinstance(node, ast.Constant)}
-        if "CANONICAL_DB_PATH" in names or "assessment.db" in literals:
+        # The name, its lazy accessor, or the PEP 562 hook that serves it.
+        if ({"CANONICAL_DB_PATH", "canonical_db_path"} & (names | literals)
+                or "assessment.db" in literals):
             holders.append(path.name)
     assert holders == ["assessment_db_cli.py"]
-    assert cli.CANONICAL_DB_PATH == PACKAGE / "data" / "assessment.db"
+    # The canonical store is the registry's assessment DbSpec, nothing derived here.
+    assert cli.CANONICAL_DB_PATH == DEFAULT_DB_REGISTRY["assessment"].db_path
+
+
+def test_the_canonical_store_is_on_the_state_root(scratch_state_root):
+    assert cli.CANONICAL_DB_PATH == scratch_state_root / "assessment" / "assessment.db"
+    assert cli.build_parser().parse_args(["status"]).db == cli.CANONICAL_DB_PATH
 
 
 # --- lifecycle -----------------------------------------------------------------

@@ -179,14 +179,11 @@ async def lifespan(app: FastAPI):
     set_profiles_registry_store(registry_store)
 
     # Clients endpoint reads RegistryStore (active profiles) + MKStore
-    # (display_name only). MKStore is constructed repo-relative, identical
-    # layout to S1's resolution path.
+    # (display_name only). MKStore opens the governance DbSpec path on the
+    # state root, the same derivation S1 resolves.
     from Gepetto.MK.governance.store import MKStore
-    mk_db_path = (
-        Path(__file__).resolve().parents[2]
-        / "MK" / "governance" / "data" / "governance.db"
-    )
-    mk_store = MKStore(mk_db_path)
+    from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY
+    mk_store = MKStore(DEFAULT_DB_REGISTRY["governance"].db_path)
     set_clients_registry_store(registry_store)
     set_clients_mk_store(mk_store)
 

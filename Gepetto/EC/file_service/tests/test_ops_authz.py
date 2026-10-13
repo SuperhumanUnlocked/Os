@@ -96,6 +96,7 @@ def _make_app(
     app = create_app(
         config_dir=str(config_dir),
         mk_db_path=str(governance_db),
+        data_dir=workspace / "data",
     )
     return TestClient(app, client=TESTCLIENT_ADDR)
 

@@ -102,7 +102,7 @@ def world(tmp_path: Path) -> Iterator[SimpleNamespace]:
     )
     seed_ip_bindings(governance_db, {HTTP_CLIENT: ["127.0.0.1"], WORKER_CLIENT: ["127.0.0.1"]})
     seed_anchor_binding(governance_db, MCP_CLIENT, _ANCHOR)
-    app = create_app(config_dir, mk_db_path=governance_db)
+    app = create_app(config_dir, mk_db_path=governance_db, data_dir=workspace / "data")
     yield SimpleNamespace(
         workspace=workspace,
         config_dir=config_dir,
@@ -118,7 +118,7 @@ def mcp(world: SimpleNamespace) -> mcp_module.MCPAdapter:
     with patch.dict("os.environ", env):
         with patch("Gepetto.EC.file_service.adapters.mcp_adapter.Path") as mock_path:
             mock_path.return_value.parent.parent = world.workspace
-            return mcp_module.MCPAdapter(MCP_CLIENT, mk_db_path=world.governance_db)
+            return mcp_module.MCPAdapter(MCP_CLIENT, mk_db_path=world.governance_db, data_dir=world.workspace / "data")
 
 
 def _post(world: SimpleNamespace, tool: str, **body: Any):

@@ -116,6 +116,8 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY
+
 from . import assessment_db
 from .contracts import AssessmentSubject, ContractError
 from .ec_handoff import HandoffError, handoff
@@ -143,9 +145,20 @@ from .method_v2_selection import (
 from .oracle_runtime import OracleConfigError, resolve_oracle_runtime
 from .subject_probe import DeviceAgentTarget
 
-#: The canonical store of a primary checkout. It lives under a `data/` directory,
-#: so the quality state bracket watches it and a gate that writes it is BLOCKED.
-CANONICAL_DB_PATH = Path(__file__).resolve().parent / "data" / "assessment.db"
+def canonical_db_path() -> Path:
+    """The canonical store: the assessment DbSpec on the configured state root.
+
+    Resolved on use, never at import, so importing the CLI reads no config and a
+    test can redirect the state root first. `--db` still overrides it.
+    """
+    return DEFAULT_DB_REGISTRY["assessment"].db_path
+
+
+def __getattr__(name: str):
+    # PEP 562: `CANONICAL_DB_PATH` stays a readable module name, resolved lazily.
+    if name == "CANONICAL_DB_PATH":
+        return canonical_db_path()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 EXIT_OK, EXIT_REFUSED, EXIT_USAGE, EXIT_RUN_FAILED = 0, 1, 2, 3
 _SUBJECT_INPUT_FIELDS = frozenset({
@@ -697,8 +710,9 @@ def _qualify(args) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m Gepetto.E3.assessment.assessment_db_cli")
-    parser.add_argument("--db", type=Path, default=CANONICAL_DB_PATH,
-                        help=f"store path (default: {CANONICAL_DB_PATH})")
+    canonical = canonical_db_path()
+    parser.add_argument("--db", type=Path, default=canonical,
+                        help=f"store path (default: {canonical})")
     # `--db` is also accepted after the command, as the usage lines write it.
     # SUPPRESS keeps an absent sub-level `--db` from overwriting the top level.
     store = argparse.ArgumentParser(add_help=False)

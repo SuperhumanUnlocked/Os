@@ -35,6 +35,7 @@ class TestMCPAnchorResolution:
             return MCPAdapter(
                 client_id,
                 mk_db_path=temp_workspace['governance_db'],
+                data_dir=temp_workspace['data_dir'],
                 access_adapter_anchor=anchor,
             )
 
@@ -828,6 +829,7 @@ class TestMCPResponseDiagnostics:
                 adapter = MCPAdapter(
                     'internal_2',
                     mk_db_path=temp_workspace['governance_db'],
+                    data_dir=temp_workspace['data_dir'],
                 )
 
         assert adapter._include_audit is False  # default: no debug ENV
@@ -858,6 +860,7 @@ class TestMCPResponseDiagnostics:
                 adapter = MCPAdapter(
                     'internal_2',
                     mk_db_path=temp_workspace['governance_db'],
+                    data_dir=temp_workspace['data_dir'],
                 )
 
         assert adapter._include_audit is True  # debug ENV honored

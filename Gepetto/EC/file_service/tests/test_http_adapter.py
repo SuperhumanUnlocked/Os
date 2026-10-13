@@ -91,6 +91,7 @@ class TestHTTPAdapter:
         self.app = create_app(
             self.config_dir,
             mk_db_path=self.governance_db,
+            data_dir=self.workspace / "data",
         )
         self.client = TestClient(self.app, client=TESTCLIENT_ADDR)
     
@@ -539,10 +540,12 @@ class TestOpsEndpointsStubs:
         mounted them. Authorization stays per-request from governance.db.
         """
         config_dir, governance_db = config_with_ops_enabled
-        
+
         app = create_app(
             config_dir,
             mk_db_path=governance_db,
+            # the fixture prepared access.db in tmp_path / "data"
+            data_dir=config_dir.parent / "data",
         )
         
         # Included routes no longer appear flat in app.routes (FastAPI 0.138 wraps
@@ -615,6 +618,7 @@ class TestOpsReadEndpoints:
         app = create_app(
             config_dir,
             mk_db_path=governance_db,
+            data_dir=tmp_path / "data",
         )
         client = TestClient(app, client=TESTCLIENT_ADDR)
         
@@ -702,6 +706,7 @@ class TestOpsReadEndpoints:
         app = create_app(
             config_dir,
             mk_db_path=governance_db,
+            data_dir=tmp_path / "data",
         )
         client = TestClient(app, client=TESTCLIENT_ADDR)
         
@@ -969,6 +974,7 @@ def app_with_pending(tmp_path):
     app = create_app(
         config_dir,
         mk_db_path=governance_db,
+        data_dir=data_dir,
     )
     client = TestClient(app, client=TESTCLIENT_ADDR)
     
@@ -1370,7 +1376,7 @@ class TestNoPeerFailsClosed:
             filename="governance_no_peer.db",
         )
         seed_ip_bindings(self.governance_db, {"internal_0": ["127.0.0.1"]})
-        self.app = create_app(self.config_dir, mk_db_path=self.governance_db)
+        self.app = create_app(self.config_dir, mk_db_path=self.governance_db, data_dir=self.workspace / "data")
 
     def teardown_method(self):
         shutil.rmtree(self.temp_dir)

@@ -57,7 +57,7 @@ def access_service(temp_workspace):
     data_dir.mkdir(exist_ok=True)
     apply_access_migrations(data_dir / "access.db")
 
-    service = AccessService(config_dir, mk_db_path=governance_db)
+    service = AccessService(config_dir, mk_db_path=governance_db, data_dir=data_dir)
     yield service
 
 

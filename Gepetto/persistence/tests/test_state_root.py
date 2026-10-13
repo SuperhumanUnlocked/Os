@@ -7,7 +7,9 @@ tree. `test_both_former_derivations_agree` is the one that would have failed.
 """
 from __future__ import annotations
 
+import ast
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -366,7 +368,13 @@ class TestImportDiscipline:
 
     @pytest.mark.parametrize(
         "module",
-        ["Gepetto.persistence.db_registry", "Gepetto.EC.registry.store"],
+        [
+            "Gepetto.persistence.db_registry",
+            "Gepetto.EC.registry.store",
+            # BL-162 WO-1a-B: imported by the persistence semantic checks; its
+            # governance DbSpec is resolved at call time, not at import.
+            "Gepetto.MK.governance.reconstruction_oracle",
+        ],
     )
     def test_importing_the_module_does_not_import_config(self, module):
         # A subprocess, because the config loader is certainly already imported
@@ -447,3 +455,51 @@ class TestExternality:
         ancestor is outside any repo, so the honest answer is external."""
         bundle = _scratch_bundle(tmp_path, (tmp_path / "not" / "yet").as_posix())
         assert sr.is_external_state_root(bundle_root=bundle) is True
+
+
+class TestStorePathOracle:
+    """BL-162 AC4: no production module outside `db_registry.py` constructs a
+    path to the governance, access or assessment store or to `pending_payloads`.
+
+    AST, not grep: a string constant that IS such a path component (optionally
+    with leading directories) is a construction; prose that merely names the
+    store in a docstring or message is not. Tests and fixtures under `tests/`
+    build their own scratch files and are out of scope; the SQL migrations are
+    not Python.
+    """
+
+    _NAMES = re.compile(
+        r"(?:.*[/\\])?(?:(?:governance|access|assessment)\.db|pending_payloads)"
+    )
+    _EXCLUDED_PARTS = frozenset(
+        {"tests", "venv", ".venv", "Z_Archiv", "Spark", "__pycache__"})
+
+    def _production_files(self):
+        gepetto = Path(__file__).resolve().parents[2]
+        for path in sorted(gepetto.rglob("*.py")):
+            if self._EXCLUDED_PARTS & set(path.parts):
+                continue
+            if path.name.startswith("test_") or path.name == "conftest.py":
+                continue
+            if path == gepetto / "persistence" / "db_registry.py":
+                continue                                # the one allowed holder
+            yield gepetto, path
+
+    def test_only_the_registry_constructs_store_paths(self):
+        offenders = []
+        for gepetto, path in self._production_files():
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if (isinstance(node, ast.Constant) and isinstance(node.value, str)
+                        and self._NAMES.fullmatch(node.value)):
+                    offenders.append(
+                        f"{path.relative_to(gepetto).as_posix()}:{node.lineno} "
+                        f"{node.value!r}")
+        assert offenders == [], offenders
+
+    def test_the_registry_is_where_the_names_live(self):
+        from Gepetto.persistence import db_registry
+
+        assert db_registry.db_file_name("access") == "access.db"
+        assert db_registry.ACCESS_PAYLOAD_DIR_NAME == "pending_payloads"
+        assert db_registry.access_payload_dir(Path("x")) == Path("x") / "pending_payloads"

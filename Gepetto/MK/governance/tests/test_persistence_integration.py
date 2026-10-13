@@ -95,7 +95,7 @@ class TestGovernanceDbSpec:
         out, _ = capsys.readouterr()
         # DB not present in tmp_path → expect DB_MISSING classification
         assert rc == 1
-        assert "governance | db_missing" in out
+        assert "governance | missing_empty" in out
         assert f"expected={expected_version(spec)}" in out
 
 

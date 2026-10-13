@@ -301,15 +301,69 @@ class TestPreflightNotBootGated:
         (line,) = _assessment_lines(capsys.readouterr().out)
         assert line.startswith("assessment | NOT_BOOT_GATED | observed=ERROR")
 
+
+# Status labels and exits (BL-162 WO-1a-B, PM2 F1): status judges every role;
+# preflight stays exit-neutral for a boot_gate=False DB.
+
+
+def _assessment_at(tmp_path: Path, *, stamp: tuple[str, str] | None):
+    """Healthy gated DBs + a current assessment store, stamped as given (or not)."""
+    specs = _healthy(tmp_path)
+    spec = _with_assessment(specs, tmp_path)
+    spec.db_path.parent.mkdir()
+    MigrationRunner(spec.db_path, spec.migrations_dir).migrate_up()
+    if stamp is not None:
+        stamp_identity(spec.db_path, db_role=stamp[0], schema_owner=stamp[1])
+    return specs
+
+
+class TestStatusLabelsAndExits:
     @pytest.mark.parametrize("all_dbs", [True, False])
-    def test_status_observes_without_judging(self, tmp_path, capsys, all_dbs):
-        specs = _healthy(tmp_path)
-        _with_assessment(specs, tmp_path)
+    def test_a_healthy_assessment_store_is_ok(self, tmp_path, capsys, all_dbs):
+        specs = _assessment_at(tmp_path, stamp=("assessment", "E3"))
         argv = ["status"] if all_dbs else ["status", "--db", "assessment"]
         assert main(argv, db_registry=specs) == 0
         (line,) = _assessment_lines(capsys.readouterr().out)
-        assert line.startswith("assessment | NOT_BOOT_GATED | observed=")
-        assert not line.startswith("assessment | OK")
+        assert line == "assessment | NOT_BOOT_GATED | observed=ok | current=2 | expected=2"
+
+    def test_unstamped_is_shown_as_such_and_does_not_fail(self, tmp_path, capsys):
+        specs = _assessment_at(tmp_path, stamp=None)
+        assert main(["status", "--db", "assessment"], db_registry=specs) == 0
+        (line,) = _assessment_lines(capsys.readouterr().out)
+        assert "observed=unstamped" in line
+
+    @pytest.mark.parametrize("all_dbs", [True, False])
+    def test_a_non_authoritative_store_is_a_fault(self, tmp_path, capsys, all_dbs):
+        """The PM2 F1 case: a divergent stamp once printed `observed=ok`."""
+        specs = _assessment_at(tmp_path, stamp=("registry", "EC"))
+        argv = ["status"] if all_dbs else ["status", "--db", "assessment"]
+        assert main(argv, db_registry=specs) == 1
+        (line,) = _assessment_lines(capsys.readouterr().out)
+        assert "observed=non_authoritative_db" in line
+        assert "observed=ok" not in line
+
+    def test_a_missing_store_fails_status(self, tmp_path, capsys):
+        specs = _healthy(tmp_path)
+        _with_assessment(specs, tmp_path)
+        assert main(["status", "--db", "assessment"], db_registry=specs) == 1
+        (line,) = _assessment_lines(capsys.readouterr().out)
+        assert line.startswith("assessment | NOT_BOOT_GATED | observed=missing_empty")
+
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_preflight_stays_exit_neutral_on_the_same_fault(
+        self, tmp_path, capsys, dry_run
+    ):
+        specs = _assessment_at(tmp_path, stamp=("registry", "EC"))
+        assert cmd_preflight(_ns(dry_run=dry_run), specs) == 0
+        (line,) = _assessment_lines(capsys.readouterr().out)
+        assert "NOT_BOOT_GATED | observed=non_authoritative_db" in line
+
+    def test_a_gated_unstamped_db_reads_unstamped_not_ok(self, tmp_path, capsys):
+        specs = _registry(tmp_path)
+        mig = specs["registry"].migrations_dir
+        MigrationRunner(specs["registry"].db_path, mig).migrate_up()
+        assert main(["status", "--db", "registry"], db_registry=specs) == 0
+        assert "registry | unstamped | current=2 | expected=2" in capsys.readouterr().out
 
     def test_stamp_all_leaves_the_not_gated_store_alone(self, tmp_path, capsys):
         specs = _healthy(tmp_path)

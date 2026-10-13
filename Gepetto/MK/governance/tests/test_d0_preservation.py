@@ -507,6 +507,7 @@ def _run_mcp(state: CaseState, client_id: str, tool: str, args: dict) -> Any:
             adapter = MCPAdapter(
                 client_id,
                 mk_db_path=state.governance_db,
+                data_dir=state.access_db.parent,
                 access_adapter_anchor=state.anchors.get(client_id, ""),
             )
         except ValueError as exc:
@@ -616,7 +617,7 @@ def run_case(pristine: Pristine, scratch: Path, channel: str, client_id: str, ca
         observed = _run_mcp(state, client_id, tool, args)
     else:
         client = TestClient(
-            create_app(state.config_dir, mk_db_path=state.governance_db), client=TESTCLIENT_ADDR
+            create_app(state.config_dir, mk_db_path=state.governance_db, data_dir=state.access_db.parent), client=TESTCLIENT_ADDR
         )
         try:
             before = _approval_counts(state)

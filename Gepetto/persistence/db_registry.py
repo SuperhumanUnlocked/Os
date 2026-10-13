@@ -63,9 +63,28 @@ class DbSpec:
     boot_gate: bool = True
 
 
+def db_file_name(role: str) -> str:
+    """The file name of ``role``'s database (``<role>.db``). Pure: reads no config.
+
+    For callers that place a scratch copy of a store in a directory they own
+    (test fixtures, sandboxes, reconstruction workdirs); the live location is
+    always ``DEFAULT_DB_REGISTRY[role].db_path``.
+    """
+    return f"{role}.db"
+
+
+# The access store's payload directory, a sibling of access.db in its data dir.
+ACCESS_PAYLOAD_DIR_NAME = "pending_payloads"
+
+
+def access_payload_dir(data_dir: Path) -> Path:
+    """The pending-write payload directory inside an access data directory."""
+    return Path(data_dir) / ACCESS_PAYLOAD_DIR_NAME
+
+
 def _store_db_path(role: str) -> Path:
     """``<state root>/<role>/<role>.db`` -- the one layout every non-registry DB uses."""
-    return store_dir(role) / f"{role}.db"
+    return store_dir(role) / db_file_name(role)
 
 
 def _registry_spec(db_path: Path) -> DbSpec:

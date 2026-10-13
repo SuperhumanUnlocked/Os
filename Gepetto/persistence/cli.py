@@ -88,16 +88,31 @@ def _format_status_line(name: str, state: str, current: str, expected: str) -> s
     return f"{name} | {state} | current={current} | expected={expected}"
 
 
+def _status_label(result) -> str:
+    """The truthful one-word state of a classify result.
+
+    Priority: a fault class, then the operator-axis setup state
+    (``unstamped`` / ``needs_adoption``), then the raw bootstrap state. The raw
+    state alone reads ``ok`` for a stamp-divergent or unstamped DB, which is
+    how a ``non_authoritative_db`` store once printed as ``ok`` (PM2 F1).
+    ``failure_class == "ok"`` is the absence of a fault, not a fault class.
+    """
+    fault = result.failure_class if result.failure_class != "ok" else None
+    return (fault or result.setup_state or result.raw_state
+            or result.failure_class or "-")
+
+
 # ==========================================================================
 # Command: status
 # ==========================================================================
 
 
 def cmd_status(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int:
-    """Iterate configured DBs, print a status line each, exit 0 iff all gated OK.
+    """Iterate configured DBs, print a status line each, exit 0 iff all OK.
 
-    A ``boot_gate=False`` DB is observed only (``NOT_BOOT_GATED`` line) and
-    never moves the exit code.
+    ``status`` is the operator's integrity check, not a boot gate: every
+    listed DB counts, ``boot_gate=False`` ones included (their line still
+    carries ``NOT_BOOT_GATED``). Only ``preflight`` keeps those exit-neutral.
     """
     if args.db is not None:
         specs = [db_registry[args.db]]
@@ -110,21 +125,23 @@ def cmd_status(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int:
         if not spec.boot_gate:
             if policy is None:
                 policy = load_resilience_policy().policy
-            _observe_one(spec, policy)
-            continue
-        if not _status_one(spec):
+            ok = _observe_one(spec, policy)
+        else:
+            ok = _status_one(spec)
+        if not ok:
             all_ok = False
     return 0 if all_ok else 1
 
 
-def _observe_one(spec: DbSpec, policy: ResiliencePolicy) -> None:
-    """Print the observed state of a ``boot_gate=False`` DB. Returns nothing.
+def _observe_one(spec: DbSpec, policy: ResiliencePolicy) -> bool:
+    """Print the observed state of a ``boot_gate=False`` DB; ``True`` iff OK.
 
-    Read-only classification, no recovery, no migration and no verdict: the
-    line carries the token ``NOT_BOOT_GATED`` and the observed label, never
-    ``OK``-as-checked, and no ``recovery:`` hint (the persistence remedy is not
-    necessarily the owning domain's). Any failure to observe is printed, never
-    raised, so it cannot reach an exit code.
+    Read-only classification, no recovery and no migration: the line carries
+    the token ``NOT_BOOT_GATED`` and the observed label, and no ``recovery:``
+    hint (the persistence remedy is not necessarily the owning domain's). Any
+    failure to observe is printed, never raised, and reads as not OK. Whether
+    the answer moves an exit code is the caller's call: ``status`` counts it,
+    ``preflight`` never does.
     """
     try:
         expected = _expected_version(spec)
@@ -138,8 +155,8 @@ def _observe_one(spec: DbSpec, policy: ResiliencePolicy) -> None:
         )
     except Exception as e:  # noqa: BLE001 - observation must never fail the caller
         print(f"{spec.name} | NOT_BOOT_GATED | observed=ERROR | {e}")
-        return
-    label = result.raw_state or result.failure_class or result.setup_state
+        return False
+    label = _status_label(result)
     current_str = (
         str(result.current_version)
         if result.current_version is not None
@@ -149,6 +166,7 @@ def _observe_one(spec: DbSpec, policy: ResiliencePolicy) -> None:
         f"{spec.name} | NOT_BOOT_GATED | observed={label} "
         f"| current={current_str} | expected={result.expected_version}"
     )
+    return result.category is IntegrityCategory.OK
 
 
 def _status_one(spec: DbSpec) -> bool:
@@ -173,7 +191,7 @@ def _status_one(spec: DbSpec) -> bool:
         db_name=spec.name,
     )
 
-    label = result.raw_state or result.failure_class or result.setup_state
+    label = _status_label(result)
     current_str = (
         str(result.current_version)
         if result.current_version is not None

@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Iterable, Mapping, Optional
 
 from Gepetto.persistence import connect_read, connect_write
+from Gepetto.persistence.db_registry import db_file_name
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.seed import apply_seeds
 
@@ -87,7 +88,7 @@ def make_test_governance_db(
     *,
     activate: Optional[Iterable[SlotActivation]] = None,
     default_workspace_root: Optional[Path] = None,
-    filename: str = "governance.db",
+    filename: str = db_file_name("governance"),
     actor: str = "test_fixture",
 ) -> Path:
     """Build a fresh MK/governance.db under ``tmp_path`` ready for consumption.
@@ -210,7 +211,7 @@ def provision_test_governance_db(
     clients: Optional[Iterable[str]] = None,
     activate: Optional[Iterable[SlotActivation]] = None,
     default_workspace_root: Optional[Path] = None,
-    filename: str = "governance.db",
+    filename: str = db_file_name("governance"),
     actor: str = "test_fixture",
 ) -> Path:
     """Build a fresh governance.db from a **bootstrap-only base** (``internal_0``).

@@ -131,7 +131,8 @@ class TestStatusCommand:
 
         out, err = capsys.readouterr()
         assert rc == 0
-        assert "registry | ok | current=1 | expected=1" in out
+        # Unstamped is benign (exit 0) but shown as such, not as "ok" (PM2 F1).
+        assert "registry | unstamped | current=1 | expected=1" in out
         # OK case must not suggest any recovery.
         assert "recovery:" not in out
 
@@ -149,7 +150,7 @@ class TestStatusCommand:
 
         out, _ = capsys.readouterr()
         assert rc == 1
-        assert "registry | needs_migration | current=1 | expected=2" in out
+        assert "registry | schema_drift | current=1 | expected=2" in out
         assert "recovery: python -m Gepetto.persistence migrate up --db registry" in out
 
     def test_needs_adoption_exits_one_with_recovery(self, tmp_path, capsys):
@@ -177,7 +178,7 @@ class TestStatusCommand:
 
         out, _ = capsys.readouterr()
         assert rc == 1
-        assert "registry | db_missing | current=- | expected=1" in out
+        assert "registry | missing_empty | current=- | expected=1" in out
         assert "migrate up --db registry" in out
         # Read-only: status must not have created the DB file.
         assert not db_path.exists()
@@ -202,8 +203,8 @@ class TestStatusCommand:
 
         out, _ = capsys.readouterr()
         assert rc == 1
-        assert "alpha | ok" in out
-        assert "bravo | db_missing" in out
+        assert "alpha | unstamped" in out
+        assert "bravo | missing_empty" in out
 
 
 # ==========================================================================

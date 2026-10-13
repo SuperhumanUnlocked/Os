@@ -58,7 +58,7 @@ def http_client():
     # resolver reads IP bindings from governance.db, not service.yaml.
     seed_ip_bindings(governance_db, {"internal_2": ["127.0.0.1"]})
 
-    app = create_app(config_dir, mk_db_path=governance_db)
+    app = create_app(config_dir, mk_db_path=governance_db, data_dir=workspace / "data")
     client = TestClient(app, client=TESTCLIENT_ADDR)
     try:
         yield client

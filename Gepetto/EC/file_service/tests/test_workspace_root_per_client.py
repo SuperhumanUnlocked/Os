@@ -106,6 +106,7 @@ def _make_app(
     app = create_app(
         config_dir=str(config_dir),
         mk_db_path=str(governance_db),
+        data_dir=workspace / "data",
     )
     svc: AccessService = app.state.access_service
     return TestClient(app, client=TESTCLIENT_ADDR), svc
@@ -217,6 +218,7 @@ class TestStep0PerClientEnforcement:
         app = create_app(
             config_dir=str(config_dir),
             mk_db_path=str(governance_db),
+            data_dir=workspace / "data",
         )
         svc: AccessService = app.state.access_service
 

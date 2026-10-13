@@ -375,7 +375,7 @@ class TestHttpEditRangeParity:
             filename="governance.db",
         )
         seed_ip_bindings(self.governance_db, {"internal_0": ["127.0.0.1"]})
-        self.app = create_app(self.config_dir, mk_db_path=self.governance_db)
+        self.app = create_app(self.config_dir, mk_db_path=self.governance_db, data_dir=self.workspace / "data")
         self.client = TestClient(self.app, client=TESTCLIENT_ADDR)
 
     def teardown_method(self):
@@ -654,7 +654,7 @@ class _HttpAppend:
             self.governance_db,
             {"internal_0": ["127.0.0.1"], "internal_2": ["127.0.0.1"]},
         )
-        self.app = create_app(self.config_dir, mk_db_path=self.governance_db)
+        self.app = create_app(self.config_dir, mk_db_path=self.governance_db, data_dir=self.workspace / "data")
         self.client = TestClient(self.app, client=TESTCLIENT_ADDR)
 
     def teardown_method(self):

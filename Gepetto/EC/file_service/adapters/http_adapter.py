@@ -210,13 +210,18 @@ def _register_ops_routes():
 def create_app(
     config_dir: Path | None = None,
     mk_db_path: Path | None = None,
+    *,
+    data_dir: Path | None = None,
 ) -> FastAPI:
     """Factory for testable app instances — injects a custom config dir.
 
     Production uses the global ``app``; tests use this. ``mk_db_path``: if
-    None, AccessService resolves the repo-relative default; tests pass an
+    None, AccessService resolves the governance DbSpec default; tests pass an
     ephemeral governance.db from
-    ``Gepetto.MK.governance.testing.make_test_governance_db``.
+    ``Gepetto.MK.governance.testing.make_test_governance_db``. ``data_dir``:
+    the access data directory (access.db + pending_payloads); if None,
+    AccessService resolves the access DbSpec's directory on the state root --
+    a test with a tmp ``config_dir`` must pass it too.
 
     State is set synchronously (not in lifespan) so middleware can access
     app.state immediately.
@@ -236,6 +241,7 @@ def create_app(
     new_app.state.access_service = AccessService(
         actual_config_path,
         mk_db_path=mk_db_path,
+        data_dir=data_dir,
         run_startup_maintenance=True,
     )
     # OperationRouter built synchronously alongside the
