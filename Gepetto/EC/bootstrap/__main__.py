@@ -372,12 +372,20 @@ def main(
     campaign: Callable[..., CampaignReport] = run_campaign,
     lifecycle: Callable[..., OperationResult] | None = None,
     open_ui: Callable[[], str] = open_workbench_ui,
+    release_check: Callable[[], str | None] | None = None,
 ) -> int:
     """Run one verb. Returns the process exit code; never calls `sys.exit`.
 
     `lifecycle`, `campaign` and `open_ui` are seams. Productive `lifecycle`
     is MainHostOperations; tests inject either a full operation fake or a
     START campaign stub. The browser opener is stubbed in tests.
+
+    `release_check` is the R-3 stop (BL-162 AP-2): before START or RESTART
+    takes the lifecycle lock -- RESTART takes it before its campaign's
+    preflight runs -- an invalid release manifest stops the boot with exit 1.
+    The productive composition (neither `lifecycle` nor `campaign` injected)
+    always gets `probes.check_release_identity`; an injected seam gets only
+    what the test passes, so a fake never spawns the real check.
     """
     args = list(sys.argv[1:] if argv is None else argv)
     out = sys.stdout if stdout is None else stdout
@@ -394,6 +402,8 @@ def main(
         return EXIT_READY
 
     if lifecycle is None:
+        if release_check is None and campaign is run_campaign:
+            release_check = probes.check_release_identity
         start_fn = campaign if campaign is run_campaign else _adapt_start(campaign)
         operations = MainHostOperations(start_campaign=start_fn)
 
@@ -405,6 +415,16 @@ def main(
             return operations.run(name, requested, progress=progress)
 
     assert verb is not None
+    if verb in ("start", "restart") and release_check is not None:
+        stop = release_check()
+        if stop is not None:
+            print(
+                "gepetto: boot stopped -- the release manifest beside this code "
+                "is invalid (R-3); nothing was locked, stopped or spawned.",
+                file=err,
+            )
+            print(stop, file=err)
+            return EXIT_FAILED
     progress = None
     if verb in ("start", "restart"):
         progress = Progress(

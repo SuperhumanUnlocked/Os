@@ -6,10 +6,10 @@ that consumes it, and the command paths an operator actually runs.
 
 Why the rule exists, stated once so the tests below are readable as a set:
 a reconciliation deploys what a Registry says, so the Registry it read has
-to be the one this host is run from. `ROOT_NOT_EXTERNAL`
-(`profiles/reconcile.py:250`) does not answer that — it asks where the
-STATE ROOT is, never where the ROWS came from — and on any host with a
-real external state root it therefore cannot fire for a temp database.
+to be the one this host is run from. `NOT_PRODUCTION_ROOT`
+(`profiles/reconcile.py`) does not answer that — it asks what the
+RUNNING ROOT is, never where the ROWS came from — and on a production
+release root it therefore cannot fire for a temp database.
 During WO-1B that gap published a one-profile bundle built from a pytest
 fixture onto the production device.
 
@@ -215,7 +215,7 @@ class TestHookSelection:
         result = hook(_Change())
         # TYPED since BL-152 AP-3B: the reason is a member of the status set,
         # per client, not a token a caller has to find at the front of a
-        # message. DEGRADED for the same reason ROOT_NOT_EXTERNAL is: the
+        # message. DEGRADED for the same reason NOT_PRODUCTION_ROOT is: the
         # guard held, and nothing on any device moved.
         assert dict(result.per_client) == {
             "internal_2": ClientSyncStatus.NOT_STATE_ROOT_REGISTRY

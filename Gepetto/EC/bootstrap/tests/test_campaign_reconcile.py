@@ -82,7 +82,7 @@ class _JsonDoc:
     """The reconcile CLI's `--json` document, as the campaign receives it."""
 
     @staticmethod
-    def lines(status="DEGRADED", message="DEGRADED: internal_2=ROOT_NOT_EXTERNAL",
+    def lines(status="DEGRADED", message="DEGRADED: internal_2=NOT_PRODUCTION_ROOT",
               clients=()):
         return tuple(json.dumps({
             "status": status,
@@ -197,9 +197,9 @@ class TestRendering:
     def test_the_warning_block_reaches_the_operator(self, tmp_path):
         lines = _JsonDoc.lines(clients=[{
             "client_id": "internal_2",
-            "status": "ROOT_NOT_EXTERNAL",
+            "status": "NOT_PRODUCTION_ROOT",
             "refusals": [],
-            "detail": "state root is inside a checkout",
+            "detail": "not a production root",
         }])
         runtime, _ = _ordered_runtime(
             tmp_path, [], reconcile_code=2, reconcile_lines=lines,
@@ -207,7 +207,7 @@ class TestRendering:
         report = apply(start_plan(), runtime)
         text = render(report)
         assert "profile reconcile DEGRADED" in text
-        assert "internal_2 ROOT_NOT_EXTERNAL" in text
+        assert "internal_2 NOT_PRODUCTION_ROOT" in text
 
 
 class TestSummaryParsing:

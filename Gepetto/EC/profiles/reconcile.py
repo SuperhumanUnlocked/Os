@@ -28,11 +28,12 @@ differently:
                           neither profiles nor a deployment; reconciling
                           them would be answering a question nobody asked.
 
-**Fail-closed on the state root.** A remote mutation happens only when
-`is_external_state_root()` says the live state is genuinely outside every
-checkout, or when an operator says `--allow-dev-root` in as many words. A dev
-lane holds test rows; without this gate, running the suite could deploy them to
-a real device.
+**Fail-closed on the release root.** A remote mutation happens only when
+`is_production_root()` says this code runs from a materialized release (a
+valid `release.json` beside it, no `.git` at or above it, the state root
+outside it), or when an operator says `--allow-dev-root` in as many words. A
+dev lane holds test rows; without this gate, running the suite could deploy
+them to a real device.
 
 **Sequential, with a finite budget per client.** Current scope is one Agent.
 No scheduler, no concurrency: clients are processed in sorted order and
@@ -91,14 +92,14 @@ _DEGRADING = frozenset({
     ClientSyncStatus.PROVISIONING_REQUIRED,
     # Degrading, not a precondition failure,
     # because the guard HELD: nothing was deployed, nothing is corrupt, and the
-    # state root being inside a checkout is the permanent and correct condition
-    # of every dev host. Exit 3 here meant every dev host with a binding failed
+    # code running from a checkout rather than a release root is the permanent
+    # and correct condition of every dev host. Exit 3 here meant every dev host with a binding failed
     # to start, which is a guard punishing the situation it exists to protect.
     #
     # The CLI keeps exit 3 for REFUSED and binding errors: those say the
     # desired state cannot be produced, which no amount of waiting fixes.
-    ClientSyncStatus.ROOT_NOT_EXTERNAL,
-    # Degrading for ROOT_NOT_EXTERNAL's reason rather than
+    ClientSyncStatus.NOT_PRODUCTION_ROOT,
+    # Degrading for NOT_PRODUCTION_ROOT's reason rather than
     # PROVISIONING_REQUIRED's: the guard HELD. Nothing generated, nothing
     # deployed, no device can diverge. A row staged by `add-instance` and not
     # yet completed is the NORMAL intermediate state of the two-step write
@@ -106,7 +107,7 @@ _DEGRADING = frozenset({
     # next `gepetto start` and spawn nothing — a boot refusing over work
     # nobody had started yet.
     ClientSyncStatus.PROFILE_COMPLETION_REQUIRED,
-    # Degrading for exactly ROOT_NOT_EXTERNAL's reason: the guard
+    # Degrading for exactly NOT_PRODUCTION_ROOT's reason: the guard
     # HELD, nothing was generated, nothing was deployed and nothing is corrupt.
     # Writing to a database that is not the state root's Registry is also the
     # NORMAL condition of every test and every copy, so a precondition failure
@@ -224,7 +225,7 @@ def reconcile_client(
     budget: Any = None,
     allow_dev_root: bool = False,
     deploy: Optional[Callable[..., Any]] = None,
-    is_external_root: Optional[Callable[[], bool]] = None,
+    is_production: Optional[Callable[[], bool]] = None,
 ) -> ClientSyncResult:
     """Converge one client, and never raise for a remote condition.
 
@@ -236,10 +237,10 @@ def reconcile_client(
 
         generate → REFUSED?  → stop, no remote call
                  → binding?  → UNBOUND
-                 → root?     → ROOT_NOT_EXTERNAL
+                 → root?     → NOT_PRODUCTION_ROOT
                  → deploy    → the deploy port's class, verbatim
 
-    `deploy` and `is_external_root` are injected so the tests can drive every
+    `deploy` and `is_production` are injected so the tests can drive every
     branch without a device and without a state-root move; production leaves
     both `None` and gets the real ports. They are imported inside the call,
     not at module scope, so importing this module costs no config resolution.
@@ -254,12 +255,12 @@ def reconcile_client(
     # half-registered emitter table — which would have produced a bundle that
     # silently omitted a whole runtime family and still looked complete.
     from Gepetto.EC.registry.generator import generate_client_release
-    from Gepetto.persistence.state_root import is_external_state_root
+    from Gepetto.persistence.state_root import is_production_root
 
     if deploy is None:
         from Gepetto.EC.device_agents.deploy.ops import deploy_profiles as deploy
-    if is_external_root is None:
-        is_external_root = is_external_state_root
+    if is_production is None:
+        is_production = is_production_root
 
     rows = _client_rows(store, client_id)
     profile_ids = tuple(row.runtime_profile_id for row in rows)
@@ -313,15 +314,17 @@ def reconcile_client(
                 detail="no deployment binding configured for this client",
             )
 
-        if not allow_dev_root and not is_external_root():
+        if not allow_dev_root and not is_production():
             return ClientSyncResult(
                 client_id=client_id,
-                status=ClientSyncStatus.ROOT_NOT_EXTERNAL,
+                status=ClientSyncStatus.NOT_PRODUCTION_ROOT,
                 profile_bundle_id=release.profile_bundle_id,
                 profile_ids=profile_ids,
                 detail=(
-                    "state root is inside a checkout; refusing to mutate a "
-                    "device from a dev lane (pass --allow-dev-root to override)"
+                    "not a production root (no valid release.json beside the "
+                    "code, a .git at or above it, or the state root inside "
+                    "it); refusing to mutate a device (pass --allow-dev-root "
+                    "to override)"
                 ),
             )
 
@@ -370,7 +373,7 @@ def reconcile_all(
     allow_dev_root: bool = False,
     clients: Optional[set[str]] = None,
     deploy: Optional[Callable[..., Any]] = None,
-    is_external_root: Optional[Callable[[], bool]] = None,
+    is_production: Optional[Callable[[], bool]] = None,
     is_authoritative: Optional[Callable[[], bool]] = None,
 ) -> ProfileSyncResult:
     """Converge every client in the universe, sequentially, and report once.
@@ -463,7 +466,7 @@ def reconcile_all(
             budget=budget,
             allow_dev_root=allow_dev_root,
             deploy=deploy,
-            is_external_root=is_external_root,
+            is_production=is_production,
         )
         # Sorted so a report reads the same way twice and a diff between two
         # runs is a diff in outcomes, not in ordering.
@@ -503,7 +506,7 @@ def make_reconcile_hook(
     budget: Any = None,
     allow_dev_root: bool = False,
     deploy: Optional[Callable[..., Any]] = None,
-    is_external_root: Optional[Callable[[], bool]] = None,
+    is_production: Optional[Callable[[], bool]] = None,
     is_authoritative: Optional[Callable[[], bool]] = None,
 ):
     """Build the post-commit `ReconcileHook` a productive composition wires.
@@ -546,7 +549,7 @@ def make_reconcile_hook(
                 allow_dev_root=allow_dev_root,
                 clients=set(targets),
                 deploy=deploy,
-                is_external_root=is_external_root,
+                is_production=is_production,
                 is_authoritative=is_authoritative,
             )
         except Exception as error:  # noqa: BLE001 - surfaced as a result, by contract

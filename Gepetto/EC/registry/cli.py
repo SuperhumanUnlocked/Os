@@ -98,7 +98,7 @@ def _skipping_reconcile_hook(db_path: Path):
     on is gone — it existed only because the member did not.
 
     The aggregate follows the per-client statuses through `aggregate`, which
-    puts this run in DEGRADED for the same reason `ROOT_NOT_EXTERNAL` is
+    puts this run in DEGRADED for the same reason `NOT_PRODUCTION_ROOT` is
     there: the guard held, nothing was generated and nothing on any device
     moved. **The Registry write itself is committed and stays committed** —
     this hook runs after the commit and never reports on it.
@@ -143,6 +143,11 @@ def _reconcile_hook_for(store: RegistryStore, *, allow_dev_root: bool):
     WO does not touch it. `store.is_state_root_registry` is the shared
     rule, so the direct `EC.profiles --db` entry can bind to the same
     function rather than a second copy of it.
+
+    This is the ROW-authority gate, not the production gate (BL-162 AP-2):
+    whether this host is a production release root is asked once per client
+    leg by `EC.profiles.reconcile` through `is_production_root()`, for this
+    hook exactly as for every other reconcile entry.
     """
     if is_state_root_registry(store.db_path):
         return make_reconcile_hook(
@@ -1466,8 +1471,8 @@ def build_parser() -> argparse.ArgumentParser:
         writer.add_argument(
             "--allow-dev-root", action="store_true",
             help=(
-                "Let the reconciliation mutate a device even though the state "
-                "root is inside a checkout. Fail-closed by default"
+                "Let the reconciliation mutate a device even though this is "
+                "not a production release root. Fail-closed by default"
             ),
         )
 

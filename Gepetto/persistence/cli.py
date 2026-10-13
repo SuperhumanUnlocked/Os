@@ -77,6 +77,11 @@ from Gepetto.persistence.seed_validation import (
 from Gepetto.persistence.snapshot import SnapshotError, snapshot_database
 from Gepetto.persistence.snapshot_producer import produce_validated_snapshot
 from Gepetto.persistence.startup_integrity import IntegrityCategory, classify
+from Gepetto.persistence.state_root import (
+    ReleaseManifestError,
+    production_identity,
+    release_identity,
+)
 
 # ==========================================================================
 # Shared helpers
@@ -625,6 +630,18 @@ def cmd_export_baseline(
     structural faults are not. Exit 0 on success; 1 on any block.
     """
     spec = db_registry[args.db]
+    # F162-10: the seed is a git-tracked file beside the code. On a production
+    # root that code is a sealed release, and an export would rewrite it in
+    # place. Asked before anything is read, so the refusal costs nothing.
+    production = production_identity()
+    if production is not None:
+        print(
+            f"{spec.name}: export-baseline refused: PRODUCTION_ROOT -- "
+            f"{production.root} is a sealed release root ({production.tag}); "
+            "export the baseline from a development checkout",
+            file=sys.stderr,
+        )
+        return 1
     if spec.manifest_path is None or spec.baseline_path is None:
         print(
             f"{spec.name}: no baseline manifest configured for this DB",
@@ -894,6 +911,52 @@ def cmd_recover(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int
 
 
 # ==========================================================================
+# Command: release-identity (R-3 boot check)
+# ==========================================================================
+
+# The marker a caller across a process boundary (the bootstrap) reads to tell
+# an invalid manifest apart from any other non-zero exit.
+RELEASE_INVALID_MARKER = "release | INVALID |"
+
+
+def _report_release_identity(*, announce_dev: bool = False) -> int:
+    """Print what the executing code is; ``1`` iff its manifest is invalid.
+
+    A dev checkout (no manifest) prints nothing unless ``announce_dev``: in a
+    boot report it is the ordinary case and not worth a line.
+    """
+    try:
+        ident = release_identity()
+    except ReleaseManifestError as error:
+        print(f"{RELEASE_INVALID_MARKER} {error}", file=sys.stderr)
+        print(
+            "  this release root cannot be booted; re-materialize it or "
+            "restore its release.json (R-3)",
+            file=sys.stderr,
+        )
+        return 1
+    if ident is not None:
+        print(
+            f"release | {ident.tag} | commit={ident.commit} | root={ident.root}"
+        )
+    elif announce_dev:
+        print("release | DEV | no release.json beside the executing code")
+    return 0
+
+
+def cmd_release_identity(
+    args: argparse.Namespace, db_registry: dict[str, DbSpec]
+) -> int:
+    """Read the release manifest beside the executing code (R-3).
+
+    Exit 0 with the identity on a release root, exit 0 with a DEV line on a
+    checkout (no manifest), exit 1 when a manifest exists and is invalid.
+    Reads one file; touches no database and no state root.
+    """
+    return _report_release_identity(announce_dev=True)
+
+
+# ==========================================================================
 # Command: preflight (boot-time auto-recovery automat)
 # ==========================================================================
 
@@ -929,6 +992,12 @@ def cmd_preflight(
     ``NOT_BOOT_GATED`` line, no recovery or migration, never in the exit code;
     the summary counts it apart from the checked ones.
     """
+    # R-3, first and before any DB is touched: a release root whose manifest
+    # cannot be read is not a host to boot. A dev checkout has no manifest and
+    # carries on unchanged.
+    if _report_release_identity() != 0:
+        return 1
+
     policy_result = load_resilience_policy()
     fallback = policy_result.source == "fallback"
 
@@ -1149,6 +1218,7 @@ def _build_parser(db_registry: dict[str, DbSpec]) -> argparse.ArgumentParser:
         description=(
             "Gepetto persistence CLI: status, migrate, adopt, seed, stamp, "
             "resilience-policy-check, export-baseline, recover, preflight, "
+            "release-identity, "
             "snapshot. "
             "Operates on system databases (Charter KR-18)."
         ),
@@ -1361,6 +1431,18 @@ def _build_parser(db_registry: dict[str, DbSpec]) -> argparse.ArgumentParser:
         help="Classify and print the recovery plan for all DBs; mutate nothing.",
     )
 
+    # --- release-identity -------------------------------------------------
+    p_release = subparsers.add_parser(
+        "release-identity",
+        help="Read the release manifest beside the executing code (R-3).",
+        description=(
+            "Print the release identity of the executing code, or a DEV line "
+            "on a checkout without release.json. Exit 0 either way; exit 1 "
+            "when a release.json exists and is not a valid manifest v1 -- the "
+            "boot stops on that (R-3). Reads one file, touches no DB."
+        ),
+    )
+
     # --- snapshot ---------------------------------------------------------
     p_snapshot = subparsers.add_parser(
         "snapshot",
@@ -1428,6 +1510,7 @@ def _build_parser(db_registry: dict[str, DbSpec]) -> argparse.ArgumentParser:
     p_export.set_defaults(func=cmd_export_baseline)
     p_recover.set_defaults(func=cmd_recover)
     p_preflight.set_defaults(func=cmd_preflight)
+    p_release.set_defaults(func=cmd_release_identity)
     p_snapshot.set_defaults(func=cmd_snapshot)
     p_restore.set_defaults(func=cmd_restore)
 

@@ -132,6 +132,52 @@ def collect_persistence_dry_run(
     return PersistenceDryRun(exit_code=completed.returncode, report=report)
 
 
+# `persistence/cli.py` RELEASE_INVALID_MARKER, restated rather than imported:
+# this package reaches persistence only across a process boundary, and
+# `tests/test_release_stop.py` pins the two spellings equal.
+RELEASE_INVALID_MARKER = "release | INVALID |"
+
+
+def check_release_identity(
+    interpreter: str | None = None, *, timeout: float = 60.0
+) -> str | None:
+    """R-3: the operator-readable stop when the release manifest is invalid.
+
+    Runs `Gepetto.persistence release-identity` in a subprocess -- the same
+    process boundary as the dry-run above, so this package takes no import
+    edge on persistence. `None` means "boot on": a dev checkout, a valid
+    release, or a check that could not run at all. Only an invalid manifest,
+    recognised by its marker line, is a stop; anything else would be a stop
+    R-3 never declared, and the persistence preflight repeats the same check
+    as its first step.
+    """
+    argv = [
+        interpreter or sys.executable,
+        "-m",
+        "Gepetto.persistence",
+        "release-identity",
+    ]
+    try:
+        completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            creationflags=NO_WINDOW,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    lines = [
+        line for line in (completed.stdout + completed.stderr).splitlines() if line.strip()
+    ]
+    if completed.returncode == 0 or not any(
+        line.startswith(RELEASE_INVALID_MARKER) for line in lines
+    ):
+        return None
+    return "\n".join(lines)
+
+
 def prove_port_usable(
     port: int, host: str = "127.0.0.1", *, attempts: int = 3, timeout: float = 0.25
 ) -> PortUsabilityProof:

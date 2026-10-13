@@ -4085,6 +4085,7 @@
     "Gepetto/EC/bootstrap/tests/test_ports.py",
     "Gepetto/EC/bootstrap/tests/test_preflight.py",
     "Gepetto/EC/bootstrap/tests/test_real_observation.py",
+    "Gepetto/EC/bootstrap/tests/test_release_stop.py",
     "Gepetto/EC/bootstrap/tests/test_report.py",
     "Gepetto/EC/bootstrap/tests/test_smoke_polish.py",
     "Gepetto/EC/bootstrap/tests/test_smoke_regression.py",
@@ -4324,6 +4325,7 @@
     "Gepetto/EC/bootstrap/tests/test_ports.py",
     "Gepetto/EC/bootstrap/tests/test_preflight.py",
     "Gepetto/EC/bootstrap/tests/test_real_observation.py",
+    "Gepetto/EC/bootstrap/tests/test_release_stop.py",
     "Gepetto/EC/bootstrap/tests/test_report.py",
     "Gepetto/EC/bootstrap/tests/test_smoke_polish.py",
     "Gepetto/EC/bootstrap/tests/test_smoke_regression.py",
@@ -4350,6 +4352,7 @@
     "Gepetto/EC/bootstrap/tests/test_convergence_regression.py",
     "Gepetto/EC/bootstrap/tests/test_entry_wrappers.py",
     "Gepetto/EC/bootstrap/tests/test_main.py",
+    "Gepetto/EC/bootstrap/tests/test_release_stop.py",
     "Gepetto/EC/bootstrap/tests/test_smoke_polish.py",
     "Gepetto/EC/bootstrap/tests/test_smoke_regression.py",
     "Gepetto/EC/mainhost_lifecycle/tests/test_operations.py"
@@ -4525,6 +4528,7 @@
     "Gepetto/EC/bootstrap/tests/test_convergence_regression.py",
     "Gepetto/EC/bootstrap/tests/test_preflight.py",
     "Gepetto/EC/bootstrap/tests/test_real_observation.py",
+    "Gepetto/EC/bootstrap/tests/test_release_stop.py",
     "Gepetto/EC/bootstrap/tests/test_spawn.py"
    ]
   },
@@ -4662,6 +4666,11 @@
    "tests": []
   },
   "Gepetto/EC/bootstrap/tests/test_real_observation.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/EC/bootstrap/tests/test_release_stop.py": {
    "production": [],
    "providers": [],
    "tests": []
@@ -10877,6 +10886,7 @@
     "Gepetto/EC/bootstrap/tests/test_ports.py",
     "Gepetto/EC/bootstrap/tests/test_preflight.py",
     "Gepetto/EC/bootstrap/tests/test_real_observation.py",
+    "Gepetto/EC/bootstrap/tests/test_release_stop.py",
     "Gepetto/EC/bootstrap/tests/test_report.py",
     "Gepetto/EC/bootstrap/tests/test_smoke_polish.py",
     "Gepetto/EC/bootstrap/tests/test_smoke_regression.py",
@@ -11403,6 +11413,7 @@
    "tests": [
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
     "Gepetto/EC/bootstrap/tests/test_campaign_reconcile.py",
+    "Gepetto/EC/bootstrap/tests/test_release_stop.py",
     "Gepetto/EC/bootstrap/tests/test_spawn.py",
     "Gepetto/EC/device_agents/tests/test_binding.py",
     "Gepetto/EC/device_agents/tests/test_build_provenance.py",
@@ -11472,6 +11483,7 @@
    ],
    "tests": [
     "Gepetto/EC/bootstrap/tests/test_campaign_reconcile.py",
+    "Gepetto/EC/bootstrap/tests/test_release_stop.py",
     "Gepetto/EC/bootstrap/tests/test_spawn.py",
     "Gepetto/persistence/tests/test_bootstrap.py",
     "Gepetto/persistence/tests/test_cli.py",
@@ -11562,6 +11574,7 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/EC/bootstrap/tests/test_release_stop.py",
     "Gepetto/EC/bootstrap/tests/test_spawn.py",
     "Gepetto/EC/registry/tests/test_migration_013.py",
     "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
@@ -11795,6 +11808,7 @@
     "Gepetto/EC/device_agents/deploy/single_flight.py",
     "Gepetto/EC/profiles/reconcile.py",
     "Gepetto/EC/registry/store.py",
+    "Gepetto/persistence/cli.py",
     "Gepetto/persistence/db_registry.py"
    ],
    "providers": [
@@ -11814,6 +11828,8 @@
     "Gepetto/EC/router/tests/test_client_deploy.py",
     "Gepetto/MK/governance/tests/test_persistence_integration.py",
     "Gepetto/config/tests/test_loader.py",
+    "Gepetto/persistence/tests/test_baseline.py",
+    "Gepetto/persistence/tests/test_preflight.py",
     "Gepetto/persistence/tests/test_state_root.py"
    ]
   },
@@ -12788,6 +12804,7 @@
      "Gepetto/EC/bootstrap/tests/test_ports.py",
      "Gepetto/EC/bootstrap/tests/test_preflight.py",
      "Gepetto/EC/bootstrap/tests/test_real_observation.py",
+     "Gepetto/EC/bootstrap/tests/test_release_stop.py",
      "Gepetto/EC/bootstrap/tests/test_report.py",
      "Gepetto/EC/bootstrap/tests/test_smoke_polish.py",
      "Gepetto/EC/bootstrap/tests/test_smoke_regression.py",

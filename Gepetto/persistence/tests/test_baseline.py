@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from Gepetto.persistence import state_root
 from Gepetto.persistence.baseline import export_baseline
 from Gepetto.persistence.classification import (
     ClassificationError,
@@ -242,6 +243,16 @@ def _spec(
     )
 
 
+# A complete manifest v1 for the F162-10 cases (BL-162 AP-2).
+_RELEASE_DOC = {
+    "schema_version": 1, "tag": "v-test", "commit": "c0ffee",
+    "source_digest": "s", "tree_digest": "t", "lock_digest": "l",
+    "python": "3.12", "uv_version": "0.9", "materializer_version": "1",
+    "caddy": {"version": "2", "sha256": "x"}, "venv_digest": "v",
+    "rehearsal": None, "materialized_at": "2026-10-13T00:00:00Z",
+}
+
+
 class TestCli:
     def test_export_writes_file_and_exits_zero(self, tmp_path, capsys):
         spec = _spec(tmp_path, with_manifest=True)
@@ -268,6 +279,37 @@ class TestCli:
         err = capsys.readouterr().err
         assert "selects zero tables under classes ['seedable-public']" in err
         assert "use the DB-specific export tool" in err
+
+    def test_a_production_root_refuses_and_names_it(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        """F162-10: on a sealed release root the seed is part of the release;
+        export-baseline refuses before reading anything and writes nothing."""
+        root = tmp_path / "release-root"
+        root.mkdir()
+        (root / "release.json").write_text(json.dumps(_RELEASE_DOC), encoding="utf-8")
+        monkeypatch.setattr(state_root, "_code_root", lambda: root)
+        monkeypatch.setitem(state_root._CACHE, None, tmp_path / "state")
+        spec = _spec(tmp_path, with_manifest=True)
+        rc = cmd_export_baseline(argparse.Namespace(db="reg"), {"reg": spec})
+        assert rc == 1
+        assert not spec.baseline_path.exists()
+        err = capsys.readouterr().err
+        assert "export-baseline refused: PRODUCTION_ROOT" in err
+        assert str(root.resolve()) in err
+
+    def test_a_dev_root_with_a_manifest_still_exports(self, tmp_path, monkeypatch):
+        """Only production refuses: a manifest whose state root lies inside
+        the root is not production, so the dev behaviour is unchanged."""
+        root = tmp_path / "release-root"
+        root.mkdir()
+        (root / "release.json").write_text(json.dumps(_RELEASE_DOC), encoding="utf-8")
+        monkeypatch.setattr(state_root, "_code_root", lambda: root)
+        monkeypatch.setitem(state_root._CACHE, None, root / "var" / "data")
+        spec = _spec(tmp_path, with_manifest=True)
+        rc = cmd_export_baseline(argparse.Namespace(db="reg"), {"reg": spec})
+        assert rc == 0
+        assert spec.baseline_path.exists()
 
     def test_no_manifest_exits_one(self, tmp_path):
         spec = _spec(tmp_path, with_manifest=False)

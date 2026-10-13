@@ -98,7 +98,7 @@ def _row(profile_id: str, *, client_id: str, runtime: str = "vllm", **over):
 
 
 def _external():
-    """Stand-in for a genuinely external state root."""
+    """Stand-in for a production release root (`is_production_root`)."""
     return True
 
 

@@ -210,7 +210,7 @@ class TestEndToEnd:
         code = self._run(
             monkeypatch,
             _result(ProfileSyncStatus.DEGRADED, (
-                ClientSyncResult("internal_2", ClientSyncStatus.ROOT_NOT_EXTERNAL),
+                ClientSyncResult("internal_2", ClientSyncStatus.NOT_PRODUCTION_ROOT),
             )),
             ["reconcile", "--all"],
         )

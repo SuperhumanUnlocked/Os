@@ -400,66 +400,203 @@ class TestImportDiscipline:
         )
 
 
-class TestExternality:
-    """The fail-closed predicate WO-3-B2 gates remote mutation on.
+def _manifest_doc(**overrides) -> dict:
+    """A complete manifest v1, as the AP-3 materializer will write it."""
+    doc = {
+        "schema_version": 1,
+        "tag": "v2026.10.13",
+        "commit": "4942fdf6",
+        "source_digest": "sha256:aa",
+        "tree_digest": "sha256:bb",
+        "lock_digest": "sha256:cc",
+        "python": "3.12.7",
+        "uv_version": "0.9.0",
+        "materializer_version": "1",
+        "caddy": {"version": "2.8.4", "sha256": "dd"},
+        "venv_digest": "sha256:ee",
+        "rehearsal": None,
+        "materialized_at": "2026-10-13T00:00:00Z",
+    }
+    doc.update(overrides)
+    return doc
 
-    Conservative in one direction only: every uncertainty answers False, so a
-    misresolved root refuses the operation rather than writing into a checkout
-    where `git clean` or a branch switch would destroy it.
+
+def _release_root(base: Path, doc: object = None, *, raw: str | None = None) -> Path:
+    """A scratch release root: ``base/release.json`` and nothing else.
+
+    Asserts its own precondition: every "production" answer below depends on
+    no ``.git`` sitting above the pytest temp dir, and a basetemp moved under a
+    checkout must fail here by name rather than as a wrong verdict.
+    """
+    base.mkdir(parents=True, exist_ok=True)
+    assert not sr._inside_vcs_tree(base.resolve()), f"basetemp under a VCS tree: {base}"
+    text = raw if raw is not None else json.dumps(_manifest_doc() if doc is None else doc)
+    (base / "release.json").write_text(text, encoding="utf-8")
+    return base
+
+
+class TestReleaseIdentity:
+    """`release_identity()`: a manifest beside the code, read as v1 or refused."""
+
+    def test_a_valid_manifest_is_the_identity(self, tmp_path):
+        root = _release_root(tmp_path / "rel")
+        ident = sr.release_identity(root=root)
+        assert ident == sr.ReleaseIdentity(
+            root=root.resolve(), tag="v2026.10.13", commit="4942fdf6",
+            source_digest="sha256:aa", tree_digest="sha256:bb",
+            lock_digest="sha256:cc",
+        )
+
+    def test_no_manifest_is_a_dev_checkout(self, tmp_path):
+        (tmp_path / "rel").mkdir()
+        assert sr.release_identity(root=tmp_path / "rel") is None
+
+    def test_invalid_json_raises(self, tmp_path):
+        root = _release_root(tmp_path / "rel", raw="{not json")
+        with pytest.raises(sr.ReleaseManifestError, match="not valid JSON"):
+            sr.release_identity(root=root)
+
+    def test_a_json_value_that_is_not_an_object_raises(self, tmp_path):
+        root = _release_root(tmp_path / "rel", raw="[]")
+        with pytest.raises(sr.ReleaseManifestError, match="not a JSON object"):
+            sr.release_identity(root=root)
+
+    def test_a_missing_key_raises_and_names_it(self, tmp_path):
+        doc = _manifest_doc()
+        del doc["lock_digest"]
+        root = _release_root(tmp_path / "rel", doc)
+        with pytest.raises(sr.ReleaseManifestError, match="lock_digest"):
+            sr.release_identity(root=root)
+
+    def test_an_extra_key_is_a_schema_mismatch(self, tmp_path):
+        """v1 is a closed key set; a new key comes with a new schema_version."""
+        root = _release_root(tmp_path / "rel", _manifest_doc(channel="beta"))
+        with pytest.raises(sr.ReleaseManifestError, match="unknown keys .*channel"):
+            sr.release_identity(root=root)
+
+    @pytest.mark.parametrize("version", [2, "1", True, None])
+    def test_any_schema_version_but_integer_one_raises(self, tmp_path, version):
+        root = _release_root(tmp_path / "rel", _manifest_doc(schema_version=version))
+        with pytest.raises(sr.ReleaseManifestError, match="schema_version"):
+            sr.release_identity(root=root)
+
+    @pytest.mark.parametrize("value", ["", "   ", 7, None])
+    def test_an_empty_identity_field_raises(self, tmp_path, value):
+        root = _release_root(tmp_path / "rel", _manifest_doc(commit=value))
+        with pytest.raises(sr.ReleaseManifestError, match="commit"):
+            sr.release_identity(root=root)
+
+    def test_an_unreadable_manifest_raises(self, tmp_path):
+        """A directory named release.json exists and cannot be read: a damaged
+        release, never the dev answer."""
+        (tmp_path / "rel" / "release.json").mkdir(parents=True)
+        with pytest.raises(sr.ReleaseManifestError, match="unreadable"):
+            sr.release_identity(root=tmp_path / "rel")
+
+    def test_the_default_root_is_the_executing_code(self):
+        """Anchored on this package's own location: `<root>/Gepetto/persistence`."""
+        assert sr._code_root() == Path(sr.__file__).resolve().parents[2]
+
+
+class TestProductionPredicate:
+    """`is_production_root()`: manifest ∧ no `.git` at or above ∧ state outside.
+
+    Every case runs on a scratch root; none treats this checkout as production.
+    The ambient state root is the autouse tmp seed unless a case moves it.
     """
 
-    def test_a_root_inside_this_worktree_is_not_external(self, tmp_path):
-        """The dev case: `paths.data_dir` left at the committed `var/data`.
+    def test_a_release_root_with_its_state_outside_is_production(self, tmp_path):
+        root = _release_root(tmp_path / "rel")
+        _set_ambient(tmp_path / "state")
+        assert sr.is_production_root(root=root) is True
+        assert sr.production_identity(root=root).root == root.resolve()
 
-        The state root under test is this repository's own `Gepetto/var/data`,
-        which is inside the worktree this file is checked out in — so the
-        predicate must refuse. The *config* is a scratch bundle carrying that
-        path, deliberately: reading the ambient `runtime.local.json` instead
-        would make this assertion a fact about the operator's machine rather
-        than about the code, and it failed exactly that way on the productive
-        MainHost of BL-050 AP-5 (WO-5-B1 Finding C, ruling C in WO-5-B2). The
-        four cases below already build their configs this way; this one was
-        the outlier.
-        """
-        in_repo = Path(sr.__file__).resolve().parents[1] / "var" / "data"
-        bundle = _scratch_bundle(tmp_path, in_repo.as_posix())
-        assert sr.is_external_state_root(bundle_root=bundle) is False
+    def test_no_manifest_is_not_production(self, tmp_path):
+        (tmp_path / "rel").mkdir()
+        assert sr.is_production_root(root=tmp_path / "rel") is False
 
-    def test_a_root_outside_every_worktree_is_external(self, tmp_path):
-        """The productive case: an absolute data_dir under no repository."""
-        external = tmp_path / "productive-state"
-        external.mkdir()
-        bundle = _scratch_bundle(tmp_path, external.as_posix())
-        assert sr.is_external_state_root(bundle_root=bundle) is True
+    def test_an_invalid_manifest_is_not_production_and_does_not_raise(self, tmp_path):
+        """Fail-closed at the gate; the boot is where it stops the host (R-3)."""
+        root = _release_root(tmp_path / "rel", raw="{")
+        assert sr.is_production_root(root=root) is False
 
-    def test_a_root_inside_some_other_repository_is_external(self, tmp_path):
-        """Containment is judged against THIS repo, not against version control
-        in general — a state root that lives in an unrelated checkout is still
-        outside the tree a Gepetto branch switch would disturb."""
-        other = tmp_path / "other-repo"
-        other.mkdir()
-        init = subprocess.run(
-            ["git", "init", "-q", str(other)],
-            capture_output=True, text=True, timeout=30,
-        )
-        if init.returncode != 0:
-            pytest.skip("git unavailable")
-        state = other / "state"
-        state.mkdir()
-        bundle = _scratch_bundle(tmp_path, state.as_posix())
-        assert sr.is_external_state_root(bundle_root=bundle) is True
+    def test_a_manifest_copied_into_a_git_worktree_is_not_production(self, tmp_path):
+        root = _release_root(tmp_path / "wt")
+        (root / ".git").mkdir()
+        assert sr.is_production_root(root=root) is False
 
-    def test_an_unresolvable_root_refuses(self, tmp_path):
-        """Fail-closed: no config, no permission."""
-        assert sr.is_external_state_root(bundle_root=tmp_path / "absent") is False
+    def test_a_git_file_in_an_ancestor_is_not_production(self, tmp_path):
+        """A linked worktree or submodule marks itself with a `.git` FILE."""
+        outer = tmp_path / "outer"
+        root = _release_root(outer / "inner" / "rel")
+        (outer / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+        assert sr.is_production_root(root=root) is False
 
-    def test_an_absent_root_is_judged_by_its_nearest_existing_ancestor(self, tmp_path):
-        """A root that does not exist yet is a real productive state: first
-        boot creates it. Answering by the directory it would be created under
-        keeps the gate from opening on a path that is merely absent — here the
-        ancestor is outside any repo, so the honest answer is external."""
-        bundle = _scratch_bundle(tmp_path, (tmp_path / "not" / "yet").as_posix())
-        assert sr.is_external_state_root(bundle_root=bundle) is True
+    def test_a_forged_gepetto_root_at_a_manifest_dir_grants_nothing(
+        self, tmp_path, monkeypatch
+    ):
+        """ENV never grants authority: GEPETTO_ROOT may point the config loader
+        at a directory carrying a manifest, and the predicate still reads the
+        executing code's own root -- this checkout, which has none."""
+        forged = _release_root(tmp_path / "forged")
+        (forged / "config").mkdir()
+        (forged / "config" / "runtime.json").write_text("{}", encoding="utf-8")
+        monkeypatch.setenv("GEPETTO_ROOT", str(forged))
+        assert sr.release_identity() is None
+        assert sr.is_production_root() is False
+
+    def test_a_state_root_inside_the_release_root_is_not_production(self, tmp_path):
+        root = _release_root(tmp_path / "rel")
+        _set_ambient(root / "var" / "data")
+        assert sr.is_production_root(root=root) is False
+
+    def test_a_state_root_equal_to_the_release_root_is_not_production(self, tmp_path):
+        root = _release_root(tmp_path / "rel")
+        _set_ambient(root)
+        assert sr.is_production_root(root=root) is False
+
+    def test_an_unresolvable_state_root_is_not_production(self, tmp_path):
+        root = _release_root(tmp_path / "rel")
+        assert sr.is_production_root(root=root, bundle_root=tmp_path / "absent") is False
+
+    def test_the_state_root_comes_from_the_selected_config(self, tmp_path):
+        root = _release_root(tmp_path / "rel")
+        outside = tmp_path / "productive-state"
+        outside.mkdir()
+        bundle = _scratch_bundle(tmp_path, outside.as_posix())
+        assert sr.is_production_root(root=root, bundle_root=bundle) is True
+        inside = _scratch_bundle(tmp_path / "b2", (root / "data").as_posix())
+        assert sr.is_production_root(root=root, bundle_root=inside) is False
+
+
+class TestNoGitOnTheProductionPath:
+    """BL-162 AP-2: the git-based predicate is gone, and with it every git
+    subprocess in this package."""
+
+    def test_the_checkout_predicate_is_removed(self):
+        assert not hasattr(sr, "is_external_state_root")
+
+    def test_no_persistence_module_names_git(self):
+        package = Path(sr.__file__).resolve().parent
+        offenders = []
+        for path in sorted(package.rglob("*.py")):
+            if "tests" in path.relative_to(package).parts:
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            offenders += [
+                f"{path.name}:{node.lineno}"
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Constant) and node.value == "git"
+            ]
+        assert offenders == []
+
+    def test_state_root_spawns_no_process(self):
+        tree = ast.parse(Path(sr.__file__).read_text(encoding="utf-8"))
+        imported = {
+            alias.name for node in ast.walk(tree)
+            if isinstance(node, ast.Import) for alias in node.names
+        } | {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
+        assert "subprocess" not in imported
 
 
 class TestStorePathOracle:

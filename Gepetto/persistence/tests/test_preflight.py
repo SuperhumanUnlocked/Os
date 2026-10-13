@@ -25,12 +25,14 @@ test_recovery.py via an injected fake callback and in EC's own tests.
 from __future__ import annotations
 
 import argparse
+import json
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from Gepetto.persistence.cli import cmd_preflight, main
+from Gepetto.persistence import state_root
+from Gepetto.persistence.cli import RELEASE_INVALID_MARKER, cmd_preflight, main
 from Gepetto.persistence.db_registry import DbSpec
 from Gepetto.persistence.identity import stamp_identity
 from Gepetto.persistence.resilience_policy import load_resilience_policy
@@ -388,3 +390,66 @@ class TestPreflightSurface:
         specs = _healthy(tmp_path)
         # Sanity: the flag preflight DOES expose parses cleanly.
         assert main(["preflight", "--dry-run"], db_registry=specs) == 0
+
+
+# R-3 (BL-162 AP-2) — an invalid release manifest stops the boot first
+
+
+def _code_root_with_manifest(tmp_path: Path, monkeypatch, text: str) -> Path:
+    """Point the executing-code root at a scratch release root."""
+    root = tmp_path / "release-root"
+    root.mkdir()
+    (root / "release.json").write_text(text, encoding="utf-8")
+    monkeypatch.setattr(state_root, "_code_root", lambda: root)
+    return root
+
+
+def _valid_manifest() -> str:
+    return json.dumps({
+        "schema_version": 1, "tag": "v-test", "commit": "c0ffee",
+        "source_digest": "s", "tree_digest": "t", "lock_digest": "l",
+        "python": "3.12", "uv_version": "0.9", "materializer_version": "1",
+        "caddy": {"version": "2", "sha256": "x"}, "venv_digest": "v",
+        "rehearsal": None, "materialized_at": "2026-10-13T00:00:00Z",
+    })
+
+
+class TestReleaseStop:
+    def test_an_invalid_manifest_stops_preflight_before_any_db(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        specs = _registry(tmp_path)
+        _code_root_with_manifest(tmp_path, monkeypatch, "{broken")
+        for dry_run in (True, False):
+            assert cmd_preflight(_ns(dry_run=dry_run), specs) == 1
+        err = capsys.readouterr().err
+        assert err.startswith(RELEASE_INVALID_MARKER)
+        assert "R-3" in err
+        # Stopped first: no DB was classified, created or recovered.
+        assert not any(spec.db_path.exists() for spec in specs.values())
+
+    def test_a_valid_manifest_boots_on_and_names_the_release(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        specs = _healthy(tmp_path)
+        root = _code_root_with_manifest(tmp_path, monkeypatch, _valid_manifest())
+        assert cmd_preflight(_ns(dry_run=True), specs) == 0
+        out = capsys.readouterr().out
+        assert f"release | v-test | commit=c0ffee | root={root.resolve()}" in out
+
+    def test_release_identity_subcommand_exit_classes(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        # Dev: this checkout carries no manifest.
+        assert main(["release-identity"], db_registry={}) == 0
+        assert "release | DEV |" in capsys.readouterr().out
+
+        _code_root_with_manifest(tmp_path, monkeypatch, _valid_manifest())
+        assert main(["release-identity"], db_registry={}) == 0
+        assert "release | v-test |" in capsys.readouterr().out
+
+        (tmp_path / "release-root" / "release.json").write_text(
+            "{}", encoding="utf-8"
+        )
+        assert main(["release-identity"], db_registry={}) == 1
+        assert capsys.readouterr().err.startswith(RELEASE_INVALID_MARKER)

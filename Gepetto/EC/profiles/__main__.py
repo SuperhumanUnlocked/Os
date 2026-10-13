@@ -13,8 +13,8 @@ three and not two:
     0  converged — every client ACTIVATED, UNCHANGED or UNBOUND. Startup
        proceeds.
     2  DEGRADED — a device was unreachable, busy, or its activation could not
-       be confirmed; the host is not provisioned yet; or the state root is
-       inside a checkout, so the dev-lane guard held. Nothing is wrong with
+       be confirmed; the host is not provisioned yet; or this is not a
+       production release root, so the dev-lane guard held. Nothing is wrong with
        the release and nothing was deployed; the run should be repeated when
        the condition clears. Startup continues, degraded.
     3  precondition failure — a release refused to generate, a binding file is
@@ -158,8 +158,8 @@ def build_parser() -> argparse.ArgumentParser:
     rec.add_argument(
         "--allow-dev-root", action="store_true",
         help=(
-            "Permit remote mutation even though the state root is inside a "
-            "checkout. Fail-closed by default: a dev lane holds test rows."
+            "Permit remote mutation even though this is not a production "
+            "release root. Fail-closed by default: a dev lane holds test rows."
         ),
     )
     rec.add_argument("--json", action="store_true", help="Machine-readable report")
