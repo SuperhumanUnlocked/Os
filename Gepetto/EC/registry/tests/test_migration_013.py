@@ -46,7 +46,7 @@ from Gepetto.EC.registry.store import (
     RegistryStore,
 )
 from Gepetto.EC.registry.test_support import _MIGRATIONS_DIR
-from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
+from Gepetto.MK.governance.testing import scratch_governance_beside
 from Gepetto.persistence.cli import main as persistence_main
 from Gepetto.persistence.db_registry import DbSpec, expected_version
 from Gepetto.persistence.identity import stamp_identity
@@ -457,16 +457,10 @@ class TestThePreDropBackupIsRefused:
 
     def _args(self, db, source) -> argparse.Namespace:
         # The client FK is checked against a scratch governance DB beside the
-        # backup -- never the DbSpec default (the live store; BL-162 WO-1a-B).
-        governance_dir = Path(source).parent / "governance"
-        governance_dir.mkdir(exist_ok=True)
-        governance_db = provision_test_governance_db(
-            governance_dir,
-            activate=[SlotActivation(slot="internal_2", display_name="import client")],
-        )
+        # Registry -- never the live governance DbSpec (BL-162 F162-23).
         return argparse.Namespace(
             db=db, source=str(source), no_reconcile=True, allow_dev_root=True,
-            governance_db=governance_db,
+            governance_db=scratch_governance_beside(db),
         )
 
     def test_the_retired_name_is_registered(self):

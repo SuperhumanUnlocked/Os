@@ -42,6 +42,7 @@ from Gepetto.EC.registry.tests._reconcile_probe import (  # noqa: F401
     quiet_deploy_seam,
 )
 from Gepetto.EC.registry.tests._reconcile_probe import make_authoritative
+from Gepetto.MK.governance.testing import scratch_governance_beside
 
 
 @pytest.fixture
@@ -101,7 +102,7 @@ def _file(tmp_path, payload) -> str:
 
 def _intake(db, source, *extra) -> int:
     return main([
-        "--db", str(db), "intake", str(source), "--created-via", "assessment",
+        "--db", str(db), "--governance-db", str(scratch_governance_beside(db)), "intake", str(source), "--created-via", "assessment",
         *extra,
     ])
 
@@ -303,7 +304,7 @@ class TestNonAuthoritativeRegistryIsSkipped:
     def test_update_instance_is_skipped(self, scratch_db, tmp_path, deploy_seam):
         _intake(scratch_db, _file(tmp_path, _payload()))
         assert main([
-            "--db", str(scratch_db), "update-instance", "vllm-auth",
+            "--db", str(scratch_db), "--governance-db", str(scratch_governance_beside(scratch_db)), "update-instance", "vllm-auth",
             "--kv-cache-budget-default", "0.5",
         ]) == 0
         assert not deploy_seam.reached
@@ -311,7 +312,7 @@ class TestNonAuthoritativeRegistryIsSkipped:
     def test_delete_instance_is_skipped(self, scratch_db, tmp_path, deploy_seam):
         _intake(scratch_db, _file(tmp_path, _payload()))
         assert main([
-            "--db", str(scratch_db), "delete-instance", "vllm-auth",
+            "--db", str(scratch_db), "--governance-db", str(scratch_governance_beside(scratch_db)), "delete-instance", "vllm-auth",
         ]) == 0
         assert not deploy_seam.reached
 

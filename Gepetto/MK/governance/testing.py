@@ -315,6 +315,31 @@ def provision_test_governance_db(
 # ---------------------------------------------------------------------------
 
 
+#: Placement clients EC Registry write tests reference (the client FK checks
+#: them). ``internal_0`` is always seeded; absent ids stay absent on purpose.
+REGISTRY_TEST_CLIENTS: tuple[str, ...] = ("internal_2", "external_1")
+
+
+def scratch_governance_beside(
+    anchor: Path, *, clients: Iterable[str] = REGISTRY_TEST_CLIENTS,
+) -> Path:
+    """A scratch governance DB in ``<anchor's directory>/governance/``.
+
+    Built once from the canonical migrations + bootstrap seed, with
+    ``clients`` provisioned active; later calls for the same directory return
+    the same file. ``anchor`` is the test's own scratch file (typically its
+    Registry DB), so the store lives in that test's tmp tree. For passing
+    explicitly (``--governance-db`` / ``governance_db=``) to code that would
+    otherwise resolve the live governance DbSpec.
+    """
+    directory = Path(anchor).parent / "governance"
+    db_path = directory / db_file_name("governance")
+    if not db_path.exists():
+        directory.mkdir(parents=True, exist_ok=True)
+        provision_test_governance_db(directory, clients=clients)
+    return db_path
+
+
 def _seed_bootstrap_only(db_path: Path, *, actor: str = "seed") -> None:
     """Insert ONLY the ``internal_0`` bootstrap row.
 
