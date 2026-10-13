@@ -204,6 +204,8 @@
     "Gepetto/E3/devtools/tests/test_lane_exec.py",
     "Gepetto/E3/devtools/tests/test_ownership_ratchet.py",
     "Gepetto/E3/devtools/tests/test_provenance.py",
+    "Gepetto/E3/devtools/tests/test_release_activate.py",
+    "Gepetto/E3/devtools/tests/test_release_materialize.py",
     "Gepetto/E3/quality/tests/test_bootstrap_catalog.py",
     "Gepetto/E3/quality/tests/test_capability_catalog.py",
     "Gepetto/E3/quality/tests/test_catalog_map.py",
@@ -3070,6 +3072,8 @@
     "Gepetto/E3/devtools/tests/test_dev_lanes_state.py",
     "Gepetto/E3/devtools/tests/test_env_guard.py",
     "Gepetto/E3/devtools/tests/test_provenance.py",
+    "Gepetto/E3/devtools/tests/test_release_activate.py",
+    "Gepetto/E3/devtools/tests/test_release_materialize.py",
     "Gepetto/E3/quality/tests/test_devinfra_catalog.py",
     "Gepetto/E3/quality/tests/test_evidence_category.py",
     "Gepetto/E3/quality/tests/test_node_test.py"
@@ -3113,6 +3117,8 @@
     "Gepetto/E3/devtools/tests/test_dev_lanes_hooks.py",
     "Gepetto/E3/devtools/tests/test_dev_lanes_mutation.py",
     "Gepetto/E3/devtools/tests/test_dev_lanes_state.py",
+    "Gepetto/E3/devtools/tests/test_release_activate.py",
+    "Gepetto/E3/devtools/tests/test_release_materialize.py",
     "Gepetto/E3/quality/tests/test_node_test.py"
    ]
   },
@@ -3134,6 +3140,14 @@
     "Gepetto/E3/devtools/tests/test_dev_lanes_hooks.py",
     "Gepetto/E3/devtools/tests/test_dev_lanes_mutation.py",
     "Gepetto/E3/devtools/tests/test_dev_lanes_state.py"
+   ]
+  },
+  "Gepetto/E3/devtools/tests/release_fixtures.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/devtools/tests/test_release_activate.py",
+    "Gepetto/E3/devtools/tests/test_release_materialize.py"
    ]
   },
   "Gepetto/E3/devtools/tests/test_dep_surface.py": {
@@ -3214,6 +3228,11 @@
    "tests": []
   },
   "Gepetto/E3/devtools/tests/test_provenance.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/devtools/tests/test_release_activate.py": {
    "production": [],
    "providers": [],
    "tests": []
@@ -10839,6 +10858,7 @@
     "Gepetto/E3/devtools/tests/test_lane_exec.py",
     "Gepetto/E3/devtools/tests/test_ownership_ratchet.py",
     "Gepetto/E3/devtools/tests/test_provenance.py",
+    "Gepetto/E3/devtools/tests/test_release_activate.py",
     "Gepetto/E3/devtools/tests/test_release_materialize.py",
     "Gepetto/E3/quality/tests/test_bootstrap_catalog.py",
     "Gepetto/E3/quality/tests/test_capability_catalog.py",
@@ -11418,6 +11438,7 @@
    ],
    "tests": [
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
+    "Gepetto/E3/devtools/tests/test_release_activate.py",
     "Gepetto/E3/devtools/tests/test_release_materialize.py",
     "Gepetto/EC/bootstrap/tests/test_campaign_reconcile.py",
     "Gepetto/EC/bootstrap/tests/test_release_stop.py",
@@ -11825,6 +11846,7 @@
    ],
    "tests": [
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
+    "Gepetto/E3/devtools/tests/test_release_activate.py",
     "Gepetto/E3/devtools/tests/test_release_materialize.py",
     "Gepetto/EC/device_agents/tests/test_binding.py",
     "Gepetto/EC/device_agents/tests/test_build_provenance.py",
@@ -12745,6 +12767,7 @@
      "Gepetto/E3/comms_harness/tests/test_run_battery.py",
      "Gepetto/E3/devtools/tests/conftest.py",
      "Gepetto/E3/devtools/tests/dev_lanes_harness.py",
+     "Gepetto/E3/devtools/tests/release_fixtures.py",
      "Gepetto/E3/devtools/tests/test_dep_surface.py",
      "Gepetto/E3/devtools/tests/test_dev_lanes_dependency.py",
      "Gepetto/E3/devtools/tests/test_dev_lanes_forbidden.py",
@@ -12759,6 +12782,7 @@
      "Gepetto/E3/devtools/tests/test_mirror_parity.py",
      "Gepetto/E3/devtools/tests/test_ownership_ratchet.py",
      "Gepetto/E3/devtools/tests/test_provenance.py",
+     "Gepetto/E3/devtools/tests/test_release_activate.py",
      "Gepetto/E3/devtools/tests/test_release_materialize.py",
      "Gepetto/E3/quality/tests/conftest.py",
      "Gepetto/E3/quality/tests/test_bootstrap_catalog.py",

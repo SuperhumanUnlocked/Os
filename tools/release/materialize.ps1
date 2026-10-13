@@ -101,26 +101,8 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$DEFAULT_PROD_ROOT = 'D:\Gepetto_Prod'
-$EXIT_OK = 0
-$EXIT_FAILED = 1
-$EXIT_REFUSED = 2
-$MANIFEST_NAME = 'release.json'
-$FILES_NAME = 'release.files.sha256'
-# A name that is safe as one directory component and as a git ref argument.
-$SAFE_NAME = '^[A-Za-z0-9][A-Za-z0-9._-]*$'
-$HEX64 = '^[0-9a-f]{64}$'
-$HEX40 = '^[0-9a-f]{40}$'
-# Outside the tree inventory (concept v1.4 section 3.2 step 7): the venv has its
-# own digest, bytecode is derived, the Caddy binary is pinned by caddy.lock, and
-# the two files written last cannot list themselves.
-$TREE_EXCLUDED_FILES = @(
-    'Gepetto/EC/caddy/runtime/caddy.exe',
-    $MANIFEST_NAME,
-    $FILES_NAME
-)
-$VENV_DIGEST_DIRS = @('Lib/site-packages', 'Scripts')
-$CADDY_RELATIVE = 'Gepetto\EC\caddy\runtime\caddy.exe'
+. (Join-Path $PSScriptRoot 'release-common.ps1')
+
 $CADDY_LOCK_KEYS = 'exe_sha256,url,version,zip_sha256'
 # The seal's Deny mask. No SYNCHRONIZE and no READ_CONTROL: denying either
 # makes the tree unreadable. DeleteSubdirectoriesAndFiles is what stops a
@@ -131,150 +113,9 @@ $SEAL_RIGHTS = [System.Security.AccessControl.FileSystemRights](
 $script:SealApplied = $false
 $script:OperatorSid = $null
 
-$script:UTF8 = [System.Text.UTF8Encoding]::new($false)
-
-class RefusedException : System.Exception {
-    RefusedException([string]$message) : base($message) {}
-}
-
-function Stop-Refused([string]$Message) {
-    throw [RefusedException]::new($Message)
-}
-
 # --------------------------------------------------------------------------- #
-# Hashing and inventories
+# Git
 # --------------------------------------------------------------------------- #
-
-function Get-Sha256Hex([string]$Path) {
-    $stream = [System.IO.File]::OpenRead($Path)
-    try {
-        return [System.Convert]::ToHexString(
-            [System.Security.Cryptography.SHA256]::HashData($stream)).ToLowerInvariant()
-    } finally {
-        $stream.Dispose()
-    }
-}
-
-function Get-TextSha256Hex([string]$Text) {
-    return [System.Convert]::ToHexString(
-        [System.Security.Cryptography.SHA256]::HashData($script:UTF8.GetBytes($Text))).ToLowerInvariant()
-}
-
-function Get-RelativeFiles([string]$Root) {
-    <# Every file under $Root as a forward-slash relative path, hidden ones
-       included. A reparse point is refused rather than followed or skipped:
-       an inventory that silently stepped over a junction would describe a
-       tree that is not the one on disk. #>
-    $options = [System.IO.EnumerationOptions]::new()
-    $options.RecurseSubdirectories = $true
-    $options.AttributesToSkip = [System.IO.FileAttributes]::None
-    $options.IgnoreInaccessible = $false
-    foreach ($dir in [System.IO.Directory]::EnumerateDirectories($Root, '*', $options)) {
-        if (([System.IO.File]::GetAttributes($dir) -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
-            throw "reparse point inside the release: $dir"
-        }
-    }
-    foreach ($file in [System.IO.Directory]::EnumerateFiles($Root, '*', $options)) {
-        [System.IO.Path]::GetRelativePath($Root, $file).Replace('\', '/')
-    }
-}
-
-function Test-BytecodePath([string]$Relative) {
-    return ('/' + $Relative + '/').Contains('/__pycache__/')
-}
-
-function Get-TreeDomain([string]$ReleaseDir) {
-    $paths = [System.Collections.Generic.List[string]]::new()
-    foreach ($relative in Get-RelativeFiles $ReleaseDir) {
-        if ($relative.StartsWith('.venv/')) { continue }
-        if (Test-BytecodePath $relative) { continue }
-        if ($TREE_EXCLUDED_FILES -contains $relative) { continue }
-        $paths.Add($relative)
-    }
-    $paths.Sort([System.StringComparer]::Ordinal)
-    return , $paths
-}
-
-function Format-Listing([string]$Base, [System.Collections.Generic.List[string]]$Paths, [string]$Prefix = '') {
-    <# `<sha256>  <path>` per line, in the order given, LF, final LF. #>
-    $builder = [System.Text.StringBuilder]::new()
-    foreach ($relative in $Paths) {
-        $full = Join-Path $Base ($Prefix + $relative)
-        [void]$builder.Append((Get-Sha256Hex $full)).Append('  ').Append($relative).Append("`n")
-    }
-    return $builder.ToString()
-}
-
-function Get-VenvListing([string]$ReleaseDir) {
-    <# The venv_digest preimage: every file under .venv\Lib\site-packages and
-       .venv\Scripts except bytecode, as `<sha256>  <path relative to .venv>`,
-       sorted ordinally. #>
-    $venv = Join-Path $ReleaseDir '.venv'
-    $paths = [System.Collections.Generic.List[string]]::new()
-    foreach ($sub in $VENV_DIGEST_DIRS) {
-        $dir = Join-Path $venv $sub
-        if (-not (Test-Path -LiteralPath $dir -PathType Container)) {
-            throw ".venv\$sub is missing"
-        }
-        foreach ($relative in Get-RelativeFiles $dir) {
-            if (Test-BytecodePath $relative) { continue }
-            $paths.Add("$sub/$relative")
-        }
-    }
-    $paths.Sort([System.StringComparer]::Ordinal)
-    return Format-Listing $venv $paths
-}
-
-function Write-DurableFile([string]$Path, [string]$Text) {
-    <# Beside-then-rename, flushed first (pattern: tools/dev-lanes.core.ps1
-       Write-DurableFile / Write-ControlState): a reader never sees half a
-       manifest, and the rename never outlives its own bytes. #>
-    $temporary = "$Path.$PID.tmp"
-    $bytes = $script:UTF8.GetBytes($Text)
-    $stream = [System.IO.File]::Open($temporary, [System.IO.FileMode]::CreateNew,
-        [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
-    try {
-        $stream.Write($bytes, 0, $bytes.Length)
-        $stream.Flush($true)
-    } finally {
-        $stream.Dispose()
-    }
-    [System.IO.File]::Move($temporary, $Path, $false)
-}
-
-# --------------------------------------------------------------------------- #
-# External tools
-# --------------------------------------------------------------------------- #
-
-function Resolve-Tool([string]$Name) {
-    $command = Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue |
-        Select-Object -First 1
-    if (-not $command) { Stop-Refused "required tool not found on PATH: $Name" }
-    return $command.Source
-}
-
-function Invoke-Native([string]$What, [string]$Exe, [string[]]$Arguments, [string]$WorkingDirectory = '') {
-    <# Runs one native command, returns its stdout lines, throws with the
-       command's own stderr on a non-zero exit. #>
-    $errFile = [System.IO.Path]::GetTempFileName()
-    try {
-        if ($WorkingDirectory) { Push-Location -LiteralPath $WorkingDirectory }
-        try {
-            $out = & $Exe @Arguments 2> $errFile
-            $code = $LASTEXITCODE
-        } finally {
-            if ($WorkingDirectory) { Pop-Location }
-        }
-        if ($code -ne 0) {
-            $detail = (Get-Content -LiteralPath $errFile -Raw -ErrorAction SilentlyContinue)
-            if ($detail) { $detail = $detail.Trim() }
-            throw "$What failed (exit $code): $detail"
-        }
-        return @($out)
-    } finally {
-        Remove-Item -LiteralPath $errFile -Force -ErrorAction SilentlyContinue
-    }
-}
 
 function Invoke-Git([string[]]$Arguments) {
     return Invoke-Native "git $($Arguments[0])" $script:Git (@('-C', $script:RepoRoot) + $Arguments)
@@ -353,40 +194,6 @@ function Install-ReleaseCaddy([string]$ReleaseDir, $CaddyLock, [string]$ProdRoot
     Copy-Item -LiteralPath $extracted -Destination $target
     if ((Get-Sha256Hex $target) -cne $CaddyLock.exe_sha256) { throw "the copied caddy.exe does not match exe_sha256" }
     Write-Host "[6] Caddy $($CaddyLock.version) ($source), caddy.exe $($CaddyLock.exe_sha256)"
-}
-
-# --------------------------------------------------------------------------- #
-# Step 6b: the interpreter
-# --------------------------------------------------------------------------- #
-
-function Assert-ReleaseInterpreter([string]$ReleaseDir, [string]$PythonVersion) {
-    <# The venv's base interpreter is the one the manifest names: uv-managed,
-       present, reporting `python`, and equal to the release's own pin. #>
-    $cfg = Join-Path $ReleaseDir '.venv\pyvenv.cfg'
-    if (-not (Test-Path -LiteralPath $cfg -PathType Leaf)) { throw ".venv\pyvenv.cfg is missing" }
-    $homeLine = @(Get-Content -LiteralPath $cfg | Where-Object { $_ -match '^\s*home\s*=' }) | Select-Object -First 1
-    if (-not $homeLine) { throw "pyvenv.cfg names no home interpreter" }
-    $homeDir = [System.IO.Path]::GetFullPath(($homeLine -split '=', 2)[1].Trim())
-    $managedRoot = [System.IO.Path]::GetFullPath(
-        "$(Invoke-Native 'uv python dir' $script:Uv @('python', 'dir') | Select-Object -First 1)".Trim()).TrimEnd('\') + '\'
-    if (-not $homeDir.StartsWith($managedRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
-        throw "the venv's interpreter $homeDir is not uv-managed (not under $managedRoot)"
-    }
-    $base = Join-Path $homeDir 'python.exe'
-    if (-not (Test-Path -LiteralPath $base -PathType Leaf)) { throw "the managed interpreter is missing: $base" }
-    $reported = "$(Invoke-Native 'python --version' $base @('--version') | Select-Object -First 1)".Trim()
-    if ($reported -cne "Python $PythonVersion") {
-        throw "the managed interpreter $base reports '$reported', the manifest names $PythonVersion"
-    }
-    $pinFile = Join-Path $ReleaseDir '.python-version'
-    $pin = if (Test-Path -LiteralPath $pinFile) {
-        @(Get-Content -LiteralPath $pinFile | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') }) |
-            Select-Object -First 1
-    }
-    if ("$pin" -cne $PythonVersion) {
-        throw "the release pins Python '$pin' in .python-version but its interpreter is $PythonVersion; a release names one exact interpreter"
-    }
-    Write-Host "[6b] interpreter $base reports Python $PythonVersion (uv-managed, matches .python-version)"
 }
 
 # --------------------------------------------------------------------------- #
@@ -588,7 +395,8 @@ try {
 
     # -- step 6b: interpreter -------------------------------------------------
     $script:CurrentStep = '6b (interpreter check)'
-    Assert-ReleaseInterpreter $releaseDir $pythonVersion
+    $baseInterpreter = Assert-ReleaseInterpreter $releaseDir $pythonVersion
+    Write-Host "[6b] interpreter $baseInterpreter reports Python $pythonVersion (uv-managed, matches .python-version)"
 
     # -- step 7: inventory, digests, manifest, self-check ----------------------
     $script:CurrentStep = '7 (inventory and manifest)'
@@ -617,34 +425,15 @@ try {
     $manifestPath = Join-Path $releaseDir $MANIFEST_NAME
     Write-DurableFile $manifestPath (($manifest | ConvertTo-Json -Depth 3) + "`n")
 
-    # Self-check: re-read what was written, from disk, against a fresh walk.
-    $written = [System.IO.File]::ReadAllText($filesPath, $script:UTF8)
-    $lines = if ($written.Length -gt 0) { $written.Substring(0, $written.Length - 1).Split("`n") } else { @() }
-    if ($written.Length -eq 0 -or -not $written.EndsWith("`n") -or $written.Contains("`r")) {
-        throw "$FILES_NAME is not LF-terminated canonical text"
-    }
-    $listed = [System.Collections.Generic.List[string]]::new()
-    foreach ($line in $lines) {
-        if ($line -cnotmatch '^([0-9a-f]{64})  (.+)$') { throw "$FILES_NAME line is not '<sha256>  <path>': $line" }
-        $sha = $Matches[1]; $relative = $Matches[2]
-        $full = Join-Path $releaseDir $relative
-        if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { throw "listed file is missing: $relative" }
-        if ((Get-Sha256Hex $full) -cne $sha) { throw "listed file does not match its sha256: $relative" }
-        $listed.Add($relative)
-    }
-    $sorted = [System.Collections.Generic.List[string]]::new($listed)
-    $sorted.Sort([System.StringComparer]::Ordinal)
-    $fresh = Get-TreeDomain $releaseDir
-    if (($listed -join "`n") -cne ($sorted -join "`n")) { throw "$FILES_NAME is not sorted ordinally" }
-    if ((@($fresh) -join "`n") -cne ($listed -join "`n")) { throw "$FILES_NAME does not list exactly the release tree" }
-    if (('sha256:' + (Get-Sha256Hex $filesPath)) -cne $treeDigest) { throw 'tree_digest does not recompute' }
-    if (('sha256:' + (Get-TextSha256Hex (Get-VenvListing $releaseDir))) -cne $venvDigest) { throw 'venv_digest does not recompute' }
-    if ((Get-Sha256Hex (Join-Path $releaseDir $CADDY_RELATIVE)) -cne $caddyLock.exe_sha256) { throw 'caddy.exe does not match exe_sha256' }
+    # Self-check: the same full verification activate and switch-back run, on
+    # what was just written, from disk, against a fresh walk.
+    $problem = Get-ReleaseIntegrityProblem $releaseDir $treeDigest $venvDigest $caddyLock.exe_sha256
+    if ($problem) { throw "self-check failed: $problem" }
     $reread = Get-Content -LiteralPath $manifestPath -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable
     foreach ($key in @('tree_digest', 'venv_digest', 'commit', 'source_digest', 'lock_digest')) {
         if ($reread[$key] -cne $manifest[$key]) { throw "release.json $key does not read back" }
     }
-    Write-Host "[7] $($listed.Count) files, tree $treeDigest, venv $venvDigest; self-check passed"
+    Write-Host "[7] $($domain.Count) files, tree $treeDigest, venv $venvDigest; self-check passed"
 
     # -- step 8: seal ----------------------------------------------------------
     $script:CurrentStep = '8 (seal)'
@@ -662,10 +451,11 @@ try {
     if (-not $isDefaultRoot) { $activate += " -ProdRoot `"$prodFull`"" }
     Write-Host "next: $activate"
     exit $EXIT_OK
-} catch [RefusedException] {
-    [Console]::Error.WriteLine("materialize: refused: $($_.Exception.Message)")
-    exit $EXIT_REFUSED
 } catch {
+    if (Test-Refused $_) {
+        [Console]::Error.WriteLine("materialize: refused: $($_.Exception.Message)")
+        exit $EXIT_REFUSED
+    }
     [Console]::Error.WriteLine("materialize: FAILED at step $($script:CurrentStep): $($_.Exception.Message)")
     if ($created -and $releaseDir -and (Test-Path -LiteralPath $releaseDir)) {
         try {

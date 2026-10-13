@@ -197,6 +197,10 @@ DEV_BINARY_TESTS = "Gepetto/E3/devtools/tests/test_fetch_dev_binaries.py"
 # that joins it (activate, switch-back, caddy.lock) is claimed by construction.
 RELEASE_TOOLING = "tools/release/**"
 RELEASE_TOOLING_TESTS = "Gepetto/E3/devtools/tests/test_release_materialize.py"
+# BL-162 AP-3 WO-3-C1: the cut-over tools' oracle, and the scratch-repository
+# fixtures both oracles build their releases with.
+RELEASE_ACTIVATION_TESTS = "Gepetto/E3/devtools/tests/test_release_activate.py"
+RELEASE_FIXTURES = "Gepetto/E3/devtools/tests/release_fixtures.py"
 
 # BL-138 AP-10 WO-B, PL ownership invariant. Every newly collected node must be
 # Family-owned before acceptance, and the ratchet is what measures that -- but
@@ -920,21 +924,31 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
         # pipeline` precedent); over-declaring costs only an omission. The
         # members drive pwsh, git and uv but run in seconds, so they carry no
         # `process` marker -- that exemption is the dev-lanes and drill
-        # matrices' alone.
+        # matrices' alone. WO-3-B2 added Caddy, the interpreter check and the
+        # seal to the materializer; WO-3-C1 the journaled cut-over, whose
+        # oracle runs the tools from this worktree against scratch ProdRoots
+        # with real junctions and a scratch instance on free ports.
         _family(
             "dev.release_tooling",
-            "A release root is materialized only from a tag, only into a release directory that did not exist, and only as a whole: its release.json is exactly the manifest v1 the production reader accepts, naming the tag's full commit and the materializer's own tree; its file list and venv listing recompute to the recorded tree and venv digests; every refusal happens before anything is created, and a step that fails is named and leaves no partial release behind.",
-            (RELEASE_TOOLING, RELEASE_TOOLING_TESTS),
+            "A release root is materialized only from a tag, only into a release directory that did not exist, and only as a whole: its release.json is exactly the manifest v1 the production reader accepts, naming the tag's full commit and the materializer's own tree; it carries exactly the Caddy binary caddy.lock pins (archive and executable hashes verified, a mismatching cache discarded, one download), was built on the uv-managed interpreter its .python-version pins, and is sealed against writes yet still runs; its file list and venv listing recompute to the recorded tree and venv digests; every refusal happens before anything is created, and a step that fails is named and leaves no partial release behind. A release becomes current only through the activation journal: activate and switch-back re-point previous then current by remove and create, refuse before any change when the journal is unparsable, the target fails full verification (naming the first mismatching path), is a rehearsal on the default ProdRoot, lacks an instance configuration, finds services running or a lifecycle lock held, or fails the interpreter check; every tool start finishes an interrupted cut-over from the journal alone; and no tool starts a service.",
+            (RELEASE_TOOLING, RELEASE_TOOLING_TESTS, RELEASE_ACTIVATION_TESTS, RELEASE_FIXTURES),
             EdgeQuality.DERIVABLE_COMPLETE,
             (
                 _member(f"{RELEASE_TOOLING_TESTS}::TestDigestsRecompute"),
                 _member(f"{RELEASE_TOOLING_TESTS}::TestRefusals"),
                 _member(f"{RELEASE_TOOLING_TESTS}::TestAbortCleansUp"),
-                # Every other member asserts a refusal or a recompute of what
-                # the happy path wrote; a materializer that refused everything
-                # would satisfy the refusals. This one proves a release is made.
+                _member(f"{RELEASE_ACTIVATION_TESTS}::TestInterruptedCutover"),
+                _member(f"{RELEASE_ACTIVATION_TESTS}::TestCutoverRefusals"),
+                # Every other member asserts a refusal, a recompute or a
+                # recovery of what these two made; tools that refused
+                # everything would satisfy the refusals. These prove a release
+                # is made and a cut-over happens.
                 _member(
                     f"{RELEASE_TOOLING_TESTS}::TestHappyPath",
+                    role=MemberRole.NON_VACUITY,
+                ),
+                _member(
+                    f"{RELEASE_ACTIVATION_TESTS}::TestActivationCycle",
                     role=MemberRole.NON_VACUITY,
                 ),
             ),
