@@ -114,16 +114,58 @@ def mirror_zip(base: Path) -> Path:
     return path
 
 
+# Stands in for an entry module (`-m` target of a wrapper) inside a fixture
+# release: reports what it was started with and exits as told. The parents
+# index climbs from the module file to the release root.
+_ENTRY_STUB = """\
+import json
+import os
+import sys
+from pathlib import Path
+
+report = {
+    "entry": %r,
+    "argv": sys.argv[1:],
+    "env": {key: os.environ.get(key) for key in (
+        "GEPETTO_INSTANCE_DIR", "PYTHONDONTWRITEBYTECODE", "PYTHONPATH",
+        "GEPETTO_ROOT", "GEPETTO_REPO", "GEPETTO_FORWARD_ARGS",
+    )},
+    "dont_write_bytecode": sys.flags.dont_write_bytecode,
+    "code_root": str(Path(__file__).resolve().parents[%d]),
+}
+Path(os.environ["GEPETTO_FIXTURE_REPORT"]).write_text(json.dumps(report), encoding="utf-8")
+sys.stdout.buffer.write(os.environ.get("GEPETTO_FIXTURE_STDOUT", "").encode("utf-8"))  # bytes, no newline translation
+sys.stdout.buffer.flush()
+raise SystemExit(int(os.environ.get("GEPETTO_FIXTURE_EXIT", "0")))
+"""
+
+
+def entry_files() -> dict[str, str | bytes]:
+    """The two real wrappers plus stub entry modules, for a fixture release
+    that can be started through `<ProdRoot>\\gepetto.cmd`."""
+    files: dict[str, str | bytes] = {
+        f"Gepetto/bin/{name}": (REPO_ROOT / "Gepetto" / "bin" / name).read_bytes()
+        for name in ("gepetto.cmd", "gepetto-mcp.cmd")
+    }
+    for package in ("Gepetto/EC", "Gepetto/EC/bootstrap", "Gepetto/EC/file_service",
+                    "Gepetto/EC/file_service/adapters"):
+        files[f"{package}/__init__.py"] = ""
+    files["Gepetto/EC/bootstrap/__main__.py"] = _ENTRY_STUB % ("bootstrap", 3)
+    files["Gepetto/EC/file_service/adapters/mcp_adapter.py"] = _ENTRY_STUB % ("mcp", 4)
+    return files
+
+
 def build_repo(
     base: Path, *, caddy_lock: bool = True, lock: dict | None = None,
-    python_pin: bytes | None = None,
+    python_pin: bytes | None = None, extra: dict[str, str | bytes] | None = None,
 ) -> Path:
     """A minimal repository the materializer can turn into a release.
 
-    Carries a copy of every script in `tools/release` (the materializer
-    dot-sources `release-common.ps1`). `lock` overrides fields of the fixture
-    caddy.lock; `python_pin` replaces the `.python-version` copied from this
-    repository.
+    Carries a copy of every file in `tools/release` but `caddy.lock` (the
+    materializer dot-sources `release-common.ps1` and installs the forwarder
+    template `gepetto.cmd`). `lock` overrides fields of the fixture caddy.lock;
+    `python_pin` replaces the `.python-version` copied from this repository;
+    `extra` adds files by repository-relative path.
     """
     repo = base / "repo"
     repo.mkdir(parents=True)
@@ -135,8 +177,11 @@ def build_repo(
     write(repo / "Gepetto" / "core.py", "VALUE = 1\n")
     write(repo / "Gepetto" / "bin" / "run.cmd", "@echo off\nexit /b 0\n")
     write(repo / "docs" / "with space.txt", "a path with a space\n")
-    for script in TOOLS.glob("*.ps1"):
-        write(repo / "tools" / "release" / script.name, script.read_bytes())
+    for tool in TOOLS.iterdir():
+        if tool.is_file() and tool.name != "caddy.lock":
+            write(repo / "tools" / "release" / tool.name, tool.read_bytes())
+    for relative, data in (extra or {}).items():
+        write(repo / relative, data)
     if caddy_lock:
         fields = {
             "version": CADDY_VERSION, "url": mirror_zip(base).as_uri(),

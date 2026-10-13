@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+import os
+import socket
+import subprocess
+import time
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -14,6 +19,7 @@ from Gepetto.EC.bootstrap.campaign import (
     Runtime,
     apply,
     campaign_outcome,
+    child_env,
     export_env,
 )
 from Gepetto.EC.bootstrap.capture import CaptureStore, TransitionRecord
@@ -45,6 +51,8 @@ PORTS = {
     "caddy": CADDY_PORT,
 }
 ENV_MAP = {"GEPETTO_CADDY_PORT": "8080", "GEPETTO_ACCESS_HOST": "127.0.0.1"}
+# The binary setup.ps1 installs (gitignored; absent on a fresh clone).
+_CADDY_BIN = Path(__file__).resolve().parents[2] / "caddy" / "runtime" / "caddy.exe"
 
 
 # ---------------------------------------------------------------------------
@@ -245,6 +253,68 @@ class TestEnvExport:
         apply(start_plan(), runtime_for(tmp_path, spawner=spawner))
         launch = spawner.calls[0][0]
         assert launch.env["GEPETTO_CADDY_PORT"] == "8080"
+
+    def test_caddy_state_env_reaches_the_caddy_child_only(self, tmp_path):
+        """BL-162 AP-3: Caddy's XDG dirs point under the logs dir, on its own
+        launch; the bootstrap's environment and every other child stay clean."""
+        environ: dict[str, str] = {}
+        spawner = RecordingSpawner()
+        apply(start_plan(), runtime_for(tmp_path, spawner=spawner, environ=environ))
+        launches = {launch.identity: launch for call in spawner.calls for launch in call}
+        state = str((tmp_path / "caddy").resolve())
+        assert launches["caddy"].env["XDG_CONFIG_HOME"] == state
+        assert launches["caddy"].env["XDG_DATA_HOME"] == state
+        assert launches["caddy"].env["GEPETTO_CADDY_PORT"] == "8080"
+        for identity, launch in launches.items():
+            if identity != "caddy":
+                assert not {"XDG_CONFIG_HOME", "XDG_DATA_HOME"} & set(launch.env), identity
+        assert not {"XDG_CONFIG_HOME", "XDG_DATA_HOME"} & set(environ)
+
+    def test_child_env_copies_the_export_and_leaves_it_untouched(self, tmp_path):
+        caddy = next(item for item in SERVICE_FACTS if item.identity == "caddy")
+        exported = {"GEPETTO_CADDY_PORT": "8080"}
+        env = child_env(caddy, exported, tmp_path)
+        assert exported == {"GEPETTO_CADDY_PORT": "8080"}
+        assert env == {
+            "GEPETTO_CADDY_PORT": "8080",
+            "XDG_CONFIG_HOME": str((tmp_path / "caddy").resolve()),
+            "XDG_DATA_HOME": str((tmp_path / "caddy").resolve()),
+        }
+        others = [item for item in SERVICE_FACTS if item.identity != "caddy"]
+        assert all(child_env(item, exported, tmp_path) == exported for item in others)
+
+    @pytest.mark.skipif(not _CADDY_BIN.is_file(), reason="the Caddy binary is not installed here")
+    def test_the_real_caddy_keeps_its_data_under_the_logs_dir(self, tmp_path):
+        """The real binary on a scratch Caddyfile and a free loopback port:
+        autosave.json and instance.uuid land in `<logs_dir>\\caddy\\caddy`."""
+        caddy = next(item for item in SERVICE_FACTS if item.identity == "caddy")
+        before = {key: os.environ.get(key) for key in ("XDG_CONFIG_HOME", "XDG_DATA_HOME")}
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        config = tmp_path / "Caddyfile"
+        config.write_text("{\n\tadmin off\n}\n:%d {\n\tbind 127.0.0.1\n\trespond \"ok\"\n}\n" % port,
+                          encoding="utf-8")
+        logs = tmp_path / "log"
+        env = {**os.environ, **child_env(caddy, {}, logs)}
+        state = logs / "caddy" / "caddy"
+        child = subprocess.Popen(
+            [str(_CADDY_BIN), "run", "--config", str(config), "--adapter", "caddyfile"],
+            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        try:
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline and not (
+                (state / "autosave.json").is_file() and (state / "instance.uuid").is_file()
+            ):
+                time.sleep(0.1)
+        finally:
+            child.terminate()  # this test's own child, by handle -- never by image name
+            child.wait(timeout=20)
+        assert (state / "autosave.json").is_file()
+        assert (state / "instance.uuid").is_file()
+        assert {key: os.environ.get(key) for key in before} == before
 
     def test_values_are_stringified(self):
         environ = {}

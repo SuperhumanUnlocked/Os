@@ -473,7 +473,7 @@ def _run(
                 display_name=fact.display_name or fact.identity,
                 argv=argv,
                 cwd=cwd,
-                env=dict(exported),
+                env=child_env(fact, exported, runtime.logs_dir),
                 log_path=str(log_path),
             )
         )
@@ -655,6 +655,23 @@ def export_env(env_map: Mapping[str, str], environ: dict[str, str]) -> dict[str,
         environ[key] = value
         exported[key] = value
     return exported
+
+
+def child_env(fact: ServiceFact, exported: Mapping[str, str], logs_dir: Path | str) -> dict[str, str]:
+    """The ENV one service's child process gets: the export, plus its own state.
+
+    Each key the fact declares in ``child_state_env`` points at
+    ``<logs_dir>/<identity>`` -- on this launch only. Nothing is written into
+    the bootstrap's own environment, so no other child inherits it (BL-162
+    AP-3: a release root is sealed, and the operator profile is not a state
+    root either).
+    """
+    env = dict(exported)
+    if fact.child_state_env:
+        state = str(Path(logs_dir).resolve() / fact.identity)
+        for key in fact.child_state_env:
+            env[key] = state
+    return env
 
 
 # The prefix `CaptureStore.note` stamps on every bootstrap-authored line. Named
@@ -901,5 +918,6 @@ __all__ = [
     "campaign_outcome",
     "default_persistence",
     "default_runtime",
+    "child_env",
     "export_env",
 ]

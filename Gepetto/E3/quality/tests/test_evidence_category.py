@@ -71,11 +71,17 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 # shipped `Gepetto/bin/` wrappers and the runtime's own managed-service table for
 # the product side, the gate drivers under `tools/` for the devinfra side.
 # --------------------------------------------------------------------------- #
+# BL-162 AP-3 (WO-3-C2, PL ruling): the release tools `tools/release/*.ps1` ship
+# inside every release and run product code in production -- the manifest
+# reader and the bootstrap's port and lock probes, by subprocess -- so they
+# declare product roots, not devinfra ones.
 PRODUCT_DECLARERS = ("Gepetto/bin/*", "Gepetto/EC/bootstrap/facts.py",
-                     "Gepetto/EC/bootstrap/spawn.py")
+                     "Gepetto/EC/bootstrap/spawn.py", "tools/release/*.ps1")
 # BL-147 AP-2 (D-2): the Epoptis launcher `Invoke-DependencyReport.ps1` drives the
 # reporter exactly as `tools/*.ps1` drive the gate, so it declares a devinfra root.
-DEVINFRA_DECLARERS = ("tools/*.ps1", "Gepetto/Epoptis/**/*.ps1")
+# `:(glob)` keeps `*` inside one directory: a plain git pathspec `*` crosses `/`
+# and silently claimed `tools/release/` as well (BL-162 WO-3-C2).
+DEVINFRA_DECLARERS = (":(glob)tools/*.ps1", "Gepetto/Epoptis/**/*.ps1")
 _MODULE_REF = re.compile(r"""(?:-m["']?[,\s]+["']?|from\s+)(Gepetto\.[A-Za-z0-9_.]+)""")
 _APP_REF = re.compile(r"""(Gepetto\.[A-Za-z0-9_.]+):app""")
 

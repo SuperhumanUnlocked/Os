@@ -254,6 +254,29 @@ class TestEntryCheckFailureModes:
         assert result.returncode == ENTRY_CHECK_EXIT
         assert "is a directory, not an executable" in result.stderr
 
+    @pytest.mark.parametrize("wrapper,name", WRAPPERS)
+    @pytest.mark.parametrize("interpreter", ["file", "directory"])
+    def test_the_directory_check_holds_through_a_junction(
+        self, sandbox, tmp_path, wrapper, name, interpreter
+    ):
+        """BL-162 AP-3: a release is started through `<ProdRoot>\\current`, a
+        junction. `if exist "<file>\\"` answers yes for a FILE reached through a
+        junction, so the old idiom refused every such start; the attribute
+        check must pass a file and still refuse a directory."""
+        target = sandbox(wrapper, root_marker=True, interpreter=interpreter)
+        link = tmp_path / "current"
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target.parents[2])],
+                       check=True, capture_output=True, creationflags=NO_WINDOW)
+        try:
+            result = via_cmd(link / "Gepetto" / "bin" / wrapper.name)
+        finally:
+            os.rmdir(link)  # the junction only, never the sandbox behind it
+        refused = f"{name}: the Gepetto interpreter path is a directory" in result.stderr
+        assert refused is (interpreter == "directory"), result.stderr
+        if interpreter == "file":
+            # Past every AC6(a) check: the fake interpreter itself is what fails.
+            assert f"{name}:" not in result.stderr
+
     @pytest.mark.parametrize("wrapper,_name", WRAPPERS)
     def test_entry_check_failure_never_writes_to_stdout(self, sandbox, wrapper, _name):
         """Holds for both wrappers, not just the MCP one.

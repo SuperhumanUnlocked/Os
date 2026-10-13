@@ -42,6 +42,10 @@ def _set_ambient(root: Path) -> None:
     sr._CACHE[None] = root
 
 
+# The bundle's setup script (BL-162 AP-3 WO-3-C2): its dev layout is pinned below.
+_SETUP = Path(__file__).resolve().parents[2] / "setup.ps1"
+
+
 def _scratch_bundle(tmp_path: Path, data_dir: str) -> Path:
     """A minimal-but-real BundleRoot whose `paths.data_dir` is `data_dir`.
 
@@ -155,6 +159,42 @@ class TestDerivedLayout:
         assert sr.logs_dir(**kw) == root / "log"
         assert sr.epoptis_dir(**kw) == root / "epoptis"
         assert sr.dist_dir(**kw) == root / "dist"
+
+    def test_setup_creates_exactly_the_store_roles_for_dev(self):
+        """BL-162 AP-3 WO-3-C2: setup.ps1's dev layout is this module's role set."""
+        text = _SETUP.read_text(encoding="utf-8")
+        declared = re.search(r"^\$DevStoreRoles = @\(([^)]*)\)", text, re.MULTILINE)
+        assert declared, "setup.ps1 declares no $DevStoreRoles"
+        assert set(re.findall(r"'([^']+)'", declared.group(1))) == set(sr.STORE_ROLES)
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="setup.ps1 is a Windows script")
+    def test_setup_config_only_creates_the_dev_layout_idempotently(self, tmp_path):
+        """Run in a sandbox bundle, twice: every `var/data/<role>` exists after
+        the first run and the second run is a no-op that still succeeds.
+        `-ConfigOnly` skips every prerequisite and sync step; a placeholder
+        Caddy binary keeps step 13 from offering a winget install."""
+        bundle = tmp_path / "sandbox" / "Gepetto"
+        (bundle / "config").mkdir(parents=True)
+        (bundle / "setup.ps1").write_bytes(_SETUP.read_bytes())
+        (bundle / "config" / "runtime.json").write_bytes(
+            (_SETUP.parent / "config" / "runtime.json").read_bytes())
+        (bundle / "EC" / "caddy" / "runtime").mkdir(parents=True)
+        (bundle / "EC" / "caddy" / "runtime" / "caddy.exe").write_bytes(b"placeholder")
+        (bundle / "EC" / "caddy" / "Caddyfile").write_text("# placeholder\n", encoding="utf-8")
+        for _ in range(2):
+            result = subprocess.run(
+                ["pwsh", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                 "-File", str(bundle / "setup.ps1"), "-ConfigOnly"],
+                capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            # 1 = warnings only (the sandbox has no config templates).
+            assert result.returncode in (0, 1), result.stdout + result.stderr
+            assert "var/data/<role>/ exist" in result.stdout
+            for role in sr.STORE_ROLES:
+                assert (bundle / "var" / "data" / role).is_dir(), role
+        assert sorted(p.name for p in (bundle / "var" / "data").iterdir()) == sorted(sr.STORE_ROLES)
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["sandbox"]
 
     @pytest.mark.parametrize("role", sorted(sr.STORE_ROLES))
     def test_a_store_dir_in_dev_lands_under_the_bundle_var_data(self, tmp_path, role):

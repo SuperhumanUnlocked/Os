@@ -790,10 +790,14 @@ if (Test-Path $LocalTopology) {
 Write-Host "[13/$TotalSteps] Runtime directories & prerequisites..." -ForegroundColor White
 
 # Runtime dirs
+# The dev state root var/data holds one directory per store role (BL-162):
+# exactly persistence.state_root.STORE_ROLES -- a test in
+# Gepetto/persistence/tests/test_state_root.py pins the two lists together.
+$DevStoreRoles = @('registry', 'governance', 'access', 'assessment', 'log', 'epoptis', 'dist', 'deploy-locks')
 $DirsToCreate = @(
     (Join-Path (Join-Path $BundleRoot "var") "log"),
     (Join-Path (Join-Path $BundleRoot "var") "data")
-)
+) + @($DevStoreRoles | ForEach-Object { Join-Path (Join-Path (Join-Path $BundleRoot "var") "data") $_ })
 
 foreach ($dir in $DirsToCreate) {
     if (-not (Test-Path $dir)) {
@@ -801,7 +805,7 @@ foreach ($dir in $DirsToCreate) {
         Write-Log "Created: $dir"
     }
 }
-Write-Host "  [OK] var/log/, var/data/ exist." -ForegroundColor Green
+Write-Host "  [OK] var/log/, var/data/ and var/data/<role>/ exist." -ForegroundColor Green
 
 # Caddy binary + Caddyfile.
 # Both come from runtime.json (the marker file already validated above), which is the

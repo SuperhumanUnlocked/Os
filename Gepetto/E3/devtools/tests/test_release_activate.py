@@ -38,6 +38,7 @@ from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse
     TOOLS,
     build_repo,
     commit,
+    entry_files,
     materialize,
     run_script,
     unseal,
@@ -62,9 +63,13 @@ LOCK_NAME = "bootstrap-campaign.lock"
 
 @pytest.fixture(scope="module")
 def store(tmp_path_factory) -> Path:
-    """Two rehearsal releases, r1 (v1.0.0) and r2 (v1.1.0), materialized once."""
+    """Two rehearsal releases, r1 (v1.0.0) and r2 (v1.1.0), materialized once.
+
+    Both carry the real wrappers and stub entry modules (`entry_files`), and
+    the first materialization installs the forwarder beside `releases`.
+    """
     base = tmp_path_factory.mktemp("activate-store")
-    repo = build_repo(base)
+    repo = build_repo(base, extra=entry_files())
     write(repo / "Gepetto" / "core.py", "VALUE = 2\n")
     commit(repo, "second release", tag="v1.1.0")
     prod, temp = base / "prod", base / "temp"
@@ -207,6 +212,63 @@ class TestActivationCycle:
         assert ident.root == (prod.root / "releases" / "r1").resolve()
         assert ident.root != prod.root / "current"
         assert ident.rehearsal is True
+
+    # -- the forwarder <ProdRoot>\gepetto.cmd (WO-3-C2, closes H1) --------------
+
+    @pytest.mark.parametrize("args,entry,argv,code", [
+        (("start",), "bootstrap", ["start"], 0),
+        (("status", "--service", "router"), "bootstrap", ["status", "--service", "router"], 3),
+        (("mcp",), "mcp", [], 0),
+        (("mcp", "--flag", "a b", "k=v"), "mcp", ["--flag", "a b", "k=v"], 5),
+    ], ids=["start", "status", "mcp-bare", "mcp-args"])
+    def test_the_forwarder_dispatches_into_the_current_release(
+        self, prod, store, tmp_path, args, entry, argv, code
+    ):
+        assert prod.activate("r1").returncode == EXIT_OK
+        shutil.copyfile(store.parent / "gepetto.cmd", prod.root / "gepetto.cmd")
+        report = tmp_path / "report.json"
+        env = {key: value for key, value in os.environ.items()
+               if key not in ("PYTHONDONTWRITEBYTECODE", "GEPETTO_INSTANCE_DIR", "PYTHONPATH")}
+        env |= {"GEPETTO_FIXTURE_REPORT": str(report), "GEPETTO_FIXTURE_EXIT": str(code)}
+        result = subprocess.run(["cmd.exe", "/c", str(prod.root / "gepetto.cmd"), *args],
+                                cwd=tmp_path, env=env, capture_output=True, text=True,
+                                creationflags=NO_WINDOW)
+        assert result.returncode == code, result.stderr
+        assert result.stdout == "", "the forwarder and the wrapper print nothing of their own"
+        seen = json.loads(report.read_text(encoding="utf-8"))
+        assert (seen["entry"], seen["argv"]) == (entry, argv)
+        assert seen["env"] == {
+            "GEPETTO_INSTANCE_DIR": str(prod.root / "instance"),
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTHONPATH": str(prod.root / "current"),   # cmd keeps the junction spelling (H1)
+            "GEPETTO_ROOT": str(prod.root / "current" / "Gepetto"),
+            "GEPETTO_REPO": None,
+            "GEPETTO_FORWARD_ARGS": None,
+        }
+        assert seen["dont_write_bytecode"] == 1
+        real = (prod.root / "releases" / "r1").resolve()
+        assert seen["code_root"] == str(real)            # Python resolves through it
+        assert sr.release_identity(root=Path(seen["code_root"])).root == real
+
+    def test_the_forwarder_passes_the_mcp_stream_through_untouched(self, prod, store, tmp_path):
+        assert prod.activate("r1").returncode == EXIT_OK
+        shutil.copyfile(store.parent / "gepetto.cmd", prod.root / "gepetto.cmd")
+        payload = '{"jsonrpc": "2.0", "id": 1, "result": {}}\n'
+        env = os.environ | {"GEPETTO_FIXTURE_REPORT": str(tmp_path / "r.json"),
+                            "GEPETTO_FIXTURE_STDOUT": payload}
+        result = subprocess.run(["cmd.exe", "/c", str(prod.root / "gepetto.cmd"), "mcp"],
+                                cwd=tmp_path, env=env, capture_output=True, creationflags=NO_WINDOW)
+        assert result.returncode == 0
+        assert result.stdout == payload.encode("utf-8")
+
+    def test_the_forwarder_carries_no_absolute_path_and_is_crlf(self):
+        raw = (TOOLS / "gepetto.cmd").read_bytes()
+        assert raw.count(b"\n") == raw.count(b"\r\n")
+        text = raw.decode("ascii")
+        assert ":\\" not in text and "%~dp0" in text
+        assert 'set "GEPETTO_INSTANCE_DIR=%~dp0instance"' in text
+        executable = [line for line in text.splitlines() if not line.lower().startswith("rem")]
+        assert not [line for line in executable if line.strip().lower().startswith("echo")]
 
     def test_a_stale_lifecycle_lock_does_not_block(self, prod):
         gone = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"],

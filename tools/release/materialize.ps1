@@ -24,7 +24,9 @@
         7   release.files.sha256 -> tree_digest; venv_digest; release.json;
             self-check of everything written
         8   seal (below)
-        9   print the activate command
+        9   install the forwarder <ProdRoot>\gepetto.cmd from
+            tools\release\gepetto.cmd when absent (never overwritten without
+            -ForceForwarder); print the activate command
 
     Every check that can refuse without touching the disk runs before step 1
     creates anything, and those refusals exit 2. Once releases\<id> exists, a
@@ -77,6 +79,10 @@
     Names the release directory of a rehearsal. Only with -Rehearsal; defaults
     to the tag.
 
+.PARAMETER ForceForwarder
+    Replaces an existing <ProdRoot>\gepetto.cmd with this materializer's
+    template. Without it an existing forwarder is never touched.
+
 .PARAMETER NoSeal
     Skips step 8. For tests only, and refused outside -Rehearsal: a release
     that may be activated is always sealed.
@@ -95,7 +101,8 @@ param(
     [string]$ProdRoot = 'D:\Gepetto_Prod',
     [switch]$Rehearsal,
     [string]$ReleaseId = '',
-    [switch]$NoSeal
+    [switch]$NoSeal,
+    [switch]$ForceForwarder
 )
 
 Set-StrictMode -Version Latest
@@ -237,6 +244,29 @@ function Unprotect-ReleaseRoot([string]$ReleaseDir) {
     if (-not $script:OperatorSid) { return }
     $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
     & $icacls $ReleaseDir /remove:d "*$($script:OperatorSid)" /t /c /q | Out-Null
+}
+
+# --------------------------------------------------------------------------- #
+# Step 9: the forwarder
+# --------------------------------------------------------------------------- #
+
+function Install-Forwarder([string]$ProdRootDir, [bool]$Force) {
+    <# <ProdRoot>\gepetto.cmd, the stable production entry, byte for byte from
+       tools\release\gepetto.cmd. It names no release, so an existing one is
+       kept unless -ForceForwarder asks for this template; the write is atomic
+       either way. #>
+    $template = Join-Path $PSScriptRoot 'gepetto.cmd'
+    if (-not (Test-Path -LiteralPath $template -PathType Leaf)) { throw "the forwarder template is missing: $template" }
+    $target = Join-Path $ProdRootDir 'gepetto.cmd'
+    $exists = Test-Path -LiteralPath $target
+    if ($exists -and -not $Force) {
+        $same = (Get-Sha256Hex $target) -ceq (Get-Sha256Hex $template)
+        Write-Host "[9] forwarder kept: $target$(if (-not $same) { ' (differs from this template; -ForceForwarder replaces it)' })"
+        return
+    }
+    $text = [System.IO.File]::ReadAllText($template, $script:UTF8)
+    Write-DurableFile $target $text -Replace:$exists
+    Write-Host "[9] forwarder $(if ($exists) { 'replaced' } else { 'installed' }): $target"
 }
 
 # --------------------------------------------------------------------------- #
@@ -444,6 +474,9 @@ try {
     }
 
     # -- step 9 ----------------------------------------------------------------
+    $script:CurrentStep = '9 (forwarder)'
+    Install-Forwarder $prodFull ([bool]$ForceForwarder)
+
     $script:CurrentStep = '9 (report)'
     $kind = if ($Rehearsal) { 'rehearsal release' } else { 'release' }
     Write-Host "[9] materialized $kind $id ($Tag @ $commit)"

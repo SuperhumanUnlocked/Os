@@ -42,6 +42,7 @@ from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse
     REPO_ROOT,
     SKIP_UNLESS_TOOLING,
     TAG,
+    TOOLS,
     build_repo,
     expected_tree_listing,
     expected_venv_listing,
@@ -139,6 +140,29 @@ class TestHappyPath:
         assert list((release / "Gepetto" / "__pycache__").glob("core.*.pyc")), "step 5 did not run"
         assert (release / ".venv" / "Scripts" / "python.exe").is_file()
         assert not (release / ".git").exists()
+
+    # -- step 9: the forwarder (WO-3-C2) -----------------------------------------
+
+    def test_the_forwarder_is_installed_beside_releases(self, released):
+        assert (released.prod / "gepetto.cmd").read_bytes() == (TOOLS / "gepetto.cmd").read_bytes()
+        assert f"[9] forwarder installed: {released.prod / 'gepetto.cmd'}" in released.result.stdout
+
+    def test_an_existing_forwarder_is_kept_unless_forced(self, tmp_path):
+        repo = build_repo(tmp_path)
+        prod = tmp_path / "prod"
+        forwarder = prod / "gepetto.cmd"
+        _write(forwarder, b"@echo off\r\nrem the operator's own\r\n")
+        kept = materialize(repo, tmp_path / "temp", "-Tag", TAG, "-ProdRoot", str(prod),
+                           "-Rehearsal", "-ReleaseId", "r-keep", "-NoSeal")
+        assert kept.returncode == EXIT_OK, kept.stdout + kept.stderr
+        assert forwarder.read_bytes() == b"@echo off\r\nrem the operator's own\r\n"
+        assert "[9] forwarder kept:" in kept.stdout and "-ForceForwarder replaces it" in kept.stdout
+        forced = materialize(repo, tmp_path / "temp", "-Tag", TAG, "-ProdRoot", str(prod),
+                             "-Rehearsal", "-ReleaseId", "r-force", "-NoSeal", "-ForceForwarder")
+        assert forced.returncode == EXIT_OK, forced.stdout + forced.stderr
+        assert forwarder.read_bytes() == (TOOLS / "gepetto.cmd").read_bytes()
+        assert "[9] forwarder replaced:" in forced.stdout
+        assert not list(prod.glob("gepetto.cmd.*.tmp"))
 
     def test_the_activate_command_is_printed(self, released):
         assert "next: pwsh -NoProfile -File tools\\release\\activate.ps1 -ReleaseId v1.0.0" in released.result.stdout
