@@ -94,17 +94,61 @@ def _format_status_line(name: str, state: str, current: str, expected: str) -> s
 
 
 def cmd_status(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int:
-    """Iterate configured DBs, print a status line each, exit 0 iff all OK."""
+    """Iterate configured DBs, print a status line each, exit 0 iff all gated OK.
+
+    A ``boot_gate=False`` DB is observed only (``NOT_BOOT_GATED`` line) and
+    never moves the exit code.
+    """
     if args.db is not None:
         specs = [db_registry[args.db]]
     else:
         specs = [db_registry[name] for name in sorted(db_registry)]
 
     all_ok = True
+    policy = None
     for spec in specs:
+        if not spec.boot_gate:
+            if policy is None:
+                policy = load_resilience_policy().policy
+            _observe_one(spec, policy)
+            continue
         if not _status_one(spec):
             all_ok = False
     return 0 if all_ok else 1
+
+
+def _observe_one(spec: DbSpec, policy: ResiliencePolicy) -> None:
+    """Print the observed state of a ``boot_gate=False`` DB. Returns nothing.
+
+    Read-only classification, no recovery, no migration and no verdict: the
+    line carries the token ``NOT_BOOT_GATED`` and the observed label, never
+    ``OK``-as-checked, and no ``recovery:`` hint (the persistence remedy is not
+    necessarily the owning domain's). Any failure to observe is printed, never
+    raised, so it cannot reach an exit code.
+    """
+    try:
+        expected = _expected_version(spec)
+        result = classify(
+            spec.db_path,
+            expected_version=expected,
+            db_role=spec.db_role,
+            schema_owner=spec.schema_owner,
+            policy=policy,
+            db_name=spec.name,
+        )
+    except Exception as e:  # noqa: BLE001 - observation must never fail the caller
+        print(f"{spec.name} | NOT_BOOT_GATED | observed=ERROR | {e}")
+        return
+    label = result.raw_state or result.failure_class or result.setup_state
+    current_str = (
+        str(result.current_version)
+        if result.current_version is not None
+        else "-"
+    )
+    print(
+        f"{spec.name} | NOT_BOOT_GATED | observed={label} "
+        f"| current={current_str} | expected={result.expected_version}"
+    )
 
 
 def _status_one(spec: DbSpec) -> bool:
@@ -318,13 +362,18 @@ def cmd_stamp(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int:
     """Stamp DB identity (db_role + schema_owner) into known-good DBs.
 
     Idempotent for an identical identity; refuses to overwrite a differing
-    stamp (swapped/wrong-role DB). ``--db`` one, default all. Exit 0 iff every
-    targeted DB stamped or was already identically stamped, 1 otherwise.
+    stamp (swapped/wrong-role DB). ``--db`` one, default all boot-gated DBs (a
+    ``boot_gate=False`` DB is owned by its own CLI and is stamped only when
+    named). Exit 0 iff every targeted DB stamped or was already identically
+    stamped, 1 otherwise.
     """
     if args.db is not None:
         specs = [db_registry[args.db]]
     else:
-        specs = [db_registry[name] for name in sorted(db_registry)]
+        specs = [
+            db_registry[name] for name in sorted(db_registry)
+            if db_registry[name].boot_gate
+        ]
 
     all_ok = True
     for spec in specs:
@@ -857,6 +906,10 @@ def cmd_preflight(
     preflight only loops and aggregates, adding no repair logic. No auto-migrate
     and no auto-create at boot in v1 \u2014 schema drift and arm-less DBs (e.g.
     access) fail closed with an operator ``migrate up`` command.
+
+    A ``boot_gate=False`` DB (assessment) is only observed: one
+    ``NOT_BOOT_GATED`` line, no recovery or migration, never in the exit code;
+    the summary counts it apart from the checked ones.
     """
     policy_result = load_resilience_policy()
     fallback = policy_result.source == "fallback"
@@ -880,7 +933,9 @@ def cmd_preflight(
             "refuse (exit 3); the plans below use the fallback policy."
         )
 
-    specs = [db_registry[name] for name in sorted(db_registry)]
+    all_specs = [db_registry[name] for name in sorted(db_registry)]
+    specs = [spec for spec in all_specs if spec.boot_gate]
+    observed = [spec for spec in all_specs if not spec.boot_gate]
     worst = 0
     for spec in specs:
         # Semantic family runs once per boot, on the governance leg only (never
@@ -896,8 +951,16 @@ def cmd_preflight(
         finally:
             cleanup()
 
+    # Not-boot-gated DBs: observed after the gated ones, no recovery, no
+    # migration, no say in ``worst``.
+    for spec in observed:
+        _observe_one(spec, policy)
+
     mode = "DRY-RUN" if args.dry_run else "preflight"
-    print(f"{mode} | {len(specs)} DB(s) checked | exit={worst}")
+    print(
+        f"{mode} | {len(specs)} DB(s) checked, {len(observed)} observed "
+        f"| exit={worst}"
+    )
     return worst
 
 

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from Gepetto.persistence import state_root
 from Gepetto.persistence.cli import main
 from Gepetto.persistence.db_registry import (
     _DEFAULT_DB_REGISTRY,
@@ -59,12 +60,13 @@ class TestGovernanceDbSpec:
     def test_governance_is_in_default_registry(self):
         assert "governance" in _DEFAULT_DB_REGISTRY
 
-    def test_governance_db_path_is_under_mk(self):
+    def test_governance_db_path_is_on_the_state_root(self, tmp_path, monkeypatch):
+        """BL-162 WO-1a-A: live state on the configured root, not under MK/.
+        The ambient root is seeded to tmp so the operator's config is never read."""
+        monkeypatch.setitem(state_root._CACHE, None, tmp_path / "state")
         spec = _DEFAULT_DB_REGISTRY["governance"]
-        parts = spec.db_path.parts
-        assert "MK" in parts
-        assert "governance" in parts
-        assert spec.db_path.name == "governance.db"
+        assert spec.db_path == tmp_path / "state" / "governance" / "governance.db"
+        assert spec.db_path.parent == state_root.store_dir("governance")
 
     def test_governance_has_seeds_dir(self):
         """Governance must have seeds (unlike registry in Slice 0)."""

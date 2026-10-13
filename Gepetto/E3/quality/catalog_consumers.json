@@ -11591,7 +11591,8 @@
     "Gepetto/persistence/tests/test_restore.py",
     "Gepetto/persistence/tests/test_semantic_export_gate.py",
     "Gepetto/persistence/tests/test_snapshot.py",
-    "Gepetto/persistence/tests/test_startup_integrity.py"
+    "Gepetto/persistence/tests/test_startup_integrity.py",
+    "Gepetto/persistence/tests/test_state_root.py"
    ]
   },
   "Gepetto/persistence/recovery.py": {
@@ -11663,7 +11664,8 @@
     "Gepetto/persistence/tests/test_runner.py",
     "Gepetto/persistence/tests/test_seed.py",
     "Gepetto/persistence/tests/test_snapshot.py",
-    "Gepetto/persistence/tests/test_sqlite_floor_and_wal.py"
+    "Gepetto/persistence/tests/test_sqlite_floor_and_wal.py",
+    "Gepetto/persistence/tests/test_state_root.py"
    ]
   },
   "Gepetto/persistence/seed.py": {
@@ -11752,6 +11754,7 @@
     "Gepetto/EC/profiles/tests/test_client_bundle_entry.py",
     "Gepetto/EC/profiles/tests/test_reconcile_authority.py",
     "Gepetto/EC/router/tests/test_client_deploy.py",
+    "Gepetto/MK/governance/tests/test_persistence_integration.py",
     "Gepetto/persistence/tests/test_state_root.py"
    ]
   },

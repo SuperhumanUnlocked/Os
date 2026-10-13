@@ -28,9 +28,17 @@ import subprocess
 from pathlib import Path
 from typing import Optional
 
-# Layout under the state root. Named once, joined below -- the registry
-# subdirectory holds the database and everything derived from it, so a
-# deployment that relocates the root moves the whole set together.
+# Layout under the state root. Named once, joined below -- each store
+# subdirectory holds its database (or its files) and everything derived from
+# it, so a deployment that relocates the root moves the whole set together.
+#
+# The closed set of store roles. ``store_dir`` refuses anything else: a typo'd
+# role would otherwise mint a fresh, empty directory beside the real one and a
+# reader would find "no state" instead of an error.
+STORE_ROLES: frozenset[str] = frozenset({
+    "registry", "governance", "access", "assessment",
+    "log", "epoptis", "dist", "deploy-locks",
+})
 _REGISTRY_DIR_NAME = "registry"
 _REGISTRY_DB_NAME = "registry.db"
 _BACKUPS_DIR_NAME = "backups"
@@ -81,9 +89,38 @@ def reset_state_root_cache() -> None:
     _CACHE.clear()
 
 
+def store_dir(role: str, *, bundle_root: Optional[Path] = None) -> Path:
+    """The directory of one store role under the state root.
+
+    ``role`` must be one of ``STORE_ROLES``; anything else raises
+    ``ValueError``. Dev (``data_dir`` left at ``var/data``) lands on
+    ``<BundleRoot>/var/data/<role>``. A pure join -- nothing is created.
+    """
+    if role not in STORE_ROLES:
+        raise ValueError(
+            f"unknown store role {role!r}; expected one of {sorted(STORE_ROLES)}"
+        )
+    return resolve_state_root(bundle_root=bundle_root) / role
+
+
+def logs_dir(*, bundle_root: Optional[Path] = None) -> Path:
+    """Service log directory under the state root."""
+    return store_dir("log", bundle_root=bundle_root)
+
+
+def epoptis_dir(*, bundle_root: Optional[Path] = None) -> Path:
+    """Epoptis state directory under the state root."""
+    return store_dir("epoptis", bundle_root=bundle_root)
+
+
+def dist_dir(*, bundle_root: Optional[Path] = None) -> Path:
+    """Distribution artefact directory under the state root."""
+    return store_dir("dist", bundle_root=bundle_root)
+
+
 def registry_dir(*, bundle_root: Optional[Path] = None) -> Path:
     """Directory holding the registry database and everything derived from it."""
-    return resolve_state_root(bundle_root=bundle_root) / _REGISTRY_DIR_NAME
+    return store_dir(_REGISTRY_DIR_NAME, bundle_root=bundle_root)
 
 
 def registry_db_path(*, bundle_root: Optional[Path] = None) -> Path:

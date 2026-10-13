@@ -14,6 +14,8 @@ every managed DB and aggregates the per-DB boot disposition. These tests pin the
   - resilience policy only as fallback  -> exit 3, NOTHING touched
   - a present panic marker              -> halts auto-recovery, exit 1, no reset
   - --dry-run                           -> mutates nothing
+  - a boot_gate=False DB (assessment)   -> NOT_BOOT_GATED line, no recovery or
+                                           migration, never in the exit code
   - preflight has no --reset-breaker    -> argparse rejects it (surface guard)
 
 The persistence suite stays EC-free: the registry spec uses ``baseline_path=None``
@@ -23,6 +25,7 @@ test_recovery.py via an injected fake callback and in EC's own tests.
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -226,6 +229,94 @@ class TestPreflightDryRun:
             _classify_spec(specs["registry"]).failure_class
             == "file_header_corruption"
         )
+
+
+# Not-boot-gated DB — observed, never recovered, never in the exit code
+
+
+def _with_assessment(specs: dict[str, DbSpec], tmp_path: Path) -> DbSpec:
+    """Add a ``boot_gate=False`` assessment spec (no file yet) to ``specs``."""
+    spec = DbSpec(
+        name="assessment", db_path=tmp_path / "assessment" / "assessment.db",
+        migrations_dir=specs["registry"].migrations_dir, seeds_dir=None,
+        db_role="assessment", schema_owner="E3", boot_gate=False,
+    )
+    specs["assessment"] = spec
+    return spec
+
+
+def _assessment_lines(out: str) -> list[str]:
+    return [line for line in out.splitlines() if line.startswith("assessment")]
+
+
+class TestPreflightNotBootGated:
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_a_missing_store_keeps_the_exit_and_is_not_created(
+        self, tmp_path, capsys, dry_run
+    ):
+        specs = _healthy(tmp_path)
+        spec = _with_assessment(specs, tmp_path)
+
+        assert cmd_preflight(_ns(dry_run=dry_run), specs) == 0
+        out = capsys.readouterr().out
+        lines = _assessment_lines(out)
+        assert len(lines) == 1
+        assert lines[0].startswith("assessment | NOT_BOOT_GATED | observed=")
+        assert "3 DB(s) checked, 1 observed | exit=0" in out
+        # No auto-create, no restore attempt, no panic marker, no snapshot dir.
+        assert not spec.db_path.parent.exists()
+
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_a_behind_store_keeps_the_exit_and_is_not_migrated(
+        self, tmp_path, capsys, dry_run
+    ):
+        specs = _healthy(tmp_path)
+        spec = _with_assessment(specs, tmp_path)
+        spec.db_path.parent.mkdir()
+        MigrationRunner(spec.db_path, spec.migrations_dir).migrate_up(target=1)
+        stamp_identity(spec.db_path, db_role="assessment", schema_owner="E3")
+
+        assert cmd_preflight(_ns(dry_run=dry_run), specs) == 0
+        out = capsys.readouterr().out
+        (line,) = _assessment_lines(out)
+        assert "NOT_BOOT_GATED" in line
+        assert "current=1 | expected=2" in line
+        assert MigrationRunner(spec.db_path, spec.migrations_dir).current_version() == 1
+        assert not _panic_path(spec).exists()
+        assert not (spec.db_path.parent / "snapshots").exists()
+
+    def test_a_gated_failure_still_decides_the_exit(self, tmp_path, capsys):
+        specs = _healthy(tmp_path)
+        _with_assessment(specs, tmp_path)
+        _corrupt(specs["access"])
+        assert cmd_preflight(_ns(), specs) == 1
+        assert "3 DB(s) checked, 1 observed | exit=1" in capsys.readouterr().out
+
+    def test_an_unreadable_store_is_observed_not_raised(self, tmp_path, capsys):
+        specs = _healthy(tmp_path)
+        spec = _with_assessment(specs, tmp_path)
+        specs["assessment"] = replace(
+            spec, migrations_dir=tmp_path / "no-migrations")
+        assert cmd_preflight(_ns(dry_run=True), specs) == 0
+        (line,) = _assessment_lines(capsys.readouterr().out)
+        assert line.startswith("assessment | NOT_BOOT_GATED | observed=ERROR")
+
+    @pytest.mark.parametrize("all_dbs", [True, False])
+    def test_status_observes_without_judging(self, tmp_path, capsys, all_dbs):
+        specs = _healthy(tmp_path)
+        _with_assessment(specs, tmp_path)
+        argv = ["status"] if all_dbs else ["status", "--db", "assessment"]
+        assert main(argv, db_registry=specs) == 0
+        (line,) = _assessment_lines(capsys.readouterr().out)
+        assert line.startswith("assessment | NOT_BOOT_GATED | observed=")
+        assert not line.startswith("assessment | OK")
+
+    def test_stamp_all_leaves_the_not_gated_store_alone(self, tmp_path, capsys):
+        specs = _healthy(tmp_path)
+        spec = _with_assessment(specs, tmp_path)
+        assert main(["stamp"], db_registry=specs) == 0
+        assert _assessment_lines(capsys.readouterr().out) == []
+        assert not spec.db_path.parent.exists()
 
 
 # Surface — the boot automaton must not expose --reset-breaker

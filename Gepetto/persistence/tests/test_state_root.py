@@ -18,15 +18,26 @@ from Gepetto.persistence import state_root as sr
 
 
 @pytest.fixture(autouse=True)
-def _clean_cache():
+def _clean_cache(tmp_path):
     """The resolver memoizes per process; every test starts and leaves empty.
 
     Teardown matters as much as setup: a test that resolved a scratch bundle
     must not leave that answer visible to the next test in the session.
+
+    The *ambient* answer (no ``bundle_root``) is pre-seeded with a tmp
+    directory, so no test here resolves the operator's real config: on a
+    productive host that is a live state root, and a proof about path
+    derivation must not depend on -- or point at -- it.
     """
     sr.reset_state_root_cache()
+    _set_ambient(tmp_path / "ambient-state")
     yield
     sr.reset_state_root_cache()
+
+
+def _set_ambient(root: Path) -> None:
+    """Make ``root`` what an ambient ``resolve_state_root()`` returns."""
+    sr._CACHE[None] = root
 
 
 def _scratch_bundle(tmp_path: Path, data_dir: str) -> Path:
@@ -139,6 +150,36 @@ class TestDerivedLayout:
         assert sr.registry_backups_dir(**kw) == root / "registry" / "backups"
         assert sr.registry_snapshots_dir(**kw) == root / "registry" / "snapshots"
         assert sr.deployment_binding_path(**kw) == root / "deployment_targets.yaml"
+        assert sr.logs_dir(**kw) == root / "log"
+        assert sr.epoptis_dir(**kw) == root / "epoptis"
+        assert sr.dist_dir(**kw) == root / "dist"
+
+    @pytest.mark.parametrize("role", sorted(sr.STORE_ROLES))
+    def test_a_store_dir_in_dev_lands_under_the_bundle_var_data(self, tmp_path, role):
+        """`data_dir` left at the committed default: `<bundle>/var/data/<role>`."""
+        bundle = _scratch_bundle(tmp_path, "var/data")
+        assert sr.store_dir(role, bundle_root=bundle) == bundle / "var" / "data" / role
+
+    @pytest.mark.parametrize("role", sorted(sr.STORE_ROLES))
+    def test_a_store_dir_follows_a_configured_data_dir(self, tmp_path, role):
+        external = tmp_path / "productive" / "state"
+        bundle = _scratch_bundle(tmp_path, external.as_posix())
+        assert sr.store_dir(role, bundle_root=bundle) == external / role
+        assert not (external / role).exists()       # a join, never a mkdir
+
+    def test_the_role_set_is_closed(self, tmp_path):
+        assert sr.STORE_ROLES == {
+            "registry", "governance", "access", "assessment",
+            "log", "epoptis", "dist", "deploy-locks",
+        }
+        bundle = _scratch_bundle(tmp_path, "var/data")
+        with pytest.raises(ValueError, match="unknown store role"):
+            sr.store_dir("registy", bundle_root=bundle)
+
+    def test_the_registry_dir_is_its_store_dir(self, tmp_path):
+        bundle = _scratch_bundle(tmp_path, "var/data")
+        assert sr.registry_dir(bundle_root=bundle) == sr.store_dir(
+            "registry", bundle_root=bundle)
 
     def test_the_backups_and_snapshots_sit_beside_the_database(self, tmp_path):
         """The property `tooling` and `snapshot_producer` rely on: both derive
@@ -212,25 +253,110 @@ class TestSingleDerivation:
             assert member is not None
             assert repo_root in member.parents
 
-    def test_the_other_specs_are_untouched(self):
-        """Fence: governance and access keep their code-relative live state."""
-        from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY
-
-        assert DEFAULT_DB_REGISTRY["governance"].db_path.name == "governance.db"
-        assert DEFAULT_DB_REGISTRY["access"].db_path.name == "access.db"
-        for name in ("governance", "access"):
-            assert "var" not in DEFAULT_DB_REGISTRY[name].db_path.parts
-
     def test_the_registry_mapping_still_behaves_like_the_dict_it_replaced(self):
         from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY as reg
 
-        assert sorted(reg) == ["access", "governance", "registry"]
-        assert len(reg) == 3
+        assert sorted(reg) == ["access", "assessment", "governance", "registry"]
+        assert len(reg) == 4
         assert "registry" in reg and "nope" not in reg
-        assert reg["registry"] is reg["registry"]      # cached, so replace() is stable
+        for name in reg:                               # cached, so replace() is stable
+            assert reg[name] is reg[name]
         assert {name for name, _ in reg.items()} == set(reg)
         with pytest.raises(KeyError):
             reg["nope"]
+
+
+_STATE_ROOT_DBS = ("registry", "governance", "access", "assessment")
+
+
+class TestEveryDbOnTheStateRoot:
+    """BL-162 WO-1a-A: every managed DB path is `store_dir(role)/<role>.db`."""
+
+    @pytest.mark.parametrize("name", _STATE_ROOT_DBS)
+    def test_dev_default_puts_the_db_under_bundle_var_data(self, tmp_path, name):
+        from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY
+
+        bundle = _scratch_bundle(tmp_path, "var/data")
+        _set_ambient(sr.resolve_state_root(bundle_root=bundle))
+        expected = bundle / "var" / "data" / name / f"{name}.db"
+        assert DEFAULT_DB_REGISTRY[name].db_path == expected
+        assert not expected.parent.exists()            # resolving creates nothing
+
+    @pytest.mark.parametrize("name", _STATE_ROOT_DBS)
+    def test_a_configured_data_dir_moves_the_db(self, tmp_path, name):
+        from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY
+
+        external = tmp_path / "productive" / "state"
+        bundle = _scratch_bundle(tmp_path, external.as_posix())
+        _set_ambient(sr.resolve_state_root(bundle_root=bundle))
+        assert DEFAULT_DB_REGISTRY[name].db_path == external / name / f"{name}.db"
+        assert DEFAULT_DB_REGISTRY[name].db_path.parent == sr.store_dir(name)
+
+    @pytest.mark.parametrize("name", _STATE_ROOT_DBS)
+    def test_the_spec_follows_a_moved_root(self, tmp_path, name):
+        """Evaluated on access: a reset that moves the root is followed, not
+        frozen at the first answer."""
+        from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY
+
+        first = DEFAULT_DB_REGISTRY[name].db_path
+        sr.reset_state_root_cache()
+        _set_ambient(tmp_path / "moved")
+        assert DEFAULT_DB_REGISTRY[name].db_path == tmp_path / "moved" / name / f"{name}.db"
+        assert DEFAULT_DB_REGISTRY[name].db_path != first
+
+    @pytest.mark.parametrize("name", _STATE_ROOT_DBS)
+    def test_code_relative_members_stay_in_the_checkout(self, name):
+        from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY
+
+        spec = DEFAULT_DB_REGISTRY[name]
+        repo_root = Path(__file__).resolve().parents[3]
+        members = [spec.migrations_dir, spec.seeds_dir, spec.manifest_path,
+                   spec.baseline_path]
+        for member in (m for m in members if m is not None):
+            assert repo_root in member.parents
+        assert repo_root not in spec.db_path.parents
+
+    def test_assessment_is_registered_but_never_a_boot_gate(self):
+        from Gepetto.persistence.db_registry import (
+            DEFAULT_DB_REGISTRY,
+            expected_version,
+        )
+
+        spec = DEFAULT_DB_REGISTRY["assessment"]
+        repo_root = Path(__file__).resolve().parents[3]
+        assert spec.boot_gate is False
+        assert (spec.db_role, spec.schema_owner) == ("assessment", "E3")
+        assert spec.migrations_dir == repo_root / "Gepetto" / "E3" / "assessment" / "migrations"
+        assert (spec.seeds_dir, spec.manifest_path, spec.baseline_path) == (None, None, None)
+        assert expected_version(spec) >= 7
+        for name in ("registry", "governance", "access"):
+            assert DEFAULT_DB_REGISTRY[name].boot_gate is True
+
+    @pytest.mark.parametrize("name", ["access", "assessment"])
+    def test_the_auto_snapshot_lands_beside_the_relocated_db(self, tmp_path, name):
+        """The snapshot directory is path-derived (`db_path.parent/snapshots`),
+        so relocating the DB relocates its restore points with it -- reached
+        through the registry's own hook, assessment included."""
+        from Gepetto.persistence.db_registry import (
+            DEFAULT_DB_REGISTRY,
+            make_auto_snapshot_hook,
+        )
+        from Gepetto.persistence.identity import stamp_identity
+        from Gepetto.persistence.runner import MigrationRunner
+
+        root = tmp_path / "relocated-state"
+        _set_ambient(root)
+        spec = DEFAULT_DB_REGISTRY[name]
+        spec.db_path.parent.mkdir(parents=True)
+        MigrationRunner(spec.db_path, spec.migrations_dir).migrate_up()
+        stamp_identity(spec.db_path, db_role=spec.db_role,
+                       schema_owner=spec.schema_owner)
+
+        make_auto_snapshot_hook(name, spec.db_path)("test_write")
+
+        snapshots = sorted((root / name / "snapshots").glob("*.snapshot.db"))
+        assert len(snapshots) == 1
+        assert snapshots[0].name.startswith(f"{name}.")
 
 
 class TestImportDiscipline:
