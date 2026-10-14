@@ -48,8 +48,10 @@ from Gepetto.E3.quality.execution import (
     state_temp_entries,
 )
 
-LANE_ROOT = Path(__file__).resolve().parents[4]
-#: Non-vacuity: the live data directories the bracket must find on this lane.
+#: Non-vacuity: the in-tree data directory shapes the bracket must find. Built
+#: on `tmp_path`, never read off the lane: since BL-162 live state sits under
+#: the state root, so on a clean worktree these directories do not exist, and
+#: where they do they are host residue, not a property of the code.
 KNOWN_DATA_DIRS = (
     "Gepetto/EC/file_service/data",
     "Gepetto/var/data",
@@ -67,10 +69,11 @@ def _db(path: Path, rows: int = 1) -> None:
 
 
 class TestDiscovery:
-    def test_the_known_live_data_directories_are_discovered(self, real_state_roots):
-        found = {p.relative_to(LANE_ROOT).as_posix() for p in state_data_directories(LANE_ROOT)}
-        missing = sorted(set(KNOWN_DATA_DIRS) - found)
-        assert missing == [], f"live data directories not discovered: {missing}"
+    def test_the_known_live_data_directories_are_discovered(self, tmp_path, real_state_roots):
+        for relative in KNOWN_DATA_DIRS:
+            (tmp_path / relative).mkdir(parents=True)
+        found = {p.relative_to(tmp_path).as_posix() for p in state_data_directories(tmp_path)}
+        assert found == set(KNOWN_DATA_DIRS), f"data directories not discovered: {found}"
 
     def test_dependency_environments_are_not_state(self, tmp_path, real_state_roots):
         (tmp_path / "Gepetto" / "x" / ".venv" / "data").mkdir(parents=True)
