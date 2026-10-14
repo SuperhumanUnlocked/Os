@@ -2,7 +2,7 @@
 
 **Component:** `Gepetto.EC.Registry`
 **Path:** `Gepetto/EC/registry/`
-**Last refreshed:** 2026-09-21 · **Verified against:** `27e87165` + the uncommitted BL-152 AP-X closure set
+**Last refreshed:** 2026-10-13 · **Verified against:** `89c92bca` (BL-162: store paths via `db_registry`, release-root production gate)
 
 ---
 
@@ -673,18 +673,20 @@ message-prefix convention that stood in for the missing member is gone.
 authority over any device") therefore still do not print the same thing, and
 they no longer have to be told apart by reading prose.
 
-`DEGRADED`, not a precondition failure, for the reason `ROOT_NOT_EXTERNAL` is:
+`DEGRADED`, not a precondition failure, for the reason `NOT_PRODUCTION_ROOT` is:
 the guard *held*, nothing was generated and nothing on any device moved — and
 writing to a database that is not the state root's Registry is the ordinary
 condition of every copy and every test. **The Registry write itself commits and
 stays committed**; the hook runs after the commit and never reports on it.
 
-Why it is not `ROOT_NOT_EXTERNAL`: that guard (`profiles/reconcile.py:250` →
-`state_root.py:173-207`) asks where the **state root** is, never where the
-**rows** came from. On any host with a real external state root — every
-productive host — it cannot fire for a temp database, and during BL-152 AP-1 a
+Why it is not `NOT_PRODUCTION_ROOT`: that guard (`profiles/reconcile.py`
+`reconcile_client` → `persistence.state_root.is_production_root()`) asks where
+the **code** runs from — a sealed release beside its manifest — never where the
+**rows** came from. On a productive host it is satisfied for every database the
+process opens, so it cannot fire for a temp database; during BL-152 AP-1 a
 single `intake` run against a pytest-shaped temp DB published a one-profile
-bundle onto the live device. The two guards are complementary and both remain.
+bundle onto the live device under the predecessor guard, which had the same
+blind spot. The two guards are complementary and both remain.
 
 `is_state_root_registry` is **fail-closed**: an unresolvable state root answers
 `False`. A wrong `False` costs a convergence an operator can re-run; a wrong
@@ -893,19 +895,21 @@ that can generate a release and converge it onto a device. Every step below was
 replayed against a scratch state root (BL-050 AP-5 WO-5-B1); the outputs quoted
 are that replay's, not a reconstruction.
 
-Prerequisite: `.venv` provisioned, `$env:PYTHONPATH = "D:\Gepetto_Os"`, all
-commands run from the repository root with `.\.venv\Scripts\python.exe`.
+Prerequisite: a materialized and activated release (`tools/release/README.md`)
+and the production operator shell of the Runbook (*Golden Path: Production
+operator shell* — release interpreter, `PYTHONPATH`/`GEPETTO_ROOT` on
+`D:\Gepetto_Prod\current`, `GEPETTO_INSTANCE_DIR=D:\Gepetto_Prod\instance`). The
+BL-050 replay ran the same commands from a dev checkout against a scratch state
+root; from a checkout every remote leg refuses (`NOT_PRODUCTION_ROOT`) unless
+`--allow-dev-root` is passed deliberately.
 
-**1 — Name the state root.** `paths.data_dir` in `runtime.local.json`
-(gitignored), an **absolute path outside every worktree of this repository**.
-Nothing below works from the dev default: `is_external_state_root()` answers
-`False` inside a checkout and every remote leg refuses. Verify before going on —
-the predicate judges a not-yet-existing root by its nearest existing ancestor,
-so it answers correctly here:
+**1 — Name the state root.** `paths.data_dir` in the instance's
+`runtime.local.json` (`D:\Gepetto_Prod\instance\`), an **absolute path outside
+the release root**. Verify before going on:
 
 ```
-resolve_state_root()      -> D:\Gepetto_State
-is_external_state_root()  -> True
+resolve_state_root()   -> D:\Gepetto_State
+is_production_root()   -> True   (from a sealed, non-rehearsal release only)
 ```
 
 Contract and the full truth table: `Gepetto/config/FACT_SHEET.md` § *State root*.
@@ -931,7 +935,7 @@ Refusing import: No identity stamp (...\registry.db). Expected role='registry' o
 ```
 
 Pass `--db registry`. The bare form stamps **every** managed DB (governance,
-access) — idempotent for an identical identity, but it is not this host's
+access, assessment) — idempotent for an identical identity, but it is not this host's
 registry provisioning talking.
 
 **5 — Restore the curated baseline.**

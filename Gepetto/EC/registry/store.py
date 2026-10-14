@@ -49,7 +49,7 @@ def _comparable_db_path(path: str | Path) -> str:
     """One spelling for one file.
 
     `.resolve()` is the canonicalisation the state-root code already uses
-    (`state_root.is_external_state_root`), and it absolutises, follows
+    (`state_root.release_identity` / `is_production_root`), and it absolutises, follows
     links and collapses `.`/`..` — so a `.\\registry.db` spelling, a relative path and
     an absolute one reduce to the same string. `os.path.normcase` adds the
     platform's case rule on top (lowercase on Windows, identity on POSIX),
@@ -69,13 +69,14 @@ def is_state_root_registry(db_path: str | Path) -> bool:
     The authority question behind every device-mutating action: a
     reconciliation deploys what a Registry says, so the Registry it read has
     to be the one this host is actually run from. Before BL-152 nothing
-    asked it — `ROOT_NOT_EXTERNAL` (`profiles/reconcile.py:250`) asks where
-    the STATE ROOT is, never where the ROWS came from, so on a host whose
-    state root is external (every productive host, and every dev host with
-    a real `D:\\Gepetto_State`) a write to a temp or copied database
-    converged the real device from rows that were never the Registry's.
-    That is not hypothetical: it published a one-profile bundle onto
-    `spark-509a` during BL-152 AP-1.
+    asked it. The production gate — `NOT_PRODUCTION_ROOT`
+    (`profiles/reconcile.py` → `state_root.is_production_root()`, BL-162)
+    — asks where the CODE runs from, never where the ROWS came from, and so
+    did its BL-050 predecessor, which asked where the state root was: on a
+    host that passes it (every productive host) a write to a temp or copied
+    database would converge the real device from rows that were never the
+    Registry's. That is not hypothetical: it published a one-profile bundle
+    onto `spark-509a` during BL-152 AP-1.
 
     Deliberately compared against ``registry_db_path()`` and NOT against
     ``_DEFAULT_DB_PATH``. That slot is a TEST seam — no production code

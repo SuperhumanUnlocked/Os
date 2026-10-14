@@ -1,9 +1,9 @@
 # MK Governance — Fact Sheet
 
 **Component:** Gepetto.MK.Governance
-**Fact Sheet Version:** v1.1.0
-**Describes Code Version:** BL-165 (schema 7, grants; branch `80169568` + AP-6)
-**Last Updated:** 2026-10-04
+**Fact Sheet Version:** v1.2.0
+**Describes Code Version:** BL-162 AP-1a/AP-1b (store path via `db_registry`, topology in the instance dir) on BL-165 schema 7
+**Last Updated:** 2026-10-13
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -129,11 +129,11 @@ python -m Gepetto.MK.governance apply-topology      [--check] [--reset-grants] [
 
 `set-authz` accepts short flag names: `worker`, `governance`, `registry`. Mapped to DB column names internally.
 
-Global `--db-path PATH` override (default: `<module>/data/governance.db`).
+Global `--db-path PATH` override (default: `DEFAULT_DB_REGISTRY["governance"].db_path` = `<state root>/governance/governance.db` — productive `D:\Gepetto_State\governance\governance.db`, dev lane `<BundleRoot>/var/data/governance/governance.db`; BL-162 AP-1a — no module derives its own path).
 
 ### Provisioning: `apply-topology` (stages 2+3 of the recovery chain)
 
-Applies `config/client_topology.local.json` (create missing clients, replace bindings, set `workspace_root`), then `authz_manifest.json` — the only grant step. `authz_manifest.json` is provisioning intent; `governance.db` is the runtime truth and the manifest is never read at runtime.
+Applies `client_topology.local.json` — from the instance dir when `GEPETTO_INSTANCE_DIR` is set (productive: `D:\Gepetto_Prod\instance\client_topology.local.json`), else `MK/governance/config/` (dev lane; `topology_local.resolve_topology_path()`; the tracked template always stays in `config/`) — (create missing clients, replace bindings, set `workspace_root`), then `authz_manifest.json` — the only grant step. `authz_manifest.json` is provisioning intent; `governance.db` is the runtime truth and the manifest is never read at runtime.
 
 Grant targets are classified **before any write** (F165-01, `topology_apply.apply_topology`):
 
@@ -236,6 +236,6 @@ db = make_test_governance_db(
 ## Test
 
 ```powershell
-cd D:\Gepetto_Os
-uv run --locked python -m pytest Gepetto\MK\governance\tests -v
+cd <lane root>
+.\.venv\Scripts\python.exe -m pytest Gepetto\MK\governance\tests -v
 ```

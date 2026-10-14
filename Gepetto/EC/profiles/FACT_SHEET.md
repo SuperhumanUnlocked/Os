@@ -2,7 +2,7 @@
 
 **Component:** `Gepetto.EC.Profiles`
 **Path:** `Gepetto/EC/profiles/`
-**Last refreshed:** 2026-09-21 · **Verified against:** `27e87165` + the uncommitted BL-152 AP-X closure set
+**Last refreshed:** 2026-10-13 · **Verified against:** `89c92bca` (BL-162: release-root production gate)
 
 ---
 
@@ -46,7 +46,7 @@ reconcile_client(client_id, *, store, bindings, budget, allow_dev_root=False)
                           | PROVISIONING_REQUIRED       no remote call
                           | PROFILE_COMPLETION_REQUIRED no remote call
              → binding?   → UNBOUND                no remote call
-             → root?      → ROOT_NOT_EXTERNAL      no remote call
+             → root?      → NOT_PRODUCTION_ROOT    no remote call
              → deploy_profiles(...)                the port's class, verbatim
                                                    incl. DEPLOY_IN_PROGRESS
 ```
@@ -74,7 +74,7 @@ reason is now a typed `ClientSyncStatus` member rather than a token prefixed
 onto a message.
 
 `is_authoritative` is injectable on `reconcile_all` and `make_reconcile_hook`
-for the same reason `is_external_root` is — so a test can drive both branches —
+for the same reason `is_production` is on `reconcile_client` — so a test can drive both branches —
 and defaults to the shared rule, never to a second copy of it.
 
 ### The two expected slices of `REFUSED` (WO-3-B2b, extended BL-152 AP-7)
@@ -99,7 +99,7 @@ A row staged by `add-instance` and not yet completed is the normal intermediate
 state of the two-step write path, and as a precondition failure ONE such row
 made the next `gepetto start` of the whole MainHost exit 3 and spawn nothing —
 a boot refusing over work nobody had started yet. It degrades for
-`ROOT_NOT_EXTERNAL`'s reason rather than `PROVISIONING_REQUIRED`'s: the guard
+`NOT_PRODUCTION_ROOT`'s reason rather than `PROVISIONING_REQUIRED`'s: the guard
 HELD. Nothing was generated, nothing was deployed, and no device can diverge
 while it stands — which is also why **redeploy stays blocked** until the row is
 finished (PL ruling A).
@@ -174,16 +174,21 @@ differently:
 | MK only | not a case. The reconciler never asks MK |
 | `runtime = ollama` | excluded from the universe. Served by its own daemon, carries none of the fields an emitter needs |
 
-**Fail-closed on the state root.** A remote mutation happens only when
-`is_external_state_root()` says the live state is genuinely outside every
-checkout, or when an operator passes `--allow-dev-root` in as many words. A dev
-lane holds test rows; without this gate, running a suite could deploy them to a
-real device.
+**Fail-closed on the release root (BL-162 AP-2).** A remote mutation happens
+only when `persistence.state_root.is_production_root()` says this code runs
+from a sealed production release — a valid, non-rehearsal `release.json`
+beside the executing code, no `.git` at or above it, the state root outside
+it — or when an operator passes `--allow-dev-root` in as many words. No git
+subprocess and no environment variable takes part. A dev lane holds test rows
+(and a dev lane with an external state root is still a dev lane); without this
+gate, running a suite could deploy them to a real device. A rehearsal release
+reports `NOT_PRODUCTION_ROOT` by design (`"rehearsal": true`, AP-4 drill).
 
-`ROOT_NOT_EXTERNAL` **degrades** (exit 2); it is not a precondition failure
+`NOT_PRODUCTION_ROOT` **degrades** (exit 2); it is not a precondition failure
 (BL-050 AP-3 WO-3-B3, PM ruling — this corrects the WO-3-B2 note that grouped
-it with `REFUSED`). The guard *held*: nothing was deployed and nothing is
-corrupt, and a state root inside a checkout is the permanent and correct
+it with `REFUSED`; BL-162 renamed the BL-050 state-root token to this one and
+kept the exit class). The guard *held*: nothing was deployed and nothing is
+corrupt, and running from a checkout is the permanent and correct
 condition of every dev host. As exit 3 it made the startup campaign fail on
 every dev host that has a binding — a guard punishing the situation it exists
 to protect. Exit 3 stays for `REFUSED` and binding errors, which say the
@@ -210,7 +215,7 @@ a fact about that device when it is really a fact about the run.
 
 | | Type | Members |
 |---|---|---|
-| leg | `ClientSyncStatus` | the **eight** `deploy.ops` D8 classes **verbatim** (incl. `DEPLOY_IN_PROGRESS`), plus `UNBOUND`, `REFUSED`, `PROVISIONING_REQUIRED`, `PROFILE_COMPLETION_REQUIRED`, `ROOT_NOT_EXTERNAL`, `NOT_STATE_ROOT_REGISTRY` (all six mean *no remote call was made*) and `FAILED` |
+| leg | `ClientSyncStatus` | the **eight** `deploy.ops` D8 classes **verbatim** (incl. `DEPLOY_IN_PROGRESS`), plus `UNBOUND`, `REFUSED`, `PROVISIONING_REQUIRED`, `PROFILE_COMPLETION_REQUIRED`, `NOT_PRODUCTION_ROOT`, `NOT_STATE_ROOT_REGISTRY` (all six mean *no remote call was made*) and `FAILED` |
 | aggregate | `ProfileSyncStatus` | `SYNCED`, `UNCHANGED`, `ACTIVATION_UNVERIFIED`, `DEGRADED`, `FAILED`, `REGISTRY_COMMITTED_PROFILE_SYNC_FAILED` |
 
 The deploy classes are carried through rather than re-spelled: the reconciler
@@ -225,7 +230,7 @@ reconciliation, against a real device, in the state hardest to reproduce.
 | Any leg in | Aggregate | CLI exit | What the operator does |
 |---|---|---|---|
 | `REFUSED`, `INVALID_RELEASE_ROLLED_BACK`, `ROLLBACK_FAILED`, `FAILED` | `FAILED` | **3** | act now — retrying changes nothing |
-| `UNREACHABLE`, `ACTIVATION_UNVERIFIED`, `DEPLOYMENT_BUSY`, `DEPLOY_IN_PROGRESS`, `PROVISIONING_REQUIRED`, `PROFILE_COMPLETION_REQUIRED`, `ROOT_NOT_EXTERNAL`, `NOT_STATE_ROOT_REGISTRY` | `DEGRADED` | **2** | retry when the device is back or free, once the host is provisioned **or the row is finished**, from a productive root, or against the authoritative Registry |
+| `UNREACHABLE`, `ACTIVATION_UNVERIFIED`, `DEPLOYMENT_BUSY`, `DEPLOY_IN_PROGRESS`, `PROVISIONING_REQUIRED`, `PROFILE_COMPLETION_REQUIRED`, `NOT_PRODUCTION_ROOT`, `NOT_STATE_ROOT_REGISTRY` | `DEGRADED` | **2** | retry when the device is back or free, once the host is provisioned **or the row is finished**, from a productive root, or against the authoritative Registry |
 | any `ACTIVATED` | `SYNCED` | 0 | nothing |
 | only `UNCHANGED` / `UNBOUND` / empty | `UNCHANGED` | 0 | nothing |
 

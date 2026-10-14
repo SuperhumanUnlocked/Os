@@ -1,9 +1,9 @@
 # MainHost Bootstrap — Fact Sheet
 
 **Component:** Gepetto.EC.Bootstrap
-**Fact Sheet Version:** v1.1.0
-**Describes Code Version:** v0.1.0-dev (`__version__`) · **Verified against:** `27e87165` + the uncommitted BL-152 AP-X closure set
-**Last Updated:** 2026-09-06
+**Fact Sheet Version:** v1.2.0
+**Describes Code Version:** v0.1.0-dev (`__version__`) · **Verified against:** `89c92bca` (BL-162: release-root start, R-3 identity stop, state-root logs)
+**Last Updated:** 2026-10-13
 **Maintainer:** Mirko Kubin
 **Status:** Active — decision core, apply, entry wrappers and operator CLI all delivered. The legacy PowerShell launcher no longer exists.
 
@@ -51,6 +51,16 @@ Consequences an agent must not "improve":
 |---|---|---|
 | `<repo>\Gepetto\bin\gepetto.cmd` | `-m Gepetto.EC.bootstrap` (lifecycle CLI) | **Gepetto.EC.Bootstrap** entry; verbs owned by MainHost lifecycle |
 | `<repo>\Gepetto\bin\gepetto-mcp.cmd` | `-m Gepetto.EC.file_service.adapters.mcp_adapter` | S1 Access (adapter); shares the wrapper shape |
+| `<ProdRoot>\gepetto.cmd` (production: `D:\Gepetto_Prod\gepetto.cmd`) | forwarder: `mcp` → `current\Gepetto\bin\gepetto-mcp.cmd <args without mcp>`, every other verb → `current\Gepetto\bin\gepetto.cmd %*` | release tooling (`tools/release/gepetto.cmd`, installed by `materialize.ps1`) |
+
+**Production start (BL-162).** A production host starts through the forwarder,
+the one file that knows the ProdRoot layout: it sets
+`GEPETTO_INSTANCE_DIR=<ProdRoot>\instance` (configuration placement only) and
+calls the release wrapper through the `current` junction. It prints nothing on
+any path — STDOUT belongs to the MCP client's JSON-RPC stream on the `mcp`
+verb — and returns the wrapper's exit code unchanged. The release wrapper
+carries no instance-dir logic: cmd resolves `..` textually through a junction,
+so the forwarder is the only place that can name `<ProdRoot>\instance`.
 
 **D7 — location is not ownership.** The wrappers sit under `Gepetto/bin/`, not
 under `Gepetto/EC/bootstrap/`, because AC2 requires the external address never
@@ -69,11 +79,23 @@ mechanically usable — as three checks, each exiting `2` on stderr:
 |---|---|---|
 | 1 | `%GEPETTO_REPO%\pyproject.toml` exists | the tracked, root-unique marker that also makes `Gepetto.*` importable |
 | 2 | `%GEPETTO_REPO%\.venv\Scripts\python.exe` exists | the environment is provisioned |
-| 3 | that path is **not** a directory (`if exist "…\"`) | `if exist` alone answers yes for a directory of the same name |
+| 3 | that path is **not** a directory (its `%%~aI` attributes do not start with `d`) | the trailing-backslash idiom (`if exist "…\"`) also answers yes for a FILE reached through a junction, which refused every start through `<ProdRoot>\current` (BL-162 AP-3) |
 
 `GEPETTO_REPO` is derived as `%~dp0..\..` normalised through `%%~fI`, so the
 wrapper is correct from any CWD, any shell, a desktop shortcut, or
 `C:\Windows\System32`. It is unset before the child runs — internal only.
+The wrapper sets `PYTHONDONTWRITEBYTECODE=1`: a release root is sealed
+(precompiled at materialization), and a dev checkout gains nothing from a
+second, unsealed bytecode copy.
+
+**R-3 identity stop (BL-162 AP-2).** Before START or RESTART takes the
+lifecycle lock, the productive composition runs
+`probes.check_release_identity()`: no `release.json` beside the code → a dev
+checkout, boot on; a manifest proven by `python -m Gepetto.persistence
+release-identity` (exit 0 with the OK line) → boot on; anything else (invalid
+manifest, failed probe, timeout) → `gepetto: boot stopped -- the release
+identity of this root could not be proven (R-3)` and exit 1, with nothing
+locked, stopped or spawned.
 
 ### CLI verbs
 
@@ -408,7 +430,19 @@ that never starts.
 | Pane scripts | `<logs_dir>/bootstrap/panes/` | overwritten per campaign; kept so a failed spawn stays inspectable |
 | Lifecycle mutation lock | `<logs_dir>/bootstrap-campaign.lock` | exists only while a mutating START/STOP/RESTART holds it |
 
-`logs_dir` comes from config `paths.logs_dir` and is always resolved absolute.
+`logs_dir` comes from config `paths.logs_dir` and is always resolved absolute:
+`<data_dir>/log` on an instance that sets `paths.data_dir` (productive
+`D:\Gepetto_State\log`), `<BundleRoot>/var/log` on a dev lane. When config
+itself cannot load, the campaign that is about to fail preflight writes its
+log and lock under `crash_log_dir()` = `%LOCALAPPDATA%\Gepetto\log` — never
+into the checkout or a sealed release (GM-3).
+
+**Caddy runtime state.** Caddy's own persistent files (`autosave.json`,
+`instance.uuid`, `last_clean.json`, `locks/`) follow `XDG_CONFIG_HOME` /
+`XDG_DATA_HOME`, which the campaign sets for the Caddy child only
+(`facts` `child_state_env`) to `<logs_dir>\caddy` — productive
+`D:\Gepetto_State\log\caddy`, never the operator's `%AppData%\Caddy` and never
+the release tree (proved in the BL-162 AP-4 rehearsal).
 Pane scripts **tee**, so output reaches the file *and* stays live on screen —
 the tee is an addition to P2, never a replacement for it. `capture.tail()`
 returns the last `TAIL_LINES = 12` lines.

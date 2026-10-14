@@ -54,15 +54,19 @@ class TestPublicImports:
 class TestDeclaredDocuments:
     def test_the_mcp_client_template_binds_the_stable_wrapper(self):
         """The template is copied into Claude Desktop by hand; what it must keep
-        saying is the BL-085 binding -- the wrapper address and nothing else --
-        and that wrapper must exist."""
+        saying is the stable production address -- the ProdRoot forwarder with
+        the `mcp` verb and nothing else (BL-162 OD6; BL-085 kept the binding
+        free of interpreter, module spec and PYTHONPATH) -- and the forwarder
+        template and the release wrapper it calls must exist."""
         template = json.loads(
             (S1_ROOT / "config" / "claude_desktop_mcp.json.template").read_text(encoding="utf-8")
         )
         server = template["mcpServers"]["gepetto-access"]
-        assert server["command"].endswith("\\Gepetto\\bin\\gepetto-mcp.cmd")
-        assert set(server) == {"command", "env"}
+        assert server["command"].endswith("\\gepetto.cmd")
+        assert server["args"] == ["mcp"]
+        assert set(server) == {"command", "args", "env"}
         assert set(server["env"]) == {"ACCESS_CLIENT_ID", "ACCESS_ADAPTER_ANCHOR"}
+        assert (REPO_ROOT / "tools" / "release" / "gepetto.cmd").is_file()
         assert (REPO_ROOT / "Gepetto" / "bin" / "gepetto-mcp.cmd").is_file()
 
     def test_the_fact_sheet_names_its_component(self):

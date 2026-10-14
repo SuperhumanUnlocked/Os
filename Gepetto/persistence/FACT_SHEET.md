@@ -1,9 +1,9 @@
 # Persistence Framework — Fact Sheet
 
 **Component:** Gepetto.Persistence
-**Fact Sheet Version:** v1.1.0
-**Describes Code Version:** BL-165 AP-7 (`restore`)
-**Last Updated:** 2026-10-04
+**Fact Sheet Version:** v1.2.0
+**Describes Code Version:** BL-162 AP-1a/AP-2 (state-root resolvers, release identity)
+**Last Updated:** 2026-10-13
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -17,11 +17,16 @@ Currently managed:
 
 | DB | Role / Owner | File | Migrations | Seeds | Baseline |
 |----|--------------|------|------------|-------|----------|
-| `registry` | `registry` / EC | `state_root.registry_db_path()` (BL-050 AP-3) | `Gepetto/EC/registry/migrations/` | — | `EC/registry/seeds/registry_baseline.json` |
-| `governance` | `governance` / MK | `Gepetto/MK/governance/data/governance.db` | `Gepetto/MK/governance/migrations/` | `Gepetto/MK/governance/seeds/` | `MK/governance/seeds/governance_baseline.json` |
-| `access` | `access` / EC | `Gepetto/EC/file_service/data/access.db` | `Gepetto/EC/file_service/migrations/` | — | — |
+| `registry` | `registry` / EC | `state_root.registry_db_path()` = `<data_dir>/registry/registry.db` | `Gepetto/EC/registry/migrations/` | — | `EC/registry/seeds/registry_baseline.json` |
+| `governance` | `governance` / MK | `store_dir("governance")/governance.db` | `Gepetto/MK/governance/migrations/` | `Gepetto/MK/governance/seeds/` | `MK/governance/seeds/governance_baseline.json` |
+| `access` | `access` / EC | `store_dir("access")/access.db` (+ `pending_payloads/` beside it) | `Gepetto/EC/file_service/migrations/` | — | — |
+| `assessment` | `assessment` / E3 | `store_dir("assessment")/assessment.db` — `boot_gate=False` | `Gepetto/E3/assessment/migrations/` | — | — |
 
-DB registry lives in `db_registry.py` as `_DEFAULT_DB_REGISTRY: Mapping[str, DbSpec]` (neutral seam; moved out of `cli.py` 2026-07-10 — domain code must never import the CLI, enforced by `tests/test_db_registry_guard.py`). A read-only `Mapping` rather than a `dict` since BL-050 AP-3: the `registry` spec is built on access so its `db_path` can come from the state root, while `governance` and `access` stay import-time constants. Every consumer form is unchanged (`reg[name]`, `name in reg`, `sorted(reg)`, passing it whole into `main(db_registry=...)`); only mutation is withdrawn, which nothing did.
+Every `db_path` is live state on the configured state root (BL-162 AP-1a): productive `D:\Gepetto_State\<role>\<role>.db` (registry: `registry\registry.db`), dev lane `<BundleRoot>\var\data\<role>\<role>.db`. No module derives a DB path of its own; `DEFAULT_DB_REGISTRY[name].db_path` is the only address (`db_file_name(role)` gives the bare file name for scratch copies). Snapshots, the recovery breaker and the WAL sidecars sit beside the DB, so relocating a store means moving its directory.
+
+DB registry lives in `db_registry.py` as `_DEFAULT_DB_REGISTRY: Mapping[str, DbSpec]` (neutral seam; moved out of `cli.py` 2026-07-10 — domain code must never import the CLI, enforced by `tests/test_db_registry_guard.py`). A read-only `Mapping`: every spec is built on access, so its `db_path` comes from the state root resolved at that moment (cached against the path it was built from). Every consumer form is unchanged (`reg[name]`, `name in reg`, `sorted(reg)`, passing it whole into `main(db_registry=...)`).
+
+**`assessment` is registered but never boot-gated** (`DbSpec.boot_gate=False`, OD2): `status` lists it as `assessment | NOT_BOOT_GATED | observed=<label> | current=N | expected=N`; `preflight` observes it, runs no recovery or migration for it and never lets it move the exit code — it is never shown as `ok`. The assessment CLI migrates it on first use. A store copied from a pre-BL-162 location carries no identity stamp (`observed=unstamped`): stamp it with `stamp --db assessment`, then take `snapshot --db assessment` — unstamped legacy snapshots are never restore-eligible.
 
 ### Configuration Boundary
 
@@ -30,7 +35,11 @@ BL-050 AP-3 it has exactly ONE dependency on `Gepetto.config`, and it is
 deliberately narrow:
 
 - `state_root.py` resolves `paths.data_dir` — the Productive-State-Root — and
-  derives every live-state location from it: `registry_db_path()`,
+  derives every live-state location from it through one resolver family:
+  `store_dir(role)` for `role` in the closed set `STORE_ROLES` = `registry`,
+  `governance`, `access`, `assessment`, `log`, `epoptis`, `dist`,
+  `deploy-locks` (anything else raises — a typo never mints an empty store),
+  plus `logs_dir()`, `epoptis_dir()`, `dist_dir()`, `registry_db_path()`,
   `registry_backups_dir()`, `registry_snapshots_dir()`,
   `deployment_binding_path()`. `load_config` is imported *inside*
   `resolve_state_root`, never at module scope, so `db_registry` and
@@ -40,14 +49,28 @@ deliberately narrow:
   for tests. There is no fallback — an unresolvable root raises, because the
   only fallback available would be the code-relative location this module
   exists to remove.
-- `is_external_state_root()` answers whether the resolved root lies outside
-  every worktree of this repo. Fail-closed: every uncertainty answers `False`.
-  It is the predicate remote-mutating operations gate on, so that a state root
-  inside a checkout — where `git clean` or a branch switch is a data-loss
-  event — refuses rather than proceeds.
+- **Production identity (BL-162 AP-2)** is read from the code's own location,
+  never from git and never from an environment variable:
+  - `release_identity()` reads `release.json` (manifest v1, closed key set,
+    40-hex `commit`) at the root holding the executing `Gepetto` package
+    (`Path(__file__).resolve()` — a `current` junction resolves to the real
+    release directory). No manifest → `None` (dev). A manifest that does not
+    read as v1 raises `ReleaseManifestError`; the boot stops on it with exit 1
+    (R-3), it never falls back to the dev reading.
+  - `is_production_root()` / `production_identity()` = a valid manifest that is
+    **not** a rehearsal, **no** `.git` entry (file or directory) at or above the
+    root, and a state root **outside** that root. Filesystem only, no git
+    subprocess; every uncertainty answers "not production". It is the one
+    predicate remote-mutating operations gate on (`EC/profiles` reconcile,
+    `EC/registry` write hook) — refusal token `NOT_PRODUCTION_ROOT`;
+    `--allow-dev-root` bypasses it at the caller and never makes it `True`.
+  - `dev_checkout_refusal()` is the separate, inverse question for operations
+    that write into the source tree: `None` only for a provable development
+    checkout (a `.git` at or above the root **and** no `release.json`).
+    `export-baseline` refuses everywhere else with `NOT_DEV_CHECKOUT`.
 - `db_registry.py` owns repository-relative migration, seed, classification and
-  baseline locations for the three registered database roles, and the `db_path`
-  of `governance` and `access`. `expected_version()` derives its value from the
+  baseline locations for the four registered database roles; every `db_path`
+  comes from `state_root`. `expected_version()` derives its value from the
   migration files.
 - `Gepetto/MK/policies/resilience_policy.yaml` is the MK-owned resilience
   policy contract consumed directly by Persistence during preflight. A missing
@@ -77,16 +100,17 @@ python -m Gepetto.persistence <command> [options]
 
 | Command | Purpose |
 |---------|---------|
-| `status [--db <n>]` | Report per-DB schema version vs. expected. Exit 0 iff all OK. |
+| `status [--db <n>]` | Report per-DB schema version vs. expected. Exit 0 iff all boot-gated DBs are OK (`assessment` reports `NOT_BOOT_GATED` and never moves the exit code). |
 | `migrate up --db <n> [--target N] [--dry-run]` | Apply pending migrations. |
 | `adopt --db <n> --as-version N` | One-shot adoption of pre-existing DB with fingerprint verification. |
 | `seed --db <n> [--force]` | Apply ordered seed files. Refuses on non-empty target unless `--force`. |
 | `stamp [--db <n>]` | Write the `_sys_metadata` identity stamp (role + owner). Idempotent; refuses to overwrite a differing stamp. |
 | `snapshot --db <n>` | Take a restore-eligible curation snapshot beside the DB file. |
-| `export-baseline --db <n> [--force-min-row-shrink]` | Manifest-validated curated export through the structural + semantic gate. |
+| `export-baseline --db <n> [--force-min-row-shrink]` | Manifest-validated curated export through the structural + semantic gate. **Dev checkout only:** it writes a tracked source file, so it refuses with `NOT_DEV_CHECKOUT` on a release root or anything without a `.git` (`dev_checkout_refusal()`). |
 | `recover --db <n>` | Snapshot-first recovery with the role's capability arms. |
 | `restore --db <n> --snapshot <path> [--allow-downgrade] [--dry-run] [--actor A]` | Operator rollback to a NAMED snapshot (any direction, healthy DB); see Restore below. Exit 0 success / dry run passed, 1 refused or failed. |
-| `preflight` | Boot gate over every registered DB. No `--db`; exit 3 on policy fallback. |
+| `preflight` | Boot gate over every boot-gated DB (`assessment` observed only). No `--db`; exit 3 on policy fallback. |
+| `release-identity` | Read `release.json` beside the executing code (R-3). Exit 0 with an OK line on a release root, exit 0 with a DEV line on a checkout without a manifest, exit 1 with an INVALID line when a manifest exists and is not v1. Reads one file, touches no DB. The boot runs it before START/RESTART takes the lock (`EC/bootstrap` `probes.check_release_identity`). |
 | `resilience-policy-check [path]` | Validate the MK resilience policy. |
 
 Exit codes: `0` success, `1` operational failure, `2` argparse usage error.
@@ -251,6 +275,8 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 ## Test
 
 ```powershell
-cd D:\Gepetto_Os
-uv run --locked python -m pytest Gepetto\persistence\tests -v
+cd <lane root>
+.\.venv\Scripts\python.exe -m pytest Gepetto\persistence\tests -v
 ```
+
+(`uv run --locked` resyncs the venv silently and is no longer canonical — master §6.3.)
