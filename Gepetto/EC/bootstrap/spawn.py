@@ -29,10 +29,12 @@ has terminated and the code is observable*, and here it is not. The direct seam
 from __future__ import annotations
 
 import ctypes
+import hashlib
+import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
@@ -49,6 +51,16 @@ from typing import Protocol
 # the product there (P2), not a side effect. Zero off Windows, where the flag
 # does not exist and nothing allocates a console.
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+# Window identity (F162-29): `gepetto-` + 12 hex of sha256(normalised instance
+# root). 48 bits keep two instance roots on one host apart; the prefix makes a
+# Gepetto window recognisable among the operator's own.
+WINDOW_PREFIX = "gepetto-"
+WINDOW_DIGEST_CHARS = 12
+# `wt -w` targets that are positions, not names: an integer window id (0 = the
+# most recently used window), `new` and `last`. Any of them lets a second
+# instance land beside the first, so none is accepted.
+_WT_POSITIONAL_TARGETS = frozenset({"new", "last"})
 
 # Written into every pane script. The pane holds itself open after the service
 # exits so a crash stays readable on screen -- the legacy `Read-Host` behaviour,
@@ -71,6 +83,7 @@ class ServiceLaunch:
     cwd: str
     env: dict[str, str] = field(default_factory=dict)
     log_path: str = ""
+    port: int | None = None
 
     def __post_init__(self) -> None:
         if not self.argv:
@@ -104,7 +117,34 @@ def quote_ps(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def pane_script(launch: ServiceLaunch) -> str:
+def instance_window_name(instance_root: Path | str) -> str:
+    """The Windows Terminal window name owned by one instance (F162-29).
+
+    `wt -w <name>` reuses the window of that name and creates it otherwise, so
+    the name IS the isolation: one per instance root (the instance's logs
+    root), never per release -- a switch-back keeps its window, and production
+    and a rehearsal, whose logs roots differ, can never share one. Normalised
+    the way Windows compares paths (absolute, case-folded, `\\` separators) so
+    two spellings of one root name one window.
+    """
+    normalized = os.path.normcase(os.path.abspath(os.fspath(instance_root)))
+    digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+    return f"{WINDOW_PREFIX}{digest[:WINDOW_DIGEST_CHARS]}"
+
+
+def pane_title(launch: ServiceLaunch, label: str = "") -> str:
+    """`<LABEL> <Service> :<port>` -- which instance a pane belongs to, at a glance.
+
+    Two instances with identical service titles are what made the F162-29 tab
+    unattributable. Parts that are unknown are left out, never invented.
+    """
+    title = " ".join(part for part in (label, launch.display_name or launch.identity) if part)
+    if launch.port is not None:
+        title += f" :{launch.port}"
+    return title
+
+
+def pane_script(launch: ServiceLaunch, *, label: str = "") -> str:
     """The PowerShell a single pane runs.
 
     Tees rather than redirects: `Tee-Object` keeps the pane's live display (P2)
@@ -112,17 +152,16 @@ def pane_script(launch: ServiceLaunch) -> str:
     redirection would satisfy AC5 and silently destroy P2.
     """
     exe, *args = launch.argv
+    title = pane_title(launch, label)
     lines = [
-        f"$Host.UI.RawUI.WindowTitle = {quote_ps(launch.display_name or launch.identity)}",
+        f"$Host.UI.RawUI.WindowTitle = {quote_ps(title)}",
         "$ErrorActionPreference = 'Continue'",
     ]
     for key, value in sorted(launch.env.items()):
         lines.append(f"$env:{key} = {quote_ps(value)}")
     lines.append(f"Set-Location -LiteralPath {quote_ps(launch.cwd)}")
     lines.append(f"Write-Host {quote_ps('=' * 60)} -ForegroundColor Cyan")
-    lines.append(
-        f"Write-Host {quote_ps(launch.display_name or launch.identity)} -ForegroundColor Cyan"
-    )
+    lines.append(f"Write-Host {quote_ps(title)} -ForegroundColor Cyan")
     lines.append(f"Write-Host {quote_ps(' '.join(launch.argv))} -ForegroundColor DarkGray")
     lines.append(f"Write-Host {quote_ps('=' * 60)} -ForegroundColor Cyan")
 
@@ -139,14 +178,16 @@ def pane_script(launch: ServiceLaunch) -> str:
     return "\n".join(lines) + _PANE_TAIL
 
 
-def write_pane_scripts(launches: Sequence[ServiceLaunch], directory: Path | str) -> tuple[Path, ...]:
+def write_pane_scripts(
+    launches: Sequence[ServiceLaunch], directory: Path | str, *, label: str = ""
+) -> tuple[Path, ...]:
     """Materialise one pane script per service under ``directory``."""
     target = Path(directory)
     target.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
     for launch in launches:
         path = target / f"pane-{launch.identity}.ps1"
-        path.write_text(pane_script(launch), encoding="utf-8")
+        path.write_text(pane_script(launch, label=label), encoding="utf-8")
         written.append(path)
     return tuple(written)
 
@@ -156,25 +197,34 @@ def windows_terminal_argv(
     launches: Sequence[ServiceLaunch],
     *,
     shell: str,
+    window: str,
     terminal: str = "wt.exe",
+    label: str = "",
 ) -> tuple[str, ...]:
     """One `wt.exe` argv list: a tab, then a split-pane per further service.
 
     An argv LIST, not a command string, and no `cmd /c` anywhere: Windows
     Terminal receives the `;` separators as their own arguments and every path
     travels as one argument regardless of what it contains.
+
+    `window` is required and must be a name (`instance_window_name`): WT's
+    positional targets -- the most recently used window, a new one, the last
+    one -- are exactly how two instances ended up in one window (F162-29).
     """
     if len(scripts) != len(launches):
         raise ValueError("each launch needs exactly one pane script")
     if not scripts:
         raise ValueError("pane spawn requires at least one service")
+    if not window or window.strip().lower() in _WT_POSITIONAL_TARGETS or window.lstrip("-").isdigit():
+        raise ValueError(f"pane spawn requires a named window, not {window!r}")
 
-    argv: list[str] = [terminal, "-w", "0"]
+    argv: list[str] = [terminal, "-w", window]
     for index, (script, launch) in enumerate(zip(scripts, launches, strict=True)):
+        title = pane_title(launch, label)
         if index == 0:
-            argv += ["new-tab", "--title", launch.display_name or launch.identity]
+            argv += ["new-tab", "--title", title]
         else:
-            argv += [";", "split-pane", "-V", "--title", launch.display_name or launch.identity]
+            argv += [";", "split-pane", "-V", "--title", title]
         argv += [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)]
     return tuple(argv)
 
@@ -308,17 +358,29 @@ def resolve_shell(explicit: str | None = None) -> str:
 
 
 class WindowsTerminalSpawner:
-    """Productive seam: all services into panes of one Windows Terminal window."""
+    """Productive seam: all services into panes of the instance's own WT window.
+
+    `instance_root` names the window (`instance_window_name`); it defaults to
+    `script_dir`, which already lives under the instance's logs root. The
+    label is a string or a zero-argument callable, resolved only when there is
+    something to spawn, so a campaign that starts nothing pays nothing for it.
+    """
 
     def __init__(
         self,
         script_dir: Path | str,
         *,
+        instance_root: Path | str | None = None,
+        instance_label: str | Callable[[], str] = "",
         shell: str | None = None,
         terminal: str | None = None,
         runner=subprocess.run,
     ) -> None:
         self.script_dir = Path(script_dir)
+        self.window_name = instance_window_name(
+            self.script_dir if instance_root is None else instance_root
+        )
+        self._label = instance_label
         self._shell = shell
         self._terminal = terminal
         self._runner = runner
@@ -333,9 +395,15 @@ class WindowsTerminalSpawner:
                 SpawnResult(launch.identity, False, str(exc)) for launch in launches
             )
 
-        scripts = write_pane_scripts(launches, self.script_dir)
+        label = self._label() if callable(self._label) else self._label
+        scripts = write_pane_scripts(launches, self.script_dir, label=label)
         argv = windows_terminal_argv(
-            scripts, launches, shell=shell, terminal=resolve_terminal(self._terminal)
+            scripts,
+            launches,
+            shell=shell,
+            window=self.window_name,
+            terminal=resolve_terminal(self._terminal),
+            label=label,
         )
         try:
             completed = self._runner(argv, capture_output=True, text=True, check=False)

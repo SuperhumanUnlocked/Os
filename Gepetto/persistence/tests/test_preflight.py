@@ -448,6 +448,20 @@ class TestReleaseStop:
             f"| root={root.resolve()}"
         ) in out
 
+    @pytest.mark.parametrize(("state_inside", "expected"), [(False, "True"), (True, "False")])
+    def test_the_ok_line_carries_the_production_verdict(
+        self, tmp_path, monkeypatch, capsys, state_inside, expected
+    ):
+        # F162-29: the bootstrap labels its panes from this field across the
+        # process boundary, so it must be is_production_root(), not the flag.
+        root = _code_root_with_manifest(tmp_path, monkeypatch, _valid_manifest())
+        state = root / "state" if state_inside else tmp_path / "state"
+        monkeypatch.setattr(state_root, "resolve_state_root", lambda **_: state)
+        assert main(["release-identity"], db_registry={}) == 0
+        line = capsys.readouterr().out.strip()
+        assert line.endswith(f"| production={expected}")
+        assert state_root.is_production_root() is (expected == "True")
+
     def test_release_identity_subcommand_exit_classes(
         self, tmp_path, monkeypatch, capsys
     ):

@@ -80,6 +80,7 @@ from Gepetto.persistence.startup_integrity import IntegrityCategory, classify
 from Gepetto.persistence.state_root import (
     ReleaseManifestError,
     dev_checkout_refusal,
+    is_production_root,
     release_identity,
 )
 
@@ -925,7 +926,9 @@ def _report_release_identity(*, announce_dev: bool = False) -> int:
     """Print what the executing code is; ``1`` iff its manifest is invalid.
 
     A dev checkout (no manifest) prints nothing unless ``announce_dev``: in a
-    boot report it is the ordinary case and not worth a line.
+    boot report it is the ordinary case and not worth a line. The OK line ends
+    with ``production=`` (``is_production_root``), which the bootstrap reads
+    for its pane-title label across the process boundary (F162-29).
     """
     try:
         ident = release_identity()
@@ -940,7 +943,8 @@ def _report_release_identity(*, announce_dev: bool = False) -> int:
     if ident is not None:
         print(
             f"{RELEASE_OK_MARKER} tag={ident.tag} | commit={ident.commit} "
-            f"| rehearsal={ident.rehearsal} | root={ident.root}"
+            f"| rehearsal={ident.rehearsal} | root={ident.root} "
+            f"| production={is_production_root()}"
         )
     elif announce_dev:
         print(f"{RELEASE_DEV_MARKER} no release.json beside the executing code")

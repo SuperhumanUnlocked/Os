@@ -218,6 +218,7 @@ class TestArgvStaysAList:
         argv = windows_terminal_argv(
             scripts, (self.launch(),),
             shell="pwsh.exe",
+            window="gepetto-test",
             terminal="C:\\Program Files\\WindowsApps\\Microsoft.WindowsTerminal_x\\wt.exe",
         )
         assert isinstance(argv, tuple)
@@ -229,7 +230,7 @@ class TestArgvStaysAList:
         The repair must not bring it back to get the same effect."""
         argv = windows_terminal_argv(
             (tmp_path / "pane-access.ps1",), (self.launch(),),
-            shell="pwsh.exe", terminal="wt.exe",
+            shell="pwsh.exe", window="gepetto-test", terminal="wt.exe",
         )
         assert "cmd" not in {item.lower() for item in argv}
         assert "/c" not in argv

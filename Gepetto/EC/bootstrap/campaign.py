@@ -475,6 +475,7 @@ def _run(
                 cwd=cwd,
                 env=child_env(fact, exported, runtime.logs_dir),
                 log_path=str(log_path),
+                port=item.port,
             )
         )
 
@@ -884,6 +885,76 @@ def default_profile_reconcile(interpreter: str, *, timeout: float = 600.0):
     return run
 
 
+# The R-3 probe protocol, spelled as `Gepetto.persistence release-identity`
+# prints it (pinned equal to `probes` by test_spawn).
+RELEASE_MANIFEST_NAME = "release.json"
+RELEASE_OK_MARKER = "release | OK |"
+
+
+def _code_root() -> Path:
+    """The directory holding the `Gepetto` package this module runs from."""
+    return Path(__file__).resolve().parents[3]
+
+
+def instance_label_from(manifest_present: bool, identity_lines: Sequence[str], root_name: str) -> str:
+    """The pane-title label (F162-29): `PROD`, `REHEARSAL` or `DEV <root folder>`.
+
+    Production is persistence's verdict (`production=True` on the OK line, i.e.
+    `is_production_root()`), read before the rehearsal flag so the order cannot
+    mislabel; anything unproven -- no manifest, no OK line, a failed probe --
+    is DEV, which claims nothing. A display label only: it grants nothing.
+    """
+    dev = f"DEV {root_name}"
+    if not manifest_present:
+        return dev
+    for line in identity_lines:
+        if not line.startswith(RELEASE_OK_MARKER):
+            continue
+        fields = dict(
+            part.strip().split("=", 1)
+            for part in line[len(RELEASE_OK_MARKER):].split("|")
+            if "=" in part
+        )
+        if fields.get("production") == "True":
+            return "PROD"
+        if fields.get("rehearsal") == "True":
+            return "REHEARSAL"
+    return dev
+
+
+def default_instance_label(
+    interpreter: str, *, root: Path | None = None, timeout: float = 60.0
+) -> Callable[[], str]:
+    """The productive label seam: filesystem first, one subprocess on a release root.
+
+    A dev checkout (no `release.json` beside the code) never starts a process.
+    A release root asks `Gepetto.persistence release-identity` -- the same
+    process boundary as `default_persistence` beside it -- because the
+    production verdict needs the state root, which only persistence resolves.
+    `root` is a test seam.
+    """
+    base = _code_root() if root is None else Path(root)
+
+    def resolve() -> str:
+        if not (base / RELEASE_MANIFEST_NAME).exists():
+            return instance_label_from(False, (), base.name)
+        try:
+            completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
+                [interpreter, "-m", "Gepetto.persistence", "release-identity"],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+                creationflags=NO_WINDOW,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return instance_label_from(True, (), base.name)
+        lines = (completed.stdout or "").splitlines() if completed.returncode == 0 else []
+        return instance_label_from(True, lines, base.name)
+
+    return resolve
+
+
 def default_runtime(
     *,
     logs_dir: Path | str,
@@ -891,11 +962,21 @@ def default_runtime(
     evidence_probe: Callable[[ServiceFact, dict[str, Any]], tuple[bool, str]],
     spawner: Spawner | None = None,
 ) -> Runtime:
-    """Wire the productive seams: WT panes, real DB preflight, real clock."""
+    """Wire the productive seams: WT panes, real DB preflight, real clock.
+
+    The pane window is bound to the logs root, which is already per instance
+    (production `<data_dir>\\log`, a rehearsal its own state root, a lane its
+    `<bundle>\\var\\log`) and survives a release switch (F162-29).
+    """
     logs = Path(logs_dir)
     return Runtime(
         logs_dir=logs,
-        spawner=spawner or WindowsTerminalSpawner(logs / "bootstrap" / "panes"),
+        spawner=spawner
+        or WindowsTerminalSpawner(
+            logs / "bootstrap" / "panes",
+            instance_root=logs,
+            instance_label=default_instance_label(interpreter),
+        ),
         evidence_probe=evidence_probe,
         persistence=default_persistence(interpreter),
         profile_reconcile=default_profile_reconcile(interpreter),
@@ -916,8 +997,10 @@ __all__ = [
     "apply",
     "internal_failure",
     "campaign_outcome",
+    "default_instance_label",
     "default_persistence",
     "default_runtime",
+    "instance_label_from",
     "child_env",
     "export_env",
 ]

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import importlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -17,7 +19,9 @@ from Gepetto.EC.bootstrap.spawn import (
     ServiceLaunch,
     SpawnResult,
     WindowsTerminalSpawner,
+    instance_window_name,
     pane_script,
+    pane_title,
     quote_ps,
     resolve_shell,
     windows_terminal_argv,
@@ -108,7 +112,10 @@ class TestWindowsTerminalArgv:
     def _argv(self, count=3):
         launches = [launch(f"svc{i}") for i in range(count)]
         scripts = [Path(f"D:/logs/pane-svc{i}.ps1") for i in range(count)]
-        return windows_terminal_argv(scripts, launches, shell=r"C:\pwsh.exe"), launches
+        return (
+            windows_terminal_argv(scripts, launches, shell=r"C:\pwsh.exe", window="gepetto-test"),
+            launches,
+        )
 
     def test_it_is_an_argv_list_not_a_command_string(self):
         argv, _ = self._argv()
@@ -152,11 +159,196 @@ class TestWindowsTerminalArgv:
 
     def test_mismatched_inputs_are_refused(self):
         with pytest.raises(ValueError, match="exactly one pane script"):
-            windows_terminal_argv([Path("a.ps1")], [launch(), launch("b")], shell="p")
+            windows_terminal_argv([Path("a.ps1")], [launch(), launch("b")], shell="p", window="w")
 
     def test_an_empty_campaign_is_refused(self):
         with pytest.raises(ValueError, match="at least one service"):
-            windows_terminal_argv([], [], shell="p")
+            windows_terminal_argv([], [], shell="p", window="w")
+
+    @pytest.mark.parametrize("target", ["", "0", "1", "-1", "new", "last", " NEW "])
+    def test_a_positional_window_target_is_refused(self, target):
+        # F162-29: window 0 (the most recently used one) put a rehearsal tab into
+        # the productive window. Only a name isolates an instance.
+        with pytest.raises(ValueError, match="named window"):
+            windows_terminal_argv([Path("a.ps1")], [launch()], shell="p", window=target)
+
+    def test_titles_carry_label_service_and_port(self):
+        launches = [launch("access", port=8100), launch("router", port=8000)]
+        argv = windows_terminal_argv(
+            [Path("a.ps1"), Path("b.ps1")], launches, shell="p", window="w", label="PROD"
+        )
+        titles = [argv[i + 1] for i, item in enumerate(argv) if item == "--title"]
+        assert titles == ["PROD Access Service :8100", "PROD Router Service :8000"]
+
+
+class TestInstanceWindow:
+    """F162-29: one WT window per instance root, never a positional target."""
+
+    def _spawn_argv(self, script_dir, instance_root=None):
+        calls = []
+
+        def runner(argv, **kwargs):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        WindowsTerminalSpawner(
+            script_dir, instance_root=instance_root, shell="pwsh.exe", terminal="wt.exe",
+            runner=runner,
+        ).spawn([launch()])
+        return calls[0]
+
+    def test_the_argv_names_the_instance_window_and_never_the_mru_window(self, tmp_path):
+        logs = tmp_path / "log"
+        argv = self._spawn_argv(logs / "bootstrap" / "panes", logs)
+        assert argv[1:3] == ("-w", instance_window_name(logs))
+        assert re.fullmatch(r"gepetto-[0-9a-f]{12}", argv[2])
+        assert argv[argv.index("-w") + 1] != "0"
+        assert argv.count("-w") == 1
+
+    def test_the_name_is_twelve_hex_of_the_sha256_of_the_normalised_root(self, tmp_path):
+        expected = hashlib.sha256(
+            os.path.normcase(os.path.abspath(tmp_path)).encode("utf-8")
+        ).hexdigest()[:12]
+        assert instance_window_name(tmp_path) == f"gepetto-{expected}"
+
+    def test_one_root_names_one_window_across_spawner_instances(self, tmp_path):
+        logs = tmp_path / "log"
+        first = WindowsTerminalSpawner(logs / "bootstrap" / "panes", instance_root=logs)
+        second = WindowsTerminalSpawner(tmp_path / "elsewhere", instance_root=str(logs) + os.sep)
+        assert first.window_name == second.window_name
+        assert self._spawn_argv(tmp_path / "a", logs)[2] == self._spawn_argv(tmp_path / "b", logs)[2]
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="Windows path comparison is case-insensitive")
+    def test_spellings_of_one_windows_root_name_one_window(self):
+        assert instance_window_name(r"D:\Gepetto_State\log") == instance_window_name(
+            "d:/gepetto_state/LOG/"
+        )
+
+    def test_different_roots_name_different_windows(self, tmp_path):
+        prod = instance_window_name(tmp_path / "Gepetto_State" / "log")
+        rehearsal = instance_window_name(tmp_path / "Gepetto_State_Rehearsal" / "log")
+        lane = instance_window_name(tmp_path / "lane-2" / "Gepetto" / "var" / "log")
+        assert len({prod, rehearsal, lane}) == 3
+
+    def test_the_release_does_not_take_part(self, tmp_path):
+        # Two releases of one instance share its logs root and so its window.
+        logs = tmp_path / "state" / "log"
+        argv_r1 = self._spawn_argv(tmp_path / "releases" / "r1" / "panes", logs)
+        argv_r2 = self._spawn_argv(tmp_path / "releases" / "r2" / "panes", logs)
+        assert argv_r1[2] == argv_r2[2]
+
+    def test_without_an_instance_root_the_script_dir_names_the_window(self, tmp_path):
+        assert WindowsTerminalSpawner(tmp_path).window_name == instance_window_name(tmp_path)
+
+    def test_the_productive_runtime_binds_the_window_to_the_logs_root(self, tmp_path):
+        runtime = campaign_module.default_runtime(
+            logs_dir=tmp_path / "log", interpreter="py", evidence_probe=lambda f, c: (True, "")
+        )
+        assert runtime.spawner.window_name == instance_window_name(tmp_path / "log")
+
+
+class TestPaneTitles:
+    def test_the_title_format_is_label_service_port(self):
+        assert pane_title(launch(port=8100), "PROD") == "PROD Access Service :8100"
+        assert pane_title(launch(port=18100), "REHEARSAL") == "REHEARSAL Access Service :18100"
+        assert pane_title(launch(port=8100), "DEV lane-2") == "DEV lane-2 Access Service :8100"
+
+    def test_unknown_parts_are_left_out_not_invented(self):
+        assert pane_title(launch()) == "Access Service"
+        assert pane_title(launch(display_name=""), "PROD") == "PROD access"
+
+    def test_the_pane_script_shows_the_same_title(self):
+        script = pane_script(launch(port=8100), label="REHEARSAL")
+        assert "WindowTitle = 'REHEARSAL Access Service :8100'" in script
+        assert "Write-Host 'REHEARSAL Access Service :8100' -ForegroundColor Cyan" in script
+
+    def test_the_label_is_resolved_once_per_spawn_and_only_with_work(self, tmp_path):
+        asked = []
+
+        def label():
+            asked.append(1)
+            return "DEV x"
+
+        calls = []
+        spawner = WindowsTerminalSpawner(
+            tmp_path, instance_label=label, shell="pwsh.exe", terminal="wt.exe",
+            runner=lambda argv, **kw: calls.append(argv)
+            or subprocess.CompletedProcess(argv, 0, "", ""),
+        )
+        assert spawner.spawn([]) == ()
+        assert asked == []
+        spawner.spawn([launch("a", port=1), launch("b", port=2)])
+        assert asked == [1]
+        assert "DEV x A Service :1" in calls[0]
+        assert "WindowTitle = 'DEV x B Service :2'" in (tmp_path / "pane-b.ps1").read_text(
+            encoding="utf-8"
+        )
+
+
+def _ok_line(*, rehearsal: bool, production: bool) -> str:
+    return (
+        f"{campaign_module.RELEASE_OK_MARKER} tag=t | commit=c | rehearsal={rehearsal} "
+        f"| root=r | production={production}"
+    )
+
+
+class TestInstanceLabel:
+    """MUST 2 truth table: PROD iff is_production_root(), REHEARSAL, else DEV <root>."""
+
+    @pytest.mark.parametrize(
+        ("manifest", "lines", "expected"),
+        [
+            (True, [_ok_line(rehearsal=False, production=True)], "PROD"),
+            (True, [_ok_line(rehearsal=True, production=False)], "REHEARSAL"),
+            # A non-rehearsal release that is not production (e.g. state inside it).
+            (True, [_ok_line(rehearsal=False, production=False)], "DEV Gepetto_Os"),
+            (True, [], "DEV Gepetto_Os"),
+            (True, ["release | INVALID | broken"], "DEV Gepetto_Os"),
+            (False, [_ok_line(rehearsal=False, production=True)], "DEV Gepetto_Os"),
+        ],
+    )
+    def test_the_truth_table(self, manifest, lines, expected):
+        assert campaign_module.instance_label_from(manifest, lines, "Gepetto_Os") == expected
+
+    def test_the_protocol_is_spelled_as_the_r3_probe_spells_it(self):
+        assert campaign_module.RELEASE_OK_MARKER == probes.RELEASE_OK_MARKER
+        assert campaign_module.RELEASE_MANIFEST_NAME == probes.RELEASE_MANIFEST_NAME
+
+    def test_a_dev_checkout_is_labelled_by_its_folder_without_a_process(
+        self, tmp_path, monkeypatch
+    ):
+        root = tmp_path / "lane-2"
+        root.mkdir()
+        monkeypatch.setattr(
+            campaign_module.subprocess, "run",
+            lambda *a, **k: pytest.fail("no process may run without a manifest"),
+        )
+        assert campaign_module.default_instance_label("py", root=root)() == "DEV lane-2"
+
+    @pytest.mark.parametrize(
+        ("completed", "expected"),
+        [
+            (subprocess.CompletedProcess([], 0, _ok_line(rehearsal=False, production=True) + "\n", ""), "PROD"),
+            (subprocess.CompletedProcess([], 0, _ok_line(rehearsal=True, production=False) + "\n", ""), "REHEARSAL"),
+            (subprocess.CompletedProcess([], 1, _ok_line(rehearsal=False, production=True) + "\n", ""), "DEV r1"),
+            (OSError("no interpreter"), "DEV r1"),
+        ],
+    )
+    def test_a_release_root_asks_persistence_once(self, tmp_path, monkeypatch, completed, expected):
+        root = tmp_path / "r1"
+        root.mkdir()
+        (root / "release.json").write_text("{}", encoding="utf-8")
+        seen = []
+
+        def run(argv, **kwargs):
+            seen.append(argv)
+            if isinstance(completed, Exception):
+                raise completed
+            return completed
+
+        monkeypatch.setattr(campaign_module.subprocess, "run", run)
+        assert campaign_module.default_instance_label("py", root=root)() == expected
+        assert seen == [["py", "-m", "Gepetto.persistence", "release-identity"]]
 
 
 class TestWriteScripts:
