@@ -190,12 +190,12 @@ Preview mode routes each path as `read_preview`. `full=true` runs a fail-fast ba
 
 ## State
 
-**DB:** SQLite `EC/file_service/data/access.db` (ACID, multi-process safe)  
-**Governance DB:** SQLite `MK/governance/data/governance.db` — single source of truth for client slots, identity, capability grants (`grants`), workspace_root, governance_authorized, visible_in_ui.  
+**DB:** SQLite `<data_dir>\access\access.db` on the state root (BL-162; productive `D:\Gepetto_State\access\`, dev lane `<BundleRoot>\var\data\access\`), resolved via `DEFAULT_DB_REGISTRY["access"].db_path` (ACID, multi-process safe)  
+**Governance DB:** SQLite `<data_dir>\governance\governance.db` (productive `D:\Gepetto_State\governance\`) — single source of truth for client slots, identity, capability grants (`grants`), workspace_root, governance_authorized, visible_in_ui.  
 **Sessions:** SQLite-backed in `access.db` (active sessions + workspace_root_revision)  
 **Session Requests:** SQLite-backed in `access.db` (pending approval requests from external clients)  
 **Pending Writes:** SQLite-backed in `access.db` (table `pending_writes`) + payload files (see below)  
-**Pending Payloads:** `EC/file_service/data/pending_payloads/req_*.txt` (temp files, cleaned on every terminal state — rejected/expired/executed/failed)  
+**Pending Payloads:** `<data_dir>\access\pending_payloads\req_*.txt` (beside `access.db`; `db_registry.access_payload_dir`) (temp files, cleaned on every terminal state — rejected/expired/executed/failed)  
 **Configuration boundary:** no Access-local runtime config file and no local MainHost topology authority. Network topology is a typed projection of canonical `Gepetto.config`; invalid/missing config and campaign-fingerprint mismatch fail startup. Identity/auth/workspace comes from `governance.db`; timing defaults are Access/M² code contracts. Registered process-boundary ENV supplies MCP identity/debug and safety ceilings; it does not redefine shared runtime topology.
 
 **SQLite Tables (access.db):**
@@ -214,7 +214,7 @@ Preview mode routes each path as `read_preview`. `full=true` runs a fail-fast ba
 
 ### Clients (`MK/governance.db.clients`)
 
-Client slots are fixed (7 total) and live in `MK/governance/data/governance.db`. Per-slot configuration is mutable via `/ops/clients/{slot_id}/grants` (PUT / DELETE) for capability grants and `/ops/clients/{slot_id}/workspace_root` (PUT) for workspace root.
+Client slots are fixed (7 total) and live in `governance.db` on the state root (`<data_dir>\governance\`). Per-slot configuration is mutable via `/ops/clients/{slot_id}/grants` (PUT / DELETE) for capability grants and `/ops/clients/{slot_id}/workspace_root` (PUT) for workspace root.
 
 | Slot ID | Type | Typical Use |
 |---------|------|-------------|

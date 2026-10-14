@@ -1,9 +1,9 @@
 # Persistence Framework — Fact Sheet
 
 **Component:** Gepetto.Persistence
-**Fact Sheet Version:** v1.2.0
-**Describes Code Version:** BL-162 AP-1a/AP-2 (state-root resolvers, release identity)
-**Last Updated:** 2026-10-13
+**Fact Sheet Version:** v1.3.0
+**Describes Code Version:** BL-162 AP-1a/AP-2 (state-root resolvers, release identity) + WO-4-G (`release-identity` `production=`)
+**Last Updated:** 2026-10-14
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -110,7 +110,7 @@ python -m Gepetto.persistence <command> [options]
 | `recover --db <n>` | Snapshot-first recovery with the role's capability arms. |
 | `restore --db <n> --snapshot <path> [--allow-downgrade] [--dry-run] [--actor A]` | Operator rollback to a NAMED snapshot (any direction, healthy DB); see Restore below. Exit 0 success / dry run passed, 1 refused or failed. |
 | `preflight` | Boot gate over every boot-gated DB (`assessment` observed only). No `--db`; exit 3 on policy fallback. |
-| `release-identity` | Read `release.json` beside the executing code (R-3). Exit 0 with an OK line on a release root, exit 0 with a DEV line on a checkout without a manifest, exit 1 with an INVALID line when a manifest exists and is not v1. Reads one file, touches no DB. The boot runs it before START/RESTART takes the lock (`EC/bootstrap` `probes.check_release_identity`). |
+| `release-identity` | Read `release.json` beside the executing code (R-3). Exit 0 with an OK line on a release root, exit 0 with a DEV line on a checkout without a manifest, exit 1 with an INVALID line when a manifest exists and is not v1. The OK line is `release | OK | tag=… | commit=… | rehearsal=<bool> | root=… | production=<bool>`; `production` is `is_production_root()` (WO-4-G), so beside the manifest it also resolves the state root (a config read). Touches no DB. The boot runs it before START/RESTART takes the lock (`EC/bootstrap` `probes.check_release_identity`, which reads only the `release | OK |` prefix) and again, lazily and only on a release root, for the pane-title label (`campaign.default_instance_label`: `production=True` → `PROD`, `rehearsal=True` → `REHEARSAL`). |
 | `resilience-policy-check [path]` | Validate the MK resilience policy. |
 
 Exit codes: `0` success, `1` operational failure, `2` argparse usage error.

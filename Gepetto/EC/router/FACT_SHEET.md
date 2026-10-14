@@ -281,7 +281,8 @@ nobody wrote.
 ### Registry DB (Heavy + Ollama — primary source)
 
 Heavy profiles and Ollama models come from S0 Registry DB
-(`EC/registry/data/registry.db`). RuntimeManager reads per-request via a fresh
+(`state_root.registry_db_path()` = `<data_dir>\registry\registry.db`; productive
+`D:\Gepetto_State\registry\`). RuntimeManager reads per-request via a fresh
 `RegistryStore`. Registry owns the Heavy context ceiling (`context_ui_max`,
 projected as `ProfileConfig.max_seq_len`), worker eligibility
 (`worker_capable`, the one source since BL-157 AP-3B / F152-15), the qualified

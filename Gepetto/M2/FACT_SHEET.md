@@ -82,7 +82,7 @@ duplicated `limits` or `permissions` key silently lost its first value would
 govern every worker run from then on. A missing instruction bundle leaves S5 on
 its defaults.
 
-Worker-governance fields (`worker_status`, `default_max_tokens`, `default_temperature`, `worker_context_limit`, `worker_capable`) live on `runtime_instances` columns in `EC/registry/data/registry.db` — read at request time.
+Worker-governance fields (`worker_status`, `default_max_tokens`, `default_temperature`, `worker_context_limit`, `worker_capable`) live on `runtime_instances` columns in the Registry DB (`state_root.registry_db_path()` = `<data_dir>\registry\registry.db`, productive `D:\Gepetto_State\registry\`) — read at request time.
 
 Worker eligibility has ONE source, `worker_capable` (BL-157 AP-3B, F152-15): routing and the governance bundle's semantic `capabilities` (`["chat", "worker"]` / `["chat"]`) both read it; the retired `capabilities.tools` flag is not read anywhere. `forward_to_s2` sends no `temperature`, so S2 applies the active profile's qualified `default_temperature` (E-2); the Ollama forward keeps its explicit `0.7`.
 

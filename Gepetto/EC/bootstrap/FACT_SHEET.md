@@ -1,9 +1,9 @@
 # MainHost Bootstrap — Fact Sheet
 
 **Component:** Gepetto.EC.Bootstrap
-**Fact Sheet Version:** v1.2.0
-**Describes Code Version:** v0.1.0-dev (`__version__`) · **Verified against:** `89c92bca` (BL-162: release-root start, R-3 identity stop, state-root logs)
-**Last Updated:** 2026-10-13
+**Fact Sheet Version:** v1.3.0
+**Describes Code Version:** v0.1.0-dev (`__version__`) · **Verified against:** `df95f5c7` (BL-162: release-root start, R-3 identity stop, state-root logs, instance-bound windows and pane titles)
+**Last Updated:** 2026-10-14
 **Maintainer:** Mirko Kubin
 **Status:** Active — decision core, apply, entry wrappers and operator CLI all delivered. The legacy PowerShell launcher no longer exists.
 
@@ -425,7 +425,7 @@ that never starts.
 
 | Artefact | Path | Retention |
 |---|---|---|
-| Per-service transition log | `<logs_dir>/bootstrap/<service>.log` | **truncated per campaign** — that truncation *is* the current retention policy |
+| Per-service transition log | `<logs_dir>/bootstrap/<service>.log` | **truncated per campaign** — that truncation *is* the current retention policy (known limitation F162-38: an incident's log survives only until the next start; the pane's `[exit]` line never reaches it, §7) |
 | Machine-readable campaign record (phase timings, lock path) | `<logs_dir>/bootstrap/campaign.json` | overwritten per campaign |
 | Pane scripts | `<logs_dir>/bootstrap/panes/` | overwritten per campaign; kept so a failed spawn stays inspectable |
 | Lifecycle mutation lock | `<logs_dir>/bootstrap-campaign.lock` | exists only while a mutating START/STOP/RESTART holds it |
@@ -549,6 +549,32 @@ PowerShell.
 string form is where the genesis quoting defect lived; with no shell in the
 middle, no quoting layer can reinterpret a path.
 
+**One named Windows Terminal window per instance (F162-29, WO-4-G).** The argv
+targets `-w gepetto-<12 hex of sha256(normcase(abspath(<logs_dir>)))>`
+(`spawn.instance_window_name`), never a positional target: WT's window `0`
+(most recently used), any integer id, `new` and `last` are refused by
+`windows_terminal_argv`. `wt -w <name>` reuses the window of that name and
+creates it otherwise. The name derives from the logs root, which is already per
+instance (productive `D:\Gepetto_State\log`, a rehearsal its own state root, a
+lane `<BundleRoot>\var\log`) and never from the release, so a release switch
+keeps the window and production, a rehearsal and a lane never share one —
+measured with real WT in WO-4-G (two roots → two windows, same root → reused,
+two release paths with one logs root → one window). Pane titles are
+`<LABEL> <Service> :<port>` (`spawn.pane_title`) on `--title`, `WindowTitle`
+and the pane header; `LABEL` is `PROD` iff the persistence OK line says
+`production=True` (`is_production_root()`), `REHEARSAL` iff it says
+`rehearsal=True`, else `DEV <code-root folder>`. The label crosses the process
+boundary (`campaign.default_instance_label`): EC/bootstrap still takes no
+import edge on persistence. A production started by pre-WO-4-G code keeps its
+unnamed window until its first start on this code.
+
+**Known limitation — what a lost pane leaves behind (F162-29/38).** The
+`[exit] <code>` line is `Write-Host` only — on screen, never in the transition
+log. If the pane's shell itself dies (its tab or window closed), there is no
+exit line anywhere and Windows Terminal keeps no close log; the per-service log
+then ends with the last service output and is reset by the next campaign
+(§5 Artefacts). Copy the logs before restarting after an incident.
+
 **ctypes `restype` is not optional.** ctypes defaults a foreign function's
 return to `c_int`, which silently truncates a 64-bit `HANDLE` to 32 bits.
 `CreateFileW.restype = wintypes.HANDLE` is load-bearing — and with a `HANDLE`
@@ -609,7 +635,13 @@ answer a different question than the service's own bind.
 | `render(report)` | pure | Final report text | `str` |
 | `apply(plan, runtime, *, facts=None)` | **impure** | Execute the plan; terminal report | `CampaignReport` |
 | `export_env(env_map, environ)` | **impure** | Write the L3 map; invents nothing | `dict[str, str]` |
-| `default_runtime(...)` | **impure** | Wire WT panes + real DB preflight + real clock | `Runtime` |
+| `default_runtime(...)` | **impure** | Wire WT panes (window bound to `logs_dir`, lazy label via `default_instance_label`) + real DB preflight + real clock | `Runtime` |
+| `default_instance_label(interpreter, *, root=None, timeout=60.0)` | **impure** | Lazy pane-title label: no `release.json` → `DEV <folder>` without a process; else one `-m Gepetto.persistence release-identity` subprocess | `Callable[[], str]` |
+| `instance_label_from(manifest_present, identity_lines, root_name)` | pure | Label truth table: `production=True` → `PROD`, `rehearsal=True` → `REHEARSAL`, else `DEV <root_name>` | `str` |
+| `spawn.instance_window_name(instance_root)` | pure | `gepetto-` + 12 hex of `sha256(normcase(abspath(root)))` | `str` |
+| `spawn.pane_title(launch, label="")` | pure | `<LABEL> <Service> :<port>`; unknown parts omitted | `str` |
+| `spawn.windows_terminal_argv(scripts, launches, *, shell, window, terminal="wt.exe", label="")` | pure | `wt -w <window> new-tab … ; split-pane …`; refuses a positional window target | `tuple[str, ...]` |
+| `spawn.WindowsTerminalSpawner(script_dir, *, instance_root=None, instance_label="", shell=None, terminal=None, runner=…)` | **impure** | Productive pane seam; `window_name` fixed at construction (default `script_dir`), label (str or callable) resolved once per spawn and only with work | `Spawner` |
 | `internal_failure(exc, *, stage)` | **impure** | Pre-apply crash → classified `FAILED(INTERNAL)` | `CampaignReport` |
 | `probes.load_config_safely()` | **impure** | `load_config()` without raising | `(config, error)` |
 | `probes.observe_environment(config, *, interpreter=None)` | **impure** | Filesystem/PATH facts | `EnvironmentObservation` |
