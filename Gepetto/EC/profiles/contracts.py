@@ -191,19 +191,21 @@ class ClientSyncStatus(str, Enum):
                          spawn nothing. Nothing has been
                          generated and nothing was ever deployed, so no
                          device can diverge while it stands. It degrades for
-                         ROOT_NOT_EXTERNAL's reason and not
+                         NOT_PRODUCTION_ROOT's reason and not
                          PROVISIONING_REQUIRED's: the boot is not the place
                          to refuse work nobody has started yet.
-      ROOT_NOT_EXTERNAL  the fail-closed root guard. The state root sits
-                         inside a checkout, so this is a dev lane and must
-                         not mutate a device.
+      NOT_PRODUCTION_    the fail-closed root guard. This code does not run
+      ROOT               from a production release root (no valid
+                         `release.json` beside it, a `.git` at or above it,
+                         or the state root inside it), so this is a dev
+                         lane and must not mutate a device.
       NOT_STATE_ROOT_    the fail-closed AUTHORITY guard (BL-152 AP-3B,
       REGISTRY           F152-01B). The rows came from a database that is
                          not the Registry of the active state root, so they
                          are not this host's desired state and may not be
                          published to a device. A different question from
-                         ROOT_NOT_EXTERNAL, which asks where the state root
-                         IS, never where the rows came FROM — and the one
+                         NOT_PRODUCTION_ROOT, which asks what the running
+                         root IS, never where the rows came FROM — and the one
                          that was missing when a temp database converged
                          `spark-509a` during AP-1. Nothing is generated and
                          nothing is deployed; a Registry write that
@@ -229,7 +231,7 @@ class ClientSyncStatus(str, Enum):
     REFUSED = "REFUSED"
     PROVISIONING_REQUIRED = "PROVISIONING_REQUIRED"
     PROFILE_COMPLETION_REQUIRED = "PROFILE_COMPLETION_REQUIRED"
-    ROOT_NOT_EXTERNAL = "ROOT_NOT_EXTERNAL"
+    NOT_PRODUCTION_ROOT = "NOT_PRODUCTION_ROOT"
     NOT_STATE_ROOT_REGISTRY = "NOT_STATE_ROOT_REGISTRY"
     FAILED = "FAILED"
 
@@ -315,7 +317,7 @@ class ClientSyncResult:
     """One client's leg of a reconciliation, with the evidence behind it.
 
     `profile_bundle_id` is present even for a client that was never
-    contacted (UNBOUND, ROOT_NOT_EXTERNAL): the release was generated and
+    contacted (UNBOUND, NOT_PRODUCTION_ROOT): the release was generated and
     its identity computed locally before the remote question was asked, and
     an operator comparing what a device *would* receive against what it has
     needs that id from a run that deliberately did not deploy.

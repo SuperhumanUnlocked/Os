@@ -66,6 +66,7 @@ from Gepetto.EC.file_service.adapters.mcp_adapter import (
 )
 from Gepetto.EC.workerbee.tool_schema import format_openai_tools
 from Gepetto.M2.service import load_worker_instructions
+from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY
 
 # Repo root: Gepetto/E3/comms_harness/capture.py -> up four.
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -84,8 +85,17 @@ _WORKSPACE_ROOT_TEMPLATE = "The workspace root is: {workspace_root}\n\n"
 
 # MK governance, the single source for a client's workspace root -- the same
 # store S1 reads to answer /health for a worker-self caller (AP-2f) and the
-# same value the Governance panel shows.
-_GOVERNANCE_DB = REPO_ROOT / "Gepetto" / "MK" / "governance" / "data" / "governance.db"
+# same value the Governance panel shows. The path is the governance DbSpec on
+# the state root, resolved at call time; `_GOVERNANCE_DB` is only an override
+# seam (tests point it at a scratch file), None in production.
+_GOVERNANCE_DB: Path | None = None
+
+
+def governance_db_path() -> Path:
+    """The governance DB the harness reads: the override seam, else the DbSpec."""
+    if _GOVERNANCE_DB is not None:
+        return _GOVERNANCE_DB
+    return DEFAULT_DB_REGISTRY["governance"].db_path
 
 # The `tools/list` keys the Gepetto tool contract authors. Declared by
 # INCLUSION, not exclusion: any key the framework adds to the wire lands in the
@@ -349,12 +359,13 @@ def governance_workspace_root(client_id: str) -> str | None:
     work on a machine without a provisioned governance DB, and the caller then
     falls back to the repo root and records that it did.
     """
-    if not _GOVERNANCE_DB.exists():
+    db = governance_db_path()
+    if not db.exists():
         return None
     try:
         from Gepetto.MK.governance.store import MKStore
 
-        client = MKStore(_GOVERNANCE_DB).get_client(client_id)
+        client = MKStore(db).get_client(client_id)
     except Exception:
         return None
     return getattr(client, "workspace_root", None) if client is not None else None

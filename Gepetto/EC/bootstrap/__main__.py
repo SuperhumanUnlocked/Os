@@ -21,7 +21,9 @@ do not open the UI.
 from __future__ import annotations
 
 import inspect
+import os
 import sys
+import tempfile
 import webbrowser
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -161,6 +163,12 @@ def run_campaign(
 
     progress("reading configuration")
     config, config_error = probes.load_config_safely()
+    if config is None:
+        # Same stop as before (preflight fails on the config error); this only
+        # tells the operator where its record lands, since it is not var/log.
+        progress(
+            f"configuration did not load -- campaign log and lock go to {crash_log_dir()}"
+        )
     environment = probes.observe_environment(config)
 
     # The slow one: preflight runs the persistence dry-run as a subprocess, and
@@ -197,18 +205,28 @@ def run_campaign(
     return apply(start, runtime, facts=slice_)
 
 
-# This module's own position, which is knowledge it is allowed to have: the
-# bundle root is two directories above `Gepetto/EC/bootstrap/`. Used only as the
-# last-resort logs anchor, so that a campaign whose config failed to load still
-# writes somewhere real instead of somewhere relative.
-_BUNDLE_ROOT = Path(__file__).resolve().parents[2]
+def crash_log_dir() -> Path:
+    """Where a campaign whose config failed to load writes its log and lock.
+
+    ``%LOCALAPPDATA%\\Gepetto\\log`` -- per-user and always writable, and never
+    inside the checkout (BL-162 GM-3): a release root is sealed, and a failed
+    start must not be the one thing that still writes into it. Off Windows
+    (no ``LOCALAPPDATA``) the system temp dir stands in. Absolute either way.
+    """
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    base = Path(local_app_data) if local_app_data else Path(tempfile.gettempdir())
+    return (base / "Gepetto" / "log").resolve()
 
 
 def _logs_dir(config: RuntimeConfig | None, bundle_root: str) -> Path:
     """Where the campaign writes its transition log, lock and pane capture.
 
-    Config owns the answer; the fallbacks exist so a campaign that is already
-    going to fail preflight still has somewhere to record why.
+    Config owns the answer (``paths.logs_dir``: the instance's explicit value,
+    else ``<data_dir>/log`` once the instance relocates its data, else the
+    in-bundle ``var/log``). Without a config there is no answer to own, so the
+    campaign that is already going to fail preflight records why under
+    ``crash_log_dir()``. ``bundle_root`` is no longer consulted: the checkout
+    is never the fallback.
 
     **Always absolute.** A relative answer here becomes a lock path under
     whatever directory the operator happened to be in -- and the operator is
@@ -219,7 +237,7 @@ def _logs_dir(config: RuntimeConfig | None, bundle_root: str) -> Path:
     """
     if config:
         return config.paths.logs_dir.resolve()
-    return (Path(bundle_root).resolve() if bundle_root else _BUNDLE_ROOT) / "var" / "log"
+    return crash_log_dir()
 
 
 # --- browser parity (IST 2.2) ----------------------------------------------
@@ -354,12 +372,22 @@ def main(
     campaign: Callable[..., CampaignReport] = run_campaign,
     lifecycle: Callable[..., OperationResult] | None = None,
     open_ui: Callable[[], str] = open_workbench_ui,
+    release_check: Callable[[], str | None] | None = None,
 ) -> int:
     """Run one verb. Returns the process exit code; never calls `sys.exit`.
 
     `lifecycle`, `campaign` and `open_ui` are seams. Productive `lifecycle`
     is MainHostOperations; tests inject either a full operation fake or a
     START campaign stub. The browser opener is stubbed in tests.
+
+    `release_check` is the R-3 stop (BL-162 AP-2): before START or RESTART
+    takes the lifecycle lock -- RESTART takes it before its campaign's
+    preflight runs -- a release root whose identity is not proven (invalid
+    manifest, failed probe, or a check that itself raised) stops the boot
+    with exit 1.
+    The productive composition (neither `lifecycle` nor `campaign` injected)
+    always gets `probes.check_release_identity`; an injected seam gets only
+    what the test passes, so a fake never spawns the real check.
     """
     args = list(sys.argv[1:] if argv is None else argv)
     out = sys.stdout if stdout is None else stdout
@@ -376,6 +404,8 @@ def main(
         return EXIT_READY
 
     if lifecycle is None:
+        if release_check is None and campaign is run_campaign:
+            release_check = probes.check_release_identity
         start_fn = campaign if campaign is run_campaign else _adapt_start(campaign)
         operations = MainHostOperations(start_campaign=start_fn)
 
@@ -387,6 +417,20 @@ def main(
             return operations.run(name, requested, progress=progress)
 
     assert verb is not None
+    if verb in ("start", "restart") and release_check is not None:
+        try:
+            stop = release_check()
+        except Exception as exc:  # noqa: BLE001 - fail closed, never a traceback
+            stop = f"release identity probe failed: {type(exc).__name__}: {exc}"
+        if stop is not None:
+            print(
+                "gepetto: boot stopped -- the release identity of this root "
+                "could not be proven (R-3); nothing was locked, stopped or "
+                "spawned.",
+                file=err,
+            )
+            print(stop, file=err)
+            return EXIT_FAILED
     progress = None
     if verb in ("start", "restart"):
         progress = Progress(

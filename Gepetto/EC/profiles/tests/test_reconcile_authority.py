@@ -92,7 +92,7 @@ class TestReconcileAllIsBoundToTheAuthorityRule:
             store=store,
             bindings={CLIENT: _Binding(CLIENT)},
             deploy=deploy,
-            is_external_root=_external,
+            is_production=_external,
         )
 
         assert generator_spy == [], "a release was generated for rows with no authority"
@@ -113,7 +113,7 @@ class TestReconcileAllIsBoundToTheAuthorityRule:
             store=store,
             bindings={CLIENT: _Binding(CLIENT)},
             deploy=deploy,
-            is_external_root=_external,
+            is_production=_external,
         )
 
         assert generator_spy == [CLIENT]
@@ -123,7 +123,7 @@ class TestReconcileAllIsBoundToTheAuthorityRule:
     def test_the_refusal_degrades_the_run_rather_than_failing_it(
         self, store, monkeypatch
     ):
-        """Same reading as ROOT_NOT_EXTERNAL: the guard HELD. Nothing was
+        """Same reading as NOT_PRODUCTION_ROOT: the guard HELD. Nothing was
         generated, nothing was deployed, nothing is corrupt — and a database
         that is not the state root's is the ordinary condition of every copy
         and every test, so exit 3 would make refusal the normal outcome."""
@@ -132,7 +132,7 @@ class TestReconcileAllIsBoundToTheAuthorityRule:
 
         result = reconcile_all(
             store=store, bindings={CLIENT: _Binding(CLIENT)},
-            deploy=_FakeDeploy(), is_external_root=_external,
+            deploy=_FakeDeploy(), is_production=_external,
         )
 
         assert result.status is ProfileSyncStatus.DEGRADED
@@ -148,7 +148,7 @@ class TestReconcileAllIsBoundToTheAuthorityRule:
 
         result = reconcile_all(
             store=store, bindings={}, deploy=_FakeDeploy(),
-            is_external_root=_external,
+            is_production=_external,
         )
 
         assert result.per_client == {}
@@ -170,7 +170,7 @@ class TestReconcileAllIsBoundToTheAuthorityRule:
         )
         result = reconcile_all(
             store=store, bindings={CLIENT: _Binding(CLIENT)},
-            deploy=_FakeDeploy(), is_external_root=_external,
+            deploy=_FakeDeploy(), is_production=_external,
         )
 
         assert asked == [store.db_path]
@@ -202,7 +202,7 @@ class TestTheDirectCliEntryIsBound:
             "Gepetto.EC.device_agents.deploy.ops.deploy_profiles", deploy
         )
         monkeypatch.setattr(
-            "Gepetto.persistence.state_root.is_external_state_root",
+            "Gepetto.persistence.state_root.is_production_root",
             lambda **_: True,
         )
         return cli.main([
@@ -278,7 +278,7 @@ class TestTheWriteHookCarriesTheTypedStatus:
             store=store,
             bindings_loader=lambda: {CLIENT: _Binding(CLIENT)},
             deploy=deploy,
-            is_external_root=_external,
+            is_production=_external,
         )
         result = hook(_change())
 
@@ -299,7 +299,7 @@ class TestTheWriteHookCarriesTheTypedStatus:
             store=store,
             bindings_loader=lambda: {CLIENT: _Binding(CLIENT)},
             deploy=deploy,
-            is_external_root=_external,
+            is_production=_external,
         )
         result = hook(_change())
 

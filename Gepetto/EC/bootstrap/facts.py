@@ -166,6 +166,11 @@ class ServiceFact:
     depends_on: tuple[str, ...] = ()
     display_name: str = ""
     lifecycle: LifecycleFact = field(default_factory=LifecycleFact)
+    # ENV keys pointed at `<logs_dir>\<identity>` on this service's own child
+    # process only (BL-162 AP-3): where a service keeps runtime data of its
+    # own, so it lands under the state root and never inside a sealed release
+    # or the operator profile. Never exported to the bootstrap's environment.
+    child_state_env: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.identity or not isinstance(self.identity, str):
@@ -181,6 +186,7 @@ class ServiceFact:
         for name, value in (
             ("env_requirements", self.env_requirements),
             ("depends_on", self.depends_on),
+            ("child_state_env", self.child_state_env),
         ):
             if not isinstance(value, tuple):
                 raise ValueError(f"service.{name} must be a tuple")
@@ -370,6 +376,10 @@ SERVICE_FACTS: tuple[ServiceFact, ...] = (
         # Empty on purpose: Caddy's *start* needs only the prior ENV export
         # (P5), which preflight guarantees.
         depends_on=(),
+        # Caddy keeps autosave.json, instance.uuid and its storage under
+        # `$XDG_CONFIG_HOME\caddy` / `$XDG_DATA_HOME\caddy` (default: the
+        # operator's %AppData%). Both point at `<logs_dir>\caddy`.
+        child_state_env=("XDG_CONFIG_HOME", "XDG_DATA_HOME"),
     ),
 )
 

@@ -92,6 +92,12 @@ from .worlds import UvWorldObserver
 
 MODULE_DIR = Path(__file__).resolve().parent
 
+# Output defaults are module-local (`.upstream_cache/`, `reports/`, both
+# gitignored): Epoptis observes the checkout it runs from and imports neither
+# persistence nor config (BL-162 PL ruling b). A productive invocation passes
+# `--cache-dir` / `--reports-dir` explicitly (Invoke-DependencyReport.ps1
+# `-CacheDir` / `-ReportsDir`).
+
 # Surfaces this report deliberately does not cover, with the ruling that
 # excluded them. Recorded in every report so a reader never has to guess
 # whether an absence is a gap or a decision.
@@ -547,6 +553,10 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument("--reports-dir", default=None, help="Output directory (default: module reports/).")
+    parser.add_argument(
+        "--cache-dir", default=None,
+        help="Upstream response cache directory (default: module .upstream_cache/).",
+    )
     parser.add_argument("--print-md", action="store_true", help="Print the rendered markdown to stdout.")
     parser.add_argument(
         "--verify-anchors",
@@ -568,6 +578,7 @@ def main(argv: list[str] | None = None) -> int:
         report = generate_report(
             manifest_path=Path(args.manifest) if args.manifest else None,
             repo_root=Path(args.repo_root) if args.repo_root else None,
+            cache_dir=Path(args.cache_dir) if args.cache_dir else None,
         )
     except ManifestError as exc:
         print(f"MANIFEST REJECTED: {exc}", file=sys.stderr)

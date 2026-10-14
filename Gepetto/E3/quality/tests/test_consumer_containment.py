@@ -457,7 +457,7 @@ EXTRA_RELATIONS = (('dev.dependency_surface_preflight',
   'Gepetto/EC/profiles/reconcile.py',
   'Gepetto/EC/profiles/tests/test_reconcile.py::TestRootGuard',
   'WIRING',
-  'The profile reconciler must refuse remote mutation when the state-root guard reports a checkout.'))
+  'The profile reconciler must refuse remote mutation when the production-root guard reports a non-production root.'))
 RELATIONS += EXTRA_RELATIONS
 # BL-160 AP-3 (F160-02): the one exact external trigger a producer root carries.
 EXTERNAL_TRIGGERS = {"ec_bootstrap.start_decision_core": ("Gepetto/EC/caddy/Caddyfile",)}

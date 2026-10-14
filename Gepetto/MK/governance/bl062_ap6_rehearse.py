@@ -26,9 +26,7 @@ from Gepetto.MK.governance.identity import Outcome, ResolvedFrom
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.topology_apply import load_and_apply_topology
 from Gepetto.MK.governance.topology_local import DEFAULT_TOPOLOGY_PATH
-
-_GOV_DIR = Path(__file__).resolve().parent
-DEFAULT_GOVERNANCE_DB = _GOV_DIR / "data" / "governance.db"
+from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY
 
 # Expected post-cutover binding state (the assertion oracle).
 _EXPECT_BINDINGS = {
@@ -159,7 +157,7 @@ def verify_live(live_db: Path) -> tuple[bool, list[str]]:
 def _main(argv: list[str] | None = None) -> int:
     import sys
     argv = sys.argv[1:] if argv is None else argv
-    live = DEFAULT_GOVERNANCE_DB
+    live = DEFAULT_DB_REGISTRY["governance"].db_path
 
     if argv and argv[0] == "verify":
         print(f"live DB (read-only): {live}\n")

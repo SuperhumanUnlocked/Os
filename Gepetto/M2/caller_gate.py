@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from typing import Optional
 
 from Gepetto.MK.governance.store import MKStore
+from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY
 
 logger = logging.getLogger(__name__)
 
@@ -42,9 +43,18 @@ def _trusted_proxy_peer() -> str:
 
 
 def _governance_db_path() -> Path:
-    # caller_gate.py sits at <repo>/Gepetto/M2/caller_gate.py, so parents[1] ==
-    # <repo>/Gepetto — the same canonical location S1 resolves (access_service.py).
-    return Path(__file__).resolve().parents[1] / "MK" / "governance" / "data" / "governance.db"
+    # The governance DbSpec on the state root -- the same derivation S1
+    # (access_service.py) resolves. Called lazily, never at import.
+    return DEFAULT_DB_REGISTRY["governance"].db_path
+
+
+def access_db_path() -> Path:
+    """The live access DB (shared with S1 via WAL): the access DbSpec path.
+
+    M2's one seam onto the persistence registry; ``service`` reads the
+    result-capture store's location through it rather than deriving its own.
+    """
+    return DEFAULT_DB_REGISTRY["access"].db_path
 
 
 _mk_store: Optional[MKStore] = None

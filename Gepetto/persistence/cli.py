@@ -77,6 +77,12 @@ from Gepetto.persistence.seed_validation import (
 from Gepetto.persistence.snapshot import SnapshotError, snapshot_database
 from Gepetto.persistence.snapshot_producer import produce_validated_snapshot
 from Gepetto.persistence.startup_integrity import IntegrityCategory, classify
+from Gepetto.persistence.state_root import (
+    ReleaseManifestError,
+    dev_checkout_refusal,
+    is_production_root,
+    release_identity,
+)
 
 # ==========================================================================
 # Shared helpers
@@ -88,23 +94,85 @@ def _format_status_line(name: str, state: str, current: str, expected: str) -> s
     return f"{name} | {state} | current={current} | expected={expected}"
 
 
+def _status_label(result) -> str:
+    """The truthful one-word state of a classify result.
+
+    Priority: a fault class, then the operator-axis setup state
+    (``unstamped`` / ``needs_adoption``), then the raw bootstrap state. The raw
+    state alone reads ``ok`` for a stamp-divergent or unstamped DB, which is
+    how a ``non_authoritative_db`` store once printed as ``ok`` (PM2 F1).
+    ``failure_class == "ok"`` is the absence of a fault, not a fault class.
+    """
+    fault = result.failure_class if result.failure_class != "ok" else None
+    return (fault or result.setup_state or result.raw_state
+            or result.failure_class or "-")
+
+
 # ==========================================================================
 # Command: status
 # ==========================================================================
 
 
 def cmd_status(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int:
-    """Iterate configured DBs, print a status line each, exit 0 iff all OK."""
+    """Iterate configured DBs, print a status line each, exit 0 iff all OK.
+
+    ``status`` is the operator's integrity check, not a boot gate: every
+    listed DB counts, ``boot_gate=False`` ones included (their line still
+    carries ``NOT_BOOT_GATED``). Only ``preflight`` keeps those exit-neutral.
+    """
     if args.db is not None:
         specs = [db_registry[args.db]]
     else:
         specs = [db_registry[name] for name in sorted(db_registry)]
 
     all_ok = True
+    policy = None
     for spec in specs:
-        if not _status_one(spec):
+        if not spec.boot_gate:
+            if policy is None:
+                policy = load_resilience_policy().policy
+            ok = _observe_one(spec, policy)
+        else:
+            ok = _status_one(spec)
+        if not ok:
             all_ok = False
     return 0 if all_ok else 1
+
+
+def _observe_one(spec: DbSpec, policy: ResiliencePolicy) -> bool:
+    """Print the observed state of a ``boot_gate=False`` DB; ``True`` iff OK.
+
+    Read-only classification, no recovery and no migration: the line carries
+    the token ``NOT_BOOT_GATED`` and the observed label, and no ``recovery:``
+    hint (the persistence remedy is not necessarily the owning domain's). Any
+    failure to observe is printed, never raised, and reads as not OK. Whether
+    the answer moves an exit code is the caller's call: ``status`` counts it,
+    ``preflight`` never does.
+    """
+    try:
+        expected = _expected_version(spec)
+        result = classify(
+            spec.db_path,
+            expected_version=expected,
+            db_role=spec.db_role,
+            schema_owner=spec.schema_owner,
+            policy=policy,
+            db_name=spec.name,
+        )
+    except Exception as e:  # noqa: BLE001 - observation must never fail the caller
+        print(f"{spec.name} | NOT_BOOT_GATED | observed=ERROR | {e}")
+        return False
+    label = _status_label(result)
+    current_str = (
+        str(result.current_version)
+        if result.current_version is not None
+        else "-"
+    )
+    print(
+        f"{spec.name} | NOT_BOOT_GATED | observed={label} "
+        f"| current={current_str} | expected={result.expected_version}"
+    )
+    return result.category is IntegrityCategory.OK
 
 
 def _status_one(spec: DbSpec) -> bool:
@@ -129,7 +197,7 @@ def _status_one(spec: DbSpec) -> bool:
         db_name=spec.name,
     )
 
-    label = result.raw_state or result.failure_class or result.setup_state
+    label = _status_label(result)
     current_str = (
         str(result.current_version)
         if result.current_version is not None
@@ -318,13 +386,18 @@ def cmd_stamp(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int:
     """Stamp DB identity (db_role + schema_owner) into known-good DBs.
 
     Idempotent for an identical identity; refuses to overwrite a differing
-    stamp (swapped/wrong-role DB). ``--db`` one, default all. Exit 0 iff every
-    targeted DB stamped or was already identically stamped, 1 otherwise.
+    stamp (swapped/wrong-role DB). ``--db`` one, default all boot-gated DBs (a
+    ``boot_gate=False`` DB is owned by its own CLI and is stamped only when
+    named). Exit 0 iff every targeted DB stamped or was already identically
+    stamped, 1 otherwise.
     """
     if args.db is not None:
         specs = [db_registry[args.db]]
     else:
-        specs = [db_registry[name] for name in sorted(db_registry)]
+        specs = [
+            db_registry[name] for name in sorted(db_registry)
+            if db_registry[name].boot_gate
+        ]
 
     all_ok = True
     for spec in specs:
@@ -558,6 +631,17 @@ def cmd_export_baseline(
     structural faults are not. Exit 0 on success; 1 on any block.
     """
     spec = db_registry[args.db]
+    # F162-10/F162-25: the seed is a git-tracked file beside the code, so only
+    # a provable development checkout may write it. Asked as its own question
+    # -- "not production" grants nothing -- and before anything is read.
+    refusal = dev_checkout_refusal()
+    if refusal is not None:
+        print(
+            f"{spec.name}: export-baseline refused: NOT_DEV_CHECKOUT -- "
+            f"{refusal}; export the baseline from a development checkout",
+            file=sys.stderr,
+        )
+        return 1
     if spec.manifest_path is None or spec.baseline_path is None:
         print(
             f"{spec.name}: no baseline manifest configured for this DB",
@@ -827,6 +911,60 @@ def cmd_recover(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int
 
 
 # ==========================================================================
+# Command: release-identity (R-3 boot check)
+# ==========================================================================
+
+# The probe protocol a caller across a process boundary (the bootstrap) reads.
+# A release root boots only on exit 0 WITH the OK line; exit 1 with the
+# INVALID line is the readable R-3 stop; anything else is a failed probe.
+RELEASE_OK_MARKER = "release | OK |"
+RELEASE_INVALID_MARKER = "release | INVALID |"
+RELEASE_DEV_MARKER = "release | DEV |"
+
+
+def _report_release_identity(*, announce_dev: bool = False) -> int:
+    """Print what the executing code is; ``1`` iff its manifest is invalid.
+
+    A dev checkout (no manifest) prints nothing unless ``announce_dev``: in a
+    boot report it is the ordinary case and not worth a line. The OK line ends
+    with ``production=`` (``is_production_root``), which the bootstrap reads
+    for its pane-title label across the process boundary (F162-29).
+    """
+    try:
+        ident = release_identity()
+    except ReleaseManifestError as error:
+        print(f"{RELEASE_INVALID_MARKER} {error}", file=sys.stderr)
+        print(
+            "  this release root cannot be booted; re-materialize it or "
+            "restore its release.json (R-3)",
+            file=sys.stderr,
+        )
+        return 1
+    if ident is not None:
+        print(
+            f"{RELEASE_OK_MARKER} tag={ident.tag} | commit={ident.commit} "
+            f"| rehearsal={ident.rehearsal} | root={ident.root} "
+            f"| production={is_production_root()}"
+        )
+    elif announce_dev:
+        print(f"{RELEASE_DEV_MARKER} no release.json beside the executing code")
+    return 0
+
+
+def cmd_release_identity(
+    args: argparse.Namespace, db_registry: dict[str, DbSpec]
+) -> int:
+    """Read the release manifest beside the executing code (R-3).
+
+    Exit 0 with the OK line on a release root, exit 0 with the DEV line on a
+    checkout (no manifest), exit 1 with the INVALID line when a manifest
+    exists and is not manifest v1.
+    Reads one file; touches no database and no state root.
+    """
+    return _report_release_identity(announce_dev=True)
+
+
+# ==========================================================================
 # Command: preflight (boot-time auto-recovery automat)
 # ==========================================================================
 
@@ -857,7 +995,17 @@ def cmd_preflight(
     preflight only loops and aggregates, adding no repair logic. No auto-migrate
     and no auto-create at boot in v1 \u2014 schema drift and arm-less DBs (e.g.
     access) fail closed with an operator ``migrate up`` command.
+
+    A ``boot_gate=False`` DB (assessment) is only observed: one
+    ``NOT_BOOT_GATED`` line, no recovery or migration, never in the exit code;
+    the summary counts it apart from the checked ones.
     """
+    # R-3, first and before any DB is touched: a release root whose manifest
+    # cannot be read is not a host to boot. A dev checkout has no manifest and
+    # carries on unchanged.
+    if _report_release_identity() != 0:
+        return 1
+
     policy_result = load_resilience_policy()
     fallback = policy_result.source == "fallback"
 
@@ -880,7 +1028,9 @@ def cmd_preflight(
             "refuse (exit 3); the plans below use the fallback policy."
         )
 
-    specs = [db_registry[name] for name in sorted(db_registry)]
+    all_specs = [db_registry[name] for name in sorted(db_registry)]
+    specs = [spec for spec in all_specs if spec.boot_gate]
+    observed = [spec for spec in all_specs if not spec.boot_gate]
     worst = 0
     for spec in specs:
         # Semantic family runs once per boot, on the governance leg only (never
@@ -896,8 +1046,16 @@ def cmd_preflight(
         finally:
             cleanup()
 
+    # Not-boot-gated DBs: observed after the gated ones, no recovery, no
+    # migration, no say in ``worst``.
+    for spec in observed:
+        _observe_one(spec, policy)
+
     mode = "DRY-RUN" if args.dry_run else "preflight"
-    print(f"{mode} | {len(specs)} DB(s) checked | exit={worst}")
+    print(
+        f"{mode} | {len(specs)} DB(s) checked, {len(observed)} observed "
+        f"| exit={worst}"
+    )
     return worst
 
 
@@ -1068,6 +1226,7 @@ def _build_parser(db_registry: dict[str, DbSpec]) -> argparse.ArgumentParser:
         description=(
             "Gepetto persistence CLI: status, migrate, adopt, seed, stamp, "
             "resilience-policy-check, export-baseline, recover, preflight, "
+            "release-identity, "
             "snapshot. "
             "Operates on system databases (Charter KR-18)."
         ),
@@ -1280,6 +1439,18 @@ def _build_parser(db_registry: dict[str, DbSpec]) -> argparse.ArgumentParser:
         help="Classify and print the recovery plan for all DBs; mutate nothing.",
     )
 
+    # --- release-identity -------------------------------------------------
+    p_release = subparsers.add_parser(
+        "release-identity",
+        help="Read the release manifest beside the executing code (R-3).",
+        description=(
+            "Print the release identity of the executing code, or a DEV line "
+            "on a checkout without release.json. Exit 0 either way; exit 1 "
+            "when a release.json exists and is not a valid manifest v1 -- the "
+            "boot stops on that (R-3). Reads one file, touches no DB."
+        ),
+    )
+
     # --- snapshot ---------------------------------------------------------
     p_snapshot = subparsers.add_parser(
         "snapshot",
@@ -1347,6 +1518,7 @@ def _build_parser(db_registry: dict[str, DbSpec]) -> argparse.ArgumentParser:
     p_export.set_defaults(func=cmd_export_baseline)
     p_recover.set_defaults(func=cmd_recover)
     p_preflight.set_defaults(func=cmd_preflight)
+    p_release.set_defaults(func=cmd_release_identity)
     p_snapshot.set_defaults(func=cmd_snapshot)
     p_restore.set_defaults(func=cmd_restore)
 

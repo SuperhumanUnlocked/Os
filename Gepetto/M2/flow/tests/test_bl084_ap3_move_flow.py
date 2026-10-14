@@ -87,7 +87,7 @@ def governed(tmp_path):
             ),
         ],
     )
-    service = AccessService(config_dir=str(config_dir), mk_db_path=governance_db)
+    service = AccessService(config_dir=str(config_dir), mk_db_path=governance_db, data_dir=workspace / "data")
     router = OperationRouter.compose(service, channel="mcp")
     return {
         "router": router,

@@ -29,11 +29,6 @@ from pathlib import Path
 from Gepetto.MK.governance.identity import BindingKind, BindingSpec
 from Gepetto.MK.governance.tooling import GovernanceTooling
 
-# bl062_ap2/ -> governance/
-_GOV_DIR = Path(__file__).resolve().parents[1]
-
-DEFAULT_GOVERNANCE_DB = _GOV_DIR / "data" / "governance.db"
-
 _CAPTURE_ACTOR = "bl062_ap2_capture"
 
 _BINDING_KIND = {

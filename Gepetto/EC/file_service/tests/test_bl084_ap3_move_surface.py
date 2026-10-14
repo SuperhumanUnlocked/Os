@@ -68,7 +68,7 @@ def surface(tmp_path):
         OPS_CLIENT: ["127.0.0.1"], REQUESTER: ["127.0.0.1"],
     })
 
-    app = create_app(config_dir, mk_db_path=governance_db)
+    app = create_app(config_dir, mk_db_path=governance_db, data_dir=tmp_path / "data")
     client = TestClient(app, client=TESTCLIENT_ADDR)
     hub = app.state.access_service.confirmation_hub
 

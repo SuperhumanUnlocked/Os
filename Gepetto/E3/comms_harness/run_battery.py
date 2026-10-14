@@ -35,6 +35,7 @@ import httpx2
 from Gepetto.E3.comms_harness.capture import (
     DEFAULT_CLIENT_ID,
     REPO_ROOT,
+    governance_db_path,
     governance_workspace_root,
 )
 
@@ -196,16 +197,17 @@ def check_s2_reachable(s2_base_url: str = S2_BASE_URL) -> dict[str, Any]:
     return resp.json()
 
 
-GOVERNANCE_DB = REPO_ROOT / "Gepetto" / "MK" / "governance" / "data" / "governance.db"
-
-
 def check_write_grant(
-    client_id: str = DEFAULT_CLIENT_ID, db: Path = GOVERNANCE_DB
+    client_id: str = DEFAULT_CLIENT_ID, db: Path | None = None
 ) -> None:
     """B8/B9/B10 write. Unless ``grants["file_access"]["write"] == "auto"`` each
     write blocks 45 s and then aborts the whole task (APPROVAL_TIMEOUT is
-    task-terminal, AP-2i) — the run would produce twelve meaningless rows."""
+    task-terminal, AP-2i) — the run would produce twelve meaningless rows.
+    ``db`` defaults to the governance store capture reads (the DbSpec path)."""
     from Gepetto.MK.governance.store import MKStore
+
+    if db is None:
+        db = governance_db_path()
 
     if not db.exists():
         raise PreconditionFailed(f"governance DB not found: {db}")

@@ -1,0 +1,289 @@
+"""Shared fixtures for the release-tooling tests (BL-162 AP-3, `dev.release_tooling`).
+
+A scratch repository the materializer can turn into a release (a copy of
+`tools/release`, a fixture `caddy.lock`, a dependency-free uv project, a
+lightweight tag), the runners that drive the real scripts under PowerShell 7,
+the documented unseal, and the independent Python oracle for the tree and venv
+listings (concept v1.4 section 3.2 step 7).
+
+Nothing here touches the network: the fixture lock's `url` is a `file:///` URI
+to a deterministic ZIP built below. Nothing here reads or writes the operator's
+`D:\\Gepetto_Prod`; every caller passes a scratch ProdRoot.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import zipfile
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+TOOLS = REPO_ROOT / "tools" / "release"
+DEFAULT_PROD_ROOT = Path("D:/Gepetto_Prod")
+
+PWSH = shutil.which("pwsh")
+GIT = shutil.which("git")
+UV = shutil.which("uv")
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+EXIT_OK, EXIT_FAILED, EXIT_REFUSED = 0, 1, 2
+TAG = "v1.0.0"
+CADDY_VERSION = "2.11.4"
+
+SKIP_UNLESS_TOOLING = [
+    pytest.mark.skipif(os.name != "nt", reason="the release tools are Windows tools"),
+    pytest.mark.skipif(PWSH is None, reason="PowerShell 7 (pwsh) not available"),
+    pytest.mark.skipif(GIT is None or UV is None, reason="git and uv are required"),
+]
+
+
+def _fixture_zip() -> tuple[bytes, bytes]:
+    """A stand-in for the upstream archive: same layout, deterministic bytes."""
+    exe = b"MZ fixture caddy " + CADDY_VERSION.encode() + b"\n"
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in (("LICENSE", b"license\n"), ("README.md", b"readme\n"), ("caddy.exe", exe)):
+            archive.writestr(zipfile.ZipInfo(name, date_time=(2026, 6, 2, 22, 32, 0)), data)
+    return buffer.getvalue(), exe
+
+
+FIXTURE_ZIP, FIXTURE_EXE = _fixture_zip()
+ZIP_SHA = hashlib.sha256(FIXTURE_ZIP).hexdigest()
+EXE_SHA = hashlib.sha256(FIXTURE_EXE).hexdigest()
+
+_PYPROJECT = """\
+[project]
+name = "release-fixture"
+version = "0.0.0"
+requires-python = ">=3.14,<3.15"
+dependencies = []
+
+[tool.uv]
+package = false
+"""
+
+
+# --------------------------------------------------------------------------- #
+# Scratch repository
+# --------------------------------------------------------------------------- #
+
+
+def git(repo: Path, *args: str) -> str:
+    completed = subprocess.run(
+        [GIT, "-C", str(repo), "-c", "core.autocrlf=false",
+         "-c", f"core.hooksPath={repo / '.no-hooks'}", *args],
+        capture_output=True, text=True, check=True, creationflags=NO_WINDOW,
+    )
+    return completed.stdout.strip()
+
+
+def child_env(temp: Path, **extra: str) -> dict[str, str]:
+    env = dict(os.environ)
+    for name in ("VIRTUAL_ENV", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        env.pop(name, None)
+    env["UV_OFFLINE"] = "1"  # every step must work without the network
+    env["TEMP"] = env["TMP"] = str(temp)
+    env.update(extra)
+    return env
+
+
+def write(path: Path, data: str | bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data.encode("utf-8") if isinstance(data, str) else data)
+
+
+def commit(repo: Path, message: str, tag: str | None = None) -> None:
+    git(repo, "add", "-A")
+    git(repo, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid",
+        "-c", "commit.gpgsign=false", "commit", "-q", "-m", message)
+    if tag:
+        git(repo, "tag", tag)  # lightweight
+
+
+def mirror_zip(base: Path) -> Path:
+    """The fixture archive where the lock's file:/// URL points."""
+    path = base / "mirror" / f"caddy_{CADDY_VERSION}_windows_amd64.zip"
+    write(path, FIXTURE_ZIP)
+    return path
+
+
+# Stands in for an entry module (`-m` target of a wrapper) inside a fixture
+# release: reports what it was started with and exits as told. The parents
+# index climbs from the module file to the release root.
+_ENTRY_STUB = """\
+import json
+import os
+import sys
+from pathlib import Path
+
+report = {
+    "entry": %r,
+    "argv": sys.argv[1:],
+    "env": {key: os.environ.get(key) for key in (
+        "GEPETTO_INSTANCE_DIR", "PYTHONDONTWRITEBYTECODE", "PYTHONPATH",
+        "GEPETTO_ROOT", "GEPETTO_REPO", "GEPETTO_FORWARD_ARGS",
+    )},
+    "dont_write_bytecode": sys.flags.dont_write_bytecode,
+    "code_root": str(Path(__file__).resolve().parents[%d]),
+}
+Path(os.environ["GEPETTO_FIXTURE_REPORT"]).write_text(json.dumps(report), encoding="utf-8")
+sys.stdout.buffer.write(os.environ.get("GEPETTO_FIXTURE_STDOUT", "").encode("utf-8"))  # bytes, no newline translation
+sys.stdout.buffer.flush()
+raise SystemExit(int(os.environ.get("GEPETTO_FIXTURE_EXIT", "0")))
+"""
+
+
+def entry_files() -> dict[str, str | bytes]:
+    """The two real wrappers plus stub entry modules, for a fixture release
+    that can be started through `<ProdRoot>\\gepetto.cmd`."""
+    files: dict[str, str | bytes] = {
+        f"Gepetto/bin/{name}": (REPO_ROOT / "Gepetto" / "bin" / name).read_bytes()
+        for name in ("gepetto.cmd", "gepetto-mcp.cmd")
+    }
+    for package in ("Gepetto/EC", "Gepetto/EC/bootstrap", "Gepetto/EC/file_service",
+                    "Gepetto/EC/file_service/adapters"):
+        files[f"{package}/__init__.py"] = ""
+    files["Gepetto/EC/bootstrap/__main__.py"] = _ENTRY_STUB % ("bootstrap", 3)
+    files["Gepetto/EC/file_service/adapters/mcp_adapter.py"] = _ENTRY_STUB % ("mcp", 4)
+    return files
+
+
+def build_repo(
+    base: Path, *, caddy_lock: bool = True, lock: dict | None = None,
+    python_pin: bytes | None = None, extra: dict[str, str | bytes] | None = None,
+) -> Path:
+    """A minimal repository the materializer can turn into a release.
+
+    Carries a copy of every file in `tools/release` but `caddy.lock` (the
+    materializer dot-sources `release-common.ps1` and installs the forwarder
+    template `gepetto.cmd`). `lock` overrides fields of the fixture caddy.lock;
+    `python_pin` replaces the `.python-version` copied from this repository;
+    `extra` adds files by repository-relative path.
+    """
+    repo = base / "repo"
+    repo.mkdir(parents=True)
+    git(repo, "init", "-q", "-b", "master")
+    write(repo / ".gitattributes", (REPO_ROOT / ".gitattributes").read_bytes())
+    write(repo / ".python-version", python_pin or (REPO_ROOT / ".python-version").read_bytes())
+    write(repo / "pyproject.toml", _PYPROJECT)
+    write(repo / "Gepetto" / "__init__.py", "")
+    write(repo / "Gepetto" / "core.py", "VALUE = 1\n")
+    write(repo / "Gepetto" / "bin" / "run.cmd", "@echo off\nexit /b 0\n")
+    write(repo / "docs" / "with space.txt", "a path with a space\n")
+    for tool in TOOLS.iterdir():
+        if tool.is_file() and tool.name != "caddy.lock":
+            write(repo / "tools" / "release" / tool.name, tool.read_bytes())
+    for relative, data in (extra or {}).items():
+        write(repo / relative, data)
+    if caddy_lock:
+        fields = {
+            "version": CADDY_VERSION, "url": mirror_zip(base).as_uri(),
+            "zip_sha256": ZIP_SHA, "exe_sha256": EXE_SHA,
+        }
+        fields.update(lock or {})
+        write(repo / "tools" / "release" / "caddy.lock", json.dumps(fields, indent=2) + "\n")
+    subprocess.run(
+        [UV, "lock", "--offline", "--project", str(repo)], cwd=repo, env=child_env(base),
+        capture_output=True, text=True, check=True, creationflags=NO_WINDOW,
+    )
+    commit(repo, "fixture", tag=TAG)
+    return repo
+
+
+# --------------------------------------------------------------------------- #
+# Runners
+# --------------------------------------------------------------------------- #
+
+
+def run_script(script: Path, temp: Path, *args: str, **env: str) -> subprocess.CompletedProcess:
+    temp.mkdir(parents=True, exist_ok=True)
+    return subprocess.run(
+        [PWSH, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script), *args],
+        capture_output=True, text=True, env=child_env(temp, **env), timeout=600,
+        creationflags=NO_WINDOW,
+    )
+
+
+def materialize(repo: Path, temp: Path, *args: str) -> subprocess.CompletedProcess:
+    """The scratch repository's own copy: the materializer archives its repo."""
+    return run_script(repo / "tools" / "release" / "materialize.ps1", temp, *args)
+
+
+# --------------------------------------------------------------------------- #
+# Seal
+# --------------------------------------------------------------------------- #
+
+
+def operator_sid() -> str:
+    """The SID the script seals for: the account running these tests."""
+    out = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True,
+                         text=True, check=True, creationflags=NO_WINDOW).stdout
+    return out.strip().rsplit(",", 1)[-1].strip('"')
+
+
+def unseal(release: Path) -> subprocess.CompletedProcess:
+    """The documented unseal (materialize.ps1 header), verbatim."""
+    return subprocess.run(
+        ["icacls", str(release), "/remove:d", f"*{operator_sid()}", "/t", "/c", "/q"],
+        capture_output=True, text=True, creationflags=NO_WINDOW,
+    )
+
+
+@pytest.fixture(autouse=True)
+def unseal_scratch_releases(tmp_path):
+    """Every release a case left sealed is unsealed, or pytest cannot remove it.
+
+    Imported into each test module so it applies there (autouse by name).
+    """
+    yield
+    for release in tmp_path.glob("prod/releases/*"):
+        unseal(release)
+
+
+# --------------------------------------------------------------------------- #
+# Independent oracle for step 7
+# --------------------------------------------------------------------------- #
+
+
+def sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _listing(base: Path, paths: list[str]) -> str:
+    return "".join(f"{sha(base / p)}  {p}\n" for p in sorted(paths))
+
+
+def expected_tree_listing(release: Path) -> str:
+    """Concept v1.4 section 3.2 step 7, restated independently of the script."""
+    excluded = {"Gepetto/EC/caddy/runtime/caddy.exe", "release.json", "release.files.sha256"}
+    paths = []
+    for file in release.rglob("*"):
+        if not file.is_file():
+            continue
+        rel = file.relative_to(release).as_posix()
+        if rel.startswith(".venv/") or "__pycache__" in rel.split("/") or rel in excluded:
+            continue
+        paths.append(rel)
+    return _listing(release, paths)
+
+
+def expected_venv_listing(release: Path) -> str:
+    venv = release / ".venv"
+    paths = []
+    for sub in ("Lib/site-packages", "Scripts"):
+        for file in (venv / sub).rglob("*"):
+            rel = file.relative_to(venv).as_posix()
+            if file.is_file() and "__pycache__" not in rel.split("/"):
+                paths.append(rel)
+    return _listing(venv, paths)
+
+
+def digest_text(text: str) -> str:
+    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()

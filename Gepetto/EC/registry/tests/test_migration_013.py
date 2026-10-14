@@ -46,6 +46,7 @@ from Gepetto.EC.registry.store import (
     RegistryStore,
 )
 from Gepetto.EC.registry.test_support import _MIGRATIONS_DIR
+from Gepetto.MK.governance.testing import scratch_governance_beside
 from Gepetto.persistence.cli import main as persistence_main
 from Gepetto.persistence.db_registry import DbSpec, expected_version
 from Gepetto.persistence.identity import stamp_identity
@@ -455,8 +456,11 @@ class TestThePreDropBackupIsRefused:
         return path
 
     def _args(self, db, source) -> argparse.Namespace:
+        # The client FK is checked against a scratch governance DB beside the
+        # Registry -- never the live governance DbSpec (BL-162 F162-23).
         return argparse.Namespace(
             db=db, source=str(source), no_reconcile=True, allow_dev_root=True,
+            governance_db=scratch_governance_beside(db),
         )
 
     def test_the_retired_name_is_registered(self):

@@ -44,14 +44,17 @@ if not exist "%GEPETTO_PYTHON%" (
     exit /b 2
 )
 
-rem AC6(a).3 -- ...and is a file, not a directory. "if exist" alone answers yes
-rem for a directory of that name; the trailing backslash is the Windows idiom
-rem that separates the two.
-if exist "%GEPETTO_PYTHON%\" (
+rem AC6(a).3 -- ...and is a file, not a directory. Asked of its attributes:
+rem the trailing-backslash idiom (if exist "<path>\") also answers yes for a
+rem FILE reached through a junction, which refused every start through
+rem <ProdRoot>\current (BL-162 AP-3). %%~aI starts with "d" for a directory.
+for %%I in ("%GEPETTO_PYTHON%") do set "GEPETTO_PYTHON_ATTR=%%~aI"
+if /i "%GEPETTO_PYTHON_ATTR:~0,1%"=="d" (
     >&2 echo gepetto: the Gepetto interpreter path is a directory, not an executable.
     >&2 echo   expected an executable file at: "%GEPETTO_PYTHON%"
     exit /b 2
 )
+set "GEPETTO_PYTHON_ATTR="
 
 rem The entry is mechanically usable. Everything below is the lifecycle CLI's
 rem decision, not the wrapper's.
@@ -67,5 +70,8 @@ set "PYTHONPATH=%GEPETTO_REPO%"
 set "GEPETTO_ROOT=%GEPETTO_REPO%\Gepetto"
 rem Internal only; the child has no consumer for it and must not inherit it.
 set "GEPETTO_REPO="
+rem No bytecode is written: a release root is sealed (BL-162 AP-3), and a
+rem dev checkout gains nothing from a second, unsealed copy of it.
+set "PYTHONDONTWRITEBYTECODE=1"
 "%GEPETTO_PYTHON%" -m Gepetto.EC.bootstrap %*
 exit /b %ERRORLEVEL%

@@ -2,6 +2,26 @@
 
 import pytest
 
+from Gepetto.persistence import state_root
+
+
+@pytest.fixture(autouse=True)
+def _no_live_governance_or_access(tmp_path_factory, monkeypatch):
+    """BL-162 F162-23. No test here may reach the live governance/access store.
+
+    The ambient state root is seeded to an EMPTY scratch dir, so a test that
+    forgets to pass its scratch governance DB (`--governance-db` /
+    `governance_db=`) resolves the DbSpec default into scratch and fails loudly
+    with "MK governance DB not found" -- it can never fall through to the
+    operator's store. Teardown also fails the test that let anything create a
+    governance or access store under that root.
+    """
+    ambient = tmp_path_factory.mktemp("ambient-state")
+    monkeypatch.setitem(state_root._CACHE, None, ambient)
+    yield
+    created = [role for role in ("governance", "access") if (ambient / role).exists()]
+    assert not created, f"a test resolved the default {created} store; pass it explicitly"
+
 
 @pytest.fixture(autouse=True)
 def _redirect_registry_default_db(tmp_path, monkeypatch):

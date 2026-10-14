@@ -89,6 +89,7 @@ def app_with_session_request(tmp_path):
     app = create_app(
         config_dir,
         mk_db_path=governance_db,
+        data_dir=data_dir,
     )
     client = TestClient(app, client=TESTCLIENT_ADDR)
 

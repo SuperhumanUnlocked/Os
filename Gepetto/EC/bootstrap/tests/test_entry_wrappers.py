@@ -22,9 +22,13 @@ The MCP adapter supplies a real, non-productive exec target for passthrough.
 
 from __future__ import annotations
 
+import ctypes
 import os
 import shutil
 import subprocess
+import sys
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -64,23 +68,48 @@ pytestmark = pytest.mark.skipif(
 # invocation helpers -- one per shell, so the matrix is data, not duplication
 # --------------------------------------------------------------------------- #
 
+# SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX.
+QUIET_ERROR_MODE = 0x0001 | 0x8000
+CREATE_DEFAULT_ERROR_MODE = 0x04000000
+
+
+@contextmanager
+def _quiet_error_mode():
+    """Hard errors fail the call instead of opening a modal box (WO-X-4).
+
+    The sandbox's fake `python.exe` is not a PE image, so starting it raises
+    "Unsupported 16-Bit Application". Whether that is a dialog or an error code
+    depends on the error mode, which every child inherits at CreateProcess: a
+    Claude Code session runs with it set, an operator shell does not -- there the
+    dialog was modal and the case sat out its whole timeout (T3 run 9737a83e).
+    Set here, the wrappers' children inherit it whoever started pytest.
+    """
+    kernel32 = ctypes.windll.kernel32
+    previous = kernel32.SetErrorMode(kernel32.GetErrorMode() | QUIET_ERROR_MODE)
+    try:
+        yield
+    finally:
+        kernel32.SetErrorMode(previous)
+
+
 def _run(argv: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        argv,
-        cwd=str(cwd) if cwd else None,
-        capture_output=True,
-        text=True,
-        timeout=120,
-        # A clean slate: the adapter's identity must come from the caller, never
-        # from whatever the developer happened to export (see stdio tests).
-        env={k: v for k, v in os.environ.items() if k != "ACCESS_CLIENT_ID"},
-        # The whole matrix is console programs. Run from a parent that has no
-        # console -- a GUI test runner -- each one allocates its own window and
-        # the suite flashes at whoever started it. The pipes are unaffected:
-        # `capture_output` decides where the bytes go, this decides whether a
-        # console is created to go with them.
-        creationflags=NO_WINDOW,
-    )
+    with _quiet_error_mode():
+        return subprocess.run(
+            argv,
+            cwd=str(cwd) if cwd else None,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            # A clean slate: the adapter's identity must come from the caller, never
+            # from whatever the developer happened to export (see stdio tests).
+            env={k: v for k, v in os.environ.items() if k != "ACCESS_CLIENT_ID"},
+            # The whole matrix is console programs. Run from a parent that has no
+            # console -- a GUI test runner -- each one allocates its own window and
+            # the suite flashes at whoever started it. The pipes are unaffected:
+            # `capture_output` decides where the bytes go, this decides whether a
+            # console is created to go with them.
+            creationflags=NO_WINDOW,
+        )
 
 
 def via_cmd(wrapper: Path, *args: str, cwd: Path | None = None):
@@ -253,6 +282,76 @@ class TestEntryCheckFailureModes:
         result = via_cmd(target)
         assert result.returncode == ENTRY_CHECK_EXIT
         assert "is a directory, not an executable" in result.stderr
+
+    @pytest.mark.parametrize("wrapper,name", WRAPPERS)
+    @pytest.mark.parametrize("interpreter", ["file", "directory"])
+    def test_the_directory_check_holds_through_a_junction(
+        self, sandbox, tmp_path, wrapper, name, interpreter
+    ):
+        """BL-162 AP-3: a release is started through `<ProdRoot>\\current`, a
+        junction. `if exist "<file>\\"` answers yes for a FILE reached through a
+        junction, so the old idiom refused every such start; the attribute
+        check must pass a file and still refuse a directory."""
+        target = sandbox(wrapper, root_marker=True, interpreter=interpreter)
+        link = tmp_path / "current"
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target.parents[2])],
+                       check=True, capture_output=True, creationflags=NO_WINDOW)
+        try:
+            result = via_cmd(link / "Gepetto" / "bin" / wrapper.name)
+        finally:
+            os.rmdir(link)  # the junction only, never the sandbox behind it
+        refused = f"{name}: the Gepetto interpreter path is a directory" in result.stderr
+        assert refused is (interpreter == "directory"), result.stderr
+        if interpreter == "file":
+            # Past every AC6(a) check: the fake interpreter itself is what fails.
+            assert f"{name}:" not in result.stderr
+
+    def test_the_fake_interpreter_fails_fast_from_an_operator_shell(self, sandbox, tmp_path):
+        """The `[file-operator]` junction case, called the way an operator calls it.
+
+        The caller is a fresh interpreter started with CREATE_DEFAULT_ERROR_MODE,
+        so it does not inherit this session's error mode -- the state of an
+        operator's T3 shell. It runs the case through this module's own `via_cmd`;
+        without `_quiet_error_mode` its grandchild opens a modal hard-error box and
+        the budget below runs out.
+        """
+        target = sandbox(OPERATOR_WRAPPER, root_marker=True, interpreter="file")
+        link = tmp_path / "current"
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target.parents[2])],
+                       check=True, capture_output=True, creationflags=NO_WINDOW)
+        caller = (
+            "import ctypes, sys\n"
+            "from pathlib import Path\n"
+            "from Gepetto.EC.bootstrap.tests import test_entry_wrappers as cases\n"
+            "inherited = ctypes.windll.kernel32.GetErrorMode()\n"
+            "result = cases.via_cmd(Path(sys.argv[1]))\n"
+            "print(inherited, result.returncode)\n"
+        )
+        env = {k: v for k, v in os.environ.items() if k != "ACCESS_CLIENT_ID"}
+        env["PYTHONPATH"] = str(REPO_ROOT)
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        started = time.monotonic()
+        process = subprocess.Popen(
+            [sys.executable, "-c", caller, str(link / "Gepetto" / "bin" / OPERATOR_WRAPPER.name)],
+            cwd=str(REPO_ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, creationflags=NO_WINDOW | CREATE_DEFAULT_ERROR_MODE,
+        )
+        try:
+            stdout, stderr = process.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            # Our own tree only, by the PID we started -- never by image name.
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                           capture_output=True, creationflags=NO_WINDOW)
+            process.communicate()
+            pytest.fail("the stub case blocked for 10 s: a hard-error box is waiting")
+        finally:
+            os.rmdir(link)  # the junction only, never the sandbox behind it
+        elapsed = time.monotonic() - started
+        assert process.returncode == 0, stderr
+        inherited, code = (int(field) for field in stdout.split())
+        assert inherited & QUIET_ERROR_MODE == 0, "the caller did not start from the default error mode"
+        assert code not in (0, ENTRY_CHECK_EXIT), "the fake interpreter must be reached and must fail"
+        assert elapsed < 10
 
     @pytest.mark.parametrize("wrapper,_name", WRAPPERS)
     def test_entry_check_failure_never_writes_to_stdout(self, sandbox, wrapper, _name):

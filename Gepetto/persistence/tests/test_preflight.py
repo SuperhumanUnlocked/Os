@@ -14,6 +14,8 @@ every managed DB and aggregates the per-DB boot disposition. These tests pin the
   - resilience policy only as fallback  -> exit 3, NOTHING touched
   - a present panic marker              -> halts auto-recovery, exit 1, no reset
   - --dry-run                           -> mutates nothing
+  - a boot_gate=False DB (assessment)   -> NOT_BOOT_GATED line, no recovery or
+                                           migration, never in the exit code
   - preflight has no --reset-breaker    -> argparse rejects it (surface guard)
 
 The persistence suite stays EC-free: the registry spec uses ``baseline_path=None``
@@ -23,11 +25,19 @@ test_recovery.py via an injected fake callback and in EC's own tests.
 from __future__ import annotations
 
 import argparse
+import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from Gepetto.persistence.cli import cmd_preflight, main
+from Gepetto.persistence import state_root
+from Gepetto.persistence.cli import (
+    RELEASE_INVALID_MARKER,
+    RELEASE_OK_MARKER,
+    cmd_preflight,
+    main,
+)
 from Gepetto.persistence.db_registry import DbSpec
 from Gepetto.persistence.identity import stamp_identity
 from Gepetto.persistence.resilience_policy import load_resilience_policy
@@ -228,6 +238,148 @@ class TestPreflightDryRun:
         )
 
 
+# Not-boot-gated DB — observed, never recovered, never in the exit code
+
+
+def _with_assessment(specs: dict[str, DbSpec], tmp_path: Path) -> DbSpec:
+    """Add a ``boot_gate=False`` assessment spec (no file yet) to ``specs``."""
+    spec = DbSpec(
+        name="assessment", db_path=tmp_path / "assessment" / "assessment.db",
+        migrations_dir=specs["registry"].migrations_dir, seeds_dir=None,
+        db_role="assessment", schema_owner="E3", boot_gate=False,
+    )
+    specs["assessment"] = spec
+    return spec
+
+
+def _assessment_lines(out: str) -> list[str]:
+    return [line for line in out.splitlines() if line.startswith("assessment")]
+
+
+class TestPreflightNotBootGated:
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_a_missing_store_keeps_the_exit_and_is_not_created(
+        self, tmp_path, capsys, dry_run
+    ):
+        specs = _healthy(tmp_path)
+        spec = _with_assessment(specs, tmp_path)
+
+        assert cmd_preflight(_ns(dry_run=dry_run), specs) == 0
+        out = capsys.readouterr().out
+        lines = _assessment_lines(out)
+        assert len(lines) == 1
+        assert lines[0].startswith("assessment | NOT_BOOT_GATED | observed=")
+        assert "3 DB(s) checked, 1 observed | exit=0" in out
+        # No auto-create, no restore attempt, no panic marker, no snapshot dir.
+        assert not spec.db_path.parent.exists()
+
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_a_behind_store_keeps_the_exit_and_is_not_migrated(
+        self, tmp_path, capsys, dry_run
+    ):
+        specs = _healthy(tmp_path)
+        spec = _with_assessment(specs, tmp_path)
+        spec.db_path.parent.mkdir()
+        MigrationRunner(spec.db_path, spec.migrations_dir).migrate_up(target=1)
+        stamp_identity(spec.db_path, db_role="assessment", schema_owner="E3")
+
+        assert cmd_preflight(_ns(dry_run=dry_run), specs) == 0
+        out = capsys.readouterr().out
+        (line,) = _assessment_lines(out)
+        assert "NOT_BOOT_GATED" in line
+        assert "current=1 | expected=2" in line
+        assert MigrationRunner(spec.db_path, spec.migrations_dir).current_version() == 1
+        assert not _panic_path(spec).exists()
+        assert not (spec.db_path.parent / "snapshots").exists()
+
+    def test_a_gated_failure_still_decides_the_exit(self, tmp_path, capsys):
+        specs = _healthy(tmp_path)
+        _with_assessment(specs, tmp_path)
+        _corrupt(specs["access"])
+        assert cmd_preflight(_ns(), specs) == 1
+        assert "3 DB(s) checked, 1 observed | exit=1" in capsys.readouterr().out
+
+    def test_an_unreadable_store_is_observed_not_raised(self, tmp_path, capsys):
+        specs = _healthy(tmp_path)
+        spec = _with_assessment(specs, tmp_path)
+        specs["assessment"] = replace(
+            spec, migrations_dir=tmp_path / "no-migrations")
+        assert cmd_preflight(_ns(dry_run=True), specs) == 0
+        (line,) = _assessment_lines(capsys.readouterr().out)
+        assert line.startswith("assessment | NOT_BOOT_GATED | observed=ERROR")
+
+
+# Status labels and exits (BL-162 WO-1a-B, PM2 F1): status judges every role;
+# preflight stays exit-neutral for a boot_gate=False DB.
+
+
+def _assessment_at(tmp_path: Path, *, stamp: tuple[str, str] | None):
+    """Healthy gated DBs + a current assessment store, stamped as given (or not)."""
+    specs = _healthy(tmp_path)
+    spec = _with_assessment(specs, tmp_path)
+    spec.db_path.parent.mkdir()
+    MigrationRunner(spec.db_path, spec.migrations_dir).migrate_up()
+    if stamp is not None:
+        stamp_identity(spec.db_path, db_role=stamp[0], schema_owner=stamp[1])
+    return specs
+
+
+class TestStatusLabelsAndExits:
+    @pytest.mark.parametrize("all_dbs", [True, False])
+    def test_a_healthy_assessment_store_is_ok(self, tmp_path, capsys, all_dbs):
+        specs = _assessment_at(tmp_path, stamp=("assessment", "E3"))
+        argv = ["status"] if all_dbs else ["status", "--db", "assessment"]
+        assert main(argv, db_registry=specs) == 0
+        (line,) = _assessment_lines(capsys.readouterr().out)
+        assert line == "assessment | NOT_BOOT_GATED | observed=ok | current=2 | expected=2"
+
+    def test_unstamped_is_shown_as_such_and_does_not_fail(self, tmp_path, capsys):
+        specs = _assessment_at(tmp_path, stamp=None)
+        assert main(["status", "--db", "assessment"], db_registry=specs) == 0
+        (line,) = _assessment_lines(capsys.readouterr().out)
+        assert "observed=unstamped" in line
+
+    @pytest.mark.parametrize("all_dbs", [True, False])
+    def test_a_non_authoritative_store_is_a_fault(self, tmp_path, capsys, all_dbs):
+        """The PM2 F1 case: a divergent stamp once printed `observed=ok`."""
+        specs = _assessment_at(tmp_path, stamp=("registry", "EC"))
+        argv = ["status"] if all_dbs else ["status", "--db", "assessment"]
+        assert main(argv, db_registry=specs) == 1
+        (line,) = _assessment_lines(capsys.readouterr().out)
+        assert "observed=non_authoritative_db" in line
+        assert "observed=ok" not in line
+
+    def test_a_missing_store_fails_status(self, tmp_path, capsys):
+        specs = _healthy(tmp_path)
+        _with_assessment(specs, tmp_path)
+        assert main(["status", "--db", "assessment"], db_registry=specs) == 1
+        (line,) = _assessment_lines(capsys.readouterr().out)
+        assert line.startswith("assessment | NOT_BOOT_GATED | observed=missing_empty")
+
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_preflight_stays_exit_neutral_on_the_same_fault(
+        self, tmp_path, capsys, dry_run
+    ):
+        specs = _assessment_at(tmp_path, stamp=("registry", "EC"))
+        assert cmd_preflight(_ns(dry_run=dry_run), specs) == 0
+        (line,) = _assessment_lines(capsys.readouterr().out)
+        assert "NOT_BOOT_GATED | observed=non_authoritative_db" in line
+
+    def test_a_gated_unstamped_db_reads_unstamped_not_ok(self, tmp_path, capsys):
+        specs = _registry(tmp_path)
+        mig = specs["registry"].migrations_dir
+        MigrationRunner(specs["registry"].db_path, mig).migrate_up()
+        assert main(["status", "--db", "registry"], db_registry=specs) == 0
+        assert "registry | unstamped | current=2 | expected=2" in capsys.readouterr().out
+
+    def test_stamp_all_leaves_the_not_gated_store_alone(self, tmp_path, capsys):
+        specs = _healthy(tmp_path)
+        spec = _with_assessment(specs, tmp_path)
+        assert main(["stamp"], db_registry=specs) == 0
+        assert _assessment_lines(capsys.readouterr().out) == []
+        assert not spec.db_path.parent.exists()
+
+
 # Surface — the boot automaton must not expose --reset-breaker
 
 
@@ -243,3 +395,86 @@ class TestPreflightSurface:
         specs = _healthy(tmp_path)
         # Sanity: the flag preflight DOES expose parses cleanly.
         assert main(["preflight", "--dry-run"], db_registry=specs) == 0
+
+
+# R-3 (BL-162 AP-2) — an invalid release manifest stops the boot first
+
+
+def _code_root_with_manifest(tmp_path: Path, monkeypatch, text: str) -> Path:
+    """Point the executing-code root at a scratch release root."""
+    root = tmp_path / "release-root"
+    root.mkdir()
+    (root / "release.json").write_text(text, encoding="utf-8")
+    monkeypatch.setattr(state_root, "_code_root", lambda: root)
+    return root
+
+
+def _valid_manifest() -> str:
+    return json.dumps({
+        "schema_version": 1, "tag": "v-test", "commit": "c0ffee" + "0" * 34,
+        "source_digest": "sha256:" + "a" * 64,
+        "tree_digest": "sha256:" + "b" * 64,
+        "lock_digest": "sha256:" + "c" * 64,
+        "python": "3.12", "uv_version": "0.9", "materializer_version": "1",
+        "caddy": {"version": "2", "sha256": "d" * 64},
+        "venv_digest": "sha256:" + "e" * 64,
+        "rehearsal": False, "materialized_at": "2026-10-13T00:00:00Z",
+    })
+
+
+class TestReleaseStop:
+    def test_an_invalid_manifest_stops_preflight_before_any_db(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        specs = _registry(tmp_path)
+        _code_root_with_manifest(tmp_path, monkeypatch, "{broken")
+        for dry_run in (True, False):
+            assert cmd_preflight(_ns(dry_run=dry_run), specs) == 1
+        err = capsys.readouterr().err
+        assert err.startswith(RELEASE_INVALID_MARKER)
+        assert "R-3" in err
+        # Stopped first: no DB was classified, created or recovered.
+        assert not any(spec.db_path.exists() for spec in specs.values())
+
+    def test_a_valid_manifest_boots_on_and_names_the_release(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        specs = _healthy(tmp_path)
+        root = _code_root_with_manifest(tmp_path, monkeypatch, _valid_manifest())
+        assert cmd_preflight(_ns(dry_run=True), specs) == 0
+        out = capsys.readouterr().out
+        assert (
+            f"{RELEASE_OK_MARKER} tag=v-test | commit={'c0ffee' + '0' * 34} | rehearsal=False "
+            f"| root={root.resolve()}"
+        ) in out
+
+    @pytest.mark.parametrize(("state_inside", "expected"), [(False, "True"), (True, "False")])
+    def test_the_ok_line_carries_the_production_verdict(
+        self, tmp_path, monkeypatch, capsys, state_inside, expected
+    ):
+        # F162-29: the bootstrap labels its panes from this field across the
+        # process boundary, so it must be is_production_root(), not the flag.
+        root = _code_root_with_manifest(tmp_path, monkeypatch, _valid_manifest())
+        state = root / "state" if state_inside else tmp_path / "state"
+        monkeypatch.setattr(state_root, "resolve_state_root", lambda **_: state)
+        assert main(["release-identity"], db_registry={}) == 0
+        line = capsys.readouterr().out.strip()
+        assert line.endswith(f"| production={expected}")
+        assert state_root.is_production_root() is (expected == "True")
+
+    def test_release_identity_subcommand_exit_classes(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        # Dev: this checkout carries no manifest.
+        assert main(["release-identity"], db_registry={}) == 0
+        assert "release | DEV |" in capsys.readouterr().out
+
+        _code_root_with_manifest(tmp_path, monkeypatch, _valid_manifest())
+        assert main(["release-identity"], db_registry={}) == 0
+        assert capsys.readouterr().out.startswith(f"{RELEASE_OK_MARKER} tag=v-test |")
+
+        (tmp_path / "release-root" / "release.json").write_text(
+            "{}", encoding="utf-8"
+        )
+        assert main(["release-identity"], db_registry={}) == 1
+        assert capsys.readouterr().err.startswith(RELEASE_INVALID_MARKER)

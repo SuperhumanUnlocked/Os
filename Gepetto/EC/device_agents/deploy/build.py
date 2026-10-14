@@ -30,10 +30,20 @@ from .manifests import (
 
 # device_agents package root (deploy/ -> device_agents)
 _DA_ROOT = Path(__file__).resolve().parents[1]
-# device_agents -> EC -> Gepetto; var/ is gitignored, so a build never dirties
-# the worktree.
-_DIST_DIR = _DA_ROOT.parents[1] / "var" / "dist"
+# Default bundle destination: `dist_dir()` on the state root (BL-162), never
+# inside the checkout -- a sealed release root must not receive build output.
+# `_DIST_DIR` is an override seam only (tests point it at tmp); None resolves
+# the state root at call time. An explicit `--output` bypasses both.
+_DIST_DIR: Path | None = None
 _REPO_ROOT = _DA_ROOT.parents[2]
+
+
+def _dist_dir() -> Path:
+    if _DIST_DIR is not None:
+        return _DIST_DIR
+    from Gepetto.persistence.state_root import dist_dir
+
+    return dist_dir()
 
 RELEASE_MANIFEST_NAME = "release-manifest.json"
 PROFILE_MANIFEST_NAME = "profile-manifest.json"
@@ -61,7 +71,7 @@ def _default_bundle_version(today: datetime.date) -> str:
 
 def default_output_path(release_id: str) -> Path:
     """Bundle destination when --output is omitted."""
-    return _DIST_DIR / f"bundle-{release_id}.tar.gz"
+    return _dist_dir() / f"bundle-{release_id}.tar.gz"
 
 
 def source_provenance(runner=None, *, now: datetime.datetime | None = None) -> SourceProvenance | None:
@@ -173,7 +183,7 @@ def _tar_deterministic(staging: Path, output: Path) -> None:
 def default_profiles_output_path(client_id: str, profile_bundle_id: str) -> Path:
     """Profiles-bundle destination when --output is omitted. Content-addressed:
     the same profile set always lands on the same filename."""
-    return _DIST_DIR / f"profiles-{client_id}-{profile_bundle_id[:12]}.tar.gz"
+    return _dist_dir() / f"profiles-{client_id}-{profile_bundle_id[:12]}.tar.gz"
 
 
 def _copy_activation_tooling(staging: Path) -> None:

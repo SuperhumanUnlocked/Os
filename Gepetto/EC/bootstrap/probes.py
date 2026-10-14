@@ -132,6 +132,84 @@ def collect_persistence_dry_run(
     return PersistenceDryRun(exit_code=completed.returncode, report=report)
 
 
+# `persistence/cli.py` RELEASE_*_MARKER and `persistence/state_root.py`'s
+# manifest name, restated rather than imported: this package reaches
+# persistence only across a process boundary, and `tests/test_release_stop.py`
+# pins the spellings equal.
+RELEASE_OK_MARKER = "release | OK |"
+RELEASE_INVALID_MARKER = "release | INVALID |"
+RELEASE_MANIFEST_NAME = "release.json"
+
+
+def _code_root() -> Path:
+    """The directory holding the `Gepetto` package this module runs from."""
+    return Path(__file__).resolve().parents[3]
+
+
+def check_release_identity(
+    interpreter: str | None = None,
+    *,
+    timeout: float = 60.0,
+    root: Path | None = None,
+) -> str | None:
+    """R-3: `None` to boot on, else the operator-readable reason to stop.
+
+    Three outcomes, fail-closed (F162-24):
+
+      * no `release.json` beside the code (a filesystem check, no process):
+        a dev checkout -- boot on;
+      * a manifest, and `Gepetto.persistence release-identity` answers exit 0
+        WITH the OK line -- a proven identity, boot on;
+      * a manifest and anything else -- the INVALID line (the manifest's own
+        reason), a non-zero exit without it, an exit 0 without the OK line, a
+        timeout, a missing interpreter, any exception -- stop. A release root
+        never starts on an identity nobody proved.
+
+    The subprocess is the same process boundary as the dry-run above, so this
+    package takes no import edge on persistence. `root` is a test seam.
+    """
+    base = _code_root() if root is None else Path(root)
+    if not (base / RELEASE_MANIFEST_NAME).exists():
+        return None
+
+    argv = [
+        interpreter or sys.executable,
+        "-m",
+        "Gepetto.persistence",
+        "release-identity",
+    ]
+    try:
+        completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            creationflags=NO_WINDOW,
+        )
+    except subprocess.TimeoutExpired:
+        return f"release identity probe failed: no answer within {timeout:g} s"
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"release identity probe failed: {type(exc).__name__}: {exc}"
+
+    lines = [
+        line for line in (completed.stdout + completed.stderr).splitlines() if line.strip()
+    ]
+    if completed.returncode == 0 and any(
+        line.startswith(RELEASE_OK_MARKER) for line in lines
+    ):
+        return None
+    if completed.returncode == 1 and any(
+        line.startswith(RELEASE_INVALID_MARKER) for line in lines
+    ):
+        return "\n".join(lines)
+    tail = " | ".join(lines[-3:]) or "no output"
+    return (
+        f"release identity probe failed: exit {completed.returncode} without a "
+        f"definitive answer ({tail})"
+    )
+
+
 def prove_port_usable(
     port: int, host: str = "127.0.0.1", *, attempts: int = 3, timeout: float = 0.25
 ) -> PortUsabilityProof:

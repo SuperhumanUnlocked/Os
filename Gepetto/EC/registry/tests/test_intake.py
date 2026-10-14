@@ -46,6 +46,7 @@ from Gepetto.EC.registry.tests._reconcile_probe import (  # noqa: F401
     reconcile_hook,
 )
 from Gepetto.EC.registry.tests._reconcile_probe import make_authoritative
+from Gepetto.MK.governance.testing import scratch_governance_beside
 
 TS = "2026-09-06T00:00:00+00:00"
 
@@ -146,7 +147,7 @@ def _write(tmp_path, payload, name="profile.yaml") -> str:
 
 def _intake(db_path, source, *extra) -> int:
     return main([
-        "--db", str(db_path), "intake", str(source),
+        "--db", str(db_path), "--governance-db", str(scratch_governance_beside(db_path)), "intake", str(source),
         "--created-via", "assessment", *extra,
     ])
 
@@ -221,7 +222,7 @@ class TestAcceptPath:
     def test_created_via_comes_from_the_flag(self, db_path, tmp_path, marker):
         source = _write(tmp_path, _vllm_payload())
         assert main([
-            "--db", str(db_path), "intake", source, "--created-via", marker,
+            "--db", str(db_path), "--governance-db", str(scratch_governance_beside(db_path)), "intake", source, "--created-via", marker,
         ]) == 0
         with RegistryStore(db_path) as store:
             assert store.get_instance("vllm-intake").created_via == marker
@@ -231,7 +232,7 @@ class TestAcceptPath:
         defaulted into a row."""
         source = _write(tmp_path, _vllm_payload())
         with pytest.raises(SystemExit) as exc:
-            main(["--db", str(db_path), "intake", source])
+            main(["--db", str(db_path), "--governance-db", str(scratch_governance_beside(db_path)), "intake", source])
         assert exc.value.code == 2
 
     def test_stamped_columns_are_filled_by_the_command(self, db_path, tmp_path):
@@ -518,7 +519,7 @@ class TestATempRegistryNeverConverges:
 
     def test_add_instance_commits_and_contacts_nothing(self, db_path, deploy_seam):
         assert main([
-            "--db", str(db_path), "add-instance", "vllm-probe", "model/x", "vllm",
+            "--db", str(db_path), "--governance-db", str(scratch_governance_beside(db_path)), "add-instance", "vllm-probe", "model/x", "vllm",
             "--client-id", "internal_2", "--container-name", "vllm_probe",
             "--image", "img:1", "--port", "8299",
             "--tool-parser", "hermes", "--reasoning-parser", "qwen3",
@@ -533,7 +534,7 @@ class TestATempRegistryNeverConverges:
         bundle to the device during WO-1B."""
         assert _intake(db_path, _write(tmp_path, _vllm_payload())) == 0
         assert main([
-            "--db", str(db_path), "update-instance", "vllm-intake",
+            "--db", str(db_path), "--governance-db", str(scratch_governance_beside(db_path)), "update-instance", "vllm-intake",
             "--kv-cache-budget-default", "0.5",
         ]) == 0
         assert not deploy_seam.reached
@@ -569,7 +570,7 @@ class TestUpdateInstanceLaunchFlags:
     def test_dtype_round_trips(self, db_path, tmp_path):
         self._seed(db_path, tmp_path)
         assert main([
-            "--db", str(db_path), "update-instance", "vllm-intake",
+            "--db", str(db_path), "--governance-db", str(scratch_governance_beside(db_path)), "update-instance", "vllm-intake",
             "--dtype", "float16", "--no-reconcile",
         ]) == 0
         with RegistryStore(db_path) as store:
@@ -578,7 +579,7 @@ class TestUpdateInstanceLaunchFlags:
     def test_model_revision_round_trips(self, db_path, tmp_path):
         self._seed(db_path, tmp_path)
         assert main([
-            "--db", str(db_path), "update-instance", "vllm-intake",
+            "--db", str(db_path), "--governance-db", str(scratch_governance_beside(db_path)), "update-instance", "vllm-intake",
             "--model-revision", "16426c6eb87be9e27c14cc9fb318f9c7a5f8588c",
             "--no-reconcile",
         ]) == 0
@@ -589,7 +590,7 @@ class TestUpdateInstanceLaunchFlags:
     def test_both_in_one_patch(self, db_path, tmp_path):
         self._seed(db_path, tmp_path)
         assert main([
-            "--db", str(db_path), "update-instance", "vllm-intake",
+            "--db", str(db_path), "--governance-db", str(scratch_governance_beside(db_path)), "update-instance", "vllm-intake",
             "--dtype", "float16", "--model-revision", "abc123",
             "--no-reconcile",
         ]) == 0
@@ -740,7 +741,7 @@ class TestPlanIntakeIsStoreFree:
 # =====================================================================
 
 def _intake_update(db_path, source, *extra) -> int:
-    return main(["--db", str(db_path), "intake-update", str(source), *extra])
+    return main(["--db", str(db_path), "--governance-db", str(scratch_governance_beside(db_path)), "intake-update", str(source), *extra])
 
 
 def _row(db_path, profile_id="vllm-intake"):
@@ -921,7 +922,7 @@ class TestContainerNameCollision:
         source.write_text(json.dumps({"instances": [_instance_to_dict(first), _instance_to_dict(clash)]}),
                           encoding="utf-8")
         before = _fingerprint(db_path)
-        assert main(["--db", str(db_path), "import", "--source", str(source)]) == 1
+        assert main(["--db", str(db_path), "--governance-db", str(scratch_governance_beside(db_path)), "import", "--source", str(source)]) == 1
         assert _fingerprint(db_path) == before
         assert "CONTAINER_NAME_COLLISION" in capsys.readouterr().err
 

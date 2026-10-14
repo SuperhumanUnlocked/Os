@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ValidationError
 
-from .env_registry import CONFIG_FINGERPRINT_ENV, SOURCE_OVERRIDES
+from .env_registry import CONFIG_FINGERPRINT_ENV, INSTANCE_DIR_ENV, SOURCE_OVERRIDES
 from .errors import (
     ConfigIssue,
     ConfigSnapshotMismatchError,
@@ -47,8 +47,14 @@ REDACT_PATTERNS = ("secret", "token", "password", "key", "credential")
 
 MARKER_FILE = Path("config") / "runtime.json"
 ADMITTED_TOP_LEVEL_KEYS = frozenset(
-    {"paths", "services", "spark", "ollama", "ui", "_bundle_root"}
+    {"paths", "services", "spark", "ollama", "ui", "_bundle_root", "_instance_dir"}
 )
+LOCAL_CONFIG_FILE = "runtime.local.json"
+# The log store's role name under the state root -- the same name
+# `persistence.state_root.STORE_ROLES` gives it (`logs_dir()`). Restated here
+# because config sits below persistence and must not import it; a test pins
+# the two to the same answer.
+_LOG_ROLE = "log"
 
 
 def _read_env(name: str) -> str | None:
@@ -91,6 +97,42 @@ def resolve_bundle_root(start_path: Optional[Path] = None) -> Path:
         f"marker {MARKER_FILE} was not found while walking parent directories",
         path=str(start_path),
     )
+
+
+def instance_dir_override() -> Optional[Path]:
+    """``GEPETTO_INSTANCE_DIR`` validated (absolute only), or ``None`` when unset.
+
+    For a machine-local source whose in-bundle default is NOT ``config/``
+    (``client_topology.local.json`` lives beside MK governance): it follows a
+    named instance dir and otherwise keeps its own default.
+    """
+    env_value = _read_env(INSTANCE_DIR_ENV)
+    if env_value is None:
+        return None
+    if not Path(env_value).is_absolute():
+        raise ConfigSourceError(
+            INSTANCE_DIR_ENV,
+            "override must be an absolute path",
+            path="instance_dir",
+        )
+    return Path(env_value)
+
+
+def resolve_instance_dir(bundle_root: Optional[Path] = None) -> Path:
+    """The directory holding the machine-local sources.
+
+    ``GEPETTO_INSTANCE_DIR`` when set -- absolute only, the same rule as the
+    other absolute-only path overrides -- else ``<BundleRoot>/config``. Every
+    ``runtime.local.json`` read resolves here, as does a
+    ``client_topology.local.json`` that lives outside the bundle, so one
+    instance can be pointed at from any checkout or release.
+    """
+    override = instance_dir_override()
+    if override is not None:
+        return override
+    if bundle_root is None:
+        bundle_root = resolve_bundle_root()
+    return Path(bundle_root).resolve() / "config"
 
 
 # ---------------------------------------------------------------------------
@@ -188,12 +230,12 @@ def _assemble_config(
     config = _read_json_object(
         bundle_root / "config" / "runtime.json", "runtime.json", required=True
     )
-    local_path = bundle_root / "config" / "runtime.local.json"
+    instance_dir = resolve_instance_dir(bundle_root)
+    local_path = instance_dir / LOCAL_CONFIG_FILE
     if local_path.is_file():
-        config = _deep_merge(
-            config,
-            _read_json_object(local_path, "runtime.local.json", required=False),
-        )
+        local = _read_json_object(local_path, LOCAL_CONFIG_FILE, required=False)
+        config = _deep_merge(config, local)
+        _default_logs_dir_onto_data_dir(config, local)
     if apply_env:
         for env_var, override in SOURCE_OVERRIDES.items():
             env_value = _read_env(env_var)
@@ -217,10 +259,28 @@ def _assemble_config(
                 ) from None
             _set_nested(config, override.config_path, value)
     config["_bundle_root"] = str(bundle_root)
+    config["_instance_dir"] = str(instance_dir)
     if normalize_paths:
         config = _normalize_paths(config, bundle_root)
         config["_bundle_root"] = str(bundle_root)
     return config
+
+
+def _default_logs_dir_onto_data_dir(config: Dict, local: Mapping[str, Any]) -> None:
+    """Move the logs default onto the state root when the instance relocates it.
+
+    An instance that sets ``paths.data_dir`` and not ``paths.logs_dir`` gets
+    ``<data_dir>/log`` -- ``persistence.state_root.logs_dir()`` -- instead of the
+    committed in-bundle ``var/log``. An explicit ``paths.logs_dir`` in the
+    instance file wins; an instance that relocates nothing keeps ``var/log``.
+    """
+    local_paths = local.get("paths")
+    if not isinstance(local_paths, dict) or "logs_dir" in local_paths:
+        return
+    data_dir = local_paths.get("data_dir")
+    paths = config.get("paths")
+    if isinstance(data_dir, str) and data_dir and isinstance(paths, dict):
+        paths["logs_dir"] = data_dir.rstrip("/\\") + "/" + _LOG_ROLE
 
 
 _Model = TypeVar("_Model", bound=BaseModel)
@@ -243,19 +303,22 @@ def _hydrate_domain(name: str, model: type[_Model], value: object) -> _Model:
         raise ConfigValidationError(name, issues) from None
 
 
-def _fingerprint_payload(config: RuntimeConfig) -> dict[str, Any]:
+def _fingerprint_payload(config: RuntimeConfig, instance_dir: str) -> dict[str, Any]:
     return {
         "mainhost": config.mainhost.model_dump(mode="json"),
         "spark": config.runtime_target.model_dump(mode="json"),
         "ollama": config.ollama.model_dump(mode="json"),
         "ui": config.ui.model_dump(mode="json"),
         "bundle_root": str(config.bundle_root),
+        # Which instance's local sources were read: two processes that agree on
+        # every value but read different instance dirs are not one snapshot.
+        "instance_dir": instance_dir,
     }
 
 
-def _fingerprint(config: RuntimeConfig) -> str:
+def _fingerprint(config: RuntimeConfig, instance_dir: str) -> str:
     normalized = json.dumps(
-        _fingerprint_payload(config),
+        _fingerprint_payload(config, instance_dir),
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=True,
@@ -300,7 +363,12 @@ def _hydrate_config(config: Mapping[str, Any]) -> RuntimeConfig:
         bundle_root=Path(bundle_root),
         fingerprint="",
     )
-    fingerprint = _fingerprint(provisional)
+    # Assembled configs carry `_instance_dir`; a hand-built mapping that omits
+    # it read the default instance, `<BundleRoot>/config`.
+    instance_dir = config.get("_instance_dir")
+    if not isinstance(instance_dir, str) or not instance_dir:
+        instance_dir = str(Path(bundle_root) / "config")
+    fingerprint = _fingerprint(provisional, instance_dir)
     hydrated = RuntimeConfig(
         mainhost=mainhost,
         runtime_target=runtime_target,
@@ -384,11 +452,12 @@ def spark_endpoint_is_defaulted(bundle_root: Optional[Path] = None) -> bool:
         bundle_root = resolve_bundle_root()
     bundle_root = Path(bundle_root).resolve()
 
-    local_path = bundle_root / "config" / "runtime.local.json"
+    # The same instance file load_config merges -- never a second derivation.
+    local_path = resolve_instance_dir(bundle_root) / LOCAL_CONFIG_FILE
     if local_path.is_file():
         try:
             local = _read_json_object(
-                local_path, "runtime.local.json", required=False
+                local_path, LOCAL_CONFIG_FILE, required=False
             )
             spark = local.get("spark") or {}
             if spark.get("endpoint"):

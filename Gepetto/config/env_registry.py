@@ -8,6 +8,12 @@ from typing import Callable
 
 CONFIG_FINGERPRINT_ENV = "GEPETTO_CONFIG_FINGERPRINT"
 
+# The instance directory holding the machine-local sources (runtime.local.json,
+# client_topology.local.json) when they live outside the bundle. Not a config
+# value but a source LOCATION, like GEPETTO_ROOT; validated like GEPETTO_UI_ROOT
+# (absolute only) by `config.loader.resolve_instance_dir`, its only reader.
+INSTANCE_DIR_ENV = "GEPETTO_INSTANCE_DIR"
+
 
 class EnvReason(StrEnum):
     SOURCE_OVERRIDE = "SOURCE_OVERRIDE"
@@ -47,9 +53,13 @@ SOURCE_OVERRIDES: dict[str, SourceOverride] = {
 # file, so a new read -- or the same read copied into another module -- fails.
 DIRECT_ENV_REGISTRY: dict[tuple[str, str], EnvReason] = {
     ("Gepetto/config/loader.py", "GEPETTO_ROOT"): EnvReason.SOURCE_OVERRIDE,
+    ("Gepetto/config/loader.py", INSTANCE_DIR_ENV): EnvReason.SOURCE_OVERRIDE,
     ("Gepetto/config/loader.py", CONFIG_FINGERPRINT_ENV): EnvReason.SNAPSHOT_TRANSPORT,
     ("Gepetto/EC/bootstrap/campaign.py", "*"): EnvReason.SNAPSHOT_TRANSPORT,
     ("Gepetto/EC/bootstrap/spawn.py", "*"): EnvReason.PROCESS_BOUNDARY,
+    # BL-162 GM-3: the crash-log dir when config itself failed to load -- by
+    # definition no config can carry it.
+    ("Gepetto/EC/bootstrap/__main__.py", "LOCALAPPDATA"): EnvReason.HOST_INTEGRATION,
     ("Gepetto/M2/caller_gate.py", "GEPETTO_CADDY_HOST"): EnvReason.PROCESS_BOUNDARY,
     ("Gepetto/EC/router/config/loader.py", "ROUTER_*"): EnvReason.PROCESS_BOUNDARY,
     ("Gepetto/EC/file_service/bounds.py", "GEPETTO_FIND_MAX_SCANNED_ENTRIES"): EnvReason.PROCESS_BOUNDARY,

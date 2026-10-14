@@ -1,9 +1,9 @@
 # Config Layer — Fact Sheet
 
 **Component:** Gepetto.Config
-**Fact Sheet Version:** v1.4.0
-**Describes Code Version:** `c5764141`
-**Last Updated:** 2026-09-19
+**Fact Sheet Version:** v1.5.0
+**Describes Code Version:** BL-162 AP-1b/AP-2 (instance dir, state-root defaults, release-root gate)
+**Last Updated:** 2026-10-13
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -56,9 +56,11 @@ than the function.
 runtime.json (defaults) → runtime.local.json (overrides) → ENV (highest priority)
 ```
 
-1. `runtime.json` — committed defaults (safe for all machines)
-2. `runtime.local.json` — gitignored, machine-specific overrides
+1. `runtime.json` — committed defaults (safe for all machines), always `<BundleRoot>/config/runtime.json`
+2. `runtime.local.json` — gitignored, machine-specific overrides, read from the **instance dir**: `GEPETTO_INSTANCE_DIR` when set (absolute only), else `<BundleRoot>/config/` (dev lane). Both reads — the merge and the Spark-endpoint provisioning check — use `resolve_instance_dir()`, and the instance dir path is part of the config fingerprint.
 3. `GEPETTO_*` ENV variables — highest priority, set by the bootstrap campaign
+
+**Instance dir (BL-162 AP-1b).** A release root is sealed and carries no machine state, so the machine-local files live beside it: the production forwarder `D:\Gepetto_Prod\gepetto.cmd` sets `GEPETTO_INSTANCE_DIR=D:\Gepetto_Prod\instance`, where `runtime.local.json` and `client_topology.local.json` live (`MK/governance/topology_local.resolve_topology_path()` follows the same override; without it the topology stays beside MK governance). The variable places configuration only — it never grants production authority (that is the release manifest's, `persistence.state_root.is_production_root()`).
 
 Parse/object/path-assembly failures are `ConfigSourceError`; typed domain
 failures are `ConfigValidationError`; a child whose deterministic normalized
@@ -71,9 +73,9 @@ sanitized `ConfigValidationError` failures rather than silently ignored.
 
 | Key | Purpose | Default |
 |-----|---------|---------|
-| `paths.logs_dir` | Log directory | `var/log` |
+| `paths.logs_dir` | Log directory (bootstrap transition logs, campaign record, panes, lock) | `var/log`; **`<data_dir>/log` when `runtime.local.json` sets `paths.data_dir` and not `paths.logs_dir`** (BL-162) |
 | `paths.data_dir` | **Productive state root** — the one directory every live-state path derives from (see *State root* below) | `var/data` |
-| `paths.caddy_bin` | Caddy executable | `EC/caddy/caddy.exe` |
+| `paths.caddy_bin` | Caddy executable | `EC/caddy/runtime/caddy.exe` |
 | `paths.caddyfile` | Caddyfile path | `EC/caddy/Caddyfile` |
 | `paths.ui_root` | UI files directory | `EC/ui` |
 | `services.access.{host,port}` | S1 endpoint | `127.0.0.1:8100` |
@@ -103,7 +105,8 @@ sanitized `ConfigValidationError` failures rather than silently ignored.
 | `GEPETTO_WORKERBEE_PORT` | `services.workerbee.port` | int | |
 | `GEPETTO_SPARK_ENDPOINT` | `spark.endpoint` | str | |
 | `GEPETTO_UI_ROOT` | `paths.ui_root` | str | **Must be absolute** (`SourceOverride.absolute_only`) |
-| `GEPETTO_ROOT` | BundleRoot resolution | path | Bypass marker-file walk; must point at a dir containing `config/runtime.json` — this is the **BundleRoot** (`<repo>\Gepetto`), **not** the repository root. Pointing it at the repo root makes `load_config()` raise. |
+| `GEPETTO_ROOT` | BundleRoot resolution | path | Bypass marker-file walk; must point at a dir containing `config/runtime.json` — this is the **BundleRoot** (`<repo>\Gepetto`), **not** the repository root. Pointing it at the repo root makes `load_config()` raise. Selects config only; never production identity. |
+| `GEPETTO_INSTANCE_DIR` | instance dir of `runtime.local.json` / `client_topology.local.json` | path | **Must be absolute.** Set by the production forwarder; unset on dev lanes. Configuration placement only. |
 
 ---
 
@@ -118,10 +121,15 @@ source tree.
 | Derived by | Path |
 |---|---|
 | `resolve_state_root()` | `paths.data_dir`, absolute (lazy, memoized per process) |
+| `store_dir(role)` | `<root>/<role>` for `registry`, `governance`, `access`, `assessment`, `log`, `epoptis`, `dist`, `deploy-locks` (closed set; anything else raises) |
+| `DEFAULT_DB_REGISTRY[name].db_path` | `<root>/<role>/<role>.db` for `governance`, `access`, `assessment`; `registry_db_path()` for `registry` |
+| `logs_dir()` / `epoptis_dir()` / `dist_dir()` | `<root>/log`, `<root>/epoptis`, `<root>/dist` |
 | `registry_db_path()` | `<root>/registry/registry.db` |
 | `registry_backups_dir()` | `<root>/registry/backups` |
 | `registry_snapshots_dir()` | `<root>/registry/snapshots` |
 | `deployment_binding_path()` | `<root>/deployment_targets.yaml` |
+
+Productive: `D:\Gepetto_State\<role>`. Dev lane (`data_dir` unset): `<BundleRoot>/var/data/<role>` — the same sub-layout, created by `setup.ps1`.
 
 Config is read on **first use, never at import**: `store.py` and
 `db_registry.py` import `state_root` at module scope, so the import must stay
@@ -130,35 +138,25 @@ in production calls it, because the state root does not move while a process
 runs. Resolution failure is not defaultable — the only fallback would be the
 code-relative location the module exists to remove.
 
-### `is_external_state_root()` — the fail-closed gate
+### The production gate is the release root, not the state root
 
-`is_external_state_root(*, bundle_root=None) -> bool` answers **True iff the
-resolved root lies outside every worktree of this repository**. It is what
-remote-mutating operations gate on: `EC/profiles` refuses to deploy to a real
-device from a root inside a checkout (leg class `ROOT_NOT_EXTERNAL`, degrading
-to exit 2), because there an operator's `git clean` or branch switch is a
-data-loss event and a dev lane's test rows would reach production hardware.
+Where the state lives no longer decides whether a host may mutate a device.
+Since BL-162 AP-2 that answer is `persistence.state_root.is_production_root()`:
+a valid, non-rehearsal `release.json` beside the **executing code**, no `.git`
+entry at or above that root, and `paths.data_dir` outside it. Filesystem only —
+no git subprocess, no environment variable, no config key takes part; every
+uncertainty answers "not production". Remote-mutating operations refuse
+otherwise with `NOT_PRODUCTION_ROOT` (a degrading leg class, exit 2;
+`--allow-dev-root` bypasses it deliberately at the caller).
 
-The predicate is deliberately conservative — **every uncertainty answers
-`False`** (not external, therefore refuse):
-
-- repository identity is compared by `git rev-parse --git-common-dir`, not by
-  toplevel, so a *linked worktree of this same repo* is correctly judged
-  internal;
-- a root that does not exist yet is judged by its nearest existing ancestor —
-  the directory a first write would create it under is the honest subject of
-  the question, and answering `True` for an absent path would let the gate open
-  on a typo;
-- a root outside version control entirely is the productive case → `True`.
-
-| `paths.data_dir` | Resolves to | `is_external_state_root()` | Remote mutation |
+| Running from | `paths.data_dir` | `is_production_root()` | Remote mutation |
 |---|---|---|---|
-| unset (runtime.json default `var/data`) | `<BundleRoot>/var/data`, inside the checkout | `False` | refused (`--allow-dev-root` overrides, explicitly) |
-| relative, e.g. `var/data-alt` | under BundleRoot, still inside the checkout | `False` | refused |
-| absolute inside another worktree of this repo | that worktree | `False` | refused |
-| **absolute outside every worktree**, e.g. `D:/Gepetto_State` | as given | **`True`** | permitted |
+| a dev checkout or worktree (any `.git` at or above) | anything | `False` | refused (`--allow-dev-root` overrides, explicitly) |
+| a rehearsal release (`"rehearsal": true`) | anything | `False` | refused |
+| a sealed release `D:\Gepetto_Prod\releases\<tag>` | inside the release | `False` | refused |
+| **a sealed release** | **absolute outside it**, e.g. `D:/Gepetto_State` | **`True`** | permitted |
 
-Set it in `runtime.local.json` (gitignored) — never in `runtime.json`, which is
+Set it in `runtime.local.json` (gitignored; productive: `D:\Gepetto_Prod\instance\runtime.local.json`) — never in `runtime.json`, which is
 committed and shared by every machine. `runtime.local.template.json` carries the
 key **disabled** as `paths._data_dir`: the merge skips `_`-prefixed keys at
 every level, so `setup.ps1`'s copy-if-absent cannot silently hand a fresh
@@ -202,8 +200,9 @@ independent child hydration must agree with that fingerprint before use.
 
 ## Gotchas
 
-- **`runtime.local.json` gitignored** — must be created per machine from `runtime.local.template.json`.
-- **`paths.data_dir` is a gate, not just a location** — leaving it unset keeps live state inside the checkout, which makes `is_external_state_root()` `False` and every profile reconcile refuse the device. A productive host must point it at an absolute path outside every worktree.
+- **`runtime.local.json` gitignored** — must be created per machine from `runtime.local.template.json` (productive: in `D:\Gepetto_Prod\instance\`, never inside a release).
+- **`paths.data_dir` places state; it does not grant production** — a productive host points it at an absolute path outside the release root (`D:/Gepetto_State`), but the device gate is the release manifest beside the code (`is_production_root()`). A dev lane with an external `data_dir` is still not production.
+- **`logs_dir` follows `data_dir`** — an instance that sets `data_dir` and not `logs_dir` logs to `<data_dir>/log`. When config itself cannot load, the bootstrap writes its crash log and lock under `%LOCALAPPDATA%\Gepetto\log` (never into the checkout or a sealed release).
 - **Safe default `127.0.0.1`** — without Spark connectivity, services run in degraded mode.
 - **ENV wins** — the bootstrap campaign exports ENV from config; ENV overrides everything.
 - **`GEPETTO_UI_ROOT` must be absolute** — relative path raises `ValueError` at load time.
@@ -240,6 +239,6 @@ Gepetto/config/
 ## Test
 
 ```powershell
-cd D:\Gepetto_Os
-uv run --locked python -m pytest Gepetto\config\tests -v
+cd <lane root>
+.\.venv\Scripts\python.exe -m pytest Gepetto\config\tests -v
 ```

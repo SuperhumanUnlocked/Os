@@ -56,7 +56,9 @@ OWNER_BOUNDARY_SHAPE: dict[str, tuple[int, bool]] = {
     # merged into `dev.shell_python_identity`. 27 -> 39 at BL-147 AP-3: the drill
     # surface split into eight Families and the engine surface into five
     # (+11), `cross.world_lock_parity` joined (+1); `complete` untouched.
-    "E3": (40, False),
+    # 40 -> 41 at BL-162 AP-3: `dev.release_tooling` (tools/release/**) joined
+    # the blocking set; `complete` untouched.
+    "E3": (41, False),
 }
 
 

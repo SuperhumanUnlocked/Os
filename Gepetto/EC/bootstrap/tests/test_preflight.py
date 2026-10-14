@@ -35,7 +35,7 @@ GOOD_ENV = EnvironmentObservation(
     repo_root=r"D:\repo",
     bundle_root=r"D:\repo\Gepetto",
 )
-DRY_RUN_OK = PersistenceDryRun(exit_code=0, report=("DRY-RUN | 3 DB(s) checked | exit=0",))
+DRY_RUN_OK = PersistenceDryRun(exit_code=0, report=("DRY-RUN | 3 DB(s) checked, 1 observed | exit=0",))
 
 
 def preflight(**overrides):

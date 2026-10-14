@@ -7,7 +7,9 @@ tree. `test_both_former_derivations_agree` is the one that would have failed.
 """
 from __future__ import annotations
 
+import ast
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -18,15 +20,30 @@ from Gepetto.persistence import state_root as sr
 
 
 @pytest.fixture(autouse=True)
-def _clean_cache():
+def _clean_cache(tmp_path):
     """The resolver memoizes per process; every test starts and leaves empty.
 
     Teardown matters as much as setup: a test that resolved a scratch bundle
     must not leave that answer visible to the next test in the session.
+
+    The *ambient* answer (no ``bundle_root``) is pre-seeded with a tmp
+    directory, so no test here resolves the operator's real config: on a
+    productive host that is a live state root, and a proof about path
+    derivation must not depend on -- or point at -- it.
     """
     sr.reset_state_root_cache()
+    _set_ambient(tmp_path / "ambient-state")
     yield
     sr.reset_state_root_cache()
+
+
+def _set_ambient(root: Path) -> None:
+    """Make ``root`` what an ambient ``resolve_state_root()`` returns."""
+    sr._CACHE[None] = root
+
+
+# The bundle's setup script (BL-162 AP-3 WO-3-C2): its dev layout is pinned below.
+_SETUP = Path(__file__).resolve().parents[2] / "setup.ps1"
 
 
 def _scratch_bundle(tmp_path: Path, data_dir: str) -> Path:
@@ -139,6 +156,72 @@ class TestDerivedLayout:
         assert sr.registry_backups_dir(**kw) == root / "registry" / "backups"
         assert sr.registry_snapshots_dir(**kw) == root / "registry" / "snapshots"
         assert sr.deployment_binding_path(**kw) == root / "deployment_targets.yaml"
+        assert sr.logs_dir(**kw) == root / "log"
+        assert sr.epoptis_dir(**kw) == root / "epoptis"
+        assert sr.dist_dir(**kw) == root / "dist"
+
+    def test_setup_creates_exactly_the_store_roles_for_dev(self):
+        """BL-162 AP-3 WO-3-C2: setup.ps1's dev layout is this module's role set."""
+        text = _SETUP.read_text(encoding="utf-8")
+        declared = re.search(r"^\$DevStoreRoles = @\(([^)]*)\)", text, re.MULTILINE)
+        assert declared, "setup.ps1 declares no $DevStoreRoles"
+        assert set(re.findall(r"'([^']+)'", declared.group(1))) == set(sr.STORE_ROLES)
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="setup.ps1 is a Windows script")
+    def test_setup_config_only_creates_the_dev_layout_idempotently(self, tmp_path):
+        """Run in a sandbox bundle, twice: every `var/data/<role>` exists after
+        the first run and the second run is a no-op that still succeeds.
+        `-ConfigOnly` skips every prerequisite and sync step; a placeholder
+        Caddy binary keeps step 13 from offering a winget install."""
+        bundle = tmp_path / "sandbox" / "Gepetto"
+        (bundle / "config").mkdir(parents=True)
+        (bundle / "setup.ps1").write_bytes(_SETUP.read_bytes())
+        (bundle / "config" / "runtime.json").write_bytes(
+            (_SETUP.parent / "config" / "runtime.json").read_bytes())
+        (bundle / "EC" / "caddy" / "runtime").mkdir(parents=True)
+        (bundle / "EC" / "caddy" / "runtime" / "caddy.exe").write_bytes(b"placeholder")
+        (bundle / "EC" / "caddy" / "Caddyfile").write_text("# placeholder\n", encoding="utf-8")
+        for _ in range(2):
+            result = subprocess.run(
+                ["pwsh", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                 "-File", str(bundle / "setup.ps1"), "-ConfigOnly"],
+                capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            # 1 = warnings only (the sandbox has no config templates).
+            assert result.returncode in (0, 1), result.stdout + result.stderr
+            assert "var/data/<role>/ exist" in result.stdout
+            for role in sr.STORE_ROLES:
+                assert (bundle / "var" / "data" / role).is_dir(), role
+        assert sorted(p.name for p in (bundle / "var" / "data").iterdir()) == sorted(sr.STORE_ROLES)
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["sandbox"]
+
+    @pytest.mark.parametrize("role", sorted(sr.STORE_ROLES))
+    def test_a_store_dir_in_dev_lands_under_the_bundle_var_data(self, tmp_path, role):
+        """`data_dir` left at the committed default: `<bundle>/var/data/<role>`."""
+        bundle = _scratch_bundle(tmp_path, "var/data")
+        assert sr.store_dir(role, bundle_root=bundle) == bundle / "var" / "data" / role
+
+    @pytest.mark.parametrize("role", sorted(sr.STORE_ROLES))
+    def test_a_store_dir_follows_a_configured_data_dir(self, tmp_path, role):
+        external = tmp_path / "productive" / "state"
+        bundle = _scratch_bundle(tmp_path, external.as_posix())
+        assert sr.store_dir(role, bundle_root=bundle) == external / role
+        assert not (external / role).exists()       # a join, never a mkdir
+
+    def test_the_role_set_is_closed(self, tmp_path):
+        assert sr.STORE_ROLES == {
+            "registry", "governance", "access", "assessment",
+            "log", "epoptis", "dist", "deploy-locks",
+        }
+        bundle = _scratch_bundle(tmp_path, "var/data")
+        with pytest.raises(ValueError, match="unknown store role"):
+            sr.store_dir("registy", bundle_root=bundle)
+
+    def test_the_registry_dir_is_its_store_dir(self, tmp_path):
+        bundle = _scratch_bundle(tmp_path, "var/data")
+        assert sr.registry_dir(bundle_root=bundle) == sr.store_dir(
+            "registry", bundle_root=bundle)
 
     def test_the_backups_and_snapshots_sit_beside_the_database(self, tmp_path):
         """The property `tooling` and `snapshot_producer` rely on: both derive
@@ -212,25 +295,110 @@ class TestSingleDerivation:
             assert member is not None
             assert repo_root in member.parents
 
-    def test_the_other_specs_are_untouched(self):
-        """Fence: governance and access keep their code-relative live state."""
-        from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY
-
-        assert DEFAULT_DB_REGISTRY["governance"].db_path.name == "governance.db"
-        assert DEFAULT_DB_REGISTRY["access"].db_path.name == "access.db"
-        for name in ("governance", "access"):
-            assert "var" not in DEFAULT_DB_REGISTRY[name].db_path.parts
-
     def test_the_registry_mapping_still_behaves_like_the_dict_it_replaced(self):
         from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY as reg
 
-        assert sorted(reg) == ["access", "governance", "registry"]
-        assert len(reg) == 3
+        assert sorted(reg) == ["access", "assessment", "governance", "registry"]
+        assert len(reg) == 4
         assert "registry" in reg and "nope" not in reg
-        assert reg["registry"] is reg["registry"]      # cached, so replace() is stable
+        for name in reg:                               # cached, so replace() is stable
+            assert reg[name] is reg[name]
         assert {name for name, _ in reg.items()} == set(reg)
         with pytest.raises(KeyError):
             reg["nope"]
+
+
+_STATE_ROOT_DBS = ("registry", "governance", "access", "assessment")
+
+
+class TestEveryDbOnTheStateRoot:
+    """BL-162 WO-1a-A: every managed DB path is `store_dir(role)/<role>.db`."""
+
+    @pytest.mark.parametrize("name", _STATE_ROOT_DBS)
+    def test_dev_default_puts_the_db_under_bundle_var_data(self, tmp_path, name):
+        from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY
+
+        bundle = _scratch_bundle(tmp_path, "var/data")
+        _set_ambient(sr.resolve_state_root(bundle_root=bundle))
+        expected = bundle / "var" / "data" / name / f"{name}.db"
+        assert DEFAULT_DB_REGISTRY[name].db_path == expected
+        assert not expected.parent.exists()            # resolving creates nothing
+
+    @pytest.mark.parametrize("name", _STATE_ROOT_DBS)
+    def test_a_configured_data_dir_moves_the_db(self, tmp_path, name):
+        from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY
+
+        external = tmp_path / "productive" / "state"
+        bundle = _scratch_bundle(tmp_path, external.as_posix())
+        _set_ambient(sr.resolve_state_root(bundle_root=bundle))
+        assert DEFAULT_DB_REGISTRY[name].db_path == external / name / f"{name}.db"
+        assert DEFAULT_DB_REGISTRY[name].db_path.parent == sr.store_dir(name)
+
+    @pytest.mark.parametrize("name", _STATE_ROOT_DBS)
+    def test_the_spec_follows_a_moved_root(self, tmp_path, name):
+        """Evaluated on access: a reset that moves the root is followed, not
+        frozen at the first answer."""
+        from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY
+
+        first = DEFAULT_DB_REGISTRY[name].db_path
+        sr.reset_state_root_cache()
+        _set_ambient(tmp_path / "moved")
+        assert DEFAULT_DB_REGISTRY[name].db_path == tmp_path / "moved" / name / f"{name}.db"
+        assert DEFAULT_DB_REGISTRY[name].db_path != first
+
+    @pytest.mark.parametrize("name", _STATE_ROOT_DBS)
+    def test_code_relative_members_stay_in_the_checkout(self, name):
+        from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY
+
+        spec = DEFAULT_DB_REGISTRY[name]
+        repo_root = Path(__file__).resolve().parents[3]
+        members = [spec.migrations_dir, spec.seeds_dir, spec.manifest_path,
+                   spec.baseline_path]
+        for member in (m for m in members if m is not None):
+            assert repo_root in member.parents
+        assert repo_root not in spec.db_path.parents
+
+    def test_assessment_is_registered_but_never_a_boot_gate(self):
+        from Gepetto.persistence.db_registry import (
+            DEFAULT_DB_REGISTRY,
+            expected_version,
+        )
+
+        spec = DEFAULT_DB_REGISTRY["assessment"]
+        repo_root = Path(__file__).resolve().parents[3]
+        assert spec.boot_gate is False
+        assert (spec.db_role, spec.schema_owner) == ("assessment", "E3")
+        assert spec.migrations_dir == repo_root / "Gepetto" / "E3" / "assessment" / "migrations"
+        assert (spec.seeds_dir, spec.manifest_path, spec.baseline_path) == (None, None, None)
+        assert expected_version(spec) >= 7
+        for name in ("registry", "governance", "access"):
+            assert DEFAULT_DB_REGISTRY[name].boot_gate is True
+
+    @pytest.mark.parametrize("name", ["access", "assessment"])
+    def test_the_auto_snapshot_lands_beside_the_relocated_db(self, tmp_path, name):
+        """The snapshot directory is path-derived (`db_path.parent/snapshots`),
+        so relocating the DB relocates its restore points with it -- reached
+        through the registry's own hook, assessment included."""
+        from Gepetto.persistence.db_registry import (
+            DEFAULT_DB_REGISTRY,
+            make_auto_snapshot_hook,
+        )
+        from Gepetto.persistence.identity import stamp_identity
+        from Gepetto.persistence.runner import MigrationRunner
+
+        root = tmp_path / "relocated-state"
+        _set_ambient(root)
+        spec = DEFAULT_DB_REGISTRY[name]
+        spec.db_path.parent.mkdir(parents=True)
+        MigrationRunner(spec.db_path, spec.migrations_dir).migrate_up()
+        stamp_identity(spec.db_path, db_role=spec.db_role,
+                       schema_owner=spec.schema_owner)
+
+        make_auto_snapshot_hook(name, spec.db_path)("test_write")
+
+        snapshots = sorted((root / name / "snapshots").glob("*.snapshot.db"))
+        assert len(snapshots) == 1
+        assert snapshots[0].name.startswith(f"{name}.")
 
 
 class TestImportDiscipline:
@@ -240,7 +408,18 @@ class TestImportDiscipline:
 
     @pytest.mark.parametrize(
         "module",
-        ["Gepetto.persistence.db_registry", "Gepetto.EC.registry.store"],
+        [
+            "Gepetto.persistence.db_registry",
+            "Gepetto.EC.registry.store",
+            # BL-162 WO-1a-B: imported by the persistence semantic checks; its
+            # governance DbSpec is resolved at call time, not at import.
+            "Gepetto.MK.governance.reconstruction_oracle",
+            # BL-162 WO-1-R: the instance dir is resolved when the topology is
+            # loaded; importing the module (oracle's own import) reads nothing.
+            # Joined from parts so the consumer-map generator does not read the
+            # literal as an import edge of this test.
+            ".".join(("Gepetto", "MK", "governance", "topology_local")),
+        ],
     )
     def test_importing_the_module_does_not_import_config(self, module):
         # A subprocess, because the config loader is certainly already imported
@@ -261,63 +440,371 @@ class TestImportDiscipline:
         )
 
 
-class TestExternality:
-    """The fail-closed predicate WO-3-B2 gates remote mutation on.
+def _digest(char: str) -> str:
+    return "sha256:" + char * 64
 
-    Conservative in one direction only: every uncertainty answers False, so a
-    misresolved root refuses the operation rather than writing into a checkout
-    where `git clean` or a branch switch would destroy it.
+
+_COMMIT = "4942fdf6" + "0" * 32
+
+
+def _manifest_doc(**overrides) -> dict:
+    """A structurally valid manifest v1 (concept v1.3 §3.2), not a rehearsal."""
+    doc = {
+        "schema_version": 1,
+        "tag": "v2026.10.13",
+        "commit": _COMMIT,
+        "source_digest": _digest("a"),
+        "tree_digest": _digest("b"),
+        "lock_digest": _digest("c"),
+        "python": "3.12.7",
+        "uv_version": "0.9.0",
+        "materializer_version": "1",
+        "caddy": {"version": "2.8.4", "sha256": "d" * 64},
+        "venv_digest": _digest("e"),
+        "rehearsal": False,
+        "materialized_at": "2026-10-13T00:00:00Z",
+    }
+    doc.update(overrides)
+    return doc
+
+
+def _release_root(base: Path, doc: object = None, *, raw: str | None = None) -> Path:
+    """A scratch release root: ``base/release.json`` and nothing else.
+
+    Asserts its own precondition: every "production" answer below depends on
+    no ``.git`` sitting above the pytest temp dir, and a basetemp moved under a
+    checkout must fail here by name rather than as a wrong verdict.
+    """
+    base.mkdir(parents=True, exist_ok=True)
+    assert not sr._inside_vcs_tree(base.resolve()), f"basetemp under a VCS tree: {base}"
+    text = raw if raw is not None else json.dumps(_manifest_doc() if doc is None else doc)
+    (base / "release.json").write_text(text, encoding="utf-8")
+    return base
+
+
+class TestReleaseIdentity:
+    """`release_identity()`: a manifest beside the code, read as v1 or refused."""
+
+    def test_a_valid_manifest_is_the_identity(self, tmp_path):
+        root = _release_root(tmp_path / "rel")
+        ident = sr.release_identity(root=root)
+        assert ident == sr.ReleaseIdentity(
+            root=root.resolve(), tag="v2026.10.13", commit=_COMMIT,
+            source_digest=_digest("a"), tree_digest=_digest("b"),
+            lock_digest=_digest("c"), rehearsal=False,
+        )
+
+    def test_no_manifest_is_a_dev_checkout(self, tmp_path):
+        (tmp_path / "rel").mkdir()
+        assert sr.release_identity(root=tmp_path / "rel") is None
+
+    def test_invalid_json_raises(self, tmp_path):
+        root = _release_root(tmp_path / "rel", raw="{not json")
+        with pytest.raises(sr.ReleaseManifestError, match="not valid JSON"):
+            sr.release_identity(root=root)
+
+    def test_a_json_value_that_is_not_an_object_raises(self, tmp_path):
+        root = _release_root(tmp_path / "rel", raw="[]")
+        with pytest.raises(sr.ReleaseManifestError, match="not a JSON object"):
+            sr.release_identity(root=root)
+
+    def test_a_missing_key_raises_and_names_it(self, tmp_path):
+        doc = _manifest_doc()
+        del doc["lock_digest"]
+        root = _release_root(tmp_path / "rel", doc)
+        with pytest.raises(sr.ReleaseManifestError, match="lock_digest"):
+            sr.release_identity(root=root)
+
+    def test_an_extra_key_is_a_schema_mismatch(self, tmp_path):
+        """v1 is a closed key set; a new key comes with a new schema_version."""
+        root = _release_root(tmp_path / "rel", _manifest_doc(channel="beta"))
+        with pytest.raises(sr.ReleaseManifestError, match="unknown keys .*channel"):
+            sr.release_identity(root=root)
+
+    @pytest.mark.parametrize("version", [2, "1", True, None])
+    def test_any_schema_version_but_integer_one_raises(self, tmp_path, version):
+        root = _release_root(tmp_path / "rel", _manifest_doc(schema_version=version))
+        with pytest.raises(sr.ReleaseManifestError, match="schema_version"):
+            sr.release_identity(root=root)
+
+    @pytest.mark.parametrize("value", ["", "   ", 7, None])
+    def test_an_empty_identity_field_raises(self, tmp_path, value):
+        root = _release_root(tmp_path / "rel", _manifest_doc(commit=value))
+        with pytest.raises(sr.ReleaseManifestError, match="commit"):
+            sr.release_identity(root=root)
+
+    def test_an_unreadable_manifest_raises(self, tmp_path):
+        """A directory named release.json exists and cannot be read: a damaged
+        release, never the dev answer."""
+        (tmp_path / "rel" / "release.json").mkdir(parents=True)
+        with pytest.raises(sr.ReleaseManifestError, match="unreadable"):
+            sr.release_identity(root=tmp_path / "rel")
+
+    def test_the_default_root_is_the_executing_code(self):
+        """Anchored on this package's own location: `<root>/Gepetto/persistence`."""
+        assert sr._code_root() == Path(sr.__file__).resolve().parents[2]
+
+
+class TestManifestStructure:
+    """F162-26: manifest v1 is validated in full; one rule per case."""
+
+    @pytest.mark.parametrize("key", ["tag", "commit", "python", "uv_version",
+                                     "materializer_version"])
+    @pytest.mark.parametrize("value", ["", "  ", 1, None, ["x"]])
+    def test_every_text_field_is_a_non_empty_string(self, tmp_path, key, value):
+        root = _release_root(tmp_path / "rel", _manifest_doc(**{key: value}))
+        with pytest.raises(sr.ReleaseManifestError, match=key):
+            sr.release_identity(root=root)
+
+    @pytest.mark.parametrize("key", ["source_digest", "tree_digest", "lock_digest",
+                                     "venv_digest"])
+    @pytest.mark.parametrize("value", [
+        "sha256:aa",                      # too short
+        "sha256:" + "A" * 64,             # upper-case hex
+        "sha512:" + "a" * 64,             # wrong algorithm
+        "a" * 64,                         # no prefix
+        "sha256:" + "a" * 64 + "\n",      # trailing newline
+        None,
+    ])
+    def test_every_digest_is_sha256_lowercase_hex(self, tmp_path, key, value):
+        root = _release_root(tmp_path / "rel", _manifest_doc(**{key: value}))
+        with pytest.raises(sr.ReleaseManifestError, match=key):
+            sr.release_identity(root=root)
+
+    @pytest.mark.parametrize("value", [
+        "4942fdf6",                       # abbreviated sha
+        "4942FDF6" + "0" * 32,            # upper-case hex
+        _COMMIT + "0",                    # 41 chars
+        "g" * 40,                         # not hex
+        _COMMIT + "\n",                   # trailing newline
+        "v2026.10.13",                    # a tag name, not a commit
+    ])
+    def test_commit_is_the_full_40_hex_sha(self, tmp_path, value):
+        """PL (WO-3-B1): the materializer writes the tag's full commit sha."""
+        root = _release_root(tmp_path / "rel", _manifest_doc(commit=value))
+        with pytest.raises(sr.ReleaseManifestError, match="commit must be 40 lowercase hex"):
+            sr.release_identity(root=root)
+
+    @pytest.mark.parametrize("value", [None, 0, 1, "false", "true"])
+    def test_rehearsal_is_a_boolean(self, tmp_path, value):
+        root = _release_root(tmp_path / "rel", _manifest_doc(rehearsal=value))
+        with pytest.raises(sr.ReleaseManifestError, match="rehearsal"):
+            sr.release_identity(root=root)
+
+    @pytest.mark.parametrize("caddy", [
+        None,
+        "2.8.4",
+        {"version": "2.8.4"},
+        {"version": "2.8.4", "sha256": "d" * 64, "url": "x"},
+        {"version": "", "sha256": "d" * 64},
+        {"version": 2, "sha256": "d" * 64},
+        {"version": "2.8.4", "sha256": "d" * 63},
+        {"version": "2.8.4", "sha256": "sha256:" + "d" * 64},
+        {"version": "2.8.4", "sha256": "D" * 64},
+    ])
+    def test_caddy_is_a_version_and_a_64_hex_sha256(self, tmp_path, caddy):
+        root = _release_root(tmp_path / "rel", _manifest_doc(caddy=caddy))
+        with pytest.raises(sr.ReleaseManifestError, match="caddy"):
+            sr.release_identity(root=root)
+
+    @pytest.mark.parametrize("value", ["", "yesterday", "2026-13-01T00:00:00Z", 1760000000, None])
+    def test_materialized_at_is_iso_8601(self, tmp_path, value):
+        root = _release_root(tmp_path / "rel", _manifest_doc(materialized_at=value))
+        with pytest.raises(sr.ReleaseManifestError, match="materialized_at"):
+            sr.release_identity(root=root)
+
+    @pytest.mark.parametrize("value", [
+        "2026-10-13T00:00:00Z", "2026-10-13T00:00:00+02:00", "2026-10-13T00:00:00.123456Z",
+    ])
+    def test_iso_8601_timestamps_are_accepted(self, tmp_path, value):
+        root = _release_root(tmp_path / "rel", _manifest_doc(materialized_at=value))
+        assert sr.release_identity(root=root) is not None
+
+    def test_a_rehearsal_identity_is_readable(self, tmp_path):
+        root = _release_root(tmp_path / "rel", _manifest_doc(rehearsal=True))
+        assert sr.release_identity(root=root).rehearsal is True
+
+
+class TestDevCheckoutAuthority:
+    """F162-25: "may this root write into its source tree?" -- its own question,
+    answered yes only for a provable development checkout."""
+
+    def test_a_plain_git_checkout_may_write(self, tmp_path):
+        (tmp_path / "wt" / ".git").mkdir(parents=True)
+        assert sr.dev_checkout_refusal(root=tmp_path / "wt") is None
+
+    def test_a_git_less_root_refuses_and_names_it(self, tmp_path):
+        (tmp_path / "plain").mkdir()
+        reason = sr.dev_checkout_refusal(root=tmp_path / "plain")
+        assert reason is not None
+        assert str((tmp_path / "plain").resolve()) in reason
+        assert "no .git" in reason
+
+    @pytest.mark.parametrize("text", [None, "{", ""])
+    def test_any_manifest_beside_a_git_checkout_refuses(self, tmp_path, text):
+        """Valid, damaged or empty -- a manifest marks a release root."""
+        root = tmp_path / "wt"
+        (root / ".git").mkdir(parents=True)
+        body = json.dumps(_manifest_doc()) if text is None else text
+        (root / "release.json").write_text(body, encoding="utf-8")
+        reason = sr.dev_checkout_refusal(root=root)
+        assert reason is not None and "release.json" in reason
+
+    def test_this_checkout_is_a_dev_checkout(self):
+        """The default root: the Lane checkout the suite runs from."""
+        assert sr.dev_checkout_refusal() is None
+
+
+class TestProductionPredicate:
+    """`is_production_root()`: manifest ∧ no `.git` at or above ∧ state outside.
+
+    Every case runs on a scratch root; none treats this checkout as production.
+    The ambient state root is the autouse tmp seed unless a case moves it.
     """
 
-    def test_a_root_inside_this_worktree_is_not_external(self, tmp_path):
-        """The dev case: `paths.data_dir` left at the committed `var/data`.
+    def test_a_release_root_with_its_state_outside_is_production(self, tmp_path):
+        root = _release_root(tmp_path / "rel")
+        _set_ambient(tmp_path / "state")
+        assert sr.is_production_root(root=root) is True
+        assert sr.production_identity(root=root).root == root.resolve()
 
-        The state root under test is this repository's own `Gepetto/var/data`,
-        which is inside the worktree this file is checked out in — so the
-        predicate must refuse. The *config* is a scratch bundle carrying that
-        path, deliberately: reading the ambient `runtime.local.json` instead
-        would make this assertion a fact about the operator's machine rather
-        than about the code, and it failed exactly that way on the productive
-        MainHost of BL-050 AP-5 (WO-5-B1 Finding C, ruling C in WO-5-B2). The
-        four cases below already build their configs this way; this one was
-        the outlier.
-        """
-        in_repo = Path(sr.__file__).resolve().parents[1] / "var" / "data"
-        bundle = _scratch_bundle(tmp_path, in_repo.as_posix())
-        assert sr.is_external_state_root(bundle_root=bundle) is False
+    def test_a_rehearsal_release_is_never_production(self, tmp_path):
+        root = _release_root(tmp_path / "rel", _manifest_doc(rehearsal=True))
+        _set_ambient(tmp_path / "state")
+        assert sr.release_identity(root=root) is not None
+        assert sr.is_production_root(root=root) is False
 
-    def test_a_root_outside_every_worktree_is_external(self, tmp_path):
-        """The productive case: an absolute data_dir under no repository."""
-        external = tmp_path / "productive-state"
-        external.mkdir()
-        bundle = _scratch_bundle(tmp_path, external.as_posix())
-        assert sr.is_external_state_root(bundle_root=bundle) is True
+    def test_no_manifest_is_not_production(self, tmp_path):
+        (tmp_path / "rel").mkdir()
+        assert sr.is_production_root(root=tmp_path / "rel") is False
 
-    def test_a_root_inside_some_other_repository_is_external(self, tmp_path):
-        """Containment is judged against THIS repo, not against version control
-        in general — a state root that lives in an unrelated checkout is still
-        outside the tree a Gepetto branch switch would disturb."""
-        other = tmp_path / "other-repo"
-        other.mkdir()
-        init = subprocess.run(
-            ["git", "init", "-q", str(other)],
-            capture_output=True, text=True, timeout=30,
-        )
-        if init.returncode != 0:
-            pytest.skip("git unavailable")
-        state = other / "state"
-        state.mkdir()
-        bundle = _scratch_bundle(tmp_path, state.as_posix())
-        assert sr.is_external_state_root(bundle_root=bundle) is True
+    def test_an_invalid_manifest_is_not_production_and_does_not_raise(self, tmp_path):
+        """Fail-closed at the gate; the boot is where it stops the host (R-3)."""
+        root = _release_root(tmp_path / "rel", raw="{")
+        assert sr.is_production_root(root=root) is False
 
-    def test_an_unresolvable_root_refuses(self, tmp_path):
-        """Fail-closed: no config, no permission."""
-        assert sr.is_external_state_root(bundle_root=tmp_path / "absent") is False
+    def test_a_manifest_copied_into_a_git_worktree_is_not_production(self, tmp_path):
+        root = _release_root(tmp_path / "wt")
+        (root / ".git").mkdir()
+        assert sr.is_production_root(root=root) is False
 
-    def test_an_absent_root_is_judged_by_its_nearest_existing_ancestor(self, tmp_path):
-        """A root that does not exist yet is a real productive state: first
-        boot creates it. Answering by the directory it would be created under
-        keeps the gate from opening on a path that is merely absent — here the
-        ancestor is outside any repo, so the honest answer is external."""
-        bundle = _scratch_bundle(tmp_path, (tmp_path / "not" / "yet").as_posix())
-        assert sr.is_external_state_root(bundle_root=bundle) is True
+    def test_a_git_file_in_an_ancestor_is_not_production(self, tmp_path):
+        """A linked worktree or submodule marks itself with a `.git` FILE."""
+        outer = tmp_path / "outer"
+        root = _release_root(outer / "inner" / "rel")
+        (outer / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+        assert sr.is_production_root(root=root) is False
+
+    def test_a_forged_gepetto_root_at_a_manifest_dir_grants_nothing(
+        self, tmp_path, monkeypatch
+    ):
+        """ENV never grants authority: GEPETTO_ROOT may point the config loader
+        at a directory carrying a manifest, and the predicate still reads the
+        executing code's own root -- this checkout, which has none."""
+        forged = _release_root(tmp_path / "forged")
+        (forged / "config").mkdir()
+        (forged / "config" / "runtime.json").write_text("{}", encoding="utf-8")
+        monkeypatch.setenv("GEPETTO_ROOT", str(forged))
+        assert sr.release_identity() is None
+        assert sr.is_production_root() is False
+
+    def test_a_state_root_inside_the_release_root_is_not_production(self, tmp_path):
+        root = _release_root(tmp_path / "rel")
+        _set_ambient(root / "var" / "data")
+        assert sr.is_production_root(root=root) is False
+
+    def test_a_state_root_equal_to_the_release_root_is_not_production(self, tmp_path):
+        root = _release_root(tmp_path / "rel")
+        _set_ambient(root)
+        assert sr.is_production_root(root=root) is False
+
+    def test_an_unresolvable_state_root_is_not_production(self, tmp_path):
+        root = _release_root(tmp_path / "rel")
+        assert sr.is_production_root(root=root, bundle_root=tmp_path / "absent") is False
+
+    def test_the_state_root_comes_from_the_selected_config(self, tmp_path):
+        root = _release_root(tmp_path / "rel")
+        outside = tmp_path / "productive-state"
+        outside.mkdir()
+        bundle = _scratch_bundle(tmp_path, outside.as_posix())
+        assert sr.is_production_root(root=root, bundle_root=bundle) is True
+        inside = _scratch_bundle(tmp_path / "b2", (root / "data").as_posix())
+        assert sr.is_production_root(root=root, bundle_root=inside) is False
+
+
+class TestNoGitOnTheProductionPath:
+    """BL-162 AP-2: the git-based predicate is gone, and with it every git
+    subprocess in this package."""
+
+    def test_the_checkout_predicate_is_removed(self):
+        assert not hasattr(sr, "is_external_state_root")
+
+    def test_no_persistence_module_names_git(self):
+        package = Path(sr.__file__).resolve().parent
+        offenders = []
+        for path in sorted(package.rglob("*.py")):
+            if "tests" in path.relative_to(package).parts:
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            offenders += [
+                f"{path.name}:{node.lineno}"
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Constant) and node.value == "git"
+            ]
+        assert offenders == []
+
+    def test_state_root_spawns_no_process(self):
+        tree = ast.parse(Path(sr.__file__).read_text(encoding="utf-8"))
+        imported = {
+            alias.name for node in ast.walk(tree)
+            if isinstance(node, ast.Import) for alias in node.names
+        } | {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
+        assert "subprocess" not in imported
+
+
+class TestStorePathOracle:
+    """BL-162 AC4: no production module outside `db_registry.py` constructs a
+    path to the governance, access or assessment store or to `pending_payloads`.
+
+    AST, not grep: a string constant that IS such a path component (optionally
+    with leading directories) is a construction; prose that merely names the
+    store in a docstring or message is not. Tests and fixtures under `tests/`
+    build their own scratch files and are out of scope; the SQL migrations are
+    not Python.
+    """
+
+    _NAMES = re.compile(
+        r"(?:.*[/\\])?(?:(?:governance|access|assessment)\.db|pending_payloads)"
+    )
+    _EXCLUDED_PARTS = frozenset(
+        {"tests", "venv", ".venv", "Z_Archiv", "Spark", "__pycache__"})
+
+    def _production_files(self):
+        gepetto = Path(__file__).resolve().parents[2]
+        for path in sorted(gepetto.rglob("*.py")):
+            if self._EXCLUDED_PARTS & set(path.parts):
+                continue
+            if path.name.startswith("test_") or path.name == "conftest.py":
+                continue
+            if path == gepetto / "persistence" / "db_registry.py":
+                continue                                # the one allowed holder
+            yield gepetto, path
+
+    def test_only_the_registry_constructs_store_paths(self):
+        offenders = []
+        for gepetto, path in self._production_files():
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if (isinstance(node, ast.Constant) and isinstance(node.value, str)
+                        and self._NAMES.fullmatch(node.value)):
+                    offenders.append(
+                        f"{path.relative_to(gepetto).as_posix()}:{node.lineno} "
+                        f"{node.value!r}")
+        assert offenders == [], offenders
+
+    def test_the_registry_is_where_the_names_live(self):
+        from Gepetto.persistence import db_registry
+
+        assert db_registry.db_file_name("access") == "access.db"
+        assert db_registry.ACCESS_PAYLOAD_DIR_NAME == "pending_payloads"
+        assert db_registry.access_payload_dir(Path("x")) == Path("x") / "pending_payloads"

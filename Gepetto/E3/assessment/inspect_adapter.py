@@ -539,7 +539,7 @@ class DisposableRepository:
         from Gepetto.EC.file_service.adapters.http_adapter import create_app
         from Gepetto.EC.file_service.test_support import (
             TESTCLIENT_ADDR,
-            apply_access_migrations,
+            prepare_access_data_dir,
         )
         from Gepetto.MK.governance.testing import (
             SlotActivation,
@@ -580,15 +580,18 @@ class DisposableRepository:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content, encoding="utf-8")
         (self.root / "config").mkdir()
-        (self.root / "data").mkdir()
-        apply_access_migrations(self.root / "data/access.db")
+        # The sandbox's own access data dir -- passed to create_app below, so
+        # the disposable service never resolves the operator's access store.
+        sandbox_data = self.root / "data"
+        prepare_access_data_dir(sandbox_data)
         governance = provision_test_governance_db(
             self.root, default_workspace_root=self.workspace,
             activate=[SlotActivation(slot="internal_2", display_name="AP2 disposable assessor",
                                      grants={"file_access": {"read": "auto", "write": "auto"}},
                                      worker_authorized=True)],
         )
-        self.client = TestClient(create_app(self.root / "config", mk_db_path=governance),
+        self.client = TestClient(create_app(self.root / "config", mk_db_path=governance,
+                                            data_dir=sandbox_data),
                                  client=TESTCLIENT_ADDR)
 
     def close(self):

@@ -49,6 +49,7 @@ from Gepetto.EC.registry.launch_schema import profile_revision
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import _INSTANCE_COLUMNS, RegistryStore
 from Gepetto.EC.registry.test_support import _MIGRATIONS_DIR
+from Gepetto.MK.governance.testing import scratch_governance_beside
 from Gepetto.persistence.runner import MigrationRunner
 
 TS = "2026-09-20T00:00:00+00:00"
@@ -477,8 +478,11 @@ class TestThePreDropBackupIsRefused:
         return path
 
     def _args(self, db, source) -> argparse.Namespace:
+        # The client FK is checked against a scratch governance DB beside the
+        # Registry -- never the live governance DbSpec (BL-162 F162-23).
         return argparse.Namespace(
             db=db, source=str(source), no_reconcile=True, allow_dev_root=True,
+            governance_db=scratch_governance_beside(db),
         )
 
     def test_the_retired_names_are_all_registered(self):

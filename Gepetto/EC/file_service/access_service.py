@@ -29,7 +29,12 @@ from Gepetto.M2.identity.stores.sqlite_session_store import SQLiteSessionStore
 # MK governance: read-only.
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.tooling import GovernanceTooling
-from Gepetto.persistence.db_registry import make_auto_snapshot_hook
+from Gepetto.persistence.db_registry import (
+    DEFAULT_DB_REGISTRY,
+    access_payload_dir,
+    db_file_name,
+    make_auto_snapshot_hook,
+)
 
 from .file_action_executor import SPECIAL_ACTIONS, build_file_access_registry
 from .file_ops import FileOperations
@@ -90,18 +95,23 @@ class AccessService:
         config_dir: str | Path | None = None,
         mk_db_path: str | Path | None = None,
         *,
+        data_dir: str | Path | None = None,
         run_startup_maintenance: bool = False,
     ):
         """
         Initialize Access Service
-        
+
         Args:
             config_dir:   Path to config directory (default: ./config)
-            mk_db_path:   Path to MK/governance.db (default: repo-relative).
-                          Resolution order: parameter → repo-relative default.
-                          No ENV override (matches the pattern used by
-                          EC/registry/store.py — parameter override for
-                          tests/DI, module-relative default for production).
+            mk_db_path:   Path to MK/governance.db (default: the governance
+                          DbSpec path on the state root).
+                          Resolution order: parameter → DbSpec default.
+                          No ENV override (parameter override for tests/DI).
+            data_dir:     The access data directory holding access.db AND
+                          pending_payloads -- the one override that redirects
+                          both together. Default: the directory of the access
+                          DbSpec on the state root. ``config_dir`` no longer
+                          implies it.
             run_startup_maintenance:
                           Whether to run pending-store maintenance
                           (stale-approved reconciliation + orphan-payload
@@ -115,28 +125,23 @@ class AccessService:
         
         self.config_dir = config_dir
         
-        # No ENV override — canonical location fixed by MK package layout,
-        # identical to EC/registry/data/registry.db.
+        # No ENV override — the governance DbSpec is the one derivation.
         if mk_db_path:
             self.mk_db_path = Path(mk_db_path)
         else:
-            # access_service.py sits at
-            # <repo>/Gepetto/EC/file_service/access_service.py
-            # so parents[2] == <repo>/Gepetto.
-            self.mk_db_path = (
-                Path(__file__).resolve().parents[2]
-                / "MK" / "governance" / "data" / "governance.db"
-            )
-        
-        # The data directory hangs off config_dir's PARENT, not this file's
-        # location, so pointing config_dir at a temp dir relocates the whole
-        # tree for tests. Must happen before component init: the stores below
-        # open their database inside it.
-        config_path = Path(config_dir)
-        data_dir = config_path.parent / "data"
-        data_dir.mkdir(exist_ok=True)
-        
-        db_file = data_dir / "access.db"
+            self.mk_db_path = DEFAULT_DB_REGISTRY["governance"].db_path
+
+        # The access data directory, resolved ONCE: access.db and
+        # pending_payloads both hang off it, so the one ``data_dir`` override
+        # relocates the pair together. Must happen before component init: the
+        # stores below open their database inside it.
+        if data_dir is not None:
+            self.data_dir = Path(data_dir)
+        else:
+            self.data_dir = DEFAULT_DB_REGISTRY["access"].db_path.parent
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+
+        db_file = self.data_dir / db_file_name("access")
         self.session_store = SQLiteSessionStore(db_file)
         self.session_request_store = SQLiteSessionRequestStore(db_file)
         # Session TTL owner: M2/identity/session_manager.py
@@ -163,7 +168,7 @@ class AccessService:
         
         # Payload dir for pending writes. Workspace-independent;
         # the WriteExecutor and the Hub share it.
-        payload_dir = data_dir / "pending_payloads"
+        payload_dir = access_payload_dir(self.data_dir)
         payload_dir.mkdir(exist_ok=True)
         
         # Initialize write executor (stateless: resolves targets against the

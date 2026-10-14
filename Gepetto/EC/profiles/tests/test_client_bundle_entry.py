@@ -51,7 +51,7 @@ def seeded(store, monkeypatch, locks_dir):
         lambda: {CLIENT: _Binding(CLIENT)},
     )
     monkeypatch.setattr(
-        "Gepetto.persistence.state_root.is_external_state_root",
+        "Gepetto.persistence.state_root.is_production_root",
         lambda **_: True,
     )
     return store

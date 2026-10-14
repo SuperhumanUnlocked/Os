@@ -11,6 +11,7 @@ from Gepetto.MK.governance.topology_local import (
     ClientTopology,
     TopologyFileError,
     load_client_topology,
+    resolve_topology_path,
 )
 
 _VALID = {
@@ -170,6 +171,47 @@ class TestStructuralValidation:
     def test_default_path_points_into_config_dir(self):
         assert DEFAULT_TOPOLOGY_PATH.name == "client_topology.local.json"
         assert DEFAULT_TOPOLOGY_PATH.parent.name == "config"
+
+
+class TestInstanceDir:
+    """BL-162 WO-1b: the live file follows GEPETTO_INSTANCE_DIR; unset keeps it
+    beside MK governance (the template never moves)."""
+
+    def test_unset_keeps_the_mk_governance_config_dir(self, monkeypatch):
+        monkeypatch.delenv("GEPETTO_INSTANCE_DIR", raising=False)
+        path = resolve_topology_path()
+        assert path == TEMPLATE_TOPOLOGY_PATH.parent / "client_topology.local.json"
+        assert path.parent.parent.name == "governance"
+
+    def test_a_named_instance_dir_holds_the_live_file(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("GEPETTO_INSTANCE_DIR", str(tmp_path))
+        assert resolve_topology_path() == tmp_path / "client_topology.local.json"
+        assert TEMPLATE_TOPOLOGY_PATH.parent.parent.name == "governance"
+
+    def test_the_default_is_static_and_config_free(self):
+        """Consumers bind it at their import: it must not depend on the env."""
+        assert DEFAULT_TOPOLOGY_PATH == TEMPLATE_TOPOLOGY_PATH.parent / "client_topology.local.json"
+
+    def test_loading_the_default_follows_the_instance_dir_at_call_time(
+        self, monkeypatch, tmp_path
+    ):
+        _write(tmp_path / "client_topology.local.json", _VALID)
+        monkeypatch.setenv("GEPETTO_INSTANCE_DIR", str(tmp_path))
+        topo = load_client_topology()                    # the default argument
+        assert topo.source_path == tmp_path / "client_topology.local.json"
+        assert topo.template_only is False
+
+    def test_an_explicit_path_is_never_redirected(self, monkeypatch, tmp_path):
+        explicit = _write(tmp_path / "mine.json", _VALID)
+        monkeypatch.setenv("GEPETTO_INSTANCE_DIR", str(tmp_path / "elsewhere"))
+        assert load_client_topology(explicit).source_path == explicit
+
+    def test_a_relative_instance_dir_is_refused(self, monkeypatch):
+        from Gepetto.config.errors import ConfigSourceError
+
+        monkeypatch.setenv("GEPETTO_INSTANCE_DIR", "relative/instance")
+        with pytest.raises(ConfigSourceError, match="GEPETTO_INSTANCE_DIR"):
+            resolve_topology_path()
 
 
 class TestVisibilityField:

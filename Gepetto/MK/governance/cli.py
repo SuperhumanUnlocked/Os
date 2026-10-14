@@ -53,10 +53,19 @@ from Gepetto.MK.governance.topology_local import (
     DEFAULT_TOPOLOGY_PATH,
     load_client_topology,
 )
-from Gepetto.persistence.db_registry import make_auto_snapshot_hook
+from Gepetto.persistence.db_registry import (
+    DEFAULT_DB_REGISTRY,
+    make_auto_snapshot_hook,
+)
 
-_MODULE_DIR = Path(__file__).resolve().parent
-_DEFAULT_DB_PATH = _MODULE_DIR / "data" / "governance.db"
+
+def _default_db_path() -> Path:
+    """The live governance DB: the governance DbSpec on the state root.
+
+    Resolved per invocation, never at import -- importing the CLI must not
+    read the runtime config.
+    """
+    return DEFAULT_DB_REGISTRY["governance"].db_path
 
 
 # ==========================================================================
@@ -494,7 +503,8 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="PATH",
         help=(
-            f"Path to governance.db (default: {_DEFAULT_DB_PATH})."
+            "Path to governance.db (default: the governance store on the "
+            "configured state root)."
         ),
     )
 
@@ -802,7 +812,7 @@ def main(
     parser = _build_parser()
     args = parser.parse_args(argv)
 
-    db_path = Path(args.db_path) if args.db_path else _DEFAULT_DB_PATH
+    db_path = Path(args.db_path) if args.db_path else _default_db_path()
 
     # Read commands need store; write commands need tooling. Lazy
     # instantiation keeps --help and argparse errors cheap (no DB touch).

@@ -152,10 +152,14 @@ class MCPAdapter:
         client_id: str,
         mk_db_path: Optional[Path] = None,
         access_adapter_anchor: Optional[str] = None,
+        *,
+        data_dir: Optional[Path] = None,
     ):
         """Initialize the adapter for client_id (from ACCESS_CLIENT_ID).
 
-        mk_db_path: None -> AccessService resolves the repo-relative default.
+        mk_db_path: None -> AccessService resolves the governance DbSpec default.
+        data_dir: None -> AccessService resolves the access DbSpec's directory
+        (access.db + pending_payloads); tests pass their tmp data dir.
         access_adapter_anchor: process_anchor an EXTERNAL client presents (from
         ACCESS_ADAPTER_ANCHOR); None -> read from env. Internal clients ignore it.
         """
@@ -166,7 +170,9 @@ class MCPAdapter:
         self._include_audit = _env_truthy(os.getenv("GEPETTO_MCP_DEBUG"))
 
         config_path = Path(__file__).parent.parent / "config"
-        self.access_service = AccessService(config_path, mk_db_path=mk_db_path)
+        self.access_service = AccessService(
+            config_path, mk_db_path=mk_db_path, data_dir=data_dir
+        )
         self.file_ops = self.access_service.file_ops
         self.confirmation_hub = self.access_service.confirmation_hub
 

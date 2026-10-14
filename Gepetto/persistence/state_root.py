@@ -24,13 +24,24 @@ between a database and the backups beside it.
 """
 from __future__ import annotations
 
-import subprocess
+import json
+import re
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-# Layout under the state root. Named once, joined below -- the registry
-# subdirectory holds the database and everything derived from it, so a
-# deployment that relocates the root moves the whole set together.
+# Layout under the state root. Named once, joined below -- each store
+# subdirectory holds its database (or its files) and everything derived from
+# it, so a deployment that relocates the root moves the whole set together.
+#
+# The closed set of store roles. ``store_dir`` refuses anything else: a typo'd
+# role would otherwise mint a fresh, empty directory beside the real one and a
+# reader would find "no state" instead of an error.
+STORE_ROLES: frozenset[str] = frozenset({
+    "registry", "governance", "access", "assessment",
+    "log", "epoptis", "dist", "deploy-locks",
+})
 _REGISTRY_DIR_NAME = "registry"
 _REGISTRY_DB_NAME = "registry.db"
 _BACKUPS_DIR_NAME = "backups"
@@ -81,9 +92,38 @@ def reset_state_root_cache() -> None:
     _CACHE.clear()
 
 
+def store_dir(role: str, *, bundle_root: Optional[Path] = None) -> Path:
+    """The directory of one store role under the state root.
+
+    ``role`` must be one of ``STORE_ROLES``; anything else raises
+    ``ValueError``. Dev (``data_dir`` left at ``var/data``) lands on
+    ``<BundleRoot>/var/data/<role>``. A pure join -- nothing is created.
+    """
+    if role not in STORE_ROLES:
+        raise ValueError(
+            f"unknown store role {role!r}; expected one of {sorted(STORE_ROLES)}"
+        )
+    return resolve_state_root(bundle_root=bundle_root) / role
+
+
+def logs_dir(*, bundle_root: Optional[Path] = None) -> Path:
+    """Service log directory under the state root."""
+    return store_dir("log", bundle_root=bundle_root)
+
+
+def epoptis_dir(*, bundle_root: Optional[Path] = None) -> Path:
+    """Epoptis state directory under the state root."""
+    return store_dir("epoptis", bundle_root=bundle_root)
+
+
+def dist_dir(*, bundle_root: Optional[Path] = None) -> Path:
+    """Distribution artefact directory under the state root."""
+    return store_dir("dist", bundle_root=bundle_root)
+
+
 def registry_dir(*, bundle_root: Optional[Path] = None) -> Path:
     """Directory holding the registry database and everything derived from it."""
-    return resolve_state_root(bundle_root=bundle_root) / _REGISTRY_DIR_NAME
+    return store_dir(_REGISTRY_DIR_NAME, bundle_root=bundle_root)
 
 
 def registry_db_path(*, bundle_root: Optional[Path] = None) -> Path:
@@ -112,103 +152,231 @@ def deployment_binding_path(*, bundle_root: Optional[Path] = None) -> Path:
 
 
 # ==========================================================================
-# Externality predicate
+# Release identity and the production predicate (BL-162 AP-2)
 # ==========================================================================
 
+# The manifest a materialized release carries beside its code: ``<root>/
+# release.json``, where ``<root>`` is the directory holding the ``Gepetto``
+# package. Written by the materializer (AP-3); only read here.
+_RELEASE_MANIFEST_NAME = "release.json"
+_RELEASE_SCHEMA_VERSION = 1
 
-def _git_toplevel(path: Path) -> Optional[Path]:
-    """Worktree root containing ``path``, or ``None`` if it is not in one.
+# Manifest v1 is a closed key set. An extra key is a schema mismatch, not a
+# tolerated addition: a materializer that writes something new says so by
+# bumping ``schema_version``, and a reader that skipped unknown keys could not
+# tell a newer release from a corrupted one.
+_RELEASE_KEYS: frozenset[str] = frozenset({
+    "schema_version", "tag", "commit", "source_digest", "tree_digest",
+    "lock_digest", "python", "uv_version", "materializer_version", "caddy",
+    "venv_digest", "rehearsal", "materialized_at",
+})
+# The identity reads these, after ``schema_version``; the rest is provenance.
+_IDENTITY_KEYS = ("tag", "commit", "source_digest", "tree_digest", "lock_digest")
+# Value rules of manifest v1 (concept v1.3 §3.2), checked in full: a manifest
+# is either structurally v1 or it is no identity at all.
+_TEXT_KEYS = ("tag", "commit", "python", "uv_version", "materializer_version")
+_DIGEST_KEYS = ("source_digest", "tree_digest", "lock_digest", "venv_digest")
+_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+_HEX64 = re.compile(r"[0-9a-f]{64}")
+# The full object name of the tagged commit, never an abbreviation: a short sha
+# is ambiguous by construction and names no commit on its own (BL-162 WO-3-B1).
+_COMMIT = re.compile(r"[0-9a-f]{40}")
+_CADDY_KEYS: frozenset[str] = frozenset({"version", "sha256"})
 
-    ``--show-toplevel`` rather than a ``.git`` walk, so a linked worktree and a
-    submodule answer the same way ``git`` itself would.
+
+class ReleaseManifestError(RuntimeError):
+    """A ``release.json`` exists but cannot be read as manifest v1.
+
+    Never "not a release": a root that carries a manifest IS one, and a
+    damaged manifest on it is a fault the boot must stop on (R-3), not a
+    reason to fall back to the dev reading.
+    """
+
+    def __init__(self, path: Path, detail: str) -> None:
+        super().__init__(f"release manifest {path}: {detail}")
+        self.path = path
+        self.detail = detail
+
+
+@dataclass(frozen=True)
+class ReleaseIdentity:
+    """Who the running code is, read from its release manifest.
+
+    ``rehearsal`` is carried so status and activation can read a rehearsal
+    release; it never makes a root productive (``production_identity``).
+    """
+
+    root: Path
+    tag: str
+    commit: str
+    source_digest: str
+    tree_digest: str
+    lock_digest: str
+    rehearsal: bool
+
+
+def _code_root() -> Path:
+    """The directory holding the ``Gepetto`` package this module runs from.
+
+    Anchored on ``__file__`` and nothing else. ``config.loader`` resolves
+    BundleRoot through ``GEPETTO_ROOT`` first, and an environment variable
+    must never be what makes a root productive -- so the release root is the
+    executing code's own location, not the configured bundle's.
+    """
+    return Path(__file__).resolve().parents[2]
+
+
+def release_identity(*, root: Optional[Path] = None) -> Optional[ReleaseIdentity]:
+    """The release identity of ``root`` (default: the executing code's root).
+
+    ``None`` when there is no ``release.json`` -- a development checkout.
+    Raises ``ReleaseManifestError`` when the file exists but is unreadable,
+    not JSON, or not structurally manifest v1 (``_validate_manifest``).
+    ``root`` is a test seam; production passes nothing.
+    """
+    manifest = release_manifest_path(root=root)
+    base = manifest.parent
+    try:
+        raw = manifest.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError) as error:
+        raise ReleaseManifestError(manifest, f"unreadable ({error})") from error
+    try:
+        data = json.loads(raw)
+    except ValueError as error:
+        raise ReleaseManifestError(manifest, f"not valid JSON ({error})") from error
+    problem = _validate_manifest(data)
+    if problem is not None:
+        raise ReleaseManifestError(manifest, problem)
+    return ReleaseIdentity(
+        root=base,
+        rehearsal=data["rehearsal"],
+        **{key: data[key] for key in _IDENTITY_KEYS},
+    )
+
+
+def release_manifest_path(*, root: Optional[Path] = None) -> Path:
+    """Where the release manifest of ``root`` (default: this code) would be."""
+    base = (_code_root() if root is None else Path(root)).resolve()
+    return base / _RELEASE_MANIFEST_NAME
+
+
+def _validate_manifest(data: object) -> Optional[str]:
+    """The first way ``data`` is not manifest v1, or ``None`` when it is.
+
+    Full structural validation: the closed key set, then every value's type
+    and shape. Partial checking is how a hand-edited or truncated manifest
+    would pass as an identity, so nothing here is optional.
+    """
+    if not isinstance(data, dict):
+        return "not a JSON object"
+    missing = sorted(_RELEASE_KEYS - data.keys())
+    extra = sorted(data.keys() - _RELEASE_KEYS)
+    if missing or extra:
+        parts = []
+        if missing:
+            parts.append(f"missing keys {missing}")
+        if extra:
+            parts.append(f"unknown keys {extra}")
+        return "; ".join(parts)
+    version = data["schema_version"]
+    if type(version) is not int or version != _RELEASE_SCHEMA_VERSION:
+        return f"schema_version {version!r}, expected {_RELEASE_SCHEMA_VERSION}"
+    for key in _TEXT_KEYS:
+        value = data[key]
+        if not isinstance(value, str) or not value.strip():
+            return f"{key} must be a non-empty string"
+    if not _COMMIT.fullmatch(data["commit"]):
+        return "commit must be 40 lowercase hex (the full commit sha)"
+    for key in _DIGEST_KEYS:
+        value = data[key]
+        if not isinstance(value, str) or not _DIGEST.fullmatch(value):
+            return f"{key} must match sha256:<64 lowercase hex>"
+    if type(data["rehearsal"]) is not bool:
+        return "rehearsal must be a boolean"
+    caddy = data["caddy"]
+    if not isinstance(caddy, dict) or set(caddy) != _CADDY_KEYS:
+        return f"caddy must be an object with exactly {sorted(_CADDY_KEYS)}"
+    if not isinstance(caddy["version"], str) or not caddy["version"].strip():
+        return "caddy.version must be a non-empty string"
+    if not isinstance(caddy["sha256"], str) or not _HEX64.fullmatch(caddy["sha256"]):
+        return "caddy.sha256 must be 64 lowercase hex"
+    stamp = data["materialized_at"]
+    if not isinstance(stamp, str) or not stamp.strip():
+        return "materialized_at must be an ISO-8601 string"
+    try:
+        datetime.fromisoformat(stamp)
+    except ValueError:
+        return f"materialized_at {stamp!r} is not ISO-8601"
+    return None
+
+
+def _inside_vcs_tree(root: Path) -> bool:
+    """True iff ``root`` or any ancestor holds a ``.git`` entry (file or dir).
+
+    Filesystem only, no git subprocess: a ``.git`` FILE is how a linked
+    worktree or a submodule marks itself, and either form means a branch
+    switch or ``git clean`` can rewrite the tree this code runs from.
+    """
+    return any((p / ".git").exists() for p in (root, *root.parents))
+
+
+def production_identity(
+    *, root: Optional[Path] = None, bundle_root: Optional[Path] = None
+) -> Optional[ReleaseIdentity]:
+    """The release identity iff this is a production root, else ``None``.
+
+    Production means all four: a valid release manifest beside the executing
+    code that is not a rehearsal, no ``.git`` entry at or above that root, and
+    a state root that lies outside it. Fail-closed: a damaged manifest or an unresolvable state root
+    answers ``None`` (not production, therefore refuse) -- the boot is where a
+    damaged manifest stops the host (R-3), not a device-mutating call.
+
+    No environment variable takes part: the root is the code's own location
+    (``root`` is a test seam), and ``bundle_root`` only selects the config the
+    state root is resolved from.
     """
     try:
-        completed = subprocess.run(
-            ["git", "-C", str(path), "rev-parse", "--show-toplevel"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-    except (OSError, subprocess.SubprocessError):
+        ident = release_identity(root=root)
+    except ReleaseManifestError:
         return None
-    if completed.returncode != 0:
-        return None
-    top = completed.stdout.strip()
-    if not top:
+    if ident is None or ident.rehearsal or _inside_vcs_tree(ident.root):
         return None
     try:
-        return Path(top).resolve()
-    except OSError:
-        return None
-
-
-def _common_git_dir(worktree: Path) -> Optional[str]:
-    """Shared git directory of ``worktree`` -- identity of the *repository*.
-
-    ``None`` on any failure. The caller compares two of these and treats an
-    equal result as "same repository", so a double failure lands on the
-    refusing side rather than declaring an unknown root external.
-    """
-    try:
-        completed = subprocess.run(
-            ["git", "-C", str(worktree), "rev-parse", "--path-format=absolute",
-             "--git-common-dir"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if completed.returncode != 0:
-        return None
-    top = completed.stdout.strip()
-    if not top:
-        return None
-    try:
-        return str(Path(top).resolve())
-    except OSError:
-        return None
-
-
-def is_external_state_root(*, bundle_root: Optional[Path] = None) -> bool:
-    """True iff the resolved state root lies outside every worktree of this repo.
-
-    The predicate a remote-mutating operation gates on: writing to a state root
-    that sits *inside* a checkout means an operator's ``git clean`` or branch
-    switch is a data-loss event, so those operations stay fail-closed until the
-    root is genuinely external.
-
-    Conservative by design -- every uncertainty answers ``False`` (not external,
-    therefore refuse). A root that does not exist yet is judged by its nearest
-    existing ancestor: the directory a first write would create it under is the
-    honest subject of the question, and answering ``True`` for an absent path
-    would let the fail-closed gate open on a typo.
-    """
-    try:
-        root = resolve_state_root(bundle_root=bundle_root).resolve()
+        state = resolve_state_root(bundle_root=bundle_root).resolve()
     except Exception:
-        return False
+        return None
+    if state.is_relative_to(ident.root):
+        return None
+    return ident
 
-    # The repo this code is checked out in. If that cannot be determined there
-    # is no containment question to answer safely -> refuse.
-    repo_root = _git_toplevel(Path(__file__).resolve().parent)
-    if repo_root is None:
-        return False
 
-    probe = root
-    while not probe.exists():
-        parent = probe.parent
-        if parent == probe:
-            return False
-        probe = parent
+def is_production_root(
+    *, root: Optional[Path] = None, bundle_root: Optional[Path] = None
+) -> bool:
+    """The production predicate remote-mutating operations gate on.
 
-    root_worktree = _git_toplevel(probe)
-    if root_worktree is None:
-        # Outside version control entirely -- the productive case.
-        return True
+    See ``production_identity``. The only grant of production authority:
+    no ENV, no git, no override reaches it (``--allow-dev-root`` bypasses the
+    gate at the caller; it never makes this answer True).
+    """
+    return production_identity(root=root, bundle_root=bundle_root) is not None
 
-    # Inside *a* worktree. External only if it is some other repository, judged
-    # by the common git directory: linked worktrees of this repo share it while
-    # holding different toplevels, so comparing toplevels alone would call a
-    # sibling worktree of this same repo "external".
-    return _common_git_dir(root_worktree) != _common_git_dir(repo_root)
+
+def dev_checkout_refusal(*, root: Optional[Path] = None) -> Optional[str]:
+    """Why ``root`` (default: this code) may NOT write into its source tree.
+
+    ``None`` only for a provable development checkout: a ``.git`` entry at or
+    above the root AND no ``release.json`` beside the code. A separate
+    question from ``is_production_root``: a root that is not production is not
+    thereby a checkout, and a negative production verdict grants nothing.
+    Any manifest -- valid, damaged or rehearsal -- marks a release root.
+    """
+    manifest = release_manifest_path(root=root)
+    base = manifest.parent
+    if manifest.exists():
+        return f"{base} carries {_RELEASE_MANIFEST_NAME} (a release root, not a checkout)"
+    if not _inside_vcs_tree(base):
+        return f"{base} has no .git at or above it (not a development checkout)"
+    return None

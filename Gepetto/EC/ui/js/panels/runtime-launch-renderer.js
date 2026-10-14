@@ -139,7 +139,10 @@ const DEPLOY_OUTCOMES = {
     text: 'A Registry row is not finished. Complete the columns it names; '
       + 'nothing was shipped and the device keeps what it has.',
   },
-  ROOT_NOT_EXTERNAL: { converged: false, text: 'Refused: this state root is a checkout, not a production root.' },
+  NOT_PRODUCTION_ROOT: {
+    converged: false,
+    text: 'Refused: this host does not run from a production release root.',
+  },
   NOT_STATE_ROOT_REGISTRY: {
     converged: false,
     text: 'Refused: these rows are not the Registry of the active state root.',

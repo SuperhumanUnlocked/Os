@@ -34,6 +34,7 @@ class TestMCPWrites:
             local_adapter = MCPAdapter(
                 'internal_2',
                 mk_db_path=temp_workspace['governance_db'],
+                data_dir=temp_workspace['data_dir'],
             )
 
         result = local_adapter.handle_write("test_admin.txt", "Admin Content")

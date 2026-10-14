@@ -242,10 +242,10 @@ def store(tmp_path, monkeypatch):
         "Gepetto.EC.registry.store.registry_db_path",
         lambda **_: db.resolve(),
     )
-    # The dev-root guard asks where the STATE ROOT is, which is a fact about
-    # this machine rather than about the case under test.
+    # The production guard asks what the RUNNING ROOT is, which is a fact
+    # about this machine rather than about the case under test.
     monkeypatch.setattr(
-        "Gepetto.persistence.state_root.is_external_state_root",
+        "Gepetto.persistence.state_root.is_production_root",
         lambda **_: True,
     )
     yield store

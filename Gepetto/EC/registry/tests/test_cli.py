@@ -26,6 +26,8 @@ from Gepetto.EC.registry.cli import (
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import RegistryStore
 from Gepetto.EC.registry.test_support import apply_registry_migrations
+from Gepetto.MK.governance.testing import scratch_governance_beside
+from Gepetto.persistence import state_root
 
 # =====================================================================
 # Fixtures + helpers
@@ -136,7 +138,7 @@ class TestListShow:
 
     def test_list_cli(self, store, capsys):
         _seed_two_instances(store)
-        rc = main(["--db", str(store.db_path), "list"])
+        rc = main(["--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)), "list"])
         assert rc == 0
         captured = capsys.readouterr()
         assert "Instances: 2" in captured.out
@@ -206,7 +208,7 @@ class TestListShow:
 
     def test_show_cli(self, store, capsys):
         _seed_two_instances(store)
-        rc = main(["--db", str(store.db_path), "show", "vllm-qwen32b-fp4"])
+        rc = main(["--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)), "show", "vllm-qwen32b-fp4"])
         assert rc == 0
         captured = capsys.readouterr()
         assert "vllm-qwen32b-fp4" in captured.out
@@ -220,7 +222,7 @@ class TestAddInstance:
 
     def test_add_minimal(self, store):
         rc = main([
-            "--db", str(store.db_path),
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
             "add-instance", "vllm-test", "model/x", "vllm",
             "--client-id", "internal_2",
         ])
@@ -232,7 +234,7 @@ class TestAddInstance:
 
     def test_add_with_provider_and_network(self, store):
         rc = main([
-            "--db", str(store.db_path),
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
             "add-instance", "vllm-prov", "model/x", "vllm",
             "--client-id", "internal_2",
             "--endpoint", "http://127.0.0.1:8001",
@@ -246,7 +248,7 @@ class TestAddInstance:
 
     def test_add_with_sedcard(self, store):
         rc = main([
-            "--db", str(store.db_path),
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
             "add-instance", "vllm-sed", "nvidia/Qwen3-32B-FP4", "vllm",
             "--client-id", "internal_2",
             "--display-name", "Qwen3-32B-FP4",
@@ -263,7 +265,7 @@ class TestAddInstance:
 
     def test_add_with_capabilities(self, store):
         rc = main([
-            "--db", str(store.db_path),
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
             "add-instance", "vllm-cap", "model/x", "vllm",
             "--client-id", "internal_2",
             "--worker-capable",
@@ -278,7 +280,7 @@ class TestAddInstance:
 
     def test_add_custom_device(self, store):
         rc = main([
-            "--db", str(store.db_path),
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
             "add-instance", "vllm-p16", "model/x", "vllm",
             "--client-id", "internal_2",
             "--device", "proart",
@@ -289,7 +291,7 @@ class TestAddInstance:
 
     def test_add_provenance_default_admin_bootstrap(self, store):
         rc = main([
-            "--db", str(store.db_path),
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
             "add-instance", "vllm-prov2", "model/x", "vllm",
             "--client-id", "internal_2",
         ])
@@ -299,7 +301,7 @@ class TestAddInstance:
 
     def test_add_provenance_explicit(self, store):
         rc = main([
-            "--db", str(store.db_path),
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
             "add-instance", "vllm-fix", "model/x", "vllm",
             "--client-id", "internal_2",
             "--created-via", "admin_hotfix",
@@ -312,12 +314,12 @@ class TestAddInstance:
 
     def test_add_duplicate_returns_error(self, store):
         main([
-            "--db", str(store.db_path),
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
             "add-instance", "vllm-dup", "model/x", "vllm",
             "--client-id", "internal_2",
         ])
         rc = main([
-            "--db", str(store.db_path),
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
             "add-instance", "vllm-dup", "model/x", "vllm",
             "--client-id", "internal_2",
         ])
@@ -326,7 +328,7 @@ class TestAddInstance:
     def test_add_with_invalid_tool_parser_returns_error(self, store):
         """tool_parser is enum-checked by Pydantic -> rc=1 (validation)."""
         rc = main([
-            "--db", str(store.db_path),
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
             "add-instance", "vllm-bad", "model/x", "vllm",
             "--client-id", "internal_2",
             "--tool-parser", "totally_invalid_parser",
@@ -342,7 +344,7 @@ class TestAddInstance:
         """
         with pytest.raises(SystemExit) as exc_info:
             main([
-                "--db", str(store.db_path),
+                "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
                 "add-instance", "vllm-noclient", "model/x", "vllm",
             ])
         assert exc_info.value.code == 2
@@ -359,7 +361,7 @@ class TestUpdateInstance:
     def test_update_endpoint(self, store):
         store.add_instance(_make_instance(runtime_profile_id="u1"))
         rc = main([
-            "--db", str(store.db_path),
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
             "update-instance", "u1",
             "--endpoint", "http://newhost:9001",
         ])
@@ -369,7 +371,7 @@ class TestUpdateInstance:
     def test_update_multiple_fields(self, store):
         store.add_instance(_make_instance(runtime_profile_id="u2"))
         rc = main([
-            "--db", str(store.db_path),
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
             "update-instance", "u2",
             "--port", "9001",
             "--kv-cache-budget-default", "0.90",
@@ -386,7 +388,7 @@ class TestUpdateInstance:
             runtime_profile_id="u2b", kv_cache_budget_ui_max=0.95,
         ))
         rc = main([
-            "--db", str(store.db_path),
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
             "update-instance", "u2b", "--kv-cache-budget-default", "0.80",
         ])
         assert rc == 0
@@ -400,7 +402,7 @@ class TestUpdateInstance:
         store.add_instance(_make_instance(runtime_profile_id="u2c"))
         with pytest.raises(SystemExit) as ei:
             main([
-                "--db", str(store.db_path),
+                "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
                 "update-instance", "u2c", "--max-seq-len", "16384",
             ])
         assert ei.value.code == 2
@@ -412,7 +414,7 @@ class TestUpdateInstance:
             context_ui_max=32768,
         ))
         rc = main([
-            "--db", str(store.db_path),
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
             "update-instance", "u3",
             "--worker-status", "recommended",
             "--default-max-tokens", "2048",
@@ -429,7 +431,7 @@ class TestUpdateInstance:
     def test_update_kv_cache(self, store):
         store.add_instance(_make_instance(runtime_profile_id="u4"))
         rc = main([
-            "--db", str(store.db_path),
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
             "update-instance", "u4",
             "--kv-cache-budget-max-technical", "0.95",
             "--kv-cache-budget-ui-max", "0.85",
@@ -444,7 +446,7 @@ class TestUpdateInstance:
     def test_update_worker_capable_bool(self, store):
         store.add_instance(_make_instance(runtime_profile_id="u5"))
         rc = main([
-            "--db", str(store.db_path),
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
             "update-instance", "u5",
             "--worker-capable", "true",
         ])
@@ -454,14 +456,14 @@ class TestUpdateInstance:
     def test_update_no_fields_returns_error(self, store):
         store.add_instance(_make_instance(runtime_profile_id="u6"))
         rc = main([
-            "--db", str(store.db_path),
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
             "update-instance", "u6",
         ])
         assert rc == 1
 
     def test_update_unknown_profile_returns_error(self, store):
         rc = main([
-            "--db", str(store.db_path),
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
             "update-instance", "does-not-exist",
             "--port", "9001",
         ])
@@ -475,7 +477,7 @@ class TestUpdateInstance:
             context_ui_max=8000,
         ))
         rc = main([
-            "--db", str(store.db_path),
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
             "update-instance", "u7",
             "--worker-context-limit", "12000",  # > context_ui_max=8000
         ])
@@ -490,12 +492,12 @@ class TestDeleteInstance:
 
     def test_delete_existing(self, store):
         store.add_instance(_make_instance(runtime_profile_id="d1"))
-        rc = main(["--db", str(store.db_path), "delete-instance", "d1"])
+        rc = main(["--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)), "delete-instance", "d1"])
         assert rc == 0
         assert store.get_instance("d1") is None
 
     def test_delete_unknown_returns_error(self, store):
-        rc = main(["--db", str(store.db_path), "delete-instance", "nope"])
+        rc = main(["--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)), "delete-instance", "nope"])
         assert rc == 1
 
     def test_delete_writes_pre_backup(self, store, tmp_path):
@@ -503,7 +505,7 @@ class TestDeleteInstance:
         backup_dir = tmp_path / "backups"
 
         store.add_instance(_make_instance(runtime_profile_id="d2"))
-        main(["--db", str(store.db_path), "delete-instance", "d2"])
+        main(["--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)), "delete-instance", "d2"])
 
         backups = list(backup_dir.glob("*.json"))
         assert len(backups) >= 1
@@ -518,7 +520,7 @@ class TestExportImport:
 
     def test_export_to_stdout(self, store, capsys):
         store.add_instance(_make_instance(runtime_profile_id="e1"))
-        rc = main(["--db", str(store.db_path), "export"])
+        rc = main(["--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)), "export"])
         assert rc == 0
         captured = capsys.readouterr()
         data = json.loads(captured.out)
@@ -529,7 +531,7 @@ class TestExportImport:
         store.add_instance(_make_instance(runtime_profile_id="e2"))
         out_file = tmp_path / "export.json"
         rc = main([
-            "--db", str(store.db_path),
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
             "export", "--output", str(out_file),
         ])
         assert rc == 0
@@ -540,7 +542,7 @@ class TestExportImport:
     def test_export_empty(self, store, tmp_path):
         out_file = tmp_path / "empty.json"
         rc = main([
-            "--db", str(store.db_path),
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
             "export", "--output", str(out_file),
         ])
         assert rc == 0
@@ -557,14 +559,14 @@ class TestExportImport:
         ))
         export_file = tmp_path / "roundtrip.json"
         main([
-            "--db", str(store.db_path),
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
             "export", "--output", str(export_file),
         ])
 
         new_db = tmp_path / "imported.db"
         apply_registry_migrations(new_db)
         rc = main([
-            "--db", str(new_db),
+            "--db", str(new_db), "--governance-db", str(scratch_governance_beside(new_db)),
             "import", "--source", str(export_file),
         ])
         assert rc == 0
@@ -590,10 +592,10 @@ class TestExportImport:
         finally:
             s2.close()
         export_file = tmp_path / "new.json"
-        main(["--db", str(other_db), "export", "--output", str(export_file)])
+        main(["--db", str(other_db), "--governance-db", str(scratch_governance_beside(other_db)), "export", "--output", str(export_file)])
 
         rc = main([
-            "--db", str(store.db_path),
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
             "import", "--source", str(export_file),
         ])
         assert rc == 0
@@ -608,12 +610,12 @@ class TestExportImport:
         store.add_instance(_make_instance(runtime_profile_id="b1"))
         export_file = tmp_path / "exp.json"
         main([
-            "--db", str(store.db_path),
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
             "export", "--output", str(export_file),
         ])
 
         main([
-            "--db", str(store.db_path),
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
             "import", "--source", str(export_file),
         ])
 
@@ -622,7 +624,7 @@ class TestExportImport:
 
     def test_import_missing_source_returns_error(self, store, tmp_path):
         rc = main([
-            "--db", str(store.db_path),
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
             "import", "--source", str(tmp_path / "nope.json"),
         ])
         assert rc == 1
@@ -635,7 +637,7 @@ class TestExportImport:
 class TestEdgeCases:
 
     def test_main_returns_zero_on_list(self, store):
-        rc = main(["--db", str(store.db_path), "list"])
+        rc = main(["--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)), "list"])
         assert rc == 0
 
     def test_no_subcommand_prints_help(self, store, capsys):
@@ -644,7 +646,7 @@ class TestEdgeCases:
 
     def test_unknown_subcommand_fails(self, store):
         with pytest.raises(SystemExit):
-            main(["--db", str(store.db_path), "bogus-command"])
+            main(["--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)), "bogus-command"])
 
     def test_export_then_import_preserves_all_fields(self, store, tmp_path):
         """Round-trip preserves the new schema fields (sedcard, worker flags)."""
@@ -671,14 +673,14 @@ class TestEdgeCases:
 
         export_file = tmp_path / "rich.json"
         main([
-            "--db", str(store.db_path),
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
             "export", "--output", str(export_file),
         ])
 
         new_db = tmp_path / "rich_target.db"
         apply_registry_migrations(new_db)
         main([
-            "--db", str(new_db),
+            "--db", str(new_db), "--governance-db", str(scratch_governance_beside(new_db)),
             "import", "--source", str(export_file),
         ])
         s = RegistryStore(new_db)
@@ -693,3 +695,38 @@ class TestEdgeCases:
             assert got.quirks_dict == {"baz": 1}
         finally:
             s.close()
+
+
+# =====================================================================
+# 7. Live-store guard (BL-162 F162-23)
+# =====================================================================
+
+class TestLiveStoreGuard:
+    """The package conftest seeds the ambient state root to empty scratch, so
+    a write that forgets `--governance-db` fails on scratch -- it never reaches
+    the operator's governance store."""
+
+    def test_the_default_governance_store_is_scratch_not_live(self):
+        from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY
+
+        for role in ("governance", "access"):
+            path = DEFAULT_DB_REGISTRY[role].db_path
+            assert path.parent.parent == state_root.resolve_state_root()
+            assert not path.exists()
+
+    def test_a_write_without_a_governance_db_fails_on_scratch(self, store, capsys):
+        rc = main([
+            "--db", str(store.db_path),
+            "add-instance", "vllm-unguarded", "model/x", "vllm",
+            "--client-id", "internal_2",
+        ])
+        err = capsys.readouterr().err
+        assert rc != 0
+        assert "MK governance DB not found" in err
+        assert str(state_root.resolve_state_root()) in err
+        assert store.count_instances() == 0
+
+    def test_the_scratch_governance_store_lives_beside_the_registry(self, store):
+        gov = scratch_governance_beside(store.db_path)
+        assert gov == store.db_path.parent / "governance" / "governance.db"
+        assert scratch_governance_beside(store.db_path) == gov    # built once

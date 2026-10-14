@@ -20,10 +20,15 @@ import sqlite3
 from pathlib import Path
 
 from Gepetto.EC.file_service.access_service import AccessService
-from Gepetto.EC.file_service.test_support import apply_access_migrations
+from Gepetto.EC.file_service.test_support import (
+    apply_access_migrations,
+    prepare_access_data_dir,
+)
 from Gepetto.M2.flow.operation_params import ReadPreviewParams
 from Gepetto.M2.flow.operation_router import OperationRouter
 from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
+from Gepetto.persistence import state_root
+from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY
 
 
 def _build_min_config(workspace: Path) -> Path:
@@ -106,7 +111,7 @@ def test_access_service_starts_against_freshly_bootstrapped_db(tmp_path):
     )
 
     # Must not raise.
-    service = AccessService(config_dir=str(config_dir), mk_db_path=governance_db)
+    service = AccessService(config_dir=str(config_dir), mk_db_path=governance_db, data_dir=data_dir)
 
     # Smoke: a basic routed read works end-to-end. An auto read grant on an
     # existing file in the per-client workspace_root must succeed.
@@ -115,3 +120,49 @@ def test_access_service_starts_against_freshly_bootstrapped_db(tmp_path):
         "external_1", "read_preview", ReadPreviewParams(path="sample.txt")
     )
     assert result.outcome == "success"
+
+
+# BL-162 WO-1a-B: the access data dir is resolved ONCE; access.db and
+# pending_payloads both hang off it, and one override moves the pair.
+
+
+def _governance(tmp_path):
+    return provision_test_governance_db(tmp_path, activate=[])
+
+
+def test_the_data_dir_override_redirects_access_db_and_payloads_together(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    config_dir = _build_min_config(workspace)
+    data_dir = tmp_path / "elsewhere" / "access-data"
+    prepare_access_data_dir(data_dir)
+
+    service = AccessService(
+        config_dir=str(config_dir), mk_db_path=_governance(tmp_path), data_dir=data_dir
+    )
+
+    assert service.data_dir == data_dir
+    assert service.db_file.parent == data_dir
+    assert service.confirmation_hub.payload_dir.parent == data_dir
+    assert service.confirmation_hub.payload_dir.is_dir()
+    # config_dir no longer implies a data dir beside it.
+    assert not (config_dir.parent / "data").exists()
+
+
+def test_the_default_data_dir_is_the_access_dbspec_directory(tmp_path, monkeypatch):
+    """No override: the access DbSpec on the (scratch-seeded) state root."""
+    root = tmp_path / "state-root"
+    monkeypatch.setitem(state_root._CACHE, None, root)
+    access_db = DEFAULT_DB_REGISTRY["access"].db_path
+    assert access_db == root / "access" / "access.db"
+    prepare_access_data_dir(access_db.parent)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    service = AccessService(
+        config_dir=str(_build_min_config(workspace)), mk_db_path=_governance(tmp_path)
+    )
+
+    assert service.data_dir == access_db.parent
+    assert service.db_file == access_db
+    assert service.confirmation_hub.payload_dir == access_db.parent / "pending_payloads"

@@ -37,6 +37,7 @@ def _build_service(temp_workspace, *,
     return AccessService(
         str(temp_workspace["config_dir"]),
         mk_db_path=str(temp_workspace["governance_db"]),
+        data_dir=temp_workspace["data_dir"],
         run_startup_maintenance=run_startup_maintenance,
     )
 

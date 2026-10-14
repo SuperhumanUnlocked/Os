@@ -88,6 +88,7 @@ def ws(tmp_path):
         "workspace": workspace,
         "config_dir": config_dir,
         "db_file": db_file,
+        "data_dir": data_dir,
         "governance_db": governance_db,
     }
 
@@ -97,6 +98,7 @@ def svc(ws):
     return AccessService(
         config_dir=str(ws["config_dir"]),
         mk_db_path=ws["governance_db"],
+        data_dir=ws["data_dir"],
     )
 
 
@@ -228,6 +230,7 @@ class TestDualPathWriteEndpoints:
         self.app = create_app(
             self.config_dir,
             mk_db_path=self.governance_db,
+            data_dir=self.workspace / "data",
         )
         self.client = TestClient(self.app, client=TESTCLIENT_ADDR)
 

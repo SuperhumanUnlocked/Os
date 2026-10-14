@@ -21,9 +21,24 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from Gepetto.persistence.db_registry import db_file_name
 from Gepetto.persistence.runner import MigrationRunner
 
 _MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
+
+
+def prepare_access_data_dir(data_dir) -> Path:
+    """Create a scratch access data dir with a migrated access.db; return its DB path.
+
+    ``data_dir`` is what a test hands to ``AccessService(data_dir=...)`` /
+    ``create_app(data_dir=...)``: the one directory holding access.db and
+    pending_payloads. The file name comes from the registry, never a literal.
+    """
+    data_dir = Path(data_dir)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    db_path = data_dir / db_file_name("access")
+    apply_access_migrations(db_path)
+    return db_path
 
 
 def apply_access_migrations(db_path) -> None:

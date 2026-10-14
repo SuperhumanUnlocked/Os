@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from Gepetto.persistence import state_root
 from Gepetto.persistence.baseline import export_baseline
 from Gepetto.persistence.classification import (
     ClassificationError,
@@ -242,6 +243,18 @@ def _spec(
     )
 
 
+# A valid manifest v1 for the F162-10/F162-25 cases (BL-162 AP-2).
+_RELEASE_DOC = {
+    "schema_version": 1, "tag": "v-test", "commit": "c0ffee" + "0" * 34,
+    "source_digest": "sha256:" + "a" * 64, "tree_digest": "sha256:" + "b" * 64,
+    "lock_digest": "sha256:" + "c" * 64,
+    "python": "3.12", "uv_version": "0.9", "materializer_version": "1",
+    "caddy": {"version": "2", "sha256": "d" * 64},
+    "venv_digest": "sha256:" + "e" * 64,
+    "rehearsal": False, "materialized_at": "2026-10-13T00:00:00Z",
+}
+
+
 class TestCli:
     def test_export_writes_file_and_exits_zero(self, tmp_path, capsys):
         spec = _spec(tmp_path, with_manifest=True)
@@ -268,6 +281,55 @@ class TestCli:
         err = capsys.readouterr().err
         assert "selects zero tables under classes ['seedable-public']" in err
         assert "use the DB-specific export tool" in err
+
+    @pytest.mark.parametrize("state_inside", [True, False])
+    @pytest.mark.parametrize("with_release", [True, False])
+    def test_a_git_less_root_refuses_regardless_of_state_root(
+        self, tmp_path, monkeypatch, capsys, state_inside, with_release
+    ):
+        """F162-25: not being production grants nothing. A root with no `.git`
+        is no provable checkout, wherever its state root lies."""
+        root = tmp_path / "plain-root"
+        root.mkdir()
+        if with_release:
+            (root / "release.json").write_text(json.dumps(_RELEASE_DOC), encoding="utf-8")
+        monkeypatch.setattr(state_root, "_code_root", lambda: root)
+        monkeypatch.setitem(
+            state_root._CACHE, None,
+            root / "var" / "data" if state_inside else tmp_path / "state",
+        )
+        spec = _spec(tmp_path, with_manifest=True)
+        rc = cmd_export_baseline(argparse.Namespace(db="reg"), {"reg": spec})
+        assert rc == 1
+        assert not spec.baseline_path.exists()
+        err = capsys.readouterr().err
+        assert "export-baseline refused: NOT_DEV_CHECKOUT" in err
+        assert str(root.resolve()) in err
+
+    @pytest.mark.parametrize("body", [json.dumps(_RELEASE_DOC), "{"])
+    def test_a_manifest_beside_a_git_checkout_refuses(
+        self, tmp_path, monkeypatch, capsys, body
+    ):
+        root = tmp_path / "checkout"
+        (root / ".git").mkdir(parents=True)
+        (root / "release.json").write_text(body, encoding="utf-8")
+        monkeypatch.setattr(state_root, "_code_root", lambda: root)
+        spec = _spec(tmp_path, with_manifest=True)
+        rc = cmd_export_baseline(argparse.Namespace(db="reg"), {"reg": spec})
+        assert rc == 1
+        assert not spec.baseline_path.exists()
+        err = capsys.readouterr().err
+        assert "NOT_DEV_CHECKOUT" in err and "release.json" in err
+        assert str(root.resolve()) in err
+
+    def test_a_plain_dev_checkout_exports(self, tmp_path, monkeypatch):
+        root = tmp_path / "checkout"
+        (root / ".git").mkdir(parents=True)
+        monkeypatch.setattr(state_root, "_code_root", lambda: root)
+        spec = _spec(tmp_path, with_manifest=True)
+        rc = cmd_export_baseline(argparse.Namespace(db="reg"), {"reg": spec})
+        assert rc == 0
+        assert spec.baseline_path.exists()
 
     def test_no_manifest_exits_one(self, tmp_path):
         spec = _spec(tmp_path, with_manifest=False)

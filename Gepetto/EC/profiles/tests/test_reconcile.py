@@ -1,7 +1,7 @@
 """Reconciler contract, driven through a fake deploy port and fake bindings.
 
 No device, no ssh, no state-root move. `deploy_profiles` and
-`is_external_state_root` are injected, which is the whole reason they are
+`is_production_root` are injected, which is the whole reason they are
 parameters: every branch of the convergence rule is reachable in-process, and
 the one branch that must NEVER be reachable by accident — a remote mutation
 from a dev lane — is asserted by counting calls the fake never received.
@@ -53,7 +53,7 @@ class TestUniverse:
             store=store,
             bindings={"internal_9": _Binding("internal_9")},
             deploy=deploy,
-            is_external_root=_external,
+            is_production=_external,
         )
         assert deploy.calls == ["internal_9"]
         leg = result.clients[0]
@@ -80,7 +80,7 @@ class TestUniverse:
             leg = reconcile_client(
                 "internal_9", store=store,
                 bindings={"internal_9": _Binding("internal_9")},
-                deploy=deploy, is_external_root=_external,
+                deploy=deploy, is_production=_external,
             )
             assert leg.status is ClientSyncStatus.ACTIVATED
             assert leg.profile_ids == ()
@@ -99,7 +99,7 @@ class TestUniverse:
         store.add_instance(_row("vllm-a", client_id="internal_2"))
         deploy = _FakeDeploy()
         result = reconcile_all(
-            store=store, bindings={}, deploy=deploy, is_external_root=_external,
+            store=store, bindings={}, deploy=deploy, is_production=_external,
         )
         assert deploy.calls == []          # no remote call, at all
         leg = result.clients[0]
@@ -116,7 +116,7 @@ class TestUniverse:
             store=store,
             bindings={"internal_2": _Binding("internal_2")},
             deploy=deploy,
-            is_external_root=_external,
+            is_production=_external,
         )
         assert deploy.calls == ["internal_2"]
         assert len(result.clients) == 1
@@ -130,7 +130,7 @@ class TestUniverse:
             store=store,
             bindings={"internal_0": _Binding("internal_0")},
             deploy=_FakeDeploy(),
-            is_external_root=_external,
+            is_production=_external,
         )
         assert sorted(result.per_client) == ["internal_0", "internal_2"]
         assert "external_1" not in result.per_client
@@ -140,7 +140,7 @@ class TestUniverse:
         emitter needs. Excluded from the universe, not refused by it."""
         store.add_instance(_row("ollama-x", client_id="internal_7", runtime="ollama"))
         result = reconcile_all(
-            store=store, bindings={}, deploy=_FakeDeploy(), is_external_root=_external,
+            store=store, bindings={}, deploy=_FakeDeploy(), is_production=_external,
         )
         assert result.clients == ()
 
@@ -156,7 +156,7 @@ class TestUniverse:
             },
             clients={"internal_2"},
             deploy=deploy,
-            is_external_root=_external,
+            is_production=_external,
         )
         assert deploy.calls == ["internal_2"]
         assert list(result.per_client) == ["internal_2"]
@@ -179,7 +179,7 @@ class TestRefusalBlocksTheRemoteCall:
         result = reconcile_client(
             "internal_2", store=store,
             bindings={"internal_2": _Binding("internal_2")},
-            deploy=deploy, is_external_root=_external,
+            deploy=deploy, is_production=_external,
         )
         assert result.status is ClientSyncStatus.REFUSED
         assert deploy.calls == []
@@ -197,7 +197,7 @@ class TestRefusalBlocksTheRemoteCall:
         result = reconcile_client(
             "internal_2", store=store,
             bindings={"internal_2": _Binding("internal_2")},
-            deploy=deploy, is_external_root=_external,
+            deploy=deploy, is_production=_external,
         )
         assert result.status is ClientSyncStatus.PROFILE_COMPLETION_REQUIRED
         assert deploy.calls == []
@@ -215,7 +215,7 @@ class TestRefusalBlocksTheRemoteCall:
         result = reconcile_client(
             "internal_2", store=store,
             bindings={"internal_2": _Binding("internal_2")},
-            deploy=deploy, is_external_root=_external,
+            deploy=deploy, is_production=_external,
         )
         assert result.status is ClientSyncStatus.REFUSED
         assert deploy.calls == []
@@ -230,7 +230,7 @@ class TestRefusalBlocksTheRemoteCall:
         result = reconcile_client(
             "internal_2", store=store,
             bindings={"internal_2": _Binding("internal_2")},
-            deploy=deploy, is_external_root=_external,
+            deploy=deploy, is_production=_external,
         )
         assert result.status is ClientSyncStatus.PROFILE_COMPLETION_REQUIRED
         assert deploy.calls == []
@@ -245,9 +245,9 @@ class TestRootGuard:
         result = reconcile_client(
             "internal_2", store=store,
             bindings={"internal_2": _Binding("internal_2")},
-            deploy=deploy, is_external_root=_internal,
+            deploy=deploy, is_production=_internal,
         )
-        assert result.status is ClientSyncStatus.ROOT_NOT_EXTERNAL
+        assert result.status is ClientSyncStatus.NOT_PRODUCTION_ROOT
         assert deploy.calls == []
         # The release identity is still reported: the operator can see what a
         # production run would send without this run sending anything.
@@ -255,8 +255,9 @@ class TestRootGuard:
 
     def test_a_held_guard_degrades_the_run_rather_than_failing_it(self, store):
         """BL-050 AP-3 WO-3-B3 (PM ruling). The guard HELD: nothing was
-        deployed and nothing is corrupt, and a state root inside a checkout is
-        the permanent, correct condition of every dev host.
+        deployed and nothing is corrupt, and code running from a checkout
+        rather than a release root is the permanent, correct condition of
+        every dev host.
 
         As a precondition failure this was exit 3, so every dev host with a
         binding failed to start at the campaign step -- a guard punishing the
@@ -268,14 +269,14 @@ class TestRootGuard:
         deploy = _FakeDeploy()
         result = reconcile_all(
             store=store, bindings={"internal_2": _Binding("internal_2")},
-            deploy=deploy, is_external_root=_internal,
+            deploy=deploy, is_production=_internal,
         )
-        assert result.per_client["internal_2"] is ClientSyncStatus.ROOT_NOT_EXTERNAL
+        assert result.per_client["internal_2"] is ClientSyncStatus.NOT_PRODUCTION_ROOT
         assert result.status is ProfileSyncStatus.DEGRADED
         assert deploy.calls == []
         # The report says which condition held, so a boot log explains itself.
-        assert "internal_2=ROOT_NOT_EXTERNAL" in result.message
-        assert "state root is inside a checkout" in result.clients[0].detail
+        assert "internal_2=NOT_PRODUCTION_ROOT" in result.message
+        assert "not a production root" in result.clients[0].detail
 
     def test_a_refusal_still_outranks_a_held_guard(self, store):
         """The two are no longer the same class, so a run carrying both must
@@ -289,9 +290,9 @@ class TestRootGuard:
                 "internal_2": _Binding("internal_2"),
                 "internal_0": _Binding("internal_0"),
             },
-            deploy=_FakeDeploy(), is_external_root=_internal,
+            deploy=_FakeDeploy(), is_production=_internal,
         )
-        assert result.per_client["internal_2"] is ClientSyncStatus.ROOT_NOT_EXTERNAL
+        assert result.per_client["internal_2"] is ClientSyncStatus.NOT_PRODUCTION_ROOT
         assert result.per_client["internal_0"] is ClientSyncStatus.REFUSED
         assert result.status is ProfileSyncStatus.FAILED
 
@@ -301,7 +302,7 @@ class TestRootGuard:
         result = reconcile_client(
             "internal_2", store=store,
             bindings={"internal_2": _Binding("internal_2")},
-            allow_dev_root=True, deploy=deploy, is_external_root=_internal,
+            allow_dev_root=True, deploy=deploy, is_production=_internal,
         )
         assert result.status is ClientSyncStatus.ACTIVATED
         assert deploy.calls == ["internal_2"]
@@ -312,7 +313,7 @@ class TestRootGuard:
         store.add_instance(_row("vllm-a", client_id="internal_2"))
         result = reconcile_client(
             "internal_2", store=store, bindings={},
-            deploy=_FakeDeploy(), is_external_root=_internal,
+            deploy=_FakeDeploy(), is_production=_internal,
         )
         assert result.status is ClientSyncStatus.UNBOUND
 
@@ -330,7 +331,7 @@ class TestAggregation:
                 "internal_2": _Binding("internal_2"),
                 "internal_0": _Binding("internal_0"),
             },
-            deploy=deploy, is_external_root=_external,
+            deploy=deploy, is_production=_external,
         )
         assert result.status is ProfileSyncStatus.DEGRADED
         # ...while the client itself reports what actually happened to it.
@@ -345,7 +346,7 @@ class TestAggregation:
         store.add_instance(_row("vllm-a", client_id="internal_2"))
         result = reconcile_all(
             store=store, bindings={"internal_2": _Binding("internal_2")},
-            deploy=_FakeDeploy(default=leg), is_external_root=_external,
+            deploy=_FakeDeploy(default=leg), is_production=_external,
         )
         assert result.status is ProfileSyncStatus.DEGRADED
 
@@ -361,7 +362,7 @@ class TestAggregation:
         store.add_instance(_row("vllm-a", client_id="internal_2"))
         result = reconcile_all(
             store=store, bindings={"internal_2": _Binding("internal_2")},
-            deploy=_FakeDeploy(default=leg), is_external_root=_external,
+            deploy=_FakeDeploy(default=leg), is_production=_external,
         )
         assert result.status is ProfileSyncStatus.FAILED
 
@@ -377,13 +378,13 @@ class TestAggregation:
                 "internal_2": _Binding("internal_2"),
                 "internal_0": _Binding("internal_0"),
             },
-            deploy=_FakeDeploy(default="UNREACHABLE"), is_external_root=_external,
+            deploy=_FakeDeploy(default="UNREACHABLE"), is_production=_external,
         )
         assert result.status is ProfileSyncStatus.FAILED
 
     def test_an_empty_universe_is_unchanged_not_synced(self, store):
         result = reconcile_all(
-            store=store, bindings={}, deploy=_FakeDeploy(), is_external_root=_external,
+            store=store, bindings={}, deploy=_FakeDeploy(), is_production=_external,
         )
         assert result.status is ProfileSyncStatus.UNCHANGED
         assert result.clients == ()
@@ -391,7 +392,7 @@ class TestAggregation:
     def test_all_unbound_is_a_clean_run(self, store):
         store.add_instance(_row("vllm-a", client_id="internal_2"))
         result = reconcile_all(
-            store=store, bindings={}, deploy=_FakeDeploy(), is_external_root=_external,
+            store=store, bindings={}, deploy=_FakeDeploy(), is_production=_external,
         )
         assert result.status is ProfileSyncStatus.UNCHANGED
         assert "none outstanding" in result.message
@@ -438,10 +439,10 @@ class TestIdempotency:
             )
 
         first = reconcile_all(
-            store=store, bindings=bindings, deploy=deploy, is_external_root=_external,
+            store=store, bindings=bindings, deploy=deploy, is_production=_external,
         )
         second = reconcile_all(
-            store=store, bindings=bindings, deploy=deploy, is_external_root=_external,
+            store=store, bindings=bindings, deploy=deploy, is_production=_external,
         )
 
         assert first.per_client["internal_2"] is ClientSyncStatus.ACTIVATED
@@ -456,7 +457,7 @@ class TestIdempotency:
         for _ in range(2):
             result = reconcile_client(
                 "internal_2", store=store, bindings={},
-                deploy=_FakeDeploy(), is_external_root=_external,
+                deploy=_FakeDeploy(), is_production=_external,
             )
             ids.append(result.profile_bundle_id)
         # Without this the "UNCHANGED on a second run" property is luck: a
@@ -492,7 +493,7 @@ class TestReconcileHook:
                 "internal_0": _Binding("internal_0"),
                 "internal_2": _Binding("internal_2"),
             },
-            deploy=deploy, is_external_root=_external,
+            deploy=deploy, is_production=_external,
         )
         result = hook(ProfileChange(
             op=ProfileWriteOp.UPDATE,
@@ -514,7 +515,7 @@ class TestReconcileHook:
                 "internal_0": _Binding("internal_0"),
                 "internal_2": _Binding("internal_2"),
             },
-            deploy=deploy, is_external_root=_external,
+            deploy=deploy, is_production=_external,
         )
         hook(ProfileChange(
             op=ProfileWriteOp.UPDATE, profile_ids=("vllm-a",),
@@ -532,7 +533,7 @@ class TestReconcileHook:
 
         hook = make_reconcile_hook(
             store=store, bindings_loader=boom,
-            deploy=_FakeDeploy(), is_external_root=_external,
+            deploy=_FakeDeploy(), is_production=_external,
         )
         result = hook(ProfileChange(
             op=ProfileWriteOp.ADD, profile_ids=("vllm-a",),
@@ -550,7 +551,7 @@ class TestReconcileHook:
         deploy = _FakeDeploy()
         hook = make_reconcile_hook(
             store=store, bindings_loader=dict,
-            deploy=deploy, is_external_root=_external,
+            deploy=deploy, is_production=_external,
         )
         result = hook(ProfileChange(
             op=ProfileWriteOp.UPDATE, profile_ids=("vllm-a",),
@@ -572,7 +573,7 @@ class TestReconcileHook:
 
         hook = make_reconcile_hook(
             store=store, bindings_loader=loader,
-            deploy=_FakeDeploy(), is_external_root=_external,
+            deploy=_FakeDeploy(), is_production=_external,
         )
         change = ProfileChange(
             op=ProfileWriteOp.ADD, profile_ids=("vllm-a",),

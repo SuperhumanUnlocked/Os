@@ -4,7 +4,7 @@ import pytest
 
 from Gepetto.EC.file_service.adapters.mcp_adapter import MCPAdapter
 from Gepetto.EC.file_service.test_support import (
-    apply_access_migrations,
+    prepare_access_data_dir,
     seed_anchor_binding,
 )
 from Gepetto.MK.governance.testing import (
@@ -12,10 +12,27 @@ from Gepetto.MK.governance.testing import (
     provision_test_governance_db,
     seed_unbound_client_for_resolver_test,
 )
+from Gepetto.persistence import state_root
 
 # the anchor an external MCP client presents (ACCESS_ADAPTER_ANCHOR),
 # matched against its seeded process_anchor binding.
 _EXTERNAL_1_ANCHOR = "test-anchor-external-1"
+
+
+@pytest.fixture(autouse=True)
+def _no_live_access_store(tmp_path_factory, monkeypatch):
+    """No test here may resolve the default access data dir.
+
+    The ambient state root is seeded to a scratch dir, so a missed
+    ``data_dir=`` override can never reach the operator's store -- and the
+    teardown fails the test that let AccessService fall back to it.
+    """
+    ambient = tmp_path_factory.mktemp("ambient-state")
+    monkeypatch.setitem(state_root._CACHE, None, ambient)
+    yield
+    assert not (ambient / "access").exists(), (
+        "an AccessService resolved the default access data dir; pass data_dir="
+    )
 
 
 @pytest.fixture
@@ -33,16 +50,15 @@ def temp_workspace(tmp_path):
     config_dir = workspace / "config"
     config_dir.mkdir()
 
-    (workspace / "data").mkdir()
-
     # Prepare access.db schema via persistence framework before any
     # AccessService / MCPAdapter / TestClient instantiates the stores. The
     # M² stores no longer create their schema in _init_db().
-    apply_access_migrations(workspace / "data" / "access.db")
+    data_dir = workspace / "data"
+    prepare_access_data_dir(data_dir)
 
     # No service.yaml is written: AccessService has no file-backed config
-    # (BL-132 AP-2A). config_dir still matters -- it anchors the ephemeral
-    # data dir (config_dir.parent / "data") that holds access.db.
+    # (BL-132 AP-2A). config_dir no longer implies the data dir: every
+    # AccessService / create_app / MCPAdapter here passes data_dir explicitly.
 
     # Ephemeral governance.db with slot activations for fixture clients:
     #   external_1 = Claude  (no auto-approve, read+write require confirmation)
@@ -73,6 +89,7 @@ def temp_workspace(tmp_path):
     return {
         'workspace': workspace,
         'config_dir': config_dir,
+        'data_dir': data_dir,
         'governance_db': governance_db,
     }
 
@@ -95,6 +112,7 @@ def mcp_adapter(temp_workspace):
             adapter = MCPAdapter(
                 'external_1',
                 mk_db_path=temp_workspace['governance_db'],
+                data_dir=temp_workspace['data_dir'],
             )
     return adapter
 

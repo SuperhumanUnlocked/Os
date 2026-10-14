@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -18,6 +19,32 @@ from ._inventory_seam import unreachable_reader
 ID_A = "3f2a" + "0" * 60
 ID_B = "9c71" + "1" * 60
 PERSISTED_STATUSES = ["OFF", "LOADING", "RUNNING", "ERROR"]
+
+#: Where an unseeded `RegistryStore()` lands in a worktree without a state root.
+_LANE_DATA = Path(__file__).resolve().parents[4] / "Gepetto" / "var" / "data"
+
+
+def _files_under(root: Path) -> set[Path]:
+    return {p for p in root.rglob("*") if p.is_file()} if root.is_dir() else set()
+
+
+@pytest.fixture(autouse=True)
+def _no_ambient_registry(tmp_path, monkeypatch):
+    """No case here may open the ambient Registry (WO-X-4).
+
+    A manager built without a `registry_store` (`TestControlFactsArePublished
+    OnGetStatus`) falls back to `RegistryStore()` on its status path, which
+    creates `registry_db_path()`: `Gepetto/var/data/registry` in a clean worktree
+    (T3 bracket drift, run 9737a83e) and the productive registry where the
+    lane's config names a state root. Redirected to this test's own file; the
+    guard proves nothing else lands in the lane's data directory.
+    """
+    monkeypatch.setattr(
+        "Gepetto.EC.registry.store._DEFAULT_DB_PATH", tmp_path / "registry.db"
+    )
+    before = _files_under(_LANE_DATA)
+    yield
+    assert _files_under(_LANE_DATA) == before, "a file appeared under Gepetto/var/data"
 
 
 # ---------------------------------------------------------------------------

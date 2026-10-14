@@ -347,3 +347,117 @@ class TestControlSurfaceLoopback:
         assert config.services.router.host == "127.0.0.1"
         assert config.services.caddy.host == "127.0.0.1"
         assert config.services.access.host == "10.3.3.3"
+
+
+# ---------------------------------------------------------------------------
+# BL-162 WO-1b: the instance dir and the logs default
+# ---------------------------------------------------------------------------
+
+
+def _write_local(directory, payload):
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "runtime.local.json").write_text(json.dumps(payload), encoding="utf-8")
+
+
+class TestInstanceDir:
+    def test_unset_means_the_bundle_config_dir(self, bundle_root, clean_env):
+        from Gepetto.config.loader import resolve_instance_dir
+
+        assert resolve_instance_dir(bundle_root) == bundle_root.resolve() / "config"
+
+    def test_the_env_names_an_instance_outside_the_bundle(
+        self, bundle_root, clean_env, tmp_path_factory
+    ):
+        from Gepetto.config.loader import resolve_instance_dir
+
+        instance = tmp_path_factory.mktemp("instance")
+        os.environ["GEPETTO_INSTANCE_DIR"] = str(instance)
+        assert resolve_instance_dir(bundle_root) == instance
+
+    def test_a_relative_instance_dir_is_refused_like_ui_root(self, bundle_root, clean_env):
+        os.environ["GEPETTO_INSTANCE_DIR"] = "relative/instance"
+        with pytest.raises(ConfigSourceError) as exc:
+            load_config(bundle_root=bundle_root)
+        assert "GEPETTO_INSTANCE_DIR" in str(exc.value)
+        assert "absolute" in str(exc.value)
+
+    def test_load_config_reads_the_instance_file_not_the_bundle_one(
+        self, bundle_root, clean_env, tmp_path_factory
+    ):
+        instance = tmp_path_factory.mktemp("instance")
+        _write_local(instance, {"services": {"access": {"port": 9100}}})
+        _write_local(bundle_root / "config", {"services": {"access": {"port": 9999}}})
+        os.environ["GEPETTO_INSTANCE_DIR"] = str(instance)
+        assert load_config(bundle_root=bundle_root).services.access.port == 9100
+
+    @pytest.mark.parametrize("instance_has_endpoint", [True, False])
+    def test_both_runtime_local_reads_agree_on_the_instance_dir(
+        self, bundle_root, clean_env, tmp_path_factory, instance_has_endpoint
+    ):
+        """load_config and the spark provenance check read the SAME file: the
+        bundle copy (with an endpoint) is ignored by both once an instance dir
+        is named."""
+        from Gepetto.config.loader import spark_endpoint_is_defaulted
+
+        base = json.loads((bundle_root / "config" / "runtime.json").read_text("utf-8"))
+        base["spark"]["endpoint"] = "http://127.0.0.1:8000"     # committed loopback default
+        (bundle_root / "config" / "runtime.json").write_text(json.dumps(base), encoding="utf-8")
+        _write_local(bundle_root / "config", {"spark": {"endpoint": "http://10.9.9.9:8000"}})
+        instance = tmp_path_factory.mktemp("instance")
+        _write_local(instance, {"spark": {"endpoint": "http://10.1.1.1:8000"}}
+                     if instance_has_endpoint else {})
+        os.environ["GEPETTO_INSTANCE_DIR"] = str(instance)
+
+        endpoint = load_config(bundle_root=bundle_root).runtime_target.endpoint
+        defaulted = spark_endpoint_is_defaulted(bundle_root)
+        if instance_has_endpoint:
+            assert endpoint == "http://10.1.1.1:8000" and defaulted is False
+        else:
+            assert endpoint == "http://127.0.0.1:8000" and defaulted is True
+
+    def test_the_fingerprint_includes_the_instance_dir(
+        self, bundle_root, clean_env, tmp_path_factory
+    ):
+        a = tmp_path_factory.mktemp("instance-a")
+        b = tmp_path_factory.mktemp("instance-b")
+        for directory in (a, b):
+            _write_local(directory, {"services": {"access": {"port": 9100}}})
+        os.environ["GEPETTO_INSTANCE_DIR"] = str(a)
+        first = load_config(bundle_root=bundle_root)
+        os.environ["GEPETTO_INSTANCE_DIR"] = str(b)
+        second = load_config(bundle_root=bundle_root)
+        assert first.mainhost == second.mainhost        # same values ...
+        assert first.fingerprint != second.fingerprint  # ... different instance
+
+
+class TestLogsDirDefault:
+    @pytest.fixture(autouse=True)
+    def _isolated_state_root_cache(self):
+        from Gepetto.persistence import state_root
+
+        state_root.reset_state_root_cache()
+        yield
+        state_root.reset_state_root_cache()
+
+    def test_no_instance_relocation_keeps_bundle_var_log(self, bundle_root, clean_env):
+        config = load_config(bundle_root=bundle_root)
+        assert config.paths.logs_dir == bundle_root.resolve() / "var" / "log"
+
+    def test_a_relocated_data_dir_takes_the_logs_with_it(
+        self, bundle_root, clean_env, tmp_path_factory
+    ):
+        from Gepetto.persistence import state_root
+
+        state = tmp_path_factory.mktemp("state")
+        _write_local(bundle_root / "config", {"paths": {"data_dir": state.as_posix()}})
+        config = load_config(bundle_root=bundle_root)
+        assert config.paths.logs_dir == state / "log"
+        assert config.paths.logs_dir == state_root.logs_dir(bundle_root=bundle_root)
+        assert not (state / "log").exists()             # a default, never a mkdir
+
+    def test_an_explicit_logs_dir_still_wins(self, bundle_root, clean_env, tmp_path_factory):
+        state = tmp_path_factory.mktemp("state")
+        logs = tmp_path_factory.mktemp("logs")
+        _write_local(bundle_root / "config",
+                     {"paths": {"data_dir": state.as_posix(), "logs_dir": logs.as_posix()}})
+        assert load_config(bundle_root=bundle_root).paths.logs_dir == logs

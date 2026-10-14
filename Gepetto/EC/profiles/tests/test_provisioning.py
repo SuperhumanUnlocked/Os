@@ -213,7 +213,7 @@ class TestThroughTheReconciler:
         deploy = _FakeDeploy()
         result = reconcile_all(
             store=store, bindings={"internal_2": _Binding("internal_2")},
-            deploy=deploy, is_external_root=_external,
+            deploy=deploy, is_production=_external,
         )
         assert result.per_client["internal_2"] is (
             ClientSyncStatus.PROVISIONING_REQUIRED
@@ -236,7 +236,7 @@ class TestThroughTheReconciler:
         leg = reconcile_client(
             "internal_2", store=store,
             bindings={"internal_2": _Binding("internal_2")},
-            deploy=_FakeDeploy(), is_external_root=_external,
+            deploy=_FakeDeploy(), is_production=_external,
         )
         assert leg.status is ClientSyncStatus.PROVISIONING_REQUIRED
         assert set(leg.refusals) == {"vllm-a: container_name"}
@@ -258,7 +258,7 @@ class TestThroughTheReconciler:
         leg = reconcile_client(
             "internal_2", store=store,
             bindings={"internal_2": _Binding("internal_2")},
-            deploy=_FakeDeploy(), is_external_root=_external,
+            deploy=_FakeDeploy(), is_production=_external,
         )
         assert leg.status is ClientSyncStatus.PROVISIONING_REQUIRED
         assert set(leg.refusals) == {
@@ -273,7 +273,7 @@ class TestThroughTheReconciler:
         leg = reconcile_client(
             "internal_2", store=store,
             bindings={"internal_2": _Binding("internal_2")},
-            deploy=_FakeDeploy(), is_external_root=_external,
+            deploy=_FakeDeploy(), is_production=_external,
         )
         assert leg.status is ClientSyncStatus.PROVISIONING_REQUIRED
         assert set(leg.refusals) == {
@@ -290,7 +290,7 @@ class TestThroughTheReconciler:
         leg = reconcile_client(
             "internal_2", store=store,
             bindings={"internal_2": _Binding("internal_2")},
-            deploy=deploy, is_external_root=_external,
+            deploy=deploy, is_production=_external,
         )
         assert leg.status is ClientSyncStatus.REFUSED
         assert set(leg.refusals) == {"vllm-a: SCRIPT_NAME_MISMATCH (start_script)"}
@@ -307,7 +307,7 @@ class TestThroughTheReconciler:
         leg = reconcile_client(
             "internal_2", store=store,
             bindings={"internal_2": _Binding("internal_2")},
-            deploy=deploy, is_external_root=_external,
+            deploy=deploy, is_production=_external,
         )
         assert leg.status is ClientSyncStatus.PROFILE_COMPLETION_REQUIRED
         assert deploy.calls == []
@@ -324,7 +324,7 @@ class TestThroughTheReconciler:
         leg = reconcile_client(
             "internal_2", store=store,
             bindings={"internal_2": _Binding("internal_2")},
-            deploy=deploy, is_external_root=_external,
+            deploy=deploy, is_production=_external,
         )
         assert leg.status is ClientSyncStatus.REFUSED
         assert deploy.calls == []
@@ -337,7 +337,7 @@ class TestThroughTheReconciler:
         leg = reconcile_client(
             "internal_2", store=store,
             bindings={"internal_2": _Binding("internal_2")},
-            deploy=_FakeDeploy(), is_external_root=_external,
+            deploy=_FakeDeploy(), is_production=_external,
         )
         assert leg.status is ClientSyncStatus.PROVISIONING_REQUIRED
         assert set(leg.refusals) == {
@@ -359,7 +359,7 @@ class TestThroughTheReconciler:
         deploy = _FakeDeploy()
         result = reconcile_all(
             store=store, bindings={"internal_2": _Binding("internal_2")},
-            deploy=deploy, is_external_root=_external,
+            deploy=deploy, is_production=_external,
         )
         assert result.per_client["internal_2"] is ClientSyncStatus.REFUSED
         assert result.status is ProfileSyncStatus.FAILED
@@ -379,7 +379,7 @@ class TestThroughTheReconciler:
                 "internal_2": _Binding("internal_2"),
                 "internal_0": _Binding("internal_0"),
             },
-            deploy=_FakeDeploy(), is_external_root=_external,
+            deploy=_FakeDeploy(), is_production=_external,
         )
         assert result.per_client["internal_2"] is (
             ClientSyncStatus.PROVISIONING_REQUIRED
@@ -402,7 +402,7 @@ class TestThroughTheReconciler:
                 "internal_2": _Binding("internal_2"),
                 "internal_0": _Binding("internal_0"),
             },
-            deploy=_FakeDeploy(), is_external_root=_external,
+            deploy=_FakeDeploy(), is_production=_external,
         )
         assert result.per_client["internal_2"] is (
             ClientSyncStatus.PROFILE_COMPLETION_REQUIRED
@@ -419,7 +419,7 @@ class TestThroughTheReconciler:
         leg = reconcile_client(
             "internal_2", store=store,
             bindings={"internal_2": _Binding("internal_2")},
-            allow_dev_root=True, deploy=deploy, is_external_root=lambda: False,
+            allow_dev_root=True, deploy=deploy, is_production=lambda: False,
         )
         assert leg.status is ClientSyncStatus.PROVISIONING_REQUIRED
         assert deploy.calls == []
@@ -447,7 +447,7 @@ class TestExitClass:
         store.add_instance(_row("vllm-a", client_id="internal_2", dtype=None))
         result = reconcile_all(
             store=store, bindings={"internal_2": _Binding("internal_2")},
-            deploy=_FakeDeploy(), is_external_root=_external,
+            deploy=_FakeDeploy(), is_production=_external,
         )
         assert result.per_client["internal_2"] is (
             ClientSyncStatus.PROFILE_COMPLETION_REQUIRED
@@ -468,7 +468,7 @@ class TestExitClass:
                                 start_script="vllm_former_name_start.sh"))
         result = reconcile_all(
             store=store, bindings={"internal_2": _Binding("internal_2")},
-            deploy=_FakeDeploy(), is_external_root=_external,
+            deploy=_FakeDeploy(), is_production=_external,
         )
         assert result.per_client["internal_2"] is ClientSyncStatus.REFUSED
         assert cli.exit_code_for(result.status) == cli.EXIT_PRECONDITION
@@ -484,7 +484,7 @@ class TestExitClass:
         hook = make_reconcile_hook(
             store=store,
             bindings_loader=lambda: {"internal_2": _Binding("internal_2")},
-            deploy=_FakeDeploy(), is_external_root=_external,
+            deploy=_FakeDeploy(), is_production=_external,
         )
         result = hook(ProfileChange(
             op=ProfileWriteOp.UPDATE, profile_ids=("vllm-a",),

@@ -1018,11 +1018,11 @@ The summary carries no EC projection: placement is operator input at adoption, s
 
 | Item | Value |
 |---|---|
-| Canonical DB | `Gepetto/E3/assessment/data/assessment.db`, primary checkout only. Gitignored as a whole directory together with its `-wal`/`-shm`, `snapshots/` and recovery leftovers. |
-| Where the path is known | `assessment_db_cli.CANONICAL_DB_PATH` **only**. Every `assessment_db` entry takes `db_path` as a required argument with no default (pinned by `tests/test_assessment_db.py`). |
+| Canonical DB | `<data_dir>\assessment\assessment.db` on the configured state root (BL-162): productive `D:\Gepetto_State\assessment\assessment.db`, a dev lane `<BundleRoot>\var\data\assessment\assessment.db`. Its `-wal`/`-shm`, `snapshots\` and recovery leftovers sit beside it; never inside a release or a tracked tree. |
+| Where the path is known | `DEFAULT_DB_REGISTRY["assessment"].db_path`, read through `assessment_db_cli.canonical_db_path()` (lazy; `CANONICAL_DB_PATH` is the PEP 562 alias, pinned equal by `tests/test_assessment_db.py`). Every `assessment_db` entry takes `db_path` as a required argument with no default. |
 | Schema | `migrations/NNN_*.sql`, tracked, applied by `Gepetto.persistence.runner.MigrationRunner` |
 
-**Not a managed persistence DB.** It is deliberately absent from `DEFAULT_DB_REGISTRY` (PL ruling): membership would make it an EC boot gate. It reuses the generic library directly:
+**Registered, never boot-gated.** Since BL-162 the store is a `DEFAULT_DB_REGISTRY` member with `boot_gate=False` (owner E3): its path comes from the state root like every other DB, while the EC boot preflight never recovers, migrates or counts it (`persistence status` shows `NOT_BOOT_GATED`). It reuses the generic library directly:
 - `MigrationRunner`;
 - `persistence.bootstrap.check`;
 - `connect_read`/`connect_write` (WAL, FK on);

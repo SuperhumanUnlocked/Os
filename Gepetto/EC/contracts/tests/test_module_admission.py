@@ -185,11 +185,11 @@ class World:
         self.store = MKStore(self.gov)
         self.tooling = GovernanceTooling(self.gov)
 
-        self.app = create_app(svc / "config", mk_db_path=self.gov)
+        self.app = create_app(svc / "config", mk_db_path=self.gov, data_dir=svc / "data")
         self.http = TestClient(self.app, client=TESTCLIENT_ADDR)
         with patch.object(mcp_module, "Path") as mock_path:
             mock_path.return_value.parent.parent = svc
-            self.adapter = mcp_module.MCPAdapter(CLIENT, mk_db_path=self.gov)
+            self.adapter = mcp_module.MCPAdapter(CLIENT, mk_db_path=self.gov, data_dir=svc / "data")
         self.registries = (
             self.app.state.access_service.executor_registry,
             self.adapter.access_service.executor_registry,
