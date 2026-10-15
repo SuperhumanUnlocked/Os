@@ -12,6 +12,8 @@ is exactly what makes the second run UNCHANGED rather than a redeploy.
 """
 from __future__ import annotations
 
+import inspect
+
 import pytest
 
 from Gepetto.EC.profiles.contracts import (
@@ -276,7 +278,7 @@ class TestRootGuard:
         assert deploy.calls == []
         # The report says which condition held, so a boot log explains itself.
         assert "internal_2=NOT_PRODUCTION_ROOT" in result.message
-        assert "not a production root" in result.clients[0].detail
+        assert "not the active production release" in result.clients[0].detail
 
     def test_a_refusal_still_outranks_a_held_guard(self, store):
         """The two are no longer the same class, so a run carrying both must
@@ -296,16 +298,27 @@ class TestRootGuard:
         assert result.per_client["internal_0"] is ClientSyncStatus.REFUSED
         assert result.status is ProfileSyncStatus.FAILED
 
-    def test_allow_dev_root_is_the_only_way_past_it(self, store):
+    def test_allow_dev_root_no_longer_gets_past_it(self, store):
+        """BL-168 D1, inverted from "the only way past it": no entry takes the
+        override any more, so a caller that still passes it fails loudly
+        instead of deploying, and the guard holds for every leg."""
         store.add_instance(_row("vllm-a", client_id="internal_2"))
         deploy = _FakeDeploy()
+        for entry in (reconcile_client, reconcile_all, make_reconcile_hook):
+            assert "allow_dev_root" not in inspect.signature(entry).parameters, entry
+        with pytest.raises(TypeError):
+            reconcile_client(
+                "internal_2", store=store,
+                bindings={"internal_2": _Binding("internal_2")},
+                allow_dev_root=True, deploy=deploy, is_production=_internal,
+            )
         result = reconcile_client(
             "internal_2", store=store,
             bindings={"internal_2": _Binding("internal_2")},
-            allow_dev_root=True, deploy=deploy, is_production=_internal,
+            deploy=deploy, is_production=_internal,
         )
-        assert result.status is ClientSyncStatus.ACTIVATED
-        assert deploy.calls == ["internal_2"]
+        assert result.status is ClientSyncStatus.NOT_PRODUCTION_ROOT
+        assert deploy.calls == []
 
     def test_the_guard_is_not_consulted_for_an_unbound_client(self, store):
         """There is no device to protect, so a dev lane still reports the
@@ -524,6 +537,31 @@ class TestReconcileHook:
             written_fields=frozenset({"dtype"}),
         ))
         assert deploy.calls == ["internal_2"]
+
+    def test_off_production_the_hook_reads_no_binding(self, store):
+        """BL-168 AC2, call order: D1 is asked before the binding loader runs,
+        so a dev host's committed write reports NOT_PRODUCTION_ROOT for every
+        target without reading the binding file or reaching the deploy port."""
+        store.add_instance(_row("vllm-a", client_id="internal_2"))
+        loaded: list[bool] = []
+        deploy = _FakeDeploy()
+        hook = make_reconcile_hook(
+            store=store,
+            bindings_loader=lambda: loaded.append(True) or {"internal_2": _Binding("internal_2")},
+            deploy=deploy, is_production=_internal,
+        )
+        result = hook(ProfileChange(
+            op=ProfileWriteOp.UPDATE, profile_ids=("vllm-a",),
+            old_clients=frozenset({"internal_0"}),
+            new_clients=frozenset({"internal_2"}),
+            written_fields=frozenset({"dtype"}),
+        ))
+        assert loaded == [] and deploy.calls == []
+        assert result.status is ProfileSyncStatus.DEGRADED
+        assert result.per_client == {
+            "internal_0": ClientSyncStatus.NOT_PRODUCTION_ROOT,
+            "internal_2": ClientSyncStatus.NOT_PRODUCTION_ROOT,
+        }
 
     def test_a_raising_loader_becomes_a_committed_sync_failure(self, store):
         """The Registry write is committed by the time this runs. A missing or

@@ -57,6 +57,16 @@ def seeded(store, monkeypatch, locks_dir):
     return store
 
 
+@pytest.fixture
+def production(monkeypatch):
+    """This host is the active production release, so the entry's D1 gate
+    (BL-168 AC2) passes and the case is about what comes after it."""
+    monkeypatch.setattr(
+        "Gepetto.persistence.state_root.is_production_root",
+        lambda **_: True,
+    )
+
+
 def _db(store) -> Path:
     return Path(store.db_path)
 
@@ -101,7 +111,7 @@ class TestTheEntryConverges:
         assert outcome.sync.status is ProfileSyncStatus.SYNCED
 
     def test_an_unbound_client_is_an_answer_not_a_fault(
-        self, store, monkeypatch, locks_dir
+        self, store, monkeypatch, locks_dir, production
     ):
         store.add_instance(_row(PROFILE, client_id=CLIENT))
         monkeypatch.setattr(
@@ -117,11 +127,39 @@ class TestTheEntryConverges:
         assert outcome.sync.per_client[CLIENT] is ClientSyncStatus.UNBOUND
         assert port.calls == []
 
+    def test_off_production_the_entry_answers_before_reading_anything(
+        self, tmp_path, monkeypatch, locks_dir
+    ):
+        """BL-168 AC2, call order: the real predicate answers for this checkout
+        (never production), and the binding read, the store open and the
+        deploy port are tripwires. The answer is the leg a bound client has
+        always got off production, so the Router reads no new vocabulary."""
+        touched: list[str] = []
+
+        def tripwire(*_a, **_k):
+            touched.append("binding read")
+            raise AssertionError("binding read reached before the D1 gate")
+
+        monkeypatch.setattr("Gepetto.EC.profiles.reconcile.load_bindings_or_empty", tripwire)
+        # The Registry is never opened: a store at a path that does not exist
+        # would create its directory and file on open (F162-44).
+        unopened = tmp_path / "never" / "registry.db"
+        port = _FakeDeploy()
+
+        outcome = reconcile_client_bundle(db_path=unopened, client_id=CLIENT, deploy=port)
+
+        assert touched == [] and port.calls == []
+        assert not unopened.parent.exists()
+        assert outcome.attempted is True and outcome.refusal is None
+        assert outcome.sync.status is ProfileSyncStatus.DEGRADED
+        assert outcome.sync.per_client == {CLIENT: ClientSyncStatus.NOT_PRODUCTION_ROOT}
+        assert "NOT_PRODUCTION_ROOT" in outcome.sync.message
+
 
 class TestTheBindingFileIsATypedOutcome:
 
     def test_a_malformed_binding_file_refuses_without_raising(
-        self, store, monkeypatch, locks_dir
+        self, store, monkeypatch, locks_dir, production
     ):
         """A real fault, reported as a classified answer. The caller asked a
         question; a traceback is not one of the answers to it."""
@@ -145,7 +183,7 @@ class TestTheBindingFileIsATypedOutcome:
         assert port.calls == []
 
     def test_an_absent_binding_file_is_not_a_refusal(
-        self, store, monkeypatch, locks_dir
+        self, store, monkeypatch, locks_dir, production
     ):
         """A machine with no `deployment_targets.yaml` deploys to nothing,
         which is the normal state of every dev lane — an ordinary run in which

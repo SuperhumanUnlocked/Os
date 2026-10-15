@@ -147,12 +147,12 @@ entry at or above that root, that root the release its ProdRoot's `current`
 junction names (BL-168 D1), and `paths.data_dir` outside it. Filesystem only —
 no git subprocess, no environment variable, no config key takes part; every
 uncertainty answers "not production". Remote-mutating operations refuse
-otherwise with `NOT_PRODUCTION_ROOT` (a degrading leg class, exit 2;
-`--allow-dev-root` bypasses it deliberately at the caller).
+otherwise with `NOT_PRODUCTION_ROOT` (a degrading leg class, exit 2), checked
+first at every entry; nothing bypasses it (`--allow-dev-root` is accepted and has **no effect** (BL-168 D1)).
 
 | Running from | `paths.data_dir` | `is_production_root()` | Remote mutation |
 |---|---|---|---|
-| a dev checkout or worktree (any `.git` at or above) | anything | `False` | refused (`--allow-dev-root` overrides, explicitly) |
+| a dev checkout or worktree (any `.git` at or above) | anything | `False` | refused (no override, BL-168 D1) |
 | a rehearsal release (`"rehearsal": true`) | anything | `False` | refused |
 | a sealed release `D:\Gepetto_Prod\releases\<tag>` | inside the release | `False` | refused |
 | a sealed release `current` does not name (materialized, switched away from) | anything | `False` | refused |

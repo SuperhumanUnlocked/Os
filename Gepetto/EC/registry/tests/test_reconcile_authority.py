@@ -195,7 +195,7 @@ class TestHookSelection:
 
         monkeypatch.setattr(cli, "make_reconcile_hook", fake_factory)
         with RegistryStore(authoritative_db) as store:
-            cli._reconcile_hook_for(store, allow_dev_root=False)
+            cli._reconcile_hook_for(store)
         assert built == {"yes": True}
 
     def test_any_other_registry_gets_the_skipping_hook(
@@ -206,7 +206,7 @@ class TestHookSelection:
 
         monkeypatch.setattr(cli, "make_reconcile_hook", fake_factory)
         with RegistryStore(scratch_db) as store:
-            hook = cli._reconcile_hook_for(store, allow_dev_root=False)
+            hook = cli._reconcile_hook_for(store)
 
         class _Change:
             profile_ids = ("vllm-auth",)
@@ -225,7 +225,7 @@ class TestHookSelection:
 
     def test_the_skip_names_the_database_it_refused(self, scratch_db):
         with RegistryStore(scratch_db) as store:
-            hook = cli._reconcile_hook_for(store, allow_dev_root=False)
+            hook = cli._reconcile_hook_for(store)
 
         class _Change:
             profile_ids = ("x",)
@@ -331,4 +331,6 @@ class TestTheGuardCoversEverySanctionedWriter:
         assert source.count("make_reconcile_hook(") == 1, (
             "a second hook construction bypasses _reconcile_hook_for"
         )
-        assert "_reconcile_hook_for(store, allow_dev_root=allow_dev_root)" in source
+        assert "_reconcile_hook_for(store)" in source
+        # BL-168 D1: the override no longer reaches the composition at all.
+        assert "allow_dev_root" not in source

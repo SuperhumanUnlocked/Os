@@ -66,7 +66,8 @@ deliberately narrow:
     subprocess; every uncertainty answers "not production". It is the one
     predicate remote-mutating operations gate on (`EC/profiles` reconcile,
     `EC/registry` write hook) — refusal token `NOT_PRODUCTION_ROOT`;
-    `--allow-dev-root` bypasses it at the caller and never makes it `True`.
+    nothing bypasses it (`--allow-dev-root` is accepted and has no effect,
+    BL-168 D1), and nothing makes it `True`.
   - `dev_checkout_refusal()` is the separate, inverse question for operations
     that write into the source tree: `None` only for a provable development
     checkout (a `.git` at or above the root **and** no `release.json`).

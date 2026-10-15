@@ -779,7 +779,7 @@ Subcommands:
 
 ### `intake` — validated profile intake (BL-152 AP-1)
 
-`python -m Gepetto.EC.registry.cli intake <file> --created-via {assessment|admin_bootstrap} [--no-reconcile] [--allow-dev-root]`
+`python -m Gepetto.EC.registry.cli intake <file> --created-via {assessment|admin_bootstrap} [--no-reconcile] [--allow-dev-root]` (`--allow-dev-root`: accepted and has **no effect** (BL-168 D1))
 
 One JSON or YAML file holding **one object** whose keys are `runtime_instances`
 column names. Structural columns (`cli_flags`, `quirks`,
@@ -824,7 +824,7 @@ Rules that are easy to get wrong:
 
 ### `intake-update` — governed update (BL-157 AP-3B)
 
-`python -m Gepetto.EC.registry.cli intake-update <file> [--no-reconcile] [--allow-dev-root]`
+`python -m Gepetto.EC.registry.cli intake-update <file> [--no-reconcile] [--allow-dev-root]` (`--allow-dev-root`: accepted and has **no effect** (BL-168 D1))
 
 The file names `runtime_profile_id` and states the columns it changes: a value
 replaces, an explicit `null` clears, an omitted key keeps. `intake.plan_update`
@@ -900,8 +900,8 @@ and the production operator shell of the Runbook (*Golden Path: Production
 operator shell* — release interpreter, `PYTHONPATH`/`GEPETTO_ROOT` on
 `D:\Gepetto_Prod\current`, `GEPETTO_INSTANCE_DIR=D:\Gepetto_Prod\instance`). The
 BL-050 replay ran the same commands from a dev checkout against a scratch state
-root; from a checkout every remote leg refuses (`NOT_PRODUCTION_ROOT`) unless
-`--allow-dev-root` is passed deliberately.
+root; from a checkout every reconcile refuses (`NOT_PRODUCTION_ROOT`) before it
+reads a binding, and nothing overrides that (`--allow-dev-root` is accepted and has **no effect** (BL-168 D1)).
 
 **1 — Name the state root.** `paths.data_dir` in the instance's
 `runtime.local.json` (`D:\Gepetto_Prod\instance\`), an **absolute path outside

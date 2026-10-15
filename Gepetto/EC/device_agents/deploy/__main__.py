@@ -7,7 +7,12 @@ import json
 import sys
 
 from . import ops
-from .binding import BindingError, load_binding, load_target_manifest
+from .binding import (
+    BindingError,
+    load_binding,
+    load_target_manifest,
+    production_refusal,
+)
 from .build import BuildError, build_bundle, build_profiles_bundle
 from .manifests import DEFAULT_MIN_AGENT_VERSION
 
@@ -44,7 +49,24 @@ def cmd_build(args: argparse.Namespace) -> int:
     return 0
 
 
+# A D1 refusal (BL-168 AC2) exits with the precondition class the binding
+# errors already use: the desired action cannot happen from this host, and no
+# amount of retrying changes that.
+EXIT_PRECONDITION = 3
+
+
+def _refused_off_production() -> bool:
+    """Asked FIRST by every device-mutating command: print and refuse, or pass."""
+    refusal = production_refusal()
+    if refusal is None:
+        return False
+    print(f"refused: {refusal}", file=sys.stderr)
+    return True
+
+
 def cmd_deploy(args: argparse.Namespace) -> int:
+    if _refused_off_production():
+        return EXIT_PRECONDITION
     try:
         binding = load_binding(args.target)
         manifest = load_target_manifest(binding.target_type)
@@ -71,6 +93,8 @@ _PROFILE_EXIT = {
 
 
 def cmd_deploy_profiles(args: argparse.Namespace) -> int:
+    if _refused_off_production():
+        return EXIT_PRECONDITION
     try:
         binding = load_binding(args.target)
     except BindingError as e:
@@ -96,6 +120,8 @@ def cmd_deploy_profiles(args: argparse.Namespace) -> int:
 
 
 def cmd_bootstrap(args: argparse.Namespace) -> int:
+    if _refused_off_production():
+        return EXIT_PRECONDITION
     try:
         binding = load_binding(args.target)
         manifest = load_target_manifest(binding.target_type)
@@ -183,7 +209,10 @@ def main(argv: list[str] | None = None) -> int:
     """Entry point.
 
     Exit codes: 0 success/unchanged, 1 build refusal or an unclassified fault,
-    2 argparse usage, 3 binding error, 4 bootstrap step failed, 5 unreachable,
+    2 argparse usage, 3 binding error or NOT_PRODUCTION_ROOT (deploy,
+    deploy-profiles and bootstrap run only from the active production release,
+    BL-168 D1; `build` touches no device and is not gated), 4 bootstrap step
+    failed, 5 unreachable,
     12 deployment busy, 14 invalid release rolled back, 15 rollback failed,
     16 activation unverified.
 

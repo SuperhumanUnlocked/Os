@@ -144,13 +144,18 @@ class TestParser:
                 ["reconcile", "--all", "--client", "internal_2"]
             )
 
-    def test_the_dev_root_override_must_be_asked_for(self):
+    def test_the_dev_root_override_must_be_asked_for(self, capsys):
+        """BL-168 D1: still ACCEPTED (an old script keeps parsing), and its help
+        says it does nothing -- the refusal below proves it."""
         args = cli.build_parser().parse_args(["reconcile", "--all"])
         assert args.allow_dev_root is False
         args = cli.build_parser().parse_args(
             ["reconcile", "--all", "--allow-dev-root"]
         )
         assert args.allow_dev_root is True
+        with pytest.raises(SystemExit):
+            cli.build_parser().parse_args(["reconcile", "--help"])
+        assert "has NO effect" in " ".join(capsys.readouterr().out.split())
 
     def test_no_subcommand_prints_help_and_fails_loudly(self, capsys):
         assert cli.main([]) == cli.EXIT_PRECONDITION
@@ -161,6 +166,7 @@ class TestEndToEnd:
     """Through `main`, with the reconciler stubbed: the wiring, not the rule."""
 
     def _run(self, monkeypatch, result, argv):
+        monkeypatch.setattr(cli, "production_refusal", lambda *_: None)
         monkeypatch.setattr(cli, "load_bindings_or_empty", dict)
         monkeypatch.setattr(cli, "reconcile_all", lambda **_: result)
 
@@ -227,6 +233,39 @@ class TestEndToEnd:
         def boom():
             raise BindingError("duplicate client_id 'internal_2'")
 
+        monkeypatch.setattr(cli, "production_refusal", lambda *_: None)
         monkeypatch.setattr(cli, "load_bindings_or_empty", boom)
         assert cli.main(["reconcile", "--all"]) == cli.EXIT_PRECONDITION
         assert "duplicate client_id" in capsys.readouterr().err
+
+    # -- BL-168 AC2: D1 first, before the binding file or the Registry -----
+
+    @pytest.mark.parametrize("argv", [
+        ["reconcile", "--all", "--json"],
+        ["reconcile", "--client", "internal_2", "--json"],
+        ["--db", "elsewhere.db", "reconcile", "--all", "--allow-dev-root", "--json"],
+    ], ids=["all", "client", "db-and-override"])
+    def test_off_production_nothing_is_read_and_the_run_degrades(
+        self, monkeypatch, capsys, argv
+    ):
+        """Call order: the real predicate answers for this checkout (a dev lane
+        is never production), and every later step is a tripwire. The override
+        flag is accepted and changes nothing."""
+        touched: list[str] = []
+
+        def tripwire(name):
+            def _hit(*_a, **_k):
+                touched.append(name)
+                raise AssertionError(f"{name} reached before the D1 gate")
+            return _hit
+
+        monkeypatch.setattr(cli, "load_bindings_or_empty", tripwire("binding read"))
+        monkeypatch.setattr(cli, "reconcile_all", tripwire("reconcile_all"))
+        monkeypatch.setattr("Gepetto.EC.registry.store.RegistryStore", tripwire("RegistryStore"))
+
+        assert cli.main(argv) == cli.EXIT_DEGRADED
+        assert touched == []
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["status"] == "DEGRADED" and payload["exit_code"] == 2
+        assert "NOT_PRODUCTION_ROOT" in payload["message"]
+        assert payload["clients"] == []

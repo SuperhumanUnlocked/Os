@@ -36,6 +36,31 @@ class BindingError(Exception):
     """Deployment binding is missing, unknown, or incomplete."""
 
 
+# BL-168 AC2 (D1). The direct deploy commands mutate a device and so ask the
+# production predicate FIRST, before this module reads a binding. Spelled here
+# rather than in `__main__` because this file already holds the deploy path's
+# one edge onto `persistence.state_root`.
+NOT_PRODUCTION_ROOT = "NOT_PRODUCTION_ROOT"
+
+
+def production_refusal() -> Optional[str]:
+    """``None`` when this code is the active production release, else why not.
+
+    `is_production_root` is read off its module at the call, so a test's patch
+    of `Gepetto.persistence.state_root.is_production_root` is what is asked.
+    Nothing overrides it: there is no flag, no environment variable and no
+    dry run that turns a refusal into a deploy.
+    """
+    from Gepetto.persistence import state_root
+
+    if state_root.is_production_root():
+        return None
+    return (
+        f"{NOT_PRODUCTION_ROOT}: not the active production release; refusing "
+        "to mutate a device (no binding read, no Agent contacted)"
+    )
+
+
 @dataclass
 class Binding:
     name: str

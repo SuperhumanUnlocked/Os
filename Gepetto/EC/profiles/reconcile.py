@@ -31,9 +31,16 @@ differently:
 **Fail-closed on the release root.** A remote mutation happens only when
 `is_production_root()` says this code runs from a materialized release (a
 valid `release.json` beside it, no `.git` at or above it, the release its
-ProdRoot's `current` names, the state root outside it), or when an operator says `--allow-dev-root` in as many words. A
+ProdRoot's `current` names, the state root outside it). Nothing overrides
+it: `--allow-dev-root` is still accepted and has no effect (BL-168 D1). A
 dev lane holds test rows; without this gate, running the suite could deploy
 them to a real device.
+
+**Checked first at every entry** (BL-168 AC2): the operator CLI
+(`__main__.cmd_reconcile`), the service entry `reconcile_client_bundle` and
+the write hook ask `production_refusal()` before any binding read, store
+open or Agent call; the per-leg check in `reconcile_client` stays as the
+backstop for a caller that enters `reconcile_all` directly.
 
 **Sequential, with a finite budget per client.** Current scope is one Agent.
 No scheduler, no concurrency: clients are processed in sorted order and
@@ -137,6 +144,57 @@ _SCRIPT_NAME_NULL = "SCRIPT_NAME_NULL"
 _PROVISIONABLE_CODES = frozenset({_REQUIRED_FIELD_NULL, _SCRIPT_NAME_NULL})
 
 
+# What every D1 refusal says, wherever it is asked (BL-168).
+NOT_PRODUCTION_DETAIL = (
+    "not the active production release (no valid non-rehearsal release.json "
+    "beside the code, a .git at or above it, a ProdRoot whose `current` names "
+    "another release, or the state root inside it); refusing to mutate a "
+    "device -- nothing overrides this"
+)
+
+
+def production_refusal(is_production: Optional[Callable[[], bool]] = None) -> Optional[str]:
+    """D1 at an entry: ``None`` when this code may mutate a device, else why not.
+
+    The one predicate is `persistence.state_root.is_production_root`, imported
+    at the call so importing this module resolves nothing; `is_production` is
+    the test seam the per-leg check already had. Asked FIRST by every entry,
+    before a binding read, a store open or an Agent call (BL-168 AC2).
+    """
+    if is_production is None:
+        from Gepetto.persistence.state_root import is_production_root as is_production
+    return None if is_production() else NOT_PRODUCTION_DETAIL
+
+
+def not_production_sync(clients: Any = ()) -> ProfileSyncResult:
+    """The run a D1 refusal reports: every named client NOT_PRODUCTION_ROOT.
+
+    The leg status and its degrading class are the ones `reconcile_client`
+    has always returned, so the CLI exits 2 and the boot campaign stays
+    tolerant (a warning, never a failed start). No client universe is
+    computed -- that would need the binding file and the Registry -- so the
+    operator CLI names none and says so in the message.
+    """
+    results = tuple(
+        ClientSyncResult(
+            client_id=client_id,
+            status=ClientSyncStatus.NOT_PRODUCTION_ROOT,
+            detail=NOT_PRODUCTION_DETAIL,
+        )
+        for client_id in sorted(clients)
+    )
+    return ProfileSyncResult(
+        status=ProfileSyncStatus.DEGRADED,
+        per_client={r.client_id: r.status for r in results},
+        message=(
+            f"{ProfileSyncStatus.DEGRADED.value}: "
+            f"{ClientSyncStatus.NOT_PRODUCTION_ROOT.value}: {NOT_PRODUCTION_DETAIL}; "
+            "no binding read, no Registry opened, no device contacted"
+        ),
+        clients=results,
+    )
+
+
 def classify_refusals(refusals: Any) -> tuple[ClientSyncStatus, tuple[str, ...]]:
     """Split a refused release into "not provisioned yet" and "not evidenced".
 
@@ -223,7 +281,6 @@ def reconcile_client(
     store: Any,
     bindings: Mapping[str, Any],
     budget: Any = None,
-    allow_dev_root: bool = False,
     deploy: Optional[Callable[..., Any]] = None,
     is_production: Optional[Callable[[], bool]] = None,
 ) -> ClientSyncResult:
@@ -314,18 +371,13 @@ def reconcile_client(
                 detail="no deployment binding configured for this client",
             )
 
-        if not allow_dev_root and not is_production():
+        if not is_production():
             return ClientSyncResult(
                 client_id=client_id,
                 status=ClientSyncStatus.NOT_PRODUCTION_ROOT,
                 profile_bundle_id=release.profile_bundle_id,
                 profile_ids=profile_ids,
-                detail=(
-                    "not a production root (no valid release.json beside the "
-                    "code, a .git at or above it, or the state root inside "
-                    "it); refusing to mutate a device (pass --allow-dev-root "
-                    "to override)"
-                ),
+                detail=NOT_PRODUCTION_DETAIL,
             )
 
         outcome = deploy(binding, release_dir, budget=budget)
@@ -370,7 +422,6 @@ def reconcile_all(
     store: Any,
     bindings: Mapping[str, Any],
     budget: Any = None,
-    allow_dev_root: bool = False,
     clients: Optional[set[str]] = None,
     deploy: Optional[Callable[..., Any]] = None,
     is_production: Optional[Callable[[], bool]] = None,
@@ -408,8 +459,10 @@ def reconcile_all(
     if is_authoritative is None:
         from Gepetto.EC.registry.store import is_state_root_registry
 
-        def is_authoritative() -> bool:
+        def _is_state_root_registry() -> bool:
             return is_state_root_registry(store.db_path)
+
+        is_authoritative = _is_state_root_registry
 
     universe = set(bindings) | {
         row.client_id
@@ -464,7 +517,6 @@ def reconcile_all(
             store=store,
             bindings=bindings,
             budget=budget,
-            allow_dev_root=allow_dev_root,
             deploy=deploy,
             is_production=is_production,
         )
@@ -504,7 +556,6 @@ def make_reconcile_hook(
     store: Any,
     bindings_loader: Callable[[], Mapping[str, Any]],
     budget: Any = None,
-    allow_dev_root: bool = False,
     deploy: Optional[Callable[..., Any]] = None,
     is_production: Optional[Callable[[], bool]] = None,
     is_authoritative: Optional[Callable[[], bool]] = None,
@@ -541,12 +592,15 @@ def make_reconcile_hook(
                 status=ProfileSyncStatus.UNCHANGED,
                 message="committed change affects no client with a binding target",
             )
+        # D1 before the binding file is read: the write is committed, and a
+        # host that may not mutate a device reports so for every target.
+        if production_refusal(is_production) is not None:
+            return not_production_sync(targets)
         try:
             return reconcile_all(
                 store=store,
                 bindings=bindings_loader(),
                 budget=budget,
-                allow_dev_root=allow_dev_root,
                 clients=set(targets),
                 deploy=deploy,
                 is_production=is_production,
@@ -639,7 +693,15 @@ def reconcile_client_bundle(
     `deploy` is the injected deploy port, `None` meaning the real
     `device_agents.deploy.ops.deploy_profiles`, which opens ssh to a device.
     Every test must replace it.
+
+    D1 FIRST (BL-168 AC2): a host that is not the active production release
+    answers NOT_PRODUCTION_ROOT for the client before the binding file is
+    read or the Registry opened -- the same leg a bound client already got
+    from `reconcile_client`, so no caller sees a new vocabulary.
     """
+    if production_refusal() is not None:
+        return ClientBundleOutcome(client_id=client_id, sync=not_production_sync({client_id}))
+
     from Gepetto.EC.device_agents.deploy.binding import BindingError
     from Gepetto.EC.registry.store import RegistryStore
 

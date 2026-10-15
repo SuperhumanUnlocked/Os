@@ -386,8 +386,8 @@ def is_production_root(
     """The production predicate remote-mutating operations gate on.
 
     See ``production_identity``. The only grant of production authority:
-    no ENV, no git, no override reaches it (``--allow-dev-root`` bypasses the
-    gate at the caller; it never makes this answer True).
+    no ENV, no git, no override reaches it, and no caller bypasses it
+    (``--allow-dev-root`` is accepted and has no effect, BL-168 D1).
     """
     return production_identity(root=root, bundle_root=bundle_root) is not None
 

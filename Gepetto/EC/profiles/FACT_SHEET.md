@@ -40,7 +40,7 @@ reconcile_all(*, store, bindings, clients=None, ...)
     authority? → NOT_STATE_ROOT_REGISTRY   nothing generated, no remote call
                → per client:
 
-reconcile_client(client_id, *, store, bindings, budget, allow_dev_root=False)
+reconcile_client(client_id, *, store, bindings, budget, deploy=None, is_production=None)
 
     generate → refusals?  → REFUSED                     no remote call
                           | PROVISIONING_REQUIRED       no remote call
@@ -178,11 +178,22 @@ differently:
 only when `persistence.state_root.is_production_root()` says this code runs
 from a sealed production release — a valid, non-rehearsal `release.json`
 beside the executing code, no `.git` at or above it, the release its
-ProdRoot's `current` names (BL-168 D1), the state root outside it — or when an operator passes `--allow-dev-root` in as many words. No git
+ProdRoot's `current` names (BL-168 D1), the state root outside it. Nothing
+overrides it: `--allow-dev-root` is accepted and has **no effect** (BL-168 D1), and there is no dry run. No git
 subprocess and no environment variable takes part. A dev lane holds test rows
 (and a dev lane with an external state root is still a dev lane); without this
 gate, running a suite could deploy them to a real device. A rehearsal release
 reports `NOT_PRODUCTION_ROOT` by design (`"rehearsal": true`, AP-4 drill).
+
+**Checked first at every entry (BL-168 AC2).** `production_refusal()` is asked
+before any binding read, Registry open or Agent call by the operator CLI
+(`cmd_reconcile`: exit 2, `--json` with no clients and the refusal as the
+message), the service entry `reconcile_client_bundle` (the client's leg
+`NOT_PRODUCTION_ROOT`, the shape a bound client always got off production)
+and the write hook (every target `NOT_PRODUCTION_ROOT`, the binding loader
+never called). The per-leg check in `reconcile_client` stays as the backstop
+for a direct `reconcile_all` caller. A lane or rehearsal boot therefore
+always reports the refusal as a reconcile warning and starts as before.
 
 `NOT_PRODUCTION_ROOT` **degrades** (exit 2); it is not a precondition failure
 (BL-050 AP-3 WO-3-B3, PM ruling — this corrects the WO-3-B2 note that grouped
@@ -283,7 +294,7 @@ The route now makes one call and does what an API layer is for: turn a typed
 outcome into a status code and a body.
 
 **Post-commit trigger.** `make_reconcile_hook(*, store, bindings_loader, budget,
-allow_dev_root, is_authoritative)` returns the `ReconcileHook` that `registry/cli.py` wires into
+deploy, is_production, is_authoritative)` returns the `ReconcileHook` that `registry/cli.py` wires into
 `RegistryTooling` beside the snapshot hook. It reconciles
 `old_clients ∪ new_clients` (D5) and converts **every** exception into
 `REGISTRY_COMMITTED_PROFILE_SYNC_FAILED`: the Registry write is committed by the
@@ -309,7 +320,7 @@ this package owes it is the exit classes above and a `--json` document that
 stays parseable.
 
 ```
-python -m Gepetto.EC.profiles reconcile --all [--allow-dev-root] [--json]
+python -m Gepetto.EC.profiles reconcile --all [--json]   # --allow-dev-root: accepted, no effect
 python -m Gepetto.EC.profiles reconcile --client internal_2
 ```
 
@@ -318,7 +329,7 @@ default is safe to guess, since `--all` touches every device and `--client`
 touches none of the others.
 
 **Opt-out.** Every registry subcommand that performs a sanctioned
-generator-relevant write carries `--no-reconcile` (and `--allow-dev-root`). An
+generator-relevant write carries `--no-reconcile` (and `--allow-dev-root`, accepted and has **no effect** (BL-168 D1)). An
 operator editing six rows in sequence should converge once at the end rather
 than six times, and a curation session on a host whose device is down should not
 report a degraded sync per write. The write still commits; converge later with
