@@ -7,8 +7,9 @@ the documented unseal, and the independent Python oracle for the tree and venv
 listings (concept v1.4 section 3.2 step 7).
 
 Nothing here touches the network: the fixture lock's `url` is a `file:///` URI
-to a deterministic ZIP built below. Nothing here reads or writes the operator's
-`D:\\Gepetto_Prod`; every caller passes a scratch ProdRoot.
+to a deterministic ZIP built below. Nothing here writes the operator's
+`D:\\Gepetto_Prod`; every caller passes a scratch ProdRoot, and
+`default_root_state` only lists it.
 """
 
 from __future__ import annotations
@@ -42,6 +43,26 @@ SKIP_UNLESS_TOOLING = [
     pytest.mark.skipif(PWSH is None, reason="PowerShell 7 (pwsh) not available"),
     pytest.mark.skipif(GIT is None or UV is None, reason="git and uv are required"),
 ]
+
+
+def default_root_state() -> tuple | None:
+    """What a refusal must leave untouched on the operator's real ProdRoot.
+
+    ``None`` when `D:\\Gepetto_Prod` is absent (a test host); otherwise its own
+    mtime and every top-level entry with its kind and mtime, links read as
+    links (lstat). Read-only: one directory listing, never a write and never a
+    follow. Taken before and after a case, it is the oracle that holds with and
+    without a production root on the host (BL-168 WO-1-B).
+    """
+    if not os.path.lexists(DEFAULT_PROD_ROOT):
+        return None
+    with os.scandir(DEFAULT_PROD_ROOT) as entries:
+        listing = sorted(
+            (entry.name, entry.is_junction(), entry.is_dir(follow_symlinks=False),
+             entry.stat(follow_symlinks=False).st_mtime_ns)
+            for entry in entries
+        )
+    return os.lstat(DEFAULT_PROD_ROOT).st_mtime_ns, tuple(listing)
 
 
 def _fixture_zip() -> tuple[bytes, bytes]:

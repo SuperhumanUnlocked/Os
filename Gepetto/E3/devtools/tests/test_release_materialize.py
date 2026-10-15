@@ -3,8 +3,9 @@
 BL-162 AP-3 WO-3-B1/B2. Every case drives the real script under PowerShell 7
 against a scratch repository built in `tmp_path` (a copy of the script, a fixture
 `caddy.lock`, a dependency-free uv project, a lightweight tag) and a scratch
-ProdRoot beside it. Nothing here reads or writes the operator's `D:\\Gepetto_Prod`;
-the default-ProdRoot refusal asserts that the directory is still absent after it.
+ProdRoot beside it. Nothing here writes the operator's `D:\\Gepetto_Prod`; the
+default-ProdRoot refusal lists it (`default_root_state`) and asserts it is exactly
+as before -- still absent on a test host, unchanged on a production host.
 
 Nothing here touches the network either: the fixture lock's `url` is a
 `file:///` URI to a ZIP built below, so the script's one download is a local
@@ -32,7 +33,6 @@ import pytest
 
 from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse fixture
     CADDY_VERSION,
-    DEFAULT_PROD_ROOT,
     EXE_SHA,
     EXIT_FAILED,
     EXIT_OK,
@@ -44,6 +44,7 @@ from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse
     TAG,
     TOOLS,
     build_repo,
+    default_root_state,
     expected_tree_listing,
     expected_venv_listing,
     materialize,
@@ -298,16 +299,21 @@ class TestRefusals:
 
     @pytest.mark.parametrize("spelling", [None, "D:\\Gepetto_Prod", "d:\\gepetto_prod\\"])
     def test_a_rehearsal_on_the_default_prod_root_is_refused(self, released, spelling):
-        # The tag does not exist either, so a regressed refusal still creates
-        # nothing: tag resolution also refuses before step 1.
-        assert not DEFAULT_PROD_ROOT.exists(), "precondition: the production root must be absent"
+        # Run against the real default spellings on purpose, and safe on a
+        # host that HAS a production root: the refusal (materialize.ps1:318-322)
+        # is a string comparison after GetFullPath, ahead of any filesystem
+        # access -- only the safe-name regex (:316) precedes it. The tag does
+        # not exist either, so a regressed refusal still creates nothing: tag
+        # resolution also refuses before step 1. The oracle holds with and
+        # without `D:\Gepetto_Prod`: absent stays absent, present is unchanged.
+        before = default_root_state()
         args = ["-Tag", "v-not-a-tag", "-Rehearsal", "-ReleaseId", "r1"]
         if spelling is not None:
             args += ["-ProdRoot", spelling]
         result = materialize(released.repo, released.temp, *args)
         assert result.returncode == EXIT_REFUSED
         assert "a rehearsal needs a non-default -ProdRoot" in result.stderr
-        assert not DEFAULT_PROD_ROOT.exists()
+        assert default_root_state() == before
 
     def test_a_release_id_without_rehearsal_is_refused(self, released, tmp_path):
         result = materialize(released.repo, released.temp, "-Tag", TAG,

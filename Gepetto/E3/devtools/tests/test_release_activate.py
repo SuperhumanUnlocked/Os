@@ -10,7 +10,8 @@ real ones, pointed at the scratch instance. `current` / `previous` are real
 junctions; the crash states are built with `mklink /J` exactly as an
 interruption at that point leaves them on disk.
 
-Nothing here reads or writes the operator's `D:\\Gepetto_Prod`, and no case
+Nothing here writes the operator's `D:\\Gepetto_Prod` or runs a tool against it
+(one case lists it read-only, `default_root_state`), and no case
 starts a service: the tools never do, and the "services running" case opens a
 bare listening socket of its own.
 """
@@ -39,6 +40,7 @@ from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse
     TOOLS,
     build_repo,
     commit,
+    default_root_state,
     entry_files,
     git,
     materialize,
@@ -274,6 +276,9 @@ class TestActivationCycle:
         ("status --service router", "bootstrap", ["status", "--service", "router"], 3),
         ("start --service mcp", "bootstrap", ["start", "--service", "mcp"], 0),
         ('"mcp', "bootstrap", ["mcp"], 0),
+        ('status "" --key=value "a b" a,b;c', "bootstrap",
+         ["status", "", "--key=value", "a b", "a,b;c"], 6),
+        ('status "a&b" "50%" "c^d" "e!f"', "bootstrap", ["status", "a&b", "50%", "c^d", "e!f"], 0),
         ("mcp", "mcp", [], 0),
         ('mcp --flag "a b" k=v', "mcp", ["--flag", "a b", "k=v"], 5),
         ('"mcp" --x', "mcp", ["--x"], 0),
@@ -284,7 +289,8 @@ class TestActivationCycle:
         ('"mcp" "a&b" "x|y" "50%" "c^d" "e!f" "(g)"', "mcp",
          ["a&b", "x|y", "50%", "c^d", "e!f", "(g)"], 0),
         (",mcp x", "mcp", ["x"], 0),
-    ], ids=["start", "status", "lifecycle-arg-mcp", "unbalanced-quote-is-no-verb", "mcp-bare",
+    ], ids=["start", "status", "lifecycle-arg-mcp", "unbalanced-quote-is-no-verb",
+            "lifecycle-empty-eq-delims", "lifecycle-cmd-specials", "mcp-bare",
             "mcp-args", "mcp-quoted-verb", "mcp-quoted-upper", "mcp-empty-eq-delims",
             "mcp-empty-not-last", "mcp-cmd-specials", "mcp-leading-delimiter"])
     def test_the_forwarder_dispatches_into_the_current_release(
@@ -431,11 +437,23 @@ class TestCutoverRefusals:
         assert lines[1].startswith("refused:")
         assert lines[2:] == ["allowed", "allowed"]
 
-    def test_the_default_prod_root_is_never_created(self, prod):
-        assert not DEFAULT_PROD_ROOT.exists(), "precondition: the production root must be absent"
-        result = run_script(ACTIVATE, prod.temp, "-Tag", "r1", "-ProdRoot", str(DEFAULT_PROD_ROOT))
-        assert result.returncode == EXIT_REFUSED
-        assert not DEFAULT_PROD_ROOT.exists()
+    def test_the_default_prod_root_is_never_created(self, prod, tmp_path):
+        """A missing ProdRoot -- the default on a test host -- is refused, not made.
+
+        Never run against the real `D:\\Gepetto_Prod`: past its existence check
+        (activate.ps1:64) the tool resumes the journal (:65), which writes. The
+        absent default is stood in for by an absent scratch root, because the
+        refusal is the same line for any path; the rehearsal-on-default rule is
+        `test_a_rehearsal_is_never_activated_on_the_default_prod_root`. The real
+        root, present or not, is listed before and after and must not move.
+        """
+        before = default_root_state()
+        absent = tmp_path / "no-prod-root"
+        result = run_script(ACTIVATE, prod.temp, "-Tag", "r1", "-ProdRoot", str(absent))
+        assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
+        assert f"no ProdRoot at {absent}" in result.stderr
+        assert not os.path.lexists(absent)
+        assert default_root_state() == before
 
     @pytest.mark.parametrize("tamper,named", [
         (lambda rel: (rel / "Gepetto" / "core.py").write_bytes(b"VALUE = 3\n"),

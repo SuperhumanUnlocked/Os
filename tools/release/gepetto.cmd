@@ -18,7 +18,7 @@ rem     grants no production authority (that is the release manifest's).
 rem   * the entry: a leading `mcp` or `"mcp"` (any case) goes to the current
 rem     release's gepetto-mcp.cmd with exactly that one argument removed and
 rem     every other one forwarded as typed (BL-168 AC1); every other verb goes
-rem     to its gepetto.cmd as is.
+rem     to its gepetto.cmd with the whole line as typed.
 rem
 rem STDOUT belongs to the MCP client's JSON-RPC stream: this file prints
 rem nothing, on any path. Exit codes are the release wrapper's, unchanged.
@@ -35,9 +35,9 @@ if /i "%GEPETTO_FORWARD_ARGS%"=="mcp" goto :mcp
 if /i "%GEPETTO_FORWARD_ARGS%"=="?mcp?" goto :mcp_quoted
 set "GEPETTO_FORWARD_ARGS="
 
+rem Lifecycle: the whole line as typed, again without `call` (see :mcp_exec).
 :forward
-call "%~dp0current\Gepetto\bin\gepetto.cmd" %*
-exit /b %ERRORLEVEL%
+"%~dp0current\Gepetto\bin\gepetto.cmd" %*
 
 rem The rest of the line as typed: all arguments minus the first, cut at the
 rem verb's own spelling. Only delimiters (space , ; =) can precede it, so the
