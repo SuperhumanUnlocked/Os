@@ -317,9 +317,9 @@ try {
     if ($Tag -notmatch $SAFE_NAME) { Stop-Refused "tag '$Tag' is not a safe release name ($SAFE_NAME)" }
     $prodFull = [System.IO.Path]::GetFullPath($ProdRoot).TrimEnd('\')
     $isDefaultRoot = [string]::Equals($prodFull, $DEFAULT_PROD_ROOT, [System.StringComparison]::OrdinalIgnoreCase)
-    if ($Rehearsal -and $isDefaultRoot) {
-        Stop-Refused "a rehearsal needs a non-default -ProdRoot (refusing $DEFAULT_PROD_ROOT)"
-    }
+    # The shared rule (release-common.ps1), first and before any filesystem
+    # access: its tests then never need to point this tool at the real root.
+    Assert-NotRehearsalOnDefault ([bool]$Rehearsal) $prodFull
     if ($ReleaseId -and -not $Rehearsal) { Stop-Refused '-ReleaseId names a rehearsal release; it needs -Rehearsal' }
     if ($NoSeal -and -not $Rehearsal) { Stop-Refused '-NoSeal is for tests only and needs -Rehearsal; a release that may be activated is always sealed' }
     $id = if ($ReleaseId) { $ReleaseId } else { $Tag }

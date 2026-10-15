@@ -3,9 +3,9 @@
 BL-162 AP-3 WO-3-B1/B2. Every case drives the real script under PowerShell 7
 against a scratch repository built in `tmp_path` (a copy of the script, a fixture
 `caddy.lock`, a dependency-free uv project, a lightweight tag) and a scratch
-ProdRoot beside it. Nothing here writes the operator's `D:\\Gepetto_Prod`; the
-default-ProdRoot refusal lists it (`default_root_state`) and asserts it is exactly
-as before -- still absent on a test host, unchanged on a production host.
+ProdRoot beside it. No case runs the script with the operator's `D:\\Gepetto_Prod`
+as its target: the default-ProdRoot refusal is proven on the shared guard at unit
+level, and its place ahead of any filesystem access by a source-order pin.
 
 Nothing here touches the network either: the fixture lock's `url` is a
 `file:///` URI to a ZIP built below, so the script's one download is a local
@@ -39,12 +39,12 @@ from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse
     EXIT_REFUSED,
     FIXTURE_EXE,
     FIXTURE_ZIP,
+    PWSH,
     REPO_ROOT,
     SKIP_UNLESS_TOOLING,
     TAG,
     TOOLS,
     build_repo,
-    default_root_state,
     expected_tree_listing,
     expected_venv_listing,
     materialize,
@@ -68,6 +68,9 @@ MANIFEST_KEYS = {
 }
 
 pytestmark = SKIP_UNLESS_TOOLING
+
+MATERIALIZE = TOOLS / "materialize.ps1"
+COMMON = TOOLS / "release-common.ps1"
 
 
 @dataclass(frozen=True)
@@ -288,6 +291,46 @@ class TestDigestsRecompute:
 # Refusals before anything is created
 # --------------------------------------------------------------------------- #
 
+# Every command and method call of a script in source order, function bodies
+# excluded -- what runs, top to bottom, before a guard can refuse. Parsed by
+# PowerShell's own AST; nothing in the script is executed.
+_EXECUTION_ORDER = """
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($args[0], [ref]$null, [ref]$null)
+$calls = $ast.FindAll({ param($n)
+    $n -is [System.Management.Automation.Language.CommandAst] -or
+    $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }, $true)
+foreach ($n in ($calls | Sort-Object { $_.Extent.StartOffset })) {
+    $p = $n.Parent
+    while ($p -and $p -isnot [System.Management.Automation.Language.FunctionDefinitionAst]) { $p = $p.Parent }
+    if ($p) { continue }
+    if ($n -is [System.Management.Automation.Language.CommandAst]) {
+        if ($n.InvocationOperator -eq 'Dot') { '.' } else { $n.GetCommandName() }
+    } elseif ($n.Static) { $n.Expression.Extent.Text + '::' + $n.Member.Extent.Text }
+    else { '.' + $n.Member.Extent.Text }
+}
+"""
+# Calls that can run before the default-root guard: none touches the filesystem
+# (`.` is the dot-source of release-common.ps1, pinned to run nothing itself).
+_PURE_CALLS = frozenset({
+    "Set-StrictMode", ".", "Join-Path", "Stop-Refused", "[System.IO.Path]::GetFullPath",
+    ".TrimEnd", "[string]::Equals", "[System.Text.UTF8Encoding]::new",
+})
+
+
+def _order_violations(script: Path, guard: str | None = "Assert-NotRehearsalOnDefault") -> list[str]:
+    """The calls ahead of `guard` (all of them when `guard` is None) that are not
+    known pure; a missing guard is itself a violation."""
+    out = subprocess.run(
+        [PWSH, "-NoProfile", "-NonInteractive", "-Command",
+         f"& {{ {_EXECUTION_ORDER} }} '{script}'"],
+        capture_output=True, text=True, check=True, creationflags=_NO_WINDOW,
+    ).stdout.splitlines()
+    if guard is not None:
+        if guard not in out:
+            return [f"{guard} missing"]
+        out = out[:out.index(guard)]
+    return [call for call in out if call not in _PURE_CALLS]
+
 
 class TestRefusals:
     def test_an_existing_release_is_refused_and_left_untouched(self, released):
@@ -298,22 +341,49 @@ class TestRefusals:
         assert (released.release / "release.json").read_bytes() == before
 
     @pytest.mark.parametrize("spelling", [None, "D:\\Gepetto_Prod", "d:\\gepetto_prod\\"])
-    def test_a_rehearsal_on_the_default_prod_root_is_refused(self, released, spelling):
-        # Run against the real default spellings on purpose, and safe on a
-        # host that HAS a production root: the refusal (materialize.ps1:318-322)
-        # is a string comparison after GetFullPath, ahead of any filesystem
-        # access -- only the safe-name regex (:316) precedes it. The tag does
-        # not exist either, so a regressed refusal still creates nothing: tag
-        # resolution also refuses before step 1. The oracle holds with and
-        # without `D:\Gepetto_Prod`: absent stays absent, present is unchanged.
-        before = default_root_state()
-        args = ["-Tag", "v-not-a-tag", "-Rehearsal", "-ReleaseId", "r1"]
-        if spelling is not None:
-            args += ["-ProdRoot", spelling]
-        result = materialize(released.repo, released.temp, *args)
-        assert result.returncode == EXIT_REFUSED
-        assert "a rehearsal needs a non-default -ProdRoot" in result.stderr
-        assert default_root_state() == before
+    def test_a_rehearsal_on_the_default_prod_root_is_refused(self, spelling):
+        """The refusal at unit level: no tool run, never the real root as a target.
+
+        A child PowerShell dot-sources `release-common.ps1` and asks the shared
+        guard exactly what `materialize.ps1` asks it -- `GetFullPath` (a string
+        operation) then `TrimEnd('\\')` -- for each spelling; "no -ProdRoot" is
+        the script's own parameter default, read from its AST, not executed.
+        That the guard runs before anything touches the filesystem is
+        `test_the_default_root_guard_runs_before_any_filesystem_access`.
+        """
+        script = (
+            f". '{COMMON}'; "
+            f"$ast = [System.Management.Automation.Language.Parser]::ParseFile('{MATERIALIZE}', [ref]$null, [ref]$null); "
+            "$default = ($ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'ProdRoot' })"
+            ".DefaultValue.SafeGetValue(); "
+            f"$given = {'$default' if spelling is None else chr(39) + spelling + chr(39)}; "
+            "$full = [System.IO.Path]::GetFullPath($given).TrimEnd('\\'); "
+            "foreach ($rehearsal in @($true, $false)) { "
+            "try { Assert-NotRehearsalOnDefault $rehearsal $full; 'allowed' } "
+            "catch { if (Test-Refused $_) { 'refused: ' + $_.Exception.Message } else { throw } } }"
+        )
+        out = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command", script],
+                             capture_output=True, text=True, check=True, creationflags=_NO_WINDOW).stdout
+        assert out.strip().splitlines() == [
+            "refused: a rehearsal release is never activated on the default ProdRoot (D:\\Gepetto_Prod)",
+            "allowed",  # a real release on the default root is what it is for
+        ]
+
+    def test_the_default_root_guard_runs_before_any_filesystem_access(self, tmp_path):
+        """Source-order pin: in execution order (function bodies excluded), every
+        command and method call ahead of `Assert-NotRehearsalOnDefault` is a pure
+        one, and the dot-sourced `release-common.ps1` runs none at load. Proven
+        non-vacuous on a copy with the guard moved behind the step-1 mutation."""
+        assert _order_violations(TOOLS / "materialize.ps1") == []
+        assert _order_violations(COMMON, guard=None) == []
+
+        text = (TOOLS / "materialize.ps1").read_bytes().decode("utf-8")  # CRLF kept
+        guard = "    Assert-NotRehearsalOnDefault ([bool]$Rehearsal) $prodFull\r\n"
+        anchor = "    $created = $true\r\n"
+        assert text.count(guard) == 1 and text.count(anchor) == 1
+        moved = tmp_path / "materialize.ps1"
+        moved.write_bytes(text.replace(guard, "").replace(anchor, anchor + guard).encode("utf-8"))
+        assert "New-Item" in _order_violations(moved)
 
     def test_a_release_id_without_rehearsal_is_refused(self, released, tmp_path):
         result = materialize(released.repo, released.temp, "-Tag", TAG,
