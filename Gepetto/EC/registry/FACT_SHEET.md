@@ -909,7 +909,7 @@ the release root**. Verify before going on:
 
 ```
 resolve_state_root()   -> D:\Gepetto_State
-is_production_root()   -> True   (from a sealed, non-rehearsal release only)
+is_production_root()   -> True   (from the sealed, non-rehearsal release `current` names only)
 ```
 
 Contract and the full truth table: `Gepetto/config/FACT_SHEET.md` § *State root*.

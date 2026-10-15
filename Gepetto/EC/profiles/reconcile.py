@@ -30,8 +30,8 @@ differently:
 
 **Fail-closed on the release root.** A remote mutation happens only when
 `is_production_root()` says this code runs from a materialized release (a
-valid `release.json` beside it, no `.git` at or above it, the state root
-outside it), or when an operator says `--allow-dev-root` in as many words. A
+valid `release.json` beside it, no `.git` at or above it, the release its
+ProdRoot's `current` names, the state root outside it), or when an operator says `--allow-dev-root` in as many words. A
 dev lane holds test rows; without this gate, running the suite could deploy
 them to a real device.
 

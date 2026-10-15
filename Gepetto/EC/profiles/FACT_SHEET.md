@@ -177,8 +177,8 @@ differently:
 **Fail-closed on the release root (BL-162 AP-2).** A remote mutation happens
 only when `persistence.state_root.is_production_root()` says this code runs
 from a sealed production release — a valid, non-rehearsal `release.json`
-beside the executing code, no `.git` at or above it, the state root outside
-it — or when an operator passes `--allow-dev-root` in as many words. No git
+beside the executing code, no `.git` at or above it, the release its
+ProdRoot's `current` names (BL-168 D1), the state root outside it — or when an operator passes `--allow-dev-root` in as many words. No git
 subprocess and no environment variable takes part. A dev lane holds test rows
 (and a dev lane with an external state root is still a dev lane); without this
 gate, running a suite could deploy them to a real device. A rehearsal release

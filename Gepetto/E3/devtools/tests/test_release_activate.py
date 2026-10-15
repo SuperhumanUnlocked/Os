@@ -33,12 +33,14 @@ from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse
     EXIT_REFUSED,
     NO_WINDOW,
     PWSH,
+    REPO_ROOT,
     SKIP_UNLESS_TOOLING,
     TAG,
     TOOLS,
     build_repo,
     commit,
     entry_files,
+    git,
     materialize,
     run_script,
     unseal,
@@ -165,6 +167,33 @@ def _refused_untouched(prod: Prod, result: subprocess.CompletedProcess, before) 
     assert not prod.journal.exists()
 
 
+def _release_identity_files() -> dict[str, bytes]:
+    """The code `python -m Gepetto.persistence release-identity` runs, for a
+    fixture release: this worktree's tracked `persistence` and `config`
+    packages, tests left out."""
+    tracked = git(REPO_ROOT, "ls-files", "--", "Gepetto/persistence", "Gepetto/config").splitlines()
+    return {path: (REPO_ROOT / path).read_bytes() for path in tracked if "/tests/" not in path}
+
+
+def _identity_line(prod: Prod, code_root: Path, cwd: Path) -> str:
+    """`release-identity` in a real interpreter process, the code imported from
+    `code_root` with the release wrapper's environment, pointed at the scratch
+    instance. The interpreter is this suite's: the fixture's uv project is
+    dependency-free and offline, and `config` needs PyYAML and pydantic --
+    what runs is the release's code, never this worktree's."""
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith("GEPETTO_") and key not in ("PYTHONPATH", "VIRTUAL_ENV", "PYTHONHOME")}
+    env |= {"PYTHONPATH": str(code_root), "GEPETTO_ROOT": str(code_root / "Gepetto"),
+            "GEPETTO_INSTANCE_DIR": str(prod.root / "instance"), "PYTHONDONTWRITEBYTECODE": "1"}
+    result = subprocess.run([sys.executable, "-m", "Gepetto.persistence", "release-identity"],
+                            cwd=cwd, env=env, capture_output=True, text=True, timeout=120,
+                            creationflags=NO_WINDOW)
+    assert result.returncode == 0, result.stdout + result.stderr
+    lines = result.stdout.splitlines()
+    assert len(lines) == 1 and lines[0].startswith("release | OK |"), result.stdout + result.stderr
+    return lines[0]
+
+
 # --------------------------------------------------------------------------- #
 # The cut-over
 # --------------------------------------------------------------------------- #
@@ -213,16 +242,53 @@ class TestActivationCycle:
         assert ident.root != prod.root / "current"
         assert ident.rehearsal is True
 
+    def test_only_the_active_release_is_production(self, prod, tmp_path):
+        """BL-168 AC6 (D1), end to end in real processes: a sealed non-rehearsal
+        release, its state outside it, asked through the `release-identity`
+        entry the bootstrap reads, with the release's own code. Materialized but not what
+        `current` names -> not production; `current` re-pointed at it -> it is.
+        The scratch ProdRoot is the only one touched."""
+        repo = build_repo(tmp_path / "productive", extra=_release_identity_files())
+        made = materialize(repo, tmp_path / "productive" / "temp", "-Tag", TAG, "-ProdRoot", str(prod.root))
+        assert made.returncode == EXIT_OK, made.stdout + made.stderr
+        release = (prod.root / "releases" / TAG).resolve()
+        assert sr.release_identity(root=release).rehearsal is False
+
+        prod.link("current", "r1")
+        assert _identity_line(prod, release, tmp_path).endswith(f"| root={release} | production=False")
+        prod.link("current", TAG)
+        assert _identity_line(prod, release, tmp_path).endswith(f"| root={release} | production=True")
+        # The runtime spelling: code imported through the junction, as the wrapper does.
+        through = _identity_line(prod, prod.root / "current", tmp_path)
+        assert through.endswith(f"| root={release} | production=True")
+
     # -- the forwarder <ProdRoot>\gepetto.cmd (WO-3-C2, closes H1) --------------
 
-    @pytest.mark.parametrize("args,entry,argv,code", [
-        (("start",), "bootstrap", ["start"], 0),
-        (("status", "--service", "router"), "bootstrap", ["status", "--service", "router"], 3),
-        (("mcp",), "mcp", [], 0),
-        (("mcp", "--flag", "a b", "k=v"), "mcp", ["--flag", "a b", "k=v"], 5),
-    ], ids=["start", "status", "mcp-bare", "mcp-args"])
+    # BL-168 AC1: each command line is passed to cmd.exe as typed (not built by
+    # list2cmdline), so a quoted verb, an empty argument and cmd's own
+    # delimiters reach the forwarder exactly as an MCP client's config writes
+    # them. The expected argv is stated here, never read from an installed
+    # forwarder.
+    @pytest.mark.parametrize("line,entry,argv,code", [
+        ("start", "bootstrap", ["start"], 0),
+        ("status --service router", "bootstrap", ["status", "--service", "router"], 3),
+        ("start --service mcp", "bootstrap", ["start", "--service", "mcp"], 0),
+        ('"mcp', "bootstrap", ["mcp"], 0),
+        ("mcp", "mcp", [], 0),
+        ('mcp --flag "a b" k=v', "mcp", ["--flag", "a b", "k=v"], 5),
+        ('"mcp" --x', "mcp", ["--x"], 0),
+        ('"MCP"', "mcp", [], 0),
+        ('Mcp "" --key=value "a b" a,b;c xmcpx mcp', "mcp",
+         ["", "--key=value", "a b", "a,b;c", "xmcpx", "mcp"], 4),
+        ('mcp --a "" --b ""', "mcp", ["--a", "", "--b", ""], 0),
+        ('"mcp" "a&b" "x|y" "50%" "c^d" "e!f" "(g)"', "mcp",
+         ["a&b", "x|y", "50%", "c^d", "e!f", "(g)"], 0),
+        (",mcp x", "mcp", ["x"], 0),
+    ], ids=["start", "status", "lifecycle-arg-mcp", "unbalanced-quote-is-no-verb", "mcp-bare",
+            "mcp-args", "mcp-quoted-verb", "mcp-quoted-upper", "mcp-empty-eq-delims",
+            "mcp-empty-not-last", "mcp-cmd-specials", "mcp-leading-delimiter"])
     def test_the_forwarder_dispatches_into_the_current_release(
-        self, prod, store, tmp_path, args, entry, argv, code
+        self, prod, store, tmp_path, line, entry, argv, code
     ):
         assert prod.activate("r1").returncode == EXIT_OK
         shutil.copyfile(store.parent / "gepetto.cmd", prod.root / "gepetto.cmd")
@@ -230,7 +296,8 @@ class TestActivationCycle:
         env = {key: value for key, value in os.environ.items()
                if key not in ("PYTHONDONTWRITEBYTECODE", "GEPETTO_INSTANCE_DIR", "PYTHONPATH")}
         env |= {"GEPETTO_FIXTURE_REPORT": str(report), "GEPETTO_FIXTURE_EXIT": str(code)}
-        result = subprocess.run(["cmd.exe", "/c", str(prod.root / "gepetto.cmd"), *args],
+        # /s: cmd strips exactly the outer pair of quotes, whatever the line holds.
+        result = subprocess.run(f'cmd.exe /d /s /c ""{prod.root / "gepetto.cmd"}" {line}"',
                                 cwd=tmp_path, env=env, capture_output=True, text=True,
                                 creationflags=NO_WINDOW)
         assert result.returncode == code, result.stderr
@@ -269,6 +336,9 @@ class TestActivationCycle:
         assert 'set "GEPETTO_INSTANCE_DIR=%~dp0instance"' in text
         executable = [line for line in text.splitlines() if not line.lower().startswith("rem")]
         assert not [line for line in executable if line.strip().lower().startswith("echo")]
+        # cmd expands percent signs before it sees `rem`: a comment with one
+        # would rewrite itself from the caller's arguments.
+        assert not [line for line in text.splitlines() if line.lower().startswith("rem") and "%" in line]
 
     def test_a_stale_lifecycle_lock_does_not_block(self, prod):
         gone = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"],

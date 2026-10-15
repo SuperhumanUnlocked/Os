@@ -300,7 +300,8 @@ class TestInstanceLabel:
         [
             (True, [_ok_line(rehearsal=False, production=True)], "PROD"),
             (True, [_ok_line(rehearsal=True, production=False)], "REHEARSAL"),
-            # A non-rehearsal release that is not production (e.g. state inside it).
+            # A non-rehearsal release that is not production: state inside it, or
+            # not the release its ProdRoot's `current` names (BL-168 D1).
             (True, [_ok_line(rehearsal=False, production=False)], "DEV Gepetto_Os"),
             (True, [], "DEV Gepetto_Os"),
             (True, ["release | INVALID | broken"], "DEV Gepetto_Os"),

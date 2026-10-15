@@ -482,6 +482,20 @@ def _release_root(base: Path, doc: object = None, *, raw: str | None = None) -> 
     return base
 
 
+def _junction(link: Path, target: Path) -> None:
+    """A real NTFS junction, as `mklink /J` makes it (the target must exist)."""
+    import _winapi
+
+    _winapi.CreateJunction(str(target), str(link))
+
+
+def _active_release(prod: Path, doc: object = None, *, release_id: str = "r1") -> Path:
+    """The materialized layout: ``prod/releases/<id>`` and ``prod/current`` on it."""
+    root = _release_root(prod / "releases" / release_id, doc)
+    _junction(prod / "current", root)
+    return root
+
+
 class TestReleaseIdentity:
     """`release_identity()`: a manifest beside the code, read as v1 or refused."""
 
@@ -656,20 +670,78 @@ class TestDevCheckoutAuthority:
 
 
 class TestProductionPredicate:
-    """`is_production_root()`: manifest ∧ no `.git` at or above ∧ state outside.
+    """`is_production_root()`: manifest ∧ no `.git` at or above ∧ the active
+    release of its ProdRoot (D1) ∧ state outside.
 
     Every case runs on a scratch root; none treats this checkout as production.
-    The ambient state root is the autouse tmp seed unless a case moves it.
+    The ambient state root is the autouse tmp seed unless a case moves it. A
+    negative case builds the full active layout and breaks exactly one leg, so
+    it cannot pass for want of the others.
     """
 
     def test_a_release_root_with_its_state_outside_is_production(self, tmp_path):
-        root = _release_root(tmp_path / "rel")
+        root = _active_release(tmp_path / "prod")
         _set_ambient(tmp_path / "state")
         assert sr.is_production_root(root=root) is True
         assert sr.production_identity(root=root).root == root.resolve()
 
+    def test_reached_through_current_it_is_the_same_production_root(self, tmp_path):
+        """The runtime spelling: the code runs from `<ProdRoot>/current`."""
+        root = _active_release(tmp_path / "prod")
+        _set_ambient(tmp_path / "state")
+        assert sr.production_identity(root=tmp_path / "prod" / "current").root == root.resolve()
+
+    # -- D1: only the release `current` names (BL-168 AC6) -------------------
+
+    def test_an_inactive_release_is_not_production(self, tmp_path):
+        """Materialized beside the active one, but `current` names the other."""
+        _active_release(tmp_path / "prod", release_id="r1")
+        other = _release_root(tmp_path / "prod" / "releases" / "r2")
+        _set_ambient(tmp_path / "state")
+        assert sr.release_identity(root=other).rehearsal is False
+        assert sr.is_production_root(root=other) is False
+
+    def test_a_release_without_current_is_not_production(self, tmp_path):
+        root = _release_root(tmp_path / "prod" / "releases" / "r1")
+        _set_ambient(tmp_path / "state")
+        assert sr.is_production_root(root=root) is False
+
+    def test_a_current_whose_target_is_gone_is_not_production(self, tmp_path):
+        prod = tmp_path / "prod"
+        root = _release_root(prod / "releases" / "r1")
+        (prod / "releases" / "gone").mkdir()
+        _junction(prod / "current", prod / "releases" / "gone")
+        (prod / "releases" / "gone").rmdir()
+        _set_ambient(tmp_path / "state")
+        assert sr.is_production_root(root=root) is False
+
+    def test_a_current_in_a_reparse_loop_is_not_production(self, tmp_path):
+        prod = tmp_path / "prod"
+        root = _release_root(prod / "releases" / "r1")
+        (prod / "loop").mkdir()
+        _junction(prod / "current", prod / "loop")
+        (prod / "loop").rmdir()
+        _junction(prod / "loop", prod / "current")
+        _set_ambient(tmp_path / "state")
+        assert sr.is_production_root(root=root) is False
+
+    def test_a_current_that_is_a_copy_not_a_pointer_is_not_production(self, tmp_path):
+        """A directory named `current` is another tree, not the active pointer."""
+        prod = tmp_path / "prod"
+        root = _release_root(prod / "releases" / "r1")
+        _release_root(prod / "current")
+        _set_ambient(tmp_path / "state")
+        assert sr.is_production_root(root=root) is False
+
+    def test_this_dev_lane_is_not_production(self):
+        """The default root: this checkout, no manifest, `.git` above it."""
+        assert sr.release_identity() is None
+        assert sr.is_production_root() is False
+
+    # -- the other legs -------------------------------------------------------
+
     def test_a_rehearsal_release_is_never_production(self, tmp_path):
-        root = _release_root(tmp_path / "rel", _manifest_doc(rehearsal=True))
+        root = _active_release(tmp_path / "prod", _manifest_doc(rehearsal=True))
         _set_ambient(tmp_path / "state")
         assert sr.release_identity(root=root) is not None
         assert sr.is_production_root(root=root) is False
@@ -680,19 +752,22 @@ class TestProductionPredicate:
 
     def test_an_invalid_manifest_is_not_production_and_does_not_raise(self, tmp_path):
         """Fail-closed at the gate; the boot is where it stops the host (R-3)."""
-        root = _release_root(tmp_path / "rel", raw="{")
+        root = _active_release(tmp_path / "prod")
+        (root / "release.json").write_text("{", encoding="utf-8")
         assert sr.is_production_root(root=root) is False
 
     def test_a_manifest_copied_into_a_git_worktree_is_not_production(self, tmp_path):
-        root = _release_root(tmp_path / "wt")
+        root = _active_release(tmp_path / "prod")
         (root / ".git").mkdir()
+        _set_ambient(tmp_path / "state")
         assert sr.is_production_root(root=root) is False
 
     def test_a_git_file_in_an_ancestor_is_not_production(self, tmp_path):
         """A linked worktree or submodule marks itself with a `.git` FILE."""
         outer = tmp_path / "outer"
-        root = _release_root(outer / "inner" / "rel")
+        root = _active_release(outer / "inner" / "prod")
         (outer / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+        _set_ambient(tmp_path / "state")
         assert sr.is_production_root(root=root) is False
 
     def test_a_forged_gepetto_root_at_a_manifest_dir_grants_nothing(
@@ -709,21 +784,21 @@ class TestProductionPredicate:
         assert sr.is_production_root() is False
 
     def test_a_state_root_inside_the_release_root_is_not_production(self, tmp_path):
-        root = _release_root(tmp_path / "rel")
+        root = _active_release(tmp_path / "prod")
         _set_ambient(root / "var" / "data")
         assert sr.is_production_root(root=root) is False
 
     def test_a_state_root_equal_to_the_release_root_is_not_production(self, tmp_path):
-        root = _release_root(tmp_path / "rel")
+        root = _active_release(tmp_path / "prod")
         _set_ambient(root)
         assert sr.is_production_root(root=root) is False
 
     def test_an_unresolvable_state_root_is_not_production(self, tmp_path):
-        root = _release_root(tmp_path / "rel")
+        root = _active_release(tmp_path / "prod")
         assert sr.is_production_root(root=root, bundle_root=tmp_path / "absent") is False
 
     def test_the_state_root_comes_from_the_selected_config(self, tmp_path):
-        root = _release_root(tmp_path / "rel")
+        root = _active_release(tmp_path / "prod")
         outside = tmp_path / "productive-state"
         outside.mkdir()
         bundle = _scratch_bundle(tmp_path, outside.as_posix())

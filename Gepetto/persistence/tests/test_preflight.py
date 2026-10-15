@@ -400,10 +400,12 @@ class TestPreflightSurface:
 # R-3 (BL-162 AP-2) — an invalid release manifest stops the boot first
 
 
-def _code_root_with_manifest(tmp_path: Path, monkeypatch, text: str) -> Path:
+def _code_root_with_manifest(
+    tmp_path: Path, monkeypatch, text: str, *, root: Path | None = None
+) -> Path:
     """Point the executing-code root at a scratch release root."""
-    root = tmp_path / "release-root"
-    root.mkdir()
+    root = tmp_path / "release-root" if root is None else root
+    root.mkdir(parents=True)
     (root / "release.json").write_text(text, encoding="utf-8")
     monkeypatch.setattr(state_root, "_code_root", lambda: root)
     return root
@@ -448,13 +450,23 @@ class TestReleaseStop:
             f"| root={root.resolve()}"
         ) in out
 
-    @pytest.mark.parametrize(("state_inside", "expected"), [(False, "True"), (True, "False")])
+    @pytest.mark.parametrize(("state_inside", "active", "expected"), [
+        (False, True, "True"), (True, True, "False"), (False, False, "False"),
+    ])
     def test_the_ok_line_carries_the_production_verdict(
-        self, tmp_path, monkeypatch, capsys, state_inside, expected
+        self, tmp_path, monkeypatch, capsys, state_inside, active, expected
     ):
         # F162-29: the bootstrap labels its panes from this field across the
         # process boundary, so it must be is_production_root(), not the flag.
-        root = _code_root_with_manifest(tmp_path, monkeypatch, _valid_manifest())
+        # BL-168 D1: only the release its ProdRoot's `current` names.
+        prod = tmp_path / "prod"
+        root = _code_root_with_manifest(
+            tmp_path, monkeypatch, _valid_manifest(), root=prod / "releases" / "r1"
+        )
+        if active:
+            import _winapi
+
+            _winapi.CreateJunction(str(root), str(prod / "current"))
         state = root / "state" if state_inside else tmp_path / "state"
         monkeypatch.setattr(state_root, "resolve_state_root", lambda **_: state)
         assert main(["release-identity"], db_registry={}) == 0

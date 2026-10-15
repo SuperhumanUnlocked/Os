@@ -59,7 +59,10 @@ deliberately narrow:
     (R-3), it never falls back to the dev reading.
   - `is_production_root()` / `production_identity()` = a valid manifest that is
     **not** a rehearsal, **no** `.git` entry (file or directory) at or above the
-    root, and a state root **outside** that root. Filesystem only, no git
+    root, the root is the **active** release of its ProdRoot
+    (`<root>/../../current` resolves to it; a missing or broken `current`, a
+    reparse loop or another target is not — BL-168 D1), and a state root
+    **outside** that root. Filesystem only, no git
     subprocess; every uncertainty answers "not production". It is the one
     predicate remote-mutating operations gate on (`EC/profiles` reconcile,
     `EC/registry` write hook) — refusal token `NOT_PRODUCTION_ROOT`;

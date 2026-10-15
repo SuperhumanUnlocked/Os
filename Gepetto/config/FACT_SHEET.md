@@ -143,7 +143,8 @@ code-relative location the module exists to remove.
 Where the state lives no longer decides whether a host may mutate a device.
 Since BL-162 AP-2 that answer is `persistence.state_root.is_production_root()`:
 a valid, non-rehearsal `release.json` beside the **executing code**, no `.git`
-entry at or above that root, and `paths.data_dir` outside it. Filesystem only —
+entry at or above that root, that root the release its ProdRoot's `current`
+junction names (BL-168 D1), and `paths.data_dir` outside it. Filesystem only —
 no git subprocess, no environment variable, no config key takes part; every
 uncertainty answers "not production". Remote-mutating operations refuse
 otherwise with `NOT_PRODUCTION_ROOT` (a degrading leg class, exit 2;
@@ -154,7 +155,8 @@ otherwise with `NOT_PRODUCTION_ROOT` (a degrading leg class, exit 2;
 | a dev checkout or worktree (any `.git` at or above) | anything | `False` | refused (`--allow-dev-root` overrides, explicitly) |
 | a rehearsal release (`"rehearsal": true`) | anything | `False` | refused |
 | a sealed release `D:\Gepetto_Prod\releases\<tag>` | inside the release | `False` | refused |
-| **a sealed release** | **absolute outside it**, e.g. `D:/Gepetto_State` | **`True`** | permitted |
+| a sealed release `current` does not name (materialized, switched away from) | anything | `False` | refused |
+| **the sealed release `current` names** | **absolute outside it**, e.g. `D:/Gepetto_State` | **`True`** | permitted |
 
 Set it in `runtime.local.json` (gitignored; productive: `D:\Gepetto_Prod\instance\runtime.local.json`) — never in `runtime.json`, which is
 committed and shared by every machine. `runtime.local.template.json` carries the
