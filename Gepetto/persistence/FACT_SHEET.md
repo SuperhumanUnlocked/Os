@@ -1,9 +1,9 @@
 # Persistence Framework — Fact Sheet
 
 **Component:** Gepetto.Persistence
-**Fact Sheet Version:** v1.3.0
-**Describes Code Version:** BL-162 AP-1a/AP-2 (state-root resolvers, release identity) + WO-4-G (`release-identity` `production=`)
-**Last Updated:** 2026-10-14
+**Fact Sheet Version:** v1.4.0
+**Describes Code Version:** BL-162 AP-1a/AP-2 (state-root resolvers, release identity) + WO-4-G (`release-identity` `production=`) + BL-168 WO-2b2-A (CLI productive-state guard)
+**Last Updated:** 2026-10-16
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -81,7 +81,9 @@ deliberately narrow:
     Classification only, no cache, grants no release authority. The operator
     places it at the productive state root; no code creates one.
     `RegistryStore` refuses a marked registry to code that is not
-    `is_production_root()` (`EC/registry` FACT_SHEET).
+    `is_production_root()` (`EC/registry` FACT_SHEET), and so does the
+    persistence CLI for every store-opening command (Interface → CLI,
+    productive-state guard).
 - `db_registry.py` owns repository-relative migration, seed, classification and
   baseline locations for the four registered database roles; every `db_path`
   comes from `state_root`. `expected_version()` derives its value from the
@@ -128,6 +130,28 @@ python -m Gepetto.persistence <command> [options]
 | `resilience-policy-check [path]` | Validate the MK resilience policy. |
 
 Exit codes: `0` success, `1` operational failure, `2` argparse usage error.
+
+**Productive-state guard (BL-168 V1, `cli.productive_state_refusal`).** One check in `main()` runs after parsing and before any handler. It classifies every store path the command may open (`touched_store_paths`):
+- the `--db` spec, or every registered DB for `status`, `stamp` and `preflight`;
+- the registry, when a governance DB is in scope (its semantic gate reads the registry);
+- the `restore --snapshot` file.
+
+If any of those paths lies under a marked productive state root (`productive_marker`) and the executing code is not `is_production_root()` (the active CURRENT, D1), the command prints `<command> | REFUSED | NOT_PRODUCTION_ROOT | <path, marker>` to stderr and exits `1`. No handler runs and no file is touched, not even preflight's R-3 manifest check.
+- An invalid or unreadable marker still marks (fail closed).
+- The marker is checked first, so an unmarked dev or test root never reads a release manifest.
+- Nothing is cached.
+
+| Commands | Guard |
+|---|---|
+| `status`, `migrate up` (incl. `--dry-run`), `adopt`, `seed`, `stamp`, `export-baseline`, `recover` (incl. `--dry-run`), `preflight` (incl. `--dry-run`), `snapshot`, `restore` (incl. `--dry-run`) | guarded |
+| `release-identity`, `resilience-policy-check` | not guarded: they open no store |
+
+The read paths are guarded too, because none of them is write-free. `connect_read` is a plain `sqlite3.connect` with no `mode=ro`. The last connection to a WAL DB folds the `-wal` into the file and deletes the sidecars on close, and an open in an existing directory creates a missing DB file. `connect_read` is shared across MK, M2 and E3, so it is not made read-only here.
+
+**Limits:**
+- Direct library calls outside the CLI are not guarded (`recover_database`, `MigrationRunner`, `restore_from_snapshot`, `stamp_identity`, ...).
+- There is no exception for pre-activation migrations: a `migrate up` against the marked root runs only from the active CURRENT. Migration authority is BL-170.
+- Only marked roots are protected. A missing marker is no proof of a non-productive root.
 
 ### Library
 
