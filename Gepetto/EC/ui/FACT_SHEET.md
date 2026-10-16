@@ -99,9 +99,9 @@ is exactly the one an operator most needs to be able to Stop and Refresh.
 
 **Backward tolerant, and it matters today.** A DTO with **no `deploy_state`
 key** is a Router older than AP-4a: no badge is rendered and `can_start` alone
-decides, exactly as before this AP. That is not hypothetical — the live
-workbench is served from this worktree while the running Router still predates
-AP-4a (`GEPETTO_UI_ROOT`, §Gotchas). A present `null` is different: the backend
+decides, exactly as before this AP. That was not hypothetical in BL-152 — the live
+workbench was then served from the worktree while the running Router still predated
+AP-4a; today a lane UI can still run ahead of its Router (`GEPETTO_UI_ROOT`, §Gotchas). A present `null` is different: the backend
 saying this row carries no deploy axis, which renders nothing and refuses
 nothing either.
 
@@ -462,8 +462,10 @@ Ollama options are unchanged.
 
 ##### The stale tab (MUST 7, F152-17)
 
-`EC/ui` is static files served straight out of the worktree, so an edit is live
-at the next reload — and a tab left open across one keeps running the **old**
+`EC/ui` is static files served straight out of the executing root — a lane's
+worktree, or production's sealed release (§Gotchas) — so in a lane an edit is live
+at the next reload, and production changes at a release switch. Either way a tab
+left open across one keeps running the **old**
 scripts against the **new** backend, with nothing on screen saying so. Every
 symptom of that reads as a backend fault.
 
@@ -616,17 +618,27 @@ fails if a second appears or if `reloadProfiles` is ever reached from a timer.
   `POST /api/profiles/deploy` — read-only except for that one client-scoped control
   action. There is still no per-profile write transport, and a contract test keeps it
   that way
-- **⚠ THIS DIRECTORY IS THE LIVE UI.** Caddy serves `root * "{$GEPETTO_UI_ROOT}"`
-  (`EC/caddy/Caddyfile`), and the running stack sets
-  `GEPETTO_UI_ROOT = D:\Gepetto_Os\Gepetto\EC\ui` — this worktree
-  (`Gepetto/var/log/bootstrap/panes/pane-caddy.ps1`, derived by
-  `EC/bootstrap/facts.py::_CADDY_ENV`). With `Cache-Control: no-cache` on the
-  handler, **a saved JS file is live at the operator's next browser reload** —
-  no build, no deploy, no restart. The Router beside it is a long-running
-  process and does **not** pick up backend edits the same way, so a UI saved
-  here always has to tolerate the backend that is actually running, not the one
-  in the tree. That asymmetry is why every DTO field this panel reads is
-  treated as optional until the Router that serves it has been restarted.
+- **⚠ A LANE'S `EC/ui` IS ITS LIVE UI; PRODUCTION SERVES THE SEALED RELEASE (BL-162/BL-168).**
+  Caddy serves `root * "{$GEPETTO_UI_ROOT}"` (`EC/caddy/Caddyfile`), and the
+  stack derives `GEPETTO_UI_ROOT` from `paths.ui_root` of the executing root
+  (`EC/bootstrap/facts.py::_CADDY_ENV`; written into
+  `<logs_dir>\bootstrap\panes\pane-caddy.ps1`):
+  - **Production** (`D:\Gepetto_Prod\gepetto.cmd start`, port 8080):
+    `GEPETTO_UI_ROOT = D:\Gepetto_Prod\releases\<tag>\Gepetto\EC\ui` — the
+    release `current` points to (2026-10-16: `releases\v1.0.0`, read from
+    `D:\Gepetto_State\log\bootstrap\panes\pane-caddy.ps1`). The release is
+    sealed, so a production UI changes only with a new release (materialize →
+    activate → restart); an edit in a worktree never reaches it.
+  - **A dev lane** (`<lane root>\Gepetto\bin\gepetto.cmd start`; Lane 1 port
+    18080): `GEPETTO_UI_ROOT = <lane root>\Gepetto\EC\ui`. With
+    `Cache-Control: no-cache` on the handler, **a saved JS file is live at that
+    lane's next browser reload** — no build, no deploy, no restart.
+
+  The Router beside it is a long-running process and does **not** pick up
+  backend edits the same way, so a lane UI saved here always has to tolerate the
+  backend that is actually running, not the one in the tree. That asymmetry is
+  why every DTO field this panel reads is treated as optional until the Router
+  that serves it has been restarted.
 
   It is also why `config.js` carries a **build marker** (BL-152 AP-7, F152-17):
   the same property that makes a saved file live makes a tab left open across

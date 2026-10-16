@@ -125,21 +125,37 @@ Agent: SemVer `__version__` in `app/__init__.py` — **bump on any agent-code ch
 
 Framing: each element contributes an 8-byte big-endian length before its bytes, so a path/content boundary cannot be forged by renaming a file. Empty release → sha256 of empty input, a real digest, never null. **Compare on the full digest from the manifest, never on `release_id`'s prefix.** `bundle_version` (`YYYY.MM.DD.N`) is metadata: a rebuild on another day moves it and leaves both identities where they were. `min_agent_version` (profile manifest) defaults to `1.0.8`; compared PARSED (packaging on Windows, dotted-int tuples in the dependency-free on-device verifier).
 
-## Deploy channel (Golden Path: master.md §3)
+## Deploy channel (Golden Path: `Core/Runbook.md`, production operator shell)
+Device mutation (`deploy`, `deploy-profiles`, `bootstrap`) runs **only from the production operator
+shell** — the release interpreter of the active CURRENT with the instance dir, defined once in
+`Core/Runbook.md` §Golden Path: Production operator shell (`$GP` = `D:\Gepetto_Prod\current\.venv\Scripts\python.exe`,
+cwd outside every worktree). From any other root (a dev lane, a rehearsal or a materialized but
+inactive release) these three refuse `NOT_PRODUCTION_ROOT`, exit 3, before the binding is read
+(below). `generate` and `build` touch no device: in the production shell they read the productive
+Registry (`D:\Gepetto_State\registry`) and write to `D:\Gepetto_State\dist`; in a lane they read
+the lane's dev Registry and write to `<lane root>\Gepetto\var\data\dist`.
 ```powershell
-cd D:\Gepetto_Os; $env:PYTHONPATH="D:\Gepetto_Os"
-.\.venv\Scripts\python.exe -m Gepetto.EC.registry.cli generate --client <id> --out <release-dir>
-.\.venv\Scripts\python.exe -m Gepetto.EC.device_agents.deploy build --kind full --target-type dgx_spark --profiles-dir <release-dir> --client-id <id> [--output <path>] [--bundle-version YYYY.MM.DD.N]
-.\.venv\Scripts\python.exe -m Gepetto.EC.device_agents.deploy build --kind profiles --profiles-dir <release-dir> --client-id <id> [--output <path>]
-.\.venv\Scripts\python.exe -m Gepetto.EC.device_agents.deploy deploy --target spark --bundle <path>
+# production operator shell (Core/Runbook.md) -- $GP, GEPETTO_INSTANCE_DIR, PYTHONPATH, cwd set there
+& $GP -m Gepetto.EC.registry.cli generate --client <id> --out <release-dir>
+& $GP -m Gepetto.EC.device_agents.deploy build --kind full --target-type dgx_spark --profiles-dir <release-dir> --client-id <id> [--output <path>] [--bundle-version YYYY.MM.DD.N]
+& $GP -m Gepetto.EC.device_agents.deploy build --kind profiles --profiles-dir <release-dir> --client-id <id> [--output <path>]
+& $GP -m Gepetto.EC.device_agents.deploy deploy --target spark --bundle <path>
 curl http://192.168.50.151:8000/info
 ```
+- **Audit triad (productive deploy):** code origin = `D:\Gepetto_Prod\current` (`& $GP -c "import Gepetto;print(Gepetto.__file__)"`
+  names the release, never a worktree) · mutation destination = the device named by the binding in
+  `D:\Gepetto_State\deployment_targets.yaml` · binding verified = `& $GP -m Gepetto.persistence release-identity`
+  ends `production=True`; anything else and the deploy refuses by itself.
 - **Host-side invocation:** the canonical form is the direct interpreter call above.
   `uv run` is not part of the host path — `--locked` silently resyncs the `.venv`,
   and the `--frozen --no-sync` form is no longer canonical
   (`Epoptis/dependency_reporting/report.py:19`). Golden Path authority: `Core/Runbook.md`.
+- **Shared device, not isolation (BL-168 D7).** Only deploy and bootstrap are gated. Runtime
+  start/stop/inventory against the shared Spark Agent is not: a dev lane pointed at the same
+  device can still affect productive workloads. Lane ports (18xxx/28xxx) separate MainHost
+  services, never the device.
 - **Bundle kinds:** `--kind full` = `agent/` + `profiles/` + activation tooling. `--kind profiles` = `profiles/` + activation tooling only — no agent payload, no agent version, `release_id` is `None`. Both carry the same `profile_bundle_id` for the same release. `--profiles-dir` and `--client-id` are required for both; `--target-type` only for `full`. An unrecognised file in the release dir refuses the build rather than being dropped. Flat release → `profiles/specs/` (`*.yaml` except `*.llmargs.yaml`) + `profiles/scripts/` (`*.sh` + `*.llmargs.yaml`); a TensorRT entry names its config in `ProfileEntry.config`.
-- **Bundle output:** `--output` defaults to `Gepetto/var/dist/bundle-<release_id>.tar.gz`, or `profiles-<client_id>-<profile_bundle_id[:12]>.tar.gz` for a profiles bundle. `Gepetto/var/` is gitignored, so a build never dirties the worktree; `*.tar.gz` is ignored too for explicit outputs elsewhere.
+- **Bundle output:** `--output` defaults to `<data_dir>\dist\bundle-<release_id>.tar.gz`, or `profiles-<client_id>-<profile_bundle_id[:12]>.tar.gz` for a profiles bundle (`build.py::_dist_dir` → `persistence.state_root.dist_dir()`): production `D:\Gepetto_State\dist`, a dev lane `<lane root>\Gepetto\var\data\dist` (gitignored). Never inside a sealed release; `*.tar.gz` is ignored too for explicit outputs elsewhere.
 - **Source provenance (AP-6):** every bundle records `source` in `release-manifest.json` — `branch`, full `commit`, `dirty`, `built_at` (UTC ISO). **Final deploys originate from verified `master`.** A build from a feature branch is a TEST deploy and is self-identifying through that block; a dirty worktree is allowed but sets `dirty=true` and prints a WARN. The field is additive-optional — bundles built before AP-6 carry no `source` and stay valid.
 - **`~/.gepetto-deploy` is a machine-wide singleton** on the device: one deploy at a time, `SERIAL_GLOBAL`. The staging directory is shared and is wiped and re-unpacked by every deploy, so two overlapping deploys would delete each other's staged bundle mid-flight.
 - **MainHost single-flight per target device (BL-152 AP-3B).** `deploy/single_flight.py` serialises the whole dangerous sequence. Key = `<ssh_user>@<host>` — the account whose home holds the staging directory, because that account and nothing else determines which directory is contended; `device_id` would let two bindings for one host take two locks and still race. Lock file: `<active state root>/deploy-locks/<key>.<sha256[:12]>.lock`, on the state root so two worktrees of one repository contend on ONE file.

@@ -17,11 +17,11 @@ Observation only. This component reports dependency state; it never installs, up
 | Entrypoint | Use |
 |---|---|
 | `Invoke-DependencyReport.ps1` | Canonical. Resolves `<repo-root>\.venv\Scripts\python.exe` and runs the module directly. No uv in the startup path. |
-| `python -m Gepetto.Epoptis.dependency_reporting.report` | Direct module call. Requires the canonical interpreter and `PYTHONPATH=D:\Gepetto_Os`. |
+| `python -m Gepetto.Epoptis.dependency_reporting.report` | Direct module call. Requires the canonical interpreter and `PYTHONPATH=<lane root>`. |
 
-### Quick Example
+### Quick Example (a dev lane observing itself)
 ```powershell
-cd D:\Gepetto_Os
+cd <lane root>
 .\Gepetto\Epoptis\dependency_reporting\Invoke-DependencyReport.ps1
 ```
 
@@ -33,7 +33,7 @@ Observe the release, the machine-local tools and the instance explicitly; write 
     -ToolsRoot D:\Gepetto_Prod\tools -InstanceRoot D:\Gepetto_Prod\instance `
     -ReportsDir D:\Gepetto_State\epoptis\reports -CacheDir D:\Gepetto_State\epoptis\cache
 ```
-The interpreter is always the launcher's own worktree `.venv`; `--repo-root` names only what is observed. Any entry point is safe against a sealed release: every child listed under **Subprocesses** runs inside the **Child Envelope** the reporter enforces itself, and no output may lie inside a release (exit 4).
+Run from a lane root (`cd <lane root>`). The interpreter is always the launcher's own worktree `.venv`; `--repo-root` names only what is observed — Epoptis observes production, it never runs from the release. Any entry point is safe against a sealed release: every child listed under **Subprocesses** runs inside the **Child Envelope** the reporter enforces itself, and no output may lie inside a release (exit 4).
 
 ### CLI Flags
 | Flag | Default | Effect |
@@ -119,7 +119,7 @@ The environment check's expected set follows how the environment was MADE, as ev
 | `release.json` structurally manifest v1, no `.git`, `lock_digest` = sha256 of the observed `uv.lock`, root world | `materialized-release` | `--no-dev` — the sync contract of `tools/release/materialize.ps1` step 4 since manifest v1 (`5276ab79`), pinned by `test_world_state.py::TestReleaseSyncContractPin` |
 | both markers; `release.json` not v1 or unreadable; `lock_digest` naming another lock; a non-root world under a release; no marker at all | `unknown` | none taken: environment `unknown` / `source-unavailable` with the reason |
 
-The manifest-v1 reading is a deliberate local copy of the closed key set (P7); `persistence.state_root` remains the only authority on what a release is.
+The manifest-v1 reading is a deliberate local copy of the closed key set (P7); `persistence.state_root` remains the only authority on what a release is. **`materialized-release` is release projection evidence, not a fully validated release identity** (PL wording ruling, BL-168 WO-3-A): it selects which dependency projection to expect from a structural manifest read and a `lock_digest` match; it does not verify `tree_digest`/`venv_digest`, the seal or that `current` points at the root (that is `persistence release-identity` / `is_production_root()`), and Epoptis is no second manifest authority.
 
 **The declarations axis uses the same origin (WO-3-C).** `observe_row` hands each world's origin — the observer's, or the same `classify_origin` when no observer classified one — to `observe_declarations`. A declaration in a group the origin's projection flags exclude (`--no-dev` → `dev`) carries `expected_installed: false`: it is not asked upstream, not reported missing and not a discovery error; the markdown lists it as "not installed by this environment's origin". A dev checkout is unchanged; under `unknown` nothing is excluded and a missing declaration names the origin reason. Every declaration carries `environment_origin`. The installed population never sets the expectation.
 

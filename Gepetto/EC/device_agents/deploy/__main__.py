@@ -151,8 +151,9 @@ def _build_parser() -> argparse.ArgumentParser:
                          help="Target class (e.g. dgx_spark). Required for --kind full.")
     p_build.add_argument("--output", default=None,
                          help="Output bundle path (.tar.gz). Default: "
-                              "Gepetto/var/dist/bundle-<release_id>.tar.gz "
-                              "or profiles-<client_id>-<profile_bundle_id>.tar.gz.")
+                              "<data_dir>\\dist\\bundle-<release_id>.tar.gz "
+                              "or profiles-<client_id>-<profile_bundle_id>.tar.gz "
+                              "(<data_dir> = the state root; never inside the checkout or release).")
     p_build.add_argument("--bundle-version", dest="bundle_version", default=None,
                          help="Override bundle_version (default: UTC YYYY.MM.DD.1).")
     p_build.add_argument("--min-agent-version", dest="min_agent_version", default=None,

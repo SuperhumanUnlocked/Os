@@ -284,7 +284,7 @@ def build_bundle(
 
     `profiles_dir` is a generated release directory; the checked-in
     targets/<type>/{specs,scripts} are no longer a build input. `output`
-    defaults to Gepetto/var/dist/bundle-<release_id>.tar.gz. Raises BuildError
+    defaults to <data_dir>\\dist\\bundle-<release_id>.tar.gz (`_dist_dir()`, the state root). Raises BuildError
     if spec/script pairing is invalid (build refused).
 
     release_id names the AGENT alone (version + agent_payload_id prefix), so a

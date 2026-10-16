@@ -2,7 +2,7 @@
 
 **Component:** `Gepetto.EC.Registry`
 **Path:** `Gepetto/EC/registry/`
-**Last refreshed:** 2026-10-13 · **Verified against:** `89c92bca` (BL-162: store paths via `db_registry`, release-root production gate)
+**Last refreshed:** 2026-10-16 · **Verified against:** `573a79f7` (BL-162: store paths via `db_registry`, release-root production gate; BL-168: active-CURRENT gate D1, fail-closed open, productive-state-root guard, production-shell CLI forms)
 
 ---
 
@@ -772,11 +772,33 @@ facade-caller pins, guarded-method existence, caller-path existence) ·
 
 ## CLI
 
+**Productive Registry** (`D:\Gepetto_State\registry\registry.db`): only from the production
+operator shell (`Core/Runbook.md` §Golden Path: Production operator shell — release interpreter
+`$GP` of `D:\Gepetto_Prod\current`, `GEPETTO_INSTANCE_DIR=D:\Gepetto_Prod\instance`, cwd outside
+every worktree):
+
 ```powershell
-cd D:\Gepetto_Os
-$env:PYTHONPATH = "D:\Gepetto_Os"
+& $GP -m Gepetto.EC.registry.cli <subcommand>
+```
+
+Audit triad: code origin = the release (`& $GP -c "import Gepetto;print(Gepetto.__file__)"`) ·
+mutation destination = `D:\Gepetto_State\registry\registry.db` · binding verified =
+`& $GP -m Gepetto.persistence release-identity` ends `production=True`. Any other code that
+opens this DB — a dev lane, a rehearsal or a materialized but inactive release, via instance
+config or an explicit path — is refused `NOT_PRODUCTION_ROOT` before the SQLite open
+(*Opening a store*, §Three write surfaces); the marker `D:\Gepetto_State\gepetto-productive-state-root.json` is what makes
+the root productive.
+
+**Dev store** (a lane's own `<lane root>\Gepetto\var\data\registry\registry.db`, no
+`data_dir` set): from the lane root, the lane's interpreter:
+
+```powershell
+cd <lane root>; $env:PYTHONPATH = "<lane root>"
 .\.venv\Scripts\python.exe -m Gepetto.EC.registry.cli <subcommand>
 ```
+
+A lane's store exists only after `python -m Gepetto.persistence migrate up --db registry` in that
+lane; until then every open is `REGISTRY_MISSING` (nothing is created).
 
 Subcommands:
 
@@ -928,6 +950,10 @@ is_production_root()   -> True   (from the sealed, non-rehearsal release `curren
 ```
 
 Contract and the full truth table: `Gepetto/config/FACT_SHEET.md` § *State root*.
+A productive state root also carries the marker `gepetto-productive-state-root.json`
+(`persistence.state_root.productive_marker`; operator-created, never by code — provisioning in
+`Core/Runbook.md`). It classifies the root as productive (BL-168 Y1) so that no code other than the
+active CURRENT can open its stores; it grants no authority by itself.
 
 **2 — Classify.** `python -m Gepetto.persistence status` names the gap and its
 own recovery command; there is no auto-create and no auto-migrate at boot.
@@ -1064,12 +1090,18 @@ External imports of registry classes (all read-only or status-write):
 
 Test-prep helper: `test_support.apply_registry_migrations(db_path)` runs all migrations idempotently via `MigrationRunner`. Migrations live in `Gepetto/EC/registry/migrations/` as numbered SQL files. Head is **013** (BL-157 AP-5, drops `capabilities`); a live registry at 13 has 54 columns on `runtime_instances`. Code at 13 on a DB at 12: `persistence status`/`preflight` classify `needs_migration` → `schema_drift`, preflight exits 1 with `migrate up --db registry` and changes nothing, so the launcher refuses to start services. The services themselves do not check the version (a service started outside the launcher would run: v13 code neither selects nor writes the column, and the v12 column has a default). Code at 12 on a DB at 13 is `code_too_old` (also refused by preflight); started directly it fails on its first `SELECT … capabilities`.
 
-Productive application is an OPERATOR step, never an executor one:
+Productive application is an OPERATOR step, never an executor one, in the production
+operator shell (`Core/Runbook.md`) — from any other code the persistence CLI refuses every
+command on the marked state root, `--dry-run` included (`NOT_PRODUCTION_ROOT`, exit 1, BL-168
+WO-2b2-A):
 
 ```powershell
-.\.venv\Scripts\python.exe -m Gepetto.persistence migrate up --db registry --dry-run
-.\.venv\Scripts\python.exe -m Gepetto.persistence migrate up --db registry
+& $GP -m Gepetto.persistence migrate up --db registry --dry-run
+& $GP -m Gepetto.persistence migrate up --db registry
 ```
+
+In a dev lane the same two lines run on the lane interpreter (`.\.venv\Scripts\python.exe`)
+against the lane's dev store.
 
 `--db` takes a LOGICAL name resolved through the db registry, so there is no
 way to point it at a scratch file; that is the point. A verified

@@ -1,5 +1,18 @@
 # BL-062 AP-6 — External Anchor Cutover Runbook
 
+> **HISTORICAL (BL-168 AP-5a, 2026-10-16).** This is the executed BL-062 cutover record, kept for
+> its evidence; it is **not** a current Golden Path. Its commands ran from the checkout
+> `D:\Gepetto_Os` against the then-live stores; today that checkout is a dev lane whose stores are
+> `D:\Gepetto_Os\Gepetto\var\data\<role>`, and none of its steps reach production. Current truth:
+>
+> | Topic | Current source |
+> |---|---|
+> | Productive governance writes (`apply-topology`, snapshot, recover) | the production operator shell, `D:\Gepetto_PM\Core\Runbook.md` (release interpreter `D:\Gepetto_Prod\current\.venv`, `GEPETTO_INSTANCE_DIR=D:\Gepetto_Prod\instance`; store `D:\Gepetto_State\governance\governance.db`; direct interpreter calls, no `uv run`) |
+> | Topology file | productive `D:\Gepetto_Prod\instance\client_topology.local.json`; a dev lane `<lane root>\Gepetto\MK\governance\config\client_topology.local.json` (`MK/governance/FACT_SHEET.md` § Provisioning: `apply-topology`) |
+> | MCP client binding (Claude Desktop, ChatGPT) | command `D:\Gepetto_Prod\gepetto.cmd`, args `["mcp"]` — the adapter runs from the active release, not from `D:\Gepetto_Os` (`EC/file_service/config/claude_desktop_mcp.json.template`) |
+> | Client IDs, anchors, bindings | `MK/governance/FACT_SHEET.md`; the live `governance.db` |
+> | Step 5 oracle | historical, RED by design (below) |
+
 **Operator:** Mirko, on the ProArt P16 (owns `governance.db` + the Claude Desktop config).
 **What this does:** migrates `external_1` (Claude Desktop) and `external_2` (ChatGPT) from
 the transitional `ip_allowlist ::1` binding to `process_anchor`, so the AP-4 resolver

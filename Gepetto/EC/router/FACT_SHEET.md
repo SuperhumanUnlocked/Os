@@ -615,7 +615,7 @@ context; Registry Heavy port/path/health facts remain unchanged.
 | S0 Registry DB (local SQLite) | Profile data, status write-back | Unreadable DB: FATAL at startup. One unprojectable row: that row only, recorded as a `ProfileProjectionIssue` |
 | Agent2 (spark:8000) | `/resolve`, `/runtime/*`, `/report-failure` | Heavy load aborted, Ollama lifecycle 503 |
 | Ollama (spark:11434) | Always-on LLM inference | Legacy engines degraded |
-| Caddy (localhost:8080) | Reverse proxy | UI cannot reach Router |
+| Caddy (localhost: production 8080, Lane 1 18080, Lane 2 28080) | Reverse proxy | UI cannot reach Router |
 
 **Used By:** Gepetto Workbench UI (via Caddy `/router/*`), M² (messages passthrough for tools:false profiles)
 
@@ -705,9 +705,10 @@ Gepetto/EC/router/
 ## Test/Smoke
 
 ```powershell
-cd D:\Gepetto_Os
+cd <lane root>
 .\.venv\Scripts\python.exe -m pytest Gepetto\EC\router\tests\ -v
 
+# port = services.router.port of the instance: production 8000, Lane 1 18000, Lane 2 28000
 curl http://127.0.0.1:8000/api/health
 curl http://127.0.0.1:8000/api/heavy/status
 curl http://127.0.0.1:8000/api/ollama/status
@@ -717,13 +718,22 @@ curl http://127.0.0.1:8000/api/ollama/status
 
 ## Start
 
-```powershell
-# Via Workbench (recommended)
-cd D:\Gepetto_Os
-Gepetto\bin\gepetto.cmd start
+| Instance | Entry | Code · config · state | Router port |
+|---|---|---|---|
+| **Production** | `D:\Gepetto_Prod\gepetto.cmd start` (forwarder → `current\Gepetto\bin\gepetto.cmd`) | release `D:\Gepetto_Prod\current` · `D:\Gepetto_Prod\instance\runtime.local.json` · `D:\Gepetto_State` | 8000 |
+| **Dev lane** | `<lane root>\Gepetto\bin\gepetto.cmd start` | the worktree · `<lane root>\Gepetto\config\runtime.local.json` · `<lane root>\Gepetto\var\data` | Lane 1 18000, Lane 2 28000 |
 
-# Standalone
-cd D:\Gepetto_Os\Gepetto
-$env:PYTHONPATH = "D:\Gepetto_Os"
-D:\Gepetto_Os\.venv\Scripts\python.exe -m Gepetto.EC.router.service
+Production is never started from a worktree: a lane's wrapper starts that lane's stack on its
+own ports and stores. Audit triad (production start): code origin = the release (pane title
+`PROD Router Service :8000`; the pane runs `D:\Gepetto_Prod\current\.venv\Scripts\python.exe -m uvicorn
+Gepetto.EC.router.service:app`, `<data_dir>\log\bootstrap\panes\pane-router.ps1`) · mutation
+destination = `D:\Gepetto_State` · binding verified = health 5/5 and `release-identity`
+`production=True` (`Core/Runbook.md`, Golden Path: Health Checks / Release switch).
+
+Standalone (a dev lane only, for debugging; same port rules):
+
+```powershell
+cd <lane root>\Gepetto
+$env:PYTHONPATH = "<lane root>"
+<lane root>\.venv\Scripts\python.exe -m Gepetto.EC.router.service
 ```

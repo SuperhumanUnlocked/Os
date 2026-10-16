@@ -190,7 +190,7 @@ Preview mode routes each path as `read_preview`. `full=true` runs a fail-fast ba
 
 ## State
 
-**DB:** SQLite `<data_dir>\access\access.db` on the state root (BL-162; productive `D:\Gepetto_State\access\`, dev lane `<BundleRoot>\var\data\access\`), resolved via `DEFAULT_DB_REGISTRY["access"].db_path` (ACID, multi-process safe)  
+**DB:** SQLite `<data_dir>\access\access.db` on the state root (BL-162; productive `D:\Gepetto_State\access\` — written only by the production stack and the production-forwarder MCP adapter; dev lane `<BundleRoot>\var\data\access\`), resolved via `DEFAULT_DB_REGISTRY["access"].db_path` (ACID, multi-process safe)  
 **Governance DB:** SQLite `<data_dir>\governance\governance.db` (productive `D:\Gepetto_State\governance\`) — single source of truth for client slots, identity, capability grants (`grants`), workspace_root, governance_authorized, visible_in_ui.  
 **Sessions:** SQLite-backed in `access.db` (active sessions + workspace_root_revision)  
 **Session Requests:** SQLite-backed in `access.db` (pending approval requests from external clients)  
@@ -333,7 +333,7 @@ There is a single decision path (the gate) and a single execution seam (the `fil
 - **IP whitelist strict** → HTTP requests from unlisted IPs = 403; a request with no resolvable peer address is denied the same way, not served and not crashed on
 - **Append requires existing file** → Append to non-existent file = denied
 - **Ops endpoints require `governance_authorized`** → Layer 3 check in `extract_and_validate_ops_client`; not all slots may access `/ops/*`
-- **MCP uses module invocation** → `python -m Gepetto.EC.file_service.adapters.mcp_adapter` with `PYTHONPATH=D:\Gepetto_Os` and `ACCESS_CLIENT_ID=<slot_id>`
+- **MCP clients bind a wrapper, never the module** → production: command `D:\Gepetto_Prod\gepetto.cmd`, args `["mcp"]` (the forwarder sets `GEPETTO_INSTANCE_DIR=D:\Gepetto_Prod\instance` and runs `current\Gepetto\bin\gepetto-mcp.cmd`, i.e. the release's own interpreter and code; an activate needs no client edit); a dev lane: `<lane root>\Gepetto\bin\gepetto-mcp.cmd` without args. The wrapper ends in `python -m Gepetto.EC.file_service.adapters.mcp_adapter` with `PYTHONPATH` = its own root; the client sets `ACCESS_CLIENT_ID=<slot_id>` (and `ACCESS_ADAPTER_ANCHOR`). Template: `config/claude_desktop_mcp.json.template`. The adapter is an unmanaged writer of `access.db`: `gepetto stop` does not end it
 - **Unknown request fields are ignored** → e.g. `max_entries` sent to `/access_tree` is dropped silently (200); the tree cap stays 1000
 - **`file_sha256` on preview/tail is `null`** → only a whole read or a range read yields the edit operand
 
@@ -342,12 +342,13 @@ There is a single decision path (the gate) and a single execution seam (the `fil
 ## Test/Smoke
 
 ```powershell
-# Module test suite (component-scoped)
-cd D:\Gepetto_Os
-$env:PYTHONPATH = "D:\Gepetto_Os"
+# Module test suite (component-scoped, a dev lane)
+cd <lane root>
+$env:PYTHONPATH = "<lane root>"
 .\.venv\Scripts\python.exe -m pytest Gepetto\EC\file_service -q
 
-# HTTP smoke tests
+# HTTP smoke tests -- port per instance: production 8100 (D:\Gepetto_Prod\instance\runtime.local.json),
+# Lane 1 18100, Lane 2 28100 (<lane root>\Gepetto\config\runtime.local.json); 8100 shown
 curl.exe -s http://127.0.0.1:8100/health | python -m json.tool
 curl.exe -s -H "X-Access-Client-Id: internal_0" http://127.0.0.1:8100/ops/clients | python -m json.tool
 curl.exe -s -X POST -H "Content-Type: application/json" -H "X-Access-Client-Id: internal_0" -d '{"path": "Gepetto"}' http://127.0.0.1:8100/access_list | python -m json.tool
@@ -367,7 +368,7 @@ Gepetto/EC/file_service/                # S1: File Operations
 ├── write_executor.py                   # Write/append/edit/delete execution
 ├── adapters/
 │   ├── mcp_adapter.py                  # MCP stdio (FastMCP) — 17 tools (14 generated, 3 explicit)
-│   ├── http_adapter.py                 # FastAPI (port 8100) — app + middleware
+│   ├── http_adapter.py                 # FastAPI (services.access.port: prod 8100 / L1 18100 / L2 28100) — app + middleware
 │   ├── http_common.py                  # Shared HTTP helpers (extract_client_id, gate-backed identity/ops authz, routed → HTTP)
 │   ├── http_deps.py                    # FastAPI dependency injection
 │   ├── http_endpoints_fileops.py       # /access_* endpoints (16: 14 generated, 2 explicit)

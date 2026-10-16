@@ -2,8 +2,8 @@
 
 **Component:** Gepetto.Config
 **Fact Sheet Version:** v1.5.0
-**Describes Code Version:** BL-162 AP-1b/AP-2 (instance dir, state-root defaults, release-root gate)
-**Last Updated:** 2026-10-13
+**Describes Code Version:** BL-162 AP-1b/AP-2 (instance dir, state-root defaults, release-root gate); port labels audited BL-168 AP-5a on `573a79f7`
+**Last Updated:** 2026-10-16
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -88,6 +88,16 @@ sanitized `ConfigValidationError` failures rather than silently ignored.
 | `ollama.endpoint` | Ollama URL | `http://127.0.0.1:11434` |
 | `ollama.health_url` | Ollama health probe | `http://127.0.0.1:11434/api/tags` |
 | `ui.open_browser` | Auto-open browser on start | `true` |
+
+**The 8xxx service ports are the production defaults (BL-162/BL-168).** Production runs on them:
+`D:\Gepetto_Prod\instance\runtime.local.json` sets `paths.data_dir = D:/Gepetto_State` and repeats
+access 8100 / router 8000 / caddy 8080; M2 8200 and WorkerBee 8300 come from these defaults (live
+panes: `PROD Router Service :8000`, `PROD M2 Service :8200`, `PROD S5 Worker Bee :8300`). A dev lane
+therefore **must** override all five in `<lane root>\Gepetto\config\runtime.local.json` — Lane 1
+18100/18000/18200/18300/18080 (set), Lane 2 the 28xxx block (assigned, `Core/Runbook.md` PL R3) — and leave `data_dir` unset
+(its stores stay in `<lane root>\Gepetto\var\data`); a lane left on the defaults collides with
+production's listeners. The `var/data` default of `paths.data_dir` is a dev lane's own state root;
+production's is `D:\Gepetto_State`, marked productive by `gepetto-productive-state-root.json`.
 
 ### ENV Overrides
 
@@ -203,7 +213,7 @@ independent child hydration must agree with that fingerprint before use.
 ## Gotchas
 
 - **`runtime.local.json` gitignored** — must be created per machine from `runtime.local.template.json` (productive: in `D:\Gepetto_Prod\instance\`, never inside a release).
-- **`paths.data_dir` places state; it does not grant production** — a productive host points it at an absolute path outside the release root (`D:/Gepetto_State`), but the device gate is the release manifest beside the code (`is_production_root()`). A dev lane with an external `data_dir` is still not production.
+- **`paths.data_dir` places state; it does not grant production** — a productive host points it at an absolute path outside the release root (`D:/Gepetto_State`), but the device gate is the release manifest beside the code **and** `<release>\..\..\current` resolving to that same release (`is_production_root()`, BL-168 D1 — a materialized but inactive release is not production). A dev lane with an external `data_dir` is still not production. Pointed at a marked productive state root (instance config or `GEPETTO_INSTANCE_DIR`), non-production code is refused by the Registry store and the persistence CLI (`NOT_PRODUCTION_ROOT`) and by the Assessment CLI's source check; other stores (governance, access) carry no such guard yet (BL-168 OD9, PL decision pending) — never run dev code with the production instance dir.
 - **`logs_dir` follows `data_dir`** — an instance that sets `data_dir` and not `logs_dir` logs to `<data_dir>/log`. When config itself cannot load, the bootstrap writes its crash log and lock under `%LOCALAPPDATA%\Gepetto\log` (never into the checkout or a sealed release).
 - **Safe default `127.0.0.1`** — without Spark connectivity, services run in degraded mode.
 - **ENV wins** — the bootstrap campaign exports ENV from config; ENV overrides everything.

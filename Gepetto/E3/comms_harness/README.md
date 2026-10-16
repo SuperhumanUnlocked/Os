@@ -4,11 +4,12 @@ Offline measurement of everything Gepetto sends to a local LLM for tool
 calling. Zero instrumentation in production code (D2): the harness *calls* the
 live assembly paths, it does not sit inside them.
 
-Four commands, run from the repo root with the canonical interpreter:
+Four commands, run from a dev lane's root with that lane's canonical interpreter
+(a development tool; it never runs from the production release):
 
 ```powershell
-cd D:\Gepetto_Os
-$env:PYTHONPATH = "D:\Gepetto_Os"
+cd <lane root>
+$env:PYTHONPATH = "<lane root>"
 
 # 1. capture the real payloads
 .\.venv\Scripts\python.exe -m Gepetto.E3.comms_harness.capture --out segments.json
@@ -55,6 +56,9 @@ the bootstrap mapping in `execution_router.py:183-187`, the projection in
 ---
 
 ## Segments JSON
+
+The example `meta` is the dated BL-123 capture (2026-08-08, Lane 1); `workspace_root`
+is whatever the executing instance's governance answered (above).
 
 ```json
 {
@@ -104,8 +108,14 @@ from the S1 `/health` response (`preflight.check_s1_health`), which since AP-2f
 answers an authenticated worker-self caller with that client's **MK-governance
 root** (`http_adapter._worker_self_workspace_root`).
 
-The harness resolves the same value from the same store, so the captured line
-matches what a live run receives:
+The harness resolves the same value from the governance DbSpec of the
+**executing root's** state root (`DEFAULT_DB_REGISTRY["governance"].db_path`,
+resolved at call time, `capture.governance_db_path`): run in a dev lane (no
+`GEPETTO_INSTANCE_DIR`), that is the lane's dev store
+`<lane root>\Gepetto\var\data\governance\governance.db`, so the captured line
+matches what **that lane's** live worker receives — not production's
+(`D:\Gepetto_State\governance\governance.db`). Compare a capture only with runs
+of the same instance:
 
 | `meta.workspace_root_source` | Meaning |
 |---|---|
@@ -115,8 +125,10 @@ matches what a live run receives:
 
 Always check `workspace_root_source` before comparing this segment across
 captures: a `repo_root_fallback` figure is not comparable to a `mk_governance`
-one. For `internal_2` the governance root is `d:\` (28 B for the line); the
-repo-root fallback is `D:\Gepetto_Os` (38 B).
+one. In the BL-123 capture of 2026-08-08 (Lane 1, `D:\Gepetto_Os`) the
+governance root for `internal_2` was `d:\` (28 B for the line) and the repo-root
+fallback `D:\Gepetto_Os` (38 B); both are values of that dated capture, not
+constants.
 
 The `catalog` channel is a *content source*, not a wire: it exists so a byte
 delta can be attributed to the text that moved. It has no payload total.

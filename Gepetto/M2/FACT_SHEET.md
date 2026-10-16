@@ -11,7 +11,7 @@
 
 ## Interface
 
-### HTTP Endpoints (Port 8200, via Caddy `/m2/*`)
+### HTTP Endpoints (`services.m2.port`: production 8200, Lane 1 18200, Lane 2 28200; via Caddy `/m2/*`)
 
 | Endpoint | Method | Purpose | Response |
 |----------|--------|---------|----------|
@@ -52,7 +52,7 @@ POST /execute {message, runtime, model_id, ...}
 
 | Component | Purpose |
 |-----------|---------|
-| `service.py` | FastAPI app, port 8200, lifespan loads policies + service URLs, mandatory Registry DB |
+| `service.py` | FastAPI app, `services.m2.port` (prod 8200 / L1 18200 / L2 28200), lifespan loads policies + service URLs, mandatory Registry DB |
 | `flow.ExecutionRouter` | S0-based routing decision (decide_route) + forwards (forward_to_s5, forward_to_s2, forward_to_s2_ollama) |
 | `flow.ConfirmationHub` | S1 pending write queue lifecycle (create / approve / reject / cleanup); approve/reject/get return typed `OperationResult` |
 | `flow.OperationResult` | Frozen dataclass for Hub call results (`outcome`, `current_status`, `failure_class`, `reason`, `resolved_by`, `resolved_at`, `details`); shared vocabulary between Hub and HTTP/MCP adapters |
@@ -125,8 +125,8 @@ configuration failure.
 | Dependency | Purpose | Failure Mode |
 |------------|---------|--------------|
 | S0 Registry DB (local SQLite) | Profile lookup, endpoint resolution | FATAL at startup; at runtime `/health` 503 `unhealthy` + `registry_error` |
-| S5 Worker (localhost:8300) | Worker execution (`/run`) | Degraded (worker_ready=false; chat-only) |
-| S2 Router (localhost:8000) | Chat passthrough | Chat execution fails |
+| S5 Worker (localhost `services.workerbee.port`: prod 8300 / L1 18300 / L2 28300) | Worker execution (`/run`) | Degraded (worker_ready=false; chat-only) |
+| S2 Router (localhost `services.router.port`: prod 8000 / L1 18000 / L2 28000) | Chat passthrough | Chat execution fails |
 | Agent (Spark) | Live Ollama model list | Best-effort (Ollama profiles empty if unreachable) |
 
 **Used By:**
@@ -154,7 +154,7 @@ configuration failure.
 
 ## Gotchas
 
-- **Dual role:** M² is both HTTP service (port 8200) AND library (imported by S1 for identity/audit/pending-hub)
+- **Dual role:** M² is both HTTP service (`services.m2.port`) AND library (imported by S1 for identity/audit/pending-hub)
 - **S5 not Caddy-exposed:** All worker requests go through M² — never directly to S5
 - **Registry DB mandatory:** M² fails fast at startup when `RegistryStore()` refuses or fails. The FATAL line carries the refusal code: `REGISTRY_MISSING` for an absent DB, which is never created empty; `NOT_PRODUCTION_ROOT` for a marked productive state root opened by non-production code (BL-168).
 - **`/health` is truthful (BL-168):** an unreadable Registry answers 503 `unhealthy` with `registry_error`, never 200 `healthy` with count 0.
@@ -174,7 +174,7 @@ configuration failure.
 
 ```
 Gepetto/M2/
-├── service.py                  # FastAPI app (port 8200), /execute, /api/profiles, /api/worker/models, /health
+├── service.py                  # FastAPI app (`services.m2.port`), /execute, /api/profiles, /api/worker/models, /health
 ├── flow/
 │   ├── execution_router.py     # decide_route + forward_to_s5/s2/s2_ollama + normalize_s2_response
 │   ├── confirmation_hub.py     # S1 pending write queue (create/approve/reject lifecycle)
@@ -209,18 +209,29 @@ Gepetto/M2/
 
 ## Start
 
+Production: `D:\Gepetto_Prod\gepetto.cmd start` starts it with the stack (pane
+`PROD M2 Service :8200`, `D:\Gepetto_Prod\current\.venv\Scripts\python.exe -m Gepetto.M2.service`,
+config `D:\Gepetto_Prod\instance`, Registry/governance under `D:\Gepetto_State`). A dev lane
+starts it with `<lane root>\Gepetto\bin\gepetto.cmd start`, or standalone for debugging on the
+lane interpreter — the direct call, never `uv run` (`--locked` silently resyncs the `.venv`):
+
 ```powershell
-cd D:\Gepetto_Os\Gepetto
-$env:PYTHONPATH = "D:\Gepetto_Os"
-uv run --locked python -m Gepetto.M2.service
+cd <lane root>\Gepetto
+$env:PYTHONPATH = "<lane root>"
+<lane root>\.venv\Scripts\python.exe -m Gepetto.M2.service
 ```
+
+A lane M2 opens the lane's dev Registry; pointed at the productive state root (instance config
+or `GEPETTO_INSTANCE_DIR`) every Registry open is refused `NOT_PRODUCTION_ROOT` — fatal at
+startup, and at runtime `/health` answers 503 `unhealthy` with `registry_error` (BL-168 WO-2b2-B).
 
 ## Test / Smoke
 
 ```powershell
-cd D:\Gepetto_Os
-uv run --frozen --no-sync python -m pytest Gepetto\M2 -v --basetemp=D:\Temp\pytest-manual
+cd <lane root>
+.\.venv\Scripts\python.exe -m pytest Gepetto\M2 -v --basetemp=D:\Temp\pytest-manual
 
+# port = services.m2.port: production 8200, Lane 1 18200, Lane 2 28200
 curl http://127.0.0.1:8200/health
 curl http://127.0.0.1:8200/api/profiles
 curl http://127.0.0.1:8200/api/worker/models

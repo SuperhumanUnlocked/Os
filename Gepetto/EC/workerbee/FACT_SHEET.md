@@ -11,7 +11,7 @@
 
 ## Interface
 
-### HTTP Endpoints (Port 8300, NOT Caddy-exposed)
+### HTTP Endpoints (`services.workerbee.port`: production 8300, Lane 1 18300, Lane 2 28300; NOT Caddy-exposed)
 
 | Endpoint | Method | Purpose | Response |
 |----------|--------|---------|----------|
@@ -80,7 +80,7 @@ RECEIVE → Preflight → LOOP (LLM → Tools → Stagnation) → TERMINATE → 
 | `tool_schema.py` | Two-layer schema: canonical tool defs + OpenAI Function Calling formatter (16 worker tools from the Tool Catalog, write-tool set) |
 | `turn_degeneration.py` | Detects stuck loops: identical calls (3x), consecutive errors (3x), empty turns (2x) |
 | `result_envelope.py` | Domain contracts: ToolResultEnvelope (AD-3.3 pipeline), WorkerResult, GovernanceBundle, error taxonomy |
-| `http_adapter.py` | FastAPI service (port 8300), Pydantic→domain conversion |
+| `http_adapter.py` | FastAPI service (`services.workerbee.port`: prod 8300 / L1 18300 / L2 28300), Pydantic→domain conversion |
 
 ### Execution Flow
 
@@ -168,7 +168,7 @@ no launch-time `--max-model-len` copy.
 | Dependency | Purpose | Failure Mode |
 |------------|---------|--------------|
 | LLM endpoint (Spark, dynamic) | `/v1/chat/completions` | Task fails (preflight: vllm_health) |
-| S1 Access (localhost:8100) | Tool execution (HTTP) | Task fails (preflight: s1_health) |
+| S1 Access (localhost `services.access.port`: prod 8100 / L1 18100 / L2 28100) | Tool execution (HTTP) | Task fails (preflight: s1_health) |
 
 **Used By:** M² only (via HTTP `/run`). Verified — no other consumer references `:8300` outside of tests and config.
 
@@ -205,7 +205,7 @@ no launch-time `--max-model-len` copy.
 
 ```
 Gepetto/EC/workerbee/
-├── http_adapter.py           # FastAPI (port 8300)
+├── http_adapter.py           # FastAPI (services.workerbee.port)
 ├── worker_loop.py            # Orchestration (turn loop + state)
 ├── llm_client.py             # LLM HTTP call
 ├── tool_executor.py          # Tool HTTP execution + reissue
@@ -225,18 +225,23 @@ Gepetto/EC/workerbee/
 
 ## Start
 
+Production: `D:\Gepetto_Prod\gepetto.cmd start` starts it with the stack (pane
+`PROD S5 Worker Bee :8300`, `D:\Gepetto_Prod\current\.venv\Scripts\python.exe -m Gepetto.EC.workerbee.http_adapter`,
+config `D:\Gepetto_Prod\instance`, state `D:\Gepetto_State`). A dev lane starts it with
+`<lane root>\Gepetto\bin\gepetto.cmd start`, or standalone for debugging (lane ports):
+
 ```powershell
-cd D:\Gepetto_Os
-$env:PYTHONPATH = "D:\Gepetto_Os"
+cd <lane root>
+$env:PYTHONPATH = "<lane root>"
 .\.venv\Scripts\python.exe -m Gepetto.EC.workerbee.http_adapter
 ```
 
 ## Test/Smoke
 
 ```powershell
-cd D:\Gepetto_Os
-$env:PYTHONPATH = "D:\Gepetto_Os"
+cd <lane root>
+$env:PYTHONPATH = "<lane root>"
 .\.venv\Scripts\python.exe -m pytest Gepetto\EC\workerbee\tests -q
 
-curl http://127.0.0.1:8300/health
+curl http://127.0.0.1:8300/health    # production; Lane 1 :18300, Lane 2 :28300
 ```
