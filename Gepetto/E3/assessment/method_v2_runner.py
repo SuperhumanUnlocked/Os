@@ -85,8 +85,11 @@ from .method_v2_summary import (
     read_summary,
 )
 from .operational import operational_vector
-from .oracle_runtime import (
+from .oracle_runtime import (  # noqa: F401 -- OracleCheck/OracleNotReady: the refusal callers catch
+    OracleCheck,
+    OracleNotReady,
     OracleRuntime,
+    check_oracle_readiness,
     probe_oracle_runtime,
     resolve_oracle_runtime,
     version_mismatch,
@@ -154,8 +157,31 @@ def _instruments():
 
 def task_catalog() -> tuple[tuple[str, str], ...]:
     """Every `(stage, task_id)` a run executes, in run order (the `--tasks` catalog, WO-4-B)."""
-    return tuple((name, task.task_id) for name, tasks in zip(STAGE_NAMES, _instruments(), strict=True)
-                 for task in tasks)
+    return _catalog()[0]
+
+
+def _catalog() -> tuple[tuple[tuple[str, str], ...], frozenset[tuple[str, str]]]:
+    """`task_catalog` and its oracle-judged entries, from ONE walk of the instruments."""
+    entries = [((name, task.task_id), needs_oracle(task))
+               for name, tasks in zip(STAGE_NAMES, _instruments(), strict=True) for task in tasks]
+    return tuple(entry for entry, _ in entries), frozenset(entry for entry, oracle in entries if oracle)
+
+
+def needs_oracle(task) -> bool:
+    """The sandbox oracle judges the repair task and every Coding case (WO-1-F3a-2),
+    wherever it sits (the D20 language-sensitivity pair holds two Coding cases)."""
+    return task.assets.get("tool_mode") == "maintenance_v2" or "coding_item" in task.assets
+
+
+def _stage_runs(name, *, selected, screen_stages) -> bool:
+    return (selected is None or name in selected) and (screen_stages is None or name in screen_stages)
+
+
+def _task_runs(name, task_id, *, chosen_tasks, screen_tasks) -> bool:
+    if name == PRETEST_STAGE:
+        return True
+    return ((chosen_tasks is None or task_id in chosen_tasks)
+            and (screen_tasks is None or task_id in screen_tasks))
 
 
 def _milliseconds(start, clock):
@@ -439,7 +465,10 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
     `device_agent` names where the Subject's container can be observed; without
     it the run-start snapshot records the image id as UNKNOWN with that reason.
     `oracle` is the run's QUALIFICATION oracle runtime; None resolves it once
-    from the environment (`oracle_runtime.resolve_oracle_runtime`).
+    from the environment (`oracle_runtime.resolve_oracle_runtime`). A run whose
+    selection executes an oracle-judged task (`needs_oracle`) raises
+    `oracle_runtime.OracleNotReady` before its scope exists unless the oracle is
+    ready (BL-168 WO-4-B); a run without one never probes for readiness.
     `stages` (BL-158 AP-2, WO-2-A) names one CALIBRATION block: only those
     stages run, PRETEST first and the rest in plan order
     (`method_v2_selection.select_stages`); None runs every stage. A refused
@@ -479,7 +508,7 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
     calibrating = runner_mode is RunnerMode.CALIBRATION
     if calibrating and assessment_intent == "REQUALIFY":
         raise ContractError("REQUALIFY runs NORMAL only: its benchmark is the pack it executes (WO-6-B)")
-    catalog = task_catalog()
+    catalog, oracle_entries = _catalog()
     chosen = select_tasks(tasks, runner_mode=runner_mode, catalog=catalog, stages=stages)
     selected, chosen_tasks = chosen if chosen is not None else (select_stages(stages, runner_mode=runner_mode), None)
     overrides = select_overrides(overrides, runner_mode=runner_mode,
@@ -504,6 +533,12 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
         name for name in STAGE_NAMES
         if name == PRETEST_STAGE or any(stage == name and task in screen_tasks for stage, task in catalog))
     screen_skipped = [] if screen is None else _unselected_identities(contract, screen_tasks)
+    # BL-168 WO-4-B (F168-10): a run that will execute an oracle-judged task refuses before
+    # its scope exists unless the oracle is ready; unknown is never ready. Others never ask.
+    if any(_stage_runs(name, selected=selected, screen_stages=screen_stages)
+           and _task_runs(name, task_id, chosen_tasks=chosen_tasks, screen_tasks=screen_tasks)
+           for name, task_id in oracle_entries):
+        check_oracle_readiness(oracle)
     root = Path(evidence_scope).resolve()
     root.mkdir(parents=True, exist_ok=True)
     # Scope is one run, not a resume cache. The exclusive claim also prevents races.
@@ -605,24 +640,18 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
         summary["termination"] = {"reason": "COMPLETE", "stage": None}
         for stage, tasks in zip(contract["stages"], instruments, strict=True):
             name, role = stage["instrument"], stage["role"]
-            if selected is not None and name not in selected:
-                continue
-            if screen_stages is not None and name not in screen_stages:
+            if not _stage_runs(name, selected=selected, screen_stages=screen_stages):
                 continue
             stage_end = min(subject_end, clock() + plan["time_budgets_ms"][name] / 1000)
             for task in tasks:
-                if chosen_tasks is not None and name != PRETEST_STAGE and task.task_id not in chosen_tasks:
-                    continue
-                if screen_tasks is not None and name != PRETEST_STAGE and task.task_id not in screen_tasks:
+                if not _task_runs(name, task.task_id, chosen_tasks=chosen_tasks, screen_tasks=screen_tasks):
                     continue
                 if clock() >= stage_end:
                     _stage_exhausted(summary, role=role, name=name, now=clock(), subject_end=subject_end,
                                      selection=screen)
                     break
-                # The sandbox oracle judges the repair task and every Coding case (WO-1-F3a-2);
-                # a foreign Inspect makes them unavailable.
-                sandboxed = task.assets.get("tool_mode") == "maintenance_v2" or "coding_item" in task.assets
-                refusal = OracleVersionMismatch(oracle_mismatch) if oracle_mismatch and sandboxed else None
+                # A foreign Inspect makes the oracle-judged tasks unavailable.
+                refusal = OracleVersionMismatch(oracle_mismatch) if oracle_mismatch and needs_oracle(task) else None
                 row = _call(engine=engine, subject=bound, target=target, task=task, role=role, name=name,
                             root=root, expires_at=stage_end, clock=clock, refusal=refusal,
                             overrides=None if role == "PRETEST" else overrides,

@@ -43,6 +43,8 @@ def no_network(monkeypatch):
     monkeypatch.setattr(socket.socket, "connect", refuse)
     monkeypatch.setattr(socket, "create_connection", refuse)
     monkeypatch.setattr(socket, "getaddrinfo", refuse)
+    # BL-168 WO-4-B: these runs observe the Subject; the oracle readiness gate finds it ready.
+    monkeypatch.setattr(runner, "check_oracle_readiness", lambda runtime: None)
 
 
 def server(version="0.11.0"):

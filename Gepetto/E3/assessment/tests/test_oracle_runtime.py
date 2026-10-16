@@ -1,6 +1,7 @@
 """BL-158 WO-1-D2: the QUALIFICATION oracle runtime is configuration and a snapshot fact.
 
-No WSL and no model: `wsl.exe` is never started, the probe's `run` is faked.
+No WSL and no model: `wsl.exe` is never started, the probe's `run` is faked --
+except `test_live_oracle_readiness_*` (BL-168 WO-4-B), a read-only probe of the real oracle.
 """
 import json
 import subprocess
@@ -17,8 +18,11 @@ from Gepetto.E3.assessment.execution import AssessmentExecutionError
 from Gepetto.E3.assessment.oracle_runtime import (
     DEFAULT_ORACLE_DISTRO,
     DEFAULT_ORACLE_PYTHON,
+    OracleCheck,
     OracleConfigError,
+    OracleNotReady,
     OracleRuntime,
+    check_oracle_readiness,
     probe_oracle_runtime,
     resolve_oracle_runtime,
     version_mismatch,
@@ -200,3 +204,136 @@ def test_the_models_url_refuses_userinfo(endpoint):
     with pytest.raises(AssessmentExecutionError, match="must not contain userinfo"):
         inspect_adapter._models_url(endpoint)
     assert inspect_adapter._models_url("http://spark:8000/v1/") == "http://spark:8000/v1/models"
+
+
+# --- readiness before a run that needs the oracle (BL-168 WO-4-B, F168-10) -------------
+
+READY = {"python_version": "3.12.3", "inspect_ai_version": "0.3.277"}
+NO_INSPECT = "ModuleNotFoundError: No module named 'inspect_ai'"
+
+
+def readiness_run(seen, *, answer=READY, returncode=0, raises=None, image=INSPECTED, image_returncode=0,
+                  image_raises=None):
+    """The readiness probe and the `docker image inspect` answer independently."""
+    def run(argv, **kwargs):
+        seen.append(list(argv))
+        if "docker" in argv:
+            if image_raises is not None:
+                raise image_raises
+            return SimpleNamespace(stdout=image, returncode=image_returncode, stderr="No such image")
+        if raises is not None:
+            raise raises
+        stdout = answer if isinstance(answer, str) else json.dumps(answer)
+        return SimpleNamespace(stdout=stdout, returncode=returncode, stderr="execvpe(/x/python) failed")
+    return run
+
+
+def test_the_expectations_are_fixed_pins_of_the_world_and_the_profile():
+    lock = (Path(oracle_runtime.__file__).parent / "uv.lock").read_text(encoding="utf-8")
+    assert f'name = "inspect-ai"\nversion = "{oracle_runtime.EXPECTED_INSPECT_AI_VERSION}"' in lock
+    assert f"bl158-inspect-{oracle_runtime.EXPECTED_INSPECT_AI_VERSION}/" in DEFAULT_ORACLE_PYTHON
+    assert oracle_runtime.EXPECTED_PYTHON_VERSION == "3.12.3"
+    # The image pin is the sandbox profile's: the default inspects IMAGE (the ready test's argv).
+
+
+def test_a_ready_oracle_passes_with_two_read_only_calls(monkeypatch):
+    monkeypatch.setattr(oracle_runtime.os, "name", "nt")
+    seen = []
+    assert check_oracle_readiness(resolve_oracle_runtime({}), run=readiness_run(seen)) is None
+    assert seen == [["wsl.exe", "-d", DEFAULT_ORACLE_DISTRO, "--", DEFAULT_ORACLE_PYTHON, "-c",
+                     oracle_runtime.READINESS_PROGRAM],
+                    ["wsl.exe", "-d", DEFAULT_ORACLE_DISTRO, "--", "docker", "image", "inspect", "--format",
+                     "{{.Id}} {{.RepoDigests}}", IMAGE]]
+
+
+@pytest.mark.parametrize("behaviour,checks", [
+    ({"returncode": 1, "answer": ""}, ["INTERPRETER_UNREACHABLE"]),
+    ({"raises": FileNotFoundError("wsl.exe")}, ["INTERPRETER_UNREACHABLE"]),
+    ({"answer": READY | {"python_version": "3.14.4"}}, ["PYTHON_VERSION_MISMATCH"]),
+    ({"answer": {"python_version": "3.12.3", "inspect_ai_error": NO_INSPECT}}, ["INSPECT_AI_MISSING"]),
+    ({"answer": READY | {"inspect_ai_version": "0.3.263"}}, ["INSPECT_AI_VERSION_MISMATCH"]),
+    ({"image": "", "image_returncode": 1}, ["SANDBOX_IMAGE_MISSING"]),
+    ({"image": f"{IMAGE_ID} [python@sha256:{'1' * 64}]\n"}, ["SANDBOX_IMAGE_MISSING"]),
+    # Unknown is never ready.
+    ({"raises": subprocess.TimeoutExpired("wsl.exe", 30)}, ["ORACLE_UNOBSERVED"]),
+    ({"answer": "not json"}, ["ORACLE_UNOBSERVED"]),
+    ({"answer": {"python_version": "3.12.3"}}, ["ORACLE_UNOBSERVED"]),
+    ({"answer": READY | {"inspect_ai_error": NO_INSPECT}}, ["ORACLE_UNOBSERVED"]),
+    ({"answer": READY | {"python_version": None}}, ["ORACLE_UNOBSERVED"]),
+    ({"image": "garbage\n"}, ["ORACLE_UNOBSERVED"]),
+    ({"image_raises": subprocess.TimeoutExpired("wsl.exe", 30)}, ["ORACLE_UNOBSERVED"]),
+    # Every failed check is named, not only the first.
+    ({"answer": {"python_version": "3.14.4", "inspect_ai_error": NO_INSPECT}, "image": "", "image_returncode": 1},
+     ["PYTHON_VERSION_MISMATCH", "INSPECT_AI_MISSING", "SANDBOX_IMAGE_MISSING"]),
+])
+def test_each_failed_or_unobserved_check_refuses_typed(monkeypatch, behaviour, checks):
+    monkeypatch.setattr(oracle_runtime.os, "name", "nt")
+    seen = []
+    with pytest.raises(OracleNotReady) as refused:
+        check_oracle_readiness(resolve_oracle_runtime({}), run=readiness_run(seen, **behaviour))
+    assert [check.value for check in refused.value.checks] == checks
+    assert str(refused.value).startswith("ORACLE_NOT_READY: " + checks[0])
+    assert len(seen) == 2 and not any("pull" in argv or "install" in argv for argv in seen), "nothing is repaired"
+
+
+def test_only_the_run_start_asks_for_readiness():
+    """MUST 2: no other production module calls the gate, so no other command can be blocked."""
+    root = Path(oracle_runtime.__file__).parent
+    callers = sorted(path.relative_to(root).as_posix() for path in root.rglob("*.py")
+                     if ".venv" not in path.parts and "tests" not in path.parts
+                     and "check_oracle_readiness(" in path.read_text(encoding="utf-8"))
+    assert callers == ["method_v2_runner.py", "oracle_runtime.py"]
+
+
+def test_the_expectation_is_the_pin_not_the_observation(monkeypatch):
+    """The same observed answer refuses once the pin it is held against moves."""
+    monkeypatch.setattr(oracle_runtime.os, "name", "nt")
+    monkeypatch.setattr(oracle_runtime, "EXPECTED_PYTHON_VERSION", "3.12.4")
+    with pytest.raises(OracleNotReady) as refused:
+        check_oracle_readiness(resolve_oracle_runtime({}), run=readiness_run([]))
+    assert refused.value.checks == (OracleCheck.PYTHON_VERSION_MISMATCH,)
+
+
+@pytest.mark.parametrize("isolate,checks", [
+    ([], [OracleCheck.PYTHON_VERSION_MISMATCH]),
+    (["-S"], [OracleCheck.PYTHON_VERSION_MISMATCH, OracleCheck.INSPECT_AI_MISSING]),
+])
+def test_the_readiness_program_really_imports_inspect_ai(monkeypatch, isolate, checks):
+    """The `-c` program on this world's interpreter (Python 3.14, no WSL): it imports this world's
+    inspect_ai; without site-packages (`-S`) the import fails and is told apart."""
+    monkeypatch.setattr(oracle_runtime.os, "name", "posix")
+
+    def run(argv, **kwargs):
+        if "docker" in argv:
+            return SimpleNamespace(stdout=INSPECTED, returncode=0, stderr="")
+        return subprocess.run([argv[0], "-I", *isolate, *argv[1:]], **kwargs)
+
+    assert version("inspect_ai") == oracle_runtime.EXPECTED_INSPECT_AI_VERSION
+    with pytest.raises(OracleNotReady) as refused:
+        check_oracle_readiness(resolve_oracle_runtime({}), run=run)
+    assert list(refused.value.checks) == checks
+
+
+def test_live_oracle_readiness_on_the_configured_wsl_oracle(monkeypatch):
+    """Read-only, against the real oracle: the version reads, the import and one `docker image
+    inspect`. It is ready; an absent image and a moved pin refuse. Nothing is repaired or pulled."""
+    runtime = resolve_oracle_runtime()
+    seen = []
+
+    def recording(argv, **kwargs):
+        seen.append(list(argv))
+        return subprocess.run(argv, **kwargs)
+
+    check_oracle_readiness(runtime, run=recording)
+    with pytest.raises(OracleNotReady) as absent:
+        check_oracle_readiness(runtime, run=recording, image="python@sha256:" + "0" * 64)
+    assert absent.value.checks == (OracleCheck.SANDBOX_IMAGE_MISSING,)
+    monkeypatch.setattr(oracle_runtime, "EXPECTED_INSPECT_AI_VERSION", "0.3.278")
+    with pytest.raises(OracleNotReady) as moved:
+        check_oracle_readiness(runtime, run=recording)
+    assert moved.value.checks == (OracleCheck.INSPECT_AI_VERSION_MISMATCH,)
+    assert len(seen) == 6
+    assert all(argv[-2:] == ["-c", oracle_runtime.READINESS_PROGRAM]
+               or argv[-6:-1] == ["docker", "image", "inspect", "--format", "{{.Id}} {{.RepoDigests}}"]
+               for argv in seen)
+    assert not any("pull" in argv for argv in seen)
