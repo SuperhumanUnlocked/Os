@@ -118,10 +118,14 @@ async def lifespan(app: FastAPI):
     registry_store = None
     runtimes_config = None
 
-    # Registry DB existence is preflight-checked by the bootstrap campaign
-    # via `python -m Gepetto.persistence status`. Router does not duplicate the
-    # check — if the DB is missing at runtime, RegistryStore() below will fail
-    # with a clear exception.
+    # The bootstrap campaign spawns the Router only after its persistence
+    # preflight passed (`persistence preflight`, not `status`), but the Router
+    # can be started on its own and the Registry can change afterwards, so this
+    # open is the check that counts. Since BL-168 RegistryStore() refuses
+    # before any SQLite open -- REGISTRY_MISSING for an absent DB (never created
+    # empty), NOT_PRODUCTION_ROOT for a marked productive state root opened by
+    # non-production code -- and the code leads the message the FATAL line and
+    # the raised RuntimeError carry.
     from Gepetto.EC.registry.store import RegistryStore
 
     try:

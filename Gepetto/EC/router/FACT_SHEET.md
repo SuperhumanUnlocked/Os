@@ -4,7 +4,7 @@
 **Fact Sheet Version:** v2.7.0
 **Describes Code Version:** `27e87165` + the uncommitted BL-152 AP-X closure set
 **Verified against:** `fd90d2b6` + BL-152 AP-3B-2c
-**Last Updated:** 2026-09-20
+**Last Updated:** 2026-10-16 (BL-168 WO-2b2-B: Registry refusal codes at startup)
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -317,7 +317,13 @@ refused one. No profile is skipped silently.
 Every other exception still propagates. An unreadable or structurally
 unavailable Registry is not a row fact and remains **FATAL at startup**:
 `service.py` turns any failure of the Registry load into a `RuntimeError` and
-catches `RegistryProfileProjectionError` nowhere. `_project_row` — the
+catches `RegistryProfileProjectionError` nowhere. Since BL-168 the open itself
+refuses before any SQLite connection, and both the FATAL line and the
+`RuntimeError` name the code. `REGISTRY_MISSING` means the DB is absent and is
+never created empty. `NOT_PRODUCTION_ROOT` means a marked productive state root
+was opened by non-production code. A `RuntimeManager` without an injected store
+(tests) logs the same code on its per-read opens and keeps its control flow;
+for example, stop-target resolution answers "no target". `_project_row` — the
 single-row attach path — is deliberately NOT contained: a request to load one
 named profile fails with that row's named error rather than resolving to
 nothing.

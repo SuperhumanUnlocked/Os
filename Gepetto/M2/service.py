@@ -38,7 +38,11 @@ from Gepetto.config.yaml_strict import strict_safe_load
 
 # Registry import (AD-3.8 amended — shared infra OK). Same package deployment
 # as M²; a missing module breaks imports elsewhere first, so no optional-import.
-from Gepetto.EC.registry.store import RUNNING_STATUS, RegistryStore
+from Gepetto.EC.registry.store import (
+    RUNNING_STATUS,
+    RegistryOpenRefused,
+    RegistryStore,
+)
 from Gepetto.M2 import caller_gate
 from Gepetto.M2.correlation_contract import (
     CORRELATION_INVALID,
@@ -224,12 +228,19 @@ def _resolve_llm_endpoint(
 # ============================================================================
 
 
+# `/health`'s `registry_error` for a failure that is not a `RegistryStore`
+# refusal (e.g. a locked or damaged DB): the refusals carry their own code.
+REGISTRY_UNAVAILABLE = "REGISTRY_UNAVAILABLE"
+
+
 def _get_fresh_store() -> "RegistryStore | None":
     """Create a fresh RegistryStore for cross-process reads.
 
     In WAL mode a long-lived SQLite connection pins a stale read snapshot; S2
     writes runtime_status changes M2 must see, so per-request instantiation
-    guarantees a fresh WAL snapshot. Returns None if the DB cannot be opened.
+    guarantees a fresh WAL snapshot. Returns None if the DB cannot be opened;
+    the warning names why -- a `RegistryOpenRefused` message leads with its
+    code (``REGISTRY_MISSING`` / ``NOT_PRODUCTION_ROOT``).
     """
     try:
         return RegistryStore()
@@ -471,8 +482,13 @@ async def lifespan(app: FastAPI):
     logger.info("S2 URL: %s", s2_url)
     logger.info("Agent URL: %s", agent_url or "(not configured)")
 
-    # Registry DB existence is preflight-checked by the bootstrap campaign;
-    # M² does not duplicate it — RegistryStore() below fails clearly if DB missing.
+    # The campaign spawns M² only after `persistence preflight` passed, but
+    # M² can be started on its own and the Registry can change afterwards, so
+    # this open is the check that counts. Since BL-168 RegistryStore() refuses
+    # before any SQLite open -- REGISTRY_MISSING
+    # for an absent DB (never created empty), NOT_PRODUCTION_ROOT for a marked
+    # productive state root opened by non-production code -- and the code
+    # leads the message, so the FATAL line below names it.
     try:
         with RegistryStore() as startup_store:
             instances = startup_store.list_instances()
@@ -507,15 +523,37 @@ app = FastAPI(
 
 @app.get("/health")
 async def health():
-    """Health check. Reports worker-eligible model count from RuntimeInstance columns."""
+    """Health check: the Registry M² routes from, and its worker-eligible count.
+
+    A reachable Registry answers 200 ``healthy`` with its count; zero eligible
+    workers is a valid state, not a fault. A Registry that cannot be read is
+    not healthy: 503 ``unhealthy``, count ``null``, and ``registry_error``
+    carrying the `RegistryStore` refusal code (``REGISTRY_MISSING`` /
+    ``NOT_PRODUCTION_ROOT``) or ``REGISTRY_UNAVAILABLE`` for any other failure.
+    The boot campaign's startup evidence and the smoke test read 200 as
+    ready, so the 503 is what keeps them truthful; paths stay in the log, not
+    in this unauthenticated body.
+    """
     try:
         with RegistryStore() as s:
             worker_count = sum(
                 1 for i in s.list_instances()
                 if i.worker_capable and i.runtime != "ollama"
             )
-    except Exception:
-        worker_count = 0
+    except Exception as e:
+        code = (
+            e.code if isinstance(e, RegistryOpenRefused)
+            else REGISTRY_UNAVAILABLE
+        )
+        logger.warning("/health: Registry unreachable (%s): %s", code, e)
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "unhealthy",
+                "worker_eligible_count": None,
+                "registry_error": code,
+            },
+        )
     return {
         "status": "healthy",
         "worker_eligible_count": worker_count,

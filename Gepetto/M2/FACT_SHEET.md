@@ -1,9 +1,9 @@
 # M² Governance - Fact Sheet
 
 **Component:** Gepetto.M2  
-**Fact Sheet Version:** v1.1.0
-**Describes Code Version:** BL-165 branch `80169568` + AP-6  
-**Last Updated:** 2026-10-04
+**Fact Sheet Version:** v1.2.0
+**Describes Code Version:** BL-165 branch `80169568` + AP-6 + BL-168 WO-2b2-B (truthful `/health`)  
+**Last Updated:** 2026-10-16
 **Maintainer:** Mirko Kubin  
 **Status:** Production-Ready
 
@@ -18,7 +18,7 @@
 | `/execute` | POST | Unified execution — routes to S5 (worker) or S2 (chat) | 200: `ExecuteResponse` union (worker/chat DTOs); 4xx/5xx: `ExecuteErrorDTO` (kind=error) |
 | `/api/profiles` | GET | Unified profile view from S0 Registry (+ live Ollama) | `list[UnifiedProfileDTO]` |
 | `/api/worker/models` | GET | Worker-capable models (capabilities + status) | `list[WorkerModelDTO]` |
-| `/health` | GET | Health check (worker-eligible count) | `{"status": "healthy", "worker_eligible_count": int}` |
+| `/health` | GET | Health check: the Registry is readable, plus its worker-eligible count | 200 `{"status": "healthy", "worker_eligible_count": int}` (0 is a valid count); 503 `{"status": "unhealthy", "worker_eligible_count": null, "registry_error": "REGISTRY_MISSING" \| "NOT_PRODUCTION_ROOT" \| "REGISTRY_UNAVAILABLE"}` when the Registry cannot be read (BL-168) |
 
 ### Execution Routing
 
@@ -124,7 +124,7 @@ configuration failure.
 
 | Dependency | Purpose | Failure Mode |
 |------------|---------|--------------|
-| S0 Registry DB (local SQLite) | Profile lookup, endpoint resolution | FATAL at startup |
+| S0 Registry DB (local SQLite) | Profile lookup, endpoint resolution | FATAL at startup; at runtime `/health` 503 `unhealthy` + `registry_error` |
 | S5 Worker (localhost:8300) | Worker execution (`/run`) | Degraded (worker_ready=false; chat-only) |
 | S2 Router (localhost:8000) | Chat passthrough | Chat execution fails |
 | Agent (Spark) | Live Ollama model list | Best-effort (Ollama profiles empty if unreachable) |
@@ -156,7 +156,12 @@ configuration failure.
 
 - **Dual role:** M² is both HTTP service (port 8200) AND library (imported by S1 for identity/audit/pending-hub)
 - **S5 not Caddy-exposed:** All worker requests go through M² — never directly to S5
-- **Registry DB mandatory:** M² fails fast at startup if `registry.db` missing
+- **Registry DB mandatory:** M² fails fast at startup when `RegistryStore()` refuses or fails. The FATAL line carries the refusal code: `REGISTRY_MISSING` for an absent DB, which is never created empty; `NOT_PRODUCTION_ROOT` for a marked productive state root opened by non-production code (BL-168).
+- **`/health` is truthful (BL-168):** an unreadable Registry answers 503 `unhealthy` with `registry_error`, never 200 `healthy` with count 0.
+  - Consumers read the HTTP status: the boot campaign's startup evidence (`EC/bootstrap` `probe_startup_evidence`, 200 = ready) and `smoke_test.ps1` (non-2xx = FAIL).
+  - A 503 therefore reads as not ready. The convergence planner classifies a running M² in that state as `BLOCKED` (no second spawn, no restart).
+  - The body carries no path; the log line does.
+  - Per-request opens (`_get_fresh_store`) still answer `None`; the warning leads with the refusal code.
 - **MK policy YAML is parsed strictly:** a duplicate mapping key is a startup failure, not a last-wins merge — missing files degrade, malformed ones refuse
 - **`llm_endpoint` dynamic:** Resolved from Registry per-request via fresh `RegistryStore` (WAL snapshot freshness across processes)
 - **Multi-active Heavies:** Registry permits multiple RUNNING Heavies per device; `get_running_heavy_instance` returns deterministic first by `runtime_profile_id` (interim single-Heavy routing — per-client routing is a future architectural step)

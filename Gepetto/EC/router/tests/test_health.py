@@ -357,3 +357,63 @@ async def test_health_unmanaged_backend_not_gated():
 
     store.read_desired_state.assert_not_called()
     assert prober.refresh_backend_health.call_args.kwargs["desired_state"] is None
+
+
+# BL-168 AP-2b-2 -- Router startup names the RegistryStore refusal. The real
+# lifespan, the real store, scratch roots only (the marker is a scratch file).
+
+_MARKER_NAME = "gepetto-productive-state-root.json"
+_MARKER = '{"kind": "gepetto.productive-state-root", "schema_version": 1}'
+
+
+@pytest.mark.parametrize("code", ["REGISTRY_MISSING", "NOT_PRODUCTION_ROOT"])
+async def test_router_startup_fails_naming_the_refusal(tmp_path, monkeypatch, caplog, code):
+    import sys
+
+    from Gepetto.EC.router import service
+
+    state = tmp_path / "state"
+    db = state / "registry" / "registry.db"
+    if code == "NOT_PRODUCTION_ROOT":
+        db.parent.mkdir(parents=True)
+        apply_registry_migrations(db)
+        (state / _MARKER_NAME).write_text(_MARKER, encoding="utf-8")
+    monkeypatch.setattr(sys.modules[RegistryStore.__module__], "_DEFAULT_DB_PATH", db)
+    before = sorted(p.as_posix() for p in tmp_path.rglob("*"))
+
+    with caplog.at_level(logging.ERROR):
+        with pytest.raises(RuntimeError) as exc:
+            async with service.lifespan(service.app):
+                pass  # pragma: no cover - startup must not get here
+
+    assert str(exc.value).startswith(f"Registry load failed: {code}: registry {db}")
+    assert f"FATAL: Registry load failed: {code}:" in caplog.text
+    assert sorted(p.as_posix() for p in tmp_path.rglob("*")) == before
+    assert service._registry_store is None
+
+
+async def test_router_startup_on_the_same_unmarked_registry_gets_past_the_open(
+    tmp_path, monkeypatch
+):
+    """Non-vacuity: without the marker the very same lifespan opens the very
+    same store and reaches the next step, so the failures above are the
+    refusals. The next step is stopped by a sentinel to keep this a unit."""
+    import sys
+
+    from Gepetto.EC.router import service
+
+    db = tmp_path / "state" / "registry" / "registry.db"
+    db.parent.mkdir(parents=True)
+    apply_registry_migrations(db)
+    monkeypatch.setattr(sys.modules[RegistryStore.__module__], "_DEFAULT_DB_PATH", db)
+    opened = []
+
+    def sentinel(store):
+        opened.append(store.db_path)
+        raise LookupError("sentinel: past the open")
+
+    monkeypatch.setattr(service, "load_from_registry", sentinel)
+    with pytest.raises(RuntimeError, match="Registry load failed: sentinel"):
+        async with service.lifespan(service.app):
+            pass  # pragma: no cover
+    assert opened == [db]
