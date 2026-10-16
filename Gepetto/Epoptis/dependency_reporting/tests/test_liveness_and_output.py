@@ -723,6 +723,20 @@ def _capture(path, *_a, **_k):
     raise _Captured(path)
 
 
+def _offline_adapters(tmp_path):
+    class _Offline(ad.AdapterSet):
+        def lookup(self, row, installed, roots):  # noqa: ARG002
+            return ad.UpstreamResult(status=ad.STATUS_SOURCE_UNAVAILABLE, error="offline")
+
+        def lookup_package(self, package, installed=None):  # noqa: ARG002
+            return ad.UpstreamResult(status=ad.STATUS_SOURCE_UNAVAILABLE, error="offline")
+
+    base = ad.AdapterSet.build(ResponseCache(tmp_path / "cache"))
+    return _Offline(
+        winget=base.winget, github=base.github, npm=base.npm, uv_world=base.uv_world, os_layer=base.os_layer
+    )
+
+
 class TestOutputDirs:
     def test_the_cache_default_is_the_module_local_folder(
         self, manifest_factory, good_doc, monkeypatch, tmp_path
@@ -780,6 +794,131 @@ class TestOutputDirs:
         with pytest.raises(_Captured) as got:
             report_mod.main(argv)
         assert got.value.path == tmp_path / "c"
+
+    @pytest.mark.parametrize("flag", ["--reports-dir", "--cache-dir"])
+    def test_an_output_dir_inside_a_release_is_refused_before_anything_runs(
+        self, monkeypatch, tmp_path, capsys, flag
+    ):
+        """BL-168 AP-3: a release is observed, never written into."""
+        from Gepetto.Epoptis.dependency_reporting import report as report_mod
+
+        release = tmp_path / "releases" / "v9"
+        release.mkdir(parents=True)
+        (release / "release.json").write_text("{}", encoding="utf-8")
+        target = release / "Gepetto" / "out"
+
+        def never(**_k):
+            raise AssertionError("generate_report ran although the output dir was refused")
+
+        monkeypatch.setattr(report_mod, "generate_report", never)
+        assert report_mod.main([flag, str(target)]) == report_mod.EXIT_OUTPUT_INSIDE_RELEASE
+        assert not target.exists()
+        err = capsys.readouterr().err
+        assert "OUTPUT INSIDE A RELEASE" in err and "(given)" in err and str(release) in err
+
+    def test_a_defaulted_output_dir_inside_a_release_is_refused_too(self, monkeypatch, tmp_path, capsys):
+        """The module-local defaults would land inside the release the code runs from."""
+        from Gepetto.Epoptis.dependency_reporting import report as report_mod
+
+        release = tmp_path / "current"
+        module_dir = release / "Gepetto" / "Epoptis" / "dependency_reporting"
+        module_dir.mkdir(parents=True)
+        (release / "release.json").write_text("{}", encoding="utf-8")
+        monkeypatch.setattr(report_mod, "MODULE_DIR", module_dir)
+        monkeypatch.setattr(report_mod, "generate_report", lambda **_k: pytest.fail("ran"))
+        outside = tmp_path / "state" / "epoptis"
+        # The reports dir is outside; the cache still defaults into the release.
+        assert report_mod.main(["--reports-dir", str(outside / "reports")]) == 4
+        assert "--cache-dir (defaulted)" in capsys.readouterr().err
+        assert not (module_dir / "reports").exists() and not outside.exists()
+
+    def test_output_dirs_outside_any_release_proceed(self, monkeypatch, tmp_path):
+        """The non-vacuous half: the refusal keys on release.json, nothing else."""
+        from Gepetto.Epoptis.dependency_reporting import report as report_mod
+
+        seen: dict = {}
+
+        class _Stop(Exception):
+            pass
+
+        def fake_generate(**kwargs):
+            seen.update(kwargs)
+            raise _Stop
+
+        monkeypatch.setattr(report_mod, "generate_report", fake_generate)
+        lookalike = tmp_path / "current"
+        lookalike.mkdir()
+        (lookalike / "release.files.sha256").write_text("", encoding="utf-8")
+        with pytest.raises(_Stop):
+            report_mod.main(["--reports-dir", str(lookalike / "r"), "--cache-dir", str(lookalike / "c")])
+        assert seen["cache_dir"] == lookalike / "c"
+
+    @pytest.mark.parametrize("explicit", [False, True])
+    def test_the_tools_and_instance_roots_are_forwarded(self, monkeypatch, tmp_path, explicit):
+        from Gepetto.Epoptis.dependency_reporting import report as report_mod
+
+        seen: dict = {}
+
+        class _Stop(Exception):
+            pass
+
+        def fake_generate(**kwargs):
+            seen.update(kwargs)
+            raise _Stop
+
+        monkeypatch.setattr(report_mod, "generate_report", fake_generate)
+        argv = ["--tools-root", str(tmp_path / "tools"), "--instance-root", str(tmp_path / "instance")]
+        with pytest.raises(_Stop):
+            report_mod.main(argv if explicit else [])
+        assert seen["tools_root"] == (tmp_path / "tools" if explicit else None)
+        assert seen["instance_root"] == (tmp_path / "instance" if explicit else None)
+        assert seen["repo_root"] is None, "neither root may stand in for the observation target"
+
+    def test_the_run_block_names_every_root_and_world_origin(self, manifest_factory, good_doc, tmp_path):
+        """Tools-root resolution end to end: a row under the token resolves, or stays visibly unset."""
+        row = json.loads(json.dumps(good_doc["dependencies"][0]))
+        good_doc["dependencies"].append(row)
+        row.update({
+            "id": "tunnel-like",
+            "class": "vendor-binary",
+            "unmanaged_reason": "manual-vendor-drop",
+            "install_location": "%GEPETTO_TOOLS_ROOT%/Drop",
+            "version_check": {"strategy": "file_read", "path": "%GEPETTO_TOOLS_ROOT%/Drop/VERSION",
+                              "regex": r"^(\d+\.\d+\.\d+)"},
+        })
+        good_doc["meta"]["location_tokens"].append({"token": "%GEPETTO_TOOLS_ROOT%", "meaning": "tools"})
+        manifest = manifest_factory(good_doc)
+        tools = tmp_path / "tools"
+        (tools / "Drop").mkdir(parents=True)
+        (tools / "Drop" / "VERSION").write_text("0.0.14\n", encoding="utf-8")
+        instance = tmp_path / "instance"
+        instance.mkdir()
+        (instance / "runtime.local.json").write_text("{}", encoding="utf-8")
+
+        def run(**roots):
+            return generate_report(
+                manifest_path=manifest, repo_root=tmp_path, adapters=_offline_adapters(tmp_path),
+                cache_dir=tmp_path / "cache", world_observer=NullWorldObserver(), **roots,
+            )
+
+        given = run(tools_root=tools, instance_root=instance)
+        observation = next(o for o in given["observations"] if o["id"] == "tunnel-like")
+        assert observation["resolved_location"] == f"{tools}/Drop"
+        assert observation["location_exists"] is True
+        assert observation["installed_version"] == "0.0.14"
+        roots = given["run"]["observed_roots"]
+        assert roots["%GEPETTO_TOOLS_ROOT%"] == {"path": str(tools), "source": "--tools-root", "exists": True}
+        assert roots["%GEPETTO_INSTANCE_ROOT%"]["files"] == {
+            "runtime.local.json": True, "client_topology.local.json": False,
+        }
+        assert roots["%GEPETTO_OS_ROOT%"]["source"] == "--repo-root"
+
+        unset = run()
+        observation = next(o for o in unset["observations"] if o["id"] == "tunnel-like")
+        assert observation["resolved_location"] == "%GEPETTO_TOOLS_ROOT%/Drop"
+        assert observation["location_exists"] is False
+        assert observation["installed_version"] is None
+        assert unset["run"]["observed_roots"]["%GEPETTO_TOOLS_ROOT%"]["source"] == "not given"
 
     def test_importing_the_reporter_reads_no_config(self):
         """Epoptis is devinfra: importing it must not pull persistence or config

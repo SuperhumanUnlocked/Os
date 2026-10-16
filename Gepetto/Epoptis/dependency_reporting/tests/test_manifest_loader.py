@@ -465,3 +465,52 @@ def test_check_count_is_unchanged():
 def test_the_real_manifest_still_loads():
     """The shipped manifest carries no duplicate key and is unaffected."""
     assert load_manifest(REAL_MANIFEST).rows
+
+
+# --------------------------------------------------------------------------
+# BL-168 AP-3 — the tunnel drop under the tools root
+# --------------------------------------------------------------------------
+
+
+def _tunnel_row():
+    return next(r for r in load_manifest(REAL_MANIFEST).rows if r["id"] == "tunnel-client")
+
+
+def test_both_machine_local_tokens_are_declared():
+    tokens = load_manifest(REAL_MANIFEST).location_tokens()
+    assert "%GEPETTO_TOOLS_ROOT%" in tokens
+    assert "%GEPETTO_INSTANCE_ROOT%" in tokens
+
+
+def test_the_tunnel_row_resolves_through_the_tools_root_and_nowhere_in_a_repository():
+    row = _tunnel_row()
+    assert row["install_location"] == "%GEPETTO_TOOLS_ROOT%/OpenAITunnelclient"
+    assert row["version_check"]["bin"].startswith("%GEPETTO_TOOLS_ROOT%/OpenAITunnelclient/")
+    text = REAL_MANIFEST.read_text(encoding="utf-8")
+    assert "EC/Tools/OpenAITunnelclient" not in text, "a citation of the former in-repository drop survived"
+
+
+def test_the_stale_gitignore_anchor_is_gone_and_nothing_artificial_replaced_it():
+    row = _tunnel_row()
+    assert row["declared_constraints"] == []
+    assert row["expected_sha"]["value"] == "784ab8da7b5a88f0109f1fd8aaf0a1c86067430b896dddf307ef7e3cc49fa1a5"
+    assert [d["value"] for d in row["local_witness_digests"]] == [
+        "fcc85a69ec0ad82518e4f8964f60c45e31787957782a0fc9c1b0c44e82d61b9b"
+    ]
+
+
+def test_verify_anchors_judges_the_tunnel_provenance_external_not_failed():
+    """The vendor's sums file is outside every repository: `unanchored`, never `failed`."""
+    verdicts = [v for v in verify_all(load_manifest(REAL_MANIFEST).rows, REPO_ROOT) if v["row"] == "tunnel-client"]
+    assert len(verdicts) == 1
+    (verdict,) = verdicts
+    assert verdict["status"] == ANCHOR_UNANCHORED
+    assert verdict["source"].startswith("github:openai/tunnel-client")
+    assert "outside this repository" in verdict["detail"]
+
+
+def test_no_tunnel_citation_points_into_a_repository_any_more():
+    """The drop left every repository; no verdict on its row may name a repository file."""
+    verdicts = [v for v in verify_all(load_manifest(REAL_MANIFEST).rows, REPO_ROOT) if v["row"] == "tunnel-client"]
+    assert verdicts
+    assert all(not (REPO_ROOT / v["source"]).is_file() for v in verdicts)

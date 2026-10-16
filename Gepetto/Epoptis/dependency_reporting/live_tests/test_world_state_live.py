@@ -23,6 +23,7 @@ be claimed whole.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -54,6 +55,10 @@ def _build_drift_world(root: Path) -> Path:
     root.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(REPO_ROOT / "pyproject.toml", root / "pyproject.toml")
     shutil.copyfile(REPO_ROOT / "uv.lock", root / "uv.lock")
+    # The origin evidence of a development checkout (BL-168 AP-3): without it
+    # nothing says which groups this world was synced with, and the environment
+    # check would rightly decline to project anything.
+    (root / ".git").mkdir()
 
     # Divergence 1 — the pin names an interpreter this world does not run.
     (root / ".python-version").write_text(f"{DRIFT_PIN}\n", encoding="utf-8")
@@ -162,6 +167,32 @@ def test_observing_a_drifting_world_changes_nothing_on_the_canonical_one(
     # The row's own reading is the environment's interpreter, never the pin file.
     assert report["observations"][0]["installed_version"] != DRIFT_PIN
     assert report["observations"][0]["comparison_declared"] == "violates"
+    assert state["environment_origin"]["kind"] == w.ORIGIN_DEV_CHECKOUT
+    assert "dev" in state["projection_groups"]
+
+    # BL-168 AP-3, the same real lock as a materialized release. `--no-dev` is
+    # uv's to honour, so it is proven against uv: a release populated with
+    # exactly its runtime set conforms although every `dev` package is absent,
+    # and one missing a runtime package violates — with the canonical machine
+    # still untouched by either observation.
+    release, runtime = _release_world(tmp_path / "release")
+    full = w.project_expected(release, w.venv_python(release / ".venv"))
+    assert full.error is None, full.error
+    assert "dev" in full.groups and "dev" not in runtime.groups
+    assert {"pytest", "ruff", "basedpyright"} <= set(full.packages) - set(runtime.packages)
+    assert {"fastapi", "psutil", "packaging"} <= set(runtime.packages)
+
+    released = w.UvWorldObserver(origin_root=release).observe("scratch-release", release)
+    assert released.environment_origin["kind"] == w.ORIGIN_RELEASE
+    assert released.environment.verdict == "conforms", released.environment.detail
+    assert "--no-dev" in released.projection_command
+
+    broken, _ = _release_world(tmp_path / "broken", drop="psutil")
+    env = w.UvWorldObserver(origin_root=broken).observe("broken-release", broken).environment
+    assert env.verdict == "violates"
+    assert env.evidence["missing"] == [{"name": "psutil", "expected": runtime.packages["psutil"]}]
+    assert env.evidence["extraneous"] == []
+    assert not drift(before, fingerprint()), "observing a scratch release mutated the canonical machine"
 
 
 @pytest.mark.live
@@ -222,3 +253,39 @@ def test_a_stale_lock_is_reported_as_not_current(tmp_path):
     assert check.evidence["exit_code"] != 0
     # The lock the check just failed is byte-identical to the one it was handed.
     assert (world / "uv.lock").read_bytes() == (REPO_ROOT / "uv.lock").read_bytes()
+
+
+def _release_world(root: Path, drop: str | None = None) -> tuple[Path, w.Projection]:
+    """A scratch release of the real root lock, populated with exactly its runtime set.
+
+    The population is uv's own `--no-dev` projection written as dist-infos, so
+    the environment holds what a materialized release holds and nothing of `dev`.
+    """
+    root.mkdir(parents=True)
+    for name in ("pyproject.toml", "uv.lock", ".python-version"):
+        shutil.copyfile(REPO_ROOT / name, root / name)
+    lock_digest = "sha256:" + hashlib.sha256((root / "uv.lock").read_bytes()).hexdigest()
+    manifest = {
+        "schema_version": 1, "tag": "v0.0.0-scratch", "commit": "0" * 40,
+        "source_digest": "sha256:" + "0" * 64, "tree_digest": "sha256:" + "0" * 64, "lock_digest": lock_digest,
+        "python": "3.14", "uv_version": "scratch", "materializer_version": "0" * 40,
+        "caddy": {"version": "0", "sha256": "0" * 64}, "venv_digest": "sha256:" + "0" * 64,
+        "rehearsal": True, "materialized_at": "2026-10-16T00:00:00Z",
+    }
+    (root / "release.json").write_text(json.dumps(manifest), encoding="utf-8")
+    subprocess.run(  # noqa: S603 - argv list, no shell, interpreter is sys.executable
+        [sys.executable, "-m", "venv", "--without-pip", str(root / ".venv")],
+        check=True, capture_output=True, timeout=300,
+    )
+    runtime = w.project_expected(root, w.venv_python(root / ".venv"), w.RELEASE_PROJECTION_FLAGS)
+    assert runtime.error is None, runtime.error
+    site = w.site_packages(root / ".venv")
+    assert site is not None
+    for name, version in runtime.packages.items():
+        if name == drop:
+            continue
+        dist = site / f"{name}-{version}.dist-info"
+        dist.mkdir()
+        (dist / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n\n", encoding="utf-8")
+    return root, runtime
+

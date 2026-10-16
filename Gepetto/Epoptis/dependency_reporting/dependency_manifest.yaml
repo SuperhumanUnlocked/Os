@@ -169,6 +169,13 @@ meta:
       meaning: "machine-wide 64-bit program root (AP-4a extension)"
     - token: "%SYSTEMROOT%"
       meaning: "Windows system root (AP-4a extension)"
+    # BL-168 AP-3. Machine-local roots outside every repository and release;
+    # each resolves only from its reporter flag (--tools-root, --instance-root)
+    # and has no default, so an unset one stays visibly unexpanded.
+    - token: "%GEPETTO_TOOLS_ROOT%"
+      meaning: "machine-local tools root, outside any repository or release (production: the ProdRoot's tools directory)"
+    - token: "%GEPETTO_INSTANCE_ROOT%"
+      meaning: "instance root holding the machine-local runtime configuration (production: the ProdRoot's instance directory)"
   classes: [toolchain, uv-world, vendor-binary, machine-layer, pm-tooling]
   acquisition_kinds: [winget, uv, npm-global, github-release, manual, os]
   version_check_strategies: [cli_regex, file_read, manager_query]
@@ -511,20 +518,22 @@ dependencies:
     manager_ref: null
     unmanaged_reason: manual-vendor-drop
     acquisition_kind: github-release
-    install_location: "%GEPETTO_OS_ROOT%/Gepetto/EC/Tools/OpenAITunnelclient"
-    declared_constraints:
-      # A text anchor on the entry itself, which --verify-anchors proves on
-      # every run. Line-number citations are never used in this file: a grep for
-      # them must return zero, so one may not appear even as an example.
-      # SHA256SUMS.txt is gitignored; expected_sha.provenance is the digest
-      # citation and is checked as UNANCHORED when the file is absent. Repeating
-      # it here as an unanchored constraint made verify_anchor fail instead.
-      - source: ".gitignore"
-        anchor: {text: "Gepetto/EC/Tools/OpenAITunnelclient/"}
-        field: "gitignore coverage of the whole drop (a custody fact, not a version constraint)"
+    # MACHINE-LOCAL CUSTODY (BL-168 AP-3). The drop lives under the tools root,
+    # outside every repository and every release (production: the ProdRoot's
+    # tools directory, beside releases/ and instance/). No clone, no
+    # materialize and no Gepetto/setup.ps1 creates or restores it; it is
+    # observed only on a run that names the root with --tools-root.
+    install_location: "%GEPETTO_TOOLS_ROOT%/OpenAITunnelclient"
+    # No declared constraint. The one that stood here cited a .gitignore entry
+    # for the drop's former in-repository location; that entry says nothing
+    # about where the drop is now, so it was custody evidence for an empty
+    # directory. No file in any repository declares a constraint on this
+    # binary, and an anchor written only so that something verifies would be
+    # an artificial one.
+    declared_constraints: []
     version_check:
       strategy: cli_regex
-      bin: "%GEPETTO_OS_ROOT%/Gepetto/EC/Tools/OpenAITunnelclient/tunnel-client.exe"
+      bin: "%GEPETTO_TOOLS_ROOT%/OpenAITunnelclient/tunnel-client.exe"
       args: ["--version"]
       regex: '^(\d+\.\d+\.\d+(?:\+[0-9a-f]+)?)'
     expected_sha:
@@ -532,10 +541,13 @@ dependencies:
       value: "784ab8da7b5a88f0109f1fd8aaf0a1c86067430b896dddf307ef7e3cc49fa1a5"
       artifact_kind: archive
       artifact_name: "tunnel-client-v0.0.14-windows-amd64.zip"
-      # Located by `artifact_name` above, which must occur exactly once in the
-      # cited file. That is what the anchor verifier checks; the line number this
-      # replaced would have moved the moment the vendor added a platform.
-      provenance: "Gepetto/EC/Tools/OpenAITunnelclient/SHA256SUMS.txt"
+      # The digest's origin is the vendor's own sums file, published as a
+      # release asset. It used to be cited as a copy inside the in-repository
+      # drop, which no longer exists anywhere a repository-relative path could
+      # reach, so --verify-anchors now reports this provenance `unanchored`
+      # (outside this repository) — the honest verdict, not a failure. The
+      # value is unchanged: it pins the same v0.0.14 archive.
+      provenance: "github:openai/tunnel-client release v0.0.14 asset SHA256SUMS.txt"
       # THE INSTALLED EXECUTABLE IS NOT PINNED, AND CANNOT BE.
       # SHA256SUMS.txt digests archives only. EX1 re-checked this against the
       # v0.0.14 asset set (2026-09-14, BL-150 AP-1) rather than carrying the
@@ -592,17 +604,21 @@ dependencies:
         artifact_name: "tunnel-client.exe"
         witness_kind: locally-measured
         semantics: "drift/replacement witness; not supply-chain verification"
-        provenance: "measured on this host 2026-09-14 (BL-150 AP-1); no vendor digest for any executable exists upstream to check it against"
+        # Measured at the drop's former in-repository location. The value is
+        # kept, not re-measured: it is the drift witness for the moved drop
+        # too, and only hashing tunnel-client.exe under the tools root can show
+        # whether the moved file is still the measured one.
+        provenance: "measured on this host 2026-09-14 (BL-150 AP-1) at the former in-repository drop; no vendor digest for any executable exists upstream to check it against"
         covers_installed_executable: true
     latest_source: "github:openai/tunnel-client"
     version_scheme: semver
     prerequisite_notes:
-      - "Gitignored machine-local drop, anchored in declared_constraints above; it is NOT restored by clone and NOT checked by Gepetto/setup.ps1. The launchers, tunnel.env and the executable are all untracked, so no clone can reconstruct this row's operational surface."
-      - "The Go flag parser strips backslashes: --mcp.command must be given a forward-slash path. The requirement is documented inline in the drop's own start_tunnel.cmd — stated here rather than cited by position, because that file is untracked and a citation into it could never be verified from the repository."
-      - "Reads machine-local credentials from tunnel.env (gitignored). Key names only are inventoried; values are never recorded in this manifest."
+      - "Machine-local drop under the tools root (production: the ProdRoot's tools directory), outside every repository and every release. It is NOT restored by clone, NOT created by materialize and NOT checked by Gepetto/setup.ps1. The launchers, tunnel.env and the executable all live only there, so no clone or release can reconstruct this row's operational surface. Observed only when the reporter is given --tools-root."
+      - "The Go flag parser strips backslashes: --mcp.command must be given a forward-slash path. The requirement is documented inline in the drop's own start_tunnel.cmd — stated here rather than cited, because that file lives outside every repository and a citation into it could never be verified from one."
+      - "Reads machine-local credentials from tunnel.env in the drop. Key names only are inventoried; values are never recorded in this manifest."
       - "Spawns the gepetto-access MCP adapter as a child process via start_chatgpt_mcp.cmd."
       - "EMBEDDED COMPONENT, DORMANT: the build carries a bundled cloudflared (2026.7.2). Presence fact only — recorded because it is a second vendor's code inside this artifact, and because it is the component this row's watch condition is written against. It has zero consumers here: bundled cloudflared is supervised only when a Cloudflare Tunnel token is supplied, and none is. Per the sigma-Pivot rule no probe is wired for it and it gets no runtime_observations entry — a capability with no consumer is not observed."
-      - "LATENT PORT COLLISION: the vendor default for --health.listen-addr is 127.0.0.1:8080, which is exactly services.caddy.port. The two never collide today only because the untracked start_tunnel.cmd passes 127.0.0.1:8085 explicitly. The guard is therefore machine-local and outside version control; a drop restored from vendor defaults would contest Caddy's port."
+      - "LATENT PORT COLLISION: the vendor default for --health.listen-addr is 127.0.0.1:8080, which is exactly services.caddy.port. The two never collide today only because the drop's machine-local start_tunnel.cmd passes 127.0.0.1:8085 explicitly. The guard is therefore machine-local and outside version control; a drop restored from vendor defaults would contest Caddy's port."
       - "RETENTION REASON: the tunnel is a privacy choice, not a vendor constraint. ChatGPT accepts any remote MCP server over SSE or streamable HTTP, so a public HTTPS endpoint is an equally supported path; this client is retained because it needs no public DNS record, no inbound port and no authorization server to operate. Recorded so a later review re-examines the trade rather than inheriting 'there was no alternative'."
       - "EXPOSURE SCOPE is a deliberate PL ruling (2026-08-24), not an oversight: the governance grants behind this tunnel are adjustable at any time and the tunnel is started manually by the operator. This manifest observes the binary; it does not own the exposure policy."
       - "Supply-chain evidence assessment for v0.0.14 (2026-09-15, revised when the three evidence assets became available locally and were checksum-verified against SHA256SUMS.txt). OpenVEX (openvex.dev/ns/v0.2.0, author OpenAI, 17 statements): every statement carries status under_investigation, which the release evidence labels openVexDisposition emitted-under-investigation; none is affected, not_affected or fixed. Thirteen of the 17 name a module present in this executable and are escalated by id to PL: GHSA-5cv4-jp36-h3mw, GHSA-hfvc-g4fc-pqhx, GO-2026-4440, GO-2026-4441, GO-2026-4918, GO-2026-5024, GO-2026-5025, GO-2026-5026, GO-2026-5027, GO-2026-5029, GO-2026-5030, GO-2026-5158, GO-2026-5942. The other four name modules this binary does not contain; they belong to the bundled cloudflared.exe, which this drop does not install. The vulnerability report was cross-checked against the same build-info module list for the exact artifact installed here (scan input windows-amd64/client, SBOM tunnel-client-v0.0.14-windows-amd64.spdx.json): 17 matches, the same 13 on embedded modules, the same ids, and every matched version identical to the build info, with the golang.org/x/net h1 digest identical to the one read from the installed file — the scan and this host describe the same bytes. Enterprise evidence corroborates identity on two axes: its sourceDigest equals the git sha this executable reports through --version, and it lists this row's pinned archive at the digest expected_sha already records. It also names a sigstore provenance bundle covering all regular release artifacts except the bundle itself, generated after SHA256SUMS.txt and therefore absent from it. No statement asserts this build is affected, and no vulnerability verdict is recorded on this row: under_investigation is the vendor's open question, not an answer this instrument may close."

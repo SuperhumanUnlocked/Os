@@ -93,7 +93,8 @@ LIVE_PROPERTIES = ({'node': 'Gepetto/Epoptis/dependency_reporting/live_tests/tes
             'returned by the real child.'},
  {'node': 'Gepetto/Epoptis/dependency_reporting/live_tests/test_world_state_live.py::test_observing_a_drifting_world_changes_nothing_on_the_canonical_one',
   'property': 'A full divergent-world observation neither repairs that world nor mutates the canonical '
-              'machine and reports its pin/population drift.',
+              'machine and reports its pin/population drift; the same real lock as a scratch release is '
+              'projected --no-dev by uv (missing dev conforms, missing runtime violates).',
   'owner': 'E3',
   'family': 'epoptis.dependency_reporting',
   'normal_evidence': ('Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py::test_run_uv_cannot_bypass_the_guard',

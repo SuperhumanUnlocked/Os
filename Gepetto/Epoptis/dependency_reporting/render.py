@@ -159,14 +159,20 @@ def _world_section(observations: list[dict[str, Any]]) -> list[str]:
         "`latest.json`, which is complete. A world only expands to individual packages below where it diverges."
     )
     out.append("")
-    out.append("| world | groups projected | lock currency | environment | interpreter | corroboration |")
-    out.append("|---|---|---|---|---|---|")
+    out.append(
+        "The expected projection follows each world's evidenced origin (`release.json` or `.git` at the observed "
+        "root), never its installed packages; an origin nothing evidences leaves the environment `unknown`."
+    )
+    out.append("")
+    out.append("| world | origin | groups projected | lock currency | environment | interpreter | corroboration |")
+    out.append("|---|---|---|---|---|---|---|")
     for o in sorted(worlds, key=lambda x: x["id"]):
         state = o["world_state"]
         groups = ", ".join(state["projection_groups"]) or "—"
+        origin = (state.get("environment_origin") or {}).get("kind") or "—"
         corroboration = (state["interpreter_conformity"].get("evidence") or {}).get("corroboration", "unavailable")
         out.append(
-            f"| `{o['id']}` | {groups} | {_world_check_cell(state['lock_currency'])} | "
+            f"| `{o['id']}` | {origin} | {groups} | {_world_check_cell(state['lock_currency'])} | "
             f"{_world_check_cell(state['environment'])} | {_world_check_cell(state['interpreter_conformity'])} | "
             f"{corroboration} |"
         )

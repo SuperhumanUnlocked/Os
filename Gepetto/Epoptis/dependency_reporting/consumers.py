@@ -40,12 +40,12 @@ DEPLOY_PATH_FILES = (
 )
 
 # PM-ACCESS PATH: the chain by which an external client reaches PM/engineering
-#   files. Criterion: referenced by the MCP adapter or the tunnel wrappers that
-#   spawn it.
+#   files. Criterion: referenced by the MCP adapter. The tunnel wrappers that
+#   spawn it live in the machine-local drop under the tools root (BL-168 AP-3),
+#   outside the repository this scan walks, so they cannot be listed here: the
+#   two repository paths that stood here named a directory that is now empty.
 PM_ACCESS_PATH_FILES = (
     "Gepetto/EC/file_service/adapters/mcp_adapter.py",
-    "Gepetto/EC/Tools/OpenAITunnelclient/start_chatgpt_mcp.cmd",
-    "Gepetto/EC/Tools/OpenAITunnelclient/start_tunnel.cmd",
 )
 
 # Directories never scanned for call sites: build output, caches, vendored

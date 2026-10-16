@@ -121,3 +121,35 @@ class TestArgvResolutionLive:
         spawned, text, _code = probes.run_argv(["gepetto-probe-shim"])
         assert spawned is False
         assert "gepetto-probe-shim" in text
+
+
+class TestMachineLocalRoots:
+    """BL-168 AP-3: the tools and instance roots come from the caller or not at all."""
+
+    def test_unset_roots_leave_their_tokens_visibly_unexpanded(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("GEPETTO_TOOLS_ROOT", str(tmp_path / "env-tools"))
+        roots = probes.default_roots(tmp_path)
+        assert probes.TOOLS_ROOT_TOKEN not in roots
+        assert probes.INSTANCE_ROOT_TOKEN not in roots
+        path = "%GEPETTO_TOOLS_ROOT%/OpenAITunnelclient/tunnel-client.exe"
+        assert probes.resolve_tokens(path, roots) == path, "no environment fallback may supply the tools root"
+
+    def test_given_roots_resolve_their_tokens(self, tmp_path):
+        roots = probes.default_roots(tmp_path / "repo", tools_root=tmp_path / "tools",
+                                     instance_root=tmp_path / "instance")
+        assert probes.resolve_tokens("%GEPETTO_TOOLS_ROOT%/OpenAITunnelclient", roots) == (
+            f"{tmp_path / 'tools'}/OpenAITunnelclient"
+        )
+        assert probes.resolve_tokens("%GEPETTO_INSTANCE_ROOT%/runtime.local.json", roots) == (
+            f"{tmp_path / 'instance'}/runtime.local.json"
+        )
+        assert roots["%GEPETTO_OS_ROOT%"] == str(tmp_path / "repo"), "the repo root is never rebound"
+
+    def test_an_unset_tools_root_probe_is_a_typed_absence_not_a_crash(self, tmp_path):
+        row = {"version_check": {"strategy": "cli_regex",
+                                 "bin": "%GEPETTO_TOOLS_ROOT%/OpenAITunnelclient/tunnel-client.exe",
+                                 "args": ["--version"], "regex": r"^(\d+\.\d+\.\d+)"}}
+        result = probes.probe(row, probes.default_roots(tmp_path))
+        assert result.ok is False
+        assert result.failure_kind == probes.PROBE_SOURCE_UNAVAILABLE
+        assert "%GEPETTO_TOOLS_ROOT%" in (result.error or "")

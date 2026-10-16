@@ -52,14 +52,36 @@ def resolve_tokens(value: str | None, roots: dict[str, str]) -> str | None:
     return out
 
 
-def default_roots(repo_root: Path, pm_root: str | None = None) -> dict[str, str]:
-    return {
+TOOLS_ROOT_TOKEN = "%GEPETTO_TOOLS_ROOT%"
+INSTANCE_ROOT_TOKEN = "%GEPETTO_INSTANCE_ROOT%"
+
+
+def default_roots(
+    repo_root: Path,
+    pm_root: str | None = None,
+    *,
+    tools_root: Path | None = None,
+    instance_root: Path | None = None,
+) -> dict[str, str]:
+    """Token → root for one run.
+
+    The tools and instance roots have no default and no environment fallback
+    (BL-168 AP-3): both name machine-local locations outside every repository
+    and release, so only the caller can say where they are. Unset, the token is
+    simply absent and stays visibly unexpanded in every path that uses it.
+    """
+    roots = {
         "%GEPETTO_OS_ROOT%": str(repo_root),
         "%PM_ROOT%": pm_root or os.environ.get("GEPETTO_PM_HOME", ""),
         "%USERPROFILE%": os.environ.get("USERPROFILE", str(Path.home())),
         "%PROGRAMFILES%": os.environ.get("ProgramFiles", r"C:\Program Files"),
         "%SYSTEMROOT%": os.environ.get("SystemRoot", r"C:\Windows"),
     }
+    if tools_root is not None:
+        roots[TOOLS_ROOT_TOKEN] = str(tools_root)
+    if instance_root is not None:
+        roots[INSTANCE_ROOT_TOKEN] = str(instance_root)
+    return roots
 
 
 def run_argv(argv: list[str], timeout: int = PROBE_TIMEOUT_SEC) -> tuple[bool, str, int]:

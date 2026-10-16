@@ -31,6 +31,16 @@ uv's own resolution, and the group names the projection ran against are read out
 of uv's own ``roots``. A second resolver would be a second source of truth, and
 BL-121 exists because there is meant to be one.
 
+**Which groups is a question about origin, never about contents (BL-168 AP-3).**
+A development checkout is synced with its default groups; a materialized release
+is synced ``--no-dev``. The projection follows the evidence of how the observed
+environment was MADE — a ``.git`` entry, or a manifest-v1 ``release.json`` whose
+``lock_digest`` names the very lock being projected — and never what happens to
+be installed, because deriving the expectation from the population it is checked
+against would let any environment conform to itself. No evidence, or evidence
+that contradicts itself, is ``unknown`` with the reason; the lock-currency and
+interpreter checks do not depend on the origin and run either way.
+
 **Non-interference is enforced, not intended.** Every uv argv this module builds
 passes :func:`assert_noninterfering` before it can be spawned. On 2026-08-16 a
 bare ``uv run`` reconciled the project environment against a drifted pin and
@@ -42,6 +52,7 @@ or write a file raises rather than runs.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import asdict, dataclass, field
@@ -200,6 +211,9 @@ class WorldState:
     lock_currency: WorldCheck
     environment: WorldCheck
     interpreter_conformity: WorldCheck
+    # How the environment was made, as evidenced on disk (BL-168 AP-3). None
+    # when no origin was classified: an absent world root, or the null observer.
+    environment_origin: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out = asdict(self)
@@ -386,6 +400,198 @@ def _last_meaningful_line(text: str) -> str:
 
 
 # --------------------------------------------------------------------------
+# environment origin — which projection the environment was built against
+# --------------------------------------------------------------------------
+
+ORIGIN_DEV_CHECKOUT = "dev-checkout"
+ORIGIN_RELEASE = "materialized-release"
+ORIGIN_UNKNOWN = "unknown"
+
+# Manifest v1 as `tools/release/materialize.ps1` writes it beside a release's
+# code. A deliberately local reading of the closed key set: Epoptis imports
+# neither persistence nor config (P7), and `persistence.state_root` stays the
+# only authority on what a release IS. This reads only what the projection
+# depends on — that the file is structurally v1 and which lock it describes.
+RELEASE_MANIFEST_NAME = "release.json"
+RELEASE_SCHEMA_VERSION = 1
+_RELEASE_KEYS = frozenset(
+    {
+        "schema_version", "tag", "commit", "source_digest", "tree_digest",
+        "lock_digest", "python", "uv_version", "materializer_version", "caddy",
+        "venv_digest", "rehearsal", "materialized_at",
+    }
+)
+_RELEASE_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+
+# The sync contract of manifest v1. Every v1 release is built by materialize.ps1
+# step 4, `uv sync --frozen --no-dev`, unchanged since the commit that introduced
+# manifest v1 (5276ab79); test_world_state pins the materializer to it. These are
+# the uv flags that make the projection ask the question that sync answered.
+RELEASE_PROJECTION_FLAGS = ("--no-dev",)
+RELEASE_SYNC_CONTRACT = "uv sync --frozen --no-dev (tools/release/materialize.ps1 step 4, manifest v1)"
+
+
+@dataclass(frozen=True)
+class EnvironmentOrigin:
+    """How the observed environment was made, and the evidence that says so."""
+
+    kind: str
+    projection_flags: tuple[str, ...]
+    reason: str
+    evidence: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "projection_flags": list(self.projection_flags),
+            "reason": self.reason,
+            "evidence": dict(self.evidence),
+        }
+
+
+def _vcs_marker(root: Path) -> Path | None:
+    """The nearest ``.git`` entry (file or directory) at or above ``root``.
+
+    A ``.git`` FILE is how a linked worktree marks itself, so both forms count.
+    Filesystem only — no git subprocess runs against an observed root.
+    """
+    for candidate in (root, *root.parents):
+        marker = candidate / ".git"
+        if marker.exists():
+            return marker
+    return None
+
+
+def _file_digest(path: Path) -> str | None:
+    try:
+        return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _release_manifest_problem(data: Any) -> str | None:
+    if not isinstance(data, dict):
+        return "not a JSON object"
+    missing = sorted(_RELEASE_KEYS - data.keys())
+    extra = sorted(data.keys() - _RELEASE_KEYS)
+    if missing or extra:
+        parts = []
+        if missing:
+            parts.append(f"missing keys {missing}")
+        if extra:
+            parts.append(f"unknown keys {extra}")
+        return "; ".join(parts)
+    version = data["schema_version"]
+    if type(version) is not int or version != RELEASE_SCHEMA_VERSION:
+        return f"schema_version {version!r}, expected {RELEASE_SCHEMA_VERSION}"
+    if not isinstance(data["lock_digest"], str) or not _RELEASE_DIGEST.fullmatch(data["lock_digest"]):
+        return "lock_digest must match sha256:<64 lowercase hex>"
+    for key in ("tag", "materializer_version"):
+        if not isinstance(data[key], str) or not data[key].strip():
+            return f"{key} must be a non-empty string"
+    if type(data["rehearsal"]) is not bool:
+        return "rehearsal must be a boolean"
+    return None
+
+
+def classify_origin(origin_root: Path, world_root: Path) -> EnvironmentOrigin:
+    """Which projection the environment under ``world_root`` was built against.
+
+    ``origin_root`` is the observation target — the root that would carry a
+    release's ``release.json`` or a checkout's ``.git``. Four outcomes:
+
+    * ``release.json`` that is manifest v1, no ``.git`` at or above, its
+      ``lock_digest`` equal to the observed ``uv.lock``, and the world is the
+      root world → materialized release, projected ``--no-dev``.
+    * a ``.git`` entry and no ``release.json`` → development checkout, default
+      groups (the shape every lane is synced with).
+    * both markers, a manifest that is not v1, a ``lock_digest`` naming another
+      lock, or a release world the materializer never synced → ``unknown``.
+    * neither marker → ``unknown``: nothing evidences how the environment was made.
+
+    Nothing installed is consulted — the population is what the projection is
+    compared against, so it cannot also be what selects the projection.
+    """
+    root = Path(origin_root).resolve()
+    world = Path(world_root).resolve()
+    manifest = root / RELEASE_MANIFEST_NAME
+    vcs = _vcs_marker(root)
+    has_manifest = manifest.is_file()
+    evidence: dict[str, Any] = {
+        "origin_root": str(root),
+        "release_manifest": str(manifest) if has_manifest else None,
+        "vcs_marker": str(vcs) if vcs else None,
+    }
+
+    def unknown(reason: str) -> EnvironmentOrigin:
+        return EnvironmentOrigin(ORIGIN_UNKNOWN, (), reason, evidence)
+
+    if not has_manifest:
+        if vcs is None:
+            return unknown(
+                f"neither {RELEASE_MANIFEST_NAME} nor a .git entry at or above {root}: "
+                "nothing evidences how this environment was made"
+            )
+        return EnvironmentOrigin(
+            ORIGIN_DEV_CHECKOUT,
+            (),
+            f"{vcs} and no {RELEASE_MANIFEST_NAME}: a development checkout, synced with its default groups",
+            evidence,
+        )
+
+    if vcs is not None:
+        return unknown(
+            f"contradictory: {manifest} marks a release root while {vcs} marks a checkout"
+        )
+    try:
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        return unknown(f"{manifest} is unreadable as JSON ({exc})")
+    problem = _release_manifest_problem(data)
+    if problem is not None:
+        return unknown(f"{manifest} is not release manifest v1: {problem}")
+    evidence.update(
+        {
+            "tag": data["tag"],
+            "materializer_version": data["materializer_version"],
+            "rehearsal": data["rehearsal"],
+            "lock_digest": data["lock_digest"],
+            "sync_contract": RELEASE_SYNC_CONTRACT,
+        }
+    )
+    observed_lock = _file_digest(root / "uv.lock")
+    evidence["observed_lock_digest"] = observed_lock
+    if observed_lock != data["lock_digest"]:
+        return unknown(
+            f"contradictory: {RELEASE_MANIFEST_NAME} lock_digest {data['lock_digest']} does not describe "
+            f"the uv.lock under {root} ({observed_lock or 'absent'})"
+        )
+    if world != root:
+        return unknown(
+            f"{RELEASE_MANIFEST_NAME} evidences only the root world's environment ({RELEASE_SYNC_CONTRACT}); "
+            f"no release evidence states how an environment under {world} was made"
+        )
+    return EnvironmentOrigin(
+        ORIGIN_RELEASE,
+        RELEASE_PROJECTION_FLAGS,
+        f"release {data['tag']} (manifest v1, materializer {data['materializer_version'][:12]}): "
+        f"synced by {RELEASE_SYNC_CONTRACT}",
+        evidence,
+    )
+
+
+def unknown_origin_environment(origin: EnvironmentOrigin) -> WorldCheck:
+    """The environment check when no projection can honestly be chosen."""
+    return WorldCheck(
+        CHECK_ENVIRONMENT,
+        UNKNOWN,
+        STATUS_SOURCE_UNAVAILABLE,
+        f"no expected set: the environment's origin is not evidenced — {origin.reason}",
+        {"environment_origin": origin.to_dict()},
+    )
+
+
+# --------------------------------------------------------------------------
 # check 2 — environment against the uv-native projection
 # --------------------------------------------------------------------------
 
@@ -401,13 +607,17 @@ class Projection:
     duplicates: list[str] = field(default_factory=list)
 
 
-def project_expected(world_root: Path, python: Path | None) -> Projection:
+def project_expected(
+    world_root: Path, python: Path | None, group_flags: tuple[str, ...] = ()
+) -> Projection:
     """uv's own projection of the frozen lock for this world.
 
     ``uv tree`` walks the locked resolution with the target interpreter's marker
     environment applied — a package locked only for Linux, or only for PyPy, is
     simply not in the answer — and it includes the world's default dependency
-    groups. The JSON form is used because the text form is a rendering, and
+    groups, less whatever ``group_flags`` removes: the origin's sync contract
+    (``--no-dev`` for a materialized release), passed to uv rather than applied
+    here, so uv stays the only resolver. The JSON form is used because the text form is a rendering, and
     parsing a rendering to recover data uv already has is how a second, worse
     resolver gets written by accident.
 
@@ -416,6 +626,7 @@ def project_expected(world_root: Path, python: Path | None) -> Projection:
     fact instead of as a wrong package set.
     """
     argv = _base_argv("tree", world_root, python, "--frozen") + [
+        *group_flags,
         "--preview-features",
         "json-output",
         "--format",
@@ -530,8 +741,11 @@ def compare_populations(expected: dict[str, str], installed: dict[str, str]) -> 
     return SetComparison(match, mismatch, missing, extraneous)
 
 
-def check_environment(world_root: Path, venv_dir: Path, projection: Projection) -> WorldCheck:
+def check_environment(
+    world_root: Path, venv_dir: Path, projection: Projection, origin: EnvironmentOrigin | None = None
+) -> WorldCheck:
     evidence: dict[str, Any] = {
+        "environment_origin": origin.to_dict() if origin else None,
         "projection_command": projection.command,
         "projection_groups": projection.groups,
         "projection_schema": projection.schema,
@@ -579,20 +793,22 @@ def check_environment(world_root: Path, venv_dir: Path, projection: Projection) 
         evidence["projection_duplicates"] = projection.duplicates
 
     groups = ", ".join(projection.groups) or "(none)"
+    origin_note = f" (origin {origin.kind})" if origin is not None else ""
     if not comparison.diverges:
         return WorldCheck(
             CHECK_ENVIRONMENT,
             CONFORMS,
             STATUS_OK,
             f"{len(comparison.match)}/{len(projection.packages)} packages match the frozen-lock projection "
-            f"for groups [{groups}]; nothing missing, nothing extraneous",
+            f"for groups [{groups}]{origin_note}; nothing missing, nothing extraneous",
             evidence,
         )
     return WorldCheck(
         CHECK_ENVIRONMENT,
         VIOLATES,
         STATUS_OK,
-        f"projection for groups [{groups}] expects {len(projection.packages)}, environment has {len(installed)}: "
+        f"projection for groups [{groups}]{origin_note} expects {len(projection.packages)}, "
+        f"environment has {len(installed)}: "
         f"{len(comparison.mismatch)} mismatched, {len(comparison.missing)} missing, "
         f"{len(comparison.extraneous)} extraneous",
         evidence,
@@ -728,7 +944,15 @@ def check_interpreter_conformity(world_root: Path, venv_dir: Path, python: Path 
 
 
 class UvWorldObserver:
-    """Takes all three observations for one world."""
+    """Takes all three observations for one world.
+
+    ``origin_root`` is the observation target whose ``release.json`` / ``.git``
+    evidence selects the projection (:func:`classify_origin`); without one, the
+    world root is its own origin root.
+    """
+
+    def __init__(self, origin_root: Path | None = None) -> None:
+        self.origin_root = origin_root
 
     def observe(self, world_id: str, world_root: Path) -> WorldState:
         venv_dir = world_root / ".venv"
@@ -754,13 +978,20 @@ class UvWorldObserver:
                 interpreter_conformity=absent(CHECK_INTERPRETER),
             )
 
+        origin = classify_origin(self.origin_root if self.origin_root is not None else world_root, world_root)
         lock = check_lock_currency(world_root, python)
         # The projection is taken from the FROZEN lock whatever the currency
         # verdict was. A stale lock is still the lock the environment was built
         # from, so it is still the honest expectation to compare against — and
         # skipping the comparison would let one bad check hide two others.
-        projection = project_expected(world_root, python)
-        environment = check_environment(world_root, venv_dir, projection)
+        # An unevidenced origin is the one case with no projection: any group
+        # set chosen without evidence would be a guess dressed as an expectation.
+        projection: Projection | None = None
+        if origin.kind == ORIGIN_UNKNOWN:
+            environment = unknown_origin_environment(origin)
+        else:
+            projection = project_expected(world_root, python, origin.projection_flags)
+            environment = check_environment(world_root, venv_dir, projection, origin)
         interpreter = check_interpreter_conformity(world_root, venv_dir, python)
 
         return WorldState(
@@ -768,12 +999,13 @@ class UvWorldObserver:
             world_root=str(world_root),
             world_root_exists=True,
             venv_python=str(python) if python else None,
-            projection_command=projection.command,
-            projection_groups=projection.groups,
-            projection_schema=projection.schema,
+            projection_command=projection.command if projection else [],
+            projection_groups=projection.groups if projection else [],
+            projection_schema=projection.schema if projection else None,
             lock_currency=lock,
             environment=environment,
             interpreter_conformity=interpreter,
+            environment_origin=origin.to_dict(),
         )
 
 

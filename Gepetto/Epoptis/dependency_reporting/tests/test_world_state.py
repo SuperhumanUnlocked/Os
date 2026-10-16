@@ -16,7 +16,10 @@ would be reproducing the 2026-08-16 incident on purpose and calling it coverage.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.metadata
+import json
+import re
 import sys
 from pathlib import Path
 
@@ -424,3 +427,260 @@ class TestInstalledMetadataLive:
         assert compared > 20, (
             f"only {compared} distributions were cross-checked; the comparison is thin"
         )
+
+
+# --------------------------------------------------------------------------
+# environment origin — the projection follows how the environment was made
+#
+# BL-168 AP-3. Every layout below is a scratch directory. A dev lane carries a
+# `.git` entry; a materialized release carries manifest v1 `release.json` whose
+# lock_digest names its uv.lock and is synced `--no-dev`. The SAME installed
+# population is judged under both, so a verdict that does not move with the
+# origin evidence would fail here rather than pass by accident.
+# --------------------------------------------------------------------------
+
+RUNTIME = {"fastapi": "0.1.0", "anyio": "4.0.0"}
+DEV_ONLY = {"pytest": "9.0.0"}
+_LOCK_TEXT = "version = 1\n# scratch lock\n"
+
+
+def _lock_digest(text: str = _LOCK_TEXT) -> str:
+    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _release_manifest(**over: object) -> dict:
+    doc = {
+        "schema_version": 1,
+        "tag": "v9.9.9",
+        "commit": "a" * 40,
+        "source_digest": "sha256:" + "1" * 64,
+        "tree_digest": "sha256:" + "2" * 64,
+        "lock_digest": _lock_digest(),
+        "python": "3.14.0",
+        "uv_version": "0.12.2",
+        "materializer_version": "b" * 40,
+        "caddy": {"version": "2.11.4", "sha256": "c" * 64},
+        "venv_digest": "sha256:" + "3" * 64,
+        "rehearsal": False,
+        "materialized_at": "2026-10-16T00:00:00Z",
+    }
+    doc.update(over)
+    return doc
+
+
+def _world(root: Path, *, git: str | None = None, release: dict | None = None,
+           installed: dict[str, str] | None = None) -> Path:
+    """A scratch world: lock, pin, venv with exactly ``installed`` dist-infos."""
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "uv.lock").write_bytes(_LOCK_TEXT.encode("utf-8"))
+    (root / "pyproject.toml").write_text('[project]\nname = "proj"\nversion = "0.1.0"\n', encoding="utf-8")
+    (root / ".python-version").write_text("3.14\n", encoding="utf-8")
+    if git == "dir":
+        (root / ".git").mkdir()
+    elif git == "file":
+        (root / ".git").write_text("gitdir: elsewhere/.git/worktrees/x\n", encoding="utf-8")
+    if release is not None:
+        (root / "release.json").write_text(json.dumps(release), encoding="utf-8")
+    scripts = root / ".venv" / "Scripts"
+    scripts.mkdir(parents=True)
+    (scripts / "python.exe").write_bytes(b"")
+    site = root / ".venv" / "Lib" / "site-packages"
+    site.mkdir(parents=True)
+    for name, version in (installed if installed is not None else RUNTIME).items():
+        _dist_info(site, name, version)
+    return root
+
+
+def _tree_payload(argv: list[str]) -> str:
+    """uv tree's answer for the scratch lock: runtime always, `dev` unless --no-dev."""
+    packages = dict(RUNTIME)
+    roots = [{"id": "proj==0.1.0"}]
+    if "--no-dev" not in argv:
+        packages.update(DEV_ONLY)
+        roots.append({"id": "proj:dev==0.1.0"})
+    resolution = {
+        f"{name}=={version}": {"name": name, "version": version, "source": {"registry": "https://pypi.org/simple"}}
+        for name, version in packages.items()
+    }
+    resolution["proj==0.1.0"] = {"name": "proj", "version": "0.1.0", "source": {"virtual": "."}}
+    return "uv chatter\n" + json.dumps({"schema": {"version": "preview"}, "roots": roots, "resolution": resolution})
+
+
+@pytest.fixture
+def fake_uv(monkeypatch):
+    """Every uv argv the observer builds, answered offline and recorded."""
+    calls: list[list[str]] = []
+
+    def run(argv, timeout=w.UV_TIMEOUT_SEC):
+        w.assert_noninterfering(argv)
+        calls.append(list(argv))
+        if argv[1] == "tree":
+            return True, _tree_payload(argv), 0
+        return True, "", 0
+
+    monkeypatch.setattr(w, "run_uv", run)
+    monkeypatch.setattr(w, "executed_interpreter_version", lambda _p: ("3.14.0", "ok"))
+    return calls
+
+
+class TestOriginClassification:
+    """Which evidence selects which projection — and what evidence cannot."""
+
+    def test_a_git_directory_is_a_dev_checkout_with_default_groups(self, tmp_path):
+        world = _world(tmp_path / "lane", git="dir")
+        origin = w.classify_origin(world, world)
+        assert origin.kind == w.ORIGIN_DEV_CHECKOUT
+        assert origin.projection_flags == ()
+
+    def test_a_linked_worktree_git_file_is_a_dev_checkout_too(self, tmp_path):
+        world = _world(tmp_path / "lane", git="file")
+        assert w.classify_origin(world, world).kind == w.ORIGIN_DEV_CHECKOUT
+
+    def test_a_manifest_v1_naming_this_lock_is_a_release_projected_without_dev(self, tmp_path):
+        world = _world(tmp_path / "release", release=_release_manifest())
+        origin = w.classify_origin(world, world)
+        assert origin.kind == w.ORIGIN_RELEASE
+        assert origin.projection_flags == ("--no-dev",)
+        assert origin.evidence["lock_digest"] == origin.evidence["observed_lock_digest"]
+        assert origin.evidence["tag"] == "v9.9.9"
+        assert "--no-dev" in origin.reason
+
+    def test_no_marker_at_all_is_unknown(self, tmp_path):
+        world = _world(tmp_path / "bare")
+        assert w._vcs_marker(world) is None, "precondition: the scratch root sits under no checkout"
+        origin = w.classify_origin(world, world)
+        assert origin.kind == w.ORIGIN_UNKNOWN
+        assert "nothing evidences" in origin.reason
+
+    @pytest.mark.parametrize(
+        ("label", "layout", "reason"),
+        [
+            ("release and checkout at once", {"git": "dir", "release": _release_manifest()}, "contradictory"),
+            ("lock_digest names another lock",
+             {"release": _release_manifest(lock_digest="sha256:" + "f" * 64)}, "does not describe"),
+            ("schema_version 2", {"release": _release_manifest(schema_version=2)}, "schema_version 2"),
+            ("a key missing", {"release": {k: v for k, v in _release_manifest().items() if k != "tag"}},
+             "missing keys ['tag']"),
+            ("an unknown key", {"release": _release_manifest(sync_groups=["dev"])}, "unknown keys"),
+            ("rehearsal not a bool", {"release": _release_manifest(rehearsal="no")}, "rehearsal"),
+        ],
+    )
+    def test_contradictory_or_malformed_evidence_is_unknown(self, tmp_path, label, layout, reason):
+        world = _world(tmp_path / "w", **layout)
+        origin = w.classify_origin(world, world)
+        assert origin.kind == w.ORIGIN_UNKNOWN, label
+        assert reason in origin.reason, origin.reason
+
+    def test_a_release_json_that_is_not_json_is_unknown(self, tmp_path):
+        world = _world(tmp_path / "w")
+        (world / "release.json").write_text("{not json", encoding="utf-8")
+        origin = w.classify_origin(world, world)
+        assert origin.kind == w.ORIGIN_UNKNOWN
+        assert "unreadable as JSON" in origin.reason
+
+    def test_a_release_evidences_only_its_root_world(self, tmp_path):
+        """materialize syncs the root world; a nested world's venv has no contract."""
+        root = _world(tmp_path / "release", release=_release_manifest())
+        nested = _world(root / "Gepetto" / "EC" / "device_agents")
+        origin = w.classify_origin(root, nested)
+        assert origin.kind == w.ORIGIN_UNKNOWN
+        assert "only the root world" in origin.reason
+
+    def test_installed_packages_never_select_the_projection(self, tmp_path):
+        """Two environments, one with the dev group installed, one without: same origin."""
+        with_dev = _world(tmp_path / "a", release=_release_manifest(), installed={**RUNTIME, **DEV_ONLY})
+        without = _world(tmp_path / "b", release=_release_manifest(), installed=RUNTIME)
+        left, right = w.classify_origin(with_dev, with_dev), w.classify_origin(without, without)
+        assert (left.kind, left.projection_flags, left.reason) == (right.kind, right.projection_flags, right.reason)
+        assert left.kind == w.ORIGIN_RELEASE
+
+
+class TestObservationFollowsOrigin:
+    """The full observer on scratch layouts, uv answered offline."""
+
+    def test_a_dev_lane_missing_its_dev_group_violates(self, tmp_path, fake_uv):
+        world = _world(tmp_path / "lane", git="dir", installed=RUNTIME)
+        state = w.UvWorldObserver(origin_root=world).observe("fixture", world)
+        env = state.environment
+        assert env.verdict == w.VIOLATES
+        assert env.evidence["missing"] == [{"name": "pytest", "expected": "9.0.0"}]
+        assert state.projection_groups == ["dev"]
+        assert "--no-dev" not in state.projection_command
+        assert state.environment_origin["kind"] == w.ORIGIN_DEV_CHECKOUT
+
+    def test_the_same_population_conforms_as_a_materialized_release(self, tmp_path, fake_uv):
+        """Missing `dev` packages are the release contract, not drift."""
+        world = _world(tmp_path / "release", release=_release_manifest(), installed=RUNTIME)
+        state = w.UvWorldObserver(origin_root=world).observe("fixture", world)
+        env = state.environment
+        assert env.verdict == w.CONFORMS, env.detail
+        assert env.evidence["missing"] == [] and env.evidence["extraneous"] == []
+        assert "--no-dev" in state.projection_command
+        assert state.projection_groups == []
+        assert env.evidence["environment_origin"]["kind"] == w.ORIGIN_RELEASE
+        assert "origin materialized-release" in env.detail
+
+    def test_a_release_missing_a_runtime_package_violates(self, tmp_path, fake_uv):
+        world = _world(tmp_path / "release", release=_release_manifest(), installed={"fastapi": "0.1.0"})
+        env = w.UvWorldObserver(origin_root=world).observe("fixture", world).environment
+        assert env.verdict == w.VIOLATES
+        assert env.evidence["missing"] == [{"name": "anyio", "expected": "4.0.0"}]
+
+    def test_a_release_carrying_dev_packages_reports_them_extraneous(self, tmp_path, fake_uv):
+        world = _world(tmp_path / "release", release=_release_manifest(), installed={**RUNTIME, **DEV_ONLY})
+        env = w.UvWorldObserver(origin_root=world).observe("fixture", world).environment
+        assert env.verdict == w.VIOLATES
+        assert env.evidence["extraneous"] == [{"name": "pytest", "installed": "9.0.0"}]
+
+    def test_contradictory_evidence_leaves_only_the_environment_unknown(self, tmp_path, fake_uv):
+        """No projection is taken; lock currency and interpreter still are."""
+        world = _world(tmp_path / "w", git="dir", release=_release_manifest())
+        state = w.UvWorldObserver(origin_root=world).observe("fixture", world)
+        assert state.environment.verdict == w.UNKNOWN
+        assert state.environment.observation_status == "source-unavailable"
+        assert "contradictory" in state.environment.detail
+        assert state.projection_command == [] and state.projection_groups == []
+        assert [c[1] for c in fake_uv] == ["export"], "no projection may be taken without an evidenced origin"
+        assert state.lock_currency.verdict == w.CONFORMS
+        assert state.interpreter_conformity.verdict == w.CONFORMS
+
+    def test_the_lock_and_interpreter_checks_do_not_depend_on_origin(self, tmp_path, fake_uv):
+        lane = w.UvWorldObserver().observe("a", _world(tmp_path / "lane", git="dir"))
+        release = w.UvWorldObserver().observe("b", _world(tmp_path / "rel", release=_release_manifest()))
+        for left, right in ((lane.lock_currency, release.lock_currency),
+                            (lane.interpreter_conformity, release.interpreter_conformity)):
+            assert (left.verdict, left.observation_status) == (right.verdict, right.observation_status)
+        exports = [c for c in fake_uv if c[1] == "export"]
+        assert len(exports) == 2 and all("--no-dev" not in c for c in exports)
+
+    def test_the_release_projection_argv_still_passes_the_guard(self, tmp_path):
+        argv = w._base_argv("tree", tmp_path, None, "--frozen") + list(w.RELEASE_PROJECTION_FLAGS)
+        w.assert_noninterfering(argv)
+
+
+class TestReleaseSyncContractPin:
+    """The release origin rests on what materialize.ps1 does; pin it to that.
+
+    `classify_origin` maps manifest v1 to `--no-dev` because the materializer
+    that writes v1 syncs `--no-dev`. Should the materializer change its sync or
+    its manifest keys without a schema bump, the projection would silently ask
+    the wrong question — so this reads the script and fails first.
+    """
+
+    MATERIALIZE = REPO_ROOT / "tools" / "release" / "materialize.ps1"
+
+    def test_the_materializer_syncs_without_dev(self):
+        text = self.MATERIALIZE.read_text(encoding="utf-8")
+        assert "@('sync', '--frozen', '--no-dev'," in text
+        assert re.search(r"^\s*schema_version\s*=\s*1\s*$", text, re.MULTILINE)
+
+    def test_the_manifest_keys_epoptis_reads_are_the_ones_materialize_writes(self):
+        text = self.MATERIALIZE.read_text(encoding="utf-8")
+        block = text.split("$manifest = [ordered]@{", 1)[1]
+        depth, end = 1, 0
+        for end, char in enumerate(block):
+            depth += {"{": 1, "}": -1}.get(char, 0)
+            if depth == 0:
+                break
+        keys = set(re.findall(r"^\s{8}(\w+)\s*=", block[:end], re.MULTILINE))
+        assert keys == w._RELEASE_KEYS
