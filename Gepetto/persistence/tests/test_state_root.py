@@ -280,7 +280,7 @@ class TestSingleDerivation:
         monkeypatch.setattr(
             "Gepetto.EC.registry.store._DEFAULT_DB_PATH", redirect
         )
-        with RegistryStore() as store:
+        with RegistryStore(create=True) as store:
             assert store.db_path == redirect
 
     def test_the_registry_spec_carries_code_relative_members_unchanged(self):
@@ -883,3 +883,222 @@ class TestStorePathOracle:
         assert db_registry.db_file_name("access") == "access.db"
         assert db_registry.ACCESS_PAYLOAD_DIR_NAME == "pending_payloads"
         assert db_registry.access_payload_dir(Path("x")) == Path("x") / "pending_payloads"
+
+
+# ==========================================================================
+# Productive-state-root marker and the registry open guard (BL-168 X2/Y1)
+# ==========================================================================
+
+_VALID_MARKER = json.dumps({"kind": "gepetto.productive-state-root", "schema_version": 1})
+
+
+def _mark(root: Path, raw: str = _VALID_MARKER) -> Path:
+    """Place the productive-state-root marker at ``root`` (scratch roots only)."""
+    root.mkdir(parents=True, exist_ok=True)
+    marker = root / sr.PRODUCTIVE_MARKER_NAME
+    marker.write_text(raw, encoding="utf-8")
+    return marker
+
+
+def _tree(root: Path) -> list[str]:
+    return sorted(p.relative_to(root).as_posix() for p in root.rglob("*"))
+
+
+class TestProductiveMarker:
+    """`productive_marker()`: classification by walking up from a path."""
+
+    def test_no_marker_above_is_none(self, tmp_path):
+        assert sr.productive_marker(tmp_path / "state" / "registry" / "registry.db") is None
+
+    def test_a_marker_above_a_missing_path_is_found(self, tmp_path):
+        marker = _mark(tmp_path / "state")
+        found = sr.productive_marker(tmp_path / "state" / "registry" / "registry.db")
+        assert found == sr.ProductiveMarker(marker.resolve(), True, "valid")
+
+    def test_a_junction_alias_is_classified_by_its_target(self, tmp_path):
+        marker = _mark(tmp_path / "state")
+        _junction(tmp_path / "alias", tmp_path / "state")
+        found = sr.productive_marker(tmp_path / "alias" / "registry" / "registry.db")
+        assert found is not None and found.path == marker.resolve()
+
+    @pytest.mark.parametrize("raw", [
+        "",
+        "{not json",
+        "[]",
+        json.dumps({"kind": "gepetto.productive-state-root"}),
+        json.dumps({"kind": "other", "schema_version": 1}),
+        json.dumps({"kind": "gepetto.productive-state-root", "schema_version": 2}),
+        json.dumps({"kind": "gepetto.productive-state-root", "schema_version": 1,
+                    "extra": True}),
+    ])
+    def test_an_invalid_marker_still_marks(self, tmp_path, raw):
+        _mark(tmp_path / "state", raw)
+        found = sr.productive_marker(tmp_path / "state" / "registry.db")
+        assert found is not None and found.valid is False and found.detail != "valid"
+
+    def test_an_unreadable_marker_still_marks(self, tmp_path):
+        """A directory where the file belongs exists but cannot be read."""
+        (tmp_path / "state" / sr.PRODUCTIVE_MARKER_NAME).mkdir(parents=True)
+        found = sr.productive_marker(tmp_path / "state" / "registry.db")
+        assert found is not None and found.valid is False
+
+    def test_no_cache_a_later_marker_counts_at_once(self, tmp_path):
+        target = tmp_path / "state" / "registry.db"
+        assert sr.productive_marker(target) is None
+        _mark(tmp_path / "state")
+        assert sr.productive_marker(target) is not None
+
+    def test_classification_creates_nothing(self, tmp_path):
+        _mark(tmp_path / "state")
+        before = _tree(tmp_path)
+        sr.productive_marker(tmp_path / "state" / "a" / "b" / "registry.db")
+        sr.productive_marker(tmp_path / "elsewhere" / "registry.db")
+        assert _tree(tmp_path) == before
+
+    def test_no_production_code_creates_a_marker(self):
+        """Operator-placed only: the name appears in no production module but
+        the one that defines it."""
+        holders = [
+            path.relative_to(gepetto).as_posix()
+            for gepetto, path in TestStorePathOracle()._production_files()
+            if "PRODUCTIVE_MARKER_NAME" in (text := path.read_text(encoding="utf-8"))
+            or "gepetto-productive-state-root" in text
+        ]
+        assert holders == ["persistence/state_root.py"]
+
+
+class TestRegistryOpenGuard:
+    """X2 matrix: non-production code never opens a registry under a marked
+    state root -- not via the configured default, an explicit path or a
+    junction alias -- while its own and scratch registries stay open to it.
+    Every root is scratch; none depends on a marker under D:\\Gepetto_State.
+
+    "Which code runs" is the real D1 predicate pointed at a scratch release
+    (the store's own `is_production_root` name, rebound per case), so the
+    inactive/active legs are the production predicate, not a stub."""
+
+    @pytest.fixture(autouse=True)
+    def _store(self, monkeypatch):
+        import Gepetto.EC.registry.store as store_mod
+
+        monkeypatch.setattr(store_mod, "_DEFAULT_DB_PATH", None)
+        self.store_mod = store_mod
+
+    def _db(self, path: Path) -> Path:
+        """An existing registry file, so only the guard can refuse it."""
+        import sqlite3
+
+        path.parent.mkdir(parents=True, exist_ok=True)
+        sqlite3.connect(str(path)).close()
+        return path
+
+    def _run_as(self, monkeypatch, root: Path) -> None:
+        monkeypatch.setattr(
+            self.store_mod, "is_production_root",
+            lambda: sr.is_production_root(root=root))
+
+    def _refused(self, target, *, create=False):
+        """Assert the productive refusal, with no SQLite connection made."""
+        parent = Path(sr.registry_db_path() if target is None else target).parent
+        before = _tree(parent) if parent.exists() else None
+        with pytest.raises(self.store_mod.ProductiveRegistryRefused) as exc:
+            self.store_mod.RegistryStore(target, create=create)
+        assert exc.value.code == "NOT_PRODUCTION_ROOT"
+        assert (_tree(parent) if parent.exists() else None) == before
+        return exc.value
+
+    def test_dev_opens_its_own_registry(self, tmp_path):
+        _set_ambient(tmp_path / "state")
+        db = self._db(sr.registry_db_path())
+        with self.store_mod.RegistryStore() as store:
+            assert store.db_path == db
+
+    def test_dev_opens_a_scratch_registry(self, tmp_path):
+        db = self._db(tmp_path / "scratch" / "registry.db")
+        with self.store_mod.RegistryStore(db) as store:
+            assert store.db_path == db
+
+    def test_dev_is_refused_the_marked_root_its_instance_config_names(
+        self, tmp_path, monkeypatch
+    ):
+        """OD9's bridge: an instance configuration (`GEPETTO_INSTANCE_DIR`) that
+        names the productive state root as `paths.data_dir`."""
+        marked = tmp_path / "prod-state"
+        _mark(marked)
+        db = self._db(marked / "registry" / "registry.db")
+        instance = tmp_path / "instance"
+        instance.mkdir()
+        (instance / "runtime.local.json").write_text(
+            json.dumps({"paths": {"data_dir": marked.as_posix()}}), encoding="utf-8")
+        monkeypatch.setenv("GEPETTO_INSTANCE_DIR", str(instance))
+        bundle = _scratch_bundle(tmp_path, "var/data")
+        _set_ambient(sr.resolve_state_root(bundle_root=bundle))
+        assert sr.registry_db_path() == db
+        refusal = self._refused(None)
+        assert refusal.db_path == db and str(marked) in str(refusal)
+
+    def test_dev_is_refused_an_explicit_path_under_a_marked_root(self, tmp_path):
+        _mark(tmp_path / "prod-state")
+        self._refused(self._db(tmp_path / "prod-state" / "registry" / "registry.db"))
+        self._refused(self._db(tmp_path / "prod-state" / "a" / "b" / "copy.db"))
+
+    def test_dev_is_refused_a_junction_alias_of_a_marked_root(self, tmp_path):
+        _mark(tmp_path / "prod-state")
+        self._db(tmp_path / "prod-state" / "registry" / "registry.db")
+        _junction(tmp_path / "alias", tmp_path / "prod-state")
+        self._refused(tmp_path / "alias" / "registry" / "registry.db")
+
+    @pytest.mark.parametrize("raw", ["", "{not json", json.dumps({"kind": "x"})])
+    def test_dev_is_refused_under_an_invalid_marker(self, tmp_path, raw):
+        _mark(tmp_path / "prod-state", raw)
+        refusal = self._refused(self._db(tmp_path / "prod-state" / "registry.db"))
+        assert "marker (" in refusal.detail
+
+    def test_create_intent_never_bypasses_the_guard(self, tmp_path):
+        _mark(tmp_path / "prod-state")
+        target = tmp_path / "prod-state" / "registry" / "registry.db"
+        self._refused(target, create=True)
+        assert not target.parent.exists()
+
+    def test_the_guard_runs_before_any_connection(self, tmp_path, monkeypatch):
+        _mark(tmp_path / "prod-state")
+        db = self._db(tmp_path / "prod-state" / "registry.db")
+
+        def tripwire(*args, **kwargs):
+            raise AssertionError("sqlite3.connect reached past the guard")
+
+        monkeypatch.setattr(self.store_mod.sqlite3, "connect", tripwire)
+        self._refused(db)
+
+    def test_an_inactive_release_is_refused(self, tmp_path, monkeypatch):
+        _active_release(tmp_path / "prod", release_id="r1")
+        inactive = _release_root(tmp_path / "prod" / "releases" / "r2")
+        marked = tmp_path / "prod-state"
+        _mark(marked)
+        _set_ambient(marked)
+        self._run_as(monkeypatch, inactive)
+        self._refused(self._db(sr.registry_db_path()))
+
+    def test_the_active_current_opens_the_marked_registry(self, tmp_path, monkeypatch):
+        _active_release(tmp_path / "prod")
+        marked = tmp_path / "prod-state"
+        _mark(marked)
+        _set_ambient(marked)
+        db = self._db(sr.registry_db_path())
+        self._run_as(monkeypatch, tmp_path / "prod" / "current")
+        with self.store_mod.RegistryStore() as store:
+            assert store.db_path == db
+
+    def test_the_active_current_is_still_refused_a_missing_registry(
+        self, tmp_path, monkeypatch
+    ):
+        """Production authority does not lift R4: a lost productive registry
+        is refused, not recreated empty."""
+        _active_release(tmp_path / "prod")
+        marked = tmp_path / "prod-state"
+        _mark(marked)
+        _set_ambient(marked)
+        self._run_as(monkeypatch, tmp_path / "prod" / "current")
+        with pytest.raises(self.store_mod.RegistryMissingError):
+            self.store_mod.RegistryStore()
+        assert _tree(marked) == [sr.PRODUCTIVE_MARKER_NAME]

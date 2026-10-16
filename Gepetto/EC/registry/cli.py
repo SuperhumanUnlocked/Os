@@ -656,7 +656,9 @@ def cmd_intake_update(args: argparse.Namespace) -> int:
     profile_id = payload.get("runtime_profile_id")
     with RegistryStore(args.db) as store:
         existing = store.get_instance(profile_id) if isinstance(profile_id, str) else None
-        if existing is None:
+        # The isinstance leg only narrows for the checker: a non-str id already
+        # left `existing` None.
+        if existing is None or not isinstance(profile_id, str):
             _print_refusals(args.file, [IntakeRefusal(
                 "runtime_profile_id", "PROFILE_NOT_FOUND",
                 f"{profile_id!r} is not registered; intake-update changes an "

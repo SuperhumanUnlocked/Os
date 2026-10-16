@@ -18,7 +18,11 @@ from pathlib import Path
 from typing import Any, Literal, Optional
 
 from Gepetto.EC.registry.models import RuntimeInstance
-from Gepetto.persistence.state_root import registry_db_path
+from Gepetto.persistence.state_root import (
+    is_production_root,
+    productive_marker,
+    registry_db_path,
+)
 
 # Default DB location: resolved from the configured state root
 # (`paths.data_dir`), not from this file's directory. BL-050 AP-3: the
@@ -99,6 +103,64 @@ def is_state_root_registry(db_path: str | Path) -> bool:
         return _comparable_db_path(db_path) == _comparable_db_path(authoritative)
     except (OSError, ValueError):
         return False
+
+
+# ======================================================================
+# Open refusals (BL-168 AP-2b, D3 / X2)
+# ======================================================================
+
+# Refusal codes, named once: a caller branches on `.code`, never on the text.
+REGISTRY_MISSING = "REGISTRY_MISSING"
+NOT_PRODUCTION_ROOT = "NOT_PRODUCTION_ROOT"
+
+
+class RegistryOpenRefused(RuntimeError):
+    """`RegistryStore` refused to open ``db_path``; nothing was opened or created.
+
+    Raised before any SQLite connection exists. A `RuntimeError` on purpose:
+    callers that already fail clearly on "the Registry could not be opened"
+    keep doing so, and the type carries why.
+    """
+
+    code: str = ""
+
+    def __init__(self, db_path: Path, detail: str) -> None:
+        super().__init__(f"{self.code}: registry {db_path}: {detail}")
+        self.db_path = db_path
+        self.detail = detail
+
+
+class RegistryMissingError(RegistryOpenRefused):
+    """The registry DB does not exist and the open carried no create intent (R4).
+
+    An absent productive Registry is not an empty one: creating it would turn
+    a lost database into a silently empty fleet (F162-44).
+    """
+
+    code = REGISTRY_MISSING
+
+
+class ProductiveRegistryRefused(RegistryOpenRefused):
+    """The DB lies under a marked productive state root, and this code is not
+    the active production release (X2)."""
+
+    code = NOT_PRODUCTION_ROOT
+
+
+def _productive_refusal(db_path: Path) -> Optional[str]:
+    """Why non-production code may not open ``db_path``, or ``None``.
+
+    Marker first, so an unmarked path (every dev and test open) costs a few
+    `lstat`s and never reads a release manifest. Not cached (X2 contract).
+    """
+    marker = productive_marker(db_path)
+    if marker is None or is_production_root():
+        return None
+    state = "marker" if marker.valid else f"marker ({marker.detail})"
+    return (
+        f"lies under a productive state root ({state}: {marker.path}) and this "
+        "code is not the active production release"
+    )
 
 # Valid status values and transitions (canonical uppercase, lowercase forbidden).
 VALID_STATUSES = {"OFF", "LOADING", "RUNNING", "ERROR"}
@@ -368,7 +430,21 @@ class RegistryStore:
     separate BL.
     """
 
-    def __init__(self, db_path: str | Path | None = None):
+    def __init__(
+        self, db_path: str | Path | None = None, *, create: bool = False
+    ):
+        """Open the registry at ``db_path`` (default: the state root's).
+
+        Refuses before any SQLite connection (`RegistryOpenRefused`):
+        a DB under a marked productive state root unless this code is the
+        active production release (`ProductiveRegistryRefused`), and a DB
+        that does not exist (`RegistryMissingError`). The ordinary open is a
+        no-create open, so no race between check and open can create a file.
+
+        ``create=True`` is the explicit provisioning intent: the directory and
+        an empty DB are created when absent. Only test fixtures and
+        provisioning code pass it; it never bypasses the productive guard.
+        """
         if db_path is None:
             # Read at call time, so a `monkeypatch.setattr` on the module
             # attribute is visible to stores constructed after it.
@@ -377,13 +453,31 @@ class RegistryStore:
                 else registry_db_path()
             )
         self._db_path = Path(db_path)
-        self._db_path.parent.mkdir(parents=True, exist_ok=True)
-
-        self._conn = sqlite3.connect(
-            str(self._db_path),
-            timeout=5.0,
-            isolation_level="DEFERRED",
+        refusal = _productive_refusal(self._db_path)
+        if refusal is not None:
+            raise ProductiveRegistryRefused(self._db_path, refusal)
+        if create:
+            self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        # `mode=rw` never creates the file; `rwc` is the ordinary SQLite open.
+        uri = (
+            Path(os.path.abspath(self._db_path)).as_uri()
+            + ("?mode=rwc" if create else "?mode=rw")
         )
+        try:
+            self._conn = sqlite3.connect(
+                uri,
+                timeout=5.0,
+                isolation_level="DEFERRED",
+                uri=True,
+            )
+        except sqlite3.OperationalError:
+            if not create and not os.path.lexists(self._db_path):
+                raise RegistryMissingError(
+                    self._db_path,
+                    "does not exist; provision it explicitly "
+                    "(persistence CLI: `migrate up --db registry`)",
+                ) from None
+            raise
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA foreign_keys=ON")

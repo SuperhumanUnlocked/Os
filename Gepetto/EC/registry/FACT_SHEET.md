@@ -28,6 +28,21 @@ Cross-DB import isolation enforced by `tests/test_import_guard.py`:
 - `Gepetto.MK.**` must NOT import `RuntimeLifecycleStore`
 - `Gepetto.EC.file_service.**` must NOT import `RuntimeLifecycleStore`
 
+**Opening a store (BL-168 D3/X2).** `RegistryStore(db_path=None, *,
+create=False)` refuses before any SQLite connection, with a
+`RegistryOpenRefused` (`RuntimeError`) carrying `.code`:
+
+| Code | Class | When |
+|------|-------|------|
+| `NOT_PRODUCTION_ROOT` | `ProductiveRegistryRefused` | the DB lies under a productive-state-root marker (`state_root.productive_marker`, via any spelling incl. instance config, explicit path, junction alias) and the code is not `is_production_root()`; `create=True` does not lift it |
+| `REGISTRY_MISSING` | `RegistryMissingError` | the DB does not exist — default or explicit path, production or dev. The ordinary open is SQLite `mode=rw`, so no race creates a file (F162-44 closed) |
+
+`create=True` is the explicit provisioning intent (directory + empty DB). No
+production path passes it: `persistence migrate up`, recovery restore, `seed`
+and `adopt` create or fill the DB through the persistence runner, and the
+recovery seed fallback opens the store only after the runner migrated it.
+Tests create through `test_support.apply_registry_migrations` or `create=True`.
+
 `store.RAW_WRITE_METHODS` is the machine-checkable list of raw writers
 (`add_instance`, `update_instance`, `delete_instance`, `update_status`,
 `reconcile_dead_runtime_to_off`, `reconcile_alive_runtime_to_running`,

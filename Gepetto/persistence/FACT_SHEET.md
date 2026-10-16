@@ -72,6 +72,16 @@ deliberately narrow:
     that write into the source tree: `None` only for a provable development
     checkout (a `.git` at or above the root **and** no `release.json`).
     `export-baseline` refuses everywhere else with `NOT_DEV_CHECKOUT`.
+  - `productive_marker(path)` classifies a store path as productive state
+    (BL-168 Y1): it walks the ancestors of the path's junction-resolved and
+    absolute spellings for `gepetto-productive-state-root.json` (valid content,
+    a closed object: `{"kind": "gepetto.productive-state-root",
+    "schema_version": 1}`). An unreadable or malformed marker still marks its
+    root (fail closed); a missing marker is no proof of a non-productive root.
+    Classification only, no cache, grants no release authority. The operator
+    places it at the productive state root; no code creates one.
+    `RegistryStore` refuses a marked registry to code that is not
+    `is_production_root()` (`EC/registry` FACT_SHEET).
 - `db_registry.py` owns repository-relative migration, seed, classification and
   baseline locations for the four registered database roles; every `db_path`
   comes from `state_root`. `expected_version()` derives its value from the
