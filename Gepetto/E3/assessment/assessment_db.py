@@ -50,6 +50,14 @@ from Gepetto.persistence.snapshot import SnapshotError, snapshot_database
 
 from .contracts import AssessmentSubject, ContractError, canonical_json
 from .provenance_snapshot import CALIBRATION_OVERRIDE, InstrumentSnapshot, run_markers  # noqa: F401 (re-export)
+# BL-168 AP-4: the productive source-origin check, for the CLI and the handoff.
+from .provenance_snapshot import (  # noqa: F401 (re-export)
+    SourceOriginError,
+    SourceRefusal,
+    bound_child_argv,
+    require_release_source,
+    unbound_child,
+)
 from .records import AdoptionRuling
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"

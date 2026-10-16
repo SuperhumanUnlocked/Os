@@ -8,7 +8,12 @@ from Gepetto.E3.assessment import method_v2_runner as runner
 from Gepetto.E3.assessment import method_v2_summary as summary
 from Gepetto.E3.assessment import subject_probe
 from Gepetto.E3.assessment.contracts import AssessmentResult, ContractError
-from Gepetto.E3.assessment.execution import AssessmentExecutionError, AssessmentExecutionTarget, ExecutionDeadline
+from Gepetto.E3.assessment.execution import (
+    AssessmentExecutionError,
+    AssessmentExecutionTarget,
+    ExecutionDeadline,
+    UnboundWorkerError,
+)
 from Gepetto.E3.assessment.method_v2_screen import SELECTIONS
 from Gepetto.E3.assessment.tests.test_metrics import result as metrics_result, subject, task as metrics_task
 
@@ -958,3 +963,47 @@ def test_a_url_with_userinfo_is_refused_before_anything_is_written(tmp_path, end
         runner.run_method_v2(subject=ready(), endpoint=endpoint, evidence_scope=tmp_path / "scope",
                              assessment_intent="NEW", engine=Engine(clock), clock=clock, device_agent=agent)
     assert not (tmp_path / "scope").exists()
+
+
+# --- BL-168 AP-4: the spawned worker runs its parent's code -----------------------------------
+
+def test_the_worker_checks_it_runs_the_parents_code_before_any_engine(tmp_path):
+    """The payload names the parent's root; a worker whose modules lie elsewhere refuses
+    first, a bound one goes on (and here fails later, on the empty payload)."""
+    from multiprocessing import Pipe
+
+    from Gepetto.E3.assessment import execution
+    empty = {"task": {}, "subject": {}, "target": {}, "evidence_dir": "", "expires_at": 0}
+    sent = {}
+    for root in (execution._SOURCE_ROOT, tmp_path):
+        reader, writer = Pipe(duplex=False)
+        execution._method_worker(writer, empty | {"source_root": str(root)})
+        sent[root] = reader.recv()
+    assert sent[execution._SOURCE_ROOT]["error"] == "ContractError"
+    assert sent[tmp_path]["error"] == "UnboundWorkerError"
+    assert sent[tmp_path]["message"].startswith("UNBOUND_CHILD: worker modules outside ")
+
+
+def test_an_unbound_spawned_worker_is_refused_never_a_result(tmp_path, monkeypatch):
+    """A real spawn: the parent's root crosses the wall and the refusal comes back typed."""
+    from Gepetto.E3.assessment import execution
+    monkeypatch.setattr(execution, "_SOURCE_ROOT", tmp_path)
+    with pytest.raises(UnboundWorkerError, match="UNBOUND_CHILD"):
+        execution.MethodExecutionEngine().execute(subject=subject(), task=runner.cost_probe_task(),
+            target=execution.AssessmentExecutionTarget("http://unused"), evidence_dir=tmp_path,
+            deadline=ExecutionDeadline(time.monotonic() + 60))
+
+
+def test_an_unbound_worker_stops_the_run_before_any_summary(tmp_path):
+    """Not a row outcome: the run raises, so `qualify` publishes nothing (exit 3)."""
+    class Unbound(Engine):
+        def execute(self, **kwargs):
+            if kwargs["task"].task_id != "method-v2-cost-probe":
+                raise UnboundWorkerError("UNBOUND_CHILD: test")
+            return super().execute(**kwargs)
+
+    clock = Clock()
+    with pytest.raises(UnboundWorkerError):
+        runner.run_method_v2(subject=ready(), endpoint="http://endpoint/v1", evidence_scope=tmp_path,
+                             assessment_intent="NEW", runner_mode="NORMAL", engine=Unbound(clock), clock=clock)
+    assert not list(tmp_path.rglob(summary.SUMMARY_NAME))

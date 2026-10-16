@@ -38,19 +38,39 @@ BL-158 WO-1-D2, F158-08): what one local probe at run start found -- the
 interpreter, its Python and its Inspect version -- in the Subject facts'
 shapes. Snapshots without a run (and runs before WO-1-D2) have no
 `oracle_runtime` key.
+
+The repository revision of a materialized release is its `release.json`
+commit, never git (BL-168 OD8): a release root has no worktree, so its
+`worktree` fact is UNKNOWN rather than an inferred "clean".
+
+**Productive source origin (BL-168 AP-4).** `require_release_source` is the
+check every productive Assessment entry passes before its first write: the
+executing code is the active release, every loaded package module lies inside
+it, and the environment conforms to the release's own assessment lock. Its
+release, marker and lock readings are deliberately local -- this package may
+not import the persistence layer for them -- and the persistence `state_root`
+stays the only authority on what a release or a productive state root IS;
+`tests/test_assessment_db.py` pins both readings to it.
 """
 from __future__ import annotations
 
 import hashlib
 import importlib.metadata as importlib_metadata
 import json
+import os
 import platform
+import re
 import sqlite3
 import subprocess
+import sys
+import sysconfig
+import tomllib
 from dataclasses import dataclass
+from datetime import datetime
+from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 from .contracts import ContractError, canonical_json
 
@@ -133,6 +153,17 @@ def _git(repository_root: Path, *args: str) -> str | None:
 
 
 def _repository(repository_root: Path) -> dict[str, Any]:
+    if _manifest_present(repository_root):
+        # OD8: a release names its commit in its manifest; git is never asked
+        # (it would walk up to whatever repository encloses the release).
+        manifest, problem = _release_manifest(repository_root)
+        if problem is None and _inside_vcs_tree(repository_root):
+            problem = "a release manifest inside a VCS tree is ambiguous"
+        if problem is not None:
+            return {"revision": unknown(f"release manifest: {problem}"),
+                    "worktree": unknown(f"release manifest: {problem}")}
+        return {"revision": observed(manifest["commit"], source="release.json commit"),
+                "worktree": unknown("materialized release: no worktree")}
     head = _git(repository_root, "rev-parse", "--verify", "HEAD")
     if head is None:
         return {"revision": unknown("no git revision readable"),
@@ -352,3 +383,437 @@ def capture_instrument_snapshot(
     if oracle_runtime is not None:
         payload["oracle_runtime"] = oracle_runtime_fact(oracle_runtime)
     return InstrumentSnapshot.from_payload(payload)
+
+
+# ==========================================================================
+# Productive source origin (BL-168 AP-4: D4, OD3, OD8)
+# ==========================================================================
+
+#: Manifest v1 as the materializer writes it beside a release's code. Read
+#: locally with the same closed key set and value rules as the persistence
+#: reading, so a manifest is v1 here exactly when it is v1 there (pinned).
+RELEASE_MANIFEST_NAME = "release.json"
+_RELEASE_KEYS = frozenset({
+    "schema_version", "tag", "commit", "source_digest", "tree_digest", "lock_digest", "python",
+    "uv_version", "materializer_version", "caddy", "venv_digest", "rehearsal", "materialized_at",
+})
+_RELEASE_TEXT_KEYS = ("tag", "commit", "python", "uv_version", "materializer_version")
+_RELEASE_DIGEST_KEYS = ("source_digest", "tree_digest", "lock_digest", "venv_digest")
+_SHA256 = re.compile(r"sha256:[0-9a-f]{64}")
+_HEX64 = re.compile(r"[0-9a-f]{64}")
+_COMMIT = re.compile(r"[0-9a-f]{40}")
+#: A ProdRoot runs the release its `current` junction names (D1).
+_CURRENT_LINK_NAME = "current"
+#: The operator's classification of a productive state root; presence alone
+#: counts, so an unreadable or malformed marker still marks (fail closed).
+PRODUCTIVE_MARKER_NAME = "gepetto-productive-state-root.json"
+#: The assessment world inside a release root: its lock binds, its pin names the Python.
+_RELEASE_WORLD = Path("Gepetto", "E3", "assessment")
+#: The top-level package whose modules must all come from the release.
+_PACKAGE = __name__.split(".")[0]
+#: Exit status of a bound child whose package would not run from its release.
+UNBOUND_CHILD_EXIT = 97
+
+
+class SourceRefusal(StrEnum):
+    """Why a productive entry refused before its first write (typed, on stderr)."""
+
+    NOT_A_RELEASE = "NOT_A_RELEASE"
+    INVALID_RELEASE = "INVALID_RELEASE"
+    INACTIVE_RELEASE = "INACTIVE_RELEASE"
+    TARGET_IN_RELEASE = "TARGET_IN_RELEASE"
+    UNSAFE_INTERPRETER = "UNSAFE_INTERPRETER"
+    FOREIGN_MODULE = "FOREIGN_MODULE"
+    LOCK_UNREADABLE = "LOCK_UNREADABLE"
+    LOCK_MISMATCH = "LOCK_MISMATCH"
+    INSTALLED_DRIFT = "INSTALLED_DRIFT"
+    UNBOUND_CHILD = "UNBOUND_CHILD"
+
+
+class SourceOriginError(RuntimeError):
+    """A productive entry cannot prove it runs the target release. Nothing was written."""
+
+    def __init__(self, kind: SourceRefusal, detail: str) -> None:
+        self.kind = kind
+        self.detail = detail
+        super().__init__(f"{kind.value}: {detail}")
+
+
+@dataclass(frozen=True, slots=True)
+class ReleaseSource:
+    """The proven release a productive entry runs: its resolved root and identity."""
+
+    root: Path
+    tag: str
+    commit: str
+
+
+def _manifest_present(root: Path) -> bool:
+    try:
+        os.lstat(Path(root) / RELEASE_MANIFEST_NAME)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True  # something is there that cannot be inspected: not a checkout
+    return True
+
+
+def _manifest_problem(data: Any) -> str | None:
+    if not isinstance(data, dict) or set(data) != _RELEASE_KEYS:
+        return "not manifest v1 (closed key set)"
+    if type(data["schema_version"]) is not int or data["schema_version"] != 1:
+        return f"schema_version {data['schema_version']!r}, expected 1"
+    for key in _RELEASE_TEXT_KEYS:
+        if not isinstance(data[key], str) or not data[key].strip():
+            return f"{key} must be a non-empty string"
+    if not _COMMIT.fullmatch(data["commit"]):
+        return "commit must be 40 lowercase hex (the full commit sha)"
+    for key in _RELEASE_DIGEST_KEYS:
+        if not isinstance(data[key], str) or not _SHA256.fullmatch(data[key]):
+            return f"{key} must match sha256:<64 lowercase hex>"
+    if type(data["rehearsal"]) is not bool:
+        return "rehearsal must be a boolean"
+    caddy = data["caddy"]
+    if (not isinstance(caddy, dict) or set(caddy) != {"version", "sha256"}
+            or not isinstance(caddy["version"], str) or not caddy["version"].strip()
+            or not isinstance(caddy["sha256"], str) or not _HEX64.fullmatch(caddy["sha256"])):
+        return "caddy must be {version: non-empty string, sha256: 64 lowercase hex}"
+    stamp = data["materialized_at"]
+    try:
+        if not isinstance(stamp, str) or not stamp.strip():
+            raise ValueError(stamp)
+        datetime.fromisoformat(stamp)
+    except ValueError:
+        return "materialized_at must be an ISO-8601 string"
+    return None
+
+
+def _release_manifest(root: Path) -> tuple[dict[str, Any] | None, str | None]:
+    """`(manifest, None)` for a valid manifest v1 beside `root`, else `(None, problem)`."""
+    try:
+        data = json.loads((Path(root) / RELEASE_MANIFEST_NAME).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as error:
+        return None, f"unreadable ({type(error).__name__})"
+    problem = _manifest_problem(data)
+    return (None, problem) if problem is not None else (data, None)
+
+
+def _inside_vcs_tree(root: Path) -> bool:
+    return any((directory / ".git").exists() for directory in (root, *root.parents))
+
+
+def _is_active_release(root: Path) -> bool:
+    """`<root>/../../current` resolves to `root` (already resolved); fail closed."""
+    try:
+        current = (root.parent.parent / _CURRENT_LINK_NAME).resolve(strict=True)
+    except (OSError, RuntimeError):
+        return False
+    return current == root
+
+
+def _within(path: str | Path, root: Path) -> bool:
+    try:
+        return Path(os.path.abspath(path)).resolve().is_relative_to(root)
+    except (OSError, RuntimeError):
+        return False
+
+
+def under_productive_marker(path: str | Path) -> bool:
+    """Is `path` (a store file or a directory; it need not exist) on a marked productive state root?
+
+    The walk covers `path` itself and its ancestors, on the canonical,
+    junction-resolved spelling and on the absolute one. A path that cannot be
+    resolved, or a marker entry that cannot be inspected, counts as marked.
+    """
+    given = Path(os.path.abspath(path))
+    try:
+        canonical = given.resolve()
+    except (OSError, RuntimeError):
+        return True
+    for spelling in (canonical, given):
+        for directory in (spelling, *spelling.parents):
+            try:
+                os.lstat(directory / PRODUCTIVE_MARKER_NAME)
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            except OSError:
+                return True
+            return True
+    return False
+
+
+def _module_locations(module: Any) -> list[str]:
+    origin = getattr(module, "__file__", None)
+    return ([origin] if origin else []) + [str(entry) for entry in (getattr(module, "__path__", None) or ())]
+
+
+def foreign_modules(root: str | Path, modules: Mapping[str, Any] | None = None) -> list[str]:
+    """`name: location` of every loaded package module (and package path entry) outside `root`.
+
+    A package's path entries count too: every later import of a submodule
+    resolves through them, so they decide where code loaded after the check
+    comes from. A module with no location at all is foreign (fail closed).
+    """
+    root = Path(root).resolve()
+    foreign = []
+    for name, module in sorted((sys.modules if modules is None else modules).items()):
+        if module is None or (name != _PACKAGE and not name.startswith(_PACKAGE + ".")):
+            continue
+        locations = _module_locations(module)
+        outside = [location for location in locations if not _within(location, root)]
+        if not locations or outside:
+            foreign.append(f"{name}: {outside[0] if outside else 'no file location'}")
+    return foreign
+
+
+def _normalized_name(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+#: The one marker form this lock uses: `<variable> ==|!= '<literal>'` terms
+#: joined by `and` / `or`. Any other form is refused, never guessed.
+_MARKER_TERM = re.compile(r"\s*([a-z_]+)\s*(==|!=)\s*'([^']*)'\s*")
+
+
+def marker_environment() -> dict[str, str]:
+    """The string-valued PEP 508 marker variables of this interpreter."""
+    return {
+        "implementation_name": sys.implementation.name,
+        "os_name": os.name,
+        "platform_machine": platform.machine(),
+        "platform_python_implementation": platform.python_implementation(),
+        "platform_system": platform.system(),
+        "sys_platform": sys.platform,
+    }
+
+
+def _marker_holds(marker: str, environment: Mapping[str, str]) -> bool:
+    def term(text: str) -> bool:
+        match = _MARKER_TERM.fullmatch(text)
+        if match is None or match.group(1) not in environment:
+            raise SourceOriginError(SourceRefusal.LOCK_UNREADABLE, f"unsupported lock marker {marker!r}")
+        name, operator, value = match.groups()
+        return (environment[name] == value) == (operator == "==")
+
+    # Every term is evaluated (lists, not generators): an unsupported term must refuse
+    # even where a short circuit would never reach it.
+    return any([all([term(part) for part in clause.split(" and ")]) for clause in marker.split(" or ")])
+
+
+def lock_projection(lock_text: str, *, groups: Iterable[str] = ("dev",),
+                    environment: Mapping[str, str] | None = None) -> dict[str, str]:
+    """What `uv sync --locked` installs from this lock on this interpreter: `{name: version}`.
+
+    Walks the locked resolution from the virtual project root through its
+    dependencies, the named dependency groups and the requested extras,
+    applying each edge's marker. Refuses (LOCK_UNREADABLE) anything it cannot
+    read exactly: no TOML, no single root, an edge naming several locked
+    packages, a marker outside `_MARKER_TERM`, two versions of one package.
+    """
+    environment = marker_environment() if environment is None else environment
+    try:
+        lock = tomllib.loads(lock_text)
+        entries = lock["package"]
+        packages: dict[str, list[Mapping[str, Any]]] = {}
+        for entry in entries:
+            packages.setdefault(entry["name"], []).append(entry)
+        roots = [entry for entry in entries if entry.get("source") == {"virtual": "."}]
+        if len(roots) != 1:
+            raise ValueError(f"{len(roots)} virtual project roots")
+        pending: list[tuple[Mapping[str, Any], tuple[str, ...]]] = []
+
+        def follow(dependencies) -> None:
+            for dependency in dependencies or ():
+                if "marker" in dependency and not _marker_holds(dependency["marker"], environment):
+                    continue
+                candidates = [entry for entry in packages.get(dependency["name"], ())
+                              if all(entry.get(key) == dependency[key] for key in ("version", "source")
+                                     if key in dependency)]
+                if len(candidates) != 1:
+                    raise ValueError(f"{dependency['name']!r} names {len(candidates)} locked packages")
+                pending.append((candidates[0], tuple(dependency.get("extra", ()))))
+
+        follow(roots[0].get("dependencies"))
+        locked_groups = roots[0].get("dev-dependencies", {})
+        for group in groups:
+            if group not in locked_groups:
+                raise ValueError(f"dependency group {group!r} is not locked")
+            follow(locked_groups[group])
+        expected: dict[str, str] = {}
+        seen: set[tuple[str, str, tuple[str, ...]]] = set()
+        while pending:
+            entry, extras = pending.pop()
+            key = (entry["name"], entry["version"], extras)
+            if key in seen:
+                continue
+            seen.add(key)
+            name = _normalized_name(entry["name"])
+            if expected.get(name, entry["version"]) != entry["version"]:
+                raise ValueError(f"{name} locked at {expected[name]} and {entry['version']}")
+            expected[name] = entry["version"]
+            follow(entry.get("dependencies"))
+            for extra in extras:
+                follow(entry.get("optional-dependencies", {}).get(extra))
+    except SourceOriginError:
+        raise
+    except (tomllib.TOMLDecodeError, KeyError, TypeError, AttributeError, ValueError) as error:
+        raise SourceOriginError(SourceRefusal.LOCK_UNREADABLE, f"lock not readable exactly: {error}") from error
+    return expected
+
+
+def installed_distributions(prefix: str | Path) -> dict[str, str]:
+    """`{name: version}` of the distributions installed in the environment at `prefix`.
+
+    Read from the environment's own `*.dist-info` metadata: no installer, no
+    sync, nothing that could reconcile the environment while measuring it. A
+    name installed twice is recorded as both versions, so it can never match.
+    """
+    paths = sysconfig.get_paths(vars={"base": str(prefix), "platbase": str(prefix)})
+    found: dict[str, str] = {}
+    for distribution in importlib_metadata.distributions(path=sorted({paths["purelib"], paths["platlib"]})):
+        name = distribution.metadata["Name"]
+        if not name:
+            continue
+        key = _normalized_name(name)
+        found[key] = distribution.version if key not in found else f"{found[key]} and {distribution.version}"
+    return found
+
+
+def _default_groups(pyproject: Path) -> tuple[str, ...]:
+    """The dependency groups `uv sync` installs by default: `tool.uv.default-groups`, else `dev`."""
+    try:
+        document = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        raise SourceOriginError(SourceRefusal.LOCK_UNREADABLE, f"{pyproject} unreadable: {error}") from error
+    declared = tuple(document.get("dependency-groups", {}))
+    default = document.get("tool", {}).get("uv", {}).get("default-groups", ["dev"])
+    return declared if default == "all" else tuple(group for group in default if group in declared)
+
+
+def _lock_bytes(path: Path, *, kind: SourceRefusal) -> bytes:
+    try:
+        return path.read_bytes().replace(b"\r\n", b"\n")
+    except OSError as error:
+        raise SourceOriginError(kind, f"{path} unreadable ({type(error).__name__})") from error
+
+
+def require_release_source(
+    targets: Iterable[str | Path | None],
+    *,
+    code_root: str | Path = _REPOSITORY_ROOT,
+    modules: Mapping[str, Any] | None = None,
+    prefix: str | Path | None = None,
+) -> ReleaseSource | None:
+    """Prove a productive entry runs the target release, before its first write.
+
+    `targets` are every path the entry may open or write. None of them on a
+    productive state root (`under_productive_marker`) -> `None`: a development
+    run, unchanged. Otherwise, in this order, each failure a `SourceOriginError`:
+
+    1. `code_root` (default: the code running this) carries a valid,
+       non-rehearsal manifest v1, has no `.git` at or above it, and is the
+       active release (`<root>/../../current` resolves to it);
+    2. no target lies inside that release;
+    3. the interpreter writes no bytecode (`PYTHONDONTWRITEBYTECODE=1`) and is
+       a virtual environment;
+    4. every loaded package module lies inside the release (`foreign_modules`);
+    5. the release's assessment `uv.lock` binds: the environment's own lock
+       (beside its venv) has the same content, line endings normalized;
+    6. the Python matches the release's `.python-version`;
+    7. the installed distributions equal the lock's projection for this
+       interpreter (`lock_projection` vs `installed_distributions`).
+
+    `code_root`, `modules` and `prefix` are test seams; production passes
+    nothing. Reads only; never syncs or installs.
+    """
+    targets = [Path(target) for target in targets if target is not None]
+    if not any(under_productive_marker(target) for target in targets):
+        return None
+    root = Path(code_root).resolve()
+    if not _manifest_present(root):
+        raise SourceOriginError(SourceRefusal.NOT_A_RELEASE,
+                                f"{root} carries no {RELEASE_MANIFEST_NAME}: only the active release writes a "
+                                "productive state root")
+    manifest, problem = _release_manifest(root)
+    if problem is None and manifest["rehearsal"]:
+        problem = "a rehearsal release"
+    if problem is None and _inside_vcs_tree(root):
+        problem = "a .git entry at or above the release root"
+    if problem is not None:
+        raise SourceOriginError(SourceRefusal.INVALID_RELEASE, f"{root}: {problem}")
+    if not _is_active_release(root):
+        raise SourceOriginError(SourceRefusal.INACTIVE_RELEASE,
+                                f"{root} is not the release {root.parent.parent / _CURRENT_LINK_NAME} names")
+    inside = [str(target) for target in targets if _within(target, root)]
+    if inside:
+        raise SourceOriginError(SourceRefusal.TARGET_IN_RELEASE, f"never written inside the release: {inside}")
+    environment = Path(sys.prefix if prefix is None else prefix)
+    if not sys.dont_write_bytecode:
+        raise SourceOriginError(SourceRefusal.UNSAFE_INTERPRETER,
+                                "bytecode writes are on: set PYTHONDONTWRITEBYTECODE=1")
+    if not (environment / "pyvenv.cfg").is_file():
+        raise SourceOriginError(SourceRefusal.UNSAFE_INTERPRETER, f"{environment} is not a virtual environment")
+    foreign = foreign_modules(root, modules)
+    if foreign:
+        raise SourceOriginError(SourceRefusal.FOREIGN_MODULE,
+                                f"{len(foreign)} loaded module(s) outside {root}: {foreign[:5]}")
+    world = root / _RELEASE_WORLD
+    binding = _lock_bytes(world / "uv.lock", kind=SourceRefusal.LOCK_UNREADABLE)
+    own = environment.parent / "uv.lock"
+    if _lock_bytes(own, kind=SourceRefusal.LOCK_MISMATCH) != binding:
+        raise SourceOriginError(SourceRefusal.LOCK_MISMATCH,
+                                f"{own} differs from {world / 'uv.lock'}: the release lock binds")
+    try:
+        pin = (world / ".python-version").read_text(encoding="utf-8").strip()
+    except OSError as error:
+        raise SourceOriginError(SourceRefusal.LOCK_UNREADABLE,
+                                f"{world / '.python-version'} unreadable ({type(error).__name__})") from error
+    running = platform.python_version()
+    if not pin or running.split(".")[:len(pin.split("."))] != pin.split("."):
+        raise SourceOriginError(SourceRefusal.UNSAFE_INTERPRETER,
+                                f"Python {running} does not match the release pin {pin!r}")
+    expected = lock_projection(binding.decode("utf-8"), groups=_default_groups(world / "pyproject.toml"))
+    installed = installed_distributions(environment)
+    drift = [f"{name}: locked {expected.get(name, '-')}, installed {installed.get(name, '-')}"
+             for name in sorted(set(expected) | set(installed)) if expected.get(name) != installed.get(name)]
+    if drift:
+        raise SourceOriginError(SourceRefusal.INSTALLED_DRIFT,
+                                f"{len(drift)} distribution(s) differ from the release lock: {drift[:5]}")
+    return ReleaseSource(root=root, tag=manifest["tag"], commit=manifest["commit"])
+
+
+#: The bound child (MUST 2). `-I` ignores every PYTHON* variable, the user
+#: site and the working directory, so the import path is the release root
+#: (argv[1]) followed by the interpreter's own environment; `-B` writes no
+#: bytecode; `-X utf8` replaces the ignored PYTHONIOENCODING. The child
+#: refuses before the target module runs if the package would come from
+#: anywhere else; everything it imports later resolves through that package.
+_BOUND_CHILD = "\n".join((
+    "import importlib, pathlib, runpy, sys",
+    "root = pathlib.Path(sys.argv.pop(1)).resolve()",
+    "module = sys.argv.pop(1)",
+    "sys.path.insert(0, str(root))",
+    "try:",
+    "    package = importlib.import_module(module.split('.')[0])",
+    "    origins = [pathlib.Path(package.__file__), *map(pathlib.Path, package.__path__)]",
+    "    bound = all(origin.resolve().is_relative_to(root) for origin in origins)",
+    "    seen = origins",
+    "except Exception as error:",
+    "    bound, seen = False, error",
+    "if not bound:",
+    "    sys.stderr.write(f'UNBOUND_CHILD: {module} would not run from {root} ({seen})\\n')",
+    f"    raise SystemExit({UNBOUND_CHILD_EXIT})",
+    "runpy.run_module(module, run_name='__main__', alter_sys=True)",
+))
+
+
+def bound_child_argv(python: str, root: str | Path, module: str, *arguments: str) -> list[str]:
+    """`python -m module arguments...`, bound to the release at `root` (run it from a neutral cwd)."""
+    return [python, "-I", "-B", "-X", "utf8", "-c", _BOUND_CHILD, str(root), module, *arguments]
+
+
+def unbound_child(returncode: int, stderr: str | None) -> SourceOriginError | None:
+    """The typed refusal a bound child reported, or None."""
+    if returncode == UNBOUND_CHILD_EXIT and (stderr or "").startswith("UNBOUND_CHILD:"):
+        return SourceOriginError(SourceRefusal.UNBOUND_CHILD, stderr.strip())
+    return None

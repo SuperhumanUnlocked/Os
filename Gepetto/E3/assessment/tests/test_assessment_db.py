@@ -6,9 +6,13 @@ canonical store was not touched while the module ran.
 import ast
 import inspect
 import json
+import os
 import socket
 import sqlite3
+import sys
+import sysconfig
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -768,3 +772,429 @@ def test_migration_7_only_adds_the_benchmark_ruling_tables(tmp_path, monkeypatch
     assert {name: sql for name, sql in after.items() if name in schema} == schema, "no existing object changes"
     assert set(after) - set(schema) == {"benchmark_rulings", "benchmark_handoffs", "benchmark_handoffs_by_profile"}
     assert db.status(path).ok
+
+
+# --- BL-168 AP-4: productive source origin (provenance_snapshot.require_release_source) ----------
+#
+# Every layout is a scratch ProdRoot under tmp_path: `releases/<id>` with a manifest v1 and
+# copies of this world's lock, pyproject and Python pin, `current` a real NTFS junction. The
+# environment is this world's own venv (its lock beside it), or a fake venv whose dist-info
+# set is built from the projection. Nothing here reads or writes a productive root.
+
+_RELEASE_COMMIT = "4942fdf6" + "0" * 32
+_RELEASE_KINDS = {provenance.SourceRefusal.NOT_A_RELEASE, provenance.SourceRefusal.INVALID_RELEASE,
+                  provenance.SourceRefusal.INACTIVE_RELEASE}
+
+
+def _release_doc(**overrides) -> dict:
+    """A structurally valid manifest v1, not a rehearsal (the persistence tests' shape)."""
+    return {"schema_version": 1, "tag": "v1.0.1", "commit": _RELEASE_COMMIT, "source_digest": "sha256:" + "a" * 64,
+            "tree_digest": "sha256:" + "b" * 64, "lock_digest": "sha256:" + "c" * 64, "python": "3.14.7",
+            "uv_version": "0.12.23", "materializer_version": "1", "caddy": {"version": "2.8.4", "sha256": "d" * 64},
+            "venv_digest": "sha256:" + "e" * 64, "rehearsal": False, "materialized_at": "2026-10-16T00:00:00Z"} | overrides
+
+
+def _junction(link: Path, target: Path) -> None:
+    import _winapi
+
+    _winapi.CreateJunction(str(target), str(link))
+
+
+def _release(prod: Path, *, release_id: str = "r1", doc=None, lock: bytes | None = None, pin: str | None = None,
+             active: bool = True) -> Path:
+    root = prod / "releases" / release_id
+    world = root / "Gepetto" / "E3" / "assessment"
+    world.mkdir(parents=True)
+    assert not provenance._inside_vcs_tree(root.resolve()), f"basetemp under a VCS tree: {root}"
+    (root / "release.json").write_text(json.dumps(_release_doc() if doc is None else doc), encoding="utf-8")
+    (world / "uv.lock").write_bytes((PACKAGE / "uv.lock").read_bytes() if lock is None else lock)
+    (world / "pyproject.toml").write_bytes((PACKAGE / "pyproject.toml").read_bytes())
+    (world / ".python-version").write_text(pin or (PACKAGE / ".python-version").read_text(encoding="utf-8"),
+                                           encoding="utf-8")
+    if active:
+        _junction(prod / "current", root)
+    return root
+
+
+def _modules_inside(root: Path) -> dict:
+    """What a release run has loaded: the package and a module, all from `root`."""
+    package = root / "Gepetto"
+    return {"Gepetto": SimpleNamespace(__file__=str(package / "__init__.py"), __path__=[str(package)]),
+            "Gepetto.E3.assessment.provenance_snapshot": SimpleNamespace(
+                __file__=str(package / "E3" / "assessment" / "provenance_snapshot.py"))}
+
+
+@pytest.fixture
+def marked(tmp_path):
+    """A scratch productive state root, marked as the operator marks one."""
+    state = tmp_path / "state"
+    (state / "assessment").mkdir(parents=True)
+    (state / provenance.PRODUCTIVE_MARKER_NAME).write_text(
+        json.dumps({"kind": "gepetto.productive-state-root", "schema_version": 1}), encoding="utf-8")
+    return state
+
+
+@pytest.fixture
+def no_bytecode(monkeypatch):
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)
+
+
+def _prove(code_root, marked, *, targets=(), **seams):
+    return provenance.require_release_source(
+        [marked / "assessment" / "assessment.db", *targets], code_root=code_root,
+        modules=seams.pop("modules", _modules_inside(Path(code_root).resolve())), **seams)
+
+
+def _fake_venv(base: Path, installed: dict, *, lock: bytes) -> Path:
+    """A venv-shaped prefix: `pyvenv.cfg`, one dist-info per entry, its lock beside it."""
+    prefix = base / ".venv"
+    prefix.mkdir(parents=True)
+    (prefix / "pyvenv.cfg").write_text("home = x\n", encoding="utf-8")
+    (base / "uv.lock").write_bytes(lock)
+    site = Path(sysconfig.get_paths(vars={"base": str(prefix), "platbase": str(prefix)})["purelib"])
+    for name, version in installed.items():
+        info = site / f"{name.replace('-', '_')}-{version}.dist-info"
+        info.mkdir(parents=True)
+        (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n", encoding="utf-8")
+    return prefix
+
+
+def _projection() -> dict:
+    groups = provenance._default_groups(PACKAGE / "pyproject.toml")
+    return provenance.lock_projection((PACKAGE / "uv.lock").read_text(encoding="utf-8"), groups=groups)
+
+
+def test_a_development_run_needs_no_release_and_is_unchanged(tmp_path):
+    """No target on a marked root: nothing is checked, whatever runs it."""
+    assert provenance.require_release_source([tmp_path / "a.db", None, tmp_path / "scope"],
+                                             code_root=tmp_path / "no-release") is None
+
+
+def test_the_active_release_in_a_conforming_environment_is_proven(tmp_path, marked, no_bytecode):
+    root = _release(tmp_path / "prod")
+    source = _prove(root, marked)
+    assert source == provenance.ReleaseSource(root=root.resolve(), tag="v1.0.1", commit=_RELEASE_COMMIT)
+    # D4: PYTHONPATH=<ProdRoot>\current spells the same release through the junction.
+    assert _prove(tmp_path / "prod" / "current", marked) == source
+
+
+def test_the_release_lock_binds_by_content_not_line_endings(tmp_path, marked, no_bytecode):
+    crlf = (PACKAGE / "uv.lock").read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    assert _prove(_release(tmp_path / "prod", lock=crlf), marked) is not None
+
+
+def _without_manifest(tmp_path, root, marked, monkeypatch):
+    (root / "release.json").unlink()
+
+
+def _write_doc(**overrides):
+    def perturb(tmp_path, root, marked, monkeypatch):
+        (root / "release.json").write_text(json.dumps(_release_doc(**overrides)), encoding="utf-8")
+    return perturb
+
+
+def _with_git(tmp_path, root, marked, monkeypatch):
+    (root / ".git").mkdir()
+
+
+def _current_elsewhere(tmp_path, root, marked, monkeypatch):
+    other = _release(tmp_path / "prod", release_id="r2", active=False)
+    os.rmdir(tmp_path / "prod" / "current")
+    _junction(tmp_path / "prod" / "current", other)
+
+
+def _current_missing(tmp_path, root, marked, monkeypatch):
+    os.rmdir(tmp_path / "prod" / "current")
+
+
+def _target_inside(tmp_path, root, marked, monkeypatch):
+    return {"targets": (root / "var" / "assessment.db",)}
+
+
+def _bytecode_on(tmp_path, root, marked, monkeypatch):
+    monkeypatch.setattr(sys, "dont_write_bytecode", False)
+
+
+def _plain_prefix(tmp_path, root, marked, monkeypatch):
+    (tmp_path / "plain").mkdir()
+    return {"prefix": tmp_path / "plain"}
+
+
+def _with_module(name, **attributes):
+    def perturb(tmp_path, root, marked, monkeypatch):
+        return {"modules": _modules_inside(root.resolve()) | {name: SimpleNamespace(**attributes)}}
+    return perturb
+
+
+def _package_path_outside(tmp_path, root, marked, monkeypatch):
+    modules = _modules_inside(root.resolve())
+    modules["Gepetto"].__path__.append(str(PACKAGE.parents[1]))
+    return {"modules": modules}
+
+
+def _release_lock_missing(tmp_path, root, marked, monkeypatch):
+    (root / "Gepetto" / "E3" / "assessment" / "uv.lock").unlink()
+
+
+def _release_lock_differs(tmp_path, root, marked, monkeypatch):
+    lock = root / "Gepetto" / "E3" / "assessment" / "uv.lock"
+    lock.write_bytes(lock.read_bytes() + b"\n# moved\n")
+
+
+def _python_pin(tmp_path, root, marked, monkeypatch):
+    (root / "Gepetto" / "E3" / "assessment" / ".python-version").write_text("3.13\n", encoding="utf-8")
+
+
+def _installed(change):
+    def perturb(tmp_path, root, marked, monkeypatch):
+        installed = change(dict(_projection()))
+        return {"prefix": _fake_venv(tmp_path / "world", installed, lock=(PACKAGE / "uv.lock").read_bytes())}
+    return perturb
+
+
+_REFUSALS = [
+    ("no-manifest", _without_manifest, "NOT_A_RELEASE"),
+    ("manifest-v2", _write_doc(schema_version=2), "INVALID_RELEASE"),
+    ("rehearsal", _write_doc(rehearsal=True), "INVALID_RELEASE"),
+    ("vcs", _with_git, "INVALID_RELEASE"),
+    ("current-elsewhere", _current_elsewhere, "INACTIVE_RELEASE"),
+    ("current-missing", _current_missing, "INACTIVE_RELEASE"),
+    ("target-inside", _target_inside, "TARGET_IN_RELEASE"),
+    ("bytecode-on", _bytecode_on, "UNSAFE_INTERPRETER"),
+    ("not-a-venv", _plain_prefix, "UNSAFE_INTERPRETER"),
+    ("foreign-module", _with_module("Gepetto.foreign", __file__=str(PACKAGE / "contracts.py")), "FOREIGN_MODULE"),
+    ("module-without-file", _with_module("Gepetto.injected"), "FOREIGN_MODULE"),
+    ("package-path-outside", _package_path_outside, "FOREIGN_MODULE"),
+    ("release-lock-missing", _release_lock_missing, "LOCK_UNREADABLE"),
+    ("lock-mismatch", _release_lock_differs, "LOCK_MISMATCH"),
+    ("python-pin", _python_pin, "UNSAFE_INTERPRETER"),
+    ("installed-version", _installed(lambda found: found | {"pytest": "0.0.1"}), "INSTALLED_DRIFT"),
+    ("installed-missing", _installed(lambda found: {k: v for k, v in found.items() if k != "openai"}),
+     "INSTALLED_DRIFT"),
+    ("installed-extraneous", _installed(lambda found: found | {"left-behind": "1.0"}), "INSTALLED_DRIFT"),
+]
+
+
+@pytest.mark.parametrize(("perturb", "kind"), [case[1:] for case in _REFUSALS], ids=[case[0] for case in _REFUSALS])
+def test_each_unproven_productive_condition_is_refused_typed(tmp_path, marked, no_bytecode, monkeypatch,
+                                                            perturb, kind):
+    """MUST 1/7: every refusal from the one positive layout, so none passes vacuously."""
+    root = _release(tmp_path / "prod")
+    assert _prove(root, marked) is not None
+    seams = perturb(tmp_path, root, marked, monkeypatch) or {}
+    with pytest.raises(provenance.SourceOriginError) as refused:
+        _prove(root, marked, **seams)
+    assert refused.value.kind is provenance.SourceRefusal(kind)
+    assert str(refused.value).startswith(f"{kind}: ")
+
+
+def test_a_fake_environment_built_from_the_lock_conforms(tmp_path, marked, no_bytecode):
+    """Non-vacuity of the drift rows above: the same fake venv, unchanged, is proven."""
+    root = _release(tmp_path / "prod")
+    prefix = _fake_venv(tmp_path / "world", _projection(), lock=(PACKAGE / "uv.lock").read_bytes())
+    assert _prove(root, marked, prefix=prefix) is not None
+
+
+def test_the_lock_projection_is_what_uv_installed_here():
+    """The seam's real side: this venv was built by `uv sync --locked`; the local
+    projection of its lock for this interpreter is exactly its installed set."""
+    assert _projection() == provenance.installed_distributions(sys.prefix)
+
+
+@pytest.mark.parametrize("marker", [
+    "python_version >= '3.8'", "(sys_platform == 'win32')", "sys_platform in 'win32 linux'",
+    "extra == 'dev'", "sys_platform == \"win32\"",
+    # Short circuits evaluate nothing away: the unsupported term after a false one refuses too.
+    "sys_platform == 'nope' and python_full_version < '3.9'",
+])
+def test_a_marker_outside_the_supported_form_is_refused_never_guessed(marker):
+    with pytest.raises(provenance.SourceOriginError, match="unsupported lock marker") as refused:
+        provenance._marker_holds(marker, provenance.marker_environment())
+    assert refused.value.kind is provenance.SourceRefusal.LOCK_UNREADABLE
+
+
+def test_markers_and_extras_follow_the_locked_edges():
+    env = {"sys_platform": "win32", "platform_machine": "AMD64", "implementation_name": "cpython",
+           "platform_python_implementation": "CPython", "os_name": "nt", "platform_system": "Windows"}
+    lock = "\n".join((
+        'version = 1', '[[package]]', 'name = "root"', 'version = "0"', 'source = { virtual = "." }',
+        'dependencies = [{ name = "a", extra = ["x"] }, { name = "b", marker = "sys_platform == \'linux\'" },',
+        '  { name = "c", version = "2.0", marker = "sys_platform == \'win32\' or sys_platform == \'emscripten\'" }]',
+        '[package.dev-dependencies]', 'dev = [{ name = "d" }]',
+        '[[package]]', 'name = "a"', 'version = "1.0"', '[package.optional-dependencies]', 'x = [{ name = "e" }]',
+        '[[package]]', 'name = "b"', 'version = "1.0"',
+        '[[package]]', 'name = "c"', 'version = "1.0"', '[[package]]', 'name = "c"', 'version = "2.0"',
+        '[[package]]', 'name = "d"', 'version = "1.0"', '[[package]]', 'name = "E"', 'version = "3.0"',
+    ))
+    lock = lock.replace('{ name = "e" }', '{ name = "E" }')
+    assert provenance.lock_projection(lock, environment=env) == {"a": "1.0", "c": "2.0", "d": "1.0", "e": "3.0"}
+    assert provenance.lock_projection(lock, groups=(), environment=env) == {"a": "1.0", "c": "2.0", "e": "3.0"}
+    with pytest.raises(provenance.SourceOriginError, match="not locked"):
+        provenance.lock_projection(lock, groups=("docs",), environment=env)
+    with pytest.raises(provenance.SourceOriginError, match="names 2 locked packages"):
+        provenance.lock_projection(lock.replace('version = "2.0", marker', 'marker'), environment=env)
+
+
+@pytest.mark.parametrize("case", [
+    {}, {"schema_version": 2}, {"schema_version": True}, {"tag": ""}, {"python": " "}, {"commit": "abc"},
+    {"commit": "A" * 40}, {"lock_digest": "sha256:" + "A" * 64}, {"venv_digest": "c" * 64}, {"rehearsal": "false"},
+    {"rehearsal": True}, {"caddy": {"version": "2.8.4"}}, {"caddy": {"version": "2.8.4", "sha256": "D" * 64}},
+    {"caddy": {"version": 2, "sha256": "d" * 64}}, {"materialized_at": "yesterday"}, {"materialized_at": 1},
+    {"materialized_at": "2026-10-13T00:00:00+02:00"}, {"extra": 1}, "drop:tag", "raw:not json", "raw:[]",
+], ids=str)
+def test_the_local_manifest_reading_agrees_with_the_persistence_authority(tmp_path, case):
+    root = tmp_path / "release"
+    root.mkdir()
+    if isinstance(case, str) and case.startswith("raw:"):
+        text = case[4:]
+    else:
+        doc = _release_doc()
+        if isinstance(case, str):
+            doc.pop(case[5:])
+        else:
+            doc |= case
+        text = json.dumps(doc)
+    (root / "release.json").write_text(text, encoding="utf-8")
+    try:
+        state_root.release_identity(root=root)
+        authority = True
+    except state_root.ReleaseManifestError:
+        authority = False
+    assert (provenance._release_manifest(root)[1] is None) is authority
+
+
+@pytest.mark.parametrize("layout", ["active", "inactive", "rehearsal", "missing-current", "no-manifest", "git"])
+def test_the_local_release_check_agrees_with_the_production_predicate(tmp_path, marked, no_bytecode, layout):
+    """The release steps of the check pass exactly where `production_identity` grants (D1)."""
+    prod = tmp_path / "prod"
+    root = _release(prod, doc=_release_doc(rehearsal=layout == "rehearsal"), active=layout != "missing-current")
+    if layout == "inactive":
+        other = _release(prod, release_id="r2", active=False)
+        os.rmdir(prod / "current")
+        _junction(prod / "current", other)
+    if layout == "no-manifest":
+        (root / "release.json").unlink()
+    if layout == "git":
+        (root / ".git").mkdir()
+    try:
+        _prove(root, marked)
+        passed = True
+    except provenance.SourceOriginError as error:
+        passed = error.kind not in _RELEASE_KINDS
+    assert passed is (state_root.production_identity(root=root) is not None)
+    assert passed is (layout == "active")
+
+
+def test_the_local_marker_reading_agrees_with_the_persistence_authority(tmp_path, marked):
+    alias = tmp_path / "alias"
+    _junction(alias, marked)
+    invalid = tmp_path / "invalid"
+    (invalid / "registry").mkdir(parents=True)
+    (invalid / provenance.PRODUCTIVE_MARKER_NAME).write_text("not json", encoding="utf-8")
+    paths = [tmp_path / "plain" / "a.db", marked / "assessment" / "assessment.db", marked / "missing" / "x.db",
+             alias / "assessment" / "assessment.db", invalid / "registry" / "registry.db"]
+    verdicts = [provenance.under_productive_marker(path) for path in paths]
+    assert verdicts == [state_root.productive_marker(path) is not None for path in paths]
+    assert verdicts == [False, True, True, True, True]
+    # A directory target counts itself too (`--out <state root>`): stricter than the per-file walk.
+    assert provenance.under_productive_marker(marked) is True
+
+
+# --- OD8: the revision of a release is its manifest commit ------------------------------------------
+
+def test_a_release_records_its_manifest_commit_and_never_asks_git(tmp_path, monkeypatch):
+    root = _release(tmp_path / "prod", active=False)
+    monkeypatch.setattr(provenance, "_git", lambda *args: pytest.fail("git asked for a release root"))
+    payload = provenance.capture_instrument_snapshot(repository_root=root).payload
+    assert payload["repository"] == {
+        "revision": {"status": "OBSERVED", "value": _RELEASE_COMMIT, "source": "release.json commit"},
+        "worktree": {"status": "UNKNOWN", "reason": "materialized release: no worktree"}}
+    assert payload["schema"] == provenance.SNAPSHOT_SCHEMA == "assessment-instrument-snapshot-v1"
+
+
+@pytest.mark.parametrize("damage", ["invalid", "git"])
+def test_an_invalid_or_ambiguous_release_records_unknown(tmp_path, monkeypatch, damage):
+    root = _release(tmp_path / "prod", active=False, doc=_release_doc(commit="abc") if damage == "invalid" else None)
+    if damage == "git":
+        (tmp_path / "prod" / ".git").mkdir()
+    monkeypatch.setattr(provenance, "_git", lambda *args: pytest.fail("git asked for a release root"))
+    repository = provenance.capture_instrument_snapshot(repository_root=root).payload["repository"]
+    assert {fact["status"] for fact in repository.values()} == {"UNKNOWN"}
+    assert all(fact["reason"].startswith("release manifest: ") for fact in repository.values())
+
+
+def test_a_development_checkout_still_records_git(snapshot):
+    """The dev path is unchanged: this lane's snapshot names git as the source, as before."""
+    repository = snapshot.payload["repository"]
+    assert repository["revision"]["source"] == "git rev-parse HEAD"
+    assert repository["worktree"]["source"] == "git status --untracked-files=no"
+
+
+def test_runs_under_either_revision_shape_are_recorded_and_read_back_unchanged(store, snapshot, tmp_path):
+    """No identity moves retroactively: a stored snapshot is read back from its stored
+    payload, never re-captured; a release-shaped snapshot is a new content address."""
+    release = provenance.capture_instrument_snapshot(repository_root=_release(tmp_path / "prod", active=False))
+    assert release.snapshot_id != snapshot.snapshot_id
+    for identity, captured in (("method-v2-dev", snapshot), ("method-v2-rel", release)):
+        recorded = run(captured, run_identity=identity)
+        assert db.record_run(store, recorded) is db.RecordOutcome.RECORDED
+        assert db.read_run(store, identity)["qualification_identity"] == recorded.qualification_identity
+        assert provenance.InstrumentSnapshot.from_payload(captured.payload).snapshot_id == captured.snapshot_id
+
+
+# --- the CLI refuses development code on a productive store, before any write -----------------------
+
+def _tree(directory: Path) -> list:
+    return sorted((str(p.relative_to(directory)), p.stat().st_size, p.stat().st_mtime_ns)
+                  for p in directory.rglob("*") if p.is_file())
+
+
+@pytest.mark.parametrize("command", [
+    ["status"], ["migrate"], ["snapshot"], ["ledger", "--run", "method-v2-0001"],
+    ["rule", "--run", "method-v2-0001", "--by", "PL", "--rationale", "x"], ["publish", "--scope", "SCOPE"],
+    ["benchmark", "--list"], ["disposition", "--run", "method-v2-0001", "--set", "ADOPT", "--by", "PL",
+                              "--rationale", "x"],
+])
+def test_development_code_is_refused_on_a_marked_store_before_any_write(marked, snapshot, tmp_path, capsys,
+                                                                        command):
+    path = marked / "assessment" / "assessment.db"
+    db.migrate(path)
+    db.record_run(path, run(snapshot))
+    before = _tree(marked)
+    argv = ["--db", str(path), *[str(tmp_path / "scope") if part == "SCOPE" else part for part in command]]
+    assert cli.main(argv) == cli.EXIT_REFUSED
+    assert capsys.readouterr().err.startswith("refused: NOT_A_RELEASE: ")
+    assert _tree(marked) == before
+
+
+def test_a_missing_marked_store_is_not_created(marked, capsys):
+    path = marked / "assessment" / "assessment.db"
+    assert cli.main(["--db", str(path), "migrate"]) == cli.EXIT_REFUSED
+    assert "NOT_A_RELEASE" in capsys.readouterr().err
+    assert list((marked / "assessment").iterdir()) == []
+
+
+def test_a_marked_registry_alone_makes_a_handoff_productive(marked, tmp_path, capsys):
+    store = tmp_path / "dev" / "assessment.db"
+    argv = ["--db", str(store), "handoff", "--ruling", "x", "--placement", str(tmp_path / "missing.json"),
+            "--registry", str(marked / "registry" / "registry.db"), "--governance", str(tmp_path / "g.db")]
+    assert cli.main(argv) == cli.EXIT_REFUSED
+    assert "NOT_A_RELEASE" in capsys.readouterr().err
+    assert not store.exists()
+
+
+def test_the_cli_names_every_path_a_command_may_touch(tmp_path):
+    parse = cli.build_parser().parse_args
+    db_path = tmp_path / "a.db"
+    assert cli.source_targets(parse(["--db", str(db_path), "status"])) == [db_path]
+    assert cli.source_targets(parse(["--db", str(db_path), "snapshot", "--dest", "d"])) == [db_path, Path("d")]
+    assert cli.source_targets(parse(["--db", str(db_path), "handoff", "--ruling", "r", "--placement", "p",
+                                     "--registry", "r.db", "--governance", "g.db"])) == [
+        db_path, Path("r.db"), Path("g.db")]
+    assert cli.source_targets(parse(["--db", str(db_path), "judge", "--scope", "s", "--judge", "agent-cli:codex",
+                                     "--judge-model", "m"])) == [db_path, Path("s")]
+    # Never the store: their `--db` is not a target, their output is.
+    assert cli.source_targets(parse(["judge-sanity", "--judge", "agent-cli:codex", "--judge-model", "m",
+                                     "--out", "o"])) == [Path("o")]
+    assert cli.source_targets(parse(["context-sweep", "--subject", "s", "--bands", "b", "--endpoint", "e",
+                                     "--out", "o"])) == [Path("o")]

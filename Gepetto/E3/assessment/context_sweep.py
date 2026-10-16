@@ -26,7 +26,7 @@ from .contracts import (
     AssessmentTask,
     canonical_json,
 )
-from .execution import AssessmentExecutionTarget, ExecutionDeadline
+from .execution import AssessmentExecutionTarget, ExecutionDeadline, UnboundWorkerError
 from .inventory import ContextScaleSpec, private_task_entries, scale_context_task
 from .records import (
     BandOutcome,
@@ -267,6 +267,9 @@ def _run_band(
                 f"band {band.scale_id!r} result is bound to another task"
             )
         evaluation = evaluate_task(task=scaled, result=result)
+    except UnboundWorkerError:
+        # BL-168 AP-4: a worker not bound to the parent's code is no band result; the sweep stops.
+        raise
     except Exception as error:  # noqa: BLE001 - every band failure IS a band result
         # A band that could not be measured is a rung of the ladder that did not
         # hold. It is never allowed to end the sweep: the bands below it are

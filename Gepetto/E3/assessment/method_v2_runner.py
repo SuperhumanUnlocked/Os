@@ -16,6 +16,7 @@ from .execution import (
     AssessmentExecutionTarget,
     ExecutionDeadline,
     MethodExecutionEngine,
+    UnboundWorkerError,
 )
 from .instruments.coding.items import coding_tasks
 from .instruments.coding.vector import STAGE as _CODING_STAGE
@@ -338,6 +339,9 @@ def _call(*, engine, subject, target, task, role, name, root, expires_at, clock,
                 row["termination"] = "ENGINE_TIMEOUT"
             row["evaluation"] = evaluation.to_dict()
         row["metrics"] = _metrics(result, evaluation)
+    except UnboundWorkerError:
+        # BL-168 AP-4: not a row outcome. The run stops; nothing of it is published.
+        raise
     except Exception as error:
         failure = error
         timed_out = isinstance(error, TimeoutError) or getattr(error, "timeout", False)

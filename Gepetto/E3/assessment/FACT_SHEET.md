@@ -1047,7 +1047,7 @@ The summary carries no EC projection: placement is operator input at adoption, s
 | `assessment_db.read_ruling`, `check_handoff`, `record_handoff`, `read_handoffs` | A ruling with its run; one `ec_handoffs` row per handoff-caused Registry write, keyed by ruling, profile, revision and action (the ruling must exist). `check_handoff` is the read-only pre-check with the same rule (§8a Schema 4). |
 | `assessment_db.read_run_subject(db_path, run_identity)` | The recorded `AssessmentSubject` (identity re-verified by `from_dict`), or `None`. Read-only. |
 | `assessment_db.read_run`, `status`, `migrate`, `snapshot` | as named |
-| `provenance_snapshot.capture_instrument_snapshot(*, observed_subject_facts=None)` | Local, deterministic, no network, no timestamps, no paths. Captures: the assessment world's pyproject/lock digests (CRLF-normalized), Inspect package versions, git HEAD plus clean/dirty, method plan, inventory and task identities, catalog dataset revisions and digests, and assessment-host facts. Subject `container_image_id`/`driver_version`/`kernel`/`runtime_version` are supplied by the caller in one of three shapes: `{value, source}` → OBSERVED; `{value, source, declared}` → OBSERVED plus `declared` and an exact `equal_to_declared`; `{reason}` → UNKNOWN with that reason. An omitted fact is UNKNOWN as "not observed for this run". For Method-v2 the caller is the run-start probe (§8b). `oracle_runtime=` adds the oracle runtime fact (§8b) in the shapes `{value, source, declared}` or `{reason}`; a snapshot not given one has no such key, so its `snapshot_id` is unchanged. |
+| `provenance_snapshot.capture_instrument_snapshot(*, observed_subject_facts=None)` | Local, deterministic, no network, no timestamps, no paths. Captures: the assessment world's pyproject/lock digests (CRLF-normalized), Inspect package versions, git HEAD plus clean/dirty (from a release root: its manifest commit, §8f), method plan, inventory and task identities, catalog dataset revisions and digests, and assessment-host facts. Subject `container_image_id`/`driver_version`/`kernel`/`runtime_version` are supplied by the caller in one of three shapes: `{value, source}` → OBSERVED; `{value, source, declared}` → OBSERVED plus `declared` and an exact `equal_to_declared`; `{reason}` → UNKNOWN with that reason. An omitted fact is UNKNOWN as "not observed for this run". For Method-v2 the caller is the run-start probe (§8b). `oracle_runtime=` adds the oracle runtime fact (§8b) in the shapes `{value, source, declared}` or `{reason}`; a snapshot not given one has no such key, so its `snapshot_id` is unchanged. |
 
 **Operator friction (BL-158 AP-X WO-X-4).**
 - **Migrate on first use.** Every command that opens the store (`qualify`, `publish`, `rule`, `handoff`, `ledger`, `snapshot`, `derive`, `benchmark`, `disposition`, `retire`) first applies pending migrations when the store's schema is behind the code (`assessment_db.migrate`, pre-migration snapshot as ever) and logs one stderr line. `status` only reports, `migrate` stays the explicit form, a missing store is still refused, and `judge` / `judge-sanity` / `context-sweep` never open the store.
@@ -1215,6 +1215,8 @@ A qualification record carries `integration_notes`: typed notes about the deploy
 - a run is re-recorded with different content;
 - a ruling is already bound elsewhere, or does not match a run.
 
+`SourceOriginError` (BL-168 AP-4, §8f) is raised before any write when a command touches a productive state root without a proven release source.
+
 `ContractError` is raised when a value lies outside the closed Method-v2 sets in `assessment_db.py`.
 
 **State bracket.** The canonical DB lies under a `data/` directory, so the quality state bracket watches it, and any gate batch that writes it is BLOCKED (`state_drift`). Tests use `tmp_path` stores only.
@@ -1333,7 +1335,7 @@ A runtime flag survives only as a lower snake_case key whose value is `true`, a 
 
 ### Plan (always, also before `--apply`): isolated
 
-The plan opens no live database. The Assessment store, the target Registry and the governance database are copied **as bytes** (with `-wal`/`-shm`) into a scratch directory; opening a WAL database can fold its `-wal`, which is a write (F3). Then:
+The plan opens no live database for writing. The Assessment store, the target Registry and the governance database are copied **as bytes** (with `-wal`/`-shm`) into a scratch directory; opening a WAL database can fold its `-wal`, which is a write (F3). A productive handoff copies them with the SQLite backup API instead and binds every EC child to its release (§8f). Then:
 
 1. The ruling is read from the store copy and its run's Subject is projected (§8c).
 2. The Registry copy is exported. The presence of a row with the projected `runtime_profile_id` decides the class:
@@ -1512,6 +1514,77 @@ Self-judging: `AssessedSubject(model_ids, endpoint)` is a required constructor a
 ### Replay
 
 `tests/test_judge.py` (seam) and `tests/test_judge_pass.py` (pass, publish, sanity, verbs): repo-owned fixtures under `tests/fixtures/judge/` (synthetic stdout/stderr/exit per CLI case, the two live recordings under `live/`, canned chat-completion bodies served by a loopback HTTP server for the endpoint). No CLI is started, no model is called.
+
+---
+
+## 8f. Productive execution (BL-168 AP-4)
+
+**Status: productive Assessment writes are FROZEN.** No Assessment command touches `D:\Gepetto_State` (store, run scopes, `--out` records, the productive Registry or governance through `handoff`) until a separate PL GO, given after v1.0.1 is active. v1.0.1 is the first release that carries the check below; v1.0.0 does not. The evidence order (PL 2026-10-16): the new checks and refusals are proven by branch code on scratch layouts (AP-4); the real release paths and lock are read non-invasively only if needed; the checks run from the activated v1.0.1 code in the release window. The first productive use after the GO is one non-writing handoff (`handoff` without `--apply`).
+
+**Binding procedure (transitional, concept D4).** From an operator shell, not an MCP session. The interpreter is the Lane-1 assessment venv's, and the release comes from PYTHONPATH:
+
+```powershell
+$env:PYTHONPATH = 'D:\Gepetto_Prod\current'
+$env:GEPETTO_INSTANCE_DIR = 'D:\Gepetto_Prod\instance'
+$env:PYTHONDONTWRITEBYTECODE = '1'
+Set-Location $env:TEMP     # a neutral cwd: it precedes PYTHONPATH on the import path
+D:\Gepetto_Os\Gepetto\E3\assessment\.venv\Scripts\python.exe -m Gepetto.E3.assessment.assessment_db_cli <command> ...
+```
+
+`Gepetto` is not installed in that venv (§12), so PYTHONPATH is the only source of package code. The venv must have been synced (`uv sync --locked --managed-python`) from a lock with the release lock's content. If the lane lock has moved ahead of the release, the command refuses with `LOCK_MISMATCH` until a release carries that lock.
+
+**The check.** `provenance_snapshot.require_release_source` runs first in `assessment_db_cli.main`, before the migration on first use and before any other read or write.
+
+A command is **productive** when any path it may open or write lies on a marked productive state root. The paths are `assessment_db_cli.source_targets`: `--db` (except for `judge-sanity` and `context-sweep`, which never open the store), `--scope`, `--out`, `--dest`, `--registry` and `--governance`. A path is on a marked root when `gepetto-productive-state-root.json` sits at or above it; an unreadable or malformed marker counts too. Any other command runs exactly as before.
+
+A proven run prints `productive: release <tag> (<commit>) at <root>` on stderr. A productive command that cannot prove its source exits 1 with `refused: <SourceRefusal>: ...`, and nothing is written:
+
+| `SourceRefusal` | When |
+|---|---|
+| `NOT_A_RELEASE` | the executing code has no `release.json` beside it (a development checkout) |
+| `INVALID_RELEASE` | the manifest is not v1, is a rehearsal, or a `.git` entry sits at or above the release |
+| `INACTIVE_RELEASE` | `<release>\..\..\current` is missing, broken or names another release (D1) |
+| `TARGET_IN_RELEASE` | a target path lies inside the release |
+| `UNSAFE_INTERPRETER` | bytecode writes are on, the interpreter is not a venv, or its Python does not match the release's `.python-version` |
+| `FOREIGN_MODULE` | a loaded module of the package, or a package path entry, lies outside the release (submodules imported later resolve through those entries) |
+| `LOCK_UNREADABLE` | the release's assessment `uv.lock`, `pyproject.toml` or `.python-version` is unreadable, or the lock cannot be read exactly (see Limits) |
+| `LOCK_MISMATCH` | the venv's own lock (`<venv>\..\uv.lock`) differs in content from the release's assessment lock (line endings normalized; the release lock binds) |
+| `INSTALLED_DRIFT` | the installed `*.dist-info` set differs from the lock's projection for this interpreter and the default groups: a changed version (exact text), a missing or an extraneous distribution |
+| `UNBOUND_CHILD` | a child would not run from the release (below) |
+
+The installed-set check reads metadata only. It never syncs, installs or starts uv. The release, marker and lock readings are deliberately local, because the package may not import the persistence layer for them. `tests/test_assessment_db.py` pins them to `persistence.state_root` (`release_identity`, `production_identity`, `productive_marker`), and pins the lock projection to uv's real result: the lane venv's installed set.
+
+**Children of a productive run.**
+
+| Child | Binding |
+|---|---|
+| EC registry CLI (`handoff`: plan and `--apply`) | `bound_child_argv`: the same interpreter, run with `-I -B -X utf8`. The release root comes first on the import path, and the cwd is a fresh empty temp dir. Before EC code runs, the child refuses (`UNBOUND_CHILD`, exit 97) if the package resolves anywhere else. Development is unchanged: `-m`, PYTHONPATH = repo root, cwd = repo root. |
+| Method-v2 worker (`qualify`, `context-sweep`; multiprocessing spawn) | Inherits the parent's interpreter, import path and cwd. The payload names the parent's root, and the worker refuses (`UnboundWorkerError`) before any engine runs if its modules lie elsewhere. The runner and the sweep re-raise that error instead of recording a row, so `qualify` exits 3 and publishes nothing. |
+| Sandbox driver (WSL) | The driver file of the loaded package (the release's), run with `-B`. It is stdlib only and imports no package module. |
+| Judge agent CLIs, the WSL oracle probe, `docker` through WSL, `git` | Not package code. `git` is never asked about a release root (OD8). |
+
+**Consistent copies (MUST 4).** A productive handoff copies every database its plan reads (store, Registry, governance) with the SQLite backup API (`ec_handoff._consistent_copy`) instead of byte by byte:
+
+- **live** (`-wal` and `-shm` present): a read-only connection reads one WAL snapshot. The database and its `-wal` stay byte-identical; only the `-shm` read marks move.
+- **quiescent** (no sidecar): an `immutable` read creates no sidecar. A no-change bracket around it proves that nothing opened the database meanwhile.
+- **one sidecar of two**: refused (`copy_failed`).
+
+Development keeps the byte copies (§8d).
+
+**Provenance (OD8).**
+
+- **From a release root:** the snapshot's `repository` is `revision` = OBSERVED manifest `commit` (source `release.json commit`) and `worktree` = UNKNOWN (`materialized release: no worktree`). git is never run there.
+- **Invalid or ambiguous manifest** (invalid, or inside a VCS tree): both facts are UNKNOWN (`release manifest: ...`).
+- **Development:** unchanged (git).
+- **Identities:** the snapshot schema is unchanged. Stored snapshots are read from their stored payloads, so no stored identity moves. A release run's snapshot is a new content address.
+
+**Limits.**
+
+- Only marked roots are protected.
+- Direct library calls outside the CLI are not guarded.
+- `opbind` and `instruments.sandbox.provision` are outside the check: they never open the store, a scope or the Registry. Keep `opbind --out` off the state root.
+- The lock reader accepts only `<variable> ==|!= '<literal>'` markers joined by `and`/`or` (all this lock uses). Any other form refuses, so a lock with new marker forms blocks productive runs until the reader learns them.
+- A non-writing handoff writes nothing to EC or the store. The CLI's own store read before it (migrate on first use) still opens the store as `status` does: sidecars, a possible `-wal` fold, logical content unchanged. A store whose schema is behind would be migrated, so check `status` from the release first.
 
 ---
 

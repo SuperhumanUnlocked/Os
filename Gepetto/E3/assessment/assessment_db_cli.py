@@ -99,11 +99,20 @@ Exit codes:
 | Code | Meaning |
 |---|---|
 | 0 | ok. For `publish`/`qualify`: recorded or already recorded, whatever the qualification outcome (the outcome is in the JSON). For `rule`: the ruling is recorded. For `handoff`: planned, applied, or UNCHANGED. |
-| 1 | refused: store not OK; migration, snapshot or publish failed. For `judge`: the scope is incomplete, inconsistent or published, a row is already judged without `--adjudicate`, or an adjudication has no reference judgement or repeats its Judge (stderr names the `JudgePassRefusal`). For `judge-sanity`: the record already exists. For `ledger`: no recorded run (or no run of that Subject). For `qualify`, a publish refusal keeps the scope, which can be retried with `publish`. For `rule`: the run is absent, not current or not qualifying. For `handoff`: no ruling, projection or EC refusal (including an identity change), or a missing Registry (stderr names the `HandoffFailure`). |
+| 1 | refused: a productive path without a proven release source (stderr names the `SourceRefusal`); store not OK; migration, snapshot or publish failed. For `judge`: the scope is incomplete, inconsistent or published, a row is already judged without `--adjudicate`, or an adjudication has no reference judgement or repeats its Judge (stderr names the `JudgePassRefusal`). For `judge-sanity`: the record already exists. For `ledger`: no recorded run (or no run of that Subject). For `qualify`, a publish refusal keeps the scope, which can be retried with `publish`. For `rule`: the run is absent, not current or not qualifying. For `handoff`: no ruling, projection or EC refusal (including an identity change), or a missing Registry (stderr names the `HandoffFailure`). |
 | 2 | usage: a bad `--judge`/`--judge-model`/`--rubric`, a self-judging Judge, an adjudication-only Judge without `--adjudicate`, bad arguments, an endpoint or agent URL with userinfo, an invalid `GEPETTO_ASSESSMENT_ORACLE_*` value, an unreadable or invalid Subject or placement file, a named API-key variable that is unset, an empty `--by`/multi-line `--rationale`, or a refused `--intent` (stderr names the `IntentRefusal`; nothing ran or was published). |
 | 3 | `qualify` only: the run did not terminate (no summary), so nothing was published. |
 
 **`qualify` disposition (BL-158 WO-X-4).** After the final JSON a TTY is asked `disposition? [ADOPT/DELETE/DEFER/later]` (`later` = OPEN) and, for a value, one rationale line; `--disposition VALUE [--disposition-rationale TEXT]` sets it without asking, `--no-prompt` never asks. `decided_by` is the OS account (`USERNAME`/`USER`). It writes through `set_disposition`, like `disposition`, and reports on stderr; a refused disposition is a warning (the run is published and stays OPEN), never a changed exit code. A scripted `--disposition ADOPT|DELETE|DEFER` without its rationale is usage (2) before the run.
+
+**Productive source origin (BL-168 AP-4).** Before anything else -- the
+migration on first use included -- a command any of whose paths (`source_targets`:
+store, scope, output, snapshot destination, Registry, governance) lies on a
+productive state root must prove it runs the active release in a conforming
+environment (`provenance_snapshot.require_release_source`), else it is refused
+with exit 1 and `refused: <SourceRefusal>: ...`, nothing written. A proven run
+says so on one stderr line and binds every EC child of a handoff to that
+release. A command on development paths only runs unchanged.
 
 **Migrate on first use (BL-158 WO-X-4).** Every command that opens the store (`qualify`, `publish`, `rule`, `handoff`, `ledger`, `snapshot`, `derive`, `benchmark`, `disposition`, `retire`) first applies pending migrations when the store's schema is behind the code (`assessment_db.migrate`, pre-migration snapshot as ever) and says so on one stderr line. A missing store is still refused; `status` only reports; `migrate` stays the explicit form.
 """
@@ -602,7 +611,8 @@ def read_placement(path: Path) -> dict:
 
 def _handoff(args) -> int:
     result = handoff(args.db, args.ruling, read_placement(args.placement), registry=args.registry,
-                     governance=args.governance, apply=args.apply, method_revision=METHOD_REVISION)
+                     governance=args.governance, apply=args.apply, method_revision=METHOD_REVISION,
+                     source_root=getattr(args, "source_root", None))
     # WO-2-G: an integration note warns and proceeds; it never changes the exit code.
     for note in result.integration_notes:
         print(f"warning: integration note {assessment_db.render_integration_note(note.to_dict())}", file=sys.stderr)
@@ -855,18 +865,38 @@ def _migrate_on_first_use(args) -> None:
               f"applied migrations {applied} (pre-migration snapshot taken)", file=sys.stderr)
 
 
+#: Commands that never open the store (their `--db` is never read).
+_STORELESS_COMMANDS = frozenset({"judge-sanity", "context-sweep"})
+
+
+def source_targets(args) -> list[Path]:
+    """Every path the command may open or write: the store (a read of a WAL store can fold
+    its `-wal`), the evidence scope, the output and snapshot directories, the Registry and
+    governance databases a handoff hands to EC (BL-168 AP-4, MUST 0)."""
+    targets = [] if args.command in _STORELESS_COMMANDS else [args.db]
+    return targets + [value for value in (getattr(args, name, None) for name in (
+        "scope", "out", "dest", "registry", "governance")) if value is not None]
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     handler = {"qualify": _qualify, "judge": _judge, "judge-sanity": _judge_sanity, "publish": _publish, "rule": _rule, "handoff": _handoff,
                "ledger": _ledger, "context-sweep": _context_sweep, "status": _status, "migrate": _migrate, "snapshot": _snapshot,
                "derive": _derive, "benchmark": _benchmark, "disposition": _disposition, "retire": _retire}[args.command]
     try:
+        # BL-168 AP-4: before the first write of any command (the migration included), a
+        # command touching a productive state root proves it runs the active release.
+        source = assessment_db.require_release_source(source_targets(args))
+        args.source_root = None if source is None else source.root
+        if source is not None:
+            print(f"productive: release {source.tag} ({source.commit}) at {source.root}", file=sys.stderr)
         _migrate_on_first_use(args)
         return handler(args)
     except _UsageError as error:
         print(f"usage: {error}", file=sys.stderr)
         return EXIT_USAGE
-    except (assessment_db.AssessmentStoreError, PublishError, HandoffError, JudgePassError) as error:
+    except (assessment_db.AssessmentStoreError, PublishError, HandoffError, JudgePassError,
+            assessment_db.SourceOriginError) as error:
         print(f"refused: {error}", file=sys.stderr)
         return EXIT_REFUSED
 
