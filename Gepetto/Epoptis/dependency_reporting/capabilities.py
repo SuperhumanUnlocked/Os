@@ -52,7 +52,7 @@ from packaging.version import InvalidVersion, Version
 
 from .adapters import STATUS_OK, STATUS_PARSE_FAILED, STATUS_SOURCE_UNAVAILABLE
 from .consumers import EXCLUDED_DIR_PARTS
-from .probes import run_argv
+from .probes import observed_envelope, run_argv
 from .worlds import CONFORMS, UNKNOWN, VIOLATES
 
 # The management class this module observes. A manifest row's ``class`` says what
@@ -579,7 +579,11 @@ def read_capability(interpreter: str, capability: EmbeddedCapability) -> Capabil
     world, and answering for another world with the root world's numbers is
     exactly the substitution this observation exists to remove.
     """
-    ran, text, rc = run_argv([interpreter, "-c", probe_source(capability)], timeout=CAPABILITY_TIMEOUT_SEC)
+    ran, text, rc = run_argv(
+        [interpreter, "-c", probe_source(capability)],
+        timeout=CAPABILITY_TIMEOUT_SEC,
+        envelope=observed_envelope(),
+    )
     if not ran:
         return CapabilityReading(None, None, None, None, STATUS_SOURCE_UNAVAILABLE, text.strip())
 

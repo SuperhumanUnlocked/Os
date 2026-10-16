@@ -13,11 +13,105 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 PROBE_TIMEOUT_SEC = 60
+
+
+# --------------------------------------------------------------------------
+# the child envelope (BL-168 AP-3 WO-3-C)
+#
+# Every child run against an OBSERVED environment — uv on a world, a world's
+# own interpreter, a row's version_check — runs inside this envelope, whatever
+# entry point started the reporter. WO-3-B proved it on the live release:
+#
+#   * an empty, neutral cwd: `python -c` puts the cwd first on sys.path, so a
+#     launcher's checkout as cwd would let observed-venv code import from it;
+#   * PYTHONDONTWRITEBYTECODE=1: an interpreter start in a sealed release must
+#     not try to write bytecode into it;
+#   * the variables below REMOVED, never set empty — an empty UV_PROJECT made
+#     uv read `--project` without a value;
+#   * uv's cache under the run's --cache-dir, not the user's global one.
+#
+# Host-side calls (winget/npm enumeration in adapters.py) keep their env.
+# --------------------------------------------------------------------------
+
+ENVELOPE_REMOVED_VARIABLES = ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "VIRTUAL_ENV")
+# Every variable with this prefix goes too: UV_PROJECT, UV_PROJECT_ENVIRONMENT.
+ENVELOPE_REMOVED_PREFIXES = ("UV_PROJECT",)
+CHILD_CWD_DIRNAME = "child-cwd"
+UV_CACHE_DIRNAME = "uv-cache"
+
+
+@dataclass(frozen=True)
+class ChildEnvelope:
+    """Where and with what environment an observed-environment child runs."""
+
+    cwd: Path
+    uv_cache: Path
+
+    @classmethod
+    def under(cls, cache_dir: Path) -> ChildEnvelope:
+        return cls(Path(cache_dir) / CHILD_CWD_DIRNAME, Path(cache_dir) / UV_CACHE_DIRNAME)
+
+    def environment(self, base: dict[str, str] | None = None) -> dict[str, str]:
+        source = dict(os.environ if base is None else base)
+        env = {
+            key: value
+            for key, value in source.items()
+            if key.upper() not in ENVELOPE_REMOVED_VARIABLES
+            and not key.upper().startswith(ENVELOPE_REMOVED_PREFIXES)
+            and key.upper() != "UV_CACHE_DIR"
+        }
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["UV_CACHE_DIR"] = str(self.uv_cache)
+        return env
+
+    def prepare(self) -> str | None:
+        """Create the two directories; the problem that forbids a spawn, or None.
+
+        The cwd must be EMPTY at every spawn. Something a child left there would
+        sit first on the next child's import path, so a non-empty cwd refuses
+        the spawn instead of being cleaned — this package never deletes.
+        """
+        try:
+            self.cwd.mkdir(parents=True, exist_ok=True)
+            self.uv_cache.mkdir(parents=True, exist_ok=True)
+            leftover = sorted(entry.name for entry in self.cwd.iterdir())
+        except OSError as exc:
+            return f"child envelope unavailable: {type(exc).__name__}: {exc}"
+        if leftover:
+            return f"child envelope refused: neutral cwd {self.cwd} is not empty ({leftover[:5]})"
+        return None
+
+
+# A library call outside generate_report (a test, a REPL) still gets an
+# envelope: one fixed location under the system temp dir, reused, never
+# multiplied per run.
+_FALLBACK_ENVELOPE = ChildEnvelope.under(Path(tempfile.gettempdir()) / "epoptis-child-envelope")
+_ACTIVE_ENVELOPE: ContextVar[ChildEnvelope | None] = ContextVar("epoptis_child_envelope", default=None)
+
+
+def observed_envelope() -> ChildEnvelope:
+    """The envelope for the run in progress (``child_envelope``), else the fallback."""
+    return _ACTIVE_ENVELOPE.get() or _FALLBACK_ENVELOPE
+
+
+@contextmanager
+def child_envelope(cache_dir: Path) -> Iterator[ChildEnvelope]:
+    """Bind the envelope of one report run to its ``--cache-dir``."""
+    envelope = ChildEnvelope.under(cache_dir)
+    token = _ACTIVE_ENVELOPE.set(envelope)
+    try:
+        yield envelope
+    finally:
+        _ACTIVE_ENVELOPE.reset(token)
 
 
 # A probe fails in exactly two ways, and the difference is worth keeping: the
@@ -84,8 +178,15 @@ def default_roots(
     return roots
 
 
-def run_argv(argv: list[str], timeout: int = PROBE_TIMEOUT_SEC) -> tuple[bool, str, int]:
+def run_argv(
+    argv: list[str], timeout: int = PROBE_TIMEOUT_SEC, envelope: ChildEnvelope | None = None
+) -> tuple[bool, str, int]:
     """Run an argv vector, capturing merged output and the exit code.
+
+    With ``envelope`` the child runs in its neutral cwd and environment (see
+    :class:`ChildEnvelope`); an envelope that cannot be prepared is a spawn that
+    did not happen, reported like a missing binary. Without one, the child
+    inherits this process's cwd and environment (host-side calls).
 
     Returns ``(spawned, text, returncode)``. ``spawned`` is False only when the
     process could not be started at all; a non-zero exit is a *result*, not a
@@ -105,6 +206,13 @@ def run_argv(argv: list[str], timeout: int = PROBE_TIMEOUT_SEC) -> tuple[bool, s
     if resolved:
         argv = [resolved, *argv[1:]]
 
+    placement: dict[str, Any] = {}
+    if envelope is not None:
+        problem = envelope.prepare()
+        if problem is not None:
+            return False, problem, -1
+        placement = {"cwd": str(envelope.cwd), "env": envelope.environment()}
+
     try:
         proc = subprocess.run(  # noqa: S603 - argv list, shell=False, no interpolation
             argv,
@@ -114,6 +222,7 @@ def run_argv(argv: list[str], timeout: int = PROBE_TIMEOUT_SEC) -> tuple[bool, s
             check=False,
             encoding="utf-8",
             errors="replace",
+            **placement,
         )
     except FileNotFoundError:
         return False, f"binary not found: {argv[0]}", -1
@@ -141,7 +250,7 @@ def probe(row: dict[str, Any], roots: dict[str, str]) -> ProbeResult:
     elif strategy in ("cli_regex", "manager_query"):
         binary = resolve_tokens(check["bin"], roots) or check["bin"]
         argv = [binary, *check.get("args", [])]
-        ran, raw, _rc = run_argv(argv)
+        ran, raw, _rc = run_argv(argv, envelope=observed_envelope())
         if not ran:
             return ProbeResult(None, "", ok=False, error=raw, failure_kind=PROBE_SOURCE_UNAVAILABLE)
     else:  # pragma: no cover - check 8 makes this unreachable

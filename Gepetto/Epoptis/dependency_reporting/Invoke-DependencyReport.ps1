@@ -106,6 +106,23 @@ if (-not (Test-Path -LiteralPath $python -PathType Leaf)) {
     exit 65
 }
 
+# The child envelope (BL-168 WO-3-C). The reporter itself runs every child it
+# starts against an observed environment in an empty cwd under --cache-dir, with
+# PYTHONDONTWRITEBYTECODE=1, its own uv cache and the variables below removed —
+# from any entry point, this one included. The launcher applies the same
+# variable rule to the reporter process: REMOVED, never set to $null, because
+# pwsh leaves an EMPTY variable behind and uv reads an empty UV_PROJECT as
+# `--project` without a value. The Push-Location below only lets `-m` import
+# this checkout's reporter; no observed-environment child inherits that cwd.
+# A script runs inside the caller's session, so every change is restored in
+# `finally`: the operator's shell leaves this launcher as it entered it.
+$savedEnv = @{}
+foreach ($name in 'PYTHONPATH', 'PYTHONHOME', 'PYTHONSTARTUP', 'VIRTUAL_ENV', 'UV_PROJECT', 'UV_PROJECT_ENVIRONMENT', 'PYTHONDONTWRITEBYTECODE') {
+    $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name)
+    Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+}
+$env:PYTHONDONTWRITEBYTECODE = '1'
+
 Push-Location -LiteralPath $repoRoot
 try {
     # Executability preflight, and nothing else. An import failure here means the
@@ -123,4 +140,8 @@ try {
 }
 finally {
     Pop-Location
+    foreach ($name in $savedEnv.Keys) {
+        Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+        if ($null -ne $savedEnv[$name]) { Set-Item -LiteralPath "Env:$name" -Value $savedEnv[$name] }
+    }
 }

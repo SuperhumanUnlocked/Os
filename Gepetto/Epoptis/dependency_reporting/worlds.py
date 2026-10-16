@@ -63,7 +63,7 @@ from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
 from .adapters import STATUS_OK, STATUS_PARSE_FAILED, STATUS_SOURCE_UNAVAILABLE
-from .probes import run_argv
+from .probes import observed_envelope, run_argv
 
 # --------------------------------------------------------------------------
 # check identity and verdict vocabulary
@@ -172,7 +172,7 @@ def assert_noninterfering(argv: list[str]) -> None:
 def run_uv(argv: list[str], timeout: int = UV_TIMEOUT_SEC) -> tuple[bool, str, int]:
     """Guarded uv spawn. The guard runs first, every time, with no bypass."""
     assert_noninterfering(argv)
-    return run_argv(argv, timeout=timeout)
+    return run_argv(argv, timeout=timeout, envelope=observed_envelope())
 
 
 # --------------------------------------------------------------------------
@@ -428,6 +428,8 @@ _RELEASE_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 # manifest v1 (5276ab79); test_world_state pins the materializer to it. These are
 # the uv flags that make the projection ask the question that sync answered.
 RELEASE_PROJECTION_FLAGS = ("--no-dev",)
+# uv's meaning of each projection flag, as the dependency group it excludes.
+_FLAG_EXCLUDES = {"--no-dev": "dev"}
 RELEASE_SYNC_CONTRACT = "uv sync --frozen --no-dev (tools/release/materialize.ps1 step 4, manifest v1)"
 
 
@@ -447,6 +449,19 @@ class EnvironmentOrigin:
             "reason": self.reason,
             "evidence": dict(self.evidence),
         }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> EnvironmentOrigin:
+        return cls(data["kind"], tuple(data["projection_flags"]), data["reason"], dict(data.get("evidence") or {}))
+
+    @property
+    def excluded_groups(self) -> tuple[str, ...]:
+        """Dependency groups the origin's sync contract left out of the environment.
+
+        Read off the same uv flags the projection runs with, so the declarations
+        axis and the environment axis cannot disagree about what was synced.
+        """
+        return tuple(_FLAG_EXCLUDES[flag] for flag in self.projection_flags if flag in _FLAG_EXCLUDES)
 
 
 def _vcs_marker(root: Path) -> Path | None:
@@ -841,7 +856,11 @@ def read_pin(world_root: Path) -> str | None:
 
 def executed_interpreter_version(python: Path) -> tuple[str | None, str]:
     """Ask the interpreter itself. Nothing else can answer this question."""
-    ran, text, rc = run_argv([str(python), "-c", "import platform;print(platform.python_version())"], timeout=120)
+    ran, text, rc = run_argv(
+        [str(python), "-c", "import platform;print(platform.python_version())"],
+        timeout=120,
+        envelope=observed_envelope(),
+    )
     if not ran or rc != 0:
         return None, _last_meaningful_line(text)
     match = re.search(r"(\d+\.\d+\.\d+\S*)", text)

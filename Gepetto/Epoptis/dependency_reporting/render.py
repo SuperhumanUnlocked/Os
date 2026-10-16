@@ -416,10 +416,18 @@ def _declaration_section(observations: list[dict[str, Any]]) -> list[str]:
         if not declarations:
             continue
         behind = [d for d in declarations if d["comparison_upstream"] == "behind"]
-        unknown = [d for d in declarations if d["comparison_upstream"] == "unknown"]
+        # A declaration the environment's origin does not install (a release's
+        # `dev` group) is neither unknown nor missing; it gets its own line.
+        not_expected = [d for d in declarations if d.get("expected_installed") is False]
+        unknown = [
+            d for d in declarations
+            if d["comparison_upstream"] == "unknown" and d.get("expected_installed") is not False
+        ]
         out.append(
             f"### `{observation['id']}` — {len(declarations)} direct declarations "
-            f"({len(behind)} behind, {len(unknown)} unknown)"
+            f"({len(behind)} behind, {len(unknown)} unknown"
+            + (f", {len(not_expected)} not installed by origin" if not_expected else "")
+            + ")"
         )
         out.append("")
         out.append(
@@ -470,6 +478,14 @@ def _declaration_section(observations: list[dict[str, Any]]) -> list[str]:
                 "*Release dates unknown (the index attributed no upload time to any version) — "
                 "which is not the same as having published none:* "
                 + ", ".join(f"`{d['name']}`" for d in sorted(undated, key=lambda x: x["name"]))
+            )
+            out.append("")
+
+        if not_expected:
+            origin = not_expected[0].get("environment_origin") or "—"
+            out.append(
+                f"*Not installed by this environment's origin (`{origin}`) — expected absent, not missing:* "
+                + ", ".join(f"`{d['name']}`" for d in sorted(not_expected, key=lambda x: x["name"]))
             )
             out.append("")
 

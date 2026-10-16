@@ -1,8 +1,8 @@
 # Dependency Reporting - Fact Sheet
 
 **Component:** Gepetto.Epoptis.dependency_reporting
-**Fact Sheet Version:** v1.3.0
-**Describes Code Version:** BL-168 AP-3 WO-3-A (on `7071551f`)
+**Fact Sheet Version:** v1.4.0
+**Describes Code Version:** BL-168 AP-3 WO-3-C (on `1ab0943a`)
 **Last Updated:** 2026-10-16
 **Maintainer:** Mirko Kubin
 **Status:** Production-Ready
@@ -33,7 +33,7 @@ Observe the release, the machine-local tools and the instance explicitly; write 
     -ToolsRoot D:\Gepetto_Prod\tools -InstanceRoot D:\Gepetto_Prod\instance `
     -ReportsDir D:\Gepetto_State\epoptis\reports -CacheDir D:\Gepetto_State\epoptis\cache
 ```
-The interpreter is always the launcher's own worktree `.venv`; `--repo-root` names only what is observed. A run against a live release is a separate, read-only operation with its own non-interference evidence (WO-3-B): every subprocess listed under **Subprocesses** runs against the observed root.
+The interpreter is always the launcher's own worktree `.venv`; `--repo-root` names only what is observed. Any entry point is safe against a sealed release: every child listed under **Subprocesses** runs inside the **Child Envelope** the reporter enforces itself, and no output may lie inside a release (exit 4).
 
 ### CLI Flags
 | Flag | Default | Effect |
@@ -71,7 +71,7 @@ Version drift is NOT an exit condition. The launcher starts, the reporter record
 | `reports/latest.json` | Primary artifact, machine-readable, complete |
 | `reports/latest.md` | Rendered view. Lossy and self-declared as such. Carries absolute `generated_at`. |
 
-**Cache:** `.upstream_cache/` — one file per upstream response, ≥24 h, gitignored. Doubles as the offline path. Production: `D:\Gepetto_State\epoptis\cache`, passed explicitly.
+**Cache:** `.upstream_cache/` — one file per upstream response, ≥24 h, gitignored. Doubles as the offline path. Production: `D:\Gepetto_State\epoptis\cache`, passed explicitly. Also holds the child envelope's `child-cwd\` (kept empty) and `uv-cache\`.
 
 **Run block (additive, BL-168 AP-3):** `run.observed_roots` names the path and source (`--repo-root` / `module location` / `--tools-root` / `--instance-root` / `not given`) and existence behind each of the three Gepetto tokens, plus the instance files' presence; `run.world_origins` maps each uv world to its evidenced origin.
 
@@ -121,6 +121,19 @@ The environment check's expected set follows how the environment was MADE, as ev
 
 The manifest-v1 reading is a deliberate local copy of the closed key set (P7); `persistence.state_root` remains the only authority on what a release is.
 
+**The declarations axis uses the same origin (WO-3-C).** `observe_row` hands each world's origin — the observer's, or the same `classify_origin` when no observer classified one — to `observe_declarations`. A declaration in a group the origin's projection flags exclude (`--no-dev` → `dev`) carries `expected_installed: false`: it is not asked upstream, not reported missing and not a discovery error; the markdown lists it as "not installed by this environment's origin". A dev checkout is unchanged; under `unknown` nothing is excluded and a missing declaration names the origin reason. Every declaration carries `environment_origin`. The installed population never sets the expectation.
+
+### Child Envelope (WO-3-C, `run.child_envelope`)
+Every child the reporter starts against an observed environment — the uv calls, the world interpreter's `-c` probes (version, runtime identity, sqlite3), and every row `version_check` — runs inside one envelope, enforced in `probes.run_argv` and bound by `generate_report` to the run's `--cache-dir`. It therefore holds for any entry point: the launcher, `python -m`, or a library call (which falls back to `%TEMP%\epoptis-child-envelope`).
+
+| Property | Value |
+|---|---|
+| cwd | `<cache-dir>\child-cwd`, created empty; a non-empty one **refuses** the spawn (never cleaned — the reporter does not delete) |
+| set | `PYTHONDONTWRITEBYTECODE=1`, `UV_CACHE_DIR=<cache-dir>\uv-cache` |
+| removed (never emptied) | `PYTHONPATH`, `PYTHONHOME`, `PYTHONSTARTUP`, `VIRTUAL_ENV`, every `UV_PROJECT*` |
+
+Host-side calls (the winget and npm enumerations in `adapters.py`) keep the parent environment. The launcher applies the same removal to the reporter process and restores the caller's variables on exit; its `Push-Location` serves only the `-m` import and is never a child's cwd.
+
 ### Subprocesses Against an Observed Root
 Everything else the reporter does there is a file read (`rglob` consumer and capability scans, anchors, dist-info `METADATA`, `release.json`, `pyvenv.cfg`).
 
@@ -132,7 +145,7 @@ Everything else the reporter does there is a file read (`rglob` consumer and cap
 | `<world>\.venv\Scripts\python.exe -c <identity probe>` (`runtimes.py`) and `-c <sqlite3 probe>` (`capabilities.py`) | governed runtime / capability, per world with a venv |
 | `version_check` of every row: `<world>\.venv\Scripts\python.exe --version` ×3, `%GEPETTO_OS_ROOT%\Gepetto\EC\caddy\runtime\caddy.exe version`, `%GEPETTO_TOOLS_ROOT%\OpenAITunnelclient\tunnel-client.exe --version` | per row |
 
-Host-side (not against the observed root): `uv/pwsh/git/winget --version`, the user-profile `python.exe --version`, `npm ls -g --depth=0`, `npm view <pkg> --json`, `winget upgrade --include-unknown --disable-interactivity`, `powershell.exe -NoProfile -Command (Get-AppxPackage …)`; HTTP to GitHub, PyPI and npm. uv itself may run the `--python` interpreter to query it and writes only its user cache. None of the Python children passes `-I` or sets `PYTHONDONTWRITEBYTECODE`; a run against a sealed release sets `PYTHONDONTWRITEBYTECODE=1` itself.
+Host-side (not against the observed root): `uv/pwsh/git/winget --version`, the user-profile `python.exe --version`, `npm ls -g --depth=0`, `npm view <pkg> --json`, `winget upgrade --include-unknown --disable-interactivity`, `powershell.exe -NoProfile -Command (Get-AppxPackage …)`; HTTP to GitHub, PyPI and npm. uv itself may run the `--python` interpreter to query it, under the envelope's environment, writing only `<cache-dir>\uv-cache`. Every row above runs inside the child envelope. WO-3-B observed the live release (`D:\Gepetto_Prod\current`) this way: release and `tools` unchanged, origin `materialized-release`, environment 72/72.
 
 ### Runtime Context (BL-133 AP-1, `runtime_context` in `latest.json`)
 | Block | What it holds | Read from |
@@ -226,7 +239,8 @@ comparison axis can express**. Six entries today.
 - A missing observation MUST be reported as `unknown` with a reason, never as `conforms`.
 - The reporter MUST NOT delete any file.
 - The reporter MUST NOT write inside a release root; its outputs go to explicit directories outside it (production `D:\Gepetto_State\epoptis`).
-- A world's expected projection MUST be selected by evidenced origin, never by its installed population; an unevidenced or contradictory origin is `unknown`.
+- A world's expected projection MUST be selected by evidenced origin, never by its installed population; an unevidenced or contradictory origin is `unknown`. The declarations axis MUST use the same origin.
+- Every child run against an observed environment MUST run inside the child envelope (empty neutral cwd, `PYTHONDONTWRITEBYTECODE=1`, listed variables removed, uv cache under `--cache-dir`).
 - Manifest rows MUST NOT be hand-maintained where a machine-readable authoritative source exists.
 - Schema and enum extensions are ESCALATE, never executor decisions.
 

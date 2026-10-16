@@ -85,7 +85,15 @@ from .declarations import (
 from .declarations import summarise as summarise_declarations
 from .manifest import Manifest, ManifestError, load_manifest
 from .observe import observe_row
-from .probes import INSTANCE_ROOT_TOKEN, TOOLS_ROOT_TOKEN, default_roots
+from .probes import (
+    ENVELOPE_REMOVED_PREFIXES,
+    ENVELOPE_REMOVED_VARIABLES,
+    INSTANCE_ROOT_TOKEN,
+    TOOLS_ROOT_TOKEN,
+    child_envelope,
+    default_roots,
+    observed_envelope,
+)
 from .render import render_markdown
 from .runtimes import observe_governed_runtimes, observe_host_inventory
 from .worlds import RELEASE_MANIFEST_NAME, UvWorldObserver
@@ -315,7 +323,27 @@ def generate_report(
     mistaking silence for conformance. The default observer classifies each
     world's origin against ``repo_root`` — the observation target, never the
     executing code.
+
+    Every child the run starts against an observed environment runs inside the
+    envelope bound here to the cache directory (:func:`.probes.child_envelope`),
+    so the safety of a run does not depend on which entry point started it.
     """
+    cache_path = Path(cache_dir) if cache_dir else MODULE_DIR / CACHE_DIRNAME
+    with child_envelope(cache_path):
+        return _build_report(
+            manifest_path, repo_root, adapters, cache_path, world_observer, tools_root, instance_root
+        )
+
+
+def _build_report(
+    manifest_path: Path | None,
+    repo_root: Path | None,
+    adapters: AdapterSet | None,
+    cache_dir: Path | None,
+    world_observer: Any,
+    tools_root: Path | None,
+    instance_root: Path | None,
+) -> dict[str, Any]:
     root = Path(repo_root) if repo_root else repo_root_from(MODULE_DIR)
     mpath = Path(manifest_path) if manifest_path else MODULE_DIR / MANIFEST_FILENAME
 
@@ -421,6 +449,10 @@ def generate_report(
             continue
         declaration_counts[o["id"]] = summarise_declarations(declarations)
         for declaration in declarations:
+            if declaration.get("expected_installed") is False:
+                # The origin's sync contract leaves this group out: its absence
+                # was the expectation, so nothing failed to land (WO-3-C, D-1).
+                continue
             if declaration["observation_status"] != STATUS_OK:
                 discovery_errors.append(
                     f"{o['id']} → {declaration['name']}: upstream not observed "
@@ -485,6 +517,13 @@ def generate_report(
             # world the evidenced origin that selected its projection.
             "observed_roots": observed_roots(root, repo_root is not None, tools_root, instance_root),
             "world_origins": world_origins,
+            # Additive since WO-3-C: where every observed-environment child ran.
+            "child_envelope": {
+                "cwd": str(observed_envelope().cwd),
+                "uv_cache_dir": str(observed_envelope().uv_cache),
+                "set": {"PYTHONDONTWRITEBYTECODE": "1"},
+                "removed": [*ENVELOPE_REMOVED_VARIABLES, *(f"{p}*" for p in ENVELOPE_REMOVED_PREFIXES)],
+            },
             "host": platform.node(),
             "python": platform.python_version(),
             "status": "SUCCESS",

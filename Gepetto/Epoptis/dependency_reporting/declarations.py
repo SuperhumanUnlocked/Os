@@ -49,7 +49,12 @@ from .adapters import (
     STATUS_SOURCE_UNAVAILABLE,
     AdapterSet,
 )
-from .worlds import installed_distributions, site_packages
+from .worlds import (
+    ORIGIN_UNKNOWN,
+    EnvironmentOrigin,
+    installed_distributions,
+    site_packages,
+)
 
 # The version scheme every package observation is compared under. Registered in
 # the manifest's ``meta.version_schemes`` like every other value, and read back
@@ -109,6 +114,13 @@ class DeclarationObservation:
     # channel — not asked, or the index never answered. See
     # :func:`.adapters.liveness_facts`.
     upstream_liveness: dict[str, Any] | None = None
+    # BL-168 AP-3 WO-3-C, additive. The evidenced origin of the world's
+    # environment (`worlds.classify_origin`), and whether that origin's sync
+    # contract installs this declaration at all. False only for a group the
+    # origin excludes — a release's `dev` group — never because of what happens
+    # to be installed.
+    environment_origin: str | None = None
+    expected_installed: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -238,6 +250,7 @@ def observe_declarations(
     caps: frozenset[str],
     compare: Any,
     declaration_source: str,
+    origin: EnvironmentOrigin | None = None,
 ) -> list[DeclarationObservation]:
     """Observe every direct declaration of one world against the default index.
 
@@ -246,6 +259,12 @@ def observe_declarations(
     and the one that assembles rows. ``caps`` comes from the manifest's
     ``meta.version_schemes`` entry for ``pep440``, so what verdicts a package may
     take is still declared in the manifest and not decided in Python.
+
+    ``origin`` is the world's evidenced origin, the same one its environment
+    check projects from. A declaration in a group that origin excludes (a
+    release's ``dev``) is not expected installed: it is not asked upstream and
+    not reported missing. Under an ``unknown`` origin nothing is excluded, and a
+    missing declaration says that the origin is unknown and why.
     """
     now = datetime.now(UTC).isoformat()
     declarations = enumerate_declarations(world_root)
@@ -254,6 +273,7 @@ def observe_declarations(
 
     packages_dir = site_packages(world_root / ".venv")
     installed = installed_distributions(packages_dir) if packages_dir else {}
+    excluded = set(origin.excluded_groups) if origin is not None else set()
 
     observations: list[DeclarationObservation] = []
     for declaration in declarations:
@@ -274,7 +294,20 @@ def observe_declarations(
             latest_release_date=None,
             release_channel="unknown",
             observed_at=now,
+            environment_origin=origin.kind if origin is not None else None,
         )
+
+        if origin is not None and declaration.group in excluded:
+            # Not asked, and not missing: the origin's sync contract leaves this
+            # group out, so its absence IS the expected state.
+            observation.expected_installed = False
+            observation.observation_status = STATUS_SOURCE_UNAVAILABLE
+            observation.upstream_note = (
+                f"not asked: group {declaration.group!r} is not installed by this environment's origin "
+                f"({origin.kind}, {' '.join(origin.projection_flags)}) — not expected installed, not missing"
+            )
+            observations.append(observation)
+            continue
 
         if kind == INDEX_UNPARSEABLE:
             observation.observation_status = STATUS_PARSE_FAILED
@@ -316,6 +349,11 @@ def observe_declarations(
                 observation.upstream_error = (
                     f"{declaration.name} is declared but not installed in this world's environment"
                     + (f" (declaration carries marker {declaration.marker!r})" if declaration.marker else "")
+                    + (
+                        f"; environment origin unknown — {origin.reason}"
+                        if origin is not None and origin.kind == ORIGIN_UNKNOWN
+                        else ""
+                    )
                 )
         else:
             observation.comparison_upstream = "unknown"
