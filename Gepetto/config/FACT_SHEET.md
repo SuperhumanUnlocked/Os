@@ -165,11 +165,24 @@ names (`<root>\..\..\current` resolves to it), and the resolved state root
 (`paths.data_dir`) outside it. Filesystem only — no git subprocess, no
 environment variable, no config key takes part (config only supplies the state
 root); every uncertainty answers "not production". Remote-mutating operations
-refuse otherwise with `NOT_PRODUCTION_ROOT`, checked first at every entry; the
-exit code is the entry's own (`EC/profiles` reconcile: DEGRADED, exit 2;
-`EC/device_agents` `deploy`/`deploy-profiles`/`bootstrap`: precondition, exit 3;
-persistence CLI on a marked root: exit 1). Nothing bypasses it
-(`--allow-dev-root` is accepted and has **no effect**).
+refuse otherwise with `NOT_PRODUCTION_ROOT`; the exit code is the entry's own
+(`EC/profiles` reconcile: DEGRADED, exit 2; `EC/device_agents`
+`deploy`/`deploy-profiles`/`bootstrap`: precondition, exit 3; persistence CLI
+on a marked root: exit 1). Nothing bypasses it (`--allow-dev-root` is accepted
+and has **no effect**). Where the check sits differs by entry:
+
+- **Public device-mutating entries** — `EC/profiles` `reconcile` (CLI),
+  `reconcile_client_bundle` (the Router's profile route) and the Registry
+  write hook, `EC/device_agents` `deploy`/`deploy-profiles`/`bootstrap` — ask
+  it **first**, before any binding or Registry read.
+- **The internal backstop** for a caller that enters `EC/profiles`
+  `reconcile_all()` directly is not first: `reconcile_all()` reads the client
+  universe (`store.list_instances()`), and each client leg reads its rows and
+  generates its release into a temporary directory before the per-client check
+  refuses `NOT_PRODUCTION_ROOT` — ahead of any deploy call, so there is no
+  remote mutation. (Its separate Registry-authority gate,
+  `NOT_STATE_ROOT_REGISTRY`, refuses after the universe read and before any
+  generation; `EC/profiles` FACT_SHEET.)
 
 | Running from | `paths.data_dir` | `is_production_root()` | Remote mutation |
 |---|---|---|---|

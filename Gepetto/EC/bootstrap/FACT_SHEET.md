@@ -464,12 +464,19 @@ part the **service** wrote. The campaign has already noted its own
 `[bootstrap] spawn: …` line into that file by then, so "the file is non-empty"
 is *always* true and would never fire. The pane script's banner and `[exit]`
 line are `Write-Host` (screen only); the file receives only the service's
-teed output. When the tail holds no non-`[bootstrap]` line, the report says the
-pane never ran its script, the service was never reached, and names the known
-cause: a pane shell or terminal resolving to an App Execution Alias instead of
-a real executable — activation is refused from an Explorer or Run-box parent
-while succeeding from a console, which is why it can appear only on a
-double-click start (§7).
+teed output.
+
+- **Observation (what is checked):** the log tail holds no line other than
+  `[bootstrap]` ones — the service wrote nothing to its transition log.
+- **Possible cause (what is inferred, not proven):** the pane's shell never
+  started its script. The appended detail words this as "so the pane never ran
+  its script. The service itself was never reached" — read it as the likelier
+  cause, not as a proof: an empty service tail is also what a script leaves
+  whose service starts but writes nothing before the evidence wait ends. The
+  detail then names the known cause of the failing-shell case: a pane shell or
+  terminal resolving to an App Execution Alias instead of a real executable —
+  activation is refused from an Explorer or Run-box parent while succeeding
+  from a console, which is why it can appear only on a double-click start (§7).
 
 A log carrying real service output plus a failed probe is an **ordinary**
 startup failure and is left to say so. The window itself is not the signal: the

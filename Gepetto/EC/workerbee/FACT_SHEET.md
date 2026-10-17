@@ -1,9 +1,9 @@
 # S5 Worker Bee - Fact Sheet
 
 **Component:** Gepetto.EC.WorkerBee  
-**Fact Sheet Version:** v2.1.0
-**Describes Code Version:** BL-165 branch `80169568` + AP-6  
-**Last Updated:** 2026-10-04
+**Fact Sheet Version:** v2.2.0
+**Describes Code Version:** `faab39ce`  
+**Last Updated:** 2026-10-17
 **Maintainer:** Mirko Kubin  
 **Status:** Production-Ready
 
@@ -53,9 +53,11 @@
 }
 ```
 
-`llm_endpoint` from M² overrides default `vllm_base_url` (dynamic from Registry). `client_id` is NOT a request field — it is injected by S5 at S1 tool calls (governance, never exposed to LLM). Tool exposure is allowlist-only — `permissions.allowed_tools` fully determines the worker's tool surface (no deny axis); M² fills it per task with the Worker client's capability projection from MK grants (BL-165 AP-4), and S1's gate still decides every call.
+Further optional request fields: `governance_bundle.loop_policy` (`reason_map`, `failure_class_actions`, `turn_degeneration.{max_identical_signature, max_empty_turns}`, defaults 3 / 2; M² sends it from `MK/policies/worker_policy.yaml`) and `debug_think_blocks` (default `false`; M² never sets it — an operator diagnosis switch that returns think-block content). `context_limit` has no default: a bundle without it is rejected at the boundary (`http_adapter.ProfileInfoModel`).
 
-`limits.max_write_ops_per_task` is still accepted by the request model but M² does not send it: the per-task write cap is a Worker-local default of 10 (`http_adapter.LimitsModel`, `result_envelope.Limits`), enforced by the loop (register R13). An S1 error body's `failure_class` decides the decoded class whatever the HTTP status; the status only appears in the message prefix (`HTTP 409: …`).
+`llm_endpoint` from M² overrides default `vllm_base_url` (dynamic from Registry). `client_id` is NOT a request field — it is injected by S5 at S1 tool calls (governance, never exposed to LLM). Tool exposure is allowlist-only — `permissions.allowed_tools` fully determines the worker's tool surface (no deny axis); M² fills it per task with the Worker client's capability projection from MK grants, and S1's gate still decides every call.
+
+`limits.max_write_ops_per_task` is accepted by the request model but M² does not send it: the per-task write cap is a Worker-local default of 10 (`http_adapter.LimitsModel`, `result_envelope.Limits`), enforced by the loop. An S1 error body's `failure_class` decides the decoded class whatever the HTTP status; the status only appears in the message prefix (`HTTP 409: …`). The one exception is a bare HTTP 422 without a `failure_class` (a request-model validation error): it decodes as `invalid_tool_args` and its message is the projected validation detail, not the `HTTP <code>:` prefix (`tool_decode.decode_tool_failure`).
 
 ---
 
@@ -75,10 +77,10 @@ RECEIVE → Preflight → LOOP (LLM → Tools → Stagnation) → TERMINATE → 
 | `approval_polling.py` | Write/read approval polling → typed `ApprovalDecision`; owns poll constants + `ACCESS_CLIENT_ID` |
 | `tool_result_projection.py` | Pure projection: one tool-name registry (9 read tools) consuming S1 `reduction.events`, event-chain guidance, tool-data budget, governance stripping, lean LLM content (see [Tool-result projection](#tool-result-projection)) |
 | `tool_decode.py` | Failure decode funnel (`decode_tool_failure`, `decode_poll_failure` → FailureClass) |
-| `loop_control.py` | Loop budgets / strike logic (`LoopControlState` + decision DTO) |
+| `loop_control.py` | Loop budgets / strike logic (`LoopControlState` + decision DTO): per-failure-class budgets (`same_failure_class`, `same_call_signature`, `transient`) from the governed `failure_class_actions` |
 | `preflight.py` | S1 health, runtime health + model loaded, bootstrap budget (AD-3.10) |
 | `tool_schema.py` | Two-layer schema: canonical tool defs + OpenAI Function Calling formatter (16 worker tools from the Tool Catalog, write-tool set) |
-| `turn_degeneration.py` | Detects stuck loops: identical calls (3x), consecutive errors (3x), empty turns (2x) |
+| `turn_degeneration.py` | Detects stuck loops: the same tool call **succeeding** N times in a row (default 3) and N empty turns (default 2); thresholds come from the bundle's `loop_policy.turn_degeneration`. Repeated errors are not counted here — they belong to the `loop_control` budgets |
 | `result_envelope.py` | Domain contracts: ToolResultEnvelope (AD-3.3 pipeline), WorkerResult, GovernanceBundle, error taxonomy |
 | `http_adapter.py` | FastAPI service (`services.workerbee.port`: prod 8300 / L1 18300 / L2 28300), Pydantic→domain conversion |
 
@@ -141,7 +143,7 @@ After a Worker cut the returned count is never presented as visible:
 ### Evidence and observability
 
 - Worker behaviour is proven only through `envelope_to_result → llm_tool_content`: assertions on the envelope alone can pass while the model never sees the field.
-- The full chain (tool events, then the Worker's) lives on `ToolResultEnvelope.reduction_events` and stays out of `envelope_to_result`, so it is not in `tool_call_log` or the Worker log; `tool_call_log` carries `processing_stage`, `original_chars` and `delivered_chars`. End-to-end observation of the chain belongs to BL-127.
+- The full chain (tool events, then the Worker's) lives on `ToolResultEnvelope.reduction_events` and stays out of `envelope_to_result`, so it is not in `tool_call_log` or the Worker log; `tool_call_log` carries `processing_stage`, `original_chars` and `delivered_chars`. End-to-end observation of the chain is open work (BL-127).
 
 ---
 
@@ -170,7 +172,7 @@ no launch-time `--max-model-len` copy.
 | LLM endpoint (Spark, dynamic) | `/v1/chat/completions` | Task fails (preflight: vllm_health) |
 | S1 Access (localhost `services.access.port`: prod 8100 / L1 18100 / L2 28100) | Tool execution (HTTP) | Task fails (preflight: s1_health) |
 
-**Used By:** M² only (via HTTP `/run`). Verified — no other consumer references `:8300` outside of tests and config.
+**Used By:** `/run` — M² only (`M2/service.py`, address from `services.workerbee`). `/health` — also read by the bootstrap campaign as the service's startup evidence (`EC/bootstrap/facts.py`, `URL /health`).
 
 ---
 
@@ -192,9 +194,9 @@ no launch-time `--max-model-len` copy.
 
 ## Gotchas
 
-- **Synchronous execution** — blocking poll on writes (AD-3.17), 45s timeout, 5s interval
+- **Synchronous execution** — blocking poll on writes (AD-3.17), 45 s timeout, 5 s interval; a read-session approval waits up to 180 s, 5 s interval; 3 consecutive poll 5xx fail fast instead of waiting out the window (`approval_polling.py`)
 - **Messages array grows per turn** — ~4 chars/token heuristic for context budget
-- **Stagnation detection** — kills loop on 3x identical / 3x errors / 2x empty
+- **Stagnation detection** — ends the loop on 3 identical successful calls or 2 empty turns (defaults, governed); repeated errors end it through the failure-class budgets instead
 - **`llm_endpoint` per-request** — M² passes dynamic endpoint from Registry; overrides startup default
 - **Bootstrap budget** — 12000 chars combined (system_prompt + pre_task_context), AD-3.10
 - **Tool-result budget ≠ bootstrap budget** — the 12,000-char tool budget comes from the bundle per request and counts tool data only
