@@ -691,6 +691,67 @@ class TestAbort:
         lanes.run("verify")
         assert lanes.run("abort").returncode == EXIT_OK
         assert lanes.phase() == "IDLE"
+        # F168-19: before the merge commit, abort keeps its D16 contract.
+        assert lanes.current_branch() == lanes.branch
+        archived = list(lanes.archived_states().values())
+        assert [state["phase"] for state in archived] == ["ABORTED"]
+
+    @staticmethod
+    def _untouched(lanes):
+        """Everything a refused abort must leave exactly as it found it."""
+        return (
+            lanes.state_path.read_bytes(),
+            lanes.run_git("for-each-ref", "--format=%(refname) %(objectname)").stdout,
+            lanes.run_git("rev-parse", "HEAD").stdout,
+            lanes.current_branch(),
+            lanes.run_git("status", "--porcelain=v1", "-uall").stdout,
+            (lanes.common_dir / "MERGE_HEAD").is_file(),
+            lanes.archived_states(),
+        )
+
+    def _assert_refused(self, lanes, before, ref):
+        aborted = lanes.run("abort")
+        assert aborted.returncode == EXIT_BLOCKED, aborted.stdout + aborted.stderr
+        assert _result_block(aborted)["RESULT"] == "BLOCKED"
+        assert "contains the verified candidate (F168-19)" in aborted.stdout
+        assert f"{ref} at " in aborted.stdout
+        assert f"release -Branch {lanes.branch}" in aborted.stdout
+        assert "run closed" not in aborted.stdout
+        assert self._untouched(lanes) == before
+        assert lanes.phase() == "VERIFIED"
+
+    def test_abort_after_the_merge_commit_is_refused(self, lanes):
+        """F168-19: the merge commit exists, so the run has published -- abort
+        would archive it ABORTED while the merge stays on master."""
+        assert lanes.run("prepare").returncode == EXIT_OK
+        assert lanes.run("verify").returncode == EXIT_OK
+        assert lanes.run_git("commit", "--no-edit").returncode == EXIT_OK
+        before = self._untouched(lanes)
+
+        self._assert_refused(lanes, before, "refs/heads/master")
+
+        released = lanes.run("release")
+        assert released.returncode == EXIT_OK, released.stdout + released.stderr
+        archived = list(lanes.archived_states().values())
+        assert [state["phase"] for state in archived] == ["RELEASED"]
+
+    def test_abort_is_refused_when_the_remote_already_contains_the_candidate(
+        self, lanes
+    ):
+        """The remote-tracking ref counts too, as last fetched -- abort itself
+        never fetches."""
+        assert lanes.run("prepare").returncode == EXIT_OK
+        assert lanes.run("verify").returncode == EXIT_OK
+        side = lanes.repo.parent / "side-merge"
+        _git(".", "clone", str(lanes.origin), str(side))
+        _git(side, "config", "user.email", "side@example.invalid")
+        _git(side, "config", "user.name", "Side Lane")
+        _git(side, "merge", "--no-ff", "-m", "published elsewhere", f"origin/{lanes.branch}")
+        _git(side, "push", "origin", "master")
+        assert lanes.run_git("fetch", "origin").returncode == EXIT_OK
+        before = self._untouched(lanes)
+
+        self._assert_refused(lanes, before, "refs/remotes/origin/master")
 
 class TestLinkedWorktreeReturnBranch:
     def test_prepare_integrates_foreign_target_and_abort_restores_return_branch(

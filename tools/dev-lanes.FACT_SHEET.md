@@ -285,6 +285,14 @@ tip equals the recorded pre-run SHA and the worktree is clean. Only then is the 
 closed and archived. An integrate run opened from a parked worktree returns to the
 **parked SHA**, detached, and proves that instead.
 
+**After the merge commit, `abort` is refused (F168-19).** A `VERIFIED` integrate run
+whose integration target already contains the verified candidate (the target tip the
+run merged) has published: `abort` checks the local `master` and, as last fetched,
+`origin/master` (read-only, no fetch). If either contains it, `abort` returns `BLOCKED`
+/ 2 with no Git mutation, no worktree change and the control state byte-for-byte
+unchanged, names the ref, and names `release` as the next step. Before the merge commit
+`abort` behaves as described above.
+
 Park abort is the exception: it is valid only from `PARKING`, before the detach, and it
 closes the run **without** switching back onto the vacated branch. After detach,
 `PARK_DETACHED_PENDING_CLOSE` is pending — `abort` is refused; `park -Apply` on the same
@@ -515,6 +523,7 @@ store (`integration.py::close_run`). **T3 writes no closure report**: the
 the close of a development gate (`gate_timing --close --sidecar`) only.
 
 **If anything goes wrong before the merge commit:** `abort` (§7). After it the run is
-still `VERIFIED` and its only continuation is `release`. The controller does not detect
-the merge commit and would still accept `abort`, so never abort a run whose merge commit
-exists, and never roll a published mutation back by hand.
+still `VERIFIED` and its only continuation is `release`. Once local `master` or
+`origin/master` contains the verified candidate, the controller refuses `abort`
+(`BLOCKED`, nothing touched, `release` named; §7). Never roll a published mutation back
+by hand.
