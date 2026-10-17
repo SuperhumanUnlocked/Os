@@ -1,9 +1,9 @@
 # MK Governance — Fact Sheet
 
 **Component:** Gepetto.MK.Governance
-**Fact Sheet Version:** v1.2.0
-**Describes Code Version:** BL-162 AP-1a/AP-1b (store path via `db_registry`, topology in the instance dir) on BL-165 schema 7
-**Last Updated:** 2026-10-13
+**Fact Sheet Version:** v1.3.0
+**Describes Code Version:** `5d4dd90e`
+**Last Updated:** 2026-10-17
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -11,7 +11,7 @@
 
 ## Scope
 
-MK Governance owns `governance.db` — the runtime authority for the 7-slot client universe. Schema-level invariants (slot membership, client_type, visible_in_ui, authz flag set) live here. Per-client policy state (grants, limits, workspace_root, display_name) is mutable.
+MK Governance owns `governance.db` — the runtime authority for the client roster. Schema-level invariants (client id format, `client_kind`, `client_type`, the authz flag set, the `status` lifecycle) live here. Per-client policy state (grants, limits, workspace_root, display_name, description, visibility) is mutable.
 
 External consumers:
 
@@ -23,21 +23,19 @@ External consumers:
 
 ---
 
-## 7-Slot Universe
+## Client Roster
 
-| Slot | Type | Visible | Default authz | Default display_name |
-|------|------|---------|---------------|---------------------|
-| `external_1` | external | yes | — | (occupant-assigned) |
-| `external_2` | external | yes | — | (occupant-assigned) |
-| `external_3` | external | no | — | reserved |
-| `internal_0` | internal | no | governance, registry, worker | `Gepetto_UI` (Bootstrap-Admin) |
-| `internal_1` | internal | yes | — | reserved |
-| `internal_2` | internal | yes | worker | (occupant-assigned) |
-| `internal_3` | internal | no | — | reserved |
+The topology is **dynamic**: a client is valid when its id passes `identity.validate_client_id_format` (`^(internal|external)_[a-z0-9_]+$`, pinned to `client_kind` by a row-level CHECK) **and** its row exists. There is no fixed slot whitelist.
 
-Topology is **dynamic** (BL-062 AP-3): clients are validated by `identity.validate_client_id_format` (`^(internal|external)_[a-z0-9_]+$`, pinned to `client_kind` by a row-level CHECK, migration 006) **plus DB existence** — the former fixed 7-slot whitelist (`slots.is_valid_slot`/`ALL_SLOTS`) is retired. New clients are added via `GovernanceTooling.create_client` (atomic: `clients` row + `client_bindings`); removal is soft-delete only (`deactivate_client` → `status='inactive'`, never row deletion). The 7 rows above are the **bootstrap seed set**, not a hard universe.
+| Source | What it holds |
+|---|---|
+| Seed `seeds/001_all_slots.sql` | **only `internal_0`**: `Gepetto_UI`, internal, `visible_in_ui=0`, `governance_authorized=1`, `registry_authorized=1`, `worker_authorized=0`, limits 0/0, the R3 default grants, `status='active'`. No `workspace_root` and no bindings are seeded: they are machine-specific. |
+| `client_topology.local.json` (machine-local, gitignored) | the rest of the roster: clients, bindings, `workspace_root`, display name, description, visibility. Applied by `apply-topology`, which creates missing clients through `create_client`. |
+| `authz_manifest.json` (tracked, `MK/governance/`) | provisioning intent for the authz flags and grants of three roles: `internal_0` (required; governance + registry), `internal_2` (worker) and `external_2` (grants only). |
 
-`internal_0` is the Bootstrap-Admin slot — it is rejected by `clear_slot` and `deactivate_client` (`BOOTSTRAP_PROTECTED`) to prevent a self-lockout of the sole governance+registry singleton.
+`internal_0` is the Bootstrap-Admin identity, the sole governance+registry singleton. It is protected against a self-lockout: `clear_slot` refuses it (`ValueError`), `deactivate_client` refuses it (`TopologyError`, `BOOTSTRAP_PROTECTED`), `set_visible` refuses it, and `replace_active_client_bindings` refuses to drop its loopback binding. Its grants are revocable like any other client's: its protection is `governance_authorized`/`registry_authorized`, not its grants.
+
+Removal is soft-delete only: `deactivate_client` sets `status='inactive'`; a row is never deleted.
 
 ---
 
@@ -47,21 +45,22 @@ Topology is **dynamic** (BL-062 AP-3): clients are validated by `identity.valida
 
 | Column | Type | Notes |
 |--------|------|-------|
-| `client_id` | str | PRIMARY KEY, slot ID |
-| `display_name` | str \| None | NULL for reserved slots |
+| `client_id` | str | PRIMARY KEY |
+| `display_name` | str \| None | NULL for a reserved slot |
 | `client_type` | str | `external` \| `internal` |
+| `client_kind` | str | `internal` \| `external`; must match the id prefix (CHECK) |
 | `visible_in_ui` | bool | UI projection filter |
 | `max_lines` | int \| None | output limit |
 | `max_bytes` | int \| None | output limit |
-| `allow_full_file` | bool | output limit |
-| `grants` | `Mapping[str, Mapping[str, str]]` | read-only view of `clients.grants` JSON `{cluster: {kind: mode}}`, mode ∈ `GrantMode` (`auto`/`session`/`confirmation`); `{}` = nothing granted; unreadable → `{}` + one `mk_grants_unreadable` warning (BL-165, schema 7) |
+| `grants` | `Mapping[str, Mapping[str, str]]` | read-only view of `clients.grants` JSON `{cluster: {kind: mode}}`, mode ∈ `GrantMode` (`auto`/`session`/`confirmation`); `{}` = nothing granted; unreadable → `{}` + one `mk_grants_unreadable` warning |
 | `worker_authorized` | bool | authz flag |
 | `governance_authorized` | bool | authz flag |
 | `registry_authorized` | bool | authz flag |
+| `status` | str | `active` \| `inactive` (soft-delete) |
 | `description` | str \| None | free text |
 | `workspace_root` | str \| None | per-client filesystem boundary, NULL = no access |
 
-Housekeeping columns `created_at`, `updated_at`, `updated_by` exist in the DB but are not mirrored — they are write-internal to `GovernanceTooling`.
+Housekeeping columns `created_at`, `updated_at`, `updated_by` exist in the DB but are not mirrored — they are write-internal to `GovernanceTooling`. Bindings live in `client_bindings` (`ClientBinding`).
 
 ---
 
@@ -81,19 +80,24 @@ Single-SELECT per lookup. No caching. Returned dataclasses are immutable snapsho
 
 ## Write Surface (`GovernanceTooling`)
 
-Sole writer for `governance.db` (single-writer invariant, KR-15). Every mutation goes through the per-field setters, `clear_slot`, or the BL-062 topology writers `create_client` (atomic row + bindings) / `deactivate_client` (soft-delete):
+Sole writer for `governance.db` (single-writer invariant): no other code path writes SQL to it.
 
 ```python
 from Gepetto.MK.governance.tooling import GovernanceTooling
 t = GovernanceTooling(db_path)
 
 t.set_display_name(slot, name_or_None, actor="op")
+t.set_description(slot, text_or_None, actor="op")
 t.set_workspace_root(slot, root_or_None, actor="op")
+t.set_visible(slot, visible, actor="op")
 t.set_grant(slot, cluster, kind, mode, actor="op")      # mode: GrantMode | "auto"/"session"/"confirmation"
-t.revoke_grant(slot, cluster, kind, actor="op")         # -> bool (False = nothing to revoke)
-t.set_limits(slot, max_lines=int|None, max_bytes=int|None, allow_full_file=bool|None, actor="op")
+t.revoke_grant(slot, cluster, kind, actor="op")         # -> bool (False = nothing to revoke, nothing written)
+t.set_limits(slot, max_lines=int|None, max_bytes=int|None, actor="op")
 t.set_authz_flag(slot, flag_name, value, actor="op")
 t.clear_slot(slot, actor="op")
+t.create_client(client_id, client_kind, bindings, display_name=None, description=None, actor="op")   # atomic: row + bindings
+t.deactivate_client(client_id, actor="op")                                       # soft-delete
+t.replace_active_client_bindings(client_id, bindings, actor="op")
 ```
 
 Constraints:
@@ -101,41 +105,51 @@ Constraints:
 - `actor` is mandatory on every call. Empty or whitespace-only → `ValueError`.
 - `set_display_name(slot, None, ...)` clears the name; empty/whitespace string → `ValueError`.
 - `set_workspace_root(slot, None, ...)` clears the boundary; empty/whitespace string → `ValueError`.
-- `set_grant` / `revoke_grant`: `cluster` and `kind` are opaque non-empty, unpadded strings; `mode` must be a `GrantMode`; every client's grants are revocable, `internal_0` included (BL-165 v1.2 — its bootstrap protection is `governance_authorized`/`registry_authorized`); a cluster left without kinds is dropped.
+- `set_grant` / `revoke_grant`: `cluster` and `kind` are opaque non-empty, unpadded strings; `mode` must be a `GrantMode`; every client's grants are revocable, `internal_0` included; a cluster left without kinds is dropped.
 - `create_client` and `clear_slot` write the R3 default grants `{"file_access":{"read":"session","write":"confirmation"}}` explicitly; a row written any other way keeps the column default `{}`.
-- `set_limits` requires at least one of three kwargs non-None; negative `max_lines`/`max_bytes` → `ValueError`.
+- `set_limits` requires at least one of its two kwargs non-None; negative `max_lines`/`max_bytes` → `ValueError`.
 - `set_authz_flag` flag must be one of `worker_authorized`, `governance_authorized`, `registry_authorized`.
-- `clear_slot` resets occupant data to seed defaults; preserves structural columns (`client_type`, `visible_in_ui`, authz flags). `internal_0` is rejected.
-- Every setter records `updated_at = datetime('now')` and `updated_by = actor` atomically.
+- `clear_slot` resets occupant data (display_name, grants to the R3 default, limits to 0/0, description, workspace_root) and preserves structural columns (`client_type`, `visible_in_ui`, authz flags). `internal_0` is rejected.
+- Every setter that writes records `updated_at = datetime('now')` and `updated_by = actor` atomically.
 
-Single-statement UPDATEs use SQLite autocommit (via `connect_write`). No explicit transaction control.
+Transactions: single-statement UPDATEs use SQLite autocommit (via `connect_write`); `create_client` and `replace_active_client_bindings` run under `BEGIN`, and the grant read-modify-write under `BEGIN IMMEDIATE`.
 
 ---
 
 ## Operator CLI
 
 ```powershell
-python -m Gepetto.MK.governance client list [--visible-only]
+python -m Gepetto.MK.governance client list [--visible-only] [--status active|inactive]
 python -m Gepetto.MK.governance client show <slot>
+python -m Gepetto.MK.governance client create-client <id> --kind internal|external --bind KIND:VALUE [--bind …] [--display-name NAME]  [--actor NAME]
+python -m Gepetto.MK.governance client deactivate   <id>  [--actor NAME]
 python -m Gepetto.MK.governance client set-name     <slot> (<n>|--clear)  [--actor NAME]
 python -m Gepetto.MK.governance client set-grant    <slot> --cluster ID --kind KIND --mode auto|session|confirmation  [--actor NAME]
 python -m Gepetto.MK.governance client revoke-grant <slot> --cluster ID --kind KIND  [--actor NAME]
-python -m Gepetto.MK.governance client set-limits   <slot> [--max-lines N] [--max-bytes N] [--allow-full-file on|off]  [--actor NAME]
+python -m Gepetto.MK.governance client set-visible  <slot> on|off  [--actor NAME]
+python -m Gepetto.MK.governance client set-limits   <slot> [--max-lines N] [--max-bytes N]  [--actor NAME]
 python -m Gepetto.MK.governance client set-authz    <slot> <flag> <on|off>  [--actor NAME]
 python -m Gepetto.MK.governance client clear        <slot>  [--actor NAME]
 python -m Gepetto.MK.governance inspect-schema      [--table NAME]
-python -m Gepetto.MK.governance apply-topology      [--check] [--reset-grants] [--topology-path P] [--manifest-path P]
+python -m Gepetto.MK.governance apply-topology      [--check] [--reset-grants] [--topology-path P] [--manifest-path P]  [--actor NAME]
 ```
 
-`set-authz` accepts short flag names: `worker`, `governance`, `registry`. Mapped to DB column names internally.
+`set-authz` accepts short flag names: `worker`, `governance`, `registry`. Mapped to DB column names internally. `--actor` defaults to `operator`.
 
-Global `--db-path PATH` override (default: `DEFAULT_DB_REGISTRY["governance"].db_path` = `<state root>/governance/governance.db` — productive `D:\Gepetto_State\governance\governance.db`, dev lane `<BundleRoot>/var/data/governance/governance.db`; BL-162 AP-1a — no module derives its own path).
+Global `--db-path PATH` override, placed before the command (default: `DEFAULT_DB_REGISTRY["governance"].db_path` = `<state root>/governance/governance.db` — productive `D:\Gepetto_State\governance\governance.db`, dev lane `<BundleRoot>/var/data/governance/governance.db`; no module derives its own path).
+
+Exit codes: `0` success, `1` operational failure (`FileNotFoundError`, `ValueError` and its subclasses `TopologyError`, `TopologyFileError`, `ManifestError`, `GrantsParseError`, `RuntimeError`), `2` argparse or handler-level usage error.
 
 ### Provisioning: `apply-topology` (stages 2+3 of the recovery chain)
 
-Applies `client_topology.local.json` — from the instance dir when `GEPETTO_INSTANCE_DIR` is set (productive: `D:\Gepetto_Prod\instance\client_topology.local.json`), else `MK/governance/config/` (dev lane; `topology_local.resolve_topology_path()`; the tracked template always stays in `config/`) — (create missing clients, replace bindings, set `workspace_root`), then `authz_manifest.json` — the only grant step. `authz_manifest.json` is provisioning intent; `governance.db` is the runtime truth and the manifest is never read at runtime.
+| Input | Path |
+|---|---|
+| Topology | `client_topology.local.json` in the instance dir when `GEPETTO_INSTANCE_DIR` is set (productive: `D:\Gepetto_Prod\instance\client_topology.local.json`), else `MK/governance/config/` (dev lane; `topology_local.resolve_topology_path()`). An absent live file falls back to the tracked `config/client_topology.local.template.json` and prints `LOCAL_TOPOLOGY_TEMPLATE_ONLY`. `--topology-path` overrides. |
+| Manifest | `MK/governance/authz_manifest.json` of the executing code (never the instance dir); `--manifest-path` overrides. |
 
-Grant targets are classified **before any write** (F165-01, `topology_apply.apply_topology`):
+It applies the topology first (create missing clients, replace bindings, set `workspace_root`, display name, description and visibility — `internal_0`'s seed-owned visibility is skipped), then `authz_manifest.json` — the only grant step. `authz_manifest.json` is provisioning intent; `governance.db` is the runtime truth and the manifest is never read at runtime. It needs an existing, migrated DB and runs neither the seed (stage 1) nor the registry baseline import (stage 4); it warns when `internal_2` is absent afterwards, because the registry import would then fail its client foreign key.
+
+Grant targets are classified **before any write** (`topology_apply.apply_topology`):
 
 | Target state | Grants |
 |---|---|
@@ -144,21 +158,6 @@ Grant targets are classified **before any write** (F165-01, `topology_apply.appl
 | occupied | **kept** — operator grants are never overwritten |
 
 `--reset-grants` re-provisions every manifest role, occupied ones included, and prints one audit line (old → new grants) per overwritten client. `--check` is read-only: template-only marker, declared roster, and the target classification with its intents.
-
-Exit codes: `0` success, `1` operational failure, `2` argparse or handler-level usage error.
-
----
-
-## Deprecated Operator Subcommands
-
-Two subcommands are one-shot helpers whose source state has already been consumed in production. Both are scheduled for removal via BL-053 Phase III:
-
-| Subcommand | Purpose | Status |
-|------------|---------|--------|
-| `migrate-from-yaml` | One-shot YAML/access.db import (legacy `clients.yaml` consumed 2026-04-26) | Source retired; code path lives only for archaeology and is non-functional against current state |
-| `pre-fill-workspace-root-bl051` | One-shot pre-fill of `workspace_root` from legacy `service.yaml.workspace.root` | Idempotent re-runs produce empty plans; live system already pre-filled |
-
-These commands appear in `--help` but are not expected to be invoked again. Removal happens with two separate Phase III BLs (cascade: function + internal helpers + CLI subcommand + test file).
 
 ---
 
@@ -171,16 +170,16 @@ These commands appear in `--help` but are not expected to be invoked again. Remo
 | `001_initial_schema.sql` | Create `clients` table with the original column set |
 | `002_add_policy_role.sql` | Add `policy_role` column with `internal_0='admin'` backfill |
 | `003_bl051_add_workspace_root.sql` | Add `workspace_root` column (all NULL) |
-| `004_bl051_drop_policy_role.sql` | Drop `policy_role` column (zone-policy retired) |
-| `005_bl05w_drop_active_profile_id.sql` | Drop `active_profile_id` column (static binding retired) |
-| `006_bl062_client_topology_and_bindings.sql` | `clients` rebuild (drop `ollama_authorized` + `allow_full_file`, add `client_kind`, 0/1 checks on the authz flags) and the new `client_bindings` table |
-| `007_client_grants.sql` | BL-165: add `clients.grants` (JSON `{cluster: {kind: mode}}`), backfill it from the two auto-approve flags (`read`: auto/session, `write`: auto/confirmation), drop the flags |
+| `004_bl051_drop_policy_role.sql` | Drop `policy_role` column |
+| `005_bl05w_drop_active_profile_id.sql` | Drop `active_profile_id` column |
+| `006_bl062_client_topology_and_bindings.sql` | `clients` rebuild (drop `ollama_authorized` + `allow_full_file`, add `client_kind` and `status`, 0/1 checks on the authz flags) and the new `client_bindings` table |
+| `007_client_grants.sql` | add `clients.grants` (JSON `{cluster: {kind: mode}}`), backfill it from the two auto-approve flags (`read`: auto/session, `write`: auto/confirmation), drop the flags |
 
-Expected governance version: 7. A schema-6 install is `needs_migration` until the operator runs `python -m Gepetto.persistence migrate up --db governance` (cutover; snapshot first).
+Expected governance version: 7. A store at an older version is `needs_migration` until the operator runs `python -m Gepetto.persistence migrate up --db governance` (snapshot first).
 
 Migrations are linear, no down-migrations. Runner is `Gepetto.persistence.runner.MigrationRunner` (see Persistence FS).
 
-Seed: `seeds/001_all_slots.sql` creates all 7 slots with structural defaults plus `internal_0.display_name='Gepetto_UI'` and admin authz flags.
+Seed: `seeds/001_all_slots.sql` inserts only `internal_0` (Client Roster above). `seeds/governance_baseline.json` is the store's baseline export (`DbSpec.baseline_path`), not seed SQL.
 
 ---
 
@@ -214,11 +213,12 @@ db = make_test_governance_db(
 
 ## Dependencies
 
-**Requires:** `Gepetto.persistence` (MigrationRunner, apply_seeds, connect_read, connect_write), `pyyaml` (only for the deprecated `migrate-from-yaml` and `pre-fill-workspace-root-bl051` paths).
+**Requires:** `Gepetto.persistence` (MigrationRunner, apply_seeds, connect_read, connect_write), `Gepetto.config.loader` (instance-dir resolution for the topology).
 **Used By:**
 - `Gepetto/EC/file_service/` — S1 `/ops/clients` HTTP handler uses `GovernanceTooling`
 - `Gepetto/EC/router/` — Router consumers use `MKStore` for read paths
-- `Gepetto/M2/` — M² Governance Service composes MK reads/writes; the capability gate (`M2/policy/capability_gate.py`, see `M2/policy/FACT_SHEET.md`) decides every governed call from `Client.grants`
+- `Gepetto/M2/` — M² Governance Service composes MK reads/writes; the capability gate (`M2/policy/capability_gate.py`, see `M2/policy/FACT_SHEET.md`) decides every governed call from `Client.grants`; `M2/caller_gate.py`
+- `Gepetto/EC/registry/`, `Gepetto/EC/workerbee/preflight.py`, `Gepetto/persistence/`, `Gepetto/config/loader.py`, `Gepetto/E3/assessment/`, `Gepetto/E3/comms_harness/` — reads and checks against the store
 - Test fixtures across the repo use `testing.make_test_governance_db`
 
 ---
@@ -227,9 +227,9 @@ db = make_test_governance_db(
 
 - **`workspace_root IS NULL`** means "no boundary assigned"; the M² capability gate's precheck denies every call of such a client `no_workspace_assigned` (`M2/policy/capability_gate.py`). NULL is the safe default, not "unrestricted".
 - **`clear_slot` resets `workspace_root` to NULL** — re-populated slots do not inherit prior occupant's filesystem root.
-- **`internal_0` is locked against `clear_slot`** — privileged identity must not end up in a half-empty state. Use individual setters for targeted changes.
-- **`migrate-from-yaml` and `pre-fill-workspace-root-bl051`** are operator-visible in `--help` but functionally retired. See "Deprecated Operator Subcommands" above.
-- **`pyyaml` dependency** is currently transitive (carried by EC/file_service). It is used only by the two deprecated paths plus `migrate_from_yaml`'s YAML parser.
+- **`internal_0` is locked against `clear_slot`, `deactivate_client` and `set_visible`** — the privileged identity must not end up in a half-empty or hidden state. Use individual setters for targeted changes.
+- **The productive governance store is not marker-guarded (open: BL-170).** `GovernanceTooling`, `MKStore`, the governance CLI and `apply-topology` check only that the file exists, never the productive-state-root marker: development code resolving the productive state root writes `D:\Gepetto_State\governance\governance.db`. Only the persistence CLI (`python -m Gepetto.persistence …`, every command except `release-identity` and `resilience-policy-check`) refuses a store under a marked root, and only when the executing code is not the active production release.
+- **The manifest comes with the code, the topology with the instance.** A release applies its own `authz_manifest.json` to the instance's `client_topology.local.json`.
 
 ---
 
