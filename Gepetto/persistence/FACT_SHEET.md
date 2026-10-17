@@ -1,9 +1,9 @@
 # Persistence Framework — Fact Sheet
 
 **Component:** Gepetto.Persistence
-**Fact Sheet Version:** v1.4.0
-**Describes Code Version:** BL-162 AP-1a/AP-2 (state-root resolvers, release identity) + WO-4-G (`release-identity` `production=`) + BL-168 WO-2b2-A (CLI productive-state guard)
-**Last Updated:** 2026-10-16
+**Fact Sheet Version:** v1.5.0
+**Describes Code Version:** `9dbfc405`
+**Last Updated:** 2026-10-17
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -22,17 +22,24 @@ Currently managed:
 | `access` | `access` / EC | `store_dir("access")/access.db` (+ `pending_payloads/` beside it) | `Gepetto/EC/file_service/migrations/` | — | — |
 | `assessment` | `assessment` / E3 | `store_dir("assessment")/assessment.db` — `boot_gate=False` | `Gepetto/E3/assessment/migrations/` | — | — |
 
-Every `db_path` is live state on the configured state root (BL-162 AP-1a): productive `D:\Gepetto_State\<role>\<role>.db` (registry: `registry\registry.db`), dev lane `<BundleRoot>\var\data\<role>\<role>.db`. No module derives a DB path of its own; `DEFAULT_DB_REGISTRY[name].db_path` is the only address (`db_file_name(role)` gives the bare file name for scratch copies). Snapshots, the recovery breaker and the WAL sidecars sit beside the DB, so relocating a store means moving its directory.
+Every `db_path` is live state on the configured state root: productive `D:\Gepetto_State\<role>\<role>.db` (registry: `registry\registry.db`), dev lane `<BundleRoot>\var\data\<role>\<role>.db`. No module derives a DB path of its own; `DEFAULT_DB_REGISTRY[name].db_path` is the only address (`db_file_name(role)` gives the bare file name for scratch copies). Snapshots (`snapshots/`), the recovery breaker and panic marker, and the WAL sidecars sit beside the DB, so relocating a store means moving its directory.
 
-DB registry lives in `db_registry.py` as `_DEFAULT_DB_REGISTRY: Mapping[str, DbSpec]` (neutral seam; moved out of `cli.py` 2026-07-10 — domain code must never import the CLI, enforced by `tests/test_db_registry_guard.py`). A read-only `Mapping`: every spec is built on access, so its `db_path` comes from the state root resolved at that moment (cached against the path it was built from). Every consumer form is unchanged (`reg[name]`, `name in reg`, `sorted(reg)`, passing it whole into `main(db_registry=...)`).
+The DB registry lives in `db_registry.py` as `_DEFAULT_DB_REGISTRY: Mapping[str, DbSpec]` (public alias `DEFAULT_DB_REGISTRY`) — a neutral seam, because production code must never import the CLI (only `__main__.py` may; enforced by `tests/test_db_registry_guard.py`). It is a read-only `Mapping`: every spec is built on access, so its `db_path` comes from the state root resolved at that moment (cached against the path it was built from). Every consumer form works: `reg[name]`, `name in reg`, `sorted(reg)`, `reg.keys()`, passing it whole into `main(db_registry=...)`.
 
-**`assessment` is registered but never boot-gated** (`DbSpec.boot_gate=False`, OD2): `status` lists it as `assessment | NOT_BOOT_GATED | observed=<label> | current=N | expected=N`; `preflight` observes it, runs no recovery or migration for it and never lets it move the exit code — it is never shown as `ok`. The assessment CLI migrates it on first use. A store copied from a pre-BL-162 location carries no identity stamp (`observed=unstamped`): stamp it with `stamp --db assessment`, then take `snapshot --db assessment` — unstamped legacy snapshots are never restore-eligible.
+**`assessment` is registered but never boot-gated** (`DbSpec.boot_gate=False`):
+- every listing prints it as `assessment | NOT_BOOT_GATED | observed=<label> | current=N | expected=N` and runs no recovery or migration for it;
+- `status` counts it like every other DB: a non-OK observation (missing, divergent stamp, …) makes `status` exit `1`; `observed=unstamped` is not a fault;
+- `preflight` (incl. `--dry-run`) only observes it and never lets it move the exit code — it is never part of the boot decision;
+- `stamp` without `--db` skips it; it is stamped only when named.
+
+The assessment CLI migrates it on first use. A store without an identity stamp (`observed=unstamped`, e.g. one copied in from elsewhere): stamp it with `stamp --db assessment`, then take `snapshot --db assessment` — a snapshot without the identity stamp is never restore-eligible.
 
 ### Configuration Boundary
 
-Persistence has no local runtime config file and no production ENV reads. Since
-BL-050 AP-3 it has exactly ONE dependency on `Gepetto.config`, and it is
-deliberately narrow:
+Persistence has no local runtime config file and reads no environment variable
+itself. It has two narrow dependencies on `Gepetto.config`: `config.loader`
+(only inside `state_root.resolve_state_root`) and `config.yaml_strict` (policy
+and classification-manifest loading).
 
 - `state_root.py` resolves `paths.data_dir` — the Productive-State-Root — and
   derives every live-state location from it through one resolver family:
@@ -41,46 +48,52 @@ deliberately narrow:
   `deploy-locks` (anything else raises — a typo never mints an empty store),
   plus `logs_dir()`, `epoptis_dir()`, `dist_dir()`, `registry_db_path()`,
   `registry_backups_dir()`, `registry_snapshots_dir()`,
-  `deployment_binding_path()`. `load_config` is imported *inside*
-  `resolve_state_root`, never at module scope, so `db_registry` and
-  `EC/registry/store` stay import-light: importing them pulls in no config
-  machinery (proved by `tests/test_state_root.py::TestImportDiscipline`). The
-  answer is memoized per process with an explicit `reset_state_root_cache()`
-  for tests. There is no fallback — an unresolvable root raises, because the
-  only fallback available would be the code-relative location this module
-  exists to remove.
-- **Production identity (BL-162 AP-2)** is read from the code's own location,
-  never from git and never from an environment variable:
+  `deployment_binding_path()`. All are pure joins; nothing is created.
+  `load_config` is imported *inside* `resolve_state_root`, never at module
+  scope, so `db_registry` and `EC/registry/store` stay import-light: importing
+  them pulls in no config machinery (proved by
+  `tests/test_state_root.py::TestImportDiscipline`). The answer is memoized
+  per process with an explicit `reset_state_root_cache()` for tests. There is
+  no fallback — an unresolvable root raises, because the only fallback
+  available would be a code-relative location inside the source tree.
+- **Production identity** is read from the code's own location, never from
+  git and never from an environment variable:
   - `release_identity()` reads `release.json` (manifest v1, closed key set,
     40-hex `commit`) at the root holding the executing `Gepetto` package
     (`Path(__file__).resolve()` — a `current` junction resolves to the real
     release directory). No manifest → `None` (dev). A manifest that does not
-    read as v1 raises `ReleaseManifestError`; the boot stops on it with exit 1
-    (R-3), it never falls back to the dev reading.
-  - `is_production_root()` / `production_identity()` = a valid manifest that is
-    **not** a rehearsal, **no** `.git` entry (file or directory) at or above the
-    root, the root is the **active** release of its ProdRoot
-    (`<root>/../../current` resolves to it; a missing or broken `current`, a
-    reparse loop or another target is not — BL-168 D1), and a state root
-    **outside** that root. Filesystem only, no git
-    subprocess; every uncertainty answers "not production". It is the one
-    predicate remote-mutating operations gate on (`EC/profiles` reconcile,
-    `EC/registry` write hook) — refusal token `NOT_PRODUCTION_ROOT`;
-    nothing bypasses it (`--allow-dev-root` is accepted and has no effect,
-    BL-168 D1), and nothing makes it `True`.
+    read as v1 raises `ReleaseManifestError`; the boot stops on it with exit 1,
+    it never falls back to the dev reading.
+  - `is_production_root()` / `production_identity()` = all of: a valid
+    manifest that is **not** a rehearsal; **no** `.git` entry (file or
+    directory) at or above the root; the root is the **active** release of its
+    ProdRoot (`<root>/../../current` resolves to it — a missing or broken
+    `current`, a reparse loop or another target is not; an inactive release
+    reached by its `releases/<id>` path is not production); and a state root
+    **outside** that root. Filesystem only, no git subprocess; every
+    uncertainty (damaged manifest, unresolvable state root) answers "not
+    production". It is the one predicate remote-mutating operations gate on
+    (`EC/profiles` reconcile, `EC/registry` write hook) — refusal token
+    `NOT_PRODUCTION_ROOT`; nothing bypasses it (`--allow-dev-root` is accepted
+    and has no effect), and nothing makes it `True`.
   - `dev_checkout_refusal()` is the separate, inverse question for operations
     that write into the source tree: `None` only for a provable development
-    checkout (a `.git` at or above the root **and** no `release.json`).
-    `export-baseline` refuses everywhere else with `NOT_DEV_CHECKOUT`.
-  - `productive_marker(path)` classifies a store path as productive state
-    (BL-168 Y1): it walks the ancestors of the path's junction-resolved and
-    absolute spellings for `gepetto-productive-state-root.json` (valid content,
-    a closed object: `{"kind": "gepetto.productive-state-root",
-    "schema_version": 1}`). An unreadable or malformed marker still marks its
-    root (fail closed); a missing marker is no proof of a non-productive root.
-    Classification only, no cache, grants no release authority. The operator
-    places it at the productive state root; no code creates one.
-    `RegistryStore` refuses a marked registry to code that is not
+    checkout (a `.git` at or above the root **and** no `release.json`; any
+    manifest — valid, damaged or rehearsal — marks a release root). A root
+    that is not production is not thereby a checkout. `export-baseline`
+    refuses everywhere else with `NOT_DEV_CHECKOUT`.
+  - `productive_marker(path)` classifies a store path as productive state:
+    it walks the ancestors of the path's junction-resolved and absolute
+    spellings for `gepetto-productive-state-root.json` (valid content, a
+    closed object: `{"kind": "gepetto.productive-state-root",
+    "schema_version": 1}`). An unreadable or malformed marker, an
+    uninspectable marker entry or an unresolvable path still marks (fail
+    closed); a missing marker (`None`) is no proof of a non-productive root.
+    Classification only, no cache (a marker placed while a process runs
+    counts from the next call), grants no release authority. The operator
+    places it at the productive state root (e.g.
+    `D:\Gepetto_State\gepetto-productive-state-root.json`); no code creates
+    one. `RegistryStore` refuses a marked registry to code that is not
     `is_production_root()` (`EC/registry` FACT_SHEET), and so does the
     persistence CLI for every store-opening command (Interface → CLI,
     productive-state guard).
@@ -102,7 +115,7 @@ deliberately narrow:
   inputs, not competing persistent authorities.
 
 These are Persistence-owned location/recovery contracts (`KEEP LOCAL`), not
-duplicates of BL-139 static runtime facts.
+runtime-config keys owned by `Gepetto/config`.
 
 ---
 
@@ -116,27 +129,27 @@ python -m Gepetto.persistence <command> [options]
 
 | Command | Purpose |
 |---------|---------|
-| `status [--db <n>]` | Report per-DB schema version vs. expected. Exit 0 iff all boot-gated DBs are OK (`assessment` reports `NOT_BOOT_GATED` and never moves the exit code). |
-| `migrate up --db <n> [--target N] [--dry-run]` | Apply pending migrations. |
+| `status [--db <n>]` | Report per-DB schema version vs. expected. Exit 0 iff every listed DB is OK — `assessment` included (its line carries `NOT_BOOT_GATED`; `unstamped` counts as OK). |
+| `migrate up --db <n> [--target N] [--dry-run]` | Apply pending migrations. A real apply with pending work takes a verified `pre_migration` snapshot first; a snapshot failure aborts the migration. Dry runs and fresh DBs take none. |
 | `adopt --db <n> --as-version N` | One-shot adoption of pre-existing DB with fingerprint verification. |
 | `seed --db <n> [--force]` | Apply ordered seed files. Refuses on non-empty target unless `--force`. |
-| `stamp [--db <n>]` | Write the `_sys_metadata` identity stamp (role + owner). Idempotent; refuses to overwrite a differing stamp. |
-| `snapshot --db <n>` | Take a restore-eligible curation snapshot beside the DB file. |
+| `stamp [--db <n>]` | Write the `_sys_metadata` identity stamp (role + owner). Default: every boot-gated DB. Idempotent; refuses to overwrite a differing stamp. |
+| `snapshot --db <n>` | Take a restore-eligible curation snapshot beside the DB file. Refuses (exit 1) unless the DB classifies OK. |
 | `export-baseline --db <n> [--force-min-row-shrink]` | Manifest-validated curated export through the structural + semantic gate. **Dev checkout only:** it writes a tracked source file, so it refuses with `NOT_DEV_CHECKOUT` on a release root or anything without a `.git` (`dev_checkout_refusal()`). |
-| `recover --db <n>` | Snapshot-first recovery with the role's capability arms. |
+| `recover --db <n> [--dry-run] [--reset-breaker]` | Snapshot-first recovery with the role's capability arms. `--dry-run` prints the plan and mutates nothing; `--reset-breaker` clears the circuit breaker first (operator action after the root cause is fixed). |
 | `restore --db <n> --snapshot <path> [--allow-downgrade] [--dry-run] [--actor A]` | Operator rollback to a NAMED snapshot (any direction, healthy DB); see Restore below. Exit 0 success / dry run passed, 1 refused or failed. |
-| `preflight` | Boot gate over every boot-gated DB (`assessment` observed only). No `--db`; exit 3 on policy fallback. |
-| `release-identity` | Read `release.json` beside the executing code (R-3). Exit 0 with an OK line on a release root, exit 0 with a DEV line on a checkout without a manifest, exit 1 with an INVALID line when a manifest exists and is not v1. The OK line is `release | OK | tag=… | commit=… | rehearsal=<bool> | root=… | production=<bool>`; `production` is `is_production_root()` (WO-4-G), so beside the manifest it also resolves the state root (a config read). Touches no DB. The boot runs it before START/RESTART takes the lock (`EC/bootstrap` `probes.check_release_identity`, which reads only the `release | OK |` prefix) and again, lazily and only on a release root, for the pane-title label (`campaign.default_instance_label`: `production=True` → `PROD`, `rehearsal=True` → `REHEARSAL`). |
-| `resilience-policy-check [path]` | Validate the MK resilience policy. |
+| `preflight [--dry-run]` | Boot gate over every boot-gated DB (`assessment` observed only). No `--db`. First checks the release manifest (exit 1 on an INVALID manifest, before any DB is touched); then loads the resilience policy — on fallback a live run refuses with exit 3 without touching any DB, a `--dry-run` warns and plans with the fallback. Never resets the breaker. |
+| `release-identity` | Read `release.json` beside the executing code. Exit 0 with an OK line on a release root, exit 0 with a DEV line on a checkout without a manifest, exit 1 with an INVALID line when a manifest exists and is not v1. The OK line is `release | OK | tag=… | commit=… | rehearsal=<bool> | root=… | production=<bool>`; `production` is `is_production_root()`, so beside the manifest it also resolves the state root (a config read). Touches no DB. The boot runs it before START/RESTART takes the lock (`EC/bootstrap` `probes.check_release_identity`, which reads only the `release | OK |` prefix) and again, lazily and only on a release root, for the pane-title label (`campaign.default_instance_label`: `production=True` → `PROD`, else `rehearsal=True` → `REHEARSAL`, anything else → `DEV <root folder>`). |
+| `resilience-policy-check [--policy-path PATH]` | Validate the MK resilience policy (default: canonical MK path). Exit 0 loaded and valid, 3 fallback engaged. |
 
-Exit codes: `0` success, `1` operational failure, `2` argparse usage error.
+Exit codes: `0` success, `1` operational failure (and the productive-state refusal below), `2` argparse usage error, `3` resilience-policy fallback engaged (`preflight` live run, `resilience-policy-check`).
 
-**Productive-state guard (BL-168 V1, `cli.productive_state_refusal`).** One check in `main()` runs after parsing and before any handler. It classifies every store path the command may open (`touched_store_paths`):
-- the `--db` spec, or every registered DB for `status`, `stamp` and `preflight`;
+**Productive-state guard (`cli.productive_state_refusal`).** One check in `main()` runs after parsing and before any handler. It classifies every store path the command may open (`touched_store_paths`):
+- the `--db` spec, or every registered DB when the command is given none (`status`, `stamp`, `preflight`);
 - the registry, when a governance DB is in scope (its semantic gate reads the registry);
 - the `restore --snapshot` file.
 
-If any of those paths lies under a marked productive state root (`productive_marker`) and the executing code is not `is_production_root()` (the active CURRENT, D1), the command prints `<command> | REFUSED | NOT_PRODUCTION_ROOT | <path, marker>` to stderr and exits `1`. No handler runs and no file is touched, not even preflight's R-3 manifest check.
+If any of those paths lies under a marked productive state root (`productive_marker`) and the executing code is not `is_production_root()` (the active CURRENT), the command prints `<command> | REFUSED | NOT_PRODUCTION_ROOT | <path, marker>` to stderr and exits `1`. No handler runs and no file is touched, not even preflight's release-manifest check.
 - An invalid or unreadable marker still marks (fail closed).
 - The marker is checked first, so an unmarked dev or test root never reads a release manifest.
 - Nothing is cached.
@@ -164,12 +177,13 @@ from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY, expected_versio
 from Gepetto.persistence.recovery import restore_from_snapshot, RestoreReport, RestoreRefused
 ```
 
-### Restore — operator rollback (`recovery.restore_from_snapshot`, BL-165 AP-7)
+### Restore — operator rollback (`recovery.restore_from_snapshot`)
 
 `recover` restores only damaged DBs, and only from a snapshot at the code's expected version (it never rolls a healthy DB back; a newer DB is `schema_drift` → MIGRATE). `restore` is the explicit operator path:
 
 `restore_from_snapshot(db, snapshot, *, actor, registry, allow_downgrade=False, dry_run=False) -> RestoreReport`
 - `db` is a registry name, or the path of one of the registry's DBs. The CLI passes `DEFAULT_DB_REGISTRY`.
+- `actor` must be non-empty (the CLI defaults it to `operator:<user>`).
 
 **Gates.** All run before any write; a failure raises `RestoreRefused` and nothing is written:
 1. The DB is registered.
@@ -181,7 +195,7 @@ from Gepetto.persistence.recovery import restore_from_snapshot, RestoreReport, R
 7. The snapshot is not older than the live DB unless `allow_downgrade`. Upgrade and same version need no flag.
 8. No process holds the DB or its sidecars:
    - Windows: an exclusive `CreateFileW` probe, which catches any open handle;
-   - elsewhere: `BEGIN EXCLUSIVE` without a timeout.
+   - elsewhere: `BEGIN EXCLUSIVE` without a timeout (an idle connection holds no lock and is not detected).
 
 The live version is read from a temporary copy of the DB and its `-wal`, so no gate (and no dry run) folds the live WAL into the file.
 
@@ -191,7 +205,7 @@ The live version is read from a temporary copy of the DB and its `-wal`, so no g
 3. `_safe_replace`: raw `.pre-recover.<ts>` copy, staged copy revalidated, atomic replace, sidecars dropped, target re-verified.
 4. A final `integrity_check` and version read.
 
-It never migrates. A failed write step raises `RecoveryMechanicError`; the live state was saved first. `RestoreReport` carries:
+It never migrates. If step 1 or 2 cannot complete it raises `RestoreRefused` before the replace; a failure in step 3 or 4 raises `RecoveryMechanicError`, with the live state saved first. `RestoreReport` carries:
 - the DB and snapshot;
 - `live_version` → `snapshot_version`, plus `downgrade`;
 - `validations` (passed gates, in order);
@@ -203,7 +217,7 @@ It never migrates. A failed write step raises `RecoveryMechanicError`; the live 
 
 ## Bootstrap Check — 6-State Table
 
-`bootstrap.check(db_path, *, expected_version, db_name)` classifies a DB strictly read-only:
+`bootstrap.check(db_path, *, expected_version, db_name)` classifies a DB without logical writes (it never creates the DB file or `_schema_version`; its `connect_read` open can still fold a WAL — see Connection Helpers):
 
 | DB file | `_schema_version` | Version | Result | Recovery |
 |---------|-------------------|---------|--------|----------|
@@ -260,12 +274,16 @@ Apply ordered `NNN_<desc>.sql` files inside a single transaction. All-or-nothing
 
 ## Connection Helpers (`_db.py`)
 
-Two helpers, distinct intent. Both autocommit (`isolation_level=None`), `timeout=5.0`.
+Two helpers, distinct intent. Both autocommit (`isolation_level=None`), `timeout=5.0`, and both fail closed below the SQLite floor 3.35.0 (`require_sqlite_floor`).
 
-| Helper | Foreign keys | Used for |
-|--------|--------------|----------|
-| `connect_read(db_path)` | OFF (intentional — diagnostic paths must open non-FK-clean DBs) | All read paths in production modules |
-| `connect_write(db_path)` | ON | All write paths in production modules |
+| Helper | Foreign keys | Journal mode | Used for |
+|--------|--------------|--------------|----------|
+| `connect_read(db_path)` | OFF (intentional — diagnostic paths must open non-FK-clean DBs) | left unchanged | All read paths in production modules |
+| `connect_write(db_path)` | ON | sets `journal_mode=WAL` (persistent per file) | All write paths in production modules |
+
+**`connect_read` is a diagnostic open, not a read-only one.** It is a plain writable `sqlite3.connect`: a missing file is created empty, a WAL DB gains `-shm` (and `-wal`), and the last connection to close folds the `-wal` into the main file and deletes both sidecars. Logical content is unchanged; file bytes and sidecars are not. Read a byte copy when that matters (as `restore` does for the live version).
+
+`checkpoint_wal` / `remove_wal_sidecars` are the two operations a file-copy backup path needs against a WAL DB.
 
 Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect` calls — they simulate foreign DB states (pre-framework schemas, legacy `_schema_meta` rows) and must not be insulated by the helpers under test.
 
@@ -277,32 +295,42 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 |------|---------|
 | `__init__.py` | Package docstring. |
 | `__main__.py` | `python -m Gepetto.persistence` entry; delegates to `cli.main()`. |
-| `_db.py` | `connect_read` / `connect_write` helpers. |
+| `_db.py` | `connect_read` / `connect_write`, SQLite floor, `checkpoint_wal` / `remove_wal_sidecars`, `applied_schema_version`. |
 | `runner.py` | `MigrationRunner`, `Migration`, `MigrationError`, `_split_sql`, `_validate_sql`, `_SCHEMA_VERSION_DDL`. |
 | `bootstrap.py` | `check()`, `BootstrapState`, `BootstrapResult`. |
 | `adopt.py` | `adopt()`, `AdoptResult`, `AdoptError`, `AdoptAlreadyError`, `AdoptFingerprintError`. |
 | `seed.py` | `apply_seeds()`, `SeedError`, `SeedVersionMismatchError`, `SeedNonEmptyError`. |
-| `db_registry.py` | `DbSpec`, `DEFAULT_DB_REGISTRY`, `expected_version()`, `make_auto_snapshot_hook()` — neutral library seam for domain/EC/MK consumers. |
-| `cli.py` | `main()`, per-command handlers (argparse `set_defaults` dispatch); pure CLI adapter, no library surface. |
+| `identity.py` | L0 identity stamp: `stamp_identity()`, `verify_identity()`, `IdentityState`. |
+| `startup_integrity.py` | Policy-aware `classify()` above `bootstrap.check` (`IntegrityCategory`, `StartupIntegrityResult`). |
+| `resilience_policy.py` | `load_resilience_policy()` — MK policy loader with the fail-closed fallback. |
+| `recovery.py` | `plan_recovery`, `recover_database` (snapshot-first, breaker, panic marker), `restore_from_snapshot`. |
+| `snapshot.py` | `snapshot_database()` (`VACUUM INTO`, verified), `list_snapshots`, `newest_snapshot_age`. |
+| `snapshot_producer.py` | `produce_validated_snapshot()` (refuses a non-OK DB), `produce_auto_snapshot()` (best-effort hook body, never raises). |
+| `classification.py` | DB classification manifest: `load_manifest`, `parse_manifest`, `validate_manifest`. |
+| `baseline.py` | `export_baseline()`, `project_curated()`. |
+| `seed_validation.py` | Export validation gate: `validate_export()`, `GateFault`, semantic-check protocol. |
+| `state_root.py` | State-root resolvers, release identity, `is_production_root()`, `dev_checkout_refusal()`, `productive_marker()`. |
+| `db_registry.py` | `DbSpec`, `DEFAULT_DB_REGISTRY`, `expected_version()`, `db_file_name()`, `make_auto_snapshot_hook()` — neutral library seam for domain/EC/MK consumers. |
+| `cli.py` | `main()`, per-command handlers (argparse `set_defaults` dispatch), productive-state guard; pure CLI adapter, no library surface. |
 
 ---
 
 ## Dependencies
 
-**Requires:** Python stdlib only (`sqlite3`, `argparse`, `pathlib`, `re`, `difflib`, `tempfile`, `shutil`, `datetime`, `dataclasses`, `enum`, `contextlib`, `logging`).
+**Requires:** Python stdlib (`sqlite3`, `argparse`, `pathlib`, `json`, `re`, `difflib`, `tempfile`, `shutil`, `datetime`, `dataclasses`, `enum`, `contextlib`, `logging`, `ctypes` on Windows), PyYAML, and `Gepetto.config` (`loader`, `yaml_strict`). The CLI imports `EC/registry` (consistency scan, baseline restore) and `MK/governance` (consistency checks, reconstruction oracle) lazily, inside the semantic gate and seed-restore paths only.
 **Used By:**
 - `python -m Gepetto.persistence` CLI (operator-driven)
-- the bootstrap campaign (`Gepetto/EC/bootstrap`) calls `preflight --dry-run` to
-  inform the start plan, then `preflight` as the mutating pre-spawn step
-- Test fixtures across `Gepetto/EC/registry/tests/`, `Gepetto/MK/governance/tests/` consume `DEFAULT_DB_REGISTRY` + `expected_version()` to avoid hardcoded version literals.
+- the bootstrap campaign (`Gepetto/EC/bootstrap`) runs `release-identity` and `preflight --dry-run` to inform the start plan, then `preflight` as the mutating pre-spawn step (all as subprocesses)
+- library consumers in EC (registry, profiles, device_agents, file_service, router), MK/governance, M2 and E3 (state-root resolvers, `DEFAULT_DB_REGISTRY`, connection helpers, snapshot hooks)
+- test fixtures across EC, MK and E3 consume `DEFAULT_DB_REGISTRY` + `expected_version()` to avoid hardcoded version literals.
 
 ---
 
 ## Gotchas
 
 - **No down-migrations.** Downgrade = restore from backup. Linear history only.
-- **Restoring an older snapshot of the registry rolls the DEVICE back at the next reconcile.** A snapshot is not an inert archive: the Registry is the desired state, so replacing it with an earlier one makes that earlier content authoritative, and `EC/profiles` converges the device onto it — a profile added since the snapshot disappears from the next generated release, and a ceiling that was raised comes back down. Nothing warns first; the reconcile is doing exactly its job. Before restoring, decide whether the device should follow, and if not, converge deliberately afterwards. The safety net is that every *sanctioned* write already snapshots (`make_auto_snapshot_hook`, plus the pre-migration snapshot the runner takes), so the state you are leaving is itself recoverable — a restore is reversible in the same way it is dangerous.
-- **`current_version()` is strictly read-only** — does not create the DB file, does not create `_schema_version`. Required so `bootstrap.check` can call it against pre-framework DBs without side-effects.
+- **Restoring an older snapshot of the registry rolls the DEVICE back at the next reconcile.** A snapshot is not an inert archive: the Registry is the desired state, so replacing it with an earlier one makes that earlier content authoritative, and `EC/profiles` converges the device onto it — a profile added since the snapshot disappears from the next generated release, and a ceiling that was raised comes back down. Nothing warns first; the reconcile is doing exactly its job. Before restoring, decide whether the device should follow, and if not, converge deliberately afterwards. The safety net is that every *sanctioned* write already snapshots (`make_auto_snapshot_hook`, plus the pre-migration snapshot `migrate up` takes through the runner's pre-migration hook), so the state you are leaving is itself recoverable — a restore is reversible in the same way it is dangerous.
+- **`current_version()` writes no logical state** — does not create the DB file, does not create `_schema_version`. Required so `bootstrap.check` can call it against pre-framework DBs without side-effects (the `connect_read` WAL fold still applies).
 - **Fingerprint comparison excludes framework + SQLite tables.** Only domain tables and indexes are compared. The exclusion rule is `name.startswith("sqlite_") or name.startswith("_")`.
 - **Empty migrations directory** = development-state error, reported as `ERROR | No migrations configured (migrations_dir is empty)`. Not a runtime failure.
 - **A duplicated key inside one classification entry is a load error, not a silent overwrite.** The manifest's own duplicate guards compare entries across a list, so a `table:` written twice inside a single entry would collapse before `parse_manifest` could see the collision. Strict YAML loading is what stops the collision disappearing on the way in.
@@ -317,4 +345,4 @@ cd <lane root>
 .\.venv\Scripts\python.exe -m pytest Gepetto\persistence\tests -v
 ```
 
-(`uv run --locked` resyncs the venv silently and is no longer canonical — master §6.3.)
+Use the venv interpreter directly; `uv run --locked` silently resyncs the venv (master §6.3).
