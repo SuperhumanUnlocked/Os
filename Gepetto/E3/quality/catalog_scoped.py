@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 from .catalog_devinfra import (
+    ANY_PYTHON_MODULE,
     DEPENDENCY_CONTRACT_TRIGGERS,
     DEV_LANES_HARNESS,
     DEV_LANES_HOOKS,
@@ -54,6 +55,7 @@ LOCKFILES: tuple[str, ...] = tuple(
 
 SCOPED_FAMILY_IDS: tuple[str, ...] = (
     "assessment.evaluation_pipeline",
+    "config.direct_env_registration",
     "dev.drill_assign_sync",
     "dev.drill_control_state",
     "dev.drill_harness",
@@ -680,6 +682,39 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
                 _member(
                     f"{_REPORTING_TESTS}/test_runtime_context.py::TestHostInventoryLive",
                     MemberRole.NON_VACUITY,
+                ),
+            ),
+        ),
+        # BL-168 F168-21. The ENV-registration scan reads every production `.py`
+        # (`config/tests/test_env_architecture.py::_production_python`), but its
+        # owner `config.runtime_configuration_contract` triggers on
+        # `Gepetto/config/**` only: a direct read added anywhere else first failed
+        # at T3. One node, selected by any `.py` change. The `**/` trigger is
+        # supplemental (`planner._bounds_surface`): it adds this node to a plan and
+        # maps nothing, so the rest of the config suite stays out of unrelated
+        # plans and every surface keeps its own owner.
+        EvidenceFamily(
+            schema_version=SCHEMA_VERSION,
+            id="config.direct_env_registration",
+            property=(
+                "Every direct runtime-environment read in production Python is "
+                "registered with its reason in `Gepetto/config/env_registry.py`, "
+                "and a dynamic read occurs only in canonical source assembly, so a "
+                "new read anywhere is refused by the change that adds it."
+            ),
+            owner="E3",
+            # The oracle lives under `Gepetto/config/tests/`: product evidence.
+            evidence_category=EvidenceCategory.PRODUCT,
+            observation_scope=ObservationScope.NOT_ASSESSED,
+            triggers=(ANY_PYTHON_MODULE,),
+            edge_quality=EdgeQuality.DERIVABLE_COMPLETE,
+            fallback="OWNER:E3",
+            semantic_proof_required=True,
+            non_vacuity_required=False,
+            members=(
+                _member(
+                    "Gepetto/config/tests/test_env_architecture.py"
+                    "::test_every_direct_production_env_read_is_registered"
                 ),
             ),
         ),

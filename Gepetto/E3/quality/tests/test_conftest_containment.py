@@ -38,7 +38,7 @@ from dataclasses import replace
 
 import pytest
 
-from Gepetto.E3.quality.tests import CONSUMER_MAP_PARITY
+from Gepetto.E3.quality.tests import PYTHON_CHANGE_FAMILIES
 
 from Gepetto.E3.quality import (
     ChangeKind,
@@ -144,10 +144,11 @@ class TestCompleteOwnerContains:
         result = plan(catalog, path, kind)
         assert result.requested_gate is GateLevel.T2
         # BL-147 AP-4 WO-4-C (PL R3): plus the consumer-map parity every `.py`
-        # change selects; a conftest imports nothing the map would close over.
+        # change selects (and since BL-168 F168-21 the ENV-registration scan);
+        # a conftest imports nothing the map would close over.
         assert set(result.family_ids) == set(boundary.blocking_family_ids) | set(
             boundary.peer_family_ids
-        ) | {CONSUMER_MAP_PARITY}
+        ) | PYTHON_CHANGE_FAMILIES
         # Contained, never substituted: plain pytest, plus the Assessment world's
         # batch when the owner binds a caller suite that lives there (BL-147 AP-1b;
         # EC.Registry does, for `test_method_v2_runner.py`).

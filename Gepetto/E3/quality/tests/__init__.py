@@ -57,8 +57,10 @@ OWNER_BOUNDARY_SHAPE: dict[str, tuple[int, bool]] = {
     # surface split into eight Families and the engine surface into five
     # (+11), `cross.world_lock_parity` joined (+1); `complete` untouched.
     # 40 -> 41 at BL-162 AP-3: `dev.release_tooling` (tools/release/**) joined
-    # the blocking set; `complete` untouched.
-    "E3": (41, False),
+    # the blocking set; `complete` untouched. 41 -> 42 at BL-168 F168-21:
+    # `config.direct_env_registration` (the ENV scan on every `.py`) joined;
+    # `complete` untouched.
+    "E3": (42, False),
 }
 
 
@@ -146,13 +148,18 @@ def assert_global_substitution_shape(catalog: Any, plan: Any) -> None:
 
 #: BL-147 AP-4 WO-4-C (PL R3). Selected, supplementally, by every `.py` change.
 CONSUMER_MAP_PARITY = "dev.consumer_map_parity"
+#: BL-168 F168-21. The ENV-registration scan, selected the same way.
+DIRECT_ENV_REGISTRATION = "config.direct_env_registration"
+#: Every Family a `**/*.py` trigger adds to a plan for any Python path.
+PYTHON_CHANGE_FAMILIES = frozenset({CONSUMER_MAP_PARITY, DIRECT_ENV_REGISTRATION})
 
 
 def consumer_additions(catalog: Any, *paths: str) -> set[str]:
     """What PL R1/R3 add to a plan on top of the Families a surface declares.
 
     The consumer closure of each path (its world reach alone when the closure
-    has a hole) and, for any Python path, the consumer-map parity Family. Pins
+    has a hole) and, for any Python path, the `**/*.py` Families (consumer-map
+    parity and the ENV-registration scan). Pins
     that were exact before WO-4-C stay exact by naming this set, rather than
     loosening to a subset.
     """
@@ -164,7 +171,7 @@ def consumer_additions(catalog: Any, *paths: str) -> set[str]:
         closure = consumer_closure(catalog, consumers, path)
         added |= closure.families if closure.hole is None else closure.reach
         if path.endswith(".py"):
-            added.add(CONSUMER_MAP_PARITY)
+            added |= PYTHON_CHANGE_FAMILIES
     return added
 
 

@@ -42,8 +42,8 @@ The catalog is content-addressed: `catalog.digest` feeds the ChangeSet, the plan
 every receipt, so a catalog edit invalidates a plan built before it
 (`planner.py:1154`, `execution.py:565`).
 
-**Live shape at `5d4dd90e`** (`catalog.py::representative_catalog`, standard context):
-110 Families, 411 declared members (summed across Families), 14 owner boundaries,
+**Live shape at BL-168 F168-21** (`catalog.py::representative_catalog`, standard context):
+111 Families, 412 declared members (summed across Families), 14 owner boundaries,
 6 declared provider contexts (`pytest`, `pytest_elevated`, `full_pytest`,
 `powershell_smoke`, `node_test`, `pytest_assessment`). No member declares `full_pytest`
 (`catalog.py::FULL_PYTEST_PROVIDER`): it appears only as a substitution, in a development
@@ -213,6 +213,12 @@ are surfaced separately (`planner.py:119-121`); ADDED, RENAMED and UNTRACKED are
 `trigger_matches` (`contracts.py:86-102`) knows three shapes — `<prefix>/**` (prefix),
 `**/<glob>` (the file name, fnmatch) and exact equality. A `**/<glob>` trigger is
 supplemental: it never bounds a surface on its own (`_bounds_surface`, `planner.py:250`).
+Three Families carry one: `dev.ownership_ratchet` (`**/test_*.py`), `dev.consumer_map_parity`
+(`**/*.py`) and `config.direct_env_registration` (`**/*.py`, `catalog_scoped.py`). The last
+one is one node, `config/tests/test_env_architecture.py::test_every_direct_production_env_read_is_registered`.
+That node scans every production `.py`, while its owner `config.runtime_configuration_contract`
+triggers on `Gepetto/config/**` only. So the scan runs in every plan that changes a `.py`
+file, and the rest of the config suite does not (BL-168 F168-21).
 
 **Provenance is measured first, outside the loop** (`planner.py:1179`): every Family
 any changed path triggers, computed before the loop can short-circuit on a broadening
@@ -250,7 +256,7 @@ and a real trigger — would never be seen as triggered.
    blocking set has an exact or prefix (non-`**/`) trigger matching the file
    (`_bounds_surface`); the root conftest, no owner or an incomplete owner fall through
    to rule 5 unchanged. Both branches also select the `**/<glob>` Families matching the
-   file (`dev.consumer_map_parity` on every `.py`).
+   file (`dev.consumer_map_parity` and `config.direct_env_registration` on every `.py`).
    Rules 1-4 are proofs about the surface, not reasons, and end its evaluation. From rule
    5 on, every rule adds the reasons it finds as *candidates*; none decides alone.
 5. **Special global reasons** (`planner.py::_special_global_reasons`, `:420`), each GLOBAL:
