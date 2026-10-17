@@ -137,7 +137,8 @@ def _client_to_dto(client) -> GovernanceClientDTO:
 
 @router.get("", response_model=GovernanceClientListResponse)
 async def get_client_settings(request: Request):
-    """List all 7 governance slots — no filter (the caller is already
+    """List every governance client row (the roster is dynamic; no fixed
+    slot count) — no filter (the caller is already
     governance-authorized). Empty/reserved slots are included so the UI
     can show them as adoptable placeholders. ``grant_vocabulary`` carries
     the declared clusters/kinds and grant modes the UI renders from;

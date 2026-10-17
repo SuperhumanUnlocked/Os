@@ -284,10 +284,9 @@ async def deploy_client_profiles(
 
     SYNCHRONOUS, deliberately. The caller is an operator who asked whether the
     device now has what the Registry says, and the answer is the point. A 202
-    would need a polling surface to carry the outcome, which is a new DTO and
-    a UI decision that belongs to AP-4 — and until it existed the outcome
-    would live in a log line nobody reads, which is precisely the failure this
-    BL has spent three WOs removing. The work is BOUNDED by `RemoteBudget`
+    would need a polling surface to carry the outcome (a new DTO and a UI
+    decision); without one the outcome would live in a log line nobody reads.
+    The work is BOUNDED by `RemoteBudget`
     (60 s transfer + 180 s activate per client, one client here), and it runs
     OFF the event loop, so holding the request open costs this caller its wait
     and costs the Router nothing.
@@ -295,10 +294,9 @@ async def deploy_client_profiles(
     ENTERS THROUGH `EC.profiles.reconcile_client_bundle` — ONE call, and
     deliberately nothing below it. Loading the bindings, classifying what the
     loader raises, opening the store and reaching `reconcile_all` (never
-    `reconcile_client`, which does not pass the F152-01B authority gate) are
-    all that package's composition. This route used to perform them itself,
-    which put binding resolution and `device_agents`' failure vocabulary
-    inside an HTTP layer; PL declined to certify that boundary.
+    `reconcile_client`, which does not pass the state-root authority gate) are
+    all that package's composition: binding resolution and `device_agents`'
+    failure vocabulary do not belong inside an HTTP layer.
     What is left here is what an API layer is for: turn a typed outcome into a
     status code and a body.
 

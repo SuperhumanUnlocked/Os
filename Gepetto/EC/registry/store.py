@@ -72,15 +72,13 @@ def is_state_root_registry(db_path: str | Path) -> bool:
 
     The authority question behind every device-mutating action: a
     reconciliation deploys what a Registry says, so the Registry it read has
-    to be the one this host is actually run from. Before BL-152 nothing
-    asked it. The production gate — `NOT_PRODUCTION_ROOT`
-    (`profiles/reconcile.py` → `state_root.is_production_root()`, BL-162)
-    — asks where the CODE runs from, never where the ROWS came from, and so
-    did its BL-050 predecessor, which asked where the state root was: on a
-    host that passes it (every productive host) a write to a temp or copied
-    database would converge the real device from rows that were never the
-    Registry's. That is not hypothetical: it published a one-profile bundle
-    onto `spark-509a` during BL-152 AP-1.
+    to be the one this host is actually run from. The production gate —
+    `NOT_PRODUCTION_ROOT` (`profiles/reconcile.py` →
+    `state_root.is_production_root()`) — asks where the CODE runs from, never
+    where the ROWS came from: on a host that passes it (every productive
+    host) a write to a temp or copied database would converge the real device
+    from rows that were never the Registry's. That is not hypothetical: a write
+    to such a database once published a one-profile bundle onto a real device.
 
     Deliberately compared against ``registry_db_path()`` and NOT against
     ``_DEFAULT_DB_PATH``. That slot is a TEST seam — no production code
@@ -444,8 +442,9 @@ class RegistryStore:
         no-create open, so no race between check and open can create a file.
 
         ``create=True`` is the explicit provisioning intent: the directory and
-        an empty DB are created when absent. Only test fixtures and
-        provisioning code pass it; it never bypasses the productive guard.
+        an empty DB are created when absent. No production code passes it
+        (only test fixtures do; real DBs are created by the persistence
+        runner); it never bypasses the productive guard.
         """
         if db_path is None:
             # Read at call time, so a `monkeypatch.setattr` on the module

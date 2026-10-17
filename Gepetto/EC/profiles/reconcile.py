@@ -7,7 +7,7 @@ deployed one way by a write and another way by a recovery run.
 
 **What a reconciliation is.** For one client: read its productive rows, generate
 the COMPLETE desired artefact set from them, and hand that set to the deploy
-port. Not a diff, not an incremental patch — D6's complete immutable release is
+port. Not a diff, not an incremental patch — a complete immutable release is
 what closes ADD, UPDATE, DELETE, client-move and orphan cases with one
 mechanism. A profile deleted from the Registry disappears from the next release
 because it was never generated into it, not because anything computed a
@@ -30,9 +30,9 @@ differently:
 
 **Fail-closed on the release root.** A remote mutation happens only when
 `is_production_root()` says this code runs from a materialized release (a
-valid `release.json` beside it, no `.git` at or above it, the release its
+valid, non-rehearsal `release.json` beside it, no `.git` at or above it, the release its
 ProdRoot's `current` names, the state root outside it). Nothing overrides
-it: `--allow-dev-root` is still accepted and has no effect. A
+it: `--allow-dev-root` is accepted and has no effect. A
 dev lane holds test rows; without this gate, running the suite could deploy
 them to a real device.
 

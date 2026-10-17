@@ -289,13 +289,12 @@ async def load_profile(request: HeavyLoadRequest):
         logger.info("Load refused: %s", refusal)
         raise HTTPException(status_code=409, detail=refusal)
 
-    # Enforce the truth this same API publishes. `/status` says
-    # can_start:false, and until now `/load` still answered 202 and let the
-    # task refuse in a log line nobody reads (AP-4a S7: an attached READY
-    # runtime, 202 Accepted, container untouched, caller none the wiser).
-    # `start_refusal` above does not cover attachment, which is exactly the
-    # case the smoke hit. Consulted BEFORE try_begin_load so a refusal
-    # schedules nothing and changes no state.
+    # Enforce the truth this same API publishes: when `/status` says
+    # can_start:false, `/load` refuses here instead of answering 202 and
+    # letting the task refuse in a log line nobody reads (an attached READY
+    # runtime would otherwise get 202 Accepted with the container untouched).
+    # `start_refusal` above does not cover attachment. Consulted BEFORE
+    # try_begin_load so a refusal schedules nothing and changes no state.
     if not manager.can_start():
         detail = _start_block_detail(manager)
         logger.info("Load refused (can_start is false): %s", detail)

@@ -47,7 +47,7 @@ if not exist "%GEPETTO_PYTHON%" (
 rem AC6(a).3 -- ...and is a file, not a directory. Asked of its attributes:
 rem the trailing-backslash idiom (if exist "<path>\") also answers yes for a
 rem FILE reached through a junction, which refused every start through
-rem <ProdRoot>\current (BL-162 AP-3). %%~aI starts with "d" for a directory.
+rem <ProdRoot>\current. %%~aI starts with "d" for a directory.
 for %%I in ("%GEPETTO_PYTHON%") do set "GEPETTO_PYTHON_ATTR=%%~aI"
 if /i "%GEPETTO_PYTHON_ATTR:~0,1%"=="d" (
     >&2 echo gepetto: the Gepetto interpreter path is a directory, not an executable.
@@ -62,15 +62,15 @@ rem PYTHONPATH is the REPO root: imports are `Gepetto.<subpackage>`.
 rem GEPETTO_ROOT is the BUNDLE root, and they are NOT the same directory.
 rem The config loader treats GEPETTO_ROOT as an override for its marker walk
 rem and requires `config\runtime.json` directly inside it (see
-rem Gepetto/config/FACT_SHEET.md). Exporting the repo root here made the
-rem loader raise and cost the AP-4 smoke a whole campaign: config failed to
-rem load, the logs directory fell back to a relative path, and the resulting
-rem unwritable lock was reported to the operator as a lock conflict.
+rem Gepetto/config/FACT_SHEET.md). Exporting the repo root here makes the
+rem loader raise: config fails to load, the logs directory falls back to a
+rem relative path, and the resulting unwritable lock is reported to the
+rem operator as a lock conflict.
 set "PYTHONPATH=%GEPETTO_REPO%"
 set "GEPETTO_ROOT=%GEPETTO_REPO%\Gepetto"
 rem Internal only; the child has no consumer for it and must not inherit it.
 set "GEPETTO_REPO="
-rem No bytecode is written: a release root is sealed (BL-162 AP-3), and a
+rem No bytecode is written: a release root is sealed, and a
 rem dev checkout gains nothing from a second, unsealed copy of it.
 set "PYTHONDONTWRITEBYTECODE=1"
 "%GEPETTO_PYTHON%" -m Gepetto.EC.bootstrap %*

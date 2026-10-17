@@ -293,7 +293,7 @@ dependencies:
     aliases: ["astral-sh.uv", "uvx"]
     source_annotation: >
       Declared as a floor in every world, never an exact pin. Rationale is
-      recorded at Gepetto/EC/device_agents/FACT_SHEET.md (D28): winget keeps
+      recorded at Gepetto/EC/device_agents/FACT_SHEET.md: winget keeps
       uv current and reproducibility comes from uv.lock, not from the uv binary
       version. Observation only — this manifest takes no position on it.
 

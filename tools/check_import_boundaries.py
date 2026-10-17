@@ -43,8 +43,8 @@ import grimp  # noqa: E402
 # E3.comms_harness.run_battery reuse caller_gate/capture, so they add none).
 # 119 -> 120 at BL-162 AP-1b WO-1b (operator ruling 2026-10-13): MK.governance.topology_local ->
 # config.loader (instance_dir_override, the one validated GEPETTO_INSTANCE_DIR reader; MK->SHARED).
-# Also ruled in, but NOT counted here: Epoptis.dependency_reporting.report -> persistence.state_root
-# (epoptis_dir output defaults) -- `Gepetto/Epoptis` has no __init__.py, so grimp never scans it.
+# `Gepetto/Epoptis` has no __init__.py, so grimp never scans it; Epoptis itself imports neither
+# persistence nor config (its P7 rule: release manifest and paths are read locally).
 BASELINE = {"total": 120, "forbidden": 10, "cycles": 10,
             "cells": {("EC", "MK"): 9, ("MK", "EC"): 1, ("E3", "M2"): 1,
                       ("EC", "M2"): 16, ("M2", "MK"): 1}}

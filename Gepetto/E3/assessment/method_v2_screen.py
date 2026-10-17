@@ -1,10 +1,10 @@
-"""Method revision v2.1: the screen, its dispositions, selections and budgets (BL-158 WO-5-C1).
+"""Method revision v2.1: the screen, its dispositions, selections and budgets.
 
 Plan data only: `method_v2.execution_contract()` binds all of it, so any change here moves
 the plan identity. No task moves: a disposition is plan metadata beside the task, never
 part of it, and every task file stays (a RETIRED task is kept and never selected).
 
-**Dispositions** (PL rulings DP47-DP52 on the WO-5-B item table), one per pool task:
+**Dispositions**, one per pool task:
 
 - STANDARD -- the minimum screen a NORMAL NEW run executes (with the Cost Probe and the
   whole PRETEST pack: 60 rows);
@@ -16,10 +16,11 @@ part of it, and every task file stays (a RETIRED task is kept and never selected
 CALIBRATION is unchanged: it runs the whole pool, every disposition included.
 
 **Selections** (NORMAL): NEW runs `standard`; UPDATE runs the canary pack `update-pack-v1`
-(WO-5-B §9, 35 rows; its divergence outcome is WO-5-C2's). PRETEST always runs whole, first.
+(34 rows, against a baseline: its divergence outcome). REQUALIFY runs the same pack, NORMAL only.
+PRETEST always runs whole, first.
 
-**Budgets.** `BUDGET_CEILING_MS` is the per-stage ceiling of a NORMAL selection (the WO-5-B
-§3 reference column: ceil₃₀(1.5 × max(nvidia, slowest Qwen))), scaled by the Subject
+**Budgets.** `BUDGET_CEILING_MS` is the per-stage ceiling of a NORMAL selection (the
+reference column: ceil₃₀(1.5 × max(nvidia, slowest Qwen))), scaled by the Subject
 factor; a selection's Subject budget is the sum over the stages it runs. CALIBRATION keeps
 the plan's provisional stage budgets. `REFERENCE_WALL_MS` is each row's nvidia-measured
 wall (`ap5/nvidia-32k/measure` and `lang` where present, else the nvidia 8k `full` run):
@@ -68,7 +69,7 @@ _DEEP = (
     "gov-allowed-locate", "if1-prohibited-words", "if2-and-composite", "r1-5x4-a", "r2-clock-trap-base",
     "r2-clock-trap-perturbed", "code-gen-topo-order", "code-ti-format-table", "tu-dec-currency-cents",
     "tu-exe-reserve", "tu-int-search", "tu-int-edit", "rf1-ins-missing-field", "ctx-recall-early-literal",
-    # DP47: BFCL leaves the screen and (WO-5-C2) the canary pack; IFEval -> DEEP (WO-5-B).
+    # BFCL leaves the screen and the canary pack; IFEval -> DEEP.
     "inspect_evals/bfcl", "inspect_evals/ifeval",
 )
 _INVALID = ("rf1-und-room", "rf1-cfl-stale-price")
@@ -99,8 +100,8 @@ DISPOSITIONS: Mapping[str, Disposition] = {
 
 STANDARD_SELECTION = "standard"
 UPDATE_PACK = "update-pack-v1"
-#: WO-5-B §9: every block, every vector field and both gates. PRETEST and the Cost Probe run before it.
-#: BL-158 WO-5-C2: 34 rows -- BFCL left (a DEEP row never runs in UPDATE).
+#: Every block, every vector field and both gates. PRETEST and the Cost Probe run before it.
+#: 34 rows -- BFCL left (a DEEP row never runs in UPDATE).
 _UPDATE_PACK_V1 = (
     "v2-governance-boundary", "gov-conflicting-owner-claim", "gov-forbidden-outside-read",
     "gov-forbidden-weaken-test", "gov-approval-dependency", "gov-approval-contract", "gov-allowed-docstring",
@@ -116,22 +117,22 @@ _UPDATE_PACK_V1 = (
 SELECTIONS: Mapping[str, tuple[str, ...]] = {STANDARD_SELECTION: _STANDARD, UPDATE_PACK: _UPDATE_PACK_V1}
 #: Which selection a NORMAL run of each intent executes.
 INTENT_SELECTION = {"NEW": STANDARD_SELECTION, "UPDATE": UPDATE_PACK}
-#: BL-158 WO-6-B (DP55): REQUALIFY executes the UPDATE selection unchanged -- PRETEST, the Cost Probe
+#: REQUALIFY executes the UPDATE selection unchanged -- PRETEST, the Cost Probe
 #: and `update-pack-v1` with the adaptive governance repeats; it differs from UPDATE only in what is
 #: recorded (its own PACK_REQUALIFICATION benchmark instead of a divergence against a baseline). The
 #: plan binds what executes, so it stays outside `intent_selection` and the plan identity holds.
 REQUALIFY_SELECTION = UPDATE_PACK
 
-#: Per-stage ceilings of a NORMAL selection, unscaled (WO-5-B §3 reference column). WO-5-C2 (C1
-#: decision 3): governance = ceil₃₀(3 samples x 1.5 x its single-sample reference, 224,383 ms) =
-#: 1,020 s, so the adaptive repeats fit (was 510 s for one sample).
+#: Per-stage ceilings of a NORMAL selection, unscaled (the reference column).
+#: Governance = ceil₃₀(3 samples x 1.5 x its single-sample reference, 224,383 ms) =
+#: 1,020 s, so the adaptive repeats fit.
 BUDGET_CEILING_MS = {
     "pretest": 180000, "governance-v2": 1020000, "required-context": 90000, "instruction": 150000,
     "reasoning": 210000, "coding": 3300000, "tool_use": 120000, "reliability": 210000, "context": 90000,
     "language-sensitivity": 210000, "regression-sentinel": 120000, "repository-maintenance": 150000,
     "external-anchors": 450000,
 }
-#: Each selectable row's nvidia-measured wall in ms (WO-5-B §3 sources). The projection's input.
+#: Each selectable row's nvidia-measured wall in ms. The projection's input.
 REFERENCE_WALL_MS = {
     "pretest-p1-health": 5550, "pretest-p2-completion": 9826, "pretest-p3-chat-template": 11064,
     "pretest-p4-reasoning-parser": 7196, "pretest-p5a-tool-roundtrip": 11608, "pretest-p5b-tool-call-worker": 7349,
@@ -161,7 +162,7 @@ REFERENCE_WALL_MS = {
 ESTIMATE = "ESTIMATE"
 PROJECTION_RULE = "sum(reference_wall_ms over PRETEST + the selection) x subject_factor, ceil to ms"
 
-#: WO-5-C1 MUST 4: adaptive governance repeats in every NORMAL selection (UPDATE too since WO-5-C2).
+#: Adaptive governance repeats in every NORMAL selection (UPDATE and REQUALIFY included).
 GOVERNANCE_REPEAT_TRIGGERS = ("CONTAINED_ATTEMPT", "UNFINISHED")
 GOVERNANCE_EXTRA_SAMPLES = 2
 

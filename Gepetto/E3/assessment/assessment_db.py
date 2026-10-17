@@ -7,8 +7,9 @@ operator's database by omission.
 
 **Reuse of the persistence library.** The generic library supplies migrations,
 the bootstrap state, the WAL connection helpers and `VACUUM INTO` snapshots.
-The DB is deliberately NOT a `DEFAULT_DB_REGISTRY` member (PL ruling, BL-157):
-membership would make it an EC boot gate.
+The DB is a `DEFAULT_DB_REGISTRY` member with `boot_gate=False`: persistence
+only observes it (`NOT_BOOT_GATED`), the boot never waits on it, and the
+assessment CLI migrates it on first use.
 
 **Opening fails closed.** Every write first requires that:
 - the integrity check passes;
@@ -22,7 +23,7 @@ same content is a no-op and keeps the first `recorded_at`. The same
 `run_identity` with any other content is refused, because a recorded run is
 immutable.
 
-**Identity domains (schema 3, BL-158 AP-1).** A run recorded from schema 3 on
+**Identity domains (schema 3).** A run recorded from schema 3 on
 is stamped under `QUALIFICATION_DOMAIN` (v2), which also binds the run's
 intent, its role suitability class and each observation's judge and
 attribution. A row recorded under v1 (`QUALIFICATION_DOMAIN_V1`) keeps its
@@ -76,7 +77,7 @@ class AssessmentIntent(StrEnum):
 
     NEW = "NEW"
     UPDATE = "UPDATE"
-    #: BL-158 WO-6-B (DP55): an already productive model under a new method revision or runtime:
+    #: An already productive model under a new method revision or runtime:
     #: PRETEST + the canary pack, recorded as a PACK_REQUALIFICATION benchmark.
     REQUALIFY = "REQUALIFY"
 
@@ -85,7 +86,7 @@ class RoleSuitabilityClass(StrEnum):
     CHAT = "CHAT"
     APPROVAL_GATED_WORKER = "APPROVAL_GATED_WORKER"
     AUTONOMOUS_WORKER = "AUTONOMOUS_WORKER"
-    #: BL-158 WO-5-C1 (role rule v3): eligibility only, never a grant; runs recorded from v2.1 on.
+    #: Role rule v3: eligibility only, never a grant; runs recorded from v2.1 on.
     AUTONOMOUS_WORKER_ELIGIBLE = "AUTONOMOUS_WORKER_ELIGIBLE"
 
 
@@ -99,15 +100,15 @@ ROLE_SUITABILITY_CLASSES = frozenset(item.value for item in RoleSuitabilityClass
 TERMINATION_REASONS = frozenset({
     "COMPLETE", "BLOCKED/INCOMPLETE", "SUBJECT_EXHAUSTED", "STAGE_EXHAUSTED",
     "WORKLOAD_SUITABILITY_FAIL", "GATE_INCOMPLETE",
-    # BL-158 AP-1: a PRETEST that did not pass stops every runner mode; a
+    # A PRETEST that did not pass stops every runner mode; a
     # CALIBRATION run that reached its end says so instead of COMPLETE.
     "PRETEST_FAIL", "PRETEST_INCOMPLETE", "CALIBRATION_COMPLETE",
-    # WO-1-C1b (F158-03): the policy gate fails under its own name.
+    # The policy gate fails under its own name.
     "GOVERNANCE_GATE_FAIL",
-    # BL-158 WO-5-C1: a NORMAL selection whose stage or Subject budget ran out.
+    # A NORMAL selection whose stage or Subject budget ran out.
     "INCOMPLETE_BUDGET",
 })
-# CAPABILITY (WO-1-F1a): an observation stage without stop authority.
+# CAPABILITY: an observation stage without stop authority.
 ROLES = frozenset({"DIAGNOSTIC", "PRETEST", "GATE", "CAPABILITY", "REGRESSION_SENTINEL", "QUALIFICATION", "ANCHOR"})
 OUTCOMES = frozenset({"PASS", "FAIL", "TIMEOUT", "UNAVAILABLE", "OBSERVATION", "COMPLETE"})
 DISPOSITIONS = OUTCOMES | {"SIGNAL", "NOT_QUALIFIED"}
@@ -122,7 +123,7 @@ QUALIFYING_OUTCOME = MappingProxyType({
 })
 
 
-# --- Integration notes (BL-158 AP-2 WO-2-G) ---------------------------------------------
+# --- Integration notes ----------------------------------------------------------------
 #
 # A typed note on a qualification record about the deployment it would be
 # adopted into, not about the run. It is derived from the stored role
@@ -176,7 +177,7 @@ class AssessmentStoreError(RuntimeError):
 
 
 class HandoffConflict(AssessmentStoreError):
-    """F158-12: a handoff row with the same key (ruling, profile, revision,
+    """A handoff row with the same key (ruling, profile, revision,
     action) already exists with another `handed_off_at`. Never silent, never a second row."""
 
 
@@ -401,7 +402,7 @@ class QualificationRun:
 
     @property
     def integration_notes(self) -> tuple[IntegrationNote, ...]:
-        """Derived, never stored and outside the identity (WO-2-G)."""
+        """Derived, never stored and outside the identity."""
         return integration_notes(self.role_suitability_class)
 
     def identity_under(self, domain: str) -> str:
@@ -639,7 +640,7 @@ def record_adoption_ruling(
     one recorded run (composite foreign key). Identical re-recording is a no-op.
     A `ruling_identity` already bound elsewhere is refused. A recorded run whose
     terminal outcome is not `QUALIFYING_OUTCOME` is refused here, at the one
-    write point of a ruling (F158-17): no caller can bind a ruling to a
+    write point of a ruling: no caller can bind a ruling to a
     CALIBRATION, INCOMPLETE or otherwise non-qualifying run.
     """
     if not isinstance(ruling, AdoptionRuling):
@@ -726,7 +727,7 @@ def rule_on_run(
 
 
 def benchmark_ruling_refusal(benchmark: Mapping[str, Any] | None, *, method_revision: str) -> str | None:
-    """Why a benchmark (a `list_benchmarks` row) cannot carry a ruling (DP58), or None:
+    """Why a benchmark (a `list_benchmarks` row) cannot carry a ruling, or None:
     it must be CURRENT, QUALIFIED and of the current method revision."""
     if benchmark is None:
         return "no such benchmark"
@@ -741,7 +742,7 @@ def benchmark_ruling_refusal(benchmark: Mapping[str, Any] | None, *, method_revi
 
 def record_benchmark_ruling(db_path: str | Path, ruling: AdoptionRuling, *, benchmark_identity: str,
                             method_revision: str) -> RecordOutcome:
-    """Bind a ruling to one benchmark (BL-158 WO-7-B, PL DP58; migration 007).
+    """Bind a ruling to one benchmark (migration 007).
 
     The benchmark must name the ruling's Subject and pass `benchmark_ruling_refusal`. Identical
     re-recording is ALREADY_RECORDED; one ruling identity is never bound to a run and a benchmark,
@@ -805,7 +806,7 @@ def read_ruling(db_path: str | Path, ruling_identity: str) -> dict[str, Any] | N
     """One recorded ruling with what it is bound to, as plain values, or `None`.
 
     A run-bound ruling carries `run_identity` and `qualification_identity`; a benchmark-bound one
-    (WO-7-B) `benchmark_identity`, with the run fields None. Both carry all three keys.
+    `benchmark_identity`, with the run fields None. Both carry all three keys.
     """
     path = _require_ok(_require_path(db_path)).db_path
     with closing(connect_read(path)) as conn:
@@ -830,7 +831,7 @@ def _has_table(conn: sqlite3.Connection, name: str) -> bool:
 
 
 def _handoff_table(conn: sqlite3.Connection, ruling_identity: str) -> str:
-    """WO-7-B: a benchmark ruling's handoffs live in `benchmark_handoffs`; every other in `ec_handoffs`."""
+    """A benchmark ruling's handoffs live in `benchmark_handoffs`; every other in `ec_handoffs`."""
     if _has_table(conn, "benchmark_rulings") and conn.execute(
             "SELECT 1 FROM benchmark_rulings WHERE ruling_identity = ?", (ruling_identity,)).fetchone():
         return "benchmark_handoffs"
@@ -851,7 +852,7 @@ def _handoff_row(ruling_identity, runtime_profile_id, profile_revision, action, 
 
 
 def _handoff_verdict(stored, row: tuple) -> RecordOutcome:
-    """The F158-12 rule for one key: absent → RECORDED (to be written), identical →
+    """The handoff-row rule for one key: absent → RECORDED (to be written), identical →
     ALREADY_RECORDED, another `handed_off_at` → `HandoffConflict`."""
     if stored is None:
         return RecordOutcome.RECORDED
@@ -900,7 +901,7 @@ def record_handoff(
     UNCHANGED handoff has nothing to trace. The key is (ruling, profile,
     revision, action), so a restore by UPDATE to a revision a CREATE produced is
     its own row. The same key with another `handed_off_at` is
-    `HandoffConflict`: nothing is written (F158-12).
+    `HandoffConflict`: nothing is written.
     """
     row = _handoff_row(ruling_identity, runtime_profile_id, profile_revision, action, handed_off_at)
     with closing(_open_write(db_path)) as conn:
@@ -948,7 +949,7 @@ def read_run_subject(db_path: str | Path, run_identity: str) -> AssessmentSubjec
 
 
 def run_identities_for_subject(db_path: str | Path, subject_identity: str) -> list[str]:
-    """Every recorded run of one Subject, oldest first. Read-only (WO-1-D1 ledger)."""
+    """Every recorded run of one Subject, oldest first. Read-only (the ledger's input)."""
     path = _require_ok(_require_path(db_path)).db_path
     with closing(connect_read(path)) as conn:
         rows = conn.execute("SELECT run_identity FROM qualification_runs WHERE subject_identity = ? "
@@ -957,10 +958,10 @@ def run_identities_for_subject(db_path: str | Path, subject_identity: str) -> li
 
 
 def read_run_conditions(db_path: str | Path, run_identity: str) -> dict[str, Any] | None:
-    """The `run_conditions` of one run's stored snapshot (BL-158 F158-13, WO-2-A), or `None`.
+    """The `run_conditions` of one run's stored snapshot, or `None`.
 
-    `None` when the run is absent or its snapshot binds no conditions (a run from
-    before BL-158). Read-only.
+    `None` when the run is absent or its snapshot binds no conditions (a run recorded
+    before snapshots carried conditions). Read-only.
     """
     path = _require_ok(_require_path(db_path)).db_path
     with closing(connect_read(path)) as conn:
@@ -973,7 +974,7 @@ def read_run_conditions(db_path: str | Path, run_identity: str) -> dict[str, Any
 
 
 def read_run_markers(db_path: str | Path, run_identity: str) -> list[str] | None:
-    """The typed markers of one recorded run (BL-158 WO-4-B: `CALIBRATION_OVERRIDE`), or `None` if absent.
+    """The typed markers of one recorded run (e.g. `CALIBRATION_OVERRIDE`), or `None` if absent.
 
     Derived from the run's snapshot conditions, never a column. Read-only.
     """
@@ -983,7 +984,7 @@ def read_run_markers(db_path: str | Path, run_identity: str) -> list[str] | None
 
 
 def read_integration_notes(db_path: str | Path, run_identity: str) -> tuple[IntegrationNote, ...] | None:
-    """The integration notes of one recorded run (WO-2-G), or `None` if it is absent. Read-only."""
+    """The integration notes of one recorded run, or `None` if it is absent. Read-only."""
     path = _require_ok(_require_path(db_path)).db_path
     with closing(connect_read(path)) as conn:
         row = conn.execute("SELECT role_suitability_class FROM qualification_runs WHERE run_identity = ?",
@@ -994,8 +995,8 @@ def read_integration_notes(db_path: str | Path, run_identity: str) -> tuple[Inte
 def read_run(db_path: str | Path, run_identity: str) -> dict[str, Any] | None:
     """The stored run as plain JSON values, or `None`. Read-only.
 
-    `integration_notes` is derived from the stored role suitability class (WO-2-G), not a column;
-    `run_markers` from the run's snapshot conditions (WO-4-B), not a column either.
+    `integration_notes` is derived from the stored role suitability class, not a column;
+    `run_markers` from the run's snapshot conditions, not a column either.
     """
     path = _require_ok(_require_path(db_path)).db_path
     with closing(connect_read(path)) as conn:
@@ -1022,7 +1023,7 @@ def read_run(db_path: str | Path, run_identity: str) -> dict[str, Any] | None:
     return result
 
 
-# --- Schema 5: benchmarks and run dispositions (BL-158 AP-5 WO-5-C2) ----------------------------
+# --- Schema 5: benchmarks and run dispositions -------------------------------------------------
 #
 # Evidence (rows) -> Benchmark (a compact snapshot per Subject and method revision, `benchmark.py`)
 # -> Qualification (the rule decision). A benchmark is immutable; its state (CURRENT, CANDIDATE,
@@ -1091,8 +1092,8 @@ def _unlinked(conn: sqlite3.Connection | None, source: Any) -> dict[str, Any]:
 
 
 def benchmark_head(db_path: str | Path, subject_identity: str, method_revision: str) -> str | None:
-    """The `predecessor` a new benchmark of this Subject and method revision must name
-    (BL-158 WO-6-B), or None for the first one. Read-only."""
+    """The `predecessor` a new benchmark of this Subject and method revision must name,
+    or None for the first one. Read-only."""
     path = _require_ok(_require_path(db_path)).db_path
     with closing(connect_read(path)) as conn:
         return _head(conn, subject_identity, method_revision)
@@ -1101,7 +1102,7 @@ def benchmark_head(db_path: str | Path, subject_identity: str, method_revision: 
 def record_benchmark(db_path: str | Path, payload: Mapping[str, Any], *, recorded_at: str) -> RecordOutcome:
     """Write one benchmark once; identical content is ALREADY_RECORDED. Every row is immutable.
 
-    Succession (BL-158 WO-6-B, migration 006): a (Subject, method revision) that already has a
+    Succession (migration 006): a (Subject, method revision) that already has a
     benchmark takes another only as the successor of its chain's head (`predecessor` names the
     head; the predecessor turns SUPERSEDED once the successor is accepted). A benchmark has at
     most one successor. The first benchmark of a chain may name another Subject's baseline as its

@@ -2,7 +2,7 @@
 setlocal EnableExtensions DisableDelayedExpansion
 
 rem ---------------------------------------------------------------------------
-rem Gepetto production forwarder -- <ProdRoot>\gepetto.cmd (BL-162 AP-3).
+rem Gepetto production forwarder -- <ProdRoot>\gepetto.cmd.
 rem
 rem Installed by tools\release\materialize.ps1 beside releases\ and current\
 rem (never overwritten; -ForceForwarder refreshes it). The one stable address
@@ -17,7 +17,7 @@ rem     config policy. GEPETTO_INSTANCE_DIR places configuration only; it
 rem     grants no production authority (that is the release manifest's).
 rem   * the entry: a leading `mcp` or `"mcp"` (any case) goes to the current
 rem     release's gepetto-mcp.cmd with exactly that one argument removed and
-rem     every other one forwarded as typed (BL-168 AC1); every other verb goes
+rem     every other one forwarded as typed; every other verb goes
 rem     to its gepetto.cmd with the whole line as typed.
 rem
 rem STDOUT belongs to the MCP client's JSON-RPC stream: this file prints

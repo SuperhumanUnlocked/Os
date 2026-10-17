@@ -86,7 +86,7 @@ class GateReason(str, Enum):
     UNKNOWN_CLIENT = "unknown_client"
     UNOCCUPIED_SLOT = "unoccupied_slot"
     NO_WORKSPACE_ASSIGNED = "no_workspace_assigned"
-    # BL-165 OD3: the client's grants hold no mode for this cluster/kind.
+    # The client's grants hold no mode for this cluster/kind.
     CLUSTER_NOT_GRANTED = "cluster_not_granted"
     # read/session gate (check_access step 2)
     SESSION_REQUEST_RECENTLY_DENIED = "session_request_recently_denied"

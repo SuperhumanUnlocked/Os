@@ -10,9 +10,10 @@ Three responsibilities:
          reasoning_parser
   2. CRUD wrappers around RegistryStore that run validation before any
      write reaches the DB.
-  3. Reduced auto-backup: pre-import + pre-delete only. INSERT and
-     UPDATE are not destructive — Phase-0 backup + provenance columns
-     cover those cases.
+  3. Reduced auto-backup: pre-import, pre-delete and pre-bounds (a
+     runtime-bounds update) only. INSERT and ordinary UPDATEs are not
+     destructive — provenance columns and, where wired, the post-commit .db snapshot
+     hook cover those cases.
 
 Cross-DB FK validation for client_id is performed against MKStore. The
 caller passes an MKStore instance; tooling does not own the connection
@@ -176,9 +177,10 @@ def _auto_export(
 ) -> Optional[Path]:
     """Write a pre-destructive JSON snapshot of all runtime_instances.
 
-    Triggered only by destructive operations (pre_import, pre_delete).
-    INSERT and UPDATE rely on Phase-0 backup + provenance columns +
-    last_updated for recoverability.
+    Triggered only before destructive operations (pre_import, pre_delete_<id>,
+    pre_bounds_<id>; `cli.restore_baseline_into` adds pre_restore_baseline).
+    INSERT and ordinary UPDATEs rely on provenance columns + last_updated and
+    (where wired) the post-commit .db snapshot hook for recoverability.
 
     The snapshot is written into the backup directory of `store` under a name
     that was free and is created exclusively (`_reserve_backup_path`): a

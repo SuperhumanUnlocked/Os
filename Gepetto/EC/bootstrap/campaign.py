@@ -692,10 +692,12 @@ def _explain_missing_pane(capture: CaptureStore, fact: ServiceFact, detail: str)
     The signal is the transition log -- but only the part the *service* wrote.
     The campaign has already noted its own `[bootstrap] spawn: …` line into
     that file by this point, so "the file is non-empty" is always true and
-    would never fire. Service-authored output is what distinguishes the two
-    cases: the pane script writes a banner before it runs anything, so its
-    absence means the script never ran. A log carrying real output plus a
-    failed probe is an ordinary startup failure and is left to say so.
+    would never fire. The check is an observation: no service-authored line
+    in the tail (the pane banner is screen-only and never reaches the file).
+    "The pane never ran its script" is the inferred, likelier cause, not a
+    proof: a service that starts but writes nothing before the evidence wait
+    ends leaves the same tail. A log carrying real output plus a failed probe
+    is an ordinary startup failure and is left to say so.
     """
     if any(not line.startswith(_BOOTSTRAP_LINE) for line in capture.tail(fact.identity)):
         return detail

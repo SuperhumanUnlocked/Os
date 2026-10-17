@@ -4,7 +4,9 @@
 docstrings carry each setter's own validation contract.
 
 Single-statement UPDATEs rely on SQLite autocommit (inherited from
-``connect_write``); no explicit ``BEGIN``/``COMMIT`` is issued.
+``connect_write``). Multi-statement writes (``create_client``, binding
+replacement, the grants read-modify-write) run under an explicit ``BEGIN``
+(``BEGIN IMMEDIATE`` for grants) and ``COMMIT``.
 
 Every successful setter records ``updated_at = datetime('now')`` and
 ``updated_by = actor`` as part of the same UPDATE, so the audit trail

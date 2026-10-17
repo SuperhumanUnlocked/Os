@@ -1,5 +1,5 @@
 # ============================================================================
-# Registry classification manifest (EC-owned, BL-054 AP-1c)
+# Registry classification manifest (EC-owned)
 #
 # Every live domain column of registry.db is classified here. The persistence
 # classification engine hard-aborts on any unclassified column, so a new
@@ -13,14 +13,13 @@
 # 8 runtime-never-seed, 0 secret-never-seed. registry.db holds no secrets.
 #
 # The count is the sum over BOTH tables below (54 runtime_instances +
-# 3 runtime_desired_state). It read "64 / 50" until BL-152 AP-6: the
-# header was not decremented when migration 011 dropped max_seq_len, and
-# 012 then dropped five more. 013 dropped `capabilities` (BL-157 AP-5). The rows have always been right -- the
-# engine reads them, not this comment -- but a stale count in the one
-# file that hard-aborts on an unclassified column is worth keeping true.
+# 3 runtime_desired_state); update it with every migration that adds or
+# drops a column. The engine reads the rows, not this comment -- but a stale
+# count in the one file that hard-aborts on an unclassified column is worth
+# keeping true.
 #
 # Two tables: runtime_instances (durable-curated, seeded) and
-# runtime_desired_state (transient-runtime, BL-102 AP-1). The latter is
+# runtime_desired_state (transient-runtime). The latter is
 # deliberately NOT seeded — its three columns are runtime-never-seed so it
 # never enters the curated baseline; a reconstructed DB has an empty table and
 # the accessor defaults an absent row to 'running'.

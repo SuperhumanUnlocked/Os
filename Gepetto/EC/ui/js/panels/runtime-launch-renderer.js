@@ -173,7 +173,7 @@ const DEPLOY_OUTCOMES = {
 // is the Router unable to say anything at all. Rendering them as two
 // independent sentences is how `Refreshed: CONTROLLED / readiness
 // INDETERMINATE` came to read as a fault to the one operator who has to act on
-// it (`router/FACT_SHEET.md`, BL-152 AP-7 WO-7-A §9).
+// it (`router/FACT_SHEET.md`).
 //
 // CLOSED SET: exactly the nine pairs of `ControlState` (RECONCILING,
 // CONTROLLED, UNRESOLVED — `router/config/runtimes_schema.py`) and

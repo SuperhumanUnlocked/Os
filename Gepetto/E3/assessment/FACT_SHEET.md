@@ -1633,7 +1633,7 @@ Old evidence is never reinterpreted after task/plan identity movement.
 
 ---
 
-## 10. V1 qualification path — retired
+## 10. Retained, outside qualification
 
 Method-v2 + the Assessment store is the single current qualification path (§8a). The V1 path is retired by deletion: no skip, comment, alias or shim remains.
 

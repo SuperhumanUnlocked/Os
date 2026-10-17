@@ -141,12 +141,12 @@ def _reconcile_hook_for(store: RegistryStore):
     """Wire the real hook only for the authoritative Registry.
 
     The decision is made here, at the composition, rather than inside
-    `make_reconcile_hook`: that function belongs to `EC.profiles` and this
-    WO does not touch it. `store.is_state_root_registry` is the shared
+    `make_reconcile_hook`: that function belongs to `EC.profiles`.
+    `store.is_state_root_registry` is the shared
     rule, so the direct `EC.profiles --db` entry can bind to the same
     function rather than a second copy of it.
 
-    This is the ROW-authority gate, not the production gate (BL-162 AP-2):
+    This is the ROW-authority gate, not the production gate:
     whether this host is the active production release is asked by the hook
     itself first, before the binding file is read (`production_refusal`),
     and again per client leg; nothing overrides it.
@@ -200,8 +200,7 @@ def _write_tooling(
     whatever bindings existed when the command started.
 
     Which hook is wired is decided by `_reconcile_hook_for`: only the
-    Registry of the active state root converges a device (BL-152 AP-1,
-    F152-01A). Any other database — a temp DB under test, a copy, an
+    Registry of the active state root converges a device. Any other database — a temp DB under test, a copy, an
     alternate root — commits its write and reports
     NOT_STATE_ROOT_REGISTRY instead of deploying.
     """

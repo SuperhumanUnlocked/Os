@@ -308,6 +308,14 @@ state a recovery needs to still be able to read.
 
 Real limits, so nobody discovers them at 2 a.m.
 
+- **A run whose owner dies after the merge commit cannot be recovered by the controller.**
+  `verify` records the index class `MERGING`; after the operator's `git commit --no-edit`
+  the live class is `CLEAN`, so `recover lock`, `recover resume` and `recover abort` all
+  refuse ("Resolve by hand") and the run cannot be re-owned. `release` itself checks no
+  owner and can still close the run while its own bindings hold (phase `VERIFIED`, merge
+  commit on the tested master carrying the verified target tip, candidate fingerprint);
+  when they do not, the controller has no way out and the cleanup is manual (open:
+  BL-171).
 - **`park` detaches; it does not delete.** `-RepoRoot` must be a registered non-bare
   worktree. The target is `<Remote>/<MasterRef>` (default `origin/master`); park takes no
   target or worktree parameter of its own and has no `-ForceActive`. Re-parking a
