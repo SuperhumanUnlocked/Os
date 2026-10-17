@@ -444,6 +444,10 @@ function Cmd-Recover {
         if (-not $route.AbortAvailable) {
             Write-Bad "abort is not available from '$($state.phase)' - $($route.AbortReason)"
             $problems += "abort is not available from '$($state.phase)'"
+        } elseif (Test-AbortAfterMerge $state) {
+            <# F168-19: the same refusal `abort` gives, proven before the re-own
+               below, so a refused recovery leaves the run exactly as it was. #>
+            $problems += 'the integration target already contains the verified candidate'
         }
     }
 

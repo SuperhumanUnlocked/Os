@@ -713,7 +713,8 @@ class TestAbort:
         aborted = lanes.run("abort")
         assert aborted.returncode == EXIT_BLOCKED, aborted.stdout + aborted.stderr
         assert _result_block(aborted)["RESULT"] == "BLOCKED"
-        assert "contains the verified candidate (F168-19)" in aborted.stdout
+        assert "contains the verified candidate" in aborted.stdout
+        assert "(F168-19)" not in aborted.stdout
         assert f"{ref} at " in aborted.stdout
         assert f"release -Branch {lanes.branch}" in aborted.stdout
         assert "run closed" not in aborted.stdout

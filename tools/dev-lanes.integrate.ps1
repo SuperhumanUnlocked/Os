@@ -475,6 +475,27 @@ function Get-IntegratedTargetRefs($state) {
     return , $found
 }
 
+function Test-AbortAfterMerge($state) {
+    <# F168-19. A verified integration whose merge commit exists is no longer a
+       run that "has published nothing": restoring the return branch would close
+       it ABORTED while the merge stays on the target (maybe already pushed). The
+       only continuation is release. One refusal for `abort` and `recover abort`,
+       printed before either touches anything; $true = refused. #>
+    if ([string]$state.operation_kind -cne $KIND_INTEGRATE -or [string]$state.phase -cne $PHASE_VERIFIED) {
+        return $false
+    }
+    $integrated = Get-IntegratedTargetRefs $state
+    if ($integrated.Count -eq 0) { return $false }
+    Write-Host ("  [BLOCK] " + ("abort is not valid once the integration target contains the verified candidate")) -ForegroundColor Red
+    foreach ($hit in $integrated) {
+        Write-Host "        $($hit.Ref) at $($hit.Sha) contains the verified target tip $($state.state_hashes.target_tip)" -ForegroundColor Cyan
+    }
+    Write-Host '        The merge commit exists, so aborting would archive a published' -ForegroundColor Cyan
+    Write-Host '        integration as ABORTED; no integration is ever rolled back here.' -ForegroundColor Cyan
+    Write-Host "        Next step: .\tools\dev-lanes.ps1 release -Branch $((Get-StatePayload $state).branch)" -ForegroundColor White
+    return $true
+}
+
 function Cmd-Abort {
     Assert-NoLegacyLock
     $state = Read-ControlState
@@ -493,23 +514,9 @@ function Cmd-Abort {
     Assert-Phase $state $ABORTABLE_PHASES | Out-Null
     Set-BoundRunId $state
 
-    <# F168-19. A verified integration whose merge commit exists is no longer a
-       run that "has published nothing": restoring the return branch would close
-       it ABORTED while the merge stays on the target (maybe already pushed). The
-       only continuation is release; nothing is touched before saying so. #>
-    if ([string]$state.operation_kind -ceq $KIND_INTEGRATE -and [string]$state.phase -ceq $PHASE_VERIFIED) {
-        $integrated = Get-IntegratedTargetRefs $state
-        if ($integrated.Count -gt 0) {
-            Write-Host ("  [BLOCK] " + ("abort is not valid once the integration target contains the verified candidate (F168-19)")) -ForegroundColor Red
-            foreach ($hit in $integrated) {
-                Write-Host "        $($hit.Ref) at $($hit.Sha) contains the verified target tip $($state.state_hashes.target_tip)" -ForegroundColor Cyan
-            }
-            Write-Host '        The merge commit exists, so aborting would archive a published' -ForegroundColor Cyan
-            Write-Host '        integration as ABORTED; no integration is ever rolled back here.' -ForegroundColor Cyan
-            Write-Host "        Next step: .\tools\dev-lanes.ps1 release -Branch $((Get-StatePayload $state).branch)" -ForegroundColor White
-            Write-Host "        Control state untouched: $script:StatePath" -ForegroundColor Gray
-            return $EXIT_BLOCKED
-        }
+    if (Test-AbortAfterMerge $state) {
+        Write-Host "        Control state untouched: $script:StatePath" -ForegroundColor Gray
+        return $EXIT_BLOCKED
     }
 
     <# Park abort is not the merge-restore contract: before detach it only

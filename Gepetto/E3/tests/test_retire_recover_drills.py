@@ -933,6 +933,73 @@ def test_a_broken_binding_refuses_resume_and_leaves_abort_available(
     assert [entry["phase"] for entry in closed] == ["ABORTED"]
 
 
+def _orphaned_verified_run(lane: DrillRepo, merged: str | None) -> None:
+    """A VERIFIED integrate run of LANE whose owner is gone.
+
+    ``merged`` puts the merge commit of LANE onto ``local`` master or onto the
+    ``remote`` master (fetched); ``None`` leaves master as the run tested it.
+    """
+    base = lane.sha(f"refs/heads/{DEFAULT_BRANCH}")
+    if merged is not None:
+        merge = lane.out(
+            lane.root, "commit-tree", f"{LANE}^{{tree}}",
+            "-p", base, "-p", LANE, "-m", "the operator's merge commit",
+        )
+        if merged == "local":
+            lane.git(lane.root, "update-ref", f"refs/heads/{DEFAULT_BRANCH}", merge, base)
+        else:
+            lane.git(lane.root, "push", "--no-verify", "origin",
+                     f"{merge}:refs/heads/{DEFAULT_BRANCH}")
+            lane.fetch()
+    mine = current_owner()
+    lane.write_integrate_state(
+        branch=LANE, return_branch=RETURN_BRANCH, phase="VERIFIED",
+        owner=OwnerIdentity(_dead_pid(), mine.host, mine.process_start_time),
+        hash_overrides={"head": base},
+    )
+
+
+@pytest.mark.parametrize("merged", ["local", "remote"])
+def test_recover_abort_is_refused_once_the_target_contains_the_candidate(
+    lane: DrillRepo, merged: str
+) -> None:
+    """F168-19: the same refusal as `abort`, before the re-own touches anything."""
+    _orphaned_verified_run(lane, merged)
+    before = lane.snapshot_refs()
+    state_bytes = lane.control_state_path().read_bytes()
+
+    result = _recover(lane, "abort", "-Apply")
+    text = _output(result)
+
+    assert result.returncode == EXIT_BLOCKED, text
+    assert _result_block(result)["RESULT"] == "BLOCKED"
+    assert "abort is not valid once the integration target contains the verified candidate" in text
+    assert "(F168-19)" not in text
+    ref = f"refs/heads/{DEFAULT_BRANCH}" if merged == "local" else f"refs/remotes/{ORIGIN_MASTER}"
+    assert f"{ref} at " in text
+    assert f"release -Branch {LANE}" in text
+    assert "owner proven gone" not in text
+    assert lane.control_state_path().read_bytes() == state_bytes
+    _assert_no_mutation(lane, before)
+    assert not lane.archived_states()
+
+
+def test_recover_abort_of_a_verified_run_without_the_merge_still_restores(
+    lane: DrillRepo,
+) -> None:
+    _orphaned_verified_run(lane, None)
+
+    result = _recover(lane, "abort", "-Apply")
+    text = _output(result)
+
+    assert result.returncode == EXIT_OK, text
+    assert "owner proven gone" in text
+    assert f"back on {RETURN_BRANCH}" in text
+    assert _state(lane) is None
+    closed = list(lane.archived_states().values())
+    assert [entry["phase"] for entry in closed] == ["ABORTED"]
+
+
 def test_abort_is_not_offered_from_a_published_phase(fresh: DrillRepo) -> None:
     """D18 decides which recoveries a phase has, and the block says which."""
     _break_push(fresh)
