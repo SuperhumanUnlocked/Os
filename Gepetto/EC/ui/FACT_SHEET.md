@@ -36,9 +36,19 @@ ChatPanel (lifecycle owner, storage)
 - ChatView is a pure consumer of the hub's RuntimeStatusStore: it subscribes
   to snapshots and has no status poll of its own. Heavy send is gated on
   `state === 'READY'`.
-- History-Sanitization: only `{role, content}` stored — no telemetry
-- UI-Truncation: 50 msgs / 100k chars (ChatView), 200 msg cap (ChatPanel storage)
-- Unified storage key: `gepetto.chat.unified`
+- **Storage contract** (ChatPanel, `localStorage` key `gepetto.chat.unified`):
+  each message is `{role, content, correlation_id?, kind?}` — `correlation_id`
+  is the rehydrate dedupe key, `kind` the reload-stable render class; no
+  telemetry. Capped at the last 200 messages on save (the last 50 when the
+  storage quota is exceeded) (`chat-panel.js:125-134,218-236`).
+- **Outgoing contract to M2** (ChatView `truncateHistory`, the only reducer):
+  `messages` is `{role, content}` only — the per-message `correlation_id` and
+  `kind` are stripped (the request's own top-level `correlationId` is a
+  separate field) — at most the last 50 messages, then the oldest dropped
+  until the content totals ≤100k chars or one message remains (a single
+  message over 100k is still sent) (`chat-view.js:664-683`, called at `:583`).
+- The M2 server forwards `messages` as received; it does not sanitize or
+  truncate them (M2 FACT_SHEET), so these limits hold only for UI callers.
 - **Max-tokens dropdown** (`#chat-max-tokens`): "Profile default" (empty value, selected on render), 2k, 4k, 8k, 16k. `ChatView._selectedMaxTokens()` is the one reader: "Profile default" and a hidden dropdown (shown only for worker-ready models) state **no** `max_tokens`, and `M2Client.execute` then omits the key. M2/S2 resolve request value > profile `default_max_tokens` > path fallback (M2 and Router FACT_SHEETs). An explicit, visible choice is sent.
 
 ### RuntimeLaunch — Mixin Architecture
@@ -604,7 +614,9 @@ fails if a second appears or if `reloadProfiles` is ever reached from a timer.
 - A `reloadProfiles()` that answers `false` MUST reach the operator, in the
   same message as whatever action prompted it
 - All execution MUST go through M2Client.execute() (AD-3.2)
-- Chat storage: only `{role, content}` — no telemetry (History-Sanitization)
+- Chat storage MUST hold only `{role, content, correlation_id?, kind?}` — no
+  telemetry; the history sent to M2 MUST be `{role, content}` only, ≤50
+  messages, reduced toward ≤100k chars by `truncateHistory`
 - Heavy chat input MUST be gated by `state === 'READY'`
 - `escapeHtml()` MUST be called on all user/API data before innerHTML
 - RuntimeLaunch mixins MUST NOT cross-reference — only panel owns state
