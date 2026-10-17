@@ -284,8 +284,9 @@ def build_bundle(
 
     `profiles_dir` is a generated release directory; the checked-in
     targets/<type>/{specs,scripts} are no longer a build input. `output`
-    defaults to <data_dir>\\dist\\bundle-<release_id>.tar.gz (`_dist_dir()`, the state root). Raises BuildError
-    if spec/script pairing is invalid (build refused).
+    defaults to <data_dir>\\dist\\bundle-<release_id>.tar.gz (`_dist_dir()`,
+    the state root). Raises BuildError if spec/script pairing is invalid
+    (build refused).
 
     release_id names the AGENT alone (version + agent_payload_id prefix), so a
     profile-only change no longer mints a new agent release directory.

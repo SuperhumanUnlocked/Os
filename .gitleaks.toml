@@ -22,8 +22,9 @@ regexes = ['''profile_key''', '''assert\s+key\s*==''']
 description = "test-prefixed dummy credentials in fixtures (F120-33)"
 regexes = ['''^test-[\w-]+$''']
 
-# F120-33: paths that hold real credentials but are never committed (OpenAITunnelclient
-# is gitignored), plus third-party and fetched-binary trees that `gitleaks dir` walks.
+# F120-33: third-party and fetched-binary trees that `gitleaks dir` walks. The tunnel
+# credential store lives under the tools root, outside every worktree, so it needs no entry;
+# a copy left inside a worktree is reported.
 [[allowlists]]
-description = "uncommitted credential store, vendored deps, fetched dev binaries (F120-33)"
-paths = ['''Gepetto/EC/Tools/OpenAITunnelclient/''', '''\.venv/''', '''tools/bin/''']
+description = "vendored deps, fetched dev binaries (F120-33)"
+paths = ['''\.venv/''', '''tools/bin/''']

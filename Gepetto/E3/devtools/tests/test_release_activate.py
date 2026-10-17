@@ -424,8 +424,8 @@ class TestCutoverRefusals:
         assert prod.journal.read_text(encoding="utf-8") == text
 
     def test_a_rehearsal_is_never_activated_on_the_default_prod_root(self):
-        """The rule itself, on the shared function: the default ProdRoot never
-        exists on a test host, so no release can be put there to refuse."""
+        """The rule itself, on the shared function: no test may run a release
+        tool against the real default ProdRoot, so the refusal is tested here."""
         script = (f". '{COMMON}'; foreach ($case in @(@($true, '{DEFAULT_PROD_ROOT}'), "
                   "@($true, 'd:\\gepetto_prod\\'), @($false, 'D:\\Gepetto_Prod'), @($true, 'D:\\Elsewhere'))) "
                   "{ try { Assert-NotRehearsalOnDefault $case[0] $case[1]; 'allowed' } "
@@ -433,7 +433,7 @@ class TestCutoverRefusals:
         out = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command", script],
                              capture_output=True, text=True, check=True, creationflags=NO_WINDOW).stdout
         lines = out.strip().splitlines()
-        assert lines[0].startswith("refused: a rehearsal release is never activated on the default ProdRoot")
+        assert lines[0].startswith("refused: a rehearsal release is never materialized or activated on the default ProdRoot")
         assert lines[1].startswith("refused:")
         assert lines[2:] == ["allowed", "allowed"]
 

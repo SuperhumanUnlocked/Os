@@ -25,11 +25,11 @@ PROBE_TIMEOUT_SEC = 60
 
 
 # --------------------------------------------------------------------------
-# the child envelope (BL-168 AP-3 WO-3-C)
+# the child envelope
 #
 # Every child run against an OBSERVED environment — uv on a world, a world's
 # own interpreter, a row's version_check — runs inside this envelope, whatever
-# entry point started the reporter. WO-3-B proved it on the live release:
+# entry point started the reporter:
 #
 #   * an empty, neutral cwd: `python -c` puts the cwd first on sys.path, so a
 #     launcher's checkout as cwd would let observed-venv code import from it;
@@ -159,9 +159,9 @@ def default_roots(
 ) -> dict[str, str]:
     """Token → root for one run.
 
-    The tools and instance roots have no default and no environment fallback
-    (BL-168 AP-3): both name machine-local locations outside every repository
-    and release, so only the caller can say where they are. Unset, the token is
+    The tools and instance roots have no default and no environment fallback:
+    both name machine-local locations outside every repository and release, so
+    only the caller can say where they are. Unset, the token is
     simply absent and stays visibly unexpanded in every path that uses it.
     """
     roots = {

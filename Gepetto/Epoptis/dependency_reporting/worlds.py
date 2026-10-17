@@ -31,7 +31,7 @@ uv's own resolution, and the group names the projection ran against are read out
 of uv's own ``roots``. A second resolver would be a second source of truth, and
 BL-121 exists because there is meant to be one.
 
-**Which groups is a question about origin, never about contents (BL-168 AP-3).**
+**Which groups is a question about origin, never about contents.**
 A development checkout is synced with its default groups; a materialized release
 is synced ``--no-dev``. The projection follows the evidence of how the observed
 environment was MADE — a ``.git`` entry, or a manifest-v1 ``release.json`` whose
@@ -211,7 +211,7 @@ class WorldState:
     lock_currency: WorldCheck
     environment: WorldCheck
     interpreter_conformity: WorldCheck
-    # How the environment was made, as evidenced on disk (BL-168 AP-3). None
+    # How the environment was made, as evidenced on disk. None
     # when no origin was classified: an absent world root, or the null observer.
     environment_origin: dict[str, Any] | None = None
 

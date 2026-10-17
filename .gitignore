@@ -180,8 +180,9 @@ AGENTS.md
 !/CLAUDE.md
 !/AGENTS.md
 
-# ChatGPT Secure MCP Tunnel interface (BL-087) - machine-local blackbox:
-# tunnel-client.exe (fetched+SHA), tunnel.env (credentials), wrappers, start files, log.
+# Former in-repo location of the ChatGPT Secure MCP Tunnel (tunnel.env holds
+# credentials). It now lives under the tools root (<ProdRoot>\tools\OpenAITunnelclient);
+# kept ignored so a copy left in an older worktree can never be committed.
 Gepetto/EC/Tools/OpenAITunnelclient/
 
 # BL-120 AP-4: pinned dev binaries are fetched, not committed.

@@ -50,11 +50,11 @@ _SNAPSHOTS_DIR_NAME = "snapshots"
 _BINDING_FILE_NAME = "deployment_targets.yaml"
 
 # Memoized resolution, keyed by the bundle_root argument. A process resolves
-# the config once: ``RegistryStore()`` is constructed at two dozen production
-# sites, and re-reading runtime.json per construction would make config I/O a
-# per-store cost. ``None``
-# (the ordinary case: resolve BundleRoot by marker) is its own key, so an
-# explicit bundle_root in a test never returns the ambient answer or poisons it.
+# the config once: ``RegistryStore()`` is constructed at many production sites,
+# and re-reading runtime.json per construction would make config I/O a
+# per-store cost. ``None`` (the ordinary case: resolve BundleRoot by marker) is
+# its own key, so an explicit bundle_root in a test never returns the ambient
+# answer or poisons it.
 _CACHE: dict[Optional[str], Path] = {}
 
 
@@ -324,9 +324,9 @@ def _inside_vcs_tree(root: Path) -> bool:
     return any((p / ".git").exists() for p in (root, *root.parents))
 
 
-# D1 (BL-168): a ProdRoot runs the release its ``current`` junction names. The
-# materialized layout is ``<ProdRoot>\releases\<id>``, so the pointer of a
-# release root sits two levels above it, beside ``releases``.
+# Active-release rule (D1): a ProdRoot runs the release its ``current``
+# junction names. The materialized layout is ``<ProdRoot>\releases\<id>``, so
+# the pointer of a release root sits two levels above it, beside ``releases``.
 _CURRENT_LINK_NAME = "current"
 
 
@@ -388,7 +388,7 @@ def is_production_root(
 
     See ``production_identity``. The only grant of production authority:
     no ENV, no git, no override reaches it, and no caller bypasses it
-    (``--allow-dev-root`` is accepted and has no effect, BL-168 D1).
+    (``--allow-dev-root`` is accepted and has no effect).
     """
     return production_identity(root=root, bundle_root=bundle_root) is not None
 
@@ -412,7 +412,7 @@ def dev_checkout_refusal(*, root: Optional[Path] = None) -> Optional[str]:
 
 
 # ==========================================================================
-# Productive-state-root marker (BL-168 Y1)
+# Productive-state-root marker
 # ==========================================================================
 
 # A file the operator places at the root of a productive state root (e.g.

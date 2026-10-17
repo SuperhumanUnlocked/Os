@@ -484,11 +484,11 @@ async def lifespan(app: FastAPI):
 
     # The campaign spawns M² only after `persistence preflight` passed, but
     # M² can be started on its own and the Registry can change afterwards, so
-    # this open is the check that counts. Since BL-168 RegistryStore() refuses
-    # before any SQLite open -- REGISTRY_MISSING
-    # for an absent DB (never created empty), NOT_PRODUCTION_ROOT for a marked
-    # productive state root opened by non-production code -- and the code
-    # leads the message, so the FATAL line below names it.
+    # this open is the check that counts. RegistryStore() refuses before any
+    # SQLite open -- REGISTRY_MISSING for an absent DB (never created empty),
+    # NOT_PRODUCTION_ROOT for a marked productive state root opened by
+    # non-production code -- and the code leads the message, so the FATAL line
+    # below names it.
     try:
         with RegistryStore() as startup_store:
             instances = startup_store.list_instances()

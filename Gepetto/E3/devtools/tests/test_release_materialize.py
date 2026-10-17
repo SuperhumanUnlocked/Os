@@ -365,7 +365,7 @@ class TestRefusals:
         out = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command", script],
                              capture_output=True, text=True, check=True, creationflags=_NO_WINDOW).stdout
         assert out.strip().splitlines() == [
-            "refused: a rehearsal release is never activated on the default ProdRoot (D:\\Gepetto_Prod)",
+            "refused: a rehearsal release is never materialized or activated on the default ProdRoot (D:\\Gepetto_Prod)",
             "allowed",  # a real release on the default root is what it is for
         ]
 

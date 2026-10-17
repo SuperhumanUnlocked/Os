@@ -49,7 +49,7 @@ def cmd_build(args: argparse.Namespace) -> int:
     return 0
 
 
-# A D1 refusal (BL-168 AC2) exits with the precondition class the binding
+# A NOT_PRODUCTION_ROOT refusal exits with the precondition class the binding
 # errors already use: the desired action cannot happen from this host, and no
 # amount of retrying changes that.
 EXIT_PRECONDITION = 3
@@ -211,11 +211,10 @@ def main(argv: list[str] | None = None) -> int:
 
     Exit codes: 0 success/unchanged, 1 build refusal or an unclassified fault,
     2 argparse usage, 3 binding error or NOT_PRODUCTION_ROOT (deploy,
-    deploy-profiles and bootstrap run only from the active production release,
-    BL-168 D1; `build` touches no device and is not gated), 4 bootstrap step
-    failed, 5 unreachable,
-    12 deployment busy, 14 invalid release rolled back, 15 rollback failed,
-    16 activation unverified.
+    deploy-profiles and bootstrap run only from the active production release;
+    `build` touches no device and is not gated), 4 bootstrap step failed,
+    5 unreachable, 12 deployment busy, 14 invalid release rolled back,
+    15 rollback failed, 16 activation unverified.
 
     Nothing reaches the shell as a traceback: a remote leg that times out or
     cannot spawn is a classified outcome, and an unexpected fault is still

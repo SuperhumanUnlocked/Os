@@ -32,11 +32,11 @@ differently:
 `is_production_root()` says this code runs from a materialized release (a
 valid `release.json` beside it, no `.git` at or above it, the release its
 ProdRoot's `current` names, the state root outside it). Nothing overrides
-it: `--allow-dev-root` is still accepted and has no effect (BL-168 D1). A
+it: `--allow-dev-root` is still accepted and has no effect. A
 dev lane holds test rows; without this gate, running the suite could deploy
 them to a real device.
 
-**Checked first at every entry** (BL-168 AC2): the operator CLI
+**Checked first at every entry**: the operator CLI
 (`__main__.cmd_reconcile`), the service entry `reconcile_client_bundle` and
 the write hook ask `production_refusal()` before any binding read, store
 open or Agent call; the per-leg check in `reconcile_client` stays as the
@@ -144,7 +144,7 @@ _SCRIPT_NAME_NULL = "SCRIPT_NAME_NULL"
 _PROVISIONABLE_CODES = frozenset({_REQUIRED_FIELD_NULL, _SCRIPT_NAME_NULL})
 
 
-# What every D1 refusal says, wherever it is asked (BL-168).
+# What every production-predicate (D1) refusal says, wherever it is asked.
 NOT_PRODUCTION_DETAIL = (
     "not the active production release (no valid non-rehearsal release.json "
     "beside the code, a .git at or above it, a ProdRoot whose `current` names "
@@ -159,7 +159,7 @@ def production_refusal(is_production: Optional[Callable[[], bool]] = None) -> Op
     The one predicate is `persistence.state_root.is_production_root`, imported
     at the call so importing this module resolves nothing; `is_production` is
     the test seam the per-leg check already had. Asked FIRST by every entry,
-    before a binding read, a store open or an Agent call (BL-168 AC2).
+    before a binding read, a store open or an Agent call.
     """
     if is_production is None:
         from Gepetto.persistence.state_root import is_production_root as is_production
@@ -694,7 +694,7 @@ def reconcile_client_bundle(
     `device_agents.deploy.ops.deploy_profiles`, which opens ssh to a device.
     Every test must replace it.
 
-    D1 FIRST (BL-168 AC2): a host that is not the active production release
+    D1 FIRST: a host that is not the active production release
     answers NOT_PRODUCTION_ROOT for the client before the binding file is
     read or the Registry opened -- the same leg a bound client already got
     from `reconcile_client`, so no caller sees a new vocabulary.

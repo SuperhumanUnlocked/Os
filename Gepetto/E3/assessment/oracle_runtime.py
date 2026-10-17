@@ -20,7 +20,7 @@ Docker daemon holds for the sandbox profile's pinned image: one
 Off Windows the oracle runs on this host's interpreter (`sys.executable`), as
 before; the configuration then names nothing that is used.
 
-`check_oracle_readiness` (BL-168 WO-4-B, F168-10) is the run-start gate of a
+`check_oracle_readiness` is the run-start gate of a
 run that needs the oracle: the interpreter answers, at `EXPECTED_PYTHON_VERSION`,
 `inspect_ai` imports at `EXPECTED_INSPECT_AI_VERSION`, and the daemon holds the
 pinned sandbox image. Every expectation is a fixed pin, never what is observed;
@@ -42,10 +42,10 @@ ORACLE_DISTRO_VARIABLE = "GEPETTO_ASSESSMENT_ORACLE_DISTRO"
 #: Version-matched to the assessment world's Inspect (BL-151 D4, BL-158 WO-1-R).
 DEFAULT_ORACLE_PYTHON = "/home/gepetto/.local/share/gepetto-assessment/bl158-inspect-0.3.277/bin/python"
 DEFAULT_ORACLE_DISTRO = "Ubuntu-24.04"
-#: What a ready oracle runs (BL-168 WO-4-B): fixed pins, independent of this
-#: interpreter and of what any probe observes. The venv is uv-managed CPython,
-#: never the distro's system Python (F168-09). The image pin is the sandbox
-#: profile's (`instruments/sandbox/contract.profile_image`).
+#: What a ready oracle runs: fixed pins, independent of this interpreter and of
+#: what any probe observes. The venv is uv-managed CPython, never the distro's
+#: system Python, which a distro upgrade can replace. The image pin is the
+#: sandbox profile's (`instruments/sandbox/contract.profile_image`).
 EXPECTED_PYTHON_VERSION = "3.12.3"
 EXPECTED_INSPECT_AI_VERSION = "0.3.277"
 _PROBE_TIMEOUT_SECONDS = 30
@@ -56,7 +56,7 @@ PROBE_PROGRAM = (
     "'python_version': '.'.join(map(str, sys.version_info[:3])), "
     "'inspect_ai_version': m.version('inspect_ai')}, sort_keys=True))"
 )
-#: The readiness probe (WO-4-B): imports `inspect_ai` for real and always answers,
+#: The readiness probe: imports `inspect_ai` for real and always answers,
 #: so a missing or broken `inspect_ai` is told apart from an unreachable interpreter.
 READINESS_PROGRAM = (
     "import json, sys\n"
@@ -144,7 +144,7 @@ def probe_oracle_runtime(runtime: OracleRuntime, *, run: Callable[..., Any] = su
 
     `{value: {interpreter, python_version, inspect_ai_version}, source: <command>,
     declared: <configured path>}`, or `{reason}` when the probe fails. A
-    failure is the fact's reason, recorded as before; a run that needs the
+    failure is the fact's reason and never aborts the run; a run that needs the
     oracle has already refused at start (`check_oracle_readiness`). Either shape
     carries `sandbox_image_digest` (`probe_sandbox_image`) for `image`, by
     default the sandbox profile's.
@@ -208,7 +208,7 @@ def _inspect_image(runtime: OracleRuntime, image: str | None,
 
 def check_oracle_readiness(runtime: OracleRuntime, *, run: Callable[..., Any] = subprocess.run,
                            image: str | None = None) -> None:
-    """Refuse (`OracleNotReady`, every failed check) unless the oracle is ready (BL-168 WO-4-B).
+    """Refuse (`OracleNotReady`, every failed check) unless the oracle is ready.
 
     Two read-only calls: the readiness probe (`READINESS_PROGRAM`) and one
     `docker image inspect` of the pinned image (`image`, by default the sandbox

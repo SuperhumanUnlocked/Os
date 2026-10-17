@@ -106,8 +106,8 @@ MODULE_DIR = Path(__file__).resolve().parent
 # `--cache-dir` / `--reports-dir` explicitly (Invoke-DependencyReport.ps1
 # `-CacheDir` / `-ReportsDir`), production: `D:\Gepetto_State\epoptis`.
 # Neither directory may lie inside a release root — default or explicit, the
-# CLI refuses before anything is written (BL-168 AP-3, exit 4): a sealed release
-# is observed, never written into.
+# CLI refuses before anything is written (exit 4): a sealed release is
+# observed, never written into.
 EXIT_OUTPUT_INSIDE_RELEASE = 4
 
 # Files an instance root holds (tools/release/README.md layout). Presence only:
@@ -451,7 +451,7 @@ def _build_report(
         for declaration in declarations:
             if declaration.get("expected_installed") is False:
                 # The origin's sync contract leaves this group out: its absence
-                # was the expectation, so nothing failed to land (WO-3-C, D-1).
+                # was the expectation, so nothing failed to land.
                 continue
             if declaration["observation_status"] != STATUS_OK:
                 discovery_errors.append(
@@ -513,11 +513,11 @@ def _build_report(
             "generated_at": datetime.now(UTC).isoformat(),
             "manifest_path": mpath.relative_to(root).as_posix() if mpath.is_relative_to(root) else str(mpath),
             "repo_root_token": "%GEPETTO_OS_ROOT%",
-            # Additive since BL-168 AP-3: the roots behind every token, and per
+            # Additive: the roots behind every token, and per
             # world the evidenced origin that selected its projection.
             "observed_roots": observed_roots(root, repo_root is not None, tools_root, instance_root),
             "world_origins": world_origins,
-            # Additive since WO-3-C: where every observed-environment child ran.
+            # Additive: where every observed-environment child ran.
             "child_envelope": {
                 "cwd": str(observed_envelope().cwd),
                 "uv_cache_dir": str(observed_envelope().uv_cache),

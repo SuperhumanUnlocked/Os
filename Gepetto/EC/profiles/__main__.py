@@ -120,8 +120,8 @@ def cmd_reconcile(args: argparse.Namespace) -> int:
     operator asked for a reconciliation and is owed a classified answer, and an
     unhandled traceback out of a boot step is indistinguishable from a crash.
 
-    D1 is asked FIRST (BL-168 AC2): off the active production release nothing
-    is read -- no binding file, no Registry -- and the run reports
+    The production predicate is asked FIRST: off the active production
+    release nothing is read -- no binding file, no Registry -- and the run reports
     NOT_PRODUCTION_ROOT, exit 2, which every lane and rehearsal boot already
     tolerates as a warning.
     """
@@ -172,7 +172,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--allow-dev-root", action="store_true",
         help=(
             "Accepted for compatibility and has NO effect: a device is mutated "
-            "only from the active production release (BL-168 D1), and nothing "
+            "only from the active production release, and nothing "
             "overrides that -- not this flag, not a dry run."
         ),
     )

@@ -77,10 +77,15 @@ _STATUS_MARK = {
 }
 
 
+def _mark(table: dict[str, str], value: str) -> str:
+    """The display mark for a report value; an unmapped value shows as itself."""
+    return table.get(value, value)
+
+
 def _upstream_cell(obs: dict[str, Any]) -> str:
     """The comparison mark, carrying its status whenever it is not ``ok``."""
-    mark = _AXIS_MARK.get(obs["comparison_upstream"], obs["comparison_upstream"])
-    reason = _STATUS_MARK.get(obs["observation_status"], obs["observation_status"])
+    mark = _mark(_AXIS_MARK, obs["comparison_upstream"])
+    reason = _mark(_STATUS_MARK, obs["observation_status"])
     return f"{mark} ({reason})" if reason else mark
 
 _DECLARED_MARK = {
@@ -117,8 +122,8 @@ def _generated_line(generated_at: str) -> str:
 
 
 def _world_check_cell(check: dict[str, Any]) -> str:
-    mark = _WORLD_VERDICT_MARK.get(check["verdict"], check["verdict"])
-    reason = _STATUS_MARK.get(check["observation_status"], check["observation_status"])
+    mark = _mark(_WORLD_VERDICT_MARK, check["verdict"])
+    reason = _mark(_STATUS_MARK, check["observation_status"])
     return f"{mark} ({reason})" if reason else mark
 
 
@@ -235,7 +240,7 @@ def _runtime_context_section(report: dict[str, Any]) -> list[str]:
         out.append("| world | interpreter version | implementation | venv | interpreter | status |")
         out.append("|---|---|---|---|---|---|")
         for runtime in runtimes:
-            reason = _STATUS_MARK.get(runtime["observation_status"], runtime["observation_status"])
+            reason = _mark(_STATUS_MARK, runtime["observation_status"])
             out.append(
                 f"| `{runtime['world_id']}` | `{runtime['interpreter_version'] or '—'}` | "
                 f"{runtime['implementation'] or '—'} | "
@@ -302,8 +307,8 @@ def _runtime_context_section(report: dict[str, Any]) -> list[str]:
                 )
                 continue
             for reading in capability["runtime_observations"]:
-                mark = _WORLD_VERDICT_MARK.get(reading["contract_conformity"], reading["contract_conformity"])
-                reason = _STATUS_MARK.get(reading["observation_status"], reading["observation_status"])
+                mark = _mark(_WORLD_VERDICT_MARK, reading["contract_conformity"])
+                reason = _mark(_STATUS_MARK, reading["observation_status"])
                 out.append(
                     f"| `{capability['capability_id']}` | `{capability['version_source']}` | "
                     f"{evidence['consumer_count']} | `{floor}` | `{reading['world_id']}` | "
@@ -437,8 +442,8 @@ def _declaration_section(observations: list[dict[str, Any]]) -> list[str]:
         for d in sorted(declarations, key=lambda x: (x["section"], x["name"])):
             extras = f"[{','.join(d['extras'])}]" if d["extras"] else ""
             name = f"`{d['name']}{extras}`"
-            mark = _AXIS_MARK.get(d["comparison_upstream"], d["comparison_upstream"])
-            reason = _STATUS_MARK.get(d["observation_status"], d["observation_status"])
+            mark = _mark(_AXIS_MARK, d["comparison_upstream"])
+            reason = _mark(_STATUS_MARK, d["observation_status"])
             cell = f"{mark} ({reason})" if reason else mark
             if declaration_is_ceiling(d) is True:
                 cell += " · **CEILING: own declaration**"
@@ -595,7 +600,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     out.append("|---|---|---|---|---|---|---|---|---|")
     for o in sorted(obs, key=lambda x: x["id"]):
         up = _upstream_cell(o)
-        dec = _DECLARED_MARK.get(o["comparison_declared"], o["comparison_declared"])
+        dec = _mark(_DECLARED_MARK, o["comparison_declared"])
         out.append(
             f"| `{o['id']}` | {o['version_scheme']} | `{o['installed_version'] or '—'}` | "
             f"`{o['latest_observed_version'] or '—'}` | {up} | {o['distance'] or '—'} | {dec} | "

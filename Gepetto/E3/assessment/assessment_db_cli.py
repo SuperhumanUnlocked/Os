@@ -105,7 +105,7 @@ Exit codes:
 
 **`qualify` disposition (BL-158 WO-X-4).** After the final JSON a TTY is asked `disposition? [ADOPT/DELETE/DEFER/later]` (`later` = OPEN) and, for a value, one rationale line; `--disposition VALUE [--disposition-rationale TEXT]` sets it without asking, `--no-prompt` never asks. `decided_by` is the OS account (`USERNAME`/`USER`). It writes through `set_disposition`, like `disposition`, and reports on stderr; a refused disposition is a warning (the run is published and stays OPEN), never a changed exit code. A scripted `--disposition ADOPT|DELETE|DEFER` without its rationale is usage (2) before the run.
 
-**Productive source origin (BL-168 AP-4).** Before anything else -- the
+**Productive source origin.** Before anything else -- the
 migration on first use included -- a command any of whose paths (`source_targets`:
 store, scope, output, snapshot destination, Registry, governance) lies on a
 productive state root must prove it runs the active release in a conforming
@@ -872,7 +872,7 @@ _STORELESS_COMMANDS = frozenset({"judge-sanity", "context-sweep"})
 def source_targets(args) -> list[Path]:
     """Every path the command may open or write: the store (a read of a WAL store can fold
     its `-wal`), the evidence scope, the output and snapshot directories, the Registry and
-    governance databases a handoff hands to EC (BL-168 AP-4, MUST 0)."""
+    governance databases a handoff hands to EC."""
     targets = [] if args.command in _STORELESS_COMMANDS else [args.db]
     return targets + [value for value in (getattr(args, name, None) for name in (
         "scope", "out", "dest", "registry", "governance")) if value is not None]
@@ -884,7 +884,7 @@ def main(argv: list[str] | None = None) -> int:
                "ledger": _ledger, "context-sweep": _context_sweep, "status": _status, "migrate": _migrate, "snapshot": _snapshot,
                "derive": _derive, "benchmark": _benchmark, "disposition": _disposition, "retire": _retire}[args.command]
     try:
-        # BL-168 AP-4: before the first write of any command (the migration included), a
+        # Before the first write of any command (the migration included), a
         # command touching a productive state root proves it runs the active release.
         source = assessment_db.require_release_source(source_targets(args))
         args.source_root = None if source is None else source.root

@@ -36,10 +36,10 @@ class BindingError(Exception):
     """Deployment binding is missing, unknown, or incomplete."""
 
 
-# BL-168 AC2 (D1). The direct deploy commands mutate a device and so ask the
-# production predicate FIRST, before this module reads a binding. Spelled here
-# rather than in `__main__` because this file already holds the deploy path's
-# one edge onto `persistence.state_root`.
+# The direct deploy commands mutate a device and so ask the production
+# predicate FIRST, before this module reads a binding. Spelled here rather than
+# in `__main__` because this file already holds the deploy path's one edge onto
+# `persistence.state_root`.
 NOT_PRODUCTION_ROOT = "NOT_PRODUCTION_ROOT"
 
 

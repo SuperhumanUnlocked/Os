@@ -40,10 +40,10 @@ shapes. Snapshots without a run (and runs before WO-1-D2) have no
 `oracle_runtime` key.
 
 The repository revision of a materialized release is its `release.json`
-commit, never git (BL-168 OD8): a release root has no worktree, so its
+commit, never git: a release root has no worktree, so its
 `worktree` fact is UNKNOWN rather than an inferred "clean".
 
-**Productive source origin (BL-168 AP-4).** `require_release_source` is the
+**Productive source origin.** `require_release_source` is the
 check every productive Assessment entry passes before its first write: the
 executing code is the active release, every loaded package module lies inside
 it, and the environment conforms to the release's own assessment lock. Its
@@ -386,7 +386,7 @@ def capture_instrument_snapshot(
 
 
 # ==========================================================================
-# Productive source origin (BL-168 AP-4: D4, OD3, OD8)
+# Productive source origin
 # ==========================================================================
 
 #: Manifest v1 as the materializer writes it beside a release's code. Read
@@ -537,7 +537,7 @@ def under_productive_marker(path: str | Path) -> bool:
             except (FileNotFoundError, NotADirectoryError):
                 continue
             except OSError:
-                return True
+                pass  # an entry that cannot be inspected marks too
             return True
     return False
 
@@ -782,7 +782,7 @@ def require_release_source(
     return ReleaseSource(root=root, tag=manifest["tag"], commit=manifest["commit"])
 
 
-#: The bound child (MUST 2). `-I` ignores every PYTHON* variable, the user
+#: The bound child. `-I` ignores every PYTHON* variable, the user
 #: site and the working directory, so the import path is the release root
 #: (argv[1]) followed by the interpreter's own environment; `-B` writes no
 #: bytecode; `-X utf8` replaces the ignored PYTHONIOENCODING. The child

@@ -957,14 +957,19 @@ class TestProductiveMarker:
 
     def test_no_production_code_creates_a_marker(self):
         """Operator-placed only: the name appears in no production module but
-        the one that defines it."""
+        the one that defines it and the assessment world's deliberately local
+        reader (kept local to add no import edge; its classification is
+        pinned to `productive_marker` in `test_assessment_db.py`)."""
         holders = [
             path.relative_to(gepetto).as_posix()
             for gepetto, path in TestStorePathOracle()._production_files()
             if "PRODUCTIVE_MARKER_NAME" in (text := path.read_text(encoding="utf-8"))
             or "gepetto-productive-state-root" in text
         ]
-        assert holders == ["persistence/state_root.py"]
+        assert holders == [
+            "E3/assessment/provenance_snapshot.py",
+            "persistence/state_root.py",
+        ]
 
 
 class TestRegistryOpenGuard:

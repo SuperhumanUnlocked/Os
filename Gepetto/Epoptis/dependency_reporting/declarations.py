@@ -114,7 +114,7 @@ class DeclarationObservation:
     # channel — not asked, or the index never answered. See
     # :func:`.adapters.liveness_facts`.
     upstream_liveness: dict[str, Any] | None = None
-    # BL-168 AP-3 WO-3-C, additive. The evidenced origin of the world's
+    # Additive. The evidenced origin of the world's
     # environment (`worlds.classify_origin`), and whether that origin's sync
     # contract installs this declaration at all. False only for a group the
     # origin excludes — a release's `dev` group — never because of what happens

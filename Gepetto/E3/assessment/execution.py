@@ -40,7 +40,7 @@ class AssessmentExecutionError(RuntimeError):
 
 
 class UnboundWorkerError(RuntimeError):
-    """The spawned worker would run other package code than its parent (BL-168 AP-4).
+    """The spawned worker would run other package code than its parent.
 
     Never a row outcome: the runner re-raises it, so a run whose worker is not
     bound to the parent's proven code stops before anything is published.
@@ -189,7 +189,7 @@ def _method_worker(connection, payload):
     if os.name != "nt":
         os.setsid()
     try:
-        # BL-168 AP-4 (MUST 2): the spawn child inherits the parent's import path and cwd;
+        # The spawn child inherits the parent's import path and cwd;
         # this proves it resolved the same code before any engine runs.
         root = payload.get("source_root")
         unbound = [] if root is None else _unbound_modules(Path(root))

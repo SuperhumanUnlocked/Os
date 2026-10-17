@@ -12,8 +12,8 @@ as bytes (with `-wal`/`-shm`) into a scratch directory. The ruling and its run's
 Subject are read from the store copy and projected (`project_recorded_run`). EC
 then decides on the Registry copy, checking the client foreign key against the
 governance copy (`--governance-db`). Bytes are copied, never opened: opening a
-WAL database can fold its `-wal`, which is a write. A productive run (BL-168
-AP-4, `source_root`) copies each database transactionally consistent instead
+WAL database can fold its `-wal`, which is a write. A productive run
+(`source_root`) copies each database transactionally consistent instead
 (`_consistent_copy`, read-only backup), because sidecars copied one after
 another are no snapshot of a live database, and binds every EC child to its
 proven release (`bound_child_argv`: same interpreter, isolated import path,
@@ -121,7 +121,7 @@ class HandoffFailure(StrEnum):
     CALIBRATION_OVERRIDE = "calibration_override"
     #: BL-158 WO-7-B (DP58): the ruled benchmark is no longer CURRENT / QUALIFIED / of this revision.
     BENCHMARK_NOT_CURRENT = "benchmark_not_current"
-    #: BL-168 AP-4 (MUST 4): no transactionally consistent copy of a productive database.
+    #: No transactionally consistent copy of a productive database.
     COPY_FAILED = "copy_failed"
 
 
@@ -202,7 +202,7 @@ def _copy_db(source: Path, directory: Path, *, consistent: bool = False) -> Path
     """Copy a SQLite database for an isolated plan; never open it for writing.
 
     Development: its bytes and sidecars, never opened at all. A productive run
-    (`consistent`, BL-168 AP-4): one transactionally consistent copy, because
+    (`consistent`): one transactionally consistent copy, because
     sidecars copied one after another are no snapshot of a live database.
     """
     directory.mkdir(parents=True, exist_ok=True)
@@ -219,8 +219,8 @@ def _copy_db(source: Path, directory: Path, *, consistent: bool = False) -> Path
 
 def _ec(registry: Path, governance: Path, *args: str, python: str,
         source_root: Path | None = None) -> subprocess.CompletedProcess:
-    """EC's operator CLI as a child. `source_root` (a productive run's proven release,
-    BL-168 AP-4 MUST 2): the same interpreter bound to that release, from a neutral cwd."""
+    """EC's operator CLI as a child. `source_root` (a productive run's proven
+    release): the same interpreter bound to that release, from a neutral cwd."""
     arguments = ["--db", str(registry), "--governance-db", str(governance), *args]
     environment = dict(os.environ)
     environment["PYTHONIOENCODING"] = "utf-8"
@@ -470,7 +470,7 @@ def handoff(
 ) -> HandoffResult:
     """Plan, and with `apply` carry out, one ruling's handoff to EC. `method_revision` (the
     caller's current one) is required for a benchmark-bound ruling (WO-7-B). `source_root`
-    is a productive run's proven release (BL-168 AP-4): every EC child is bound to it and
+    is a productive run's proven release: every EC child is bound to it and
     every plan copy is consistent; None (development) keeps the byte copies and the
     PYTHONPATH child."""
     plan = plan_handoff(db_path, ruling_identity, placement, registry=registry, governance=governance,

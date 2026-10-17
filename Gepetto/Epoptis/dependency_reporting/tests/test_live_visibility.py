@@ -38,7 +38,7 @@ def test_every_named_normal_assertion_exists_and_is_not_live():
 
 
 def test_visibility_never_runs_the_report_or_claims_evidence(monkeypatch, capsys):
-    from Gepetto.Epoptis.dependency_reporting import report, probes
+    from Gepetto.Epoptis.dependency_reporting import probes, report
 
     def forbidden(*args, **kwargs):
         raise AssertionError("visibility must not perform a live observation")

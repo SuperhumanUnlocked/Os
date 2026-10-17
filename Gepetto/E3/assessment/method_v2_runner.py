@@ -366,7 +366,7 @@ def _call(*, engine, subject, target, task, role, name, root, expires_at, clock,
             row["evaluation"] = evaluation.to_dict()
         row["metrics"] = _metrics(result, evaluation)
     except UnboundWorkerError:
-        # BL-168 AP-4: not a row outcome. The run stops; nothing of it is published.
+        # Not a row outcome. The run stops; nothing of it is published.
         raise
     except Exception as error:
         failure = error
@@ -468,7 +468,7 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
     from the environment (`oracle_runtime.resolve_oracle_runtime`). A run whose
     selection executes an oracle-judged task (`needs_oracle`) raises
     `oracle_runtime.OracleNotReady` before its scope exists unless the oracle is
-    ready (BL-168 WO-4-B); a run without one never probes for readiness.
+    ready; a run without one never probes for readiness.
     `stages` (BL-158 AP-2, WO-2-A) names one CALIBRATION block: only those
     stages run, PRETEST first and the rest in plan order
     (`method_v2_selection.select_stages`); None runs every stage. A refused
@@ -533,7 +533,7 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
         name for name in STAGE_NAMES
         if name == PRETEST_STAGE or any(stage == name and task in screen_tasks for stage, task in catalog))
     screen_skipped = [] if screen is None else _unselected_identities(contract, screen_tasks)
-    # BL-168 WO-4-B (F168-10): a run that will execute an oracle-judged task refuses before
+    # A run that will execute an oracle-judged task refuses before
     # its scope exists unless the oracle is ready; unknown is never ready. Others never ask.
     if any(_stage_runs(name, selected=selected, screen_stages=screen_stages)
            and _task_runs(name, task_id, chosen_tasks=chosen_tasks, screen_tasks=screen_tasks)

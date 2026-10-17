@@ -34,15 +34,19 @@ from Gepetto.EC.registry.store import (
     is_state_root_registry,
 )
 from Gepetto.EC.registry.test_support import apply_registry_migrations
+from Gepetto.EC.registry.tests._reconcile_probe import deploy_seam as _deploy_seam
+from Gepetto.EC.registry.tests._reconcile_probe import make_authoritative
+from Gepetto.EC.registry.tests._reconcile_probe import (
+    quiet_deploy_seam as _quiet_deploy_seam,
+)
+from Gepetto.MK.governance.testing import scratch_governance_beside
 
 # Fixtures bind by presence in this namespace. A plain module, not a
 # conftest: `planner.py:236` broadens any `/conftest.py` change to GLOBAL.
-from Gepetto.EC.registry.tests._reconcile_probe import (  # noqa: F401
-    deploy_seam,
-    quiet_deploy_seam,
-)
-from Gepetto.EC.registry.tests._reconcile_probe import make_authoritative
-from Gepetto.MK.governance.testing import scratch_governance_beside
+# Bound by assignment, not import, so the fixture parameters below do not
+# shadow an unused import (ruff F811).
+deploy_seam = _deploy_seam
+quiet_deploy_seam = _quiet_deploy_seam
 
 
 @pytest.fixture

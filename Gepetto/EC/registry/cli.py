@@ -148,8 +148,8 @@ def _reconcile_hook_for(store: RegistryStore):
 
     This is the ROW-authority gate, not the production gate (BL-162 AP-2):
     whether this host is the active production release is asked by the hook
-    itself first, before the binding file is read (`production_refusal`,
-    BL-168 AC2), and again per client leg; nothing overrides it.
+    itself first, before the binding file is read (`production_refusal`),
+    and again per client leg; nothing overrides it.
     """
     if is_state_root_registry(store.db_path):
         return make_reconcile_hook(
@@ -1467,7 +1467,7 @@ def build_parser() -> argparse.ArgumentParser:
             help=(
                 "Accepted for compatibility and has NO effect: the "
                 "reconciliation mutates a device only from the active "
-                "production release (BL-168 D1); nothing overrides that"
+                "production release; nothing overrides that"
             ),
         )
 

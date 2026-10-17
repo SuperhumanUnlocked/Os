@@ -38,7 +38,7 @@
     canonical environment being touched to create the condition. The observed
     root's release.json or .git selects each world's expected projection.
 
-    Production form (BL-168 AP-3): observe the release, the machine-local tools
+    Production form: observe the release, the machine-local tools
     and the instance explicitly, and write outside the release. The reporter
     refuses (exit 4) any reports or cache directory inside a release root,
     defaulted or given.
@@ -77,7 +77,7 @@ $ErrorActionPreference = 'Stop'
 # this launcher promises.
 $reportArgs = @($args)
 
-# -CacheDir / -ReportsDir (BL-162), -ToolsRoot / -InstanceRoot (BL-168): the
+# -CacheDir / -ReportsDir, -ToolsRoot / -InstanceRoot: the
 # productive invocation passes the output dirs and the machine-local roots
 # explicitly. Rewritten to the reporter's flags here, token by token, so the
 # verbatim pass-through above stays intact; without them nothing changes and the
@@ -106,7 +106,7 @@ if (-not (Test-Path -LiteralPath $python -PathType Leaf)) {
     exit 65
 }
 
-# The child envelope (BL-168 WO-3-C). The reporter itself runs every child it
+# The child envelope. The reporter itself runs every child it
 # starts against an observed environment in an empty cwd under --cache-dir, with
 # PYTHONDONTWRITEBYTECODE=1, its own uv cache and the variables below removed —
 # from any entry point, this one included. The launcher applies the same

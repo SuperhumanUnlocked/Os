@@ -308,15 +308,16 @@ def observe_row(
     declarations: list[dict[str, Any]] | None = None
     if row["class"] == UV_WORLD_CLASS and resolved_location:
         if world_observer is not None:
-            world_state = world_observer.observe(row.get("world_id") or row["id"], Path(resolved_location))
-            contradiction = world_state.interpreter_conformity.evidence.get("contradiction")
+            observed: WorldState = world_observer.observe(row.get("world_id") or row["id"], Path(resolved_location))
+            world_state = observed
+            contradiction = observed.interpreter_conformity.evidence.get("contradiction")
             if contradiction:
                 conflicts.append(f"interpreter corroboration: {contradiction}")
         # The upstream axis for this world's direct declarations. It hangs off
         # the adapter layer alone — no uv call, no world observer — so the
         # AP-4c non-interference guard is untouched by it and an offline suite
         # that stubs the adapters gets an offline answer here for free.
-        # It expects what the environment axis expects (BL-168 WO-3-C): the
+        # It expects what the environment axis expects: the
         # observer's evidenced origin, or the same classification taken here
         # when no observer classified one (the null observer, an absent root).
         recorded = world_state.environment_origin if world_state else None

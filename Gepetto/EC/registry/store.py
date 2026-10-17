@@ -106,7 +106,7 @@ def is_state_root_registry(db_path: str | Path) -> bool:
 
 
 # ======================================================================
-# Open refusals (BL-168 AP-2b, D3 / X2)
+# Open refusals
 # ======================================================================
 
 # Refusal codes, named once: a caller branches on `.code`, never on the text.
@@ -131,7 +131,7 @@ class RegistryOpenRefused(RuntimeError):
 
 
 class RegistryMissingError(RegistryOpenRefused):
-    """The registry DB does not exist and the open carried no create intent (R4).
+    """The registry DB does not exist and the open carried no create intent.
 
     An absent productive Registry is not an empty one: creating it would turn
     a lost database into a silently empty fleet (F162-44).
@@ -142,7 +142,7 @@ class RegistryMissingError(RegistryOpenRefused):
 
 class ProductiveRegistryRefused(RegistryOpenRefused):
     """The DB lies under a marked productive state root, and this code is not
-    the active production release (X2)."""
+    the active production release."""
 
     code = NOT_PRODUCTION_ROOT
 
@@ -151,7 +151,8 @@ def _productive_refusal(db_path: Path) -> Optional[str]:
     """Why non-production code may not open ``db_path``, or ``None``.
 
     Marker first, so an unmarked path (every dev and test open) costs a few
-    `lstat`s and never reads a release manifest. Not cached (X2 contract).
+    `lstat`s and never reads a release manifest. Not cached: a marker placed
+    while the process runs counts from the next open.
     """
     marker = productive_marker(db_path)
     if marker is None or is_production_root():
@@ -161,6 +162,7 @@ def _productive_refusal(db_path: Path) -> Optional[str]:
         f"lies under a productive state root ({state}: {marker.path}) and this "
         "code is not the active production release"
     )
+
 
 # Valid status values and transitions (canonical uppercase, lowercase forbidden).
 VALID_STATUSES = {"OFF", "LOADING", "RUNNING", "ERROR"}

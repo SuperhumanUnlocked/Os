@@ -241,7 +241,7 @@ class TestSingleTrackedPlace:
     def test_wrapper_is_not_gitignored(self, wrapper: Path, _name: str):
         """The precedent is invisible to git; these must not be.
 
-        `Gepetto/EC/Tools/OpenAITunnelclient/` is ignored wholesale, which is
+        The former in-repo tunnel directory was ignored wholesale, which is
         how the interpreter binding escaped tracking in the first place.
         """
         ignored = subprocess.run(

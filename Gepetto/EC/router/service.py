@@ -15,7 +15,9 @@ from typing import Optional
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-# Logging configured at import time
+# Logging configured at import time, before the package imports below, so a
+# record or root handler from their import chain cannot pre-empt it.
+# ruff: noqa: E402
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s [%(name)s]: %(message)s",
@@ -38,8 +40,8 @@ from .api import (
 )
 from .config import RuntimesConfig, load_config
 from .config.runtimes_loader import load_from_registry
-from .core.health import HealthProber
 from .config.runtimes_schema import ControlState
+from .core.health import HealthProber
 from .core.runtime_manager import RuntimeManager
 
 logger = logging.getLogger(__name__)
@@ -121,7 +123,7 @@ async def lifespan(app: FastAPI):
     # The bootstrap campaign spawns the Router only after its persistence
     # preflight passed (`persistence preflight`, not `status`), but the Router
     # can be started on its own and the Registry can change afterwards, so this
-    # open is the check that counts. Since BL-168 RegistryStore() refuses
+    # open is the check that counts. RegistryStore() refuses
     # before any SQLite open -- REGISTRY_MISSING for an absent DB (never created
     # empty), NOT_PRODUCTION_ROOT for a marked productive state root opened by
     # non-production code -- and the code leads the message the FATAL line and

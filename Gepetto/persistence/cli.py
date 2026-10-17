@@ -8,7 +8,7 @@ Exit-code contract (the startup PowerShell preflight keys on this):
   safe fail-closed default in use). A store under a marked productive state
   root, opened from code that is not the active production release, is
   refused before dispatch with exit ``1`` and a ``NOT_PRODUCTION_ROOT`` line
-  (``productive_state_refusal``, BL-168 V1).
+  (``productive_state_refusal``).
 
   - Expected schema version is dynamic, computed via
     ``MigrationRunner.discover_migrations()`` — the migration files on
@@ -28,6 +28,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 
 from Gepetto.persistence._db import connect_read
@@ -1218,7 +1219,7 @@ def cmd_restore(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int
 # ==========================================================================
 
 
-def _build_parser(db_registry: dict[str, DbSpec]) -> argparse.ArgumentParser:
+def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
     """Construct the argparse tree, with ``--db`` choices derived from the registry.
 
     Building the parser from ``db_registry`` (rather than from the
@@ -1530,7 +1531,7 @@ def _build_parser(db_registry: dict[str, DbSpec]) -> argparse.ArgumentParser:
 
 
 # ==========================================================================
-# Productive-state guard (BL-168 V1)
+# Productive-state guard
 # ==========================================================================
 
 NOT_PRODUCTION_ROOT = "NOT_PRODUCTION_ROOT"
@@ -1546,7 +1547,7 @@ WRITE_FREE_COMMANDS = frozenset({"release-identity", "resilience-policy-check"})
 
 
 def touched_store_paths(
-    args: argparse.Namespace, db_registry: dict[str, DbSpec]
+    args: argparse.Namespace, db_registry: Mapping[str, DbSpec]
 ) -> list[Path]:
     """Every store path the parsed command may open.
 
@@ -1570,7 +1571,7 @@ def touched_store_paths(
 
 
 def productive_state_refusal(
-    args: argparse.Namespace, db_registry: dict[str, DbSpec]
+    args: argparse.Namespace, db_registry: Mapping[str, DbSpec]
 ) -> str | None:
     """Why this command may not run here, or ``None``.
 
@@ -1612,14 +1613,15 @@ def main(
     Tests inject a ``tmp_path`` db_registry; production uses the module
     default. Exit 0 success, 1 operational failure, 2 argparse usage error.
     """
-    if db_registry is None:
-        db_registry = _DEFAULT_DB_REGISTRY
+    registry: Mapping[str, DbSpec] = (
+        _DEFAULT_DB_REGISTRY if db_registry is None else db_registry
+    )
 
-    parser = _build_parser(db_registry)
+    parser = _build_parser(registry)
     args = parser.parse_args(argv)
 
-    # BL-168 V1: one guard for every handler, before any store is touched.
-    refusal = productive_state_refusal(args, db_registry)
+    # One guard for every handler, before any store is touched.
+    refusal = productive_state_refusal(args, registry)
     if refusal is not None:
         label = " ".join(
             part for part in (args.command, getattr(args, "migrate_command", None))
@@ -1635,4 +1637,4 @@ def main(
     # required command/migrate_command subparsers guarantee a leaf (and thus a
     # func) is always selected, so argparse errors out (exit 2) on a bare/unknown
     # command before we get here.
-    return args.func(args, db_registry)
+    return args.func(args, registry)
