@@ -90,12 +90,43 @@ BACKUP_KEEP_LAST = 20
 # contains underscores (`pre_delete_<id>`), so the timestamp is matched
 # positionally rather than by splitting. Only names of this shape rotate;
 # anything else in the directory is somebody else's file and is left alone.
+# The `.<n>` collision suffix (`_reserve_backup_path`) sits inside `.+`.
 _BACKUP_NAME_RE = re.compile(r"^registry_(\d{8}_\d{6})_.+\.json$")
 
 
 def _backup_dir(store: RegistryStore) -> Path:
     """Backup directory of the store actually in use."""
     return store.db_path.parent / _BACKUP_DIR_NAME
+
+
+# Upper bound on `.<n>` suffixes tried for one second and operation; far
+# beyond any real burst, it only keeps a broken directory from looping.
+_BACKUP_NAME_ATTEMPTS = 1000
+
+
+def _reserve_backup_path(directory: Path, ts: str, operation: str) -> Path:
+    """Create a new, empty backup file exclusively and return its path.
+
+    The name is `registry_<ts>_<operation>.json`; when that exists (a second
+    backup of the same operation inside the same second), the next free
+    `registry_<ts>_<operation>.<n>.json`, n = 2, 3, ... Both shapes match
+    `_BACKUP_NAME_RE`, so rotation sees them. The create is exclusive
+    (O_CREAT | O_EXCL), so neither an earlier backup nor a concurrent
+    writer's file can be overwritten. Raises FileExistsError when every
+    attempt is taken.
+    """
+    for n in range(1, _BACKUP_NAME_ATTEMPTS + 1):
+        suffix = "" if n == 1 else f".{n}"
+        candidate = directory / f"registry_{ts}_{operation}{suffix}.json"
+        try:
+            candidate.touch(exist_ok=False)
+        except FileExistsError:
+            continue
+        return candidate
+    raise FileExistsError(
+        f"no free backup name for registry_{ts}_{operation} "
+        f"after {_BACKUP_NAME_ATTEMPTS} attempts"
+    )
 
 
 def _rotate_backups(
@@ -149,7 +180,10 @@ def _auto_export(
     INSERT and UPDATE rely on Phase-0 backup + provenance columns +
     last_updated for recoverability.
 
-    The snapshot is written into the backup directory of `store`, then older
+    The snapshot is written into the backup directory of `store` under a name
+    that was free and is created exclusively (`_reserve_backup_path`): a
+    second backup of the same operation inside the same second gets a `.<n>`
+    suffix, so no backup ever overwrites an earlier one. Then older
     snapshots there are rotated down to `keep_last`. Rotation runs after the
     write and cannot touch the file just written, so a caller that gates a
     destructive operation on this return value sees a path that exists. A
@@ -157,16 +191,16 @@ def _auto_export(
     housekeeping must not turn a successful backup into a refused restore.
 
     Returns the snapshot path on success, None on failure (logged, never
-    raised). Whether a None blocks the operation is the caller's decision:
+    raised; a reserved name whose write failed is removed again). Whether a None blocks the operation is the caller's decision:
     the clearing `import_instances` (pre_import) and
     `cli.restore_baseline_into` (pre_restore_baseline) refuse on it; the
     single-row delete and the bounds update proceed.
     """
+    backup_path: Optional[Path] = None
     try:
         backup_dir = _backup_dir(store)
         backup_dir.mkdir(parents=True, exist_ok=True)
         ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-        backup_path = backup_dir / f"registry_{ts}_{operation}.json"
 
         instances = store.list_instances()
         snapshot = {
@@ -175,6 +209,7 @@ def _auto_export(
             "count": len(instances),
             "instances": [_instance_to_dict(i) for i in instances],
         }
+        backup_path = _reserve_backup_path(backup_dir, ts, operation)
         backup_path.write_text(
             json.dumps(snapshot, indent=2, ensure_ascii=False),
             encoding="utf-8",
@@ -182,6 +217,10 @@ def _auto_export(
         logger.info("Auto-backup: %s (%d instances)", backup_path.name, len(instances))
     except Exception as e:
         logger.warning("Auto-backup failed for '%s': %s", operation, e)
+        if backup_path is not None:
+            # The reserved name holds no snapshot; leaving it would look
+            # like a recovery point that is not there.
+            backup_path.unlink(missing_ok=True)
         return None
 
     try:
