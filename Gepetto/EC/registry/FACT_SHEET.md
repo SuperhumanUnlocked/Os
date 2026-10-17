@@ -777,7 +777,7 @@ Subcommands:
 | `update-instance <runtime_profile_id> [fields]` | **Admin corrections only** — a raw partial patch (typed write-model validation, merged-row invariants, container-name check, but no unit/ordering/generatability check, cannot set an identity column or clear one; e.g. `--dtype`, `--model-revision`, `--port`, `--container-name`, `--start-script`, `--stop-script`, `--kv-cache-budget-default`); qualified data must go through `intake-update`. No field given → exit 1 |
 | `delete-instance <runtime_profile_id>` | Delete instance (pre-delete auto-backup) |
 | `export --output <path>` | JSON snapshot of all instances |
-| `import --source <path>` | Restore from JSON (pre-import auto-backup, clears + reinserts) |
+| `import --source <path>` | Restore from JSON: duplicate ids refused, fail-closed pre-import backup, clear + reinsert in one transaction (see *Bulk import*) |
 | `import-baseline [--source <path>]` | Restore the curated public baseline (default: `seeds/registry_baseline.json`): identity gate, fail-closed pre-restore backup, validated import |
 | `ingest-manifest <manifest.yaml> [--addendum …] [--profile KEY]` | Launch manifest ingest (above) |
 | `generate --client <id> --out <dir> [--dry-run]` | Client release generator (above) |
@@ -876,6 +876,26 @@ is enforced:
 
 `container_name` is `seedable-local`, so a baseline file never carries one.
 
+### Bulk import — all or nothing
+
+`RegistryTooling.import_instances(instances, *, clear_first=True)` is the one
+path behind `import` and `import-baseline` (so also the persistence recovery
+seed fallback). It either applies the whole batch or changes nothing:
+
+| Step | Rule |
+|---|---|
+| 1. Batch check, before any write | a `runtime_profile_id` repeated inside the batch → `DuplicateProfileIdError` (`.duplicates`, sorted, each id once; the message names them); then `InstanceWriteModel` per row, the client FK, `container_name` collisions (above). A refusal writes no backup and no row |
+| 2. `pre_import` backup | `clear_first=True` is **fail-closed**: a failed backup → `ImportBackupError`, nothing cleared. `clear_first=False` deletes nothing and keeps it best-effort (logged) |
+| 3. Clear + inserts | **one** SQLite transaction: the `DELETE` and every `RegistryStore.add_instance(..., commit=False)` share it, one commit at the end. Any failure (e.g. a primary-key clash with a surviving row) rolls it all back and re-raises: the table is exactly as before, and neither the `.db` snapshot hook nor the reconcile hook fires |
+| Success | unchanged: one snapshot-hook call (`import_instances`), one reconcile-hook call for the batch, `WriteResult.cleared` = rows removed |
+
+`add_instance`'s `commit` keyword (default `True`) exists for step 3; it keeps
+the call on the guarded raw-writer name, so the write-surface guard still sees
+it. CLI answers: `import` exits 1 with `Error during import: <message>`;
+`import-baseline` exits 1 with `Refusing import: Error during baseline import:
+<message>` after its own `pre_restore_baseline` backup, which is a separate,
+earlier gate.
+
 ### Generatability and writability authority
 
 | Authority | Where | Answers |
@@ -908,7 +928,7 @@ Before each destructive operation `tooling._auto_export` writes a timestamped JS
 | Location | `store.db_path.parent / "backups"`, derived **per call** from the store in use — a `RegistryStore` on a non-default `db_path` backs itself up beside *that* database, not beside the default one. For the default store that is `state_root.registry_backups_dir()`. |
 | Name | `registry_<YYYYmmdd>_<HHMMSS>_<operation>.json`, UTC |
 | Retention | The newest `tooling.BACKUP_KEEP_LAST` = **20** survive, ordered by the timestamp in the name with mtime breaking ties. Rotation runs after a successful write and can never remove the snapshot just written. Files not matching the name pattern are never removed. |
-| Failure | A failed *write* returns `None`; `cli.restore_baseline_into` (behind `import-baseline` and the persistence recovery seed fallback) treats that as fail-closed and refuses to clear the registry. Elsewhere a failed backup is logged and does not block the operation. A failed *rotation* is logged and swallowed — housekeeping must not turn a successful backup into a refused restore. |
+| Failure | A failed *write* returns `None`. Two callers treat that as fail-closed and refuse to clear the registry: `cli.restore_baseline_into` (`pre_restore_baseline`, behind `import-baseline` and the persistence recovery seed fallback) and the clearing `import_instances` (`pre_import`, `ImportBackupError`; behind `import` and `import-baseline`). Elsewhere (delete, bounds update, non-clearing import) a failed backup is logged and does not block the operation. A failed *rotation* is logged and swallowed — housekeeping must not turn a successful backup into a refused restore. |
 
 ---
 

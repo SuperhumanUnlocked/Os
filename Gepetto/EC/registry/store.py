@@ -541,11 +541,19 @@ class RegistryStore:
     # RUNTIME INSTANCES CRUD
     # ==================================================================
 
-    def add_instance(self, inst: RuntimeInstance) -> None:
+    def add_instance(self, inst: RuntimeInstance, *, commit: bool = True) -> None:
         """Insert a new runtime instance. Raises IntegrityError if PK exists.
 
         SQL is generated from _INSTANCE_COLUMNS so adding a column requires
         only a single change (the column list and the dataclass).
+
+        ``commit=False`` leaves the row in the caller's open transaction: the
+        caller owns the commit or the rollback. It exists for the bulk import
+        (`RegistryTooling.import_instances`), whose clear and inserts must be
+        one transaction -- a per-row commit would publish a cleared or partly
+        filled table the moment one insert failed. It stays a keyword of this
+        guarded method rather than a separate private writer, so the call
+        remains visible to the write-surface guard.
         """
         cols = ", ".join(_INSTANCE_COLUMNS)
         placeholders = ", ".join("?" for _ in _INSTANCE_COLUMNS)
@@ -560,7 +568,8 @@ class RegistryStore:
             f"INSERT INTO runtime_instances ({cols}) VALUES ({placeholders})",
             values,
         )
-        self._conn.commit()
+        if commit:
+            self._conn.commit()
 
     def get_instance(self, runtime_profile_id: str) -> Optional[RuntimeInstance]:
         cur = self._conn.execute(

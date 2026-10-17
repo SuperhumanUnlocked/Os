@@ -152,13 +152,15 @@ def _auto_export(
     The snapshot is written into the backup directory of `store`, then older
     snapshots there are rotated down to `keep_last`. Rotation runs after the
     write and cannot touch the file just written, so a caller that gates a
-    destructive operation on this return value (`cli.cmd_import_baseline`)
-    sees a path that exists. A rotation failure is logged and swallowed for
-    the same reason: housekeeping must not turn a successful backup into a
-    refused restore.
+    destructive operation on this return value sees a path that exists. A
+    rotation failure is logged and swallowed for the same reason:
+    housekeeping must not turn a successful backup into a refused restore.
 
-    Returns the snapshot path on success, None on failure (logged but
-    not raised — backup failure should not block the operation).
+    Returns the snapshot path on success, None on failure (logged, never
+    raised). Whether a None blocks the operation is the caller's decision:
+    the clearing `import_instances` (pre_import) and
+    `cli.restore_baseline_into` (pre_restore_baseline) refuse on it; the
+    single-row delete and the bounds update proceed.
     """
     try:
         backup_dir = _backup_dir(store)
@@ -570,6 +572,36 @@ class ContainerNameCollisionError(ValueError):
         super().__init__(
             f"{CONTAINER_NAME_COLLISION}: container_name {container_name!r} of "
             f"'{runtime_profile_id}' is already used by {list(others)}"
+        )
+
+
+class DuplicateProfileIdError(ValueError):
+    """Raised before a bulk import whose batch names one profile id twice.
+
+    The primary key would refuse the second row anyway, but only mid-import;
+    refusing up front means the backup, the clear and every insert are never
+    reached. ``duplicates`` lists each repeated id once, sorted.
+    """
+
+    def __init__(self, duplicates: tuple[str, ...]) -> None:
+        self.duplicates = duplicates
+        super().__init__(
+            "duplicate runtime_profile_id in the import batch: "
+            f"{list(duplicates)}; nothing was changed"
+        )
+
+
+class ImportBackupError(RuntimeError):
+    """Raised when a clearing import cannot write its pre_import backup.
+
+    Fail-closed: a destructive import never runs without a snapshot to
+    restore from, so the table is left as it was.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            "pre_import backup failed; the registry was not cleared and "
+            "nothing was imported"
         )
 
 
@@ -1018,10 +1050,18 @@ class RegistryTooling:
         """Import a batch of runtime_instances.
 
         When clear_first=True, runtime_instances is emptied before insert.
-        A pre_import auto-backup is always written.
 
-        All payloads are validated as a batch before any DB write begins —
-        a single bad row aborts the whole import (no partial state).
+        All or nothing, in three steps:
+          1. The batch is checked before anything is written: a repeated
+             runtime_profile_id (DuplicateProfileIdError), every payload
+             (InstanceWriteModel), the client FK and container_name
+             collisions. A refusal here writes neither a backup nor a row.
+          2. A pre_import auto-backup is written. For a clearing import it is
+             fail-closed: no backup, no clear (ImportBackupError). A
+             non-clearing import deletes nothing and keeps it best-effort.
+          3. The clear and every insert run in ONE transaction. Any failure
+             rolls all of it back and re-raises, so the table is exactly as
+             it was and neither the snapshot nor the reconcile hook fires.
 
         Exactly one reconcile hook call for the whole batch, not one
         per row: the reconciler's unit of work is a client's complete
@@ -1032,6 +1072,16 @@ class RegistryTooling:
         whose `cleared` is the number removed before insert (0 if
         clear_first=False).
         """
+        # F168-18: the primary key would refuse a repeated id only mid-import.
+        seen: set[str] = set()
+        duplicates: set[str] = set()
+        for inst in instances:
+            if inst.runtime_profile_id in seen:
+                duplicates.add(inst.runtime_profile_id)
+            seen.add(inst.runtime_profile_id)
+        if duplicates:
+            raise DuplicateProfileIdError(tuple(sorted(duplicates)))
+
         # Validate all payloads up-front
         for inst in instances:
             InstanceWriteModel.model_validate(_instance_to_dict(inst))
@@ -1061,19 +1111,26 @@ class RegistryTooling:
                 *(row.client_id for row in self._store.list_instances())
             )
 
-        # Pre-backup before any destructive action
-        _auto_export(self._store, "pre_import")
+        # Pre-backup before any destructive action. A clearing import is
+        # fail-closed on it; restore_baseline_into keeps its own gate on top.
+        if _auto_export(self._store, "pre_import") is None and clear_first:
+            raise ImportBackupError()
 
+        # Clear + inserts are one transaction: the connection's implicit
+        # BEGIN opens at the first DML, and add_instance(commit=False) leaves
+        # each row in it, so nothing is visible until the single commit.
+        conn = self._store.connection
         cleared = 0
-        if clear_first:
-            cur = self._store.connection.execute(
-                "DELETE FROM runtime_instances"
-            )
-            self._store.connection.commit()
-            cleared = cur.rowcount or 0
-
-        for inst in instances:
-            self._store.add_instance(inst)
+        try:
+            if clear_first:
+                cur = conn.execute("DELETE FROM runtime_instances")
+                cleared = cur.rowcount or 0
+            for inst in instances:
+                self._store.add_instance(inst, commit=False)
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
 
         logger.info(
             "RegistryTooling: imported %d instances (cleared=%d)",

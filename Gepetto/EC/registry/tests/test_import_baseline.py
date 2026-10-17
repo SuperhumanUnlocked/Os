@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -224,6 +225,49 @@ class TestWriteSurfaceGuard:
         # Batch validation precedes the clear -> the original rows survive.
         with RegistryStore(db) as store:
             assert store.count_instances() == 2
+
+    def test_duplicate_profile_id_refused_no_partial_write(self, tmp_path):
+        """F168-18: a baseline naming one profile twice used to clear the
+        table and die on the primary key at the second copy."""
+        db = _prepared_db(tmp_path, n_rows=2)
+        base = _export(db)
+        rows = base["tables"]["runtime_instances"]["rows"]
+        rows.append(dict(rows[0]))
+        with RegistryStore(db) as store:
+            before = store.list_instances()
+
+        rc = cmd_import_baseline(_ns(db, _write(tmp_path, base)))
+
+        assert rc == 1
+        with RegistryStore(db) as store:
+            assert store.list_instances() == before
+        # restore_baseline_into's own gate ran; the import refused before its.
+        assert list((tmp_path / "backups").glob("*pre_restore_baseline*"))
+        assert not list((tmp_path / "backups").glob("*pre_import*"))
+
+    def test_failed_pre_import_backup_refused_no_partial_write(
+        self, tmp_path, monkeypatch
+    ):
+        """The restore's own backup succeeds, the import's pre_import one
+        fails: the clearing import is fail-closed on it as well."""
+        db = _prepared_db(tmp_path, n_rows=2)
+        src = _write(tmp_path, _export(db))
+        with RegistryStore(db) as store:
+            before = store.list_instances()
+        # The tooling module, reached through the CLI that composes it.
+        tooling_mod = sys.modules[cli_mod.RegistryTooling.__module__]
+        real_export = tooling_mod._auto_export
+
+        def no_pre_import(store, operation, **kwargs):
+            if operation == "pre_import":
+                return None
+            return real_export(store, operation, **kwargs)
+
+        monkeypatch.setattr(tooling_mod, "_auto_export", no_pre_import)
+
+        assert cmd_import_baseline(_ns(db, src)) == 1
+        with RegistryStore(db) as store:
+            assert store.list_instances() == before
 
 
 class TestSeedRefreshContract:
