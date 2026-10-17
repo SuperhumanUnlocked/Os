@@ -1582,9 +1582,9 @@ Development keeps the byte copies (§8d).
 
 - Only marked roots are protected.
 - Direct library calls outside the CLI are not guarded.
-- `opbind` and `instruments.sandbox.provision` are outside the check: they never open the store, a scope or the Registry. Keep `opbind --out` off the state root.
+- `opbind` and `instruments.sandbox.provision` are outside the check: they never open the store, a scope or the Registry. `opbind --out` appends to any writable path without the check (guarding it needs a new import edge; F168-11, routed to BL-170 deliverable (9)), so keep `--out` off the state root.
 - The lock reader accepts only `<variable> ==|!= '<literal>'` markers joined by `and`/`or` (all this lock uses). Any other form refuses, so a lock with new marker forms blocks productive runs until the reader learns them.
-- A non-writing handoff writes nothing to EC or the store. The CLI's own store read before it (migrate on first use) still opens the store as `status` does: sidecars, a possible `-wal` fold, logical content unchanged. A store whose schema is behind would be migrated, so check `status` from the release first.
+- A non-writing handoff writes nothing to EC or the store and never migrates: a store whose schema is behind the code refuses with `refused: NEEDS_MIGRATION: ...` (exit 1) and is not migrated (no snapshot; a quiescent store stays byte-identical); run `migrate` first. `handoff --apply` and every other store command still migrate on first use. The CLI's store read before the handoff still opens the store as `status` does (`persistence._db.connect_read`): sidecars, a possible `-wal` fold, logical content unchanged.
 
 ---
 

@@ -20,7 +20,12 @@ from Gepetto.E3.assessment import ec_handoff, provenance_snapshot
 from Gepetto.E3.assessment import method_v2_summary as projection
 from Gepetto.E3.assessment.ec_handoff import HandoffAction, HandoffError, HandoffFailure
 from Gepetto.E3.assessment.method_v2 import plan_identity
-from Gepetto.E3.assessment.tests.test_assessment_db import _junction, ruling, run
+from Gepetto.E3.assessment.tests.test_assessment_db import (
+    _junction,
+    _migrations_up_to,
+    ruling,
+    run,
+)
 from Gepetto.E3.assessment.tests.test_ec_projection import K3, PLACEMENT, subject
 from Gepetto.EC.registry.test_support import apply_registry_migrations
 from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
@@ -324,6 +329,52 @@ def test_the_cli_plans_applies_and_is_idempotent(store, snapshot, registry, gove
     assert cli.main([*command[:3], "--placement", str(tmp_path / "absent.json"), *command[5:]]) == cli.EXIT_USAGE
     assert cli.main(["handoff", "--ruling", "sha256:" + "0" * 64, *command[3:]]) == cli.EXIT_REFUSED
     assert "no_ruling" in capsys.readouterr().err
+
+
+def _store_behind(tmp_path, monkeypatch) -> Path:
+    path = tmp_path / "behind" / "assessment.db"
+    path.parent.mkdir()
+    last = db.expected_version() - 1
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "MIGRATIONS_DIR", _migrations_up_to(tmp_path, last))
+        db.migrate(path)
+    assert db.status(path).state is db.StoreState.NEEDS_MIGRATION
+    return path
+
+
+def _tree(directory: Path) -> dict[str, bytes]:
+    return {str(entry.relative_to(directory)): entry.read_bytes() for entry in directory.rglob("*") if entry.is_file()}
+
+
+def _handoff_command(path, registry, governance, tmp_path) -> list[str]:
+    placement = tmp_path / "placement.json"
+    placement.write_text(json.dumps(PLACEMENT), encoding="utf-8")
+    return ["handoff", "--ruling", "sha256:" + "0" * 64, "--placement", str(placement), "--registry", str(registry),
+            "--governance", str(governance), "--db", str(path)]
+
+
+def test_a_handoff_plan_never_migrates_a_store_behind_the_code(tmp_path, monkeypatch, registry, governance, capsys):
+    path = _store_behind(tmp_path, monkeypatch)
+    before = _tree(path.parent)
+    expected = db.expected_version()
+    assert cli.main(_handoff_command(path, registry, governance, tmp_path)) == cli.EXIT_REFUSED
+    err = capsys.readouterr().err
+    assert f"NEEDS_MIGRATION: store {path} is at schema {expected - 1}, the code expects {expected}" in err
+    assert "run `migrate` first" in err and "applied migrations" not in err
+    assert _tree(path.parent) == before, "no migration, no snapshot, the store byte-identical"
+    assert db.status(path).state is db.StoreState.NEEDS_MIGRATION and rows(registry) == []
+
+
+def test_a_handoff_apply_still_migrates_on_first_use(tmp_path, monkeypatch, registry, governance, capsys):
+    # The same store and command the plan refuses: --apply keeps migrating first, then
+    # reaches the handler (here: an unknown ruling, so nothing reaches EC).
+    path = _store_behind(tmp_path, monkeypatch)
+    expected = db.expected_version()
+    assert cli.main([*_handoff_command(path, registry, governance, tmp_path), "--apply"]) == cli.EXIT_REFUSED
+    err = capsys.readouterr().err
+    assert f"schema {expected - 1} -> {expected}, applied migrations [{expected}]" in err and "no_ruling" in err
+    assert "NEEDS_MIGRATION" not in err and db.status(path).ok
+    assert list((path.parent / "snapshots").glob("*.pre_migration.snapshot.db")) and rows(registry) == []
 
 
 def test_the_registry_is_always_named():

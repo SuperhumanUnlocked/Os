@@ -849,7 +849,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 #: BL-158 WO-X-4 (MUST 1): the commands that read or write the store. On one of them a store whose
 #: schema is behind the code is migrated first (`assessment_db.migrate`: pre-migration snapshot
-#: as ever), with one line on stderr. `status` only reports and `migrate` is the explicit form;
+#: as ever), with one line on stderr; a handoff without `--apply` refuses instead (NEEDS_MIGRATION).
+#: `status` only reports and `migrate` is the explicit form;
 #: `judge`, `judge-sanity` and `context-sweep` never open the store.
 _STORE_COMMANDS = frozenset({"qualify", "publish", "rule", "handoff", "ledger", "snapshot", "derive", "benchmark",
                              "disposition", "retire"})
@@ -860,6 +861,12 @@ def _migrate_on_first_use(args) -> None:
         return
     current = assessment_db.status(args.db)
     if current.state is assessment_db.StoreState.NEEDS_MIGRATION:
+        # A handoff plan writes nothing, so it never migrates the store it validates against.
+        if args.command == "handoff" and not args.apply:
+            raise assessment_db.AssessmentStoreError(
+                f"NEEDS_MIGRATION: store {current.db_path} is at schema {current.current_version}, the code "
+                f"expects {current.expected_version}; a handoff without --apply never migrates: run `migrate` "
+                "first (pre-migration snapshot), then plan again")
         applied = assessment_db.migrate(args.db)
         print(f"store {current.db_path}: schema {current.current_version} -> {current.expected_version}, "
               f"applied migrations {applied} (pre-migration snapshot taken)", file=sys.stderr)
