@@ -32,7 +32,9 @@
     unanswerable) · FAILED 1 before the stop · FAILED_AFTER_STOP 1 (every
     failure once the stop was issued: a failed start, an identity naming
     another tag or commit, production=False) · BLOCKED / CANCELLED 2, nothing
-    changed. Clients are told to reconnect only after PASS or DEGRADED.
+    changed. Clients closed for the window are told to reconnect after PASS
+    or DEGRADED, or when the stop never ran (the old release still serves);
+    never once a stop was issued and the identity is unproven.
 
     RECEIPT <ProdRoot>\release-ops\<attempt-id>.json, outside releases\ and
     the state root: rewritten atomically after each transition from the moment
@@ -293,12 +295,14 @@ function Write-StateBlock {
 function Complete-Attempt([string]$Terminal, [string]$Detail) {
     <# The one end of every path after leg 1 bound the flow: state block,
        reopen list or diagnosis, receipt, outcome line. Returns the exit
-       code. Clients are sent back only to a proven production. #>
+       code. Clients are sent back only to a production that is proven or
+       was never stopped. #>
     if ($Terminal -in 'INCOMPLETE', 'FAILED_AFTER_STOP') {
         Write-Host "    diagnosis  $(if ($script:Diagnosis) { $script:Diagnosis } else { $Detail })"
     }
     $actions = Write-StateBlock
-    if ($script:WindowOpened -and $script:IdentityProven -and $Terminal -in 'PASS', 'DEGRADED') {
+    $proven = $script:IdentityProven -and $Terminal -in 'PASS', 'DEGRADED'
+    if ($script:WindowOpened -and ($proven -or $script:StopState -eq 'NOT_RUN')) {
         $reopen = @('reopen Claude Desktop and every other MCP client of this production',
                     'start the tunnel again if it ran before the window')
         Write-Host '[reopen] not part of the services verdict:'

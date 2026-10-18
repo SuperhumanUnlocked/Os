@@ -1,8 +1,8 @@
 """Shared fixtures for the release-tooling tests (BL-162 AP-3, `dev.release_tooling`).
 
 A scratch repository the materializer can turn into a release (a copy of
-`tools/release`, a fixture `caddy.lock`, a dependency-free uv project, a
-lightweight tag), the runners that drive the real scripts under PowerShell 7,
+`tools/release`, a fixture `caddy.lock`, a uv project -- dependency-free or
+pinning real packages as this repository locks them -- and a lightweight tag), the runners that drive the real scripts under PowerShell 7,
 the documented unseal, and the independent Python oracle for the tree and venv
 listings (concept v1.4 section 3.2 step 7).
 
@@ -20,6 +20,7 @@ import json
 import os
 import shutil
 import subprocess
+import tomllib
 import zipfile
 from pathlib import Path
 
@@ -84,11 +85,40 @@ _PYPROJECT = """\
 name = "release-fixture"
 version = "0.0.0"
 requires-python = ">=3.14,<3.15"
-dependencies = []
+dependencies = [%s]
 
 [tool.uv]
 package = false
 """
+
+
+def _pinned_lock(names: tuple[str, ...]) -> tuple[str, str]:
+    """The pyproject dependency list pinning `names` to this repository's own
+    uv.lock, and the uv.lock for it: the entries of their closure, copied.
+
+    `uv lock --offline` cannot write it (uv has no cached index pages here),
+    but `uv sync --frozen` installs pinned wheels from uv's cache without the
+    network -- the wheels this worktree's own sync put there. An optional
+    extra would name a package outside the closure, so extras are dropped."""
+    text = (REPO_ROOT / "uv.lock").read_text(encoding="utf-8")
+    blocks = {tomllib.loads(block)["name"]: block.split("\n[package.optional-dependencies]\n")[0].rstrip("\n")
+              for block in text.split("\n[[package]]\n")[1:]}
+    closure, pending = set(), list(names)
+    while pending:
+        name = pending.pop()
+        if name not in closure:
+            closure.add(name)
+            pending += [dep["name"] for dep in tomllib.loads(blocks[name]).get("dependencies", [])]
+    pins = {name: tomllib.loads(blocks[name])["version"] for name in sorted(names)}
+    blocks = {name: blocks[name] for name in closure} | {"release-fixture": (
+        'name = "release-fixture"\nversion = "0.0.0"\nsource = { virtual = "." }\ndependencies = [\n'
+        + "".join(f'    {{ name = "{name}" }},\n' for name in pins)
+        + "]\n\n[package.metadata]\nrequires-dist = [\n"
+        + "".join(f'    {{ name = "{name}", specifier = "=={version}" }},\n' for name, version in pins.items())
+        + "]")}
+    lock = 'version = 1\nrevision = 3\nrequires-python = "==3.14.*"\n' + "".join(
+        f"\n[[package]]\n{blocks[name]}\n" for name in sorted(blocks))
+    return ", ".join(f'"{name}=={version}"' for name, version in pins.items()), lock
 
 
 # --------------------------------------------------------------------------- #
@@ -179,6 +209,7 @@ def entry_files() -> dict[str, str | bytes]:
 def build_repo(
     base: Path, *, caddy_lock: bool = True, lock: dict | None = None,
     python_pin: bytes | None = None, extra: dict[str, str | bytes] | None = None,
+    dependencies: tuple[str, ...] = (),
 ) -> Path:
     """A minimal repository the materializer can turn into a release.
 
@@ -186,14 +217,16 @@ def build_repo(
     materializer dot-sources `release-common.ps1` and installs the forwarder
     template `gepetto.cmd`). `lock` overrides fields of the fixture caddy.lock;
     `python_pin` replaces the `.python-version` copied from this repository;
-    `extra` adds files by repository-relative path.
+    `extra` adds files by repository-relative path; `dependencies` are real
+    packages its releases install, pinned as this repository locks them.
     """
     repo = base / "repo"
     repo.mkdir(parents=True)
     git(repo, "init", "-q", "-b", "master")
     write(repo / ".gitattributes", (REPO_ROOT / ".gitattributes").read_bytes())
     write(repo / ".python-version", python_pin or (REPO_ROOT / ".python-version").read_bytes())
-    write(repo / "pyproject.toml", _PYPROJECT)
+    pins, uv_lock = _pinned_lock(dependencies) if dependencies else ("", None)
+    write(repo / "pyproject.toml", _PYPROJECT % pins)
     write(repo / "Gepetto" / "__init__.py", "")
     write(repo / "Gepetto" / "core.py", "VALUE = 1\n")
     write(repo / "Gepetto" / "bin" / "run.cmd", "@echo off\nexit /b 0\n")
@@ -210,9 +243,12 @@ def build_repo(
         }
         fields.update(lock or {})
         write(repo / "tools" / "release" / "caddy.lock", json.dumps(fields, indent=2) + "\n")
+    if uv_lock is not None:
+        write(repo / "uv.lock", uv_lock)
+    # --check: a copied lock must be exactly the one uv resolves for the pins.
     subprocess.run(
-        [UV, "lock", "--offline", "--project", str(repo)], cwd=repo, env=child_env(base),
-        capture_output=True, text=True, check=True, creationflags=NO_WINDOW,
+        [UV, "lock", "--offline", *(["--check"] if uv_lock else []), "--project", str(repo)], cwd=repo,
+        env=child_env(base), capture_output=True, text=True, check=True, creationflags=NO_WINDOW,
     )
     commit(repo, "fixture", tag=TAG)
     return repo

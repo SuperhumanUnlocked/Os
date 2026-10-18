@@ -14,7 +14,7 @@ Paths (cutover, abort, emergency restart): `D:\Gepetto_PM\Core\Runbook.md`.
 | `release-common.ps1` | shared verification, release fence, journal and junction code (dot-sourced) |
 | `release-entry.ps1` | host entry of `<ProdRoot>\gepetto.cmd release <tag> --source <worktree>` (BL-170): binds ProdRoot and source, hands over to the next stage |
 | `release-prepare.ps1` | the outgoing release's prepare stage: tag → approved commit → clone → the tag's own `materialize.ps1` → the candidate's flow |
-| `release-flow.ps1` | the candidate's flow, run from `releases\<tag>` by absolute path: PREPARED (manifest, pin, `production=False`), SNAPSHOTTED (confirmation, lock, writers, stop, holder proof, snapshots), SWITCHED (the candidate's `activate.ps1`), then `start --release` and the identity: PASS / DEGRADED / FAILED_AFTER_STOP, receipt in `release-ops\` |
+| `release-flow.ps1` | the candidate's flow, run from `releases\<tag>` by absolute path: PREPARED (manifest, pin, `production=False`), SNAPSHOTTED (confirmation, lock, writers, stop, holder proof, snapshots), SWITCHED (the candidate's `activate.ps1`), then `start --release` and the identity: PASS / DEGRADED / INCOMPLETE / FAILED_AFTER_STOP, receipt in `release-ops\` |
 | `gepetto.cmd` | forwarder template, installed as `<ProdRoot>\gepetto.cmd` |
 | `caddy.lock` | the Caddy every release carries: `{version, url, zip_sha256, exe_sha256}` |
 
@@ -132,14 +132,17 @@ execute stay intact, the owner keeps WRITE_DAC, so neither direction needs
 elevation. Services run under the same account, so a sealed release refuses
 every runtime write into itself (no bytecode, no logs, no Caddy state).
 
-**Every release deletion starts with unseal** (step 8 prints the exact line):
+**Every release deletion starts with unseal** (step 8 prints the exact line; prepare prints both lines,
+one `icacls` per Deny-ACE SID, for an inactive `releases\<tag>` it refuses to overwrite):
 
 ```powershell
 icacls "D:\Gepetto_Prod\releases\<id>" /remove:d *<operator SID> /t
+Remove-Item -LiteralPath "D:\Gepetto_Prod\releases\<id>" -Recurse -Force
 ```
 
-Remove the `current`/`previous` junctions as links (`[IO.Directory]::Delete(<link>, $false)`)
-before deleting a ProdRoot recursively.
+Only a release that neither `current` nor `previous` names, with production's services stopped or the
+release never started. Remove the `current`/`previous` junctions as links
+(`[IO.Directory]::Delete(<link>, $false)`) before deleting a ProdRoot recursively.
 
 ## activate, switch-back, resume
 
@@ -300,9 +303,22 @@ lines, and the commands true for the pointers read from disk at that moment:
 | anything else | `current`, `previous`, the journal step and `resume  … activate.ps1 -Resume -ProdRoot …` |
 
 `[reopen]` — Claude Desktop and every other MCP client, the tunnel if it ran, the writers the window
-listed — is printed only after a proven identity (PASS, DEGRADED). INCOMPLETE and FAILED_AFTER_STOP
-print instead `diagnosis  expected <tag> @ <commit>, production=True; answered …` (or the start's exit
-and refusal) with the pointers, switch-back and runbook lines; nothing tells a client to reconnect.
+listed (`closed for the window: …`) — is printed once the window has opened (the lock is held and the
+PL was told to close the clients) and either the identity is proven (PASS, DEGRADED) or the stop never
+ran (`NOT_RUN`: a CANCELLED, BLOCKED or FAILED end at the writer check; the old release still serves).
+Never after a stop was issued without a proven identity: INCOMPLETE and FAILED_AFTER_STOP print
+`diagnosis  expected <tag> @ <commit>, production=True; answered …` (or the start's exit and refusal)
+with the pointers, `stop` / switch-back and runbook lines; an end with services `STOPPED` or
+`ATTEMPTED` and current unchanged prints `restart` first. The reopen lines also go into the receipt's
+`manual_actions`.
+
+| Diagnosis | Means | Next |
+|---|---|---|
+| `answered nothing (the state root does not resolve …)` | the candidate's own interpreter cannot import its config (venv) or find `instance\runtime.local.json` | `stop`, then `back`; inspect the candidate's `.venv` and the instance dir |
+| `answered nothing (no release.json …` / `the manifest is unreadable …)` | the candidate tree is not a release | `stop`, `back`; unseal and delete the candidate |
+| `answered <other tag> @ <commit>` | the candidate's own `release.json` no longer names what leg 1 read | `stop`, `back`; the running release is not the approved one |
+| `production=False` | the state root resolved, but the release is a rehearsal, sits under a `.git`, is not what `<release>\..\..\current` resolves to, or holds the state root itself | `stop`, `back` |
+| `start --release exited <n>` with `refused` / `recovery` lines | a planned restore was refused (never run unattended) | the attended `recover --db` from the new release, then `start --release` again — or `back` |
 
 **Receipt** `<ProdRoot>\release-ops\<yyyyMMddTHHmmssZ>-<tag>-<8 hex>.json`, outside `releases\` and the
 state root, rewritten atomically (temporary + rename) from the moment leg 1 bound the flow and after
@@ -323,7 +339,7 @@ same-user change of both files.
 ### One-time forwarder bridge (PL)
 
 The verb governs the releases after the first one that ships it; that first release goes live by the
-manual Golden Path (Runbook, Release switch — its `start` still runs the old preflight). Afterwards,
+manual Golden Path (Runbook, Release switch; the legacy rules below). Afterwards,
 in a window with Claude Desktop closed and the tunnel stopped (cmd reads a running batch file by
 offset), from the production operator shell:
 
@@ -348,10 +364,48 @@ Move-Item -LiteralPath "$P\gepetto.cmd.new" -Destination "$P\gepetto.cmd" -Force
 ```
 
 Then open Claude Desktop, start the tunnel and make one tool call per client in a new chat.
-**Restore** when any check fails: copy `$bak` to `gepetto.cmd.new`, rename it over `gepetto.cmd`,
-prove its hash `-eq $old`, delete `instance\gepetto.cmd.sha256`, repeat step 4's `status` and the
-client calls. No sealed release changes either way; `materialize -ForceForwarder` is not the
-bridge (it installs the source worktree's template, not the active release's).
+**Restore** when any check fails, in the same shell (`$P`, `$old`, `$bak` from step 1), then the
+client calls again:
+
+```powershell
+Copy-Item -LiteralPath $bak -Destination "$P\gepetto.cmd.new"
+Move-Item -LiteralPath "$P\gepetto.cmd.new" -Destination "$P\gepetto.cmd" -Force
+(Get-FileHash "$P\gepetto.cmd" -Algorithm SHA256).Hash.ToLower() -eq $old   # True
+Remove-Item -LiteralPath "$P\instance\gepetto.cmd.sha256" -ErrorAction SilentlyContinue
+Test-Path "$P\instance\gepetto.cmd.sha256"                          # False
+& "$P\gepetto.cmd" status; $LASTEXITCODE                            # as before the install
+```
+
+The backup stays beside the forwarder. No sealed release changes either way; `materialize
+-ForceForwarder` is not the bridge (it installs the source worktree's template, not the active
+release's). Both blocks are executed line for line on a scratch ProdRoot by
+`test_release_activate.py::TestActivationCycle::test_the_one_time_bridge_runs_as_documented_and_restores`.
+
+### Legacy v1.0.x break-glass (PL)
+
+Releases up to `v1.0.1` ship the BL-162 tools only. While `current` is one of them the `release` verb
+refuses (exit 2, no entry) — true for the first release that ships the verb and after any switch-back
+to a v1.0.x — and its own tools lack every guard above:
+
+| v1.0.x tool | Missing |
+|---|---|
+| `activate.ps1` / `switch-back.ps1` / `-Resume` | a pending journal is finished at tool start before any check: no release lock, no writer listing, no holder probe, no re-verification of its target |
+| new cut-over | target integrity, instance, ports/lifecycle lock and interpreter only: no release lock, no writer listing, no holder probe |
+| `gepetto.cmd start` (no `--release`) | a planned `restore_snapshot` / `restore_seed` runs unattended |
+
+Rules for a cut-over without the verb (Runbook, Golden Path: Release switch):
+
+- Run the cut-over tools of the **newest release on disk** by absolute path
+  (`releases\<newest>\tools\release\activate.ps1 -ReleaseId <id>`, `switch-back.ps1`, `activate.ps1 -Resume`,
+  each with `-ProdRoot`); they take any release as target, v1.0.x included, and their fence probes run on
+  the release production last ran on. Never run a v1.0.x copy while `activation.json` is not `done`.
+- Before that: services stopped, Claude Desktop and every MCP client closed, the tunnel stopped (the
+  fence lists, never ends, them), and `persistence snapshot --db <role>` per store from the outgoing
+  `current` (production operator shell).
+- Before a v1.0.x `start`: `persistence preflight --dry-run` from that release; a planned restore in it
+  runs unattended at that start, so run it attended first (`recover --db <db>`) or do not start. A
+  target that ships the verb starts with `"<ProdRoot>\gepetto.cmd" start --release` instead, which
+  refuses such a restore and names its `recover` command.
 
 ## Release lifecycle: RELEASE PENDING → PL GO / DEFER
 
@@ -396,4 +450,9 @@ for tests only and needs `-Rehearsal`.
 
 `Gepetto/E3/devtools/tests/test_release_materialize.py`,
 `test_release_activate.py` (Family `dev.release_tooling`, triggered by
-`tools/release/**`).
+`tools/release/**`). Scratch ProdRoots only; offline. The one full chain
+(`test_a_confirmed_release_stops_production_and_snapshots_every_database`: forwarder → entry → prepare →
+materialize → confirm → stop → snapshots → activate → start → identity → receipt) ends PASS on a candidate
+whose venv the materializer synced from its own `uv.lock` (PyYAML, pydantic, pinned as this repository
+locks them, from uv's local cache — a `uv sync` of this worktree fills it). Only the MainHost entry
+modules are stubs; the outgoing fixture releases borrow the suite's site-packages for the probes.
