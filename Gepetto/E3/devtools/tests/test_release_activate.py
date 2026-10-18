@@ -196,6 +196,45 @@ def _identity_line(prod: Prod, code_root: Path, cwd: Path) -> str:
     return lines[0]
 
 
+# BL-170 AP-1: stands in for the stage the release entry hands over to. It
+# reports how it was called and exits as told; it prints nothing.
+_STAGE_STUB = """\
+param([string]$Tag, [string]$Source, [string]$ProdRoot)
+$report = [ordered]@{
+    entry = 'release-prepare'; tag = $Tag; source = $Source; prod_root = $ProdRoot
+    rest = @($args); here = $PSScriptRoot
+    instance_dir = $env:GEPETTO_INSTANCE_DIR; forward_args = $env:GEPETTO_FORWARD_ARGS
+}
+[System.IO.File]::WriteAllText($env:GEPETTO_FIXTURE_REPORT, ($report | ConvertTo-Json -Compress))
+exit [int]$env:GEPETTO_FIXTURE_EXIT
+"""
+
+
+def _install_stage_stub(prod: Prod, rid: str = "r1") -> Path:
+    stub = prod.root / "releases" / rid / "tools" / "release" / "release-prepare.ps1"
+    write(stub, _STAGE_STUB)
+    return stub
+
+
+def _source_worktree(path: Path, *, git_dir: bool = True, materializer: bool = True) -> Path:
+    """What the entry accepts as a source: a `.git` and the materializer."""
+    path.mkdir(parents=True)
+    if git_dir:
+        (path / ".git").mkdir()
+    if materializer:
+        write(path / "tools" / "release" / "materialize.ps1", "# stand-in\n")
+    return path
+
+
+def _forward(prod: Prod, line: str, cwd: Path, **env: str) -> subprocess.CompletedProcess:
+    """`<ProdRoot>\\gepetto.cmd <line>` exactly as typed (see the dispatch cases)."""
+    child = {key: value for key, value in os.environ.items()
+             if key not in ("PYTHONDONTWRITEBYTECODE", "GEPETTO_INSTANCE_DIR", "PYTHONPATH")}
+    return subprocess.run(f'cmd.exe /d /s /c ""{prod.root / "gepetto.cmd"}" {line}"',
+                          cwd=cwd, env=child | env, capture_output=True, text=True,
+                          creationflags=NO_WINDOW, timeout=120)
+
+
 # --------------------------------------------------------------------------- #
 # The cut-over
 # --------------------------------------------------------------------------- #
@@ -345,6 +384,59 @@ class TestActivationCycle:
         # cmd expands percent signs before it sees `rem`: a comment with one
         # would rewrite itself from the caller's arguments.
         assert not [line for line in text.splitlines() if line.lower().startswith("rem") and "%" in line]
+
+    # -- the release verb (BL-170 AP-1) -----------------------------------------
+
+    # The verb is decided like `mcp`: `release` / `"release"` in any case after
+    # cmd's own delimiters. The entry runs from the current release, binds the
+    # ProdRoot from the forwarder's location and hands tag and source on
+    # unchanged -- a source path full of cmd's special characters included.
+    @pytest.mark.parametrize("line,code", [
+        ('release v9.9.9 --source "{src}"', 0),
+        ('"release" --source "{src}" v9.9.9', 0),
+        ('RELEASE v9.9.9 --source "{src}"', 5),
+        (',release v9.9.9 --source "{src}"', 0),
+    ], ids=["bare", "quoted-verb-source-first", "upper-exit-passes", "leading-delimiter"])
+    def test_the_forwarder_routes_release_to_the_entry_of_the_current_release(
+        self, prod, store, tmp_path, line, code
+    ):
+        prod.link("current", "r1")
+        shutil.copyfile(store.parent / "gepetto.cmd", prod.root / "gepetto.cmd")
+        _install_stage_stub(prod)
+        src = _source_worktree(tmp_path / "src a&b 50% c^d!e (1)")
+        report = tmp_path / "report.json"
+        result = _forward(prod, line.format(src=src), tmp_path,
+                          GEPETTO_FIXTURE_REPORT=str(report), GEPETTO_FIXTURE_EXIT=str(code))
+        assert result.returncode == code, result.stdout + result.stderr
+        assert result.stdout == ""
+        seen = json.loads(report.read_text(encoding="utf-8"))
+        assert (seen["entry"], seen["tag"], seen["source"], seen["prod_root"], seen["rest"]) == (
+            "release-prepare", "v9.9.9", str(src), str(prod.root), [])
+        assert Path(seen["here"]).resolve() == (prod.root / "releases" / "r1" / "tools" / "release").resolve()
+        assert seen["instance_dir"] == str(prod.root / "instance")
+        assert seen["forward_args"] is None
+        assert prod.junctions() == ("r1", None) and not prod.journal.exists()
+
+    # Only a leading verb is the release verb: everything else keeps the
+    # lifecycle route as typed, exactly as before the verb existed.
+    @pytest.mark.parametrize("line,argv", [
+        ('"release', ["release"]),
+        ("status release", ["status", "release"]),
+        ("releases v1", ["releases", "v1"]),
+        ("xrelease", ["xrelease"]),
+    ], ids=["unbalanced-quote-is-no-verb", "release-as-argument", "longer-word", "suffix"])
+    def test_a_line_without_the_leading_release_verb_keeps_the_lifecycle_route(
+        self, prod, store, tmp_path, line, argv
+    ):
+        prod.link("current", "r1")
+        shutil.copyfile(store.parent / "gepetto.cmd", prod.root / "gepetto.cmd")
+        _install_stage_stub(prod)
+        report = tmp_path / "report.json"
+        result = _forward(prod, line, tmp_path, GEPETTO_FIXTURE_REPORT=str(report), GEPETTO_FIXTURE_EXIT="0")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert result.stdout == ""
+        seen = json.loads(report.read_text(encoding="utf-8"))
+        assert (seen["entry"], seen["argv"]) == ("bootstrap", argv)
 
     def test_a_stale_lifecycle_lock_does_not_block(self, prod):
         gone = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"],
@@ -523,3 +615,74 @@ class TestCutoverRefusals:
         result = prod.activate("r9")
         _refused_untouched(prod, result, (None, None))
         assert "no release r9 at" in result.stderr
+
+    # -- the release entry (BL-170 AP-1): refused before any further action ----
+
+    # `{src}` a valid source, `{nogit}` a directory without `.git`, `{bare}` a
+    # worktree without the materializer, `{inside}` a valid one inside the
+    # ProdRoot, `{absent}` nothing at all. `src` also exists relative to the
+    # cwd, so the relative case proves no path is resolved against it.
+    @pytest.mark.parametrize("line,named", [
+        ("release", "no release tag given"),
+        ('release v9.9.9', "no source worktree given (--source)"),
+        ('release v9.9.9 --source', "--source needs a path"),
+        ('release v9.9.9 --source ""', "--source needs a path"),
+        ('release "v9 x" --source "{src}"', "release tag 'v9 x' is not a safe release name"),
+        ('release v9.9.9 v9.9.8 --source "{src}"', "more than one tag given ('v9.9.9', 'v9.9.8')"),
+        ('release v9.9.9 --source "{src}" --source "{src}"', "--source is given more than once"),
+        ('release v9.9.9 --source "{src}" --force', "unknown argument '--force'"),
+        ('release v9.9.9 --source "{src}" -ProdRoot "{src}"', "unknown argument '-ProdRoot'"),
+        ('release v9.9.9 --source src', "source worktree 'src' is not an absolute path"),
+        ('release v9.9.9 --source "{absent}"', "no source worktree at {absent}"),
+        ('release v9.9.9 --source "{nogit}"', "source {nogit} is not a git worktree root (no .git)"),
+        ('release v9.9.9 --source "{bare}"', "source {bare} carries no tools\\release\\materialize.ps1"),
+        ('release v9.9.9 --source "{inside}"', "source {inside} lies inside the ProdRoot"),
+    ], ids=["no-tag", "no-source", "source-without-path", "source-empty", "unsafe-tag", "two-tags",
+            "source-twice", "unknown-flag", "prod-root-retyped", "relative-source", "missing-source",
+            "not-a-worktree", "no-materializer", "source-inside-prod-root"])
+    def test_a_release_line_the_entry_cannot_bind_is_refused(self, prod, store, tmp_path, line, named):
+        prod.link("current", "r1")
+        shutil.copyfile(store.parent / "gepetto.cmd", prod.root / "gepetto.cmd")
+        _install_stage_stub(prod)
+        paths = {
+            "src": _source_worktree(tmp_path / "src"),
+            "nogit": _source_worktree(tmp_path / "nogit", git_dir=False),
+            "bare": _source_worktree(tmp_path / "bare", materializer=False),
+            "inside": _source_worktree(prod.root / "src"),
+            "absent": tmp_path / "absent",
+        }
+        report = tmp_path / "report.json"
+        result = _forward(prod, line.format(**paths), tmp_path,
+                          GEPETTO_FIXTURE_REPORT=str(report), GEPETTO_FIXTURE_EXIT="0")
+        _refused_untouched(prod, result, ("r1", None))
+        assert result.stdout == ""
+        assert f"release: refused: {named.format(**paths)}" in result.stderr
+        assert not report.exists(), "the next stage must not run"
+
+    def test_a_release_without_its_next_stage_does_nothing(self, prod, store, tmp_path):
+        prod.link("current", "r1")
+        shutil.copyfile(store.parent / "gepetto.cmd", prod.root / "gepetto.cmd")
+        src = _source_worktree(tmp_path / "src")
+        result = _forward(prod, f'release v9.9.9 --source "{src}"', tmp_path)
+        _refused_untouched(prod, result, ("r1", None))
+        assert result.stdout == ""
+        stage = prod.root / "current" / "tools" / "release" / "release-prepare.ps1"
+        assert f"release: refused: this release carries no release flow yet ({stage}); nothing was done" in result.stderr
+
+    def test_a_current_release_without_the_entry_refuses_the_verb(self, prod, store, tmp_path):
+        """The installed v1.0.x shape: the forwarder is new, the active release
+        predates the verb. The forwarder refuses on its own; nothing runs."""
+        prod.link("current", "r1")
+        shutil.copyfile(store.parent / "gepetto.cmd", prod.root / "gepetto.cmd")
+        (prod.root / "releases" / "r1" / "tools" / "release" / "release-entry.ps1").unlink()
+        src = _source_worktree(tmp_path / "src")
+        result = _forward(prod, f'release v9.9.9 --source "{src}"', tmp_path)
+        _refused_untouched(prod, result, ("r1", None))
+        assert result.stdout == ""
+        assert "gepetto: the current release carries no release entry" in result.stderr
+
+    def test_the_entry_refuses_a_call_that_did_not_come_through_the_forwarder(self, prod, tmp_path):
+        src = _source_worktree(tmp_path / "src")
+        result = run_script(TOOLS / "release-entry.ps1", prod.temp, "v9.9.9", "--source", str(src))
+        _refused_untouched(prod, result, (None, None))
+        assert "release: refused: the release entry runs only through <ProdRoot>\\gepetto.cmd" in result.stderr

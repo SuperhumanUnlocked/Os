@@ -1,7 +1,8 @@
 # tools/release — release roots (BL-162)
 
 Three operator tools turn a git tag into a sealed, self-verifying release root
-and switch a production root between releases. They never start, stop or
+and switch a production root between releases; a host entry (BL-170) is the
+single address of a release operation. They never start, stop or
 restart a service; each prints the next command and exits. Operator Golden
 Paths (cutover, abort, emergency restart): `D:\Gepetto_PM\Core\Runbook.md`.
 
@@ -11,6 +12,7 @@ Paths (cutover, abort, emergency restart): `D:\Gepetto_PM\Core\Runbook.md`.
 | `activate.ps1` | journaled cut-over `current` → `releases\<id>` (`previous` → the old current) |
 | `switch-back.ps1` | journaled cut-over back to `previous` (current ↔ previous) |
 | `release-common.ps1` | shared verification, journal and junction code (dot-sourced) |
+| `release-entry.ps1` | host entry of `<ProdRoot>\gepetto.cmd release <tag> --source <worktree>` (BL-170): binds ProdRoot and source, hands over to the next stage |
 | `gepetto.cmd` | forwarder template, installed as `<ProdRoot>\gepetto.cmd` |
 | `caddy.lock` | the Caddy every release carries: `{version, url, zip_sha256, exe_sha256}` |
 
@@ -29,7 +31,7 @@ D:\Gepetto_Prod\
   releases\<tag>\    sealed: git-archive export + .venv + pyc + Caddy + release.json + release.files.sha256
   current  -> releases\<tag>    junction (the launch address)
   previous -> releases\<old>    junction (last known-good; absent until the first cut-over after v1.0.0)
-  instance\          runtime.local.json, client_topology.local.json (never in a release)
+  instance\          runtime.local.json, client_topology.local.json, gepetto.cmd.sha256 (operator pin; never in a release)
   activation.json    cut-over journal
   gepetto.cmd        forwarder (stable address for shortcut and MCP clients)
   tools\cache\       verified Caddy archive (caddy-<version>.zip)
@@ -38,8 +40,9 @@ D:\Gepetto_State\    data_dir: registry\ governance\ access\ assessment\ log\ ep
                      gepetto-productive-state-root.json (operator-created marker, BL-168 Y1)
 ```
 
-State on 2026-10-16 (read-only): `current → releases\v1.0.0` (tag `v1.0.0`, commit `3e39daf5`,
-`rehearsal: false`), no `previous`, `releases\` holds only `v1.0.0`. Production's ports are the
+State on 2026-10-18 (read-only): `current → releases\v1.0.1` (tag `v1.0.1`, commit `fd1da667`,
+`rehearsal: false`), `previous → releases\v1.0.0`; the installed forwarder is byte-identical to
+this directory's template as of `v1.0.1` (no `release` verb) and `instance\` holds no pin yet. Production's ports are the
 8xxx defaults (`instance\runtime.local.json`: access 8100, router 8000, caddy 8080; M2 8200 and
 WorkerBee 8300 from `config\runtime.json`); dev lanes run on their own blocks (Lane 1 18xxx,
 Lane 2 28xxx) from their worktree `Gepetto\config\runtime.local.json`.
@@ -50,6 +53,7 @@ Lane 2 28xxx) from their worktree `Gepetto\config\runtime.local.json`.
 |---|---|---|
 | Production lifecycle | `D:\Gepetto_Prod\gepetto.cmd start\|stop\|status\|restart` | forwarder → `current\Gepetto\bin\gepetto.cmd` (release wrapper) with `GEPETTO_INSTANCE_DIR=<ProdRoot>\instance` |
 | Production MCP clients | `D:\Gepetto_Prod\gepetto.cmd mcp` (command + single arg `mcp`) | forwarder → `current\Gepetto\bin\gepetto-mcp.cmd`; prints nothing on stdout |
+| Release operation (BL-170, once the bridge below is done) | `D:\Gepetto_Prod\gepetto.cmd release <tag> --source <worktree>` | forwarder → `pwsh -NoProfile -File current\tools\release\release-entry.ps1 -ProdRoot <ProdRoot> …` |
 | Productive operator commands (`persistence`, `registry.cli`, `EC.profiles`, deploy, assessment) | the production operator shell, `D:\Gepetto_PM\Core\Runbook.md` (release interpreter `current\.venv`, instance dir, cwd outside every worktree) | release code against `D:\Gepetto_State` |
 | A dev lane | `<lane root>\Gepetto\bin\gepetto.cmd …` | the worktree, its own ports and `<lane root>\Gepetto\var\data`; never production |
 
@@ -87,10 +91,11 @@ pwsh -NoProfile -File tools\release\materialize.ps1 -Tag <tag> [-ProdRoot D:\Gep
 | 8 | seal (below) and prove it: a new file and an append must fail |
 | 9 | install `<ProdRoot>\gepetto.cmd` when absent (kept otherwise; `-ForceForwarder` replaces it); print the activate command |
 
-**The installed forwarder is kept.** `D:\Gepetto_Prod\gepetto.cmd` is the operator-patched copy of
-2026-10-14 (F162-46), not this directory's template (BL-168 AP-1 rewrote the template's argument
-contract). Materialize while production runs **without** `-ForceForwarder`; replacing the installed
-forwarder is a PL-approved operational step (BL-168 OD7), never a side effect of a materialization.
+**The installed forwarder is kept.** On 2026-10-18 `D:\Gepetto_Prod\gepetto.cmd` is byte-identical to
+this directory's template as of `v1.0.1` (sha256 `7df3808f…`); the earlier operator-patched copy
+(F162-46) survives beside it as `gepetto.cmd.F162-46.bak`.
+Materialize while production runs **without** `-ForceForwarder`; replacing the installed forwarder is
+a PL-approved operational step (the bridge below), never a side effect of a materialization.
 
 Exit 0 materialized and self-checked · 1 a step failed, named, and the partial
 release was removed (unsealed first) · 2 refused before anything was created.
@@ -165,6 +170,68 @@ Measured (AP-4 rehearsal): activate and switch-back ≈ 2.6 s each, resume 0.4 s
 
 `switch-back.ps1` re-points the junctions only. It is **not** a data rollback: stores under
 `D:\Gepetto_State` stay as the newer release left them.
+
+## release: the host entry (BL-170)
+
+```powershell
+D:\Gepetto_Prod\gepetto.cmd release <tag> --source <absolute path of the source worktree>
+```
+
+The forwarder routes a leading `release` / `"release"` (any case) to
+`current\tools\release\release-entry.ps1` under `pwsh -NoProfile -File` (PowerShell 7 on `PATH`),
+with `-ProdRoot <the forwarder's own directory>` first and the rest of the line as typed; every other
+line keeps its route (`mcp`, lifecycle verbs, `release` as a later argument). The entry reads its
+arguments itself — a typed `-ProdRoot` is refused, never bound — and takes nothing from the current
+directory or the environment. pwsh swallows a literal `--%` before any script runs; no accepted
+argument is spelled that way.
+
+Refused before any further action (exit 2, `release: refused: …` on stderr, nothing on stdout): no
+tag, a tag that is not a safe release name, a second tag, no `--source` or no path after it, a second
+`--source`, any other argument, a relative or missing source, a source without `.git` or without
+`tools\release\materialize.ps1`, a source inside the ProdRoot, and a call that did not come through
+the forwarder. The forwarder itself refuses (exit 2, stderr) when the active release ships no entry —
+true of every release up to `v1.0.1`. After the checks the entry hands over, in-process, to
+`release-prepare.ps1` beside it (`-Tag -Source -ProdRoot`, the stage's exit code is the entry's);
+until a release ships that stage (BL-170 AP-2) the entry refuses "carries no release flow yet". The
+entry itself never materializes, stops a service or moves a junction.
+
+**Operator pin** `<ProdRoot>\instance\gepetto.cmd.sha256`: written only by the PL, one ASCII line
+`<sha256 of <ProdRoot>\gepetto.cmd, 64 lowercase hex>  gepetto.cmd` and a LF. It is independent of
+every release; the sealed candidate compares it with the installed forwarder before any stop or
+re-point (BL-170 AP-2). It detects drift, not a same-user change of both files.
+
+### One-time forwarder bridge (PL)
+
+The verb governs the releases after the first one that ships it; that first release goes live by the
+manual Golden Path (Runbook, Release switch — its `start` still runs the old preflight). Afterwards,
+in a window with Claude Desktop closed and the tunnel stopped (cmd reads a running batch file by
+offset), from the production operator shell:
+
+```powershell
+$P = 'D:\Gepetto_Prod'
+Test-Path "$P\current\tools\release\release-entry.ps1"            # True, else stop: no bridge yet
+# 1 backup, hash-proven
+$old = (Get-FileHash "$P\gepetto.cmd" -Algorithm SHA256).Hash.ToLower()
+$bak = "$P\gepetto.cmd.$($old.Substring(0, 12)).bak"
+Copy-Item -LiteralPath "$P\gepetto.cmd" -Destination $bak
+(Get-FileHash $bak -Algorithm SHA256).Hash.ToLower() -eq $old      # True
+# 2 install the active release's sealed template (temp + rename, never in place)
+$new = (Get-FileHash "$P\current\tools\release\gepetto.cmd" -Algorithm SHA256).Hash.ToLower()
+Copy-Item -LiteralPath "$P\current\tools\release\gepetto.cmd" -Destination "$P\gepetto.cmd.new"
+Move-Item -LiteralPath "$P\gepetto.cmd.new" -Destination "$P\gepetto.cmd" -Force
+(Get-FileHash "$P\gepetto.cmd" -Algorithm SHA256).Hash.ToLower() -eq $new   # True
+# 3 pin
+[IO.File]::WriteAllText("$P\instance\gepetto.cmd.sha256", "$new  gepetto.cmd`n", [Text.UTF8Encoding]::new($false))
+# 4 old-verb check, then the new verb's dispatch without an action
+& "$P\gepetto.cmd" status; $LASTEXITCODE                            # as before the install
+& "$P\gepetto.cmd" release; $LASTEXITCODE                           # 2, "no release tag given"
+```
+
+Then open Claude Desktop, start the tunnel and make one tool call per client in a new chat.
+**Restore** when any check fails: copy `$bak` to `gepetto.cmd.new`, rename it over `gepetto.cmd`,
+prove its hash `-eq $old`, delete `instance\gepetto.cmd.sha256`, repeat step 4's `status` and the
+client calls. No sealed release changes either way; `materialize -ForceForwarder` is not the
+bridge (it installs the source worktree's template, not the active release's).
 
 ## Release lifecycle: RELEASE PENDING → PL GO / DEFER
 
