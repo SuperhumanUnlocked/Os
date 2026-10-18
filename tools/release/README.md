@@ -272,15 +272,18 @@ reconcile and startup evidence ran inside it; nothing is reconciled or probed a 
 snapshot/seed restore is never run unattended: the start stops with `<db> | REFUSED | …` and
 `recovery: python -m Gepetto.persistence recover --db <db>`, which the flow picks out of its output.
 Then the candidate's own `state_root` on its own interpreter (`GEPETTO_INSTANCE_DIR=<ProdRoot>\instance`)
-must report the expected tag @ commit with `production=True`. Optional runtimes that are intentionally
+must report the expected tag @ commit with `production=True`. The state root is resolved first: an
+unreadable manifest, no manifest, an unresolvable state root or a probe that does not run is **no
+answer**; a resolved root makes `production=False` an answer. Optional runtimes that are intentionally
 OFF are part of the MainHost verdict, never a failure of their own.
 
 | Outcome | When | Exit |
 |---|---|---|
-| PASS | READY, identity proven, receipt written | 0 |
-| DEGRADED | DEGRADED_USABLE, or the identity unproven, or a receipt write failed | 3 |
+| PASS | READY + expected tag @ commit + `production=True`, receipt written | 0 |
+| DEGRADED | DEGRADED_USABLE + expected identity; or PASS whose receipt write failed | 3 |
+| INCOMPLETE | READY or DEGRADED_USABLE, the identity unanswerable | 3 |
 | FAILED | a workflow failure before the stop was issued | 1 |
-| FAILED_AFTER_STOP | any failure once the stop was issued, a failed start included | 1 |
+| FAILED_AFTER_STOP | any failure once the stop was issued: a failed start, an identity naming another tag or commit, `production=False` | 1 |
 | BLOCKED / CANCELLED | refused / not confirmed or aborted; nothing changed | 2 |
 
 Nothing is restarted, retried, restored or switched back automatically. Every end prints the services
@@ -292,11 +295,14 @@ lines, and the commands true for the pointers read from disk at that moment:
 |---|---|
 | current unchanged | `restart  "<ProdRoot>\gepetto.cmd" start` (the outgoing release) |
 | switched, not (successfully) started | `current`, `previous`; `start` / `start again  "<ProdRoot>\gepetto.cmd" start --release` (the **new** release); `back  pwsh -NoProfile -File "<ProdRoot>\releases\<tag>\tools\release\switch-back.ps1" -ProdRoot "<ProdRoot>"` (re-points only); `runbook` (this file) |
-| switched and started | `current`, `previous` |
+| switched, started, identity proven | `current`, `previous` |
+| switched, started, identity unproven | `current`, `previous`; `stop  "<ProdRoot>\gepetto.cmd" stop` (switch-back's fence needs the services stopped); `back …`; `runbook` |
 | anything else | `current`, `previous`, the journal step and `resume  … activate.ps1 -Resume -ProdRoot …` |
 
-Once the window was opened, `[reopen]` lists what is not part of the services verdict: Claude Desktop
-and every other MCP client, the tunnel if it ran, and the writers the window listed.
+`[reopen]` — Claude Desktop and every other MCP client, the tunnel if it ran, the writers the window
+listed — is printed only after a proven identity (PASS, DEGRADED). INCOMPLETE and FAILED_AFTER_STOP
+print instead `diagnosis  expected <tag> @ <commit>, production=True; answered …` (or the start's exit
+and refusal) with the pointers, switch-back and runbook lines; nothing tells a client to reconnect.
 
 **Receipt** `<ProdRoot>\release-ops\<yyyyMMddTHHmmssZ>-<tag>-<8 hex>.json`, outside `releases\` and the
 state root, rewritten atomically (temporary + rename) from the moment leg 1 bound the flow and after

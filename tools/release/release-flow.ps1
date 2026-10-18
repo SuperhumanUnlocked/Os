@@ -27,10 +27,12 @@
 
     Every end prints the services state, the pointers as they are and the
     commands true for them. Outcome and exit: PASS 0 (READY, identity proven,
-    receipt written) · DEGRADED 3 (DEGRADED_USABLE, or any proof incomplete,
-    the receipt included) · FAILED 1 before the stop · FAILED_AFTER_STOP 1
-    (every failure once the stop was issued, a failed start included) ·
-    BLOCKED / CANCELLED 2, nothing changed.
+    receipt written) · DEGRADED 3 (DEGRADED_USABLE with the identity proven,
+    or a receipt write failed) · INCOMPLETE 3 (started, the identity
+    unanswerable) · FAILED 1 before the stop · FAILED_AFTER_STOP 1 (every
+    failure once the stop was issued: a failed start, an identity naming
+    another tag or commit, production=False) · BLOCKED / CANCELLED 2, nothing
+    changed. Clients are told to reconnect only after PASS or DEGRADED.
 
     RECEIPT <ProdRoot>\release-ops\<attempt-id>.json, outside releases\ and
     the state root: rewritten atomically after each transition from the moment
@@ -82,6 +84,30 @@ if ident is None:
     raise SystemExit(0)
 print(json.dumps({"tag": ident.tag, "commit": ident.commit, "rehearsal": ident.rehearsal,
                   "root": str(ident.root), "production": state_root.is_production_root()}))
+'@
+
+# Leg 4's question. `unanswered` when it cannot be asked: is_production_root
+# folds an unresolvable state root into False, so the root is resolved first
+# (memoized) and only a resolved root makes production=False an answer.
+$PRODUCTION_SNIPPET = @'
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from Gepetto.persistence import state_root
+def unanswered(reason):
+    print(json.dumps({"unanswered": reason}))
+    raise SystemExit(0)
+try:
+    ident = state_root.release_identity()
+except state_root.ReleaseManifestError as error:
+    unanswered(f"the manifest is unreadable: {getattr(error, 'detail', error)}")
+if ident is None:
+    unanswered("no release.json beside the candidate code")
+try:
+    state = state_root.resolve_state_root()
+except Exception as error:
+    unanswered(f"the state root does not resolve ({type(error).__name__}: {error})")
+print(json.dumps({"tag": ident.tag, "commit": ident.commit, "rehearsal": ident.rehearsal, "root": str(ident.root),
+                  "state_root": str(state), "production": state_root.is_production_root()}))
 '@
 
 # `python -m <persistence> snapshot --db <name>` under -I: the outgoing root,
@@ -147,6 +173,16 @@ function Read-OutgoingJson([string]$What, [string]$Snippet, [string[]]$Arguments
     return ($answer.Lines | Select-Object -Last 1) | ConvertFrom-Json -AsHashtable
 }
 
+function Get-ProductionAnswer {
+    <# The candidate's own answer after the start; a probe that cannot run is
+       no answer. The test seam for answers a fixture cannot produce. #>
+    try {
+        return Invoke-ToolPython $PRODUCTION_SNIPPET @() @{ GEPETTO_INSTANCE_DIR = $script:InstanceDir; GEPETTO_ROOT = $null }
+    } catch {
+        return @{ unanswered = "the identity probe did not run: $($_.Exception.Message)" }
+    }
+}
+
 function Add-Observation([string]$What, $Value, [string]$Source) {
     if (-not $script:Receipt) { return }
     $script:Receipt.observations.Add([ordered]@{ at = (Get-UtcStamp); what = $What; value = $Value; source = $Source })
@@ -193,8 +229,9 @@ function Write-StateBlock {
         'NOT_RUN' { 'not stopped by this run' }
         'ATTEMPTED' { 'stop issued but NOT proven: some services may still run' }
         'STOPPED' { 'proven stopped; not restarted by this tool' }
-        'READY' { 'started by start --release: READY' }
-        'DEGRADED_USABLE' { 'started by start --release: DEGRADED_USABLE' }
+        { $_ -in 'READY', 'DEGRADED_USABLE' } {
+            "started by start --release: $state$(if (-not $script:IdentityProven) { '; the release identity is NOT proven' })"
+        }
         default { "start --release did not succeed ($state); as that start left them, not restarted by this tool" }
     }
     $shown = if ($state -in 'NOT_RUN', 'ATTEMPTED', 'STOPPED', 'READY', 'DEGRADED_USABLE') { $state } else { 'START_FAILED' }
@@ -228,14 +265,22 @@ function Write-StateBlock {
     $tools = Join-Path $script:CandidateFull 'tools\release'
     $root = "-ProdRoot `"$($script:ProdFull)`""
     if ($current -ceq $Tag -and $previous -ceq $script:CurrentId -and $null -ne $journal -and $journal.step -ceq 'done') {
-        if ($state -in 'READY', 'DEGRADED_USABLE') { return , $actions }
-        $label = if ($state -eq 'STOPPED') { 'start    ' } else { 'start again' }
+        $started = $state -in 'READY', 'DEGRADED_USABLE'
+        if ($started -and $script:IdentityProven) { return , $actions }
         $back = "pwsh -NoProfile -File `"$(Join-Path $tools 'switch-back.ps1')`" $root"
-        Write-Host "    $label  $forwarder start --release   (starts the NEW release releases\$Tag)"
+        if ($started) {
+            # Running but unproven: switch-back's fence needs the services stopped.
+            Write-Host "    stop       $forwarder stop   (before switching back; nothing reconnects to an unproven release)"
+            $actions.Add("$forwarder stop")
+            $actions.Add("then switch back: $back")
+        } else {
+            $label = if ($state -eq 'STOPPED') { 'start    ' } else { 'start again' }
+            Write-Host "    $label  $forwarder start --release   (starts the NEW release releases\$Tag)"
+            $actions.Add("$forwarder start --release")
+            $actions.Add("or switch back: $back")
+        }
         Write-Host "    back       $back   (current -> releases\$($script:CurrentId); re-points only, the stores stay as they are)"
         Write-Host "    runbook    $(Join-Path $tools 'README.md')   (release: the host entry; nothing is retried automatically)"
-        $actions.Add("$forwarder start --release")
-        $actions.Add("or switch back: $back")
     } else {
         $resume = "pwsh -NoProfile -File `"$(Join-Path $tools 'activate.ps1')`" -Resume $root"
         Write-Host "    journal    $(if ($journal) { "$($journal.op) -> $($journal.target) at step $($journal.step)" } else { '(none)' })"
@@ -247,9 +292,13 @@ function Write-StateBlock {
 
 function Complete-Attempt([string]$Terminal, [string]$Detail) {
     <# The one end of every path after leg 1 bound the flow: state block,
-       reopen list, receipt, outcome line. Returns the exit code. #>
+       reopen list or diagnosis, receipt, outcome line. Returns the exit
+       code. Clients are sent back only to a proven production. #>
+    if ($Terminal -in 'INCOMPLETE', 'FAILED_AFTER_STOP') {
+        Write-Host "    diagnosis  $(if ($script:Diagnosis) { $script:Diagnosis } else { $Detail })"
+    }
     $actions = Write-StateBlock
-    if ($script:WindowOpened) {
+    if ($script:WindowOpened -and $script:IdentityProven -and $Terminal -in 'PASS', 'DEGRADED') {
         $reopen = @('reopen Claude Desktop and every other MCP client of this production',
                     'start the tunnel again if it ran before the window')
         Write-Host '[reopen] not part of the services verdict:'
@@ -271,7 +320,7 @@ function Complete-Attempt([string]$Terminal, [string]$Detail) {
     Write-Host "[$Terminal] $Detail"
     switch ($Terminal) {
         'PASS' { return $EXIT_OK }
-        'DEGRADED' { return $EXIT_DEGRADED }
+        { $_ -in 'DEGRADED', 'INCOMPLETE' } { return $EXIT_DEGRADED }
         { $_ -in 'BLOCKED', 'CANCELLED' } { return $EXIT_REFUSED }
         default { return $EXIT_FAILED }
     }
@@ -287,6 +336,8 @@ function Invoke-ReleaseFlow {
     $script:WindowOpened = $false
     $script:Receipt = $null
     $script:ReceiptFailed = $false
+    $script:IdentityProven = $false
+    $script:Diagnosis = $null
     $script:ProdFull = $null
     try {
         # == leg 1: PREPARED =========================================================
@@ -510,39 +561,44 @@ function Invoke-ReleaseFlow {
         Set-Phase 'STARTED'
         if (-not $START_VERDICTS.ContainsKey($startCode)) {
             $why = if ($script:Refused.Count -gt 0) { "a planned restore was refused: $($script:Refused -join '; ')" } else { 'see its output above' }
+            $script:Diagnosis = "start --release exited $startCode, expected 0 (READY) or 3 (DEGRADED_USABLE): $why"
             [Console]::Error.WriteLine("release: FAILED: start --release returned exit $startCode ($why); nothing is restarted, retried, restored or switched back")
             exit (Complete-Attempt 'FAILED_AFTER_STOP' "start --release of releases\$Tag failed (exit $startCode); current is the new release, its services did not start")
         }
 
+        # No answer is an incomplete proof; an answer naming another release,
+        # or production=False, is a wrong production and fails.
         $source = "candidate state_root on $(Join-Path $candidateFull '.venv\Scripts\python.exe')"
+        $expected = "$Tag @ $Commit, production=True"
+        $answer = Get-ProductionAnswer
         $problem = $null
-        try {
-            $verified = Invoke-ToolPython $IDENTITY_SNIPPET @() @{ GEPETTO_INSTANCE_DIR = $script:InstanceDir; GEPETTO_ROOT = $null }
-        } catch {
-            $verified = @{ error = $_.Exception.Message }
+        if ($answer.ContainsKey('unanswered')) {
+            $problem = "no identity answer: $($answer.unanswered)"
+            $script:Diagnosis = "expected $expected; answered nothing ($($answer.unanswered))"
+        } elseif ($answer.tag -cne $Tag -or $answer.commit -cne $Commit -or $answer.production -ne $true) {
+            $problem = "the identity answers $($answer.tag) @ $($answer.commit), production=$($answer.production)"
+            $script:Diagnosis = "expected $expected; answered $($answer.tag) @ $($answer.commit), production=$($answer.production) (root $($answer.root), state root $($answer.state_root))"
         }
-        if ($verified.ContainsKey('error')) {
-            $problem = "the identity is unreadable: $($verified.error)"
-        } elseif ($verified.tag -cne $Tag -or $verified.commit -cne $Commit) {
-            $problem = "the identity names $($verified.tag) @ $($verified.commit), expected $Tag @ $Commit"
-        } elseif ($verified.production -ne $true) {
-            $problem = "the release does not report production=True"
-        }
-        $script:Receipt.identity = [ordered]@{ answer = $verified; proven = ($null -eq $problem); problem = $problem; source = $source; at = (Get-UtcStamp) }
-        if ($null -eq $problem) {
+        $script:IdentityProven = $null -eq $problem
+        $script:Receipt.identity = [ordered]@{ answer = $answer; proven = $script:IdentityProven; problem = $problem; source = $source; at = (Get-UtcStamp) }
+        if ($script:IdentityProven) {
             Set-Phase 'VERIFIED'
             Write-Host "[verify] release | OK | tag=$Tag | commit=$Commit | production=True"
         } else {
             Save-Receipt
             Write-Host "[verify] NOT proven: $problem"
         }
-        if ($verdict -eq 'READY' -and $null -eq $problem) {
+        if ($answer.ContainsKey('unanswered')) {
+            exit (Complete-Attempt 'INCOMPLETE' "releases\$Tag is current and started (MainHost $verdict); $problem")
+        }
+        if ($problem) {
+            [Console]::Error.WriteLine("release: FAILED: $problem, expected $expected; nothing is restarted, retried, restored or switched back")
+            exit (Complete-Attempt 'FAILED_AFTER_STOP' "releases\$Tag is current and started (MainHost $verdict), but $problem")
+        }
+        if ($verdict -eq 'READY') {
             exit (Complete-Attempt 'PASS' "releases\$Tag is current, READY and production=True")
         }
-        $reasons = @()
-        if ($verdict -ne 'READY') { $reasons += "MainHost $verdict" }
-        if ($problem) { $reasons += $problem }
-        exit (Complete-Attempt 'DEGRADED' "releases\$Tag is current and started; $($reasons -join '; ')")
+        exit (Complete-Attempt 'DEGRADED' "releases\$Tag is current, production=True; MainHost $verdict")
     } catch {
         $afterStop = $script:StopState -ne 'NOT_RUN'
         $refused = Test-Refused $_

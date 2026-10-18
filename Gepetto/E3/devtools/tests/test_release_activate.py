@@ -513,14 +513,15 @@ def _ps_table(*processes: dict) -> str:
 
 
 def _run_seamed_flow(prod: Prod, candidate: Path, commit_id: str, temp: Path, answers: str,
-                     table: str) -> subprocess.CompletedProcess:
+                     table: str, seams: str = "") -> subprocess.CompletedProcess:
     """Seam: the flow dot-sourced (it then only defines its functions), the
     process table replaced by `table` and every listed process declared
-    alive, then the real flow run end to end."""
+    alive, `seams` (further function definitions) applied, then the real
+    flow run end to end."""
     flow = candidate / "tools" / "release" / "release-flow.ps1"
     command = (f". '{flow}' -Tag v2.0.0 -Commit {commit_id} -ProdRoot '{prod.root}' -Candidate '{candidate}' "
                f"-Outgoing '{prod.root / 'releases' / 'r1'}'; function Get-CimInstance {{ {table} }}; "
-               "function Test-ProcessGone { $false }; Invoke-ReleaseFlow")
+               f"function Test-ProcessGone {{ $false }}; {seams} Invoke-ReleaseFlow")
     temp.mkdir(exist_ok=True)
     return subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command", command], cwd=REPO_ROOT,
                           input=answers, capture_output=True, text=True, timeout=600, creationflags=NO_WINDOW,
@@ -859,8 +860,9 @@ class TestActivationCycle:
 
         Leg 4 starts the new release (its stub answers READY) and asks its
         identity: a candidate prepare builds here has no PyYAML/pydantic, so
-        its state root cannot resolve and production=True stays unproven --
-        DEGRADED, exit 3, never PASS."""
+        its state root cannot resolve and the question has no answer --
+        INCOMPLETE, exit 3, and no client is sent back to it."""
+        commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
         pinned = _quiet_production(prod, store, quiet_state)
         before_root = default_root_state()
         old = prod.state / "registry" / "snapshots"
@@ -894,14 +896,17 @@ class TestActivationCycle:
         assert "[fence] services stopped (ports " in out and f"(probes on {prod.root / 'releases' / 'r1'})" in out
         assert "[SWITCHED] current -> releases\\v2.0.0; previous -> releases\\r1; journal done" in out
         assert f'[start] "{prod.root / "gepetto.cmd"}" start --release   (cwd {candidate})' in out
-        assert "    services   READY (started by start --release: READY)" in out
-        assert "[verify] NOT proven: the release does not report production=True" in out
-        assert ("[DEGRADED] releases\\v2.0.0 is current and started; the release does not report production=True"
-                in out)
+        assert "    services   READY (started by start --release: READY; the release identity is NOT proven)" in out
+        assert "[verify] NOT proven: no identity answer: the state root does not resolve (" in out
+        assert ("[INCOMPLETE] releases\\v2.0.0 is current and started (MainHost READY); no identity answer: "
+                "the state root does not resolve (") in out
+        assert f"    diagnosis  expected v2.0.0 @ {commit_id}, production=True; answered nothing (" in out
         assert "    current    releases\\v2.0.0\n    previous   releases\\r1\n" in out
+        assert f'    stop       "{prod.root / "gepetto.cmd"}" stop   (before switching back' in out
+        assert "[reopen]" not in out and "reopen Claude Desktop" not in out
         assert "start again" not in out and "current is unchanged" not in out
         receipt = _receipt(prod)
-        assert (receipt["terminal"], receipt["phase"], receipt["start"]["verdict"]) == ("DEGRADED", "STARTED", "READY")
+        assert (receipt["terminal"], receipt["phase"], receipt["start"]["verdict"]) == ("INCOMPLETE", "STARTED", "READY")
         assert receipt["identity"]["proven"] is False
 
         assert prod.junctions() == ("v2.0.0", "r1")
@@ -1840,12 +1845,58 @@ class TestCutoverRefusals:
         result, _ = _run_leg4(prod, store, quiet_state, prepared, commit_id, tmp_path / "t", start_exit=3)
         assert result.returncode == 3, result.stdout + result.stderr
         assert f"[verify] release | OK | tag=v2.0.0 | commit={commit_id} | production=True" in result.stdout
-        assert "[DEGRADED] releases\\v2.0.0 is current and started; MainHost DEGRADED_USABLE" in result.stdout
+        assert "[DEGRADED] releases\\v2.0.0 is current, production=True; MainHost DEGRADED_USABLE" in result.stdout
         assert "    services   DEGRADED_USABLE (started by start --release: DEGRADED_USABLE)" in result.stdout
-        assert "[PASS]" not in result.stdout
+        assert "[reopen] not part of the services verdict:" in result.stdout
+        assert "[PASS]" not in result.stdout and "diagnosis" not in result.stdout
         receipt = _receipt(prod)
         assert (receipt["terminal"], receipt["start"]["verdict"], receipt["identity"]["proven"]) == (
             "DEGRADED", "DEGRADED_USABLE", True)
+
+    # (answer injected as Get-ProductionAnswer, terminal, exit, what the diagnosis says was answered)
+    @pytest.mark.parametrize("answer,terminal,code,answered", [
+        ("@{{ tag = 'v9.9.9'; commit = '{c}'; production = $true; root = 'R'; state_root = 'S' }}",
+         "FAILED_AFTER_STOP", EXIT_FAILED, "answered v9.9.9 @ {c}, production=True (root R, state root S)"),
+        ("@{{ tag = 'v2.0.0'; commit = '{f}'; production = $true; root = 'R'; state_root = 'S' }}",
+         "FAILED_AFTER_STOP", EXIT_FAILED, "answered v2.0.0 @ {f}, production=True (root R, state root S)"),
+        ("@{{ tag = 'v2.0.0'; commit = '{c}'; production = $false; root = 'R'; state_root = 'S' }}",
+         "FAILED_AFTER_STOP", EXIT_FAILED, "answered v2.0.0 @ {c}, production=False (root R, state root S)"),
+        ("@{{ unanswered = 'the state root does not resolve (stub)' }}",
+         "INCOMPLETE", 3, "answered nothing (the state root does not resolve (stub))"),
+    ], ids=["wrong-tag", "wrong-commit", "production-false", "unanswerable"])
+    def test_an_unproven_identity_never_sends_clients_back(self, prod, store, source, prepared, quiet_state,
+                                                           tmp_path, answer, terminal, code, answered):
+        """After a READY start: another tag or commit, or production=False, is
+        a wrong production (FAILED_AFTER_STOP, exit 1); no answer at all is an
+        incomplete proof (INCOMPLETE, exit 3). Neither prints [reopen]; both
+        name what was expected and answered, the pointers, how to stop and
+        switch back, and the runbook. Seam: the identity answer."""
+        _quiet_production(prod, store, quiet_state)
+        candidate = prod.root / "releases" / "v2.0.0"
+        _copy_release(prepared, candidate)
+        commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
+        names = {"c": commit_id, "f": "f" * 40}
+        idle = _ps_table({"ProcessId": 4100, "Name": "notepad.exe", "CommandLine": "notepad.exe"})
+        result = _run_seamed_flow(prod, candidate, commit_id, tmp_path / "t", "v2.0.0\n", idle,
+                                  f"function Get-ProductionAnswer {{ {answer.format(**names)} }};")
+        assert result.returncode == code, result.stdout + result.stderr
+        out, forwarder = result.stdout, prod.root / "gepetto.cmd"
+        assert f"[{terminal}] releases\\v2.0.0 is current and started (MainHost READY)" in out
+        assert f"    diagnosis  expected v2.0.0 @ {commit_id}, production=True; {answered.format(**names)}" in out
+        assert "    services   READY (started by start --release: READY; the release identity is NOT proven)" in out
+        assert "    current    releases\\v2.0.0\n    previous   releases\\r1\n" in out
+        assert f'    stop       "{forwarder}" stop   (before switching back' in out
+        assert (f'    back       pwsh -NoProfile -File "{candidate / "tools" / "release" / "switch-back.ps1"}" '
+                f'-ProdRoot "{prod.root}"') in out
+        assert f"    runbook    {candidate / 'tools' / 'release' / 'README.md'}" in out
+        assert "[reopen]" not in out and "reopen Claude Desktop" not in out and "start again" not in out
+        if terminal == "FAILED_AFTER_STOP":
+            assert "release: FAILED: the identity answers " in result.stderr
+        assert out.count("[start] ") == 1 and prod.junctions() == ("v2.0.0", "r1")
+        receipt = _receipt(prod)
+        assert (receipt["terminal"], receipt["identity"]["proven"]) == (terminal, False)
+        assert not any("Claude Desktop" in line for line in receipt["manual_actions"])
+        assert f'"{forwarder}" stop' in receipt["manual_actions"]
 
     def test_a_refused_restore_ends_failed_after_stop_with_its_recovery_command(self, prod, store, source,
                                                                               prepared, quiet_state, tmp_path):
