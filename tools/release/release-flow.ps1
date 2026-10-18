@@ -13,19 +13,29 @@
     Leg 3 SWITCHED: the candidate's own activate.ps1 (the one junction writer,
     behind the shared fence, holding the handed-over lock), then current =
     candidate, previous = outgoing, journal done, services still stopped.
+    Leg 4: `<ProdRoot>\gepetto.cmd start --release` once, the candidate as cwd
+    (its exit is the MainHost verdict: a planned restore stops it, it never
+    runs unattended), then the candidate's own state_root once more:
+    production=True for the expected tag @ commit. Nothing else is measured.
 
     Fail-closed: whatever cannot be proven -- a process whose command line is
     unreadable, a file that cannot be opened exclusively for any reason but a
     sharing/lock violation, a retention that moved after confirmation --
     blocks. Productive data is touched only by the OUTGOING release's code on
-    its own interpreter; the candidate reads its own manifest. Nothing is
-    started or restored here, and nothing switches back by itself.
+    its own interpreter until the cut-over; the candidate reads its own
+    manifest. Nothing is restarted, retried, restored or switched back.
 
-    Every end prints the services state: NOT_RUN, ATTEMPTED (stop issued, not
-    proven) or STOPPED (exit 0 and port/lock proof), the pointers as they are,
-    and the commands that are true for them. Exit (D7): 0 PASS · 1 workflow
-    failure, and every end once the stop was issued · 2 refused or cancelled,
-    nothing changed · 3 incomplete (leg 3 done, the start leg absent).
+    Every end prints the services state, the pointers as they are and the
+    commands true for them. Outcome and exit: PASS 0 (READY, identity proven,
+    receipt written) · DEGRADED 3 (DEGRADED_USABLE, or any proof incomplete,
+    the receipt included) · FAILED 1 before the stop · FAILED_AFTER_STOP 1
+    (every failure once the stop was issued, a failed start included) ·
+    BLOCKED / CANCELLED 2, nothing changed.
+
+    RECEIPT <ProdRoot>\release-ops\<attempt-id>.json, outside releases\ and
+    the state root: rewritten atomically after each transition from the moment
+    leg 1 has bound this flow to the ProdRoot. A failed write is reported and
+    the outcome can no longer be PASS.
 
     Dot-sourced (`. release-flow.ps1 <args>`) it only defines its functions;
     `Invoke-ReleaseFlow` then runs it. The test seam for process tables CIM
@@ -45,7 +55,13 @@ $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'release-common.ps1')
 
-$EXIT_INCOMPLETE = 3
+$EXIT_DEGRADED = 3
+$START_VERDICTS = @{ 0 = 'READY'; 3 = 'DEGRADED_USABLE' }
+$RECEIPT_DIR = 'release-ops'
+# What the start's output carries for a refused store: the persistence
+# report line, possibly joined into the campaign detail with ' | '.
+$REFUSED_LINE = '(?<db>[A-Za-z0-9_.-]+) \| REFUSED \| (?<what>[^|]*[^|\s])'
+$RECOVERY_COMMAND = 'python -m Gepetto\.persistence recover --db [A-Za-z0-9_.-]+'
 $PIN_NAME = 'gepetto.cmd.sha256'
 $PIN_LINE = '\A(?<sha>[0-9a-f]{64})  gepetto\.cmd\n\z'
 $WRITER_CHECKS = 3
@@ -131,42 +147,133 @@ function Read-OutgoingJson([string]$What, [string]$Snippet, [string[]]$Arguments
     return ($answer.Lines | Select-Object -Last 1) | ConvertFrom-Json -AsHashtable
 }
 
+function Add-Observation([string]$What, $Value, [string]$Source) {
+    if (-not $script:Receipt) { return }
+    $script:Receipt.observations.Add([ordered]@{ at = (Get-UtcStamp); what = $What; value = $Value; source = $Source })
+}
+
+function Save-Receipt {
+    <# Atomic rewrite of the attempt's receipt, the pointers read from disk
+       each time. Never throws: a failure is reported once per write and
+       remembered, because a result without its receipt is no PASS. #>
+    if (-not $script:Receipt) { return }
+    foreach ($name in 'current', 'previous') {
+        $link = Join-Path $script:ProdFull $name
+        $value = try { Format-Pointer (Get-ReleaseJunction $script:ProdFull $name) } catch { "unreadable: $($_.Exception.Message)" }
+        $script:Receipt[$name] = [ordered]@{ value = $value; source = "junction $link"; at = (Get-UtcStamp) }
+    }
+    $dir = Join-Path $script:ProdFull $RECEIPT_DIR
+    $path = Join-Path $dir "$($script:Receipt.attempt_id).json"
+    try {
+        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-Item -ItemType Directory -Path $dir | Out-Null }
+        Write-DurableFile $path (($script:Receipt | ConvertTo-Json -Depth 8) + "`n") -Replace
+    } catch {
+        $script:ReceiptFailed = $true
+        [Console]::Error.WriteLine("release: WARNING: the receipt $path was not written ($($_.Exception.Message))")
+    }
+}
+
+function Set-Phase([string]$Phase) {
+    if (-not $script:Receipt) { return }
+    $script:Receipt.phase = $Phase
+    Save-Receipt
+}
+
+function Set-LastCommand([string]$Command, [string]$Cwd, $Code) {
+    if (-not $script:Receipt) { return }
+    $script:Receipt.last_command = [ordered]@{ command = $Command; cwd = $Cwd; exit = $Code; at = (Get-UtcStamp) }
+}
+
 function Write-StateBlock {
-    <# The truth about the services and snapshots, printed on every end. #>
+    <# The truth about the services, snapshots and pointers, printed on every
+       end; returns the manual actions it named. #>
+    $actions = [System.Collections.Generic.List[string]]::new()
     $state = $script:StopState
     $what = switch ($state) {
         'NOT_RUN' { 'not stopped by this run' }
         'ATTEMPTED' { 'stop issued but NOT proven: some services may still run' }
-        default { 'proven stopped; not restarted by this tool' }
+        'STOPPED' { 'proven stopped; not restarted by this tool' }
+        'READY' { 'started by start --release: READY' }
+        'DEGRADED_USABLE' { 'started by start --release: DEGRADED_USABLE' }
+        default { "start --release did not succeed ($state); as that start left them, not restarted by this tool" }
     }
-    Write-Host "    services   $state ($what)"
+    $shown = if ($state -in 'NOT_RUN', 'ATTEMPTED', 'STOPPED', 'READY', 'DEGRADED_USABLE') { $state } else { 'START_FAILED' }
+    Write-Host "    services   $shown ($what)"
     foreach ($line in $script:Taken) { Write-Host "    snapshot   $line" }
-    if ($state -eq 'NOT_RUN') { return }
+    foreach ($line in $script:Refused) { Write-Host "    refused    $line" }
+    foreach ($line in $script:Recovery) {
+        Write-Host "    recovery   $line   (attended restore of that store; then start again)"
+        $actions.Add($line)
+    }
+    if ($state -eq 'NOT_RUN') { return , $actions }
     # Read from disk, not from what this run meant to do: the end block must
     # stay true when the cut-over refused, failed half-way or never ran.
-    $start = "`"$(Join-Path $script:ProdFull 'gepetto.cmd')`" start"
+    $forwarder = "`"$(Join-Path $script:ProdFull 'gepetto.cmd')`""
     try {
         $current = Get-ReleaseJunction $script:ProdFull 'current'
         $previous = Get-ReleaseJunction $script:ProdFull 'previous'
         $journal = Read-Journal $script:ProdFull
     } catch {
         Write-Host "    pointers   unreadable ($($_.Exception.Message)); start nothing before they are checked"
-        return
+        $actions.Add('check the pointers before starting anything')
+        return , $actions
     }
     if ($current -ceq $script:CurrentId -and ($null -eq $journal -or $journal.step -ceq 'done')) {
-        Write-Host "    restart    $start   (current is unchanged: releases\$($script:CurrentId))"
-        return
+        Write-Host "    restart    $forwarder start   (current is unchanged: releases\$($script:CurrentId))"
+        $actions.Add("$forwarder start")
+        return , $actions
     }
     Write-Host "    current    $(Format-Pointer $current)"
     Write-Host "    previous   $(Format-Pointer $previous)"
     $tools = Join-Path $script:CandidateFull 'tools\release'
     $root = "-ProdRoot `"$($script:ProdFull)`""
     if ($current -ceq $Tag -and $previous -ceq $script:CurrentId -and $null -ne $journal -and $journal.step -ceq 'done') {
-        Write-Host "    start      $start   (starts the NEW release releases\$Tag)"
-        Write-Host "    back       pwsh -NoProfile -File `"$(Join-Path $tools 'switch-back.ps1')`" $root   (current -> releases\$($script:CurrentId); re-points only, the stores stay as they are)"
+        if ($state -in 'READY', 'DEGRADED_USABLE') { return , $actions }
+        $label = if ($state -eq 'STOPPED') { 'start    ' } else { 'start again' }
+        $back = "pwsh -NoProfile -File `"$(Join-Path $tools 'switch-back.ps1')`" $root"
+        Write-Host "    $label  $forwarder start --release   (starts the NEW release releases\$Tag)"
+        Write-Host "    back       $back   (current -> releases\$($script:CurrentId); re-points only, the stores stay as they are)"
+        Write-Host "    runbook    $(Join-Path $tools 'README.md')   (release: the host entry; nothing is retried automatically)"
+        $actions.Add("$forwarder start --release")
+        $actions.Add("or switch back: $back")
     } else {
+        $resume = "pwsh -NoProfile -File `"$(Join-Path $tools 'activate.ps1')`" -Resume $root"
         Write-Host "    journal    $(if ($journal) { "$($journal.op) -> $($journal.target) at step $($journal.step)" } else { '(none)' })"
-        Write-Host "    resume     pwsh -NoProfile -File `"$(Join-Path $tools 'activate.ps1')`" -Resume $root   (finishes the recorded cut-over; start nothing before it)"
+        Write-Host "    resume     $resume   (finishes the recorded cut-over; start nothing before it)"
+        $actions.Add($resume)
+    }
+    return , $actions
+}
+
+function Complete-Attempt([string]$Terminal, [string]$Detail) {
+    <# The one end of every path after leg 1 bound the flow: state block,
+       reopen list, receipt, outcome line. Returns the exit code. #>
+    $actions = Write-StateBlock
+    if ($script:WindowOpened) {
+        $reopen = @('reopen Claude Desktop and every other MCP client of this production',
+                    'start the tunnel again if it ran before the window')
+        Write-Host '[reopen] not part of the services verdict:'
+        foreach ($line in $reopen) { Write-Host "    $line"; $actions.Add($line) }
+        foreach ($line in $script:Closed) { Write-Host "    closed for the window: $line" }
+    }
+    if ($script:Receipt) {
+        $script:Receipt.manual_actions = @($actions)
+        $script:Receipt.terminal = $Terminal
+        Save-Receipt
+        if ($script:ReceiptFailed -and $Terminal -eq 'PASS') {
+            $Terminal = 'DEGRADED'
+            $Detail = "$Detail; the receipt is incomplete, so this is not PASS"
+            $script:Receipt.terminal = $Terminal
+            Save-Receipt
+        }
+        Write-Host "    receipt    $(Join-Path (Join-Path $script:ProdFull $RECEIPT_DIR) "$($script:Receipt.attempt_id).json")$(if ($script:ReceiptFailed) { ' (NOT completely written, see the warnings)' })"
+    }
+    Write-Host "[$Terminal] $Detail"
+    switch ($Terminal) {
+        'PASS' { return $EXIT_OK }
+        'DEGRADED' { return $EXIT_DEGRADED }
+        { $_ -in 'BLOCKED', 'CANCELLED' } { return $EXIT_REFUSED }
+        default { return $EXIT_FAILED }
     }
 }
 
@@ -174,6 +281,12 @@ function Invoke-ReleaseFlow {
     $lock = $null
     $script:StopState = 'NOT_RUN'
     $script:Taken = [System.Collections.Generic.List[string]]::new()
+    $script:Refused = @()
+    $script:Recovery = @()
+    $script:Closed = [System.Collections.Generic.List[string]]::new()
+    $script:WindowOpened = $false
+    $script:Receipt = $null
+    $script:ReceiptFailed = $false
     $script:ProdFull = $null
     try {
         # == leg 1: PREPARED =========================================================
@@ -197,6 +310,17 @@ function Invoke-ReleaseFlow {
             Stop-Refused "current no longer names the outgoing release $($script:OutgoingFull) (current: $(if ($script:CurrentId) { "releases\$($script:CurrentId)" } else { 'none' }))"
         }
         Write-Host "[flow] $PSCommandPath"
+        $attempt = "$([DateTime]::UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", [System.Globalization.CultureInfo]::InvariantCulture))-$Tag-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+        $script:Receipt = [ordered]@{
+            attempt_id = $attempt; tag = $Tag; commit = $Commit; prod_root = $script:ProdFull
+            candidate = $candidateFull; outgoing = $script:OutgoingFull; started_at = (Get-UtcStamp)
+            confirmed_at = $null; phase = 'BOUND'; terminal = $null
+            current = $null; previous = $null; last_command = $null
+            snapshots = [System.Collections.Generic.List[object]]::new()
+            start = $null; identity = $null; manual_actions = @()
+            observations = [System.Collections.Generic.List[object]]::new()
+        }
+        Save-Receipt
 
         $manifest = Read-ReleaseManifest $candidateFull
         if ($manifest.tag -cne $Tag -or $manifest.commit -cne $Commit) {
@@ -211,8 +335,11 @@ function Invoke-ReleaseFlow {
         }
         if ($identity.production) { Stop-Refused "the candidate reports production=True before any re-point; refusing" }
         Write-Host "[flow] release | OK | tag=$($identity.tag) | commit=$($identity.commit) | rehearsal=$($identity.rehearsal) | root=$($identity.root) | production=False"
+        Add-Observation 'candidate identity before the cut-over' $identity "candidate state_root on $(Join-Path $candidateFull '.venv\Scripts\python.exe')"
         $confirmed = Read-OutgoingJson 'the snapshot retention check' $STORES_SNIPPET @()
         $prune = @(Format-Prune $confirmed)
+        Add-Observation 'snapshot retention' $confirmed "persistence db_registry/snapshot on $($script:OutgoingFull)"
+        Set-Phase 'PREPARED'
         Write-Host "[PREPARED] tag=$Tag commit=$Commit"
         Write-Host "    candidate  $candidateFull"
         Write-Host "    current    releases\$($script:CurrentId) (outgoing $($script:OutgoingFull))"
@@ -224,13 +351,15 @@ function Invoke-ReleaseFlow {
         $token = if ($prune.Count -gt 0) { "$Tag prune" } else { $Tag }
         $answer = Read-Answer "[confirm] type '$token' to stop production at $($script:ProdFull) and snapshot its databases$(if ($prune.Count -gt 0) { ', deleting the restore points listed under prunes' }) (anything else cancels): "
         if ($answer -cne $token) {
-            Write-Host "[CANCELLED] not confirmed with '$token'; nothing was stopped, snapshotted, pruned or re-pointed"
-            Write-StateBlock
-            exit $EXIT_REFUSED
+            exit (Complete-Attempt 'CANCELLED' "not confirmed with '$token'; nothing was stopped, snapshotted, pruned or re-pointed")
         }
+        $script:Receipt.confirmed_at = Get-UtcStamp
+        Add-Observation 'PL confirmation' $token 'typed at the console'
+        Set-Phase 'CONFIRMED'
         $lock = Enter-ReleaseLock $script:ProdFull 'release' $Tag
         Write-Host "[window] release lock $($lock.Path)"
         Write-Host '[window] close Claude Desktop and every other MCP client of this production now'
+        $script:WindowOpened = $true
 
         for ($check = 1; ; $check++) {
             $writers = @(Get-RunningWriters $script:ProdFull)
@@ -239,15 +368,15 @@ function Invoke-ReleaseFlow {
                 $shown = if ($writer.CommandLine) { $writer.CommandLine } else { '(command line unreadable: cannot be cleared)' }
                 Write-Host "[window] still running: $($writer.Kind) $($writer.Name) pid $($writer.Pid): $shown"
                 if ($writer.Kind -eq 'tunnel') { Write-Host "[window]   to end it yourself: taskkill /PID $($writer.Pid) /T /F" }
+                if ($check -eq 1) { $script:Closed.Add("$($writer.Kind) $($writer.Name): $shown") }
             }
+            Add-Observation 'writers at the window' @($writers | ForEach-Object { "$($_.Kind) $($_.Name) pid $($_.Pid)" }) 'process table (Win32_Process)'
             if ($check -ge $WRITER_CHECKS) {
                 Stop-Refused "BLOCKED: writers of this ProdRoot are still running or cannot be cleared after $WRITER_CHECKS checks; this tool never ends a process; nothing was stopped"
             }
             $reply = Read-Answer "[window] end them yourself, then press Enter to check again, or type 'abort': "
             if ($null -eq $reply -or $reply -ieq 'abort') {
-                Write-Host '[CANCELLED] aborted at the writer check; nothing was stopped, snapshotted or re-pointed'
-                Write-StateBlock
-                exit $EXIT_REFUSED
+                exit (Complete-Attempt 'CANCELLED' 'aborted at the writer check; nothing was stopped, snapshotted or re-pointed')
             }
         }
         Write-Host '[window] no tunnel, MCP adapter or uninspectable python of this host blocks'
@@ -255,9 +384,10 @@ function Invoke-ReleaseFlow {
         $forwarder = Join-Path $script:ProdFull 'gepetto.cmd'
         Write-Host "[stop] `"$forwarder`" stop"
         $script:StopState = 'ATTEMPTED'
-        # The release wrapper runs `python -m` without -I, which puts the cwd ahead
-        # of its PYTHONPATH: from a worktree cwd it would import the worktree's
-        # code. The outgoing root as cwd keeps the stop on the outgoing code.
+        Set-LastCommand "`"$forwarder`" stop" $script:OutgoingFull $null
+        Set-Phase 'STOP_ISSUED'
+        # The outgoing root as cwd: a release older than the wrappers' -P runs
+        # `python -m` with the cwd ahead of its PYTHONPATH.
         Push-Location -LiteralPath $script:OutgoingFull
         try {
             & $forwarder stop
@@ -265,11 +395,14 @@ function Invoke-ReleaseFlow {
         } finally {
             Pop-Location
         }
+        Set-LastCommand "`"$forwarder`" stop" $script:OutgoingFull $stopCode
         if ($stopCode -ne 0) { throw "MainHost stop returned exit $stopCode" }
         $services = Read-OutgoingJson 'the port/lock proof' $SERVICES_SNIPPET @()
+        Add-Observation 'services after the stop' $services "bootstrap port/lock probes on $($script:OutgoingFull)"
         $problem = Get-ServicesProblem $services
         if ($problem) { throw "after the stop: $problem" }
         $script:StopState = 'STOPPED'
+        Set-Phase 'STOPPED'
         Write-Host "[stop] services stopped (ports $($services.ports -join ', '); lock $($services.lock))"
 
         # The binding proof, fresh, immediately before the snapshots: nothing
@@ -305,9 +438,15 @@ function Invoke-ReleaseFlow {
             if ($verified.integrity -cne 'ok') { throw "snapshot $path failed integrity_check: $($verified.integrity)" }
             [void]$done.Add($name)
             $script:Taken.Add("${name}: $path (integrity ok, $($verified.bytes) bytes, sha256 $($verified.sha256))")
+            $script:Receipt.snapshots.Add([ordered]@{
+                db = $name; path = $path; integrity = $verified.integrity; bytes = $verified.bytes; sha256 = $verified.sha256
+                source = "persistence snapshot + PRAGMA integrity_check on $($script:OutgoingFull)"; at = (Get-UtcStamp)
+            })
+            Save-Receipt
             Write-Host "[snapshot] $($script:Taken[-1])"
         }
 
+        Set-Phase 'SNAPSHOTTED'
         Write-Host "[SNAPSHOTTED] tag=$Tag commit=$Commit"
 
         # == leg 3: the cut-over ===================================================
@@ -317,6 +456,8 @@ function Invoke-ReleaseFlow {
         $activate = Join-Path $candidateFull 'tools\release\activate.ps1'
         Write-Host "[cutover] $activate -Tag $Tag -Commit $Commit"
         $pwsh = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+        Set-LastCommand "$activate -Tag $Tag -Commit $Commit -ProdRoot $($script:ProdFull)" $candidateFull $null
+        Save-Receipt
         Push-Location -LiteralPath $candidateFull
         try {
             & $pwsh -NoProfile -NonInteractive -File $activate -Tag $Tag -Commit $Commit -ProdRoot $script:ProdFull -ReleaseLock $lock.Token
@@ -324,6 +465,7 @@ function Invoke-ReleaseFlow {
         } finally {
             Pop-Location
         }
+        Set-LastCommand "$activate -Tag $Tag -Commit $Commit -ProdRoot $($script:ProdFull)" $candidateFull $activated
         if ($activated -ne $EXIT_OK) { throw "the candidate's activate.ps1 returned exit $activated" }
         $current = Get-ReleaseJunction $script:ProdFull 'current'
         $previous = Get-ReleaseJunction $script:ProdFull 'previous'
@@ -334,20 +476,84 @@ function Invoke-ReleaseFlow {
             throw "the cut-over is not proven: current $(Format-Pointer $current), previous $(Format-Pointer $previous), journal $recorded"
         }
         $services = Read-OutgoingJson 'the port/lock proof after the cut-over' $SERVICES_SNIPPET @()
+        Add-Observation 'services after the cut-over' $services "bootstrap port/lock probes on $($script:OutgoingFull)"
         $problem = Get-ServicesProblem $services
         if ($problem) { throw "after the cut-over: $problem" }
-        Write-Host "[SWITCHED] current -> releases\$Tag; previous -> releases\$($script:CurrentId); journal done; nothing started; the start leg is not part of this flow yet"
-        Write-StateBlock
-        exit $EXIT_INCOMPLETE
+        Set-Phase 'SWITCHED'
+        Write-Host "[SWITCHED] current -> releases\$Tag; previous -> releases\$($script:CurrentId); journal done"
+
+        # == leg 4: start once, verify once ========================================
+        # The start's own verdict is the evidence for the services (preflight,
+        # reconcile, startup evidence); only the identity is asked afterwards.
+        $command = "`"$forwarder`" start --release"
+        Write-Host "[start] $command   (cwd $candidateFull)"
+        Set-LastCommand $command $candidateFull $null
+        Save-Receipt
+        $script:StopState = 'START_ISSUED'
+        Push-Location -LiteralPath $candidateFull
+        try {
+            $output = @(& $forwarder start --release 2>&1 | ForEach-Object { $line = "$_"; Write-Host "    | $line"; $line })
+            $startCode = $LASTEXITCODE
+        } finally {
+            Pop-Location
+        }
+        Set-LastCommand $command $candidateFull $startCode
+        $verdict = if ($START_VERDICTS.ContainsKey($startCode)) { $START_VERDICTS[$startCode] } else { "FAILED (exit $startCode)" }
+        $script:StopState = if ($START_VERDICTS.ContainsKey($startCode)) { $verdict } else { 'START_FAILED' }
+        $text = $output -join "`n"
+        $script:Refused = @([regex]::Matches($text, $REFUSED_LINE) | ForEach-Object { "$($_.Groups['db'].Value) | REFUSED | $($_.Groups['what'].Value)" } | Select-Object -Unique)
+        $script:Recovery = @([regex]::Matches($text, $RECOVERY_COMMAND) | ForEach-Object { $_.Value } | Select-Object -Unique)
+        $script:Receipt.start = [ordered]@{
+            exit = $startCode; verdict = $verdict; refused = $script:Refused; recovery = $script:Recovery
+            source = "exit code and output of $command"; at = (Get-UtcStamp)
+        }
+        Set-Phase 'STARTED'
+        if (-not $START_VERDICTS.ContainsKey($startCode)) {
+            $why = if ($script:Refused.Count -gt 0) { "a planned restore was refused: $($script:Refused -join '; ')" } else { 'see its output above' }
+            [Console]::Error.WriteLine("release: FAILED: start --release returned exit $startCode ($why); nothing is restarted, retried, restored or switched back")
+            exit (Complete-Attempt 'FAILED_AFTER_STOP' "start --release of releases\$Tag failed (exit $startCode); current is the new release, its services did not start")
+        }
+
+        $source = "candidate state_root on $(Join-Path $candidateFull '.venv\Scripts\python.exe')"
+        $problem = $null
+        try {
+            $verified = Invoke-ToolPython $IDENTITY_SNIPPET @() @{ GEPETTO_INSTANCE_DIR = $script:InstanceDir; GEPETTO_ROOT = $null }
+        } catch {
+            $verified = @{ error = $_.Exception.Message }
+        }
+        if ($verified.ContainsKey('error')) {
+            $problem = "the identity is unreadable: $($verified.error)"
+        } elseif ($verified.tag -cne $Tag -or $verified.commit -cne $Commit) {
+            $problem = "the identity names $($verified.tag) @ $($verified.commit), expected $Tag @ $Commit"
+        } elseif ($verified.production -ne $true) {
+            $problem = "the release does not report production=True"
+        }
+        $script:Receipt.identity = [ordered]@{ answer = $verified; proven = ($null -eq $problem); problem = $problem; source = $source; at = (Get-UtcStamp) }
+        if ($null -eq $problem) {
+            Set-Phase 'VERIFIED'
+            Write-Host "[verify] release | OK | tag=$Tag | commit=$Commit | production=True"
+        } else {
+            Save-Receipt
+            Write-Host "[verify] NOT proven: $problem"
+        }
+        if ($verdict -eq 'READY' -and $null -eq $problem) {
+            exit (Complete-Attempt 'PASS' "releases\$Tag is current, READY and production=True")
+        }
+        $reasons = @()
+        if ($verdict -ne 'READY') { $reasons += "MainHost $verdict" }
+        if ($problem) { $reasons += $problem }
+        exit (Complete-Attempt 'DEGRADED' "releases\$Tag is current and started; $($reasons -join '; ')")
     } catch {
         $afterStop = $script:StopState -ne 'NOT_RUN'
-        if (-not $afterStop -and (Test-Refused $_)) {
+        $refused = Test-Refused $_
+        if (-not $afterStop -and $refused) {
             [Console]::Error.WriteLine("release: refused: $($_.Exception.Message)")
         } else {
             [Console]::Error.WriteLine("release: FAILED: $($_.Exception.Message)")
         }
-        if ($script:ProdFull) { Write-StateBlock }
-        exit $(if ($afterStop -or -not (Test-Refused $_)) { $EXIT_FAILED } else { $EXIT_REFUSED })
+        $terminal = if ($afterStop) { 'FAILED_AFTER_STOP' } elseif ($refused) { 'BLOCKED' } else { 'FAILED' }
+        if ($script:ProdFull) { exit (Complete-Attempt $terminal $_.Exception.Message) }
+        exit $(if ($refused) { $EXIT_REFUSED } else { $EXIT_FAILED })
     } finally {
         if ($lock) { Remove-Item -LiteralPath $lock.Path -Force -ErrorAction SilentlyContinue }
     }

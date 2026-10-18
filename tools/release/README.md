@@ -14,7 +14,7 @@ Paths (cutover, abort, emergency restart): `D:\Gepetto_PM\Core\Runbook.md`.
 | `release-common.ps1` | shared verification, release fence, journal and junction code (dot-sourced) |
 | `release-entry.ps1` | host entry of `<ProdRoot>\gepetto.cmd release <tag> --source <worktree>` (BL-170): binds ProdRoot and source, hands over to the next stage |
 | `release-prepare.ps1` | the outgoing release's prepare stage: tag → approved commit → clone → the tag's own `materialize.ps1` → the candidate's flow |
-| `release-flow.ps1` | the candidate's flow, run from `releases\<tag>` by absolute path: PREPARED (manifest, pin, `production=False`), SNAPSHOTTED (confirmation, lock, writers, stop, holder proof, snapshots), SWITCHED (the candidate's `activate.ps1`) |
+| `release-flow.ps1` | the candidate's flow, run from `releases\<tag>` by absolute path: PREPARED (manifest, pin, `production=False`), SNAPSHOTTED (confirmation, lock, writers, stop, holder proof, snapshots), SWITCHED (the candidate's `activate.ps1`), then `start --release` and the identity: PASS / DEGRADED / FAILED_AFTER_STOP, receipt in `release-ops\` |
 | `gepetto.cmd` | forwarder template, installed as `<ProdRoot>\gepetto.cmd` |
 | `caddy.lock` | the Caddy every release carries: `{version, url, zip_sha256, exe_sha256}` |
 
@@ -230,7 +230,7 @@ materializes, stops a service or moves a junction.
 
 | Step | Does | Refusal (exit 2) / failure (exit 1) |
 |---|---|---|
-| 1 | `current` and its absolute `releases\<id>` path (the outgoing release) | no `current`; `current` is already `<tag>`; `releases\<tag>` exists |
+| 1 | `current` and its absolute `releases\<id>` path (the outgoing release) | no `current`; `current` is already `<tag>`; `releases\<tag>` exists — an inactive one is named with its exact unseal + delete line (`icacls … /remove:d *<SID of its Deny ACE> /t; Remove-Item … -Recurse -Force`), the previous release never |
 | 2 | `refs/tags/<tag>` → one commit in the source; prints the **local** `origin/master` tip and when that ref was last updated (reflog; commit date without one) — nothing is fetched | no such tag; no `origin/master`; the commit is not contained in it |
 | 3 | `git clone --local --no-hardlinks --no-checkout` of the source into `%TEMP%\gepetto-release-prepare-<guid>\source`, detached at the commit (never inside the source or `releases\`); a dirty source worktree does not matter | clone not at the commit (1) |
 | 4 | the clone's own `tools\release\materialize.ps1 -Tag <tag> -ProdRoot <ProdRoot>` (the tag's materializer, unchanged, never `-ForceForwarder`); the clone's HEAD is checked before and after | materializer refusal → 2, failure → 1 (it removes its own partial release) |
@@ -265,20 +265,48 @@ Retention: `snapshot` keeps the newest 10 `manual` snapshots per DB; when 10 exi
 **deletes the oldest manual restore point**. `auto`, `pre_migration` and `pre_restore` snapshots are never
 pruned by it.
 
-Every end prints the services state — `NOT_RUN` (nothing stopped), `ATTEMPTED` (stop issued, not proven:
-services may still run) or `STOPPED` (exit 0 and port/lock proof) — the snapshots taken and, for the
-latter two, the commands true for the pointers read from disk at that moment; nothing starts, restarts
-or switches back automatically:
+**Flow, leg 4 — start and verify, once.** `"<ProdRoot>\gepetto.cmd" start --release` with the
+candidate root as cwd; its output is shown and kept. Its exit is the MainHost verdict (0 READY, 3
+DEGRADED_USABLE, anything else failed) and the evidence for the services — preflight, profile
+reconcile and startup evidence ran inside it; nothing is reconciled or probed a second time. A planned
+snapshot/seed restore is never run unattended: the start stops with `<db> | REFUSED | …` and
+`recovery: python -m Gepetto.persistence recover --db <db>`, which the flow picks out of its output.
+Then the candidate's own `state_root` on its own interpreter (`GEPETTO_INSTANCE_DIR=<ProdRoot>\instance`)
+must report the expected tag @ commit with `production=True`. Optional runtimes that are intentionally
+OFF are part of the MainHost verdict, never a failure of their own.
+
+| Outcome | When | Exit |
+|---|---|---|
+| PASS | READY, identity proven, receipt written | 0 |
+| DEGRADED | DEGRADED_USABLE, or the identity unproven, or a receipt write failed | 3 |
+| FAILED | a workflow failure before the stop was issued | 1 |
+| FAILED_AFTER_STOP | any failure once the stop was issued, a failed start included | 1 |
+| BLOCKED / CANCELLED | refused / not confirmed or aborted; nothing changed | 2 |
+
+Nothing is restarted, retried, restored or switched back automatically. Every end prints the services
+state — `NOT_RUN`, `ATTEMPTED` (stop issued, not proven), `STOPPED` (exit 0 and port/lock proof),
+`READY` / `DEGRADED_USABLE` (started), `START_FAILED` — the snapshots, any `refused` and `recovery`
+lines, and the commands true for the pointers read from disk at that moment:
 
 | Pointers at the end | Printed |
 |---|---|
 | current unchanged | `restart  "<ProdRoot>\gepetto.cmd" start` (the outgoing release) |
-| switched (current = candidate, previous = outgoing, journal done) | `current`, `previous`; `start  "<ProdRoot>\gepetto.cmd" start` (starts the **new** release); `back  pwsh -NoProfile -File "<ProdRoot>\releases\<tag>\tools\release\switch-back.ps1" -ProdRoot "<ProdRoot>"` (re-points only) |
+| switched, not (successfully) started | `current`, `previous`; `start` / `start again  "<ProdRoot>\gepetto.cmd" start --release` (the **new** release); `back  pwsh -NoProfile -File "<ProdRoot>\releases\<tag>\tools\release\switch-back.ps1" -ProdRoot "<ProdRoot>"` (re-points only); `runbook` (this file) |
+| switched and started | `current`, `previous` |
 | anything else | `current`, `previous`, the journal step and `resume  … activate.ps1 -Resume -ProdRoot …` |
 
-The start leg is not part of the flow yet. Exit codes (D7): 0 PASS · 1 workflow failure, and every end
-once the stop was issued · 2 refused or cancelled, nothing changed · 3 incomplete (switched, services
-stopped, the start leg absent).
+Once the window was opened, `[reopen]` lists what is not part of the services verdict: Claude Desktop
+and every other MCP client, the tunnel if it ran, and the writers the window listed.
+
+**Receipt** `<ProdRoot>\release-ops\<yyyyMMddTHHmmssZ>-<tag>-<8 hex>.json`, outside `releases\` and the
+state root, rewritten atomically (temporary + rename) from the moment leg 1 bound the flow and after
+each transition: `attempt_id`, `tag`, `commit`, `prod_root`, `candidate`, `outgoing`, `started_at`,
+`confirmed_at` (PL confirmation), `phase` (BOUND → PREPARED → CONFIRMED → STOP_ISSUED → STOPPED →
+SNAPSHOTTED → SWITCHED → STARTED → VERIFIED), `terminal`, `current` / `previous` (read from the
+junctions at each write), `snapshots`, `last_command` (command, cwd, exit), `start` (exit, verdict,
+refused, recovery), `identity` (answer, proven, problem), `manual_actions`, `observations`. Every
+observation carries `source` and `at` (UTC). A write that fails is a stderr warning, and the outcome can
+no longer be PASS. It is a receipt of this attempt, not an activation record or a last-good marker.
 
 **Operator pin** `<ProdRoot>\instance\gepetto.cmd.sha256`: written only by the PL, one ASCII line
 `<sha256 of <ProdRoot>\gepetto.cmd, 64 lowercase hex>  gepetto.cmd` and a LF. It is independent of

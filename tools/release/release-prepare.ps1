@@ -9,7 +9,9 @@
     (absolute, already checked there). In order, every refusal before the
     clone exists leaves nothing behind:
 
-      1  current is not already <tag>; releases\<tag> does not exist; the
+      1  current is not already <tag>; releases\<tag> does not exist (an
+         existing inactive one is refused with its unseal-and-delete
+         command, never the previous release); the
          outgoing release (what `current` names) is resolved to its absolute
          releases\<id> path, here and once
       2  <tag> resolves to exactly one commit in the source, and that commit is
@@ -84,6 +86,21 @@ function Test-Within([string]$Path, [string]$Root) {
     return $full -ieq $base -or $full.StartsWith($base + '\', [System.StringComparison]::OrdinalIgnoreCase)
 }
 
+function Get-RemoveCommand([string]$Release) {
+    <# Unseal (the seal's explicit Deny ACEs, by the SIDs actually on the
+       root; the current account when they cannot be read), then delete. #>
+    $sids = try {
+        $acl = [System.IO.FileSystemAclExtensions]::GetAccessControl([System.IO.DirectoryInfo]::new($Release))
+        @($acl.GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier]) |
+            Where-Object { $_.AccessControlType -eq 'Deny' } | ForEach-Object { $_.IdentityReference.Value } |
+            Select-Object -Unique)
+    } catch {
+        @([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+    }
+    $unseal = @($sids | ForEach-Object { "icacls `"$Release`" /remove:d *$_ /t" })
+    return (@($unseal) + "Remove-Item -LiteralPath `"$Release`" -Recurse -Force") -join '; '
+}
+
 function Remove-WorkDir([string]$Path) {
     <# Never fatal: the work dir holds a disposable clone. A failure is named. #>
     if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return }
@@ -113,7 +130,13 @@ try {
     if (-not $current) { Stop-Refused "no current release at $(Join-Path $prodFull 'current'); the first release goes live by the manual Golden Path" }
     if ($current -ceq $Tag) { Stop-Refused "release $Tag is already current" }
     $candidate = Join-Path $releases $Tag
-    if (Test-Path -LiteralPath $candidate) { Stop-Refused "release already exists: $candidate" }
+    if (Test-Path -LiteralPath $candidate) {
+        if ((Get-ReleaseJunction $prodFull 'previous') -ceq $Tag) {
+            Stop-Refused "release already exists: $candidate (it is the previous release, which switch-back needs; never delete it)"
+        }
+        Stop-Refused ("release already exists: $candidate (inactive: neither current nor previous). To remove it, " +
+            "after checking nothing of it runs:`n  $(Get-RemoveCommand $candidate)")
+    }
     $outgoing = Join-Path $releases $current
     if (-not (Test-Path -LiteralPath $outgoing -PathType Container)) { Stop-Refused "the current release is missing: $outgoing" }
 

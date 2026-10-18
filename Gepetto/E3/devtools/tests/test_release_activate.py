@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import socket
 import sqlite3
@@ -54,6 +55,7 @@ from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse
     expected_venv_listing,
     git,
     materialize,
+    operator_sid,
     run_script,
     sha,
     unseal,
@@ -139,15 +141,25 @@ def source(tmp_path_factory) -> Path:
 def prepared(source, tmp_path_factory) -> Path:
     """The candidate v2.0.0, materialized once and copied into each case --
     from a clone at the tag, as prepare builds it (the source's HEAD carries
-    v2.0.1's broken Caddy pin, and the materializer reads its own lock)."""
+    v2.0.1's broken Caddy pin, and the materializer reads its own lock).
+
+    Its venv borrows this suite's site-packages, as the store releases' do:
+    leg 4 asks its state_root for production, which resolves the state root
+    through `config` (PyYAML, pydantic). A candidate prepare builds afresh
+    lacks them and can never prove production=True."""
     base = tmp_path_factory.mktemp("prepared")
     clone = base / "clone"
     git(base, "clone", "-q", "--local", "--no-hardlinks", str(source), str(clone))
     git(clone, "-c", "advice.detachedHead=false", "checkout", "-q", "--detach", "v2.0.0")
     result = materialize(clone, base / "temp", "-Tag", "v2.0.0", "-ProdRoot", str(base / "prod"))
     assert result.returncode == EXIT_OK, result.stdout + result.stderr
-    yield base / "prod" / "releases" / "v2.0.0"
-    unseal(base / "prod" / "releases" / "v2.0.0")
+    release = base / "prod" / "releases" / "v2.0.0"
+    unseal(release)
+    site = Path(sys.executable).resolve().parents[1] / "Lib" / "site-packages"
+    write(release / ".venv" / "Lib" / "site-packages" / "zz_suite_deps.pth", f"{site}\n")
+    _rewrite_manifest(release, venv_digest=digest_text(expected_venv_listing(release)))
+    yield release
+    unseal(release)
 
 
 @pytest.fixture(scope="module")
@@ -442,6 +454,47 @@ Path(os.environ["GEPETTO_FIXTURE_REPORT"]).write_text(json.dumps({"argv": sys.ar
 """
 
 
+# r1's lifecycle stub for the leg-4 cases: it records the stop apart, so
+# GEPETTO_FIXTURE_EXIT / _STDOUT model only the candidate's `start --release`
+# (the candidate's own stub, which cut-over integrity forbids changing).
+_OUTGOING_STOP = """\
+import json
+import os
+import sys
+from pathlib import Path
+
+Path(os.environ["GEPETTO_STOP_REPORT"]).write_text(json.dumps({"argv": sys.argv[1:]}), encoding="utf-8")
+"""
+
+_RECOVER = " ".join(("python -m", ".".join(("Gepetto", "persistence")), "recover --db registry"))
+# A refused restore as the start reports it: the persistence report's tail
+# joined into the campaign's PREFLIGHT_FAILED detail.
+_REFUSED_START = ("  FAILED  database preflight failed (exit 1); nothing was spawned | registry | REFUSED | "
+                  "action=restore_snapshot | a release start never restores unattended |   reason: restore "
+                  f"precedence: newest valid snapshot |   recovery: {_RECOVER}\n")
+
+
+def _run_leg4(prod: Prod, store: Path, quiet_state: Path, prepared: Path, commit_id: str, temp: Path, *,
+              start_exit: int = 0, stdout: str = "") -> tuple[subprocess.CompletedProcess, Path]:
+    """Legs 1-4 on a quiet production, confirmed; the candidate's start
+    exits `start_exit` and prints `stdout`."""
+    _quiet_production(prod, store, quiet_state)
+    candidate = prod.root / "releases" / "v2.0.0"
+    _copy_release(prepared, candidate)
+    write(prod.root / "releases" / "r1" / "Gepetto" / "EC" / "bootstrap" / "__main__.py", _OUTGOING_STOP)
+    result = _run_flow(prod, candidate, commit_id, temp, "v2.0.0\n", stop_exit=start_exit,
+                       env={"GEPETTO_STOP_REPORT": str(temp / "stop-r1.json"), "GEPETTO_FIXTURE_STDOUT": stdout})
+    return result, candidate
+
+
+def _receipt(prod: Prod) -> dict:
+    receipts = list((prod.root / "release-ops").glob("*.json"))
+    assert len(receipts) == 1, receipts
+    doc = json.loads(receipts[0].read_text(encoding="utf-8"))
+    assert receipts[0].name == f"{doc['attempt_id']}.json"
+    return doc
+
+
 def _ps_table(*processes: dict) -> str:
     """A process table as PowerShell records (the Win32_Process fields the
     flow reads); a missing CommandLine is $null, as CIM reports it."""
@@ -497,6 +550,15 @@ def _deny_read(path: Path, *, remove: bool = False) -> None:
               f"[void]$a.{method}($r); [IO.FileSystemAclExtensions]::SetAccessControl($f, $a)")
     subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command", script], check=True,
                    capture_output=True, text=True, creationflags=NO_WINDOW)
+
+
+# materialize.ps1 step 8's seal: one inheritable Deny ACE for this account.
+_SEAL = ("$d = [IO.DirectoryInfo]::new('{path}'); $a = [IO.FileSystemAclExtensions]::GetAccessControl($d); "
+         "$r = [Security.AccessControl.FileSystemAccessRule]::new("
+         "[Security.Principal.WindowsIdentity]::GetCurrent().User, "
+         "'WriteData, AppendData, WriteExtendedAttributes, WriteAttributes, Delete, DeleteSubdirectoriesAndFiles', "
+         "'ContainerInherit, ObjectInherit', 'None', 'Deny'); "
+         "$a.AddAccessRule($r); [IO.FileSystemAclExtensions]::SetAccessControl($d, $a)")
 
 
 def _bridged(prod: Prod, store: Path) -> str:
@@ -793,17 +855,25 @@ class TestActivationCycle:
 
         Real side: the pointer moves while processes launched through
         `current` are alive -- the release entry (`current\\tools\\release`)
-        and the outgoing prepare stage wait on the flow."""
+        and the outgoing prepare stage wait on the flow.
+
+        Leg 4 starts the new release (its stub answers READY) and asks its
+        identity: a candidate prepare builds here has no PyYAML/pydantic, so
+        its state root cannot resolve and production=True stays unproven --
+        DEGRADED, exit 3, never PASS."""
         pinned = _quiet_production(prod, store, quiet_state)
         before_root = default_root_state()
         old = prod.state / "registry" / "snapshots"
         for day in range(1, 11):
             write(old / f"registry.202001{day:02d}T000000Z.v13.manual.snapshot.db", "an older restore point")
         result, temp = _release(prod, "v2.0.0", source, tmp_path, answers="v2.0.0 prune\n")
-        assert result.returncode == 3, result.stdout + result.stderr  # incomplete: later legs absent
+        assert result.returncode == 3, result.stdout + result.stderr
 
         out = result.stdout
-        assert json.loads((temp / "stop.json").read_text(encoding="utf-8"))["argv"] == ["stop"]
+        candidate = prod.root / "releases" / "v2.0.0"
+        # One stub report file: the stop wrote it first, the new release's start last.
+        started = json.loads((temp / "stop.json").read_text(encoding="utf-8"))
+        assert (started["argv"], started["code_root"]) == (["start", "--release"], str(candidate.resolve()))
         assert ("    prunes     registry: registry.20200101T000000Z.v13.manual.snapshot.db "
                 "(oldest manual restore point; the snapshot retention deletes it)") in out
         assert "[confirm] type 'v2.0.0 prune' to stop production" in out
@@ -820,17 +890,19 @@ class TestActivationCycle:
             with closing(sqlite3.connect(made[0].as_uri() + "?mode=ro", uri=True)) as con:
                 assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert "[SNAPSHOTTED] tag=v2.0.0" in out
-        candidate = prod.root / "releases" / "v2.0.0"
         assert f"[cutover] {candidate / 'tools' / 'release' / 'activate.ps1'} -Tag v2.0.0 -Commit " in out
         assert "[fence] services stopped (ports " in out and f"(probes on {prod.root / 'releases' / 'r1'})" in out
-        assert ("[SWITCHED] current -> releases\\v2.0.0; previous -> releases\\r1; journal done; nothing started"
+        assert "[SWITCHED] current -> releases\\v2.0.0; previous -> releases\\r1; journal done" in out
+        assert f'[start] "{prod.root / "gepetto.cmd"}" start --release   (cwd {candidate})' in out
+        assert "    services   READY (started by start --release: READY)" in out
+        assert "[verify] NOT proven: the release does not report production=True" in out
+        assert ("[DEGRADED] releases\\v2.0.0 is current and started; the release does not report production=True"
                 in out)
-        assert "    services   STOPPED (proven stopped; not restarted by this tool)" in out
         assert "    current    releases\\v2.0.0\n    previous   releases\\r1\n" in out
-        assert f'    start      "{prod.root / "gepetto.cmd"}" start   (starts the NEW release releases\\v2.0.0)' in out
-        assert (f'    back       pwsh -NoProfile -File "{candidate / "tools" / "release" / "switch-back.ps1"}" '
-                f'-ProdRoot "{prod.root}"   (current -> releases\\r1; re-points only') in out
-        assert "current is unchanged" not in out
+        assert "start again" not in out and "current is unchanged" not in out
+        receipt = _receipt(prod)
+        assert (receipt["terminal"], receipt["phase"], receipt["start"]["verdict"]) == ("DEGRADED", "STARTED", "READY")
+        assert receipt["identity"]["proven"] is False
 
         assert prod.junctions() == ("v2.0.0", "r1")
         doc = prod.journal_doc()
@@ -842,6 +914,56 @@ class TestActivationCycle:
         assert sha(prod.root / "gepetto.cmd") == pinned
         _work_dirs_gone(result, temp)
         assert default_root_state() == before_root
+
+    def test_a_confirmed_release_starts_proves_and_passes_with_its_receipt(self, prod, store, source, prepared,
+                                                                          quiet_state, tmp_path):
+        """Legs 1-4 end to end: the new release's start through the forwarder
+        (its stub answers READY), then its own state_root on its own
+        interpreter reports production=True for v2.0.0 @ commit. PASS, exit 0;
+        the receipt beside releases\\ holds every field, each observation
+        with its source and time."""
+        commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
+        temp = tmp_path / "t"
+        result, candidate = _run_leg4(prod, store, quiet_state, prepared, commit_id, temp)
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        out = result.stdout
+        forwarder = prod.root / "gepetto.cmd"
+        assert json.loads((temp / "stop-r1.json").read_text(encoding="utf-8"))["argv"] == ["stop"]
+        started = json.loads((temp / "stop.json").read_text(encoding="utf-8"))
+        assert (started["argv"], started["code_root"]) == (["start", "--release"], str(candidate.resolve()))
+        assert out.count("[start] ") == 1
+        assert f'[start] "{forwarder}" start --release   (cwd {candidate})' in out
+        assert f"[verify] release | OK | tag=v2.0.0 | commit={commit_id} | production=True" in out
+        assert "[PASS] releases\\v2.0.0 is current, READY and production=True" in out
+        assert "    services   READY (started by start --release: READY)" in out
+        assert ("[reopen] not part of the services verdict:\n"
+                "    reopen Claude Desktop and every other MCP client of this production\n"
+                "    start the tunnel again if it ran before the window\n") in out
+        assert "start again" not in out and "WARNING" not in result.stderr
+        assert prod.junctions() == ("v2.0.0", "r1") and not prod.release_lock.exists()
+
+        receipt = _receipt(prod)
+        assert re.fullmatch(r"\d{8}T\d{6}Z-v2\.0\.0-[0-9a-f]{8}", receipt["attempt_id"])
+        assert (receipt["tag"], receipt["commit"], receipt["terminal"], receipt["phase"]) == (
+            "v2.0.0", commit_id, "PASS", "VERIFIED")
+        assert receipt["confirmed_at"] and receipt["started_at"] <= receipt["confirmed_at"]
+        assert sorted(item["db"] for item in receipt["snapshots"]) == sorted(_DB_NAMES)
+        assert {item["path"] for item in receipt["snapshots"]} == {str(path) for path in _snapshots(prod)}
+        assert (receipt["current"]["value"], receipt["previous"]["value"]) == ("releases\\v2.0.0", "releases\\r1")
+        assert receipt["current"]["source"] == f"junction {prod.root / 'current'}"
+        assert receipt["last_command"] | {"at": ""} == {
+            "command": f'"{forwarder}" start --release', "cwd": str(candidate), "exit": 0, "at": ""}
+        assert (receipt["start"]["exit"], receipt["start"]["verdict"], receipt["start"]["refused"]) == (0, "READY", [])
+        identity = receipt["identity"]
+        assert identity["proven"] is True and identity["answer"]["production"] is True
+        assert identity["source"] == f"candidate state_root on {candidate / '.venv' / 'Scripts' / 'python.exe'}"
+        assert "reopen Claude Desktop and every other MCP client of this production" in receipt["manual_actions"]
+        assert {item["what"] for item in receipt["observations"]} >= {
+            "candidate identity before the cut-over", "PL confirmation", "services after the stop",
+            "services after the cut-over"}
+        for item in [*receipt["observations"], *receipt["snapshots"], receipt["start"], identity,
+                     receipt["current"], receipt["previous"]]:
+            assert item["source"] and item["at"].endswith("Z"), item
 
     def test_an_adapter_whose_ancestor_names_a_foreign_dev_root_is_cleared(self, prod, store, source, prepared,
                                                                            quiet_state, tmp_path):
@@ -865,7 +987,7 @@ class TestActivationCycle:
              "CommandLine": f'"{base}" -m x.file_service.adapters.mcp_adapter'})
         result = _run_seamed_flow(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), tmp_path / "t",
                                   "v2.0.0\n", table)
-        assert result.returncode == 3, result.stdout + result.stderr
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr  # the leg-4 start answers READY
         assert "still running" not in result.stdout
         assert "[window] no tunnel, MCP adapter or uninspectable python of this host blocks" in result.stdout
         assert len(_snapshots(prod)) == 4
@@ -1331,27 +1453,47 @@ class TestCutoverRefusals:
         ("v7.7.7", "source", "no tag 'v7.7.7' in {source}"),
         ("v2.1.0", "source", "tag v2.1.0 ({side}) is not contained in origin/master ({tip}) as present locally"),
         ("v1.1.0", "no-origin", "the source has no origin/master (refs/remotes/origin/master)"),
-        ("v2.0.0", "exists", "release already exists: {releases}\\v2.0.0"),
+        ("v2.0.0", "exists", "release already exists: {releases}\\v2.0.0 (inactive: neither current nor previous)"),
+        ("r2", "previous", "release already exists: {releases}\\r2 (it is the previous release, which switch-back "
+                           "needs; never delete it)"),
         ("r1", "source", "release r1 is already current"),
     ], ids=["unknown-tag", "tag-outside-origin-master", "no-origin-master", "release-exists",
-            "already-current"])
+            "previous-exists", "already-current"])
     def test_prepare_refuses_before_the_build(self, prod, store, source, tmp_path, tag, case, named):
         _bridged(prod, store)
         before_root = default_root_state()
         repo = store.parent.parent / "repo" if case == "no-origin" else source  # store's repo has no origin
-        if case == "exists":
-            (prod.root / "releases" / "v2.0.0").mkdir()
+        inactive = prod.root / "releases" / "v2.0.0"
+        if case == "exists":  # sealed the way materialize step 8 seals
+            inactive.mkdir()
+            write(inactive / "release.json", "{}\n")
+            subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command", _SEAL.format(path=inactive)],
+                           check=True, capture_output=True, text=True, creationflags=NO_WINDOW)
+        pointers = ("r1", "r2") if case == "previous" else ("r1", None)
+        if case == "previous":
+            prod.link("previous", "r2")
         listing = sorted(path.name for path in (prod.root / "releases").iterdir())
         names = {"source": repo, "releases": prod.root / "releases"}
         if "{side}" in named:
             names |= {"side": git(repo, "rev-parse", f"{tag}^{{commit}}"),
                       "tip": git(repo, "rev-parse", "refs/remotes/origin/master")}
         result, temp = _release(prod, tag, repo, tmp_path)
-        _refused_untouched(prod, result, ("r1", None))
+        _refused_untouched(prod, result, pointers)
         assert f"release: refused: {named.format(**names)}" in result.stderr
         assert sorted(path.name for path in (prod.root / "releases").iterdir()) == listing
         _work_dirs_gone(result, temp)
         assert default_root_state() == before_root
+        remove = f'Remove-Item -LiteralPath "{inactive}" -Recurse -Force'
+        if case != "exists":
+            assert "Remove-Item" not in result.stderr and "icacls" not in result.stderr
+            return
+        command = f'icacls "{inactive}" /remove:d *{operator_sid()} /t; {remove}'
+        assert f"after checking nothing of it runs:\n  {command}" in result.stderr
+        with pytest.raises(PermissionError):
+            (inactive / "release.json").unlink()
+        done = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command", command],
+                              capture_output=True, text=True, creationflags=NO_WINDOW)
+        assert done.returncode == 0 and not inactive.exists(), done.stdout + done.stderr
 
     def test_a_failed_materialization_leaves_no_release_and_no_work_dir(self, prod, store, source, tmp_path):
         """v2.0.1 pins a Caddy archive that does not exist: the tag's own
@@ -1689,6 +1831,73 @@ class TestCutoverRefusals:
         assert "STOPPED" not in result.stdout
         assert f'    restart    "{prod.root / "gepetto.cmd"}" start' in result.stdout
         assert not _snapshots(prod) and not (prod.root / "release.lock").exists()
+        assert _receipt(prod)["terminal"] == "FAILED_AFTER_STOP"
+
+    # -- leg 4: the start's verdict and the identity decide; nothing is retried --
+
+    def test_a_degraded_start_is_exit_3_never_pass(self, prod, store, source, prepared, quiet_state, tmp_path):
+        commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
+        result, _ = _run_leg4(prod, store, quiet_state, prepared, commit_id, tmp_path / "t", start_exit=3)
+        assert result.returncode == 3, result.stdout + result.stderr
+        assert f"[verify] release | OK | tag=v2.0.0 | commit={commit_id} | production=True" in result.stdout
+        assert "[DEGRADED] releases\\v2.0.0 is current and started; MainHost DEGRADED_USABLE" in result.stdout
+        assert "    services   DEGRADED_USABLE (started by start --release: DEGRADED_USABLE)" in result.stdout
+        assert "[PASS]" not in result.stdout
+        receipt = _receipt(prod)
+        assert (receipt["terminal"], receipt["start"]["verdict"], receipt["identity"]["proven"]) == (
+            "DEGRADED", "DEGRADED_USABLE", True)
+
+    def test_a_refused_restore_ends_failed_after_stop_with_its_recovery_command(self, prod, store, source,
+                                                                              prepared, quiet_state, tmp_path):
+        """The start refuses a planned restore (AP-5a): FAILED_AFTER_STOP,
+        exit 1, the REFUSED line and its recover command, the pointers as they
+        are on disk and the manual options. One start, no identity probe, no
+        restart, no switch-back, and the snapshots stay as taken."""
+        commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
+        temp = tmp_path / "t"
+        result, candidate = _run_leg4(prod, store, quiet_state, prepared, commit_id, temp, start_exit=1,
+                                      stdout=_REFUSED_START)
+        assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
+        out, forwarder = result.stdout, prod.root / "gepetto.cmd"
+        assert ("release: FAILED: start --release returned exit 1 (a planned restore was refused: registry | "
+                "REFUSED | action=restore_snapshot); nothing is restarted, retried, restored or switched back"
+                in result.stderr)
+        assert ("[FAILED_AFTER_STOP] start --release of releases\\v2.0.0 failed (exit 1); current is the new "
+                "release, its services did not start") in out
+        assert "    services   START_FAILED (start --release did not succeed (START_FAILED)" in out
+        assert "    refused    registry | REFUSED | action=restore_snapshot" in out
+        assert f"    recovery   {_RECOVER}   (attended restore of that store; then start again)" in out
+        assert "    current    releases\\v2.0.0\n    previous   releases\\r1\n" in out
+        assert f'    start again  "{forwarder}" start --release   (starts the NEW release releases\\v2.0.0)' in out
+        assert (f'    back       pwsh -NoProfile -File "{candidate / "tools" / "release" / "switch-back.ps1"}" '
+                f'-ProdRoot "{prod.root}"') in out
+        assert f"    runbook    {candidate / 'tools' / 'release' / 'README.md'}" in out
+        assert out.count("[start] ") == 1 and "[verify] release | OK" not in out and "[verify] NOT" not in out
+        assert prod.junctions() == ("v2.0.0", "r1") and len(_snapshots(prod)) == 4
+        assert not prod.release_lock.exists()
+        receipt = _receipt(prod)
+        assert (receipt["terminal"], receipt["phase"], receipt["identity"]) == ("FAILED_AFTER_STOP", "STARTED", None)
+        assert receipt["start"] | {"at": ""} == {
+            "exit": 1, "verdict": "FAILED (exit 1)", "refused": ["registry | REFUSED | action=restore_snapshot"],
+            "recovery": [_RECOVER], "source": f'exit code and output of "{forwarder}" start --release', "at": ""}
+        assert _RECOVER in receipt["manual_actions"]
+        assert f'"{forwarder}" start --release' in receipt["manual_actions"]
+
+    def test_a_receipt_that_cannot_be_written_is_never_pass(self, prod, store, source, prepared, quiet_state,
+                                                            tmp_path):
+        """READY and production=True, but release-ops is a file: every write
+        fails, each is reported, and the outcome is DEGRADED."""
+        write(prod.root / "release-ops", "in the way\n")
+        commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
+        result, _ = _run_leg4(prod, store, quiet_state, prepared, commit_id, tmp_path / "t")
+        assert result.returncode == 3, result.stdout + result.stderr
+        assert f"release: WARNING: the receipt {prod.root / 'release-ops'}\\" in result.stderr
+        assert f"[verify] release | OK | tag=v2.0.0 | commit={commit_id} | production=True" in result.stdout
+        assert ("[DEGRADED] releases\\v2.0.0 is current, READY and production=True; the receipt is incomplete, "
+                "so this is not PASS") in result.stdout
+        assert "(NOT completely written, see the warnings)" in result.stdout
+        assert "[PASS]" not in result.stdout
+        assert (prod.root / "release-ops").read_text(encoding="utf-8") == "in the way\n"
 
     def test_a_pruning_snapshot_needs_the_prune_token(self, prod, store, source, prepared, quiet_state, tmp_path):
         _quiet_production(prod, store, quiet_state)
