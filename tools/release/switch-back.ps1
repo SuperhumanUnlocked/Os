@@ -11,12 +11,13 @@
         current_done   current  -> target
         done
 
-    An interrupted cut-over found in the journal is finished first, from the
-    journal alone. Refused when there is no previous release. The target must
-    pass the same preconditions as activate (manifest, rehearsal rule, full
-    verification naming the first mismatching path, instance configuration,
-    services stopped, interpreter check). Every refusal exits 2 before anything
-    is changed. Never starts a service; prints the start command.
+    Holds <ProdRoot>\release.lock for its whole run. A pending journal is
+    checked, its target verified and the journal finished behind the fence
+    first, as in activate. Refused when
+    there is no previous release. The target must pass the same preconditions
+    as activate, then the fence once more, immediately before the cut-over.
+    Every refusal exits 2 before anything is changed. Never starts a service;
+    prints the start command.
 
 .PARAMETER ProdRoot
     The production root. Defaults to D:\Gepetto_Prod.
@@ -42,21 +43,24 @@ $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'release-common.ps1')
 
+$lock = $null
 try {
     $prodFull = [System.IO.Path]::GetFullPath($ProdRoot).TrimEnd('\')
     if (-not (Test-Path -LiteralPath $prodFull -PathType Container)) { Stop-Refused "no ProdRoot at $prodFull" }
-    [void](Resume-Journal $prodFull)
+    $lock = Enter-ReleaseLock $prodFull 'switch-back' ''
+    $script:Uv = Resolve-Tool 'uv'
+    [void](Resume-Journal $prodFull $lock.Token $null -Always:$Resume)
     if ($Resume) {
         Write-Host '[resume] nothing left to finish'
         exit $EXIT_OK
     }
 
-    $script:Uv = Resolve-Tool 'uv'
     $current = Get-ReleaseJunction $prodFull 'current'
     $previous = Get-ReleaseJunction $prodFull 'previous'
     if (-not $previous) { Stop-Refused "there is no previous release to switch back to ($(Join-Path $prodFull 'previous') is absent)" }
     if ($previous -ceq $current) { Stop-Refused "previous and current are the same release ($previous)" }
     [void](Assert-CutoverPreconditions $prodFull $previous)
+    Assert-CutoverFence $prodFull (Get-OutgoingRoot $prodFull $null) $lock.Token
 
     try {
         Start-Cutover $prodFull 'switch-back' $previous $current
@@ -75,4 +79,6 @@ try {
     }
     [Console]::Error.WriteLine("switch-back: FAILED: $($_.Exception.Message)")
     exit $EXIT_FAILED
+} finally {
+    if ($lock) { Remove-Item -LiteralPath $lock.Path -Force -ErrorAction SilentlyContinue }
 }

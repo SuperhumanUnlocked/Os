@@ -3,10 +3,11 @@
 BL-162 AP-3 WO-3-C1. Two rehearsal releases are materialized once per module
 from the scratch repository of `release_fixtures.py` (two tags, two commits) and
 copied into a fresh scratch ProdRoot for every case, beside a scratch instance
-configuration whose five service ports are free ports of this host. The tools
-run from this worktree's `tools/release`, so their Python probes -- the WO-2-C
-manifest reader, the bootstrap's port and lifecycle-lock observation -- are the
-real ones, pointed at the scratch instance. `current` / `previous` are real
+configuration whose five service ports are free ports of this host and the
+four stores at their expected versions. The tools run from this worktree's
+`tools/release`; the fence's probes (the bootstrap's port and lifecycle-lock
+observation, the DbSpec listing) run on the outgoing release's copy of this
+worktree's code, pointed at the scratch instance. `current` / `previous` are real
 junctions; the crash states are built with `mklink /J` exactly as an
 interruption at that point leaves them on disk.
 
@@ -27,7 +28,8 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -47,7 +49,9 @@ from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse
     child_env,
     commit,
     default_root_state,
+    digest_text,
     entry_files,
+    expected_venv_listing,
     git,
     materialize,
     run_script,
@@ -77,17 +81,26 @@ def store(tmp_path_factory) -> Path:
     """Two rehearsal releases, r1 (v1.0.0) and r2 (v1.1.0), materialized once.
 
     Both carry the real wrappers and stub entry modules (`entry_files`), and
-    the first materialization installs the forwarder beside `releases`.
+    the first materialization installs the forwarder beside `releases`. Each
+    is the outgoing release of some case, whose code answers the fence's
+    probes: its venv borrows this suite's site-packages (pydantic, yaml,
+    psutil -- the fixture project declares no dependency), and venv_digest is
+    recomputed so the release still verifies.
     """
     base = tmp_path_factory.mktemp("activate-store")
     repo = build_repo(base, extra=_outgoing_files() | entry_files())
     write(repo / "Gepetto" / "core.py", "VALUE = 2\n")
     commit(repo, "second release", tag="v1.1.0")
     prod, temp = base / "prod", base / "temp"
+    site = Path(sys.executable).resolve().parents[1] / "Lib" / "site-packages"
     for tag, rid in ((TAG, "r1"), ("v1.1.0", "r2")):
         result = materialize(repo, temp, "-Tag", tag, "-ProdRoot", str(prod),
                              "-Rehearsal", "-ReleaseId", rid)
         assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        release = prod / "releases" / rid
+        unseal(release)
+        write(release / ".venv" / "Lib" / "site-packages" / "zz_suite_deps.pth", f"{site}\n")
+        _rewrite_manifest(release, venv_digest=digest_text(expected_venv_listing(release)))
     yield prod / "releases"
     for rid in ("r1", "r2"):
         unseal(prod / "releases" / rid)
@@ -166,15 +179,31 @@ def _free_ports(count: int) -> list[int]:
             probe.close()
 
 
-class Prod:
-    """A scratch ProdRoot: releases r1/r2, an instance, nothing activated yet."""
+def _rewrite_manifest(release: Path, **fields: str) -> None:
+    path = release / "release.json"
+    doc = json.loads(path.read_text(encoding="utf-8")) | fields
+    path.write_bytes((json.dumps(doc, indent=2) + "\n").encode("utf-8"))
 
-    def __init__(self, base: Path, store: Path) -> None:
+
+def _copy_release(source: Path, release: Path) -> None:
+    """A copy whose release.json is byte-unique (materialized_at is in no
+    digest): the writer check matches roots by manifest content, so a process
+    naming one case's ProdRoot must not count as a writer of a concurrent one."""
+    shutil.copytree(source, release)
+    _rewrite_manifest(release, materialized_at=datetime.now(timezone.utc).isoformat(timespec="microseconds"))
+
+
+class Prod:
+    """A scratch ProdRoot: releases r1/r2, an instance, the four stores at
+    their expected versions, nothing activated yet."""
+
+    def __init__(self, base: Path, store: Path, state: Path) -> None:
         self.root = base / "prod"
         self.temp = base / "temp"
         self.state = base / "state"
         for rid in ("r1", "r2"):
-            shutil.copytree(store / rid, self.root / "releases" / rid)
+            _copy_release(store / rid, self.root / "releases" / rid)
+        shutil.copytree(state, self.state)
         self.ports = dict(zip(SERVICES, _free_ports(len(SERVICES)), strict=True))
         write(self.root / "instance" / "runtime.local.json", json.dumps({
             "paths": {"data_dir": self.state.as_posix()},
@@ -188,6 +217,10 @@ class Prod:
     @property
     def lock(self) -> Path:
         return self.state / "log" / LOCK_NAME
+
+    @property
+    def release_lock(self) -> Path:
+        return self.root / "release.lock"
 
     def run(self, script: Path, *args: str) -> subprocess.CompletedProcess:
         return run_script(script, self.temp, *args, "-ProdRoot", str(self.root))
@@ -226,14 +259,53 @@ class Prod:
 
 
 @pytest.fixture
-def prod(tmp_path, store) -> Prod:
-    return Prod(tmp_path, store)
+def prod(tmp_path, store, quiet_state) -> Prod:
+    return Prod(tmp_path, store, quiet_state)
 
 
 def _refused_untouched(prod: Prod, result: subprocess.CompletedProcess, before) -> None:
     assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
     assert prod.junctions() == before
     assert not prod.journal.exists()
+
+
+def _blocked_untouched(prod: Prod, result: subprocess.CompletedProcess, pointers, journal: bytes | None) -> None:
+    """A fence refusal: exit 2, the pointers and the journal byte for byte as
+    they were, the tool's own release lock gone again."""
+    assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
+    assert prod.junctions() == pointers
+    assert (prod.journal.read_bytes() if prod.journal.exists() else None) == journal
+    assert not prod.release_lock.exists()
+
+
+@contextmanager
+def _bound_writer(prod: Prod):
+    """A live process with an MCP adapter command line naming this ProdRoot
+    -- a writer of it, and of no concurrent case's -- ended by its handle."""
+    writer = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)", "-m",
+                               "file_service.adapters.mcp_adapter", str(prod.root / "current")],
+                              creationflags=NO_WINDOW)
+    try:
+        yield writer
+    finally:
+        writer.kill()
+        writer.wait(timeout=30)
+
+
+def _held(path: Path):
+    """An idle SQLite connection: the open handle an unmanaged adapter keeps."""
+    connection = sqlite3.connect(path)
+    connection.execute("SELECT 1").fetchone()
+    return closing(connection)
+
+
+def _flow_lock(prod: Prod, token: str = "f" * 32, pid: int | None = None) -> bytes:
+    """release.lock as the release flow holds it for the activate it starts:
+    this test process stands in for the flow (activate's parent)."""
+    doc = {"pid": os.getpid() if pid is None else pid, "op": "release", "tag": "r2", "host": "here",
+           "started_at": "2026-10-18T00:00:00.000Z", "token": token}
+    write(prod.release_lock, json.dumps(doc) + "\n")
+    return prod.release_lock.read_bytes()
 
 
 def _release_identity_files() -> dict[str, bytes]:
@@ -327,14 +399,9 @@ def _outgoing_files() -> dict[str, bytes]:
 
 
 def _quiet_production(prod: Prod, store: Path, quiet_state: Path) -> str:
-    """Bridged, the four stores in place, and the outgoing r1 able to run its
-    persistence code: its venv borrows this suite's site-packages (pydantic,
-    yaml, psutil), because the fixture project declares no dependency."""
-    pinned = _bridged(prod, store)
-    shutil.copytree(quiet_state, prod.state)
-    site = Path(sys.executable).resolve().parents[1] / "Lib" / "site-packages"
-    write(prod.root / "releases" / "r1" / ".venv" / "Lib" / "site-packages" / "zz_suite_deps.pth", f"{site}\n")
-    return pinned
+    """Bridged, with the four stores in place (`Prod`) and the outgoing r1 able
+    to run its persistence code (`store`)."""
+    return _bridged(prod, store)
 
 
 def _run_flow(prod: Prod, candidate: Path, commit_id: str, temp: Path, answers: str, stop_exit: int = 0,
@@ -716,12 +783,17 @@ class TestActivationCycle:
     def test_a_confirmed_release_stops_production_and_snapshots_every_database(
         self, prod, store, source, quiet_state, tmp_path
     ):
-        """Leg 2 end to end on a quiet production: confirmation, lock, writer
-        check (the real process table), stop through the forwarder, the real
-        port/lock proof, holder check and snapshot CLI of the outgoing r1, each
-        snapshot verified. Ten older manual registry snapshots make retention
-        prune its oldest: listed under PREPARED, confirmed with `<tag> prune`,
-        then really removed."""
+        """Legs 2 and 3 end to end on a quiet production: confirmation, lock,
+        writer check (the real process table), stop through the forwarder, the
+        real port/lock proof, holder check and snapshot CLI of the outgoing r1,
+        each snapshot verified; then the sealed candidate's own activate.ps1
+        behind the fence, under the handed-over lock. Ten older manual registry
+        snapshots make retention prune its oldest: listed under PREPARED,
+        confirmed with `<tag> prune`, then really removed.
+
+        Real side: the pointer moves while processes launched through
+        `current` are alive -- the release entry (`current\\tools\\release`)
+        and the outgoing prepare stage wait on the flow."""
         pinned = _quiet_production(prod, store, quiet_state)
         before_root = default_root_state()
         old = prod.state / "registry" / "snapshots"
@@ -748,10 +820,24 @@ class TestActivationCycle:
             with closing(sqlite3.connect(made[0].as_uri() + "?mode=ro", uri=True)) as con:
                 assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert "[SNAPSHOTTED] tag=v2.0.0" in out
+        candidate = prod.root / "releases" / "v2.0.0"
+        assert f"[cutover] {candidate / 'tools' / 'release' / 'activate.ps1'} -Tag v2.0.0 -Commit " in out
+        assert "[fence] services stopped (ports " in out and f"(probes on {prod.root / 'releases' / 'r1'})" in out
+        assert ("[SWITCHED] current -> releases\\v2.0.0; previous -> releases\\r1; journal done; nothing started"
+                in out)
         assert "    services   STOPPED (proven stopped; not restarted by this tool)" in out
-        assert f'    restart    "{prod.root / "gepetto.cmd"}" start   (current is unchanged: releases\\r1)' in out
+        assert "    current    releases\\v2.0.0\n    previous   releases\\r1\n" in out
+        assert f'    start      "{prod.root / "gepetto.cmd"}" start   (starts the NEW release releases\\v2.0.0)' in out
+        assert (f'    back       pwsh -NoProfile -File "{candidate / "tools" / "release" / "switch-back.ps1"}" '
+                f'-ProdRoot "{prod.root}"   (current -> releases\\r1; re-points only') in out
+        assert "current is unchanged" not in out
 
-        assert prod.junctions() == ("r1", None) and not prod.journal.exists()
+        assert prod.junctions() == ("v2.0.0", "r1")
+        doc = prod.journal_doc()
+        assert (doc["op"], doc["target"], doc["old_current"], doc["step"]) == ("activate", "v2.0.0", "r1", "done")
+        for port in prod.ports.values():
+            with socket.socket() as probe:
+                assert probe.connect_ex(("127.0.0.1", port)) != 0, f"something listens on {port}"
         assert not (prod.root / "release.lock").exists()
         assert sha(prod.root / "gepetto.cmd") == pinned
         _work_dirs_gone(result, temp)
@@ -767,7 +853,7 @@ class TestActivationCycle:
         child appear exactly so in this host's process table."""
         _quiet_production(prod, store, quiet_state)
         candidate = prod.root / "releases" / "v2.0.0"
-        shutil.copytree(prepared, candidate)
+        _copy_release(prepared, candidate)
         dev = tmp_path / "dev checkout"
         (dev / ".git").mkdir(parents=True)
         base = "C:\\Users\\op\\AppData\\Roaming\\uv\\python\\cpython-3.14.7-windows-x86_64-none\\python.exe"
@@ -783,6 +869,21 @@ class TestActivationCycle:
         assert "still running" not in result.stdout
         assert "[window] no tunnel, MCP adapter or uninspectable python of this host blocks" in result.stdout
         assert len(_snapshots(prod)) == 4
+        assert prod.junctions() == ("v2.0.0", "r1")
+
+    def test_a_prod_root_without_stores_switches_and_reports_them_absent(self, prod):
+        """An absent store is held by nobody: the fence lets the switch pass and
+        names each one ABSENT. The tool creates none, and says the switch is
+        not readiness."""
+        shutil.rmtree(prod.state)
+        result = prod.activate("r1")
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        assert prod.junctions() == ("r1", None)
+        for name in _DB_NAMES:
+            db = prod.state / name / f"{name}.db"
+            assert (f"[fence] store {name} {db} ABSENT (not created here; a switch proves nothing about readiness)"
+                    in result.stdout), result.stdout
+        assert not prod.state.exists() or not list(prod.state.rglob("*.db")), "a cut-over never creates a store"
 
     def test_a_stale_lifecycle_lock_does_not_block(self, prod):
         gone = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"],
@@ -821,6 +922,9 @@ class TestInterruptedCutover:
         result = prod.run(ACTIVATE if tool == "activate" else SWITCH_BACK, "-Resume")
         assert result.returncode == EXIT_OK, result.stdout + result.stderr
         assert f"from step {step}" in result.stdout
+        # The target passed a new cut-over's checks first -- after-current_done
+        # included, where it is already current.
+        assert "[verify] release r2 intact" in result.stdout and "[verify] interpreter " in result.stdout
         assert prod.junctions() == ("r2", "r1")
         assert prod.journal_doc()["step"] == "done"
 
@@ -840,6 +944,146 @@ class TestInterruptedCutover:
         assert result.returncode == EXIT_OK, result.stdout + result.stderr
         assert "[resume] finishing the interrupted activate -> r1 from step intent" in result.stdout
         assert prod.junctions() == ("r2", "r1")
+
+    # -- every journal state behind the fence (pointers as (current, previous)) --
+
+    @pytest.mark.parametrize("journal,pointers", [
+        (None, ("r1", None)),
+        ({"step": "done", "target": "r1", "old_current": "r2"}, ("r1", "r2")),
+    ], ids=["none", "done"])
+    @pytest.mark.parametrize("tool", ["activate", "switch-back"])
+    def test_resume_without_a_pending_journal_runs_the_fence_and_changes_nothing(self, prod, journal, pointers, tool):
+        prod.link("current", pointers[0])
+        prod.link("previous", pointers[1])
+        if journal:
+            prod.write_journal(**journal)
+        before = prod.journal.read_bytes() if journal else None
+        result = prod.run(ACTIVATE if tool == "activate" else SWITCH_BACK, "-Resume")
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        assert f"(probes on {prod.root / 'releases' / 'r1'})" in result.stdout
+        assert "[resume] nothing left to finish" in result.stdout and "finishing" not in result.stdout
+        assert prod.junctions() == pointers
+        assert (prod.journal.read_bytes() if journal else None) == before
+        assert not prod.release_lock.exists()
+
+    # One interruption per non-terminal step: an idle connection to a store
+    # (invisible to the port proof) blocks finishing it, in both tools.
+    @pytest.mark.parametrize("step,previous,current", [_CRASH_STATES[0], _CRASH_STATES[4], _CRASH_STATES[6]])
+    @pytest.mark.parametrize("tool", ["activate", "switch-back"])
+    def test_a_held_database_blocks_the_resume_and_moves_nothing(self, prod, step, previous, current, tool):
+        prod.link("previous", previous)
+        prod.link("current", current)
+        prod.write_journal(step=step)
+        before = prod.journal.read_bytes()
+        held = prod.state / "access" / "access.db"
+        with _held(held):
+            result = prod.run(ACTIVATE if tool == "activate" else SWITCH_BACK, "-Resume")
+        _blocked_untouched(prod, result, (current, previous), before)
+        assert f"{tool}: refused: BLOCKED: not provably free: {held} HELD" in result.stderr
+        assert "[resume] finishing" not in result.stdout
+        # The probes ran on the release production last ran on, not the target.
+        held_free = prod.run(ACTIVATE if tool == "activate" else SWITCH_BACK, "-Resume")
+        assert held_free.returncode == EXIT_OK, held_free.stdout + held_free.stderr
+        assert f"(probes on {prod.root / 'releases' / 'r1'})" in held_free.stdout
+        assert prod.junctions() == ("r2", "r1") and prod.journal_doc()["step"] == "done"
+
+    @pytest.mark.parametrize("tool", ["activate", "switch-back"])
+    def test_an_altered_target_is_never_made_current_by_a_resume(self, prod, tool):
+        """Finishing a journal makes its target current: a changed file in it
+        refuses the resume like a new cut-over, naming the target, the failed
+        check and the way out; the journal and the pointers stay byte-equal."""
+        prod.link("current", "r1")
+        prod.write_journal(step="intent")
+        before = prod.journal.read_bytes()
+        (prod.root / "releases" / "r2" / "Gepetto" / "core.py").write_bytes(b"VALUE = 'altered'\n")
+        result = prod.run(ACTIVATE if tool == "activate" else SWITCH_BACK, "-Resume")
+        _blocked_untouched(prod, result, ("r1", None), before)
+        assert (f"{tool}: refused: the interrupted activate -> r2 (step intent) is not finished: release r2 failed "
+                "verification: Gepetto/core.py: sha256 does not match release.files.sha256") in result.stderr
+        assert f"{prod.journal} and the pointers are left as they are" in result.stderr
+        assert "Runbook.md, Golden Path: Release Roots (resume)" in result.stderr
+        assert "[fence]" not in result.stdout, "the target is refused before the fence"
+
+    def test_a_rehearsal_target_is_never_resumed_on_the_default_prod_root(self, prod):
+        """The rehearsal guard on the resume path. No test may run a tool against
+        the real default ProdRoot, so the shared code runs with the default
+        rebound to this scratch root (r2 is a rehearsal release)."""
+        prod.link("current", "r1")
+        prod.write_journal(step="intent")
+        before = prod.journal.read_bytes()
+        prod.temp.mkdir(exist_ok=True)
+        script = (f". '{COMMON}'; $DEFAULT_PROD_ROOT = '{prod.root}'; $script:Uv = (Get-Command uv).Source; "
+                  f"$lock = Enter-ReleaseLock '{prod.root}' 'activate' ''; "
+                  f"try {{ [void](Resume-Journal '{prod.root}' $lock.Token $null -Always); 'resumed' }} "
+                  "catch { if (Test-Refused $_) { 'refused: ' + $_.Exception.Message } else { throw } } "
+                  "finally { Remove-Item -LiteralPath $lock.Path }")
+        out = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True,
+                             text=True, check=True, env=child_env(prod.temp), creationflags=NO_WINDOW).stdout
+        assert ("refused: the interrupted activate -> r2 (step intent) is not finished: a rehearsal release is never "
+                "materialized or activated on the default ProdRoot") in out, out
+        assert prod.junctions() == ("r1", None) and prod.journal.read_bytes() == before
+        assert not prod.release_lock.exists()
+
+    @pytest.mark.parametrize("tool", ["activate", "switch-back"])
+    def test_a_listed_writer_blocks_the_resume_and_moves_nothing(self, prod, tool):
+        prod.link("current", "r1")
+        prod.write_journal(step="intent")
+        before = prod.journal.read_bytes()
+        with _bound_writer(prod) as writer:
+            result = prod.run(ACTIVATE if tool == "activate" else SWITCH_BACK, "-Resume")
+            assert writer.poll() is None, "the fence never ends a process"
+        _blocked_untouched(prod, result, ("r1", None), before)
+        assert f"{tool}: refused: BLOCKED: writers of this ProdRoot are running: " in result.stderr
+        assert f"mcp adapter python.exe pid {writer.pid}" in result.stderr
+
+    @pytest.mark.parametrize("journal,pointers,named", [
+        ({"target": "r9"}, ("r1", None), "orphaned activation journal {journal} (activate -> r9 at step intent): "
+                                         "releases\\r9 does not exist"),
+        ({"old_current": "r9"}, (None, None), "orphaned activation journal {journal} (activate -> r2 at step intent): "
+                                              "releases\\r9 does not exist"),
+        ({"step": "intent"}, ("r2", "r1"), "activation journal {journal} (activate -> r2 at step intent, old current "
+                                           "releases\\r1) does not match the pointers (current releases\\r2, previous "
+                                           "releases\\r1)"),
+        ({"step": "previous_done"}, ("r1", None), "does not match the pointers (current releases\\r1, previous absent)"),
+        ({"step": "current_done"}, ("r1", "r1"), "does not match the pointers (current releases\\r1, previous releases\\r1)"),
+    ], ids=["target-missing", "old-current-missing", "intent-current-moved", "previous-not-repointed",
+            "current-not-repointed"])
+    @pytest.mark.parametrize("args", [(ACTIVATE, "-Resume"), (ACTIVATE, "-Tag", "r2"), (SWITCH_BACK,)],
+                             ids=["activate-resume", "activate", "switch-back"])
+    def test_a_journal_that_does_not_belong_here_is_refused_and_kept(self, prod, journal, pointers, named, args):
+        """Orphaned (a release it names is gone) or contradicted by the pointers
+        (no interruption of that journal leaves them so): never finished,
+        never rewritten, nothing re-pointed."""
+        prod.link("current", pointers[0])
+        prod.link("previous", pointers[1])
+        prod.write_journal(**journal)
+        before = prod.journal.read_bytes()
+        result = prod.run(*args)
+        _blocked_untouched(prod, result, pointers, before)
+        assert named.format(journal=prod.journal) in result.stderr, result.stderr
+        assert "the journal is left as it is" in result.stderr
+
+    def test_inside_a_release_operation_another_cut_over_is_foreign(self, prod):
+        """The flow's activate (-Commit, -ReleaseLock) finishes only its own
+        cut-over: a pending journal for another target, or for its target
+        whose manifest is not Tag @ Commit, is refused and kept."""
+        commit_id = json.loads((prod.root / "releases" / "r2" / "release.json").read_text(encoding="utf-8"))["commit"]
+        lock = _flow_lock(prod)
+        for journal, pointers, commit_arg, named in (
+            ({"target": "r1", "old_current": None}, (None, None), commit_id,
+             "foreign activation journal {journal} (activate -> r1 at step intent; releases\\r1 is v1.0.0 @ "),
+            ({}, ("r1", None), "e" * 40,
+             "foreign activation journal {journal} (activate -> r2 at step intent; releases\\r2 is v1.1.0 @ "),
+        ):
+            prod.link("current", pointers[0])
+            prod.write_journal(**journal)
+            before = prod.journal.read_bytes()
+            result = prod.run(ACTIVATE, "-Tag", "r2", "-Commit", commit_arg, "-ReleaseLock", "f" * 32)
+            assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
+            assert named.format(journal=prod.journal) in result.stderr, result.stderr
+            assert "never finishes another's cut-over" in result.stderr
+            assert prod.junctions() == pointers and prod.journal.read_bytes() == before
+            assert prod.release_lock.read_bytes() == lock, "a handed-over lock belongs to the flow"
 
 
 # --------------------------------------------------------------------------- #
@@ -879,7 +1123,7 @@ class TestCutoverRefusals:
         """A missing ProdRoot -- the default on a test host -- is refused, not made.
 
         Never run against the real `D:\\Gepetto_Prod`: past its existence check
-        (activate.ps1:64) the tool resumes the journal (:65), which writes. The
+        the tool takes the release lock and may resume the journal, both writes. The
         absent default is stood in for by an absent scratch root, because the
         refusal is the same line for any path; the rehearsal-on-default rule is
         `test_a_rehearsal_is_never_activated_on_the_default_prod_root`. The real
@@ -961,6 +1205,59 @@ class TestCutoverRefusals:
         result = prod.activate("r9")
         _refused_untouched(prod, result, (None, None))
         assert "no release r9 at" in result.stderr
+
+    # -- the fence before a new cut-over (both tools: current r1, previous r2) --
+
+    @pytest.mark.parametrize("block", ["held-database", "listed-writer"])
+    @pytest.mark.parametrize("tool", ["activate", "switch-back"])
+    def test_a_held_database_or_a_listed_writer_blocks_the_cutover(self, prod, block, tool):
+        prod.link("current", "r1")
+        prod.link("previous", "r2")
+        args = (ACTIVATE, "-Tag", "r2") if tool == "activate" else (SWITCH_BACK,)
+        held = prod.state / "governance" / "governance.db"
+        with (_held(held) if block == "held-database" else _bound_writer(prod)) as holder:
+            result = prod.run(*args)
+        _blocked_untouched(prod, result, ("r1", "r2"), None)
+        assert "[verify] release r2 intact" in result.stdout, "the fence runs last, right before the cut-over"
+        if block == "held-database":
+            assert f"{tool}: refused: BLOCKED: not provably free: {held} HELD" in result.stderr
+        else:
+            assert f"mcp adapter python.exe pid {holder.pid}" in result.stderr
+            assert "this tool never ends a process" in result.stderr
+
+    @pytest.mark.parametrize("args", [(ACTIVATE, "-Tag", "r2"), (ACTIVATE, "-Resume"), (SWITCH_BACK,),
+                                      (SWITCH_BACK, "-Resume")],
+                             ids=["activate", "activate-resume", "switch-back", "switch-back-resume"])
+    def test_a_foreign_release_lock_refuses_every_tool_and_is_never_broken(self, prod, args):
+        prod.link("current", "r1")
+        prod.write_journal(step="intent")
+        journal = prod.journal.read_bytes()
+        write(prod.release_lock, '{"pid": 1, "tag": "v1.9.9", "host": "elsewhere", "started_at": "x"}\n')
+        lock = prod.release_lock.read_bytes()
+        result = prod.run(*args)
+        assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
+        assert f"refused: a release operation holds {prod.release_lock}" in result.stderr
+        assert prod.release_lock.read_bytes() == lock
+        assert prod.junctions() == ("r1", None) and prod.journal.read_bytes() == journal
+
+    @pytest.mark.parametrize("token,pid,accepted", [
+        ("f" * 32, None, True),
+        ("e" * 32, None, False),
+        ("f" * 32, 1, False),
+    ], ids=["the-flow-s-lock", "other-token", "not-the-parent"])
+    def test_a_handed_over_lock_must_be_this_operations(self, prod, token, pid, accepted):
+        """activate -ReleaseLock takes no lock of its own: the one on disk must
+        carry that token and belong to its parent (here this test process)."""
+        prod.link("current", "r1")
+        lock = _flow_lock(prod, token, pid)
+        result = prod.run(ACTIVATE, "-Tag", "r2", "-ReleaseLock", "f" * 32)
+        assert prod.release_lock.read_bytes() == lock, "never removed by the tool it was handed to"
+        if accepted:
+            assert result.returncode == EXIT_OK, result.stdout + result.stderr
+            assert prod.junctions() == ("r2", "r1")
+        else:
+            _refused_untouched(prod, result, ("r1", None))
+            assert f"activate: refused: a release operation holds {prod.release_lock}" in result.stderr
 
     # -- the release entry (BL-170 AP-1): refused before any further action ----
 
@@ -1129,7 +1426,7 @@ class TestCutoverRefusals:
                                                        tmp_path, answers):
         _quiet_production(prod, store, quiet_state)
         candidate = prod.root / "releases" / "v2.0.0"
-        shutil.copytree(prepared, candidate)
+        _copy_release(prepared, candidate)
         result = _run_flow(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), tmp_path / "t", answers)
         _refused_untouched(prod, result, ("r1", None))
         assert "[PREPARED] tag=v2.0.0" in result.stdout
@@ -1143,7 +1440,7 @@ class TestCutoverRefusals:
                                                              tmp_path):
         _quiet_production(prod, store, quiet_state)
         candidate = prod.root / "releases" / "v2.0.0"
-        shutil.copytree(prepared, candidate)
+        _copy_release(prepared, candidate)
         lock = prod.root / "release.lock"
         write(lock, '{"pid": 1, "tag": "v1.9.9", "host": "elsewhere", "started_at": "2026-10-18T00:00:00.000Z"}\n')
         before = lock.read_bytes()
@@ -1162,7 +1459,7 @@ class TestCutoverRefusals:
         still run, and nothing was stopped."""
         _quiet_production(prod, store, quiet_state)
         candidate = prod.root / "releases" / "v2.0.0"
-        shutil.copytree(prepared, candidate)
+        _copy_release(prepared, candidate)
         idle = "import time; time.sleep(300)"
         adapter_args = [sys.executable, "-c", idle, "-m", "file_service.adapters.mcp_adapter", str(prod.root / "current")]
         tunnel_args = [sys.executable, "-c", idle, "run", "--mcp.command",
@@ -1195,7 +1492,7 @@ class TestCutoverRefusals:
         and the way back is printed."""
         _quiet_production(prod, store, quiet_state)
         candidate = prod.root / "releases" / "v2.0.0"
-        shutil.copytree(prepared, candidate)
+        _copy_release(prepared, candidate)
         held = prod.state / "access" / "access.db"
         with closing(sqlite3.connect(held)) as connection:
             connection.execute("SELECT 1").fetchone()
@@ -1211,6 +1508,62 @@ class TestCutoverRefusals:
         assert prod.junctions() == ("r1", None) and not prod.journal.exists()
         assert not (prod.root / "release.lock").exists()
 
+    def test_a_missing_database_blocks_every_snapshot(self, prod, store, source, prepared, quiet_state, tmp_path):
+        """The snapshot stage needs all four stores present: an absent one is
+        BLOCKED before the first snapshot, and nothing is created in its place."""
+        _quiet_production(prod, store, quiet_state)
+        candidate = prod.root / "releases" / "v2.0.0"
+        _copy_release(prepared, candidate)
+        missing = prod.state / "assessment" / "assessment.db"
+        missing.unlink()
+        result = _run_flow(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), tmp_path / "t", "v2.0.0\n")
+        assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
+        assert f"release: FAILED: BLOCKED: not provably free: {missing} ABSENT; no snapshot was taken" in result.stderr
+        assert not _snapshots(prod) and not missing.exists()
+        assert "    services   STOPPED (proven stopped; not restarted by this tool)" in result.stdout
+        assert prod.junctions() == ("r1", None) and not prod.journal.exists()
+
+    def test_a_database_held_after_the_snapshots_blocks_the_cutover(self, prod, store, source, prepared,
+                                                                    quiet_state, tmp_path):
+        """A connection opened once the last snapshot exists -- after the
+        flow's own quiet proof -- is found by the fence of the candidate's
+        activate: no pointer moves, the snapshots stand, services stay stopped
+        and the end block names the unchanged current."""
+        _quiet_production(prod, store, quiet_state)
+        candidate = prod.root / "releases" / "v2.0.0"
+        _copy_release(prepared, candidate)
+        last = prod.state / "assessment" / "snapshots"
+        held = prod.state / "access" / "access.db"
+        done, opened = threading.Event(), []
+
+        def hold_after_the_last_snapshot():
+            deadline = time.monotonic() + 300
+            while time.monotonic() < deadline and not done.is_set():
+                if last.is_dir() and any(last.glob("assessment.*.manual.snapshot.db")):
+                    with _held(held):
+                        opened.append(True)
+                        done.wait(300)
+                    return
+                time.sleep(0.01)
+
+        watcher = threading.Thread(target=hold_after_the_last_snapshot)
+        watcher.start()
+        try:
+            result = _run_flow(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), tmp_path / "t",
+                               "v2.0.0\n")
+        finally:
+            done.set()
+            watcher.join(timeout=30)
+        assert opened, "the watcher never held the store"
+        assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
+        assert f"activate: refused: BLOCKED: not provably free: {held} HELD" in result.stderr
+        assert "release: FAILED: the candidate's activate.ps1 returned exit 2" in result.stderr
+        assert len(_snapshots(prod)) == 4
+        assert "    services   STOPPED (proven stopped; not restarted by this tool)" in result.stdout
+        assert f'    restart    "{prod.root / "gepetto.cmd"}" start   (current is unchanged: releases\\r1)' in result.stdout
+        assert prod.junctions() == ("r1", None) and not prod.journal.exists()
+        assert not (prod.root / "release.lock").exists()
+
     def test_a_file_that_cannot_be_opened_blocks_every_snapshot(self, prod, store, source, prepared, quiet_state,
                                                                 tmp_path):
         """Access denied is not "free": a Deny ReadData ACE on registry.db makes
@@ -1218,7 +1571,7 @@ class TestCutoverRefusals:
         and that is UNKNOWN, not FREE."""
         _quiet_production(prod, store, quiet_state)
         candidate = prod.root / "releases" / "v2.0.0"
-        shutil.copytree(prepared, candidate)
+        _copy_release(prepared, candidate)
         denied = prod.state / "registry" / "registry.db"
         _deny_read(denied)
         try:
@@ -1248,7 +1601,7 @@ class TestCutoverRefusals:
         once it has exited."""
         _quiet_production(prod, store, quiet_state)
         candidate = prod.root / "releases" / "v2.0.0"
-        shutil.copytree(prepared, candidate)
+        _copy_release(prepared, candidate)
         temp = tmp_path / "t"
         result = _run_seamed_flow(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), temp, answers, table)
         _refused_untouched(prod, result, ("r1", None))
@@ -1269,7 +1622,7 @@ class TestCutoverRefusals:
         production adapters' base children and the tunnel."""
         _quiet_production(prod, store, quiet_state)
         candidate = prod.root / "releases" / "v2.0.0"
-        shutil.copytree(prepared, candidate)
+        _copy_release(prepared, candidate)
         base = "C:\\Users\\op\\AppData\\Roaming\\uv\\python\\cpython-3.14.7-windows-x86_64-none\\python.exe"
         table = _ps_table(
             {"ProcessId": 4243, "ParentProcessId": 4999, "Name": "python.exe", "ExecutablePath": base,
@@ -1295,7 +1648,7 @@ class TestCutoverRefusals:
         to a foreign root and are not disturbed."""
         _quiet_production(prod, store, quiet_state)
         candidate = prod.root / "releases" / "v2.0.0"
-        shutil.copytree(prepared, candidate)
+        _copy_release(prepared, candidate)
         marker = str(prod.root / "gepetto.cmd")
         write(prod.root / "releases" / "r1" / "Gepetto" / "EC" / "bootstrap" / "__main__.py", _LATE_WRITER_STOP)
         temp = tmp_path / "t"
@@ -1317,13 +1670,13 @@ class TestCutoverRefusals:
 
     @pytest.mark.parametrize("stop_exit,listen,named", [
         (1, False, "MainHost stop returned exit 1"),
-        (0, True, "services still listen after stop: "),
+        (0, True, "after the stop: services are running: listener on port "),
     ], ids=["stop-exit-1", "port-still-bound"])
     def test_a_stop_that_is_not_proven_never_reports_stopped(self, prod, store, source, prepared, quiet_state,
                                                              tmp_path, stop_exit, listen, named):
         _quiet_production(prod, store, quiet_state)
         candidate = prod.root / "releases" / "v2.0.0"
-        shutil.copytree(prepared, candidate)
+        _copy_release(prepared, candidate)
         commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
         with socket.socket() as listener:
             if listen:
@@ -1340,7 +1693,7 @@ class TestCutoverRefusals:
     def test_a_pruning_snapshot_needs_the_prune_token(self, prod, store, source, prepared, quiet_state, tmp_path):
         _quiet_production(prod, store, quiet_state)
         candidate = prod.root / "releases" / "v2.0.0"
-        shutil.copytree(prepared, candidate)
+        _copy_release(prepared, candidate)
         old = prod.state / "registry" / "snapshots"
         for day in range(1, 11):
             write(old / f"registry.202001{day:02d}T000000Z.v13.manual.snapshot.db", "an older restore point")
@@ -1361,7 +1714,7 @@ class TestCutoverRefusals:
         the registry snapshot taken is reported."""
         _quiet_production(prod, store, quiet_state)
         candidate = prod.root / "releases" / "v2.0.0"
-        shutil.copytree(prepared, candidate)
+        _copy_release(prepared, candidate)
         registry, governance = prod.state / "registry" / "snapshots", prod.state / "governance" / "snapshots"
         for day in range(1, 10):
             write(governance / f"governance.202001{day:02d}T000000Z.v7.manual.snapshot.db", "an older restore point")

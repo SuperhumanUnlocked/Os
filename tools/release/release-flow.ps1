@@ -10,19 +10,22 @@
     Leg 2 SNAPSHOTTED: typed PL confirmation, release lock, writer check (listed,
     never killed), MainHost stop through the forwarder, port/lock proof, holder
     proof, one verified snapshot per DbSpec.
+    Leg 3 SWITCHED: the candidate's own activate.ps1 (the one junction writer,
+    behind the shared fence, holding the handed-over lock), then current =
+    candidate, previous = outgoing, journal done, services still stopped.
 
     Fail-closed: whatever cannot be proven -- a process whose command line is
     unreadable, a file that cannot be opened exclusively for any reason but a
     sharing/lock violation, a retention that moved after confirmation --
     blocks. Productive data is touched only by the OUTGOING release's code on
-    its own interpreter; the candidate reads its own manifest. No re-point,
-    start or restore happens here.
+    its own interpreter; the candidate reads its own manifest. Nothing is
+    started or restored here, and nothing switches back by itself.
 
     Every end prints the services state: NOT_RUN, ATTEMPTED (stop issued, not
-    proven) or STOPPED (exit 0 and port/lock proof), with the restart command
-    for the latter two. Exit (D7): 0 PASS · 1 workflow failure, and every end
-    once the stop was issued · 2 refused or cancelled, nothing changed ·
-    3 incomplete (leg 2 done, later legs absent).
+    proven) or STOPPED (exit 0 and port/lock proof), the pointers as they are,
+    and the commands that are true for them. Exit (D7): 0 PASS · 1 workflow
+    failure, and every end once the stop was issued · 2 refused or cancelled,
+    nothing changed · 3 incomplete (leg 3 done, the start leg absent).
 
     Dot-sourced (`. release-flow.ps1 <args>`) it only defines its functions;
     `Invoke-ReleaseFlow` then runs it. The test seam for process tables CIM
@@ -45,26 +48,7 @@ $ErrorActionPreference = 'Stop'
 $EXIT_INCOMPLETE = 3
 $PIN_NAME = 'gepetto.cmd.sha256'
 $PIN_LINE = '\A(?<sha>[0-9a-f]{64})  gepetto\.cmd\n\z'
-$LOCK_NAME = 'release.lock'
 $WRITER_CHECKS = 3
-$SIDECARS = @('-wal', '-shm', '-journal')
-# Real command lines: start_tunnel.cmd runs `tunnel-client.exe run --mcp.command
-# "command=<ProdRoot>/tools/OpenAITunnelclient/start_chatgpt_mcp.cmd"`; MCP
-# clients run `<ProdRoot>\gepetto.cmd mcp`, which ends in gepetto-mcp.cmd and
-# `python -m ...file_service.adapters.mcp_adapter` on <ProdRoot>\current\.venv.
-$TUNNEL_PATTERN = 'tunnel-client|start_chatgpt_mcp'
-$ADAPTER_PATTERN = 'adapters\.mcp_adapter|gepetto-mcp|gepetto\.cmd"?\s+"?mcp\b'
-# A uv venv's python.exe launches the base interpreter, so the image path says
-# nothing about a process's role: only a readable command line can clear it,
-# and the base interpreter's command line need not name any root at all.
-$WRITER_IMAGE = '^(python\w*|tunnel-client)\.exe$'
-$TUNNEL_IMAGE = '^tunnel-client\.exe$'
-# A Gepetto root as a path names it: <root>\.venv\, <root>\Gepetto\bin\,
-# <root>\tools\OpenAITunnelclient\, <root>\gepetto[-mcp].cmd (slashes folded).
-$ROOT_PATTERN = '(?i)(?<![A-Za-z0-9])(?<root>[A-Za-z]:\\(?:[^"\\:*?<>|\r\n]+\\)*?)(?:\.venv\\|Gepetto\\bin\\|tools\\OpenAITunnelclient\\|gepetto(?:-mcp)?\.cmd\b)'
-$ANCESTRY_DEPTH = 32
-# Win32 codes in an IOException's HResult (0x8007xxxx): sharing / lock violation.
-$HELD_CODES = @(32, 33)
 
 # The verdict `release-identity` prints, from the same state_root functions,
 # without the CLI module's config imports (a candidate reads one file).
@@ -82,23 +66,6 @@ if ident is None:
     raise SystemExit(0)
 print(json.dumps({"tag": ident.tag, "commit": ident.commit, "rehearsal": ident.rehearsal,
                   "root": str(ident.root), "production": state_root.is_production_root()}))
-'@
-
-# Outgoing code: the DbSpec paths and what the next `snapshot` will prune
-# (snapshot._prune keeps the newest `keep` per stem+tag; the CLI tags manual).
-$STORES_SNIPPET = @'
-import json, sys
-sys.path.insert(0, sys.argv[1])
-from pathlib import Path
-from Gepetto.persistence import db_registry, snapshot
-out = {}
-for name in db_registry.DEFAULT_DB_REGISTRY:
-    db = Path(db_registry.DEFAULT_DB_REGISTRY[name].db_path)
-    manual = sorted((db.parent / "snapshots").glob(f"{db.stem}.*.manual{snapshot._SNAPSHOT_SUFFIX}"))
-    keep = snapshot._DEFAULT_KEEP
-    out[name] = {"db": str(db), "manual": len(manual), "keep": keep,
-                 "prune": [f.name for f in manual[: max(0, len(manual) + 1 - keep)]]}
-print(json.dumps(out))
 '@
 
 # `python -m <persistence> snapshot --db <name>` under -I: the outgoing root,
@@ -150,203 +117,12 @@ function Read-Answer([string]$Prompt) {
     return $line
 }
 
-function Enter-ReleaseLock([string]$ProdRootFull) {
-    <# CreateNew is the exclusion. A lock left by a crash is never broken here:
-       only the PL can tell it from a running operation. #>
-    $path = Join-Path $ProdRootFull $LOCK_NAME
-    $doc = [ordered]@{ pid = $PID; tag = $Tag; host = [Environment]::MachineName; started_at = (Get-UtcStamp) }
-    try {
-        $stream = [System.IO.File]::Open($path, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::Read)
-    } catch [System.IO.IOException] {
-        $holder = try { [System.IO.File]::ReadAllText($path, $script:UTF8).Trim() } catch { '(unreadable)' }
-        Stop-Refused ("a release operation holds $path ($holder). If no release operation is running " +
-            "(check that pid), delete that file by hand and start again; it is never removed automatically")
-    }
-    try {
-        $bytes = $script:UTF8.GetBytes((($doc | ConvertTo-Json -Compress) + "`n"))
-        $stream.Write($bytes, 0, $bytes.Length)
-        $stream.Flush($true)
-    } finally {
-        $stream.Dispose()
-    }
-    return $path
-}
-
-function Get-OwnManifests([string]$ProdRootFull) {
-    <# sha256 of every release.json under this ProdRoot: a root found in a
-       command line is this ProdRoot's by content, whatever path spelling
-       (junction, short name) reached it. #>
-    $set = [System.Collections.Generic.HashSet[string]]::new()
-    foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $ProdRootFull 'releases') -Directory -ErrorAction SilentlyContinue)) {
-        $manifest = Join-Path $file.FullName $MANIFEST_NAME
-        if (Test-Path -LiteralPath $manifest -PathType Leaf) { [void]$set.Add((Get-Sha256Hex $manifest)) }
-    }
-    return , $set
-}
-
-function Get-RootVerdict([string]$Root, $Context) {
-    <# 'this' (this ProdRoot, or a path to its content), 'other' (provably a
-       different Gepetto root: a git checkout -- production roots never carry
-       .git -- or a release / ProdRoot none of whose manifests is ours), or
-       'unknown'. #>
-    $full = [System.IO.Path]::GetFullPath($Root).TrimEnd('\')
-    $prod = $Context.ProdRoot
-    if ($full -ieq $prod -or $full.StartsWith("$prod\", [System.StringComparison]::OrdinalIgnoreCase)) { return 'this' }
-    if (-not (Test-Path -LiteralPath $full -PathType Container)) { return 'unknown' }
-    $manifests = @(foreach ($candidate in @((Join-Path $full $MANIFEST_NAME), (Join-Path $full "current\$MANIFEST_NAME"))) {
-        if (Test-Path -LiteralPath $candidate -PathType Leaf) { $candidate }
-    }) + @(Get-ChildItem -Path (Join-Path $full "releases\*\$MANIFEST_NAME") -File -ErrorAction SilentlyContinue | ForEach-Object FullName)
-    foreach ($manifest in $manifests) {
-        if ($Context.OwnManifests.Contains((Get-Sha256Hex $manifest))) { return 'this' }
-    }
-    if ($manifests.Count -gt 0 -or (Test-Path -LiteralPath (Join-Path $full '.git'))) { return 'other' }
-    return 'unknown'
-}
-
-function Test-ForeignRoot($Process, $Context) {
-    <# Whether the process, or failing that its nearest ancestor that names
-       any root, names only provably different roots. The nearest naming
-       process decides; an unreadable command line, a missing parent or a
-       "parent" younger than its child (a reused pid) ends the walk unproven. #>
-    $node = $Process
-    $seen = [System.Collections.Generic.HashSet[uint32]]::new()
-    for ($depth = 0; $depth -lt $ANCESTRY_DEPTH -and $null -ne $node; $depth++) {
-        if (-not $seen.Add([uint32]$node.ProcessId)) { return $false }
-        if ([string]::IsNullOrWhiteSpace([string]$node.CommandLine)) { return $false }
-        $text = "$($node.ExecutablePath) $($node.CommandLine)".Replace('/', '\')
-        $roots = @([regex]::Matches($text, $ROOT_PATTERN) | ForEach-Object { $_.Groups['root'].Value })
-        if ($roots.Count -gt 0) {
-            return @($roots | Where-Object { (Get-RootVerdict $_ $Context) -ne 'other' }).Count -eq 0
-        }
-        $parent = $Context.ById[[uint32]$node.ParentProcessId]
-        if ($null -eq $parent -or $null -eq $parent.CreationDate -or $null -eq $node.CreationDate -or
-            $parent.CreationDate -gt $node.CreationDate) { return $false }
-        $node = $parent
-    }
-    return $false
-}
-
-function Get-WriterVerdict($Process, $Context) {
-    <# One process record -> 'tunnel', 'mcp adapter', 'unknown' or $null.
-       Bound = its path or command line names this ProdRoot (either slash; the
-       trailing separator keeps sibling roots out). Unbound, an adapter
-       command line or any tunnel-client is still a writer unless
-       Test-ForeignRoot proves it belongs elsewhere. A python/tunnel-client
-       whose command line is unreadable cannot be cleared at all. #>
-    $line = [string]$Process.CommandLine
-    if ([string]::IsNullOrWhiteSpace($line)) {
-        if ([string]$Process.Name -match $WRITER_IMAGE) { return 'unknown' }
-        return $null
-    }
-    $text = "$($Process.ExecutablePath) $line"
-    $prod = $Context.ProdRoot
-    $needles = @("$prod\", "$($prod.Replace('\', '/'))/")
-    $bound = @($needles | Where-Object { $text.IndexOf($_, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count -gt 0
-    $tunnel = $text -match $TUNNEL_PATTERN -or [string]$Process.Name -match $TUNNEL_IMAGE
-    $adapter = $text -match $ADAPTER_PATTERN
-    if (-not ($tunnel -or $adapter)) { return $null }
-    if (-not $bound -and (Test-ForeignRoot $Process $Context)) { return $null }
-    if ($tunnel) { return 'tunnel' }
-    return 'mcp adapter'
-}
-
-function Test-ProcessGone([uint32]$Id) {
-    <# A process that has terminated holds no file handles, even while another
-       process still holds its object -- and the process table lists such a
-       process with an unreadable command line (measured: the release tools'
-       own short-lived python probes). Anything that cannot be asked stays. #>
-    try {
-        $process = [System.Diagnostics.Process]::GetProcessById([int]$Id)
-    } catch [System.ArgumentException] {
-        return $true
-    }
-    try { return $process.HasExited } catch { return $false } finally { $process.Dispose() }
-}
-
-function Get-RunningWriters([string]$ProdRootFull) {
-    try {
-        $table = @(Get-CimInstance Win32_Process -ErrorAction Stop)
-    } catch {
-        Stop-Refused "BLOCKED: the process table cannot be read ($($_.Exception.Message))"
-    }
-    if ($table.Count -eq 0) { Stop-Refused 'BLOCKED: the process table came back empty' }
-    $byId = @{}
-    foreach ($process in $table) { $byId[[uint32]$process.ProcessId] = $process }
-    $own = [System.Collections.Generic.HashSet[uint32]]::new()
-    $id = [uint32]$PID
-    while ($byId.ContainsKey($id) -and $own.Add($id)) { $id = [uint32]$byId[$id].ParentProcessId }
-    $context = @{ ProdRoot = $ProdRootFull; ById = $byId; OwnManifests = (Get-OwnManifests $ProdRootFull) }
-    $found = @(foreach ($process in $table) {
-        if ($own.Contains([uint32]$process.ProcessId)) { continue }
-        $kind = Get-WriterVerdict $process $context
-        if ($kind) {
-            [pscustomobject]@{ Kind = $kind; Pid = $process.ProcessId; Name = $process.Name; CommandLine = $process.CommandLine }
-        }
-    })
-    if (@($found | Where-Object Kind -eq 'unknown').Count -gt 0) {
-        Start-Sleep -Milliseconds 300   # lets an exiting process finish; a live one stays
-        $found = @($found | Where-Object { $_.Kind -ne 'unknown' -or -not (Test-ProcessGone $_.Pid) })
-    }
-    return $found
-}
-
-function Get-FileHold([string]$Path) {
-    <# FREE (exclusive open succeeded), HELD (sharing/lock violation), ABSENT
-       (not found) or UNKNOWN:<reason>. Opens no SQLite connection, so it
-       cannot fold a WAL; the handle is closed at once. #>
-    try {
-        $stream = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
-        $stream.Dispose()
-        return 'FREE'
-    } catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] {
-        return 'ABSENT'
-    } catch [System.IO.IOException] {
-        if (($_.Exception.HResult -band 0xFFFF) -in $HELD_CODES) { return 'HELD' }
-        return "UNKNOWN:$($_.Exception.Message)"
-    } catch {
-        return "UNKNOWN:$($_.Exception.Message)"
-    }
-}
-
-function Get-HolderProblems($Stores) {
-    <# Every DbSpec file must be FREE, every sidecar FREE or ABSENT. #>
-    $problems = foreach ($name in $Stores.Keys) {
-        $db = $Stores[$name].db
-        foreach ($suffix in @('') + $SIDECARS) {
-            $path = "$db$suffix"
-            $hold = Get-FileHold $path
-            if ($hold -eq 'FREE' -or ($hold -eq 'ABSENT' -and $suffix)) { continue }
-            "$path $hold"
-        }
-    }
-    return @($problems)
-}
-
 function Format-Prune($Stores) {
     return @(foreach ($name in $Stores.Keys) { foreach ($file in $Stores[$name].prune) { "${name}: $file" } })
 }
 
 function Invoke-OutgoingPython([string]$Snippet, [string[]]$Arguments) {
-    <# The outgoing release's code on its own interpreter, -I with the release
-       root first on sys.path and the root as cwd; GEPETTO_ROOT removed so only
-       the instance dir places configuration. Returns @{Code; Lines}. #>
-    $python = Join-Path $script:OutgoingFull '.venv\Scripts\python.exe'
-    if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw "the outgoing release has no interpreter: $python" }
-    $saved = @{ GEPETTO_INSTANCE_DIR = $env:GEPETTO_INSTANCE_DIR; GEPETTO_ROOT = $env:GEPETTO_ROOT }
-    $env:GEPETTO_INSTANCE_DIR = $script:InstanceDir
-    Remove-Item -LiteralPath Env:GEPETTO_ROOT -ErrorAction SilentlyContinue
-    Push-Location -LiteralPath $script:OutgoingFull
-    try {
-        $lines = @(& $python -I -B -c $Snippet $script:OutgoingFull @Arguments)
-        $code = $LASTEXITCODE
-    } finally {
-        Pop-Location
-        foreach ($name in $saved.Keys) {
-            if ($null -eq $saved[$name]) { Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue }
-            else { Set-Item -LiteralPath "Env:$name" -Value $saved[$name] }
-        }
-    }
-    return @{ Code = $code; Lines = $lines }
+    return Invoke-RootPython $script:OutgoingFull $script:InstanceDir $Snippet $Arguments
 }
 
 function Read-OutgoingJson([string]$What, [string]$Snippet, [string[]]$Arguments) {
@@ -365,8 +141,32 @@ function Write-StateBlock {
     }
     Write-Host "    services   $state ($what)"
     foreach ($line in $script:Taken) { Write-Host "    snapshot   $line" }
-    if ($state -ne 'NOT_RUN') {
-        Write-Host "    restart    `"$(Join-Path $script:ProdFull 'gepetto.cmd')`" start   (current is unchanged: releases\$($script:CurrentId))"
+    if ($state -eq 'NOT_RUN') { return }
+    # Read from disk, not from what this run meant to do: the end block must
+    # stay true when the cut-over refused, failed half-way or never ran.
+    $start = "`"$(Join-Path $script:ProdFull 'gepetto.cmd')`" start"
+    try {
+        $current = Get-ReleaseJunction $script:ProdFull 'current'
+        $previous = Get-ReleaseJunction $script:ProdFull 'previous'
+        $journal = Read-Journal $script:ProdFull
+    } catch {
+        Write-Host "    pointers   unreadable ($($_.Exception.Message)); start nothing before they are checked"
+        return
+    }
+    if ($current -ceq $script:CurrentId -and ($null -eq $journal -or $journal.step -ceq 'done')) {
+        Write-Host "    restart    $start   (current is unchanged: releases\$($script:CurrentId))"
+        return
+    }
+    Write-Host "    current    $(Format-Pointer $current)"
+    Write-Host "    previous   $(Format-Pointer $previous)"
+    $tools = Join-Path $script:CandidateFull 'tools\release'
+    $root = "-ProdRoot `"$($script:ProdFull)`""
+    if ($current -ceq $Tag -and $previous -ceq $script:CurrentId -and $null -ne $journal -and $journal.step -ceq 'done') {
+        Write-Host "    start      $start   (starts the NEW release releases\$Tag)"
+        Write-Host "    back       pwsh -NoProfile -File `"$(Join-Path $tools 'switch-back.ps1')`" $root   (current -> releases\$($script:CurrentId); re-points only, the stores stay as they are)"
+    } else {
+        Write-Host "    journal    $(if ($journal) { "$($journal.op) -> $($journal.target) at step $($journal.step)" } else { '(none)' })"
+        Write-Host "    resume     pwsh -NoProfile -File `"$(Join-Path $tools 'activate.ps1')`" -Resume $root   (finishes the recorded cut-over; start nothing before it)"
     }
 }
 
@@ -379,6 +179,7 @@ function Invoke-ReleaseFlow {
         # == leg 1: PREPARED =========================================================
         $script:ProdFull = Assert-Absolute 'ProdRoot' $ProdRoot
         $candidateFull = Assert-Absolute 'candidate' $Candidate
+        $script:CandidateFull = $candidateFull
         $script:OutgoingFull = Assert-Absolute 'outgoing release' $Outgoing
         $script:InstanceDir = Join-Path $script:ProdFull 'instance'
         if ($Tag -notmatch $SAFE_NAME) { Stop-Refused "release tag '$Tag' is not a safe release name ($SAFE_NAME)" }
@@ -427,8 +228,8 @@ function Invoke-ReleaseFlow {
             Write-StateBlock
             exit $EXIT_REFUSED
         }
-        $lock = Enter-ReleaseLock $script:ProdFull
-        Write-Host "[window] release lock $lock"
+        $lock = Enter-ReleaseLock $script:ProdFull 'release' $Tag
+        Write-Host "[window] release lock $($lock.Path)"
         Write-Host '[window] close Claude Desktop and every other MCP client of this production now'
 
         for ($check = 1; ; $check++) {
@@ -466,9 +267,8 @@ function Invoke-ReleaseFlow {
         }
         if ($stopCode -ne 0) { throw "MainHost stop returned exit $stopCode" }
         $services = Read-OutgoingJson 'the port/lock proof' $SERVICES_SNIPPET @()
-        if ($services.ContainsKey('error')) { throw "cannot prove the services stopped: $($services.error)" }
-        if ($services.busy.Count -gt 0) { throw "services still listen after stop: $(($services.busy.Keys | Sort-Object) -join ', ')" }
-        if ($services.lock -ne 'absent' -and -not $services.stale_ok) { throw "a lifecycle lock is held ($($services.lock)): $($services.lock_path)" }
+        $problem = Get-ServicesProblem $services
+        if ($problem) { throw "after the stop: $problem" }
         $script:StopState = 'STOPPED'
         Write-Host "[stop] services stopped (ports $($services.ports -join ', '); lock $($services.lock))"
 
@@ -508,7 +308,35 @@ function Invoke-ReleaseFlow {
             Write-Host "[snapshot] $($script:Taken[-1])"
         }
 
-        Write-Host "[SNAPSHOTTED] tag=$Tag commit=$Commit; the cut-over and start legs are not part of this flow yet"
+        Write-Host "[SNAPSHOTTED] tag=$Tag commit=$Commit"
+
+        # == leg 3: the cut-over ===================================================
+        # The candidate's own activate is the only junction writer; it runs the
+        # shared fence under the lock this flow hands it, by absolute path and
+        # with the candidate as cwd (the pointer it moves is under `current`).
+        $activate = Join-Path $candidateFull 'tools\release\activate.ps1'
+        Write-Host "[cutover] $activate -Tag $Tag -Commit $Commit"
+        $pwsh = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+        Push-Location -LiteralPath $candidateFull
+        try {
+            & $pwsh -NoProfile -NonInteractive -File $activate -Tag $Tag -Commit $Commit -ProdRoot $script:ProdFull -ReleaseLock $lock.Token
+            $activated = $LASTEXITCODE
+        } finally {
+            Pop-Location
+        }
+        if ($activated -ne $EXIT_OK) { throw "the candidate's activate.ps1 returned exit $activated" }
+        $current = Get-ReleaseJunction $script:ProdFull 'current'
+        $previous = Get-ReleaseJunction $script:ProdFull 'previous'
+        $journal = Read-Journal $script:ProdFull
+        $recorded = if ($journal) { "$($journal.op) -> $($journal.target) (old current $($journal.old_current)) at step $($journal.step)" } else { 'none' }
+        if ($current -cne $Tag -or $previous -cne $script:CurrentId -or $null -eq $journal -or $journal.op -cne 'activate' -or
+                $journal.target -cne $Tag -or $journal.old_current -cne $script:CurrentId -or $journal.step -cne 'done') {
+            throw "the cut-over is not proven: current $(Format-Pointer $current), previous $(Format-Pointer $previous), journal $recorded"
+        }
+        $services = Read-OutgoingJson 'the port/lock proof after the cut-over' $SERVICES_SNIPPET @()
+        $problem = Get-ServicesProblem $services
+        if ($problem) { throw "after the cut-over: $problem" }
+        Write-Host "[SWITCHED] current -> releases\$Tag; previous -> releases\$($script:CurrentId); journal done; nothing started; the start leg is not part of this flow yet"
         Write-StateBlock
         exit $EXIT_INCOMPLETE
     } catch {
@@ -521,7 +349,7 @@ function Invoke-ReleaseFlow {
         if ($script:ProdFull) { Write-StateBlock }
         exit $(if ($afterStop -or -not (Test-Refused $_)) { $EXIT_FAILED } else { $EXIT_REFUSED })
     } finally {
-        if ($lock) { Remove-Item -LiteralPath $lock -Force -ErrorAction SilentlyContinue }
+        if ($lock) { Remove-Item -LiteralPath $lock.Path -Force -ErrorAction SilentlyContinue }
     }
 }
 

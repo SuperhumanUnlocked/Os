@@ -11,18 +11,18 @@ Paths (cutover, abort, emergency restart): `D:\Gepetto_PM\Core\Runbook.md`.
 | `materialize.ps1` | tag → `<ProdRoot>\releases\<id>\`: export, venv, bytecode, Caddy, inventory, manifest, seal, forwarder |
 | `activate.ps1` | journaled cut-over `current` → `releases\<id>` (`previous` → the old current) |
 | `switch-back.ps1` | journaled cut-over back to `previous` (current ↔ previous) |
-| `release-common.ps1` | shared verification, journal and junction code (dot-sourced) |
+| `release-common.ps1` | shared verification, release fence, journal and junction code (dot-sourced) |
 | `release-entry.ps1` | host entry of `<ProdRoot>\gepetto.cmd release <tag> --source <worktree>` (BL-170): binds ProdRoot and source, hands over to the next stage |
 | `release-prepare.ps1` | the outgoing release's prepare stage: tag → approved commit → clone → the tag's own `materialize.ps1` → the candidate's flow |
-| `release-flow.ps1` | the candidate's flow, run from `releases\<tag>` by absolute path: PREPARED (manifest, pin, `production=False`), then SNAPSHOTTED (confirmation, lock, writers, stop, holder proof, snapshots) |
+| `release-flow.ps1` | the candidate's flow, run from `releases\<tag>` by absolute path: PREPARED (manifest, pin, `production=False`), SNAPSHOTTED (confirmation, lock, writers, stop, holder proof, snapshots), SWITCHED (the candidate's `activate.ps1`) |
 | `gepetto.cmd` | forwarder template, installed as `<ProdRoot>\gepetto.cmd` |
 | `caddy.lock` | the Caddy every release carries: `{version, url, zip_sha256, exe_sha256}` |
 
 All three need PowerShell 7.4+ and run without elevation. `materialize.ps1` runs
 from a dev checkout (it needs git, uv and `%SystemRoot%\System32\tar.exe`) and
 refuses while `tools/release` has uncommitted changes. `activate.ps1` and
-`switch-back.ps1` call Python only by subprocess on the interpreter of their own
-root (`<root>\.venv`); every release carries them under
+`switch-back.ps1` call Python only by subprocess: the manifest reader on their own
+root's interpreter (`<root>\.venv`), the fence's probes on the outgoing release's; every release carries them under
 `releases\<id>\tools\release\`, so they also run from a release, independent of
 any worktree.
 
@@ -35,6 +35,7 @@ D:\Gepetto_Prod\
   previous -> releases\<old>    junction (last known-good; absent until the first cut-over after v1.0.0)
   instance\          runtime.local.json, client_topology.local.json, gepetto.cmd.sha256 (operator pin; never in a release)
   activation.json    cut-over journal
+  release.lock       held while a release tool or the release flow runs (never broken automatically)
   gepetto.cmd        forwarder (stable address for shortcut and MCP clients)
   tools\cache\       verified Caddy archive (caddy-<version>.zip)
   tools\OpenAITunnelclient\   machine-local tunnel drop (no script creates or restores it)
@@ -148,25 +149,51 @@ pwsh -NoProfile -File tools\release\switch-back.ps1 [-ProdRoot D:\Gepetto_Prod]
 pwsh -NoProfile -File tools\release\activate.ps1 -Resume [-ProdRoot D:\Gepetto_Prod]
 ```
 
-Preconditions, checked before anything changes (refusal = exit 2):
-`releases\<id>\release.json` is manifest v1; not a rehearsal on the default
-ProdRoot; full verification (canonical list = `tree_digest`, every listed file
-matches, no unlisted file, `venv_digest`, `caddy.exe`) naming the first
-mismatching path; `instance\runtime.local.json` present; services stopped (no
-listener on any port the instance configures, no live lifecycle lock); the
-step-6b interpreter check; not already current. `switch-back` refuses when
-there is no `previous`.
+Each run holds `<ProdRoot>\release.lock` (created exclusively; an existing one is refused and never
+broken). `activate -ReleaseLock <token> -Commit <sha>` is the release flow's call: it uses the flow's
+lock (token and parent pid must match), checks the target manifest is `-Tag @ -Commit`, and refuses
+any pending journal that is not that cut-over.
+
+Preconditions of the target (refusal = exit 2, nothing changed): `releases\<id>\release.json` is
+manifest v1; not a rehearsal on the default ProdRoot; full verification (canonical list =
+`tree_digest`, every listed file matches, no unlisted file, `venv_digest`, `caddy.exe`) naming the
+first mismatching path; the step-6b interpreter check; not already current. `switch-back` refuses
+when there is no `previous`.
+
+**Fence** — immediately before every journal resume (and on every `-Resume`) and again
+immediately before every new cut-over; any failure = exit 2, no junction and no journal changed:
+
+| Check | Refused when |
+|---|---|
+| release lock | missing, or not this operation's |
+| instance | `instance\runtime.local.json` missing |
+| services | a listener on any port the instance configures, or a live / unverifiable lifecycle lock |
+| writers | any MCP adapter, tunnel or uninspectable python of this ProdRoot (the flow's writer rules below); one check, no prompt; never ended |
+| stores | any DbSpec file or sidecar HELD or UNKNOWN (the flow's holder probe below); an absent store is held by nobody and is printed `ABSENT` — the tools never create or restore one, and a switch says nothing about instance readiness (the flow's snapshot stage still needs all four present) |
+
+The probes run on the release production last ran on (a pending journal's `old_current`, else
+`current`; the tool's own root only on a first cut-over), never on the target.
 
 **Journal** `<ProdRoot>\activation.json` =
-`{op, target, old_current, step, started_at, updated_at}`, op `activate` |
-`switch-back`, steps `intent → previous_done → current_done → done`. Every
-write is atomic (temp file beside it, flushed, renamed over it). Re-pointing is
-remove + create, so finishing twice is finishing once. **Every tool start**
-first finishes a journal whose step is not `done`, from the journal alone —
-never from the junctions on disk — then does its own work (an `activate` of the
-release just finished then refuses "already current", exit 2). An unparsable
-journal stops every tool with a message naming the file; nothing is
-re-pointed. Exit 1 = a re-point failed; the journal keeps the step.
+`{op, target, old_current, step, started_at, updated_at}` (closed: sealed releases read it with
+their own tools), op `activate` | `switch-back`, steps `intent → previous_done → current_done →
+done`. Every write is atomic (temp file beside it, flushed, renamed over it). Re-pointing is remove +
+create, so finishing twice is finishing once. Nothing ever switches back by itself.
+
+| Journal at tool start | Result |
+|---|---|
+| none / `done` | fence (on `-Resume`), then the tool's own work; pointers and journal unchanged by the resume |
+| `intent` / `previous_done` / `current_done` | finished behind the fence from the journal alone, then the tool's own work (an `activate` of the release just finished then refuses "already current") — only if the pointers are a state that interruption leaves (`intent` current = old current; `previous_done` previous = old current, current old / absent / target; `current_done` both re-pointed) **and** its target passes the preconditions above (manifest, rehearsal rule, full verification, interpreter; "already current" is not one of them). A failing target refuses naming the check; journal and pointers stay byte-equal; way out: Runbook, Golden Path: Release Roots |
+| unparsable | refused naming the file, never rewritten |
+| orphaned (a release it names is missing), pointers that contradict it, or — inside a release operation — another cut-over or a target that is not `-Tag @ -Commit` | refused, kept as it is |
+
+Exit 1 = a re-point failed; the journal keeps the step.
+
+Measured (BL-170 AP-4, scratch junction, 2026-10-18): re-pointing `current` succeeds while a
+process launched through it and one with its cwd inside it are alive. The launched image keeps
+running from the old release, but the process table reports its path as `current\…`, which now
+resolves to the new one; the cwd process still opens relative paths in the old release while
+`getcwd()` and its realpath name the new one. Stop every production process first.
 
 Measured (AP-4 rehearsal): activate and switch-back ≈ 2.6 s each, resume 0.4 s.
 
@@ -232,6 +259,7 @@ its own interpreter (`-I`, its root first on `sys.path`, `GEPETTO_INSTANCE_DIR=<
 | stop | `"<ProdRoot>\gepetto.cmd" stop` with the outgoing root as cwd (the wrapper's `python -m` puts the cwd ahead of `PYTHONPATH`), then the bootstrap's port/lock proof on the outgoing code | non-zero exit or proof failed → 1, state ATTEMPTED |
 | quiet | after STOPPED, immediately before the first snapshot: the writer listing once more (no prompt, no retry), then every DbSpec file and its `-wal`/`-shm`/`-journal` opened exclusively (no SQLite connection, no WAL fold): FREE / HELD (sharing or lock violation) / ABSENT (sidecars only) / UNKNOWN (any other error, e.g. access denied) | any writer, or anything but FREE/ABSENT → BLOCKED (1), no snapshot taken |
 | snapshot | before **each** one the prune lists are re-read and must equal the confirmed ones; then `persistence snapshot --db <name>`, `PRAGMA integrity_check` (read-only) + sha256 of the file it names | a moved prune list or a failure → 1, no further snapshot or deletion |
+| cut-over | the candidate's own `releases\<tag>\tools\release\activate.ps1 -Tag -Commit -ReleaseLock` by absolute path, the candidate as cwd: the fence (above), then the journaled re-point; then the flow proves current = candidate, previous = outgoing, journal `activate → <tag>` `done`, and the port/lock proof once more | activate refused or failed, or any of it unproven → 1; the end block shows the pointers as they are |
 
 Retention: `snapshot` keeps the newest 10 `manual` snapshots per DB; when 10 exist the next one
 **deletes the oldest manual restore point**. `auto`, `pre_migration` and `pre_restore` snapshots are never
@@ -239,10 +267,18 @@ pruned by it.
 
 Every end prints the services state — `NOT_RUN` (nothing stopped), `ATTEMPTED` (stop issued, not proven:
 services may still run) or `STOPPED` (exit 0 and port/lock proof) — the snapshots taken and, for the
-latter two, the restart command (`"<ProdRoot>\gepetto.cmd" start`, current unchanged); nothing restarts
-automatically. The cut-over and start legs are not part of the flow yet. Exit codes (D7): 0 PASS · 1 workflow
-failure, and every end once the stop was issued · 2 refused or cancelled, nothing changed · 3 incomplete
-(snapshots taken, later legs absent, services stopped).
+latter two, the commands true for the pointers read from disk at that moment; nothing starts, restarts
+or switches back automatically:
+
+| Pointers at the end | Printed |
+|---|---|
+| current unchanged | `restart  "<ProdRoot>\gepetto.cmd" start` (the outgoing release) |
+| switched (current = candidate, previous = outgoing, journal done) | `current`, `previous`; `start  "<ProdRoot>\gepetto.cmd" start` (starts the **new** release); `back  pwsh -NoProfile -File "<ProdRoot>\releases\<tag>\tools\release\switch-back.ps1" -ProdRoot "<ProdRoot>"` (re-points only) |
+| anything else | `current`, `previous`, the journal step and `resume  … activate.ps1 -Resume -ProdRoot …` |
+
+The start leg is not part of the flow yet. Exit codes (D7): 0 PASS · 1 workflow failure, and every end
+once the stop was issued · 2 refused or cancelled, nothing changed · 3 incomplete (switched, services
+stopped, the start leg absent).
 
 **Operator pin** `<ProdRoot>\instance\gepetto.cmd.sha256`: written only by the PL, one ASCII line
 `<sha256 of <ProdRoot>\gepetto.cmd, 64 lowercase hex>  gepetto.cmd` and a LF. It is independent of
