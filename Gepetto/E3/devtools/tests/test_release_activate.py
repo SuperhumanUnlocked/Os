@@ -30,6 +30,7 @@ import pytest
 
 from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse fixture
     DEFAULT_PROD_ROOT,
+    EXIT_FAILED,
     EXIT_OK,
     EXIT_REFUSED,
     NO_WINDOW,
@@ -45,6 +46,7 @@ from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse
     git,
     materialize,
     run_script,
+    sha,
     unseal,
     unseal_scratch_releases,
     write,
@@ -84,6 +86,35 @@ def store(tmp_path_factory) -> Path:
     yield prod / "releases"
     for rid in ("r1", "r2"):
         unseal(prod / "releases" / rid)
+
+
+@pytest.fixture(scope="module")
+def source(tmp_path_factory) -> Path:
+    """The source worktree of `release <tag> --source` (BL-170 AP-2).
+
+    Tags: v1.0.0 (build_repo), v2.0.0 approved, v2.0.1 approved but pinning a
+    Caddy archive that does not exist (its materialization fails at step 6),
+    v2.1.0 on a side branch outside origin/master. origin/master is a local
+    ref at v2.0.1 -- nothing is ever fetched. The candidate carries the real
+    `persistence` package, so its own state_root answers the flow. The
+    worktree is left dirty: neither change may reach a release.
+    """
+    base = tmp_path_factory.mktemp("prepare-source")
+    repo = build_repo(base, extra=entry_files() | _release_identity_files())
+    write(repo / "Gepetto" / "core.py", "VALUE = 3\n")
+    commit(repo, "approved", tag="v2.0.0")
+    lock_path = repo / "tools" / "release" / "caddy.lock"
+    lock = json.loads(lock_path.read_text(encoding="utf-8")) | {"zip_sha256": "0" * 64}
+    write(lock_path, json.dumps(lock, indent=2) + "\n")
+    commit(repo, "a Caddy pin no archive matches", tag="v2.0.1")
+    git(repo, "update-ref", "refs/remotes/origin/master", "HEAD")
+    git(repo, "switch", "-q", "-c", "side")
+    write(repo / "Gepetto" / "core.py", "VALUE = 4\n")
+    commit(repo, "not approved", tag="v2.1.0")
+    git(repo, "switch", "-q", "master")
+    write(repo / "Gepetto" / "core.py", "VALUE = 'dirty'\n")
+    write(repo / "untracked.txt", "never released\n")
+    return repo
 
 
 def _free_ports(count: int) -> list[int]:
@@ -226,13 +257,40 @@ def _source_worktree(path: Path, *, git_dir: bool = True, materializer: bool = T
     return path
 
 
-def _forward(prod: Prod, line: str, cwd: Path, **env: str) -> subprocess.CompletedProcess:
+def _forward(prod: Prod, line: str, cwd: Path, *, timeout: int = 120, **env: str) -> subprocess.CompletedProcess:
     """`<ProdRoot>\\gepetto.cmd <line>` exactly as typed (see the dispatch cases)."""
     child = {key: value for key, value in os.environ.items()
              if key not in ("PYTHONDONTWRITEBYTECODE", "GEPETTO_INSTANCE_DIR", "PYTHONPATH")}
     return subprocess.run(f'cmd.exe /d /s /c ""{prod.root / "gepetto.cmd"}" {line}"',
                           cwd=cwd, env=child | env, capture_output=True, text=True,
-                          creationflags=NO_WINDOW, timeout=120)
+                          creationflags=NO_WINDOW, timeout=timeout)
+
+
+def _bridged(prod: Prod, store: Path) -> str:
+    """The state after the one-time bridge: `current` -> r1 (which ships the
+    entry and the prepare stage), the forwarder installed and pinned."""
+    prod.link("current", "r1")
+    shutil.copyfile(store.parent / "gepetto.cmd", prod.root / "gepetto.cmd")
+    digest = sha(prod.root / "gepetto.cmd")
+    write(prod.root / "instance" / "gepetto.cmd.sha256", f"{digest}  gepetto.cmd\n")
+    return digest
+
+
+def _release(prod: Prod, tag: str, source: Path, tmp_path: Path) -> tuple[subprocess.CompletedProcess, Path]:
+    """`release <tag> --source <source>` through the forwarder, offline, with
+    a TEMP of its own so the prepare work dirs can be counted."""
+    temp = tmp_path / "release-temp"
+    temp.mkdir(exist_ok=True)
+    result = _forward(prod, f'release {tag} --source "{source}"', tmp_path, timeout=600,
+                      UV_OFFLINE="1", TEMP=str(temp), TMP=str(temp))
+    return result, temp
+
+
+def _work_dirs_gone(result: subprocess.CompletedProcess, temp: Path) -> None:
+    assert not list(temp.glob("gepetto-release-prepare-*")), "a prepare work dir was left behind"
+    for line in result.stdout.splitlines():
+        if line.startswith("[prepare] work dir removed: "):
+            assert not os.path.lexists(line.split(": ", 1)[1])
 
 
 # --------------------------------------------------------------------------- #
@@ -437,6 +495,48 @@ class TestActivationCycle:
         assert result.stdout == ""
         seen = json.loads(report.read_text(encoding="utf-8"))
         assert (seen["entry"], seen["argv"]) == ("bootstrap", argv)
+
+    def test_release_prepares_an_approved_tag_and_the_candidate_reports_prepared(
+        self, prod, store, source, tmp_path
+    ):
+        """BL-170 AP-2, end to end in real processes: forwarder -> entry ->
+        prepare (the outgoing r1's) -> the clone's materializer -> the sealed
+        candidate's release-flow, run by its absolute releases\\<tag> path.
+        Nothing is stopped or re-pointed; the source is never touched."""
+        pinned = _bridged(prod, store)
+        before_root = default_root_state()
+        source_state = [git(source, *args) for args in (("rev-parse", "HEAD"), ("status", "--porcelain"),
+                                                         ("for-each-ref",))]
+        commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
+        tip = git(source, "rev-parse", "refs/remotes/origin/master")
+        result, temp = _release(prod, "v2.0.0", source, tmp_path)
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+
+        candidate = prod.root / "releases" / "v2.0.0"
+        out = result.stdout
+        assert f"[prepare] origin/master {tip} (local ref, not fetched; ref updated" in out
+        assert f"[prepare] hand-over to {candidate / 'tools' / 'release' / 'release-flow.ps1'}" in out
+        assert f"[flow] {candidate / 'tools' / 'release' / 'release-flow.ps1'}" in out
+        assert f"[flow] forwarder matches its pin ({pinned})" in out
+        assert f"| tag=v2.0.0 | commit={commit_id} | rehearsal=False | root={candidate} | production=False" in out
+        assert f"[PREPARED] tag=v2.0.0 commit={commit_id}" in out
+        assert f"    candidate  {candidate}" in out
+        assert f"    current    releases\\r1 (outgoing {prod.root / 'releases' / 'r1'})" in out
+        assert "    previous   (none)" in out
+
+        manifest = json.loads((candidate / "release.json").read_text(encoding="utf-8"))
+        assert (manifest["tag"], manifest["commit"], manifest["rehearsal"]) == ("v2.0.0", commit_id, False)
+        assert (candidate / "Gepetto" / "core.py").read_text(encoding="utf-8") == "VALUE = 3\n"
+        assert not (candidate / "untracked.txt").exists()
+        with pytest.raises(PermissionError):  # sealed by the materializer
+            (candidate / "late.txt").write_text("x", encoding="utf-8")
+
+        assert prod.junctions() == ("r1", None) and not prod.journal.exists()
+        assert sha(prod.root / "gepetto.cmd") == pinned, "the forwarder is never replaced"
+        _work_dirs_gone(result, temp)
+        assert [git(source, *args) for args in (("rev-parse", "HEAD"), ("status", "--porcelain"),
+                                                ("for-each-ref",))] == source_state
+        assert default_root_state() == before_root
 
     def test_a_stale_lifecycle_lock_does_not_block(self, prod):
         gone = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"],
@@ -662,6 +762,7 @@ class TestCutoverRefusals:
     def test_a_release_without_its_next_stage_does_nothing(self, prod, store, tmp_path):
         prod.link("current", "r1")
         shutil.copyfile(store.parent / "gepetto.cmd", prod.root / "gepetto.cmd")
+        (prod.root / "releases" / "r1" / "tools" / "release" / "release-prepare.ps1").unlink()  # an older release
         src = _source_worktree(tmp_path / "src")
         result = _forward(prod, f'release v9.9.9 --source "{src}"', tmp_path)
         _refused_untouched(prod, result, ("r1", None))
@@ -681,8 +782,98 @@ class TestCutoverRefusals:
         assert result.stdout == ""
         assert "gepetto: the current release carries no release entry" in result.stderr
 
-    def test_the_entry_refuses_a_call_that_did_not_come_through_the_forwarder(self, prod, tmp_path):
+    # -- the prepare stage (BL-170 AP-2): refused before the clone exists -------
+
+    @pytest.mark.parametrize("tag,case,named", [
+        ("v7.7.7", "source", "no tag 'v7.7.7' in {source}"),
+        ("v2.1.0", "source", "tag v2.1.0 ({side}) is not contained in origin/master ({tip}) as present locally"),
+        ("v1.1.0", "no-origin", "the source has no origin/master (refs/remotes/origin/master)"),
+        ("v2.0.0", "exists", "release already exists: {releases}\\v2.0.0"),
+        ("r1", "source", "release r1 is already current"),
+    ], ids=["unknown-tag", "tag-outside-origin-master", "no-origin-master", "release-exists",
+            "already-current"])
+    def test_prepare_refuses_before_the_build(self, prod, store, source, tmp_path, tag, case, named):
+        _bridged(prod, store)
+        before_root = default_root_state()
+        repo = store.parent.parent / "repo" if case == "no-origin" else source  # store's repo has no origin
+        if case == "exists":
+            (prod.root / "releases" / "v2.0.0").mkdir()
+        listing = sorted(path.name for path in (prod.root / "releases").iterdir())
+        names = {"source": repo, "releases": prod.root / "releases"}
+        if "{side}" in named:
+            names |= {"side": git(repo, "rev-parse", f"{tag}^{{commit}}"),
+                      "tip": git(repo, "rev-parse", "refs/remotes/origin/master")}
+        result, temp = _release(prod, tag, repo, tmp_path)
+        _refused_untouched(prod, result, ("r1", None))
+        assert f"release: refused: {named.format(**names)}" in result.stderr
+        assert sorted(path.name for path in (prod.root / "releases").iterdir()) == listing
+        _work_dirs_gone(result, temp)
+        assert default_root_state() == before_root
+
+    def test_a_failed_materialization_leaves_no_release_and_no_work_dir(self, prod, store, source, tmp_path):
+        """v2.0.1 pins a Caddy archive that does not exist: the tag's own
+        materializer fails at step 6 and removes its partial release; prepare
+        reports the failure and removes its clone."""
+        _bridged(prod, store)
+        before_root = default_root_state()
+        result, temp = _release(prod, "v2.0.1", source, tmp_path)
+        assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
+        assert "release: FAILED: the materializer failed (exit 1); it removed its partial release itself" in result.stderr
+        assert "[prepare] work dir removed: " in result.stdout
+        assert not (prod.root / "releases" / "v2.0.1").exists()
+        assert prod.junctions() == ("r1", None) and not prod.journal.exists()
+        _work_dirs_gone(result, temp)
+        assert default_root_state() == before_root
+
+    def test_the_candidate_flow_checks_every_binding_and_the_pin(self, prod, store, source, tmp_path):
+        """Prepare without a pin: the candidate is made, its flow refuses, and it
+        stays materialized and inactive. The same sealed flow, then called
+        directly, refuses each wrong binding and accepts the right one."""
+        pinned = _bridged(prod, store)
+        pin = prod.root / "instance" / "gepetto.cmd.sha256"
+        pin.unlink()
+        result, temp = _release(prod, "v2.0.0", source, tmp_path)
+        _refused_untouched(prod, result, ("r1", None))
+        assert f"release: refused: no forwarder pin at {pin}" in result.stderr
+        candidate = prod.root / "releases" / "v2.0.0"
+        assert (candidate / "release.json").is_file(), "prepare never deletes a release"
+        _work_dirs_gone(result, temp)
+
+        flow = candidate / "tools" / "release" / "release-flow.ps1"
+        commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
+        good = {"-Tag": "v2.0.0", "-Commit": commit_id, "-ProdRoot": str(prod.root),
+                "-Candidate": str(candidate), "-Outgoing": str(prod.root / "releases" / "r1")}
+
+        def run(script: Path = flow, **override: str) -> subprocess.CompletedProcess:
+            args = [item for pair in (good | override).items() for item in pair]
+            return run_script(script, temp, *args)
+
+        for text, named in ((f"{'0' * 64}  gepetto.cmd\n", "does not match its pin"),
+                            (f"{pinned}\n", "is not one line '<sha256>  gepetto.cmd'"),
+                            (f"{pinned}  gepetto.cmd\r\n", "is not one line '<sha256>  gepetto.cmd'")):
+            write(pin, text)
+            refused = run()
+            assert refused.returncode == EXIT_REFUSED and named in refused.stderr, refused.stdout + refused.stderr
+        write(pin, f"{pinned}  gepetto.cmd\n")
+        for override, named in (
+            ({"-Commit": "f" * 40}, f"the candidate manifest names v2.0.0 @ {commit_id}, expected v2.0.0 @ {'f' * 40}"),
+            ({"-Candidate": str(prod.root / "current")}, f"is not {candidate}"),
+            ({"-Outgoing": "releases\\r1"}, "outgoing release 'releases\\r1' is not an absolute path"),
+        ):
+            refused = run(**override)
+            assert refused.returncode == EXIT_REFUSED and named in refused.stderr, refused.stdout + refused.stderr
+        elsewhere = run(TOOLS / "release-flow.ps1")
+        assert elsewhere.returncode == EXIT_REFUSED
+        assert "release-flow runs only from the candidate by its absolute path" in elsewhere.stderr
+
+        accepted = run()
+        assert accepted.returncode == EXIT_OK, accepted.stdout + accepted.stderr
+        assert f"[PREPARED] tag=v2.0.0 commit={commit_id}" in accepted.stdout
+        assert prod.junctions() == ("r1", None) and not prod.journal.exists()
+
+    def test_the_entry_refuses_a_line_without_the_prod_root_pair(self, prod, tmp_path):
+        """Shape only: the pair binds the ProdRoot, it does not prove the caller."""
         src = _source_worktree(tmp_path / "src")
         result = run_script(TOOLS / "release-entry.ps1", prod.temp, "v9.9.9", "--source", str(src))
         _refused_untouched(prod, result, (None, None))
-        assert "release: refused: the release entry runs only through <ProdRoot>\\gepetto.cmd" in result.stderr
+        assert "release: refused: the release entry expects '-ProdRoot <ProdRoot>' first" in result.stderr

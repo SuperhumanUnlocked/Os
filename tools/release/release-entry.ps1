@@ -5,10 +5,13 @@
     explicit source worktree, then hands both to the next stage.
 
 .DESCRIPTION
-    Reached only through the forwarder, which runs THIS file from the active
-    release (`<ProdRoot>\current\tools\release\`) and passes its own location
-    as the first two arguments: `-ProdRoot <ProdRoot>`. Everything after them
-    is the operator's line as typed.
+    The forwarder runs THIS file from the active release
+    (`<ProdRoot>\current\tools\release\`) and passes its own location as the
+    first two arguments: `-ProdRoot <ProdRoot>`. Everything after them is the
+    operator's line as typed. The pair is checked for its shape only: it is
+    how the ProdRoot is bound, not proof of who called. Authority is the PL
+    at the console and, before any change, the forwarder pin the candidate
+    checks (release-flow.ps1).
 
     Deliberately no param block: PowerShell would bind `-ProdRoot`, `-Tag` or
     `-Source` from anywhere on the operator's line, so a typed argument could
@@ -22,9 +25,9 @@
     is a git worktree root carrying tools\release\materialize.ps1, and never
     lies inside the ProdRoot (a release root is no source).
 
-    Every refusal comes before any further action (exit 2). In this AP the
-    only action after the checks is the hand-off to the next stage,
-    `release-prepare.ps1` beside this file, called in-process as
+    Every refusal comes before any further action (exit 2). The only action
+    after the checks is the hand-off to the next stage, `release-prepare.ps1`
+    beside this file, called in-process as
         & release-prepare.ps1 -Tag <tag> -Source <worktree> -ProdRoot <ProdRoot>
     whose `exit` code becomes this tool's. A release that carries no such
     stage refuses: the entry itself never materializes, stops a service or
@@ -42,10 +45,11 @@ $USAGE = 'usage: <ProdRoot>\gepetto.cmd release <tag> --source <source worktree>
 $NEXT_STAGE = 'release-prepare.ps1'
 
 function Read-EntryLine([object[]]$Arguments) {
-    <# The forwarder's pair, then the operator's tag and --source, each once. #>
+    <# The forwarder's pair (shape only), then the operator's tag and --source,
+       each once. #>
     $line = @($Arguments | ForEach-Object { [string]$_ })
     if ($line.Count -lt 2 -or $line[0] -cne '-ProdRoot' -or -not $line[1]) {
-        Stop-Refused "the release entry runs only through <ProdRoot>\gepetto.cmd (it passes -ProdRoot first); $USAGE"
+        Stop-Refused "the release entry expects '-ProdRoot <ProdRoot>' first, as <ProdRoot>\gepetto.cmd passes it; $USAGE"
     }
     $parsed = @{ ProdRoot = $line[1]; Tag = $null; Source = $null }
     for ($i = 2; $i -lt $line.Count; $i++) {

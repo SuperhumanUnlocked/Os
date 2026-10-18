@@ -13,6 +13,8 @@ Paths (cutover, abort, emergency restart): `D:\Gepetto_PM\Core\Runbook.md`.
 | `switch-back.ps1` | journaled cut-over back to `previous` (current ↔ previous) |
 | `release-common.ps1` | shared verification, journal and junction code (dot-sourced) |
 | `release-entry.ps1` | host entry of `<ProdRoot>\gepetto.cmd release <tag> --source <worktree>` (BL-170): binds ProdRoot and source, hands over to the next stage |
+| `release-prepare.ps1` | the outgoing release's prepare stage: tag → approved commit → clone → the tag's own `materialize.ps1` → the candidate's flow |
+| `release-flow.ps1` | the candidate's flow, run from `releases\<tag>` by absolute path: manifest, forwarder pin, `production=False`, PREPARED |
 | `gepetto.cmd` | forwarder template, installed as `<ProdRoot>\gepetto.cmd` |
 | `caddy.lock` | the Caddy every release carries: `{version, url, zip_sha256, exe_sha256}` |
 
@@ -182,23 +184,49 @@ The forwarder routes a leading `release` / `"release"` (any case) to
 with `-ProdRoot <the forwarder's own directory>` first and the rest of the line as typed; every other
 line keeps its route (`mcp`, lifecycle verbs, `release` as a later argument). The entry reads its
 arguments itself — a typed `-ProdRoot` is refused, never bound — and takes nothing from the current
-directory or the environment. pwsh swallows a literal `--%` before any script runs; no accepted
+directory or the environment. The leading `-ProdRoot` pair is checked for its **shape only**: it binds
+the ProdRoot, it does not prove who called. Authority is the PL at the console and, before any change,
+the forwarder pin the candidate checks. pwsh swallows a literal `--%` before any script runs; no accepted
 argument is spelled that way.
 
 Refused before any further action (exit 2, `release: refused: …` on stderr, nothing on stdout): no
 tag, a tag that is not a safe release name, a second tag, no `--source` or no path after it, a second
 `--source`, any other argument, a relative or missing source, a source without `.git` or without
-`tools\release\materialize.ps1`, a source inside the ProdRoot, and a call that did not come through
-the forwarder. The forwarder itself refuses (exit 2, stderr) when the active release ships no entry —
-true of every release up to `v1.0.1`. After the checks the entry hands over, in-process, to
-`release-prepare.ps1` beside it (`-Tag -Source -ProdRoot`, the stage's exit code is the entry's);
-until a release ships that stage (BL-170 AP-2) the entry refuses "carries no release flow yet". The
-entry itself never materializes, stops a service or moves a junction.
+`tools\release\materialize.ps1`, a source inside the ProdRoot, and a line that does not start with
+the `-ProdRoot <ProdRoot>` pair. The forwarder itself refuses (exit 2, stderr) when the active release
+ships no entry — true of every release up to `v1.0.1`. After the checks the entry hands over,
+in-process, to `release-prepare.ps1` beside it (`-Tag -Source -ProdRoot`, the stage's exit code is the
+entry's); a release without that stage refuses "carries no release flow yet". The entry itself never
+materializes, stops a service or moves a junction.
+
+**Prepare** (`release-prepare.ps1`, the outgoing release's):
+
+| Step | Does | Refusal (exit 2) / failure (exit 1) |
+|---|---|---|
+| 1 | `current` and its absolute `releases\<id>` path (the outgoing release) | no `current`; `current` is already `<tag>`; `releases\<tag>` exists |
+| 2 | `refs/tags/<tag>` → one commit in the source; prints the **local** `origin/master` tip and when that ref was last updated (reflog; commit date without one) — nothing is fetched | no such tag; no `origin/master`; the commit is not contained in it |
+| 3 | `git clone --local --no-hardlinks --no-checkout` of the source into `%TEMP%\gepetto-release-prepare-<guid>\source`, detached at the commit (never inside the source or `releases\`); a dirty source worktree does not matter | clone not at the commit (1) |
+| 4 | the clone's own `tools\release\materialize.ps1 -Tag <tag> -ProdRoot <ProdRoot>` (the tag's materializer, unchanged, never `-ForceForwarder`); the clone's HEAD is checked before and after | materializer refusal → 2, failure → 1 (it removes its own partial release) |
+| 5 | the work dir is removed on every path and the removal checked; a failed removal is a stderr warning, never fatal | — |
+| 6 | `pwsh -File <ProdRoot>\releases\<tag>\tools\release\release-flow.ps1` with `-Tag -Commit -ProdRoot -Candidate -Outgoing`, all absolute; its exit code is the operation's | the candidate ships no flow → 2 (it stays materialized, inactive) |
+
+Prepare never deletes a release: a candidate whose flow refuses stays in `releases\` (inactive;
+removing it is the documented unseal + delete).
+
+**Flow, leg 1 — PREPARED** (`release-flow.ps1`, the candidate's own): it runs from `-Candidate`, which
+must be `<ProdRoot>\releases\<tag>`; the candidate manifest names `-Tag`/`-Commit`; the installed
+`<ProdRoot>\gepetto.cmd` hashes to the pin; the candidate's own `state_root` on its own interpreter
+reports `release | OK | … | production=False` (the predicates `release-identity` prints, without the
+CLI's imports; one file read, no store opened). It then prints `[PREPARED]` with tag, commit, candidate,
+current (and the outgoing path) and previous, and exits 0. The later legs (writer stop, snapshots,
+re-point, start) are not part of the flow yet: nothing is stopped, snapshotted, re-pointed or started.
+Exit codes (D7): 0 PREPARED · 1 workflow failure · 2 refusal.
 
 **Operator pin** `<ProdRoot>\instance\gepetto.cmd.sha256`: written only by the PL, one ASCII line
 `<sha256 of <ProdRoot>\gepetto.cmd, 64 lowercase hex>  gepetto.cmd` and a LF. It is independent of
 every release; the sealed candidate compares it with the installed forwarder before any stop or
-re-point (BL-170 AP-2). It detects drift, not a same-user change of both files.
+re-point (`release-flow.ps1`; missing, malformed or different is a refusal). It detects drift, not a
+same-user change of both files.
 
 ### One-time forwarder bridge (PL)
 
