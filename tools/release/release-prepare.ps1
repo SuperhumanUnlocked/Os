@@ -29,8 +29,8 @@
          outgoing paths; its exit code is this stage's
 
     A failed materialization is cleaned up by the materializer itself; this
-    stage never deletes a release. Exit codes (D7): 0 PREPARED (the flow's),
-    1 workflow failure, 2 refusal.
+    stage never deletes a release. Exit codes (D7): 1 workflow failure,
+    2 refusal; once handed over, the flow's.
 #>
 
 param(

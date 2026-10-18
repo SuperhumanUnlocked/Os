@@ -14,7 +14,7 @@ Paths (cutover, abort, emergency restart): `D:\Gepetto_PM\Core\Runbook.md`.
 | `release-common.ps1` | shared verification, journal and junction code (dot-sourced) |
 | `release-entry.ps1` | host entry of `<ProdRoot>\gepetto.cmd release <tag> --source <worktree>` (BL-170): binds ProdRoot and source, hands over to the next stage |
 | `release-prepare.ps1` | the outgoing release's prepare stage: tag → approved commit → clone → the tag's own `materialize.ps1` → the candidate's flow |
-| `release-flow.ps1` | the candidate's flow, run from `releases\<tag>` by absolute path: manifest, forwarder pin, `production=False`, PREPARED |
+| `release-flow.ps1` | the candidate's flow, run from `releases\<tag>` by absolute path: PREPARED (manifest, pin, `production=False`), then SNAPSHOTTED (confirmation, lock, writers, stop, holder proof, snapshots) |
 | `gepetto.cmd` | forwarder template, installed as `<ProdRoot>\gepetto.cmd` |
 | `caddy.lock` | the Caddy every release carries: `{version, url, zip_sha256, exe_sha256}` |
 
@@ -218,9 +218,31 @@ must be `<ProdRoot>\releases\<tag>`; the candidate manifest names `-Tag`/`-Commi
 `<ProdRoot>\gepetto.cmd` hashes to the pin; the candidate's own `state_root` on its own interpreter
 reports `release | OK | … | production=False` (the predicates `release-identity` prints, without the
 CLI's imports; one file read, no store opened). It then prints `[PREPARED]` with tag, commit, candidate,
-current (and the outgoing path) and previous, and exits 0. The later legs (writer stop, snapshots,
-re-point, start) are not part of the flow yet: nothing is stopped, snapshotted, re-pointed or started.
-Exit codes (D7): 0 PREPARED · 1 workflow failure · 2 refusal.
+current (and the outgoing path) and previous. It also refuses when `current` no longer names the
+outgoing release prepare resolved.
+
+**Flow, leg 2 — SNAPSHOTTED.** Productive data is touched only by the **outgoing** release's code on
+its own interpreter (`-I`, its root first on `sys.path`, `GEPETTO_INSTANCE_DIR=<ProdRoot>\instance`).
+
+| Step | Does | Ends with |
+|---|---|---|
+| confirm | PREPARED lists every restore point retention will delete (`prunes`); the PL types the tag, or exactly `<tag> prune` when that list is not empty | anything else or end of input → CANCELLED (2), nothing changed |
+| lock | `<ProdRoot>\release.lock` created exclusively (`{pid, tag, host, started_at}`), removed on every end | an existing lock → refusal (2) naming its holder; never broken automatically, the PL deletes it after checking |
+| writers | process table: every MCP adapter (`adapters.mcp_adapter`, `gepetto-mcp`, `gepetto.cmd mcp`) and tunnel (`tunnel-client.exe`, `start_chatgpt_mcp`) process is a writer — bound (its path or command line names this ProdRoot) or not — unless it, or its nearest ancestor that names any root (`<root>\.venv\`, `\Gepetto\bin\`, `\tools\OpenAITunnelclient\`, `\gepetto[-mcp].cmd`), names only provably **different** roots: a git checkout, or a release / ProdRoot none of whose `release.json` is this ProdRoot's (content compared, so a path alias still counts as this root). An unreadable command line, a missing parent or a reused pid ends the walk unproven. **Any** `python*.exe` / `tunnel-client.exe` with an unreadable command line is `unknown` unless it has exited. Listed, **never ended** — a tunnel line shows `taskkill /PID <pid> /T /F` for the PL to run; Enter re-checks, 3 checks | `abort`/end of input → CANCELLED (2); still listed after 3, or the process table unreadable → BLOCKED (2) |
+| stop | `"<ProdRoot>\gepetto.cmd" stop` with the outgoing root as cwd (the wrapper's `python -m` puts the cwd ahead of `PYTHONPATH`), then the bootstrap's port/lock proof on the outgoing code | non-zero exit or proof failed → 1, state ATTEMPTED |
+| quiet | after STOPPED, immediately before the first snapshot: the writer listing once more (no prompt, no retry), then every DbSpec file and its `-wal`/`-shm`/`-journal` opened exclusively (no SQLite connection, no WAL fold): FREE / HELD (sharing or lock violation) / ABSENT (sidecars only) / UNKNOWN (any other error, e.g. access denied) | any writer, or anything but FREE/ABSENT → BLOCKED (1), no snapshot taken |
+| snapshot | before **each** one the prune lists are re-read and must equal the confirmed ones; then `persistence snapshot --db <name>`, `PRAGMA integrity_check` (read-only) + sha256 of the file it names | a moved prune list or a failure → 1, no further snapshot or deletion |
+
+Retention: `snapshot` keeps the newest 10 `manual` snapshots per DB; when 10 exist the next one
+**deletes the oldest manual restore point**. `auto`, `pre_migration` and `pre_restore` snapshots are never
+pruned by it.
+
+Every end prints the services state — `NOT_RUN` (nothing stopped), `ATTEMPTED` (stop issued, not proven:
+services may still run) or `STOPPED` (exit 0 and port/lock proof) — the snapshots taken and, for the
+latter two, the restart command (`"<ProdRoot>\gepetto.cmd" start`, current unchanged); nothing restarts
+automatically. The cut-over and start legs are not part of the flow yet. Exit codes (D7): 0 PASS · 1 workflow
+failure, and every end once the stop was issued · 2 refused or cancelled, nothing changed · 3 incomplete
+(snapshots taken, later legs absent, services stopped).
 
 **Operator pin** `<ProdRoot>\instance\gepetto.cmd.sha256`: written only by the PL, one ASCII line
 `<sha256 of <ProdRoot>\gepetto.cmd, 64 lowercase hex>  gepetto.cmd` and a LF. It is independent of
