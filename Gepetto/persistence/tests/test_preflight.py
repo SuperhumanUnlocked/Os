@@ -124,6 +124,13 @@ def _classify_spec(spec: DbSpec):
     )
 
 
+def _tree(root: Path) -> dict[str, bytes]:
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in sorted(root.rglob("*")) if path.is_file()
+    }
+
+
 def _ns(dry_run: bool = False) -> argparse.Namespace:
     return argparse.Namespace(dry_run=dry_run)
 
@@ -158,6 +165,42 @@ class TestPreflightAggregate:
         specs = _healthy(tmp_path)
         _corrupt(specs["access"])  # access has no restore arm in v1
         assert cmd_preflight(_ns(), specs) == 1
+
+    @pytest.mark.parametrize("dry_run", [False, True])
+    @pytest.mark.parametrize("damage", ["corrupt", "missing"])
+    def test_release_mode_refuses_a_planned_restore_without_writing(
+        self, tmp_path, capsys, damage, dry_run
+    ):
+        """Same state, two callers: the release start stops and names the
+        operator command; the standalone automat still restores."""
+        specs = _healthy(tmp_path)
+        reg = specs["registry"]
+        _snapshot(reg)
+        if damage == "corrupt":
+            _corrupt(reg)
+        else:
+            reg.db_path.unlink()
+        before = _tree(tmp_path)
+
+        argv = ["preflight", "--release"] + (["--dry-run"] if dry_run else [])
+        assert main(argv, db_registry=specs) == 1
+        assert _tree(tmp_path) == before
+        err = capsys.readouterr().err
+        assert "registry | REFUSED | action=restore_snapshot" in err
+        recovery = [line for line in err.splitlines() if "recovery:" in line]
+        assert recovery and recovery[0].endswith(" recover --db registry")
+
+        assert main(["preflight"], db_registry=specs) == 0
+        assert _classify_spec(reg).category is IntegrityCategory.OK
+
+    def test_release_mode_leaves_every_other_action_as_it_was(self, tmp_path, capsys):
+        specs = _healthy(tmp_path)
+        assert main(["preflight", "--release"], db_registry=specs) == 0
+        _corrupt(specs["access"])  # fail-closed, not a restore
+        assert main(["preflight", "--release"], db_registry=specs) == 1
+        captured = capsys.readouterr()
+        assert "access | recovery fail_closed | success=False" in captured.out
+        assert "REFUSED" not in captured.out + captured.err
 
 
 # Policy-fallback gate — refuse to repair without authoritative policy

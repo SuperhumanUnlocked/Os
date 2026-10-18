@@ -116,6 +116,7 @@ def collect_persistence_dry_run(
     try:
         completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
             argv,
+            cwd=_code_root(),
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -142,7 +143,11 @@ RELEASE_MANIFEST_NAME = "release.json"
 
 
 def _code_root() -> Path:
-    """The directory holding the `Gepetto` package this module runs from."""
+    """The directory holding the `Gepetto` package this module runs from.
+
+    Also the cwd of every `python -m` child: `-m` puts the cwd first on
+    sys.path, so the operator's cwd would otherwise shadow this code.
+    """
     return Path(__file__).resolve().parents[3]
 
 
@@ -181,6 +186,7 @@ def check_release_identity(
     try:
         completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
             argv,
+            cwd=_code_root(),
             capture_output=True,
             text=True,
             timeout=timeout,

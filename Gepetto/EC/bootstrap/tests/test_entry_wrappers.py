@@ -182,6 +182,54 @@ def sandbox(tmp_path: Path):
     return build
 
 
+_OPERATOR_MODULE = ("Gepetto", "EC", "bootstrap", "__main__.py")
+_MCP_MODULE = ("Gepetto", "EC", "file_service", "adapters", "mcp_adapter.py")
+_STUB_EXIT = 7
+_RELEASE_STUB = (
+    "import sys\n"
+    "print('IMPORTED ' + __file__, file=sys.stderr)\n"
+    "print(repr(sys.argv[1:]), file=sys.stderr)\n"
+    f"sys.exit({_STUB_EXIT})\n"
+)
+_SHADOW_STUB = "import sys\nprint('SHADOW ' + __file__, file=sys.stderr)\nsys.exit(99)\n"
+
+
+def _plant(root: Path, body: str) -> None:
+    for module in (_OPERATOR_MODULE, _MCP_MODULE):
+        target = root.joinpath(*module)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        for package in target.relative_to(root).parents:
+            if package != Path("."):
+                (root / package / "__init__.py").touch()
+        target.write_text(body, encoding="utf-8")
+
+
+@pytest.fixture
+def shadowed(tmp_path: Path):
+    """(release root, foreign cwd), both holding stub entry modules.
+
+    The release carries both real wrappers and a copy of the local venv
+    launcher, which needs only its `pyvenv.cfg`; the stubs are stdlib-only,
+    so nothing productive can be imported, let alone started. No space in
+    the root: `cmd /c` strips the outer quotes of a line that also carries a
+    quoted argument, and the spaced-path cases live in `TestShellMatrix`.
+    """
+    release = tmp_path / "release"
+    (release / "Gepetto" / "bin").mkdir(parents=True)
+    (release / "pyproject.toml").write_text("[project]\nname='release'\n")
+    for wrapper in (OPERATOR_WRAPPER, MCP_WRAPPER):
+        shutil.copyfile(wrapper, release / "Gepetto" / "bin" / wrapper.name)
+    scripts = release / ".venv" / "Scripts"
+    scripts.mkdir(parents=True)
+    shutil.copyfile(_LOCAL_INTERPRETER, scripts / "python.exe")
+    shutil.copyfile(_LOCAL_INTERPRETER.parents[1] / "pyvenv.cfg", release / ".venv" / "pyvenv.cfg")
+    _plant(release, _RELEASE_STUB)
+    cwd = tmp_path / "foreign"
+    cwd.mkdir()
+    _plant(cwd, _SHADOW_STUB)
+    return release, cwd
+
+
 # --------------------------------------------------------------------------- #
 # D1 / M4 -- the wrappers ARE the single tracked place
 # --------------------------------------------------------------------------- #
@@ -508,6 +556,70 @@ class TestCwdIndependence:
         assert result.returncode == 1
         assert result.stdout == ""
         assert "ACCESS_CLIENT_ID" in result.stderr
+
+    @requires_local_interpreter
+    @pytest.mark.parametrize(
+        ("wrapper", "module", "argv"),
+        [
+            pytest.param(OPERATOR_WRAPPER, _OPERATOR_MODULE, ["start"], id="start"),
+            pytest.param(OPERATOR_WRAPPER, _OPERATOR_MODULE, ["stop"], id="stop"),
+            pytest.param(
+                OPERATOR_WRAPPER, _OPERATOR_MODULE, ["status", "--service", "a b"], id="status",
+            ),
+            pytest.param(MCP_WRAPPER, _MCP_MODULE, [], id="mcp"),
+        ],
+    )
+    def test_a_shadowing_cwd_never_replaces_the_release_code(
+        self, shadowed, wrapper, module, argv
+    ):
+        """A stand-in release whose entry modules report where they were
+        imported from, run from a cwd holding a `Gepetto` package of its own."""
+        release, cwd = shadowed
+        target = release / "Gepetto" / "bin" / wrapper.name
+        result = via_cmd(target, *argv, cwd=cwd)
+        assert "SHADOW" not in result.stderr
+        assert result.returncode == _STUB_EXIT, result.stderr
+        imported, forwarded = result.stderr.splitlines()
+        assert (
+            Path(imported.removeprefix("IMPORTED ")).resolve()
+            == release.joinpath(*module).resolve()
+        )
+        assert forwarded == repr(argv)
+        assert result.stdout == ""
+
+    @requires_local_interpreter
+    def test_the_shadow_is_real_without_the_wrapper(self, shadowed):
+        """Non-vacuity: the same interpreter, PYTHONPATH and cwd, but a plain
+        `-m`, does import the cwd's package."""
+        release, cwd = shadowed
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONSAFEPATH"}
+        env["PYTHONPATH"] = str(release)
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        dotted = ".".join(_OPERATOR_MODULE[:-1])
+        with _quiet_error_mode():
+            result = subprocess.run(
+                [str(release / INTERPRETER_FRAGMENT), "-m", dotted],
+                cwd=str(cwd), env=env, capture_output=True, text=True, timeout=60,
+                creationflags=NO_WINDOW,
+            )
+        assert result.stderr.startswith("SHADOW"), result.stderr
+
+    @requires_local_interpreter
+    @pytest.mark.parametrize(
+        ("wrapper", "argv", "code", "stream", "expected"),
+        [
+            pytest.param(OPERATOR_WRAPPER, ["--help"], 0, "stdout", "usage:", id="operator"),
+            pytest.param(MCP_WRAPPER, [], 1, "stderr", "ACCESS_CLIENT_ID", id="mcp"),
+        ],
+    )
+    def test_the_real_wrappers_ignore_a_shadowing_cwd(
+        self, shadowed, wrapper, argv, code, stream, expected
+    ):
+        _release, cwd = shadowed
+        result = via_cmd(wrapper, *argv, cwd=cwd)
+        assert "SHADOW" not in result.stderr
+        assert result.returncode == code
+        assert expected in getattr(result, stream)
 
 
 class TestOperatorWrapperReachesTheInterpreter:

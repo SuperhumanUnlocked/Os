@@ -73,5 +73,7 @@ set "GEPETTO_REPO="
 rem No bytecode is written: a release root is sealed, and a
 rem dev checkout gains nothing from a second, unsealed copy of it.
 set "PYTHONDONTWRITEBYTECODE=1"
-"%GEPETTO_PYTHON%" -m Gepetto.EC.bootstrap %*
+rem -P: `-m` puts the CWD ahead of PYTHONPATH, so a CWD holding a Gepetto
+rem package would otherwise run instead of this root's code.
+"%GEPETTO_PYTHON%" -P -m Gepetto.EC.bootstrap %*
 exit /b %ERRORLEVEL%

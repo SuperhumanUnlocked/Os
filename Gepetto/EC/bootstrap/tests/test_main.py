@@ -206,6 +206,66 @@ class TestStartVerb:
         assert "CONFLICT" in out
         assert "synthetic FAILED" in out
 
+    @pytest.mark.parametrize("verb", ["start", "restart"])
+    @pytest.mark.parametrize(
+        ("extra", "release"),
+        [
+            pytest.param([], False, id="plain"),
+            pytest.param(["--release"], True, id="release"),
+            pytest.param(["--service", "router", "--release"], True, id="service-first"),
+            pytest.param(["--release", "--service", "router"], True, id="release-first"),
+        ],
+    )
+    def test_release_reaches_the_start_campaign(self, monkeypatch, verb, extra, release):
+        """RESTART composes START under its guard, so both carry the flag; the
+        operations double stands in for the real stop RESTART would run."""
+        seen: list[bool] = []
+
+        def campaign(progress=None, *, facts=None, lock=None, release=False):
+            seen.append(release)
+            return report(CampaignVerdict.READY)
+
+        class Operations:
+            def __init__(self, start_campaign):
+                self.start_campaign = start_campaign
+
+            def run(self, name, requested, progress=None):
+                self.start_campaign(progress, facts=None, lock=None)
+                return operation(name, requested)
+
+        monkeypatch.setattr(cli, "MainHostOperations", Operations)
+        code, _, err, _ = run(verb, *extra, campaign=campaign)
+        assert code == 0, err
+        assert seen == [release]
+
+    def test_run_campaign_hands_release_to_the_runtime(self, monkeypatch):
+        """The productive path: `--release` ends in the persistence argv."""
+        handed: list[bool] = []
+
+        class _Stop(Exception):
+            pass
+
+        def runtime(**kwargs):
+            handed.append(kwargs["release"])
+            raise _Stop
+
+        monkeypatch.setattr(cli.probes, "load_config_safely", lambda: (None, "boom"))
+        monkeypatch.setattr(
+            cli.probes, "observe_environment",
+            lambda _config: type("Env", (), {"interpreter_path": "py", "bundle_root": ""})(),
+        )
+        monkeypatch.setattr(cli.probes, "collect_persistence_dry_run", lambda: None)
+        monkeypatch.setattr(cli.probes, "spark_warning", lambda: None)
+        monkeypatch.setattr(
+            cli, "run_preflight", lambda **_k: type("Pre", (), {"context": {}})(),
+        )
+        monkeypatch.setattr(cli, "plan", lambda **_k: None)
+        monkeypatch.setattr(cli, "default_runtime", runtime)
+        for release in (False, True):
+            with pytest.raises(_Stop):
+                cli.run_campaign(release=release)
+        assert handed == [False, True]
+
 
 class TestBrowserDispatch:
     def test_start_success_opens_the_ui(self):
@@ -339,6 +399,22 @@ class TestUsageErrors:
     @pytest.mark.parametrize("extra", [["start", "--help"], ["start", "now"], ["--help", "start"]])
     def test_a_ruled_verb_with_invalid_arguments_is_a_usage_error(self, extra):
         code, out, err, calls = run(*extra)
+        assert code == cli.EXIT_USAGE
+        assert out == ""
+        assert calls == 0
+        assert "usage:" in err
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            pytest.param(["stop", "--release"], id="stop"),
+            pytest.param(["status", "--release"], id="status"),
+            pytest.param(["start", "--release", "--release"], id="twice"),
+            pytest.param(["--help", "--release"], id="help"),
+        ],
+    )
+    def test_release_belongs_to_start_and_restart_only(self, args):
+        code, out, err, calls = run(*args)
         assert code == cli.EXIT_USAGE
         assert out == ""
         assert calls == 0
