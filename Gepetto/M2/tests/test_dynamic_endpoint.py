@@ -14,7 +14,7 @@ from Gepetto.config.models import RuntimeTargetConfig
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import RegistryStore
 from Gepetto.EC.registry.test_support import apply_registry_migrations
-from Gepetto.M2.service import _resolve_llm_endpoint
+from Gepetto.M2.service import _get_fresh_store, _resolve_llm_endpoint, health
 
 TS = "2026-03-22T12:00:00+00:00"
 
@@ -212,3 +212,131 @@ class TestForwardToS5Payload:
         call_kwargs = mock_post.call_args
         payload = call_kwargs.kwargs.get("json") or call_kwargs[1].get("json")
         assert "llm_endpoint" not in payload
+
+
+# BL-168 AP-2b-2 -- `/health` and the per-request opener against real
+# RegistryStore refusals. Scratch roots only; the marker is a scratch file.
+
+_MARKER_NAME = "gepetto-productive-state-root.json"
+_MARKER = '{"kind": "gepetto.productive-state-root", "schema_version": 1}'
+
+
+def _tree(root):
+    return {
+        p.relative_to(root).as_posix(): (p.stat().st_size, p.stat().st_mtime_ns)
+        for p in sorted(root.rglob("*")) if p.is_file()
+    }
+
+
+class TestHealthIsTruthful:
+    """200 `healthy` with the count iff the Registry M² routes from is
+    readable; otherwise 503 `unhealthy` with the refusal code."""
+
+    @pytest.fixture
+    def default_db(self, tmp_path, monkeypatch):
+        """Point the default `RegistryStore()` at a scratch path."""
+        import sys
+
+        db = tmp_path / "state" / "registry" / "registry.db"
+        monkeypatch.setattr(
+            sys.modules[RegistryStore.__module__], "_DEFAULT_DB_PATH", db)
+        return db
+
+    @staticmethod
+    def _get():
+        """The `/health` handler's answer as (HTTP status, body text, JSON).
+        Called directly: a 200 is the plain dict FastAPI serialises, a refusal
+        the explicit 503 response object."""
+        import asyncio
+        import json
+        from types import SimpleNamespace
+
+        answer = asyncio.run(health())
+        if isinstance(answer, dict):
+            text = json.dumps(answer)
+            return SimpleNamespace(status_code=200, text=text, json=lambda: answer)
+        text = answer.body.decode("utf-8")
+        return SimpleNamespace(
+            status_code=answer.status_code, text=text,
+            json=lambda: json.loads(text))
+
+    @staticmethod
+    def _migrated(db):
+        db.parent.mkdir(parents=True, exist_ok=True)
+        apply_registry_migrations(db)
+        return RegistryStore(db)
+
+    def test_a_reachable_registry_with_zero_workers_is_healthy(self, default_db):
+        self._migrated(default_db).close()
+        response = self._get()
+        assert response.status_code == 200
+        assert response.json() == {"status": "healthy", "worker_eligible_count": 0}
+
+    def test_a_reachable_registry_counts_its_worker_eligible_rows(self, default_db):
+        store = self._migrated(default_db)
+        _add_instance(store, "w1", "m/one", worker_capable=True)
+        _add_instance(store, "w2", "m/two", runtime="tensorrt",
+                      endpoint="http://127.0.0.1:8002", worker_capable=True)
+        _add_instance(store, "o1", "ollama:x", runtime="ollama", endpoint=None,
+                      worker_capable=True)  # Ollama never counts
+        _add_instance(store, "n1", "m/three", endpoint="http://127.0.0.1:8003",
+                      worker_capable=False)
+        store.close()
+        response = self._get()
+        assert response.status_code == 200
+        assert response.json() == {"status": "healthy", "worker_eligible_count": 2}
+
+    def test_a_missing_registry_is_unhealthy_and_stays_missing(
+        self, default_db, tmp_path, caplog
+    ):
+        response = self._get()
+        assert response.status_code == 503
+        assert response.json() == {
+            "status": "unhealthy", "worker_eligible_count": None,
+            "registry_error": "REGISTRY_MISSING",
+        }
+        assert str(tmp_path) not in response.text  # no path in the open body
+        assert "REGISTRY_MISSING" in caplog.text
+        assert not default_db.parent.parent.exists()
+
+    def test_a_marked_productive_root_is_unhealthy_and_untouched(
+        self, default_db, caplog
+    ):
+        """Non-vacuous: the very same DB answers 200 until the marker lands,
+        so the 503 is the X2 refusal of this (non-production) code."""
+        self._migrated(default_db).close()
+        assert self._get().status_code == 200
+        state = default_db.parent.parent
+        (state / _MARKER_NAME).write_text(_MARKER, encoding="utf-8")
+        before = _tree(state)
+        response = self._get()
+        assert response.status_code == 503
+        assert response.json()["registry_error"] == "NOT_PRODUCTION_ROOT"
+        assert response.json()["status"] == "unhealthy"
+        assert "NOT_PRODUCTION_ROOT" in caplog.text
+        assert _tree(state) == before
+
+    def test_any_other_registry_failure_is_unavailable(self, default_db, monkeypatch):
+        import sqlite3
+
+        self._migrated(default_db).close()
+
+        def locked(self):
+            raise sqlite3.OperationalError("database is locked")
+
+        monkeypatch.setattr(RegistryStore, "list_instances", locked)
+        response = self._get()
+        assert response.status_code == 503
+        assert response.json()["registry_error"] == "REGISTRY_UNAVAILABLE"
+
+    @pytest.mark.parametrize("marked", [False, True], ids=["missing", "marked"])
+    def test_the_per_request_opener_names_the_refusal(
+        self, default_db, marked, caplog
+    ):
+        """Control flow unchanged (None), the warning carries the code."""
+        if marked:
+            self._migrated(default_db).close()
+            (default_db.parent.parent / _MARKER_NAME).write_text(_MARKER, encoding="utf-8")
+        assert _get_fresh_store() is None
+        code = "NOT_PRODUCTION_ROOT" if marked else "REGISTRY_MISSING"
+        assert f"Failed to open Registry DB (non-fatal): {code}:" in caplog.text

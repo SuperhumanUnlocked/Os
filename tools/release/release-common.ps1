@@ -414,7 +414,7 @@ function Assert-ServicesStopped([string]$InstanceDir) {
 function Assert-NotRehearsalOnDefault([bool]$IsRehearsal, [string]$ProdRootFull) {
     if ($IsRehearsal -and [string]::Equals($ProdRootFull.TrimEnd('\'), $DEFAULT_PROD_ROOT,
             [System.StringComparison]::OrdinalIgnoreCase)) {
-        Stop-Refused "a rehearsal release is never activated on the default ProdRoot ($DEFAULT_PROD_ROOT)"
+        Stop-Refused "a rehearsal release is never materialized or activated on the default ProdRoot ($DEFAULT_PROD_ROOT)"
     }
 }
 

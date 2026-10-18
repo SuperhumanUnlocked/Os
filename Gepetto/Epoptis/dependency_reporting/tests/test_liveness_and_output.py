@@ -723,6 +723,20 @@ def _capture(path, *_a, **_k):
     raise _Captured(path)
 
 
+def _offline_adapters(tmp_path):
+    class _Offline(ad.AdapterSet):
+        def lookup(self, row, installed, roots):  # noqa: ARG002
+            return ad.UpstreamResult(status=ad.STATUS_SOURCE_UNAVAILABLE, error="offline")
+
+        def lookup_package(self, package, installed=None):  # noqa: ARG002
+            return ad.UpstreamResult(status=ad.STATUS_SOURCE_UNAVAILABLE, error="offline")
+
+    base = ad.AdapterSet.build(ResponseCache(tmp_path / "cache"))
+    return _Offline(
+        winget=base.winget, github=base.github, npm=base.npm, uv_world=base.uv_world, os_layer=base.os_layer
+    )
+
+
 class TestOutputDirs:
     def test_the_cache_default_is_the_module_local_folder(
         self, manifest_factory, good_doc, monkeypatch, tmp_path
@@ -781,6 +795,131 @@ class TestOutputDirs:
             report_mod.main(argv)
         assert got.value.path == tmp_path / "c"
 
+    @pytest.mark.parametrize("flag", ["--reports-dir", "--cache-dir"])
+    def test_an_output_dir_inside_a_release_is_refused_before_anything_runs(
+        self, monkeypatch, tmp_path, capsys, flag
+    ):
+        """BL-168 AP-3: a release is observed, never written into."""
+        from Gepetto.Epoptis.dependency_reporting import report as report_mod
+
+        release = tmp_path / "releases" / "v9"
+        release.mkdir(parents=True)
+        (release / "release.json").write_text("{}", encoding="utf-8")
+        target = release / "Gepetto" / "out"
+
+        def never(**_k):
+            raise AssertionError("generate_report ran although the output dir was refused")
+
+        monkeypatch.setattr(report_mod, "generate_report", never)
+        assert report_mod.main([flag, str(target)]) == report_mod.EXIT_OUTPUT_INSIDE_RELEASE
+        assert not target.exists()
+        err = capsys.readouterr().err
+        assert "OUTPUT INSIDE A RELEASE" in err and "(given)" in err and str(release) in err
+
+    def test_a_defaulted_output_dir_inside_a_release_is_refused_too(self, monkeypatch, tmp_path, capsys):
+        """The module-local defaults would land inside the release the code runs from."""
+        from Gepetto.Epoptis.dependency_reporting import report as report_mod
+
+        release = tmp_path / "current"
+        module_dir = release / "Gepetto" / "Epoptis" / "dependency_reporting"
+        module_dir.mkdir(parents=True)
+        (release / "release.json").write_text("{}", encoding="utf-8")
+        monkeypatch.setattr(report_mod, "MODULE_DIR", module_dir)
+        monkeypatch.setattr(report_mod, "generate_report", lambda **_k: pytest.fail("ran"))
+        outside = tmp_path / "state" / "epoptis"
+        # The reports dir is outside; the cache still defaults into the release.
+        assert report_mod.main(["--reports-dir", str(outside / "reports")]) == 4
+        assert "--cache-dir (defaulted)" in capsys.readouterr().err
+        assert not (module_dir / "reports").exists() and not outside.exists()
+
+    def test_output_dirs_outside_any_release_proceed(self, monkeypatch, tmp_path):
+        """The non-vacuous half: the refusal keys on release.json, nothing else."""
+        from Gepetto.Epoptis.dependency_reporting import report as report_mod
+
+        seen: dict = {}
+
+        class _Stop(Exception):
+            pass
+
+        def fake_generate(**kwargs):
+            seen.update(kwargs)
+            raise _Stop
+
+        monkeypatch.setattr(report_mod, "generate_report", fake_generate)
+        lookalike = tmp_path / "current"
+        lookalike.mkdir()
+        (lookalike / "release.files.sha256").write_text("", encoding="utf-8")
+        with pytest.raises(_Stop):
+            report_mod.main(["--reports-dir", str(lookalike / "r"), "--cache-dir", str(lookalike / "c")])
+        assert seen["cache_dir"] == lookalike / "c"
+
+    @pytest.mark.parametrize("explicit", [False, True])
+    def test_the_tools_and_instance_roots_are_forwarded(self, monkeypatch, tmp_path, explicit):
+        from Gepetto.Epoptis.dependency_reporting import report as report_mod
+
+        seen: dict = {}
+
+        class _Stop(Exception):
+            pass
+
+        def fake_generate(**kwargs):
+            seen.update(kwargs)
+            raise _Stop
+
+        monkeypatch.setattr(report_mod, "generate_report", fake_generate)
+        argv = ["--tools-root", str(tmp_path / "tools"), "--instance-root", str(tmp_path / "instance")]
+        with pytest.raises(_Stop):
+            report_mod.main(argv if explicit else [])
+        assert seen["tools_root"] == (tmp_path / "tools" if explicit else None)
+        assert seen["instance_root"] == (tmp_path / "instance" if explicit else None)
+        assert seen["repo_root"] is None, "neither root may stand in for the observation target"
+
+    def test_the_run_block_names_every_root_and_world_origin(self, manifest_factory, good_doc, tmp_path):
+        """Tools-root resolution end to end: a row under the token resolves, or stays visibly unset."""
+        row = json.loads(json.dumps(good_doc["dependencies"][0]))
+        good_doc["dependencies"].append(row)
+        row.update({
+            "id": "tunnel-like",
+            "class": "vendor-binary",
+            "unmanaged_reason": "manual-vendor-drop",
+            "install_location": "%GEPETTO_TOOLS_ROOT%/Drop",
+            "version_check": {"strategy": "file_read", "path": "%GEPETTO_TOOLS_ROOT%/Drop/VERSION",
+                              "regex": r"^(\d+\.\d+\.\d+)"},
+        })
+        good_doc["meta"]["location_tokens"].append({"token": "%GEPETTO_TOOLS_ROOT%", "meaning": "tools"})
+        manifest = manifest_factory(good_doc)
+        tools = tmp_path / "tools"
+        (tools / "Drop").mkdir(parents=True)
+        (tools / "Drop" / "VERSION").write_text("0.0.14\n", encoding="utf-8")
+        instance = tmp_path / "instance"
+        instance.mkdir()
+        (instance / "runtime.local.json").write_text("{}", encoding="utf-8")
+
+        def run(**roots):
+            return generate_report(
+                manifest_path=manifest, repo_root=tmp_path, adapters=_offline_adapters(tmp_path),
+                cache_dir=tmp_path / "cache", world_observer=NullWorldObserver(), **roots,
+            )
+
+        given = run(tools_root=tools, instance_root=instance)
+        observation = next(o for o in given["observations"] if o["id"] == "tunnel-like")
+        assert observation["resolved_location"] == f"{tools}/Drop"
+        assert observation["location_exists"] is True
+        assert observation["installed_version"] == "0.0.14"
+        roots = given["run"]["observed_roots"]
+        assert roots["%GEPETTO_TOOLS_ROOT%"] == {"path": str(tools), "source": "--tools-root", "exists": True}
+        assert roots["%GEPETTO_INSTANCE_ROOT%"]["files"] == {
+            "runtime.local.json": True, "client_topology.local.json": False,
+        }
+        assert roots["%GEPETTO_OS_ROOT%"]["source"] == "--repo-root"
+
+        unset = run()
+        observation = next(o for o in unset["observations"] if o["id"] == "tunnel-like")
+        assert observation["resolved_location"] == "%GEPETTO_TOOLS_ROOT%/Drop"
+        assert observation["location_exists"] is False
+        assert observation["installed_version"] is None
+        assert unset["run"]["observed_roots"]["%GEPETTO_TOOLS_ROOT%"]["source"] == "not given"
+
     def test_importing_the_reporter_reads_no_config(self):
         """Epoptis is devinfra: importing it must not pull persistence or config
         onto the tooling side (the evidence-category flip of BL-162 AP-1)."""
@@ -801,3 +940,108 @@ class TestOutputDirs:
         assert done.returncode == 0, done.stderr
         assert done.stdout.strip() == "[]"
 
+
+
+# --------------------------------------------------------------------------
+# BL-168 AP-3 WO-3-C (D-2) — every observed-environment child, recorded
+# --------------------------------------------------------------------------
+
+
+def _scratch_release(root: Path) -> Path:
+    import hashlib
+
+    root.mkdir(parents=True)
+    (root / "pyproject.toml").write_text('[project]\nname = "p"\nversion = "0.1.0"\n', encoding="utf-8")
+    (root / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+    (root / ".python-version").write_text("3.14\n", encoding="utf-8")
+    manifest = {
+        "schema_version": 1, "tag": "v9.9.9", "commit": "a" * 40,
+        "source_digest": "sha256:" + "1" * 64, "tree_digest": "sha256:" + "2" * 64,
+        "lock_digest": "sha256:" + hashlib.sha256((root / "uv.lock").read_bytes()).hexdigest(),
+        "python": "3.14.0", "uv_version": "0.12.2", "materializer_version": "b" * 40,
+        "caddy": {"version": "2.11.4", "sha256": "c" * 64}, "venv_digest": "sha256:" + "3" * 64,
+        "rehearsal": False, "materialized_at": "2026-10-16T00:00:00Z",
+    }
+    (root / "release.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (root / ".venv" / "Scripts").mkdir(parents=True)
+    (root / ".venv" / "Scripts" / "python.exe").write_bytes(b"")
+    return root
+
+
+def test_every_observed_environment_child_runs_inside_the_envelope(
+    good_doc, manifest_factory, tmp_path, monkeypatch
+):
+    """A full report run with the real world observer and a recording spawner."""
+    import subprocess
+
+    world_row = json.loads(json.dumps(good_doc["dependencies"][0]))
+    world_row.update({
+        "id": "fixture-world", "class": "uv-world", "world_id": "fixture", "acquisition_kind": "uv",
+        "install_location": "%GEPETTO_OS_ROOT%", "declared_constraints": [],
+        "version_check": {"strategy": "cli_regex", "bin": "%GEPETTO_OS_ROOT%/.venv/Scripts/python.exe",
+                          "args": ["--version"], "regex": r"^Python (\d+\.\d+\.\d+)"},
+        "latest_source": None, "version_scheme": "none",
+    })
+    tool_row = json.loads(json.dumps(good_doc["dependencies"][0]))
+    tool_row.update({
+        "id": "tool-drop", "class": "vendor-binary", "unmanaged_reason": "manual-vendor-drop",
+        "install_location": "%GEPETTO_TOOLS_ROOT%/Drop",
+        "version_check": {"strategy": "cli_regex", "bin": "%GEPETTO_TOOLS_ROOT%/Drop/tool.exe",
+                          "args": ["--version"], "regex": r"(\d+\.\d+\.\d+)"},
+    })
+    good_doc["dependencies"] = [world_row, tool_row]
+    good_doc["meta"]["location_tokens"].append({"token": "%GEPETTO_TOOLS_ROOT%", "meaning": "tools"})
+    release = _scratch_release(tmp_path / "release")
+    cache = tmp_path / "cache"
+
+    # The hostile parent: a checkout on PYTHONPATH, an EMPTIED UV_PROJECT, an
+    # active venv and a foreign uv cache — everything WO-3-B had to strip.
+    monkeypatch.setenv("PYTHONPATH", str(REPO_ROOT))
+    monkeypatch.setenv("UV_PROJECT", "")
+    monkeypatch.setenv("VIRTUAL_ENV", str(REPO_ROOT / ".venv"))
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "foreign-uv-cache"))
+
+    spawned: list[tuple[list[str], dict]] = []
+
+    def recorder(argv, **kwargs):
+        spawned.append((list(argv), kwargs))
+        joined = " ".join(argv)
+        if " tree " in f" {joined} ":
+            out = json.dumps({"schema": {"version": "preview"}, "roots": [], "resolution": {}})
+        elif argv[-1] == "--version" and "python" in argv[0].lower():
+            out = "Python 3.14.0"
+        elif argv[-1] == "--version":
+            out = "tool 1.2.3"
+        else:
+            out = ""
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+    monkeypatch.setattr(subprocess, "run", recorder)
+    report = generate_report(
+        manifest_path=manifest_factory(good_doc), repo_root=release, adapters=_offline_adapters(tmp_path),
+        cache_dir=cache, tools_root=tmp_path / "tools",
+    )
+
+    kinds = {
+        "uv export": lambda a: "export" in a,
+        "uv tree --no-dev": lambda a: "tree" in a and "--no-dev" in a,
+        "world interpreter -c": lambda a: "-c" in a,
+        "row python --version": lambda a: a[-1] == "--version" and "python" in a[0].lower(),
+        "row tool --version": lambda a: a[-1] == "--version" and "tool.exe" in a[0],
+    }
+    missing = [k for k, match in kinds.items() if not any(match(a) for a, _ in spawned)]
+    assert missing == [], f"observed children never spawned: {missing}"
+    assert sum("-c" in a for a, _ in spawned) >= 2, "interpreter version and runtime identity"
+
+    for argv, kwargs in spawned:
+        label = " ".join(argv)[:120]
+        assert kwargs.get("cwd") == str(cache / "child-cwd"), label
+        env = kwargs.get("env")
+        assert env is not None, f"inherited the parent environment: {label}"
+        assert env["PYTHONDONTWRITEBYTECODE"] == "1", label
+        assert env["UV_CACHE_DIR"] == str(cache / "uv-cache"), label
+        for name in ("PYTHONPATH", "UV_PROJECT", "VIRTUAL_ENV"):
+            assert name not in env, f"{name} reached {label}"
+    assert list((cache / "child-cwd").iterdir()) == []
+    block = report["run"]["child_envelope"]
+    assert block["cwd"] == str(cache / "child-cwd") and block["uv_cache_dir"] == str(cache / "uv-cache")

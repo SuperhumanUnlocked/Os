@@ -242,8 +242,9 @@ test('UI assets are served with revalidation, so a stale panel cannot persist', 
 // ---------------------------------------------------------------------------
 
 // The ten members of `DeployReason` in Gepetto/EC/router/core/deploy_state.py,
-// written out rather than derived. If the backend ever grows an eleventh, this
-// list is what fails — which is the point: an operator must never be shown a
+// written out rather than derived: this test does not read the Python enum, so
+// a backend member added without updating this copy and the map is NOT caught
+// here. Keep both in step with the enum: an operator must never be shown a
 // blank where an action should be, and the UI must not invent one either.
 const DEPLOY_REASON_CODES = [
   'AGENT_INVENTORY_INCOMPLETE',

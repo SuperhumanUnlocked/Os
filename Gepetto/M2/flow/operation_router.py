@@ -271,12 +271,12 @@ def catalog_descriptors(
 ) -> dict[str, CapabilityDescriptor]:
     """M2's descriptor view of the EC catalog -- the same input `compose`
     hands the gate -- for a projection composed outside an AccessService:
-    the M2 service's per-task Worker projection (BL-165 AP-4). ``manifest``
+    the M2 service's per-task Worker projection. ``manifest``
     defaults to the production one."""
     return descriptors_from_manifest(MANIFEST if manifest is None else manifest)
 
 
-# Grant modes the generic route executes under (F165-06): an approval wait
+# Grant modes the generic route executes under: an approval wait
 # (session / confirmation) has shape-specific state -- a read-session request,
 # a staged Hub record -- that only the file routes know how to hold.
 _GENERIC_MODES = frozenset({MODE_AUTO})

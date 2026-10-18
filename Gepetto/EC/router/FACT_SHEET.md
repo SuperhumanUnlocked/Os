@@ -1,10 +1,9 @@
 # Router vNext - Fact Sheet
 
 **Component:** Gepetto.EC.Router  
-**Fact Sheet Version:** v2.7.0
-**Describes Code Version:** `27e87165` + the uncommitted BL-152 AP-X closure set
-**Verified against:** `fd90d2b6` + BL-152 AP-3B-2c
-**Last Updated:** 2026-09-20
+**Fact Sheet Version:** v2.8.0
+**Describes Code Version:** `faab39ce`
+**Last Updated:** 2026-10-17
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -23,22 +22,22 @@
 
 | Endpoint | Method | Purpose | Response |
 |----------|--------|---------|----------|
-| `/api/heavy/profiles` | GET | List Heavy profiles (live from Registry) | `{"profiles": [{"id", "runtime", "display", "model_name", "max_seq_len", "worker_capable"}]}` (BL-157 AP-3B: the retired `capabilities` dict is gone, F152-15) |
+| `/api/heavy/profiles` | GET | List Heavy profiles (live from Registry) | `{"profiles": [{"id", "runtime", "display", "model_name", "max_seq_len", "worker_capable"}]}` — no capability flags; worker eligibility is `worker_capable` alone |
 | `/api/heavy/status` | GET | Lifecycle + control snapshot | `RuntimeStatusUiDTO` — 15 required fields, see Reconciliation |
-| `/api/heavy/load` | POST | Start profile (async, 202) | `HeavyLoadResponse`; 400 unknown profile, 409 refused. A **deploy** refusal's 409 `detail` is an object (see Deploy gate); the three older refusals keep their plain-string details |
+| `/api/heavy/load` | POST | Start profile (async, 202) | `HeavyLoadResponse`; 400 unknown profile, 409 refused. A **deploy** refusal's 409 `detail` is an object (see Deploy gate); the three other refusals keep their plain-string details |
 | `/api/heavy/stop` | POST | Stop the canonical target | `HeavyStopResponse{ok, was_running, was_cancelled, reason}`; 409 when no target resolves |
 | `/api/heavy/refresh` | POST | Operator re-reconciliation | `HeavyRefreshResponse{control_state, readiness, attached_profile_id, instance_id, diagnostics}`; 409 when busy |
-| `/api/heavy/resolve-preview` | POST | Preview parameter resolution | `HeavyResolvePreviewResponse` (ok/agent_down/agent_error via `status`, all 200; `effective_launch`/`ui_schema` opaque pass-through). Degraded `errors[0].code`: `AGENT_DOWN` (unreachable), `AGENT_SPEC_NOT_FOUND` (status `agent_error`; the Agent's own 404 `Profile not found` answer — the device holds no Spec for the profile, a deploy-state fact; BL-157 AP-5, F157-06), `AGENT_ERROR` (every other Agent HTTP error, incl. a 404 without that answer). A start (`_resolve_phase`) maps the same answer to `last_error` `AGENT_RESOLVE_SPEC_NOT_FOUND: …` instead of `AGENT_RESOLVE_FAILED` |
-| `/api/heavy/chat` | POST | Chat with Heavy runtime | `{"content", "model", "tokens", "context_trimmed", "messages_dropped"}`. Temperature sent upstream (E-2, `HeavyChatRequest.effective_temperature`): an explicitly sent `temperature` wins, including `0.0` (detected via `model_fields_set`); omitted → the active profile's `default_temperature`; `0.7` only when the profile states none. `max_tokens` follows the same rule (BL-157 AP-4-pre, `HeavyChatRequest.effective_max_tokens`): sent value wins (`model_fields_set`) → the active profile's `default_max_tokens` (`ProfileConfig.default_max_tokens`) → `2048` (`HEAVY_CHAT_FALLBACK_MAX_TOKENS`) only when the profile states none. The resolved value is computed once and used both for the context-fit truncation budget (`max_seq_len − max_tokens − 256`) and in the runtime call |
+| `/api/heavy/resolve-preview` | POST | Preview parameter resolution | `HeavyResolvePreviewResponse` (ok/agent_down/agent_error via `status`, all 200; `effective_launch`/`ui_schema` opaque pass-through). Degraded `errors[0].code`: `AGENT_DOWN` (unreachable), `AGENT_SPEC_NOT_FOUND` (status `agent_error`; the Agent's own 404 `Profile not found` answer — the device holds no Spec for the profile, a deploy-state fact), `AGENT_ERROR` (every other Agent HTTP error, incl. a 404 without that answer). A start (`_resolve_phase`) maps the same answer to `last_error` `AGENT_RESOLVE_SPEC_NOT_FOUND: …` instead of `AGENT_RESOLVE_FAILED` |
+| `/api/heavy/chat` | POST | Chat with Heavy runtime | `{"content", "model", "tokens", "context_trimmed", "messages_dropped"}`. Temperature sent upstream (`HeavyChatRequest.effective_temperature`): an explicitly sent `temperature` wins, including `0.0` (detected via `model_fields_set`); omitted → the active profile's `default_temperature`; `0.7` (`HEAVY_CHAT_FALLBACK_TEMPERATURE`) only when the profile states none. `max_tokens` follows the same rule (`HeavyChatRequest.effective_max_tokens`): sent value wins (`model_fields_set`) → the active profile's `default_max_tokens` (`ProfileConfig.default_max_tokens`) → `2048` (`HEAVY_CHAT_FALLBACK_MAX_TOKENS`) only when the profile states none. The resolved value is computed once and used both for the context-fit truncation budget (`max_seq_len − max_tokens − 256`) and in the runtime call |
 
 ### RuntimeLaunch projection endpoints
 
 | Endpoint | Method | Purpose | Response |
 |----------|--------|---------|----------|
-| `/api/profiles` | GET | Read-only productive profile/status projection **+ derived deploy state** | `RuntimeProfileDTO[]`; 503 no store or no manager. `container_image`/`runtime_version` verbatim (F152-21); since BL-157 AP-4-pre also `runtime_release: str`, derived by EC (`RuntimeInstance.runtime_release`) from the stored image reference only: `repo:tag` or `repo:tag@sha256:…` → `<family> <tag>` (`vLLM 26.07-py3`, `TRT-LLM 1.3.0rc25.dev2026081200`, other repos named as themselves), a bare digest → `release unknown (<repo>@sha256:<12 hex>)`, none → `release unknown` |
+| `/api/profiles` | GET | Read-only productive profile/status projection **+ derived deploy state** | `RuntimeProfileDTO[]`; 503 no store or no manager. `container_image`/`runtime_version` verbatim; also `runtime_release: str`, derived by EC (`RuntimeInstance.runtime_release`) from the stored image reference only: `repo:tag` or `repo:tag@sha256:…` → `<family> <tag>` (`vLLM 26.07-py3`, `TRT-LLM 1.3.0rc25.dev2026081200`, other repos named as themselves), a bare digest → `release unknown (<repo>@sha256:<12 hex>)`, none → `release unknown` |
 | `/api/profiles/token` | GET | Opaque change token for that listing — **one Registry read, no device call** | `ProfilesTokenResponse`; 503 no store (a manager is neither used nor required) |
 | `/api/clients/{slot_id}/status` | GET | Per-slot active profile/status projection | `ClientRuntimeStatusDTO` |
-| `/api/profiles/deploy` | POST | Redeploy ONE client's **whole** profile bundle (D6) | `ClientDeployResponse`; 409 operation in progress, 503 no store/manager |
+| `/api/profiles/deploy` | POST | Redeploy ONE client's **whole** profile bundle | `ClientDeployResponse`; 409 operation in progress, 503 no store/manager or unreadable binding file |
 
 There is no `/api/profiles/{profile_id}` write route, and `/api/profiles/deploy`
 is not one: its unit is the CLIENT, never a profile (see Client bundle
@@ -49,16 +48,15 @@ contains identity, display, the runtime build (`container_image`,
 `kv_cache_budget_ui_max` operator ceiling. It does not project writable
 `*_ui_value` fields or other launch/UI-value columns.
 
-`kv_cache_budget_ui_max` is **nullable** (BL-152 AP-7, F152-22) and is never
-coalesced. The column is nullable in the DB and `add-instance` cannot set it,
-so a required `float` made ONE staged row raise inside
-`dtos/ui/factory.runtime_instance_to_profile_dto` and take the WHOLE listing
-down with a 500 — the exact opposite of AC4. `0.0` is a real ceiling meaning
+`kv_cache_budget_ui_max` is **nullable** and is never coalesced. The column is
+nullable in the DB and `add-instance` cannot set it; a required `float` would
+make ONE staged row raise inside `dtos/ui/factory.runtime_instance_to_profile_dto`
+and take the WHOLE listing down with a 500. `0.0` is a real ceiling meaning
 "no KV budget permitted", so substituting it would put an Assessment ruling
 nobody made on the wire. `container_image` and `runtime_version` are nullable
 for the same reason: a staged row carries neither.
 
-#### `GET /api/profiles/token` (BL-152 AP-7, F152-18)
+#### `GET /api/profiles/token`
 
 The cheapest honest answer to *has the listing changed*. `sha256` over
 `runtime_profile_id` + `last_updated` of every row, sorted by id — the
@@ -70,7 +68,7 @@ one consumer, not a published UI contract.
 **The absence of a device read is the contract**, not an optimisation:
 `/api/profiles` costs one bounded agent read per device per request, so a UI
 polling it for change detection would put the 3.0 s inventory budget on a
-timer (F152-08). This route therefore needs no `RuntimeManager` and asks for
+timer. This route therefore needs no `RuntimeManager` and asks for
 none; `tests/test_api_profiles.py::TestProfilesToken` drives it against a
 manager stand-in that raises on **any** attribute access.
 
@@ -80,7 +78,7 @@ stamps `last_updated` on every write it performs) and on a row swapped at
 constant count; it does not move on row order. `profile_count` is beside it for
 diagnosis, never as a second signal — a swap leaves it identical.
 
-#### Deploy axis on `RuntimeProfileDTO` (BL-152 AP-4, D3)
+#### Deploy axis on `RuntimeProfileDTO`
 
 Two axes, separately sourced and neither derivable from the other.
 `runtime_status` is the per-profile LIFECYCLE axis, read from the Registry row.
@@ -111,7 +109,7 @@ profile — bounded by `DEFAULT_INVENTORY_TIMEOUT = 3.0 s`
 (`core/_inventory.py`). Nothing is cached: each request reads again. The budget
 is a ceiling on the ANSWER, not a condition for one — a device that does not
 reply in time yields `UNVERIFIED / AGENT_UNREACHABLE` for its profiles and the
-listing still returns **200** (AC9).
+listing still returns **200**.
 
 **LIMIT — the deploy axis is checked ON DEMAND, never on a schedule.** A
 `deploy_state` is derived only when something asks: a `GET /api/profiles`
@@ -135,13 +133,13 @@ the workbench poll every device forever for an answer nobody asked for.
 
 **The two profile lists stay separate.** This route lists RAW Registry rows and
 looks the verdict up beside them; it is never a filter over the manager's
-projection. That is what keeps AC4 true: a row that cannot be generated or
+projection. That keeps every row visible: a row that cannot be generated or
 cannot be projected **stays listed**, carrying `NOT_GENERATABLE` and the field
 that names the problem, where a projection-backed listing would have dropped
 the rows the operator most needs to see.
 
-`can_start` is untouched (concept P1) and stays the scope-global heavy-slot
-predicate; a structural test fails if a deploy state ever enters it.
+`can_start` stays the scope-global heavy-slot predicate; a structural test
+fails if a deploy state ever enters it.
 
 ### Ollama Endpoints (`/api/ollama/*`)
 
@@ -165,13 +163,13 @@ RECONSTRUCTED from Registry rows plus a fresh device observation (below).
 | Heavy Slot | `RuntimeManager` | STOPPED → STARTING → CHECKING → WARMING → READY → STOPPING → STOPPED; ERROR from any; RUNNING from re-acquisition |
 | Control axis | `RuntimeManager` | `ControlState` + `ReadinessState` + `instance_id` — transient, never persisted |
 | Health Cache | `HealthProber._cache` | TTL-based, exponential backoff (30s → 600s cap) |
-| Profiles | S0 Registry DB | Per-request fresh `RegistryStore` (WAL-safe, no startup cache) |
+| Profiles | S0 Registry DB | Per-request fresh read (WAL-safe, no startup cache) |
 
 **Exclusivity:** Max 1 Heavy profile active. `try_begin_load()` gates concurrency. S0 enforces exclusive slot atomically.
 
 ---
 
-## Runtime State Reconciliation (BL-143)
+## Runtime State Reconciliation
 
 Control is not persisted; it is reconstructed at startup from Registry rows + a fresh device observation. Chain (`service.py` lifespan):
 `bootstrap.reconcile_runtime_state_at_startup` → `core/_reconciler.reconcile_heavy_scope` → `RuntimeManager.reconcile_control` → `.evaluate_readiness`
@@ -179,7 +177,7 @@ Control is not persisted; it is reconstructed at startup from Registry rows + a 
 | Step | Contract |
 |---|---|
 | `bootstrap.select_heavy_rows` | subset = `runtime not in ALWAYS_ON_RUNTIMES`; no status filter; never raises |
-| `_reconciler.reconcile_heavy_scope` | observe concurrently (bound 8), write serially; one `RowReconcileResult` per row, input order; writes only `ABSENT → OFF`; imports no config/Registry |
+| `_reconciler.reconcile_heavy_scope` | observe concurrently (bound 8, `DEFAULT_MAX_CONCURRENT_OBSERVATIONS`), write serially; one `RowReconcileResult` per row, input order; writes only `ABSENT → OFF`; imports no config/Registry |
 | `.reconcile_control` | scope-global verdict; Registry commit precedes memory publish |
 | `.evaluate_readiness` | pure `_health.health_poll`/`warmup`; never gates or rolls back the attach |
 
@@ -192,19 +190,20 @@ Control is not persisted; it is reconstructed at startup from Registry rows + a 
 | any inconclusive · unknown action · >1 live | `UNRESOLVED`, no attach |
 | `NO_WORKLOAD` | **does not vote** — dropped before the verdict, and from its diagnostic |
 
-**`NO_WORKLOAD` (BL-152 AP-7, F152-22).** `_reconciler.names_no_workload(row)`
+**`NO_WORKLOAD`.** `_reconciler.names_no_workload(row)`
 = blank `container_name` **AND** persisted `runtime_status == "OFF"`. Both
 clauses: the first says no container can exist under a name the row does not
 have (a launch projects from a row the emitter accepted, and the emitter
 requires the column); the second closes a row whose name was CLEARED after
 something ran — no CLI path does that, `store.update_instance` can. It is the
-only non-voting action, held in an EXPLICIT `_NON_VOTING_ACTIONS` set because
-`reconcile_control` reads any action it does not recognise as inconclusive.
-Generatability is **not** the test: a row can fail to generate on `dtype` or
-`SCRIPT_NAME_MISMATCH` while naming a container that once ran, and excluding
-that one would be the unobserved-absence claim BL-143 forbids. A scope of only
-such rows is `CONTROLLED`, for the reason an empty scope is. Before this, ONE
-staged `add-instance` row refused the Start of every profile.
+only non-voting action, held in an EXPLICIT set
+(`RuntimeManager._NON_VOTING_ACTIONS`) because `reconcile_control` reads any
+action it does not recognise as inconclusive. Generatability is **not** the
+test: a row can fail to generate on `dtype` or `SCRIPT_NAME_MISMATCH` while
+naming a container that once ran, and excluding that one would claim an
+absence nobody observed. A scope of only such rows is `CONTROLLED`, for the
+reason an empty scope is — so one staged `add-instance` row cannot refuse the
+Start of every profile.
 
 **Axes.** `HeavyState` (`config/runtimes_schema.py`) STOPPED·STARTING·CHECKING·WARMING·READY·**RUNNING**·STOPPING·ERROR · `ControlState` (same file) RECONCILING·CONTROLLED·UNRESOLVED, transient, never persisted · `ReadinessState` (`core/_observation.py`) READY·NOT_READY·INDETERMINATE · `HealthVerdict` (`core/_health.py`) READY·TIMEOUT·CANCELLED·CONTAINER_EXITED
 
@@ -212,7 +211,7 @@ staged `add-instance` row refused the Start of every profile.
 by the producing module and carried by every hop that relays it
 (`_health_poll`, `_readiness_health`). It is a `Literal` of `str` values, not an
 `Enum`: the verdicts stay ordinary strings, so a `== "READY"` comparison
-anywhere in the chain keeps comparing what it always compared.
+anywhere in the chain keeps comparing plain strings.
 
 | HeavyState | ControlState | Readiness | Meaning |
 |---|---|---|---|
@@ -226,7 +225,7 @@ anywhere in the chain keeps comparing what it always compared.
 
 | | Sequence | Refusal |
 |---|---|---|
-| START `/load` | `start_refusal` → `can_start()` → `try_begin_load` → `_pre_start_cleanup` → `_start_observation_gate` (proceeds only on verified `ABSENT`) → `_start_phase` → health → warmup → `_capture_started_incarnation` | 400 unknown profile · 409 refusal, busy, `can_start` false · gate refusal changes no state |
+| START `/load` | request: `start_refusal` → `can_start()` → deploy pre-flight (`deploy_refusal`) → `try_begin_load`; task (`load_profile`): `_deploy_gate` → `_resolve_phase` → `_pre_start_cleanup` → `_start_observation_gate` (proceeds only on verified `ABSENT`) → `_start_phase` → `_health_phase` → `_warmup_phase` → `_capture_started_incarnation` | 400 unknown profile · 409 refusal, busy, `can_start` false, deploy refusal · gate refusal changes no state |
 | STOP `/stop` | `resolve_stop_target` (persisted facts only) → `_verify_attached_incarnation` → stop script (exit code = hint, not verdict) → `_observe_target` → `ABSENT` only → reconciler writes OFF | 409 no target, replaced incarnation · non-`ABSENT` → `UNRESOLVED`, no write · no unconditional OFF write |
 | REFRESH `/refresh` | claims `_active_task` → `RECONCILING` → observe → verdict → readiness | 409 busy · terminal state never `RECONCILING` · no background loop |
 
@@ -282,22 +281,21 @@ nobody wrote.
 
 Heavy profiles and Ollama models come from S0 Registry DB
 (`state_root.registry_db_path()` = `<data_dir>\registry\registry.db`; productive
-`D:\Gepetto_State\registry\`). RuntimeManager reads per-request via a fresh
-`RegistryStore`. Registry owns the Heavy context ceiling (`context_ui_max`,
-projected as `ProfileConfig.max_seq_len`), worker eligibility
-(`worker_capable`, the one source since BL-157 AP-3B / F152-15), the qualified
-`default_temperature` and `default_max_tokens`, and warmup values. Router validates those facts and
-projects them directly: a missing/invalid sequence length or warmup raises
-sanitized `RegistryProfileProjectionError`. The `capabilities` JSON column was
-not projected after F152-15 and was dropped in Registry migration 013 (BL-157
-AP-5, F157-05): its flags (`openai_chat`, `openai_models`,
-`json_mode`, and `tools`, which contradicted `worker_capable`) had no
-production reader and were retired; `CapabilitiesConfig` is deleted. Router
-supplies no `8192` or warmup fallback. Ordinary status write-back stays fire-and-forget; BL-143
-reconciliation writes do NOT — an attach commits and is checked before memory
-is published.
+`D:\Gepetto_State\registry\`). Startup opens one `RegistryStore` and injects it
+into the `RuntimeManager`, which reads it per request (no startup cache); a
+manager built without an injected store opens a fresh `RegistryStore` per read.
+Registry owns the Heavy context ceiling (`context_ui_max`, projected as
+`ProfileConfig.max_seq_len`), worker eligibility (`worker_capable`, the one
+source), the qualified `default_temperature` and `default_max_tokens`, and
+warmup values. Router validates those facts and projects them directly: a
+missing/invalid sequence length or warmup raises sanitized
+`RegistryProfileProjectionError`. The Registry carries no `capabilities`
+column (dropped by migration `013_bl157_drop_capabilities.sql`) and the Router
+projects no capability flags. Router supplies no `8192` or warmup fallback.
+Ordinary status write-back stays fire-and-forget; reconciliation writes do NOT
+— an attach commits and is checked before memory is published.
 
-#### One unprojectable row is contained (BL-152 AP-2)
+#### One unprojectable row is contained
 
 `runtimes_loader.project_heavy_profiles()` is the single Heavy projection
 pass. Boot (`load_from_registry`) and the live read
@@ -310,14 +308,28 @@ out of this pass, logged at WARNING with its profile id and field, and
 recorded as a `ProfileProjectionIssue` (`runtime_profile_id`, `error_code`
 from the closed `ProfileProjectionErrorCode` set, `field`). Boot succeeds;
 Router starts with whatever projected. Zero Heavy profiles is a legal
-outcome — the Router has always been allowed to start against an empty
-Registry — and the issue set is what distinguishes an empty Registry from a
-refused one. No profile is skipped silently.
+outcome — the Router may start against an empty Registry — and the issue set
+is what distinguishes an empty Registry from a refused one. No profile is
+skipped silently.
 
 Every other exception still propagates. An unreadable or structurally
 unavailable Registry is not a row fact and remains **FATAL at startup**:
 `service.py` turns any failure of the Registry load into a `RuntimeError` and
-catches `RegistryProfileProjectionError` nowhere. `_project_row` — the
+catches `RegistryProfileProjectionError` nowhere. The open itself refuses
+before any SQLite connection (`RegistryOpenRefused`, `EC/registry/store.py`),
+and both the `FATAL: Registry load failed: …` line and the `RuntimeError` name
+the code, which leads the message:
+
+| Code | Means |
+|---|---|
+| `REGISTRY_MISSING` | the DB is absent; it is never created empty |
+| `NOT_PRODUCTION_ROOT` | a marked productive state root was opened by code that is not the active production release |
+
+A `RuntimeManager` without an injected store (tests) logs the same code on its
+per-read opens and keeps its control flow: the live profile read logs
+`Registry DB unavailable for profile read: <code>: …` and answers no profiles,
+and stop-target resolution logs `Stop target resolution could not read the
+Registry (<type>: <code>: …)` and answers "no target". `_project_row` — the
 single-row attach path — is deliberately NOT contained: a request to load one
 named profile fails with that row's named error rather than resolving to
 nothing.
@@ -326,10 +338,10 @@ nothing.
 CURRENT pass and runs one to answer, so the snapshot is never stale and never
 history: a repaired row loses its issue on the next read, and a fail-closed
 read (Registry unavailable) reports zero profiles and zero issues, because no
-row was looked at. The record is internal state for deploy-state readers
-(AP-3B/AP-4); it changes no DTO, endpoint, or UI surface.
+row was looked at. The record is internal state for deploy-state readers; it
+changes no DTO, endpoint, or UI surface.
 
-#### Profile deploy state — derived, never stored (BL-152 AP-3B-2a)
+#### Profile deploy state — derived, never stored
 
 `core/deploy_state.py` answers, per Heavy profile, **is this on its device and
 at which revision**. Every answer is recomputed from what was just read; no
@@ -342,8 +354,8 @@ projection_issue, read)` has no I/O, no clock and no manager state:
 | Input | Source |
 |---|---|
 | `row` | the raw Registry row (`RuntimeInstance`) |
-| `refusals` | `check_generatable(row)`, imported from the `registry.generator` **package** — pure, but emitter-dependent, so the caller runs it. ONE import, and deliberately nothing narrower: the package registers its own emitters (BL-152 AP-4), so the Router never names a runtime family and a third emitter needs no edit here. Until AP-4 this module imported `generator.vllm` and `generator.tensorrt` for their registration side effect, which PL declined to certify (CI-4/CI-9, F152-09 #4–6) |
-| `projection_issue` | the AP-2 `ProfileProjectionIssue` for that id, or `None` |
+| `refusals` | `check_generatable(row)`, imported from the `registry.generator` **package** — pure, but emitter-dependent, so the caller runs it. ONE import, and deliberately nothing narrower: the package registers its own emitters, so the Router never names a runtime family and a third emitter needs no edit here |
+| `projection_issue` | the row's `ProfileProjectionIssue` from the projection pass, or `None` |
 | `read` | the `InventoryRead` for that row's device |
 
 **Five states, each with a closed reason set.** First match wins; the order is
@@ -352,7 +364,7 @@ the design, not a preference.
 | State | Reason | Means |
 |---|---|---|
 | `NOT_GENERATABLE` | `REGISTRY_ROW_NOT_GENERATABLE` | the row refuses to generate; carries the generator's own `code` + `field` |
-| | `PROFILE_NOT_PROJECTABLE` | the Router refuses to project it; carries the AP-2 `error_code` + `field` |
+| | `PROFILE_NOT_PROJECTABLE` | the Router refuses to project it; carries the projection issue's `error_code` + `field` |
 | `UNVERIFIED` | `CLIENT_UNBOUND` | the row names no client, so no device answers for it |
 | | `AGENT_UNREACHABLE` | the device did not answer usably |
 | | `AGENT_TOO_OLD` | the agent predates 1.0.10 and serves no inventory |
@@ -388,15 +400,15 @@ say", never a claim of absence.
 **One read per device, not per row.** `RuntimeManager.get_profile_deploy_states()`
 returns `{runtime_profile_id: DeployVerdict}` for all Heavy rows and memoises
 the inventory read by agent URL for the duration of the call. The Router
-addresses one agent today (`service.py` binds one `agent_url` per process), so
-every client resolves to that URL; the memo is keyed on the URL rather than the
+addresses one agent (`service.py` binds one `agent_url` per process), so every
+client resolves to that URL; the memo is keyed on the URL rather than the
 client precisely so two clients on one agent share a read and a future
 per-client agent does not.
 
 **The two profile lists stay separate.** `/api/profiles` keeps reading raw
-Registry rows through `dtos/ui/factory.py` and is untouched.
+Registry rows through `dtos/ui/factory.py`.
 
-#### The deploy gate on the start path (BL-152 AP-3B-2b)
+#### The deploy gate on the start path
 
 **A Heavy start proceeds only for a profile the device currently confirms at
 the exact revision the Registry describes.** Only `DEPLOYED` passes; every
@@ -410,12 +422,11 @@ other state — including every flavour of "cannot tell" — refuses.
 | `RuntimeManager.load_profile` | **first inside the operation**, after ownership is held and before `resolve` and `cleanup` | `{"ok": false, "reason": …, "deploy": {…}}` |
 
 Neither replaces the other. Without the pre-flight, `/load` would answer 202
-and the task would decline "in a log line nobody reads" — the exact failure
-this endpoint already carries a WO-7d comment about. Without the in-task gate,
-the state could change in the moment between the request and the task: the
-device is shared and a deploy can land mid-request. The task therefore re-asks
-rather than trusting an answer one round trip old, which costs one extra
-inventory read and buys the only guarantee that matters at the moment the
+and the task would decline in a log line nobody reads. Without the in-task
+gate, the state could change in the moment between the request and the task:
+the device is shared and a deploy can land mid-request. The task therefore
+re-asks rather than trusting an answer one round trip old, which costs one
+extra inventory read and buys the only guarantee that matters at the moment the
 start actually happens.
 
 **Why it cannot be folded into `/resolve`.** For a `STALE` profile `/resolve`
@@ -439,22 +450,22 @@ The 409 `detail` object and the task result's `deploy` key carry the **same**
 four typed fields from the same builder, and `message` is the same sentence as
 the task result's `reason` — a client written against one works against the
 other. `source_code` and `field` are always present and empty where the reason
-alone is the whole answer. **The three refusals that predate this WO keep their
-plain-string `detail` verbatim**, and `start_refusal` stays the pure, cheap
-pre-flight it was documented as: no I/O was added to it, and a structural test
-fails if any is.
+alone is the whole answer. **The three other refusals keep a plain-string
+`detail`**: `start_refusal` (scope not `CONTROLLED`, another operation in
+progress), `can_start` false, and a busy `try_begin_load`. `start_refusal`
+stays a pure, cheap pre-flight with no I/O, and a structural test fails if any
+is added.
 
-An unknown or unprojectable profile keeps today's **400** — `start_refusal`
-raises before the deploy check is consulted. `can_start`, stop, cleanup, the
-existing START GATE and health are unchanged.
+An unknown or unprojectable profile stays **400** — `start_refusal` raises
+before the deploy check is consulted. `can_start`, stop, cleanup, the start
+observation gate and health are independent of the deploy gate.
 
-**⚠ Operational consequence, today.** `spark-509a` runs agent **1.0.9**, which
-answers 404 on `/profiles`. Until an agent **≥ 1.0.10** is deployed to the
-device, **every Heavy start is refused** `UNVERIFIED / AGENT_TOO_OLD`. That is
-the gate working as specified, not a fault: the Router will not start a runtime
-whose Spec on the device it cannot confirm. Agent 1.0.10 exists in the tree
-(BL-152 AP-3A) and reaches a device only through the operator-invoked
-`deploy build --kind full` + `deploy deploy`.
+**Operational consequence.** An agent older than **1.0.10** answers 404 on
+`/profiles`, so against such a device **every Heavy start is refused**
+`UNVERIFIED / AGENT_TOO_OLD`. That is the gate working as specified, not a
+fault: the Router will not start a runtime whose Spec on the device it cannot
+confirm. An agent version reaches a device only through the operator-invoked
+`deploy build --kind full` + `deploy deploy` (`EC/device_agents` FACT_SHEET).
 
 **Test seam.** `RuntimeManager(read_inventory=…)` injects the reader, beside
 the `observe=` seam it mirrors. Every router test suite that reaches an
@@ -465,10 +476,10 @@ a manager in such a suite omits it. Without the seam a unit test would open a
 socket to whatever `agent_url` names.
 
 `get_last_deploy_refusal()` holds the typed verdict that last refused a start.
-No DTO carries it: AP-4 put the deploy axis on the LISTING instead, where every
+No DTO carries it: the deploy axis is on the LISTING instead, where every
 profile answers for itself rather than only the one that was refused last.
 
-#### Client bundle redeploy — `POST /api/profiles/deploy` (BL-152 AP-3B-2c, D6)
+#### Client bundle redeploy — `POST /api/profiles/deploy`
 
 Re-runs reconcile for one client so an operator can converge a device from the
 Router instead of a shell.
@@ -480,36 +491,42 @@ deleted from the Registry actually leaves the device. The response states it in
 `scope: "client_profile_bundle"`.
 
 **Enters through `EC.profiles.reconcile_client_bundle(db_path=…,
-client_id=…, deploy=…)` — ONE call, and nothing below it** (BL-152 AP-4
-WO-4a-L1, F152-09 #8). Loading the bindings, classifying what the loader
-raises, opening the store and reaching `reconcile_all` (never
-`reconcile_client`, which does not pass the F152-01B authority gate) are that
-package's composition; the AP-3B-1 per-device single-flight applies underneath.
-What is left on this side is what an API layer is for: turn the typed
-`ClientBundleOutcome` into a status code and a body —
-`BundleRefusal.BINDING_FILE_UNREADABLE` → **503** `{"error": "binding_error",
-…}`, otherwise the 200 response built from `outcome.sync`.
+client_id=…, deploy=…)` — ONE call, and nothing below it.** The production
+check, loading the bindings, classifying what the loader raises, opening the
+store and reaching `reconcile_all` (never `reconcile_client`, which does not
+pass the Registry authority gate) are that package's composition; the
+per-device single-flight applies underneath. What is left on this side is what
+an API layer is for: turn the typed `ClientBundleOutcome` into a status code
+and a body — `BundleRefusal.BINDING_FILE_UNREADABLE` → **503**
+`{"error": "binding_error", …}`, otherwise the 200 response built from
+`outcome.sync`.
 
-Until AP-4 the route did all four steps itself and imported `BindingError`
-from `device_agents/deploy/binding.py` to classify the loader's failure. PL
-declined to certify that edge: binding resolution and a deploy transport's
-vocabulary do not belong in an HTTP layer. Structural tests pin both halves —
-the route calls the entry and nothing lower, imports nothing from
-`Gepetto.EC.device_agents`, and imports exactly `Gepetto.EC.profiles` (the
-package, never a module inside it); the entry still enters through
-`reconcile_all`.
+Binding resolution and a deploy transport's vocabulary do not belong in an HTTP
+layer. Structural tests pin both halves — the route calls the entry and nothing
+lower, imports nothing from `Gepetto.EC.device_agents`, and imports exactly
+`Gepetto.EC.profiles` (the package, never a module inside it); the entry still
+enters through `reconcile_all`.
 
-**Concurrency authority precedes request-specific validation** (PM ruling
-2026-09-20). The binding load runs inside the worker, so the slot is asked
-first: with a malformed `deployment_targets.yaml`, a **busy** slot answers
-**409** `operation_in_progress` and the file is never opened, while the **same**
-request with a free slot answers **503** `binding_error`. This route asks for an
-exclusive operation, so "you cannot have the slot" is a true and complete answer
-that costs nothing to give; "your binding file is malformed" is a verdict about
-work this caller was never going to be allowed to start, and reporting it while
-another operation holds the slot would send an operator to fix a file that was
-not the reason they were refused. Pinned from one malformed file, both halves,
-by `test_client_deploy.py::TestExclusionWithHeavyOperations::`
+**Off the active production release nothing is read or deployed.**
+`reconcile_client_bundle` asks `persistence.state_root.is_production_root()`
+first, before any binding read or Registry open (`EC/profiles` FACT_SHEET).
+Off production (a dev lane, a rehearsal, an inactive release) the route answers
+**200** with the client's leg `NOT_PRODUCTION_ROOT` and the aggregate
+`DEGRADED` — a typed answer, not a fault. The slot is still asked first, so a
+busy slot answers 409 before that question is reached.
+
+**Concurrency authority precedes request-specific validation.** The binding
+load runs inside the worker, so the slot is asked first: with a malformed
+`deployment_targets.yaml`, a **busy** slot answers **409**
+`operation_in_progress` and the file is never opened, while the **same**
+request with a free slot answers **503** `binding_error`. This route asks for
+an exclusive operation, so "you cannot have the slot" is a true and complete
+answer that costs nothing to give; "your binding file is malformed" is a
+verdict about work this caller was never going to be allowed to start, and
+reporting it while another operation holds the slot would send an operator to
+fix a file that was not the reason they were refused. Pinned from one
+malformed file, both halves, by
+`test_client_deploy.py::TestExclusionWithHeavyOperations::`
 `test_the_slot_is_asked_before_the_binding_file_is_read`.
 
 **Exclusive with Heavy start and stop through the ONE existing operation
@@ -522,9 +539,10 @@ deploy is refused **409**. Two locks would be two answers to one question, and
 the one the UI renders would be the stale one.
 
 **Never on the event loop.** The reconcile is synchronous and talks to a device
-over ssh under a multi-minute `RemoteBudget`; `run_exclusive` hands it to
-`asyncio.to_thread`. Proven by test, not asserted: another request is served
-and the loop turns >10 times while a deploy is in flight.
+over ssh (inside `EC/device_agents`) under a multi-minute `RemoteBudget`
+(60 s transfer + 180 s activate per client); `run_exclusive` hands it to
+`asyncio.to_thread`. A test proves it: another request is served and the loop
+turns >10 times while a deploy is in flight.
 
 **A `sqlite3` connection belongs to its creating thread**, so the work opens
 its OWN `RegistryStore` on the same db path inside the worker thread. Passing
@@ -534,18 +552,16 @@ exactly as in a test.
 
 **Synchronous, deliberately.** The caller is an operator who asked whether the
 device now has what the Registry says, and the answer is the point. A 202 would
-need a polling surface to carry the outcome — a new DTO and a UI decision that
-belongs to AP-4 — and until that existed the outcome would live in a log line
-nobody reads, the failure this BL has spent three WOs removing. The work is
+need a polling surface to carry the outcome — a new DTO and a UI decision — and
+without one the outcome would live in a log line nobody reads. The work is
 bounded and runs off-loop, so holding the request open costs the caller its
 wait and costs the Router nothing.
 
 **Typed outcomes, no 500 for an answer.** The response carries the
 reconciler's `ProfileSyncStatus` values as `status` and its `ClientSyncStatus`
-values per leg. Since AP-4 WO-4a both are **closed** — `ProfileSyncStatusLiteral`
-/ `ClientSyncStatusLiteral` in `config/runtimes_schema.py` — where they were
-bare `str` annotated with the enum's name; an invalid status can no longer
-reach a client, and the wire values are unchanged.
+values per leg. Both are **closed** — `ProfileSyncStatusLiteral` /
+`ClientSyncStatusLiteral` in `config/runtimes_schema.py` — so an invalid status
+cannot reach a client.
 
 They are `Literal`s rather than the imported enums **on purpose**: importing
 `EC.profiles.contracts` here would make a Router config module a foreign
@@ -556,35 +572,46 @@ cross-capability production edge needing a reviewed disposition in
 member added, removed or renamed fails there — and imports the enums from the
 test side, which the containment graph does not count.
 
-An unknown client, an absent binding and a non-authoritative Registry are all
-**200** with a typed body (`no clients in the universe`, `UNBOUND`,
-`NOT_STATE_ROOT_REGISTRY`) — they are answers, not faults. Only a malformed
-`deployment_targets.yaml` is a 503.
+An unknown client, an absent binding, a non-authoritative Registry and a
+non-production code root are all **200** with a typed body (`no clients in the
+universe`, `UNBOUND`, `NOT_STATE_ROOT_REGISTRY`, `NOT_PRODUCTION_ROOT`) — they
+are answers, not faults. Only a malformed `deployment_targets.yaml` is a 503.
 
 **No UI DTO.** `ClientDeployRequest` / `ClientDeployResponse` live in
 `config/runtimes_schema.py` with the other non-UI operator models, not under
-`dtos/ui`. The route is not in the `UI_STABLE_ENDPOINTS` allowlist and is not a
-Class-A UI endpoint. AP-4 WO-4a left that as it is: moving the models under
-`dtos/ui` to register them would make every future edit to them a
-`cross.ui_dto_discipline` trigger, and the UI WO has not yet decided whether a
-panel calls this route at all.
+`dtos/ui`. The Workbench runtime panel calls the route (its client-bundle
+redeploy control, `runtime-client.js`), but the route is not in the
+`UI_STABLE_ENDPOINTS` allowlist (`Gepetto/tests/test_dto_discipline.py`) and is
+not a Class-A UI endpoint: moving the models under `dtos/ui` to register them
+would make every future edit to them a `cross.ui_dto_discipline` trigger.
 
-**⚠ PRECONDITION F152-05 — loopback-only control surface (enforced, BL-160).** This is an
+**⚠ PRECONDITION — loopback-only control surface (enforced).** This is an
 **unauthenticated** control action that reaches a device over ssh, using the
 Router process's own ambient ssh identity. It is safe only because the
 Router's control surface is loopback-bound: `services.router.host` and
-`services.caddy.host` must be exactly `127.0.0.1` — since BL-160 the typed
-MainHost model (`Gepetto/config/models.py`, `RouterEndpoint`/`CaddyEndpoint`)
-rejects any other effective value (also `localhost`, `::1`) after
+`services.caddy.host` must be exactly `127.0.0.1` — the typed MainHost model
+(`Gepetto/config/models.py`, `RouterEndpoint`/`CaddyEndpoint`) rejects any
+other effective value (also `localhost`, `::1`) after
 `runtime.json → runtime.local.json → GEPETTO_ROUTER_HOST/GEPETTO_CADDY_HOST`
-precedence with a `ConfigIssue` on `services.router.host` /
-`services.caddy.host`, so neither the managed lifecycle nor the direct
-`python -m Gepetto.EC.router.service` entry can bind wider. No tunnel or
-external ingress reaches `/api/*`, and M2 forwards only two fixed chat paths
-(BL-152 AP-3B-0 Q2). This is the current exposure-safety contract, not a
-permanent network rule: authenticated non-local control is BL-107. Nothing in
-the Router stands in front of this route — there is no authn or authz anywhere
-in it.
+precedence with a `ConfigValidationError` whose `ConfigIssue` names
+`services.router.host` / `services.caddy.host`, so neither the managed
+lifecycle nor the direct `python -m Gepetto.EC.router.service` entry can bind
+wider. No tunnel or external ingress reaches `/api/*`, and M2 forwards only two
+fixed chat paths (`/api/heavy/chat`, `/api/ollama/chat`,
+`M2/flow/execution_router.py`). This is the current exposure-safety contract,
+not a permanent network rule: authenticated non-local control is BL-107 (open).
+Nothing in the Router stands in front of this route — there is no authn or
+authz anywhere in it.
+
+#### Runtime control on the shared Spark is not production-gated
+
+Only the client-bundle redeploy is gated (through `EC/profiles`). Heavy
+`/load`, `/stop`, `/refresh`, `/resolve-preview` and the Ollama
+`/start`/`/stop` reach the configured Agent from any Router instance —
+production, a dev lane or a rehearsal — with no production check anywhere in
+the Router. A lane Router pointed at the same Spark Agent can therefore start
+or stop the workload production is serving. Lane ports separate MainHost
+services, never the device (`EC/device_agents` FACT_SHEET, shared device).
 
 | ENV Variable | Overrides | Purpose |
 |---|---|---|
@@ -606,10 +633,10 @@ context; Registry Heavy port/path/health facts remain unchanged.
 
 | Dependency | Purpose | Failure Mode |
 |------------|---------|--------------|
-| S0 Registry DB (local SQLite) | Profile data, status write-back | Unreadable DB: FATAL at startup. One unprojectable row: that row only, recorded as a `ProfileProjectionIssue` |
-| Agent2 (spark:8000) | `/resolve`, `/runtime/*`, `/report-failure` | Heavy load aborted, Ollama lifecycle 503 |
+| S0 Registry DB (local SQLite) | Profile data, status write-back | Unreadable, missing (`REGISTRY_MISSING`) or refused (`NOT_PRODUCTION_ROOT`) DB: FATAL at startup. One unprojectable row: that row only, recorded as a `ProfileProjectionIssue` |
+| Agent2 (spark:8000) | `/resolve`, `/runtime/*`, `/profiles`, `/report-failure` | Heavy load aborted, Ollama lifecycle 503 |
 | Ollama (spark:11434) | Always-on LLM inference | Legacy engines degraded |
-| Caddy (localhost:8080) | Reverse proxy | UI cannot reach Router |
+| Caddy (localhost: production 8080, Lane 1 18080, Lane 2 28080) | Reverse proxy | UI cannot reach Router |
 
 **Used By:** Gepetto Workbench UI (via Caddy `/router/*`), M² (messages passthrough for tools:false profiles)
 
@@ -621,28 +648,30 @@ context; Registry Heavy port/path/health facts remain unchanged.
 - **ProfileConfig:** strict projection model; the Registry-owned context
   ceiling (`context_ui_max` -> `ProfileConfig.max_seq_len`),
   `WarmupConfig` and `worker_capable` are required; `default_temperature`
-  (E-2) and `default_max_tokens` (BL-157 AP-4-pre, `ge=1`) are optional
+  and `default_max_tokens` (`ge=1`) are optional
 - **Alive-Guard:** `_health.is_container_running` (`/runtime/container/{name}/running`) aborts a health poll early when the container exited. Boolean compatibility probe, NOT a reconciliation observer: no incarnation identity, so a workload recreated between two polls reads as one uninterrupted run. Kept and structurally confined — one caller inside `_health.py` (`health_poll`), and no other `core/` module may address the boolean endpoint in code
-- **Physical Runtime Observation (BL-143):** `core/_observation.observe_runtime(agent_url, workload_name)` → `RuntimeObservation` from Agent `GET /runtime/workload/{name}/observation`. Typed, device-neutral: `presence` · `instance_id` (present **iff** `ALIVE`, exact-comparison, differs after a recreate) · `artifact_id` (content-addressed identity of what the incarnation was created from, present **iff** `ALIVE`; survives a recreate, changes on a rebuild; **`None` from an agent older than 1.0.9**, and that omission leaves presence untouched — an older agent is not a broken one, whereas an `artifact_id` sent blank still demotes to `INDETERMINATE`) · `readiness` · `physical_evidence` · `observed_at`. TOTAL — every failure (transport, timeout, HTTP, non-JSON, schema, wrong workload) yields `INDETERMINATE` with a diagnostic, never `ABSENT`, and no exception escapes. MIRRORED from the Device Agent (separate deployables); the two change in lockstep
+- **Physical Runtime Observation:** `core/_observation.observe_runtime(agent_url, workload_name)` → `RuntimeObservation` from Agent `GET /runtime/workload/{name}/observation`. Typed, device-neutral: `presence` · `instance_id` (present **iff** `ALIVE`, exact-comparison, differs after a recreate) · `artifact_id` (content-addressed identity of what the incarnation was created from, present **iff** `ALIVE`; survives a recreate, changes on a rebuild; **`None` from an agent older than 1.0.9**, and that omission leaves presence untouched — an older agent is not a broken one, whereas an `artifact_id` sent blank still demotes to `INDETERMINATE`) · `readiness` · `physical_evidence` · `host_facts` (`HostFacts{driver_version, kernel}`, each a `HostFact{value, source, unavailable_reason}`; an agent older than 1.0.12 sends none and both parse as unavailable) · `observed_at`. TOTAL — every failure (transport, timeout, HTTP, non-JSON, schema, wrong workload) yields `INDETERMINATE` with a diagnostic, never `ABSENT`, and no exception escapes. MIRRORED from the Device Agent (separate deployables); the two change in lockstep
 - **Context Truncation:** Drops oldest messages (keeps system + last) to fit `max_seq_len`
 - **Agent Resolve:** Agent2 must return a complete validated launch; only
   `kv_cache_budget` may be overridden. Agent unavailability, invalid/incomplete
   resolve data, or Registry↔Spec profile/runtime/container/script/context
   disagreement aborts before execution with a named sanitized error.
-- **Live Registry Reads:** Profiles from fresh RegistryStore per-request (no stale cache)
+- **Live Registry Reads:** Profiles read from the Registry per request (no stale cache)
 
 ---
 
 ## Invariants
 
-- Registry DB MUST exist at startup (fail-fast, no YAML fallback)
+- Registry DB MUST exist at startup (fail-fast, no YAML fallback, never created empty)
 - Max 1 Heavy profile active at a time (exclusive slot, S0-enforced)
 - Profile list MUST reflect current Registry state (no stale cache)
 - Registry-owned profile facts MUST fail projection when missing or invalid;
   Router MUST NOT substitute the context ceiling or warmup values
-- Agent2 MUST be sole execution adapter (no SSH, AD-3.18)
+- Agent2 MUST be the sole runtime execution adapter (no SSH in Router code,
+  AD-3.18); the client-bundle redeploy's ssh runs inside `EC/device_agents`,
+  reached through `EC/profiles`
 - Ollama lifecycle endpoints MUST NOT update S0 status (thin proxy only)
-- Status write-back to S0 MUST be fire-and-forget
+- Status write-back to S0 MUST be fire-and-forget (reconciliation writes excepted, see above)
 - RuntimeLaunch profile metadata is read-only; Router MUST NOT persist UI launch
   preferences into Registry profile rows
 - Heavy status with no active runtime/profile identifiers MUST NOT be presented
@@ -665,6 +694,7 @@ context; Registry Heavy port/path/health facts remain unchanged.
 - **Agent Down:** every Heavy load aborts; there is no no-override/empty-argv fallback.
 - **Container Names:** Registry container_name MUST match start script output. Mismatch breaks alive-guard.
 - **Health Cold Start:** `/api/health` returns `"starting"` until first probe. UI must handle.
+- **Shared Spark:** a lane Router controls the same device runtime as production (see "Runtime control on the shared Spark is not production-gated").
 
 ---
 
@@ -672,25 +702,29 @@ context; Registry Heavy port/path/health facts remain unchanged.
 
 ```
 Gepetto/EC/router/
-├── service.py                          # FastAPI app, lifespan, observer injection
-├── bootstrap.py                        # BL-143 startup reconciliation entry
+├── service.py                          # FastAPI app, lifespan, Registry open, observer injection
+├── bootstrap.py                        # startup reconciliation entry
 ├── api/
 │   ├── routes.py                       # /api/models, /api/health
 │   ├── heavy.py                        # /api/heavy/* (7 endpoints incl. refresh)
 │   ├── ollama.py                       # /api/ollama/* (5 endpoints)
+│   ├── profiles.py                     # /api/profiles, /api/profiles/token, /api/profiles/deploy
+│   ├── clients.py                      # /api/clients/{slot_id}/status
 │   └── models.py                       # Shared Pydantic models
 ├── core/
 │   ├── runtime_manager.py              # Heavy Slot orchestrator
 │   ├── _agent_helpers.py               # Agent2 HTTP (resolve, start, stop, failure)
 │   ├── _health.py                      # Health polling, warmup, alive-guard
-│   ├── _observation.py                 # BL-143 typed runtime observation client
-│   ├── _reconciler.py                  # BL-143 sole Heavy reconciliation writer
+│   ├── _observation.py                 # typed runtime observation client
+│   ├── _reconciler.py                  # sole Heavy reconciliation writer
+│   ├── _inventory.py                   # GET /profiles inventory read
+│   ├── deploy_state.py                 # derived deploy state (pure)
 │   └── health.py                       # HealthProber (legacy backends)
 ├── config/
 │   ├── router.yaml                     # Legacy engine config
 │   ├── loader.py, schema.py            # router.yaml loader + schema
 │   └── runtimes_loader.py, runtimes_schema.py  # Registry mapping + Pydantic
-├── dtos/ui/                            # Published UI contract (status/stop/refresh)
+├── dtos/ui/                            # Published UI contract (runtime.py, factory.py)
 └── tests/
 ```
 
@@ -699,9 +733,10 @@ Gepetto/EC/router/
 ## Test/Smoke
 
 ```powershell
-cd D:\Gepetto_Os
+cd <lane root>
 .\.venv\Scripts\python.exe -m pytest Gepetto\EC\router\tests\ -v
 
+# port = services.router.port of the instance: production 8000, Lane 1 18000, Lane 2 28000
 curl http://127.0.0.1:8000/api/health
 curl http://127.0.0.1:8000/api/heavy/status
 curl http://127.0.0.1:8000/api/ollama/status
@@ -711,13 +746,22 @@ curl http://127.0.0.1:8000/api/ollama/status
 
 ## Start
 
-```powershell
-# Via Workbench (recommended)
-cd D:\Gepetto_Os
-Gepetto\bin\gepetto.cmd start
+| Instance | Entry | Code · config · state | Router port |
+|---|---|---|---|
+| **Production** | `D:\Gepetto_Prod\gepetto.cmd start` (forwarder → `current\Gepetto\bin\gepetto.cmd`) | release `D:\Gepetto_Prod\current` · `D:\Gepetto_Prod\instance\runtime.local.json` · `D:\Gepetto_State` | 8000 |
+| **Dev lane** | `<lane root>\Gepetto\bin\gepetto.cmd start` | the worktree · `<lane root>\Gepetto\config\runtime.local.json` · `<lane root>\Gepetto\var\data` | Lane 1 18000, Lane 2 28000 |
 
-# Standalone
-cd D:\Gepetto_Os\Gepetto
-$env:PYTHONPATH = "D:\Gepetto_Os"
-D:\Gepetto_Os\.venv\Scripts\python.exe -m Gepetto.EC.router.service
+Production is never started from a worktree: a lane's wrapper starts that lane's stack on its
+own ports and stores. Audit triad (production start): code origin = the release (pane title
+`PROD Router Service :8000`; the pane runs `D:\Gepetto_Prod\current\.venv\Scripts\python.exe -m uvicorn
+Gepetto.EC.router.service:app`, `<data_dir>\log\bootstrap\panes\pane-router.ps1`) · mutation
+destination = `D:\Gepetto_State` · binding verified = health 5/5 and `release-identity`
+`production=True` (`Core/Runbook.md`, Golden Path: Health Checks / Release switch).
+
+Standalone (a dev lane only, for debugging; same port rules):
+
+```powershell
+cd <lane root>\Gepetto
+$env:PYTHONPATH = "<lane root>"
+<lane root>\.venv\Scripts\python.exe -m Gepetto.EC.router.service
 ```

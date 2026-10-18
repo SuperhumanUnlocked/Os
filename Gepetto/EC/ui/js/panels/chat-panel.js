@@ -7,7 +7,7 @@
 //
 // GUARDRAILS:
 // - View doesn't access storage directly
-// - Only {role, content} in messages[] (History-Sanitization)
+// - Only {role, content, correlation_id?, kind?} in messages[] (History-Sanitization)
 // - 200 message cap on storage (enforced on save)
 // - UI-Truncation (50 msgs / 100k chars) is ChatView's responsibility
 
@@ -196,7 +196,8 @@ class ChatPanel {
 
       const data = JSON.parse(raw);
       // Re-sanitize on load: keep {role, content} + the optional correlation_id
-      // (dedupe key for rehydrate; old entries without it stay valid).
+      // (dedupe key for rehydrate) and kind (render class); entries without
+      // them stay valid.
       this.state.messages = (data.messages || [])
         .filter(m => m && m.role && m.content)
         .map(m => {

@@ -628,11 +628,11 @@ def _build_parser() -> argparse.ArgumentParser:
     # --- client revoke-grant ----------------------------------------------
     p_revoke_grant = client_subs.add_parser(
         "revoke-grant",
-        help="Revoke one cluster/action-kind grant (internal_0 is protected).",
+        help="Revoke one cluster/action-kind grant (internal_0 included).",
         description=(
             "Remove clients.grants[CLUSTER][KIND]; a cluster left without kinds "
-            "is dropped (absent = not granted). internal_0 is rejected by the "
-            "tooling layer."
+            "is dropped (absent = not granted). internal_0's grants are "
+            "revocable too: its bootstrap protection is its authority flags."
         ),
     )
     p_revoke_grant.add_argument("slot", help="Slot ID.")
@@ -769,7 +769,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "--topology-path",
         default=None,
         metavar="PATH",
-        help="Path to client_topology.local.json (default: "
+        help="Path to client_topology.local.json (default: the instance dir "
+             "when GEPETTO_INSTANCE_DIR is set, else "
              "<module>/config/client_topology.local.json).",
     )
     p_apply.add_argument(

@@ -1,9 +1,9 @@
 # M² Policy — Fact Sheet
 
 **Component:** Gepetto.M2.Policy
-**Fact Sheet Version:** v1.0.0
-**Describes Code Version:** BL-165 branch `80169568` + AP-6
-**Last Updated:** 2026-10-04
+**Fact Sheet Version:** v1.1.0
+**Describes Code Version:** `faab39ce`
+**Last Updated:** 2026-10-17
 **Maintainer:** Mirko Kubin
 **Status:** Production-Ready
 
@@ -15,7 +15,7 @@ M² is the sole permission authority for every governed capability call (Target 
 
 | Module | Responsibility |
 |---|---|
-| `capability_gate.py` | `CapabilityGate` — the one decision site (`precheck` + `authorize`); `CapabilityProjection` — what a client may see per channel; `CapabilityDescriptor` export from the EC catalog; the action→kind map; the AC7 startup check |
+| `capability_gate.py` | `CapabilityGate` — the one decision site (`precheck` + `authorize`); `CapabilityProjection` — what a client may see per channel; `CapabilityDescriptor` export from the EC catalog; the action→kind map; the startup grant-declaration check |
 | `governance_bundle.py` | the Worker's per-task bundle: `permissions.allowed_tools` = the Worker client's projection, `limits` = the safety limits |
 | `worker_policy.py` | `evaluate_limits` (`max_turns`, `max_single_tool_result_chars`), `evaluate_loop_policy` (incl. `reason_map`) from `MK/policies/worker_policy.yaml` |
 
@@ -41,9 +41,9 @@ Every governed call, on every channel:
 - cluster from the descriptors, kind from the action→kind map;
 - mode = `client.grants[cluster][kind]`. Absent → `cluster_not_granted`.
 
-Containment failures (step 2) end the call before any approval state exists (P9 / AC8).
+Containment failures (step 2) end the call before any approval state exists.
 
-**`authorize`** re-reads MK, so a grant revoked or a root moved since the precheck is a denial (AC2a). Its outcome by mode:
+**`authorize`** re-reads MK, so a grant revoked or a root moved since the precheck is a denial. Its outcome by mode:
 
 | Mode | Outcome |
 |---|---|
@@ -58,16 +58,16 @@ Approvals and polls re-enter the same method with the originating action:
 
 A pending request is intent, never a durable authorization.
 
-**Reason tokens.** `GateReason` values are the pre-BL-165 wire text plus `cluster_not_granted`. The Worker decodes `cluster_not_granted` as `capability_not_granted` (`EC/contracts/tool_failure_contract.py`). Any exception in steps 1 or 3 → `s1_unavailable` (fail-closed).
+**Reason tokens.** `GateReason` values are the access-service wire tokens (`unknown_action`, `unknown_client`, `unoccupied_slot`, `no_workspace_assigned`, `session_request_recently_denied`, `no_active_session_pending_approval`, `write_auto_approved`, `writes_require_confirmation`, `rejected_workspace_change`, `ownership_violation`, `move_requires_two_path_authorization`) plus `cluster_not_granted`. The Worker decodes `cluster_not_granted` as `capability_not_granted` (`EC/contracts/tool_failure_contract.py`). Any exception in steps 1 or 3 → `s1_unavailable` (fail-closed).
 
 ### `route_capability(client, action, params, channel)`
 
 The generated adapter routes (MCP handlers, HTTP routes) call this one entry.
 
-- **A file action** (`file_access`, every action in `action_registry.REGISTRY`) takes its file form: `route_read` / `route_write`, which share the four steps. It answers a `RoutedReadResult` or `RoutedWriteResult`. A single-path read result always carries the requested `path` (register R22).
+- **A file action** (`file_access`, every action in `action_registry.REGISTRY`) takes its file form: `route_read` / `route_write`, which share the four steps. It answers a `RoutedReadResult` or `RoutedWriteResult`. A single-path read result always carries the requested `path`.
 - **Any other action** takes the generic route. It runs the same four steps over the `Executor` protocol and answers a `RoutedCapabilityResult`.
-  - Only an `auto` grant executes there (F165-06); any other mode is refused `unsupported_action`.
-  - The generic route is proven by the test-only `tests/run` fixture (AC4) and has no production consumer.
+  - Only an `auto` grant executes there (`operation_router._GENERIC_MODES`); any other mode is refused `unsupported_action`. An approval wait (session / confirmation) has shape-specific state — a read-session request, a staged Hub record — that only the file routes know how to hold.
+  - The generic route is proven by the test-only `tests/run` fixture and has no production consumer.
 
 ---
 
@@ -75,17 +75,17 @@ The generated adapter routes (MCP handlers, HTTP routes) call this one entry.
 
 The only projection input. It re-reads the client on each call, applies the same viability as `precheck`, and decides no call.
 
-Rule (PL 2026-10-02):
+Rule:
 - A tool is projected on a channel it declares when at least one of its actions holds a grant for that action's kind.
 - A `special` tool (no actions; only `access_poll`) is projected when the client holds any grant in its cluster.
 
 | Channel | When | Where |
 |---|---|---|
 | MCP | once at adapter spawn; the server registers that snapshot for the process lifetime | `MCPAdapter.projected_tools()` |
-| Worker | every task | `M2/service.py` → `resolve_capabilities(WORKER_CLIENT_ID="internal_2", "worker")` → bundle `permissions.allowed_tools` |
+| Worker | every task | `M2/service.py` → `resolve_capabilities(WORKER_CLIENT_ID, WORKER_CHANNEL)` (`internal_2`, `"worker"`; both constants in `governance_bundle.py`) → bundle `permissions.allowed_tools` |
 | HTTP | — | routes are static; every call is gated |
 
-A grant change reaches an MCP tool list only when the client reconnects (new adapter process). A revocation is enforced at the next call on every channel (`cluster_not_granted`), listed or not (register R8).
+A grant change reaches an MCP tool list only when the client reconnects (new adapter process). A revocation is enforced at the next call on every channel (`cluster_not_granted`), listed or not.
 
 ---
 
@@ -94,10 +94,10 @@ A grant change reaches an MCP tool list only when the client reconnects (new ada
 `action_kinds[cluster] = {action: kind}`; `declared_kinds(cluster)` = its value set.
 
 - For `file_access` it is derived from `action_registry.ActionCategory` (`registry_action_kinds`), e.g. `edit_dry_run → read`.
-- A cluster whose actions route elsewhere passes its own map to `compose_capability_gate` (the AP-5 fixture: `{"tests": {"run": "run"}}`).
+- A cluster whose actions route elsewhere passes its own map to `compose_capability_gate` (the test fixture: `{"tests": {"run": "run"}}`).
 - The gate decides with the actually routed action. A multi-action tool is projected when any of its actions is granted. The call is then checked per action: a read-only grant allows an `access_edit` dry run and denies the real edit.
 
-**AC7 startup check.** `compose_capability_gate` lists grants naming an undeclared cluster or kind in one non-fatal warning. They are already fail-closed: a grant for an undeclared pair is never looked up.
+**Startup check.** `compose_capability_gate` lists grants naming an undeclared cluster or kind in one non-fatal warning. They are already fail-closed: a grant for an undeclared pair is never looked up.
 
 ---
 
@@ -110,7 +110,7 @@ These are two unrelated sets:
   - MCP: `access_edit`, `access_read_multi`, `access_poll`.
   - HTTP: `access_edit`, `access_read_multi`. Poll is realized by the Ops GET routes.
 
-Every channel tool is exactly once generated or explicit (`test_adapter_parity.py`). Every one reaches `precheck` (register R8).
+Every channel tool is exactly once generated or explicit (`EC/contracts/tests/test_adapter_parity.py`). Every one reaches `precheck`.
 
 ---
 
@@ -128,7 +128,7 @@ Each adapter composes one router: MCP `channel="mcp"`, HTTP `channel="http"`.
 ## Verification
 
 ```powershell
-cd D:\Gepetto_Os
+cd <lane root>
 .venv\Scripts\python.exe -m pytest Gepetto\M2\policy\tests Gepetto\M2\flow\tests -q
 .venv\Scripts\python.exe -m pytest Gepetto\EC\contracts\tests\test_module_admission.py Gepetto\EC\contracts\tests\test_transport_pins.py -q
 .venv\Scripts\python.exe -m pytest Gepetto\MK\governance\tests\test_d0_preservation.py -q
@@ -137,4 +137,4 @@ cd D:\Gepetto_Os
 - **Gate units:** `M2/policy/tests/test_capability_gate.py`, covering each status and reason, TOCTOU and projection.
 - **Second shape + removal order:** `EC/contracts/tests/test_module_admission.py`.
 - **Channel differences:** `EC/contracts/transport_register.py` + `test_transport_pins.py`.
-- **Preservation of effective authorization (H2):** `MK/governance/tests/test_d0_preservation.py`.
+- **Preservation of effective authorization:** `MK/governance/tests/test_d0_preservation.py`.

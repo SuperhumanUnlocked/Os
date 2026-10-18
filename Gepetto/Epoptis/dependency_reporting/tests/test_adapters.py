@@ -322,6 +322,10 @@ def test_no_cascade_vocabulary_survives_anywhere_in_the_output(tmp_path):
     """The retired marker must not reappear in JSON, markdown or run metadata."""
     report = _broken_manager_report(tmp_path)
     blob = json.dumps(report) + render_markdown(report)
+    # The scratch directory is named after this test, and since WO-3-C the run
+    # block names the child envelope under it; a path is not vocabulary.
+    for spelling in (json.dumps(str(tmp_path))[1:-1], str(tmp_path)):
+        blob = blob.replace(spelling, "<tmp>")
     for term in ("cascade_failure", "CASCADE_FAILURE", "CASCADE", "cascade"):
         assert term not in blob, term
 

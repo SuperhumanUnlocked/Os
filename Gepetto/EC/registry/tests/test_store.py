@@ -119,6 +119,102 @@ class TestSchemaInit:
             s.close()
 
 
+class TestMissingRegistry:
+    """BL-168 D3 / R4: an absent registry is refused on every ordinary open,
+    default or explicit path, and nothing is created; only the explicit
+    provisioning intent (`create=True`) makes one."""
+
+    def _tree(self, root):
+        return sorted(p.relative_to(root).as_posix() for p in root.rglob("*"))
+
+    def test_the_default_path_is_refused_and_nothing_is_created(self, tmp_path):
+        """The package conftest points the default at a tmp path that does not
+        exist yet -- the shape of a lost productive registry."""
+        import Gepetto.EC.registry.store as store_mod
+
+        default = store_mod._DEFAULT_DB_PATH
+        assert not default.parent.exists()
+        with pytest.raises(store_mod.RegistryMissingError) as exc:
+            RegistryStore()
+        assert exc.value.code == store_mod.REGISTRY_MISSING == "REGISTRY_MISSING"
+        assert exc.value.db_path == default
+        assert not default.parent.exists()
+
+    def test_an_explicit_path_is_refused_and_nothing_is_created(self, tmp_path):
+        import Gepetto.EC.registry.store as store_mod
+
+        target = tmp_path / "registry.db"
+        before = self._tree(tmp_path)
+        with pytest.raises(store_mod.RegistryMissingError) as exc:
+            RegistryStore(target)
+        assert "REGISTRY_MISSING" in str(exc.value) and str(target) in str(exc.value)
+        assert self._tree(tmp_path) == before
+
+    def test_the_refusal_is_a_runtime_error_before_any_connection(
+        self, tmp_path, monkeypatch
+    ):
+        """Router/M2 catch `Exception` around the open; the refusal stays one.
+        The no-create open is the only connect attempt, and it fails."""
+        import Gepetto.EC.registry.store as store_mod
+
+        calls = []
+        real_connect = store_mod.sqlite3.connect
+
+        def recording_connect(*args, **kwargs):
+            calls.append((args, kwargs))
+            return real_connect(*args, **kwargs)
+
+        monkeypatch.setattr(store_mod.sqlite3, "connect", recording_connect)
+        with pytest.raises(RuntimeError):
+            RegistryStore(tmp_path / "registry.db")
+        assert len(calls) == 1
+        assert calls[0][0][0].endswith("?mode=rw") and calls[0][1]["uri"] is True
+
+    def test_concurrent_opens_create_nothing(self, tmp_path):
+        import threading
+
+        import Gepetto.EC.registry.store as store_mod
+
+        target = tmp_path / "registry.db"
+        start = threading.Barrier(16)
+        outcomes = []
+
+        def open_once():
+            start.wait()
+            try:
+                RegistryStore(target).close()
+                outcomes.append("opened")
+            except store_mod.RegistryMissingError:
+                outcomes.append("refused")
+
+        threads = [threading.Thread(target=open_once) for _ in range(16)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert outcomes == ["refused"] * 16
+        assert self._tree(tmp_path) == []
+
+    def test_create_intent_provisions_the_directory_and_an_empty_db(self, tmp_path):
+        target = tmp_path / "fresh" / "registry.db"
+        with RegistryStore(target, create=True) as store:
+            assert store.db_path == target
+            assert store.is_wal_mode()
+            assert not store.table_exists("runtime_instances")
+        assert target.is_file()
+        # Provisioned once, every ordinary open finds it.
+        with RegistryStore(target) as store:
+            assert store.is_wal_mode()
+
+    def test_an_existing_empty_file_is_not_missing(self, tmp_path):
+        """Missing means absent. A zero-byte file is a DB the integrity
+        classifier owns (`missing_empty`), not one the opener refuses."""
+        target = tmp_path / "registry.db"
+        target.write_bytes(b"")
+        with RegistryStore(target) as store:
+            assert store.db_path == target
+
+
 # =====================================================================
 # 2. Instance CRUD — Add
 # =====================================================================

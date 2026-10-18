@@ -57,7 +57,7 @@ from Gepetto.E3.quality import (
 from Gepetto.E3.quality.member_coverage import member_selector, selector_matches_nodeid
 from Gepetto.E3.quality.planner import documentation_only
 from Gepetto.E3.quality.tests import (
-    CONSUMER_MAP_PARITY,
+    PYTHON_CHANGE_FAMILIES,
     assert_boundary_shape,
     assert_catalog_owners,
     assert_global_substitution_shape,
@@ -329,8 +329,9 @@ class TestRelocation:
         # does not exist yet (`catalog/new.py`) is named by nothing -- the
         # planner's CATALOG_CHANGE still sweeps for it.
         expected = {"dev.quality_catalog"} if path.endswith(".py") and "/catalog/" not in path else set()
-        # BL-147 AP-4 WO-4-C (PL R3): any Python path triggers the map's parity.
-        expected |= {CONSUMER_MAP_PARITY} if path.endswith(".py") else set()
+        # BL-147 AP-4 WO-4-C (PL R3): any Python path triggers the map's parity,
+        # and since BL-168 F168-21 the ENV-registration scan.
+        expected |= PYTHON_CHANGE_FAMILIES if path.endswith(".py") else set()
         assert set(plan.triggered_family_ids) - sweep == expected
 
     def test_a_neighbouring_quality_module_is_not_a_catalog_change(self, catalog):

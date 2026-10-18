@@ -1,16 +1,17 @@
 """
 S5 Worker Bee — Agentic Execution for Local LLMs
 
-Port 8300 | POST /run | GET /health
+services.workerbee.port (production 8300) | POST /run | GET /health
 
 Architecture:
   - Tool Schema: canonical defs + OpenAI formatter
   - Result Envelope: uniform tool result + pipeline metadata
+  - Tool-Result Projection: lean model view of S1 results
   - Turn Degeneration: identical-success-signature + empty-turn detection
-  - Loop Control: semantic failure-class budgets
+  - Loop Control: semantic failure-class budgets (governed worker_policy.yaml)
   - Tool Decode: anti-corruption S1-failure decode layer
-  - Execution Profiles: YAML-based parser/flags per model
-  - Preflight: health + FC verify + context budget (AD-3.4)
+  - Tool Executor / Approval Polling: S1 HTTP calls, write/read approvals
+  - Preflight: S1 health + runtime/model health + context budget (AD-3.4)
   - Worker Loop: multi-turn cycle with termination guards
 
 Boundary:

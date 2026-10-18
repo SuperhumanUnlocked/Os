@@ -11513,6 +11513,7 @@
     "Gepetto/EC/file_service/test_support.py"
    ],
    "tests": [
+    "Gepetto/E3/devtools/tests/test_release_activate.py",
     "Gepetto/EC/bootstrap/tests/test_campaign_reconcile.py",
     "Gepetto/EC/bootstrap/tests/test_release_stop.py",
     "Gepetto/EC/bootstrap/tests/test_spawn.py",

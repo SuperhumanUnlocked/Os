@@ -77,10 +77,15 @@ _STATUS_MARK = {
 }
 
 
+def _mark(table: dict[str, str], value: str) -> str:
+    """The display mark for a report value; an unmapped value shows as itself."""
+    return table.get(value, value)
+
+
 def _upstream_cell(obs: dict[str, Any]) -> str:
     """The comparison mark, carrying its status whenever it is not ``ok``."""
-    mark = _AXIS_MARK.get(obs["comparison_upstream"], obs["comparison_upstream"])
-    reason = _STATUS_MARK.get(obs["observation_status"], obs["observation_status"])
+    mark = _mark(_AXIS_MARK, obs["comparison_upstream"])
+    reason = _mark(_STATUS_MARK, obs["observation_status"])
     return f"{mark} ({reason})" if reason else mark
 
 _DECLARED_MARK = {
@@ -117,8 +122,8 @@ def _generated_line(generated_at: str) -> str:
 
 
 def _world_check_cell(check: dict[str, Any]) -> str:
-    mark = _WORLD_VERDICT_MARK.get(check["verdict"], check["verdict"])
-    reason = _STATUS_MARK.get(check["observation_status"], check["observation_status"])
+    mark = _mark(_WORLD_VERDICT_MARK, check["verdict"])
+    reason = _mark(_STATUS_MARK, check["observation_status"])
     return f"{mark} ({reason})" if reason else mark
 
 
@@ -159,14 +164,20 @@ def _world_section(observations: list[dict[str, Any]]) -> list[str]:
         "`latest.json`, which is complete. A world only expands to individual packages below where it diverges."
     )
     out.append("")
-    out.append("| world | groups projected | lock currency | environment | interpreter | corroboration |")
-    out.append("|---|---|---|---|---|---|")
+    out.append(
+        "The expected projection follows each world's evidenced origin (`release.json` or `.git` at the observed "
+        "root), never its installed packages; an origin nothing evidences leaves the environment `unknown`."
+    )
+    out.append("")
+    out.append("| world | origin | groups projected | lock currency | environment | interpreter | corroboration |")
+    out.append("|---|---|---|---|---|---|---|")
     for o in sorted(worlds, key=lambda x: x["id"]):
         state = o["world_state"]
         groups = ", ".join(state["projection_groups"]) or "—"
+        origin = (state.get("environment_origin") or {}).get("kind") or "—"
         corroboration = (state["interpreter_conformity"].get("evidence") or {}).get("corroboration", "unavailable")
         out.append(
-            f"| `{o['id']}` | {groups} | {_world_check_cell(state['lock_currency'])} | "
+            f"| `{o['id']}` | {origin} | {groups} | {_world_check_cell(state['lock_currency'])} | "
             f"{_world_check_cell(state['environment'])} | {_world_check_cell(state['interpreter_conformity'])} | "
             f"{corroboration} |"
         )
@@ -229,7 +240,7 @@ def _runtime_context_section(report: dict[str, Any]) -> list[str]:
         out.append("| world | interpreter version | implementation | venv | interpreter | status |")
         out.append("|---|---|---|---|---|---|")
         for runtime in runtimes:
-            reason = _STATUS_MARK.get(runtime["observation_status"], runtime["observation_status"])
+            reason = _mark(_STATUS_MARK, runtime["observation_status"])
             out.append(
                 f"| `{runtime['world_id']}` | `{runtime['interpreter_version'] or '—'}` | "
                 f"{runtime['implementation'] or '—'} | "
@@ -296,8 +307,8 @@ def _runtime_context_section(report: dict[str, Any]) -> list[str]:
                 )
                 continue
             for reading in capability["runtime_observations"]:
-                mark = _WORLD_VERDICT_MARK.get(reading["contract_conformity"], reading["contract_conformity"])
-                reason = _STATUS_MARK.get(reading["observation_status"], reading["observation_status"])
+                mark = _mark(_WORLD_VERDICT_MARK, reading["contract_conformity"])
+                reason = _mark(_STATUS_MARK, reading["observation_status"])
                 out.append(
                     f"| `{capability['capability_id']}` | `{capability['version_source']}` | "
                     f"{evidence['consumer_count']} | `{floor}` | `{reading['world_id']}` | "
@@ -410,10 +421,18 @@ def _declaration_section(observations: list[dict[str, Any]]) -> list[str]:
         if not declarations:
             continue
         behind = [d for d in declarations if d["comparison_upstream"] == "behind"]
-        unknown = [d for d in declarations if d["comparison_upstream"] == "unknown"]
+        # A declaration the environment's origin does not install (a release's
+        # `dev` group) is neither unknown nor missing; it gets its own line.
+        not_expected = [d for d in declarations if d.get("expected_installed") is False]
+        unknown = [
+            d for d in declarations
+            if d["comparison_upstream"] == "unknown" and d.get("expected_installed") is not False
+        ]
         out.append(
             f"### `{observation['id']}` — {len(declarations)} direct declarations "
-            f"({len(behind)} behind, {len(unknown)} unknown)"
+            f"({len(behind)} behind, {len(unknown)} unknown"
+            + (f", {len(not_expected)} not installed by origin" if not_expected else "")
+            + ")"
         )
         out.append("")
         out.append(
@@ -423,8 +442,8 @@ def _declaration_section(observations: list[dict[str, Any]]) -> list[str]:
         for d in sorted(declarations, key=lambda x: (x["section"], x["name"])):
             extras = f"[{','.join(d['extras'])}]" if d["extras"] else ""
             name = f"`{d['name']}{extras}`"
-            mark = _AXIS_MARK.get(d["comparison_upstream"], d["comparison_upstream"])
-            reason = _STATUS_MARK.get(d["observation_status"], d["observation_status"])
+            mark = _mark(_AXIS_MARK, d["comparison_upstream"])
+            reason = _mark(_STATUS_MARK, d["observation_status"])
             cell = f"{mark} ({reason})" if reason else mark
             if declaration_is_ceiling(d) is True:
                 cell += " · **CEILING: own declaration**"
@@ -464,6 +483,14 @@ def _declaration_section(observations: list[dict[str, Any]]) -> list[str]:
                 "*Release dates unknown (the index attributed no upload time to any version) — "
                 "which is not the same as having published none:* "
                 + ", ".join(f"`{d['name']}`" for d in sorted(undated, key=lambda x: x["name"]))
+            )
+            out.append("")
+
+        if not_expected:
+            origin = not_expected[0].get("environment_origin") or "—"
+            out.append(
+                f"*Not installed by this environment's origin (`{origin}`) — expected absent, not missing:* "
+                + ", ".join(f"`{d['name']}`" for d in sorted(not_expected, key=lambda x: x["name"]))
             )
             out.append("")
 
@@ -573,7 +600,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     out.append("|---|---|---|---|---|---|---|---|---|")
     for o in sorted(obs, key=lambda x: x["id"]):
         up = _upstream_cell(o)
-        dec = _DECLARED_MARK.get(o["comparison_declared"], o["comparison_declared"])
+        dec = _mark(_DECLARED_MARK, o["comparison_declared"])
         out.append(
             f"| `{o['id']}` | {o['version_scheme']} | `{o['installed_version'] or '—'}` | "
             f"`{o['latest_observed_version'] or '—'}` | {up} | {o['distance'] or '—'} | {dec} | "

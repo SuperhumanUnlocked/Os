@@ -28,6 +28,6 @@
     ]
   },
   "notes": {
-    "Gepetto/Epoptis/": "The eleven `@pytest.mark.live` nodes of Gepetto/Epoptis/dependency_reporting/tests/test_live_smoke.py. Kept unregistered by decision (BL-138 AP-3b, wave 2): a Family here would put live network and `uv` calls into every T2 sweep, and the members would have to declare the `live` marker, which moves the 64-member `process` batch that the wave-2 measurements hold as a control. The module is deliberately wholly live so no offline evidence is lost by leaving it out -- see the comment on `epoptis.dependency_reporting` in catalog_scoped.py."
+    "Gepetto/Epoptis/": "The eleven `@pytest.mark.live` nodes in Gepetto/Epoptis/dependency_reporting/live_tests/ (test_live_smoke.py, test_world_state_live.py). Kept unregistered by decision: a Family member here would put live network and `uv` calls into every T2 sweep, and the members would have to declare the `live` marker, which moves the `process` batch. The directory is deliberately wholly live, beside the offline tests, so no offline evidence is lost by leaving it out -- see the comment on `epoptis.dependency_reporting` in catalog_scoped.py."
   }
 }

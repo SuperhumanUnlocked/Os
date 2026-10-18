@@ -5,7 +5,10 @@ Persistence CLI — ``python -m Gepetto.persistence <command> [options]``.
 Exit-code contract (the startup PowerShell preflight keys on this):
   ``0`` success, ``1`` operational failure, ``2`` argparse usage error,
   ``3`` resilience-policy fallback engaged (policy file missing/invalid;
-  safe fail-closed default in use).
+  safe fail-closed default in use). A store under a marked productive state
+  root, opened from code that is not the active production release, is
+  refused before dispatch with exit ``1`` and a ``NOT_PRODUCTION_ROOT`` line
+  (``productive_state_refusal``).
 
   - Expected schema version is dynamic, computed via
     ``MigrationRunner.discover_migrations()`` — the migration files on
@@ -25,6 +28,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 
 from Gepetto.persistence._db import connect_read
@@ -81,6 +85,7 @@ from Gepetto.persistence.state_root import (
     ReleaseManifestError,
     dev_checkout_refusal,
     is_production_root,
+    productive_marker,
     release_identity,
 )
 
@@ -1214,7 +1219,7 @@ def cmd_restore(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int
 # ==========================================================================
 
 
-def _build_parser(db_registry: dict[str, DbSpec]) -> argparse.ArgumentParser:
+def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
     """Construct the argparse tree, with ``--db`` choices derived from the registry.
 
     Building the parser from ``db_registry`` (rather than from the
@@ -1526,6 +1531,74 @@ def _build_parser(db_registry: dict[str, DbSpec]) -> argparse.ArgumentParser:
 
 
 # ==========================================================================
+# Productive-state guard
+# ==========================================================================
+
+NOT_PRODUCTION_ROOT = "NOT_PRODUCTION_ROOT"
+
+# The commands that open no store at all: `release-identity` reads one
+# manifest and resolves the state root, `resilience-policy-check` reads the
+# MK policy file. Every other command opens a DB, and none of those opens is
+# write-free: `connect_read` is an ordinary `sqlite3.connect` (no `mode=ro`),
+# and the last connection to a WAL DB folds the `-wal` into the file and
+# deletes the sidecars on close. `status` and every `--dry-run` are guarded
+# for that reason, not only the commands that mean to write.
+WRITE_FREE_COMMANDS = frozenset({"release-identity", "resilience-policy-check"})
+
+
+def touched_store_paths(
+    args: argparse.Namespace, db_registry: Mapping[str, DbSpec]
+) -> list[Path]:
+    """Every store path the parsed command may open.
+
+    The `--db` spec, or every registered DB when the command takes none (the
+    loops in `status`/`stamp`/`preflight`); the registry when a governance DB
+    is in scope (its semantic gate reads the registry as counterpart); and the
+    explicit `restore --snapshot` file.
+    """
+    db = getattr(args, "db", None)
+    names = [db] if db is not None else sorted(db_registry)
+    specs = [db_registry[name] for name in names]
+    paths = [spec.db_path for spec in specs]
+    if "registry" in db_registry and "registry" not in names and any(
+        spec.db_role == "governance" for spec in specs
+    ):
+        paths.append(db_registry["registry"].db_path)
+    snapshot = getattr(args, "snapshot", None)
+    if snapshot is not None:
+        paths.append(Path(snapshot))
+    return paths
+
+
+def productive_state_refusal(
+    args: argparse.Namespace, db_registry: Mapping[str, DbSpec]
+) -> str | None:
+    """Why this command may not run here, or ``None``.
+
+    A command that opens a store under a marked productive state root runs
+    only from the active production release (`is_production_root()`, D1). An
+    invalid or unreadable marker still marks (`productive_marker`, fail
+    closed). Marker first, so an unmarked lane never reads a release manifest;
+    nothing is cached. Guards the CLI only: a direct library call
+    (`recover_database`, `MigrationRunner`, ...) is not covered.
+    """
+    if args.command in WRITE_FREE_COMMANDS:
+        return None
+    for path in touched_store_paths(args, db_registry):
+        marker = productive_marker(path)
+        if marker is None:
+            continue
+        if is_production_root():
+            return None
+        state = "marker" if marker.valid else f"marker ({marker.detail})"
+        return (
+            f"{path} lies under a productive state root ({state}: "
+            f"{marker.path}) and this code is not the active production release"
+        )
+    return None
+
+
+# ==========================================================================
 # Entry point
 # ==========================================================================
 
@@ -1540,14 +1613,28 @@ def main(
     Tests inject a ``tmp_path`` db_registry; production uses the module
     default. Exit 0 success, 1 operational failure, 2 argparse usage error.
     """
-    if db_registry is None:
-        db_registry = _DEFAULT_DB_REGISTRY
+    registry: Mapping[str, DbSpec] = (
+        _DEFAULT_DB_REGISTRY if db_registry is None else db_registry
+    )
 
-    parser = _build_parser(db_registry)
+    parser = _build_parser(registry)
     args = parser.parse_args(argv)
+
+    # One guard for every handler, before any store is touched.
+    refusal = productive_state_refusal(args, registry)
+    if refusal is not None:
+        label = " ".join(
+            part for part in (args.command, getattr(args, "migrate_command", None))
+            if part
+        )
+        print(
+            f"{label} | REFUSED | {NOT_PRODUCTION_ROOT} | {refusal}",
+            file=sys.stderr,
+        )
+        return 1
 
     # Every leaf parser bound its handler as ``func`` in _build_parser; the
     # required command/migrate_command subparsers guarantee a leaf (and thus a
     # func) is always selected, so argparse errors out (exit 2) on a bare/unknown
     # command before we get here.
-    return args.func(args, db_registry)
+    return args.func(args, registry)

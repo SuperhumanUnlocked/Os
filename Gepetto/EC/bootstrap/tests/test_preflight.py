@@ -260,3 +260,61 @@ class TestEnvironmentPresenceLive:
         assert resolved.stat().st_size > 0, "reported present, resolves to a stub"
         with resolved.open("rb") as handle:
             assert handle.read(2) == b"MZ", "reported present, not a PE image"
+
+
+class TestM2HealthEvidence:
+    """BL-168 AP-2b-2: the campaign's startup evidence for M2 reads M2's
+    `/health` over real HTTP. M2's two answers, as its FACT_SHEET states them:
+    200 `healthy` (any count, 0 included) is ready; 503 `unhealthy` with a
+    `registry_error` is not -- never a silent "ready" for an unreadable
+    Registry. The real M2 fact, a local stub serving those exact answers
+    (this package reaches M2 only over HTTP)."""
+
+    @staticmethod
+    def _serve(status: int, body: dict):
+        import json
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        payload = json.dumps(body).encode("utf-8")
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802 - http.server API
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return server
+
+    def _probe(self, status, body):
+        m2 = next(fact for fact in SERVICE_FACTS if fact.identity == "m2")
+        server = self._serve(status, body)
+        try:
+            context = {"services": {"m2": {
+                "host": "127.0.0.1", "port": server.server_address[1]}}}
+            return probes.probe_startup_evidence(m2, context, timeout=5.0)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    @pytest.mark.parametrize("count", [0, 3])
+    def test_a_healthy_m2_is_ready_whatever_its_worker_count(self, count):
+        ok, detail = self._probe(200, {"status": "healthy", "worker_eligible_count": count})
+        assert ok is True, detail
+
+    @pytest.mark.parametrize(
+        "code", ["REGISTRY_MISSING", "NOT_PRODUCTION_ROOT", "REGISTRY_UNAVAILABLE"])
+    def test_an_m2_without_its_registry_is_not_ready(self, code):
+        ok, detail = self._probe(503, {
+            "status": "unhealthy", "worker_eligible_count": None,
+            "registry_error": code,
+        })
+        assert ok is False
+        assert detail.endswith("/health -> HTTP 503")

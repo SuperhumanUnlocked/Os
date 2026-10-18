@@ -41,7 +41,7 @@ from pathlib import Path
 from typing import Any
 
 from .adapters import STATUS_OK, STATUS_PARSE_FAILED, STATUS_SOURCE_UNAVAILABLE
-from .probes import resolve_tokens, run_argv
+from .probes import observed_envelope, resolve_tokens, run_argv
 from .worlds import UV_WORLD_CLASS, read_pin, read_pyvenv_version, venv_python
 
 GOVERNED_RUNTIME_KIND = "uv-world-interpreter"
@@ -154,7 +154,9 @@ def read_declared_provenance(world_root: Path, repo_root: Path) -> list[dict[str
 
 def read_identity(interpreter: Path) -> tuple[dict[str, Any] | None, str, str | None]:
     """Ask the interpreter what it is. Returns ``(identity, status, error)``."""
-    ran, text, rc = run_argv([str(interpreter), "-c", IDENTITY_SOURCE], timeout=RUNTIME_TIMEOUT_SEC)
+    ran, text, rc = run_argv(
+        [str(interpreter), "-c", IDENTITY_SOURCE], timeout=RUNTIME_TIMEOUT_SEC, envelope=observed_envelope()
+    )
     if not ran:
         return None, STATUS_SOURCE_UNAVAILABLE, text.strip()
     marked = [line for line in text.splitlines() if SENTINEL in line]

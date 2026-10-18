@@ -439,7 +439,8 @@ class TestExpectedShapes:
         assert "s1.file_action_executor" in result.family_ids
         # +1 BL-165 AP-3 WO-3-D1 m2.capability_gate via its test's edges.
         assert "m2.capability_gate" in result.family_ids
-        assert len(result.family_ids) == 64
+        # +1 BL-168 F168-21 config.direct_env_registration: every `.py` change.
+        assert len(result.family_ids) == 65
 
     def test_f150_02(self, catalog):
         result = plan(
@@ -453,7 +454,8 @@ class TestExpectedShapes:
         # MK/governance/tests/test_d0_preservation.py tests edge on mcp_adapter.py.
         # +1 BL-165 AP-3 WO-3-C s1.file_action_executor via its test's edges.
         assert "s1.file_action_executor" in result.family_ids
-        assert len(result.family_ids) == 42
+        # +1 BL-168 F168-21 config.direct_env_registration: every `.py` change.
+        assert len(result.family_ids) == 43
 
     def test_dev_lanes_core_is_unchanged(self, catalog):
         result = plan(catalog, "tools/dev-lanes.core.ps1")
@@ -479,7 +481,9 @@ class TestExpectedShapes:
         assert "s1.file_action_executor" in result.family_ids
         # +1 BL-165 AP-3 WO-3-D1 m2.capability_gate via its test's edges.
         assert "m2.capability_gate" in result.family_ids
-        assert len(result.family_ids) == 77
+        # +1 BL-168 F168-21 config.direct_env_registration: the moved packages'
+        # importers are `.py` surfaces.
+        assert len(result.family_ids) == 78
 
 
 class TestTransitiveMovesThroughAMovedParent:

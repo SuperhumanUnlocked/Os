@@ -10,9 +10,10 @@ Three responsibilities:
          reasoning_parser
   2. CRUD wrappers around RegistryStore that run validation before any
      write reaches the DB.
-  3. Reduced auto-backup: pre-import + pre-delete only. INSERT and
-     UPDATE are not destructive — Phase-0 backup + provenance columns
-     cover those cases.
+  3. Reduced auto-backup: pre-import, pre-delete and pre-bounds (a
+     runtime-bounds update) only. INSERT and ordinary UPDATEs are not
+     destructive — provenance columns and, where wired, the post-commit .db snapshot
+     hook cover those cases.
 
 Cross-DB FK validation for client_id is performed against MKStore. The
 caller passes an MKStore instance; tooling does not own the connection
@@ -90,12 +91,43 @@ BACKUP_KEEP_LAST = 20
 # contains underscores (`pre_delete_<id>`), so the timestamp is matched
 # positionally rather than by splitting. Only names of this shape rotate;
 # anything else in the directory is somebody else's file and is left alone.
+# The `.<n>` collision suffix (`_reserve_backup_path`) sits inside `.+`.
 _BACKUP_NAME_RE = re.compile(r"^registry_(\d{8}_\d{6})_.+\.json$")
 
 
 def _backup_dir(store: RegistryStore) -> Path:
     """Backup directory of the store actually in use."""
     return store.db_path.parent / _BACKUP_DIR_NAME
+
+
+# Upper bound on `.<n>` suffixes tried for one second and operation; far
+# beyond any real burst, it only keeps a broken directory from looping.
+_BACKUP_NAME_ATTEMPTS = 1000
+
+
+def _reserve_backup_path(directory: Path, ts: str, operation: str) -> Path:
+    """Create a new, empty backup file exclusively and return its path.
+
+    The name is `registry_<ts>_<operation>.json`; when that exists (a second
+    backup of the same operation inside the same second), the next free
+    `registry_<ts>_<operation>.<n>.json`, n = 2, 3, ... Both shapes match
+    `_BACKUP_NAME_RE`, so rotation sees them. The create is exclusive
+    (O_CREAT | O_EXCL), so neither an earlier backup nor a concurrent
+    writer's file can be overwritten. Raises FileExistsError when every
+    attempt is taken.
+    """
+    for n in range(1, _BACKUP_NAME_ATTEMPTS + 1):
+        suffix = "" if n == 1 else f".{n}"
+        candidate = directory / f"registry_{ts}_{operation}{suffix}.json"
+        try:
+            candidate.touch(exist_ok=False)
+        except FileExistsError:
+            continue
+        return candidate
+    raise FileExistsError(
+        f"no free backup name for registry_{ts}_{operation} "
+        f"after {_BACKUP_NAME_ATTEMPTS} attempts"
+    )
 
 
 def _rotate_backups(
@@ -145,26 +177,32 @@ def _auto_export(
 ) -> Optional[Path]:
     """Write a pre-destructive JSON snapshot of all runtime_instances.
 
-    Triggered only by destructive operations (pre_import, pre_delete).
-    INSERT and UPDATE rely on Phase-0 backup + provenance columns +
-    last_updated for recoverability.
+    Triggered only before destructive operations (pre_import, pre_delete_<id>,
+    pre_bounds_<id>; `cli.restore_baseline_into` adds pre_restore_baseline).
+    INSERT and ordinary UPDATEs rely on provenance columns + last_updated and
+    (where wired) the post-commit .db snapshot hook for recoverability.
 
-    The snapshot is written into the backup directory of `store`, then older
+    The snapshot is written into the backup directory of `store` under a name
+    that was free and is created exclusively (`_reserve_backup_path`): a
+    second backup of the same operation inside the same second gets a `.<n>`
+    suffix, so no backup ever overwrites an earlier one. Then older
     snapshots there are rotated down to `keep_last`. Rotation runs after the
     write and cannot touch the file just written, so a caller that gates a
-    destructive operation on this return value (`cli.cmd_import_baseline`)
-    sees a path that exists. A rotation failure is logged and swallowed for
-    the same reason: housekeeping must not turn a successful backup into a
-    refused restore.
+    destructive operation on this return value sees a path that exists. A
+    rotation failure is logged and swallowed for the same reason:
+    housekeeping must not turn a successful backup into a refused restore.
 
-    Returns the snapshot path on success, None on failure (logged but
-    not raised — backup failure should not block the operation).
+    Returns the snapshot path on success, None on failure (logged, never
+    raised; a reserved name whose write failed is removed again). Whether a None blocks the operation is the caller's decision:
+    the clearing `import_instances` (pre_import) and
+    `cli.restore_baseline_into` (pre_restore_baseline) refuse on it; the
+    single-row delete and the bounds update proceed.
     """
+    backup_path: Optional[Path] = None
     try:
         backup_dir = _backup_dir(store)
         backup_dir.mkdir(parents=True, exist_ok=True)
         ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-        backup_path = backup_dir / f"registry_{ts}_{operation}.json"
 
         instances = store.list_instances()
         snapshot = {
@@ -173,6 +211,7 @@ def _auto_export(
             "count": len(instances),
             "instances": [_instance_to_dict(i) for i in instances],
         }
+        backup_path = _reserve_backup_path(backup_dir, ts, operation)
         backup_path.write_text(
             json.dumps(snapshot, indent=2, ensure_ascii=False),
             encoding="utf-8",
@@ -180,6 +219,10 @@ def _auto_export(
         logger.info("Auto-backup: %s (%d instances)", backup_path.name, len(instances))
     except Exception as e:
         logger.warning("Auto-backup failed for '%s': %s", operation, e)
+        if backup_path is not None:
+            # The reserved name holds no snapshot; leaving it would look
+            # like a recovery point that is not there.
+            backup_path.unlink(missing_ok=True)
         return None
 
     try:
@@ -570,6 +613,36 @@ class ContainerNameCollisionError(ValueError):
         super().__init__(
             f"{CONTAINER_NAME_COLLISION}: container_name {container_name!r} of "
             f"'{runtime_profile_id}' is already used by {list(others)}"
+        )
+
+
+class DuplicateProfileIdError(ValueError):
+    """Raised before a bulk import whose batch names one profile id twice.
+
+    The primary key would refuse the second row anyway, but only mid-import;
+    refusing up front means the backup, the clear and every insert are never
+    reached. ``duplicates`` lists each repeated id once, sorted.
+    """
+
+    def __init__(self, duplicates: tuple[str, ...]) -> None:
+        self.duplicates = duplicates
+        super().__init__(
+            "duplicate runtime_profile_id in the import batch: "
+            f"{list(duplicates)}; nothing was changed"
+        )
+
+
+class ImportBackupError(RuntimeError):
+    """Raised when a clearing import cannot write its pre_import backup.
+
+    Fail-closed: a destructive import never runs without a snapshot to
+    restore from, so the table is left as it was.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            "pre_import backup failed; the registry was not cleared and "
+            "nothing was imported"
         )
 
 
@@ -1018,10 +1091,18 @@ class RegistryTooling:
         """Import a batch of runtime_instances.
 
         When clear_first=True, runtime_instances is emptied before insert.
-        A pre_import auto-backup is always written.
 
-        All payloads are validated as a batch before any DB write begins —
-        a single bad row aborts the whole import (no partial state).
+        All or nothing, in three steps:
+          1. The batch is checked before anything is written: a repeated
+             runtime_profile_id (DuplicateProfileIdError), every payload
+             (InstanceWriteModel), the client FK and container_name
+             collisions. A refusal here writes neither a backup nor a row.
+          2. A pre_import auto-backup is written. For a clearing import it is
+             fail-closed: no backup, no clear (ImportBackupError). A
+             non-clearing import deletes nothing and keeps it best-effort.
+          3. The clear and every insert run in ONE transaction. Any failure
+             rolls all of it back and re-raises, so the table is exactly as
+             it was and neither the snapshot nor the reconcile hook fires.
 
         Exactly one reconcile hook call for the whole batch, not one
         per row: the reconciler's unit of work is a client's complete
@@ -1032,6 +1113,16 @@ class RegistryTooling:
         whose `cleared` is the number removed before insert (0 if
         clear_first=False).
         """
+        # F168-18: the primary key would refuse a repeated id only mid-import.
+        seen: set[str] = set()
+        duplicates: set[str] = set()
+        for inst in instances:
+            if inst.runtime_profile_id in seen:
+                duplicates.add(inst.runtime_profile_id)
+            seen.add(inst.runtime_profile_id)
+        if duplicates:
+            raise DuplicateProfileIdError(tuple(sorted(duplicates)))
+
         # Validate all payloads up-front
         for inst in instances:
             InstanceWriteModel.model_validate(_instance_to_dict(inst))
@@ -1061,19 +1152,26 @@ class RegistryTooling:
                 *(row.client_id for row in self._store.list_instances())
             )
 
-        # Pre-backup before any destructive action
-        _auto_export(self._store, "pre_import")
+        # Pre-backup before any destructive action. A clearing import is
+        # fail-closed on it; restore_baseline_into keeps its own gate on top.
+        if _auto_export(self._store, "pre_import") is None and clear_first:
+            raise ImportBackupError()
 
+        # Clear + inserts are one transaction: the connection's implicit
+        # BEGIN opens at the first DML, and add_instance(commit=False) leaves
+        # each row in it, so nothing is visible until the single commit.
+        conn = self._store.connection
         cleared = 0
-        if clear_first:
-            cur = self._store.connection.execute(
-                "DELETE FROM runtime_instances"
-            )
-            self._store.connection.commit()
-            cleared = cur.rowcount or 0
-
-        for inst in instances:
-            self._store.add_instance(inst)
+        try:
+            if clear_first:
+                cur = conn.execute("DELETE FROM runtime_instances")
+                cleared = cur.rowcount or 0
+            for inst in instances:
+                self._store.add_instance(inst, commit=False)
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
 
         logger.info(
             "RegistryTooling: imported %d instances (cleared=%d)",

@@ -9,10 +9,10 @@ What this is:
 
 Three values, three meanings — never collapsed:
   * an evidenced value      -> written to its column
-  * the string ``UNRECORDED`` -> written as SQL NULL. BL-052 persisted no
-    authoritative evidence, and rule L18 forbids inferring it from a
-    legacy default. NULLing a column that currently holds a stale legacy
-    value is the point: a wrong value is worse than an absent one.
+  * the string ``UNRECORDED`` -> NO WRITE: the column keeps whatever it
+    holds and the report lists it as ``UNRECORDED_SKIPPED``. The freeze
+    evidenced nothing, and rule L18 forbids inferring a value from a legacy
+    default; a silent manifest is no authority over the absence either.
   * YAML ``null``           -> evidenced ABSENCE. Where the column has an
     explicit-absence token (the parsers' ``none``) that token is written;
     otherwise it degrades to NULL, and the report says so.
@@ -22,7 +22,7 @@ What it never does:
   columns, sedcard fields other than ``quantization`` (which is launch
   truth, see launch_schema), or worker
   governance. Write ``port``, ``endpoint`` or ``health_url``: the LLM port is
-  deployment convention the operator owns (BL-050 AP-3 WO-3-B1b M7), and an
+  deployment convention the operator owns, and an
   evidenced ``endpoint_port`` is reported as projection evidence about the
   freeze, never as authority over what the row serves on now. Every write
   goes through ``RegistryTooling.update_instance``, the sanctioned validated

@@ -48,8 +48,8 @@ class DbSpec:
         manifest_path/baseline_path  ``None`` if the DB has no baseline yet.
         boot_gate      ``False`` for a DB the boot never waits on: ``preflight``
                        and ``status`` observe it (``NOT_BOOT_GATED``) but run no
-                       recovery or migration for it and never let it move the
-                       exit code.
+                       recovery or migration for it. ``status`` counts a non-OK
+                       observation in its exit code; ``preflight`` never does.
     """
 
     name: str

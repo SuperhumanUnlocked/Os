@@ -1,7 +1,8 @@
 # BL-120 AP-4 -- gitleaks allowlist. Keep minimal; every entry cites its finding id.
 # With these allowlists the repository reports 0 findings, exit 0, on both axes:
-# `gitleaks git` (history) and `gitleaks dir` (working tree). Raw hit counts are not
-# recorded here -- they move with history depth and ruleset version (AP-X-4 WO-a).
+# `gitleaks git` (history) and `gitleaks dir` (working tree), verified with gitleaks
+# v8.30.1. Raw hit counts are not recorded here -- they move with history depth and
+# ruleset version.
 title = "Gepetto"
 
 [extend]
@@ -22,8 +23,21 @@ regexes = ['''profile_key''', '''assert\s+key\s*==''']
 description = "test-prefixed dummy credentials in fixtures (F120-33)"
 regexes = ['''^test-[\w-]+$''']
 
-# F120-33: paths that hold real credentials but are never committed (OpenAITunnelclient
-# is gitignored), plus third-party and fetched-binary trees that `gitleaks dir` walks.
+# F120-33: third-party and fetched-binary trees that `gitleaks dir` walks. The tunnel
+# credential store lives under the tools root, outside every worktree, so it needs no entry;
+# a copy left inside a worktree is reported.
 [[allowlists]]
-description = "uncommitted credential store, vendored deps, fetched dev binaries (F120-33)"
-paths = ['''Gepetto/EC/Tools/OpenAITunnelclient/''', '''\.venv/''', '''tools/bin/''']
+description = "vendored deps, fetched dev binaries (F120-33)"
+paths = ['''\.venv/''', '''tools/bin/''']
+
+# F168-12: the D0 preservation fixture pins a SHA-256 digest of a governance database
+# under the key `access_db_sha256`, which `generic-api-key` reads as a key. Every
+# condition must hold: that one file, that key with a 64-hex value, that one rule.
+# Any other secret-like value in the same file is still reported.
+[[allowlists]]
+description = "access_db_sha256 digest in the D0 preservation fixture is not a credential (F168-12)"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''(^|/)Gepetto/MK/governance/tests/fixtures/d0_preservation\.json$''']
+regexTarget = "line"
+regexes = ['''^\s*"access_db_sha256":\s*"[0-9a-f]{64}",?\s*$''']

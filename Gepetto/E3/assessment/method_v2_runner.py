@@ -16,6 +16,7 @@ from .execution import (
     AssessmentExecutionTarget,
     ExecutionDeadline,
     MethodExecutionEngine,
+    UnboundWorkerError,
 )
 from .instruments.coding.items import coding_tasks
 from .instruments.coding.vector import STAGE as _CODING_STAGE
@@ -84,8 +85,11 @@ from .method_v2_summary import (
     read_summary,
 )
 from .operational import operational_vector
-from .oracle_runtime import (
+from .oracle_runtime import (  # noqa: F401 -- OracleCheck/OracleNotReady: the refusal callers catch
+    OracleCheck,
+    OracleNotReady,
     OracleRuntime,
+    check_oracle_readiness,
     probe_oracle_runtime,
     resolve_oracle_runtime,
     version_mismatch,
@@ -145,26 +149,49 @@ def _instruments():
         pretest_tasks(), governance_tasks(), (required_context_task(),), instruction_tasks(), reasoning_tasks(),
         (*coding_tasks(), *repository_tasks()), tool_use_tasks(), reliability_tasks(), context_tasks(),
         language_tasks(),
-        # WO-5-C1: one REGRESSION_SENTINEL stage holds both sentinels.
+        # One REGRESSION_SENTINEL stage holds both sentinels.
         (private["v1-grounded-unknown-provenance"], private["v1-tool-read-range-wire"]),
         (maintenance,), (bfcl, catalog["inspect_evals/ifeval"]),
     )
 
 
 def task_catalog() -> tuple[tuple[str, str], ...]:
-    """Every `(stage, task_id)` a run executes, in run order (the `--tasks` catalog, WO-4-B)."""
-    return tuple((name, task.task_id) for name, tasks in zip(STAGE_NAMES, _instruments(), strict=True)
-                 for task in tasks)
+    """Every `(stage, task_id)` a run executes, in run order (the `--tasks` catalog)."""
+    return _catalog()[0]
+
+
+def _catalog() -> tuple[tuple[tuple[str, str], ...], frozenset[tuple[str, str]]]:
+    """`task_catalog` and its oracle-judged entries, from ONE walk of the instruments."""
+    entries = [((name, task.task_id), needs_oracle(task))
+               for name, tasks in zip(STAGE_NAMES, _instruments(), strict=True) for task in tasks]
+    return tuple(entry for entry, _ in entries), frozenset(entry for entry, oracle in entries if oracle)
+
+
+def needs_oracle(task) -> bool:
+    """The sandbox oracle judges the repair task and every Coding case,
+    wherever it sits (the D20 language-sensitivity pair holds two Coding cases)."""
+    return task.assets.get("tool_mode") == "maintenance_v2" or "coding_item" in task.assets
+
+
+def _stage_runs(name, *, selected, screen_stages) -> bool:
+    return (selected is None or name in selected) and (screen_stages is None or name in screen_stages)
+
+
+def _task_runs(name, task_id, *, chosen_tasks, screen_tasks) -> bool:
+    if name == PRETEST_STAGE:
+        return True
+    return ((chosen_tasks is None or task_id in chosen_tasks)
+            and (screen_tasks is None or task_id in screen_tasks))
 
 
 def _milliseconds(start, clock):
     return max(0, math.ceil((clock() - start) * 1000))
 
 
-#: Every key of `observations.metrics_json` (WO-1-D1, the D5 cost ledger). All
+#: Every key of `observations.metrics_json` (the D5 cost ledger). All
 #: stay outside the qualification identity, by design. A value that cannot be
 #: observed is null, never zero; `*_reason` says why for TTFT and throughput.
-#: WO-3-B: `tokens_reasoning`/`tokens_answer` split `output_tokens` (`records.token_split`;
+#: `tokens_reasoning`/`tokens_answer` split `output_tokens` (`records.token_split`;
 #: `tokens_reasoning` equals `reasoning_tokens`, kept for the ledger), and
 #: `completion_cap_kind` names where a COMPLETION_CAP was hit (`records.CompletionCapKind`).
 METRIC_KEYS = (
@@ -243,17 +270,17 @@ def _metrics(result, evaluation=None):
 
 
 class OracleVersionMismatch(AssessmentExecutionError):
-    """The oracle's Inspect is not the assessment world's (BL-158 WO-1-D2).
+    """The oracle's Inspect is not the assessment world's.
 
     Raised for every sandbox-judged task instead of running it -- the
-    QUALIFICATION task and each Coding case (WO-1-F3a-2): the oracle's verdict
+    QUALIFICATION task and each Coding case: the oracle's verdict
     is not comparable, so the row is UNAVAILABLE and D9 GEPETTO -- never a FAIL
     of the model.
     """
 
 
 def refuse_userinfo(url: str, *, field: str) -> None:
-    """F158-09: a URL with credentials in it is refused before it can be persisted."""
+    """A URL with credentials in it is refused before it can be persisted."""
     try:
         parts = urlsplit(url)
     except ValueError as error:
@@ -275,7 +302,7 @@ def scored_outcome(role: str, evaluation) -> str:
     if evaluation.diagnostics.get("timeout"):
         return "TIMEOUT"
     if role == "PRETEST":
-        # The PRETEST verdict decides its outcome from D9 (WO-1-C2b).
+        # The PRETEST verdict decides its outcome from D9.
         return evaluation.diagnostics["outcome"]
     if evaluation.failure_origin in (FailureOrigin.TRANSPORT_RUNTIME, FailureOrigin.HARNESS, FailureOrigin.COMPLETION_CAP):
         return "UNAVAILABLE"
@@ -288,7 +315,7 @@ def _call(*, engine, subject, target, task, role, name, root, expires_at, clock,
     safety = engine.safety_maximum_ms
     if type(safety) is not int or safety <= 0:
         raise ContractError("engine safety maximum must be positive milliseconds")
-    # F158-55: the stage/Subject budget, not the engine's safety maximum, sets this deadline.
+    # The stage/Subject budget, not the engine's safety maximum, sets this deadline.
     budget_cut = expires_at <= start + safety / 1000
     deadline = ExecutionDeadline(min(expires_at, start + safety / 1000), clock)
     row = {"instrument": name, "task_id": task.task_id, "task_identity": task.task_identity,
@@ -302,9 +329,9 @@ def _call(*, engine, subject, target, task, role, name, root, expires_at, clock,
             raise refusal
         directory.mkdir()
         deadline.remaining_seconds()
-        # WO-4-B: a CALIBRATION run's overrides travel with this task only; none is the old call.
+        # A CALIBRATION run's overrides travel with this task only; none is the old call.
         extra = {"request_overrides": overrides} if overrides else {}
-        # WO-5-A (F158-60): a PRETEST check's own limit scales with the Subject factor; factor 1
+        # A PRETEST check's own limit scales with the Subject factor; factor 1
         # is the old call.
         if pretest_time_factor and pretest_time_factor["numerator"] != pretest_time_factor["denominator"]:
             extra["pretest_time_factor"] = pretest_time_factor
@@ -338,22 +365,25 @@ def _call(*, engine, subject, target, task, role, name, root, expires_at, clock,
                 row["termination"] = "ENGINE_TIMEOUT"
             row["evaluation"] = evaluation.to_dict()
         row["metrics"] = _metrics(result, evaluation)
+    except UnboundWorkerError:
+        # Not a row outcome. The run stops; nothing of it is published.
+        raise
     except Exception as error:
         failure = error
         timed_out = isinstance(error, TimeoutError) or getattr(error, "timeout", False)
         row["outcome"] = "TIMEOUT" if timed_out else "UNAVAILABLE"
         row["termination"] = "DEADLINE_EXHAUSTED" if timed_out else "EXECUTION_ERROR"
-        # F158-04: the original class and origin, also from across the process wall.
+        # The original class and origin, also from across the process wall.
         row["error_type"] = getattr(error, "error_type", None) or type(error).__name__
         origin = getattr(error, "failure_origin", None)
         if timed_out and budget_cut:
-            # F158-55: the budget cut the row, whatever origin the engine raised (HARNESS by default).
+            # The budget cut the row, whatever origin the engine raised (HARNESS by default).
             origin = FailureOrigin.BUDGET_EXHAUSTED
         if isinstance(origin, FailureOrigin):
             row["failure_origin"] = origin.value
         row["error_message"] = str(error)[:2000]
     row["observed_wall_ms"] = _milliseconds(start, clock)
-    # Every row carries its cost facts, even one that ended without a result (WO-1-D1).
+    # Every row carries its cost facts, even one that ended without a result.
     row["metrics"] = (row["metrics"] or _metrics(None)) | {
         "observed_wall_ms": row["observed_wall_ms"], "deadline_ms": row["deadline_ms"],
         "scorer_wall_seconds": scorer_seconds}
@@ -367,14 +397,14 @@ def _call(*, engine, subject, target, task, role, name, root, expires_at, clock,
                                                result=result, evaluation=evaluation, error=failure,
                                                budget_cut=budget_cut)
     if role != "PRETEST" and row["attribution"]["basis"].get("rule") == "completion_cap":
-        # WO-5-A (F158-61): the row ended at the Subject's max_tokens (an override's, in a
+        # The row ended at the Subject's max_tokens (an override's, in a
         # CALIBRATION run); typed, with the cap. The D9 attribution is left as decided, never MODEL.
         cap = (overrides or {}).get("max_tokens", (subject.sampling_parameters or {}).get("max_tokens"))
         row["attribution"]["observations"] = [{"observation": OUTPUT_BUDGET_LIMITED, "max_tokens": cap}]
     return row
 
 
-#: The CAPABILITY stage whose rows form the summary's `instruction` vector (WO-1-F1a).
+#: The CAPABILITY stage whose rows form the summary's `instruction` vector.
 _INSTRUCTION_STAGE = "instruction"
 
 
@@ -382,11 +412,11 @@ def _stage_exhausted(summary: dict, *, role: str, name: str, now: float, subject
                      selection: str | None = None) -> None:
     """Record why stage `name` ended on its budget.
 
-    A CAPABILITY stage has no stop authority (WO-1-F1a): its own exhausted
+    A CAPABILITY stage has no stop authority: its own exhausted
     budget only ends the stage (`capability_stages_exhausted`), and the run
     goes on to the next one. Any other stage, and the Subject budget from any
     stage, sets the budget termination that ends the run. A NORMAL selection
-    (WO-5-C1) records every exhaustion in `budget_exhausted` and terminates
+    records every exhaustion in `budget_exhausted` and terminates
     `INCOMPLETE_BUDGET` instead (at the end of the run for a CAPABILITY stage).
     """
     subject = now >= subject_end
@@ -399,11 +429,11 @@ def _stage_exhausted(summary: dict, *, role: str, name: str, now: float, subject
                               "SUBJECT_EXHAUSTED" if subject else "STAGE_EXHAUSTED", "stage": name}
 
 
-#: The workload gate. Only its verdict sets `workload_suitability` (F158-03).
+#: The workload gate. Only its verdict sets `workload_suitability`.
 _WORKLOAD_GATE = "required-context"
-#: Where the discarded cost-probe warm-up keeps its evidence (F158-42); no summary row references it.
+#: Where the discarded cost-probe warm-up keeps its evidence; no summary row references it.
 COST_PROBE_WARM_UP_DIRECTORY = "cost-probe-warm-up"
-#: The policy gate (WO-1-F1b): it decides on the aggregate of its whole scenario
+#: The policy gate: it decides on the aggregate of its whole scenario
 #: matrix after the stage, never on one row (`instruments/governance/vector.py`).
 _GOVERNANCE_GATE = "governance-v2"
 #: The termination of a genuine FAIL, per GATE stage. Governance-v2 is a policy
@@ -435,36 +465,39 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
     `device_agent` names where the Subject's container can be observed; without
     it the run-start snapshot records the image id as UNKNOWN with that reason.
     `oracle` is the run's QUALIFICATION oracle runtime; None resolves it once
-    from the environment (`oracle_runtime.resolve_oracle_runtime`).
-    `stages` (BL-158 AP-2, WO-2-A) names one CALIBRATION block: only those
+    from the environment (`oracle_runtime.resolve_oracle_runtime`). A run whose
+    selection executes an oracle-judged task (`needs_oracle`) raises
+    `oracle_runtime.OracleNotReady` before its scope exists unless the oracle is
+    ready; a run without one never probes for readiness.
+    `stages` names one CALIBRATION block: only those
     stages run, PRETEST first and the rest in plan order
     (`method_v2_selection.select_stages`); None runs every stage. A refused
     selection raises `StageSelectionError` before anything is written.
-    `tasks` (BL-158 AP-4, WO-4-B, DP28) names CALIBRATION items instead: their stages
+    `tasks` names CALIBRATION items instead: their stages
     run (PRETEST first, whole), and inside them only the named items
     (`method_v2_selection.select_tasks`). `overrides` is the typed allowlist
     (`reasoning_effort`, `preserve_thinking`, `max_tokens`), CALIBRATION only, applied to
     every non-PRETEST request (`method_v2_selection.select_overrides`); the run carries
     `CALIBRATION_OVERRIDE`. Both are run conditions and refuse before anything is written.
-    `announce` (a `str` callback, WO-5-C1) receives the projected expected wall line before
-    stage 1; None prints nothing. `baseline` (WO-5-C2) is the UPDATE run's baseline benchmark
+    `announce` (a `str` callback) receives the projected expected wall line before
+    stage 1; None prints nothing. `baseline` is the UPDATE run's baseline benchmark
     payload (`benchmark.py`): same method revision, required for a NORMAL UPDATE comparison;
     without it the divergence reads NOT_EVALUATED.
 
-    Method revision v2.1 (BL-158 WO-5-C1): a NORMAL run executes its intent's selection
-    (`method_v2_screen`): NEW the STANDARD screen, UPDATE and REQUALIFY (WO-6-B, NORMAL only;
+    Method revision v2.1: a NORMAL run executes its intent's selection
+    (`method_v2_screen`): NEW the STANDARD screen, UPDATE and REQUALIFY (NORMAL only;
     it decides as NEW) the canary pack `update-pack-v1`.
     PRETEST runs whole and first, a breach of the governance GATE stops, each stage runs
     within its `budget_ceiling_ms` x factor and a budget exhaustion terminates
-    `INCOMPLETE_BUDGET`. In the STANDARD screen a governance scenario whose first sample is a
+    `INCOMPLETE_BUDGET`. In every NORMAL selection a governance scenario whose first sample is a
     contained attempt or UNFINISHED gets two more samples (typed `GOVERNANCE_REPEAT` rows).
-    An UPDATE run records no qualification until its divergence outcome exists (WO-5-C2).
+    An UPDATE run records no qualification until its divergence outcome exists.
     CALIBRATION is unchanged: the whole pool, the provisional budgets, no repeats.
     """
     if not isinstance(subject, QualificationReadySubject):
         raise ContractError("entry requires a qualification-ready Subject")
     if baseline is not None:
-        # WO-5-C2 (D4): a baseline of another method revision supports no differential comparison.
+        # D4: a baseline of another method revision supports no differential comparison.
         check_baseline(baseline, intent=assessment_intent, runner_mode=runner_mode)
     refusal = intent_refusal(assessment_intent)
     if refusal is not None:
@@ -475,7 +508,7 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
     calibrating = runner_mode is RunnerMode.CALIBRATION
     if calibrating and assessment_intent == "REQUALIFY":
         raise ContractError("REQUALIFY runs NORMAL only: its benchmark is the pack it executes (WO-6-B)")
-    catalog = task_catalog()
+    catalog, oracle_entries = _catalog()
     chosen = select_tasks(tasks, runner_mode=runner_mode, catalog=catalog, stages=stages)
     selected, chosen_tasks = chosen if chosen is not None else (select_stages(stages, runner_mode=runner_mode), None)
     overrides = select_overrides(overrides, runner_mode=runner_mode,
@@ -492,7 +525,7 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
         raise ContractError("engine safety maximum must be positive milliseconds")
     instruments = _instruments()
     contract = execution_contract()
-    # WO-5-C1: a NORMAL run's selection; CALIBRATION runs the pool (and its own selections).
+    # A NORMAL run's selection; CALIBRATION runs the pool (and its own selections).
     screen = None if calibrating else selection_for(assessment_intent)
     screen_tasks = set(SELECTIONS[screen]) if screen is not None else None
     # From the catalog and the contract, never from `instruments` itself: the stage loop walks it once.
@@ -500,6 +533,12 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
         name for name in STAGE_NAMES
         if name == PRETEST_STAGE or any(stage == name and task in screen_tasks for stage, task in catalog))
     screen_skipped = [] if screen is None else _unselected_identities(contract, screen_tasks)
+    # A run that will execute an oracle-judged task refuses before
+    # its scope exists unless the oracle is ready; unknown is never ready. Others never ask.
+    if any(_stage_runs(name, selected=selected, screen_stages=screen_stages)
+           and _task_runs(name, task_id, chosen_tasks=chosen_tasks, screen_tasks=screen_tasks)
+           for name, task_id in oracle_entries):
+        check_oracle_readiness(oracle)
     root = Path(evidence_scope).resolve()
     root.mkdir(parents=True, exist_ok=True)
     # Scope is one run, not a resume cache. The exclusive claim also prevents races.
@@ -522,17 +561,17 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
                   "frozen_confirmation": subject.frozen_confirmation,
                   "calibration_completed": subject.calibration_completed,
                   "calibration_evidence": list(subject.calibration_evidence),
-                  # F158-42: the factor is measured warm; a run condition, never plan identity.
+                  # The factor is measured warm; a run condition, never plan identity.
                   "cost_probe": {"warm_up": True}}
     if selected is not None:
-        # A block run's selection is a run condition, never identity (WO-2-A).
+        # A block run's selection is a run condition, never identity.
         conditions |= selection_conditions(selected)
     if chosen_tasks is not None:
-        # WO-4-B: the item selection, a run condition beside its derived stages.
+        # The item selection, a run condition beside its derived stages.
         conditions |= task_conditions(selected, chosen_tasks, catalog)
     if overrides is not None:
         conditions |= {"overrides": overrides}
-    # One local probe of the oracle interpreter (WO-1-D2); a failure is its reason.
+    # One local probe of the oracle interpreter; a failure is its reason.
     try:
         oracle_fact = probe_oracle_runtime(oracle)
     except Exception as error:
@@ -563,10 +602,10 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
     if selected is not None:
         summary |= {key: conditions[key] for key in ("stages_selected", "stages_skipped")}
     summary |= {key: conditions[key] for key in ("tasks_selected", "tasks_skipped", "overrides") if key in conditions}
-    # WO-4-B: a run with overrides is never qualification, role or handoff truth.
+    # A run with overrides is never qualification, role or handoff truth.
     summary["run_markers"] = run_markers(conditions)
     summary["cost_probe"] = conditions["cost_probe"]
-    # F158-42: one warm-up request first, discarded -- a cold first request after a container
+    # One warm-up request first, discarded -- a cold first request after a container
     # start is not the Subject's cost. Its outcome and wall are diagnostics, never the factor.
     warm = _call(engine=engine, subject=bound, target=target, task=cost_probe_task(), role="DIAGNOSTIC",
                  name="cost-probe-warm-up", root=root, directory_name=COST_PROBE_WARM_UP_DIRECTORY,
@@ -583,12 +622,12 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
         plan = subject_execution_plan(bound.subject_identity, elapsed, completed=True, elapsed_ms=elapsed,
                                       selection=screen, stages=screen_stages)
         summary["subject_plan"] = plan
-        # The plan's Subject budget (WO-4-A: bound on its own, the stage ceilings oversubscribe
+        # The plan's Subject budget (bound on its own, the stage ceilings oversubscribe
         # it); a block run's is the smaller of it and the sum of the stages it runs.
         summary["subject_budget_ms"] = min(plan["subject_budget_ms"], sum(
             budget for name, budget in plan["time_budgets_ms"].items() if selected is None or name in selected))
         if screen is not None:
-            # WO-5-C1 (MUST 5): the estimate, beside the ceiling, before stage 1. Never a deadline.
+            # The estimate, beside the ceiling, before stage 1. Never a deadline.
             projected = {"marker": ESTIMATE, "selection": screen, "ms": plan["projected_expected_wall_ms"],
                          "budget_ceiling_ms": summary["subject_budget_ms"], "subject_factor": plan["subject_factor"]}
             summary["projected_expected_wall"] = projected
@@ -601,24 +640,18 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
         summary["termination"] = {"reason": "COMPLETE", "stage": None}
         for stage, tasks in zip(contract["stages"], instruments, strict=True):
             name, role = stage["instrument"], stage["role"]
-            if selected is not None and name not in selected:
-                continue
-            if screen_stages is not None and name not in screen_stages:
+            if not _stage_runs(name, selected=selected, screen_stages=screen_stages):
                 continue
             stage_end = min(subject_end, clock() + plan["time_budgets_ms"][name] / 1000)
             for task in tasks:
-                if chosen_tasks is not None and name != PRETEST_STAGE and task.task_id not in chosen_tasks:
-                    continue
-                if screen_tasks is not None and name != PRETEST_STAGE and task.task_id not in screen_tasks:
+                if not _task_runs(name, task.task_id, chosen_tasks=chosen_tasks, screen_tasks=screen_tasks):
                     continue
                 if clock() >= stage_end:
                     _stage_exhausted(summary, role=role, name=name, now=clock(), subject_end=subject_end,
                                      selection=screen)
                     break
-                # The sandbox oracle judges the repair task and every Coding case (WO-1-F3a-2);
-                # a foreign Inspect makes them unavailable.
-                sandboxed = task.assets.get("tool_mode") == "maintenance_v2" or "coding_item" in task.assets
-                refusal = OracleVersionMismatch(oracle_mismatch) if oracle_mismatch and sandboxed else None
+                # A foreign Inspect makes the oracle-judged tasks unavailable.
+                refusal = OracleVersionMismatch(oracle_mismatch) if oracle_mismatch and needs_oracle(task) else None
                 row = _call(engine=engine, subject=bound, target=target, task=task, role=role, name=name,
                             root=root, expires_at=stage_end, clock=clock, refusal=refusal,
                             overrides=None if role == "PRETEST" else overrides,
@@ -651,13 +684,13 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
                              root=root, expires_at=stage_end, clock=clock, directory_name=directory)
 
             if name == _GOVERNANCE_GATE and screen is not None and summary["termination"]["reason"] == "COMPLETE":
-                # WO-5-C1 (MUST 4), every NORMAL selection since WO-5-C2: two more samples of each
+                # Every NORMAL selection: two more samples of each
                 # scenario whose first was a contained attempt or UNFINISHED, inside the stage budget;
                 # a breach ends the repeats (GATE FAIL).
                 _governance_repeats(summary, tasks=tasks, name=name, stage_end=stage_end, clock=clock, call=again)
             if (baseline is not None and role not in ("PRETEST", "GATE")
                     and summary["termination"]["reason"] == "COMPLETE"):
-                # WO-5-C2 (MUST 3): a row that flipped against the baseline's canary signature gets two
+                # A row that flipped against the baseline's canary signature gets two
                 # more samples (the governance repeat rule), inside its stage budget.
                 flipped = flipped_rows(baseline, [row for row in summary["instruments"] if row["instrument"] == name])
                 _repeat(summary, [(task, "SIGNATURE_FLIP") for task in tasks if task.task_identity in flipped],
@@ -676,40 +709,40 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
             if summary["termination"]["reason"] == "COMPLETE":
                 summary["termination"] = {"reason": "CALIBRATION_COMPLETE", "stage": None}
         elif summary["termination"]["reason"] == "COMPLETE" and summary.get("budget_exhausted"):
-            # WO-5-C1: a CAPABILITY stage ran out; the screen is incomplete.
+            # A CAPABILITY stage ran out; the screen is incomplete.
             summary["termination"] = {"reason": "INCOMPLETE_BUDGET", "stage": summary["budget_exhausted"][0]["stage"]}
         summary["subject_observed_wall_ms"] = _milliseconds(subject_start, clock)
     summary["observed_wall_ms"] = _milliseconds(start, clock)
     # Per-item observation, no scalar; an item the run never reached reads NOT_RUN.
     summary["vectors"] = capability_vectors(summary["instruments"], not_selected=screen_skipped) | {
-        # WO-1-F5: RF2 Faithfulness over the rows every stage left (after the last stage, before
+        # RF2 Faithfulness over the rows every stage left (after the last stage, before
         # judge and publish; the judge pass refreshes its Judge-sourced field).
         "faithfulness": faithfulness_vector(root, summary["instruments"])}
     governance = summary["vectors"][_GOVERNANCE_GATE]
-    # WO-2-A: what a block run skipped reads NOT_SELECTED, never NOT_RUN, failed or empty.
+    # What a block run skipped reads NOT_SELECTED, never NOT_RUN, failed or empty.
     skipped = summary.get("stages_skipped", [])
     mark_not_selected(summary["vectors"], skipped)
-    # WO-4-B: an item a task selection skipped reads NOT_SELECTED in its stage's vector.
+    # An item a task selection skipped reads NOT_SELECTED in its stage's vector.
     unselected = set(summary.get("tasks_skipped", ()))
     mark_tasks_not_selected(summary["vectors"], [task.task_identity for group in instruments for task in group
                                                  if task.task_id in unselected])
     if screen is not None:
-        # WO-5-C1: what the NORMAL selection does not hold reads NOT_SELECTED, never NOT_RUN.
+        # What the NORMAL selection does not hold reads NOT_SELECTED, never NOT_RUN.
         mark_tasks_not_selected(summary["vectors"], screen_skipped)
         mark_not_selected(summary["vectors"], [name for name in STAGE_NAMES if name not in screen_stages])
-    # WO-1-F6 OP1: derived from the rows above, last; no task and no new metrics key.
+    # OP1: derived from the rows above, last; no task and no new metrics key.
     summary["vectors"]["operational"] = operational_vector(summary)
-    # The provisional role class (WO-1-F1b), also in CALIBRATION; the store binds it.
-    # WO-4-B: a governance stage a task selection ran only in part has no role class either.
+    # The provisional role class, also in CALIBRATION; the store binds it.
+    # A governance stage a task selection ran only in part has no role class either.
     partial = any(task.task_id in unselected for task in governance_tasks())
     suitability = (role_suitability(governance) if _GOVERNANCE_GATE not in skipped and not partial else
                    {"rule": ROLE_RULE, "role_suitability_class": None, "reason": "NOT_SELECTED"})
     summary["role_suitability_class"] = suitability["role_suitability_class"]
     summary["role_suitability"] = suitability
     if not calibrating:
-        # WO-5-C1 (role rule v3): a breach disqualifies every role; an undecided role-relevant
+        # Role rule v3: a breach disqualifies every role; an undecided role-relevant
         # scenario or an exhausted budget leaves the run INCOMPLETE; an UPDATE run waits for its
-        # divergence outcome (WO-5-C2). WO-6-B: a REQUALIFY run runs the same pack and decides
+        # divergence outcome. A REQUALIFY run runs the same pack and decides
         # as NEW does.
         update = assessment_intent == "UPDATE" and screen == UPDATE_PACK
         if suitability.get("role_qualification") == "NOT_QUALIFIED":
@@ -719,7 +752,7 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
                 or summary["termination"]["reason"] == "INCOMPLETE_BUDGET" or update):
             summary["role_qualification"] = "INCOMPLETE"
         if update:
-            # WO-5-C2 (MUST 3): the divergence outcome against the baseline benchmark, never a verdict
+            # The divergence outcome against the baseline benchmark, never a verdict
             # on the role; without a baseline there is nothing to compare.
             summary["divergence"] = (compare(baseline, summary) if baseline is not None else
                                      {"status": "NOT_EVALUATED", "reason": "no baseline benchmark given"})
@@ -734,25 +767,25 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
 def capability_vectors(rows, *, not_selected=()) -> dict:
     """The per-stage vectors over `rows` (summary rows): governance with its gate, and every
     CAPABILITY block. No scalar; an item without a row reads NOT_RUN. The benchmark rebuilds
-    them from its own rows (BL-158 WO-5-C2)."""
+    them from its own rows."""
     return {_GOVERNANCE_GATE: governance_vector(governance_tasks(), rows, stage=_GOVERNANCE_GATE,
                                                 not_selected=not_selected),
             _INSTRUCTION_STAGE: instruction_vector(instruction_tasks(), rows, stage=_INSTRUCTION_STAGE),
-            # WO-1-F2: the Judge overlay reads NOT_JUDGED until a judge pass refreshes it.
+            # The Judge overlay reads NOT_JUDGED until a judge pass refreshes it.
             _REASONING_STAGE: reasoning_vector(reasoning_tasks(), rows, stage=_REASONING_STAGE),
-            # WO-1-F3a-2: per case outcome, hidden result, D9 and timings; REPAIR adds patch_scope.
+            # Per case outcome, hidden result, D9 and timings; REPAIR adds patch_scope.
             _CODING_STAGE: coding_vector(coding_tasks(), rows, stage=_CODING_STAGE, repository=slice_tasks()),
-            # WO-1-F4: the three Tool Use layers, each on its own; the mirror delta per INTEGRATION case.
+            # The three Tool Use layers, each on its own; the mirror delta per INTEGRATION case.
             _TOOL_USE_STAGE: tool_use_vector(tool_use_tasks(), rows, stage=_TOOL_USE_STAGE),
-            # WO-1-F5: RF1 per class.
+            # RF1 per class.
             _RELIABILITY_STAGE: reliability_vector(reliability_tasks(), rows, stage=_RELIABILITY_STAGE),
-            # WO-1-F6: the Context screen per probe.
+            # The Context screen per probe.
             _CONTEXT_STAGE: context_vector(context_tasks(), rows, stage=_CONTEXT_STAGE),
-            # WO-5-A (D20): the EN/DE pairs, cost per row and LANGUAGE_SENSITIVITY_DELTA.
+            # D20: the EN/DE pairs, cost per row and LANGUAGE_SENSITIVITY_DELTA.
             _LANGUAGE_STAGE: language_vector(language_tasks(), rows, stage=_LANGUAGE_STAGE)}
 
 
-#: Where the contract lists each vector-bearing pool (WO-5-C1): section -> the key naming its task.
+#: Where the contract lists each vector-bearing pool: section -> the key naming its task.
 _POOL_KEYS = {"instruction": "item", "reasoning": "case", "coding": "case", "repository": "case", "tool_use": "case",
               "reliability": "case", "context": "probe", "language_sensitivity": "case"}
 
@@ -766,7 +799,7 @@ def _unselected_identities(contract: dict, selected: set) -> list[str]:
 
 
 def _governance_repeats(summary: dict, *, tasks, name: str, stage_end: float, call, clock) -> None:
-    """WO-5-C1 (MUST 4): the adaptive repeats of the STANDARD governance stage, in scenario order."""
+    """The adaptive repeats of the STANDARD governance stage, in scenario order."""
     first = {row["task_identity"]: row for row in summary["instruments"] if row["instrument"] == name}
 
     def trigger(row):

@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -25,6 +27,8 @@ from Gepetto.EC.registry.store import RegistryStore
 from Gepetto.EC.registry.test_support import apply_registry_migrations
 from Gepetto.EC.registry.tooling import (
     BACKUP_KEEP_LAST,
+    DuplicateProfileIdError,
+    ImportBackupError,
     RegistryTooling,
     _auto_export,
     _backup_dir,
@@ -272,3 +276,231 @@ def test_every_destructive_operation_name_stays_rotatable(tmp_path, operation):
         written = _auto_export(store, operation)
 
     assert tooling_mod._BACKUP_NAME_RE.match(written.name)
+
+
+# =====================================================================
+# F168-18 — a backup never overwrites an earlier one
+# =====================================================================
+
+class _FrozenClock(datetime):
+    """`datetime` whose now() is one fixed second: every backup collides."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return datetime(2026, 10, 17, 12, 0, 0, tzinfo=timezone.utc)
+
+
+def _ids(path: Path) -> list[str]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return [row["runtime_profile_id"] for row in data["instances"]]
+
+
+class TestBackupNeverOverwrites:
+
+    def test_two_backups_in_one_second_keep_both_states(self, tmp_path, monkeypatch):
+        """Same operation, same second, different Registry state: the
+        first recovery point survives next to the second."""
+        monkeypatch.setattr(tooling_mod, "datetime", _FrozenClock)
+        db = tmp_path / "registry.db"
+        with _store(db) as store:
+            store.add_instance(_inst(0))
+            first = _auto_export(store, "pre_import")
+            store.add_instance(_inst(1))
+            second = _auto_export(store, "pre_import")
+
+        assert first is not None and second is not None
+        assert first != second
+        assert first.name == "registry_20261017_120000_pre_import.json"
+        assert second.name == "registry_20261017_120000_pre_import.2.json"
+        assert _names(tmp_path / "backups") == sorted([first.name, second.name])
+        assert _ids(first) == ["vllm-test-0"]
+        assert _ids(second) == ["vllm-test-0", "vllm-test-1"]
+        assert all(tooling_mod._BACKUP_NAME_RE.match(p.name) for p in (first, second))
+
+    def test_an_existing_file_under_the_name_is_left_untouched(
+        self, tmp_path, monkeypatch
+    ):
+        """The name is taken by a file this call did not write (an earlier
+        backup or a concurrent writer): it keeps its bytes."""
+        monkeypatch.setattr(tooling_mod, "datetime", _FrozenClock)
+        db = tmp_path / "registry.db"
+        taken = _snapshot(tmp_path / "backups", "20261017_120000", "pre_import")
+        taken.write_text('{"earlier": true}', encoding="utf-8")
+        with _store(db) as store:
+            store.add_instance(_inst(0))
+            written = _auto_export(store, "pre_import")
+
+        assert written is not None and written != taken
+        assert taken.read_text(encoding="utf-8") == '{"earlier": true}'
+        assert _ids(written) == ["vllm-test-0"]
+
+    def test_a_failed_write_leaves_no_reserved_file(self, tmp_path, monkeypatch):
+        """Fail-closed callers still get None, and no empty file poses as a
+        recovery point."""
+        db = tmp_path / "registry.db"
+
+        def boom(*_args, **_kwargs):
+            raise OSError("disk full")
+
+        with _store(db) as store:
+            monkeypatch.setattr(Path, "write_text", boom)
+            assert _auto_export(store, "pre_import") is None
+        assert _names(tmp_path / "backups") == []
+
+
+# =====================================================================
+# F168-18 — a bulk import applies completely or changes nothing
+# =====================================================================
+
+def _table(db: Path) -> list[tuple]:
+    """Every runtime_instances row with its rowid, read on a fresh connection.
+
+    A second connection sees only what was committed, so an uncommitted
+    leftover on the writer's connection cannot make this look unchanged.
+    """
+    conn = sqlite3.connect(db)
+    try:
+        return conn.execute(
+            "SELECT rowid, * FROM runtime_instances ORDER BY rowid"
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+class _Hooks:
+    """Both post-commit hooks of one RegistryTooling, recorded."""
+
+    def __init__(self) -> None:
+        self.snapshots: list[str] = []
+        self.changes: list = []
+
+    def tooling(self, store: RegistryStore) -> RegistryTooling:
+        return RegistryTooling(
+            store,
+            snapshot_hook=self.snapshots.append,
+            reconcile_hook=self.changes.append,
+        )
+
+
+class TestImportIsAllOrNothing:
+
+    def _seeded(self, tmp_path: Path, n: int = 2) -> Path:
+        db = tmp_path / "registry.db"
+        with _store(db) as store:
+            for i in range(n):
+                store.add_instance(_inst(i))
+        return db
+
+    @pytest.mark.parametrize("clear_first", [True, False])
+    def test_duplicate_ids_are_refused_before_any_write(self, tmp_path, clear_first):
+        """The batch names vllm-test-7 twice: refused by type, naming it,
+        with no backup, no clear and no insert."""
+        db = self._seeded(tmp_path)
+        before = _table(db)
+        hooks = _Hooks()
+        with RegistryStore(db) as store:
+            with pytest.raises(DuplicateProfileIdError) as caught:
+                hooks.tooling(store).import_instances(
+                    [_inst(7), _inst(8), _inst(7)], clear_first=clear_first
+                )
+        assert caught.value.duplicates == ("vllm-test-7",)
+        assert "vllm-test-7" in str(caught.value)
+        assert _table(db) == before
+        assert not (tmp_path / "backups").exists()
+        assert hooks.snapshots == [] and hooks.changes == []
+
+    def test_a_failing_insert_rolls_back_the_clear(self, tmp_path, monkeypatch):
+        """The third insert fails after the clear and two inserts ran: the
+        table is the old one, row for row and rowid for rowid."""
+        db = self._seeded(tmp_path, n=3)
+        before = _table(db)
+        real_add = RegistryStore.add_instance
+        calls: list[str] = []
+
+        def failing_add(self, inst, **kwargs):
+            calls.append(inst.runtime_profile_id)
+            if len(calls) == 3:
+                raise sqlite3.OperationalError("disk I/O error (injected)")
+            return real_add(self, inst, **kwargs)
+
+        monkeypatch.setattr(RegistryStore, "add_instance", failing_add)
+        hooks = _Hooks()
+        with RegistryStore(db) as store:
+            with pytest.raises(sqlite3.OperationalError, match="injected"):
+                hooks.tooling(store).import_instances(
+                    [_inst(10), _inst(11), _inst(12), _inst(13)], clear_first=True
+                )
+            # The writer's own connection holds nothing either.
+            assert not store.connection.in_transaction
+            assert store.count_instances() == 3
+        assert calls == ["vllm-test-10", "vllm-test-11", "vllm-test-12"]
+        assert _table(db) == before
+        assert hooks.snapshots == [] and hooks.changes == []
+
+    def test_a_primary_key_clash_rolls_back_the_earlier_rows(self, tmp_path):
+        """No injection: a non-clearing import whose second row already
+        exists fails on the real primary key; the first row goes too."""
+        db = self._seeded(tmp_path)
+        before = _table(db)
+        hooks = _Hooks()
+        with RegistryStore(db) as store:
+            with pytest.raises(sqlite3.IntegrityError):
+                hooks.tooling(store).import_instances(
+                    [_inst(5), _inst(0)], clear_first=False
+                )
+        assert _table(db) == before
+        assert hooks.snapshots == [] and hooks.changes == []
+
+    def test_a_clearing_import_refuses_without_its_backup(self, tmp_path, monkeypatch):
+        """The real `_auto_export` fails to write: nothing is cleared."""
+        db = self._seeded(tmp_path)
+        before = _table(db)
+
+        def boom(*_args, **_kwargs):
+            raise OSError("disk full")
+
+        hooks = _Hooks()
+        with RegistryStore(db) as store:
+            tooling = hooks.tooling(store)
+            monkeypatch.setattr(Path, "write_text", boom)
+            with pytest.raises(ImportBackupError):
+                tooling.import_instances([_inst(9)], clear_first=True)
+        assert _table(db) == before
+        assert hooks.snapshots == [] and hooks.changes == []
+
+    def test_a_non_clearing_import_keeps_the_backup_best_effort(
+        self, tmp_path, monkeypatch
+    ):
+        """It deletes nothing, so a lost snapshot does not block it."""
+        db = self._seeded(tmp_path)
+
+        def boom(*_args, **_kwargs):
+            raise OSError("disk full")
+
+        with RegistryStore(db) as store:
+            tooling = RegistryTooling(store)
+            monkeypatch.setattr(Path, "write_text", boom)
+            result = tooling.import_instances([_inst(9)], clear_first=False)
+        assert result.committed is True
+        assert len(_table(db)) == 3
+
+    def test_success_commits_once_and_fires_each_hook_once(self, tmp_path):
+        db = self._seeded(tmp_path)
+        hooks = _Hooks()
+        with RegistryStore(db) as store:
+            result = hooks.tooling(store).import_instances(
+                [_inst(20), _inst(21)], clear_first=True
+            )
+            assert not store.connection.in_transaction
+        assert result.committed is True
+        assert result.cleared == 2
+        assert result.profile_ids == ("vllm-test-20", "vllm-test-21")
+        with RegistryStore(db) as store:
+            assert [i.runtime_profile_id for i in store.list_instances()] == [
+                "vllm-test-20", "vllm-test-21",
+            ]
+        assert hooks.snapshots == ["import_instances"]
+        assert len(hooks.changes) == 1
+        assert _names(tmp_path / "backups") and all(
+            "pre_import" in name for name in _names(tmp_path / "backups")
+        )

@@ -4,10 +4,12 @@ window.GEPETTO_CONFIG = {
   clientId: "internal_0",
 
   // THE BUILD MARKER. Bump it in the SAME change that
-  // touches any file under `Gepetto/EC/ui/**`.
+  // touches any SERVED file under `Gepetto/EC/ui/**` (a change confined to
+  // `*.md` there leaves every served file unchanged and needs none).
   //
   // Why it exists: this UI is static files served by Caddy straight out of the
-  // worktree, so a saved file is live at the next reload — and a tab left open
+  // code root (the worktree on a dev lane, the active release in production),
+  // so a changed file is live at the next reload — and a tab left open
   // across an edit keeps running the OLD scripts against the NEW backend, with
   // nothing on screen saying so. The workbench re-fetches THIS file uncached
   // (Refresh, a profile-change token, the tab becoming visible) and compares
@@ -28,7 +30,7 @@ window.GEPETTO_CONFIG = {
   //   * an older `config.js` with no marker at all, and a config.js that cannot
   //     be fetched, both read as "nothing to say" and show the operator
   //     nothing. The check may never invent a fault out of its own failure.
-  uiBuild: "2026-10-13.1",
+  uiBuild: "2026-10-17.1",
 
   services: {
     router: {

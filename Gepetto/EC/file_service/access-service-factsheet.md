@@ -1,9 +1,9 @@
 # Access Service - Fact Sheet
 
 **Component:** Gepetto.EC.FileService  
-**Fact Sheet Version:** v6.1.0
-**Describes Code Version:** BL-165 branch `80169568` + AP-6 (WO-6-B/6-C)
-**Last Updated:** 2026-10-04
+**Fact Sheet Version:** v6.2.0
+**Describes Code Version:** `faab39ce`
+**Last Updated:** 2026-10-17
 **Maintainer:** Mirko Kubin  
 **Status:** Production-Ready
 
@@ -74,7 +74,7 @@
 
 **Granular action mapping:** each endpoint routes its specific action (e.g. `list`, `read_preview`, `tree`, `search_content`, `write`, `edit`, `delete`) through the `OperationRouter`'s four steps (see Decision Flow).
 
-**Generated vs explicit (BL-165 AP-5):** on both adapters every tool is exactly once *generated* or *explicit*. Generated routes/handlers (14 per adapter) are built from the catalog manifest: HTTP `build_router()` adds one POST route per `http_endpoint` over its pinned request model (`STANDARD_REQUEST_MODELS`), MCP binds `handle_<action>`; both hand the validated arguments to `OperationRouter.route_capability`. Explicit handlers are adapter-local (`EXPLICIT_HANDLERS`, not the catalog `special` flag): MCP `access_edit`, `access_read_multi`, `access_poll`; HTTP `access_edit`, `access_read_multi` (poll is realized by the Ops GET bindings). Every MCP handler -- generated or explicit, wire or direct call -- validates its arguments through the tool's synthetic signature, so an out-of-bound direct call raises the same `ValidationError` FastMCP refuses a wire call with. The action's kind (`read` / `write`, from the M² `REGISTRY`) and its cluster (`file_access`, from the catalog manifest) select the client's grant `grants[cluster][kind]`, whose mode decides how it is authorized.
+**Generated vs explicit:** on both adapters every tool is exactly once *generated* or *explicit*. Generated routes/handlers (14 per adapter) are built from the catalog manifest: HTTP `build_router()` adds one POST route per `http_endpoint` over its pinned request model (`STANDARD_REQUEST_MODELS`), MCP binds `handle_<action>`; both hand the validated arguments to `OperationRouter.route_capability`. Explicit handlers are adapter-local (`EXPLICIT_HANDLERS`, not the catalog `special` flag): MCP `access_edit`, `access_read_multi`, `access_poll`; HTTP `access_edit`, `access_read_multi` (poll is realized by the Ops GET bindings). Every MCP handler -- generated or explicit, wire or direct call -- validates its arguments through the tool's synthetic signature, so an out-of-bound direct call raises the same `ValidationError` FastMCP refuses a wire call with. The action's kind (`read` / `write`, from the M² `REGISTRY`) and its cluster (`file_access`, from the catalog manifest) select the client's grant `grants[cluster][kind]`, whose mode decides how it is authorized.
 
 #### Ops Endpoints (`/ops/*`)
 
@@ -90,7 +90,7 @@
 | `/ops/sessions/requests/approve` | POST | Ops authz | Approve session request → create session |
 | `/ops/sessions/requests/deny` | POST | Ops authz | Deny session request |
 | `/ops/sessions/self/poll` | GET | **Worker-self** (worker_authorized, NOT Ops authz) | Worker polls its OWN read-session status; anchor server-derived (Anti-IDOR) |
-| `/ops/clients` | GET | Ops authz | List all 7 governance slots with their grants, plus the grant vocabulary (declared clusters/kinds, modes) |
+| `/ops/clients` | GET | Ops authz | List every slot row in `governance.db` (reserved/empty ones included) with its grants, plus the grant vocabulary (declared clusters/kinds, modes) and the session TTL |
 | `/ops/clients/{slot_id}/grants` | PUT | Ops authz | Set one grant `{cluster, kind, mode}` (400 on an undeclared pair or unknown mode) |
 | `/ops/clients/{slot_id}/grants/{cluster}/{kind}` | DELETE | Ops authz | Revoke one grant (idempotent; every slot's grants are revocable, `internal_0` included) |
 | `/ops/clients/{slot_id}/workspace_root` | PUT | Ops authz | Change per-client workspace root |
@@ -104,13 +104,13 @@
 
 | Endpoint | Method | Auth | Purpose |
 |----------|--------|------|---------|
-| `/health` | GET | None | Health check |
+| `/health` | GET | None | Liveness: `{status, service, version, http_enabled, ip_allowlist_count}`. The IP allowlist does not apply. A caller that authenticates as itself through the worker-self gate (header → IP binding → `worker_authorized`) additionally gets its OWN `workspace_root`; a failed or absent authentication only omits that key, never a non-200 (consumer: S5 preflight `check_s1_health`) |
 
 ---
 
 ## Read result contract
 
-Every read tool answers the same way on MCP and HTTP: the Router shapes one result, both adapters project it with `project_status_body` (`Gepetto/M2/flow/surface_projection.py`). Audit diagnostics are dropped unless `GEPETTO_MCP_DEBUG` is on for an MCP adapter (the HTTP `access_edit` dry-run body included). The Router sets the requested `path` on every single-path read result that omits it (`operation_router._execute_read`), so neither adapter adds it.
+Every read tool answers the same way on MCP and HTTP: the Router shapes one result, both adapters project it with `project_status_body` (`Gepetto/M2/flow/surface_projection.py`). Audit diagnostics never reach an HTTP body (the `access_edit` dry-run body included); an MCP adapter carries them only when `GEPETTO_MCP_DEBUG` is on. The Router sets the requested `path` on every single-path read result that omits it (`operation_router._execute_read`), so neither adapter adds it.
 
 ### Per-tool result
 
@@ -190,7 +190,9 @@ Preview mode routes each path as `read_preview`. `full=true` runs a fail-fast ba
 
 ## State
 
-**DB:** SQLite `<data_dir>\access\access.db` on the state root (BL-162; productive `D:\Gepetto_State\access\`, dev lane `<BundleRoot>\var\data\access\`), resolved via `DEFAULT_DB_REGISTRY["access"].db_path` (ACID, multi-process safe)  
+**DB:** SQLite `<data_dir>\access\access.db` on the state root (`state_root.store_dir("access")`; productive `D:\Gepetto_State\access\`, dev lane `<BundleRoot>\var\data\access\`), resolved via `DEFAULT_DB_REGISTRY["access"].db_path` (ACID, multi-process safe). `AccessService(data_dir=...)` is the one override; it redirects `access.db` and `pending_payloads/` together  
+**Writers:** the Access HTTP service, every MCP adapter process (one per MCP client, unmanaged) and M2 (`execution_results`, through `caller_gate.access_db_path()`). Startup pending-store maintenance (stale-approved reconciliation, orphan-payload sweep) runs only in the HTTP service (`run_startup_maintenance=True`), never in an MCP adapter, so the payload directory has one maintenance owner  
+**No productive-state guard yet:** the access store does not check the productive-state marker (`persistence.state_root.productive_marker`) — dev code whose instance config points at the productive state root would open and write `D:\Gepetto_State\access\access.db` (open: BL-170). Keeping the productive store to the production stack and the production-forwarder MCP adapter is an operating rule, not an enforced one  
 **Governance DB:** SQLite `<data_dir>\governance\governance.db` (productive `D:\Gepetto_State\governance\`) — single source of truth for client slots, identity, capability grants (`grants`), workspace_root, governance_authorized, visible_in_ui.  
 **Sessions:** SQLite-backed in `access.db` (active sessions + workspace_root_revision)  
 **Session Requests:** SQLite-backed in `access.db` (pending approval requests from external clients)  
@@ -198,14 +200,17 @@ Preview mode routes each path as `read_preview`. `full=true` runs a fail-fast ba
 **Pending Payloads:** `<data_dir>\access\pending_payloads\req_*.txt` (beside `access.db`; `db_registry.access_payload_dir`) (temp files, cleaned on every terminal state — rejected/expired/executed/failed)  
 **Configuration boundary:** no Access-local runtime config file and no local MainHost topology authority. Network topology is a typed projection of canonical `Gepetto.config`; invalid/missing config and campaign-fingerprint mismatch fail startup. Identity/auth/workspace comes from `governance.db`; timing defaults are Access/M² code contracts. Registered process-boundary ENV supplies MCP identity/debug and safety ceilings; it does not redefine shared runtime topology.
 
-**SQLite Tables (access.db):**
-- `sessions`: client_id, session_id, workspace_root_revision, status, expires_at
-- `session_requests`: client_id, requested_at, scopes, status (pending/approved/denied)
+**SQLite Tables (access.db, migrations `Gepetto/EC/file_service/migrations/`):**
+- `sessions`: client_id (PK), session_id, workspace_root_revision, started_at, last_activity, expires_at — a row is an active session; there is no status column
+- `session_requests`: client_id (PK), requested_at, source_ip, scopes, reason, status (pending/approved/denied/expired)
+- `executed_requests`: request_id, client_id, action, executed_at, result
 - `workspace_config`: key-value store (root_revision)
-- `pending_writes`: request_id, client_id, action, path, payload_hash, status (pending/approved/rejected/expired/executed/failed), resolved_at/by, result_json. State-machine integrity via SQL CHECK + transactional row-count.
+- `pending_writes`: request_id, client_id, action, path, payload_hash, payload_bytes, preview, target_pre_hash, status (pending/approved/rejected/expired/executed/failed), created_at, expires_at, resolved_at/by, result_json, client_root_at_request, plus the move columns (destination path, overwrite, source/destination file identity). State-machine integrity via SQL CHECK + transactional row-count.
+- `execution_results`: client_slot + correlation_id (PK), kind (worker/chat), status (pending/completed), payload_json, created_at, expires_at — written by M2, not by this service
 
 **SQLite Tables (governance.db) — owned by MK, read by S1:**
-- `clients`: slot_id, display_name, client_type, visible_in_ui, grants (JSON `{cluster: {kind: mode}}`), workspace_root, governance_authorized + identity columns. 7 fixed slots (`external_1..3`, `internal_0/2/3`).
+- `clients`: client_id (the slot id), display_name, client_type, client_kind, visible_in_ui, grants (JSON `{cluster: {kind: mode}}`), workspace_root, worker/governance/registry authorization flags. `client_kind` ∈ `internal`/`external` and must match the id prefix (`internal_*` / `external_*`, SQL CHECK).
+- `client_bindings`: the identity bindings the auth gate resolves (`ip_allowlist`, `process_anchor`).
 - See MK Governance Fact Sheet for full schema and tooling (GovernanceTooling is the sole writer).
 
 ---
@@ -214,16 +219,17 @@ Preview mode routes each path as `read_preview`. `full=true` runs a fail-fast ba
 
 ### Clients (`MK/governance.db.clients`)
 
-Client slots are fixed (7 total) and live in `governance.db` on the state root (`<data_dir>\governance\`). Per-slot configuration is mutable via `/ops/clients/{slot_id}/grants` (PUT / DELETE) for capability grants and `/ops/clients/{slot_id}/workspace_root` (PUT) for workspace root.
+Client slots are rows in `governance.db` on the state root (`<data_dir>\governance\`). The portable seed holds only `internal_0` (the Bootstrap-Admin); the rest of the roster is created by `python -m Gepetto.MK.governance apply-topology` from the machine-local `client_topology.local.json` and `MK/governance/authz_manifest.json`. The manifest's roles are `internal_0` (required; governance + registry), `internal_2` (worker) and `external_2`, and it is the only grant step. Per-slot configuration is mutable via `/ops/clients/{slot_id}/grants` (PUT / DELETE) for capability grants and `/ops/clients/{slot_id}/workspace_root` (PUT) for workspace root.
 
-| Slot ID | Type | Typical Use |
+| Slot ID | Kind | Typical Use |
 |---------|------|-------------|
 | `external_1` | `external` | Claude Desktop (MCP) |
 | `external_2` | `external` | ChatGPT Desktop (MCP) |
 | `external_3` | `external` | Reserved (external MCP client) |
-| `internal_0` | `admin` | Gepetto UI (governance operator) |
-| `internal_2` | `local_remote` | Spark LLMs (HTTP) |
-| `internal_3` | `local_remote` | Reserved (internal client) |
+| `internal_0` | `internal` | Gepetto UI (governance operator; `governance_authorized`, `registry_authorized`, not a worker) |
+| `internal_1` | `internal` | Reserved |
+| `internal_2` | `internal` | Spark LLMs (HTTP; the worker slot) |
+| `internal_3` | `internal` | Reserved (internal client) |
 
 Per-slot governance read from `governance.db.clients`:
 - `grants` (`{cluster: {kind: mode}}`) — what the slot may do and how it is authorized. Mode `auto` = no approval step; `session` = an operator-approved read session; `confirmation` = each request is approved by an operator. An absent cluster/kind is "not granted" (`capability_not_granted`). Default for a new slot: `{"file_access": {"read": "session", "write": "confirmation"}}`
@@ -231,7 +237,7 @@ Per-slot governance read from `governance.db.clients`:
 - `governance_authorized` (bool) — enables Ops endpoints (`/ops/*`) for this slot
 - `visible_in_ui` (bool) — controls visibility in Governance Panel
 
-Grants and roots are mutated through `GovernanceTooling` (the sole writer for governance.db; `set_grant` / `revoke_grant`) — via the `/ops/clients/*` endpoints or the MK admin CLI. Changes apply to new operations only (INV-4).
+Grants and roots are mutated through `GovernanceTooling` (the sole writer for governance.db; `set_grant` / `revoke_grant`) — via the `/ops/clients/*` endpoints or the MK admin CLI. Changes apply to new operations only.
 
 ### Configuration Sources
 
@@ -255,9 +261,11 @@ owner:
 | `ACCESS_CLIENT_ID` | Required MCP process identity slot, registered as `PROCESS_BOUNDARY`; missing/empty fails adapter startup |
 | `ACCESS_ADAPTER_ANCHOR` | External-client process binding, registered as `PROCESS_BOUNDARY`; missing/mismatch fails identity closed |
 | `config/claude_desktop_mcp.json.template` | Host-launch template for machine-local MCP client configuration; not an Access runtime config source |
-| `AccessService(config_dir=...)` | Legacy-named dependency-injection seam that relocates the Access data tree for tests; it loads no config file. `config_dir` and `mk_db_path` each accept a `str` or a `Path`, and `None` — the default — means the production tree. `create_app()` takes the same two, same meaning. |
+| `AccessService(config_dir=..., mk_db_path=..., data_dir=...)` | Dependency-injection seams for tests; none loads a config file. `data_dir` relocates the access data tree (`access.db` + `pending_payloads/`); `config_dir` does **not** imply it. `mk_db_path` points at a governance.db. Each accepts a `str` or a `Path`; `None` — the default — means the state-root location. `create_app(config_dir, mk_db_path, *, data_dir)` takes the same three, same meaning. |
 
-The production bind is therefore `services.access.host` — loopback `127.0.0.1` today.
+The bind is `services.access.host` — `127.0.0.1` in `config/runtime.json`. Config does not restrict the Access host the way it pins Router and Caddy to loopback.
+
+**Ports** (`services.access.port`): production 8100 (the `runtime.json` default), Lane 1 18100, Lane 2 28100 (each lane's `Gepetto\config\runtime.local.json`).
 
 Ops routes (`/ops/*`) are mounted unconditionally. Authorization is enforced per request.
 
@@ -290,7 +298,7 @@ There is a single decision path (the gate) and a single execution seam (the `fil
 
 ## Dependencies
 
-**Runtime:** Python 3.14+, FastAPI 0.104.1+, FastMCP 4.0.3+ (<5), Pydantic 2.5+  
+**Runtime:** Python 3.14 (`>=3.14,<3.15`), FastAPI 0.118.3+, FastMCP 4.0.3+ (<5), Pydantic 2.12+ (root `pyproject.toml`)  
 **Requires:** MK Governance (governance.db read via MKStore)  
 **Used By:** Claude Desktop (MCP), ChatGPT Desktop (MCP), Spark LLMs (HTTP via S5), Gepetto UI (HTTP), MK Admin CLI
 
@@ -333,7 +341,7 @@ There is a single decision path (the gate) and a single execution seam (the `fil
 - **IP whitelist strict** → HTTP requests from unlisted IPs = 403; a request with no resolvable peer address is denied the same way, not served and not crashed on
 - **Append requires existing file** → Append to non-existent file = denied
 - **Ops endpoints require `governance_authorized`** → Layer 3 check in `extract_and_validate_ops_client`; not all slots may access `/ops/*`
-- **MCP uses module invocation** → `python -m Gepetto.EC.file_service.adapters.mcp_adapter` with `PYTHONPATH=D:\Gepetto_Os` and `ACCESS_CLIENT_ID=<slot_id>`
+- **MCP clients bind a wrapper, never the module** → production: command `D:\Gepetto_Prod\gepetto.cmd`, args `["mcp"]` (the forwarder sets `GEPETTO_INSTANCE_DIR=D:\Gepetto_Prod\instance` and runs `current\Gepetto\bin\gepetto-mcp.cmd`, i.e. the release's own interpreter and code; an activate needs no client edit); a dev lane: `<lane root>\Gepetto\bin\gepetto-mcp.cmd` without args. The wrapper ends in `python -m Gepetto.EC.file_service.adapters.mcp_adapter` with `PYTHONPATH` = its own root; the client sets `ACCESS_CLIENT_ID=<slot_id>` (and `ACCESS_ADAPTER_ANCHOR`). Template: `config/claude_desktop_mcp.json.template`. The adapter is an unmanaged writer of `access.db`, outside the bootstrap's managed five services: the MCP client spawns it and `gepetto stop` does not end it — close the MCP clients before any store copy or restore
 - **Unknown request fields are ignored** → e.g. `max_entries` sent to `/access_tree` is dropped silently (200); the tree cap stays 1000
 - **`file_sha256` on preview/tail is `null`** → only a whole read or a range read yields the edit operand
 
@@ -342,12 +350,13 @@ There is a single decision path (the gate) and a single execution seam (the `fil
 ## Test/Smoke
 
 ```powershell
-# Module test suite (component-scoped)
-cd D:\Gepetto_Os
-$env:PYTHONPATH = "D:\Gepetto_Os"
+# Module test suite (component-scoped, a dev lane)
+cd <lane root>
+$env:PYTHONPATH = "<lane root>"
 .\.venv\Scripts\python.exe -m pytest Gepetto\EC\file_service -q
 
-# HTTP smoke tests
+# HTTP smoke tests -- port per instance: production 8100 (D:\Gepetto_Prod\instance\runtime.local.json),
+# Lane 1 18100, Lane 2 28100 (<lane root>\Gepetto\config\runtime.local.json); 8100 shown
 curl.exe -s http://127.0.0.1:8100/health | python -m json.tool
 curl.exe -s -H "X-Access-Client-Id: internal_0" http://127.0.0.1:8100/ops/clients | python -m json.tool
 curl.exe -s -X POST -H "Content-Type: application/json" -H "X-Access-Client-Id: internal_0" -d '{"path": "Gepetto"}' http://127.0.0.1:8100/access_list | python -m json.tool
@@ -365,9 +374,14 @@ Gepetto/EC/file_service/                # S1: File Operations
 ├── file_ops.py                         # File operations + limits + edit logic + reduction events
 ├── bounds.py                           # Catalog bounds re-export + process-boundary safety ceilings
 ├── write_executor.py                   # Write/append/edit/delete execution
+├── path_resolver.py                    # Per-client boundary + requested path → resolved path
+├── identity_resolver.py                # client_id + presented anchor → governance.db client_bindings
+├── pending_maintenance.py              # Startup pending-store maintenance (HTTP service only)
+├── test_support.py                     # Public test-support helpers
+├── migrations/                         # access.db schema (001–006, Persistence framework)
 ├── adapters/
 │   ├── mcp_adapter.py                  # MCP stdio (FastMCP) — 17 tools (14 generated, 3 explicit)
-│   ├── http_adapter.py                 # FastAPI (port 8100) — app + middleware
+│   ├── http_adapter.py                 # FastAPI (services.access.port: prod 8100 / L1 18100 / L2 28100) — app + middleware
 │   ├── http_common.py                  # Shared HTTP helpers (extract_client_id, gate-backed identity/ops authz, routed → HTTP)
 │   ├── http_deps.py                    # FastAPI dependency injection
 │   ├── http_endpoints_fileops.py       # /access_* endpoints (16: 14 generated, 2 explicit)
@@ -380,11 +394,10 @@ Gepetto/EC/file_service/                # S1: File Operations
 │       └── sessions.py                 # PendingRequestDTO + ActiveSessionDTO + 11 response wrappers for /ops/pending/* and /ops/sessions/*
 ├── config/
 │   └── claude_desktop_mcp.json.template
-├── data/                               # Runtime (gitignored)
-│   ├── access.db                       # Sessions, session_requests, workspace_config, pending_writes
-│   └── pending_payloads/
 └── tests/
 ```
+
+`access.db` and `pending_payloads/` are not in this tree: they live on the state root (see State). A `data/` directory here is gitignored and read by nothing.
 
 The reduction contract (`ReductionEvent`, vocabulary, `DEFAULT_EXCLUDED_DIRS`) lives in `Gepetto/EC/contracts/domains/fileops.py`. **Governance layer:** `M2/` (SessionManager, ConfirmationHub, OperationRouter) and `MK/governance/` (MKStore, GovernanceTooling, governance.db) are separate components — see the M² and MK Governance Fact Sheets.
 

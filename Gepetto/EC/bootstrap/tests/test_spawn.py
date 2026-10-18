@@ -300,7 +300,8 @@ class TestInstanceLabel:
         [
             (True, [_ok_line(rehearsal=False, production=True)], "PROD"),
             (True, [_ok_line(rehearsal=True, production=False)], "REHEARSAL"),
-            # A non-rehearsal release that is not production (e.g. state inside it).
+            # A non-rehearsal release that is not production: state inside it, or
+            # not the release its ProdRoot's `current` names (BL-168 D1).
             (True, [_ok_line(rehearsal=False, production=False)], "DEV Gepetto_Os"),
             (True, [], "DEV Gepetto_Os"),
             (True, ["release | INVALID | broken"], "DEV Gepetto_Os"),
@@ -670,3 +671,77 @@ class TestPersistenceDryRunArgvLive:
         )
         assert completed.returncode == 0, completed.stderr[-2000:]
         assert "resolved" in completed.stdout
+
+
+class TestBootPreflightOnAMarkedStateRoot:
+    """BL-168 V1, end to end: a dev lane whose instance configuration names a
+    marked productive state root boots into a refusal, not into recovery.
+
+    The campaign's own seams spawn the real `python -m Gepetto.persistence
+    preflight [--dry-run]` from this checkout (dev code). The state root is
+    scratch; its DBs carry a stale `-wal` that any SQLite open would fold and
+    delete, so an unchanged tree means nothing opened them.
+    """
+
+    _MARKER = '{"kind": "gepetto.productive-state-root", "schema_version": 1}'
+
+    @staticmethod
+    def _stale_wal_db(state: Path, role: str) -> None:
+        import sqlite3
+
+        db = state / role / f"{role}.db"
+        db.parent.mkdir(parents=True)
+        conn = sqlite3.connect(str(db))
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA wal_autocheckpoint=0")
+        conn.execute("CREATE TABLE t (x)")
+        conn.execute("INSERT INTO t VALUES (1)")
+        conn.commit()
+        wal = db.with_name(db.name + "-wal")
+        held = db.with_name(db.name + ".held")
+        shutil.copy2(wal, held)
+        conn.close()
+        held.replace(wal)
+
+    @staticmethod
+    def _tree(root: Path) -> dict[str, tuple[int, int]]:
+        return {
+            p.relative_to(root).as_posix(): (p.stat().st_size, p.stat().st_mtime_ns)
+            for p in sorted(root.rglob("*")) if p.is_file()
+        }
+
+    @pytest.fixture
+    def state(self, tmp_path, monkeypatch) -> Path:
+        state = tmp_path / "prod-state"
+        # `access` is the first DB preflight visits (sorted), so the control
+        # below reaches a stale WAL before anything else can stop the run.
+        for role in ("access", "registry"):
+            self._stale_wal_db(state, role)
+        instance = tmp_path / "instance"
+        instance.mkdir()
+        (instance / "runtime.local.json").write_text(
+            '{"paths": {"data_dir": "%s"}}' % state.as_posix(), encoding="utf-8")
+        monkeypatch.setenv("GEPETTO_INSTANCE_DIR", str(instance))
+        monkeypatch.setenv("PYTHONPATH", str(Path(__file__).resolve().parents[4]))
+        return state
+
+    def _runs(self):
+        dry = probes.collect_persistence_dry_run(sys.executable)
+        live = campaign_module.default_persistence(sys.executable)()
+        return [(dry.exit_code, dry.report), live]
+
+    def test_both_preflight_calls_refuse_and_touch_nothing(self, state):
+        (state / "gepetto-productive-state-root.json").write_text(
+            self._MARKER, encoding="utf-8")
+        before = self._tree(state)
+        for code, report in self._runs():
+            assert code == 1, report
+            assert any("| REFUSED | NOT_PRODUCTION_ROOT |" in line for line in report)
+        assert self._tree(state) == before
+
+    def test_unmarked_the_same_calls_open_the_state(self, state):
+        """Non-vacuity: without the marker the very same spawns reach the DBs."""
+        before = self._tree(state)
+        for _code, report in self._runs():
+            assert not any("NOT_PRODUCTION_ROOT" in line for line in report)
+        assert self._tree(state) != before

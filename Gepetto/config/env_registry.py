@@ -75,6 +75,9 @@ DIRECT_ENV_REGISTRY: dict[tuple[str, str], EnvReason] = {
     ("Gepetto/EC/device_agents/app/core/spec_loader.py", "GEPETTO_SPECS_DIR"): EnvReason.PROCESS_BOUNDARY,
     ("Gepetto/Epoptis/dependency_reporting/adapters.py", "GITHUB_TOKEN"): EnvReason.PROCESS_BOUNDARY,
     ("Gepetto/Epoptis/dependency_reporting/adapters.py", "WINGET_DISABLE_INTERACTIVITY"): EnvReason.HOST_INTEGRATION,
+    # The observed-environment child envelope inherits the parent environment
+    # minus the removed Python/uv variables (`ChildEnvelope.environment`).
+    ("Gepetto/Epoptis/dependency_reporting/probes.py", "*"): EnvReason.PROCESS_BOUNDARY,
     ("Gepetto/Epoptis/dependency_reporting/probes.py", "GEPETTO_PM_HOME"): EnvReason.HOST_INTEGRATION,
     ("Gepetto/Epoptis/dependency_reporting/probes.py", "USERPROFILE"): EnvReason.HOST_INTEGRATION,
     ("Gepetto/Epoptis/dependency_reporting/probes.py", "ProgramFiles"): EnvReason.HOST_INTEGRATION,

@@ -68,3 +68,18 @@ def test_the_lane_root_stays_rootdir(request):
     `pytest.ini` keeps rootdir at the lane root, so node ids stay lane-relative."""
     assert Path(request.config.rootpath).resolve() == LANE_ROOT.resolve()
     assert request.node.nodeid.startswith("Gepetto/E3/assessment/tests/")
+
+
+def test_the_worker_and_the_productive_entry_judge_module_origin_alike(monkeypatch, tmp_path):
+    """BL-168 AP-4: the spawn worker's check (`execution`) and the productive entry's
+    (`provenance_snapshot`) are one rule over the same modules."""
+    from types import SimpleNamespace
+
+    from Gepetto.E3.assessment import execution, provenance_snapshot
+    assert execution._unbound_modules(LANE_ROOT) == provenance_snapshot.foreign_modules(LANE_ROOT) == []
+    monkeypatch.setitem(sys.modules, "Gepetto.injected", SimpleNamespace(__file__=str(tmp_path / "x.py")))
+    monkeypatch.setitem(sys.modules, "Gepetto.nowhere", SimpleNamespace())
+    expected = [f"Gepetto.injected: {tmp_path / 'x.py'}", "Gepetto.nowhere: no file location"]
+    assert execution._unbound_modules(LANE_ROOT) == provenance_snapshot.foreign_modules(LANE_ROOT) == expected
+    outside = execution._unbound_modules(tmp_path)
+    assert outside == provenance_snapshot.foreign_modules(tmp_path) and len(outside) > len(expected)

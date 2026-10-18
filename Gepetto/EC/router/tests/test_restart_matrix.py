@@ -446,8 +446,8 @@ async def restart(
 ) -> RuntimeManager:
     """One Router restart: a brand-new process's startup, minus the web server.
 
-    This is service.py:195-204 executed against real collaborators. A fresh
-    RuntimeManager begins RECONCILING and knows nothing; everything it ends up
+    This is the startup reconciliation in `service.lifespan` executed against
+    real collaborators. A fresh RuntimeManager begins RECONCILING and knows nothing; everything it ends up
     believing is established here, over the wire, from the Registry rows and
     the device the Agent reports.
 
@@ -524,7 +524,7 @@ class TestLiveRuntimeIsReAcquiredAcrossRestart:
             # NOT a new runtime_status_since. A runtime that never stopped was
             # not re-acquired, so the lifecycle writer is a documented no-op on
             # an already-RUNNING row and preserves the timestamp
-            # (store.py:742-743, pinned by
+            # (`RegistryStore._reconcile_along`, same-status branch, pinned by
             # test_runtime_lifecycle_store.py::test_already_running_is_a_noop_preserving_since).
             # See the WO-11 report: this contradicts M2 as literally written,
             # and the product invariant wins.
@@ -670,7 +670,7 @@ class TestPersistedTimesObservedMatrix:
             else:
                 # RUNNING -> RUNNING is a documented no-op that preserves the
                 # lifecycle timestamp: a runtime that never stopped was not
-                # re-acquired (store.py:742-743).
+                # re-acquired (`RegistryStore._reconcile_along`).
                 assert row.runtime_status_since == SEEDED_SINCE
         finally:
             store.close()

@@ -36,9 +36,9 @@ KEEP, or the reshaping ruled for the Family -- RECLASSIFY already applied, SPLIT
 and NARROW owed by AP-3. It is not a planner input.
 
 
-110 Families over 411 members and 14 owner boundaries.
+111 Families over 412 members and 14 owner boundaries.
 
-Catalog digest (map context): `sha256:01b44ec61e0166e1ad4553b090610377e571be9b3dd7de41d34aa52d03754ab8`
+Catalog digest (map context): `sha256:20c63cf311e701cf2fc2b85566912cb94be5158bba036e9f49cd262bf1ae711d`
 
 
 ### E3 — boundary incomplete
@@ -47,6 +47,7 @@ Catalog digest (map context): `sha256:01b44ec61e0166e1ad4553b090610377e571be9b3d
 |---|---|---|---|---|---|---|---|
 | `assessment.contracts` | assessment | **bounded** | **RECLASSIFY** | EXPLICIT | OWNER:E3 | 3 exact | Assessment V1 subjects, tasks, and results remain closed, deterministic, and exactly identity-bound. |
 | `assessment.evaluation_pipeline` | assessment | **repo_wide** | **RECLASSIFY** | DERIVABLE_COMPLETE | OWNER:E3 | `Gepetto/E3/assessment/**` | The assessment pipeline turns declared evals into recorded, scored, comparable baselines: discovery, adapter projection, scoring and inventory are one contract. |
+| `config.direct_env_registration` | product | — | KEEP | DERIVABLE_COMPLETE | OWNER:E3 | `**/*.py` | Every direct runtime-environment read in production Python is registered with its reason in `Gepetto/config/env_registry.py`, and a dynamic read occurs only in canonical source assembly, so a new read anywhere is refused by the change that adds it. |
 | `cross.world_lock_parity` | cross | — | KEEP | EXPLICIT | OWNER:E3 | 5 exact | The root and Assessment dependency worlds agree: every shared package resolves to one version, the root runtime dependencies are declared verbatim in the Assessment world, and the root declares no Assessment package. |
 | `dev.basetemp_privilege_isolation` | devinfra | **bounded** | KEEP | DERIVABLE_COMPLETE | OWNER:E3 | 2 exact | Gate basetemps are isolated by lane and privilege and cannot be caller-selected or reused dirty. |
 | `dev.catalog_map_consistency` | devinfra | **repo_wide** | KEEP | EXPLICIT | GLOBAL | 3 exact | The generated catalog map matches the live catalog and preserves its validated-document declarations. |

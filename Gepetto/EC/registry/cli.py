@@ -32,17 +32,33 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
+from Gepetto.EC.profiles.contracts import (
+    ClientSyncResult,
+    ClientSyncStatus,
+    ProfileSyncResult,
+)
+from Gepetto.EC.profiles.reconcile import (
+    aggregate as aggregate_sync,
+)
+from Gepetto.EC.profiles.reconcile import (
+    load_bindings_or_empty,
+    make_reconcile_hook,
+)
 from Gepetto.EC.registry.intake import (
     IDENTITY_COLUMNS,
+    INTAKE_CREATED_VIA,
     IntakeFileError,
     IntakeRefusal,
-    INTAKE_CREATED_VIA,
     container_name_refusals,
     load_intake_file,
     plan_intake,
     plan_update,
 )
 from Gepetto.EC.registry.launch_schema import INTAKE_WRITABLE_COLUMNS, profile_revision
+from Gepetto.EC.registry.manifest_ingest import (
+    ManifestIngestError,
+    ingest_launch_manifest,
+)
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import (
     NOT_STATE_ROOT_REGISTRY,
@@ -55,23 +71,9 @@ from Gepetto.EC.registry.tooling import (
     _auto_export,
     _instance_to_dict,
 )
+from Gepetto.MK.governance.store import MKStore
 from Gepetto.persistence import applied_schema_version
 from Gepetto.persistence.classification import ManifestParseError, load_manifest
-from Gepetto.EC.registry.manifest_ingest import (
-    ManifestIngestError,
-    ingest_launch_manifest,
-)
-from Gepetto.EC.profiles.contracts import (
-    ClientSyncResult,
-    ClientSyncStatus,
-    ProfileSyncResult,
-)
-from Gepetto.EC.profiles.reconcile import (
-    aggregate as aggregate_sync,
-    load_bindings_or_empty,
-    make_reconcile_hook,
-)
-from Gepetto.MK.governance.store import MKStore
 from Gepetto.persistence.db_registry import (
     DEFAULT_DB_REGISTRY,
     make_auto_snapshot_hook,
@@ -135,32 +137,31 @@ def _skipping_reconcile_hook(db_path: Path):
     return hook
 
 
-def _reconcile_hook_for(store: RegistryStore, *, allow_dev_root: bool):
+def _reconcile_hook_for(store: RegistryStore):
     """Wire the real hook only for the authoritative Registry.
 
     The decision is made here, at the composition, rather than inside
-    `make_reconcile_hook`: that function belongs to `EC.profiles` and this
-    WO does not touch it. `store.is_state_root_registry` is the shared
+    `make_reconcile_hook`: that function belongs to `EC.profiles`.
+    `store.is_state_root_registry` is the shared
     rule, so the direct `EC.profiles --db` entry can bind to the same
     function rather than a second copy of it.
 
-    This is the ROW-authority gate, not the production gate (BL-162 AP-2):
-    whether this host is a production release root is asked once per client
-    leg by `EC.profiles.reconcile` through `is_production_root()`, for this
-    hook exactly as for every other reconcile entry.
+    This is the ROW-authority gate, not the production gate:
+    whether this host is the active production release is asked by the hook
+    itself first, before the binding file is read (`production_refusal`),
+    and again per client leg; nothing overrides it.
     """
     if is_state_root_registry(store.db_path):
         return make_reconcile_hook(
             store=store,
             bindings_loader=load_bindings_or_empty,
-            allow_dev_root=allow_dev_root,
         )
     return _skipping_reconcile_hook(store.db_path)
 
 
 def _write_tooling(
     store: RegistryStore, *, reconcile: bool = True,
-    allow_dev_root: bool = False, governance_db: Optional[Path] = None,
+    governance_db: Optional[Path] = None,
 ) -> RegistryTooling:
     """The productive Registry write composition.
 
@@ -199,8 +200,7 @@ def _write_tooling(
     whatever bindings existed when the command started.
 
     Which hook is wired is decided by `_reconcile_hook_for`: only the
-    Registry of the active state root converges a device (BL-152 AP-1,
-    F152-01A). Any other database — a temp DB under test, a copy, an
+    Registry of the active state root converges a device. Any other database — a temp DB under test, a copy, an
     alternate root — commits its write and reports
     NOT_STATE_ROOT_REGISTRY instead of deploying.
     """
@@ -212,7 +212,7 @@ def _write_tooling(
             else DEFAULT_DB_REGISTRY["governance"].db_path
         ),
         reconcile_hook=(
-            _reconcile_hook_for(store, allow_dev_root=allow_dev_root)
+            _reconcile_hook_for(store)
             if reconcile else None
         ),
     )
@@ -437,7 +437,6 @@ def cmd_add_instance(args: argparse.Namespace) -> int:
             tooling = _write_tooling(
                 store,
                 reconcile=not getattr(args, "no_reconcile", False),
-                allow_dev_root=getattr(args, "allow_dev_root", False),
                 governance_db=getattr(args, "governance_db", None),
             )
             result = tooling.add_instance(inst)
@@ -521,7 +520,6 @@ def cmd_update_instance(args: argparse.Namespace) -> int:
             tooling = _write_tooling(
                 store,
                 reconcile=not getattr(args, "no_reconcile", False),
-                allow_dev_root=getattr(args, "allow_dev_root", False),
                 governance_db=getattr(args, "governance_db", None),
             )
             result = tooling.update_instance(args.profile_id, **fields)
@@ -610,7 +608,6 @@ def cmd_intake(args: argparse.Namespace) -> int:
             tooling = _write_tooling(
                 store,
                 reconcile=not getattr(args, "no_reconcile", False),
-                allow_dev_root=getattr(args, "allow_dev_root", False),
                 governance_db=getattr(args, "governance_db", None),
             )
             result = tooling.add_instance(plan.candidate)
@@ -658,7 +655,9 @@ def cmd_intake_update(args: argparse.Namespace) -> int:
     profile_id = payload.get("runtime_profile_id")
     with RegistryStore(args.db) as store:
         existing = store.get_instance(profile_id) if isinstance(profile_id, str) else None
-        if existing is None:
+        # The isinstance leg only narrows for the checker: a non-str id already
+        # left `existing` None.
+        if existing is None or not isinstance(profile_id, str):
             _print_refusals(args.file, [IntakeRefusal(
                 "runtime_profile_id", "PROFILE_NOT_FOUND",
                 f"{profile_id!r} is not registered; intake-update changes an "
@@ -686,7 +685,6 @@ def cmd_intake_update(args: argparse.Namespace) -> int:
             tooling = _write_tooling(
                 store,
                 reconcile=not getattr(args, "no_reconcile", False),
-                allow_dev_root=getattr(args, "allow_dev_root", False),
                 governance_db=getattr(args, "governance_db", None),
             )
             result = tooling.update_instance(profile_id, **patch)
@@ -712,7 +710,6 @@ def cmd_delete_instance(args: argparse.Namespace) -> int:
             tooling = _write_tooling(
                 store,
                 reconcile=not getattr(args, "no_reconcile", False),
-                allow_dev_root=getattr(args, "allow_dev_root", False),
                 governance_db=getattr(args, "governance_db", None),
             )
             result = tooling.delete_instance(args.profile_id)
@@ -840,7 +837,6 @@ def cmd_import(args: argparse.Namespace) -> int:
             tooling = _write_tooling(
                 store,
                 reconcile=not getattr(args, "no_reconcile", False),
-                allow_dev_root=getattr(args, "allow_dev_root", False),
                 governance_db=getattr(args, "governance_db", None),
             )
             result = tooling.import_instances(instances, clear_first=True)
@@ -950,7 +946,7 @@ class BaselineRestoreResult:
 
 def restore_baseline_into(
     db_path: Optional[Path], source: Path,
-    *, reconcile: bool = True, allow_dev_root: bool = False,
+    *, reconcile: bool = True,
 ) -> BaselineRestoreResult:
     """Restore the curated public baseline at ``source`` into the registry DB.
 
@@ -1051,7 +1047,6 @@ def restore_baseline_into(
             tooling = _write_tooling(
                 store,
                 reconcile=reconcile,
-                allow_dev_root=allow_dev_root,
             )
             result = tooling.import_instances(instances, clear_first=True)
         except ClientFKError as e:
@@ -1085,7 +1080,6 @@ def cmd_ingest_manifest(args: argparse.Namespace) -> int:
             tooling = _write_tooling(
                 store,
                 reconcile=not getattr(args, "no_reconcile", False),
-                allow_dev_root=getattr(args, "allow_dev_root", False),
                 governance_db=getattr(args, "governance_db", None),
             )
             report = ingest_launch_manifest(
@@ -1237,7 +1231,6 @@ def cmd_import_baseline(args: argparse.Namespace) -> int:
     outcome = restore_baseline_into(
         args.db, Path(args.source),
         reconcile=not getattr(args, "no_reconcile", False),
-        allow_dev_root=getattr(args, "allow_dev_root", False),
     )
     if outcome.backup is not None:
         print(f"Pre-restore backup: {outcome.backup}")
@@ -1471,8 +1464,9 @@ def build_parser() -> argparse.ArgumentParser:
         writer.add_argument(
             "--allow-dev-root", action="store_true",
             help=(
-                "Let the reconciliation mutate a device even though this is "
-                "not a production release root. Fail-closed by default"
+                "Accepted for compatibility and has NO effect: the "
+                "reconciliation mutates a device only from the active "
+                "production release; nothing overrides that"
             ),
         )
 

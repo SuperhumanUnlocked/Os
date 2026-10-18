@@ -400,7 +400,7 @@ def test_a_world_without_an_interpreter_is_unknown_with_a_reason_not_borrowed(tm
 
 
 def test_an_unreadable_interpreter_answer_is_typed_not_guessed(monkeypatch):
-    monkeypatch.setattr(caps, "run_argv", lambda argv, timeout=0: (True, "not json at all", 0))
+    monkeypatch.setattr(caps, "run_argv", lambda argv, timeout=0, envelope=None: (True, "not json at all", 0))
     reading = caps.read_capability("py", SQLITE)
     assert reading.version is None
     assert reading.observation_status == "parse-failed"
@@ -408,7 +408,7 @@ def test_an_unreadable_interpreter_answer_is_typed_not_guessed(monkeypatch):
 
 
 def test_an_unspawnable_interpreter_is_source_unavailable(monkeypatch):
-    monkeypatch.setattr(caps, "run_argv", lambda argv, timeout=0: (False, "binary not found: py", -1))
+    monkeypatch.setattr(caps, "run_argv", lambda argv, timeout=0, envelope=None: (False, "binary not found: py", -1))
     reading = caps.read_capability("py", SQLITE)
     assert reading.observation_status == STATUS_SOURCE_UNAVAILABLE
     assert reading.version is None

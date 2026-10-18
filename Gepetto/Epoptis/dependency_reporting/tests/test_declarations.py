@@ -759,3 +759,153 @@ def test_the_transitive_guard_reads_the_table_and_not_the_prose_below_it(tmp_pat
     assert "`mcp-types` no longer do" in md
     assert "`mcp`" not in _declarations_section(md)
     assert "`mcp-types`" not in _declarations_section(md)
+
+
+# --------------------------------------------------------------------------
+# BL-168 AP-3 WO-3-C (D-1) — the declarations axis follows the evidenced origin
+#
+# WO-3-B observed the live release reporting its 12 `dev` declarations as
+# "declared but not installed". A release is synced `--no-dev`; its `dev`
+# group is absent by contract. Every layout below is a scratch directory, and
+# the same pyproject is judged under each origin.
+# --------------------------------------------------------------------------
+
+_ORIGIN_PYPROJECT = """
+[project]
+name = "proj"
+version = "0.1.0"
+dependencies = ["fastapi>=0.1"]
+
+[dependency-groups]
+dev = ["pytest>=9"]
+"""
+_ORIGIN_LOCK = "version = 1\n# scratch lock\n"
+
+
+def _origin_world(root: Path, *, git: bool = False, release: bool = False,
+                  installed: tuple[str, ...] = ("fastapi",)) -> Path:
+    import hashlib
+
+    root.mkdir(parents=True)
+    (root / "pyproject.toml").write_text(_ORIGIN_PYPROJECT, encoding="utf-8")
+    (root / "uv.lock").write_bytes(_ORIGIN_LOCK.encode("utf-8"))
+    if git:
+        (root / ".git").mkdir()
+    if release:
+        manifest = {
+            "schema_version": 1, "tag": "v9.9.9", "commit": "a" * 40,
+            "source_digest": "sha256:" + "1" * 64, "tree_digest": "sha256:" + "2" * 64,
+            "lock_digest": "sha256:" + hashlib.sha256(_ORIGIN_LOCK.encode("utf-8")).hexdigest(),
+            "python": "3.14.0", "uv_version": "0.12.2", "materializer_version": "b" * 40,
+            "caddy": {"version": "2.11.4", "sha256": "c" * 64}, "venv_digest": "sha256:" + "3" * 64,
+            "rehearsal": False, "materialized_at": "2026-10-16T00:00:00Z",
+        }
+        (root / "release.json").write_text(json.dumps(manifest), encoding="utf-8")
+    site = root / ".venv" / "Lib" / "site-packages"
+    site.mkdir(parents=True)
+    for name in installed:
+        dist = site / f"{name}-1.0.0.dist-info"
+        dist.mkdir()
+        (dist / "METADATA").write_text(f"Name: {name}\nVersion: 1.0.0\n\n", encoding="utf-8")
+    return root
+
+
+def _observe_with_origin(world: Path, tmp_path: Path):
+    from Gepetto.Epoptis.dependency_reporting import worlds as w
+
+    origin = w.classify_origin(world, world)
+    stub = _recorder(tmp_path)
+    observed = dec.observe_declarations(
+        world, stub, PEP440_CAPS, compare_upstream, "pyproject.toml", origin=origin
+    )
+    return origin, stub, {o.name: o for o in observed}
+
+
+class TestDeclarationsFollowOrigin:
+    def test_a_release_does_not_expect_its_dev_group_installed(self, tmp_path):
+        origin, stub, by_name = _observe_with_origin(_origin_world(tmp_path / "rel", release=True), tmp_path)
+        assert origin.kind == "materialized-release"
+        pytest_ = by_name["pytest"]
+        assert pytest_.expected_installed is False
+        assert pytest_.upstream_error is None, "an excluded group is not missing"
+        assert "not expected installed" in pytest_.upstream_note
+        assert pytest_.environment_origin == "materialized-release"
+        assert stub.asked == ["fastapi"], "an excluded declaration is not asked upstream"
+        assert by_name["fastapi"].expected_installed is True
+
+    def test_a_dev_checkout_still_expects_and_reports_its_dev_group(self, tmp_path):
+        origin, stub, by_name = _observe_with_origin(_origin_world(tmp_path / "lane", git=True), tmp_path)
+        assert origin.kind == "dev-checkout"
+        pytest_ = by_name["pytest"]
+        assert pytest_.expected_installed is True
+        assert stub.asked == ["fastapi", "pytest"]
+        assert pytest_.environment_origin == "dev-checkout"
+
+    def test_an_unknown_origin_excludes_nothing_and_says_why(self, tmp_path):
+        origin, stub, by_name = _observe_with_origin(_origin_world(tmp_path / "bare"), tmp_path)
+        assert origin.kind == "unknown"
+        assert all(o.expected_installed for o in by_name.values())
+        assert stub.asked == ["fastapi", "pytest"]
+        assert by_name["pytest"].environment_origin == "unknown"
+
+    def test_the_unknown_label_reaches_a_missing_declaration(self, tmp_path):
+        """With an index that answers, a missing declaration names the unknown origin."""
+        from Gepetto.Epoptis.dependency_reporting import worlds as w
+
+        class _Answers(ad.AdapterSet):
+            def lookup_package(self, package, installed=None):  # noqa: ARG002
+                return ad.UpstreamResult(status=ad.STATUS_OK, latest_version="9.0.0", release_channel="stable")
+
+        base = ad.AdapterSet.build(ResponseCache(tmp_path / "cache"))
+        answers = _Answers(winget=base.winget, github=base.github, npm=base.npm, uv_world=base.uv_world,
+                           os_layer=base.os_layer, pypi=base.pypi)
+        for layout, labelled in (({}, True), ({"git": True}, False)):
+            world = _origin_world(tmp_path / f"w{labelled}", **layout)
+            observed = {o.name: o for o in dec.observe_declarations(
+                world, answers, PEP440_CAPS, compare_upstream, "pyproject.toml",
+                origin=w.classify_origin(world, world))}
+            error = observed["pytest"].upstream_error
+            assert "declared but not installed" in error
+            assert ("environment origin unknown" in error) is labelled, error
+
+    def test_the_installed_population_never_decides_the_expectation(self, tmp_path):
+        """A release that happens to carry pytest still does not EXPECT it."""
+        world = _origin_world(tmp_path / "rel", release=True, installed=("fastapi", "pytest"))
+        _origin, _stub, by_name = _observe_with_origin(world, tmp_path)
+        assert by_name["pytest"].expected_installed is False
+        assert by_name["pytest"].installed_version == "1.0.0", "what is installed is still recorded"
+
+
+def _origin_manifest(good_doc: dict) -> dict:
+    row = good_doc["dependencies"][0]
+    row.update({
+        "id": "fixture-world", "class": "uv-world", "world_id": "fixture", "acquisition_kind": "uv",
+        "install_location": "%GEPETTO_OS_ROOT%", "declared_constraints": [],
+        "version_check": {"strategy": "file_read", "path": "%GEPETTO_OS_ROOT%/pyproject.toml",
+                          "regex": r'version = "(\d+\.\d+\.\d+)"'},
+        "latest_source": None, "version_scheme": "none",
+    })
+    good_doc["dependencies"] = [row]
+    return good_doc
+
+
+@pytest.mark.parametrize(("layout", "dev_reported"), [({"release": True}, False), ({"git": True}, True)])
+def test_a_release_run_reports_no_dev_declaration_as_a_discovery_error(
+    tmp_path, good_doc, manifest_factory, layout, dev_reported
+):
+    """End to end, the WO-3-B shape: the release's dev group leaves the error list; a lane's stays."""
+    from Gepetto.Epoptis.dependency_reporting.worlds import NullWorldObserver
+
+    world = _origin_world(tmp_path / "root", **layout)
+    report = generate_report(
+        manifest_path=manifest_factory(_origin_manifest(good_doc)),
+        repo_root=world,
+        adapters=_recorder(tmp_path),
+        cache_dir=tmp_path / "cache",
+        world_observer=NullWorldObserver(),
+    )
+    errors = report["coverage"]["discovery_errors"]
+    assert any("→ fastapi:" in e for e in errors), "non-vacuity: the stub index leaves runtime declarations unanswered"
+    assert any("→ pytest:" in e for e in errors) is dev_reported, errors
+    md = render_markdown(report)
+    assert ("Not installed by this environment's origin" in md) is (not dev_reported)

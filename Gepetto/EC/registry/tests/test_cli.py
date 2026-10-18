@@ -622,6 +622,36 @@ class TestExportImport:
         backups = list(backup_dir.glob("*.json"))
         assert any("pre_import" in b.name for b in backups)
 
+    def test_import_refuses_duplicate_ids_and_changes_nothing(
+        self, store, tmp_path, capsys
+    ):
+        """F168-18: a snapshot naming one profile twice exits 1, names the
+        id, and leaves the table and the backup directory as they were."""
+        store.add_instance(_make_instance(runtime_profile_id="keep1"))
+        store.add_instance(_make_instance(
+            runtime_profile_id="dup1", endpoint="http://127.0.0.1:8002",
+        ))
+        export_file = tmp_path / "dup.json"
+        main([
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
+            "export", "--output", str(export_file),
+        ])
+        data = json.loads(export_file.read_text(encoding="utf-8"))
+        data["instances"].append(dict(data["instances"][0]))
+        export_file.write_text(json.dumps(data), encoding="utf-8")
+        before = [i.runtime_profile_id for i in store.list_instances()]
+        capsys.readouterr()
+
+        rc = main([
+            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
+            "import", "--source", str(export_file),
+        ])
+        assert rc == 1
+        err = capsys.readouterr().err
+        assert "duplicate runtime_profile_id" in err and "'dup1'" in err
+        assert [i.runtime_profile_id for i in store.list_instances()] == before
+        assert not list((tmp_path / "backups").glob("*pre_import*"))
+
     def test_import_missing_source_returns_error(self, store, tmp_path):
         rc = main([
             "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),

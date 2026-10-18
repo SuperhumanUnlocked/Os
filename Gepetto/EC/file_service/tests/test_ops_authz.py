@@ -444,10 +444,10 @@ class TestOpsClientsGrantAuthz:
 class TestOpsAuthzNegativeCases:
     """Layer-3 negative case: caller is a valid slot but unoccupied.
 
-    The unknown_client branch is defense-in-depth and unreachable in
-    production given the 7-row seed invariant; it is therefore not
-    covered by an integration test. unoccupied_slot is reachable: any
-    of the 7 slots may be missing a display_name in real life.
+    The seed holds only internal_0; this harness provisions the other
+    slots itself (create_client). The unknown_client branch is not
+    covered in this class. unoccupied_slot is reachable: any provisioned
+    slot may be missing a display_name in real life.
     """
 
     def test_unoccupied_caller_slot_returns_403(self, tmp_path):

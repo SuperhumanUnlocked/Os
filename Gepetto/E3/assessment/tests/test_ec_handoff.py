@@ -5,8 +5,12 @@ write goes through EC's operator CLI. `--registry` has no default, so no test ca
 reach the productive Registry by leaving it out.
 """
 import json
+import os
 import sqlite3
+import subprocess
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,7 +20,12 @@ from Gepetto.E3.assessment import ec_handoff, provenance_snapshot
 from Gepetto.E3.assessment import method_v2_summary as projection
 from Gepetto.E3.assessment.ec_handoff import HandoffAction, HandoffError, HandoffFailure
 from Gepetto.E3.assessment.method_v2 import plan_identity
-from Gepetto.E3.assessment.tests.test_assessment_db import ruling, run
+from Gepetto.E3.assessment.tests.test_assessment_db import (
+    _junction,
+    _migrations_up_to,
+    ruling,
+    run,
+)
 from Gepetto.E3.assessment.tests.test_ec_projection import K3, PLACEMENT, subject
 from Gepetto.EC.registry.test_support import apply_registry_migrations
 from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
@@ -322,6 +331,52 @@ def test_the_cli_plans_applies_and_is_idempotent(store, snapshot, registry, gove
     assert "no_ruling" in capsys.readouterr().err
 
 
+def _store_behind(tmp_path, monkeypatch) -> Path:
+    path = tmp_path / "behind" / "assessment.db"
+    path.parent.mkdir()
+    last = db.expected_version() - 1
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "MIGRATIONS_DIR", _migrations_up_to(tmp_path, last))
+        db.migrate(path)
+    assert db.status(path).state is db.StoreState.NEEDS_MIGRATION
+    return path
+
+
+def _tree(directory: Path) -> dict[str, bytes]:
+    return {str(entry.relative_to(directory)): entry.read_bytes() for entry in directory.rglob("*") if entry.is_file()}
+
+
+def _handoff_command(path, registry, governance, tmp_path) -> list[str]:
+    placement = tmp_path / "placement.json"
+    placement.write_text(json.dumps(PLACEMENT), encoding="utf-8")
+    return ["handoff", "--ruling", "sha256:" + "0" * 64, "--placement", str(placement), "--registry", str(registry),
+            "--governance", str(governance), "--db", str(path)]
+
+
+def test_a_handoff_plan_never_migrates_a_store_behind_the_code(tmp_path, monkeypatch, registry, governance, capsys):
+    path = _store_behind(tmp_path, monkeypatch)
+    before = _tree(path.parent)
+    expected = db.expected_version()
+    assert cli.main(_handoff_command(path, registry, governance, tmp_path)) == cli.EXIT_REFUSED
+    err = capsys.readouterr().err
+    assert f"NEEDS_MIGRATION: store {path} is at schema {expected - 1}, the code expects {expected}" in err
+    assert "run `migrate` first" in err and "applied migrations" not in err
+    assert _tree(path.parent) == before, "no migration, no snapshot, the store byte-identical"
+    assert db.status(path).state is db.StoreState.NEEDS_MIGRATION and rows(registry) == []
+
+
+def test_a_handoff_apply_still_migrates_on_first_use(tmp_path, monkeypatch, registry, governance, capsys):
+    # The same store and command the plan refuses: --apply keeps migrating first, then
+    # reaches the handler (here: an unknown ruling, so nothing reaches EC).
+    path = _store_behind(tmp_path, monkeypatch)
+    expected = db.expected_version()
+    assert cli.main([*_handoff_command(path, registry, governance, tmp_path), "--apply"]) == cli.EXIT_REFUSED
+    err = capsys.readouterr().err
+    assert f"schema {expected - 1} -> {expected}, applied migrations [{expected}]" in err and "no_ruling" in err
+    assert "NEEDS_MIGRATION" not in err and db.status(path).ok
+    assert list((path.parent / "snapshots").glob("*.pre_migration.snapshot.db")) and rows(registry) == []
+
+
 def test_the_registry_is_always_named():
     with pytest.raises(SystemExit):
         cli.build_parser().parse_args(["handoff", "--ruling", "r", "--placement", "p.json"])
@@ -398,9 +453,9 @@ def test_the_plan_opens_no_live_database(store, snapshot, registry, governance, 
     seen = []
     real = ec_handoff._ec
 
-    def recording(registry_path, governance_path, *args, python):
+    def recording(registry_path, governance_path, *args, python, source_root=None):
         seen.append((registry_path, governance_path, args[0]))
-        return real(registry_path, governance_path, *args, python=python)
+        return real(registry_path, governance_path, *args, python=python, source_root=source_root)
 
     monkeypatch.setattr(ec_handoff, "_ec", recording)
     reads = []
@@ -662,3 +717,163 @@ def test_an_update_writes_the_sampling_note_only_when_stated():
     assert "notes" not in ec_handoff.update_payload({"runtime_profile_id": "p"}, existing)
     stated = {"runtime_profile_id": "p", "notes": projection.SAMPLING_NOTE}
     assert ec_handoff.update_payload(stated, existing)["notes"] == projection.SAMPLING_NOTE
+
+
+# --- BL-168 AP-4: a productive handoff (bound EC children, consistent copies) -------------------
+#
+# `source_root` is what the CLI passes once a productive run is proven. Here it is this lane's
+# root, so the children run real EC code against scratch Registries; the proof of the source
+# itself is `test_assessment_db.py`. Every database below is a scratch fixture.
+
+LANE_ROOT = Path(ec_handoff.__file__).resolve().parents[3]
+
+
+#: What a stale checkout or a foreign environment on PYTHONPATH could shadow: the package
+#: itself and the third-party packages the EC CLI imports.
+_DECOYS = ("Gepetto", "pydantic", "yaml")
+
+
+def _decoy(tmp_path: Path) -> Path:
+    """A directory holding decoy packages of those names, each refusing to be imported."""
+    for name in _DECOYS:
+        package = tmp_path / "decoy" / name
+        package.mkdir(parents=True)
+        (package / "__init__.py").write_text(f"raise SystemExit('decoy {name} imported')\n", encoding="utf-8")
+    return tmp_path / "decoy"
+
+
+def _sidecars(*paths):
+    return {str(path) + suffix for path in paths for suffix in ("-wal", "-shm")
+            if path.with_name(path.name + suffix).exists()}
+
+
+def test_a_bound_ec_child_runs_the_release_whatever_its_environment_says(registry, governance, tmp_path,
+                                                                        monkeypatch):
+    decoy = _decoy(tmp_path)
+    monkeypatch.setenv("PYTHONPATH", str(decoy))
+    # Non-vacuity: an unbound interpreter with this environment and cwd imports every decoy.
+    for name in _DECOYS:
+        plain = subprocess.run([sys.executable, "-c", f"import {name}"], capture_output=True, text=True,
+                               env=dict(os.environ), cwd=decoy)
+        assert f"decoy {name} imported" in plain.stderr
+    monkeypatch.chdir(decoy)
+    done = ec_handoff._ec(registry, governance, "export", python=sys.executable, source_root=LANE_ROOT)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["instances"] == []
+
+
+@pytest.mark.parametrize("layout", ["no-package", "package-elsewhere"])
+def test_a_child_that_would_not_run_from_its_release_is_refused_typed(registry, governance, tmp_path, layout):
+    root = tmp_path / "release"
+    root.mkdir()
+    if layout == "package-elsewhere":
+        _junction(root / "Gepetto", LANE_ROOT / "Gepetto")  # resolves outside the release
+    before = _digests(registry, governance)
+    with pytest.raises(db.SourceOriginError) as refused:
+        ec_handoff._ec(registry, governance, "export", python=sys.executable, source_root=root)
+    assert refused.value.kind is db.SourceRefusal.UNBOUND_CHILD
+    assert "would not run from" in str(refused.value)
+    assert _digests(registry, governance) == before
+
+
+def test_a_live_wal_database_is_copied_consistently_and_left_unchanged(tmp_path):
+    """MUST 4: the copy holds what only the -wal holds, and the read-only reader cannot
+    checkpoint, so the database and its -wal stay byte-identical."""
+    source = tmp_path / "live" / "x.db"
+    source.parent.mkdir()
+    writer = sqlite3.connect(source)
+    try:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        writer.execute("CREATE TABLE t(a)")
+        writer.execute("INSERT INTO t VALUES (1)")
+        writer.commit()
+        before = {suffix: source.with_name(source.name + suffix).read_bytes() for suffix in ("", "-wal")}
+        copy = ec_handoff._copy_db(source, tmp_path / "copy", consistent=True)
+        assert {suffix: source.with_name(source.name + suffix).read_bytes() for suffix in ("", "-wal")} == before
+    finally:
+        writer.close()
+    with sqlite3.connect(copy) as conn:
+        assert conn.execute("SELECT a FROM t").fetchall() == [(1,)]
+    # Non-vacuity: the main file alone does not hold the row yet; it lives in the -wal.
+    alone = tmp_path / "alone.db"
+    alone.write_bytes(before[""])
+    with sqlite3.connect(alone) as conn, pytest.raises(sqlite3.OperationalError, match="no such table"):
+        conn.execute("SELECT a FROM t")
+
+
+def test_a_quiescent_database_is_copied_without_creating_a_sidecar(registry, tmp_path):
+    assert _sidecars(registry) == set()
+    before = _digests(registry)
+    copy = ec_handoff._copy_db(registry, tmp_path / "copy", consistent=True)
+    assert _digests(registry) == before and _sidecars(registry) == set()
+    with sqlite3.connect(copy) as conn:
+        assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        tables = conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").fetchall()
+    with sqlite3.connect(f"{registry.as_uri()}?mode=ro&immutable=1", uri=True) as conn:
+        assert tables == conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").fetchall()
+
+
+def test_a_database_with_one_sidecar_of_two_is_refused(registry, tmp_path):
+    registry.with_name(registry.name + "-wal").write_bytes(b"")
+    with pytest.raises(HandoffError) as refused:
+        ec_handoff._copy_db(registry, tmp_path / "copy", consistent=True)
+    assert refused.value.kind is HandoffFailure.COPY_FAILED
+
+
+def test_a_database_that_changes_while_it_is_copied_is_refused(registry, tmp_path, monkeypatch):
+    real = os.stat
+    calls = []
+
+    def moving(path, *args, **kwargs):
+        calls.append(path)
+        found = real(path, *args, **kwargs)
+        return SimpleNamespace(st_size=found.st_size, st_mtime_ns=found.st_mtime_ns + len(calls))
+
+    monkeypatch.setattr(ec_handoff, "os", SimpleNamespace(stat=moving))
+    with pytest.raises(HandoffError, match="changed while it was copied") as refused:
+        ec_handoff._copy_db(registry, tmp_path / "copy", consistent=True)
+    assert refused.value.kind is HandoffFailure.COPY_FAILED
+    assert len(calls) == 4 and not (tmp_path / "copy" / registry.name).exists()
+
+
+def test_a_productive_plan_writes_nothing_and_its_apply_runs_bound_children(store, snapshot, registry,
+                                                                            governance, monkeypatch):
+    """MUST 2/4/5 on scratch fixtures: the plan reads consistent copies of all three
+    databases and writes nothing; the apply goes through bound EC children only."""
+    ruling = ruled(store, snapshot)
+    roots, copied = [], []
+    real_ec, real_copy = ec_handoff._ec, ec_handoff._consistent_copy
+
+    def recording(*args, **kwargs):
+        roots.append(kwargs.get("source_root"))
+        return real_ec(*args, **kwargs)
+
+    monkeypatch.setattr(ec_handoff, "_ec", recording)
+    monkeypatch.setattr(ec_handoff, "_consistent_copy",
+                        lambda source, copy: copied.append(Path(source).resolve()) or real_copy(source, copy))
+    before, sidecars = _digests(store, registry, governance), _sidecars(store, registry, governance)
+    planned = ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance,
+                                 source_root=LANE_ROOT)
+    assert planned.action is HandoffAction.CREATE and not planned.applied
+    assert _digests(store, registry, governance) == before
+    assert _sidecars(store, registry, governance) == sidecars
+    assert sorted(copied) == sorted(path.resolve() for path in (store, registry, governance))
+    applied = ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, apply=True,
+                                 now=NOW, source_root=LANE_ROOT)
+    assert applied.applied and applied.action is HandoffAction.CREATE
+    assert rows(registry) == [(applied.runtime_profile_id, "assessment")] and len(handoffs(store)) == 1
+    assert roots and set(roots) == {LANE_ROOT}
+
+
+def test_a_development_handoff_keeps_its_byte_copies_and_unbound_children(store, snapshot, registry, governance,
+                                                                          monkeypatch):
+    roots = []
+    real_ec = ec_handoff._ec
+    monkeypatch.setattr(ec_handoff, "_ec", lambda *args, **kwargs: roots.append(kwargs.get("source_root"))
+                        or real_ec(*args, **kwargs))
+    monkeypatch.setattr(ec_handoff, "_consistent_copy",
+                        lambda *args: pytest.fail("a development plan copied consistently"))
+    assert ec_handoff.handoff(store, ruled(store, snapshot), PLACEMENT, registry=registry,
+                              governance=governance).action is HandoffAction.CREATE
+    assert roots and set(roots) == {None}

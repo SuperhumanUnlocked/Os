@@ -459,7 +459,7 @@ class TestThePreDropBackupIsRefused:
         # The client FK is checked against a scratch governance DB beside the
         # Registry -- never the live governance DbSpec (BL-162 F162-23).
         return argparse.Namespace(
-            db=db, source=str(source), no_reconcile=True, allow_dev_root=True,
+            db=db, source=str(source), no_reconcile=True,
             governance_db=scratch_governance_beside(db),
         )
 

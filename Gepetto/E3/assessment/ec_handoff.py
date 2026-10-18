@@ -12,7 +12,12 @@ as bytes (with `-wal`/`-shm`) into a scratch directory. The ruling and its run's
 Subject are read from the store copy and projected (`project_recorded_run`). EC
 then decides on the Registry copy, checking the client foreign key against the
 governance copy (`--governance-db`). Bytes are copied, never opened: opening a
-WAL database can fold its `-wal`, which is a write.
+WAL database can fold its `-wal`, which is a write. A productive run
+(`source_root`) copies each database transactionally consistent instead
+(`_consistent_copy`, read-only backup), because sidecars copied one after
+another are no snapshot of a live database, and binds every EC child to its
+proven release (`bound_child_argv`: same interpreter, isolated import path,
+neutral cwd).
 
 | Registry copy | Action |
 |---|---|
@@ -63,6 +68,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -115,6 +121,8 @@ class HandoffFailure(StrEnum):
     CALIBRATION_OVERRIDE = "calibration_override"
     #: BL-158 WO-7-B (DP58): the ruled benchmark is no longer CURRENT / QUALIFIED / of this revision.
     BENCHMARK_NOT_CURRENT = "benchmark_not_current"
+    #: No transactionally consistent copy of a productive database.
+    COPY_FAILED = "copy_failed"
 
 
 class HandoffError(RuntimeError):
@@ -151,10 +159,57 @@ class HandoffResult:
         }
 
 
-def _copy_db(source: Path, directory: Path) -> Path:
-    """Copy a SQLite database and its sidecars as bytes; never open the source."""
+def _consistent_copy(source: Path, copy: Path) -> None:
+    """A transactionally consistent copy of a possibly live WAL database (SQLite backup API).
+
+    Live (`-wal` and `-shm` present): a read-only connection reads one WAL
+    snapshot. It cannot checkpoint, so the database and its `-wal` stay
+    byte-identical; only the `-shm` read marks move, the lock state every
+    reader updates. Quiescent (neither present): an `immutable` read creates no
+    sidecar, and a bracket proves nothing opened the database meanwhile; one
+    that came alive is read again as live. A single sidecar is an unrecovered
+    state and is refused.
+    """
+    wal, shm = (source.with_name(source.name + suffix) for suffix in ("-wal", "-shm"))
+    for _ in range(2):
+        live = wal.exists() and shm.exists()
+        if not live and (wal.exists() or shm.exists()):
+            raise HandoffError(HandoffFailure.COPY_FAILED, f"{source} has one WAL sidecar of two; recover it first")
+        before = os.stat(source)
+        try:
+            reader = sqlite3.connect(f"{source.resolve().as_uri()}?mode=ro{'' if live else '&immutable=1'}",
+                                     uri=True)
+            try:
+                target = sqlite3.connect(copy)
+                try:
+                    reader.backup(target)
+                finally:
+                    target.close()
+            finally:
+                reader.close()
+        except sqlite3.Error as error:
+            raise HandoffError(HandoffFailure.COPY_FAILED, f"{source}: {error}") from error
+        after = os.stat(source)
+        if live or (not wal.exists() and not shm.exists()
+                    and (after.st_size, after.st_mtime_ns) == (before.st_size, before.st_mtime_ns)):
+            return
+        for suffix in ("", "-wal", "-shm"):
+            copy.with_name(copy.name + suffix).unlink(missing_ok=True)
+    raise HandoffError(HandoffFailure.COPY_FAILED, f"{source} changed while it was copied")
+
+
+def _copy_db(source: Path, directory: Path, *, consistent: bool = False) -> Path:
+    """Copy a SQLite database for an isolated plan; never open it for writing.
+
+    Development: its bytes and sidecars, never opened at all. A productive run
+    (`consistent`): one transactionally consistent copy, because
+    sidecars copied one after another are no snapshot of a live database.
+    """
     directory.mkdir(parents=True, exist_ok=True)
     copy = directory / source.name
+    if consistent:
+        _consistent_copy(source, copy)
+        return copy
     for suffix in ("", "-wal", "-shm"):
         sidecar = source.with_name(source.name + suffix)
         if sidecar.exists():
@@ -162,15 +217,27 @@ def _copy_db(source: Path, directory: Path) -> Path:
     return copy
 
 
-def _ec(registry: Path, governance: Path, *args: str, python: str) -> subprocess.CompletedProcess:
+def _ec(registry: Path, governance: Path, *args: str, python: str,
+        source_root: Path | None = None) -> subprocess.CompletedProcess:
+    """EC's operator CLI as a child. `source_root` (a productive run's proven
+    release): the same interpreter bound to that release, from a neutral cwd."""
+    arguments = ["--db", str(registry), "--governance-db", str(governance), *args]
     environment = dict(os.environ)
-    environment["PYTHONPATH"] = os.pathsep.join(
-        [str(_REPO_ROOT), *filter(None, [environment.get("PYTHONPATH")])])
     environment["PYTHONIOENCODING"] = "utf-8"
-    return subprocess.run([python, "-m", EC_REGISTRY_CLI, "--db", str(registry),
-                           "--governance-db", str(governance), *args],
-                          capture_output=True, text=True, encoding="utf-8", env=environment,
-                          cwd=_REPO_ROOT, check=False)
+    if source_root is None:
+        environment["PYTHONPATH"] = os.pathsep.join(
+            [str(_REPO_ROOT), *filter(None, [environment.get("PYTHONPATH")])])
+        return subprocess.run([python, "-m", EC_REGISTRY_CLI, *arguments],
+                              capture_output=True, text=True, encoding="utf-8", env=environment,
+                              cwd=_REPO_ROOT, check=False)
+    with tempfile.TemporaryDirectory(prefix="gepetto-ec-child-") as neutral:
+        done = subprocess.run(assessment_db.bound_child_argv(python, source_root, EC_REGISTRY_CLI, *arguments),
+                              capture_output=True, text=True, encoding="utf-8", env=environment,
+                              cwd=neutral, check=False)
+    refusal = assessment_db.unbound_child(done.returncode, done.stderr)
+    if refusal is not None:
+        raise refusal
+    return done
 
 
 def _refused(done: subprocess.CompletedProcess, *, creating: bool = False) -> HandoffError:
@@ -184,15 +251,17 @@ def _refused(done: subprocess.CompletedProcess, *, creating: bool = False) -> Ha
     return HandoffError(HandoffFailure.EC_REFUSED, detail)
 
 
-def _rows(registry: Path, governance: Path, *, python: str) -> list[dict[str, Any]]:
-    done = _ec(registry, governance, "export", python=python)
+def _rows(registry: Path, governance: Path, *, python: str,
+          source_root: Path | None = None) -> list[dict[str, Any]]:
+    done = _ec(registry, governance, "export", python=python, source_root=source_root)
     if done.returncode != 0:
         raise HandoffError(HandoffFailure.EC_REFUSED, f"EC export failed: {done.stderr.strip()}")
     return json.loads(done.stdout)["instances"]
 
 
-def _export_row(registry: Path, governance: Path, profile_id: str, *, python: str) -> dict[str, Any]:
-    row = next((row for row in _rows(registry, governance, python=python)
+def _export_row(registry: Path, governance: Path, profile_id: str, *, python: str,
+                source_root: Path | None = None) -> dict[str, Any]:
+    row = next((row for row in _rows(registry, governance, python=python, source_root=source_root)
                 if row["runtime_profile_id"] == profile_id), None)
     if row is None:
         raise HandoffError(HandoffFailure.EC_REFUSED, f"EC did not return a row for {profile_id}")
@@ -267,20 +336,23 @@ def plan_projection(
     registry: str | Path,
     governance: str | Path,
     python: str = sys.executable,
+    source_root: Path | None = None,
 ) -> tuple[HandoffAction, str, tuple[str, ...], dict[str, Any]]:
-    """EC's decision on one projected payload, made on byte copies only.
+    """EC's decision on one projected payload, made on copies only.
 
     Returns `(action, profile_revision, differing_columns, request)`. Neither
-    `registry` nor `governance` is opened: both are copied first.
+    `registry` nor `governance` is opened for writing: both are copied first,
+    consistently when `source_root` marks a productive run (`_copy_db`).
     """
     registry = _require(registry, HandoffFailure.REGISTRY_MISSING, "Registry")
     governance = _require(governance, HandoffFailure.GOVERNANCE_MISSING, "governance")
     profile_id = payload["runtime_profile_id"]
     with tempfile.TemporaryDirectory(prefix="gepetto-handoff-") as scratch:
         directory = Path(scratch)
-        registry_copy = _copy_db(registry, directory / "registry")
-        governance_copy = _copy_db(governance, directory / "governance")
-        rows = _rows(registry_copy, governance_copy, python=python)
+        consistent = source_root is not None
+        registry_copy = _copy_db(registry, directory / "registry", consistent=consistent)
+        governance_copy = _copy_db(governance, directory / "governance", consistent=consistent)
+        rows = _rows(registry_copy, governance_copy, python=python, source_root=source_root)
         existing = next((row for row in rows if row["runtime_profile_id"] == profile_id), None)
         # F157-12: the derived display name must name ONE profile (CREATE and
         # UPDATE re-derive it), or the Router/UI lists two an operator cannot
@@ -299,7 +371,7 @@ def plan_projection(
         if existing is None:
             request, differing = dict(payload), ()
             done = _ec(registry_copy, governance_copy, "intake", str(_write(directory, "intake.json", request)),
-                       "--created-via", "assessment", "--no-reconcile", python=python)
+                       "--created-via", "assessment", "--no-reconcile", python=python, source_root=source_root)
             if done.returncode != 0:
                 raise _refused(done, creating=True)
             action = HandoffAction.CREATE
@@ -309,10 +381,12 @@ def plan_projection(
             action = HandoffAction.UPDATE if differing else HandoffAction.UNCHANGED
             if differing:
                 done = _ec(registry_copy, governance_copy, "intake-update",
-                           str(_write(directory, "update.json", request)), "--no-reconcile", python=python)
+                           str(_write(directory, "update.json", request)), "--no-reconcile", python=python,
+                           source_root=source_root)
                 if done.returncode != 0:
                     raise _refused(done)
-        revision = ec_profile_revision(_export_row(registry_copy, governance_copy, profile_id, python=python))
+        revision = ec_profile_revision(_export_row(registry_copy, governance_copy, profile_id, python=python,
+                                                   source_root=source_root))
     return action, revision, differing, request
 
 
@@ -358,10 +432,11 @@ def plan_handoff(
     governance: str | Path,
     python: str = sys.executable,
     method_revision: str | None = None,
+    source_root: Path | None = None,
 ) -> HandoffPlan:
-    """Decide CREATE / UPDATE / UNCHANGED with EC's own checks. Opens no live database."""
+    """Decide CREATE / UPDATE / UNCHANGED with EC's own checks. Opens no live database for writing."""
     with tempfile.TemporaryDirectory(prefix="gepetto-handoff-store-") as scratch:
-        store = _copy_db(Path(db_path), Path(scratch))
+        store = _copy_db(Path(db_path), Path(scratch), consistent=source_root is not None)
         ruling = assessment_db.read_ruling(store, ruling_identity)
         if ruling is None:
             raise HandoffError(HandoffFailure.NO_RULING, f"no recorded ruling {ruling_identity!r}")
@@ -376,7 +451,7 @@ def plan_handoff(
                 raise HandoffError(HandoffFailure.PROJECTION_REFUSED, str(error)) from error
             notes = assessment_db.read_integration_notes(store, ruling["run_identity"]) or ()
     action, revision, differing, request = plan_projection(
-        payload, registry=registry, governance=governance, python=python)
+        payload, registry=registry, governance=governance, python=python, source_root=source_root)
     return HandoffPlan(ruling, payload, action, revision, differing, request, notes)
 
 
@@ -391,11 +466,15 @@ def handoff(
     now: str | None = None,
     python: str = sys.executable,
     method_revision: str | None = None,
+    source_root: Path | None = None,
 ) -> HandoffResult:
     """Plan, and with `apply` carry out, one ruling's handoff to EC. `method_revision` (the
-    caller's current one) is required for a benchmark-bound ruling (WO-7-B)."""
+    caller's current one) is required for a benchmark-bound ruling (WO-7-B). `source_root`
+    is a productive run's proven release: every EC child is bound to it and
+    every plan copy is consistent; None (development) keeps the byte copies and the
+    PYTHONPATH child."""
     plan = plan_handoff(db_path, ruling_identity, placement, registry=registry, governance=governance,
-                        python=python, method_revision=method_revision)
+                        python=python, method_revision=method_revision, source_root=source_root)
     result = dict(action=plan.action, ruling_identity=ruling_identity,
                   run_identity=plan.ruling["run_identity"], benchmark_identity=plan.ruling["benchmark_identity"],
                   runtime_profile_id=plan.payload["runtime_profile_id"],
@@ -416,13 +495,15 @@ def handoff(
         directory = Path(scratch)
         if plan.action is HandoffAction.CREATE:
             done = _ec(registry, governance, "intake", str(_write(directory, "intake.json", plan.request)),
-                       "--created-via", "assessment", python=python)
+                       "--created-via", "assessment", python=python, source_root=source_root)
         else:
             done = _ec(registry, governance, "intake-update",
-                       str(_write(directory, "update.json", plan.request)), python=python)
+                       str(_write(directory, "update.json", plan.request)), python=python,
+                       source_root=source_root)
     if done.returncode != 0:
         raise _refused(done, creating=plan.action is HandoffAction.CREATE)
-    row = _export_row(registry, governance, plan.payload["runtime_profile_id"], python=python)
+    row = _export_row(registry, governance, plan.payload["runtime_profile_id"], python=python,
+                      source_root=source_root)
     revision = ec_profile_revision(row)
     recorded = assessment_db.record_handoff(
         db_path, ruling_identity=ruling_identity, runtime_profile_id=row["runtime_profile_id"],

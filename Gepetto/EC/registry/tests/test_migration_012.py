@@ -481,7 +481,7 @@ class TestThePreDropBackupIsRefused:
         # The client FK is checked against a scratch governance DB beside the
         # Registry -- never the live governance DbSpec (BL-162 F162-23).
         return argparse.Namespace(
-            db=db, source=str(source), no_reconcile=True, allow_dev_root=True,
+            db=db, source=str(source), no_reconcile=True,
             governance_db=scratch_governance_beside(db),
         )
 
@@ -591,7 +591,7 @@ class TestThePreDropBackupIsRefused:
         source.write_text(json.dumps(baseline), encoding="utf-8")
 
         result = cli_mod.restore_baseline_into(
-            db, source, reconcile=False, allow_dev_root=True,
+            db, source, reconcile=False,
         )
         assert result.ok is False
         assert "kv_cache_dtype_ui_value" in result.detail

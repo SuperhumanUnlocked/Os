@@ -8,7 +8,12 @@ from Gepetto.E3.assessment import method_v2_runner as runner
 from Gepetto.E3.assessment import method_v2_summary as summary
 from Gepetto.E3.assessment import subject_probe
 from Gepetto.E3.assessment.contracts import AssessmentResult, ContractError
-from Gepetto.E3.assessment.execution import AssessmentExecutionError, AssessmentExecutionTarget, ExecutionDeadline
+from Gepetto.E3.assessment.execution import (
+    AssessmentExecutionError,
+    AssessmentExecutionTarget,
+    ExecutionDeadline,
+    UnboundWorkerError,
+)
 from Gepetto.E3.assessment.method_v2_screen import SELECTIONS
 from Gepetto.E3.assessment.tests.test_metrics import result as metrics_result, subject, task as metrics_task
 
@@ -23,12 +28,16 @@ ORACLE_FACT = {"value": {"interpreter": runner.resolve_oracle_runtime({}).python
 def offline_subject_probe(monkeypatch):
     """No Subject server and no WSL oracle exist in tests: the run-start Subject
     probe fails, as a reason, and the oracle probe answers `ORACLE_FACT` without
-    calling `wsl.exe` (BL-158 WO-1-D2)."""
+    calling `wsl.exe` (BL-158 WO-1-D2). The readiness gate (BL-168 WO-4-B) finds
+    the oracle ready and records each runtime it was asked about."""
     def offline(url, **kwargs):
         raise OSError(f"offline test: {url}")
 
+    asked = []
     monkeypatch.setattr(subject_probe, "_get_json", offline)
     monkeypatch.setattr(runner, "probe_oracle_runtime", lambda runtime: dict(ORACLE_FACT))
+    monkeypatch.setattr(runner, "check_oracle_readiness", asked.append)
+    return asked
 
 
 class Clock:
@@ -958,3 +967,134 @@ def test_a_url_with_userinfo_is_refused_before_anything_is_written(tmp_path, end
         runner.run_method_v2(subject=ready(), endpoint=endpoint, evidence_scope=tmp_path / "scope",
                              assessment_intent="NEW", engine=Engine(clock), clock=clock, device_agent=agent)
     assert not (tmp_path / "scope").exists()
+
+
+# --- BL-168 AP-4: the spawned worker runs its parent's code -----------------------------------
+
+def test_the_worker_checks_it_runs_the_parents_code_before_any_engine(tmp_path):
+    """The payload names the parent's root; a worker whose modules lie elsewhere refuses
+    first, a bound one goes on (and here fails later, on the empty payload)."""
+    from multiprocessing import Pipe
+
+    from Gepetto.E3.assessment import execution
+    empty = {"task": {}, "subject": {}, "target": {}, "evidence_dir": "", "expires_at": 0}
+    sent = {}
+    for root in (execution._SOURCE_ROOT, tmp_path):
+        reader, writer = Pipe(duplex=False)
+        execution._method_worker(writer, empty | {"source_root": str(root)})
+        sent[root] = reader.recv()
+    assert sent[execution._SOURCE_ROOT]["error"] == "ContractError"
+    assert sent[tmp_path]["error"] == "UnboundWorkerError"
+    assert sent[tmp_path]["message"].startswith("UNBOUND_CHILD: worker modules outside ")
+
+
+def test_an_unbound_spawned_worker_is_refused_never_a_result(tmp_path, monkeypatch):
+    """A real spawn: the parent's root crosses the wall and the refusal comes back typed."""
+    from Gepetto.E3.assessment import execution
+    monkeypatch.setattr(execution, "_SOURCE_ROOT", tmp_path)
+    with pytest.raises(UnboundWorkerError, match="UNBOUND_CHILD"):
+        execution.MethodExecutionEngine().execute(subject=subject(), task=runner.cost_probe_task(),
+            target=execution.AssessmentExecutionTarget("http://unused"), evidence_dir=tmp_path,
+            deadline=ExecutionDeadline(time.monotonic() + 60))
+
+
+def test_an_unbound_worker_stops_the_run_before_any_summary(tmp_path):
+    """Not a row outcome: the run raises, so `qualify` publishes nothing (exit 3)."""
+    class Unbound(Engine):
+        def execute(self, **kwargs):
+            if kwargs["task"].task_id != "method-v2-cost-probe":
+                raise UnboundWorkerError("UNBOUND_CHILD: test")
+            return super().execute(**kwargs)
+
+    clock = Clock()
+    with pytest.raises(UnboundWorkerError):
+        runner.run_method_v2(subject=ready(), endpoint="http://endpoint/v1", evidence_scope=tmp_path,
+                             assessment_intent="NEW", runner_mode="NORMAL", engine=Unbound(clock), clock=clock)
+    assert not list(tmp_path.rglob(summary.SUMMARY_NAME))
+
+
+# --- oracle readiness before the run scope (BL-168 WO-4-B, F168-10) -----------------------
+
+#: Every catalog entry the sandbox oracle judges, from one walk of the real instruments.
+ORACLE_ENTRIES = {(name, task.task_id) for name, tasks in zip(runner.STAGE_NAMES, runner._instruments(), strict=True)
+                  for task in tasks if runner.needs_oracle(task)}
+#: A language-sensitivity item the oracle never judges, beside the D20 Coding pair.
+LANGUAGE_PLAIN = next(task for stage, task in runner.task_catalog()
+                      if stage == "language-sensitivity" and (stage, task) not in ORACLE_ENTRIES)
+NEEDS_ORACLE = [("NORMAL", "NEW"), ("NORMAL", "UPDATE"), ("NORMAL", "REQUALIFY"), ("CALIBRATION", "NEW")]
+
+
+def refusing(check):
+    def refuse(runtime):
+        raise runner.OracleNotReady(((check, "test oracle"),))
+    return refuse
+
+
+def test_the_oracle_entries_come_from_the_catalogs_own_walk():
+    catalog, entries = runner._catalog()
+    assert catalog == runner.task_catalog() and entries == ORACLE_ENTRIES and len(entries) == 31
+    assert {stage for stage, _ in entries} == {"coding", "language-sensitivity", "repository-maintenance"}
+    assert {("language-sensitivity", "d20-coding-moving-average-en"),
+            ("language-sensitivity", "d20-coding-moving-average-de")} <= entries
+    # Every intent's NORMAL selection holds oracle-judged items.
+    for selection in ("standard", "update-pack-v1"):
+        assert {task for _, task in entries} & set(SELECTIONS[selection])
+
+
+@pytest.mark.parametrize("check", list(runner.OracleCheck))
+@pytest.mark.parametrize("mode,intent", NEEDS_ORACLE)
+def test_a_run_that_needs_the_oracle_refuses_before_its_scope_exists(tmp_path, monkeypatch, check, mode, intent):
+    monkeypatch.setattr(runner, "check_oracle_readiness", refusing(check))
+    probed = []
+    monkeypatch.setattr(runner, "probe_subject_facts", lambda **kwargs: probed.append(kwargs))
+    clock = Clock()
+    engine = Engine(clock)
+    scope = tmp_path / "scope"
+    with pytest.raises(runner.OracleNotReady) as refused:
+        runner.run_method_v2(subject=ready(), endpoint="http://endpoint/v1", evidence_scope=scope,
+                             assessment_intent=intent, runner_mode=mode, engine=engine, clock=clock)
+    assert refused.value.checks == (check,) and check.value in str(refused.value)
+    assert not scope.exists() and list(tmp_path.iterdir()) == []
+    assert engine.calls == [] and probed == []
+
+
+@pytest.mark.parametrize("mode,intent", NEEDS_ORACLE)
+def test_a_ready_oracle_is_asked_once_with_the_runs_runtime(tmp_path, offline_subject_probe, mode, intent):
+    oracle = runner.OracleRuntime("/opt/oracle/bin/python", "Debian")
+    clock = Clock()
+    result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint/v1", evidence_scope=tmp_path,
+                                  assessment_intent=intent, runner_mode=mode, engine=Engine(clock), clock=clock,
+                                  oracle=oracle)
+    assert offline_subject_probe == [oracle]
+    assert (tmp_path / summary.SUMMARY_NAME).exists()
+    assert result["termination"]["reason"] == ("CALIBRATION_COMPLETE" if mode == "CALIBRATION" else "COMPLETE")
+
+
+@pytest.mark.parametrize("stages,tasks,needed", [
+    (["coding"], None, True),
+    (["repository-maintenance"], None, True),
+    (["language-sensitivity"], None, True),
+    (None, ["d20-coding-moving-average-en"], True),
+    (["reasoning"], None, False),
+    (["governance-v2", "tool_use"], None, False),
+    (None, [LANGUAGE_PLAIN], False),
+    (None, ["r1-3x3-a"], False),
+])
+def test_only_a_selection_with_an_oracle_judged_item_asks(tmp_path, monkeypatch, stages, tasks, needed):
+    """CALIBRATION blocks and items: the gate is exactly the oracle need, never broader."""
+    monkeypatch.setattr(runner, "check_oracle_readiness", refusing(runner.OracleCheck.SANDBOX_IMAGE_MISSING))
+    clock = Clock()
+    engine = Engine(clock)
+    scope = tmp_path / "scope"
+    call = lambda: runner.run_method_v2(  # noqa: E731
+        subject=ready(), endpoint="http://endpoint/v1", evidence_scope=scope, assessment_intent="NEW",
+        runner_mode="CALIBRATION", engine=engine, clock=clock, stages=stages, tasks=tasks)
+    if needed:
+        with pytest.raises(runner.OracleNotReady):
+            call()
+        assert not scope.exists() and engine.calls == []
+    else:
+        result = call()
+        assert (scope / summary.SUMMARY_NAME).exists() and engine.calls
+        assert not {executed[0] for executed in engine.calls} & {task for _, task in ORACLE_ENTRIES}
+        assert result["termination"]["reason"] == "CALIBRATION_COMPLETE"

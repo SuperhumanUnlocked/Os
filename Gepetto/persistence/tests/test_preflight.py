@@ -400,10 +400,12 @@ class TestPreflightSurface:
 # R-3 (BL-162 AP-2) — an invalid release manifest stops the boot first
 
 
-def _code_root_with_manifest(tmp_path: Path, monkeypatch, text: str) -> Path:
+def _code_root_with_manifest(
+    tmp_path: Path, monkeypatch, text: str, *, root: Path | None = None
+) -> Path:
     """Point the executing-code root at a scratch release root."""
-    root = tmp_path / "release-root"
-    root.mkdir()
+    root = tmp_path / "release-root" if root is None else root
+    root.mkdir(parents=True)
     (root / "release.json").write_text(text, encoding="utf-8")
     monkeypatch.setattr(state_root, "_code_root", lambda: root)
     return root
@@ -448,13 +450,23 @@ class TestReleaseStop:
             f"| root={root.resolve()}"
         ) in out
 
-    @pytest.mark.parametrize(("state_inside", "expected"), [(False, "True"), (True, "False")])
+    @pytest.mark.parametrize(("state_inside", "active", "expected"), [
+        (False, True, "True"), (True, True, "False"), (False, False, "False"),
+    ])
     def test_the_ok_line_carries_the_production_verdict(
-        self, tmp_path, monkeypatch, capsys, state_inside, expected
+        self, tmp_path, monkeypatch, capsys, state_inside, active, expected
     ):
         # F162-29: the bootstrap labels its panes from this field across the
         # process boundary, so it must be is_production_root(), not the flag.
-        root = _code_root_with_manifest(tmp_path, monkeypatch, _valid_manifest())
+        # BL-168 D1: only the release its ProdRoot's `current` names.
+        prod = tmp_path / "prod"
+        root = _code_root_with_manifest(
+            tmp_path, monkeypatch, _valid_manifest(), root=prod / "releases" / "r1"
+        )
+        if active:
+            import _winapi
+
+            _winapi.CreateJunction(str(root), str(prod / "current"))
         state = root / "state" if state_inside else tmp_path / "state"
         monkeypatch.setattr(state_root, "resolve_state_root", lambda **_: state)
         assert main(["release-identity"], db_registry={}) == 0
@@ -478,3 +490,281 @@ class TestReleaseStop:
         )
         assert main(["release-identity"], db_registry={}) == 1
         assert capsys.readouterr().err.startswith(RELEASE_INVALID_MARKER)
+
+
+# BL-168 V1 -- the CLI never touches a marked productive state root from code
+# that is not the active production release. Scratch roots only: no case
+# depends on, or points at, a marker on the productive host.
+
+_VALID_MARKER = json.dumps({"kind": "gepetto.productive-state-root", "schema_version": 1})
+
+# Every command that opens a store, in each of its modes. `{snap}` is an
+# unmarked scratch snapshot, so only the DB target can classify the command.
+_GUARDED_ARGV = [
+    ["status"],
+    ["status", "--db", "access"],
+    ["migrate", "up", "--db", "registry"],
+    ["migrate", "up", "--db", "registry", "--dry-run"],
+    ["adopt", "--db", "registry", "--as-version", "1"],
+    ["seed", "--db", "registry"],
+    ["stamp"],
+    ["stamp", "--db", "access"],
+    ["export-baseline", "--db", "governance"],
+    ["recover", "--db", "registry"],
+    ["recover", "--db", "registry", "--dry-run"],
+    ["preflight"],
+    ["preflight", "--dry-run"],
+    ["snapshot", "--db", "registry"],
+    ["restore", "--db", "registry", "--snapshot", "{snap}"],
+    ["restore", "--db", "registry", "--snapshot", "{snap}", "--dry-run"],
+]
+_HANDLERS = (
+    "cmd_status", "cmd_migrate_up", "cmd_adopt", "cmd_seed", "cmd_stamp",
+    "cmd_resilience_policy_check", "cmd_export_baseline", "cmd_recover",
+    "cmd_preflight", "cmd_release_identity", "cmd_snapshot", "cmd_restore",
+)
+
+
+def _mark(root: Path, raw: str = _VALID_MARKER) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    marker = root / state_root.PRODUCTIVE_MARKER_NAME
+    marker.write_text(raw, encoding="utf-8")
+    return marker
+
+
+def _stale_wal_db(path: Path) -> Path:
+    """A WAL DB whose committed rows still sit in its `-wal`: any SQLite open
+    and close folds it into the file and deletes the sidecar -- a write."""
+    import shutil
+    import sqlite3
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path))
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA wal_autocheckpoint=0")
+    conn.execute("CREATE TABLE t (x)")
+    conn.execute("INSERT INTO t VALUES (1)")
+    conn.commit()
+    wal = path.with_name(path.name + "-wal")
+    held = path.with_name(path.name + ".held-wal")
+    shutil.copy2(wal, held)
+    conn.close()
+    held.replace(wal)
+    return path
+
+
+def _state_tree(root: Path) -> dict[str, tuple[int, int]]:
+    """Every file under ``root`` with its size and mtime: a fold, a sidecar, a
+    snapshot or a panic marker all show."""
+    return {
+        p.relative_to(root).as_posix(): (p.stat().st_size, p.stat().st_mtime_ns)
+        for p in sorted(root.rglob("*")) if p.is_file()
+    }
+
+
+def _state_specs(base: Path, mig: Path) -> dict[str, DbSpec]:
+    """registry / governance / access at `<base>/<role>/<role>.db`, each a
+    stale-WAL file -- the layout a state root has."""
+    specs = {}
+    for name, owner in (("registry", "EC"), ("governance", "MK"), ("access", "EC")):
+        specs[name] = DbSpec(
+            name=name, db_path=_stale_wal_db(base / name / f"{name}.db"),
+            migrations_dir=mig, seeds_dir=None, db_role=name, schema_owner=owner,
+        )
+    return specs
+
+
+def _junction(link: Path, target: Path) -> None:
+    import _winapi
+
+    _winapi.CreateJunction(str(target), str(link))
+
+
+def _release(prod: Path, release_id: str) -> Path:
+    root = prod / "releases" / release_id
+    root.mkdir(parents=True)
+    (root / "release.json").write_text(_valid_manifest(), encoding="utf-8")
+    return root
+
+
+class TestProductiveStateGuard:
+    """X2/V1 matrix per command: the guard decides before any handler runs.
+
+    Handlers are replaced by recorders, so "reached" and "refused" are the
+    dispatch itself; the state tree (size + mtime of every file, stale WALs
+    included) proves nothing was touched. "Which code runs" is the real D1
+    predicate over a scratch release via `state_root._code_root`.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _scratch(self, tmp_path, monkeypatch):
+        from Gepetto.persistence import cli as cli_mod
+
+        self.reached: list[str] = []
+        for name in _HANDLERS:
+            monkeypatch.setattr(
+                cli_mod, name,
+                lambda *a, _n=name, **k: self.reached.append(_n) or 0)
+        # The scratch state root, wherever a case resolves it from.
+        self.state = tmp_path / "prod-state"
+        monkeypatch.setattr(state_root, "resolve_state_root", lambda **_: self.state)
+        self.mig = _migrations(tmp_path)
+        snap_dir = tmp_path / "elsewhere"
+        snap_dir.mkdir()
+        self.snap = _stale_wal_db(snap_dir / "snap.db")
+        self.tmp = tmp_path
+
+    def _argv(self, argv):
+        return [str(self.snap) if a == "{snap}" else a for a in argv]
+
+    def _refused(self, argv, specs, capsys, root: Path):
+        before = _state_tree(root)
+        assert main(self._argv(argv), db_registry=specs) == 1
+        err = capsys.readouterr().err
+        assert "| REFUSED | NOT_PRODUCTION_ROOT |" in err
+        assert self.reached == []
+        assert _state_tree(root) == before
+        return err
+
+    def _reached(self, argv, specs):
+        assert main(self._argv(argv), db_registry=specs) == 0
+        assert len(self.reached) == 1
+
+    @pytest.mark.parametrize("argv", _GUARDED_ARGV, ids=" ".join)
+    def test_dev_reaches_its_own_unmarked_state(self, argv):
+        self._reached(argv, _state_specs(self.state, self.mig))
+
+    @pytest.mark.parametrize("argv", _GUARDED_ARGV, ids=" ".join)
+    def test_dev_is_refused_an_explicit_path_under_a_marked_root(self, argv, capsys):
+        _mark(self.state)
+        specs = _state_specs(self.state / "a" / "b", self.mig)
+        self._refused(argv, specs, capsys, self.state)
+
+    @pytest.mark.parametrize("argv", _GUARDED_ARGV, ids=" ".join)
+    def test_dev_is_refused_a_junction_alias_of_a_marked_root(self, argv, capsys):
+        _mark(self.state)
+        _state_specs(self.state, self.mig)
+        _junction(self.tmp / "alias", self.state)
+        specs = {
+            name: replace(spec, db_path=self.tmp / "alias" / name / f"{name}.db")
+            for name, spec in _state_specs(self.tmp / "unused", self.mig).items()
+        }
+        self._refused(argv, specs, capsys, self.state)
+
+    @pytest.mark.parametrize("raw", ["", "{not json", json.dumps({"kind": "x"})])
+    @pytest.mark.parametrize("argv", _GUARDED_ARGV, ids=" ".join)
+    def test_dev_is_refused_under_an_invalid_marker(self, argv, raw, capsys):
+        _mark(self.state, raw)
+        err = self._refused(argv, _state_specs(self.state, self.mig), capsys, self.state)
+        assert "marker (" in err
+
+    @pytest.mark.parametrize("argv", _GUARDED_ARGV, ids=" ".join)
+    def test_an_inactive_release_is_refused(self, argv, capsys, monkeypatch):
+        prod = self.tmp / "prod"
+        _junction(prod / "current", _release(prod, "r1"))
+        inactive = _release(prod, "r2")
+        monkeypatch.setattr(state_root, "_code_root", lambda: inactive)
+        _mark(self.state)
+        self._refused(argv, _state_specs(self.state, self.mig), capsys, self.state)
+
+    @pytest.mark.parametrize("argv", _GUARDED_ARGV, ids=" ".join)
+    def test_the_active_current_reaches_the_marked_state(self, argv, monkeypatch):
+        prod = self.tmp / "prod"
+        _junction(prod / "current", _release(prod, "r1"))
+        monkeypatch.setattr(state_root, "_code_root", lambda: prod / "current")
+        _mark(self.state)
+        assert state_root.is_production_root()
+        self._reached(argv, _state_specs(self.state, self.mig))
+
+    def test_an_explicit_snapshot_under_a_marked_root_is_refused(self, capsys):
+        """`restore --snapshot` names a file outside the registry: it alone
+        classifies the command when the DBs themselves are unmarked."""
+        _mark(self.tmp / "elsewhere")
+        specs = _state_specs(self.state, self.mig)
+        argv = ["restore", "--db", "registry", "--snapshot", "{snap}"]
+        self._refused(argv, specs, capsys, self.tmp)
+
+    def test_a_governance_command_classifies_its_registry_counterpart(self, capsys):
+        """The governance semantic gate reads the registry: a registry under a
+        marked root refuses `export-baseline --db governance` too."""
+        specs = _state_specs(self.tmp / "dev-state", self.mig)
+        specs["registry"] = replace(
+            specs["registry"],
+            db_path=_stale_wal_db(self.state / "registry" / "registry.db"))
+        _mark(self.state)
+        self._refused(["export-baseline", "--db", "governance"], specs, capsys, self.tmp)
+        self._reached(["export-baseline", "--db", "access"], specs)
+
+    @pytest.mark.parametrize("argv", [
+        ["release-identity"], ["resilience-policy-check"],
+    ], ids=" ".join)
+    def test_write_free_commands_run_under_a_marked_root(self, argv):
+        _mark(self.state)
+        self._reached(argv, _state_specs(self.state, self.mig))
+
+    def test_no_cache_a_marker_placed_later_counts_at_once(self, capsys):
+        specs = _state_specs(self.state, self.mig)
+        self._reached(["status"], specs)
+        self.reached.clear()
+        _mark(self.state)
+        self._refused(["status"], specs, capsys, self.state)
+
+    def test_dev_is_refused_the_marked_root_its_instance_config_names(
+        self, capsys, monkeypatch
+    ):
+        """The real registry resolved through a real instance configuration
+        (`GEPETTO_INSTANCE_DIR` naming the marked root as `paths.data_dir`)."""
+        monkeypatch.undo()  # real handlers and the real resolver for this case
+        instance = self.tmp / "instance"
+        instance.mkdir()
+        (instance / "runtime.local.json").write_text(
+            json.dumps({"paths": {"data_dir": self.state.as_posix()}}),
+            encoding="utf-8")
+        monkeypatch.setenv("GEPETTO_INSTANCE_DIR", str(instance))
+        _mark(self.state)
+        _stale_wal_db(self.state / "registry" / "registry.db")
+        state_root.reset_state_root_cache()
+        try:
+            assert state_root.registry_db_path() == (
+                self.state / "registry" / "registry.db")
+            for argv in _GUARDED_ARGV:
+                before = _state_tree(self.state)
+                assert main(self._argv(argv)) == 1, argv
+                assert "| REFUSED | NOT_PRODUCTION_ROOT |" in capsys.readouterr().err
+                assert _state_tree(self.state) == before, argv
+        finally:
+            state_root.reset_state_root_cache()
+
+
+class TestProductiveStateGuardRealHandlers:
+    """Non-vacuity: the same stale-WAL state IS changed by the real handlers
+    when nothing refuses -- so an unchanged tree above means the guard."""
+
+    @pytest.mark.parametrize("argv", [
+        ["status"], ["preflight"], ["preflight", "--dry-run"],
+        ["migrate", "up", "--db", "registry", "--dry-run"],
+    ], ids=" ".join)
+    def test_unmarked_the_read_paths_write(self, tmp_path, argv, monkeypatch):
+        state = tmp_path / "state"
+        monkeypatch.setattr(state_root, "resolve_state_root", lambda **_: state)
+        specs = _state_specs(state, _migrations(tmp_path))
+        before = _state_tree(state)
+        main(argv, db_registry=specs)
+        assert _state_tree(state) != before
+
+    @pytest.mark.parametrize("argv", [["preflight"], ["preflight", "--dry-run"]],
+                             ids=" ".join)
+    def test_marked_preflight_refuses_before_its_release_check(
+        self, tmp_path, argv, monkeypatch, capsys
+    ):
+        state = tmp_path / "state"
+        monkeypatch.setattr(state_root, "resolve_state_root", lambda **_: state)
+        specs = _state_specs(state, _migrations(tmp_path))
+        _mark(state)
+        before = _state_tree(state)
+        assert main(argv, db_registry=specs) == 1
+        captured = capsys.readouterr()
+        assert captured.err.startswith(
+            f"{argv[0]} | REFUSED | NOT_PRODUCTION_ROOT | ")
+        assert "preflight |" not in captured.out and "DRY-RUN" not in captured.out
+        assert _state_tree(state) == before

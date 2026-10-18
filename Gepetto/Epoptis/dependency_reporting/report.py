@@ -85,10 +85,18 @@ from .declarations import (
 from .declarations import summarise as summarise_declarations
 from .manifest import Manifest, ManifestError, load_manifest
 from .observe import observe_row
-from .probes import default_roots
+from .probes import (
+    ENVELOPE_REMOVED_PREFIXES,
+    ENVELOPE_REMOVED_VARIABLES,
+    INSTANCE_ROOT_TOKEN,
+    TOOLS_ROOT_TOKEN,
+    child_envelope,
+    default_roots,
+    observed_envelope,
+)
 from .render import render_markdown
 from .runtimes import observe_governed_runtimes, observe_host_inventory
-from .worlds import UvWorldObserver
+from .worlds import RELEASE_MANIFEST_NAME, UvWorldObserver
 
 MODULE_DIR = Path(__file__).resolve().parent
 
@@ -96,7 +104,15 @@ MODULE_DIR = Path(__file__).resolve().parent
 # gitignored): Epoptis observes the checkout it runs from and imports neither
 # persistence nor config (BL-162 PL ruling b). A productive invocation passes
 # `--cache-dir` / `--reports-dir` explicitly (Invoke-DependencyReport.ps1
-# `-CacheDir` / `-ReportsDir`).
+# `-CacheDir` / `-ReportsDir`), production: `D:\Gepetto_State\epoptis`.
+# Neither directory may lie inside a release root — default or explicit, the
+# CLI refuses before anything is written (exit 4): a sealed release is
+# observed, never written into.
+EXIT_OUTPUT_INSIDE_RELEASE = 4
+
+# Files an instance root holds (tools/release/README.md layout). Presence only:
+# their values are runtime configuration and belong to config, not to Epoptis.
+INSTANCE_FILES = ("runtime.local.json", "client_topology.local.json")
 
 # Surfaces this report deliberately does not cover, with the ruling that
 # excluded them. Recorded in every report so a reader never has to guess
@@ -153,8 +169,11 @@ COVERED = (
     "observed version; no verdict field was added to the record.",
     "uv worlds, three independent local checks each: lock currency (uv export --locked), environment population "
     "against a uv-native projection of the frozen lock (uv tree --frozen --format json, markers resolved for the "
-    "world's own interpreter and its active dependency groups), and interpreter conformity (.python-version against "
-    "the interpreter that actually runs the world's environment, with pyvenv.cfg as corroboration).",
+    "world's own interpreter and the dependency groups its evidenced origin was synced with: default groups for a "
+    "checkout with .git, --no-dev for a release whose manifest-v1 release.json names the observed uv.lock, no "
+    "projection at all when nothing or something contradictory evidences the origin), and interpreter conformity "
+    "(.python-version against the interpreter that actually runs the world's environment, with pyvenv.cfg as "
+    "corroboration).",
     "Integrity: governed expected_sha digests for vendor-binary rows.",
     "Consumer edges: repository-wide grep over scripts, configs, Python and markdown, excluding caches and vendored trees.",
     "Governed runtimes, one per uv world: the interpreter that world's own environment runs, asked directly, "
@@ -246,20 +265,85 @@ def repo_root_from(module_dir: Path) -> Path:
     return module_dir.parent.parent.parent
 
 
+def release_root_containing(path: Path) -> Path | None:
+    """The nearest directory at or above ``path`` that carries ``release.json``.
+
+    ``path`` need not exist yet — an output directory is checked before it is
+    created — so the walk is lexical over the resolved path.
+    """
+    resolved = Path(path).resolve()
+    for candidate in (resolved, *resolved.parents):
+        if (candidate / RELEASE_MANIFEST_NAME).is_file():
+            return candidate
+    return None
+
+
+def _root_entry(path: Path | None, source: str) -> dict[str, Any]:
+    return {
+        "path": str(path) if path is not None else None,
+        "source": source,
+        "exists": bool(path is not None and Path(path).is_dir()),
+    }
+
+
+def observed_roots(
+    root: Path, repo_root_given: bool, tools_root: Path | None, instance_root: Path | None
+) -> dict[str, dict[str, Any]]:
+    """Every root this run resolved a token against, and where it came from.
+
+    The instance root is reported by file presence only; its contents are
+    runtime configuration, which Epoptis observes nothing of (P7).
+    """
+    instance = _root_entry(instance_root, "--instance-root" if instance_root is not None else "not given")
+    instance["files"] = {
+        name: bool(instance_root is not None and (Path(instance_root) / name).is_file())
+        for name in INSTANCE_FILES
+    }
+    return {
+        "%GEPETTO_OS_ROOT%": _root_entry(root, "--repo-root" if repo_root_given else "module location"),
+        TOOLS_ROOT_TOKEN: _root_entry(tools_root, "--tools-root" if tools_root is not None else "not given"),
+        INSTANCE_ROOT_TOKEN: instance,
+    }
+
+
 def generate_report(
     manifest_path: Path | None = None,
     repo_root: Path | None = None,
     adapters: AdapterSet | None = None,
     cache_dir: Path | None = None,
     world_observer: Any = None,
+    tools_root: Path | None = None,
+    instance_root: Path | None = None,
 ) -> dict[str, Any]:
     """Build the report structure. Pure of I/O side effects except adapter reads.
 
     ``world_observer`` is injectable so the offline suite can run without
     spawning uv at all; :class:`.worlds.NullWorldObserver` declines loudly rather
     than quietly, so a test that forgets to install the real one cannot pass by
-    mistaking silence for conformance.
+    mistaking silence for conformance. The default observer classifies each
+    world's origin against ``repo_root`` — the observation target, never the
+    executing code.
+
+    Every child the run starts against an observed environment runs inside the
+    envelope bound here to the cache directory (:func:`.probes.child_envelope`),
+    so the safety of a run does not depend on which entry point started it.
     """
+    cache_path = Path(cache_dir) if cache_dir else MODULE_DIR / CACHE_DIRNAME
+    with child_envelope(cache_path):
+        return _build_report(
+            manifest_path, repo_root, adapters, cache_path, world_observer, tools_root, instance_root
+        )
+
+
+def _build_report(
+    manifest_path: Path | None,
+    repo_root: Path | None,
+    adapters: AdapterSet | None,
+    cache_dir: Path | None,
+    world_observer: Any,
+    tools_root: Path | None,
+    instance_root: Path | None,
+) -> dict[str, Any]:
     root = Path(repo_root) if repo_root else repo_root_from(MODULE_DIR)
     mpath = Path(manifest_path) if manifest_path else MODULE_DIR / MANIFEST_FILENAME
 
@@ -273,10 +357,10 @@ def generate_report(
     # happened to be observed first.
     package_caps = manifest.comparison_caps(PEP440)
 
-    roots = default_roots(root)
+    roots = default_roots(root, tools_root=tools_root, instance_root=instance_root)
     cache = ResponseCache(Path(cache_dir) if cache_dir else MODULE_DIR / CACHE_DIRNAME)
     adapters = adapters or AdapterSet.build(cache)
-    observer = world_observer if world_observer is not None else UvWorldObserver()
+    observer = world_observer if world_observer is not None else UvWorldObserver(origin_root=root)
 
     consumer_facts = scan_consumers(manifest.rows, root)
 
@@ -339,10 +423,12 @@ def generate_report(
     # out `violates` is not — that is the observation working, and it belongs in
     # the world table where it can be read against the other two checks.
     world_checks: dict[str, dict[str, str]] = {}
+    world_origins: dict[str, str | None] = {}
     for o in observations:
         state = o["world_state"]
         if not state:
             continue
+        world_origins[o["id"]] = (state.get("environment_origin") or {}).get("kind")
         world_checks[o["id"]] = {}
         for key in ("lock_currency", "environment", "interpreter_conformity"):
             check = state[key]
@@ -363,6 +449,10 @@ def generate_report(
             continue
         declaration_counts[o["id"]] = summarise_declarations(declarations)
         for declaration in declarations:
+            if declaration.get("expected_installed") is False:
+                # The origin's sync contract leaves this group out: its absence
+                # was the expectation, so nothing failed to land.
+                continue
             if declaration["observation_status"] != STATUS_OK:
                 discovery_errors.append(
                     f"{o['id']} → {declaration['name']}: upstream not observed "
@@ -423,6 +513,17 @@ def generate_report(
             "generated_at": datetime.now(UTC).isoformat(),
             "manifest_path": mpath.relative_to(root).as_posix() if mpath.is_relative_to(root) else str(mpath),
             "repo_root_token": "%GEPETTO_OS_ROOT%",
+            # Additive: the roots behind every token, and per
+            # world the evidenced origin that selected its projection.
+            "observed_roots": observed_roots(root, repo_root is not None, tools_root, instance_root),
+            "world_origins": world_origins,
+            # Additive: where every observed-environment child ran.
+            "child_envelope": {
+                "cwd": str(observed_envelope().cwd),
+                "uv_cache_dir": str(observed_envelope().uv_cache),
+                "set": {"PYTHONDONTWRITEBYTECODE": "1"},
+                "removed": [*ENVELOPE_REMOVED_VARIABLES, *(f"{p}*" for p in ENVELOPE_REMOVED_PREFIXES)],
+            },
             "host": platform.node(),
             "python": platform.python_version(),
             "status": "SUCCESS",
@@ -549,13 +650,33 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help=(
             "Root to OBSERVE (default: derived from this file). It never changes which interpreter runs — "
-            "point it at a throwaway fixture to observe a drifting world without touching the canonical one."
+            "point it at a throwaway fixture to observe a drifting world without touching the canonical one. "
+            "Its release.json or .git selects each world's expected projection."
         ),
     )
-    parser.add_argument("--reports-dir", default=None, help="Output directory (default: module reports/).")
+    parser.add_argument(
+        "--tools-root", default=None,
+        help=(
+            "Machine-local tools root behind %%GEPETTO_TOOLS_ROOT%% (production: D:\\Gepetto_Prod\\tools). "
+            "No default: unset, rows under it stay unexpanded and unobserved."
+        ),
+    )
+    parser.add_argument(
+        "--instance-root", default=None,
+        help=(
+            "Instance root behind %%GEPETTO_INSTANCE_ROOT%% (production: D:\\Gepetto_Prod\\instance). "
+            "Observed by file presence only. No default."
+        ),
+    )
+    parser.add_argument(
+        "--reports-dir", default=None,
+        help="Output directory (default: module reports/; production: D:\\Gepetto_State\\epoptis\\reports). "
+        "Refused inside a release root.",
+    )
     parser.add_argument(
         "--cache-dir", default=None,
-        help="Upstream response cache directory (default: module .upstream_cache/).",
+        help="Upstream response cache directory (default: module .upstream_cache/; production: "
+        "D:\\Gepetto_State\\epoptis\\cache). Refused inside a release root.",
     )
     parser.add_argument("--print-md", action="store_true", help="Print the rendered markdown to stdout.")
     parser.add_argument(
@@ -574,11 +695,27 @@ def main(argv: list[str] | None = None) -> int:
             Path(args.repo_root) if args.repo_root else None,
         )
 
+    reports_dir = Path(args.reports_dir) if args.reports_dir else MODULE_DIR / REPORTS_DIRNAME
+    cache_dir = Path(args.cache_dir) if args.cache_dir else MODULE_DIR / CACHE_DIRNAME
+    for label, directory in (("--reports-dir", reports_dir), ("--cache-dir", cache_dir)):
+        release = release_root_containing(directory)
+        if release is not None:
+            given = "given" if getattr(args, label[2:].replace("-", "_")) else "defaulted"
+            print(
+                f"OUTPUT INSIDE A RELEASE: {label} ({given}) {directory} lies inside release root {release}. "
+                "A release is observed, never written into; pass an output directory outside it "
+                "(production: D:\\Gepetto_State\\epoptis). Nothing was written.",
+                file=sys.stderr,
+            )
+            return EXIT_OUTPUT_INSIDE_RELEASE
+
     try:
         report = generate_report(
             manifest_path=Path(args.manifest) if args.manifest else None,
             repo_root=Path(args.repo_root) if args.repo_root else None,
             cache_dir=Path(args.cache_dir) if args.cache_dir else None,
+            tools_root=Path(args.tools_root) if args.tools_root else None,
+            instance_root=Path(args.instance_root) if args.instance_root else None,
         )
     except ManifestError as exc:
         print(f"MANIFEST REJECTED: {exc}", file=sys.stderr)
@@ -589,7 +726,6 @@ def main(argv: list[str] | None = None) -> int:
         print("No report was written. The reporter would have published a blank it could not explain.", file=sys.stderr)
         return 3
 
-    reports_dir = Path(args.reports_dir) if args.reports_dir else MODULE_DIR / REPORTS_DIRNAME
     written = write_report(report, reports_dir)
 
     run = report["run"]
@@ -599,9 +735,11 @@ def main(argv: list[str] | None = None) -> int:
     print(f"row statuses  : {counts}")
     if run["manager_failed_rows"]:
         print(f"manager-failed: {', '.join(run['manager_failed_rows'])}")
+    for token, entry in run["observed_roots"].items():
+        print(f"{token[1:-1][:14].lower():14}: {entry['path'] or '(not given)'} ({entry['source']})")
     for world_id, checks in run["world_checks"].items():
         summary = ", ".join(f"{name}={verdict}" for name, verdict in checks.items())
-        print(f"{world_id[:14]:14}: {summary}")
+        print(f"{world_id[:14]:14}: origin={run['world_origins'].get(world_id)}, {summary}")
     for world_id, counts in run["direct_declaration_counts"].items():
         total = sum(counts.values())
         summary = ", ".join(f"{verdict}={n}" for verdict, n in counts.items() if n)

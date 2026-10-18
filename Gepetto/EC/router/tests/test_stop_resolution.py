@@ -1017,3 +1017,41 @@ class TestStopIsOfferableDuringALoad:
             if not task.done():
                 await asyncio.wait_for(task, timeout=10)
             store.close()
+
+
+# BL-168 AP-2b-2 -- a manager without an injected store opens `RegistryStore()`
+# per read; a refusal keeps today's control flow (no target) and the warning
+# names its code. Same scratch DB in every leg; the marker is a scratch file.
+
+_MARKER_NAME = "gepetto-productive-state-root.json"
+_MARKER = '{"kind": "gepetto.productive-state-root", "schema_version": 1}'
+
+
+@pytest.mark.parametrize("leg", ["unmarked", "marked", "missing"])
+def test_stop_target_resolution_names_a_registry_refusal(tmp_path, monkeypatch, caplog, leg):
+    import sys
+
+    db = tmp_path / "stop.db"
+    if leg != "missing":
+        _store(tmp_path, [("p-run", "RUNNING", {})]).close()
+    if leg == "marked":
+        (tmp_path / _MARKER_NAME).write_text(_MARKER, encoding="utf-8")
+    monkeypatch.setattr(sys.modules[RegistryStore.__module__], "_DEFAULT_DB_PATH", db)
+    mgr = RuntimeManager(
+        config=_config(), agent_url="http://agent:8000",
+        registry_store=None, lifecycle_store=MagicMock(),
+        observe=_observer(PresenceState.ABSENT),
+        read_inventory=MagicMock(),
+    )
+
+    target = mgr.resolve_stop_target()
+
+    if leg == "unmarked":  # non-vacuity: the same DB resolves its RUNNING row
+        assert target is not None and target.id == "p-run"
+        assert "could not read the Registry" not in caplog.text
+        return
+    assert target is None
+    code = "NOT_PRODUCTION_ROOT" if leg == "marked" else "REGISTRY_MISSING"
+    assert "Stop target resolution could not read the Registry" in caplog.text
+    assert f": {code}: registry {db}" in caplog.text
+    assert db.exists() is (leg == "marked")  # a missing registry stays missing

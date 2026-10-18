@@ -81,7 +81,7 @@ class ProfileInfoModel(BaseModel):
     context_limit: int
     max_tokens: int
     temperature: float
-    # --- BL-077 AP-3: additive diagnostics, defaulted so existing callers that
+    # --- Additive diagnostics, defaulted so existing callers that
     # omit them stay valid. Unknown is None, never a fabricated stand-in. Each
     # one also needs an explicit line in _to_domain: this model declaring a
     # field is not enough to make it reach the loop (extras are dropped
@@ -120,9 +120,8 @@ class GovernanceBundleModel(BaseModel):
 
 
 class BootstrapModel(BaseModel):
-    # `tool_descriptions` was removed in BL-123 AP-3 (D10-h): it was accepted at
-    # this boundary and never read -- the tools array is projected from the
-    # catalog in tool_schema, never from the bootstrap. M2 never populated it.
+    # No `tool_descriptions` field: the tools array is projected from the
+    # catalog in tool_schema, never from the bootstrap.
     system_prompt: str = "You are a Gepetto Worker Bee."
     pre_task_context: str | None = None
 
@@ -233,7 +232,7 @@ async def _request_validation_handler(request, exc: RequestValidationError):
 
     FastAPI's default 422 body is `{"detail": [ ... ]}`, a different shape from
     the `{"error", "detail"}` envelope every other S5 failure uses, and it
-    carries no machine code. Since BL-077 AP-3 a bundle can legitimately arrive
+    carries no machine code. A bundle can legitimately arrive
     without `context_limit` (the row stated no ceiling), and that case has to be
     tellable apart from an ordinary malformed request — replacing an invented
     ceiling with an unattributable 422 would not be an improvement. Status stays

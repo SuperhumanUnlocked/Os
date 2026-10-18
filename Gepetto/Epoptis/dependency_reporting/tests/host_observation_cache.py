@@ -63,10 +63,17 @@ def install(monkeypatch) -> None:
 
     real_run_argv = probes.run_argv
 
-    def cached_run_argv(argv, timeout=probes.PROBE_TIMEOUT_SEC):
+    def cached_run_argv(argv, timeout=probes.PROBE_TIMEOUT_SEC, envelope=None):
+        # Keyed by argv alone: the envelope (BL-168 WO-3-C) places the child,
+        # it does not change what the child answers. The first, real call
+        # still runs inside the envelope it was handed.
         key = json.dumps([str(item) for item in argv])
         if key not in _PROBE_RESULTS:
-            _PROBE_RESULTS[key] = real_run_argv(argv, timeout)
+            _PROBE_RESULTS[key] = (
+                real_run_argv(argv, timeout)
+                if envelope is None
+                else real_run_argv(argv, timeout, envelope=envelope)
+            )
         # A 3-tuple of immutables, so handing back the same object is safe.
         return _PROBE_RESULTS[key]
 

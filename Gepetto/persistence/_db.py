@@ -1,7 +1,8 @@
 """
 Persistence DB connection helpers.
 
-``connect_read``: read-only, autocommit, FK enforcement OFF (must open
+``connect_read``: diagnostic (not read-only: SQLite may create the file and
+sidecars, and folds ``-wal``), autocommit, FK enforcement OFF (must open
 non-FK-clean diagnostic DBs). ``connect_write``: autocommit, FK ON,
 ``journal_mode=WAL``, caller owns ``BEGIN``/``COMMIT``/``ROLLBACK``. Both use
 ``timeout=5.0`` and both fail closed below the SQLite version floor.
@@ -94,14 +95,20 @@ def require_sqlite_floor(component: str | None = None) -> None:
 
 
 def connect_read(db_path: str | Path) -> sqlite3.Connection:
-    """Open a read-only connection: autocommit, no ``PRAGMA foreign_keys``.
+    """Open a diagnostic connection: autocommit, no ``PRAGMA foreign_keys``.
+
+    Not a read-only open: a plain writable ``sqlite3.connect`` whose callers
+    issue SELECT (and ``checkpoint_wal`` its checkpoint). SQLite still writes
+    beside the DB: a missing file is created empty, a WAL DB gains ``-shm``
+    (and ``-wal``), and the last connection to close folds the ``-wal`` into
+    the main file and deletes both sidecars. Logical content is unchanged;
+    file bytes and sidecars are not. Read a byte copy when that matters.
 
     FK omitted deliberately so diagnostic paths can open non-FK-clean DBs
-    (e.g. bootstrap inspection of a pre-framework DB). Caller issues SELECT
-    only.
+    (e.g. bootstrap inspection of a pre-framework DB).
 
-    Does NOT set ``journal_mode``: a read path must not mutate the DB header,
-    and journal mode is persistent anyway — ``connect_write`` establishes it.
+    Does NOT set ``journal_mode``: a diagnostic path must not change the
+    persistent journal mode — ``connect_write`` establishes it.
     """
     require_sqlite_floor()
     return sqlite3.connect(

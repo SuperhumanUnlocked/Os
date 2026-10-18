@@ -193,13 +193,56 @@ def test_bootstrap_identity_only_four_fields(bundle, capsys, locks):
 
 # === CLI wiring (no ssh) ===
 
-def test_cli_deploy_binding_error_exit(tmp_path, monkeypatch):
+def _as_production(monkeypatch):
+    """Past the D1 gate (BL-168 AC2), so a case reaches what comes after it."""
+    from Gepetto.EC.device_agents.deploy import __main__ as deploy_cli
+
+    monkeypatch.setattr(deploy_cli, "production_refusal", lambda: None)
+
+
+def test_cli_deploy_binding_error_exit(tmp_path, monkeypatch, capsys):
+    _as_production(monkeypatch)
     monkeypatch.setattr(binding_mod, "_DEFAULT_BINDING_PATH", tmp_path / "absent.yaml")
     rc = deploy_main(["deploy", "--target", "spark", "--bundle", str(tmp_path / "x.tar.gz")])
     assert rc == 3
+    assert "binding error" in capsys.readouterr().err
 
 
-def test_cli_bootstrap_binding_error_exit(tmp_path, monkeypatch):
+def test_cli_bootstrap_binding_error_exit(tmp_path, monkeypatch, capsys):
+    _as_production(monkeypatch)
     monkeypatch.setattr(binding_mod, "_DEFAULT_BINDING_PATH", tmp_path / "absent.yaml")
     rc = deploy_main(["bootstrap", "--target", "spark", "--bundle", str(tmp_path / "x.tar.gz")])
     assert rc == 3
+    assert "binding error" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("argv", [
+    ["deploy", "--target", "spark", "--bundle", "x.tar.gz"],
+    ["deploy-profiles", "--target", "spark", "--release", "release-dir"],
+    ["bootstrap", "--target", "spark", "--bundle", "x.tar.gz"],
+], ids=["deploy", "deploy-profiles", "bootstrap"])
+def test_cli_off_production_refuses_before_the_binding_or_any_transport(
+    monkeypatch, capsys, argv
+):
+    """BL-168 AC2 (F162-35), call order: the real predicate answers for this
+    checkout -- a dev lane is never production -- and the binding read, every
+    ops entry and the process spawner are tripwires."""
+    touched: list[str] = []
+
+    def tripwire(name):
+        def _hit(*_a, **_k):
+            touched.append(name)
+            raise AssertionError(f"{name} reached before the D1 gate")
+        return _hit
+
+    from Gepetto.EC.device_agents.deploy import __main__ as deploy_cli
+
+    monkeypatch.setattr(deploy_cli, "load_binding", tripwire("binding read"))
+    for name in ("deploy", "deploy_profiles", "bootstrap"):
+        monkeypatch.setattr(ops, name, tripwire(f"ops.{name}"))
+    monkeypatch.setattr(subprocess, "run", tripwire("subprocess.run"))
+    monkeypatch.setattr(subprocess, "Popen", tripwire("subprocess.Popen"))
+
+    assert deploy_main(argv) == 3
+    assert touched == []
+    assert "refused: NOT_PRODUCTION_ROOT" in capsys.readouterr().err

@@ -33,7 +33,12 @@ import sys
 from typing import Any, Optional
 
 from Gepetto.EC.profiles.contracts import ProfileSyncStatus
-from Gepetto.EC.profiles.reconcile import load_bindings_or_empty, reconcile_all
+from Gepetto.EC.profiles.reconcile import (
+    load_bindings_or_empty,
+    not_production_sync,
+    production_refusal,
+    reconcile_all,
+)
 
 EXIT_OK = 0
 EXIT_DEGRADED = 2
@@ -114,7 +119,16 @@ def cmd_reconcile(args: argparse.Namespace) -> int:
     A binding-file fault is caught here rather than left to propagate: the
     operator asked for a reconciliation and is owed a classified answer, and an
     unhandled traceback out of a boot step is indistinguishable from a crash.
+
+    The production predicate is asked FIRST: off the active production
+    release nothing is read -- no binding file, no Registry -- and the run reports
+    NOT_PRODUCTION_ROOT, exit 2, which every lane and rehearsal boot already
+    tolerates as a warning.
     """
+    if production_refusal() is not None:
+        print(_render(not_production_sync(), as_json=args.json))
+        return exit_code_for(ProfileSyncStatus.DEGRADED)
+
     from Gepetto.EC.device_agents.deploy.binding import BindingError
     from Gepetto.EC.registry.store import RegistryStore
 
@@ -129,7 +143,6 @@ def cmd_reconcile(args: argparse.Namespace) -> int:
         result = reconcile_all(
             store=store,
             bindings=bindings,
-            allow_dev_root=args.allow_dev_root,
             clients=clients,
         )
 
@@ -158,8 +171,9 @@ def build_parser() -> argparse.ArgumentParser:
     rec.add_argument(
         "--allow-dev-root", action="store_true",
         help=(
-            "Permit remote mutation even though this is not a production "
-            "release root. Fail-closed by default: a dev lane holds test rows."
+            "Accepted for compatibility and has NO effect: a device is mutated "
+            "only from the active production release, and nothing "
+            "overrides that -- not this flag, not a dry run."
         ),
     )
     rec.add_argument("--json", action="store_true", help="Machine-readable report")

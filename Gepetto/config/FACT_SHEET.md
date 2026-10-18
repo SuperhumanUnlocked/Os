@@ -1,9 +1,9 @@
 # Config Layer — Fact Sheet
 
 **Component:** Gepetto.Config
-**Fact Sheet Version:** v1.5.0
-**Describes Code Version:** BL-162 AP-1b/AP-2 (instance dir, state-root defaults, release-root gate)
-**Last Updated:** 2026-10-13
+**Fact Sheet Version:** v1.6.0
+**Describes Code Version:** `9dbfc405`
+**Last Updated:** 2026-10-17
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -60,7 +60,7 @@ runtime.json (defaults) → runtime.local.json (overrides) → ENV (highest prio
 2. `runtime.local.json` — gitignored, machine-specific overrides, read from the **instance dir**: `GEPETTO_INSTANCE_DIR` when set (absolute only), else `<BundleRoot>/config/` (dev lane). Both reads — the merge and the Spark-endpoint provisioning check — use `resolve_instance_dir()`, and the instance dir path is part of the config fingerprint.
 3. `GEPETTO_*` ENV variables — highest priority, set by the bootstrap campaign
 
-**Instance dir (BL-162 AP-1b).** A release root is sealed and carries no machine state, so the machine-local files live beside it: the production forwarder `D:\Gepetto_Prod\gepetto.cmd` sets `GEPETTO_INSTANCE_DIR=D:\Gepetto_Prod\instance`, where `runtime.local.json` and `client_topology.local.json` live (`MK/governance/topology_local.resolve_topology_path()` follows the same override; without it the topology stays beside MK governance). The variable places configuration only — it never grants production authority (that is the release manifest's, `persistence.state_root.is_production_root()`).
+**Instance dir.** A release root is sealed and carries no machine state, so the machine-local files live beside it: the production forwarder `D:\Gepetto_Prod\gepetto.cmd` sets `GEPETTO_INSTANCE_DIR=D:\Gepetto_Prod\instance` (`<ProdRoot>\instance`, derived from the forwarder's own location), where `runtime.local.json` and `client_topology.local.json` live (`MK/governance/topology_local.resolve_topology_path()` follows the same override; without it the topology stays beside MK governance). The variable places configuration only — it never grants production authority (that is the release manifest's, `persistence.state_root.is_production_root()`).
 
 Parse/object/path-assembly failures are `ConfigSourceError`; typed domain
 failures are `ConfigValidationError`; a child whose deterministic normalized
@@ -73,7 +73,7 @@ sanitized `ConfigValidationError` failures rather than silently ignored.
 
 | Key | Purpose | Default |
 |-----|---------|---------|
-| `paths.logs_dir` | Log directory (bootstrap transition logs, campaign record, panes, lock) | `var/log`; **`<data_dir>/log` when `runtime.local.json` sets `paths.data_dir` and not `paths.logs_dir`** (BL-162) |
+| `paths.logs_dir` | Log directory (bootstrap transition logs, campaign record, panes, lock) | `var/log`; **`<data_dir>/log` when `runtime.local.json` sets `paths.data_dir` and not `paths.logs_dir`** |
 | `paths.data_dir` | **Productive state root** — the one directory every live-state path derives from (see *State root* below) | `var/data` |
 | `paths.caddy_bin` | Caddy executable | `EC/caddy/runtime/caddy.exe` |
 | `paths.caddyfile` | Caddyfile path | `EC/caddy/Caddyfile` |
@@ -88,6 +88,24 @@ sanitized `ConfigValidationError` failures rather than silently ignored.
 | `ollama.endpoint` | Ollama URL | `http://127.0.0.1:11434` |
 | `ollama.health_url` | Ollama health probe | `http://127.0.0.1:11434/api/tags` |
 | `ui.open_browser` | Auto-open browser on start | `true` |
+
+**The 8xxx service ports are the production defaults.** Production runs on them:
+`D:\Gepetto_Prod\instance\runtime.local.json` sets `paths.data_dir = D:/Gepetto_State` and repeats
+access 8100 / router 8000 / caddy 8080; M2 8200 and WorkerBee 8300 come from these defaults. A dev lane
+therefore **must** override all five in `<lane root>\Gepetto\config\runtime.local.json` — a service it
+omits falls back to its production port:
+
+| Instance | access | router | m2 | workerbee | caddy |
+|---|---|---|---|---|---|
+| production | 8100 | 8000 | 8200 | 8300 | 8080 |
+| Lane 1 | 18100 | 18000 | 18200 | 18300 | 18080 |
+| Lane 2 | 28100 | 28000 | 28200 | 28300 | 28080 |
+
+A dev lane leaves `data_dir` unset (its stores stay in `<lane root>\Gepetto\var\data`); a lane left on
+the defaults collides with production's listeners. Separate ports are not isolation — they do not keep
+lane code away from the productive instance or the Spark. The `var/data` default of `paths.data_dir` is
+a dev lane's own state root; production's is `D:\Gepetto_State`, marked productive by
+`gepetto-productive-state-root.json`.
 
 ### ENV Overrides
 
@@ -112,11 +130,10 @@ sanitized `ConfigValidationError` failures rather than silently ignored.
 
 ## State root — what `paths.data_dir` decides
 
-`paths.data_dir` is not one directory among five. Since BL-050 AP-3 it is the
-**productive state root**: the single value `Gepetto/persistence/state_root.py`
-derives every live-state location from, replacing two independent
-`__file__`-relative derivations that pinned live operator state inside the
-source tree.
+`paths.data_dir` is not one directory among five. It is the **productive state
+root**: the single value `Gepetto/persistence/state_root.py` derives every
+live-state location from, so no live operator state is derived from the code's
+own (`__file__`-relative) location inside the source tree.
 
 | Derived by | Path |
 |---|---|
@@ -140,21 +157,40 @@ code-relative location the module exists to remove.
 
 ### The production gate is the release root, not the state root
 
-Where the state lives no longer decides whether a host may mutate a device.
-Since BL-162 AP-2 that answer is `persistence.state_root.is_production_root()`:
-a valid, non-rehearsal `release.json` beside the **executing code**, no `.git`
-entry at or above that root, and `paths.data_dir` outside it. Filesystem only —
-no git subprocess, no environment variable, no config key takes part; every
-uncertainty answers "not production". Remote-mutating operations refuse
-otherwise with `NOT_PRODUCTION_ROOT` (a degrading leg class, exit 2;
-`--allow-dev-root` bypasses it deliberately at the caller).
+Where the state lives does not decide whether a host may mutate a device.
+That answer is `persistence.state_root.is_production_root()`: a valid,
+non-rehearsal `release.json` beside the **executing code**, no `.git` entry at
+or above that root, that root the release its ProdRoot's `current` junction
+names (`<root>\..\..\current` resolves to it), and the resolved state root
+(`paths.data_dir`) outside it. Filesystem only — no git subprocess, no
+environment variable, no config key takes part (config only supplies the state
+root); every uncertainty answers "not production". Remote-mutating operations
+refuse otherwise with `NOT_PRODUCTION_ROOT`; the exit code is the entry's own
+(`EC/profiles` reconcile: DEGRADED, exit 2; `EC/device_agents`
+`deploy`/`deploy-profiles`/`bootstrap`: precondition, exit 3; persistence CLI
+on a marked root: exit 1). Nothing bypasses it (`--allow-dev-root` is accepted
+and has **no effect**). Where the check sits differs by entry:
+
+- **Public device-mutating entries** — `EC/profiles` `reconcile` (CLI),
+  `reconcile_client_bundle` (the Router's profile route) and the Registry
+  write hook, `EC/device_agents` `deploy`/`deploy-profiles`/`bootstrap` — ask
+  it **first**, before any binding or Registry read.
+- **The internal backstop** for a caller that enters `EC/profiles`
+  `reconcile_all()` directly is not first: `reconcile_all()` reads the client
+  universe (`store.list_instances()`), and each client leg reads its rows and
+  generates its release into a temporary directory before the per-client check
+  refuses `NOT_PRODUCTION_ROOT` — ahead of any deploy call, so there is no
+  remote mutation. (Its separate Registry-authority gate,
+  `NOT_STATE_ROOT_REGISTRY`, refuses after the universe read and before any
+  generation; `EC/profiles` FACT_SHEET.)
 
 | Running from | `paths.data_dir` | `is_production_root()` | Remote mutation |
 |---|---|---|---|
-| a dev checkout or worktree (any `.git` at or above) | anything | `False` | refused (`--allow-dev-root` overrides, explicitly) |
+| a dev checkout or worktree (any `.git` at or above) | anything | `False` | refused (no override) |
 | a rehearsal release (`"rehearsal": true`) | anything | `False` | refused |
 | a sealed release `D:\Gepetto_Prod\releases\<tag>` | inside the release | `False` | refused |
-| **a sealed release** | **absolute outside it**, e.g. `D:/Gepetto_State` | **`True`** | permitted |
+| a sealed release `current` does not name (materialized, switched away from) | anything | `False` | refused |
+| **the sealed release `current` names** | **absolute outside it**, e.g. `D:/Gepetto_State` | **`True`** | permitted |
 
 Set it in `runtime.local.json` (gitignored; productive: `D:\Gepetto_Prod\instance\runtime.local.json`) — never in `runtime.json`, which is
 committed and shared by every machine. `runtime.local.template.json` carries the
@@ -181,7 +217,7 @@ the binding, generate, deploy): `Gepetto/EC/registry/FACT_SHEET.md`.
 **Requires:** Python stdlib + existing `pydantic` runtime dependency.
 **Used By:**
 - `Gepetto/EC/bootstrap/` (L3 ENV export to child services)
-- `Gepetto/smoke_test.ps1` (ENV export for smoke runs)
+- `Gepetto/smoke_test.ps1` (reads the resolved config as JSON via `load_config().as_context()`)
 - `Gepetto/EC/router/config/runtimes_loader.py` (Spark endpoint resolution)
 - `yaml_strict.strict_safe_load` is the governance-data YAML reader for five
   domains: `EC/device_agents/deploy` (deployment binding, target-type
@@ -201,11 +237,13 @@ independent child hydration must agree with that fingerprint before use.
 ## Gotchas
 
 - **`runtime.local.json` gitignored** — must be created per machine from `runtime.local.template.json` (productive: in `D:\Gepetto_Prod\instance\`, never inside a release).
-- **`paths.data_dir` places state; it does not grant production** — a productive host points it at an absolute path outside the release root (`D:/Gepetto_State`), but the device gate is the release manifest beside the code (`is_production_root()`). A dev lane with an external `data_dir` is still not production.
+- **`paths.data_dir` places state; it does not grant production** — a productive host points it at an absolute path outside the release root (`D:/Gepetto_State`), but the device gate is the release manifest beside the code **and** `<release>\..\..\current` resolving to that same release (`is_production_root()` — a materialized but inactive release is not production). A dev lane with an external `data_dir` is still not production. Pointed at a marked productive state root (instance config or `GEPETTO_INSTANCE_DIR`), non-production code is refused by the Registry store and the persistence CLI (`NOT_PRODUCTION_ROOT`) and by the Assessment CLI's source-origin check; the governance and access adapters carry no such guard yet (open: BL-170) — never run dev code with the production instance dir.
 - **`logs_dir` follows `data_dir`** — an instance that sets `data_dir` and not `logs_dir` logs to `<data_dir>/log`. When config itself cannot load, the bootstrap writes its crash log and lock under `%LOCALAPPDATA%\Gepetto\log` (never into the checkout or a sealed release).
 - **Safe default `127.0.0.1`** — without Spark connectivity, services run in degraded mode.
 - **ENV wins** — the bootstrap campaign exports ENV from config; ENV overrides everything.
-- **`GEPETTO_UI_ROOT` must be absolute** — relative path raises `ValueError` at load time.
+- **Every direct ENV read in production code is registered** — `os.getenv`, `os.environ.get`, `os.environ[...]` and a bare `os.environ` outside `loader.py` each need a `(file, key)` row in `env_registry.DIRECT_ENV_REGISTRY` with its reason. A whole-environment copy is key `"*"`: `EC/bootstrap/spawn.py` (the child service environment) and `Epoptis/dependency_reporting/probes.py` (the observed-environment child envelope, the parent environment minus the removed Python/uv variables), both `PROCESS_BOUNDARY`. `test_env_architecture.py::test_every_direct_production_env_read_is_registered` refuses an unregistered read. Its Family `config.direct_env_registration` (E3 catalog) selects it on every `.py` change, not only on changes under `Gepetto/config/`.
+- **`GEPETTO_UI_ROOT` and `GEPETTO_INSTANCE_DIR` must be absolute** — a relative value raises `ConfigSourceError` ("override must be an absolute path") at load time.
+- **Router and Caddy bind loopback only** — `services.router.host` and `services.caddy.host` must be exactly `127.0.0.1` (the Router control surface is unauthenticated); any other value, from `runtime.local.json` or `GEPETTO_ROUTER_HOST`/`GEPETTO_CADDY_HOST`, is a `ConfigValidationError`. Access, M2 and WorkerBee hosts are not restricted by config.
 - **Neutral projection** — admitted consumers use `RuntimeTargetConfig.project()` with semantic target, capability, and `mainhost` network context. Agent uses the supplier endpoint directly; Ollama and Registry Heavy retain their authoritative scheme/port/path while only the routable address is projected.
 - **Retired facts** — `spark.host`, `spark.agent_port`, `spark.timeout_ms`, and `GEPETTO_SPARK_HOST` are rejected/absent rather than reinterpreted or defaulted. `test_connectivity.py` guards both the production surface and tracked test artifacts (fixtures/mocks/examples), which is the reintroduction path a production-only scan misses.
 - **No `{}` domains** — an absent top-level domain is a named failure. Path normalization does not default `paths` to an empty section.

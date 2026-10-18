@@ -48,7 +48,7 @@ from .consumers import ConsumerFacts
 from .declarations import PEP440, observe_declarations
 from .manifest import Manifest
 from .probes import probe, resolve_tokens
-from .worlds import UV_WORLD_CLASS, WorldState
+from .worlds import UV_WORLD_CLASS, EnvironmentOrigin, WorldState, classify_origin
 
 EQUAL, BEHIND, AHEAD, INCOMPARABLE, UNKNOWN = "equal", "behind", "ahead", "incomparable", "unknown"
 
@@ -308,14 +308,24 @@ def observe_row(
     declarations: list[dict[str, Any]] | None = None
     if row["class"] == UV_WORLD_CLASS and resolved_location:
         if world_observer is not None:
-            world_state = world_observer.observe(row.get("world_id") or row["id"], Path(resolved_location))
-            contradiction = world_state.interpreter_conformity.evidence.get("contradiction")
+            observed: WorldState = world_observer.observe(row.get("world_id") or row["id"], Path(resolved_location))
+            world_state = observed
+            contradiction = observed.interpreter_conformity.evidence.get("contradiction")
             if contradiction:
                 conflicts.append(f"interpreter corroboration: {contradiction}")
         # The upstream axis for this world's direct declarations. It hangs off
         # the adapter layer alone — no uv call, no world observer — so the
         # AP-4c non-interference guard is untouched by it and an offline suite
         # that stubs the adapters gets an offline answer here for free.
+        # It expects what the environment axis expects: the
+        # observer's evidenced origin, or the same classification taken here
+        # when no observer classified one (the null observer, an absent root).
+        recorded = world_state.environment_origin if world_state else None
+        origin = (
+            EnvironmentOrigin.from_dict(recorded)
+            if recorded
+            else classify_origin(repo_root, Path(resolved_location))
+        )
         declarations = [
             observation.to_dict()
             for observation in observe_declarations(
@@ -324,6 +334,7 @@ def observe_row(
                 package_caps if package_caps is not None else manifest.comparison_caps(PEP440),
                 compare_upstream,
                 declaration_source=f"{row['install_location']}/pyproject.toml",
+                origin=origin,
             )
         ]
 

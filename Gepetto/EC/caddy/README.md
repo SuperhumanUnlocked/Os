@@ -28,6 +28,13 @@ All variables **must** be set before starting Caddy. The Bootstrap campaign (`Ge
 
 **Rule:** `GEPETTO_UI_ROOT` must be an absolute path. Caddy does not resolve relative paths.
 
+**Ports per instance.** The examples are the defaults of `config/runtime.json`, which production
+uses: Caddy 8080, Access 8100, Router 8000, M2 8200 (WorkerBee 8300, not behind Caddy) — set in
+`D:\Gepetto_Prod\instance\runtime.local.json`. Dev lanes override all five in
+`<lane root>\Gepetto\config\runtime.local.json`: Lane 1 18080/18100/18000/18200/18300, Lane 2
+28080/28100/28000/28200/28300. The campaign exports the executing instance's values; nothing in the
+Caddyfile names a port. Lane ports separate MainHost listeners only, never the shared Spark device.
+
 ---
 
 ## Version Information
@@ -64,8 +71,16 @@ winget list    --id CaddyServer.Caddy --exact
 ```
 
 `Gepetto/setup.ps1` runs the same install when the binary is missing, pinned to the
-same version. Bumping the version means changing `$CaddyPinnedVersion` in `setup.ps1`,
+same version — **in a dev checkout**. Bumping the version means changing `$CaddyPinnedVersion` in `setup.ps1`,
 this section, and the Epoptis `caddy` row together.
+
+**A release carries its own Caddy.** `tools/release/materialize.ps1` (step 6) places the binary
+pinned by `tools/release/caddy.lock` (`version`, `zip_sha256`, `exe_sha256`; download cached under
+`D:\Gepetto_Prod\tools\cache\`) at `releases\<tag>\Gepetto\EC\caddy\runtime\caddy.exe`, verified, and
+records it in `release.json` `caddy {version, sha256}` (v1.0.0: 2.11.4, `5cb9ab71…`). Production
+runs that copy from the sealed release (`D:\Gepetto_State\log\bootstrap\panes\pane-caddy.ps1`:
+`releases\v1.0.0\Gepetto\EC\caddy\runtime\caddy.exe run --config releases\v1.0.0\Gepetto\EC\caddy\Caddyfile`);
+neither `setup.ps1` nor winget ever touches a release.
 
 ### SHA256
 
@@ -116,7 +131,8 @@ certutil -hashfile runtime\caddy.exe SHA256
 Caddy is started, stopped and supervised as part of the MainHost lifecycle — never on its own:
 
 ```powershell
-<repo>\Gepetto\bin\gepetto.cmd start      # also: status | stop | restart
+D:\Gepetto_Prod\gepetto.cmd start           # production (forwarder -> current\Gepetto\bin\gepetto.cmd); also: status | stop | restart
+<lane root>\Gepetto\bin\gepetto.cmd start   # a dev lane, on its own ports
 ```
 
 `gepetto.cmd` forwards to `python -m Gepetto.EC.bootstrap`. The Bootstrap campaign loads the typed runtime configuration (`runtime.json` → `runtime.local.json` → registered `GEPETTO_*` ENV), exports exactly the `facts._CADDY_ENV` set from it, and spawns `paths.caddy_bin` with `paths.caddyfile`. Only this path carries the lifecycle guarantees (single owner, port checks, health probes, clean stop).
@@ -127,7 +143,7 @@ Caddy is started, stopped and supervised as part of the MainHost lifecycle — n
 
 ### Unmanaged debug run (not a start path)
 
-For debugging the Caddyfile only. A hand-started Caddy is **outside the managed lifecycle guarantee**: Bootstrap does not own, observe or stop it, and it collides with a managed start on the same port. The ENV below is set by hand and is therefore **not** validated by the typed config — keep every host at `127.0.0.1`.
+For debugging the Caddyfile only, in a dev lane — never against production's ports. A hand-started Caddy is **outside the managed lifecycle guarantee**: Bootstrap does not own, observe or stop it, and it collides with a managed start on the same port. The ENV below is set by hand and is therefore **not** validated by the typed config — keep every host at `127.0.0.1`.
 
 ```powershell
 $env:GEPETTO_CADDY_HOST="127.0.0.1"
@@ -180,6 +196,7 @@ Common causes: missing ENV variable (Caddy error message names the variable), or
 Backend service is not running or listening on a different port. Verify:
 
 ```powershell
+# production ports shown; Lane 1 18100/18000, Lane 2 28100/28000
 curl http://127.0.0.1:8100/health   # Access Service
 curl http://127.0.0.1:8000/api/health   # Router vNext
 ```

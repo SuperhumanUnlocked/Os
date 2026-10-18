@@ -157,6 +157,27 @@ class TestOutcomes:
         # The per-client line carries the exact operator action.
         assert "vllm-gptoss120b: port" in joined
 
+    def test_a_lane_boot_tolerates_the_d1_refusal_end_to_end(self, tmp_path):
+        """BL-168 AC2 / MUST 2: the campaign's real reconcile seam -- a real
+        `python -m Gepetto.EC.profiles reconcile --all --json` process from this
+        dev checkout -- is refused by D1 before it reads anything, exits 2, and
+        the boot carries on to its spawns with the refusal as a warning: the
+        outcome a lane or rehearsal boot had before the gate moved first."""
+        import sys
+
+        code, lines = default_profile_reconcile(sys.executable, timeout=120)()
+        assert code == 2, lines
+        assert "NOT_PRODUCTION_ROOT" in "\n".join(lines)
+
+        runtime, spawner = _ordered_runtime(
+            tmp_path, [], reconcile_code=code, reconcile_lines=lines,
+        )
+        report = apply(start_plan(), runtime)
+
+        assert report.verdict is not CampaignVerdict.FAILED
+        assert spawner.identities, "the D1 refusal must not stop the spawns"
+        assert "NOT_PRODUCTION_ROOT" in "\n".join(report.warnings)
+
     @pytest.mark.parametrize("code", [3, -1])
     def test_a_refusal_or_an_unrunnable_step_fails_the_campaign(self, tmp_path, code):
         """3 is "the desired state cannot be produced"; -1 is "the step could

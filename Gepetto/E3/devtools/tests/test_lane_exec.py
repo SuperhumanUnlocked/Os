@@ -23,8 +23,10 @@ from Gepetto.E3.quality import (
 )
 from Gepetto.E3.quality.planner import ConsumerMap
 
-#: BL-147 AP-4 WO-4-C: the Family every `.py` change selects (see `make_plan`).
+#: The Families every `.py` change selects (see `make_plan`): the consumer-map
+#: parity (BL-147 AP-4 WO-4-C) and the ENV-registration scan (BL-168 F168-21).
 CONSUMER_MAP_PARITY = "dev.consumer_map_parity"
+DIRECT_ENV_REGISTRATION = "config.direct_env_registration"
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _TOOL = _REPO_ROOT / "tools" / "lane-exec.ps1"
@@ -155,19 +157,24 @@ def _git(root, *args):
 def make_plan(lane, tmp_path, *, serialized=False):
     """Create a real bounded T1 plan for a disposable dirty repository."""
     # BL-147 AP-4 WO-4-C (PL R3). Every `.py` change also selects the
-    # consumer-map parity Family, whose oracles the mirror does not carry; a
-    # passing stub stands at each of its selectors, as `drill_harness` plants one
-    # for Full pytest. The mirror carries no consumer map either, so the plan is
-    # made the way the mirrored planner itself would make it: with the map
-    # unavailable.
-    parity = representative_catalog(ExecutionContext(
+    # consumer-map parity Family, and since BL-168 F168-21 the ENV-registration
+    # scan; the mirror carries neither's oracles. A passing stub stands at each
+    # of their selectors, as `drill_harness` plants one for Full pytest -- named
+    # after the node a node selector names, so the selector still collects. The
+    # mirror carries no consumer map either, so the plan is made the way the
+    # mirrored planner itself would make it: with the map unavailable.
+    stub_catalog = representative_catalog(ExecutionContext(
         lane_id="1", worktree_identity="wt", privilege=PrivilegeLevel.STANDARD,
         interpreter_identity="py", execution_owner="EX1", serialized=False,
-    )).family(CONSUMER_MAP_PARITY)
-    for member in parity.members:
-        stub = lane / member.id.partition(":")[2]
-        stub.parent.mkdir(parents=True, exist_ok=True)
-        stub.write_text("def test_parity_stub():\n    pass\n", encoding="utf-8")
+    ))
+    for family_id in (CONSUMER_MAP_PARITY, DIRECT_ENV_REGISTRATION):
+        for member in stub_catalog.family(family_id).members:
+            path, _, node = member.id.partition(":")[2].partition("::")
+            stub = lane / path
+            stub.parent.mkdir(parents=True, exist_ok=True)
+            stub.write_text(
+                f"def {node or 'test_parity_stub'}():\n    pass\n", encoding="utf-8"
+            )
     (lane / ".gitignore").write_text(
         "__pycache__/\n*.pyc\n.pytest_cache/\n", encoding="utf-8"
     )

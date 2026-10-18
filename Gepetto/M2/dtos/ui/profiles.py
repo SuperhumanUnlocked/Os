@@ -20,8 +20,9 @@ class UnifiedProfileDTO(BaseModel):
     `["chat", "worker"]` if worker-capable, `["chat"]` otherwise.
     Ollama profiles are always `["chat"]` (never a worker target).
 
-    `worker_ready` is the runtime gate for chat enablement: True only
-    when the underlying instance is worker-capable AND S5 is reachable.
+    `worker_ready` reports worker-path readiness, not chat enablement:
+    True only when the underlying instance is worker-capable AND S5 is
+    reachable; chat on a non-worker model never depends on it.
     Ollama profiles are always `worker_ready=False` (never a worker
     target). Field surface is stable for UI consumers; structural
     changes go via DTO version bump.

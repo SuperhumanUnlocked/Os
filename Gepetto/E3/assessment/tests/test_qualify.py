@@ -364,3 +364,36 @@ def test_a_refused_disposition_warns_and_keeps_the_exit_code(tmp_path, store, ca
     monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
     assert qualify(tmp_path, store) == cli.EXIT_OK
     assert _disposition(store) == {} and "disposition not set" in capsys.readouterr().err
+
+
+# --- BL-168 WO-4-B: an unready oracle refuses the run; nothing else asks -----------------
+
+def _oracle_unreachable(monkeypatch):
+    """The oracle refuses readiness: any command that asked would fail."""
+    def refuse(runtime):
+        raise runner.OracleNotReady(((runner.OracleCheck.SANDBOX_IMAGE_MISSING, "no image"),))
+
+    monkeypatch.setattr(runner, "check_oracle_readiness", refuse)
+
+
+def test_qualify_with_an_unready_oracle_fails_before_any_artifact(tmp_path, store, calls, monkeypatch, capsys):
+    _oracle_unreachable(monkeypatch)
+    assert qualify(tmp_path, store) == cli.EXIT_RUN_FAILED
+    assert "run failed: OracleNotReady: ORACLE_NOT_READY: SANDBOX_IMAGE_MISSING: no image" in capsys.readouterr().err
+    assert len(calls) == 1 and not (tmp_path / "scope").exists()
+    with sqlite3.connect(store) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM qualification_runs").fetchone()[0] == 0
+
+
+def test_an_unready_oracle_never_blocks_the_other_commands(tmp_path, store, calls, monkeypatch, capsys):
+    assert qualify(tmp_path, store) == cli.EXIT_OK
+    capsys.readouterr()
+    run_id = (tmp_path / "scope" / ".method-v2-run").read_text(encoding="utf-8")
+    _oracle_unreachable(monkeypatch)
+    for argv in (["status"], ["migrate"], ["publish", "--scope", str(tmp_path / "scope")],
+                 ["ledger", "--run", run_id], ["ledger", "--subject", subject().subject_identity]):
+        assert cli.main(["--db", str(store), *argv]) == cli.EXIT_OK, argv
+    # A CALIBRATION block without an oracle-judged item runs and publishes.
+    assert qualify(tmp_path, store, "--runner-mode", "CALIBRATION", "--stages", "reasoning",
+                   scope="block") == cli.EXIT_OK
+    assert (tmp_path / "block").is_dir()

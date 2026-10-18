@@ -416,13 +416,14 @@ class TestThroughTheReconciler:
         store.add_instance(_row("vllm-a", client_id="internal_2", port=None,
                                 endpoint=None, health_url=None))
         deploy = _FakeDeploy()
+        asked: list[bool] = []
         leg = reconcile_client(
             "internal_2", store=store,
             bindings={"internal_2": _Binding("internal_2")},
-            allow_dev_root=True, deploy=deploy, is_production=lambda: False,
+            deploy=deploy, is_production=lambda: asked.append(True) or True,
         )
         assert leg.status is ClientSyncStatus.PROVISIONING_REQUIRED
-        assert deploy.calls == []
+        assert asked == [] and deploy.calls == []
 
 
 class TestExitClass:

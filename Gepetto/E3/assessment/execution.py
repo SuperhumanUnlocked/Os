@@ -7,6 +7,7 @@ import multiprocessing
 import os
 import signal
 import subprocess
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -36,6 +37,46 @@ class AssessmentExecutionError(RuntimeError):
         self.failure_origin = failure_origin
         self.timeout = timeout
         self.error_type = error_type or type(self).__name__
+
+
+class UnboundWorkerError(RuntimeError):
+    """The spawned worker would run other package code than its parent.
+
+    Never a row outcome: the runner re-raises it, so a run whose worker is not
+    bound to the parent's proven code stops before anything is published.
+    """
+
+
+#: The root the parent's package code runs from; its worker must run the same code.
+_SOURCE_ROOT = Path(__file__).resolve().parents[3]
+_PACKAGE = __name__.split(".")[0]
+
+
+def _unbound_modules(root: Path) -> list[str]:
+    """Loaded package modules, or package path entries, outside `root`.
+
+    The worker's side of the parent's source-origin check (the productive
+    entry proves the parent before its first write): the same rule, kept local
+    because this module may not import that one.
+    """
+    root = root.resolve()
+    unbound = []
+    for name, module in sorted(sys.modules.items()):
+        if module is None or (name != _PACKAGE and not name.startswith(_PACKAGE + ".")):
+            continue
+        origin = getattr(module, "__file__", None)
+        locations = ([origin] if origin else []) + [str(entry) for entry in (getattr(module, "__path__", None) or ())]
+        outside = []
+        for location in locations:
+            try:
+                inside = Path(os.path.abspath(location)).resolve().is_relative_to(root)
+            except (OSError, RuntimeError):
+                inside = False
+            if not inside:
+                outside.append(location)
+        if not locations or outside:
+            unbound.append(f"{name}: {outside[0] if outside else 'no file location'}")
+    return unbound
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,6 +189,12 @@ def _method_worker(connection, payload):
     if os.name != "nt":
         os.setsid()
     try:
+        # The spawn child inherits the parent's import path and cwd;
+        # this proves it resolved the same code before any engine runs.
+        root = payload.get("source_root")
+        unbound = [] if root is None else _unbound_modules(Path(root))
+        if unbound:
+            raise UnboundWorkerError(f"UNBOUND_CHILD: worker modules outside {root}: {unbound[:5]}")
         from .inspect_adapter import InspectExecutionEngine
         task = AssessmentTask.from_dict(payload["task"])
         subject = AssessmentSubject.from_dict(payload["subject"])
@@ -237,7 +284,7 @@ class MethodExecutionEngine:
         reader, writer = context.Pipe(duplex=False)
         payload = {"subject": subject.to_dict(), "task": task.to_dict(),
                    "target": asdict(target), "evidence_dir": str(evidence_dir),
-                   "expires_at": deadline.expires_at}
+                   "expires_at": deadline.expires_at, "source_root": str(_SOURCE_ROOT)}
         if self.oracle_runtime is not None:
             payload["oracle_runtime"] = self.oracle_runtime.to_dict()
         if request_overrides:
@@ -256,6 +303,8 @@ class MethodExecutionEngine:
             except EOFError as error:
                 raise AssessmentExecutionError("execution worker exited without evidence") from error
             deadline.remaining_seconds()
+            if message.get("error") == UnboundWorkerError.__name__:
+                raise UnboundWorkerError(message.get("message"))
             if "error" in message:
                 origin = message.get("failure_origin")
                 raise AssessmentExecutionError(

@@ -30,6 +30,7 @@ from Gepetto.E3.assessment.contracts import AssessmentResult, AssessmentSubject
 from Gepetto.E3.assessment.execution import (
     AssessmentExecutionError,
     AssessmentExecutionTarget,
+    UnboundWorkerError,
 )
 from Gepetto.E3.assessment.inventory import ContextScaleSpec
 from Gepetto.E3.assessment.records import ContractError
@@ -577,3 +578,14 @@ def test_each_band_gets_its_own_evidence_directory(tmp_path):
     sweep(tmp_path, ladder(("b0", 0), ("b1", 5)))
     root = (tmp_path / "sweep").resolve()
     assert sorted(item.name for item in root.iterdir()) == ["b0", "b1"]
+
+
+def test_an_unbound_worker_ends_the_sweep_instead_of_becoming_a_band(tmp_path):
+    """BL-168 AP-4: a worker not bound to the parent's code is no band result."""
+    class Unbound(SweepEngine):
+        def execute(self, **kwargs):
+            raise UnboundWorkerError("UNBOUND_CHILD: test")
+
+    with pytest.raises(UnboundWorkerError):
+        run_context_sweep(subject=subject(), bands=ladder(("b0", 0), ("b1", 5)), endpoint=ENDPOINT,
+                          evidence_root=tmp_path / "sweep", engine=Unbound({}))

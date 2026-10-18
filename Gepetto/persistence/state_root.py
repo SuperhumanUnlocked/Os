@@ -25,6 +25,7 @@ between a database and the backups beside it.
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass
 from datetime import datetime
@@ -49,10 +50,11 @@ _SNAPSHOTS_DIR_NAME = "snapshots"
 _BINDING_FILE_NAME = "deployment_targets.yaml"
 
 # Memoized resolution, keyed by the bundle_root argument. A process resolves
-# the config once: ``RegistryStore()`` is constructed at 11 sites and re-reading
-# runtime.json per construction would make config I/O a per-store cost. ``None``
-# (the ordinary case: resolve BundleRoot by marker) is its own key, so an
-# explicit bundle_root in a test never returns the ambient answer or poisons it.
+# the config once: ``RegistryStore()`` is constructed at many production sites,
+# and re-reading runtime.json per construction would make config I/O a
+# per-store cost. ``None`` (the ordinary case: resolve BundleRoot by marker) is
+# its own key, so an explicit bundle_root in a test never returns the ambient
+# answer or poisons it.
 _CACHE: dict[Optional[str], Path] = {}
 
 
@@ -322,16 +324,41 @@ def _inside_vcs_tree(root: Path) -> bool:
     return any((p / ".git").exists() for p in (root, *root.parents))
 
 
+# Active-release rule (D1): a ProdRoot runs the release its ``current``
+# junction names. The materialized layout is ``<ProdRoot>\releases\<id>``, so
+# the pointer of a release root sits two levels above it, beside ``releases``.
+_CURRENT_LINK_NAME = "current"
+
+
+def _is_active_release(root: Path) -> bool:
+    """True iff ``<root>/../../current`` resolves to ``root`` (already resolved).
+
+    Fail-closed: a missing ``current``, one whose target is gone, a reparse
+    loop, or a pointer at any other directory is not the active release.
+    Filesystem only -- no environment, config or caller says otherwise.
+    """
+    try:
+        current = (root.parent.parent / _CURRENT_LINK_NAME).resolve(strict=True)
+    except (OSError, RuntimeError):
+        return False
+    return current == root
+
+
 def production_identity(
     *, root: Optional[Path] = None, bundle_root: Optional[Path] = None
 ) -> Optional[ReleaseIdentity]:
     """The release identity iff this is a production root, else ``None``.
 
-    Production means all four: a valid release manifest beside the executing
-    code that is not a rehearsal, no ``.git`` entry at or above that root, and
-    a state root that lies outside it. Fail-closed: a damaged manifest or an unresolvable state root
-    answers ``None`` (not production, therefore refuse) -- the boot is where a
-    damaged manifest stops the host (R-3), not a device-mutating call.
+    Production means all five: a valid release manifest beside the executing
+    code that is not a rehearsal, no ``.git`` entry at or above that root, the
+    root is the active release of its ProdRoot (``<root>/../../current``
+    resolves to it, D1), and a state root that lies outside it. An inactive
+    release -- materialized, switched away from, or reached by its
+    ``releases/<id>`` path while ``current`` names another -- is not
+    production. Fail-closed: a damaged manifest, a missing or broken
+    ``current`` or an unresolvable state root answers ``None`` (not
+    production, therefore refuse) -- the boot is where a damaged manifest
+    stops the host (R-3), not a device-mutating call.
 
     No environment variable takes part: the root is the code's own location
     (``root`` is a test seam), and ``bundle_root`` only selects the config the
@@ -342,6 +369,8 @@ def production_identity(
     except ReleaseManifestError:
         return None
     if ident is None or ident.rehearsal or _inside_vcs_tree(ident.root):
+        return None
+    if not _is_active_release(ident.root):
         return None
     try:
         state = resolve_state_root(bundle_root=bundle_root).resolve()
@@ -358,8 +387,8 @@ def is_production_root(
     """The production predicate remote-mutating operations gate on.
 
     See ``production_identity``. The only grant of production authority:
-    no ENV, no git, no override reaches it (``--allow-dev-root`` bypasses the
-    gate at the caller; it never makes this answer True).
+    no ENV, no git, no override reaches it, and no caller bypasses it
+    (``--allow-dev-root`` is accepted and has no effect).
     """
     return production_identity(root=root, bundle_root=bundle_root) is not None
 
@@ -379,4 +408,86 @@ def dev_checkout_refusal(*, root: Optional[Path] = None) -> Optional[str]:
         return f"{base} carries {_RELEASE_MANIFEST_NAME} (a release root, not a checkout)"
     if not _inside_vcs_tree(base):
         return f"{base} has no .git at or above it (not a development checkout)"
+    return None
+
+
+# ==========================================================================
+# Productive-state-root marker
+# ==========================================================================
+
+# A file the operator places at the root of a productive state root (e.g.
+# ``D:\Gepetto_State\gepetto-productive-state-root.json``). It classifies the
+# directory tree below it as productive state and grants nothing: release
+# authority stays with ``production_identity``. Nothing in the code creates it.
+PRODUCTIVE_MARKER_NAME = "gepetto-productive-state-root.json"
+# The whole valid content, as a closed object:
+#   {"kind": "gepetto.productive-state-root", "schema_version": 1}
+_MARKER_KIND = "gepetto.productive-state-root"
+_MARKER_SCHEMA_VERSION = 1
+
+
+@dataclass(frozen=True)
+class ProductiveMarker:
+    """A productive-state-root marker found above a path.
+
+    Its presence is the verdict: ``valid`` and ``detail`` only describe the
+    file, because an unreadable or malformed marker still marks its root as
+    productive (fail closed).
+    """
+
+    path: Path
+    valid: bool
+    detail: str
+
+
+def _marker_problem(marker: Path) -> Optional[str]:
+    """Why ``marker`` is not a valid marker, or ``None`` when it is."""
+    try:
+        data = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as error:
+        return f"unreadable ({error})"
+    if not isinstance(data, dict) or set(data) != {"kind", "schema_version"}:
+        return "not an object with exactly the keys kind, schema_version"
+    if data["kind"] != _MARKER_KIND:
+        return f"kind {data['kind']!r}, expected {_MARKER_KIND!r}"
+    version = data["schema_version"]
+    if type(version) is not int or version != _MARKER_SCHEMA_VERSION:
+        return f"schema_version {version!r}, expected {_MARKER_SCHEMA_VERSION}"
+    return None
+
+
+def productive_marker(path: str | Path) -> Optional[ProductiveMarker]:
+    """The productive-state-root marker on the ancestor path of ``path``.
+
+    ``path`` is a store file or directory (it need not exist). The walk covers
+    the ancestors of its canonical, junction-resolved spelling and of its
+    absolute spelling, so neither an instance configuration, an explicit path
+    nor a junction alias reaches a marked root unseen. ``None`` means no marker
+    was found -- a classification, never proof that a root is not productive.
+
+    Fail closed: a path that cannot be resolved, or an ancestor whose marker
+    entry cannot be inspected, answers an invalid marker. Not cached -- a
+    marker placed while a process runs counts from the next call on.
+    """
+    given = Path(os.path.abspath(path))
+    try:
+        canonical = given.resolve()
+    except (OSError, RuntimeError) as error:
+        return ProductiveMarker(given, False, f"path not resolvable ({error})")
+    seen: set[str] = set()
+    for spelling in (canonical, given):
+        for directory in spelling.parents:
+            key = os.path.normcase(str(directory))
+            if key in seen:
+                continue
+            seen.add(key)
+            marker = directory / PRODUCTIVE_MARKER_NAME
+            try:
+                os.lstat(marker)
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            except OSError as error:
+                return ProductiveMarker(marker, False, f"not inspectable ({error})")
+            problem = _marker_problem(marker)
+            return ProductiveMarker(marker, problem is None, problem or "valid")
     return None

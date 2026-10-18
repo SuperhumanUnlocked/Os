@@ -30,7 +30,7 @@ import pytest
 
 try:
     import psutil
-except ImportError:  # harness stays importable if the dev group ever drops psutil
+except ImportError:  # harness stays importable if the project ever drops its psutil dependency
     psutil = None
 
 DEFAULT_BRANCH = "master"
