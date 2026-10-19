@@ -983,9 +983,16 @@ function Assert-CutoverPreconditions([string]$ProdRootFull, [string]$Id) {
 }
 
 function Write-StartHint([string]$ProdRootFull) {
+    <# Both ways, never a bare `start`: a v1.0.x start executes a planned
+       snapshot/seed restore unattended, and only `start --release` refuses
+       one. Which kind `current` is stays the operator's reading. #>
     $forwarder = Join-Path $ProdRootFull 'gepetto.cmd'
     $entry = if (Test-Path -LiteralPath $forwarder -PathType Leaf) { $forwarder } else {
         Join-Path $ProdRootFull 'current\Gepetto\bin\gepetto.cmd'
     }
-    Write-Host "next (services are NOT started by this tool): `"$entry`" start"
+    Write-Host 'next (services are NOT started by this tool), from a directory outside every worktree:'
+    Write-Host "  a release that ships start --release:  `"$entry`" start --release"
+    Write-Host '  a v1.0.x release (no --release):       first & $GP -m Gepetto.persistence preflight --dry-run (that release''s operator shell);'
+    Write-Host "                                         a planned restore -> attended & `$GP -m Gepetto.persistence recover --db <db>; then `"$entry`" start"
+    Write-Host '  Runbook: Golden Path: Release switch (step 5); Golden Path: Bridge release (back-out)'
 }

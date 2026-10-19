@@ -593,6 +593,21 @@ def _release(prod: Prod, tag: str, source: Path, tmp_path: Path, answers: str = 
     return result, temp
 
 
+def _assert_guarded_start_hint(out: str, entry: Path) -> None:
+    """The hint after a cut-over names both safe starts -- `start --release`,
+    and for a v1.0.x release `preflight --dry-run` first -- and no line
+    advises a bare `start` on its own: a v1.0.x start restores unattended."""
+    lines = out.splitlines()
+    first = lines.index("next (services are NOT started by this tool), from a directory outside every worktree:")
+    hint = lines[first:first + 5]
+    assert f'"{entry}" start --release' in hint[1]
+    assert "first & $GP -m Gepetto.persistence preflight --dry-run" in hint[2]
+    assert f'recover --db <db>; then "{entry}" start' in hint[3] and hint[3].endswith(f'then "{entry}" start')
+    assert "Golden Path: Release switch (step 5)" in hint[4] and "Golden Path: Bridge release (back-out)" in hint[4]
+    bare = [line for line in lines if line.rstrip().endswith(f'"{entry}" start') and "; then " not in line]
+    assert bare == [], bare
+
+
 def _work_dirs_gone(result: subprocess.CompletedProcess, temp: Path) -> None:
     assert not list(temp.glob("gepetto-release-prepare-*")), "a prepare work dir was left behind"
     for line in result.stdout.splitlines():
@@ -626,6 +641,7 @@ class TestActivationCycle:
         assert prod.junctions() == ("r1", "r2")
         doc = prod.journal_doc()
         assert (doc["op"], doc["target"], doc["old_current"], doc["step"]) == ("switch-back", "r1", "r2", "done")
+        _assert_guarded_start_hint(back.stdout, prod.root / "current" / "Gepetto" / "bin" / "gepetto.cmd")
 
         again = prod.activate("r2")
         assert again.returncode == EXIT_OK, again.stdout + again.stderr
@@ -634,8 +650,7 @@ class TestActivationCycle:
     def test_activate_prints_the_start_command_and_starts_nothing(self, prod):
         result = prod.activate("r1")
         assert result.returncode == EXIT_OK, result.stdout + result.stderr
-        entry = prod.root / "current" / "Gepetto" / "bin" / "gepetto.cmd"
-        assert f'next (services are NOT started by this tool): "{entry}" start' in result.stdout
+        _assert_guarded_start_hint(result.stdout, prod.root / "current" / "Gepetto" / "bin" / "gepetto.cmd")
         for port in prod.ports.values():
             with socket.socket() as probe:
                 assert probe.connect_ex(("127.0.0.1", port)) != 0, f"something listens on {port}"
