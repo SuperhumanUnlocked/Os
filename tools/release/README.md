@@ -1,10 +1,11 @@
-# tools/release — release roots (BL-162)
+# tools/release — release roots
 
-Three operator tools turn a git tag into a sealed, self-verifying release root
-and switch a production root between releases; a host entry (BL-170) is the
-single address of a release operation. They never start, stop or
-restart a service; each prints the next command and exits. Operator Golden
-Paths (cutover, abort, emergency restart): `D:\Gepetto_PM\Core\Runbook.md`.
+`materialize`, `activate` and `switch-back` turn a git tag into a sealed, self-verifying release
+root and switch a production root between releases; they never start, stop or restart a service
+and print the next command. `<ProdRoot>\gepetto.cmd release` is the single address of a whole
+release operation: its flow stops production once, after a typed PL confirmation, and starts the
+new release once. Operator Golden Paths (cutover, abort, emergency restart):
+`D:\Gepetto_PM\Core\Runbook.md`.
 
 | File | Role |
 |---|---|
@@ -12,13 +13,13 @@ Paths (cutover, abort, emergency restart): `D:\Gepetto_PM\Core\Runbook.md`.
 | `activate.ps1` | journaled cut-over `current` → `releases\<id>` (`previous` → the old current) |
 | `switch-back.ps1` | journaled cut-over back to `previous` (current ↔ previous) |
 | `release-common.ps1` | shared verification, release fence, journal and junction code (dot-sourced) |
-| `release-entry.ps1` | host entry of `<ProdRoot>\gepetto.cmd release <tag> --source <worktree>` (BL-170): binds ProdRoot and source, hands over to the next stage |
+| `release-entry.ps1` | host entry of `<ProdRoot>\gepetto.cmd release <tag> --source <worktree>`: binds ProdRoot and source, hands over to the next stage |
 | `release-prepare.ps1` | the outgoing release's prepare stage: tag → approved commit → clone → the tag's own `materialize.ps1` → the candidate's flow |
 | `release-flow.ps1` | the candidate's flow, run from `releases\<tag>` by absolute path: PREPARED (manifest, pin, `production=False`), SNAPSHOTTED (confirmation, lock, writers, stop, holder proof, snapshots), SWITCHED (the candidate's `activate.ps1`), then `start --release` and the identity: PASS / DEGRADED / INCOMPLETE / FAILED_AFTER_STOP, receipt in `release-ops\` |
 | `gepetto.cmd` | forwarder template, installed as `<ProdRoot>\gepetto.cmd` |
 | `caddy.lock` | the Caddy every release carries: `{version, url, zip_sha256, exe_sha256}` |
 
-All three need PowerShell 7.4+ and run without elevation. `materialize.ps1` runs
+All of them need PowerShell 7.4+ and run without elevation. `materialize.ps1` runs
 from a dev checkout (it needs git, uv and `%SystemRoot%\System32\tar.exe`) and
 refuses while `tools/release` has uncommitted changes. `activate.ps1` and
 `switch-back.ps1` call Python only by subprocess: the manifest reader on their own
@@ -40,7 +41,7 @@ D:\Gepetto_Prod\
   tools\cache\       verified Caddy archive (caddy-<version>.zip)
   tools\OpenAITunnelclient\   machine-local tunnel drop (no script creates or restores it)
 D:\Gepetto_State\    data_dir: registry\ governance\ access\ assessment\ log\ epoptis\ dist\ release\ deploy-locks\ deployment_targets.yaml
-                     gepetto-productive-state-root.json (operator-created marker, BL-168 Y1)
+                     gepetto-productive-state-root.json (operator-created marker)
 ```
 
 State on 2026-10-18 (read-only): `current → releases\v1.0.1` (tag `v1.0.1`, commit `fd1da667`,
@@ -56,7 +57,7 @@ Lane 2 28xxx) from their worktree `Gepetto\config\runtime.local.json`.
 |---|---|---|
 | Production lifecycle | `D:\Gepetto_Prod\gepetto.cmd start\|stop\|status\|restart` | forwarder → `current\Gepetto\bin\gepetto.cmd` (release wrapper) with `GEPETTO_INSTANCE_DIR=<ProdRoot>\instance` |
 | Production MCP clients | `D:\Gepetto_Prod\gepetto.cmd mcp` (command + single arg `mcp`) | forwarder → `current\Gepetto\bin\gepetto-mcp.cmd`; prints nothing on stdout |
-| Release operation (BL-170, once the bridge below is done) | `D:\Gepetto_Prod\gepetto.cmd release <tag> --source <worktree>` | forwarder → `pwsh -NoProfile -File current\tools\release\release-entry.ps1 -ProdRoot <ProdRoot> …` |
+| Release operation (once the bridge below is done) | `D:\Gepetto_Prod\gepetto.cmd release <tag> --source <worktree>` | forwarder → `pwsh -NoProfile -File current\tools\release\release-entry.ps1 -ProdRoot <ProdRoot> …` |
 | Productive operator commands (`persistence`, `registry.cli`, `EC.profiles`, deploy, assessment) | the production operator shell, `D:\Gepetto_PM\Core\Runbook.md` (release interpreter `current\.venv`, instance dir, cwd outside every worktree) | release code against `D:\Gepetto_State` |
 | A dev lane | `<lane root>\Gepetto\bin\gepetto.cmd …` | the worktree, its own ports and `<lane root>\Gepetto\var\data`; never production |
 
@@ -96,13 +97,13 @@ pwsh -NoProfile -File tools\release\materialize.ps1 -Tag <tag> [-ProdRoot D:\Gep
 
 **The installed forwarder is kept.** On 2026-10-18 `D:\Gepetto_Prod\gepetto.cmd` is byte-identical to
 this directory's template as of `v1.0.1` (sha256 `7df3808f…`); the earlier operator-patched copy
-(F162-46) survives beside it as `gepetto.cmd.F162-46.bak`.
+survives beside it as `gepetto.cmd.F162-46.bak`.
 Materialize while production runs **without** `-ForceForwarder`; replacing the installed forwarder is
 a PL-approved operational step (the bridge below), never a side effect of a materialization.
 
 Exit 0 materialized and self-checked · 1 a step failed, named, and the partial
 release was removed (unsealed first) · 2 refused before anything was created.
-Measured (AP-4 rehearsal, 2026-10-13): 62 s with a Caddy download, 45 s on a
+Measured (rehearsal, 2026-10-13): 62 s with a Caddy download, 45 s on a
 cache hit, 1267 files in the digest domain.
 
 **Manifest v1** (`release.json`, closed key set, read by
@@ -192,18 +193,18 @@ create, so finishing twice is finishing once. Nothing ever switches back by itse
 
 Exit 1 = a re-point failed; the journal keeps the step.
 
-Measured (BL-170 AP-4, scratch junction, 2026-10-18): re-pointing `current` succeeds while a
+Measured (scratch junction, 2026-10-18): re-pointing `current` succeeds while a
 process launched through it and one with its cwd inside it are alive. The launched image keeps
 running from the old release, but the process table reports its path as `current\…`, which now
 resolves to the new one; the cwd process still opens relative paths in the old release while
 `getcwd()` and its realpath name the new one. Stop every production process first.
 
-Measured (AP-4 rehearsal): activate and switch-back ≈ 2.6 s each, resume 0.4 s.
+Measured (rehearsal, 2026-10-13): activate and switch-back ≈ 2.6 s each, resume 0.4 s.
 
 `switch-back.ps1` re-points the junctions only. It is **not** a data rollback: stores under
 `D:\Gepetto_State` stay as the newer release left them.
 
-## release: the host entry (BL-170)
+## release: the host entry
 
 ```powershell
 D:\Gepetto_Prod\gepetto.cmd release <tag> --source <absolute path of the source worktree>
@@ -383,7 +384,7 @@ release's). Both blocks are executed line for line on a scratch ProdRoot by
 
 ### Legacy v1.0.x break-glass (PL)
 
-Releases up to `v1.0.1` ship the BL-162 tools only. While `current` is one of them the `release` verb
+Releases up to `v1.0.1` ship materialize, activate and switch-back only, without the fence. While `current` is one of them the `release` verb
 refuses (exit 2, no entry) — true for the first release that ships the verb and after any switch-back
 to a v1.0.x — and its own tools lack every guard above:
 
@@ -417,7 +418,7 @@ checks (below) → stop writers, MCP clients and the tunnel → `activate` → `
 may carry several integrated BLs. A failed or blocked activation is an operational incident: no
 automatic rollback, recovery or restore.
 
-**Pre-activation operator contract (BL-168 D5, PL 2026-10-16).** A materialized but inactive release
+**Pre-activation operator contract.** A materialized but inactive release
 is not production (`is_production_root()` requires `<release>\..\..\current` to resolve to the
 executing release), so:
 
@@ -428,7 +429,7 @@ executing release), so:
 | after activation | the **new CURRENT** | `persistence status` (and the post-start checks) |
 
 The candidate must not run `persistence status`, any `--dry-run` or any other store command against
-`D:\Gepetto_State`: since BL-168 WO-2b2-A they are refused there (`NOT_PRODUCTION_ROOT`), and they
+`D:\Gepetto_State`: they are refused there (`NOT_PRODUCTION_ROOT`), and they
 are not write-free (`connect_read` opens the store read-write).
 
 ## Rehearsal mode
@@ -442,7 +443,7 @@ directory (one tag under two names for an activate/switch-back cycle) and writes
 `"rehearsal": true`. A rehearsal release boots, but is never production:
 `is_production_root()` answers `False`, so the boot's profile reconcile reports
 `NOT_PRODUCTION_ROOT` (exit 2, startup continues) and no device is touched. The same holds for a
-non-rehearsal release that `current` does not name (BL-168 D1); its pane titles read `DEV <release folder>`, not `PROD` (`EC/bootstrap/campaign.py::instance_label_from`).
+non-rehearsal release that `current` does not name; its pane titles read `DEV <release folder>`, not `PROD` (`EC/bootstrap/campaign.py::instance_label_from`).
 `activate` refuses a rehearsal manifest on the default ProdRoot. `-NoSeal` is
 for tests only and needs `-Rehearsal`.
 

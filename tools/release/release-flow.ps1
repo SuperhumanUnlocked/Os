@@ -42,8 +42,9 @@
     the outcome can no longer be PASS.
 
     Dot-sourced (`. release-flow.ps1 <args>`) it only defines its functions;
-    `Invoke-ReleaseFlow` then runs it. The test seam for process tables CIM
-    cannot produce on demand (a `Get-CimInstance` function shadows the cmdlet).
+    `Invoke-ReleaseFlow` then runs it. Test seams for what a fixture cannot
+    produce on demand: a `Get-CimInstance` function shadowing the cmdlet
+    (process tables) and `Get-ProductionAnswer` (identity answers).
 #>
 
 param(

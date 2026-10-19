@@ -3,8 +3,8 @@
     Activates a materialized release: <ProdRoot>\current -> releases\<Tag>.
 
 .DESCRIPTION
-    BL-162 AP-3 (concept v1.4 section 3.2). Re-points the junctions through the
-    crash-safe journal <ProdRoot>\activation.json (release-common.ps1):
+    Re-points the junctions through the crash-safe journal
+    <ProdRoot>\activation.json (release-common.ps1):
 
         intent         {op: activate, target, old_current}
         previous_done  previous -> old_current   (skipped on the first cut-over:

@@ -12,7 +12,7 @@ rem
 rem It decides exactly three things and nothing else:
 rem   * the instance directory: <ProdRoot>\instance, from this file's own
 rem     location. The release wrapper cannot derive it -- cmd resolves `..`
-rem     textually through the `current` junction (H1) -- and carries no
+rem     textually through the `current` junction -- and carries no
 rem     config policy. GEPETTO_INSTANCE_DIR places configuration only; it
 rem     grants no production authority (that is the release manifest's).
 rem   * the entry: a leading `mcp` or `"mcp"` (any case) goes to the current

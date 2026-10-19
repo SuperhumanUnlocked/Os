@@ -1,38 +1,22 @@
 <#
 .SYNOPSIS
-    Prepare stage of `<ProdRoot>\gepetto.cmd release <tag> --source <worktree>`
-    (BL-170 AP-2): materializes the approved tag with the tag's own
-    materializer, then hands over to the candidate's sealed release-flow.ps1.
+    Prepare stage of `<ProdRoot>\gepetto.cmd release <tag> --source <worktree>`,
+    run in-process by release-entry.ps1: the approved tag, materialized by the
+    tag's own materializer from a clone, then the candidate's sealed
+    release-flow.ps1 by absolute path.
 
 .DESCRIPTION
-    Called in-process by release-entry.ps1 with -Tag, -Source and -ProdRoot
-    (absolute, already checked there). In order, every refusal before the
-    clone exists leaves nothing behind:
+    The outgoing release is resolved here, once, to its absolute
+    releases\<id> path: after the cut-over `current` names the candidate,
+    so nothing downstream may derive a path from it. Approval is the tag's
+    commit inside the LOCAL origin/master (never fetched; its age is
+    printed). The clone lives under %TEMP%, so a dirty source never reaches
+    a release, and is removed on every path. This stage never deletes a
+    release: a failed materialization cleans up after itself, a refused
+    candidate stays inactive (an existing inactive one is named with its
+    unseal + delete line).
 
-      1  current is not already <tag>; releases\<tag> does not exist (an
-         existing inactive one is refused with its unseal-and-delete
-         command, never the previous release); the
-         outgoing release (what `current` names) is resolved to its absolute
-         releases\<id> path, here and once
-      2  <tag> resolves to exactly one commit in the source, and that commit is
-         contained in origin/master as present locally -- never fetched; the
-         ref, its tip and when it was last updated are printed
-      3  the build input is a local clone of the source in a fresh work dir
-         under %TEMP% (never inside the source or releases\), detached at the
-         commit: a dirty source worktree does not matter, its working files
-         are never read
-      4  the clone's own tools\release\materialize.ps1 -- the tag's
-         materializer, unchanged -- runs against the ProdRoot, never with
-         -ForceForwarder; the clone's HEAD is the commit before and after
-      5  the work dir is removed and the removal checked, on every path; a
-         removal that fails is reported, never fatal
-      6  the candidate's releases\<tag>\tools\release\release-flow.ps1 runs by
-         its absolute path, in its own pwsh, with the absolute candidate and
-         outgoing paths; its exit code is this stage's
-
-    A failed materialization is cleaned up by the materializer itself; this
-    stage never deletes a release. Exit codes (D7): 1 workflow failure,
-    2 refusal; once handed over, the flow's.
+    Exit 2 refused (nothing built) · 1 failed · after the hand-over, the flow's.
 #>
 
 param(

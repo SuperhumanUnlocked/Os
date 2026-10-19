@@ -3,19 +3,9 @@
     Switches back to the previous release: current <-> previous.
 
 .DESCRIPTION
-    BL-162 AP-3 (concept v1.4 section 3.2). The same journaled cut-over as
-    activate.ps1 with target = the release `previous` points at:
-
-        intent         {op: switch-back, target: previous, old_current}
-        previous_done  previous -> old_current
-        current_done   current  -> target
-        done
-
-    Holds <ProdRoot>\release.lock for its whole run. A pending journal is
-    checked, its target verified and the journal finished behind the fence
-    first, as in activate. Refused when
-    there is no previous release. The target must pass the same preconditions
-    as activate, then the fence once more, immediately before the cut-over.
+    The same journaled cut-over as activate.ps1 (op switch-back), with target
+    = the release `previous` points at, under the same lock, journal resume,
+    target checks and fence. Refused when there is no previous release.
     Every refusal exits 2 before anything is changed. Never starts a service;
     prints the start command.
 

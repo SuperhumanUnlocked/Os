@@ -1,8 +1,7 @@
 <#
 .SYNOPSIS
-    Shared mechanics of the release tools (BL-162 AP-3): dot-sourced by
-    materialize.ps1, activate.ps1 and switch-back.ps1. Defines functions and
-    constants only; dot-sourcing it does nothing else.
+    Shared mechanics of the release tools, dot-sourced by every one of them.
+    Defines functions and constants only; dot-sourcing it does nothing else.
 
 .DESCRIPTION
     One definition of each thing more than one tool must agree on:
@@ -32,7 +31,7 @@
     production last ran on, never on a candidate: a candidate reads no
     productive configuration before it is current.
 
-    Python is reached only by subprocess (`python -I`): the WO-2-C manifest
+    Python is reached only by subprocess (`python -I`): the manifest
     reader on the tool's own root, the bootstrap's port and lock probes and
     the DbSpec listing on the release the fence names. No Python module gains
     an import edge.
@@ -53,7 +52,7 @@ $SAFE_NAME = '^[A-Za-z0-9][A-Za-z0-9._-]*$'
 $HEX64 = '^[0-9a-f]{64}$'
 $HEX40 = '^[0-9a-f]{40}$'
 $CADDY_RELATIVE = 'Gepetto\EC\caddy\runtime\caddy.exe'
-# Outside the tree inventory (concept v1.4 section 3.2 step 7): the venv has its
+# Outside the tree inventory (materialize step 7): the venv has its
 # own digest, bytecode is derived, the Caddy binary is pinned by the manifest's
 # caddy.sha256, and the two files written last cannot list themselves.
 $TREE_EXCLUDED_FILES = @(
@@ -156,11 +155,11 @@ function Get-TreeDomain([string]$ReleaseDir) {
     return , $paths
 }
 
-function Format-Listing([string]$Base, [System.Collections.Generic.List[string]]$Paths, [string]$Prefix = '') {
+function Format-Listing([string]$Base, [System.Collections.Generic.List[string]]$Paths) {
     <# `<sha256>  <path>` per line, in the order given, LF, final LF. #>
     $builder = [System.Text.StringBuilder]::new()
     foreach ($relative in $Paths) {
-        $full = Join-Path $Base ($Prefix + $relative)
+        $full = Join-Path $Base $relative
         [void]$builder.Append((Get-Sha256Hex $full)).Append('  ').Append($relative).Append("`n")
     }
     return $builder.ToString()
@@ -233,10 +232,8 @@ function Get-ReleaseIntegrityProblem(
 }
 
 function Write-DurableFile([string]$Path, [string]$Text, [switch]$Replace) {
-    <# Beside-then-rename, flushed first (pattern copied from
-       tools/dev-lanes.core.ps1 Write-DurableFile / Write-ControlState): a
-       reader never sees half a file, and the rename never outlives its own
-       bytes. The temporary is a sibling, so the rename stays same-volume and
+    <# Beside-then-rename, flushed first: a reader never sees half a file,
+       and the rename never outlives its own bytes. The temporary is a sibling, so the rename stays same-volume and
        atomic. -Replace renames over an existing file; without it an existing
        file is an error. #>
     $temporary = "$Path.$([guid]::NewGuid().ToString('N')).tmp"
@@ -330,7 +327,7 @@ function Assert-ReleaseInterpreter([string]$ReleaseDir, [string]$PythonVersion) 
 # Python probes, by subprocess on the tool's own root
 # --------------------------------------------------------------------------- #
 
-# The WO-2-C reader: strict manifest v1, then the raw document it validated.
+# Strict manifest v1, then the raw document it validated.
 $READER_SNIPPET = @'
 import json, sys
 from pathlib import Path
@@ -406,6 +403,22 @@ function Get-ToolRoot {
     return [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 }
 
+function Set-ProcessEnvironment([hashtable]$Values) {
+    <# Sets each variable, removing it for $null ([Environment]::Set... with
+       $null would leave it set to ""). Returns the previous values, which
+       passed back in restore them. #>
+    $saved = @{}
+    foreach ($name in $Values.Keys) {
+        $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+        if ($null -eq $Values[$name]) {
+            Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+        } else {
+            Set-Item -LiteralPath "Env:$name" -Value $Values[$name]
+        }
+    }
+    return $saved
+}
+
 function Invoke-ToolPython([string]$Snippet, [string[]]$Arguments, [hashtable]$Environment = @{}) {
     <# Runs a snippet on the tool root's interpreter with -I (no PYTHON*
        variables, no cwd on sys.path); the snippet puts the tool root on
@@ -415,25 +428,11 @@ function Invoke-ToolPython([string]$Snippet, [string[]]$Arguments, [hashtable]$E
     if (-not (Test-Path -LiteralPath $python -PathType Leaf)) {
         Stop-Refused "the release tools need their root's interpreter: $python is missing"
     }
-    $saved = @{}
-    foreach ($name in $Environment.Keys) {
-        $saved[$name] = [Environment]::GetEnvironmentVariable($name)
-        if ($null -eq $Environment[$name]) {
-            Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
-        } else {
-            Set-Item -LiteralPath "Env:$name" -Value $Environment[$name]
-        }
-    }
+    $saved = Set-ProcessEnvironment $Environment
     try {
         $out = Invoke-Native 'python probe' $python (@('-I', '-c', $Snippet, $root) + $Arguments)
     } finally {
-        foreach ($name in $saved.Keys) {
-            if ($null -eq $saved[$name]) {
-                Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
-            } else {
-                Set-Item -LiteralPath "Env:$name" -Value $saved[$name]
-            }
-        }
+        [void](Set-ProcessEnvironment $saved)
     }
     return ($out | Select-Object -Last 1) | ConvertFrom-Json -AsHashtable
 }
@@ -450,19 +449,14 @@ function Invoke-RootPython([string]$Root, [string]$InstanceDir, [string]$Snippet
        dir places configuration. Returns @{Code; Lines}. #>
     $python = Join-Path $Root '.venv\Scripts\python.exe'
     if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw "no interpreter at $python" }
-    $saved = @{ GEPETTO_INSTANCE_DIR = $env:GEPETTO_INSTANCE_DIR; GEPETTO_ROOT = $env:GEPETTO_ROOT }
-    $env:GEPETTO_INSTANCE_DIR = $InstanceDir
-    Remove-Item -LiteralPath Env:GEPETTO_ROOT -ErrorAction SilentlyContinue
+    $saved = Set-ProcessEnvironment @{ GEPETTO_INSTANCE_DIR = $InstanceDir; GEPETTO_ROOT = $null }
     Push-Location -LiteralPath $Root
     try {
         $lines = @(& $python -I -B -c $Snippet $Root @Arguments)
         $code = $LASTEXITCODE
     } finally {
         Pop-Location
-        foreach ($name in $saved.Keys) {
-            if ($null -eq $saved[$name]) { Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue }
-            else { Set-Item -LiteralPath "Env:$name" -Value $saved[$name] }
-        }
+        [void](Set-ProcessEnvironment $saved)
     }
     return @{ Code = $code; Lines = $lines }
 }

@@ -1,20 +1,19 @@
-"""`tools/release/activate.ps1` / `switch-back.ps1` -- journaled cut-over between releases.
+"""The release tools end to end: forwarder, entry, prepare, the candidate's
+flow and the journaled cut-over of `activate.ps1` / `switch-back.ps1`.
 
-BL-162 AP-3 WO-3-C1. Two rehearsal releases are materialized once per module
-from the scratch repository of `release_fixtures.py` (two tags, two commits) and
-copied into a fresh scratch ProdRoot for every case, beside a scratch instance
-configuration whose five service ports are free ports of this host and the
-four stores at their expected versions. The tools run from this worktree's
-`tools/release`; the fence's probes (the bootstrap's port and lifecycle-lock
-observation, the DbSpec listing) run on the outgoing release's copy of this
-worktree's code, pointed at the scratch instance. `current` / `previous` are real
-junctions; the crash states are built with `mklink /J` exactly as an
-interruption at that point leaves them on disk.
+Two rehearsal releases (r1, r2) and one candidate (v2.0.0) are materialized
+once per module from scratch repositories (`release_fixtures.py`) and copied
+into a fresh scratch ProdRoot for every case, beside a scratch instance whose
+five service ports are free ports of this host and the four stores at their
+expected versions. The fence's probes and the snapshots run on the outgoing
+release's copy of this worktree's code, pointed at the scratch instance.
+`current` / `previous` are real junctions; the crash states are built with
+`mklink /J` exactly as an interruption at that point leaves them on disk.
 
 Nothing here writes the operator's `D:\\Gepetto_Prod` or runs a tool against it
-(one case lists it read-only, `default_root_state`), and no case
-starts a service: the tools never do, and the "services running" case opens a
-bare listening socket of its own.
+(cases list it read-only, `default_root_state`). No service starts: the
+MainHost entry modules are stubs (`entry_files`), and the "services running"
+cases open a bare listening socket of their own.
 """
 
 from __future__ import annotations
@@ -110,7 +109,7 @@ def store(tmp_path_factory) -> Path:
 
 @pytest.fixture(scope="module")
 def source(tmp_path_factory) -> Path:
-    """The source worktree of `release <tag> --source` (BL-170 AP-2).
+    """The source worktree of `release <tag> --source`.
 
     Tags: v1.0.0 (build_repo), v2.0.0 approved, v2.0.1 approved but pinning a
     Caddy archive that does not exist (its materialization fails at step 6),
@@ -342,7 +341,7 @@ def _identity_line(prod: Prod, code_root: Path, cwd: Path) -> str:
     return lines[0]
 
 
-# BL-170 AP-1: stands in for the stage the release entry hands over to. It
+# Stands in for the stage the release entry hands over to. It
 # reports how it was called and exits as told; it prints nothing.
 _STAGE_STUB = """\
 param([string]$Tag, [string]$Source, [string]$ProdRoot)
@@ -405,10 +404,13 @@ def _outgoing_files() -> dict[str, bytes]:
     return {path: (REPO_ROOT / path).read_bytes() for path in tracked if "/tests/" not in path}
 
 
-def _quiet_production(prod: Prod, store: Path, quiet_state: Path) -> str:
-    """Bridged, with the four stores in place (`Prod`) and the outgoing r1 able
-    to run its persistence code (`store`)."""
-    return _bridged(prod, store)
+def _candidate(prod: Prod, store: Path, prepared: Path) -> Path:
+    """Bridged production (the four stores are `Prod`'s) with the prepared
+    candidate copied in beside r1, inactive."""
+    _bridged(prod, store)
+    candidate = prod.root / "releases" / "v2.0.0"
+    _copy_release(prepared, candidate)
+    return candidate
 
 
 def _run_flow(prod: Prod, candidate: Path, commit_id: str, temp: Path, answers: str, stop_exit: int = 0,
@@ -469,13 +471,11 @@ _REFUSED_START = ("  FAILED  database preflight failed (exit 1); nothing was spa
                   f"precedence: newest valid snapshot |   recovery: {_RECOVER}\n")
 
 
-def _run_leg4(prod: Prod, store: Path, quiet_state: Path, prepared: Path, commit_id: str, temp: Path, *,
+def _run_leg4(prod: Prod, store: Path, prepared: Path, commit_id: str, temp: Path, *,
               start_exit: int = 0, stdout: str = "") -> tuple[subprocess.CompletedProcess, Path]:
     """Legs 1-4 on a quiet production, confirmed; the candidate's start
     exits `start_exit` and prints `stdout`."""
-    _quiet_production(prod, store, quiet_state)
-    candidate = prod.root / "releases" / "v2.0.0"
-    _copy_release(prepared, candidate)
+    candidate = _candidate(prod, store, prepared)
     write(prod.root / "releases" / "r1" / "Gepetto" / "EC" / "bootstrap" / "__main__.py", _OUTGOING_STOP)
     result = _run_flow(prod, candidate, commit_id, temp, "v2.0.0\n", stop_exit=start_exit,
                        env={"GEPETTO_STOP_REPORT": str(temp / "stop-r1.json"), "GEPETTO_FIXTURE_STDOUT": stdout})
@@ -642,14 +642,14 @@ class TestActivationCycle:
         assert not prod.lock.exists()
 
     def test_through_current_the_identity_is_the_real_release_path(self, prod):
-        assert prod.activate("r1").returncode == EXIT_OK
+        prod.link("current", "r1")
         ident = sr.release_identity(root=prod.root / "current")
         assert ident.root == (prod.root / "releases" / "r1").resolve()
         assert ident.root != prod.root / "current"
         assert ident.rehearsal is True
 
     def test_only_the_active_release_is_production(self, prod, tmp_path):
-        """BL-168 AC6 (D1), end to end in real processes: a sealed non-rehearsal
+        """End to end in real processes: a sealed non-rehearsal
         release, its state outside it, asked through the `release-identity`
         entry the bootstrap reads, with the release's own code. Materialized but not what
         `current` names -> not production; `current` re-pointed at it -> it is.
@@ -668,9 +668,9 @@ class TestActivationCycle:
         through = _identity_line(prod, prod.root / "current", tmp_path)
         assert through.endswith(f"| root={release} | production=True")
 
-    # -- the forwarder <ProdRoot>\gepetto.cmd (WO-3-C2, closes H1) --------------
+    # -- the forwarder <ProdRoot>\gepetto.cmd ---------------------------------------
 
-    # BL-168 AC1: each command line is passed to cmd.exe as typed (not built by
+    # Each command line is passed to cmd.exe as typed (not built by
     # list2cmdline), so a quoted verb, an empty argument and cmd's own
     # delimiters reach the forwarder exactly as an MCP client's config writes
     # them. The expected argv is stated here, never read from an installed
@@ -700,7 +700,7 @@ class TestActivationCycle:
     def test_the_forwarder_dispatches_into_the_current_release(
         self, prod, store, tmp_path, line, entry, argv, code
     ):
-        assert prod.activate("r1").returncode == EXIT_OK
+        prod.link("current", "r1")
         shutil.copyfile(store.parent / "gepetto.cmd", prod.root / "gepetto.cmd")
         report = tmp_path / "report.json"
         env = {key: value for key, value in os.environ.items()
@@ -717,7 +717,7 @@ class TestActivationCycle:
         assert seen["env"] == {
             "GEPETTO_INSTANCE_DIR": str(prod.root / "instance"),
             "PYTHONDONTWRITEBYTECODE": "1",
-            "PYTHONPATH": str(prod.root / "current"),   # cmd keeps the junction spelling (H1)
+            "PYTHONPATH": str(prod.root / "current"),   # cmd keeps the junction spelling
             "GEPETTO_ROOT": str(prod.root / "current" / "Gepetto"),
             "GEPETTO_REPO": None,
             "GEPETTO_FORWARD_ARGS": None,
@@ -728,7 +728,7 @@ class TestActivationCycle:
         assert sr.release_identity(root=Path(seen["code_root"])).root == real
 
     def test_the_forwarder_passes_the_mcp_stream_through_untouched(self, prod, store, tmp_path):
-        assert prod.activate("r1").returncode == EXIT_OK
+        prod.link("current", "r1")
         shutil.copyfile(store.parent / "gepetto.cmd", prod.root / "gepetto.cmd")
         payload = '{"jsonrpc": "2.0", "id": 1, "result": {}}\n'
         env = os.environ | {"GEPETTO_FIXTURE_REPORT": str(tmp_path / "r.json"),
@@ -825,7 +825,7 @@ class TestActivationCycle:
         assert verbs() == before
         assert prod.junctions() == ("r1", None) and not prod.journal.exists()
 
-    # -- the release verb (BL-170 AP-1) -----------------------------------------
+    # -- the release verb ---------------------------------------------------------
 
     # The verb is decided like `mcp`: `release` / `"release"` in any case after
     # cmd's own delimiters. The entry runs from the current release, binds the
@@ -878,15 +878,13 @@ class TestActivationCycle:
         seen = json.loads(report.read_text(encoding="utf-8"))
         assert (seen["entry"], seen["argv"]) == ("bootstrap", argv)
 
-    def test_release_prepares_an_approved_tag_and_the_candidate_reports_prepared(
-        self, prod, store, source, quiet_state, tmp_path
-    ):
-        """BL-170 AP-2, end to end in real processes: forwarder -> entry ->
+    def test_release_prepares_an_approved_tag_and_the_candidate_reports_prepared(self, prod, store, source, tmp_path):
+        """End to end in real processes: forwarder -> entry ->
         prepare (the outgoing r1's) -> the clone's materializer -> the sealed
         candidate's release-flow, run by its absolute releases\\<tag> path.
         Without a typed confirmation it ends CANCELLED after PREPARED: nothing
         is stopped or re-pointed, and the source is never touched."""
-        pinned = _quiet_production(prod, store, quiet_state)
+        pinned = _bridged(prod, store)
         before_root = default_root_state()
         source_state = [git(source, *args) for args in (("rev-parse", "HEAD"), ("status", "--porcelain"),
                                                          ("for-each-ref",))]
@@ -927,9 +925,7 @@ class TestActivationCycle:
                                                 ("for-each-ref",))] == source_state
         assert default_root_state() == before_root
 
-    def test_a_confirmed_release_stops_production_and_snapshots_every_database(
-        self, prod, store, source, quiet_state, tmp_path
-    ):
+    def test_a_confirmed_release_stops_production_and_snapshots_every_database(self, prod, store, source, tmp_path):
         """Legs 2 and 3 end to end on a quiet production: confirmation, lock,
         writer check (the real process table), stop through the forwarder, the
         real port/lock proof, holder check and snapshot CLI of the outgoing r1,
@@ -947,7 +943,7 @@ class TestActivationCycle:
         synced from its lock, answers production=True for v2.0.0 @ commit --
         PASS, exit 0, the receipt PASS and the clients sent back."""
         commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
-        pinned = _quiet_production(prod, store, quiet_state)
+        pinned = _bridged(prod, store)
         before_root = default_root_state()
         old = prod.state / "registry" / "snapshots"
         for day in range(1, 11):
@@ -1014,8 +1010,7 @@ class TestActivationCycle:
         _work_dirs_gone(result, temp)
         assert default_root_state() == before_root
 
-    def test_a_confirmed_release_starts_proves_and_passes_with_its_receipt(self, prod, store, source, prepared,
-                                                                          quiet_state, tmp_path):
+    def test_a_confirmed_release_starts_proves_and_passes_with_its_receipt(self, prod, store, source, prepared, tmp_path):
         """Legs 1-4 end to end: the new release's start through the forwarder
         (its stub answers READY), then its own state_root on its own
         interpreter reports production=True for v2.0.0 @ commit. PASS, exit 0;
@@ -1023,7 +1018,7 @@ class TestActivationCycle:
         with its source and time."""
         commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
         temp = tmp_path / "t"
-        result, candidate = _run_leg4(prod, store, quiet_state, prepared, commit_id, temp)
+        result, candidate = _run_leg4(prod, store, prepared, commit_id, temp)
         assert result.returncode == EXIT_OK, result.stdout + result.stderr
         out = result.stdout
         forwarder = prod.root / "gepetto.cmd"
@@ -1064,17 +1059,14 @@ class TestActivationCycle:
                      receipt["current"], receipt["previous"]]:
             assert item["source"] and item["at"].endswith("Z"), item
 
-    def test_an_adapter_whose_ancestor_names_a_foreign_dev_root_is_cleared(self, prod, store, source, prepared,
-                                                                           quiet_state, tmp_path):
+    def test_an_adapter_whose_ancestor_names_a_foreign_dev_root_is_cleared(self, prod, store, source, prepared, tmp_path):
         """The same root-less adapter process as in the writer case, but its
         parent (a venv launcher, created first) names a git checkout that is
         not this ProdRoot: provably a different, non-production root. The
         window clears, the post-stop listing clears, and the leg completes.
         Seam (`_run_seamed_flow`); real side: a uv venv launcher and its base
         child appear exactly so in this host's process table."""
-        _quiet_production(prod, store, quiet_state)
-        candidate = prod.root / "releases" / "v2.0.0"
-        _copy_release(prepared, candidate)
+        candidate = _candidate(prod, store, prepared)
         dev = tmp_path / "dev checkout"
         (dev / ".git").mkdir(parents=True)
         base = "C:\\Users\\op\\AppData\\Roaming\\uv\\python\\cpython-3.14.7-windows-x86_64-none\\python.exe"
@@ -1480,7 +1472,7 @@ class TestCutoverRefusals:
             _refused_untouched(prod, result, ("r1", None))
             assert f"activate: refused: a release operation holds {prod.release_lock}" in result.stderr
 
-    # -- the release entry (BL-170 AP-1): refused before any further action ----
+    # -- the release entry: refused before any further action --------------------
 
     # `{src}` a valid source, `{nogit}` a directory without `.git`, `{bare}` a
     # worktree without the materializer, `{inside}` a valid one inside the
@@ -1546,7 +1538,7 @@ class TestCutoverRefusals:
         assert result.stdout == ""
         assert "gepetto: the current release carries no release entry" in result.stderr
 
-    # -- the prepare stage (BL-170 AP-2): refused before the clone exists -------
+    # -- the prepare stage: refused before the clone exists -----------------------
 
     @pytest.mark.parametrize("tag,case,named", [
         ("v7.7.7", "source", "no tag 'v7.7.7' in {source}"),
@@ -1609,11 +1601,11 @@ class TestCutoverRefusals:
         _work_dirs_gone(result, temp)
         assert default_root_state() == before_root
 
-    def test_the_candidate_flow_checks_every_binding_and_the_pin(self, prod, store, source, quiet_state, tmp_path):
+    def test_the_candidate_flow_checks_every_binding_and_the_pin(self, prod, store, source, tmp_path):
         """Prepare without a pin: the candidate is made, its flow refuses, and it
         stays materialized and inactive. The same sealed flow, then called
         directly, refuses each wrong binding and accepts the right one."""
-        pinned = _quiet_production(prod, store, quiet_state)
+        pinned = _bridged(prod, store)
         pin = prod.root / "instance" / "gepetto.cmd.sha256"
         pin.unlink()
         result, temp = _release(prod, "v2.0.0", source, tmp_path)
@@ -1663,11 +1655,8 @@ class TestCutoverRefusals:
     # -- leg 2: nothing is stopped before a typed confirmation and a quiet window --
 
     @pytest.mark.parametrize("answers", ["v2.0.1\n", "V2.0.0\n", ""], ids=["other-tag", "case-differs", "no-input"])
-    def test_without_the_typed_tag_nothing_is_stopped(self, prod, store, source, prepared, quiet_state,
-                                                       tmp_path, answers):
-        _quiet_production(prod, store, quiet_state)
-        candidate = prod.root / "releases" / "v2.0.0"
-        _copy_release(prepared, candidate)
+    def test_without_the_typed_tag_nothing_is_stopped(self, prod, store, source, prepared, tmp_path, answers):
+        candidate = _candidate(prod, store, prepared)
         result = _run_flow(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), tmp_path / "t", answers)
         _refused_untouched(prod, result, ("r1", None))
         assert "[PREPARED] tag=v2.0.0" in result.stdout
@@ -1678,11 +1667,8 @@ class TestCutoverRefusals:
         assert not (tmp_path / "t" / "stop.json").exists()
         assert not (prod.root / "release.lock").exists() and not _snapshots(prod)
 
-    def test_a_held_release_lock_refuses_and_is_never_broken(self, prod, store, source, prepared, quiet_state,
-                                                             tmp_path):
-        _quiet_production(prod, store, quiet_state)
-        candidate = prod.root / "releases" / "v2.0.0"
-        _copy_release(prepared, candidate)
+    def test_a_held_release_lock_refuses_and_is_never_broken(self, prod, store, source, prepared, tmp_path):
+        candidate = _candidate(prod, store, prepared)
         lock = prod.root / "release.lock"
         write(lock, '{"pid": 1, "tag": "v1.9.9", "host": "elsewhere", "started_at": "2026-10-18T00:00:00.000Z"}\n')
         before = lock.read_bytes()
@@ -1693,15 +1679,12 @@ class TestCutoverRefusals:
         assert lock.read_bytes() == before
         assert not (tmp_path / "t" / "stop.json").exists() and not _snapshots(prod)
 
-    def test_writers_bound_to_the_prod_root_are_named_and_never_ended(self, prod, store, source, prepared,
-                                                                      quiet_state, tmp_path):
+    def test_writers_bound_to_the_prod_root_are_named_and_never_ended(self, prod, store, source, prepared, tmp_path):
         """Two live processes with the real tunnel and adapter command-line
         shapes, naming this scratch ProdRoot: the real process table reports
         both on every check; after the bounded checks the flow refuses, both
         still run, and nothing was stopped."""
-        _quiet_production(prod, store, quiet_state)
-        candidate = prod.root / "releases" / "v2.0.0"
-        _copy_release(prepared, candidate)
+        candidate = _candidate(prod, store, prepared)
         idle = "import time; time.sleep(300)"
         adapter_args = [sys.executable, "-c", idle, "-m", "file_service.adapters.mcp_adapter", str(prod.root / "current")]
         tunnel_args = [sys.executable, "-c", idle, "run", "--mcp.command",
@@ -1734,14 +1717,12 @@ class TestCutoverRefusals:
         assert not (tmp_path / "t" / "stop.json").exists() and not _snapshots(prod)
         assert not (prod.root / "release.lock").exists()
 
-    def test_a_held_database_blocks_every_snapshot(self, prod, store, source, prepared, quiet_state, tmp_path):
+    def test_a_held_database_blocks_every_snapshot(self, prod, store, source, prepared, tmp_path):
         """An idle connection to access.db -- the shape of an unmanaged MCP
         adapter -- is invisible to the port proof; the holder check of the
         outgoing code finds it and no snapshot is taken. Services stay stopped
         and the way back is printed."""
-        _quiet_production(prod, store, quiet_state)
-        candidate = prod.root / "releases" / "v2.0.0"
-        _copy_release(prepared, candidate)
+        candidate = _candidate(prod, store, prepared)
         held = prod.state / "access" / "access.db"
         with closing(sqlite3.connect(held)) as connection:
             connection.execute("SELECT 1").fetchone()
@@ -1758,12 +1739,10 @@ class TestCutoverRefusals:
         assert prod.junctions() == ("r1", None) and not prod.journal.exists()
         assert not (prod.root / "release.lock").exists()
 
-    def test_a_missing_database_blocks_every_snapshot(self, prod, store, source, prepared, quiet_state, tmp_path):
+    def test_a_missing_database_blocks_every_snapshot(self, prod, store, source, prepared, tmp_path):
         """The snapshot stage needs all four stores present: an absent one is
         BLOCKED before the first snapshot, and nothing is created in its place."""
-        _quiet_production(prod, store, quiet_state)
-        candidate = prod.root / "releases" / "v2.0.0"
-        _copy_release(prepared, candidate)
+        candidate = _candidate(prod, store, prepared)
         missing = prod.state / "assessment" / "assessment.db"
         missing.unlink()
         result = _run_flow(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), tmp_path / "t", "v2.0.0\n")
@@ -1773,15 +1752,12 @@ class TestCutoverRefusals:
         assert "    services   STOPPED (proven stopped; not restarted by this tool)" in result.stdout
         assert prod.junctions() == ("r1", None) and not prod.journal.exists()
 
-    def test_a_database_held_after_the_snapshots_blocks_the_cutover(self, prod, store, source, prepared,
-                                                                    quiet_state, tmp_path):
+    def test_a_database_held_after_the_snapshots_blocks_the_cutover(self, prod, store, source, prepared, tmp_path):
         """A connection opened once the last snapshot exists -- after the
         flow's own quiet proof -- is found by the fence of the candidate's
         activate: no pointer moves, the snapshots stand, services stay stopped
         and the end block names the unchanged current."""
-        _quiet_production(prod, store, quiet_state)
-        candidate = prod.root / "releases" / "v2.0.0"
-        _copy_release(prepared, candidate)
+        candidate = _candidate(prod, store, prepared)
         last = prod.state / "assessment" / "snapshots"
         held = prod.state / "access" / "access.db"
         done, opened = threading.Event(), []
@@ -1814,14 +1790,11 @@ class TestCutoverRefusals:
         assert prod.junctions() == ("r1", None) and not prod.journal.exists()
         assert not (prod.root / "release.lock").exists()
 
-    def test_a_file_that_cannot_be_opened_blocks_every_snapshot(self, prod, store, source, prepared, quiet_state,
-                                                                tmp_path):
+    def test_a_file_that_cannot_be_opened_blocks_every_snapshot(self, prod, store, source, prepared, tmp_path):
         """Access denied is not "free": a Deny ReadData ACE on registry.db makes
         the exclusive open fail with something other than a sharing violation,
         and that is UNKNOWN, not FREE."""
-        _quiet_production(prod, store, quiet_state)
-        candidate = prod.root / "releases" / "v2.0.0"
-        _copy_release(prepared, candidate)
+        candidate = _candidate(prod, store, prepared)
         denied = prod.state / "registry" / "registry.db"
         _deny_read(denied)
         try:
@@ -1842,16 +1815,14 @@ class TestCutoverRefusals:
         ("throw 'the RPC server is unavailable'", "v2.0.0\n",
          "BLOCKED: the process table cannot be read (the RPC server is unavailable)"),
     ], ids=["python-unreadable-command-line", "process-table-unreadable"])
-    def test_a_process_table_that_cannot_clear_a_writer_blocks(self, prod, store, source, prepared, quiet_state,
+    def test_a_process_table_that_cannot_clear_a_writer_blocks(self, prod, store, source, prepared,
                                                                tmp_path, table, answers, named):
         """Seam (`_run_seamed_flow`): neither shape can be produced on demand
         here. Real side (measured on this host): a python whose process DACL
         withholds PROCESS_VM_READ appears in Win32_Process with CommandLine =
         null; so does any process that is exiting, which the flow lets go only
         once it has exited."""
-        _quiet_production(prod, store, quiet_state)
-        candidate = prod.root / "releases" / "v2.0.0"
-        _copy_release(prepared, candidate)
+        candidate = _candidate(prod, store, prepared)
         temp = tmp_path / "t"
         result = _run_seamed_flow(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), temp, answers, table)
         _refused_untouched(prod, result, ("r1", None))
@@ -1863,16 +1834,13 @@ class TestCutoverRefusals:
         assert not (temp / "stop.json").exists() and not _snapshots(prod)
         assert not (prod.root / "release.lock").exists()
 
-    def test_an_adapter_command_line_without_the_prod_root_is_a_writer(self, prod, store, source, prepared,
-                                                                       quiet_state, tmp_path):
+    def test_an_adapter_command_line_without_the_prod_root_is_a_writer(self, prod, store, source, prepared, tmp_path):
         """A uv base interpreter running the adapter module names no venv and no
         root, and its parent is gone; a tunnel-client names none either. Both
         stay writers. Seam (`_run_seamed_flow`); real side: the live process
         table of this host shows exactly these command-line shapes for the
         production adapters' base children and the tunnel."""
-        _quiet_production(prod, store, quiet_state)
-        candidate = prod.root / "releases" / "v2.0.0"
-        _copy_release(prepared, candidate)
+        candidate = _candidate(prod, store, prepared)
         base = "C:\\Users\\op\\AppData\\Roaming\\uv\\python\\cpython-3.14.7-windows-x86_64-none\\python.exe"
         table = _ps_table(
             {"ProcessId": 4243, "ParentProcessId": 4999, "Name": "python.exe", "ExecutablePath": base,
@@ -1890,15 +1858,12 @@ class TestCutoverRefusals:
         assert not (temp / "stop.json").exists() and not _snapshots(prod)
 
     @pytest.mark.parametrize("answers", ["v2.0.0\nabort\n", "v2.0.0\n"], ids=["abort", "end-of-input"])
-    def test_an_aborted_writer_check_cancels_and_sends_the_clients_back(self, prod, store, source, prepared,
-                                                                       quiet_state, tmp_path, answers):
+    def test_an_aborted_writer_check_cancels_and_sends_the_clients_back(self, prod, store, source, prepared, tmp_path, answers):
         """The PL ends the window at the writer prompt: CANCELLED, exit 2,
         nothing stopped. The old release still serves, so the reopen list
         names the clients and the tunnel the window listed. Seam
         (`_run_seamed_flow`): a listed tunnel, as in the writer case above."""
-        _quiet_production(prod, store, quiet_state)
-        candidate = prod.root / "releases" / "v2.0.0"
-        _copy_release(prepared, candidate)
+        candidate = _candidate(prod, store, prepared)
         table = _ps_table({"ProcessId": 4244, "ParentProcessId": 4999, "Name": "tunnel-client.exe",
                            "CommandLine": "tunnel-client.exe run --health.listen-addr 127.0.0.1:8085"})
         temp = tmp_path / "t"
@@ -1919,16 +1884,13 @@ class TestCutoverRefusals:
         assert not (temp / "stop.json").exists() and not _snapshots(prod)
         assert not prod.release_lock.exists()
 
-    def test_a_writer_that_appears_after_the_stop_blocks_every_snapshot(self, prod, store, source, prepared,
-                                                                         quiet_state, tmp_path):
+    def test_a_writer_that_appears_after_the_stop_blocks_every_snapshot(self, prod, store, source, prepared, tmp_path):
         """Real: the outgoing release's stop (here r1's stub, rewritten in its
         scratch copy) leaves a process with an adapter command line behind.
         The listing re-run after STOPPED finds it; no snapshot is taken. The
         process names this ProdRoot's gepetto.cmd, so concurrent cases bind it
         to a foreign root and are not disturbed."""
-        _quiet_production(prod, store, quiet_state)
-        candidate = prod.root / "releases" / "v2.0.0"
-        _copy_release(prepared, candidate)
+        candidate = _candidate(prod, store, prepared)
         marker = str(prod.root / "gepetto.cmd")
         write(prod.root / "releases" / "r1" / "Gepetto" / "EC" / "bootstrap" / "__main__.py", _LATE_WRITER_STOP)
         temp = tmp_path / "t"
@@ -1952,11 +1914,9 @@ class TestCutoverRefusals:
         (1, False, "MainHost stop returned exit 1"),
         (0, True, "after the stop: services are running: listener on port "),
     ], ids=["stop-exit-1", "port-still-bound"])
-    def test_a_stop_that_is_not_proven_never_reports_stopped(self, prod, store, source, prepared, quiet_state,
+    def test_a_stop_that_is_not_proven_never_reports_stopped(self, prod, store, source, prepared,
                                                              tmp_path, stop_exit, listen, named):
-        _quiet_production(prod, store, quiet_state)
-        candidate = prod.root / "releases" / "v2.0.0"
-        _copy_release(prepared, candidate)
+        candidate = _candidate(prod, store, prepared)
         commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
         with socket.socket() as listener:
             if listen:
@@ -1973,9 +1933,9 @@ class TestCutoverRefusals:
 
     # -- leg 4: the start's verdict and the identity decide; nothing is retried --
 
-    def test_a_degraded_start_is_exit_3_never_pass(self, prod, store, source, prepared, quiet_state, tmp_path):
+    def test_a_degraded_start_is_exit_3_never_pass(self, prod, store, source, prepared, tmp_path):
         commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
-        result, _ = _run_leg4(prod, store, quiet_state, prepared, commit_id, tmp_path / "t", start_exit=3)
+        result, _ = _run_leg4(prod, store, prepared, commit_id, tmp_path / "t", start_exit=3)
         assert result.returncode == 3, result.stdout + result.stderr
         assert f"[verify] release | OK | tag=v2.0.0 | commit={commit_id} | production=True" in result.stdout
         assert "[DEGRADED] releases\\v2.0.0 is current, production=True; MainHost DEGRADED_USABLE" in result.stdout
@@ -1997,16 +1957,14 @@ class TestCutoverRefusals:
         ("@{{ unanswered = 'the state root does not resolve (stub)' }}",
          "INCOMPLETE", 3, "answered nothing (the state root does not resolve (stub))"),
     ], ids=["wrong-tag", "wrong-commit", "production-false", "unanswerable"])
-    def test_an_unproven_identity_never_sends_clients_back(self, prod, store, source, prepared, quiet_state,
+    def test_an_unproven_identity_never_sends_clients_back(self, prod, store, source, prepared,
                                                            tmp_path, answer, terminal, code, answered):
         """After a READY start: another tag or commit, or production=False, is
         a wrong production (FAILED_AFTER_STOP, exit 1); no answer at all is an
         incomplete proof (INCOMPLETE, exit 3). Neither prints [reopen]; both
         name what was expected and answered, the pointers, how to stop and
         switch back, and the runbook. Seam: the identity answer."""
-        _quiet_production(prod, store, quiet_state)
-        candidate = prod.root / "releases" / "v2.0.0"
-        _copy_release(prepared, candidate)
+        candidate = _candidate(prod, store, prepared)
         commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
         names = {"c": commit_id, "f": "f" * 40}
         idle = _ps_table({"ProcessId": 4100, "Name": "notepad.exe", "CommandLine": "notepad.exe"})
@@ -2032,14 +1990,14 @@ class TestCutoverRefusals:
         assert f'"{forwarder}" stop' in receipt["manual_actions"]
 
     def test_a_refused_restore_ends_failed_after_stop_with_its_recovery_command(self, prod, store, source,
-                                                                              prepared, quiet_state, tmp_path):
-        """The start refuses a planned restore (AP-5a): FAILED_AFTER_STOP,
+                                                                              prepared, tmp_path):
+        """The start refuses a planned restore: FAILED_AFTER_STOP,
         exit 1, the REFUSED line and its recover command, the pointers as they
         are on disk and the manual options. One start, no identity probe, no
         restart, no switch-back, and the snapshots stay as taken."""
         commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
         temp = tmp_path / "t"
-        result, candidate = _run_leg4(prod, store, quiet_state, prepared, commit_id, temp, start_exit=1,
+        result, candidate = _run_leg4(prod, store, prepared, commit_id, temp, start_exit=1,
                                       stdout=_REFUSED_START)
         assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
         out, forwarder = result.stdout, prod.root / "gepetto.cmd"
@@ -2067,13 +2025,12 @@ class TestCutoverRefusals:
         assert _RECOVER in receipt["manual_actions"]
         assert f'"{forwarder}" start --release' in receipt["manual_actions"]
 
-    def test_a_receipt_that_cannot_be_written_is_never_pass(self, prod, store, source, prepared, quiet_state,
-                                                            tmp_path):
+    def test_a_receipt_that_cannot_be_written_is_never_pass(self, prod, store, source, prepared, tmp_path):
         """READY and production=True, but release-ops is a file: every write
         fails, each is reported, and the outcome is DEGRADED."""
         write(prod.root / "release-ops", "in the way\n")
         commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
-        result, _ = _run_leg4(prod, store, quiet_state, prepared, commit_id, tmp_path / "t")
+        result, _ = _run_leg4(prod, store, prepared, commit_id, tmp_path / "t")
         assert result.returncode == 3, result.stdout + result.stderr
         assert f"release: WARNING: the receipt {prod.root / 'release-ops'}\\" in result.stderr
         assert f"[verify] release | OK | tag=v2.0.0 | commit={commit_id} | production=True" in result.stdout
@@ -2083,10 +2040,8 @@ class TestCutoverRefusals:
         assert "[PASS]" not in result.stdout
         assert (prod.root / "release-ops").read_text(encoding="utf-8") == "in the way\n"
 
-    def test_a_pruning_snapshot_needs_the_prune_token(self, prod, store, source, prepared, quiet_state, tmp_path):
-        _quiet_production(prod, store, quiet_state)
-        candidate = prod.root / "releases" / "v2.0.0"
-        _copy_release(prepared, candidate)
+    def test_a_pruning_snapshot_needs_the_prune_token(self, prod, store, source, prepared, tmp_path):
+        candidate = _candidate(prod, store, prepared)
         old = prod.state / "registry" / "snapshots"
         for day in range(1, 11):
             write(old / f"registry.202001{day:02d}T000000Z.v13.manual.snapshot.db", "an older restore point")
@@ -2099,15 +2054,12 @@ class TestCutoverRefusals:
         assert sorted(path.name for path in old.iterdir()) == before
         assert not (tmp_path / "t" / "stop.json").exists()
 
-    def test_retention_that_moves_after_the_confirmation_stops_the_rest(self, prod, store, source, prepared,
-                                                                         quiet_state, tmp_path):
+    def test_retention_that_moves_after_the_confirmation_stops_the_rest(self, prod, store, source, prepared, tmp_path):
         """Confirmed with nothing to prune; a tenth governance snapshot appears
         once the registry snapshot exists. The re-check before governance sees
         a prune the PL never confirmed: no further snapshot, nothing deleted,
         the registry snapshot taken is reported."""
-        _quiet_production(prod, store, quiet_state)
-        candidate = prod.root / "releases" / "v2.0.0"
-        _copy_release(prepared, candidate)
+        candidate = _candidate(prod, store, prepared)
         registry, governance = prod.state / "registry" / "snapshots", prod.state / "governance" / "snapshots"
         for day in range(1, 10):
             write(governance / f"governance.202001{day:02d}T000000Z.v7.manual.snapshot.db", "an older restore point")
@@ -2140,15 +2092,12 @@ class TestCutoverRefusals:
         assert not list((prod.state / "access").glob("snapshots/*")) and not list((prod.state / "assessment").glob("snapshots/*"))
         assert "    services   STOPPED (proven stopped; not restarted by this tool)" in result.stdout
 
-    def test_a_failed_snapshot_stops_the_rest_and_moves_no_pointer(self, prod, store, source, prepared,
-                                                                   quiet_state, tmp_path):
+    def test_a_failed_snapshot_stops_the_rest_and_moves_no_pointer(self, prod, store, source, prepared, tmp_path):
         """The outgoing release's own snapshot of access fails (a file where
         its snapshots directory belongs): the snapshots taken before it stand
         and are reported, no later one runs, no pointer moves, services stay
         stopped and the restart of the unchanged current is printed."""
-        _quiet_production(prod, store, quiet_state)
-        candidate = prod.root / "releases" / "v2.0.0"
-        _copy_release(prepared, candidate)
+        candidate = _candidate(prod, store, prepared)
         write(prod.state / "access" / "snapshots", "not a directory")
         result = _run_flow(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), tmp_path / "t", "v2.0.0\n")
         assert result.returncode == EXIT_FAILED, result.stdout + result.stderr

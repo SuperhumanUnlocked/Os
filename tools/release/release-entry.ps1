@@ -1,39 +1,24 @@
 <#
 .SYNOPSIS
-    Host entry of `<ProdRoot>\gepetto.cmd release <tag> --source <worktree>`
-    (BL-170 AP-1): binds the release operation to an explicit ProdRoot and an
-    explicit source worktree, then hands both to the next stage.
+    Host entry of `<ProdRoot>\gepetto.cmd release <tag> --source <worktree>`:
+    binds the operation to an explicit ProdRoot and source worktree, then
+    hands both, in-process, to `release-prepare.ps1` beside it (its exit code
+    is this tool's; a release without it refuses).
 
 .DESCRIPTION
-    The forwarder runs THIS file from the active release
-    (`<ProdRoot>\current\tools\release\`) and passes its own location as the
-    first two arguments: `-ProdRoot <ProdRoot>`. Everything after them is the
-    operator's line as typed. The pair is checked for its shape only: it is
-    how the ProdRoot is bound, not proof of who called. Authority is the PL
-    at the console and, before any change, the forwarder pin the candidate
-    checks (release-flow.ps1).
+    The forwarder passes `-ProdRoot <its own directory>` first; the rest is the
+    operator's line: `<tag> --source <absolute worktree>`, any order. The pair
+    is checked for its shape only -- it binds the ProdRoot, it does not prove
+    the caller; authority is the PL at the console and the forwarder pin the
+    candidate checks before any change.
 
-    Deliberately no param block: PowerShell would bind `-ProdRoot`, `-Tag` or
-    `-Source` from anywhere on the operator's line, so a typed argument could
-    re-point the ProdRoot. `$args` arrives exactly as the forwarder passed it
-    (empty and quoted arguments included; only PowerShell's own `--%` token is
-    swallowed by pwsh before any script runs), and this file reads it alone.
+    No param block on purpose: PowerShell would bind `-ProdRoot` / `-Tag` /
+    `-Source` from anywhere on the typed line and so let it re-point the
+    ProdRoot. `$args` arrives as the forwarder passed it (pwsh swallows only
+    its own `--%`). Nothing is read from the cwd or the environment.
 
-    Accepted line, in any order after the forwarder's pair:
-        <tag> --source <absolute path of the source worktree>
-    Nothing is taken from the current directory or the environment. The source
-    is a git worktree root carrying tools\release\materialize.ps1, and never
-    lies inside the ProdRoot (a release root is no source).
-
-    Every refusal comes before any further action (exit 2). The only action
-    after the checks is the hand-off to the next stage, `release-prepare.ps1`
-    beside this file, called in-process as
-        & release-prepare.ps1 -Tag <tag> -Source <worktree> -ProdRoot <ProdRoot>
-    whose `exit` code becomes this tool's. A release that carries no such
-    stage refuses: the entry itself never materializes, stops a service or
-    moves a junction.
-
-    Exit codes: 0 done (the stage's) · 1 failed · 2 refused.
+    Every refusal (exit 2) comes before any action; this file never
+    materializes, stops a service or moves a junction. Exit 1 = failed.
 #>
 
 Set-StrictMode -Version Latest

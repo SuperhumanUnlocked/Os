@@ -1,10 +1,11 @@
-"""Shared fixtures for the release-tooling tests (BL-162 AP-3, `dev.release_tooling`).
+"""Shared fixtures for the release-tooling tests (`dev.release_tooling`).
 
 A scratch repository the materializer can turn into a release (a copy of
 `tools/release`, a fixture `caddy.lock`, a uv project -- dependency-free or
-pinning real packages as this repository locks them -- and a lightweight tag), the runners that drive the real scripts under PowerShell 7,
-the documented unseal, and the independent Python oracle for the tree and venv
-listings (concept v1.4 section 3.2 step 7).
+pinning real packages as this repository locks them -- and a lightweight
+tag), the runners that drive the real scripts under PowerShell 7, the
+documented unseal, and the independent Python oracle for the tree and venv
+listings (materialize step 7).
 
 Nothing here touches the network: the fixture lock's `url` is a `file:///` URI
 to a deterministic ZIP built below. Nothing here writes the operator's
@@ -14,6 +15,7 @@ to a deterministic ZIP built below. Nothing here writes the operator's
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import io
 import json
@@ -53,7 +55,7 @@ def default_root_state() -> tuple | None:
     mtime and every top-level entry with its kind and mtime, links read as
     links (lstat). Read-only: one directory listing, never a write and never a
     follow. Taken before and after a case, it is the oracle that holds with and
-    without a production root on the host (BL-168 WO-1-B).
+    without a production root on the host.
     """
     if not os.path.lexists(DEFAULT_PROD_ROOT):
         return None
@@ -278,8 +280,10 @@ def materialize(repo: Path, temp: Path, *args: str) -> subprocess.CompletedProce
 # --------------------------------------------------------------------------- #
 
 
+@functools.cache
 def operator_sid() -> str:
-    """The SID the script seals for: the account running these tests."""
+    """The SID the script seals for: the account running these tests. Asked
+    once per process: every case's teardown unseals with it."""
     out = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True,
                          text=True, check=True, creationflags=NO_WINDOW).stdout
     return out.strip().rsplit(",", 1)[-1].strip('"')
@@ -318,7 +322,7 @@ def _listing(base: Path, paths: list[str]) -> str:
 
 
 def expected_tree_listing(release: Path) -> str:
-    """Concept v1.4 section 3.2 step 7, restated independently of the script."""
+    """Materialize step 7, restated independently of the script."""
     excluded = {"Gepetto/EC/caddy/runtime/caddy.exe", "release.json", "release.files.sha256"}
     paths = []
     for file in release.rglob("*"):
