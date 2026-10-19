@@ -365,10 +365,12 @@ Move-Item -LiteralPath "$P\gepetto.cmd.new" -Destination "$P\gepetto.cmd" -Force
 ```
 
 Then open Claude Desktop, start the tunnel and make one tool call per client in a new chat.
-**Restore** when any check fails, in the same shell (`$P`, `$old`, `$bak` from step 1), then the
-client calls again:
+**Restore** when any check fails, or at a back-out, then the client calls again. `$P` as in step 1;
+`$old` and `$bak` too when it is the same shell — in a new one (the Runbook back-out runs it after
+stop, switch-back and start) the first line re-derives them from the one bridge backup:
 
 ```powershell
+if (-not $bak) { $found = @(Get-ChildItem -LiteralPath $P -File | ? Name -cmatch '^gepetto\.cmd\.[0-9a-f]{12}\.bak$' | % FullName); if ($found.Count -ne 1) { throw "expected one bridge backup in $P, found: $found" }; $bak = $found[0]; $old = (Get-FileHash $bak -Algorithm SHA256).Hash.ToLower(); if (-not $bak.EndsWith(".$($old.Substring(0, 12)).bak")) { throw "$bak does not carry its own hash" } }
 Copy-Item -LiteralPath $bak -Destination "$P\gepetto.cmd.new"
 Move-Item -LiteralPath "$P\gepetto.cmd.new" -Destination "$P\gepetto.cmd" -Force
 (Get-FileHash "$P\gepetto.cmd" -Algorithm SHA256).Hash.ToLower() -eq $old   # True
