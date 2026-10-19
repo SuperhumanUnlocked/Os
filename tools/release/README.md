@@ -1,5 +1,7 @@
 # tools/release — release roots
 
+This README is the canonical FACT_SHEET for `tools/release/`.
+
 `materialize`, `activate` and `switch-back` turn a git tag into a sealed, self-verifying release
 root and switch a production root between releases; they never start, stop or restart a service
 and print the next command. `<ProdRoot>\gepetto.cmd release` is the single address of a whole
