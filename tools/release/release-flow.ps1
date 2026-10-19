@@ -5,46 +5,40 @@
     outgoing release's release-prepare.ps1 with absolute -Candidate/-Outgoing.
 
 .DESCRIPTION
-    Leg 1 PREPARED: binding, manifest, forwarder pin, candidate production=False,
-    the snapshot retention each DB will apply.
-    Leg 2 SNAPSHOTTED: typed PL confirmation, release lock, writer check (listed,
-    never killed), MainHost stop through the forwarder, port/lock proof, holder
-    proof, one verified snapshot per DbSpec.
-    Leg 3 SWITCHED: the candidate's own activate.ps1 (the one junction writer,
-    behind the shared fence, holding the handed-over lock), then current =
-    candidate, previous = outgoing, journal done, services still stopped.
-    Leg 4: `<ProdRoot>\gepetto.cmd start --release` once, the candidate as cwd
-    (its exit is the MainHost verdict: a planned restore stops it, it never
-    runs unattended), then the candidate's own state_root once more:
-    production=True for the expected tag @ commit. Nothing else is measured.
+    Legs, outcomes, end block, receipt and reconnect rules: README.md
+    ("release: the host entry").
 
-    Fail-closed: whatever cannot be proven -- a process whose command line is
-    unreadable, a file that cannot be opened exclusively for any reason but a
-    sharing/lock violation, a retention that moved after confirmation --
-    blocks. Productive data is touched only by the OUTGOING release's code on
-    its own interpreter until the cut-over; the candidate reads its own
-    manifest. Nothing is restarted, retried, restored or switched back.
-
-    Every end prints the services state, the pointers as they are and the
-    commands true for them. Outcome and exit: PASS 0 (READY, identity proven,
-    receipt written) · DEGRADED 3 (DEGRADED_USABLE with the identity proven,
-    or a receipt write failed) · INCOMPLETE 3 (started, the identity
-    unanswerable) · FAILED 1 before the stop · FAILED_AFTER_STOP 1 (every
-    failure once the stop was issued: a failed start, an identity naming
-    another tag or commit, production=False) · BLOCKED / CANCELLED 2, nothing
-    changed. Clients closed for the window are told to reconnect after PASS
-    or DEGRADED, or when the stop never ran (the old release still serves);
-    never once a stop was issued and the identity is unproven.
-
-    RECEIPT <ProdRoot>\release-ops\<attempt-id>.json, outside releases\ and
-    the state root: rewritten atomically after each transition from the moment
-    leg 1 has bound this flow to the ProdRoot. A failed write is reported and
-    the outcome can no longer be PASS.
+    Invariants:
+    * Fail-closed: whatever cannot be proven blocks.
+    * Productive data is touched only by the OUTGOING release's code on its
+      own interpreter until the cut-over; the candidate reads only its own
+      manifest and identity.
+    * Nothing is restarted, retried, restored or switched back.
 
     Dot-sourced (`. release-flow.ps1 <args>`) it only defines its functions;
     `Invoke-ReleaseFlow` then runs it. Test seams for what a fixture cannot
     produce on demand: a `Get-CimInstance` function shadowing the cmdlet
     (process tables) and `Get-ProductionAnswer` (identity answers).
+
+.PARAMETER Tag
+    The release tag; the candidate's manifest must name it.
+
+.PARAMETER Commit
+    The full commit id the tag resolved to in prepare.
+
+.PARAMETER ProdRoot
+    The production root, absolute.
+
+.PARAMETER Candidate
+    <ProdRoot>\releases\<Tag>, absolute; this file must run from it.
+
+.PARAMETER Outgoing
+    The release `current` named when prepare resolved it, absolute; it must
+    still be current.
+
+.NOTES
+    Exit: 0 PASS · 3 DEGRADED / INCOMPLETE · 1 FAILED / FAILED_AFTER_STOP ·
+    2 BLOCKED / CANCELLED (meanings: README).
 #>
 
 param(

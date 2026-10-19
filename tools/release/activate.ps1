@@ -4,23 +4,15 @@
 
 .DESCRIPTION
     Re-points the junctions through the crash-safe journal
-    <ProdRoot>\activation.json (release-common.ps1):
-
-        intent         {op: activate, target, old_current}
-        previous_done  previous -> old_current   (skipped on the first cut-over:
-                                                  previous stays absent)
-        current_done   current  -> target
-        done
+    <ProdRoot>\activation.json (journal steps, target checks, fence: README.md
+    "activate, switch-back, resume").
 
     Holds <ProdRoot>\release.lock for its whole run (acquired, or handed over
-    with -ReleaseLock). The target checks are: manifest v1, not a rehearsal
-    on the default ProdRoot, full verification naming the first mismatching
-    path, the interpreter check of materialize step 6b. A pending journal is
-    checked (releases exist, pointers match it), its target must pass the
-    target checks, and it is finished behind the fence (release-common.ps1
-    Assert-CutoverFence). Then -Tag must pass the target checks and not be
-    already current; then the fence once more, immediately before the
-    cut-over.
+    with -ReleaseLock). Order matters: a pending journal is finished first --
+    only after its target passes the target checks and behind the fence --
+    because -Tag is decided against the pointers it leaves; the fence runs
+    once more immediately before the new cut-over, so nothing that started
+    since the target checks is missed.
 
     Every refusal exits 2 before anything is changed. This tool never starts,
     stops or restarts a service: it prints the start command and exits.

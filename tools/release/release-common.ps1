@@ -14,17 +14,9 @@
     * the activation journal <ProdRoot>\activation.json and its recovery;
     * the current / previous junctions.
 
-    JOURNAL. {op, target, old_current, step, started_at, updated_at};
-    op = activate | switch-back, step = intent -> previous_done ->
-    current_done -> done. The key set is closed: sealed releases read it with
-    their own copy of this file. Every write is atomic (temporary beside it,
-    flushed, renamed over it). A pending journal is finished from the journal
-    alone, by remove + create re-points (finishing twice is finishing once),
-    and only after the fence; the pointers on disk merely have to be a state
-    an interruption of exactly that journal leaves, and its target must pass
-    every check a new cut-over's target passes. A journal that does not parse,
-    names a release this ProdRoot lacks, does not match the pointers or whose
-    target fails those checks is refused and never rewritten.
+    JOURNAL: shape, steps and resume table in README.md ("activate,
+    switch-back, resume"). Its key set is closed because sealed releases read
+    it with their own copy of this file: a new key breaks every older release.
 
     FENCE (Assert-CutoverFence) runs immediately before every journal resume
     and every new cut-over, in every tool. Its probes run on the release
