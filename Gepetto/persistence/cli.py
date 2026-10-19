@@ -54,6 +54,7 @@ from Gepetto.persistence.identity import (
     stamp_identity,
 )
 from Gepetto.persistence.recovery import (
+    RecoveryAction,
     RecoveryCapability,
     RecoveryContext,
     RecoveryMechanicError,
@@ -61,6 +62,7 @@ from Gepetto.persistence.recovery import (
     RestoreRefused,
     SeedRestore,
     SeedRestoreOutcome,
+    execute_recovery_plan,
     plan_recovery,
     recover_database,
     restore_from_snapshot,
@@ -1004,7 +1006,12 @@ def cmd_preflight(
     A ``boot_gate=False`` DB (assessment) is only observed: one
     ``NOT_BOOT_GATED`` line, no recovery or migration, never in the exit code;
     the summary counts it apart from the checked ones.
+
+    ``--release`` (the release-mode start) never restores unattended: a DB
+    whose plan is a restore is reported with its ``recover`` command and
+    counts as not bootable, nothing written. Every other action is unchanged.
     """
+    release = getattr(args, "release", False)
     # R-3, first and before any DB is touched: a release root whose manifest
     # cannot be read is not a host to boot. A dev checkout has no manifest and
     # carries on unchanged.
@@ -1046,7 +1053,7 @@ def cmd_preflight(
             checks, ctx, cleanup = _startup_semantic(spec, db_registry)
         try:
             worst = max(worst, _preflight_one(
-                spec, policy, dry_run=args.dry_run,
+                spec, policy, dry_run=args.dry_run, release=release,
                 semantic_checks=checks, semantic_context=ctx))
         finally:
             cleanup()
@@ -1064,9 +1071,14 @@ def cmd_preflight(
     return worst
 
 
+_RESTORE_ACTIONS = frozenset(
+    {RecoveryAction.RESTORE_SNAPSHOT, RecoveryAction.RESTORE_SEED}
+)
+
+
 def _preflight_one(
     spec: DbSpec, policy: ResiliencePolicy, *, dry_run: bool,
-    semantic_checks=(), semantic_context=None,
+    release: bool = False, semantic_checks=(), semantic_context=None,
 ) -> int:
     """Recover (or, in dry-run, plan) one DB. Print its block; return 0/1.
 
@@ -1075,6 +1087,9 @@ def _preflight_one(
     the *plan* disposition (``plan.boots``); execute-time source availability
     is only discovered on a live run. Semantic checks (governance leg only) are
     forwarded to classify.
+
+    ``release`` executes the very plan it vetted (``execute_recovery_plan``),
+    so a restore cannot slip in through a second classification.
     """
     try:
         expected = _expected_version(spec)
@@ -1084,14 +1099,34 @@ def _preflight_one(
 
     context = _recovery_context(spec, expected)
 
-    if dry_run:
-        result = classify(
-            spec.db_path, expected_version=expected,
-            db_role=spec.db_role, schema_owner=spec.schema_owner,
-            policy=policy, db_name=spec.name,
+    if not (dry_run or release):
+        return _render_recovery_result(spec.name, recover_database(
+            context, policy,
             semantic_checks=semantic_checks, semantic_context=semantic_context,
+        ))
+
+    result = classify(
+        spec.db_path, expected_version=expected,
+        db_role=spec.db_role, schema_owner=spec.schema_owner,
+        policy=policy, db_name=spec.name,
+        semantic_checks=semantic_checks, semantic_context=semantic_context,
+    )
+    plan = plan_recovery(result, context.capability)
+    if release and plan.action in _RESTORE_ACTIONS:
+        # stderr: the campaign shows the tail of the report, and the operator
+        # needs the command, not the summary line.
+        print(
+            f"{spec.name} | REFUSED | action={plan.action.value} "
+            "| a release start never restores unattended",
+            file=sys.stderr,
         )
-        plan = plan_recovery(result, context.capability)
+        print(f"  reason: {plan.reason}", file=sys.stderr)
+        print(
+            f"  recovery: python -m Gepetto.persistence recover --db {spec.name}",
+            file=sys.stderr,
+        )
+        return 1
+    if dry_run:
         print(
             f"{spec.name} | DRY-RUN | action={plan.action.value} "
             f"| boots={plan.boots}"
@@ -1100,12 +1135,9 @@ def _preflight_one(
         if plan.recovery_command:
             print(f"  recovery: {plan.recovery_command}")
         return 0 if plan.boots else 1
-
-    result = recover_database(
-        context, policy,
-        semantic_checks=semantic_checks, semantic_context=semantic_context,
+    return _render_recovery_result(
+        spec.name, execute_recovery_plan(plan, context, policy)
     )
-    return _render_recovery_result(spec.name, result)
 
 
 # ==========================================================================
@@ -1442,6 +1474,15 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
         "--dry-run",
         action="store_true",
         help="Classify and print the recovery plan for all DBs; mutate nothing.",
+    )
+    p_preflight.add_argument(
+        "--release",
+        action="store_true",
+        help=(
+            "Release-mode start: a planned snapshot/seed restore is never "
+            "executed; the DB is reported with its recover command and does "
+            "not boot."
+        ),
     )
 
     # --- release-identity -------------------------------------------------

@@ -3,30 +3,11 @@
     Materializes a git tag into a self-verifying Gepetto release root.
 
 .DESCRIPTION
-    BL-162 AP-3 (concept v1.4 section 3.2). Turns one tag of the repository this
-    script lives in into <ProdRoot>\releases\<tag>\ carrying the code of that
-    tag, its root-world environment, a file inventory and a strict manifest v1
-    (`release.json`, read by Gepetto/persistence/state_root.py).
-
-        1   refuse when releases\<id> already exists
-        2   git archive --format=tar -o <tmp>\<tag>.tar   -> source_digest
-        3   tar.exe -xf <tar> -C releases\<id>\
-        4   uv sync --frozen --no-dev --python-preference only-managed
-        5   python -m compileall -q Gepetto
-        6   Caddy: <ProdRoot>\tools\cache\caddy-<version>.zip when its
-            zip_sha256 matches (a mismatching cache is discarded), else the
-            lock's url downloaded once and verified -> cache; caddy.exe
-            extracted, verified against exe_sha256, copied to
-            Gepetto\EC\caddy\runtime\caddy.exe
-        6b  the uv-managed interpreter the venv was built on exists, lies
-            under `uv python dir`, and reports the manifest `python`, which is
-            also the release's .python-version pin
-        7   release.files.sha256 -> tree_digest; venv_digest; release.json;
-            self-check of everything written
-        8   seal (below)
-        9   install the forwarder <ProdRoot>\gepetto.cmd from
-            tools\release\gepetto.cmd when absent (never overwritten without
-            -ForceForwarder); print the activate command
+    Turns one tag of the repository this script lives in into
+    <ProdRoot>\releases\<tag>\ carrying the code of that tag, its root-world
+    environment, a file inventory and a strict manifest v1 (`release.json`,
+    read by Gepetto/persistence/state_root.py). Steps 1-9, manifest fields,
+    digests, seal and unseal: README.md ("materialize", "Seal and unseal").
 
     Every check that can refuse without touching the disk runs before step 1
     creates anything, and those refusals exit 2. Once releases\<id> exists, a
@@ -40,29 +21,14 @@
     -- and source_digest -- are a function of the commit and .gitattributes
     alone, not of the materializing machine's git configuration.
 
-    tools\release\caddy.lock ({version,url,zip_sha256,exe_sha256}) pins the
-    Caddy the release carries; the manifest's caddy block is {version,
-    sha256 = exe_sha256}. `url` is https:// or file:/// (an offline mirror;
-    the tests use it so they never touch the network) -- the hashes, not the
-    transport, are what the release trusts.
+    caddy.lock's `url` may be https:// or file:/// (an offline mirror, as the
+    tests use): the hashes, not the transport, are what the release trusts.
 
-    SEAL (step 8, OD1). One inheritable Deny ACE on the release root for the
-    operator principal (the SID of the account running this script) over
-    WriteData/AddFile, AppendData/AddSubdirectory, WriteExtendedAttributes,
-    WriteAttributes, Delete and DeleteSubdirectoriesAndFiles; every file and
-    directory below inherits it. Applied through .NET, not `icacls /deny`:
-    icacls adds SYNCHRONIZE to every deny ACE, which makes the sealed tree
-    unreadable (measured: Python could not open a sealed file), and its plain
-    (W,AD,WD,D) set leaves deletion open wherever the parent directory grants
-    FILE_DELETE_CHILD. Read and execute stay untouched; the owner keeps
-    WRITE_DAC, so no elevation is needed to seal or to unseal. The seal is
-    proven before step 9: creating a file in the sealed root must fail.
-
-    UNSEAL (AP-X-1 cleanup, or before removing a release):
-
-        icacls <ProdRoot>\releases\<id> /remove:d *<operator SID> /t
-
-    The SID and the exact command are printed at step 8.
+    The seal is set through .NET, never `icacls /deny`: icacls adds
+    SYNCHRONIZE to every deny ACE, which makes the sealed tree unreadable,
+    and its plain (W,AD,WD,D) set leaves deletion open wherever the parent
+    grants FILE_DELETE_CHILD. The seal is proven before step 9 (a new file in
+    the sealed root must fail); step 8 prints the exact unseal command.
 
 .PARAMETER Tag
     The git tag to materialize. Lightweight or annotated; a branch or a bare

@@ -563,6 +563,35 @@ class TestHelperProcessesCreateNoWindow:
         assert recorded
         assert recorded[0].get("creationflags", 0) & NO_WINDOW == NO_WINDOW
 
+    @pytest.mark.parametrize(
+        "call",
+        [
+            pytest.param(lambda _r: probes.collect_persistence_dry_run("py"), id="dry-run"),
+            pytest.param(lambda r: probes.check_release_identity("py", root=r), id="identity"),
+            pytest.param(lambda _r: campaign_module.default_persistence("py")(), id="preflight"),
+            pytest.param(
+                lambda _r: campaign_module.default_profile_reconcile("py")(), id="reconcile",
+            ),
+            pytest.param(
+                lambda r: campaign_module.default_instance_label("py", root=r)(), id="label",
+            ),
+        ],
+    )
+    def test_every_python_child_runs_from_the_code_root(self, tmp_path, monkeypatch, call):
+        """`python -m` puts its cwd first on sys.path; the operator's cwd must
+        never pick the code a boot helper runs. The code root, not the
+        test seam `root`: that one only says where a manifest is looked for."""
+        release_root = tmp_path / "release"
+        release_root.mkdir()
+        (release_root / "release.json").write_text("{}", encoding="utf-8")
+        recorded: list[dict] = []
+        monkeypatch.setattr(campaign_module.subprocess, "run", self._recording(recorded))
+        monkeypatch.chdir(tmp_path)
+        call(release_root)
+        assert recorded, "the helper did not spawn at all; the pin is vacuous"
+        code_root = Path(campaign_module.__file__).resolve().parents[3]
+        assert [kwargs.get("cwd") for kwargs in recorded] == [code_root]
+
     def test_the_pane_spawn_keeps_its_window(self, tmp_path):
         """The one place the window IS the product (P2). Suppressing it here
         would start five invisible services the operator cannot read or close."""
@@ -643,6 +672,23 @@ class TestPersistenceDryRunArgvIsReal:
         or accepting the real verb proves only that argparse exists."""
         with pytest.raises(SystemExit):
             self._parser().parse_args(["preflght", "--dry-run"])
+
+    @pytest.mark.parametrize("release", [False, True])
+    def test_the_parser_accepts_the_mutating_preflight_argv(self, monkeypatch, release):
+        """The campaign's own preflight, plain and in release mode."""
+        recorded: list[list[str]] = []
+
+        def capture(argv, **kwargs):
+            recorded.append(list(argv))
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        monkeypatch.setattr(campaign_module.subprocess, "run", capture)
+        campaign_module.default_persistence("py", release=release)()
+        assert recorded[0][1:3] == ["-m", "Gepetto.persistence"]
+        verb_args = recorded[0][3:]
+        assert verb_args == (["preflight", "--release"] if release else ["preflight"])
+        parsed = self._parser().parse_args(verb_args)
+        assert (parsed.release, parsed.dry_run) == (release, False)
 
 
 class TestPersistenceDryRunArgvLive:

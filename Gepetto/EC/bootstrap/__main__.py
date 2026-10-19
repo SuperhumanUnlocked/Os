@@ -20,6 +20,7 @@ do not open the UI.
 
 from __future__ import annotations
 
+import functools
 import inspect
 import os
 import sys
@@ -61,18 +62,21 @@ EXIT_DEGRADED_USABLE = 3
 # belong to OperationResult.exit_code; this module consumes that code.
 
 _VERBS = ("start", "status", "stop", "restart")
+_RELEASE_VERBS = ("start", "restart")
 
 USAGE = """Gepetto Workbench lifecycle
 
 usage:
-  gepetto start [--service <id>]     start the requested MainHost scope
-  gepetto status [--service <id>]    observe the requested MainHost scope
-  gepetto stop [--service <id>]      stop the requested MainHost scope
-  gepetto restart [--service <id>]   verified stop then start
-  gepetto --help                     show this message
+  gepetto start [--service <id>] [--release]     start the requested MainHost scope
+  gepetto status [--service <id>]                observe the requested MainHost scope
+  gepetto stop [--service <id>]                  stop the requested MainHost scope
+  gepetto restart [--service <id>] [--release]   verified stop then start
+  gepetto --help                                 show this message
 
 Default scope is the five managed Workbench services. Unknown identities and
-invalid arguments exit 2. There is no --force.
+invalid arguments exit 2. There is no --force. --release never restores a
+database unattended: a planned restore stops the start and names the
+recover command.
 
 exit codes:
   0  SUCCESS           START/RESTART READY; STOP all STOPPED; STATUS all READY or STOPPED
@@ -151,12 +155,14 @@ def run_campaign(
     *,
     facts: Sequence[ServiceFact] | None = None,
     lock: CampaignLock | None = None,
+    release: bool = False,
 ) -> CampaignReport:
     """One complete campaign against the real machine. Returns; never exits.
 
     `facts` selects the planned/applied slice (inventory order). `lock` is the
     already-held lifecycle guard when START is composed under RESTART; omitted
-    standalone START still acquires and releases inside apply().
+    standalone START still acquires and releases inside apply(). `release`
+    runs the mutating DB preflight in release mode.
     """
     progress = Progress() if progress is None else progress
     slice_ = tuple(SERVICE_FACTS if facts is None else facts)
@@ -196,6 +202,7 @@ def run_campaign(
         logs_dir=_logs_dir(config, environment.bundle_root),
         interpreter=environment.interpreter_path or sys.executable,
         evidence_probe=probes.probe_startup_evidence,
+        release=release,
     )
     # The same recorder carries on through apply, so the campaign record holds
     # one timeline rather than two halves that cannot be compared.
@@ -316,12 +323,16 @@ def _invoke(campaign: Callable[..., CampaignReport], progress: Progress) -> Camp
 def _adapt_start(
     campaign: Callable[..., CampaignReport],
 ) -> Callable[..., CampaignReport]:
-    """Preserve zero-arg test campaigns while START passes facts/lock."""
+    """Preserve zero-arg test campaigns while START passes facts/lock.
+
+    `release` reaches only a campaign that declares it.
+    """
     def adapted(
         progress: Progress | None = None,
         *,
         facts: Sequence[ServiceFact] | None = None,
         lock: CampaignLock | None = None,
+        release: bool = False,
     ) -> CampaignReport:
         try:
             params = inspect.signature(campaign).parameters
@@ -329,39 +340,47 @@ def _adapt_start(
             params = {}
         if not params:
             return campaign()
+        extra = {"release": release} if "release" in params else {}
         if "facts" in params or "lock" in params:
-            return campaign(progress, facts=facts, lock=lock)
+            return campaign(progress, facts=facts, lock=lock, **extra)
         return _invoke(campaign, progress or Progress())
 
     return adapted
 
 
-def parse_argv(args: Sequence[str]) -> tuple[str | None, tuple[str, ...], str | None]:
-    """Split argv into (verb, scope, error). error set means usage failure."""
+def parse_argv(
+    args: Sequence[str],
+) -> tuple[str | None, tuple[str, ...], bool, str | None]:
+    """Split argv into (verb, scope, release, error). error set means usage failure."""
     if not args:
-        return None, (), "gepetto: no verb given."
+        return None, (), False, "gepetto: no verb given."
     if args[0] == "--help":
         if len(args) != 1:
             extra = " ".join(args[1:])
-            return None, (), f"gepetto: '--help' takes no arguments (got: {extra})."
-        return "--help", (), None
+            return None, (), False, f"gepetto: '--help' takes no arguments (got: {extra})."
+        return "--help", (), False, None
     verb = args[0]
     if verb not in _VERBS:
-        return None, (), f"gepetto: unknown verb '{verb}'."
+        return None, (), False, f"gepetto: unknown verb '{verb}'."
     rest = list(args[1:])
+    # One occurrence, anywhere after the verb, so it composes with --service;
+    # a second one is left in `rest` and fails as an unexpected argument.
+    release = verb in _RELEASE_VERBS and "--release" in rest
+    if release:
+        rest.remove("--release")
     if not rest:
-        return verb, (), None
+        return verb, (), release, None
     if rest[0] == "--force":
-        return None, (), "gepetto: there is no --force."
+        return None, (), False, "gepetto: there is no --force."
     if rest[0] != "--service":
         extra = " ".join(rest)
-        return None, (), f"gepetto: '{verb}' takes no arguments (got: {extra})."
+        return None, (), False, f"gepetto: '{verb}' takes no arguments (got: {extra})."
     if len(rest) < 2 or not rest[1] or rest[1].startswith("-"):
-        return None, (), "gepetto: --service requires a service identity."
+        return None, (), False, "gepetto: --service requires a service identity."
     if len(rest) > 2:
         extra = " ".join(rest[2:])
-        return None, (), f"gepetto: '{verb}' got unexpected arguments (got: {extra})."
-    return verb, (rest[1],), None
+        return None, (), False, f"gepetto: '{verb}' got unexpected arguments (got: {extra})."
+    return verb, (rest[1],), release, None
 
 
 def main(
@@ -393,7 +412,7 @@ def main(
     out = sys.stdout if stdout is None else stdout
     err = sys.stderr if stderr is None else stderr
 
-    verb, scope, error = parse_argv(args)
+    verb, scope, release, error = parse_argv(args)
     if error is not None:
         print(error, file=err)
         print("", file=err)
@@ -407,6 +426,8 @@ def main(
         if release_check is None and campaign is run_campaign:
             release_check = probes.check_release_identity
         start_fn = campaign if campaign is run_campaign else _adapt_start(campaign)
+        if release:
+            start_fn = functools.partial(start_fn, release=True)
         operations = MainHostOperations(start_campaign=start_fn)
 
         def lifecycle(

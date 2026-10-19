@@ -99,7 +99,11 @@ wrapper is correct from any CWD, any shell, a desktop shortcut, or
 The wrapper exports `PYTHONPATH=<repo>` and `GEPETTO_ROOT=<repo>\Gepetto` (§3)
 and sets `PYTHONDONTWRITEBYTECODE=1`: a release root is sealed (precompiled at
 materialization), and a dev checkout gains nothing from a second, unsealed
-bytecode copy.
+bytecode copy. Both wrappers run `python -P -m …`: plain `-m` puts the CWD
+ahead of `PYTHONPATH`, so a CWD holding a `Gepetto` package (a worktree) would
+run instead of this root's code. For the same reason every `python -m` child
+of the bootstrap (dry-run, release identity, mutating preflight, profile
+reconcile, pane label) runs with its cwd at the code root.
 
 ### Release identity stop
 
@@ -122,15 +126,22 @@ is decided by the persistence guard (§5, *Marked productive state root*).
 ### CLI verbs
 
 ```
-gepetto start [--service <id>]
+gepetto start [--service <id>] [--release]
 gepetto status [--service <id>]
 gepetto stop [--service <id>]
-gepetto restart [--service <id>]
+gepetto restart [--service <id>] [--release]
 gepetto --help
 ```
 
 Default scope is the five managed services. Unknown identities and invalid
-arguments exit 2. There is no `--force`. Dispatch is hand-written, deliberately
+arguments exit 2. There is no `--force`. `--release` (START/RESTART only, once,
+any position after the verb) runs the mutating DB preflight as
+`preflight --release`: a planned snapshot/seed restore is not executed, the DB
+is reported with its `recover --db <n>` command and the start ends
+`FAILED(PREFLIGHT_FAILED)` with nothing spawned. It travels as argv only
+(`run_campaign(release=)` → `default_runtime(release=)` →
+`default_persistence(release=)`); without it every verb is unchanged.
+Dispatch is hand-written, deliberately
 **not** `argparse`. The CLI invokes `MainHostOperations` and returns
 `OperationResult.exit_code`.
 
@@ -551,8 +562,8 @@ machine-facing half — the class of defect that lives in *observations*
 
 | Suite | Holds |
 |---|---|
-| `test_entry_wrappers.py` | wrapper single-place discipline, usability-check failure modes, MCP stdio purity, shell matrix, CWD independence, and that the wrapper actually reaches the interpreter |
-| `test_main.py` | exit-code mapping, public verbs, `--service`, usage errors, entry discipline |
+| `test_entry_wrappers.py` | wrapper single-place discipline, usability-check failure modes, MCP stdio purity, shell matrix, CWD independence (incl. a shadowing `Gepetto` package in the CWD), and that the wrapper actually reaches the interpreter |
+| `test_main.py` | exit-code mapping, public verbs, `--service`, `--release` threading, usage errors, entry discipline |
 | `test_smoke_regression.py` | wrapper exports BundleRoot; `logs_dir` is never relative; an uncreatable lock is honest and names its path |
 | `test_convergence_regression.py` | listener-state detection, the process-table parse, converged stack spawns nothing, held log is classified not crashed, internal-failure boundary, no traceback on the operator path, crash-abandoned lock |
 | `test_smoke_polish.py` | terminal plan answered before the lock, browser parity, progress visibility, observe cost |
@@ -709,7 +720,7 @@ answer a different question than the service's own bind.
 | `render(report)` | pure | Final report text | `str` |
 | `apply(plan, runtime, *, facts=None)` | **impure** | Execute the plan; terminal report | `CampaignReport` |
 | `export_env(env_map, environ)` | **impure** | Write the ENV map; invents nothing | `dict[str, str]` |
-| `default_runtime(*, logs_dir, interpreter, evidence_probe, spawner=None)` | **impure** | Wire WT panes (window bound to `logs_dir`, lazy label via `default_instance_label`) + real DB preflight + real profile reconcile + real clock | `Runtime` |
+| `default_runtime(*, logs_dir, interpreter, evidence_probe, spawner=None, release=False)` | **impure** | Wire WT panes (window bound to `logs_dir`, lazy label via `default_instance_label`) + real DB preflight (`--release` when set) + real profile reconcile + real clock | `Runtime` |
 | `default_instance_label(interpreter, *, root=None, timeout=60.0)` | **impure** | Lazy pane-title label: no `release.json` → `DEV <folder>` without a process; else one `-m Gepetto.persistence release-identity` subprocess | `Callable[[], str]` |
 | `instance_label_from(manifest_present, identity_lines, root_name)` | pure | Label truth table (§7) | `str` |
 | `spawn.instance_window_name(instance_root)` | pure | `gepetto-` + 12 hex of `sha256(normcase(abspath(root)))` | `str` |

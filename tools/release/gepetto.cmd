@@ -9,25 +9,31 @@ rem (never overwritten; -ForceForwarder refreshes it). The one stable address
 rem of a production machine: it names no release, so activate and switch-back
 rem never have to touch it.
 rem
-rem It decides exactly two things and nothing else:
+rem It decides exactly three things and nothing else:
 rem   * the instance directory: <ProdRoot>\instance, from this file's own
 rem     location. The release wrapper cannot derive it -- cmd resolves `..`
-rem     textually through the `current` junction (H1) -- and carries no
+rem     textually through the `current` junction -- and carries no
 rem     config policy. GEPETTO_INSTANCE_DIR places configuration only; it
 rem     grants no production authority (that is the release manifest's).
 rem   * the entry: a leading `mcp` or `"mcp"` (any case) goes to the current
 rem     release's gepetto-mcp.cmd with exactly that one argument removed and
 rem     every other one forwarded as typed; every other verb goes
 rem     to its gepetto.cmd with the whole line as typed.
+rem   * the release operation: a leading `release` or `"release"` (any case)
+rem     goes to the current release's tools\release\release-entry.ps1 under
+rem     pwsh, with `-ProdRoot <this directory>` first and the rest of the
+rem     line as typed. A current release without that entry is refused
+rem     (exit 2) before anything runs.
 rem
 rem STDOUT belongs to the MCP client's JSON-RPC stream: this file prints
-rem nothing, on any path. Exit codes are the release wrapper's, unchanged.
+rem nothing on it, on any path. Exit codes are the callee's, unchanged.
 rem ---------------------------------------------------------------------------
 
 set "GEPETTO_INSTANCE_DIR=%~dp0instance"
 
 rem The verb as typed, its quotes made visible: `mcp` or `"mcp"` only. An
 rem unbalanced `"mcp` never reaches a test that would choke on its quote.
+if /i "%~1"=="release" goto :release_verb
 if /i not "%~1"=="mcp" goto :forward
 set GEPETTO_FORWARD_ARGS=%1
 set "GEPETTO_FORWARD_ARGS=%GEPETTO_FORWARD_ARGS:"=?%"
@@ -57,3 +63,35 @@ rem No `call`: it would double carets and expand percent signs twice. Without it
 rem control passes to the wrapper for good; its exit code is the process's.
 :mcp_exec
 set "GEPETTO_FORWARD_ARGS=" & "%~dp0current\Gepetto\bin\gepetto-mcp.cmd" %GEPETTO_FORWARD_ARGS%
+
+rem The release verb, decided exactly like `mcp`: `release` or `"release"`
+rem only; an unbalanced `"release` is no verb and goes to the wrapper.
+:release_verb
+set GEPETTO_FORWARD_ARGS=%1
+set "GEPETTO_FORWARD_ARGS=%GEPETTO_FORWARD_ARGS:"=?%"
+if /i "%GEPETTO_FORWARD_ARGS%"=="release" goto :release
+if /i "%GEPETTO_FORWARD_ARGS%"=="?release?" goto :release_quoted
+set "GEPETTO_FORWARD_ARGS="
+goto :forward
+
+:release
+set GEPETTO_FORWARD_ARGS=%*
+set GEPETTO_FORWARD_ARGS=%GEPETTO_FORWARD_ARGS:*release=%
+goto :release_exec
+
+:release_quoted
+set GEPETTO_FORWARD_ARGS=%*
+set GEPETTO_FORWARD_ARGS=%GEPETTO_FORWARD_ARGS:*"release"=%
+
+rem pwsh is a program, not a batch file: control comes back here, so the exit
+rem code is handed on explicitly. `-ProdRoot` comes first and from this file's
+rem own location; the entry refuses a second one typed on the line. The
+rem trailing dot keeps the closing quote from being escaped by a backslash.
+:release_exec
+if not exist "%~dp0current\tools\release\release-entry.ps1" (
+    >&2 echo gepetto: the current release carries no release entry: "%~dp0current\tools\release\release-entry.ps1"
+    >&2 echo   the release verb exists only from the first release that ships it; see tools\release\README.md
+    exit /b 2
+)
+set "GEPETTO_FORWARD_ARGS=" & pwsh -NoProfile -File "%~dp0current\tools\release\release-entry.ps1" -ProdRoot "%~dp0." %GEPETTO_FORWARD_ARGS%
+exit /b %ERRORLEVEL%

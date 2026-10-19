@@ -820,13 +820,23 @@ def _finish(
 # ---------------------------------------------------------------------------
 
 
-def default_persistence(interpreter: str, *, timeout: float = 300.0):
-    """The mutating DB preflight (F3): same command, same semantics, new place."""
+def default_persistence(
+    interpreter: str, *, timeout: float = 300.0, release: bool = False
+):
+    """The mutating DB preflight (F3).
+
+    `release` reaches persistence as argv (no import edge, no ENV): there a
+    planned restore stops the boot instead of running unattended.
+    """
+    argv = [interpreter, "-m", "Gepetto.persistence", "preflight"]
+    if release:
+        argv.append("--release")
 
     def run() -> tuple[int, tuple[str, ...]]:
         try:
             completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
-                [interpreter, "-m", "Gepetto.persistence", "preflight"],
+                argv,
+                cwd=_code_root(),
                 capture_output=True,
                 text=True,
                 timeout=timeout,
@@ -871,6 +881,7 @@ def default_profile_reconcile(interpreter: str, *, timeout: float = 600.0):
         try:
             completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
                 [interpreter, "-m", "Gepetto.EC.profiles", "reconcile", "--all", "--json"],
+                cwd=_code_root(),
                 capture_output=True,
                 text=True,
                 timeout=timeout,
@@ -894,7 +905,11 @@ RELEASE_OK_MARKER = "release | OK |"
 
 
 def _code_root() -> Path:
-    """The directory holding the `Gepetto` package this module runs from."""
+    """The directory holding the `Gepetto` package this module runs from.
+
+    Also the cwd of every `python -m` child: `-m` puts the cwd first on
+    sys.path, so the operator's cwd would otherwise shadow this code.
+    """
     return Path(__file__).resolve().parents[3]
 
 
@@ -943,6 +958,7 @@ def default_instance_label(
         try:
             completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
                 [interpreter, "-m", "Gepetto.persistence", "release-identity"],
+                cwd=_code_root(),
                 capture_output=True,
                 text=True,
                 timeout=timeout,
@@ -963,6 +979,7 @@ def default_runtime(
     interpreter: str,
     evidence_probe: Callable[[ServiceFact, dict[str, Any]], tuple[bool, str]],
     spawner: Spawner | None = None,
+    release: bool = False,
 ) -> Runtime:
     """Wire the productive seams: WT panes, real DB preflight, real clock.
 
@@ -980,7 +997,7 @@ def default_runtime(
             instance_label=default_instance_label(interpreter),
         ),
         evidence_probe=evidence_probe,
-        persistence=default_persistence(interpreter),
+        persistence=default_persistence(interpreter, release=release),
         profile_reconcile=default_profile_reconcile(interpreter),
         interpreter=interpreter,
     )
