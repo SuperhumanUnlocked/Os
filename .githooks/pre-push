@@ -45,6 +45,37 @@ resolve_canonical_python() {
     }
 }
 
+# Discovery is deliberately isolated from the protected-push verdict logic.
+resolve_devinfra_root() {
+    devinfra_root=$(git config --no-includes --file "$common/config" --get gepetto.devinfraRoot 2>/dev/null) || {
+        echo 'BLOCK: DEVINFRA_DISCOVERY_MISSING: common local gepetto.devinfraRoot required' >&2; return 1;
+    }
+    case "$devinfra_root" in
+        /*|[A-Za-z]:/*|[A-Za-z]:\\*) ;;
+        *) echo 'BLOCK: DEVINFRA_ROOT_INVALID: absolute tool root required' >&2; return 1 ;;
+    esac
+    [ -d "$devinfra_root" ] || {
+        echo 'BLOCK: DEVINFRA_ROOT_MISSING: discovered tool root does not exist' >&2; return 1;
+    }
+    case "$(uname -s 2>/dev/null)" in
+        MINGW*|MSYS*|CYGWIN*)
+            provider_path="$repo_root;$devinfra_root" ;;
+        *) provider_path="$repo_root:$devinfra_root" ;;
+    esac
+    # Resolve without importing: a counterfeit package must not execute its initializer.
+    PYTHONPATH="$provider_path" "$canonical_python" -B -c '
+import importlib.machinery as m, pathlib, sys
+root=pathlib.Path(sys.argv[1]).resolve()
+locations=sys.path
+for name, relative in (("gepetto_devinfra", "gepetto_devinfra/__init__.py"), ("gepetto_devinfra.quality", "gepetto_devinfra/quality/__init__.py"), ("gepetto_devinfra.quality.integration", "gepetto_devinfra/quality/integration.py")):
+    spec=m.PathFinder.find_spec(name, locations)
+    assert spec is not None and spec.origin and pathlib.Path(spec.origin).resolve()==root/relative
+    locations=spec.submodule_search_locations
+' "$devinfra_root" >/dev/null 2>&1 || {
+        echo 'BLOCK: DEVINFRA_ORIGIN_MISMATCH: integration must resolve from discovered tool root' >&2; return 1;
+    }
+}
+
 while read local_ref local_sha remote_ref remote_sha; do
     [ "$remote_ref" = refs/heads/master ] || continue
     if [ "${GEPETTO_MASTER_GUARD:-}" = break-glass ]; then
@@ -90,7 +121,8 @@ while read local_ref local_sha remote_ref remote_sha; do
     [ -z "$nonmerge" ] || {
         echo 'BLOCK: master push range contains a first-parent non-merge commit' >&2; exit 1;
     }
-    current=$("$canonical_python" -m Gepetto.E3.quality.integration fingerprint --repo-root "$repo_root" 2>/dev/null) || {
+    resolve_devinfra_root || exit 1
+    current=$(PYTHONPATH="$provider_path" "$canonical_python" -B -m gepetto_devinfra.quality.integration fingerprint --repo-root "$repo_root" 2>/dev/null) || {
         echo 'BLOCK: current integration candidate fingerprint unavailable' >&2; exit 1;
     }
     [ "$current" = "$candidate" ] || {
