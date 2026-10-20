@@ -1780,7 +1780,7 @@ world batch that selects the whole tree is refused at validation
 **What is ordinary BL work and what is still MX.** The dependency guard does not require
 `Maintenance` for this world's three contract files: `maintenance_required=False` in
 `<gepetto.devinfraRoot>/gepetto_devinfra/devtools/dep_surface.py` `DEPENDENCY_WORLDS`, restated in the `selfcheck` oracle
-(`tools/dev-lanes.FACT_SHEET.md` §8). Still MX:
+(`<gepetto.devinfraRoot>/tools/dev-lanes.FACT_SHEET.md` §8). Still MX:
 - any change to the root or device world;
 - a package shared with the root moved on either side. The parity tripwire stays red
   until both locks agree, and aligning the root lock is a root-world change;
