@@ -4,9 +4,9 @@
 |---|---|
 | prepare-commit-msg | Master merges require schema-v1 VERIFIED integrate state from the Git common directory, bound HEAD and MERGE_HEAD from the worktree Git directory. No DevInfra import or discovery key. |
 | pre-push | Protected master ranges retain the VERIFIED merge/fingerprint checks. Fingerprinting uses canonical product Python and gepetto_devinfra.quality.integration. Lane pushes need no tool discovery. |
-| Discovery | One resolve_devinfra_root function reads gepetto.devinfraRoot only from the common local config with includes disabled. Absolute existing root and exact package/integration origins required; named failures block protected pushes. |
-| Import order | Product root first, discovered tool root second; no ambient PYTHONPATH inheritance. |
-| Activation | PL selects the tested executable revision. Discovery is not activation. AP-4a owns activation and immutable run-bound executable selection behind the resolver. |
-| Shared state | One common-dir gepetto-run-state.json and gepetto-run-archive. State/plan/receipt schemas, atomic controller writes and recovery route semantics unchanged. |
+| Run-bound resolver | One resolve_devinfra_root function reads the VERIFIED common run state devinfra binding. Its source_root/revision/export_identity identify a Git-verified export; all bytes verify before import. Discovery/activation config cannot redirect the run. Exact package/integration origin required; consumed binaries remain separately hash-verified through the bound export manifest; named failures block protected pushes. |
+| Import order | Product root first, run-bound verified export second; no ambient PYTHONPATH inheritance. |
+| Activation | PL selects the tested executable revision. Discovery is not activation. Activation selects new runs; existing runs retain their verified binding behind the resolver. |
+| Shared state | One common-dir gepetto-run-state.json and gepetto-run-archive. State schema 1 adds mandatory devinfra binding; plan v3/receipt v2 bind the tool revision and export identity. Atomic controller writes/archive ordering and already-bound recovery routes unchanged. Legacy unbound conversion refuses LEGACY_UNBOUND_RUN; current activation is never adopted. |
 
 No machine-specific discovery path is tracked here. Hook self-tests and audited break-glass behaviour remain unchanged.
