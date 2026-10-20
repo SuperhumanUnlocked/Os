@@ -536,7 +536,7 @@ ending in a traceback.
 ### Family containment
 
 The package is covered by **two** EC.Bootstrap-owned evidence families
-(`Gepetto/E3/quality/catalog_bootstrap.py`), boundary `complete=True`:
+(`<gepetto.devinfraRoot>/gepetto_devinfra/quality/catalog_bootstrap.py`), boundary `complete=True`:
 
 | Family | Triggers | Members |
 |---|---|---|
@@ -668,7 +668,7 @@ restype the value is unsigned, so `INVALID_HANDLE_VALUE` must be compared as
 `adapter(s) · contract(s) · provider(s) · route(s)` — as a path component, an
 `_adapter`-style suffix, or an `adapter_`-style prefix. A new module in this
 package that trips that rule turns a bounded T1 into a GLOBAL. Check the name
-against `Gepetto/E3/quality/planner.py` before committing to it; `planning.py`
+against `<gepetto.devinfraRoot>/gepetto_devinfra/quality/planner.py` before committing to it; `planning.py`
 was chosen partly for this reason.
 
 **A `conftest.py` under `tests/` is not free.** `conftest.py` is global test

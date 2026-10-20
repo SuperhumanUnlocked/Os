@@ -323,7 +323,7 @@ dependencies:
         field: "[project] requires-python"
     # BL-133 AP-2, F1 repair. This was a bare `python`, resolved through PATH:
     # under the reporter's own launcher it found the Winget interpreter, and under
-    # tools\lane-exec.ps1 — which puts the root world's Scripts directory first —
+    # tools\lane-exec.ps1 — whose verified exported executor puts the root world's Scripts directory first —
     # it found the uv-managed interpreter instead. The row then reported a governed
     # runtime while being categorised as host inventory, and the reading changed
     # with the shell rather than with the host. The absolute token path is the same
@@ -357,8 +357,8 @@ dependencies:
         field: "#Requires -Version"
       # The floor is the refusal, not the comment that describes it.
       - source: "tools/lane-exec.ps1"
-        anchor: {text: "$PwshMajor -lt"}
-        field: "major-version floor enforced on the resolved pwsh"
+        anchor: {text: "$PSVersionTable.PSVersion.Major -lt 7"}
+        field: "major-version floor executed by the product launcher before delegation"
     version_check:
       strategy: cli_regex
       bin: pwsh
@@ -367,7 +367,7 @@ dependencies:
     latest_source: "winget:Microsoft.PowerShell"
     version_scheme: semver
     prerequisite_notes:
-      - "The ONLY supported automation shell (PL SYSTEM DECISION 2026-08-24, BL-133 AP-4.7, superseding the 2026-08-06 operator ruling that also held Windows PowerShell 5.1 as a tested platform); tools/lane-exec.ps1 fails closed on any interpreter reporting a major version below 7."
+      - "The ONLY supported automation shell (PL SYSTEM DECISION 2026-08-24, BL-133 AP-4.7, superseding the 2026-08-06 operator ruling that also held Windows PowerShell 5.1 as a tested platform); tools/lane-exec.ps1 executes its host major-version floor before verified-export delegation and refuses a host below 7; the exported executor also verifies its resolved child shell."
       - "install_location is the stable WindowsApps alias directory. The real MSIX payload path is version-stamped and therefore not recorded as a location."
     aliases: ["Microsoft.PowerShell", "pwsh"]
     source_annotation: >
@@ -680,7 +680,7 @@ dependencies:
     version_scheme: "none"
     prerequisite_notes:
       - "Synchronised by `uv sync --locked` (Gepetto/setup.ps1). The lock is authoritative; this row deliberately carries no package inventory."
-      - "One of the nine dependency-contract files enumerated at Gepetto/E3/devtools/dep_surface.py, which is the repo's own authoritative definition of a dependency world."
+      - "One of the nine dependency-contract files enumerated at <gepetto.devinfraRoot>/gepetto_devinfra/devtools/dep_surface.py, the DevInfra declaration of the product world's dependency-contract inputs."
     aliases: ["gepetto-os", "world-1", "root world"]
     source_annotation: >
       Package-level truth belongs to uv.lock alone. Adding any package row to
@@ -721,7 +721,7 @@ dependencies:
     prerequisite_notes:
       - "Synchronised on the host by `uv sync --locked` (Gepetto/setup.ps1), and on the deployment target by Gepetto/EC/device_agents/deploy/remote/activate.sh."
       - "The device-side uv binary path is a deploy-time input, not a host property: <state_root>/deployment_targets.yaml, key `uv_bin`."
-      - "Three of the nine dependency-contract files at Gepetto/E3/devtools/dep_surface.py."
+      - "Three of the nine dependency-contract files at <gepetto.devinfraRoot>/gepetto_devinfra/devtools/dep_surface.py."
     aliases: ["gepetto-device-agent", "world-2", "device-agent world"]
     source_annotation: >
       Same no-package-rows rule as uv-world-root. This world is locked
@@ -763,7 +763,7 @@ dependencies:
       - "The Assessment Center's own dependency world (BL-147 AP-1b). Synchronised on the host by `uv sync --locked` run in Gepetto/E3/assessment (Gepetto/setup.ps1 step 11). It runs no service."
       - "Gepetto itself is never installed into this world: it comes from PYTHONPATH, exactly as in the root world."
       - "Declares all eight root `[project].dependencies` with identical specifiers, so the lock-parity tripwire at Gepetto/E3/devtools/tests/test_dep_surface.py can compare the two worlds mechanically."
-      - "The remaining three of the nine dependency-contract files at Gepetto/E3/devtools/dep_surface.py."
+      - "The remaining three of the nine dependency-contract files at <gepetto.devinfraRoot>/gepetto_devinfra/devtools/dep_surface.py."
     aliases: ["gepetto-assessment", "world-3", "assessment world"]
     source_annotation: >
       Same no-package-rows rule as uv-world-root. This world carries the

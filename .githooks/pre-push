@@ -45,6 +45,87 @@ resolve_canonical_python() {
     }
 }
 
+# The protected-push verdict consumes only the run binding, never activation.
+resolve_devinfra_root() {
+    devinfra_root=$("$canonical_python" -B -c '
+import hashlib, importlib, json, os, pathlib, re, stat, subprocess, sys
+try:
+    common=pathlib.Path(sys.argv[1]).resolve()
+    state=json.loads((common/"gepetto-run-state.json").read_text(encoding="utf-8"))
+    binding=state.get("devinfra")
+    assert type(binding) is dict and set(binding)=={"source_root","revision","export_identity"}, "RUN_BINDING_MISSING"
+    sha=binding["revision"]
+    assert isinstance(sha,str) and re.fullmatch("[0-9a-f]{40}",sha), "RUN_BINDING_INVALID"
+    source=pathlib.Path(binding["source_root"])
+    assert source.is_absolute(), "RUN_BINDING_INVALID"
+    root=common/"gepetto-devinfra"/sha
+    assert root.is_dir() and not root.is_symlink() and not root.is_junction(), "EXPORT_MISSING"
+    env={k:v for k,v in os.environ.items() if not k.startswith("GIT_")}
+    def git(*args):
+        return subprocess.check_output(["git","--no-replace-objects","-c","core.attributesFile=","-C",str(source),*args],env=env,stderr=subprocess.DEVNULL)
+    tree=git("rev-parse",sha+"^{tree}").decode().strip()
+    records=[]
+    expected=set()
+    directories=set()
+    for row in git("ls-tree","-r","-z","--full-tree",sha).split(b"\0"):
+        if not row: continue
+        meta,name=row.split(b"\t",1)
+        mode,kind,blob=meta.decode().split()
+        name=name.decode("utf-8")
+        rel=pathlib.PurePosixPath(name)
+        assert mode in ("100644","100755") and kind=="blob" and not rel.is_absolute() and ".." not in rel.parts and "\\" not in name, "EXPORT_CONTENT_MISMATCH"
+        expected.add(name)
+        directories.update(str(x) for x in rel.parents if str(x)!=".")
+        path=root/name
+        assert path.is_file() and not path.is_symlink() and not any(x.is_symlink() or x.is_junction() for x in path.parents if x!=root.parent), "EXPORT_CONTENT_MISMATCH"
+        raw=path.read_bytes()
+        assert hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==blob, "EXPORT_CONTENT_MISMATCH"
+        records.append((name,mode,blob,hashlib.sha256(raw).hexdigest()))
+    actual=set(); actual_dirs=set()
+    for parent,dirs,files in os.walk(root,followlinks=False):
+        for name in dirs:
+            path=pathlib.Path(parent)/name
+            assert not path.is_symlink() and not path.is_junction(), "EXPORT_CONTENT_MISMATCH"
+            actual_dirs.add(path.relative_to(root).as_posix())
+        for name in files:
+            path=pathlib.Path(parent)/name
+            assert stat.S_ISREG(path.lstat().st_mode), "EXPORT_CONTENT_MISMATCH"
+            actual.add(path.relative_to(root).as_posix())
+    assert actual==expected|{".gepetto-export.json"} and actual_dirs==directories, "EXPORT_CONTENT_MISMATCH"
+    descriptor={"schema_version":1,"revision":sha,"tree":tree,"files":sorted(records)}
+    canonical=lambda value:(json.dumps(value,sort_keys=True,separators=(",",":"))+"\n").encode()
+    identity="sha256:"+hashlib.sha256(canonical(descriptor)).hexdigest()
+    assert identity==binding["export_identity"], "RUN_BINDING_MISMATCH"
+    assert (root/".gepetto-export.json").read_bytes()==canonical(descriptor|{"identity":identity}), "EXPORT_IDENTITY_MISMATCH"
+    # Only verified bytes may execute the binary-store and common-state validator.
+    sys.path.insert(0,str(root))
+    revisions=importlib.import_module("gepetto_devinfra.revisions")
+    selected=revisions.selected_binding(sys.argv[2],require_run=True)
+    assert pathlib.Path(selected["export"]).resolve()==root, "RUN_BINDING_MISMATCH"
+    print(root)
+except Exception as error:
+    print("BLOCK: RUN_BOUND_EXPORT_REFUSED: "+str(error),file=sys.stderr)
+    raise SystemExit(2)
+' "$common" "$repo_root") || return 1
+    case "$(uname -s 2>/dev/null)" in
+        MINGW*|MSYS*|CYGWIN*)
+            provider_path="$repo_root;$devinfra_root" ;;
+        *) provider_path="$repo_root:$devinfra_root" ;;
+    esac
+    # Resolve without importing: a counterfeit package must not execute its initializer.
+    PYTHONPATH="$provider_path" "$canonical_python" -B -c '
+import importlib.machinery as m, pathlib, sys
+root=pathlib.Path(sys.argv[1]).resolve()
+locations=sys.path
+for name, relative in (("gepetto_devinfra", "gepetto_devinfra/__init__.py"), ("gepetto_devinfra.quality", "gepetto_devinfra/quality/__init__.py"), ("gepetto_devinfra.quality.integration", "gepetto_devinfra/quality/integration.py")):
+    spec=m.PathFinder.find_spec(name, locations)
+    assert spec is not None and spec.origin and pathlib.Path(spec.origin).resolve()==root/relative
+    locations=spec.submodule_search_locations
+' "$devinfra_root" >/dev/null 2>&1 || {
+        echo 'BLOCK: DEVINFRA_ORIGIN_MISMATCH: integration must resolve from run-bound export' >&2; return 1;
+    }
+}
+
 while read local_ref local_sha remote_ref remote_sha; do
     [ "$remote_ref" = refs/heads/master ] || continue
     if [ "${GEPETTO_MASTER_GUARD:-}" = break-glass ]; then
@@ -90,7 +171,8 @@ while read local_ref local_sha remote_ref remote_sha; do
     [ -z "$nonmerge" ] || {
         echo 'BLOCK: master push range contains a first-parent non-merge commit' >&2; exit 1;
     }
-    current=$("$canonical_python" -m Gepetto.E3.quality.integration fingerprint --repo-root "$repo_root" 2>/dev/null) || {
+    resolve_devinfra_root || exit 1
+    current=$(PYTHONPATH="$provider_path" "$canonical_python" -B -m gepetto_devinfra.quality.integration fingerprint --repo-root "$repo_root" 2>/dev/null) || {
         echo 'BLOCK: current integration candidate fingerprint unavailable' >&2; exit 1;
     }
     [ "$current" = "$candidate" ] || {

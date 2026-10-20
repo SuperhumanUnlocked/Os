@@ -454,7 +454,7 @@ importing only the package sees every one of them, and fails on any production
 module outside `Gepetto/EC/registry/` that names an emitter. The reviewed
 cross-capability edges into the generator are exactly two, both at the package:
 `router/core/runtime_manager.py` and `profiles/reconcile.py`
-(`E3/quality/tests/test_consumer_containment.py` `BL152_RELATIONS`).
+(`<gepetto.devinfraRoot>/tests/quality/test_consumer_containment.py` `BL152_RELATIONS`).
 
 **Determinism.** Same rows in, same bytes out: sorted emission, fixed key
 order, no timestamp/hostname/run-id anywhere in the output. That is what makes

@@ -89,28 +89,7 @@
     "Gepetto/E3/comms_harness/diff.py",
     "Gepetto/E3/comms_harness/measure.py",
     "Gepetto/E3/comms_harness/run_battery.py",
-    "Gepetto/E3/comms_harness/tokenize.py",
-    "Gepetto/E3/devtools/dep_surface.py",
-    "Gepetto/E3/devtools/env_guard.py",
-    "Gepetto/E3/devtools/provenance.py",
-    "Gepetto/E3/quality/__init__.py",
-    "Gepetto/E3/quality/catalog.py",
-    "Gepetto/E3/quality/catalog_bootstrap.py",
-    "Gepetto/E3/quality/catalog_capabilities.py",
-    "Gepetto/E3/quality/catalog_devinfra.py",
-    "Gepetto/E3/quality/catalog_m2.py",
-    "Gepetto/E3/quality/catalog_s1.py",
-    "Gepetto/E3/quality/catalog_scoped.py",
-    "Gepetto/E3/quality/catalog_shared.py",
-    "Gepetto/E3/quality/contracts.py",
-    "Gepetto/E3/quality/execution.py",
-    "Gepetto/E3/quality/gate_timing.py",
-    "Gepetto/E3/quality/integration.py",
-    "Gepetto/E3/quality/member_coverage.py",
-    "Gepetto/E3/quality/node_test.py",
-    "Gepetto/E3/quality/planner.py",
-    "Gepetto/E3/quality/source.py",
-    "Gepetto/E3/quality/worlds.py"
+    "Gepetto/E3/comms_harness/tokenize.py"
    ],
    "providers": [
     "Gepetto/E3/assessment/instruments/coding/cases/code-api-add-months/repository/tests/checks.py",
@@ -143,13 +122,7 @@
     "Gepetto/E3/assessment/instruments/repository/cases/repository-validation-refactor/repository/tests/checks.py",
     "Gepetto/E3/assessment/instruments/repository_maintenance/repository/tests/checks.py",
     "Gepetto/E3/devtools/tests/conftest.py",
-    "Gepetto/E3/devtools/tests/dev_lanes_harness.py",
-    "Gepetto/E3/quality/tests/__init__.py",
-    "Gepetto/E3/quality/tests/catalog_map.py",
-    "Gepetto/E3/quality/tests/conftest.py",
-    "Gepetto/E3/quality/tests/consumer_map.py",
-    "Gepetto/E3/tests/conftest.py",
-    "Gepetto/E3/tests/drill_harness.py"
+    "Gepetto/E3/devtools/tests/retained_independence.py"
    ],
    "tests": [
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
@@ -192,59 +165,8 @@
     "Gepetto/E3/assessment/tests/test_world_isolation.py",
     "Gepetto/E3/comms_harness/tests/test_comms_harness.py",
     "Gepetto/E3/comms_harness/tests/test_run_battery.py",
-    "Gepetto/E3/devtools/tests/test_dep_surface.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_dependency.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_fact_sheet.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_forbidden.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_gate.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_hooks.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_mutation.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_state.py",
-    "Gepetto/E3/devtools/tests/test_env_guard.py",
-    "Gepetto/E3/devtools/tests/test_lane_exec.py",
-    "Gepetto/E3/devtools/tests/test_ownership_ratchet.py",
-    "Gepetto/E3/devtools/tests/test_provenance.py",
     "Gepetto/E3/devtools/tests/test_release_activate.py",
     "Gepetto/E3/devtools/tests/test_release_materialize.py",
-    "Gepetto/E3/quality/tests/test_bootstrap_catalog.py",
-    "Gepetto/E3/quality/tests/test_capability_catalog.py",
-    "Gepetto/E3/quality/tests/test_catalog_map.py",
-    "Gepetto/E3/quality/tests/test_conftest_containment.py",
-    "Gepetto/E3/quality/tests/test_consumer_containment.py",
-    "Gepetto/E3/quality/tests/test_consumer_map.py",
-    "Gepetto/E3/quality/tests/test_cross_domain_catalog.py",
-    "Gepetto/E3/quality/tests/test_dependency_worlds.py",
-    "Gepetto/E3/quality/tests/test_devinfra_catalog.py",
-    "Gepetto/E3/quality/tests/test_domain_selection.py",
-    "Gepetto/E3/quality/tests/test_evidence_category.py",
-    "Gepetto/E3/quality/tests/test_evidence_proportionality.py",
-    "Gepetto/E3/quality/tests/test_gate_timing.py",
-    "Gepetto/E3/quality/tests/test_m2_catalog.py",
-    "Gepetto/E3/quality/tests/test_member_coverage.py",
-    "Gepetto/E3/quality/tests/test_node_test.py",
-    "Gepetto/E3/quality/tests/test_quality_contracts.py",
-    "Gepetto/E3/quality/tests/test_quality_execution.py",
-    "Gepetto/E3/quality/tests/test_quality_integration.py",
-    "Gepetto/E3/quality/tests/test_quality_planner.py",
-    "Gepetto/E3/quality/tests/test_quality_refinement.py",
-    "Gepetto/E3/quality/tests/test_reason_precedence.py",
-    "Gepetto/E3/quality/tests/test_s1_catalog.py",
-    "Gepetto/E3/quality/tests/test_snapshot_contract.py",
-    "Gepetto/E3/quality/tests/test_source_modes.py",
-    "Gepetto/E3/quality/tests/test_state_bracket.py",
-    "Gepetto/E3/quality/tests/test_transient_roots.py",
-    "Gepetto/E3/quality/tests/test_ui_catalog.py",
-    "Gepetto/E3/tests/test_assign_sync_drills.py",
-    "Gepetto/E3/tests/test_control_state_drills.py",
-    "Gepetto/E3/tests/test_dependency_drills.py",
-    "Gepetto/E3/tests/test_drill_harness.py",
-    "Gepetto/E3/tests/test_hook_drills.py",
-    "Gepetto/E3/tests/test_lifecycle_drills.py",
-    "Gepetto/E3/tests/test_park_drills.py",
-    "Gepetto/E3/tests/test_retire_recover_drills.py",
-    "Gepetto/E3/tests/test_selfcheck_drills.py",
-    "Gepetto/E3/tests/test_t3_orchestration_drills.py",
-    "Gepetto/E3/tests/test_write_boundary.py",
     "Gepetto/EC/workerbee/tests/test_bl084_apx2_worker_parity.py"
    ]
   },
@@ -397,8 +319,7 @@
     "Gepetto/E3/assessment/tests/test_stage_selection.py",
     "Gepetto/E3/assessment/tests/test_subject_probe.py",
     "Gepetto/E3/assessment/tests/test_tool_use.py",
-    "Gepetto/E3/assessment/tests/test_world_isolation.py",
-    "Gepetto/E3/quality/tests/test_dependency_worlds.py"
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
    ]
   },
   "Gepetto/E3/assessment/assessment_db.py": {
@@ -3052,56 +2973,14 @@
    ]
   },
   "Gepetto/E3/devtools/__init__.py": {
-   "production": [
-    "Gepetto/E3/devtools/dep_surface.py",
-    "Gepetto/E3/devtools/env_guard.py",
-    "Gepetto/E3/devtools/provenance.py",
-    "Gepetto/E3/quality/catalog_devinfra.py"
-   ],
+   "production": [],
    "providers": [
-    "Gepetto/E3/devtools/tests/conftest.py"
+    "Gepetto/E3/devtools/tests/conftest.py",
+    "Gepetto/E3/devtools/tests/retained_independence.py"
    ],
    "tests": [
-    "Gepetto/E3/devtools/tests/test_dep_surface.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_dependency.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_fact_sheet.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_forbidden.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_gate.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_hooks.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_mutation.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_state.py",
-    "Gepetto/E3/devtools/tests/test_env_guard.py",
-    "Gepetto/E3/devtools/tests/test_provenance.py",
     "Gepetto/E3/devtools/tests/test_release_activate.py",
-    "Gepetto/E3/devtools/tests/test_release_materialize.py",
-    "Gepetto/E3/quality/tests/test_devinfra_catalog.py",
-    "Gepetto/E3/quality/tests/test_evidence_category.py",
-    "Gepetto/E3/quality/tests/test_node_test.py"
-   ]
-  },
-  "Gepetto/E3/devtools/dep_surface.py": {
-   "production": [
-    "Gepetto/E3/quality/catalog_devinfra.py"
-   ],
-   "providers": [],
-   "tests": [
-    "Gepetto/E3/devtools/tests/test_dep_surface.py",
-    "Gepetto/E3/quality/tests/test_devinfra_catalog.py"
-   ]
-  },
-  "Gepetto/E3/devtools/env_guard.py": {
-   "production": [],
-   "providers": [],
-   "tests": [
-    "Gepetto/E3/devtools/tests/test_env_guard.py"
-   ]
-  },
-  "Gepetto/E3/devtools/provenance.py": {
-   "production": [],
-   "providers": [],
-   "tests": [
-    "Gepetto/E3/devtools/tests/test_provenance.py",
-    "Gepetto/E3/quality/tests/test_evidence_category.py"
+    "Gepetto/E3/devtools/tests/test_release_materialize.py"
    ]
   },
   "Gepetto/E3/devtools/tests/__init__.py": {
@@ -3110,16 +2989,8 @@
     "Gepetto/E3/devtools/tests/conftest.py"
    ],
    "tests": [
-    "Gepetto/E3/devtools/tests/test_dev_lanes_dependency.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_fact_sheet.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_forbidden.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_gate.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_hooks.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_mutation.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_state.py",
     "Gepetto/E3/devtools/tests/test_release_activate.py",
-    "Gepetto/E3/devtools/tests/test_release_materialize.py",
-    "Gepetto/E3/quality/tests/test_node_test.py"
+    "Gepetto/E3/devtools/tests/test_release_materialize.py"
    ]
   },
   "Gepetto/E3/devtools/tests/conftest.py": {
@@ -3127,20 +2998,12 @@
    "providers": [],
    "tests": []
   },
-  "Gepetto/E3/devtools/tests/dev_lanes_harness.py": {
+  "Gepetto/E3/devtools/tests/product_fixtures.py": {
    "production": [],
    "providers": [
     "Gepetto/E3/devtools/tests/conftest.py"
    ],
-   "tests": [
-    "Gepetto/E3/devtools/tests/test_dev_lanes_dependency.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_fact_sheet.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_forbidden.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_gate.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_hooks.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_mutation.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_state.py"
-   ]
+   "tests": []
   },
   "Gepetto/E3/devtools/tests/release_fixtures.py": {
    "production": [],
@@ -3150,47 +3013,12 @@
     "Gepetto/E3/devtools/tests/test_release_materialize.py"
    ]
   },
+  "Gepetto/E3/devtools/tests/retained_independence.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
   "Gepetto/E3/devtools/tests/test_dep_surface.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/devtools/tests/test_dev_lanes_dependency.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/devtools/tests/test_dev_lanes_fact_sheet.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/devtools/tests/test_dev_lanes_forbidden.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/devtools/tests/test_dev_lanes_gate.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/devtools/tests/test_dev_lanes_hooks.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/devtools/tests/test_dev_lanes_mutation.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/devtools/tests/test_dev_lanes_state.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/devtools/tests/test_env_guard.py": {
    "production": [],
    "providers": [],
    "tests": []
@@ -3200,34 +3028,7 @@
    "providers": [],
    "tests": []
   },
-  "Gepetto/E3/devtools/tests/test_fetch_dev_binaries.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
   "Gepetto/E3/devtools/tests/test_import_boundaries.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/devtools/tests/test_lane_exec.py": {
-   "production": [],
-   "providers": [],
-   "tests": [
-    "Gepetto/E3/quality/tests/test_node_test.py"
-   ]
-  },
-  "Gepetto/E3/devtools/tests/test_mirror_parity.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/devtools/tests/test_ownership_ratchet.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/devtools/tests/test_provenance.py": {
    "production": [],
    "providers": [],
    "tests": []
@@ -3238,723 +3039,6 @@
    "tests": []
   },
   "Gepetto/E3/devtools/tests/test_release_materialize.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/quality/__init__.py": {
-   "production": [
-    "Gepetto/E3/quality/catalog.py",
-    "Gepetto/E3/quality/catalog_bootstrap.py",
-    "Gepetto/E3/quality/catalog_capabilities.py",
-    "Gepetto/E3/quality/catalog_devinfra.py",
-    "Gepetto/E3/quality/catalog_m2.py",
-    "Gepetto/E3/quality/catalog_s1.py",
-    "Gepetto/E3/quality/catalog_scoped.py",
-    "Gepetto/E3/quality/catalog_shared.py",
-    "Gepetto/E3/quality/contracts.py",
-    "Gepetto/E3/quality/execution.py",
-    "Gepetto/E3/quality/gate_timing.py",
-    "Gepetto/E3/quality/integration.py",
-    "Gepetto/E3/quality/member_coverage.py",
-    "Gepetto/E3/quality/node_test.py",
-    "Gepetto/E3/quality/planner.py",
-    "Gepetto/E3/quality/source.py",
-    "Gepetto/E3/quality/worlds.py"
-   ],
-   "providers": [
-    "Gepetto/E3/devtools/tests/conftest.py",
-    "Gepetto/E3/devtools/tests/dev_lanes_harness.py",
-    "Gepetto/E3/quality/tests/__init__.py",
-    "Gepetto/E3/quality/tests/catalog_map.py",
-    "Gepetto/E3/quality/tests/conftest.py",
-    "Gepetto/E3/quality/tests/consumer_map.py",
-    "Gepetto/E3/tests/conftest.py",
-    "Gepetto/E3/tests/drill_harness.py"
-   ],
-   "tests": [
-    "Gepetto/E3/devtools/tests/test_dev_lanes_fact_sheet.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_gate.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_state.py",
-    "Gepetto/E3/devtools/tests/test_lane_exec.py",
-    "Gepetto/E3/devtools/tests/test_ownership_ratchet.py",
-    "Gepetto/E3/quality/tests/test_bootstrap_catalog.py",
-    "Gepetto/E3/quality/tests/test_capability_catalog.py",
-    "Gepetto/E3/quality/tests/test_catalog_map.py",
-    "Gepetto/E3/quality/tests/test_conftest_containment.py",
-    "Gepetto/E3/quality/tests/test_consumer_containment.py",
-    "Gepetto/E3/quality/tests/test_consumer_map.py",
-    "Gepetto/E3/quality/tests/test_cross_domain_catalog.py",
-    "Gepetto/E3/quality/tests/test_dependency_worlds.py",
-    "Gepetto/E3/quality/tests/test_devinfra_catalog.py",
-    "Gepetto/E3/quality/tests/test_domain_selection.py",
-    "Gepetto/E3/quality/tests/test_evidence_category.py",
-    "Gepetto/E3/quality/tests/test_evidence_proportionality.py",
-    "Gepetto/E3/quality/tests/test_gate_timing.py",
-    "Gepetto/E3/quality/tests/test_m2_catalog.py",
-    "Gepetto/E3/quality/tests/test_member_coverage.py",
-    "Gepetto/E3/quality/tests/test_node_test.py",
-    "Gepetto/E3/quality/tests/test_quality_contracts.py",
-    "Gepetto/E3/quality/tests/test_quality_execution.py",
-    "Gepetto/E3/quality/tests/test_quality_integration.py",
-    "Gepetto/E3/quality/tests/test_quality_planner.py",
-    "Gepetto/E3/quality/tests/test_quality_refinement.py",
-    "Gepetto/E3/quality/tests/test_reason_precedence.py",
-    "Gepetto/E3/quality/tests/test_s1_catalog.py",
-    "Gepetto/E3/quality/tests/test_snapshot_contract.py",
-    "Gepetto/E3/quality/tests/test_source_modes.py",
-    "Gepetto/E3/quality/tests/test_state_bracket.py",
-    "Gepetto/E3/quality/tests/test_transient_roots.py",
-    "Gepetto/E3/quality/tests/test_ui_catalog.py",
-    "Gepetto/E3/tests/test_write_boundary.py"
-   ]
-  },
-  "Gepetto/E3/quality/catalog.py": {
-   "production": [
-    "Gepetto/E3/quality/__init__.py",
-    "Gepetto/E3/quality/execution.py",
-    "Gepetto/E3/quality/integration.py",
-    "Gepetto/E3/quality/member_coverage.py",
-    "Gepetto/E3/quality/planner.py"
-   ],
-   "providers": [
-    "Gepetto/E3/quality/tests/catalog_map.py"
-   ],
-   "tests": [
-    "Gepetto/E3/quality/tests/test_catalog_map.py",
-    "Gepetto/E3/quality/tests/test_conftest_containment.py",
-    "Gepetto/E3/quality/tests/test_evidence_proportionality.py",
-    "Gepetto/E3/quality/tests/test_member_coverage.py",
-    "Gepetto/E3/quality/tests/test_quality_execution.py",
-    "Gepetto/E3/quality/tests/test_quality_integration.py",
-    "Gepetto/E3/quality/tests/test_state_bracket.py",
-    "Gepetto/E3/quality/tests/test_ui_catalog.py",
-    "Gepetto/E3/tests/test_write_boundary.py"
-   ]
-  },
-  "Gepetto/E3/quality/catalog_bootstrap.py": {
-   "production": [
-    "Gepetto/E3/quality/__init__.py",
-    "Gepetto/E3/quality/catalog.py"
-   ],
-   "providers": [],
-   "tests": [
-    "Gepetto/E3/quality/tests/test_bootstrap_catalog.py",
-    "Gepetto/E3/quality/tests/test_catalog_map.py"
-   ]
-  },
-  "Gepetto/E3/quality/catalog_capabilities.py": {
-   "production": [
-    "Gepetto/E3/quality/catalog.py"
-   ],
-   "providers": [],
-   "tests": [
-    "Gepetto/E3/quality/tests/test_bootstrap_catalog.py",
-    "Gepetto/E3/quality/tests/test_capability_catalog.py",
-    "Gepetto/E3/quality/tests/test_catalog_map.py"
-   ]
-  },
-  "Gepetto/E3/quality/catalog_devinfra.py": {
-   "production": [
-    "Gepetto/E3/quality/__init__.py",
-    "Gepetto/E3/quality/catalog.py",
-    "Gepetto/E3/quality/catalog_scoped.py",
-    "Gepetto/E3/quality/execution.py",
-    "Gepetto/E3/quality/member_coverage.py",
-    "Gepetto/E3/quality/planner.py"
-   ],
-   "providers": [],
-   "tests": [
-    "Gepetto/E3/devtools/tests/test_dev_lanes_fact_sheet.py",
-    "Gepetto/E3/quality/tests/test_catalog_map.py",
-    "Gepetto/E3/quality/tests/test_devinfra_catalog.py",
-    "Gepetto/E3/quality/tests/test_evidence_category.py",
-    "Gepetto/E3/quality/tests/test_quality_execution.py",
-    "Gepetto/E3/quality/tests/test_quality_planner.py"
-   ]
-  },
-  "Gepetto/E3/quality/catalog_m2.py": {
-   "production": [
-    "Gepetto/E3/quality/__init__.py",
-    "Gepetto/E3/quality/catalog.py"
-   ],
-   "providers": [],
-   "tests": [
-    "Gepetto/E3/quality/tests/test_catalog_map.py"
-   ]
-  },
-  "Gepetto/E3/quality/catalog_s1.py": {
-   "production": [
-    "Gepetto/E3/quality/__init__.py",
-    "Gepetto/E3/quality/catalog.py"
-   ],
-   "providers": [],
-   "tests": [
-    "Gepetto/E3/quality/tests/test_catalog_map.py"
-   ]
-  },
-  "Gepetto/E3/quality/catalog_scoped.py": {
-   "production": [
-    "Gepetto/E3/quality/__init__.py",
-    "Gepetto/E3/quality/catalog.py"
-   ],
-   "providers": [],
-   "tests": [
-    "Gepetto/E3/quality/tests/test_catalog_map.py",
-    "Gepetto/E3/quality/tests/test_consumer_map.py",
-    "Gepetto/E3/quality/tests/test_devinfra_catalog.py",
-    "Gepetto/E3/quality/tests/test_evidence_proportionality.py"
-   ]
-  },
-  "Gepetto/E3/quality/catalog_shared.py": {
-   "production": [
-    "Gepetto/E3/quality/__init__.py",
-    "Gepetto/E3/quality/catalog.py",
-    "Gepetto/E3/quality/execution.py"
-   ],
-   "providers": [],
-   "tests": [
-    "Gepetto/E3/quality/tests/test_catalog_map.py",
-    "Gepetto/E3/quality/tests/test_quality_execution.py",
-    "Gepetto/E3/quality/tests/test_quality_integration.py",
-    "Gepetto/E3/quality/tests/test_state_bracket.py"
-   ]
-  },
-  "Gepetto/E3/quality/contracts.py": {
-   "production": [
-    "Gepetto/E3/quality/__init__.py",
-    "Gepetto/E3/quality/catalog.py",
-    "Gepetto/E3/quality/catalog_bootstrap.py",
-    "Gepetto/E3/quality/catalog_capabilities.py",
-    "Gepetto/E3/quality/catalog_devinfra.py",
-    "Gepetto/E3/quality/catalog_m2.py",
-    "Gepetto/E3/quality/catalog_s1.py",
-    "Gepetto/E3/quality/catalog_scoped.py",
-    "Gepetto/E3/quality/catalog_shared.py",
-    "Gepetto/E3/quality/execution.py",
-    "Gepetto/E3/quality/integration.py",
-    "Gepetto/E3/quality/member_coverage.py",
-    "Gepetto/E3/quality/node_test.py",
-    "Gepetto/E3/quality/planner.py",
-    "Gepetto/E3/quality/source.py"
-   ],
-   "providers": [
-    "Gepetto/E3/tests/drill_harness.py"
-   ],
-   "tests": [
-    "Gepetto/E3/quality/tests/test_catalog_map.py",
-    "Gepetto/E3/quality/tests/test_devinfra_catalog.py",
-    "Gepetto/E3/quality/tests/test_evidence_category.py",
-    "Gepetto/E3/quality/tests/test_member_coverage.py",
-    "Gepetto/E3/quality/tests/test_quality_planner.py",
-    "Gepetto/E3/quality/tests/test_quality_refinement.py",
-    "Gepetto/E3/quality/tests/test_state_bracket.py",
-    "Gepetto/E3/quality/tests/test_transient_roots.py"
-   ]
-  },
-  "Gepetto/E3/quality/execution.py": {
-   "production": [
-    "Gepetto/E3/quality/__init__.py",
-    "Gepetto/E3/quality/gate_timing.py",
-    "Gepetto/E3/quality/integration.py"
-   ],
-   "providers": [
-    "Gepetto/E3/quality/tests/conftest.py"
-   ],
-   "tests": [
-    "Gepetto/E3/devtools/tests/test_ownership_ratchet.py",
-    "Gepetto/E3/quality/tests/test_catalog_map.py",
-    "Gepetto/E3/quality/tests/test_dependency_worlds.py",
-    "Gepetto/E3/quality/tests/test_devinfra_catalog.py",
-    "Gepetto/E3/quality/tests/test_evidence_category.py",
-    "Gepetto/E3/quality/tests/test_evidence_proportionality.py",
-    "Gepetto/E3/quality/tests/test_member_coverage.py",
-    "Gepetto/E3/quality/tests/test_node_test.py",
-    "Gepetto/E3/quality/tests/test_quality_execution.py",
-    "Gepetto/E3/quality/tests/test_quality_integration.py",
-    "Gepetto/E3/quality/tests/test_quality_planner.py",
-    "Gepetto/E3/quality/tests/test_state_bracket.py",
-    "Gepetto/E3/quality/tests/test_transient_roots.py",
-    "Gepetto/E3/tests/test_write_boundary.py"
-   ]
-  },
-  "Gepetto/E3/quality/gate_timing.py": {
-   "production": [
-    "Gepetto/E3/quality/execution.py",
-    "Gepetto/E3/quality/integration.py"
-   ],
-   "providers": [],
-   "tests": [
-    "Gepetto/E3/quality/tests/test_catalog_map.py",
-    "Gepetto/E3/quality/tests/test_gate_timing.py",
-    "Gepetto/E3/quality/tests/test_quality_execution.py",
-    "Gepetto/E3/quality/tests/test_transient_roots.py"
-   ]
-  },
-  "Gepetto/E3/quality/gepetto_node_trace.py": {
-   "production": [
-    "Gepetto/E3/quality/member_coverage.py"
-   ],
-   "providers": [],
-   "tests": [
-    "Gepetto/E3/quality/tests/test_catalog_map.py",
-    "Gepetto/E3/quality/tests/test_member_coverage.py",
-    "Gepetto/E3/quality/tests/test_quality_execution.py"
-   ]
-  },
-  "Gepetto/E3/quality/identity.py": {
-   "production": [
-    "Gepetto/E3/quality/__init__.py",
-    "Gepetto/E3/quality/catalog.py",
-    "Gepetto/E3/quality/contracts.py",
-    "Gepetto/E3/quality/execution.py",
-    "Gepetto/E3/quality/gate_timing.py",
-    "Gepetto/E3/quality/integration.py",
-    "Gepetto/E3/quality/member_coverage.py",
-    "Gepetto/E3/quality/node_test.py",
-    "Gepetto/E3/quality/planner.py",
-    "Gepetto/E3/quality/source.py",
-    "Gepetto/E3/quality/worlds.py"
-   ],
-   "providers": [
-    "Gepetto/E3/tests/drill_harness.py"
-   ],
-   "tests": [
-    "Gepetto/E3/quality/tests/test_catalog_map.py",
-    "Gepetto/E3/quality/tests/test_node_test.py",
-    "Gepetto/E3/quality/tests/test_quality_execution.py"
-   ]
-  },
-  "Gepetto/E3/quality/integration.py": {
-   "production": [
-    "Gepetto/E3/quality/__init__.py"
-   ],
-   "providers": [
-    "Gepetto/E3/devtools/tests/dev_lanes_harness.py",
-    "Gepetto/E3/tests/drill_harness.py"
-   ],
-   "tests": [
-    "Gepetto/E3/devtools/tests/test_dev_lanes_gate.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_state.py",
-    "Gepetto/E3/quality/tests/test_catalog_map.py",
-    "Gepetto/E3/quality/tests/test_devinfra_catalog.py",
-    "Gepetto/E3/quality/tests/test_domain_selection.py",
-    "Gepetto/E3/quality/tests/test_evidence_proportionality.py",
-    "Gepetto/E3/quality/tests/test_quality_integration.py",
-    "Gepetto/E3/quality/tests/test_reason_precedence.py",
-    "Gepetto/E3/quality/tests/test_state_bracket.py",
-    "Gepetto/E3/quality/tests/test_transient_roots.py"
-   ]
-  },
-  "Gepetto/E3/quality/member_coverage.py": {
-   "production": [
-    "Gepetto/E3/quality/execution.py",
-    "Gepetto/E3/quality/gate_timing.py",
-    "Gepetto/E3/quality/integration.py"
-   ],
-   "providers": [
-    "Gepetto/E3/devtools/tests/dev_lanes_harness.py",
-    "Gepetto/E3/tests/drill_harness.py"
-   ],
-   "tests": [
-    "Gepetto/E3/devtools/tests/test_ownership_ratchet.py",
-    "Gepetto/E3/quality/tests/test_capability_catalog.py",
-    "Gepetto/E3/quality/tests/test_catalog_map.py",
-    "Gepetto/E3/quality/tests/test_conftest_containment.py",
-    "Gepetto/E3/quality/tests/test_m2_catalog.py",
-    "Gepetto/E3/quality/tests/test_member_coverage.py",
-    "Gepetto/E3/quality/tests/test_quality_execution.py",
-    "Gepetto/E3/quality/tests/test_quality_integration.py",
-    "Gepetto/E3/quality/tests/test_s1_catalog.py",
-    "Gepetto/E3/quality/tests/test_state_bracket.py",
-    "Gepetto/E3/quality/tests/test_transient_roots.py",
-    "Gepetto/E3/quality/tests/test_ui_catalog.py",
-    "Gepetto/E3/tests/test_write_boundary.py"
-   ]
-  },
-  "Gepetto/E3/quality/node_test.py": {
-   "production": [
-    "Gepetto/E3/quality/catalog.py",
-    "Gepetto/E3/quality/execution.py"
-   ],
-   "providers": [
-    "Gepetto/E3/devtools/tests/dev_lanes_harness.py"
-   ],
-   "tests": [
-    "Gepetto/E3/quality/tests/test_catalog_map.py",
-    "Gepetto/E3/quality/tests/test_node_test.py",
-    "Gepetto/E3/quality/tests/test_ui_catalog.py"
-   ]
-  },
-  "Gepetto/E3/quality/planner.py": {
-   "production": [
-    "Gepetto/E3/quality/__init__.py",
-    "Gepetto/E3/quality/integration.py"
-   ],
-   "providers": [
-    "Gepetto/E3/quality/tests/__init__.py"
-   ],
-   "tests": [
-    "Gepetto/E3/devtools/tests/test_lane_exec.py",
-    "Gepetto/E3/quality/tests/test_bootstrap_catalog.py",
-    "Gepetto/E3/quality/tests/test_capability_catalog.py",
-    "Gepetto/E3/quality/tests/test_catalog_map.py",
-    "Gepetto/E3/quality/tests/test_consumer_map.py",
-    "Gepetto/E3/quality/tests/test_domain_selection.py",
-    "Gepetto/E3/quality/tests/test_evidence_proportionality.py",
-    "Gepetto/E3/quality/tests/test_m2_catalog.py",
-    "Gepetto/E3/quality/tests/test_quality_planner.py",
-    "Gepetto/E3/quality/tests/test_quality_refinement.py",
-    "Gepetto/E3/quality/tests/test_reason_precedence.py",
-    "Gepetto/E3/quality/tests/test_s1_catalog.py"
-   ]
-  },
-  "Gepetto/E3/quality/source.py": {
-   "production": [
-    "Gepetto/E3/quality/__init__.py",
-    "Gepetto/E3/quality/execution.py",
-    "Gepetto/E3/quality/integration.py",
-    "Gepetto/E3/quality/planner.py"
-   ],
-   "providers": [],
-   "tests": [
-    "Gepetto/E3/quality/tests/test_catalog_map.py",
-    "Gepetto/E3/quality/tests/test_snapshot_contract.py",
-    "Gepetto/E3/quality/tests/test_source_modes.py"
-   ]
-  },
-  "Gepetto/E3/quality/tests/__init__.py": {
-   "production": [],
-   "providers": [
-    "Gepetto/E3/devtools/tests/conftest.py",
-    "Gepetto/E3/quality/tests/catalog_map.py",
-    "Gepetto/E3/quality/tests/consumer_map.py",
-    "Gepetto/E3/tests/conftest.py"
-   ],
-   "tests": [
-    "Gepetto/E3/quality/tests/test_bootstrap_catalog.py",
-    "Gepetto/E3/quality/tests/test_capability_catalog.py",
-    "Gepetto/E3/quality/tests/test_catalog_map.py",
-    "Gepetto/E3/quality/tests/test_conftest_containment.py",
-    "Gepetto/E3/quality/tests/test_consumer_containment.py",
-    "Gepetto/E3/quality/tests/test_consumer_map.py",
-    "Gepetto/E3/quality/tests/test_cross_domain_catalog.py",
-    "Gepetto/E3/quality/tests/test_devinfra_catalog.py",
-    "Gepetto/E3/quality/tests/test_domain_selection.py",
-    "Gepetto/E3/quality/tests/test_m2_catalog.py",
-    "Gepetto/E3/quality/tests/test_node_test.py",
-    "Gepetto/E3/quality/tests/test_quality_planner.py",
-    "Gepetto/E3/quality/tests/test_quality_refinement.py",
-    "Gepetto/E3/quality/tests/test_reason_precedence.py",
-    "Gepetto/E3/quality/tests/test_s1_catalog.py",
-    "Gepetto/E3/quality/tests/test_state_bracket.py",
-    "Gepetto/E3/quality/tests/test_transient_roots.py",
-    "Gepetto/E3/quality/tests/test_ui_catalog.py"
-   ]
-  },
-  "Gepetto/E3/quality/tests/catalog_map.py": {
-   "production": [],
-   "providers": [],
-   "tests": [
-    "Gepetto/E3/quality/tests/test_catalog_map.py",
-    "Gepetto/E3/quality/tests/test_quality_refinement.py"
-   ]
-  },
-  "Gepetto/E3/quality/tests/conftest.py": {
-   "production": [],
-   "providers": [
-    "Gepetto/E3/devtools/tests/conftest.py",
-    "Gepetto/E3/tests/conftest.py"
-   ],
-   "tests": []
-  },
-  "Gepetto/E3/quality/tests/consumer_map.py": {
-   "production": [],
-   "providers": [],
-   "tests": [
-    "Gepetto/E3/quality/tests/test_consumer_map.py"
-   ]
-  },
-  "Gepetto/E3/quality/tests/test_bootstrap_catalog.py": {
-   "production": [],
-   "providers": [],
-   "tests": [
-    "Gepetto/E3/quality/tests/test_quality_planner.py"
-   ]
-  },
-  "Gepetto/E3/quality/tests/test_capability_catalog.py": {
-   "production": [],
-   "providers": [],
-   "tests": [
-    "Gepetto/E3/quality/tests/test_quality_planner.py"
-   ]
-  },
-  "Gepetto/E3/quality/tests/test_catalog_map.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/quality/tests/test_conftest_containment.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/quality/tests/test_consumer_containment.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/quality/tests/test_consumer_map.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/quality/tests/test_cross_domain_catalog.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/quality/tests/test_dependency_worlds.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/quality/tests/test_devinfra_catalog.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/quality/tests/test_domain_selection.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/quality/tests/test_evidence_category.py": {
-   "production": [],
-   "providers": [],
-   "tests": [
-    "Gepetto/E3/quality/tests/test_consumer_containment.py",
-    "Gepetto/E3/quality/tests/test_consumer_map.py"
-   ]
-  },
-  "Gepetto/E3/quality/tests/test_evidence_proportionality.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/quality/tests/test_gate_timing.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/quality/tests/test_m2_catalog.py": {
-   "production": [],
-   "providers": [],
-   "tests": [
-    "Gepetto/E3/quality/tests/test_quality_planner.py"
-   ]
-  },
-  "Gepetto/E3/quality/tests/test_member_coverage.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/quality/tests/test_node_test.py": {
-   "production": [],
-   "providers": [],
-   "tests": [
-    "Gepetto/E3/quality/tests/test_ui_catalog.py"
-   ]
-  },
-  "Gepetto/E3/quality/tests/test_quality_contracts.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/quality/tests/test_quality_execution.py": {
-   "production": [],
-   "providers": [],
-   "tests": [
-    "Gepetto/E3/quality/tests/test_node_test.py",
-    "Gepetto/E3/quality/tests/test_transient_roots.py"
-   ]
-  },
-  "Gepetto/E3/quality/tests/test_quality_integration.py": {
-   "production": [],
-   "providers": [],
-   "tests": [
-    "Gepetto/E3/quality/tests/test_state_bracket.py",
-    "Gepetto/E3/quality/tests/test_transient_roots.py"
-   ]
-  },
-  "Gepetto/E3/quality/tests/test_quality_planner.py": {
-   "production": [],
-   "providers": [],
-   "tests": [
-    "Gepetto/E3/quality/tests/test_catalog_map.py",
-    "Gepetto/E3/quality/tests/test_consumer_containment.py",
-    "Gepetto/E3/quality/tests/test_consumer_map.py",
-    "Gepetto/E3/quality/tests/test_domain_selection.py",
-    "Gepetto/E3/quality/tests/test_quality_refinement.py",
-    "Gepetto/E3/quality/tests/test_reason_precedence.py",
-    "Gepetto/E3/quality/tests/test_ui_catalog.py"
-   ]
-  },
-  "Gepetto/E3/quality/tests/test_quality_refinement.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/quality/tests/test_reason_precedence.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/quality/tests/test_s1_catalog.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/quality/tests/test_snapshot_contract.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/quality/tests/test_source_modes.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/quality/tests/test_state_bracket.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/quality/tests/test_transient_roots.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/quality/tests/test_ui_catalog.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/quality/worlds.py": {
-   "production": [
-    "Gepetto/E3/quality/catalog.py",
-    "Gepetto/E3/quality/catalog_capabilities.py",
-    "Gepetto/E3/quality/catalog_scoped.py",
-    "Gepetto/E3/quality/execution.py",
-    "Gepetto/E3/quality/integration.py",
-    "Gepetto/E3/quality/member_coverage.py",
-    "Gepetto/E3/quality/planner.py"
-   ],
-   "providers": [
-    "Gepetto/E3/devtools/tests/dev_lanes_harness.py",
-    "Gepetto/E3/quality/tests/consumer_map.py"
-   ],
-   "tests": [
-    "Gepetto/E3/devtools/tests/test_ownership_ratchet.py",
-    "Gepetto/E3/quality/tests/test_capability_catalog.py",
-    "Gepetto/E3/quality/tests/test_catalog_map.py",
-    "Gepetto/E3/quality/tests/test_consumer_containment.py",
-    "Gepetto/E3/quality/tests/test_dependency_worlds.py",
-    "Gepetto/E3/quality/tests/test_devinfra_catalog.py",
-    "Gepetto/E3/quality/tests/test_domain_selection.py",
-    "Gepetto/E3/quality/tests/test_evidence_category.py",
-    "Gepetto/E3/quality/tests/test_quality_execution.py",
-    "Gepetto/E3/quality/tests/test_quality_integration.py"
-   ]
-  },
-  "Gepetto/E3/tests/__init__.py": {
-   "production": [],
-   "providers": [],
-   "tests": [
-    "Gepetto/E3/tests/test_assign_sync_drills.py",
-    "Gepetto/E3/tests/test_control_state_drills.py",
-    "Gepetto/E3/tests/test_dependency_drills.py",
-    "Gepetto/E3/tests/test_drill_harness.py",
-    "Gepetto/E3/tests/test_hook_drills.py",
-    "Gepetto/E3/tests/test_lifecycle_drills.py",
-    "Gepetto/E3/tests/test_park_drills.py",
-    "Gepetto/E3/tests/test_retire_recover_drills.py",
-    "Gepetto/E3/tests/test_selfcheck_drills.py",
-    "Gepetto/E3/tests/test_t3_orchestration_drills.py"
-   ]
-  },
-  "Gepetto/E3/tests/conftest.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/tests/drill_harness.py": {
-   "production": [],
-   "providers": [],
-   "tests": [
-    "Gepetto/E3/tests/test_assign_sync_drills.py",
-    "Gepetto/E3/tests/test_control_state_drills.py",
-    "Gepetto/E3/tests/test_dependency_drills.py",
-    "Gepetto/E3/tests/test_drill_harness.py",
-    "Gepetto/E3/tests/test_hook_drills.py",
-    "Gepetto/E3/tests/test_lifecycle_drills.py",
-    "Gepetto/E3/tests/test_park_drills.py",
-    "Gepetto/E3/tests/test_retire_recover_drills.py",
-    "Gepetto/E3/tests/test_selfcheck_drills.py",
-    "Gepetto/E3/tests/test_t3_orchestration_drills.py"
-   ]
-  },
-  "Gepetto/E3/tests/test_assign_sync_drills.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/tests/test_control_state_drills.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/tests/test_dependency_drills.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/tests/test_drill_harness.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/tests/test_hook_drills.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/tests/test_lifecycle_drills.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/tests/test_park_drills.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/tests/test_retire_recover_drills.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/tests/test_selfcheck_drills.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/tests/test_t3_orchestration_drills.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/tests/test_write_boundary.py": {
    "production": [],
    "providers": [],
    "tests": []
@@ -4095,7 +3179,6 @@
     "Gepetto/E3/assessment/tests/test_method_v2_runner.py",
     "Gepetto/E3/assessment/tests/test_registry_write_boundary.py",
     "Gepetto/E3/comms_harness/tests/test_comms_harness.py",
-    "Gepetto/E3/quality/tests/test_evidence_category.py",
     "Gepetto/EC/bootstrap/tests/test_campaign.py",
     "Gepetto/EC/bootstrap/tests/test_campaign_reconcile.py",
     "Gepetto/EC/bootstrap/tests/test_capture.py",
@@ -4335,7 +3418,6 @@
     "Gepetto/EC/mainhost_lifecycle/tests/smoke_windows.py"
    ],
    "tests": [
-    "Gepetto/E3/quality/tests/test_evidence_category.py",
     "Gepetto/EC/bootstrap/tests/test_campaign.py",
     "Gepetto/EC/bootstrap/tests/test_campaign_reconcile.py",
     "Gepetto/EC/bootstrap/tests/test_capture.py",
@@ -4372,7 +3454,6 @@
     "Gepetto/EC/mainhost_lifecycle/tests/smoke_windows.py"
    ],
    "tests": [
-    "Gepetto/E3/quality/tests/test_evidence_category.py",
     "Gepetto/EC/bootstrap/tests/test_convergence_regression.py",
     "Gepetto/EC/bootstrap/tests/test_entry_wrappers.py",
     "Gepetto/EC/bootstrap/tests/test_main.py",
@@ -8629,7 +7710,6 @@
     "Gepetto/Epoptis/dependency_reporting/tests/host_observation_cache.py"
    ],
    "tests": [
-    "Gepetto/E3/quality/tests/test_evidence_category.py",
     "Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py",
     "Gepetto/Epoptis/dependency_reporting/live_tests/test_world_state_live.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_adapters.py",
@@ -8826,7 +7906,6 @@
     "Gepetto/Epoptis/dependency_reporting/tests/host_observation_cache.py"
    ],
    "tests": [
-    "Gepetto/E3/quality/tests/test_evidence_category.py",
     "Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py",
     "Gepetto/Epoptis/dependency_reporting/live_tests/test_world_state_live.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_adapters.py",
@@ -8997,7 +8076,6 @@
    ],
    "tests": [
     "Gepetto/E3/comms_harness/tests/test_comms_harness.py",
-    "Gepetto/E3/quality/tests/test_evidence_category.py",
     "Gepetto/EC/bootstrap/tests/test_ports.py",
     "Gepetto/EC/contracts/tests/test_capability_manifest.py",
     "Gepetto/EC/contracts/tests/test_governance_diagnostics.py",
@@ -9766,7 +8844,6 @@
    ],
    "tests": [
     "Gepetto/E3/comms_harness/tests/test_comms_harness.py",
-    "Gepetto/E3/quality/tests/test_evidence_category.py",
     "Gepetto/EC/bootstrap/tests/test_ports.py",
     "Gepetto/EC/contracts/tests/test_module_admission.py",
     "Gepetto/EC/file_service/tests/test_bl084_ap3_move_channels.py",
@@ -10563,27 +9640,6 @@
     "Gepetto/E3/comms_harness/measure.py",
     "Gepetto/E3/comms_harness/run_battery.py",
     "Gepetto/E3/comms_harness/tokenize.py",
-    "Gepetto/E3/devtools/dep_surface.py",
-    "Gepetto/E3/devtools/env_guard.py",
-    "Gepetto/E3/devtools/provenance.py",
-    "Gepetto/E3/quality/__init__.py",
-    "Gepetto/E3/quality/catalog.py",
-    "Gepetto/E3/quality/catalog_bootstrap.py",
-    "Gepetto/E3/quality/catalog_capabilities.py",
-    "Gepetto/E3/quality/catalog_devinfra.py",
-    "Gepetto/E3/quality/catalog_m2.py",
-    "Gepetto/E3/quality/catalog_s1.py",
-    "Gepetto/E3/quality/catalog_scoped.py",
-    "Gepetto/E3/quality/catalog_shared.py",
-    "Gepetto/E3/quality/contracts.py",
-    "Gepetto/E3/quality/execution.py",
-    "Gepetto/E3/quality/gate_timing.py",
-    "Gepetto/E3/quality/integration.py",
-    "Gepetto/E3/quality/member_coverage.py",
-    "Gepetto/E3/quality/node_test.py",
-    "Gepetto/E3/quality/planner.py",
-    "Gepetto/E3/quality/source.py",
-    "Gepetto/E3/quality/worlds.py",
     "Gepetto/EC/bootstrap/__init__.py",
     "Gepetto/EC/bootstrap/__main__.py",
     "Gepetto/EC/bootstrap/campaign.py",
@@ -10783,13 +9839,7 @@
     "Gepetto/E3/assessment/instruments/repository/cases/repository-validation-refactor/repository/tests/checks.py",
     "Gepetto/E3/assessment/instruments/repository_maintenance/repository/tests/checks.py",
     "Gepetto/E3/devtools/tests/conftest.py",
-    "Gepetto/E3/devtools/tests/dev_lanes_harness.py",
-    "Gepetto/E3/quality/tests/__init__.py",
-    "Gepetto/E3/quality/tests/catalog_map.py",
-    "Gepetto/E3/quality/tests/conftest.py",
-    "Gepetto/E3/quality/tests/consumer_map.py",
-    "Gepetto/E3/tests/conftest.py",
-    "Gepetto/E3/tests/drill_harness.py",
+    "Gepetto/E3/devtools/tests/retained_independence.py",
     "Gepetto/EC/bootstrap/tests/support.py",
     "Gepetto/EC/contracts/tests/fixtures/run_tests_executor.py",
     "Gepetto/EC/device_agents/tests/_release_fixture.py",
@@ -10849,59 +9899,8 @@
     "Gepetto/E3/assessment/tests/test_world_isolation.py",
     "Gepetto/E3/comms_harness/tests/test_comms_harness.py",
     "Gepetto/E3/comms_harness/tests/test_run_battery.py",
-    "Gepetto/E3/devtools/tests/test_dep_surface.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_dependency.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_fact_sheet.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_forbidden.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_gate.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_hooks.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_mutation.py",
-    "Gepetto/E3/devtools/tests/test_dev_lanes_state.py",
-    "Gepetto/E3/devtools/tests/test_env_guard.py",
-    "Gepetto/E3/devtools/tests/test_lane_exec.py",
-    "Gepetto/E3/devtools/tests/test_ownership_ratchet.py",
-    "Gepetto/E3/devtools/tests/test_provenance.py",
     "Gepetto/E3/devtools/tests/test_release_activate.py",
     "Gepetto/E3/devtools/tests/test_release_materialize.py",
-    "Gepetto/E3/quality/tests/test_bootstrap_catalog.py",
-    "Gepetto/E3/quality/tests/test_capability_catalog.py",
-    "Gepetto/E3/quality/tests/test_catalog_map.py",
-    "Gepetto/E3/quality/tests/test_conftest_containment.py",
-    "Gepetto/E3/quality/tests/test_consumer_containment.py",
-    "Gepetto/E3/quality/tests/test_consumer_map.py",
-    "Gepetto/E3/quality/tests/test_cross_domain_catalog.py",
-    "Gepetto/E3/quality/tests/test_dependency_worlds.py",
-    "Gepetto/E3/quality/tests/test_devinfra_catalog.py",
-    "Gepetto/E3/quality/tests/test_domain_selection.py",
-    "Gepetto/E3/quality/tests/test_evidence_category.py",
-    "Gepetto/E3/quality/tests/test_evidence_proportionality.py",
-    "Gepetto/E3/quality/tests/test_gate_timing.py",
-    "Gepetto/E3/quality/tests/test_m2_catalog.py",
-    "Gepetto/E3/quality/tests/test_member_coverage.py",
-    "Gepetto/E3/quality/tests/test_node_test.py",
-    "Gepetto/E3/quality/tests/test_quality_contracts.py",
-    "Gepetto/E3/quality/tests/test_quality_execution.py",
-    "Gepetto/E3/quality/tests/test_quality_integration.py",
-    "Gepetto/E3/quality/tests/test_quality_planner.py",
-    "Gepetto/E3/quality/tests/test_quality_refinement.py",
-    "Gepetto/E3/quality/tests/test_reason_precedence.py",
-    "Gepetto/E3/quality/tests/test_s1_catalog.py",
-    "Gepetto/E3/quality/tests/test_snapshot_contract.py",
-    "Gepetto/E3/quality/tests/test_source_modes.py",
-    "Gepetto/E3/quality/tests/test_state_bracket.py",
-    "Gepetto/E3/quality/tests/test_transient_roots.py",
-    "Gepetto/E3/quality/tests/test_ui_catalog.py",
-    "Gepetto/E3/tests/test_assign_sync_drills.py",
-    "Gepetto/E3/tests/test_control_state_drills.py",
-    "Gepetto/E3/tests/test_dependency_drills.py",
-    "Gepetto/E3/tests/test_drill_harness.py",
-    "Gepetto/E3/tests/test_hook_drills.py",
-    "Gepetto/E3/tests/test_lifecycle_drills.py",
-    "Gepetto/E3/tests/test_park_drills.py",
-    "Gepetto/E3/tests/test_retire_recover_drills.py",
-    "Gepetto/E3/tests/test_selfcheck_drills.py",
-    "Gepetto/E3/tests/test_t3_orchestration_drills.py",
-    "Gepetto/E3/tests/test_write_boundary.py",
     "Gepetto/EC/bootstrap/tests/test_campaign.py",
     "Gepetto/EC/bootstrap/tests/test_campaign_reconcile.py",
     "Gepetto/EC/bootstrap/tests/test_capture.py",
@@ -11991,20 +10990,11 @@
    "production": [],
    "providers": [],
    "tests": []
-  },
-  "tools/fetch_dev_binaries.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
   }
  },
  "opaque": {
   "Gepetto/E3/assessment/tests/test_world_isolation.py": [
    "Gepetto/E3/assessment/__init__.py"
-  ],
-  "Gepetto/E3/quality/__init__.py": [],
-  "Gepetto/E3/quality/tests/test_catalog_map.py": [
-   "Gepetto/E3/quality/__init__.py"
   ],
   "Gepetto/EC/file_service/tests/test_package_surface.py": [
    "Gepetto/EC/file_service/__init__.py",
@@ -12666,7 +11656,6 @@
      "Gepetto/EC/file_service/tests/test_schema_fingerprint.py"
     ],
     "grimp": [
-     "Gepetto/E3/quality/tests/test_dependency_worlds.py",
      "tools/check_import_boundaries.py"
     ],
     "httpx2": [
@@ -12713,8 +11702,6 @@
      "Gepetto/Epoptis/dependency_reporting/worlds.py"
     ],
     "psutil": [
-     "Gepetto/E3/quality/tests/test_quality_execution.py",
-     "Gepetto/E3/tests/drill_harness.py",
      "Gepetto/EC/bootstrap/tests/test_lock.py",
      "Gepetto/EC/contracts/tests/test_module_admission.py",
      "Gepetto/EC/mainhost_lifecycle/guard.py",
@@ -12769,66 +11756,11 @@
     "pytest": [
      "Gepetto/E3/comms_harness/tests/test_comms_harness.py",
      "Gepetto/E3/comms_harness/tests/test_run_battery.py",
-     "Gepetto/E3/devtools/tests/conftest.py",
-     "Gepetto/E3/devtools/tests/dev_lanes_harness.py",
+     "Gepetto/E3/devtools/tests/product_fixtures.py",
      "Gepetto/E3/devtools/tests/release_fixtures.py",
-     "Gepetto/E3/devtools/tests/test_dep_surface.py",
-     "Gepetto/E3/devtools/tests/test_dev_lanes_dependency.py",
-     "Gepetto/E3/devtools/tests/test_dev_lanes_forbidden.py",
-     "Gepetto/E3/devtools/tests/test_dev_lanes_gate.py",
-     "Gepetto/E3/devtools/tests/test_dev_lanes_hooks.py",
-     "Gepetto/E3/devtools/tests/test_dev_lanes_mutation.py",
-     "Gepetto/E3/devtools/tests/test_dev_lanes_state.py",
-     "Gepetto/E3/devtools/tests/test_env_guard.py",
      "Gepetto/E3/devtools/tests/test_eol_policy.py",
-     "Gepetto/E3/devtools/tests/test_fetch_dev_binaries.py",
-     "Gepetto/E3/devtools/tests/test_lane_exec.py",
-     "Gepetto/E3/devtools/tests/test_mirror_parity.py",
-     "Gepetto/E3/devtools/tests/test_ownership_ratchet.py",
-     "Gepetto/E3/devtools/tests/test_provenance.py",
      "Gepetto/E3/devtools/tests/test_release_activate.py",
      "Gepetto/E3/devtools/tests/test_release_materialize.py",
-     "Gepetto/E3/quality/tests/conftest.py",
-     "Gepetto/E3/quality/tests/test_bootstrap_catalog.py",
-     "Gepetto/E3/quality/tests/test_capability_catalog.py",
-     "Gepetto/E3/quality/tests/test_catalog_map.py",
-     "Gepetto/E3/quality/tests/test_conftest_containment.py",
-     "Gepetto/E3/quality/tests/test_consumer_containment.py",
-     "Gepetto/E3/quality/tests/test_consumer_map.py",
-     "Gepetto/E3/quality/tests/test_cross_domain_catalog.py",
-     "Gepetto/E3/quality/tests/test_dependency_worlds.py",
-     "Gepetto/E3/quality/tests/test_devinfra_catalog.py",
-     "Gepetto/E3/quality/tests/test_domain_selection.py",
-     "Gepetto/E3/quality/tests/test_evidence_category.py",
-     "Gepetto/E3/quality/tests/test_evidence_proportionality.py",
-     "Gepetto/E3/quality/tests/test_gate_timing.py",
-     "Gepetto/E3/quality/tests/test_m2_catalog.py",
-     "Gepetto/E3/quality/tests/test_member_coverage.py",
-     "Gepetto/E3/quality/tests/test_node_test.py",
-     "Gepetto/E3/quality/tests/test_quality_contracts.py",
-     "Gepetto/E3/quality/tests/test_quality_execution.py",
-     "Gepetto/E3/quality/tests/test_quality_integration.py",
-     "Gepetto/E3/quality/tests/test_quality_planner.py",
-     "Gepetto/E3/quality/tests/test_quality_refinement.py",
-     "Gepetto/E3/quality/tests/test_reason_precedence.py",
-     "Gepetto/E3/quality/tests/test_s1_catalog.py",
-     "Gepetto/E3/quality/tests/test_snapshot_contract.py",
-     "Gepetto/E3/quality/tests/test_source_modes.py",
-     "Gepetto/E3/quality/tests/test_state_bracket.py",
-     "Gepetto/E3/quality/tests/test_transient_roots.py",
-     "Gepetto/E3/quality/tests/test_ui_catalog.py",
-     "Gepetto/E3/tests/conftest.py",
-     "Gepetto/E3/tests/drill_harness.py",
-     "Gepetto/E3/tests/test_assign_sync_drills.py",
-     "Gepetto/E3/tests/test_control_state_drills.py",
-     "Gepetto/E3/tests/test_dependency_drills.py",
-     "Gepetto/E3/tests/test_drill_harness.py",
-     "Gepetto/E3/tests/test_hook_drills.py",
-     "Gepetto/E3/tests/test_lifecycle_drills.py",
-     "Gepetto/E3/tests/test_park_drills.py",
-     "Gepetto/E3/tests/test_retire_recover_drills.py",
-     "Gepetto/E3/tests/test_selfcheck_drills.py",
-     "Gepetto/E3/tests/test_t3_orchestration_drills.py",
      "Gepetto/EC/bootstrap/tests/test_campaign.py",
      "Gepetto/EC/bootstrap/tests/test_campaign_reconcile.py",
      "Gepetto/EC/bootstrap/tests/test_config_snapshot.py",

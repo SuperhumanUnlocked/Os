@@ -340,10 +340,10 @@ write still commits; converge later with `reconcile --all`.
 `ec_profiles.desired_release_convergence`, owner `EC.Profiles`, prefix trigger
 `Gepetto/EC/profiles/**`, module-root ORACLE `pytest:Gepetto/EC/profiles`; the
 owner boundary is **`complete=True`**, with the two-directional partition
-measured in `E3/quality/tests/test_capability_catalog.py`.
+measured in `<gepetto.devinfraRoot>/tests/quality/test_capability_catalog.py`.
 
 WIRING members (outside the prefix, as a WIRING member must be), declared in
-`E3/quality/catalog_capabilities.py`:
+`<gepetto.devinfraRoot>/gepetto_devinfra/quality/catalog_capabilities.py`:
 
 - `EC/bootstrap/tests/test_campaign_reconcile.py::TestIsolation` — the campaign
   holds no Registry, binding or deploy code;

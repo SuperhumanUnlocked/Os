@@ -1685,15 +1685,15 @@ An oracle-dependent node that fails with `ModuleNotFoundError: inspect_ai` or a 
 
 The Assessment Center runs in its **own uv world**, one of three: root
 (`.venv`, the services), device (`Gepetto/EC/device_agents`) and this one. The Test
-Center's side of the contract is `Gepetto/E3/quality/FACT_SHEET.md` §5 *Dependency
+Center's side of the contract is `<gepetto.devinfraRoot>/docs/quality/FACT_SHEET.md` §5 *Dependency
 worlds*; this section is the Assessment side.
 
 | Fact | Where |
 |---|---|
-| The world is `pyproject.toml`, `uv.lock`, `.python-version` (3.14.7) and `.venv` under `Gepetto/E3/assessment/` | `quality/worlds.py` `WORLD_ROOTS`; `devtools/dep_surface.py` `ASSESSMENT_WORLD` |
-| `Gepetto` is **not installed** here (`[tool.uv] package = false`); it comes from `PYTHONPATH` = lane root (production: the release, §8f) | `pyproject.toml`; `quality/member_coverage.py` `provider_pythonpath` |
-| Every root runtime dependency is declared here verbatim (extras, specifier, marker), and shared packages resolve to one version in both locks | `devtools/tests/test_dep_surface.py::TestWorldLockParity` (Family `cross.world_lock_parity`) |
-| One venv, in the **primary** worktree. Its interpreter is derived from the root one: `<X>\.venv\Scripts\python.exe` → `<X>\Gepetto\E3\assessment\.venv\Scripts\python.exe`. Lane 2 has no venv and binds the primary's by passing `-CanonicalPython` (the primary's root interpreter) | `quality/worlds.py` `world_interpreter`; `tools/lane-exec.ps1` help |
+| The world is `pyproject.toml`, `uv.lock`, `.python-version` (3.14.7) and `.venv` under `Gepetto/E3/assessment/` | `<gepetto.devinfraRoot>/gepetto_devinfra/quality/worlds.py` `WORLD_ROOTS`; `<gepetto.devinfraRoot>/gepetto_devinfra/devtools/dep_surface.py` `ASSESSMENT_WORLD` |
+| `Gepetto` is **not installed** here (`[tool.uv] package = false`); it comes from `PYTHONPATH` = lane root (production: the release, §8f) | `pyproject.toml`; `<gepetto.devinfraRoot>/gepetto_devinfra/quality/member_coverage.py` `provider_pythonpath` |
+| Every root runtime dependency is declared here verbatim (extras, specifier, marker), and shared packages resolve to one version in both locks | `Gepetto/E3/devtools/tests/test_dep_surface.py::TestWorldLockParity` (Family `cross.world_lock_parity`) |
+| One venv, in the **primary** worktree. Its interpreter is derived from the root one: `<X>\.venv\Scripts\python.exe` → `<X>\Gepetto\E3\assessment\.venv\Scripts\python.exe`. Lane 2 has no venv and binds the primary's by passing `-CanonicalPython` (the primary's root interpreter) | `<gepetto.devinfraRoot>/gepetto_devinfra/quality/worlds.py` `world_interpreter`; `tools/lane-exec.ps1` help |
 | No service runs from this world; every service launcher binds the root `.venv` | `Gepetto/setup.ps1` step 11; `Gepetto/bin/gepetto.cmd` |
 
 **Engine versions.** `inspect-ai` 0.3.277 and `inspect-evals` 0.23.0 (floors `>=0.3.277` / `>=0.23.0`), Python 3.14.7, locked and synced with uv (`required-version >=0.12.17`). Neither package is in the root lock. Every run's snapshot binds the installed versions (`provenance_snapshot`), and the catalog specs pin the `inspect_evals` version, so an upgrade refuses to run until the portfolio is re-frozen; no re-freeze tool exists in the repository.
@@ -1739,14 +1739,14 @@ prefix `pytest-assessment:`), in a plan-bound batch via `tools\lane-exec.ps1`, n
 hand-chosen command. The executor always runs under the root interpreter and launches
 this world's interpreter for the batch: `<world python> -m pytest <member selectors> -q
 [-n auto]`, with cwd = lane root and `PYTHONPATH` = lane root
-(`quality/execution.py` `build_provider_invocation`). For a T0 inner loop the same form
+(`<gepetto.devinfraRoot>/gepetto_devinfra/quality/execution.py` `build_provider_invocation`). For a T0 inner loop the same form
 works by hand from the lane root:
 `.\Gepetto\E3\assessment\.venv\Scripts\python.exe -m pytest Gepetto/E3/assessment/tests -q`
 with `PYTHONPATH` set to the lane root. That is the equivalent of the invocation, not a
 declared command.
 
 **What refuses a batch.** The batch's interpreter identity is measured, never assumed
-(`quality/execution.py` `measure_world_identity`, `world_batch_context`). The batch is
+(`<gepetto.devinfraRoot>/gepetto_devinfra/quality/execution.py` `measure_world_identity`, `world_batch_context`). The batch is
 **BLOCKED** (exit 2) in three cases: the world venv is missing (`the 'assessment' world
 interpreter is not provisioned … (operator: uv sync --locked …)`), it answers with a
 different Python **major.minor**, or the batch carries a forged or foreign context. A
@@ -1768,7 +1768,7 @@ world batch that selects the whole tree is refused at validation
     per-importer subset (that finer mapping exists for the root world only);
   - `pytest` or a pytest plugin → `GLOBAL_TEST_INFRA_CHANGE`;
   - an unresolvable package → GLOBAL;
-  - a lock change planned without `lock_deltas` → GLOBAL (`quality/planner.py`
+  - a lock change planned without `lock_deltas` → GLOBAL (`<gepetto.devinfraRoot>/gepetto_devinfra/quality/planner.py`
     `resolve_package`).
 
   Either file also triggers `cross.world_lock_parity`.
@@ -1779,8 +1779,8 @@ world batch that selects the whole tree is refused at validation
 
 **What is ordinary BL work and what is still MX.** The dependency guard does not require
 `Maintenance` for this world's three contract files: `maintenance_required=False` in
-`devtools/dep_surface.py` `DEPENDENCY_WORLDS`, restated in the `selfcheck` oracle
-(`tools/dev-lanes.FACT_SHEET.md` §8). Still MX:
+`<gepetto.devinfraRoot>/gepetto_devinfra/devtools/dep_surface.py` `DEPENDENCY_WORLDS`, restated in the `selfcheck` oracle
+(`<gepetto.devinfraRoot>/tools/dev-lanes.FACT_SHEET.md` §8). Still MX:
 - any change to the root or device world;
 - a package shared with the root moved on either side. The parity tripwire stays red
   until both locks agree, and aligning the root lock is a root-world change;

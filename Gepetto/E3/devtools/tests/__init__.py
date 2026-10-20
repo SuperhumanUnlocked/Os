@@ -1,1 +1,1 @@
-"""Tests for E3 development/process validation tooling."""
+"""Product-owned release, dependency-parity and repository-policy tests."""

@@ -723,8 +723,8 @@ Gepetto/EC/ui/
 
 The four `js/panels/*.test.js` files (`completion-contract-view`,
 `reconcile-pending`, `runtime-launch-contract`, `ui-behavior`) are the members
-of the `ec_ui.*` evidence Families (`E3/quality/catalog.py`,
-`E3/quality/tests/test_ui_catalog.py`), run with `node --test <file>`.
+of the `ec_ui.*` evidence Families (`<gepetto.devinfraRoot>/gepetto_devinfra/quality/catalog.py`,
+`<gepetto.devinfraRoot>/tests/quality/test_ui_catalog.py`), run with `node --test <file>`.
 
 ## Smoke Test
 
