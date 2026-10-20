@@ -1,11 +1,12 @@
 """
 Persistence DB connection helpers.
 
-``connect_read``: diagnostic (not read-only: SQLite may create the file and
-sidecars, and folds ``-wal``), autocommit, FK enforcement OFF (must open
-non-FK-clean diagnostic DBs). ``connect_write``: autocommit, FK ON,
+``connect_read``: diagnostic (not read-only: SQLite may create an unmarked
+file and sidecars, and folds ``-wal``), autocommit, FK enforcement OFF (must
+open non-FK-clean diagnostic DBs). ``connect_write``: autocommit, FK ON,
 ``journal_mode=WAL``, caller owns ``BEGIN``/``COMMIT``/``ROLLBACK``. Both use
-``timeout=5.0`` and both fail closed below the SQLite version floor.
+``timeout=5.0``, both fail closed below the SQLite version floor, and both
+admit a path under a marked productive state root first and never create one.
 
 Three things live here because they must have exactly one definition across
 all three managed DBs:
@@ -37,9 +38,12 @@ these helpers there would mask regressions in this module.
 """
 from __future__ import annotations
 
+import os
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+
+from Gepetto.persistence.state_root import MarkedStoreMissing, admit_state_path
 
 # ==========================================================================
 # SQLite version floor
@@ -94,15 +98,48 @@ def require_sqlite_floor(component: str | None = None) -> None:
         raise SQLiteVersionError(component)
 
 
+# Spellings that name no file: nothing to classify, nothing to create.
+_FILELESS = frozenset({":memory:", ""})
+
+
+def _open(db_path: str | Path) -> sqlite3.Connection:
+    """The one framework open: admission first, then the SQLite connection.
+
+    A path under a marked productive state root is refused unless admitted
+    (``state_root.admit_state_path``), and an admitted one opens ``mode=rw``:
+    SQLite then cannot create the file, so no check-then-open race can mint
+    an empty productive store. Unmarked paths keep the plain open, which
+    creates -- the runner's provisioning of dev and test DBs depends on it.
+    """
+    require_sqlite_floor()
+    marker = None if str(db_path) in _FILELESS else admit_state_path(db_path)
+    if marker is None:
+        return sqlite3.connect(str(db_path), timeout=5.0, isolation_level=None)
+    path = Path(os.path.abspath(db_path))
+    try:
+        return sqlite3.connect(
+            path.as_uri() + "?mode=rw", uri=True, timeout=5.0, isolation_level=None,
+        )
+    except sqlite3.OperationalError:
+        if not os.path.lexists(path):
+            raise MarkedStoreMissing(
+                path, marker,
+                "productive store does not exist; an ordinary open never "
+                "creates one (provision it explicitly)",
+            ) from None
+        raise
+
+
 def connect_read(db_path: str | Path) -> sqlite3.Connection:
     """Open a diagnostic connection: autocommit, no ``PRAGMA foreign_keys``.
 
     Not a read-only open: a plain writable ``sqlite3.connect`` whose callers
     issue SELECT (and ``checkpoint_wal`` its checkpoint). SQLite still writes
-    beside the DB: a missing file is created empty, a WAL DB gains ``-shm``
-    (and ``-wal``), and the last connection to close folds the ``-wal`` into
-    the main file and deletes both sidecars. Logical content is unchanged;
-    file bytes and sidecars are not. Read a byte copy when that matters.
+    beside the DB: a missing unmarked file is created empty, a WAL DB gains
+    ``-shm`` (and ``-wal``), and the last connection to close folds the
+    ``-wal`` into the main file and deletes both sidecars. Logical content is
+    unchanged; file bytes and sidecars are not. Read a byte copy when that
+    matters. Marked paths: see ``_open``.
 
     FK omitted deliberately so diagnostic paths can open non-FK-clean DBs
     (e.g. bootstrap inspection of a pre-framework DB).
@@ -110,12 +147,7 @@ def connect_read(db_path: str | Path) -> sqlite3.Connection:
     Does NOT set ``journal_mode``: a diagnostic path must not change the
     persistent journal mode — ``connect_write`` establishes it.
     """
-    require_sqlite_floor()
-    return sqlite3.connect(
-        str(db_path),
-        timeout=5.0,
-        isolation_level=None,
-    )
+    return _open(db_path)
 
 
 def connect_write(db_path: str | Path) -> sqlite3.Connection:
@@ -134,12 +166,7 @@ def connect_write(db_path: str | Path) -> sqlite3.Connection:
     ``:memory:`` DBs answer ``memory`` rather than ``wal`` and do not error;
     that is accepted, an in-memory DB has no durability story to protect.
     """
-    require_sqlite_floor()
-    conn = sqlite3.connect(
-        str(db_path),
-        timeout=5.0,
-        isolation_level=None,
-    )
+    conn = _open(db_path)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
     return conn

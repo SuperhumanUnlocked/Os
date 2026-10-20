@@ -44,6 +44,7 @@ from Gepetto.persistence.resilience_policy import load_resilience_policy
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.snapshot import snapshot_database
 from Gepetto.persistence.startup_integrity import IntegrityCategory, classify
+from Gepetto.persistence.tests.test_state_root import junction, mark_state_root
 
 POLICY = load_resilience_policy().policy
 EXPECTED = 2  # matches _migrations(): 001 + 002
@@ -539,8 +540,6 @@ class TestReleaseStop:
 # that is not the active production release. Scratch roots only: no case
 # depends on, or points at, a marker on the productive host.
 
-_VALID_MARKER = json.dumps({"kind": "gepetto.productive-state-root", "schema_version": 1})
-
 # Every command that opens a store, in each of its modes. `{snap}` is an
 # unmarked scratch snapshot, so only the DB target can classify the command.
 _GUARDED_ARGV = [
@@ -568,14 +567,7 @@ _HANDLERS = (
 )
 
 
-def _mark(root: Path, raw: str = _VALID_MARKER) -> Path:
-    root.mkdir(parents=True, exist_ok=True)
-    marker = root / state_root.PRODUCTIVE_MARKER_NAME
-    marker.write_text(raw, encoding="utf-8")
-    return marker
-
-
-def _stale_wal_db(path: Path) -> Path:
+def stale_wal_db(path: Path) -> Path:
     """A WAL DB whose committed rows still sit in its `-wal`: any SQLite open
     and close folds it into the file and deletes the sidecar -- a write."""
     import shutil
@@ -611,16 +603,10 @@ def _state_specs(base: Path, mig: Path) -> dict[str, DbSpec]:
     specs = {}
     for name, owner in (("registry", "EC"), ("governance", "MK"), ("access", "EC")):
         specs[name] = DbSpec(
-            name=name, db_path=_stale_wal_db(base / name / f"{name}.db"),
+            name=name, db_path=stale_wal_db(base / name / f"{name}.db"),
             migrations_dir=mig, seeds_dir=None, db_role=name, schema_owner=owner,
         )
     return specs
-
-
-def _junction(link: Path, target: Path) -> None:
-    import _winapi
-
-    _winapi.CreateJunction(str(target), str(link))
 
 
 def _release(prod: Path, release_id: str) -> Path:
@@ -654,7 +640,7 @@ class TestProductiveStateGuard:
         self.mig = _migrations(tmp_path)
         snap_dir = tmp_path / "elsewhere"
         snap_dir.mkdir()
-        self.snap = _stale_wal_db(snap_dir / "snap.db")
+        self.snap = stale_wal_db(snap_dir / "snap.db")
         self.tmp = tmp_path
 
     def _argv(self, argv):
@@ -679,15 +665,15 @@ class TestProductiveStateGuard:
 
     @pytest.mark.parametrize("argv", _GUARDED_ARGV, ids=" ".join)
     def test_dev_is_refused_an_explicit_path_under_a_marked_root(self, argv, capsys):
-        _mark(self.state)
+        mark_state_root(self.state)
         specs = _state_specs(self.state / "a" / "b", self.mig)
         self._refused(argv, specs, capsys, self.state)
 
     @pytest.mark.parametrize("argv", _GUARDED_ARGV, ids=" ".join)
     def test_dev_is_refused_a_junction_alias_of_a_marked_root(self, argv, capsys):
-        _mark(self.state)
+        mark_state_root(self.state)
         _state_specs(self.state, self.mig)
-        _junction(self.tmp / "alias", self.state)
+        junction(self.tmp / "alias", self.state)
         specs = {
             name: replace(spec, db_path=self.tmp / "alias" / name / f"{name}.db")
             for name, spec in _state_specs(self.tmp / "unused", self.mig).items()
@@ -697,32 +683,32 @@ class TestProductiveStateGuard:
     @pytest.mark.parametrize("raw", ["", "{not json", json.dumps({"kind": "x"})])
     @pytest.mark.parametrize("argv", _GUARDED_ARGV, ids=" ".join)
     def test_dev_is_refused_under_an_invalid_marker(self, argv, raw, capsys):
-        _mark(self.state, raw)
+        mark_state_root(self.state, raw)
         err = self._refused(argv, _state_specs(self.state, self.mig), capsys, self.state)
         assert "marker (" in err
 
     @pytest.mark.parametrize("argv", _GUARDED_ARGV, ids=" ".join)
     def test_an_inactive_release_is_refused(self, argv, capsys, monkeypatch):
         prod = self.tmp / "prod"
-        _junction(prod / "current", _release(prod, "r1"))
+        junction(prod / "current", _release(prod, "r1"))
         inactive = _release(prod, "r2")
         monkeypatch.setattr(state_root, "_code_root", lambda: inactive)
-        _mark(self.state)
+        mark_state_root(self.state)
         self._refused(argv, _state_specs(self.state, self.mig), capsys, self.state)
 
     @pytest.mark.parametrize("argv", _GUARDED_ARGV, ids=" ".join)
     def test_the_active_current_reaches_the_marked_state(self, argv, monkeypatch):
         prod = self.tmp / "prod"
-        _junction(prod / "current", _release(prod, "r1"))
+        junction(prod / "current", _release(prod, "r1"))
         monkeypatch.setattr(state_root, "_code_root", lambda: prod / "current")
-        _mark(self.state)
+        mark_state_root(self.state)
         assert state_root.is_production_root()
         self._reached(argv, _state_specs(self.state, self.mig))
 
     def test_an_explicit_snapshot_under_a_marked_root_is_refused(self, capsys):
         """`restore --snapshot` names a file outside the registry: it alone
         classifies the command when the DBs themselves are unmarked."""
-        _mark(self.tmp / "elsewhere")
+        mark_state_root(self.tmp / "elsewhere")
         specs = _state_specs(self.state, self.mig)
         argv = ["restore", "--db", "registry", "--snapshot", "{snap}"]
         self._refused(argv, specs, capsys, self.tmp)
@@ -733,8 +719,8 @@ class TestProductiveStateGuard:
         specs = _state_specs(self.tmp / "dev-state", self.mig)
         specs["registry"] = replace(
             specs["registry"],
-            db_path=_stale_wal_db(self.state / "registry" / "registry.db"))
-        _mark(self.state)
+            db_path=stale_wal_db(self.state / "registry" / "registry.db"))
+        mark_state_root(self.state)
         self._refused(["export-baseline", "--db", "governance"], specs, capsys, self.tmp)
         self._reached(["export-baseline", "--db", "access"], specs)
 
@@ -742,14 +728,14 @@ class TestProductiveStateGuard:
         ["release-identity"], ["resilience-policy-check"],
     ], ids=" ".join)
     def test_write_free_commands_run_under_a_marked_root(self, argv):
-        _mark(self.state)
+        mark_state_root(self.state)
         self._reached(argv, _state_specs(self.state, self.mig))
 
     def test_no_cache_a_marker_placed_later_counts_at_once(self, capsys):
         specs = _state_specs(self.state, self.mig)
         self._reached(["status"], specs)
         self.reached.clear()
-        _mark(self.state)
+        mark_state_root(self.state)
         self._refused(["status"], specs, capsys, self.state)
 
     def test_dev_is_refused_the_marked_root_its_instance_config_names(
@@ -764,8 +750,8 @@ class TestProductiveStateGuard:
             json.dumps({"paths": {"data_dir": self.state.as_posix()}}),
             encoding="utf-8")
         monkeypatch.setenv("GEPETTO_INSTANCE_DIR", str(instance))
-        _mark(self.state)
-        _stale_wal_db(self.state / "registry" / "registry.db")
+        mark_state_root(self.state)
+        stale_wal_db(self.state / "registry" / "registry.db")
         state_root.reset_state_root_cache()
         try:
             assert state_root.registry_db_path() == (
@@ -803,7 +789,7 @@ class TestProductiveStateGuardRealHandlers:
         state = tmp_path / "state"
         monkeypatch.setattr(state_root, "resolve_state_root", lambda **_: state)
         specs = _state_specs(state, _migrations(tmp_path))
-        _mark(state)
+        mark_state_root(state)
         before = _state_tree(state)
         assert main(argv, db_registry=specs) == 1
         captured = capsys.readouterr()
