@@ -41,7 +41,7 @@ def _redirect_registry_default_db(tmp_path, monkeypatch):
     which no store path could redirect — this fixture patched that constant
     instead, and covered the backups without covering the DB beside them.
 
-    Measured by `Gepetto/E3/tests/test_write_boundary.py` before any of this
+    Measured by `<gepetto.devinfraRoot>/tests/drills/test_write_boundary.py` before any of this
     existed: a full-scope run created three live files —
     `TestDeleteInstance::test_delete_existing`,
     `TestExportImport::test_import_roundtrip` and

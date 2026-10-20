@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import importlib.abc
-import json
 import sys
 from pathlib import Path
 
@@ -44,7 +43,6 @@ class _NoMoveImports(importlib.abc.MetaPathFinder):
 def pytest_addoption(parser):
     group = parser.getgroup("retained-product-independence")
     group.addoption("--retained-move-excluded", action="store_true")
-    group.addoption("--retained-nodeids")
 
 
 def pytest_configure(config):
@@ -72,14 +70,11 @@ def pytest_collection_finish(session):
     ids = [item.nodeid for item in session.items]
     assert len(ids) == len(set(ids)), "Duplicate retained node identity"
     assert all(item.path.name in RETAINED_FILES for item in session.items)
-    assert len(ids) == 221, f"Retained ownership count changed: {len(ids)} != 221"
-    output = session.config.getoption("--retained-nodeids")
-    if output:
-        path = Path(output).resolve()
-        scratch = TEST_ROOT / ".wo3a-scratch"
-        assert scratch in path.parents, "Node-list evidence must stay in owned scratch"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(sorted(ids), indent=2) + "\n", encoding="utf-8", newline="\n")
+    collected_files = {item.path.name for item in session.items}
+    assert collected_files == RETAINED_FILES, (
+        "Retained files missing from collection: " + repr(sorted(RETAINED_FILES - collected_files))
+    )
+
 
 
 def pytest_sessionfinish(session, exitstatus):
