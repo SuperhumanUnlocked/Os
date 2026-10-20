@@ -8,9 +8,18 @@ for what *may* be done; this describes what the tool *does*. Where they disagree
 `master.md` wins and this sheet is the thing that is wrong. Runtime truth is git plus
 the run control state; `status` is a projection of those, never their source.
 
-**Describes Code Version:** `5d4dd90e`
+**Implementation:** product launchers delegate to the verified DevInfra export; controller behavior is owned by that revision.
 
 ---
+
+
+## Verified product launchers
+
+`tools/dev-lanes.ps1` and `tools/lane-exec.ps1` execute a PowerShell 7 host floor check, select and verify an immutable export, and delegate bound parameters without rewriting command text. Existing command syntax and delegated RESULT/EXIT_CODE/RUN_ID/RECEIPT_PATH and process exit codes remain unchanged. The controller launcher defaults `RepoRoot` to the current PowerShell location; lane-exec keeps mandatory `LaneRoot` (also accepts `RepoRoot`). If `CanonicalPython` is omitted, the launcher supplies `<product root>/.venv/Scripts/python.exe`; an explicit value wins, including an invalid/empty value which refuses rather than falling back.
+
+A common-dir run slot selects its mandatory `devinfra` binding, including recoverable runs. Without a run slot, common-local `gepetto.devinfraRoot` plus `gepetto.devinfraRevision` select the PL activation. Global/system/worktree config and includes cannot override it. Source Git supplies committed verifier bytes only; the mutable checkout is never executed. The isolated canonical interpreter compares the exported verifier with Git, then that verifier validates the full export before delegation. Missing activation, unbound/ambiguous state, missing interpreter/entrypoint and export mismatch fail closed with a named BLOCKED/2 result. Re-activation cannot redirect a bound run. No activation or source-checkout fallback repairs a broken run.
+
+The product controller siblings remain migration originals pending deletion; launchers do not load them. Gate/planner/controller behavior, binary manifests/store resolution and recovery semantics live in the selected export. Discovery, PL activation and immutable run binding remain separate responsibilities. Activation/status/cleanup procedure and current controller details: the activated DevInfra revision's FACT_SHEET.md and tools/dev-lanes.FACT_SHEET.md.
 
 ## 1. Command surface
 
@@ -55,7 +64,7 @@ records which entry point opened it, and only offers the matching continuation:
 | `-Branch` | lane commands | defaults as above; ignored by commands that do not use it |
 | `-NewBranch` | `assign` only | must not exist yet; grammar `Lane<n>_<Feature\|Maintenance>_BL<number>_<Name>`, `[A-Za-z0-9_]` only |
 | `-Remote`, `-MasterRef` | all | defaults `origin`, `master`; together they name the integration target (`park`, sync, preflight) |
-| `-CanonicalPython` | Python children | default `<RepoRoot>\.venv\Scripts\python.exe`, falling back to `D:\Gepetto_Os\.venv\Scripts\python.exe` when the lane has no `.venv` (a lane-2 worktree) |
+| `-CanonicalPython` | Python children | explicit value wins; when omitted, `<RepoRoot>\.venv\Scripts\python.exe`; a lane without that interpreter must pass `-CanonicalPython` |
 | `-EvidencePlanPath` | `prepare` (required), `verify` (optional; must match the recorded path) | outside the worktree |
 | `-OutputRoot` | `prepare`, `integrate start` | stands in for the plan path as `<OutputRoot>\<run-id>\evidence-plan.json`; outside the worktree |
 | `-EvidenceBundlePath` | `verify` only | |
@@ -536,3 +545,5 @@ still `VERIFIED` and its only continuation is `release`. Once local `master` or
 `origin/master` contains the verified candidate, the controller refuses `abort` and
 `recover abort -Apply` (`BLOCKED`, nothing touched, `release` named; §7). Never roll a published mutation back
 by hand.
+
+Probe-child environment boundary: every Invoke-BindingProbe removes all inherited GIT_* variables in its ProcessStartInfo environment before spawning Git or the isolated verifier. GIT_DIR, GIT_COMMON_DIR and GIT_CONFIG* cannot redirect common-dir/config/verifier discovery away from the explicit product root. The caller environment and delegated parameters remain untouched. Synthetic foreign-verifier tests cover both product launchers; their bootstrap functions are pinned byte-identical to both DevInfra entrypoints.

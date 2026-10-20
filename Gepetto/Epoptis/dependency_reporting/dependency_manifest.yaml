@@ -323,7 +323,7 @@ dependencies:
         field: "[project] requires-python"
     # BL-133 AP-2, F1 repair. This was a bare `python`, resolved through PATH:
     # under the reporter's own launcher it found the Winget interpreter, and under
-    # tools\lane-exec.ps1 — which puts the root world's Scripts directory first —
+    # tools\lane-exec.ps1 — whose verified exported executor puts the root world's Scripts directory first —
     # it found the uv-managed interpreter instead. The row then reported a governed
     # runtime while being categorised as host inventory, and the reading changed
     # with the shell rather than with the host. The absolute token path is the same
@@ -357,8 +357,8 @@ dependencies:
         field: "#Requires -Version"
       # The floor is the refusal, not the comment that describes it.
       - source: "tools/lane-exec.ps1"
-        anchor: {text: "$PwshMajor -lt"}
-        field: "major-version floor enforced on the resolved pwsh"
+        anchor: {text: "$PSVersionTable.PSVersion.Major -lt 7"}
+        field: "major-version floor executed by the product launcher before delegation"
     version_check:
       strategy: cli_regex
       bin: pwsh
@@ -367,7 +367,7 @@ dependencies:
     latest_source: "winget:Microsoft.PowerShell"
     version_scheme: semver
     prerequisite_notes:
-      - "The ONLY supported automation shell (PL SYSTEM DECISION 2026-08-24, BL-133 AP-4.7, superseding the 2026-08-06 operator ruling that also held Windows PowerShell 5.1 as a tested platform); tools/lane-exec.ps1 fails closed on any interpreter reporting a major version below 7."
+      - "The ONLY supported automation shell (PL SYSTEM DECISION 2026-08-24, BL-133 AP-4.7, superseding the 2026-08-06 operator ruling that also held Windows PowerShell 5.1 as a tested platform); tools/lane-exec.ps1 executes its host major-version floor before verified-export delegation and refuses a host below 7; the exported executor also verifies its resolved child shell."
       - "install_location is the stable WindowsApps alias directory. The real MSIX payload path is version-stamped and therefore not recorded as a location."
     aliases: ["Microsoft.PowerShell", "pwsh"]
     source_annotation: >
