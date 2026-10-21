@@ -29,7 +29,6 @@ ALLOWED: dict[tuple[str, str], int] = {
     ("EC/registry/store.py", "RegistryStore open, mode=rw unless create=True"): 1,
     ("M2/identity/stores/_sqlite_conn.py", "access.db runtime open (identity, pending, result stores): unmarked path"): 1,
     ("M2/identity/stores/_sqlite_conn.py", "access.db runtime open: admitted marked path, mode=rw"): 1,
-    ("M2/service.py", "result-capture readiness probe"): 1,
     ("MK/governance/testing.py", "test-support bound-slot probe"): 1,
     ("persistence/_db.py", "framework open: unmarked or file-less path"): 1,
     ("persistence/_db.py", "framework open: admitted marked path, mode=rw"): 1,
@@ -81,9 +80,9 @@ def test_no_classified_opener_is_stale():
     assert not stale, f"classified openers no longer present (remove them): {stale}"
 
 
-def test_the_census_is_thirteen_classified_sites():
-    assert len(ALLOWED) == 13
-    assert sum(ALLOWED.values()) == 13
+def test_the_census_is_twelve_classified_sites():
+    assert len(ALLOWED) == 12
+    assert sum(ALLOWED.values()) == 12
 
 
 def test_the_scan_sees_both_spellings_and_no_near_miss():
