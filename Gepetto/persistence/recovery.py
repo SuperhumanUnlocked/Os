@@ -92,6 +92,9 @@ class RecoveryCapability:
     db_name: str
     snapshot_restore: bool
     seed_restore: bool
+    # The DB lies under a marked productive state root: a missing or empty
+    # store there is lost, not new, and the automat never creates it.
+    productive_state: bool = False
 
 
 @dataclass(frozen=True)
@@ -143,6 +146,15 @@ def plan_recovery(
         )
 
     # INTEGRITY_FAULT below.
+    if fc == "missing_empty" and capability.productive_state:
+        command = (result.recovery_command
+                   or f"python -m Gepetto.persistence migrate up --db {capability.db_name}")
+        return RecoveryPlan(
+            RecoveryAction.FAIL_CLOSED, fc,
+            f"{result.db_path} is missing on a productive state root and is "
+            f"never created at start; provision it: {command}",
+            boots=False, recovery_command=command,
+        )
     if fc in _RESTORE_CLASSES:
         if capability.snapshot_restore or capability.seed_restore:
             return RecoveryPlan(

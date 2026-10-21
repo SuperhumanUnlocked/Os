@@ -5,10 +5,10 @@ Persistence CLI — ``python -m Gepetto.persistence <command> [options]``.
 Exit-code contract (the startup PowerShell preflight keys on this):
   ``0`` success, ``1`` operational failure, ``2`` argparse usage error,
   ``3`` resilience-policy fallback engaged (policy file missing/invalid;
-  safe fail-closed default in use). A store under a marked productive state
-  root, opened from code that is not the active production release, is
-  refused before dispatch with exit ``1`` and a ``NOT_PRODUCTION_ROOT`` line
-  (``productive_state_refusal``).
+  safe fail-closed default in use). A store path the command may open that
+  ``state_root.admit_state_path`` refuses is refused before dispatch with
+  exit ``1`` and a ``NOT_PRODUCTION_ROOT`` line; an admitted productive store
+  that is absent ends a handler with exit ``1`` and a ``STORE_MISSING`` line.
 
   - Expected schema version is dynamic, computed via
     ``MigrationRunner.discover_migrations()`` — the migration files on
@@ -84,7 +84,10 @@ from Gepetto.persistence.snapshot import SnapshotError, snapshot_database
 from Gepetto.persistence.snapshot_producer import produce_validated_snapshot
 from Gepetto.persistence.startup_integrity import IntegrityCategory, classify
 from Gepetto.persistence.state_root import (
+    MarkedStateError,
+    MarkedStateRefused,
     ReleaseManifestError,
+    admit_state_path,
     dev_checkout_refusal,
     is_production_root,
     productive_marker,
@@ -258,9 +261,23 @@ def cmd_migrate_up(
         spec.db_path,
         spec.migrations_dir,
         pre_migration_hook=_pre_migration_snapshot,
+        provision=True,
     )
 
     try:
+        # A schema beyond every migration this code has is newer code's
+        # store: "nothing pending" would read as success on the wrong code.
+        current = runner.current_version()
+        migrations = runner.discover_migrations()
+        highest = migrations[-1].version if migrations else 0
+        if current > highest:
+            print(
+                f"{spec.name} | REFUSED | CODE_TOO_OLD | schema version "
+                f"{current} exceeds this code's highest migration {highest}; "
+                "run a release that carries it",
+                file=sys.stderr,
+            )
+            return 1
         applied = runner.migrate_up(target=args.target, dry_run=args.dry_run)
     except SnapshotError as e:
         print(
@@ -580,6 +597,13 @@ def _baseline_content_equal(new: dict, existing: dict | None) -> bool:
     return drop(new) == drop(existing)
 
 
+def _is_nonempty_file(path: Path) -> bool:
+    try:
+        return path.is_file() and path.stat().st_size > 0
+    except OSError:
+        return False
+
+
 def _startup_semantic(spec: DbSpec, db_registry: dict[str, DbSpec]):
     """Build the STARTUP semantic run for the governance leg: C1+C2+C3 over the
     LIVE governance projection vs live registry + reconstruction oracle, plus C4
@@ -600,6 +624,13 @@ def _startup_semantic(spec: DbSpec, db_registry: dict[str, DbSpec]):
     )
     from Gepetto.persistence.baseline import project_curated
 
+    # Projection and counterpart opens are ordinary SQLite opens, which create
+    # an absent file: an absent or empty governance DB is classified without
+    # them (classify never runs semantics on it), and an absent registry is
+    # left out of the counterparts so the cross-DB check fails as unavailable
+    # instead of minting an empty registry.
+    if not _is_nonempty_file(spec.db_path):
+        return (), None, lambda: None
     manifest = load_manifest(spec.manifest_path)
     subject = {"tables": project_curated(
         spec.db_path, manifest, classes=frozenset({"seedable-public"}))}
@@ -611,11 +642,12 @@ def _startup_semantic(spec: DbSpec, db_registry: dict[str, DbSpec]):
         oracle = build_reconstruction_oracle(workdir)
     except Exception:
         oracle = None
+    registry_path = db_registry["registry"].db_path
     ctx = SemanticValidationContext(
         operation=SemanticOperation.STARTUP, target_db="governance",
         subject=subject,
         counterparts={
-            "registry": db_registry["registry"].db_path,
+            **({"registry": registry_path} if registry_path.exists() else {}),
             "governance": spec.db_path,
         },
         oracle=oracle,
@@ -802,25 +834,32 @@ def _recovery_context(spec: DbSpec, expected: int) -> RecoveryContext:
       registry   -> snapshot + seed   (EC baseline callback, if baseline_path)
       governance -> snapshot only      (no seed in v1)
       access /…  -> neither            (identity stamp only -> fail-closed)
-    The snapshot directory is the ``snapshots`` sibling of the DB file.
+    The snapshot directory is the ``snapshots`` sibling of the DB file. A DB
+    under a marked productive state root carries ``productive_state``: its
+    missing store fails closed with the provisioning command instead of being
+    restored or rebuilt.
     """
     snapshot_dir = spec.db_path.parent / "snapshots"
+    productive = productive_marker(spec.db_path) is not None
     if spec.db_role == "registry":
         has_seed = spec.baseline_path is not None
         cap = RecoveryCapability(
-            spec.name, snapshot_restore=True, seed_restore=has_seed
+            spec.name, snapshot_restore=True, seed_restore=has_seed,
+            productive_state=productive,
         )
         seed = (
             _registry_seed_restore(spec.baseline_path) if has_seed else None
         )
     elif spec.db_role == "governance":
         cap = RecoveryCapability(
-            spec.name, snapshot_restore=True, seed_restore=False
+            spec.name, snapshot_restore=True, seed_restore=False,
+            productive_state=productive,
         )
         seed = None
     else:
         cap = RecoveryCapability(
-            spec.name, snapshot_restore=False, seed_restore=False
+            spec.name, snapshot_restore=False, seed_restore=False,
+            productive_state=productive,
         )
         seed = None
     return RecoveryContext(
@@ -1575,8 +1614,6 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
 # Productive-state guard
 # ==========================================================================
 
-NOT_PRODUCTION_ROOT = "NOT_PRODUCTION_ROOT"
-
 # The commands that open no store at all: `release-identity` reads one
 # manifest and resolves the state root, `resilience-policy-check` reads the
 # MK policy file. Every other command opens a DB, and none of those opens is
@@ -1611,31 +1648,21 @@ def touched_store_paths(
     return paths
 
 
-def productive_state_refusal(
+def admission_refusal(
     args: argparse.Namespace, db_registry: Mapping[str, DbSpec]
-) -> str | None:
-    """Why this command may not run here, or ``None``.
+) -> MarkedStateRefused | None:
+    """The first touched store path ``state_root.admit_state_path`` refuses.
 
-    A command that opens a store under a marked productive state root runs
-    only from the active production release (`is_production_root()`, D1). An
-    invalid or unreadable marker still marks (`productive_marker`, fail
-    closed). Marker first, so an unmarked lane never reads a release manifest;
-    nothing is cached. Guards the CLI only: a direct library call
-    (`recover_database`, `MigrationRunner`, ...) is not covered.
+    Guards the CLI before any handler runs; a direct library call is guarded
+    by the framework opens themselves. Nothing is cached.
     """
     if args.command in WRITE_FREE_COMMANDS:
         return None
     for path in touched_store_paths(args, db_registry):
-        marker = productive_marker(path)
-        if marker is None:
-            continue
-        if is_production_root():
-            return None
-        state = "marker" if marker.valid else f"marker ({marker.detail})"
-        return (
-            f"{path} lies under a productive state root ({state}: "
-            f"{marker.path}) and this code is not the active production release"
-        )
+        try:
+            admit_state_path(path)
+        except MarkedStateRefused as refusal:
+            return refusal
     return None
 
 
@@ -1661,15 +1688,15 @@ def main(
     parser = _build_parser(registry)
     args = parser.parse_args(argv)
 
+    label = " ".join(
+        part for part in (args.command, getattr(args, "migrate_command", None))
+        if part
+    )
     # One guard for every handler, before any store is touched.
-    refusal = productive_state_refusal(args, registry)
+    refusal = admission_refusal(args, registry)
     if refusal is not None:
-        label = " ".join(
-            part for part in (args.command, getattr(args, "migrate_command", None))
-            if part
-        )
         print(
-            f"{label} | REFUSED | {NOT_PRODUCTION_ROOT} | {refusal}",
+            f"{label} | REFUSED | {refusal.code} | {refusal.path} {refusal.detail}",
             file=sys.stderr,
         )
         return 1
@@ -1677,5 +1704,13 @@ def main(
     # Every leaf parser bound its handler as ``func`` in _build_parser; the
     # required command/migrate_command subparsers guarantee a leaf (and thus a
     # func) is always selected, so argparse errors out (exit 2) on a bare/unknown
-    # command before we get here.
-    return args.func(args, registry)
+    # command before we get here. A framework open the guard did not foresee,
+    # or an admitted store found absent, refuses with the same line shape.
+    try:
+        return args.func(args, registry)
+    except MarkedStateError as error:
+        print(
+            f"{label} | REFUSED | {error.code} | {error.path} {error.detail}",
+            file=sys.stderr,
+        )
+        return 1

@@ -9071,6 +9071,7 @@
     "Gepetto/MK/governance/tests/test_topology_local.py",
     "Gepetto/MK/governance/tests/test_topology_plan.py",
     "Gepetto/persistence/tests/test_boot_semantic_emission.py",
+    "Gepetto/persistence/tests/test_preflight.py",
     "Gepetto/persistence/tests/test_semantic_export_gate.py",
     "Gepetto/persistence/tests/test_state_root.py"
    ]
@@ -9162,6 +9163,7 @@
     "Gepetto/MK/governance/tests/test_topology_local.py",
     "Gepetto/MK/governance/tests/test_topology_plan.py",
     "Gepetto/persistence/tests/test_boot_semantic_emission.py",
+    "Gepetto/persistence/tests/test_preflight.py",
     "Gepetto/persistence/tests/test_semantic_export_gate.py",
     "Gepetto/persistence/tests/test_state_root.py"
    ]
@@ -9374,6 +9376,7 @@
     "Gepetto/MK/governance/tests/test_tooling.py",
     "Gepetto/MK/governance/tests/test_topology_apply.py",
     "Gepetto/persistence/tests/test_boot_semantic_emission.py",
+    "Gepetto/persistence/tests/test_preflight.py",
     "Gepetto/persistence/tests/test_semantic_export_gate.py"
    ]
   },
@@ -10510,7 +10513,9 @@
     "Gepetto/persistence/adopt.py",
     "Gepetto/persistence/bootstrap.py",
     "Gepetto/persistence/cli.py",
-    "Gepetto/persistence/identity.py"
+    "Gepetto/persistence/identity.py",
+    "Gepetto/persistence/recovery.py",
+    "Gepetto/persistence/runner.py"
    ],
    "providers": [
     "Gepetto/EC/file_service/test_support.py"
@@ -10846,7 +10851,8 @@
     "Gepetto/EC/registry/store.py",
     "Gepetto/persistence/_db.py",
     "Gepetto/persistence/cli.py",
-    "Gepetto/persistence/db_registry.py"
+    "Gepetto/persistence/db_registry.py",
+    "Gepetto/persistence/runner.py"
    ],
    "providers": [
     "Gepetto/EC/file_service/tests/conftest.py",

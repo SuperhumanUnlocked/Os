@@ -1,7 +1,7 @@
 """Census pin of raw SQLite openers in maintained production code.
 
 Every literal ``sqlite3.connect(`` / ``from sqlite3 import connect`` other
-than the two in ``persistence/_db.py`` bypasses marked-state admission, so
+than the framework opens in ``persistence/_db.py`` bypasses marked-state admission, so
 each one is classified here by purpose. A new or relocated opener fails until it is
 classified -- or, better, routed through ``connect_read`` / ``connect_write``.
 
@@ -37,6 +37,7 @@ ALLOWED: dict[tuple[str, str], int] = {
     ("MK/governance/testing.py", "test-support bound-slot probe"): 1,
     ("persistence/_db.py", "framework open: unmarked or file-less path"): 1,
     ("persistence/_db.py", "framework open: admitted marked path, mode=rw"): 1,
+    ("persistence/_db.py", "explicit provisioning open (migrate up), mode=rwc"): 1,
     ("persistence/recovery.py", "POSIX holder probe (BEGIN EXCLUSIVE)"): 1,
 }
 
@@ -84,9 +85,9 @@ def test_no_classified_opener_is_stale():
     assert not stale, f"classified openers no longer present (remove them): {stale}"
 
 
-def test_the_census_is_sixteen_classified_sites():
-    assert len(ALLOWED) == 16
-    assert sum(ALLOWED.values()) == 17
+def test_the_census_is_seventeen_classified_sites():
+    assert len(ALLOWED) == 17
+    assert sum(ALLOWED.values()) == 18
 
 
 def test_the_scan_sees_both_spellings_and_no_near_miss():

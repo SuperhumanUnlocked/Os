@@ -172,6 +172,25 @@ def connect_write(db_path: str | Path) -> sqlite3.Connection:
     return conn
 
 
+def connect_provision(db_path: str | Path) -> sqlite3.Connection:
+    """The explicit provisioning open: ``connect_write``'s profile, creating.
+
+    The one framework open allowed to create a store on a marked productive
+    state root, so it is reached only from the operator's ``migrate up``
+    (``MigrationRunner(provision=True)``). Admission still decides first: a
+    refused path is never created, whatever the caller intends.
+    """
+    require_sqlite_floor()
+    admit_state_path(db_path)
+    conn = sqlite3.connect(
+        Path(os.path.abspath(db_path)).as_uri() + "?mode=rwc",
+        uri=True, timeout=5.0, isolation_level=None,
+    )
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    return conn
+
+
 # ==========================================================================
 # WAL mechanics for file-copy paths
 # ==========================================================================

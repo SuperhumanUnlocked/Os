@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from Gepetto.persistence import state_root as sr
-from Gepetto.persistence._db import connect_read, connect_write
+from Gepetto.persistence._db import connect_provision, connect_read, connect_write
 from Gepetto.persistence.tests.test_preflight import stale_wal_db
 from Gepetto.persistence.tests.test_state_root import (
     active_release,
@@ -218,3 +218,36 @@ class TestFrameworkOpens:
         with pytest.raises(sr.MarkedStateRefused) as caught:
             connect_read(path)
         assert caught.value.reason is sr.MarkedStateReason.INVALID_MARKER
+
+
+class TestProvisioningOpen:
+
+    def test_an_unmarked_absent_db_is_created(self, tmp_path):
+        path = tmp_path / "x.db"
+        connect_provision(path).close()
+        assert path.is_file()
+
+    def test_dev_code_cannot_provision_on_a_marked_root(self, state):
+        mark_state_root(state)
+        before = _tree(state)
+        with pytest.raises(sr.MarkedStateRefused):
+            connect_provision(state / "registry.db")
+        assert _tree(state) == before
+
+    def test_the_active_release_provisions_its_marked_root(self, state, production):
+        mark_state_root(state)
+        path = state / "registry.db"
+        conn = connect_provision(path)
+        try:
+            assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
+            assert conn.execute("PRAGMA foreign_keys").fetchone() == (1,)
+        finally:
+            conn.close()
+        assert path.is_file()
+
+    def test_a_foreign_marked_root_is_not_provisioned(self, tmp_path, state, production):
+        foreign = tmp_path / "rehearsal-state"
+        mark_state_root(foreign)
+        with pytest.raises(sr.MarkedStateRefused):
+            connect_provision(foreign / "registry.db")
+        assert not (foreign / "registry.db").exists()
