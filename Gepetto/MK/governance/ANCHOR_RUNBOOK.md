@@ -11,7 +11,7 @@
 > | Topology file | productive `D:\Gepetto_Prod\instance\client_topology.local.json`; a dev lane `<lane root>\Gepetto\MK\governance\config\client_topology.local.json` (`MK/governance/FACT_SHEET.md` § Provisioning: `apply-topology`) |
 > | MCP client binding (Claude Desktop, ChatGPT) | command `D:\Gepetto_Prod\gepetto.cmd`, args `["mcp"]` — the adapter runs from the active release, not from `D:\Gepetto_Os` (`EC/file_service/config/claude_desktop_mcp.json.template`) |
 > | Client IDs, anchors, bindings | `MK/governance/FACT_SHEET.md`; the live `governance.db` |
-> | Step 5 oracle | historical, RED by design (below) |
+> | Former step 5 oracle | retired; replaced under BL-106 |
 
 **Operator:** Mirko, on the ProArt P16 (owns `governance.db` + the Claude Desktop config).
 **What this does:** migrates `external_1` (Claude Desktop) and `external_2` (ChatGPT) from
@@ -20,9 +20,9 @@ authenticates external MCP clients by a per-client anchor. `internal_0` (Workben
 and `internal_2` (Spark worker) are **never migrated** and stay reachable throughout — the
 recovery path.
 
-**Pre-verified by Claude Code:** the rehearsal (step 2) is GREEN on a temp copy of the live
+**Pre-verified by Claude Code:** the rehearsal (former step 2) was GREEN on a temp copy of the live
 DB, and the AP-4 resolver already resolves external-by-anchor + denies a wrong anchor on that
-copy. Nothing below writes the live DB until step 4.
+copy. Nothing below writes the live DB until step 3.
 
 ## Anchor values (deployment-local — never commit)
 | client | anchor (`process_anchor` binding_value == `ACCESS_ADAPTER_ANCHOR`) |
@@ -42,39 +42,19 @@ $env:PYTHONPATH = "D:\Gepetto_Os"
 Test-Path .\Gepetto\MK\governance\config\client_topology.local.json
 ```
 
-**2. Rehearse on a COPY (must print `REHEARSAL: GREEN`; writes nothing live)**
-```powershell
-uv run --locked python -m Gepetto.MK.governance.bl062_ap6_rehearse
-```
-
-**3. Snapshot the live DB (restore point before the live write)**
+**2. Snapshot the live DB (restore point before the live write)**
 ```powershell
 uv run --locked python -m Gepetto.persistence snapshot --db governance
 ```
 
-**4. Apply live** (delete+insert per client; externals -> process_anchor; internals unchanged; authz manifest applied)
+**3. Apply live** (delete+insert per client; externals -> process_anchor; internals unchanged; authz manifest applied)
 ```powershell
 uv run --locked python -m Gepetto.MK.governance apply-topology
 ```
 
-**5. Verify the live DB (read-only)**
-```powershell
-uv run --locked python -m Gepetto.MK.governance.bl062_ap6_rehearse verify
-```
-> **Historical BL-062 cutover oracle — NOT valid for current topology verification.**
-> Its embedded expectation still encodes the original cutover state, including
-> `internal_2 = 192.168.50.197`. That address was corrected to `192.168.50.151`
-> on 2026-08-06 (BL-119 F8: the Spark's wifi interface was named where its
-> ethernet source address belongs), so this command now reports RED by design.
-> **Do not use its verdict to assess a current `apply-topology` result.** Read the
-> per-client lines it prints — they show the live DB and are still useful — but
-> ignore the summary. Replacement is owned by BL-106.
->
-> To confirm a topology change today, compare directly and read-only: the client's
-> bindings in `client_topology.local.json`, the same client's bindings in the live
-> DB, and the absence of the superseded value.
+> Rehearsal/verify (former steps 2 and 5) replaced under BL-106.
 
-**6. Update Claude Desktop's REAL config** — the load-bearing edit. Open
+**4. Update Claude Desktop's REAL config** — the load-bearing edit. Open
 `%APPDATA%\Claude\claude_desktop_config.json` and, in the `gepetto-access` server's `env`,
 set **both** (reference: `Gepetto/EC/file_service/config/claude_desktop_mcp.json`):
 ```json
@@ -85,7 +65,7 @@ set **both** (reference: `Gepetto/EC/file_service/config/claude_desktop_mcp.json
 > invalid under the AP-1 format rule and resolves as `UNKNOWN_CLIENT`. It **must** become
 > `external_1`, or Claude Desktop stays denied regardless of the anchor.
 
-**7. Restart Claude Desktop** — the single manual act. Then exercise a file-read tool from
+**5. Restart Claude Desktop** — the single manual act. Then exercise a file-read tool from
 Claude Desktop; it should succeed (resolves via `claude-desktop-01`).
 
 ## Recovery path (if `external_1` is locked out after restart)
@@ -95,20 +75,20 @@ The cutover **cannot** lock out the operator: `internal_0` (Workbench UI, loopba
 1. **Workbench still works** — use it to inspect; you are not locked out of governance.
 2. **Re-check the anchor match** — the Desktop `ACCESS_ADAPTER_ANCHOR` must equal the DB
    `process_anchor` value. Read it directly from the live DB rather than from the
-   historical oracle in step 5 — its `external_1` line is still accurate, its overall
+   historical oracle (former step 5) — its `external_1` line is still accurate, its overall
    verdict is not. Compare against `ACCESS_ADAPTER_ANCHOR` in
    `%APPDATA%\Claude\claude_desktop_config.json`. They must be **identical**
    (`claude-desktop-01`). Also confirm `ACCESS_CLIENT_ID` is `external_1`, not `claude_desktop`.
 3. **Fix + re-apply** — if the DB value is wrong, edit
-   `Gepetto/MK/governance/config/client_topology.local.json` and re-run step 4
+   `Gepetto/MK/governance/config/client_topology.local.json` and re-run step 3
    (`apply-topology` is idempotent — delete+insert, no drift). If the Desktop env is wrong,
-   fix it and restart (step 6-7).
-4. **Full restore (last resort)** — roll back to the step-3 snapshot:
+   fix it and restart (step 4-5).
+4. **Full restore (last resort)** — roll back to the step-2 snapshot:
    ```powershell
    uv run --locked python -m Gepetto.persistence recover --db governance
    ```
 
-## Expected post-cutover state (what step 5 confirms)
+## Expected post-cutover state (what the former step 5 confirmed)
 - `external_1` -> `process_anchor claude-desktop-01`; `external_2` -> `process_anchor chatgpt-01`.
 - `internal_0` -> `ip_allowlist 127.0.0.1` + `::1` (loopback recovery intact).
 - `internal_2` -> `ip_allowlist 127.0.0.1` + `192.168.50.197` (Spark worker intact).

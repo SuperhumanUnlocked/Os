@@ -3153,7 +3153,6 @@
     "Gepetto/M2/flow/wire_renderers.py",
     "Gepetto/M2/policy/governance_bundle.py",
     "Gepetto/M2/service.py",
-    "Gepetto/MK/governance/bl062_ap6_rehearse.py",
     "Gepetto/persistence/cli.py",
     "tools/check_import_boundaries.py"
    ],
@@ -4923,8 +4922,7 @@
     "Gepetto/EC/file_service/write_executor.py",
     "Gepetto/EC/registry/runtime_lifecycle_store.py",
     "Gepetto/M2/flow/operation_params.py",
-    "Gepetto/M2/flow/operation_router.py",
-    "Gepetto/MK/governance/bl062_ap6_rehearse.py"
+    "Gepetto/M2/flow/operation_router.py"
    ],
    "providers": [
     "Gepetto/EC/bootstrap/tests/support.py",
@@ -5346,8 +5344,7 @@
    "production": [
     "Gepetto/EC/file_service/adapters/http_adapter.py",
     "Gepetto/EC/file_service/adapters/http_common.py",
-    "Gepetto/EC/file_service/adapters/mcp_adapter.py",
-    "Gepetto/MK/governance/bl062_ap6_rehearse.py"
+    "Gepetto/EC/file_service/adapters/mcp_adapter.py"
    ],
    "providers": [],
    "tests": [
@@ -9020,7 +9017,6 @@
     "Gepetto/MK/governance/__main__.py",
     "Gepetto/MK/governance/authz_manifest.py",
     "Gepetto/MK/governance/bl062_ap2/capture_delta.py",
-    "Gepetto/MK/governance/bl062_ap6_rehearse.py",
     "Gepetto/MK/governance/cli.py",
     "Gepetto/MK/governance/consistency_checks.py",
     "Gepetto/MK/governance/reconstruction_oracle.py",
@@ -9112,7 +9108,6 @@
     "Gepetto/MK/governance/__main__.py",
     "Gepetto/MK/governance/authz_manifest.py",
     "Gepetto/MK/governance/bl062_ap2/capture_delta.py",
-    "Gepetto/MK/governance/bl062_ap6_rehearse.py",
     "Gepetto/MK/governance/cli.py",
     "Gepetto/MK/governance/consistency_checks.py",
     "Gepetto/MK/governance/reconstruction_oracle.py",
@@ -9217,11 +9212,6 @@
     "Gepetto/MK/governance/tests/test_capture_delta_apply.py"
    ]
   },
-  "Gepetto/MK/governance/bl062_ap6_rehearse.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
   "Gepetto/MK/governance/cli.py": {
    "production": [
     "Gepetto/MK/governance/__main__.py"
@@ -9247,7 +9237,6 @@
     "Gepetto/EC/file_service/adapters/mcp_adapter.py",
     "Gepetto/EC/file_service/identity_resolver.py",
     "Gepetto/MK/governance/bl062_ap2/capture_delta.py",
-    "Gepetto/MK/governance/bl062_ap6_rehearse.py",
     "Gepetto/MK/governance/cli.py",
     "Gepetto/MK/governance/store.py",
     "Gepetto/MK/governance/testing.py",
@@ -9315,7 +9304,6 @@
     "Gepetto/M2/caller_gate.py",
     "Gepetto/M2/policy/capability_gate.py",
     "Gepetto/MK/governance/authz_manifest.py",
-    "Gepetto/MK/governance/bl062_ap6_rehearse.py",
     "Gepetto/MK/governance/cli.py",
     "Gepetto/MK/governance/consistency_checks.py",
     "Gepetto/MK/governance/reconstruction_oracle.py",
@@ -9544,7 +9532,6 @@
   },
   "Gepetto/MK/governance/topology_apply.py": {
    "production": [
-    "Gepetto/MK/governance/bl062_ap6_rehearse.py",
     "Gepetto/MK/governance/cli.py",
     "Gepetto/MK/governance/reconstruction_oracle.py"
    ],
@@ -9556,7 +9543,6 @@
   },
   "Gepetto/MK/governance/topology_local.py": {
    "production": [
-    "Gepetto/MK/governance/bl062_ap6_rehearse.py",
     "Gepetto/MK/governance/cli.py",
     "Gepetto/MK/governance/reconstruction_oracle.py",
     "Gepetto/MK/governance/topology_apply.py",
@@ -9803,7 +9789,6 @@
     "Gepetto/MK/governance/__main__.py",
     "Gepetto/MK/governance/authz_manifest.py",
     "Gepetto/MK/governance/bl062_ap2/capture_delta.py",
-    "Gepetto/MK/governance/bl062_ap6_rehearse.py",
     "Gepetto/MK/governance/cli.py",
     "Gepetto/MK/governance/consistency_checks.py",
     "Gepetto/MK/governance/reconstruction_oracle.py",
@@ -10438,7 +10423,6 @@
     "Gepetto/M2/flow/stores/sqlite_result_store.py",
     "Gepetto/M2/identity/stores/_sqlite_conn.py",
     "Gepetto/MK/governance/bl062_ap2/capture_delta.py",
-    "Gepetto/MK/governance/bl062_ap6_rehearse.py",
     "Gepetto/MK/governance/cli.py",
     "Gepetto/MK/governance/consistency_checks.py",
     "Gepetto/MK/governance/reconstruction_oracle.py",
@@ -10672,7 +10656,6 @@
     "Gepetto/EC/router/service.py",
     "Gepetto/M2/caller_gate.py",
     "Gepetto/M2/identity/stores/_sqlite_conn.py",
-    "Gepetto/MK/governance/bl062_ap6_rehearse.py",
     "Gepetto/MK/governance/cli.py",
     "Gepetto/MK/governance/reconstruction_oracle.py",
     "Gepetto/MK/governance/store.py",
