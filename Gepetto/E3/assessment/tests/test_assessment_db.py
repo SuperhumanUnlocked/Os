@@ -829,6 +829,10 @@ def marked(tmp_path):
     """A scratch productive state root, marked as the operator marks one."""
     state = tmp_path / "state"
     (state / "assessment").mkdir(parents=True)
+    return _mark(state)
+
+
+def _mark(state: Path) -> Path:
     (state / provenance.PRODUCTIVE_MARKER_NAME).write_text(
         json.dumps({"kind": "gepetto.productive-state-root", "schema_version": 1}), encoding="utf-8")
     return state
@@ -1155,11 +1159,14 @@ def _tree(directory: Path) -> list:
     ["benchmark", "--list"], ["disposition", "--run", "method-v2-0001", "--set", "ADOPT", "--by", "PL",
                               "--rationale", "x"],
 ])
-def test_development_code_is_refused_on_a_marked_store_before_any_write(marked, snapshot, tmp_path, capsys,
-                                                                        command):
+def test_development_code_is_refused_on_a_marked_store_before_any_write(snapshot, tmp_path, capsys, command):
+    # Dev code may not write under a marked root, so the store is built before the root is marked.
+    marked = tmp_path / "state"
     path = marked / "assessment" / "assessment.db"
+    path.parent.mkdir(parents=True)
     db.migrate(path)
     db.record_run(path, run(snapshot))
+    _mark(marked)
     before = _tree(marked)
     argv = ["--db", str(path), *[str(tmp_path / "scope") if part == "SCOPE" else part for part in command]]
     assert cli.main(argv) == cli.EXIT_REFUSED
