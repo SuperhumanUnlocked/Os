@@ -15,6 +15,7 @@ from Gepetto.MK.governance.consistency_checks import (
     RequiredRowCheck,
 )
 from Gepetto.MK.governance.reconstruction_oracle import build_reconstruction_oracle
+from Gepetto.MK.governance.store import GovernanceSchemaMismatch, MKStore
 from Gepetto.MK.governance.testing import provision_test_governance_db
 from Gepetto.persistence.baseline import project_curated
 from Gepetto.persistence.classification import load_manifest
@@ -25,6 +26,8 @@ from Gepetto.persistence.seed_validation import (
     SemanticValidationContext,
 )
 from Gepetto.persistence.startup_integrity import _run_semantic
+from Gepetto.persistence.state_root import MarkedStateRefused, productive_marker
+from Gepetto.persistence.tests.test_state_root import mark_state_root
 
 # Shipped manifest requires internal_0 (worker=0, gov=1, reg=1); internal_2 is
 # optional. A well-formed candidate internal_0 row (seedable-public projection).
@@ -207,14 +210,16 @@ class TestGrantsShapeCheck:
         faults = GrantsShapeCheck().check(_startup_ctx(gov))
         assert sorted(f.structured.row_id for f in faults) == ["external_1", "internal_2"]
 
-    def test_missing_column_is_one_fault(self, tmp_path):
-        # A schema-6 DB (real migrations dir up to 006) has no grants column.
+    def test_an_older_schema_is_refused_before_any_read(self, tmp_path):
+        # A schema-6 DB (real migrations dir up to 006) has no grants column;
+        # this code never reads it, so the check is unavailable, not drifted.
         db = tmp_path / "gov6.db"
         MigrationRunner(db, _CLASSIFICATION_MANIFEST.parent / "migrations").migrate_up(target=6)
-        faults = GrantsShapeCheck().check(_startup_ctx(db))
-        assert len(faults) == 1
-        assert (faults[0].structured.row_id, faults[0].structured.actual) == (
-            "*", "column absent")
+        with pytest.raises(GovernanceSchemaMismatch) as exc:
+            GrantsShapeCheck().check(_startup_ctx(db))
+        assert exc.value.code == "SCHEMA_VERSION_MISMATCH" and exc.value.applied == 6
+        cls, _ = _run_semantic([GrantsShapeCheck()], _startup_ctx(db))
+        assert cls == "semantic_validation_unavailable"
 
     def test_faults_surface_as_data_drift(self, gov):
         _set_grants(gov, "internal_2", "nope")
@@ -230,3 +235,25 @@ class TestGrantsShapeCheck:
             GrantsShapeCheck().check(ctx)
         cls, _ = _run_semantic([GrantsShapeCheck()], ctx)
         assert cls == "semantic_validation_unavailable"
+
+
+class TestScratchStoresAreUnmarked:
+    """The scratch reconstruction and the test-support store pass every guard
+    because a fresh scratch directory is never under a productive marker --
+    by construction, not by an exemption in the guard."""
+
+    def test_the_reconstruction_oracle_is_unmarked_and_current(self, tmp_path):
+        oracle = build_reconstruction_oracle(tmp_path)
+        assert productive_marker(oracle.db_path) is None
+        assert oracle.store().get_client("internal_0") is not None
+
+    def test_the_test_support_store_is_unmarked_and_current(self, tmp_path):
+        db = provision_test_governance_db(tmp_path)
+        assert productive_marker(db) is None
+        assert MKStore(db).get_client("internal_0") is not None
+
+    def test_a_marked_scratch_directory_is_not_exempt(self, tmp_path):
+        db = provision_test_governance_db(tmp_path)
+        mark_state_root(tmp_path)
+        with pytest.raises(MarkedStateRefused):
+            MKStore(db)

@@ -357,15 +357,20 @@ def governance_workspace_root(client_id: str) -> str | None:
 
     None (no DB, no client, no root) rather than a raise: capture must still
     work on a machine without a provisioned governance DB, and the caller then
-    falls back to the repo root and records that it did.
+    falls back to the repo root and records that it did. A productive-authority
+    refusal (``NOT_PRODUCTION_ROOT``, ``STORE_MISSING``,
+    ``SCHEMA_VERSION_MISMATCH``) is raised instead.
     """
-    db = governance_db_path()
-    if not db.exists():
-        return None
-    try:
-        from Gepetto.MK.governance.store import MKStore
+    from Gepetto.MK.governance.store import GOVERNANCE_REFUSALS, MKStore
 
+    db = governance_db_path()
+    try:
         client = MKStore(db).get_client(client_id)
+    except GOVERNANCE_REFUSALS:
+        # A store this code may not use is not "no governance DB": falling
+        # back to the repo root would record a measurement the live path
+        # never takes. Only an ordinary unreadable store falls back.
+        raise
     except Exception:
         return None
     return getattr(client, "workspace_root", None) if client is not None else None
@@ -468,7 +473,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.workspace_root is None:
-        workspace_root, source = resolve_workspace_root(args.client_id)
+        from Gepetto.MK.governance.store import GOVERNANCE_REFUSALS
+
+        try:
+            workspace_root, source = resolve_workspace_root(args.client_id)
+        except GOVERNANCE_REFUSALS as refusal:
+            sys.stderr.write(
+                f"capture | REFUSED | {refusal.code} | {refusal.path} {refusal.detail}\n")
+            return 1
     else:
         workspace_root, source = args.workspace_root, "explicit"
 

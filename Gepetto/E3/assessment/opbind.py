@@ -47,6 +47,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
+from .assessment_db import PRODUCTIVE_REFUSALS, admit_paths, refusal_line
 from .instruments.pretest.checks import pretest_tasks
 from .records import completion_cap_kind, token_split
 
@@ -631,6 +632,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--timeout", type=float, default=900.0, help="seconds per request")
     parser.add_argument("--out", type=Path, help="append the JSON line to this file too")
     args = parser.parse_args(argv)
+    try:
+        # The output is the one path written; it is admitted before the first
+        # probe, so a refused target costs no request and leaves no file.
+        admit_paths([args.out])
+    except PRODUCTIVE_REFUSALS as refusal:
+        print(refusal_line("opbind", refusal), file=sys.stderr)
+        return 2
     try:
         kwargs = template_kwargs(enable_thinking=_flag(args.enable_thinking), reasoning_effort=args.reasoning_effort,
                                  preserve_thinking=_flag(args.preserve_thinking))

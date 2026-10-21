@@ -112,7 +112,11 @@ Constraints:
 - `clear_slot` resets occupant data (display_name, grants to the R3 default, limits to 0/0, description, workspace_root) and preserves structural columns (`client_type`, `visible_in_ui`, authz flags). `internal_0` is rejected.
 - Every setter that writes records `updated_at = datetime('now')` and `updated_by = actor` atomically.
 
-Transactions: single-statement UPDATEs use SQLite autocommit (via `connect_write`); `create_client` and `replace_active_client_bindings` run under `BEGIN`, and the grant read-modify-write under `BEGIN IMMEDIATE`.
+Opens and transactions: every governance.db open in MK (`MKStore`, `GovernanceTooling`, CLI `inspect-schema`) goes through the one guarded opener `store.open_governance`, the persistence framework open plus a schema check.
+- Admission runs on every open, uncached. A path under a marked productive state root that `state_root.admit_state_path` refuses raises `NOT_PRODUCTION_ROOT`, and an absent productive store is `STORE_MISSING` (never created; provision with `python -m Gepetto.persistence migrate up --db governance`).
+- The applied schema version is compared with this code's highest governance migration as the first statement of every connection; older, unversioned or newer is `SCHEMA_VERSION_MISMATCH` (`GovernanceSchemaMismatch`).
+- Every write, single UPDATEs included, runs under `BEGIN IMMEDIATE` and re-checks the schema as its first statement inside that transaction, so no migration lands between check and write.
+- The CLI prints a refusal as `<group> [<command>] | REFUSED | <code> | <path> <detail>`, exit `1`.
 
 ---
 
@@ -213,7 +217,7 @@ db = make_test_governance_db(
 
 ## Dependencies
 
-**Requires:** `Gepetto.persistence` (MigrationRunner, apply_seeds, connect_read, connect_write), `Gepetto.config.loader` (instance-dir resolution for the topology).
+**Requires:** `Gepetto.persistence` (MigrationRunner, apply_seeds; `connect_read`/`connect_write`, `applied_schema_version`, `db_registry.expected_version`, `state_root` admission; the store and tooling reach the last four only through `store.open_governance`), `Gepetto.config.loader` (instance-dir resolution for the topology).
 **Used By:**
 - `Gepetto/EC/file_service/` — S1 `/ops/clients` HTTP handler uses `GovernanceTooling`
 - `Gepetto/EC/router/` — Router consumers use `MKStore` for read paths

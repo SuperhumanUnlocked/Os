@@ -5,6 +5,7 @@ orphans; NULL client_id is legitimately unbound. Resolves via one set lookup.
 """
 from __future__ import annotations
 
+import os
 import sqlite3
 from collections.abc import Sequence
 from contextlib import closing
@@ -28,7 +29,10 @@ def _instances_from_candidate(subject) -> list[tuple[str, str | None]]:
 
 
 def _instances_from_db(db_path: Path) -> list[tuple[str, str | None]]:
-    with closing(sqlite3.connect(str(db_path))) as conn:
+    # The live registry is only read: `mode=ro` can neither create an absent
+    # file nor fold its WAL on close.
+    uri = Path(os.path.abspath(db_path)).as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as conn:
         return list(
             conn.execute(
                 f"SELECT runtime_profile_id, client_id FROM {_TABLE}"
@@ -51,7 +55,14 @@ class CrossDbReferenceCheck:
 
     def check(self, ctx: SemanticValidationContext) -> Sequence[GateFault]:
         if ctx.target_db == "governance":
-            instances = _instances_from_db(Path(ctx.counterparts["registry"]))
+            registry = ctx.counterparts.get("registry")
+            if registry is None or not Path(registry).is_file():
+                return [GateFault(
+                    ExportGateFault.SEMANTIC_VALIDATION_UNAVAILABLE,
+                    f"{_CHECK}: registry counterpart {registry or '(not given)'} "
+                    "is absent; the cross-DB reference cannot be checked",
+                )]
+            instances = _instances_from_db(Path(registry))
             roster = _roster_from_candidate(ctx.subject)
             roster_source = "governance export candidate"
         elif ctx.target_db == "registry":

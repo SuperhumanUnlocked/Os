@@ -3,16 +3,31 @@
 Not thread-safe beyond SQLite's own guarantees: each call opens a fresh
 connection, so callers from different threads are safe at the connection
 boundary but must not share one instance's in-flight state.
+
+``open_governance`` is the one governance.db open for MK (store, tooling,
+CLI). It is the persistence framework open -- admitted per call, never
+creating on a marked root -- plus the schema check: the applied version
+must equal this code's highest governance migration. A reader checks as the
+first statement; a writer checks again with ``require_governance_schema``
+inside its own ``BEGIN IMMEDIATE``, so no migration lands between check and
+write. Nothing is cached but the code-relative expected version.
 """
 from __future__ import annotations
 
+import functools
 import logging
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 from typing import Optional
 
-from Gepetto.persistence import connect_read
+from Gepetto.persistence import applied_schema_version, connect_read, connect_write
+from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY, expected_version
+from Gepetto.persistence.state_root import (
+    MarkedStateError,
+    MarkedStoreMissing,
+    admit_state_path,
+)
 
 from .models import (
     EMPTY_GRANTS,
@@ -25,6 +40,92 @@ from .models import (
 
 logger = logging.getLogger(__name__)
 
+SCHEMA_VERSION_MISMATCH = "SCHEMA_VERSION_MISMATCH"
+
+_PROVISION_HINT = (
+    "productive governance store does not exist and is never created by an "
+    "ordinary open; provision it with "
+    "`python -m Gepetto.persistence migrate up --db governance`"
+)
+
+
+class GovernanceSchemaMismatch(RuntimeError):
+    """governance.db is at another schema version than this code's migrations.
+
+    Older: not migrated for this code. Newer: migrated by newer code. Either
+    way no statement of this code may touch it.
+    """
+
+    code = SCHEMA_VERSION_MISMATCH
+
+    def __init__(self, db_path: Path, applied: Optional[int], expected: int) -> None:
+        state = "unversioned" if applied is None else f"at schema version {applied}"
+        self.path = db_path
+        self.applied = applied
+        self.expected = expected
+        self.detail = (
+            f"{state}, this code expects {expected}; run "
+            "`python -m Gepetto.persistence migrate up --db governance` with the "
+            "release that carries it"
+        )
+        super().__init__(f"{self.code}: governance store {db_path}: {self.detail}")
+
+
+#: Every refusal a governance open raises before any statement runs. Each
+#: carries ``.code``, ``.path`` and ``.detail``.
+GOVERNANCE_REFUSALS = (MarkedStateError, GovernanceSchemaMismatch)
+
+
+@functools.cache
+def _expected() -> int:
+    return expected_version(DEFAULT_DB_REGISTRY["governance"])
+
+
+def require_governance_schema(conn: sqlite3.Connection, db_path: Path) -> None:
+    """Raise `GovernanceSchemaMismatch` unless ``conn``'s DB is at this code's version."""
+    applied = applied_schema_version(conn)
+    if applied != _expected():
+        raise GovernanceSchemaMismatch(Path(db_path), applied, _expected())
+
+
+def open_governance(db_path: Path, *, write: bool = False) -> sqlite3.Connection:
+    """Open governance.db (``connect_write``'s profile when ``write``), schema-checked.
+
+    Raises ``MarkedStateRefused`` for a path admission refuses,
+    ``MarkedStoreMissing`` for an absent admitted productive store and
+    `GovernanceSchemaMismatch`; the connection is closed on any refusal.
+    """
+    try:
+        conn = (connect_write if write else connect_read)(db_path)
+    except MarkedStoreMissing as missing:
+        raise MarkedStoreMissing(missing.path, missing.marker, _PROVISION_HINT) from None
+    try:
+        require_governance_schema(conn, db_path)
+    except BaseException:
+        conn.close()
+        raise
+    return conn
+
+
+def require_existing_governance(path: Path) -> None:
+    """Refuse a governance path before a handle is built on it.
+
+    Admission first, so a refused path is refused whether or not it exists;
+    an absent productive store is ``STORE_MISSING``, an absent dev store the
+    historical bootstrap hint.
+    """
+    marker = admit_state_path(path)
+    if path.exists():
+        return
+    if marker is not None:
+        raise MarkedStoreMissing(path, marker, _PROVISION_HINT)
+    raise FileNotFoundError(
+        f"MK governance DB not found at {path}. "
+        f"Bootstrap with: "
+        f"python -m Gepetto.persistence migrate up --db governance "
+        f"&& python -m Gepetto.persistence seed --db governance"
+    )
+
 
 class MKStore:
     """Typed, read-only access to MK/governance.db.
@@ -35,13 +136,7 @@ class MKStore:
 
     def __init__(self, db_path: Path) -> None:
         path = Path(db_path)
-        if not path.exists():
-            raise FileNotFoundError(
-                f"MK governance DB not found at {path}. "
-                f"Bootstrap with: "
-                f"python -m Gepetto.persistence migrate up --db governance "
-                f"&& python -m Gepetto.persistence seed --db governance"
-            )
+        require_existing_governance(path)
         self._db_path = path
 
     @property
@@ -57,7 +152,7 @@ class MKStore:
         ``Gepetto.MK.governance.identity.validate_client_id_format`` plus an
         existence check explicitly.
         """
-        with closing(connect_read(self._db_path)) as conn:
+        with closing(open_governance(self._db_path)) as conn:
             conn.row_factory = sqlite3.Row
             row = conn.execute(
                 "SELECT * FROM clients WHERE client_id = ?",
@@ -86,7 +181,7 @@ class MKStore:
         if conditions:
             sql += " WHERE " + " AND ".join(conditions)
         sql += " ORDER BY client_id"
-        with closing(connect_read(self._db_path)) as conn:
+        with closing(open_governance(self._db_path)) as conn:
             conn.row_factory = sqlite3.Row
             rows = conn.execute(sql, tuple(params)).fetchall()
         return [_row_to_client(row) for row in rows]
@@ -108,7 +203,7 @@ class MKStore:
         if active_only:
             sql += " AND status = 'active'"
         sql += " ORDER BY binding_kind, binding_value"
-        with closing(connect_read(self._db_path)) as conn:
+        with closing(open_governance(self._db_path)) as conn:
             conn.row_factory = sqlite3.Row
             rows = conn.execute(sql, (client_id,)).fetchall()
         return [_row_to_binding(row) for row in rows]
@@ -121,7 +216,7 @@ class MKStore:
         S1-side cache would go stale on a CLI mutation in another process.
         Sorted for deterministic iteration; empty list when nothing is bound.
         """
-        with closing(connect_read(self._db_path)) as conn:
+        with closing(open_governance(self._db_path)) as conn:
             conn.row_factory = sqlite3.Row
             rows = conn.execute(
                 "SELECT client_id, binding_kind, binding_value, status "
@@ -136,7 +231,7 @@ class MKStore:
         pre-007 schema). Only the C4 shape check reads the raw text -- every
         other reader uses the parsed :attr:`Client.grants`, which treats an
         unreadable value as "nothing granted"."""
-        with closing(connect_read(self._db_path)) as conn:
+        with closing(open_governance(self._db_path)) as conn:
             columns = {row[1] for row in conn.execute("PRAGMA table_info(clients)")}
             if "grants" not in columns:
                 return None

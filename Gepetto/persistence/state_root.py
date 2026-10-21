@@ -29,6 +29,7 @@ import os
 import re
 from dataclasses import dataclass
 from datetime import datetime
+from enum import Enum
 from pathlib import Path
 from typing import Optional
 
@@ -491,3 +492,108 @@ def productive_marker(path: str | Path) -> Optional[ProductiveMarker]:
             problem = _marker_problem(marker)
             return ProductiveMarker(marker, problem is None, problem or "valid")
     return None
+
+
+# ==========================================================================
+# Marked-state admission
+# ==========================================================================
+
+# The refusal code every productive-state guard reports, so an operator and a
+# caller see one contract whichever layer refused.
+NOT_PRODUCTION_ROOT = "NOT_PRODUCTION_ROOT"
+STORE_MISSING = "STORE_MISSING"
+
+
+class MarkedStateReason(str, Enum):
+    """Which admission condition a marked path failed."""
+
+    INVALID_MARKER = "invalid_marker"
+    NOT_PRODUCTION = "not_production"
+    FOREIGN_ROOT = "foreign_root"
+
+
+class MarkedStateError(RuntimeError):
+    """A store path under a marked productive state root cannot be opened.
+
+    ``code`` is the machine contract; ``path`` is the store file asked for and
+    ``marker`` the marker that classified it.
+    """
+
+    code: str = NOT_PRODUCTION_ROOT
+
+    def __init__(self, path: Path, marker: ProductiveMarker, detail: str) -> None:
+        super().__init__(f"{self.code}: {path}: {detail}")
+        self.path = path
+        self.marker = marker
+        self.detail = detail
+
+
+class MarkedStateRefused(MarkedStateError):
+    """This code may not open productive state at ``path`` at all."""
+
+    code = NOT_PRODUCTION_ROOT
+
+    def __init__(
+        self, path: Path, marker: ProductiveMarker, reason: MarkedStateReason,
+        detail: str,
+    ) -> None:
+        super().__init__(path, marker, detail)
+        self.reason = reason
+
+
+class MarkedStoreMissing(MarkedStateError):
+    """Admitted productive state, but the store file does not exist.
+
+    An absent productive store is a lost store, not an empty one: an ordinary
+    open never creates it (provisioning is an explicit operation).
+    """
+
+    code = STORE_MISSING
+
+
+def admit_state_path(path: str | Path) -> Optional[ProductiveMarker]:
+    """Admit ``path`` for an ordinary store open, or raise ``MarkedStateRefused``.
+
+    ``None``: no marker above ``path`` -- dev/test state, opened as before. A
+    returned marker: productive state this code may open, never create.
+
+    A marked path is admitted only when all three hold: the marker is valid,
+    this code is the active production release (``is_production_root``), and
+    the marked root is the state root this release is configured for -- a
+    rehearsal's or any other marked root is foreign even to production code.
+
+    Marker and ``current`` are re-read on every call, so a marker placed or a
+    release switched while a process runs counts from the next open. No
+    environment variable, flag or argument changes the verdict.
+    """
+    given = Path(path)
+    marker = productive_marker(given)
+    if marker is None:
+        return None
+    if not marker.valid:
+        raise MarkedStateRefused(
+            given, marker, MarkedStateReason.INVALID_MARKER,
+            f"under a productive state root whose marker is {marker.detail} "
+            f"({marker.path}); an invalid marker still protects its root",
+        )
+    if not is_production_root():
+        raise MarkedStateRefused(
+            given, marker, MarkedStateReason.NOT_PRODUCTION,
+            f"lies under a productive state root ({marker.path}) and this "
+            "code is not the active production release",
+        )
+    try:
+        configured = resolve_state_root().resolve()
+        marked = marker.path.parent.resolve()
+    except (OSError, RuntimeError) as error:
+        raise MarkedStateRefused(
+            given, marker, MarkedStateReason.FOREIGN_ROOT,
+            f"state root not resolvable ({error})",
+        ) from error
+    if os.path.normcase(str(configured)) != os.path.normcase(str(marked)):
+        raise MarkedStateRefused(
+            given, marker, MarkedStateReason.FOREIGN_ROOT,
+            f"lies under the productive state root {marked}, not under this "
+            f"release's configured state root {configured}",
+        )
+    return marker

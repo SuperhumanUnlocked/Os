@@ -916,6 +916,11 @@ def main(argv: list[str] | None = None) -> int:
             assessment_db.SourceOriginError) as error:
         print(f"refused: {error}", file=sys.stderr)
         return EXIT_REFUSED
+    except assessment_db.PRODUCTIVE_REFUSALS as refusal:
+        # First use creates a store only on a dev root; on a productive root the
+        # framework open refuses, and the operator provisions it.
+        print(assessment_db.refusal_line(args.command, refusal), file=sys.stderr)
+        return EXIT_REFUSED
 
 
 if __name__ == "__main__":

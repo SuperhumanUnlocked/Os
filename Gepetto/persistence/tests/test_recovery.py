@@ -179,6 +179,28 @@ class TestPlanRecovery:
         assert plan.action is RecoveryAction.RESTORE_SNAPSHOT
         assert plan.boots
 
+    def test_a_missing_productive_store_plans_fail_closed_with_provisioning(
+        self, tmp_path
+    ):
+        gone = tmp_path / "gone.db"
+        plan = plan_recovery(
+            _classify(gone),
+            RecoveryCapability("registry", True, True, productive_state=True),
+        )
+        assert plan.action is RecoveryAction.FAIL_CLOSED
+        assert not plan.boots
+        assert str(gone) in plan.reason and "migrate up --db" in plan.reason
+        assert plan.recovery_command.endswith("migrate up --db gone")
+
+    def test_a_corrupt_productive_store_keeps_its_restore_plan(self, tmp_path):
+        db = _good_db(tmp_path, _migrations(tmp_path))
+        db.write_bytes(b"corrupt header garbage" + b"\x00" * 100)
+        plan = plan_recovery(
+            _classify(db),
+            RecoveryCapability("x", True, False, productive_state=True),
+        )
+        assert plan.action is RecoveryAction.RESTORE_SNAPSHOT
+
     def test_restore_class_without_any_arm_plans_fail_closed(self, tmp_path):
         plan = plan_recovery(
             _classify(tmp_path / "gone.db"),

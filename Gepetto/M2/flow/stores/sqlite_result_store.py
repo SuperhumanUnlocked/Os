@@ -29,6 +29,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator, Optional
 
+from Gepetto.M2.identity.stores._sqlite_conn import access_connection
 from Gepetto.persistence import require_sqlite_floor
 
 # TTL for a captured result, pending or completed (1 hour).
@@ -91,18 +92,15 @@ class SQLiteResultStore:
         sufficient and no explicit BEGIN/COMMIT is needed. PRAGMAs are not set
         here — journal_mode=WAL is established once by Persistence bootstrap and
         persists; timeout=5.0 is the busy_timeout for multi-process WAL contention.
+
+        The open is ``access_connection``'s: admitted and never created on a
+        marked root, schema-checked first, and a single autocommit write runs
+        in a local ``BEGIN IMMEDIATE`` that checks the schema before it.
         """
-        conn = sqlite3.connect(
-            self.db_file,
-            check_same_thread=False,
-            timeout=5.0,
-            isolation_level=None,
-        )
-        conn.row_factory = sqlite3.Row
-        try:
+        with access_connection(
+            self.db_file, check_same_thread=False, timeout=5.0, isolation_level=None,
+        ) as conn:
             yield conn
-        finally:
-            conn.close()
 
     # ------------------------------------------------------------------
     # Writes

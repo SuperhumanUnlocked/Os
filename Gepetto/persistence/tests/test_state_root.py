@@ -447,7 +447,7 @@ def _digest(char: str) -> str:
 _COMMIT = "4942fdf6" + "0" * 32
 
 
-def _manifest_doc(**overrides) -> dict:
+def manifest_doc(**overrides) -> dict:
     """A structurally valid manifest v1 (concept v1.3 §3.2), not a rehearsal."""
     doc = {
         "schema_version": 1,
@@ -477,22 +477,22 @@ def _release_root(base: Path, doc: object = None, *, raw: str | None = None) -> 
     """
     base.mkdir(parents=True, exist_ok=True)
     assert not sr._inside_vcs_tree(base.resolve()), f"basetemp under a VCS tree: {base}"
-    text = raw if raw is not None else json.dumps(_manifest_doc() if doc is None else doc)
+    text = raw if raw is not None else json.dumps(manifest_doc() if doc is None else doc)
     (base / "release.json").write_text(text, encoding="utf-8")
     return base
 
 
-def _junction(link: Path, target: Path) -> None:
+def junction(link: Path, target: Path) -> None:
     """A real NTFS junction, as `mklink /J` makes it (the target must exist)."""
     import _winapi
 
     _winapi.CreateJunction(str(target), str(link))
 
 
-def _active_release(prod: Path, doc: object = None, *, release_id: str = "r1") -> Path:
+def active_release(prod: Path, doc: object = None, *, release_id: str = "r1") -> Path:
     """The materialized layout: ``prod/releases/<id>`` and ``prod/current`` on it."""
     root = _release_root(prod / "releases" / release_id, doc)
-    _junction(prod / "current", root)
+    junction(prod / "current", root)
     return root
 
 
@@ -523,7 +523,7 @@ class TestReleaseIdentity:
             sr.release_identity(root=root)
 
     def test_a_missing_key_raises_and_names_it(self, tmp_path):
-        doc = _manifest_doc()
+        doc = manifest_doc()
         del doc["lock_digest"]
         root = _release_root(tmp_path / "rel", doc)
         with pytest.raises(sr.ReleaseManifestError, match="lock_digest"):
@@ -531,19 +531,19 @@ class TestReleaseIdentity:
 
     def test_an_extra_key_is_a_schema_mismatch(self, tmp_path):
         """v1 is a closed key set; a new key comes with a new schema_version."""
-        root = _release_root(tmp_path / "rel", _manifest_doc(channel="beta"))
+        root = _release_root(tmp_path / "rel", manifest_doc(channel="beta"))
         with pytest.raises(sr.ReleaseManifestError, match="unknown keys .*channel"):
             sr.release_identity(root=root)
 
     @pytest.mark.parametrize("version", [2, "1", True, None])
     def test_any_schema_version_but_integer_one_raises(self, tmp_path, version):
-        root = _release_root(tmp_path / "rel", _manifest_doc(schema_version=version))
+        root = _release_root(tmp_path / "rel", manifest_doc(schema_version=version))
         with pytest.raises(sr.ReleaseManifestError, match="schema_version"):
             sr.release_identity(root=root)
 
     @pytest.mark.parametrize("value", ["", "   ", 7, None])
     def test_an_empty_identity_field_raises(self, tmp_path, value):
-        root = _release_root(tmp_path / "rel", _manifest_doc(commit=value))
+        root = _release_root(tmp_path / "rel", manifest_doc(commit=value))
         with pytest.raises(sr.ReleaseManifestError, match="commit"):
             sr.release_identity(root=root)
 
@@ -566,7 +566,7 @@ class TestManifestStructure:
                                      "materializer_version"])
     @pytest.mark.parametrize("value", ["", "  ", 1, None, ["x"]])
     def test_every_text_field_is_a_non_empty_string(self, tmp_path, key, value):
-        root = _release_root(tmp_path / "rel", _manifest_doc(**{key: value}))
+        root = _release_root(tmp_path / "rel", manifest_doc(**{key: value}))
         with pytest.raises(sr.ReleaseManifestError, match=key):
             sr.release_identity(root=root)
 
@@ -581,7 +581,7 @@ class TestManifestStructure:
         None,
     ])
     def test_every_digest_is_sha256_lowercase_hex(self, tmp_path, key, value):
-        root = _release_root(tmp_path / "rel", _manifest_doc(**{key: value}))
+        root = _release_root(tmp_path / "rel", manifest_doc(**{key: value}))
         with pytest.raises(sr.ReleaseManifestError, match=key):
             sr.release_identity(root=root)
 
@@ -595,13 +595,13 @@ class TestManifestStructure:
     ])
     def test_commit_is_the_full_40_hex_sha(self, tmp_path, value):
         """PL (WO-3-B1): the materializer writes the tag's full commit sha."""
-        root = _release_root(tmp_path / "rel", _manifest_doc(commit=value))
+        root = _release_root(tmp_path / "rel", manifest_doc(commit=value))
         with pytest.raises(sr.ReleaseManifestError, match="commit must be 40 lowercase hex"):
             sr.release_identity(root=root)
 
     @pytest.mark.parametrize("value", [None, 0, 1, "false", "true"])
     def test_rehearsal_is_a_boolean(self, tmp_path, value):
-        root = _release_root(tmp_path / "rel", _manifest_doc(rehearsal=value))
+        root = _release_root(tmp_path / "rel", manifest_doc(rehearsal=value))
         with pytest.raises(sr.ReleaseManifestError, match="rehearsal"):
             sr.release_identity(root=root)
 
@@ -617,13 +617,13 @@ class TestManifestStructure:
         {"version": "2.8.4", "sha256": "D" * 64},
     ])
     def test_caddy_is_a_version_and_a_64_hex_sha256(self, tmp_path, caddy):
-        root = _release_root(tmp_path / "rel", _manifest_doc(caddy=caddy))
+        root = _release_root(tmp_path / "rel", manifest_doc(caddy=caddy))
         with pytest.raises(sr.ReleaseManifestError, match="caddy"):
             sr.release_identity(root=root)
 
     @pytest.mark.parametrize("value", ["", "yesterday", "2026-13-01T00:00:00Z", 1760000000, None])
     def test_materialized_at_is_iso_8601(self, tmp_path, value):
-        root = _release_root(tmp_path / "rel", _manifest_doc(materialized_at=value))
+        root = _release_root(tmp_path / "rel", manifest_doc(materialized_at=value))
         with pytest.raises(sr.ReleaseManifestError, match="materialized_at"):
             sr.release_identity(root=root)
 
@@ -631,11 +631,11 @@ class TestManifestStructure:
         "2026-10-13T00:00:00Z", "2026-10-13T00:00:00+02:00", "2026-10-13T00:00:00.123456Z",
     ])
     def test_iso_8601_timestamps_are_accepted(self, tmp_path, value):
-        root = _release_root(tmp_path / "rel", _manifest_doc(materialized_at=value))
+        root = _release_root(tmp_path / "rel", manifest_doc(materialized_at=value))
         assert sr.release_identity(root=root) is not None
 
     def test_a_rehearsal_identity_is_readable(self, tmp_path):
-        root = _release_root(tmp_path / "rel", _manifest_doc(rehearsal=True))
+        root = _release_root(tmp_path / "rel", manifest_doc(rehearsal=True))
         assert sr.release_identity(root=root).rehearsal is True
 
 
@@ -659,7 +659,7 @@ class TestDevCheckoutAuthority:
         """Valid, damaged or empty -- a manifest marks a release root."""
         root = tmp_path / "wt"
         (root / ".git").mkdir(parents=True)
-        body = json.dumps(_manifest_doc()) if text is None else text
+        body = json.dumps(manifest_doc()) if text is None else text
         (root / "release.json").write_text(body, encoding="utf-8")
         reason = sr.dev_checkout_refusal(root=root)
         assert reason is not None and "release.json" in reason
@@ -680,14 +680,14 @@ class TestProductionPredicate:
     """
 
     def test_a_release_root_with_its_state_outside_is_production(self, tmp_path):
-        root = _active_release(tmp_path / "prod")
+        root = active_release(tmp_path / "prod")
         _set_ambient(tmp_path / "state")
         assert sr.is_production_root(root=root) is True
         assert sr.production_identity(root=root).root == root.resolve()
 
     def test_reached_through_current_it_is_the_same_production_root(self, tmp_path):
         """The runtime spelling: the code runs from `<ProdRoot>/current`."""
-        root = _active_release(tmp_path / "prod")
+        root = active_release(tmp_path / "prod")
         _set_ambient(tmp_path / "state")
         assert sr.production_identity(root=tmp_path / "prod" / "current").root == root.resolve()
 
@@ -695,7 +695,7 @@ class TestProductionPredicate:
 
     def test_an_inactive_release_is_not_production(self, tmp_path):
         """Materialized beside the active one, but `current` names the other."""
-        _active_release(tmp_path / "prod", release_id="r1")
+        active_release(tmp_path / "prod", release_id="r1")
         other = _release_root(tmp_path / "prod" / "releases" / "r2")
         _set_ambient(tmp_path / "state")
         assert sr.release_identity(root=other).rehearsal is False
@@ -710,7 +710,7 @@ class TestProductionPredicate:
         prod = tmp_path / "prod"
         root = _release_root(prod / "releases" / "r1")
         (prod / "releases" / "gone").mkdir()
-        _junction(prod / "current", prod / "releases" / "gone")
+        junction(prod / "current", prod / "releases" / "gone")
         (prod / "releases" / "gone").rmdir()
         _set_ambient(tmp_path / "state")
         assert sr.is_production_root(root=root) is False
@@ -719,9 +719,9 @@ class TestProductionPredicate:
         prod = tmp_path / "prod"
         root = _release_root(prod / "releases" / "r1")
         (prod / "loop").mkdir()
-        _junction(prod / "current", prod / "loop")
+        junction(prod / "current", prod / "loop")
         (prod / "loop").rmdir()
-        _junction(prod / "loop", prod / "current")
+        junction(prod / "loop", prod / "current")
         _set_ambient(tmp_path / "state")
         assert sr.is_production_root(root=root) is False
 
@@ -741,7 +741,7 @@ class TestProductionPredicate:
     # -- the other legs -------------------------------------------------------
 
     def test_a_rehearsal_release_is_never_production(self, tmp_path):
-        root = _active_release(tmp_path / "prod", _manifest_doc(rehearsal=True))
+        root = active_release(tmp_path / "prod", manifest_doc(rehearsal=True))
         _set_ambient(tmp_path / "state")
         assert sr.release_identity(root=root) is not None
         assert sr.is_production_root(root=root) is False
@@ -752,12 +752,12 @@ class TestProductionPredicate:
 
     def test_an_invalid_manifest_is_not_production_and_does_not_raise(self, tmp_path):
         """Fail-closed at the gate; the boot is where it stops the host (R-3)."""
-        root = _active_release(tmp_path / "prod")
+        root = active_release(tmp_path / "prod")
         (root / "release.json").write_text("{", encoding="utf-8")
         assert sr.is_production_root(root=root) is False
 
     def test_a_manifest_copied_into_a_git_worktree_is_not_production(self, tmp_path):
-        root = _active_release(tmp_path / "prod")
+        root = active_release(tmp_path / "prod")
         (root / ".git").mkdir()
         _set_ambient(tmp_path / "state")
         assert sr.is_production_root(root=root) is False
@@ -765,7 +765,7 @@ class TestProductionPredicate:
     def test_a_git_file_in_an_ancestor_is_not_production(self, tmp_path):
         """A linked worktree or submodule marks itself with a `.git` FILE."""
         outer = tmp_path / "outer"
-        root = _active_release(outer / "inner" / "prod")
+        root = active_release(outer / "inner" / "prod")
         (outer / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
         _set_ambient(tmp_path / "state")
         assert sr.is_production_root(root=root) is False
@@ -784,21 +784,21 @@ class TestProductionPredicate:
         assert sr.is_production_root() is False
 
     def test_a_state_root_inside_the_release_root_is_not_production(self, tmp_path):
-        root = _active_release(tmp_path / "prod")
+        root = active_release(tmp_path / "prod")
         _set_ambient(root / "var" / "data")
         assert sr.is_production_root(root=root) is False
 
     def test_a_state_root_equal_to_the_release_root_is_not_production(self, tmp_path):
-        root = _active_release(tmp_path / "prod")
+        root = active_release(tmp_path / "prod")
         _set_ambient(root)
         assert sr.is_production_root(root=root) is False
 
     def test_an_unresolvable_state_root_is_not_production(self, tmp_path):
-        root = _active_release(tmp_path / "prod")
+        root = active_release(tmp_path / "prod")
         assert sr.is_production_root(root=root, bundle_root=tmp_path / "absent") is False
 
     def test_the_state_root_comes_from_the_selected_config(self, tmp_path):
-        root = _active_release(tmp_path / "prod")
+        root = active_release(tmp_path / "prod")
         outside = tmp_path / "productive-state"
         outside.mkdir()
         bundle = _scratch_bundle(tmp_path, outside.as_posix())
@@ -889,10 +889,10 @@ class TestStorePathOracle:
 # Productive-state-root marker and the registry open guard (BL-168 X2/Y1)
 # ==========================================================================
 
-_VALID_MARKER = json.dumps({"kind": "gepetto.productive-state-root", "schema_version": 1})
+VALID_MARKER = json.dumps({"kind": "gepetto.productive-state-root", "schema_version": 1})
 
 
-def _mark(root: Path, raw: str = _VALID_MARKER) -> Path:
+def mark_state_root(root: Path, raw: str = VALID_MARKER) -> Path:
     """Place the productive-state-root marker at ``root`` (scratch roots only)."""
     root.mkdir(parents=True, exist_ok=True)
     marker = root / sr.PRODUCTIVE_MARKER_NAME
@@ -911,13 +911,13 @@ class TestProductiveMarker:
         assert sr.productive_marker(tmp_path / "state" / "registry" / "registry.db") is None
 
     def test_a_marker_above_a_missing_path_is_found(self, tmp_path):
-        marker = _mark(tmp_path / "state")
+        marker = mark_state_root(tmp_path / "state")
         found = sr.productive_marker(tmp_path / "state" / "registry" / "registry.db")
         assert found == sr.ProductiveMarker(marker.resolve(), True, "valid")
 
     def test_a_junction_alias_is_classified_by_its_target(self, tmp_path):
-        marker = _mark(tmp_path / "state")
-        _junction(tmp_path / "alias", tmp_path / "state")
+        marker = mark_state_root(tmp_path / "state")
+        junction(tmp_path / "alias", tmp_path / "state")
         found = sr.productive_marker(tmp_path / "alias" / "registry" / "registry.db")
         assert found is not None and found.path == marker.resolve()
 
@@ -932,7 +932,7 @@ class TestProductiveMarker:
                     "extra": True}),
     ])
     def test_an_invalid_marker_still_marks(self, tmp_path, raw):
-        _mark(tmp_path / "state", raw)
+        mark_state_root(tmp_path / "state", raw)
         found = sr.productive_marker(tmp_path / "state" / "registry.db")
         assert found is not None and found.valid is False and found.detail != "valid"
 
@@ -945,11 +945,11 @@ class TestProductiveMarker:
     def test_no_cache_a_later_marker_counts_at_once(self, tmp_path):
         target = tmp_path / "state" / "registry.db"
         assert sr.productive_marker(target) is None
-        _mark(tmp_path / "state")
+        mark_state_root(tmp_path / "state")
         assert sr.productive_marker(target) is not None
 
     def test_classification_creates_nothing(self, tmp_path):
-        _mark(tmp_path / "state")
+        mark_state_root(tmp_path / "state")
         before = _tree(tmp_path)
         sr.productive_marker(tmp_path / "state" / "a" / "b" / "registry.db")
         sr.productive_marker(tmp_path / "elsewhere" / "registry.db")
@@ -979,7 +979,7 @@ class TestRegistryOpenGuard:
     Every root is scratch; none depends on a marker under D:\\Gepetto_State.
 
     "Which code runs" is the real D1 predicate pointed at a scratch release
-    (the store's own `is_production_root` name, rebound per case), so the
+    (`state_root.is_production_root`, rebound per case), so the
     inactive/active legs are the production predicate, not a stub."""
 
     @pytest.fixture(autouse=True)
@@ -998,9 +998,8 @@ class TestRegistryOpenGuard:
         return path
 
     def _run_as(self, monkeypatch, root: Path) -> None:
-        monkeypatch.setattr(
-            self.store_mod, "is_production_root",
-            lambda: sr.is_production_root(root=root))
+        real = sr.is_production_root
+        monkeypatch.setattr(sr, "is_production_root", lambda: real(root=root))
 
     def _refused(self, target, *, create=False):
         """Assert the productive refusal, with no SQLite connection made."""
@@ -1029,7 +1028,7 @@ class TestRegistryOpenGuard:
         """OD9's bridge: an instance configuration (`GEPETTO_INSTANCE_DIR`) that
         names the productive state root as `paths.data_dir`."""
         marked = tmp_path / "prod-state"
-        _mark(marked)
+        mark_state_root(marked)
         db = self._db(marked / "registry" / "registry.db")
         instance = tmp_path / "instance"
         instance.mkdir()
@@ -1043,30 +1042,30 @@ class TestRegistryOpenGuard:
         assert refusal.db_path == db and str(marked) in str(refusal)
 
     def test_dev_is_refused_an_explicit_path_under_a_marked_root(self, tmp_path):
-        _mark(tmp_path / "prod-state")
+        mark_state_root(tmp_path / "prod-state")
         self._refused(self._db(tmp_path / "prod-state" / "registry" / "registry.db"))
         self._refused(self._db(tmp_path / "prod-state" / "a" / "b" / "copy.db"))
 
     def test_dev_is_refused_a_junction_alias_of_a_marked_root(self, tmp_path):
-        _mark(tmp_path / "prod-state")
+        mark_state_root(tmp_path / "prod-state")
         self._db(tmp_path / "prod-state" / "registry" / "registry.db")
-        _junction(tmp_path / "alias", tmp_path / "prod-state")
+        junction(tmp_path / "alias", tmp_path / "prod-state")
         self._refused(tmp_path / "alias" / "registry" / "registry.db")
 
     @pytest.mark.parametrize("raw", ["", "{not json", json.dumps({"kind": "x"})])
     def test_dev_is_refused_under_an_invalid_marker(self, tmp_path, raw):
-        _mark(tmp_path / "prod-state", raw)
+        mark_state_root(tmp_path / "prod-state", raw)
         refusal = self._refused(self._db(tmp_path / "prod-state" / "registry.db"))
         assert "marker (" in refusal.detail
 
     def test_create_intent_never_bypasses_the_guard(self, tmp_path):
-        _mark(tmp_path / "prod-state")
+        mark_state_root(tmp_path / "prod-state")
         target = tmp_path / "prod-state" / "registry" / "registry.db"
         self._refused(target, create=True)
         assert not target.parent.exists()
 
     def test_the_guard_runs_before_any_connection(self, tmp_path, monkeypatch):
-        _mark(tmp_path / "prod-state")
+        mark_state_root(tmp_path / "prod-state")
         db = self._db(tmp_path / "prod-state" / "registry.db")
 
         def tripwire(*args, **kwargs):
@@ -1076,18 +1075,18 @@ class TestRegistryOpenGuard:
         self._refused(db)
 
     def test_an_inactive_release_is_refused(self, tmp_path, monkeypatch):
-        _active_release(tmp_path / "prod", release_id="r1")
+        active_release(tmp_path / "prod", release_id="r1")
         inactive = _release_root(tmp_path / "prod" / "releases" / "r2")
         marked = tmp_path / "prod-state"
-        _mark(marked)
+        mark_state_root(marked)
         _set_ambient(marked)
         self._run_as(monkeypatch, inactive)
         self._refused(self._db(sr.registry_db_path()))
 
     def test_the_active_current_opens_the_marked_registry(self, tmp_path, monkeypatch):
-        _active_release(tmp_path / "prod")
+        active_release(tmp_path / "prod")
         marked = tmp_path / "prod-state"
-        _mark(marked)
+        mark_state_root(marked)
         _set_ambient(marked)
         db = self._db(sr.registry_db_path())
         self._run_as(monkeypatch, tmp_path / "prod" / "current")
@@ -1099,9 +1098,9 @@ class TestRegistryOpenGuard:
     ):
         """Production authority does not lift R4: a lost productive registry
         is refused, not recreated empty."""
-        _active_release(tmp_path / "prod")
+        active_release(tmp_path / "prod")
         marked = tmp_path / "prod-state"
-        _mark(marked)
+        mark_state_root(marked)
         _set_ambient(marked)
         self._run_as(monkeypatch, tmp_path / "prod" / "current")
         with pytest.raises(self.store_mod.RegistryMissingError):

@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from contextlib import closing
 from types import SimpleNamespace
+
+import pytest
 
 from Gepetto.EC.registry.consistency_scan import CrossDbReferenceCheck
 from Gepetto.persistence.seed_validation import (
@@ -10,6 +13,7 @@ from Gepetto.persistence.seed_validation import (
     SemanticOperation,
     SemanticValidationContext,
 )
+from Gepetto.persistence.state_root import PRODUCTIVE_MARKER_NAME
 
 
 def _registry_db(tmp_path, rows):
@@ -94,3 +98,34 @@ class TestRegistryDirection:
             oracle=SimpleNamespace(db_path=gov),
         )
         assert CrossDbReferenceCheck().check(ctx) == []
+
+
+class TestAbsentCounterpart:
+    """The live registry is only read: an absent one is a classification,
+    never an empty file minted by the scan."""
+
+    @pytest.mark.parametrize("marked", [False, True], ids=["unmarked", "marked"])
+    def test_an_absent_registry_is_unavailable_and_not_created(self, tmp_path, marked):
+        if marked:
+            (tmp_path / PRODUCTIVE_MARKER_NAME).write_text(json.dumps(
+                {"kind": "gepetto.productive-state-root", "schema_version": 1}), encoding="utf-8")
+        before = sorted(p.name for p in tmp_path.iterdir())
+        reg = tmp_path / "registry" / "registry.db"
+        faults = CrossDbReferenceCheck().check(_gov_ctx(reg, ["internal_0"]))
+        assert [f.code for f in faults] == [ExportGateFault.SEMANTIC_VALIDATION_UNAVAILABLE]
+        assert str(reg) in faults[0].detail
+        assert sorted(p.name for p in tmp_path.iterdir()) == before
+
+    def test_no_registry_counterpart_is_unavailable(self, tmp_path):
+        ctx = SemanticValidationContext(
+            operation=SemanticOperation.EXPORT, target_db="governance",
+            subject=_candidate("clients", [{"client_id": "internal_0"}]), counterparts={},
+        )
+        assert [f.code for f in CrossDbReferenceCheck().check(ctx)] == [
+            ExportGateFault.SEMANTIC_VALIDATION_UNAVAILABLE]
+
+    def test_the_live_read_leaves_the_registry_bytes_alone(self, tmp_path):
+        reg = _registry_db(tmp_path, [("vllm-a", "internal_2")])
+        before = sorted((p.name, p.read_bytes()) for p in tmp_path.iterdir())
+        CrossDbReferenceCheck().check(_gov_ctx(reg, ["internal_2"]))
+        assert sorted((p.name, p.read_bytes()) for p in tmp_path.iterdir()) == before

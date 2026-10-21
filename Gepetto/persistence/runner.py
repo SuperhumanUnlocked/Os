@@ -46,10 +46,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from Gepetto.persistence._db import (
+    connect_provision,
     connect_read,
     connect_write,
+    remove_wal_sidecars,
     require_sqlite_floor,
 )
+from Gepetto.persistence.state_root import MarkedStoreMissing, admit_state_path
 
 logger = logging.getLogger(__name__)
 
@@ -174,16 +177,24 @@ class MigrationRunner:
         migrations_dir: str | Path,
         *,
         pre_migration_hook: Callable[[], None] | None = None,
+        provision: bool = False,
     ):
         """``pre_migration_hook``: optional callable fired once inside
         ``migrate_up``, after pending migrations are confirmed and before any
         migration is applied. The runner stays free of backup infrastructure —
         it only knows there is a lifecycle point. If the hook raises, no
         migration runs. Not fired on dry-run or when nothing is pending.
+
+        ``provision``: this runner may create an absent store on a marked
+        productive state root (``connect_provision``). Only the operator's
+        ``migrate up`` sets it; every other runner -- recovery's rebuild
+        included -- refuses an absent marked store and creates nothing there.
+        Unmarked stores are created either way.
         """
         self._db_path = Path(db_path)
         self._migrations_dir = Path(migrations_dir)
         self._pre_migration_hook = pre_migration_hook
+        self._provision = provision
 
     # ------------------------------------------------------------------
     # Properties
@@ -360,6 +371,17 @@ class MigrationRunner:
         if dry_run or not pending:
             return [m.version for m in pending]
 
+        # Before the hook and the mkdir: a marked store this runner may not
+        # create must leave no directory or snapshot behind either.
+        marker = admit_state_path(self._db_path)
+        created = not self._db_path.exists()
+        if marker is not None and created and not self._provision:
+            raise MarkedStoreMissing(
+                self._db_path, marker,
+                "productive store does not exist; provision it with "
+                "`python -m Gepetto.persistence migrate up`",
+            )
+
         # Pre-migration lifecycle hook: fired only for a real apply with
         # pending work, before any write. A raising hook aborts the migration
         # (fail-closed: no migration without a rollback point).
@@ -370,7 +392,15 @@ class MigrationRunner:
 
         applied: list[int] = []
         for migration in pending:
-            self._apply_one(migration)
+            try:
+                self._apply_one(migration)
+            except MigrationError:
+                # A freshly provisioned productive file that no migration
+                # reached would read as an existing, empty store next time.
+                if marker is not None and created and not applied:
+                    self._db_path.unlink(missing_ok=True)
+                    remove_wal_sidecars(self._db_path)
+                raise
             applied.append(migration.version)
             logger.info(
                 "Applied migration %03d (%s)",
@@ -421,8 +451,11 @@ class MigrationRunner:
 
         Autocommit mode (so ``_apply_one`` can control
         ``BEGIN``/``COMMIT``/``ROLLBACK`` explicitly) with FK
-        enforcement ON. See ``Gepetto.persistence._db.connect_write``.
+        enforcement ON. See ``Gepetto.persistence._db.connect_write``; a
+        provisioning runner uses ``connect_provision`` (same profile, creates).
         """
+        if self._provision:
+            return connect_provision(self._db_path)
         return connect_write(self._db_path)
 
     @staticmethod

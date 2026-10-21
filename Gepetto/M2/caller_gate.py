@@ -5,12 +5,15 @@ from __future__ import annotations
 import ipaddress
 import logging
 import os
+import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Optional
 
-from Gepetto.MK.governance.store import MKStore
+from Gepetto.M2.identity.stores._sqlite_conn import AccessSchemaMismatch
+from Gepetto.MK.governance.store import GOVERNANCE_REFUSALS, MKStore
 from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY
+from Gepetto.persistence.state_root import admit_state_path
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +28,20 @@ CALLER_GATE_NO_TRANSPORT = "CALLER_GATE_NO_TRANSPORT"
 DEFAULT_TRUSTED_PROXY_PEER = "127.0.0.1"
 
 _IP_ALLOWLIST = "ip_allowlist"
+
+
+#: Productive-authority refusals: the store this process would read lies on a
+#: productive state root it may not use, is absent there, or is at another
+#: schema. Not a policy outcome -- never a 403, never swallowed; every M2 HTTP
+#: surface answers 503 with ``refusal_payload``, direct callers get the error.
+PRODUCTIVE_REFUSALS = (*GOVERNANCE_REFUSALS, AccessSchemaMismatch)
+
+
+def refusal_payload(error: Exception) -> dict[str, str]:
+    """The 503 body for a productive-authority refusal: its code and where."""
+    path = getattr(error, "path", None) or getattr(error, "db_path", "")
+    detail = getattr(error, "detail", None) or str(error)
+    return {"code": error.code, "detail": f"{path} {detail}".strip()}
 
 
 class GateError(Exception):
@@ -55,6 +72,15 @@ def access_db_path() -> Path:
     result-capture store's location through it rather than deriving its own.
     """
     return DEFAULT_DB_REGISTRY["access"].db_path
+
+
+def admit_access_db() -> bool:
+    """Whether the access DB lies on a productive state root this code may use.
+
+    Raises ``MarkedStateRefused`` when admission refuses it. A ``True`` with
+    the file absent is a lost productive store; a ``False`` is a dev root.
+    """
+    return admit_state_path(access_db_path()) is not None
 
 
 _mk_store: Optional[MKStore] = None
@@ -129,7 +155,12 @@ def resolve(claimed_slot: str, request) -> None:
         store = _get_mk_store()
         client = store.get_client(claimed_slot)
         bindings = store.list_bindings(claimed_slot, active_only=True) if client else []
-    except Exception:
+    except PRODUCTIVE_REFUSALS:
+        raise
+    except (OSError, sqlite3.Error):
+        # An absent dev store or an unreadable file: the gate cannot verify
+        # the claim, so it refuses as policy. Anything else is a defect and
+        # propagates rather than being worded as one.
         logger.error(
             "%s: MK governance store unreachable during gating (slot=%s)",
             CALLER_GATE_STORE_UNAVAILABLE, claimed_slot, exc_info=True,

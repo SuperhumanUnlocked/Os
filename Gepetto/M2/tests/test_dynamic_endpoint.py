@@ -12,7 +12,7 @@ import pytest
 from Gepetto.config.errors import RuntimeEndpointProjectionError
 from Gepetto.config.models import RuntimeTargetConfig
 from Gepetto.EC.registry.models import RuntimeInstance
-from Gepetto.EC.registry.store import RegistryStore
+from Gepetto.EC.registry.store import ProductiveRegistryRefused, RegistryStore
 from Gepetto.EC.registry.test_support import apply_registry_migrations
 from Gepetto.M2.service import _get_fresh_store, _resolve_llm_endpoint, health
 
@@ -329,14 +329,15 @@ class TestHealthIsTruthful:
         assert response.status_code == 503
         assert response.json()["registry_error"] == "REGISTRY_UNAVAILABLE"
 
-    @pytest.mark.parametrize("marked", [False, True], ids=["missing", "marked"])
-    def test_the_per_request_opener_names_the_refusal(
-        self, default_db, marked, caplog
-    ):
-        """Control flow unchanged (None), the warning carries the code."""
-        if marked:
-            self._migrated(default_db).close()
-            (default_db.parent.parent / _MARKER_NAME).write_text(_MARKER, encoding="utf-8")
+    def test_the_per_request_opener_names_a_missing_registry(self, default_db, caplog):
+        """A missing dev registry: control flow unchanged (None), the warning
+        carries the code."""
         assert _get_fresh_store() is None
-        code = "NOT_PRODUCTION_ROOT" if marked else "REGISTRY_MISSING"
-        assert f"Failed to open Registry DB (non-fatal): {code}:" in caplog.text
+        assert "Failed to open Registry DB (non-fatal): REGISTRY_MISSING:" in caplog.text
+
+    def test_the_per_request_opener_raises_a_productive_refusal(self, default_db):
+        """A registry this code may not open is never worded as "unavailable"."""
+        self._migrated(default_db).close()
+        (default_db.parent.parent / _MARKER_NAME).write_text(_MARKER, encoding="utf-8")
+        with pytest.raises(ProductiveRegistryRefused):
+            _get_fresh_store()

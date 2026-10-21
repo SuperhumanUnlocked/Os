@@ -40,6 +40,7 @@ from Gepetto.config.yaml_strict import strict_safe_load
 # as M²; a missing module breaks imports elsewhere first, so no optional-import.
 from Gepetto.EC.registry.store import (
     RUNNING_STATUS,
+    ProductiveRegistryRefused,
     RegistryOpenRefused,
     RegistryStore,
 )
@@ -65,6 +66,7 @@ from Gepetto.M2.dtos.ui import (
 from Gepetto.M2.dtos.ui.execute import transport_error_status
 from Gepetto.M2.flow.operation_router import catalog_descriptors
 from Gepetto.M2.flow.stores.sqlite_result_store import SQLiteResultStore
+from Gepetto.M2.identity.stores._sqlite_conn import access_connection
 from Gepetto.M2.policy.capability_gate import CapabilityProjection
 
 from .flow.execution_router import (
@@ -244,6 +246,8 @@ def _get_fresh_store() -> "RegistryStore | None":
     """
     try:
         return RegistryStore()
+    except _PRODUCTIVE_REFUSALS:
+        raise
     except Exception as e:
         logger.warning("Failed to open Registry DB (non-fatal): %s", e)
         return None
@@ -342,34 +346,49 @@ _CAPTURE_KEYS = (
 )
 
 
-# Cache: is the execution_results table (migration 005) provisioned? None until
-# first checked. Capture is disabled (returns None) until it is, so an unmigrated
-# or absent access.db cleanly no-ops instead of fail-open-logging every request.
+# Productive-authority refusals across every store M2 reads; never swallowed,
+# never cached, always the 503 contract (`caller_gate.refusal_payload`).
+_PRODUCTIVE_REFUSALS = (*caller_gate.PRODUCTIVE_REFUSALS, ProductiveRegistryRefused)
+
+# Cache: has a probe proved the execution_results table (migration 005)? Only
+# a positive answer is kept: a refusal or a not-yet-provisioned dev DB is
+# re-probed on the next request, so it can never pin "not ready" for the life
+# of the process.
 _RESULT_CAPTURE_READY: "bool | None" = None
 
 
 def _get_result_store() -> "SQLiteResultStore | None":
     """Fresh result store over access.db, or None when capture is not provisioned.
 
-    None when the DB file is absent OR migration 005 (execution_results) has not
-    been applied — capture then cleanly no-ops (a dev DB, or a workbench predating
-    the table). Production applies 005 at deploy. Readiness is cached; the capture
-    tests patch this function to a tmp store, bypassing the check.
+    None only on a dev root: the DB file is absent, or it cannot be read as a
+    current access store (capture then cleanly no-ops). On a productive state
+    root an absent store is ``STORE_MISSING`` and every refusal -- admission,
+    schema -- propagates. The capture tests patch this function to a tmp store,
+    bypassing the check.
     """
     global _RESULT_CAPTURE_READY
     access_db = caller_gate.access_db_path()
-    if not access_db.exists():
+    productive = caller_gate.admit_access_db()
+    if not access_db.exists() and not productive:
         return None
     if _RESULT_CAPTURE_READY is None:
         try:
-            with sqlite3.connect(access_db, timeout=5.0) as conn:
-                _RESULT_CAPTURE_READY = conn.execute(
+            # The guarded open: admission, no-create, schema check first.
+            with access_connection(access_db, timeout=5.0) as conn:
+                ready = conn.execute(
                     "SELECT 1 FROM sqlite_master "
                     "WHERE type='table' AND name='execution_results'"
                 ).fetchone() is not None
-        except Exception:
-            _RESULT_CAPTURE_READY = False
-    return SQLiteResultStore(access_db) if _RESULT_CAPTURE_READY else None
+        except _PRODUCTIVE_REFUSALS:
+            raise
+        except sqlite3.Error:
+            if productive:
+                raise
+            return None
+        if not ready:
+            return None
+        _RESULT_CAPTURE_READY = True
+    return SQLiteResultStore(access_db)
 
 
 def _capture_payload(dto) -> str:
@@ -386,6 +405,10 @@ def _safe_arm_pending(store, client_slot: str, correlation_id: str) -> None:
     try:
         store.upsert_pending(client_slot, correlation_id)
         store.expire_overdue()
+    except _PRODUCTIVE_REFUSALS:
+        # Capture is best-effort only for ordinary failures; a store this
+        # process may not use is the request's answer, not a skipped row.
+        raise
     except Exception:
         logger.error(
             "execution-result arm-pending failed (non-fatal) slot=%s corr=%s",
@@ -399,6 +422,9 @@ def _safe_capture(store, client_slot: str, correlation_id: str, dto, kind) -> No
         return
     try:
         store.complete(client_slot, correlation_id, _capture_payload(dto), kind=kind)
+    except _PRODUCTIVE_REFUSALS:
+        # Same split as arm-pending: a productive refusal is never logged away.
+        raise
     except Exception:
         logger.error(
             "execution-result capture failed (non-fatal) slot=%s corr=%s kind=%s",
@@ -514,6 +540,17 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+
+async def _productive_refusal(_request: Request, error: Exception) -> JSONResponse:
+    """The one HTTP answer to a productive-authority refusal on any M2 route:
+    503 (the service cannot serve from that store), never a policy 403."""
+    logger.error("productive-authority refusal: %s", error)
+    return JSONResponse(status_code=503, content=caller_gate.refusal_payload(error))
+
+
+for _refusal in _PRODUCTIVE_REFUSALS:
+    app.add_exception_handler(_refusal, _productive_refusal)
 
 
 # ============================================================================
@@ -828,6 +865,9 @@ async def execute(
                 content=err.model_dump(),
             )
 
+    except _PRODUCTIVE_REFUSALS:
+        # Not captured: the result store is the thing that refused.
+        raise
     except Exception as exc:
         # Unhandled path: capture an error result so a reload still resolves,
         # then re-raise unchanged (response contract preserved).
@@ -879,6 +919,9 @@ async def execute_result_status(
     if store is not None:
         try:
             row = store.get(client_slot, correlation_id)
+        except _PRODUCTIVE_REFUSALS:
+            # "unknown" would tell the UI the result never existed.
+            raise
         except Exception:
             logger.error(
                 "execution-result lookup failed (non-fatal) slot=%s corr=%s",
@@ -932,6 +975,9 @@ async def worker_models_endpoint() -> list[WorkerModelDTO]:
                     context_limit=inst.worker_context_limit,
                     worker_ready=s5_online,
                 ))
+    except _PRODUCTIVE_REFUSALS:
+        # An empty list would read as "no workers", not "registry refused".
+        raise
     except Exception as e:
         logger.warning("worker_models endpoint: registry read failed: %s", e)
 

@@ -1297,3 +1297,53 @@ class TestAliveAttachReconciliation:
             "RUNNING": {"OFF", "ERROR"},
             "ERROR":   {"OFF"},
         }
+
+
+class TestProductiveRefusal:
+    """The verdict is persistence's `admit_state_path`; the registry keeps its
+    own refusal type, code and message for the callers that show them."""
+
+    def _marked(self, tmp_path):
+        state = tmp_path / "prod-state"
+        db = state / "registry" / "registry.db"
+        apply_registry_migrations(db)
+        from Gepetto.persistence import state_root
+
+        (state / state_root.PRODUCTIVE_MARKER_NAME).write_text(json.dumps(
+            {"kind": "gepetto.productive-state-root", "schema_version": 1}), encoding="utf-8")
+        return state, db
+
+    def test_dev_code_is_refused_with_the_registry_message(self, tmp_path):
+        import Gepetto.EC.registry.store as store_mod
+
+        state, db = self._marked(tmp_path)
+        with pytest.raises(store_mod.ProductiveRegistryRefused) as exc:
+            RegistryStore(db)
+        marker = state / "gepetto-productive-state-root.json"
+        assert exc.value.code == store_mod.NOT_PRODUCTION_ROOT == "NOT_PRODUCTION_ROOT"
+        assert str(exc.value) == (
+            f"NOT_PRODUCTION_ROOT: registry {db}: lies under a productive state root "
+            f"(marker: {marker}) and this code is not the active production release")
+
+    def test_production_code_is_refused_a_foreign_marked_root(self, tmp_path, monkeypatch):
+        """A rehearsal's or any other marked root: production authority covers
+        only the state root this release is configured for."""
+        import Gepetto.EC.registry.store as store_mod
+        from Gepetto.persistence import state_root
+
+        state, db = self._marked(tmp_path)
+        monkeypatch.setattr(state_root, "is_production_root", lambda: True)
+        monkeypatch.setattr(state_root, "resolve_state_root", lambda **_: tmp_path / "own-state")
+        with pytest.raises(store_mod.ProductiveRegistryRefused) as exc:
+            RegistryStore(db)
+        assert exc.value.code == "NOT_PRODUCTION_ROOT"
+        assert "not under this release's configured state root" in exc.value.detail
+
+    def test_production_code_opens_its_own_marked_root(self, tmp_path, monkeypatch):
+        from Gepetto.persistence import state_root
+
+        state, db = self._marked(tmp_path)
+        monkeypatch.setattr(state_root, "is_production_root", lambda: True)
+        monkeypatch.setattr(state_root, "resolve_state_root", lambda **_: state)
+        with RegistryStore(db) as store:
+            assert store.db_path == db

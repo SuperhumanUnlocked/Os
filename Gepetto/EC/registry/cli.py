@@ -62,6 +62,7 @@ from Gepetto.EC.registry.manifest_ingest import (
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import (
     NOT_STATE_ROOT_REGISTRY,
+    OPEN_REFUSALS,
     RegistryStore,
     is_state_root_registry,
 )
@@ -1523,7 +1524,17 @@ def main(argv: Optional[list[str]] = None) -> int:
         parser.print_help()
         return 1
 
-    return handler(args)
+    # Every store is opened inside a handler, and every open refusal is raised
+    # before a connection exists: one typed line, exit 1, nothing written.
+    try:
+        return handler(args)
+    except OPEN_REFUSALS as refusal:
+        path = getattr(refusal, "db_path", None) or getattr(refusal, "path", "")
+        print(
+            f"{args.command} | REFUSED | {refusal.code} | {path} {refusal.detail}",
+            file=sys.stderr,
+        )
+        return 1
 
 
 if __name__ == "__main__":

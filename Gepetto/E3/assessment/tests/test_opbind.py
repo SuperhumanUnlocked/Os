@@ -361,3 +361,29 @@ def test_the_probe_is_outside_the_method():
     # No stage, no task identity, no plan movement.
     assert method_v2.plan_identity() == PLAN
     assert "opbind" not in json.dumps(method_v2.execution_contract())
+
+
+
+def test_a_marked_out_target_is_refused_before_any_probe(tmp_path, monkeypatch, capsys):
+    from Gepetto.persistence.tests.test_state_root import mark_state_root
+
+    mark_state_root(tmp_path / "prod-state")
+    out = tmp_path / "prod-state" / "assessment" / "runs" / "opbind" / "B0.jsonl"
+
+    def tripwire(*_args, **_kwargs):
+        raise AssertionError("probe sent before the output was admitted")
+
+    monkeypatch.setattr(opbind, "urllib_transport", tripwire)
+    before = sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*"))
+    assert opbind.main(["--subject", str(NVIDIA_SUBJECT), "--endpoint", ENDPOINT, "--variant", "B0",
+                        "--out", str(out)]) == 2
+    assert capsys.readouterr().err.startswith(f"opbind | REFUSED | NOT_PRODUCTION_ROOT | {out} ")
+    assert sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*")) == before
+
+
+def test_an_unmarked_out_target_is_still_written(tmp_path, monkeypatch):
+    monkeypatch.setattr(opbind, "urllib_transport", Runtime())
+    out = tmp_path / "B0.jsonl"
+    opbind.main(["--subject", str(NVIDIA_SUBJECT), "--endpoint", ENDPOINT, "--variant", "B0",
+                 "--out", str(out)])
+    assert out.read_text(encoding="utf-8").count("\n") == 1

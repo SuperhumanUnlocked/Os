@@ -25,7 +25,9 @@ Design decisions (mirrored from ``persistence/cli.py`` unless noted):
 
 Error output: ``error: <message>`` on stderr, no DB-name prefix
 (single-DB tool). Store/tooling exceptions propagate into ``main``'s
-try block and surface as the one-line error.
+try block and surface as the one-line error. A refused governance open
+(``NOT_PRODUCTION_ROOT``, ``STORE_MISSING``, ``SCHEMA_VERSION_MISMATCH``)
+is ``<group> [<command>] | REFUSED | <code> | <path> <detail>``, exit ``1``.
 """
 from __future__ import annotations
 
@@ -43,7 +45,12 @@ from Gepetto.MK.governance.authz_manifest import (
 )
 from Gepetto.MK.governance.identity import BindingKind, BindingSpec, ClientKind
 from Gepetto.MK.governance.models import Client, GrantMode, Grants
-from Gepetto.MK.governance.store import MKStore
+from Gepetto.MK.governance.store import (
+    GOVERNANCE_REFUSALS,
+    MKStore,
+    open_governance,
+    require_existing_governance,
+)
 from Gepetto.MK.governance.tooling import GovernanceTooling
 from Gepetto.MK.governance.topology_apply import (
     TEMPLATE_ONLY_MARKER,
@@ -337,17 +344,18 @@ def cmd_inspect_schema(
     Operator surface for verifying schema state across migrations
     (default table ``clients``); no logic beyond the PRAGMA dump.
     """
-    import sqlite3
     from contextlib import closing
 
-    if not db_path.exists():
+    try:
+        require_existing_governance(db_path)
+    except FileNotFoundError:
         print(
             f"error: governance.db not found at {db_path}",
             file=sys.stderr,
         )
         return 1
 
-    with closing(sqlite3.connect(str(db_path))) as conn:
+    with closing(open_governance(db_path)) as conn:
         rows = conn.execute(
             f"PRAGMA table_info({args.table})"
         ).fetchall()
@@ -863,6 +871,13 @@ def main(
                 return cmd_client_set_authz(args, t)
             if args.command == "clear":
                 return cmd_client_clear(args, t)
+    except GOVERNANCE_REFUSALS as refusal:
+        label = " ".join(p for p in (args.group, getattr(args, "command", None)) if p)
+        print(
+            f"{label} | REFUSED | {refusal.code} | {refusal.path} {refusal.detail}",
+            file=sys.stderr,
+        )
+        return 1
     except (FileNotFoundError, ValueError, RuntimeError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

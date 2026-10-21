@@ -22,7 +22,8 @@ Persistence Framework bootstrap establishes journal_mode=WAL at DB
 open time, and that setting persists. The per-call timeout=5.0 is the
 busy_timeout=5000ms requirement for multi-process WAL contention.
 
-_connect() duplicates the identity-store pattern; de-duplication is deferred.
+_connect() opens through the identity stores' ``access_connection``, the one
+guarded open (admission, no-create, schema check) for every access.db store.
 """
 
 from __future__ import annotations
@@ -43,6 +44,7 @@ from Gepetto.M2.flow.stores.pending_store import (
     PendingWriteRecord,
     PendingWriteRequest,
 )
+from Gepetto.M2.identity.stores._sqlite_conn import access_connection
 from Gepetto.persistence import require_sqlite_floor
 
 # ---------------------------------------------------------------------------
@@ -212,18 +214,15 @@ class SQLitePendingStore:
         PRAGMAs are not set here: journal_mode=WAL is established once by
         Persistence Framework bootstrap and persists across connections.
         timeout=5.0 is the busy_timeout=5000ms for multi-process WAL contention.
+
+        The open is ``access_connection``'s: admitted and never created on a
+        marked root, schema-checked first, and a single autocommit write runs
+        in a local ``BEGIN IMMEDIATE`` that checks the schema before it.
         """
-        conn = sqlite3.connect(
-            self.db_file,
-            check_same_thread=False,
-            timeout=5.0,
-            isolation_level=None,  # explicit BEGIN/COMMIT control
-        )
-        conn.row_factory = sqlite3.Row
-        try:
+        with access_connection(
+            self.db_file, check_same_thread=False, timeout=5.0, isolation_level=None,
+        ) as conn:
             yield conn
-        finally:
-            conn.close()
 
     # ------------------------------------------------------------------
     # Row mapping
