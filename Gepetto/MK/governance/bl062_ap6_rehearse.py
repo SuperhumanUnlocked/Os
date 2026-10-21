@@ -23,7 +23,12 @@ from pathlib import Path
 
 from Gepetto.EC.file_service.identity_resolver import resolve_identity
 from Gepetto.MK.governance.identity import Outcome, ResolvedFrom
-from Gepetto.MK.governance.store import MKStore
+from Gepetto.MK.governance.store import (
+    MKStore,
+    open_governance,
+    require_existing_governance,
+    require_governance_schema,
+)
 from Gepetto.MK.governance.topology_apply import load_and_apply_topology
 from Gepetto.MK.governance.topology_local import DEFAULT_TOPOLOGY_PATH
 from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY
@@ -60,12 +65,15 @@ def rehearse(live_db: Path, topology_path: Path) -> tuple[bool, list[str]]:
         mark = "PASS" if passed else "FAIL"
         lines.append(f"  [{mark}] {label}{(' -- ' + detail) if detail else ''}")
 
+    # The live DB is admitted before its bytes are read; the copies below
+    # live in a fresh temp directory, so they are never under a marker.
+    require_existing_governance(live_db)
     with tempfile.TemporaryDirectory(prefix="bl062_ap6_") as td:
         tmp = Path(td) / "gov.db"
         shutil.copy2(live_db, tmp)  # read of live -> temp copy
 
         # Roster before (all active clients) for the no-drop check.
-        with closing(sqlite3.connect(str(tmp))) as conn:
+        with closing(open_governance(tmp)) as conn:
             before = {
                 r[0] for r in conn.execute(
                     "SELECT client_id FROM clients WHERE status='active'")
@@ -79,7 +87,7 @@ def rehearse(live_db: Path, topology_path: Path) -> tuple[bool, list[str]]:
                                      "external_1", "external_2"},
            f"replaced={sorted(report.replaced)} created={sorted(report.created)}")
 
-        with closing(sqlite3.connect(str(tmp))) as conn:
+        with closing(open_governance(tmp)) as conn:
             after = {
                 r[0] for r in conn.execute(
                     "SELECT client_id FROM clients WHERE status='active'")
@@ -146,8 +154,12 @@ def verify_live(live_db: Path) -> tuple[bool, list[str]]:
         lines.append(f"  [{'PASS' if passed else 'FAIL'}] {label}"
                      f"{(' -- ' + detail) if detail else ''}")
 
+    # `mode=ro` rather than `open_governance`: a framework read folds the WAL
+    # on close, which is a write to the live file.
+    require_existing_governance(live_db)
     uri = f"file:{live_db}?mode=ro"
     with closing(sqlite3.connect(uri, uri=True)) as conn:
+        require_governance_schema(conn, live_db)
         for cid, want in _EXPECT_BINDINGS.items():
             got = _bindings(conn, cid)
             _c(f"{cid} bindings", got == want, f"got {sorted(got)}")

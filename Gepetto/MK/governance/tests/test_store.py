@@ -8,9 +8,12 @@ from pathlib import Path
 
 import pytest
 
+from Gepetto.MK.governance import store as store_mod
 from Gepetto.MK.governance.models import DEFAULT_GRANTS, Client
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.testing import make_test_governance_db
+from Gepetto.persistence import state_root
+from Gepetto.persistence.tests.test_state_root import active_release, mark_state_root
 
 # the seed now creates ONLY the internal_0 bootstrap singleton. The
 # former 7-slot roster is reconstructed via create_client on the apply-topology
@@ -248,3 +251,87 @@ class TestGrants:
     def test_list_clients_survives_a_malformed_row(self, seeded_db_path):
         _set_raw_grants(seeded_db_path, "internal_0", "{")
         assert [dict(c.grants) for c in MKStore(seeded_db_path).list_clients()] == [{}]
+
+
+# --- the guarded governance open ------------------------------------------------------
+
+
+def entries(root: Path) -> list:
+    """Every file (with its bytes) and directory under ``root``."""
+    return sorted((p.relative_to(root).as_posix(), p.read_bytes() if p.is_file() else None)
+                  for p in root.rglob("*"))
+
+
+def marked_governance(root: Path) -> Path:
+    """A current governance.db on ``root``, then the marker: stores are built
+    before the operator marks the root."""
+    (root / "governance").mkdir(parents=True)
+    db = make_test_governance_db(root / "governance")
+    mark_state_root(root)
+    return db
+
+
+def run_as_production(tmp_path: Path, monkeypatch, state: Path) -> None:
+    """This code as the active release of a scratch ProdRoot, configured for ``state``."""
+    prod = tmp_path / "prod"
+    active_release(prod)
+    monkeypatch.setattr(state_root, "_code_root", lambda: prod / "current")
+    monkeypatch.setattr(state_root, "resolve_state_root", lambda **_: state)
+    assert state_root.is_production_root()
+
+
+def set_schema_version(db: Path, version: int) -> None:
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("DELETE FROM _schema_version WHERE version > ?", (version,))
+        conn.execute("INSERT OR IGNORE INTO _schema_version VALUES (?, 'x', 'test')", (version,))
+        conn.commit()
+
+
+class TestGuardedOpen:
+
+    def test_a_foreign_marked_root_is_refused_before_any_read(self, tmp_path, monkeypatch):
+        own = tmp_path / "own-state"
+        own.mkdir()
+        db = marked_governance(tmp_path / "rehearsal-state")
+        run_as_production(tmp_path, monkeypatch, own)
+        before = entries(tmp_path / "rehearsal-state")
+        with pytest.raises(state_root.MarkedStateRefused) as exc:
+            MKStore(db)
+        assert exc.value.code == "NOT_PRODUCTION_ROOT"
+        assert "configured state root" in exc.value.detail
+        assert entries(tmp_path / "rehearsal-state") == before
+
+    def test_production_code_reads_its_own_marked_root(self, tmp_path, monkeypatch):
+        state = tmp_path / "own-state"
+        db = marked_governance(state)
+        run_as_production(tmp_path, monkeypatch, state)
+        assert MKStore(db).get_client("internal_0") is not None
+
+    def test_an_absent_productive_store_is_store_missing_and_never_created(
+        self, tmp_path, monkeypatch
+    ):
+        state = tmp_path / "own-state"
+        mark_state_root(state)
+        run_as_production(tmp_path, monkeypatch, state)
+        before = entries(state)
+        target = state / "governance" / "governance.db"
+        with pytest.raises(state_root.MarkedStoreMissing) as exc:
+            MKStore(target)
+        assert "migrate up --db governance" in exc.value.detail
+        with pytest.raises(state_root.MarkedStoreMissing):
+            store_mod.open_governance(target)
+        assert entries(state) == before
+
+    def test_an_unmarked_absent_store_keeps_the_bootstrap_hint(self, tmp_path):
+        with pytest.raises(FileNotFoundError, match="migrate up --db governance"):
+            MKStore(tmp_path / "governance.db")
+
+    @pytest.mark.parametrize("offset", [-1, 1], ids=["older", "newer"])
+    def test_a_foreign_schema_is_refused_on_every_read(self, seeded_db_path, offset):
+        expected = store_mod._expected()
+        set_schema_version(seeded_db_path, expected + offset)
+        store = MKStore(seeded_db_path)
+        with pytest.raises(store_mod.GovernanceSchemaMismatch) as exc:
+            store.list_clients()
+        assert exc.value.code == "SCHEMA_VERSION_MISMATCH"
+        assert exc.value.applied == expected + offset

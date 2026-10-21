@@ -12,6 +12,8 @@ from datetime import datetime
 
 import pytest
 
+from Gepetto.MK.governance import store as store_mod
+from Gepetto.MK.governance import tooling as tooling_mod
 from Gepetto.MK.governance.identity import (
     BindingKind,
     BindingSpec,
@@ -21,11 +23,19 @@ from Gepetto.MK.governance.identity import (
 from Gepetto.MK.governance.models import GrantMode
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.testing import provision_test_governance_db
+from Gepetto.MK.governance.tests.test_store import (
+    entries,
+    marked_governance,
+    run_as_production,
+    set_schema_version,
+)
 from Gepetto.MK.governance.tooling import (
     _AUTHZ_FLAGS,
     GovernanceTooling,
     TopologyError,
 )
+from Gepetto.persistence import state_root
+from Gepetto.persistence.tests.test_state_root import mark_state_root
 
 # ==========================================================================
 # Fixtures
@@ -899,3 +909,55 @@ class TestStatusFilter:
         # deactivating internal_2 leaves 2 active, 1 inactive.
         assert active == {"internal_0", "external_1"}
         assert inactive == {"internal_2"}
+
+
+# --- every write is admitted and schema-checked inside its own transaction -----------
+
+
+class TestGuardedWrites:
+
+    def test_a_foreign_marked_root_is_refused_before_any_write(self, tmp_path, monkeypatch):
+        own = tmp_path / "own-state"
+        own.mkdir()
+        db = marked_governance(tmp_path / "rehearsal-state")
+        run_as_production(tmp_path, monkeypatch, own)
+        before = entries(tmp_path / "rehearsal-state")
+        with pytest.raises(state_root.MarkedStateRefused):
+            GovernanceTooling(db)
+        assert entries(tmp_path / "rehearsal-state") == before
+
+    def test_no_store_is_created_on_a_marked_root(self, tmp_path, monkeypatch):
+        state = tmp_path / "own-state"
+        mark_state_root(state)
+        run_as_production(tmp_path, monkeypatch, state)
+        before = entries(state)
+        with pytest.raises(state_root.MarkedStoreMissing):
+            GovernanceTooling(state / "governance" / "governance.db")
+        assert entries(state) == before
+
+    @pytest.mark.parametrize("write", [
+        lambda t: t.set_visible("external_1", False, actor="op"),
+        lambda t: t.set_grant("external_1", "file_access", "read", GrantMode.AUTO, actor="op"),
+        lambda t: t.replace_active_client_bindings(
+            "external_1", [BindingSpec(BindingKind.PROCESS_ANCHOR, "anchor_a")], actor="op"),
+    ], ids=["single-update", "grants-rmw", "bindings-replace"])
+    def test_each_write_checks_the_schema_inside_its_immediate_transaction(
+        self, tooling, monkeypatch, write
+    ):
+        seen = []
+        real = store_mod.require_governance_schema
+
+        def recording(conn, db_path):
+            seen.append(conn.in_transaction)
+            return real(conn, db_path)
+
+        monkeypatch.setattr(tooling_mod, "require_governance_schema", recording)
+        write(tooling)
+        assert seen and all(seen)
+
+    def test_a_newer_schema_refuses_the_write_and_writes_nothing(self, tooling, seeded_db_path):
+        set_schema_version(seeded_db_path, store_mod._expected() + 1)
+        before = seeded_db_path.read_bytes()
+        with pytest.raises(store_mod.GovernanceSchemaMismatch):
+            tooling.set_visible("external_1", False, actor="op")
+        assert seeded_db_path.read_bytes() == before

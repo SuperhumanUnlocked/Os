@@ -3,10 +3,10 @@
 ``actor`` is a mandatory per-call keyword on every setter; per-method
 docstrings carry each setter's own validation contract.
 
-Single-statement UPDATEs rely on SQLite autocommit (inherited from
-``connect_write``). Multi-statement writes (``create_client``, binding
-replacement, the grants read-modify-write) run under an explicit ``BEGIN``
-(``BEGIN IMMEDIATE`` for grants) and ``COMMIT``.
+Every write runs under an explicit ``BEGIN IMMEDIATE`` and ``COMMIT``, single
+UPDATEs included: the schema check (``store.require_governance_schema``) is
+the first statement inside it, so no migration can land between the check and
+the write. Connections come from ``store.open_governance``.
 
 Every successful setter records ``updated_at = datetime('now')`` and
 ``updated_by = actor`` as part of the same UPDATE, so the audit trail
@@ -25,8 +25,6 @@ from contextlib import closing
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
-from Gepetto.persistence import connect_read, connect_write
-
 from .identity import (
     BindingKind,
     BindingSpec,
@@ -42,6 +40,11 @@ from .models import (
     GrantsParseError,
     grants_to_json,
     parse_grants,
+)
+from .store import (
+    open_governance,
+    require_existing_governance,
+    require_governance_schema,
 )
 
 logger = logging.getLogger(__name__)
@@ -116,13 +119,7 @@ class GovernanceTooling:
         snapshot_hook: Optional[Callable[[str], None]] = None,
     ) -> None:
         path = Path(db_path)
-        if not path.exists():
-            raise FileNotFoundError(
-                f"MK governance DB not found at {path}. "
-                f"Bootstrap with: "
-                f"python -m Gepetto.persistence migrate up --db governance "
-                f"&& python -m Gepetto.persistence seed --db governance"
-            )
+        require_existing_governance(path)
         self._db_path = path
         self._snapshot_hook = snapshot_hook
 
@@ -507,10 +504,11 @@ class GovernanceTooling:
             raise TopologyError(f"client {client_id!r} already exists")
 
         kind = client_kind.value
-        with closing(connect_write(self._db_path)) as conn:
+        with closing(open_governance(self._db_path, write=True)) as conn:
             conn.execute("PRAGMA foreign_keys=ON")
             try:
-                conn.execute("BEGIN")
+                conn.execute("BEGIN IMMEDIATE")
+                require_governance_schema(conn, self._db_path)
                 conn.execute(
                     "INSERT INTO clients "
                     "(client_id, display_name, description, client_type, "
@@ -599,7 +597,7 @@ class GovernanceTooling:
         kind-consistency here would reject those rows and break the rebuild
         path routed through this writer (``capture_delta.apply_delta``).
 
-        The whole delete+insert runs under an explicit ``BEGIN`` with FK
+        The whole delete+insert runs under an explicit ``BEGIN IMMEDIATE`` with FK
         enforcement ON; any failure rolls back (all-or-nothing). The
         post-success curation snapshot fires only after ``COMMIT``.
         """
@@ -643,10 +641,11 @@ class GovernanceTooling:
                         failure=IdentityFailure.BOOTSTRAP_PROTECTED,
                     )
 
-        with closing(connect_write(self._db_path)) as conn:
+        with closing(open_governance(self._db_path, write=True)) as conn:
             conn.execute("PRAGMA foreign_keys=ON")
             try:
-                conn.execute("BEGIN")
+                conn.execute("BEGIN IMMEDIATE")
+                require_governance_schema(conn, self._db_path)
                 conn.execute(
                     "DELETE FROM client_bindings WHERE client_id = ?",
                     (client_id,),
@@ -685,7 +684,7 @@ class GovernanceTooling:
 
     def _client_exists(self, client_id: str) -> bool:
         """True iff a ``clients`` row with this ``client_id`` exists."""
-        with closing(connect_read(self._db_path)) as conn:
+        with closing(open_governance(self._db_path)) as conn:
             row = conn.execute(
                 "SELECT 1 FROM clients WHERE client_id = ?", (client_id,)
             ).fetchone()
@@ -693,7 +692,7 @@ class GovernanceTooling:
 
     def _client_status(self, client_id: str) -> Optional[str]:
         """Return the ``status`` of a client row, or ``None`` if it is absent."""
-        with closing(connect_read(self._db_path)) as conn:
+        with closing(open_governance(self._db_path)) as conn:
             row = conn.execute(
                 "SELECT status FROM clients WHERE client_id = ?", (client_id,)
             ).fetchone()
@@ -702,7 +701,7 @@ class GovernanceTooling:
     def _active_bindings(self, client_id: str) -> list[tuple[str, str]]:
         """Return ``(binding_kind, binding_value)`` for the client's active
         bindings. Read-only; used by the ``internal_0`` loopback guard."""
-        with closing(connect_read(self._db_path)) as conn:
+        with closing(open_governance(self._db_path)) as conn:
             rows = conn.execute(
                 "SELECT binding_kind, binding_value FROM client_bindings "
                 "WHERE client_id = ? AND status = 'active'",
@@ -737,9 +736,10 @@ class GovernanceTooling:
         copy and returns whether to write. Unreadable stored grants are
         replaced -- a write repairs them; the store already treats them as not
         granted."""
-        with closing(connect_write(self._db_path)) as conn:
+        with closing(open_governance(self._db_path, write=True)) as conn:
             try:
                 conn.execute("BEGIN IMMEDIATE")
+                require_governance_schema(conn, self._db_path)
                 row = conn.execute(
                     "SELECT grants FROM clients WHERE client_id = ?", (client_id,)
                 ).fetchone()
@@ -792,12 +792,20 @@ class GovernanceTooling:
         Surfacing it as ``RuntimeError`` prevents silent
         no-ops from masking a corrupted database.
         """
-        with closing(connect_write(self._db_path)) as conn:
-            cur = conn.execute(sql, params)
-            if cur.rowcount == 0:
-                raise RuntimeError(
-                    f"UPDATE matched zero rows for slot {slot!r} — "
-                    f"governance.db may be missing seed rows"
-                )
+        with closing(open_governance(self._db_path, write=True)) as conn:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                require_governance_schema(conn, self._db_path)
+                cur = conn.execute(sql, params)
+                if cur.rowcount == 0:
+                    raise RuntimeError(
+                        f"UPDATE matched zero rows for slot {slot!r} — "
+                        f"governance.db may be missing seed rows"
+                    )
+                conn.execute("COMMIT")
+            except Exception:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
         if operation is not None:
             self._fire_snapshot_hook(operation)

@@ -30,9 +30,7 @@ ALLOWED: dict[tuple[str, str], int] = {
     ("M2/identity/stores/_sqlite_conn.py", "access.db runtime open (identity, pending, result stores): unmarked path"): 1,
     ("M2/identity/stores/_sqlite_conn.py", "access.db runtime open: admitted marked path, mode=rw"): 1,
     ("M2/service.py", "result-capture readiness probe"): 1,
-    ("MK/governance/bl062_ap6_rehearse.py", "rehearsal: temp-copy reads"): 2,
-    ("MK/governance/bl062_ap6_rehearse.py", "rehearsal: live DB read-only check"): 1,
-    ("MK/governance/cli.py", "inspect-schema PRAGMA dump"): 1,
+    ("MK/governance/bl062_ap6_rehearse.py", "rehearsal: live DB check, admitted, mode=ro, schema-checked"): 1,
     ("MK/governance/testing.py", "test-support bound-slot probe"): 1,
     ("persistence/_db.py", "framework open: unmarked or file-less path"): 1,
     ("persistence/_db.py", "framework open: admitted marked path, mode=rw"): 1,
@@ -84,9 +82,9 @@ def test_no_classified_opener_is_stale():
     assert not stale, f"classified openers no longer present (remove them): {stale}"
 
 
-def test_the_census_is_sixteen_classified_sites():
-    assert len(ALLOWED) == 16
-    assert sum(ALLOWED.values()) == 17
+def test_the_census_is_fourteen_classified_sites():
+    assert len(ALLOWED) == 14
+    assert sum(ALLOWED.values()) == 14
 
 
 def test_the_scan_sees_both_spellings_and_no_near_miss():

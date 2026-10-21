@@ -8,12 +8,20 @@ from __future__ import annotations
 import pytest
 
 from Gepetto.MK.governance import cli
+from Gepetto.MK.governance import store as store_mod
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.testing import (
     make_test_governance_db,
     provision_test_governance_db,
 )
+from Gepetto.MK.governance.tests.test_store import (
+    entries,
+    marked_governance,
+    run_as_production,
+    set_schema_version,
+)
 from Gepetto.MK.governance.tooling import GovernanceTooling
+from Gepetto.persistence.tests.test_state_root import mark_state_root
 
 # ==========================================================================
 # Fixtures
@@ -589,3 +597,34 @@ class TestListStatusFilterCli(_BootstrapCliBase):
         assert rc == 0
         assert "internal_2" in out
         assert "internal_1" not in out
+
+
+class TestRefusalLine:
+    """A refused governance open is one typed stderr line and exit 1 -- no
+    traceback, nothing written."""
+
+    def test_dev_code_on_a_marked_root(self, tmp_path, capsys):
+        db = marked_governance(tmp_path / "prod-state")
+        before = entries(tmp_path / "prod-state")
+        assert cli.main(["--db-path", str(db), "client", "list"]) == 1
+        err = capsys.readouterr().err
+        assert err.startswith(f"client list | REFUSED | NOT_PRODUCTION_ROOT | {db} ")
+        assert "Traceback" not in err
+        assert entries(tmp_path / "prod-state") == before
+
+    def test_an_absent_productive_store(self, tmp_path, monkeypatch, capsys):
+        state = tmp_path / "own-state"
+        mark_state_root(state)
+        run_as_production(tmp_path, monkeypatch, state)
+        db = state / "governance" / "governance.db"
+        assert cli.main(["--db-path", str(db), "client", "set-visible", "internal_0", "off"]) == 1
+        assert capsys.readouterr().err.startswith(
+            f"client set-visible | REFUSED | STORE_MISSING | {db} ")
+        assert not db.parent.exists()
+
+    def test_inspect_schema_on_a_newer_schema(self, tmp_path, capsys):
+        db = make_test_governance_db(tmp_path)
+        set_schema_version(db, store_mod._expected() + 1)
+        assert cli.main(["--db-path", str(db), "inspect-schema"]) == 1
+        assert capsys.readouterr().err.startswith(
+            f"inspect-schema | REFUSED | SCHEMA_VERSION_MISMATCH | {db} ")
