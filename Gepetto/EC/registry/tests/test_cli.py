@@ -760,3 +760,46 @@ class TestLiveStoreGuard:
         gov = scratch_governance_beside(store.db_path)
         assert gov == store.db_path.parent / "governance" / "governance.db"
         assert scratch_governance_beside(store.db_path) == gov    # built once
+
+
+class TestOpenRefusals:
+    """A refused store open is one typed stderr line and exit 1, never a
+    traceback, and nothing is created or written."""
+
+    def _tree(self, root):
+        return sorted((p.relative_to(root).as_posix(), p.read_bytes() if p.is_file() else None)
+                      for p in root.rglob("*"))
+
+    def test_a_missing_registry_is_refused_typed(self, tmp_path, capsys):
+        target = tmp_path / "absent" / "registry.db"
+        assert main(["--db", str(target), "list"]) == 1
+        err = capsys.readouterr().err
+        assert err.startswith(f"list | REFUSED | REGISTRY_MISSING | {target} ")
+        assert "Traceback" not in err
+        assert not target.parent.exists()
+
+    def test_a_marked_registry_is_refused_to_dev_code(self, tmp_path, capsys):
+        state = tmp_path / "prod-state"
+        db = state / "registry" / "registry.db"
+        apply_registry_migrations(db)
+        (state / state_root.PRODUCTIVE_MARKER_NAME).write_text(json.dumps(
+            {"kind": "gepetto.productive-state-root", "schema_version": 1}), encoding="utf-8")
+        before = self._tree(state)
+        assert main(["--db", str(db), "show", "vllm-x"]) == 1
+        err = capsys.readouterr().err
+        assert err.startswith(f"show | REFUSED | NOT_PRODUCTION_ROOT | {db} ")
+        assert "this code is not the active production release" in err
+        assert "Traceback" not in err
+        assert self._tree(state) == before
+
+    def test_an_absent_admitted_store_maps_to_store_missing(self, tmp_path, monkeypatch, capsys):
+        from Gepetto.EC.registry import cli as cli_mod
+
+        absent = tmp_path / "governance.db"
+
+        def missing(_args):
+            raise state_root.MarkedStoreMissing(absent, None, "absent")
+
+        monkeypatch.setattr(cli_mod, "cmd_list", missing)
+        assert main(["--db", str(tmp_path / "r.db"), "list"]) == 1
+        assert capsys.readouterr().err == f"list | REFUSED | STORE_MISSING | {absent} absent\n"

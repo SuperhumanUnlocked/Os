@@ -979,7 +979,7 @@ class TestRegistryOpenGuard:
     Every root is scratch; none depends on a marker under D:\\Gepetto_State.
 
     "Which code runs" is the real D1 predicate pointed at a scratch release
-    (the store's own `is_production_root` name, rebound per case), so the
+    (`state_root.is_production_root`, rebound per case), so the
     inactive/active legs are the production predicate, not a stub."""
 
     @pytest.fixture(autouse=True)
@@ -998,9 +998,8 @@ class TestRegistryOpenGuard:
         return path
 
     def _run_as(self, monkeypatch, root: Path) -> None:
-        monkeypatch.setattr(
-            self.store_mod, "is_production_root",
-            lambda: sr.is_production_root(root=root))
+        real = sr.is_production_root
+        monkeypatch.setattr(sr, "is_production_root", lambda: real(root=root))
 
     def _refused(self, target, *, create=False):
         """Assert the productive refusal, with no SQLite connection made."""

@@ -19,8 +19,10 @@ from typing import Any, Literal, Optional
 
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.persistence.state_root import (
-    is_production_root,
-    productive_marker,
+    MarkedStateError,
+    MarkedStateReason,
+    MarkedStateRefused,
+    admit_state_path,
     registry_db_path,
 )
 
@@ -139,27 +141,42 @@ class RegistryMissingError(RegistryOpenRefused):
 
 
 class ProductiveRegistryRefused(RegistryOpenRefused):
-    """The DB lies under a marked productive state root, and this code is not
-    the active production release."""
+    """The DB lies under a marked productive state root this code may not
+    open: the marker is invalid, this code is not the active production
+    release, or the root is not the one this release is configured for."""
 
     code = NOT_PRODUCTION_ROOT
 
 
-def _productive_refusal(db_path: Path) -> Optional[str]:
-    """Why non-production code may not open ``db_path``, or ``None``.
+#: Every refusal an ordinary registry open can raise: the store's own types
+#: and the persistence admission errors other framework opens raise (an
+#: absent admitted store is ``STORE_MISSING``). Each carries ``.code``.
+OPEN_REFUSALS = (RegistryOpenRefused, MarkedStateError)
 
-    Marker first, so an unmarked path (every dev and test open) costs a few
-    `lstat`s and never reads a release manifest. Not cached: a marker placed
-    while the process runs counts from the next open.
+
+def _productive_refusal(db_path: Path) -> Optional[str]:
+    """Why this code may not open ``db_path``, or ``None``.
+
+    The verdict is `state_root.admit_state_path`'s; this only keeps the
+    registry's message for callers that already show it. Not cached: a marker
+    placed while the process runs counts from the next open.
     """
-    marker = productive_marker(db_path)
-    if marker is None or is_production_root():
-        return None
-    state = "marker" if marker.valid else f"marker ({marker.detail})"
-    return (
-        f"lies under a productive state root ({state}: {marker.path}) and this "
-        "code is not the active production release"
-    )
+    try:
+        admit_state_path(db_path)
+    except MarkedStateRefused as refusal:
+        marker = refusal.marker
+        if refusal.reason is MarkedStateReason.INVALID_MARKER:
+            return (
+                f"lies under a productive state root (marker ({marker.detail}): "
+                f"{marker.path}); an invalid marker still protects its root"
+            )
+        if refusal.reason is MarkedStateReason.NOT_PRODUCTION:
+            return (
+                f"lies under a productive state root (marker: {marker.path}) "
+                "and this code is not the active production release"
+            )
+        return refusal.detail
+    return None
 
 
 # Valid status values and transitions (canonical uppercase, lowercase forbidden).
@@ -436,8 +453,9 @@ class RegistryStore:
         """Open the registry at ``db_path`` (default: the state root's).
 
         Refuses before any SQLite connection (`RegistryOpenRefused`):
-        a DB under a marked productive state root unless this code is the
-        active production release (`ProductiveRegistryRefused`), and a DB
+        a DB under a marked productive state root that
+        `state_root.admit_state_path` does not admit
+        (`ProductiveRegistryRefused`), and a DB
         that does not exist (`RegistryMissingError`). The ordinary open is a
         no-create open, so no race between check and open can create a file.
 

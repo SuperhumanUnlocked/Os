@@ -24,7 +24,7 @@ _SKIP_PREFIXES = ("EC/device_agents/",)
 ALLOWED: dict[tuple[str, str], int] = {
     ("E3/assessment/ec_handoff.py", "backup source: read-only WAL snapshot (mode=ro/immutable)"): 1,
     ("E3/assessment/ec_handoff.py", "backup target: scratch copy"): 1,
-    ("EC/registry/consistency_scan.py", "live registry counterpart read (unguarded)"): 1,
+    ("EC/registry/consistency_scan.py", "live registry counterpart: existence-checked read-only open (mode=ro)"): 1,
     ("EC/registry/consistency_scan.py", "reconstruction oracle: scratch read"): 1,
     ("EC/registry/store.py", "RegistryStore open, mode=rw unless create=True"): 1,
     ("M2/flow/stores/sqlite_pending_store.py", "pending store per-call connection"): 1,

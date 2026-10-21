@@ -144,12 +144,12 @@ python -m Gepetto.persistence <command> [options]
 
 Exit codes: `0` success, `1` operational failure (and the productive-state refusal below), `2` argparse usage error, `3` resilience-policy fallback engaged (`preflight` live run, `resilience-policy-check`).
 
-**Productive-state guard (`cli.productive_state_refusal`).** One check in `main()` runs after parsing and before any handler. It classifies every store path the command may open (`touched_store_paths`):
+**Productive-state guard (`cli.admission_refusal`).** One check in `main()` runs after parsing and before any handler. The verdict is `state_root.admit_state_path`, the same predicate every framework open applies; the CLI only collects every store path the command may open (`touched_store_paths`):
 - the `--db` spec, or every registered DB when the command is given none (`status`, `stamp`, `preflight`);
 - the registry, when a governance DB is in scope (its semantic gate reads the registry);
 - the `restore --snapshot` file.
 
-If any of those paths lies under a marked productive state root (`productive_marker`) and the executing code is not `is_production_root()` (the active CURRENT), the command prints `<command> | REFUSED | NOT_PRODUCTION_ROOT | <path, marker>` to stderr and exits `1`. No handler runs and no file is touched, not even preflight's release-manifest check.
+If `admit_state_path` refuses any of those paths (invalid marker, executing code not `is_production_root()` i.e. not the active CURRENT, or a marked root that is not this release's configured state root), the command prints `<command> | REFUSED | NOT_PRODUCTION_ROOT | <path> <detail>` to stderr and exits `1`. No handler runs and no file is touched, not even preflight's release-manifest check. An admitted store a handler finds absent ends with `<command> | REFUSED | STORE_MISSING | <path> <detail>`, exit `1`; only `migrate up` provisions one.
 - An invalid or unreadable marker still marks (fail closed).
 - The marker is checked first, so an unmarked dev or test root never reads a release manifest.
 - Nothing is cached.
