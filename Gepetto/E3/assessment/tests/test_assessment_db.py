@@ -1205,3 +1205,46 @@ def test_the_cli_names_every_path_a_command_may_touch(tmp_path):
                                      "--out", "o"])) == [Path("o")]
     assert cli.source_targets(parse(["context-sweep", "--subject", "s", "--bands", "b", "--endpoint", "e",
                                      "--out", "o"])) == [Path("o")]
+
+
+# --- a productive store is provisioned by the operator, never by first use ---------------
+
+def _production_state(tmp_path, monkeypatch):
+    """A marked state root this code -- as the active release of a scratch ProdRoot -- is
+    configured for; the release-origin proof is the stand-in a passed check returns."""
+    from Gepetto.persistence.tests.test_state_root import (
+        active_release,
+        mark_state_root,
+    )
+
+    state = tmp_path / "own-state"
+    (state / "assessment").mkdir(parents=True)
+    mark_state_root(state)
+    prod = tmp_path / "prod"
+    active_release(prod)
+    monkeypatch.setattr(state_root, "_code_root", lambda: prod / "current")
+    monkeypatch.setattr(state_root, "resolve_state_root", lambda **_: state)
+    monkeypatch.setattr(db, "require_release_source", lambda _targets: SimpleNamespace(
+        root=prod / "current", tag="v-test", commit="c" * 40))
+    return state
+
+
+@pytest.mark.parametrize("command", [["migrate"], ["ledger", "--run", "method-v2-0001"]])
+def test_a_missing_productive_store_is_refused_with_the_provisioning_hint(
+        tmp_path, monkeypatch, capsys, command):
+    state = _production_state(tmp_path, monkeypatch)
+    before = _tree(state)
+    store = state / "assessment" / "assessment.db"
+    assert cli.main(["--db", str(store), *command]) == cli.EXIT_REFUSED
+    err = capsys.readouterr().err
+    assert f"{command[0]} | REFUSED | STORE_MISSING | {store} " in err
+    assert "persistence migrate up --db assessment" in err
+    assert "Traceback" not in err
+    assert _tree(state) == before
+
+
+def test_a_dev_store_is_still_created_on_first_use(tmp_path):
+    store = tmp_path / "dev" / "assessment.db"
+    store.parent.mkdir()
+    assert cli.main(["--db", str(store), "migrate"]) == cli.EXIT_OK
+    assert db.status(store).ok

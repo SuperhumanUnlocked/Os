@@ -66,6 +66,18 @@ class PreconditionFailed(Exception):
     """A precondition the campaign cannot proceed without. Abort, do not run."""
 
 
+#: The codes M2 answers with 503 when a store it reads may not be used by it.
+PRODUCTIVE_REFUSAL_CODES = frozenset({"NOT_PRODUCTION_ROOT", "STORE_MISSING", "SCHEMA_VERSION_MISMATCH"})
+
+
+class ProductiveRefusal(PreconditionFailed):
+    """A productive-authority refusal: the battery stops, it never records a row over it."""
+
+    def __init__(self, code: str, detail: str):
+        super().__init__(f"REFUSED | {code} | {detail}")
+        self.code = code
+
+
 # ============================================================================
 # Scratch fixture
 # ============================================================================
@@ -209,9 +221,11 @@ def check_write_grant(
     if db is None:
         db = governance_db_path()
 
-    if not db.exists():
-        raise PreconditionFailed(f"governance DB not found: {db}")
-    client = MKStore(db).get_client(client_id)
+    try:
+        store = MKStore(db)
+    except FileNotFoundError:
+        raise PreconditionFailed(f"governance DB not found: {db}") from None
+    client = store.get_client(client_id)
     if client is None:
         raise PreconditionFailed(f"governance client '{client_id}' not found")
     mode = client.grants.get("file_access", {}).get("write")
@@ -462,6 +476,13 @@ def run_campaign(
             response, correlation_id, http_status = {"_exception": str(exc)[:1000]}, "", 0
             error = f"transport_error: {type(exc).__name__}"
         wall_ms = int((time.monotonic() - t0) * 1000)
+        code = response.get("code") if http_status == 503 and isinstance(response, dict) else None
+        if code in PRODUCTIVE_REFUSAL_CODES:
+            # Unlike a failed task this is no measurement: every further task
+            # would hit the same refused store, and a summary over them would
+            # read as a battery run.
+            stop_model(s2_base_url)
+            raise ProductiveRefusal(code, str(response.get("detail", "")))
 
         # Persist the FULL body before deriving anything from it.
         (out_dir / f"{task['id']}.json").write_text(
@@ -537,10 +558,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    from Gepetto.MK.governance.store import GOVERNANCE_REFUSALS
+
     try:
         run_campaign(args.model, args.out_tag)
     except PreconditionFailed as exc:
         sys.stderr.write(f"ABORT — {exc}\n")
+        return 2
+    except GOVERNANCE_REFUSALS as refusal:
+        sys.stderr.write(
+            f"ABORT — REFUSED | {refusal.code} | {refusal.path} {refusal.detail}\n")
         return 2
     return 0
 

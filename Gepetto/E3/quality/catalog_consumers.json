@@ -330,6 +330,7 @@
     "Gepetto/E3/assessment/ledger.py",
     "Gepetto/E3/assessment/method_v2_publish.py",
     "Gepetto/E3/assessment/method_v2_summary.py",
+    "Gepetto/E3/assessment/opbind.py",
     "Gepetto/E3/assessment/retention.py"
    ],
    "providers": [],
@@ -2923,7 +2924,8 @@
    ],
    "providers": [],
    "tests": [
-    "Gepetto/E3/comms_harness/tests/test_comms_harness.py"
+    "Gepetto/E3/comms_harness/tests/test_comms_harness.py",
+    "Gepetto/E3/comms_harness/tests/test_run_battery.py"
    ]
   },
   "Gepetto/E3/comms_harness/diff.py": {
@@ -10470,6 +10472,8 @@
    ],
    "tests": [
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
+    "Gepetto/E3/assessment/tests/test_opbind.py",
+    "Gepetto/E3/comms_harness/tests/test_run_battery.py",
     "Gepetto/E3/devtools/tests/test_release_activate.py",
     "Gepetto/E3/devtools/tests/test_release_materialize.py",
     "Gepetto/EC/bootstrap/tests/test_campaign_reconcile.py",
@@ -10532,6 +10536,7 @@
   },
   "Gepetto/persistence/__main__.py": {
    "production": [
+    "Gepetto/E3/assessment/assessment_db.py",
     "Gepetto/EC/bootstrap/campaign.py",
     "Gepetto/EC/bootstrap/observations.py",
     "Gepetto/EC/bootstrap/probes.py",
@@ -10878,6 +10883,7 @@
   },
   "Gepetto/persistence/state_root.py": {
    "production": [
+    "Gepetto/E3/assessment/assessment_db.py",
     "Gepetto/EC/device_agents/deploy/binding.py",
     "Gepetto/EC/device_agents/deploy/build.py",
     "Gepetto/EC/device_agents/deploy/single_flight.py",
@@ -10899,6 +10905,7 @@
    ],
    "tests": [
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
+    "Gepetto/E3/comms_harness/tests/test_run_battery.py",
     "Gepetto/E3/devtools/tests/test_release_activate.py",
     "Gepetto/E3/devtools/tests/test_release_materialize.py",
     "Gepetto/EC/device_agents/tests/test_binding.py",
@@ -10928,6 +10935,9 @@
    "production": [],
    "providers": [],
    "tests": [
+    "Gepetto/E3/assessment/tests/test_assessment_db.py",
+    "Gepetto/E3/assessment/tests/test_opbind.py",
+    "Gepetto/E3/comms_harness/tests/test_run_battery.py",
     "Gepetto/EC/file_service/tests/test_persistence_bootstrap.py",
     "Gepetto/M2/identity/tests/test_session_request_store.py",
     "Gepetto/M2/tests/test_bl063_ap5_caller_gate.py",
@@ -11050,6 +11060,9 @@
    "production": [],
    "providers": [],
    "tests": [
+    "Gepetto/E3/assessment/tests/test_assessment_db.py",
+    "Gepetto/E3/assessment/tests/test_opbind.py",
+    "Gepetto/E3/comms_harness/tests/test_run_battery.py",
     "Gepetto/EC/file_service/tests/test_persistence_bootstrap.py",
     "Gepetto/M2/identity/tests/test_session_request_store.py",
     "Gepetto/M2/tests/test_bl063_ap5_caller_gate.py",
@@ -11195,7 +11208,8 @@
      "Gepetto/E3/assessment/tests/test_scoring.py",
      "Gepetto/E3/assessment/tests/test_stage_selection.py",
      "Gepetto/E3/assessment/tests/test_subject_probe.py",
-     "Gepetto/E3/assessment/tests/test_tool_use.py"
+     "Gepetto/E3/assessment/tests/test_tool_use.py",
+     "Gepetto/persistence/tests/test_state_root.py"
     ],
     "pyyaml": [
      "Gepetto/E3/assessment/instruments/judge/rubric.py",
@@ -11604,7 +11618,9 @@
     "Gepetto/persistence/snapshot.py",
     "Gepetto/persistence/snapshot_producer.py",
     "Gepetto/persistence/startup_integrity.py",
-    "Gepetto/persistence/state_root.py"
+    "Gepetto/persistence/state_root.py",
+    "Gepetto/persistence/tests/__init__.py",
+    "Gepetto/persistence/tests/test_state_root.py"
    ],
    "plugins": [
     "anyio",

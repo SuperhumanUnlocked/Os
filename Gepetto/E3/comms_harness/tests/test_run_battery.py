@@ -347,8 +347,24 @@ class TestSummaryExtraction:
         assert "45s" in row["worker_error"]
 
 
+def _marked_governance(tmp_path, monkeypatch):
+    """A current governance DB on a marked root, as both harness modules read it."""
+    from Gepetto.E3.comms_harness import capture
+    from Gepetto.MK.governance.testing import make_test_governance_db
+    from Gepetto.persistence.tests.test_state_root import mark_state_root
+
+    (tmp_path / "prod-state" / "governance").mkdir(parents=True)
+    gov = make_test_governance_db(tmp_path / "prod-state" / "governance")
+    mark_state_root(tmp_path / "prod-state")
+    monkeypatch.setattr(capture, "governance_db_path", lambda: gov)
+    monkeypatch.setattr(rb, "governance_db_path", lambda: gov)
+    return gov
+
+
 class TestWriteGrantPrecondition:
-    """``check_write_grant``: B8/B9/B10 need file_access.write == auto."""
+    """``check_write_grant``: B8/B9/B10 need file_access.write == auto. A
+    productive-authority refusal of the governance or result store is a hard
+    precondition failure that stops the battery; an ordinary failed task is not."""
 
     @pytest.fixture
     def db(self, tmp_path):
@@ -380,3 +396,61 @@ class TestWriteGrantPrecondition:
             rb.check_write_grant("internal_9", db=db)
         with pytest.raises(rb.PreconditionFailed, match="governance DB not found"):
             rb.check_write_grant("internal_2", db=tmp_path / "absent.db")
+
+    def test_the_governance_root_read_raises_instead_of_falling_back(self, tmp_path, monkeypatch):
+        from Gepetto.E3.comms_harness import capture
+        from Gepetto.persistence.state_root import MarkedStateRefused
+
+        _marked_governance(tmp_path, monkeypatch)
+        with pytest.raises(MarkedStateRefused):
+            capture.governance_workspace_root("internal_2")
+        with pytest.raises(MarkedStateRefused):
+            capture.resolve_workspace_root("internal_2")
+
+    def test_an_absent_dev_governance_still_falls_back(self, tmp_path, monkeypatch):
+        from Gepetto.E3.comms_harness import capture
+
+        monkeypatch.setattr(capture, "governance_db_path", lambda: tmp_path / "governance.db")
+        assert capture.resolve_workspace_root("internal_2")[1] == "repo_root_fallback"
+
+    def test_the_capture_cli_prints_one_typed_line(self, tmp_path, monkeypatch, capsys):
+        from Gepetto.E3.comms_harness import capture
+
+        gov = _marked_governance(tmp_path, monkeypatch)
+        assert capture.main([]) == 1
+        assert capsys.readouterr().err.startswith(f"capture | REFUSED | NOT_PRODUCTION_ROOT | {gov} ")
+
+    def test_the_battery_aborts_on_a_refused_governance_store(self, tmp_path, monkeypatch, capsys):
+        _marked_governance(tmp_path, monkeypatch)
+        monkeypatch.setattr(rb, "check_s2_reachable", lambda *_a: None)
+        assert rb.main(["--model", "vllm-x"]) == 2
+        assert "ABORT — REFUSED | NOT_PRODUCTION_ROOT | " in capsys.readouterr().err
+
+    def _campaign(self, tmp_path, monkeypatch, answers):
+        stopped = []
+        monkeypatch.setattr(rb, "CAMPAIGN_ROOT", tmp_path / "campaigns")
+        monkeypatch.setattr(rb, "check_s2_reachable", lambda *_a: None)
+        monkeypatch.setattr(rb, "check_write_grant", lambda *_a, **_k: None)
+        monkeypatch.setattr(rb, "governance_workspace_root", lambda _c: str(rb.REPO_ROOT.parent))
+        monkeypatch.setattr(rb, "check_root_coverage", lambda _r: None)
+        monkeypatch.setattr(rb, "resolve_profile", lambda *_a: {"runtime": "vllm", "model_name": "m"})
+        monkeypatch.setattr(rb, "load_model", lambda *_a: {"active_profile_id": "vllm-x"})
+        monkeypatch.setattr(rb, "rebuild_scratch", lambda *_a: None)
+        monkeypatch.setattr(rb, "stop_model", lambda *_a: stopped.append(True))
+        replies = iter(answers)
+        monkeypatch.setattr(rb, "execute_task", lambda *_a, **_k: next(replies))
+        return stopped
+
+    def test_a_productive_503_from_m2_fails_the_battery_with_its_code(self, tmp_path, monkeypatch):
+        refused = ({"code": "STORE_MISSING", "detail": "x/access.db absent"}, "c", 503)
+        stopped = self._campaign(tmp_path, monkeypatch, [refused] * 12)
+        with pytest.raises(rb.ProductiveRefusal) as exc:
+            rb.run_campaign("vllm-x", "baseline")
+        assert exc.value.code == "STORE_MISSING" and stopped
+        assert not list((tmp_path / "campaigns").rglob("summary.json"))
+
+    def test_an_ordinary_failed_task_does_not_stop_the_battery(self, tmp_path, monkeypatch):
+        failed = ({"error": "registry_unavailable"}, "c", 503)
+        self._campaign(tmp_path, monkeypatch, [failed] * 12)
+        out = rb.run_campaign("vllm-x", "baseline")
+        assert (out / "summary.json").exists()

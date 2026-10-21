@@ -48,6 +48,12 @@ from Gepetto.persistence import applied_schema_version, connect_read, connect_wr
 from Gepetto.persistence.bootstrap import BootstrapState, check
 from Gepetto.persistence.runner import MigrationError, MigrationRunner
 from Gepetto.persistence.snapshot import SnapshotError, snapshot_database
+from Gepetto.persistence.state_root import (
+    STORE_MISSING,
+    MarkedStateError,
+    MarkedStoreMissing,
+    admit_state_path,
+)
 
 from .contracts import AssessmentSubject, ContractError, canonical_json
 from .provenance_snapshot import CALIBRATION_OVERRIDE, InstrumentSnapshot, run_markers  # noqa: F401 (re-export)
@@ -511,6 +517,31 @@ def status(db_path: str | Path) -> StoreStatus:
                        "" if result.state is BootstrapState.OK else result.reason)
 
 
+#: Every productive-authority refusal a store open or an output path raises
+#: (``NOT_PRODUCTION_ROOT``, ``STORE_MISSING``); each carries ``.code``,
+#: ``.path`` and ``.detail``.
+PRODUCTIVE_REFUSALS = (MarkedStateError,)
+
+#: The one creation path for a productive assessment store: the operator's.
+PROVISION_HINT = "provision it with `python -m Gepetto.persistence migrate up --db assessment`"
+
+
+def admit_paths(paths) -> None:
+    """Raise ``MarkedStateRefused`` for the first path this code may not write.
+
+    Nothing is opened or created; unmarked paths pass unchanged.
+    """
+    for path in paths:
+        if path is not None:
+            admit_state_path(path)
+
+
+def refusal_line(command: str, refusal: MarkedStateError) -> str:
+    """``<command> | REFUSED | <code> | <path> <hint>`` for a productive refusal."""
+    hint = PROVISION_HINT if refusal.code == STORE_MISSING else refusal.detail
+    return f"{command} | REFUSED | {refusal.code} | {refusal.path} {hint}"
+
+
 def migrate(db_path: str | Path) -> list[int]:
     """Create or advance the schema. An existing DB is snapshotted first."""
     path = _require_path(db_path)
@@ -545,6 +576,12 @@ def snapshot(db_path: str | Path, *, dest_dir: str | Path | None = None) -> Path
 
 def _require_ok(path: Path) -> StoreStatus:
     current = status(path)
+    if current.state is StoreState.DB_MISSING:
+        marker = admit_state_path(path)
+        if marker is not None:
+            # "run `migrate`" would be wrong advice here: an ordinary open never
+            # creates a productive store, the operator provisions it.
+            raise MarkedStoreMissing(path, marker, PROVISION_HINT)
     if not current.ok:
         raise AssessmentStoreError(
             f"assessment store {path} is not usable: {current.state.value}"
