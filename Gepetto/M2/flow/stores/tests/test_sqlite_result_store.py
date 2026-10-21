@@ -166,3 +166,18 @@ def test_utc_iso8601_round_trip(tmp_path):
     row = store.get("internal_2", "corr-1", now_utc=T0)
     assert row.created_at == "2026-01-01T00:00:00+00:00"
     assert row.expires_at == "2026-01-01T01:00:00+00:00"
+
+
+def test_a_newer_schema_refuses_the_autocommit_write(tmp_path):
+    """A store migrated by newer code is never written, not even by a
+    single-statement autocommit upsert."""
+    import pytest
+
+    from Gepetto.M2.identity.stores._sqlite_conn import AccessSchemaMismatch, _expected
+
+    store = _make_store(tmp_path)
+    with sqlite3.connect(store.db_file) as conn:
+        conn.execute("INSERT INTO _schema_version VALUES (?, 'x', 'newer code')", (_expected() + 1,))
+    with pytest.raises(AccessSchemaMismatch):
+        store.upsert_pending("internal_2", "corr-new", "worker", now_utc=T0)
+    assert _count(store) == 0

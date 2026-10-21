@@ -35,6 +35,7 @@ from Gepetto.persistence.db_registry import (
     db_file_name,
     make_auto_snapshot_hook,
 )
+from Gepetto.persistence.state_root import MarkedStoreMissing, admit_state_path
 
 from .file_action_executor import SPECIAL_ACTIONS, build_file_access_registry
 from .file_ops import FileOperations
@@ -88,6 +89,26 @@ class WorkspaceRootValidationError(ValueError):
         self.message = message
 
 
+def _admit_startup_paths(db_file: Path, mk_db_path: Path, payload_dir: Path) -> None:
+    """Raise unless every state path may be opened, before anything is written.
+
+    ``MarkedStateRefused`` for a path ``state_root.admit_state_path`` refuses;
+    ``MarkedStoreMissing`` for an admitted productive access.db that does not
+    exist -- it is provisioned by the operator, never created at start.
+    """
+    marker = None
+    for path in (db_file, mk_db_path, payload_dir):
+        admitted = admit_state_path(path)
+        if path == db_file:
+            marker = admitted
+    if marker is not None and not os.path.lexists(db_file):
+        raise MarkedStoreMissing(
+            db_file, marker,
+            "productive access store does not exist and is never created at "
+            "start; provision it with `python -m Gepetto.persistence migrate up --db access`",
+        )
+
+
 class AccessService:
 
     def __init__(
@@ -139,9 +160,13 @@ class AccessService:
             self.data_dir = Path(data_dir)
         else:
             self.data_dir = DEFAULT_DB_REGISTRY["access"].db_path.parent
+        db_file = self.data_dir / db_file_name("access")
+        # Every injected state path is admitted before the first mkdir,
+        # cleanup or row deletion: the paths are injected independently, so
+        # one admitted path proves nothing about the others.
+        _admit_startup_paths(db_file, self.mk_db_path, access_payload_dir(self.data_dir))
         self.data_dir.mkdir(parents=True, exist_ok=True)
 
-        db_file = self.data_dir / db_file_name("access")
         self.session_store = SQLiteSessionStore(db_file)
         self.session_request_store = SQLiteSessionRequestStore(db_file)
         # Session TTL owner: M2/identity/session_manager.py

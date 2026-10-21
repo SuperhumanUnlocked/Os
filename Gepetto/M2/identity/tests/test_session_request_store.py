@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
@@ -11,6 +12,16 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from stores.sqlite_session_request_store import SQLiteSessionRequestStore
 
 from Gepetto.EC.file_service.test_support import apply_access_migrations
+from Gepetto.M2.identity.stores import _sqlite_conn
+from Gepetto.M2.identity.stores.sqlite_session_store import SQLiteSessionStore
+from Gepetto.persistence import state_root
+from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY
+from Gepetto.persistence.runner import MigrationRunner
+from Gepetto.persistence.tests.test_state_root import (
+    active_release,
+    junction,
+    mark_state_root,
+)
 
 
 @pytest.fixture
@@ -235,3 +246,135 @@ def test_get_returns_specific_request(store):
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+# --- the shared access.db connection: admission, no-create, schema ------------------
+
+
+
+def _entries(root):
+    return sorted((p.relative_to(root).as_posix(), p.read_bytes() if p.is_file() else None)
+                  for p in root.rglob("*"))
+
+
+def _production(tmp_path, monkeypatch, state):
+    """This code as the active release of a scratch ProdRoot, configured for ``state``."""
+    prod = tmp_path / "prod"
+    active_release(prod)
+    monkeypatch.setattr(state_root, "_code_root", lambda: prod / "current")
+    monkeypatch.setattr(state_root, "resolve_state_root", lambda **_: state)
+    assert state_root.is_production_root()
+
+
+def _set_version(db, version):
+    with sqlite3.connect(db) as conn:
+        conn.execute("DELETE FROM _schema_version WHERE version > ?", (version,))
+        conn.execute("INSERT OR IGNORE INTO _schema_version VALUES (?, 'x', 'test')", (version,))
+
+
+def _expected():
+    return _sqlite_conn._expected()
+
+
+class TestAccessConnection:
+
+    def test_an_unmarked_absent_db_is_still_created(self, tmp_path):
+        db = tmp_path / "access.db"
+        with pytest.raises(_sqlite_conn.AccessSchemaMismatch) as exc:
+            with _sqlite_conn.connect(db):
+                pass
+        assert db.exists() and exc.value.applied is None
+
+    def test_dev_code_is_refused_a_marked_store_before_any_open(self, tmp_path, monkeypatch):
+        db = tmp_path / "prod-state" / "access" / "access.db"
+        db.parent.mkdir(parents=True)
+        apply_access_migrations(db)
+        mark_state_root(tmp_path / "prod-state")
+        before = _entries(tmp_path / "prod-state")
+
+        def tripwire(*_args, **_kwargs):
+            raise AssertionError("sqlite3.connect reached past admission")
+
+        monkeypatch.setattr(_sqlite_conn.sqlite3, "connect", tripwire)
+        with pytest.raises(state_root.MarkedStateRefused) as exc:
+            with _sqlite_conn.connect(db):
+                pass
+        assert exc.value.code == "NOT_PRODUCTION_ROOT"
+        assert _entries(tmp_path / "prod-state") == before
+
+    def test_a_junction_alias_of_a_marked_root_is_refused(self, tmp_path):
+        state = tmp_path / "prod-state"
+        db = state / "access" / "access.db"
+        db.parent.mkdir(parents=True)
+        apply_access_migrations(db)
+        mark_state_root(state)
+        junction(tmp_path / "alias", state)
+        with pytest.raises(state_root.MarkedStateRefused):
+            with _sqlite_conn.connect(tmp_path / "alias" / "access" / "access.db"):
+                pass
+
+    def test_an_absent_productive_store_is_store_missing_and_never_created(self, tmp_path, monkeypatch):
+        state = tmp_path / "prod-state"
+        (state / "access").mkdir(parents=True)
+        mark_state_root(state)
+        _production(tmp_path, monkeypatch, state)
+        before = _entries(state)
+        with pytest.raises(state_root.MarkedStoreMissing) as exc:
+            with _sqlite_conn.connect(state / "access" / "access.db"):
+                pass
+        assert exc.value.code == "STORE_MISSING"
+        assert "migrate up --db access" in exc.value.detail
+        assert _entries(state) == before
+
+    def test_production_code_reads_and_writes_its_own_store(self, tmp_path, monkeypatch):
+        state = tmp_path / "prod-state"
+        db = state / "access" / "access.db"
+        db.parent.mkdir(parents=True)
+        apply_access_migrations(db)
+        mark_state_root(state)
+        _production(tmp_path, monkeypatch, state)
+        store = SQLiteSessionRequestStore(db)
+        store.upsert(client_id="c", source_ip="127.0.0.1", scopes=["read"], reason="r")
+        assert store.get("c") is not None
+
+    @pytest.mark.parametrize("offset", [-1, 1], ids=["older", "newer"])
+    def test_a_foreign_schema_refuses_reads_and_writes(self, tmp_path, offset):
+        db = tmp_path / "access.db"
+        if offset < 0:
+            MigrationRunner(db, DEFAULT_DB_REGISTRY["access"].migrations_dir).migrate_up(
+                target=_expected() - 1)
+        else:
+            apply_access_migrations(db)
+            _set_version(db, _expected() + 1)
+        before = db.read_bytes()
+        store = SQLiteSessionStore(db)
+        with pytest.raises(_sqlite_conn.AccessSchemaMismatch) as exc:
+            store.list_active()
+        assert exc.value.code == "SCHEMA_VERSION_MISMATCH"
+        assert exc.value.applied == _expected() + offset
+        with pytest.raises(_sqlite_conn.AccessSchemaMismatch):
+            store.delete_all_sessions()
+        assert db.read_bytes() == before
+
+    def test_a_write_checks_the_schema_inside_its_immediate_transaction(self, tmp_path, monkeypatch):
+        db = tmp_path / "access.db"
+        apply_access_migrations(db)
+        seen = []
+        real = _sqlite_conn._AccessConnection.require_schema
+
+        def recording(conn):
+            seen.append(conn.in_transaction)
+            return real(conn)
+
+        monkeypatch.setattr(_sqlite_conn._AccessConnection, "require_schema", recording)
+        SQLiteSessionStore(db).delete_all_sessions()
+        assert seen == [False, True]
+
+    def test_an_autocommit_write_runs_in_a_local_transaction(self, tmp_path):
+        db = tmp_path / "access.db"
+        apply_access_migrations(db)
+        with _sqlite_conn.access_connection(db, isolation_level=None) as conn:
+            conn.execute("DELETE FROM sessions")
+            assert conn.in_transaction
+        with _sqlite_conn.access_connection(db, isolation_level=None) as conn:
+            assert not conn.in_transaction

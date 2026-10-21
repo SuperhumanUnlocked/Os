@@ -27,9 +27,8 @@ ALLOWED: dict[tuple[str, str], int] = {
     ("EC/registry/consistency_scan.py", "live registry counterpart: existence-checked read-only open (mode=ro)"): 1,
     ("EC/registry/consistency_scan.py", "reconstruction oracle: scratch read"): 1,
     ("EC/registry/store.py", "RegistryStore open, mode=rw unless create=True"): 1,
-    ("M2/flow/stores/sqlite_pending_store.py", "pending store per-call connection"): 1,
-    ("M2/flow/stores/sqlite_result_store.py", "result store per-call connection"): 1,
-    ("M2/identity/stores/_sqlite_conn.py", "identity stores shared connection"): 1,
+    ("M2/identity/stores/_sqlite_conn.py", "access.db runtime open (identity, pending, result stores): unmarked path"): 1,
+    ("M2/identity/stores/_sqlite_conn.py", "access.db runtime open: admitted marked path, mode=rw"): 1,
     ("M2/service.py", "result-capture readiness probe"): 1,
     ("MK/governance/bl062_ap6_rehearse.py", "rehearsal: temp-copy reads"): 2,
     ("MK/governance/bl062_ap6_rehearse.py", "rehearsal: live DB read-only check"): 1,
@@ -85,9 +84,9 @@ def test_no_classified_opener_is_stale():
     assert not stale, f"classified openers no longer present (remove them): {stale}"
 
 
-def test_the_census_is_seventeen_classified_sites():
-    assert len(ALLOWED) == 17
-    assert sum(ALLOWED.values()) == 18
+def test_the_census_is_sixteen_classified_sites():
+    assert len(ALLOWED) == 16
+    assert sum(ALLOWED.values()) == 17
 
 
 def test_the_scan_sees_both_spellings_and_no_near_miss():
