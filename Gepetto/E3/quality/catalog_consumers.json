@@ -121,8 +121,7 @@
     "Gepetto/E3/assessment/instruments/repository/cases/repository-summary-extension/repository/tests/checks.py",
     "Gepetto/E3/assessment/instruments/repository/cases/repository-validation-refactor/repository/tests/checks.py",
     "Gepetto/E3/assessment/instruments/repository_maintenance/repository/tests/checks.py",
-    "Gepetto/E3/devtools/tests/conftest.py",
-    "Gepetto/E3/devtools/tests/retained_independence.py"
+    "Gepetto/E3/devtools/tests/conftest.py"
    ],
    "tests": [
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
@@ -2977,8 +2976,7 @@
   "Gepetto/E3/devtools/__init__.py": {
    "production": [],
    "providers": [
-    "Gepetto/E3/devtools/tests/conftest.py",
-    "Gepetto/E3/devtools/tests/retained_independence.py"
+    "Gepetto/E3/devtools/tests/conftest.py"
    ],
    "tests": [
     "Gepetto/E3/devtools/tests/test_release_activate.py",
@@ -3015,11 +3013,6 @@
     "Gepetto/E3/devtools/tests/test_release_materialize.py"
    ]
   },
-  "Gepetto/E3/devtools/tests/retained_independence.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
   "Gepetto/E3/devtools/tests/test_dep_surface.py": {
    "production": [],
    "providers": [],
@@ -3031,6 +3024,11 @@
    "tests": []
   },
   "Gepetto/E3/devtools/tests/test_import_boundaries.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/devtools/tests/test_master_guard_hooks.py": {
    "production": [],
    "providers": [],
    "tests": []
@@ -9870,7 +9868,6 @@
     "Gepetto/E3/assessment/instruments/repository/cases/repository-validation-refactor/repository/tests/checks.py",
     "Gepetto/E3/assessment/instruments/repository_maintenance/repository/tests/checks.py",
     "Gepetto/E3/devtools/tests/conftest.py",
-    "Gepetto/E3/devtools/tests/retained_independence.py",
     "Gepetto/EC/bootstrap/tests/support.py",
     "Gepetto/EC/contracts/tests/fixtures/run_tests_executor.py",
     "Gepetto/EC/device_agents/tests/_release_fixture.py",
@@ -11867,6 +11864,7 @@
      "Gepetto/E3/devtools/tests/product_fixtures.py",
      "Gepetto/E3/devtools/tests/release_fixtures.py",
      "Gepetto/E3/devtools/tests/test_eol_policy.py",
+     "Gepetto/E3/devtools/tests/test_master_guard_hooks.py",
      "Gepetto/E3/devtools/tests/test_release_activate.py",
      "Gepetto/E3/devtools/tests/test_release_materialize.py",
      "Gepetto/EC/bootstrap/tests/test_campaign.py",
