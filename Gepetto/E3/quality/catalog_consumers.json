@@ -7301,6 +7301,11 @@
    "providers": [],
    "tests": []
   },
+  "Gepetto/EC/ui/tests/test_ui_external_consumer_ledger.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
   "Gepetto/EC/workerbee/__init__.py": {
    "production": [
     "Gepetto/E3/assessment/inspect_adapter.py",
