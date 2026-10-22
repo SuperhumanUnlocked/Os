@@ -29,7 +29,7 @@ import grimp  # noqa: E402
 # 106 -> 110 at BL-147 AP-3 WO-3-A (PL ruling F-3): EC.registry.manifest_ingest, EC.router.config.loader,
 # M2.service -> config.yaml_strict (BL-152, 9189169b) and M2.flow.operation_router ->
 # EC.contracts.domains.fileops (BL-159, 63d9b30f). The pinned cells are untouched. Since the same WO
-# this check is gate evidence (Gepetto/E3/devtools/tests/test_import_boundaries.py, dev.ownership_ratchet).
+# this check is gate evidence (Gepetto/E3/devtools/tests/test_import_boundaries.py, e3_devtools.repository_hygiene).
 # 110 -> 109 and E3->M2 2 -> 1 at BL-165 AP-4 WO-4-C (PL R2): the retired Worker allowlist reader
 # M2.policy.worker_policy.evaluate_permissions took E3.comms_harness.capture's import of that module
 # with it; the harness measures the maximal declared Worker projection instead (PL R1). No edge added.

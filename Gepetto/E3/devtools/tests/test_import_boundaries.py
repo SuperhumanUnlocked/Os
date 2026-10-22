@@ -2,9 +2,10 @@
 
 `tools/check_import_boundaries.py` was an observation nobody was obliged to run:
 it stood red from 2026-09-15 to 2026-09-23 (99 -> 110 cross-domain edges) and no
-gate noticed. As a member of `dev.ownership_ratchet` it runs wherever that
-Family does -- every GLOBAL plan and every test-module edit -- and a moved pinned
-cell, a new forbidden edge or a risen total fails the gate.
+gate noticed. As the oracle of the product Family `e3_devtools.repository_hygiene`
+it runs in every GLOBAL plan, every E3.DevTools owner sweep and on any edit of the
+checker or this test, and a moved pinned cell, a new forbidden edge or a risen
+total fails the gate.
 """
 
 from __future__ import annotations
