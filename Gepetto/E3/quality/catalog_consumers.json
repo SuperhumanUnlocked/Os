@@ -8180,7 +8180,6 @@
     "Gepetto/M2/tests/test_bl077_ap2_instance_selection.py",
     "Gepetto/M2/tests/test_bl077_ap3_bundle_contract.py",
     "Gepetto/M2/tests/test_bl077_ap4a_max_tokens_cap.py",
-    "Gepetto/M2/tests/test_bl103_ap1_correlation_body.py",
     "Gepetto/M2/tests/test_bl103_ap3_capture_hooks.py",
     "Gepetto/M2/tests/test_bl104_nonblocking_s5.py",
     "Gepetto/M2/tests/test_dtos_ui_profiles.py",
@@ -8234,7 +8233,6 @@
    "providers": [],
    "tests": [
     "Gepetto/M2/tests/test_bl064_execute_contract.py",
-    "Gepetto/M2/tests/test_bl103_ap1_correlation_body.py",
     "Gepetto/M2/tests/test_bl103_ap3_capture_hooks.py",
     "Gepetto/M2/tests/test_bl104_nonblocking_s5.py",
     "Gepetto/M2/tests/test_dtos_ui_profiles.py",
@@ -8248,7 +8246,6 @@
    "providers": [],
    "tests": [
     "Gepetto/M2/tests/test_bl064_execute_contract.py",
-    "Gepetto/M2/tests/test_bl103_ap1_correlation_body.py",
     "Gepetto/M2/tests/test_bl103_ap3_capture_hooks.py",
     "Gepetto/M2/tests/test_bl104_nonblocking_s5.py",
     "Gepetto/M2/tests/test_dtos_ui_profiles.py",
@@ -8263,7 +8260,6 @@
    "providers": [],
    "tests": [
     "Gepetto/M2/tests/test_bl064_execute_contract.py",
-    "Gepetto/M2/tests/test_bl103_ap1_correlation_body.py",
     "Gepetto/M2/tests/test_bl103_ap3_capture_hooks.py",
     "Gepetto/M2/tests/test_bl104_nonblocking_s5.py"
    ]
@@ -8927,7 +8923,6 @@
     "Gepetto/M2/tests/test_bl063_lock_contracts.py",
     "Gepetto/M2/tests/test_bl077_ap2_instance_selection.py",
     "Gepetto/M2/tests/test_bl077_ap4a_max_tokens_cap.py",
-    "Gepetto/M2/tests/test_bl103_ap1_correlation_body.py",
     "Gepetto/M2/tests/test_bl103_ap3_capture_hooks.py",
     "Gepetto/M2/tests/test_bl104_nonblocking_s5.py",
     "Gepetto/M2/tests/test_dynamic_endpoint.py",
@@ -8990,11 +8985,6 @@
    "tests": []
   },
   "Gepetto/M2/tests/test_bl077_ap4a_max_tokens_cap.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/M2/tests/test_bl103_ap1_correlation_body.py": {
    "production": [],
    "providers": [],
    "tests": []
@@ -10198,7 +10188,6 @@
     "Gepetto/M2/tests/test_bl077_ap2_instance_selection.py",
     "Gepetto/M2/tests/test_bl077_ap3_bundle_contract.py",
     "Gepetto/M2/tests/test_bl077_ap4a_max_tokens_cap.py",
-    "Gepetto/M2/tests/test_bl103_ap1_correlation_body.py",
     "Gepetto/M2/tests/test_bl103_ap3_capture_hooks.py",
     "Gepetto/M2/tests/test_bl104_nonblocking_s5.py",
     "Gepetto/M2/tests/test_dtos_ui_profiles.py",
@@ -11777,7 +11766,6 @@
      "Gepetto/M2/tests/test_bl063_lock_contracts.py",
      "Gepetto/M2/tests/test_bl077_ap2_instance_selection.py",
      "Gepetto/M2/tests/test_bl077_ap4a_max_tokens_cap.py",
-     "Gepetto/M2/tests/test_bl103_ap1_correlation_body.py",
      "Gepetto/M2/tests/test_bl103_ap3_capture_hooks.py",
      "Gepetto/M2/tests/test_execution_router.py",
      "Gepetto/M2/tests/test_m2_execution_integration.py",
@@ -12095,6 +12083,7 @@
      "Gepetto/M2/tests/test_bl063_ap4_downstream_contract.py",
      "Gepetto/M2/tests/test_bl063_ap5_caller_gate.py",
      "Gepetto/M2/tests/test_bl063_lock_contracts.py",
+     "Gepetto/M2/tests/test_bl064_execute_contract.py",
      "Gepetto/M2/tests/test_bl077_ap2_instance_selection.py",
      "Gepetto/M2/tests/test_bl077_ap3_bundle_contract.py",
      "Gepetto/M2/tests/test_bl077_ap4a_max_tokens_cap.py",
@@ -12103,6 +12092,7 @@
      "Gepetto/M2/tests/test_dynamic_endpoint.py",
      "Gepetto/M2/tests/test_execution_router.py",
      "Gepetto/M2/tests/test_m2_execution_integration.py",
+     "Gepetto/M2/tests/test_messages_passthrough.py",
      "Gepetto/M2/tests/test_profiles_api.py",
      "Gepetto/M2/tests/test_service_config.py",
      "Gepetto/M2/tests/test_worker_discovery.py",

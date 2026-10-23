@@ -48,6 +48,7 @@ async def test_bl063_lock_antiidor_byte_identity_absent_vs_foreign(capture):
 
     assert absent.status == "unknown" and absent.result is None
     assert foreign.status == "unknown" and foreign.result is None
+    assert absent.created_at is None                     # no row -> no created_at
     assert _wire_bytes(absent) == _wire_bytes(foreign)   # byte-identity, not dict-equality
 
 

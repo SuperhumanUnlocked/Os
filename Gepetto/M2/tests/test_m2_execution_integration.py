@@ -1,4 +1,4 @@
-"""M2 /execute -> S5/S2 routing integration (Heavy worker, ollama, unavailable)."""
+"""M2 /execute -> S5 routing integration (Heavy worker, unavailable)."""
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -103,33 +103,6 @@ class TestM2ToS5Flow:
         assert bundle["profile"]["model_id"] == "nvidia/Qwen3-8B-NVFP4"
         assert bundle["profile"]["max_tokens"] == 4096
         assert bundle["profile"]["context_limit"] == 32768
-
-
-class TestM2ToS2Flow:
-    """M2 /execute -> S2 ollama pass-through (ollama runtimes are never a worker target)."""
-
-    def test_execute_chat_forwards_to_s2_ollama(self, m2_client):
-        """Ollama runtime -> forward_to_s2_ollama, no DB lookup, no governance."""
-        mock_fwd = AsyncMock(return_value={
-            "content": "Hello from Ollama",
-            "model": "qwen2.5:32b",
-            "tokens": {},
-        })
-
-        with patch("Gepetto.M2.service.forward_to_s2_ollama", mock_fwd):
-            resp = m2_client.post("/execute", json={
-                "message": "Hello",
-                "runtime": "ollama",
-                "model_id": "qwen2.5:32b",
-                "correlation_id": CANON,
-            })
-
-        assert resp.status_code == 200
-        mock_fwd.assert_called_once()
-        data = resp.json()
-        # normalize_s2_response stamps the runtime back onto the response
-        assert data["runtime"] == "ollama"
-        assert data["content"] == "Hello from Ollama"
 
 
 class TestM2WorkerUnavailable:

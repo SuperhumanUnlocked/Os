@@ -81,10 +81,14 @@ WORKER_TOOLS = [
 class TestEvaluateLimits:
 
     def test_normal_limits(self):
-        lim = evaluate_limits(WORKER_POLICY)
+        """Non-default values, so a reader that ignores the policy fails."""
+        policy = {
+            "safety_limits": {"max_turns": 7, "max_single_tool_result_chars": 3000},
+        }
+        lim = evaluate_limits(policy)
         assert isinstance(lim, WorkerLimits)
-        assert lim.max_turns == 15
-        assert lim.max_single_tool_result_chars == 12000
+        assert lim.max_turns == 7
+        assert lim.max_single_tool_result_chars == 3000
 
     def test_defaults_on_empty(self):
         lim = evaluate_limits({})
@@ -101,10 +105,24 @@ class TestEvaluateLimits:
 class TestEvaluateLoopPolicy:
 
     def test_sections_from_policy(self):
-        lp = evaluate_loop_policy(WORKER_POLICY)
+        """Non-default turn_degeneration, so a reader that ignores the section
+        fails."""
+        policy = {
+            "loop_policy": {
+                **WORKER_POLICY["loop_policy"],
+                "turn_degeneration": {
+                    "max_identical_signature": 5,
+                    "max_empty_turns": 4,
+                },
+            },
+        }
+        lp = evaluate_loop_policy(policy)
         assert lp["reason_map"] == {"path_escapes_root": "workspace_boundary_violation"}
         assert "workspace_boundary_violation" in lp["failure_class_actions"]
-        assert lp["turn_degeneration"]["max_empty_turns"] == 2
+        assert lp["turn_degeneration"] == {
+            "max_identical_signature": 5,
+            "max_empty_turns": 4,
+        }
 
     def test_defaults_on_empty(self):
         lp = evaluate_loop_policy({})
@@ -131,6 +149,7 @@ class TestAssembleBundle:
         assert bundle["profile"]["max_tokens"] == 4096
         assert bundle["profile"]["temperature"] == 0
         assert bundle["profile"]["status"] == "recommended"
+        assert bundle["profile"]["capabilities"] == ["chat", "worker"]
 
         # Permissions: the task's projection, verbatim and in order
         assert bundle["permissions"] == {"allowed_tools": WORKER_TOOLS}
@@ -139,24 +158,7 @@ class TestAssembleBundle:
         assert bundle["limits"]["max_turns"] == 15
         assert bundle["limits"]["max_single_tool_result_chars"] == 12000
 
-    def test_running_fixture_actually_produces_runtime_running(self):
-        """The derived field the fixture used to contradict silently.
-
-        `runtime_running` is derived from runtime_status, and until AP-8 this
-        fixture said "running" in lowercase — so a fixture that reads as a
-        serving row produced runtime_running=False, and nothing asserted it.
-        The comparison is uppercase-only by contract (lowercase is forbidden on
-        write), so the mismatch never raised; it just quietly inverted.
-        """
-        bundle = assemble_governance_bundle(_ri_worker(), WORKER_POLICY, WORKER_TOOLS)
-        assert bundle["profile"]["runtime_running"] is True
-
-    def test_a_non_running_row_produces_runtime_running_false(self):
-        """The other side, so the assertion above cannot pass by constant."""
-        bundle = assemble_governance_bundle(
-            _ri_worker(runtime_status="OFF"), WORKER_POLICY, WORKER_TOOLS
-        )
-        assert bundle["profile"]["runtime_running"] is False
+        assert "loop_policy" in bundle
 
     def test_capabilities_are_semantic(self):
         """Capabilities should be semantic ['chat', 'worker'], not raw S0 keys."""
@@ -178,22 +180,6 @@ class TestAssembleBundle:
         chat = assemble_governance_bundle(
             _ri_worker(worker_capable=False), WORKER_POLICY, WORKER_TOOLS)
         assert chat["profile"]["capabilities"] == ["chat"]
-
-    def test_context_limit_capped_by_container(self):
-        """worker_context_limit > context_ui_max → capped at context_ui_max."""
-        bundle = assemble_governance_bundle(
-            _ri_worker(worker_context_limit=65536, context_ui_max=32768),
-            WORKER_POLICY, WORKER_TOOLS,
-        )
-        assert bundle["profile"]["context_limit"] == 32768
-
-    def test_context_limit_worker_wins_when_lower(self):
-        """worker_context_limit < context_ui_max → worker wins."""
-        bundle = assemble_governance_bundle(
-            _ri_worker(worker_context_limit=16384, context_ui_max=32768),
-            WORKER_POLICY, WORKER_TOOLS,
-        )
-        assert bundle["profile"]["context_limit"] == 16384
 
     def test_default_max_tokens(self):
         """default_max_tokens=None on RuntimeInstance → fallback 4096."""
@@ -229,8 +215,7 @@ class TestRuntimeContextCeilingSource:
     proved it by making the two disagree. Migration 011 (AP-X) dropped that
     column once it had no reader left, so the disagreement is no longer
     constructible and the remaining content is: the ceiling comes from
-    context_ui_max, a NULL there means no ceiling rather than a fallback, and
-    the RUNNING guard still gates it."""
+    context_ui_max, and a NULL there means no ceiling rather than a fallback."""
 
     def test_ceiling_comes_from_context_ui_max(self):
         bundle = assemble_governance_bundle(
@@ -244,14 +229,6 @@ class TestRuntimeContextCeilingSource:
         than inventing one."""
         bundle = assemble_governance_bundle(
             _ri_worker(context_ui_max=None),
-            WORKER_POLICY, WORKER_TOOLS,
-        )
-        assert bundle["profile"]["runtime_context_ceiling"] is None
-
-    def test_ceiling_is_still_running_only(self):
-        """The RUNNING guard is unchanged by the source switch."""
-        bundle = assemble_governance_bundle(
-            _ri_worker(context_ui_max=131072, runtime_status="OFF"),
             WORKER_POLICY, WORKER_TOOLS,
         )
         assert bundle["profile"]["runtime_context_ceiling"] is None

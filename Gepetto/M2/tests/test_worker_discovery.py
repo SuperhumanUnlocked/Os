@@ -1,4 +1,8 @@
-"""GET /api/worker/models: filter worker_capable=True AND runtime != 'ollama'; worker_ready = S5 reachability."""
+"""GET /api/worker/models: filter worker_capable=True AND runtime != 'ollama'; worker_ready = S5 reachability.
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the
+gates declare it (then they run at integration only).
+"""
 
 from unittest.mock import MagicMock, patch
 
@@ -7,6 +11,8 @@ from fastapi.testclient import TestClient
 
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.M2.service import app
+
+pytestmark = pytest.mark.tier_b
 
 TS = "2026-03-22T12:00:00+00:00"
 
@@ -50,9 +56,10 @@ WORKER_INSTANCES = [
     # Non-worker (chat-only) — must be filtered out
     _ri("trt-llama70b", "nvidia/Llama-3.3-70B-NVFP4",
         runtime="tensorrt", worker_capable=False, worker_status=None),
-    # Ollama — must be filtered out (never a worker target)
+    # Ollama — must be filtered out (never a worker target), even when flagged
+    # worker_capable, so only the runtime filter can exclude it.
     _ri("ollama-qwen25", "qwen2.5:32b",
-        runtime="ollama", worker_capable=False, worker_status=None),
+        runtime="ollama", worker_capable=True, worker_status=None),
 ]
 
 
@@ -102,19 +109,6 @@ class TestDiscoveryS5Online:
 
     @patch("Gepetto.M2.service.RegistryStore")
     @patch("Gepetto.M2.service.check_s5_available")
-    def test_worker_ready_true_when_s5_online(
-        self, mock_s5, mock_store_cls, client
-    ):
-        mock_s5.return_value = True
-        mock_store_cls.return_value = _patched_store(WORKER_INSTANCES)
-
-        resp = client.get("/api/worker/models")
-        data = resp.json()
-        for entry in data:
-            assert entry["worker_ready"] is True
-
-    @patch("Gepetto.M2.service.RegistryStore")
-    @patch("Gepetto.M2.service.check_s5_available")
     def test_response_structure(self, mock_s5, mock_store_cls, client):
         mock_s5.return_value = True
         mock_store_cls.return_value = _patched_store(WORKER_INSTANCES)
@@ -150,20 +144,25 @@ class TestDiscoveryS5Online:
 
 class TestDiscoveryS5Offline:
 
+    @pytest.mark.parametrize(
+        ("s5_online", "expected_ready"),
+        [(False, False), (True, True)],
+        ids=["worker_not_ready_when_s5_down", "worker_ready_true_when_s5_online"],
+    )
     @patch("Gepetto.M2.service.RegistryStore")
     @patch("Gepetto.M2.service.check_s5_available")
     def test_worker_not_ready_when_s5_down(
-        self, mock_s5, mock_store_cls, client
+        self, mock_s5, mock_store_cls, client, s5_online, expected_ready
     ):
-        mock_s5.return_value = False
+        mock_s5.return_value = s5_online
         mock_store_cls.return_value = _patched_store(WORKER_INSTANCES)
 
         resp = client.get("/api/worker/models")
         data = resp.json()
-        # Worker-capable rows still show up; only worker_ready flips.
+        # Worker-capable rows show up either way; only worker_ready flips.
         assert len(data) == 2
         for model in data:
-            assert model["worker_ready"] is False
+            assert model["worker_ready"] is expected_ready
 
 
 # Edge cases
@@ -188,9 +187,9 @@ class TestDiscoveryEdgeCases:
         mock_s5.return_value = True
         ollama_only = [
             _ri("ollama-q1", "qwen2.5:7b", runtime="ollama",
-                worker_capable=False, worker_status=None),
+                worker_capable=True, worker_status=None),
             _ri("ollama-q2", "qwen2.5:32b", runtime="ollama",
-                worker_capable=False, worker_status=None),
+                worker_capable=True, worker_status=None),
         ]
         mock_store_cls.return_value = _patched_store(ollama_only)
 

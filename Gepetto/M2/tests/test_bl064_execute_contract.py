@@ -1,5 +1,10 @@
-"""Unit tests for the /execute response contract."""
+"""Unit tests for the /execute response contract.
 
+Tests marked `tier_b` protect shape/format only; the marker is inert until the
+gates declare it (then they run at integration only).
+"""
+
+import pytest
 from pydantic import TypeAdapter
 
 from Gepetto.M2.dtos.ui.execute import (
@@ -9,6 +14,8 @@ from Gepetto.M2.dtos.ui.execute import (
     ExecuteWorkerResultDTO,
     transport_error_status,
 )
+
+pytestmark = pytest.mark.tier_b
 
 
 class TestWorkerProjection:

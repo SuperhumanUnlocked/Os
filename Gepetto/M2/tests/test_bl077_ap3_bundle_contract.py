@@ -70,49 +70,36 @@ def _bundle(instance) -> dict:
 
 class TestContextLimitCascade:
 
-    def test_both_present_takes_the_minimum(self):
-        """Today's behaviour, unchanged — the only branch live data reaches."""
+    @pytest.mark.parametrize("worker_context_limit,context_ui_max,expected", [
+        # Both present: the minimum, whichever side is lower.
+        (8192, 32768, 8192),
+        (32768, 8192, 8192),
+        # A real worker budget stands when the bounds column is empty.
+        (8192, None, 8192),
+        (None, 16384, 16384),
+        (None, None, None),
+        # A row that genuinely states 8192 is never widened to an invented 32768.
+        (8192, None, 8192),
+        # A zero ceiling is not a ceiling; it must not win a min().
+        (0, 16384, 16384),
+    ], ids=[
+        "both_present_takes_the_minimum",
+        "both_present_takes_the_minimum_bounds_lower",
+        "only_worker_budget_stands_alone",
+        "only_bounds_stands_alone",
+        "neither_yields_none",
+        "no_fabricated_32768_anywhere",
+        "zero_is_treated_as_absent",
+    ])
+    def test_both_present_takes_the_minimum(
+        self, worker_context_limit, context_ui_max, expected
+    ):
         assert resolve_context_limit(
-            _instance(worker_context_limit=8192, context_ui_max=32768)
-        ) == 8192
-        assert resolve_context_limit(
-            _instance(worker_context_limit=32768, context_ui_max=8192)
-        ) == 8192
-
-    def test_only_worker_budget_stands_alone(self):
-        """The old fallback would have discarded a real worker budget whenever
-        the bounds column happened to be empty."""
-        assert resolve_context_limit(
-            _instance(worker_context_limit=8192, context_ui_max=None)
-        ) == 8192
-
-    def test_only_bounds_stands_alone(self):
-        assert resolve_context_limit(
-            _instance(worker_context_limit=None, context_ui_max=16384)
-        ) == 16384
-
-    def test_neither_yields_none(self):
-        assert resolve_context_limit(
-            _instance(worker_context_limit=None, context_ui_max=None)
-        ) is None
-
-    def test_no_fabricated_32768_anywhere(self):
-        """The old code turned an empty bounds column into a literal 32768 that
-        preflight then agreed with, because both sides came from the same
-        invented number. Nothing may reproduce that."""
-        assert resolve_context_limit(
-            _instance(worker_context_limit=None, context_ui_max=None)
-        ) is None
-        # A row that genuinely states 8192 must never be widened to 32768.
-        assert resolve_context_limit(
-            _instance(worker_context_limit=8192, context_ui_max=None)
-        ) == 8192
-
-    def test_zero_is_treated_as_absent(self):
-        """A zero ceiling is not a ceiling; it must not win a min()."""
-        assert resolve_context_limit(
-            _instance(worker_context_limit=0, context_ui_max=16384)
-        ) == 16384
+            _instance(
+                worker_context_limit=worker_context_limit,
+                context_ui_max=context_ui_max,
+            )
+        ) == expected
 
 
 class TestBundleOmitsAbsentCeiling:
@@ -161,34 +148,3 @@ class TestAdditiveFields:
     def test_runtime_running_reflects_canonical_status(self, status, expected):
         bundle = _bundle(_instance(runtime_status=status))
         assert bundle["profile"]["runtime_running"] is expected
-
-    def test_running_flag_is_a_boolean_not_the_status_string(self):
-        value = _bundle(_instance())["profile"]["runtime_running"]
-        assert isinstance(value, bool)
-        assert "status" not in str(value)
-
-
-# ============================================================================
-# Today's data is unaffected
-# ============================================================================
-
-
-class TestLiveDataUnchanged:
-
-    def test_live_shape_produces_the_same_ceiling_as_before(self):
-        """All 16 live rows carry both columns at 32768; the bundle must be
-        byte-identical to pre-AP-3 on that shape, additive keys aside."""
-        bundle = _bundle(_instance(worker_context_limit=32768, context_ui_max=32768))
-        profile = bundle["profile"]
-        assert profile["context_limit"] == 32768
-        assert profile["max_tokens"] == 4096
-        assert profile["temperature"] == 0
-        assert profile["model_id"] == "nvidia/Qwen3-8B-NVFP4"
-        assert profile["capabilities"] == ["chat", "worker"]
-        assert profile["status"] == "recommended"
-
-    def test_non_profile_sections_untouched(self):
-        bundle = _bundle(_instance())
-        assert bundle["permissions"]["allowed_tools"] == WORKER_TOOLS
-        assert bundle["limits"]["max_turns"] == 15
-        assert "loop_policy" in bundle

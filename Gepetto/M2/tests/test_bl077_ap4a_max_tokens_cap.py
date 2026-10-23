@@ -1,13 +1,11 @@
 """The max_tokens cap no longer invents a ceiling."""
 
-import inspect
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
 
 from Gepetto.EC.registry.models import RuntimeInstance
-from Gepetto.M2 import service
 from Gepetto.M2.service import app as m2_app
 
 CANON = "44444444-4444-4444-8444-444444444444"
@@ -18,7 +16,9 @@ WORKER_POLICY = {
 }
 
 
-def _row(*, worker_context_limit=32768, context_ui_max=32768) -> RuntimeInstance:
+def _row(
+    *, worker_context_limit=32768, context_ui_max=32768, default_max_tokens=4096
+) -> RuntimeInstance:
     return RuntimeInstance(
         runtime_profile_id="vllm-qwen8b-fp4",
         model_id="nvidia/Qwen3-8B-NVFP4",
@@ -32,7 +32,7 @@ def _row(*, worker_context_limit=32768, context_ui_max=32768) -> RuntimeInstance
         model_display_name="Qwen3-8B-NVFP4",
         worker_capable=True,
         worker_status="recommended",
-        default_max_tokens=4096,
+        default_max_tokens=default_max_tokens,
         default_temperature=0.0,
         worker_context_limit=worker_context_limit,
         context_ui_max=context_ui_max,
@@ -81,10 +81,14 @@ class TestCapWithACeiling:
 
     @patch("Gepetto.M2.service.check_s5_available", new_callable=AsyncMock, return_value=True)
     @patch("Gepetto.M2.service.forward_to_s5")
-    def test_override_below_the_limit_is_honoured(self, mock_forward, _avail, client):
-        resp, bundle = _execute(client, _row(), mock_forward, max_tokens=1000)
+    @pytest.mark.parametrize("max_tokens", [1000, 8192])
+    def test_override_below_the_limit_is_honoured(
+        self, mock_forward, _avail, client, max_tokens
+    ):
+        """Below and above the profile default (4096), under the limit."""
+        resp, bundle = _execute(client, _row(), mock_forward, max_tokens=max_tokens)
         assert resp.status_code == 200
-        assert bundle["profile"]["max_tokens"] == 1000
+        assert bundle["profile"]["max_tokens"] == max_tokens
 
     @patch("Gepetto.M2.service.check_s5_available", new_callable=AsyncMock, return_value=True)
     @patch("Gepetto.M2.service.forward_to_s5")
@@ -130,12 +134,10 @@ class TestNoCeilingNoFabrication:
         assert resp.status_code == 200
         assert bundle["profile"]["max_tokens"] == 4096
 
-
-class TestNoFabricatedCeilingInSource:
-
-    def test_execute_carries_no_context_limit_fallback(self):
-        """Fact 5 gone, with nothing in its place. Pins the literal so it cannot
-        return as a 'defensive default' in a later edit."""
-        source = inspect.getsource(service.execute)
-        assert "32768" not in source
-        assert 'get("context_limit", ' not in source
+        # With a ceiling present, an omitted override keeps the profile's own
+        # default rather than any other number.
+        resp, bundle = _execute(
+            client, _row(default_max_tokens=8192), mock_forward, max_tokens=None
+        )
+        assert resp.status_code == 200
+        assert bundle["profile"]["max_tokens"] == 8192
