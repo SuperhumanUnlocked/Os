@@ -58,16 +58,14 @@ def test_cli_verify_exit_codes(tmp_path):
 
 # === minimal SemVer ===
 
-def test_version_ten_beats_nine():
-    assert bv.version_ge("1.10.0", "1.9.0") is True
-
-
-def test_version_equal_passes():
-    assert bv.version_ge("1.0.0", "1.0.0") is True
-
-
-def test_version_below_min_rejected():
-    assert bv.version_ge("1.8.0", "1.9.0") is False
+# 1.10.0 vs 1.9.0 is the pair a lexicographic compare gets wrong.
+@pytest.mark.parametrize("current, minimum, expected", [
+    ("1.10.0", "1.9.0", True),
+    ("1.0.0", "1.0.0", True),
+    ("1.8.0", "1.9.0", False),
+], ids=["ten-beats-nine", "equal", "below"])
+def test_version_ten_beats_nine(current, minimum, expected):
+    assert bv.version_ge(current, minimum) is expected
 
 
 def test_version_malformed_raises():

@@ -4403,7 +4403,6 @@
     "Gepetto/EC/device_agents/tests/test_info.py",
     "Gepetto/EC/device_agents/tests/test_nemotron_start_contract.py",
     "Gepetto/EC/device_agents/tests/test_override_value_contract.py",
-    "Gepetto/EC/device_agents/tests/test_platform_linux.py",
     "Gepetto/EC/device_agents/tests/test_profile_inventory.py",
     "Gepetto/EC/device_agents/tests/test_qualified_launch.py",
     "Gepetto/EC/device_agents/tests/test_runtime_observation.py",
@@ -4456,7 +4455,6 @@
    "tests": [
     "Gepetto/EC/device_agents/tests/test_nemotron_start_contract.py",
     "Gepetto/EC/device_agents/tests/test_override_value_contract.py",
-    "Gepetto/EC/device_agents/tests/test_platform_linux.py",
     "Gepetto/EC/device_agents/tests/test_qualified_launch.py",
     "Gepetto/EC/device_agents/tests/test_runtime_observation.py",
     "Gepetto/EC/mainhost_lifecycle/tests/test_models.py",

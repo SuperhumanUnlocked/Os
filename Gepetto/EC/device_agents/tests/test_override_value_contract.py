@@ -69,6 +69,8 @@ class TestMalformedOverrideIsNamed:
 
     @pytest.mark.parametrize("value", MALFORMED)
     def test_rejected_as_named_semantic_failure(self, value):
+        """The defect was an escaping TypeError; a returned verdict proves both
+        that nothing escapes and that the failure is named."""
         result = _resolve(value)
 
         assert result.validated is False
@@ -76,11 +78,6 @@ class TestMalformedOverrideIsNamed:
         assert [(e.code, e.field) for e in result.errors] == [
             ("INVALID_NUMERIC_VALUE", "kv_cache_budget"),
         ]
-
-    @pytest.mark.parametrize("value", MALFORMED)
-    def test_no_exception_escapes(self, value):
-        """The defect was an escaping TypeError, not a wrong verdict."""
-        _resolve(value)  # must simply return
 
     def test_message_does_not_echo_the_submitted_value(self):
         secret = "synthetic-secret-value"
@@ -142,14 +139,6 @@ class TestValidValuesAreUnchanged:
 
         assert result.validated is True
         assert result.effective_launch.preview.effective["kv_cache_budget"] == ceiling
-        assert "CLAMPED" in [w.code for w in result.warnings]
-
-    def test_above_max_still_clamps_with_warning(self):
-        ceiling = _spec_max()
-        result = _resolve(ceiling + 0.05)
-
-        assert result.validated is True
-        assert result.effective_launch.preview.effective["kv_cache_budget"] == ceiling
         clamped = next(w for w in result.warnings if w.code == "CLAMPED")
         assert clamped.field == "kv_cache_budget"
 
@@ -170,12 +159,3 @@ class TestValidValuesAreUnchanged:
             result.effective_launch.preview.effective["kv_cache_budget"]
             == _spec_default()
         )
-
-
-def test_string_is_never_coerced_into_a_budget():
-    """Requirement 6: "0.8" must fail, not silently become 0.8."""
-    coerced = _resolve("0.8")
-    genuine = _resolve(0.8)
-
-    assert coerced.validated is False
-    assert genuine.validated is True

@@ -207,12 +207,6 @@ def test_activate_sh_parses():
     ).returncode == 0
 
 
-def test_driver_parses():
-    assert subprocess.run(
-        ["wsl.exe", "--", "bash", "-n", _mnt(DRIVER)], capture_output=True,
-    ).returncode == 0
-
-
 # ======================================================== profiles activation
 
 

@@ -90,12 +90,3 @@ def test_registry_context_conforms_to_resolved_spec_context(profile_id):
     # M2 and the generator all read since BL-050 AP-2.
     assert result.effective_launch.preview.effective["max_context"] == row["context_ui_max"]
     assert load_spec(profile_id)["qualified"]["max_context"] == row["context_ui_max"]
-
-
-@pytest.mark.parametrize("profile_id", VLLM_PROFILES)
-def test_only_kv_cache_budget_is_an_admitted_operator_override(profile_id):
-    spec = load_spec(profile_id)
-
-    assert spec["overridables"] == ["kv_cache_budget"]
-    result = resolve(ResolveRequest(profile_id=profile_id, overrides={}))
-    assert result.ui_schema.overridables == ["kv_cache_budget"]

@@ -72,9 +72,6 @@ class TestArgvProjection:
         exec_template = load_spec(profile_id)["exec_template"]
 
         assert "argv_order" not in exec_template
-        assert argv_placeholder_order(exec_template) == [
-            key for key in argv_placeholder_order(exec_template)
-        ]
         assert len(argv_placeholder_order(exec_template)) == 3
 
 
@@ -109,6 +106,8 @@ class TestFallbackReconstruction:
         assert set(params) == {
             "gpu_memory_utilization", "max_model_len", "kv_cache_dtype",
         }
+        # A non-numeric value is kept verbatim, not coerced or dropped.
+        assert params["kv_cache_dtype"] == "fp8"
 
     def test_missing_trailing_argv_falls_back_to_spec_default(self):
         spec = load_spec("vllm-qwen32b-fp4")
@@ -117,12 +116,6 @@ class TestFallbackReconstruction:
         # Only kv_cache_budget is defaulted by the spec contract, and its value
         # is the Registry's ruled default (D7) rather than a literal here.
         assert params == {"gpu_memory_utilization": spec["defaults"]["kv_cache_budget"]}
-
-    def test_non_numeric_argv_is_kept_verbatim(self):
-        spec = load_spec("vllm-qwen32b-fp4")
-        params = _build_effective_params_from_argv(spec, ["0.85", "32768", "fp8"])
-
-        assert params["kv_cache_dtype"] == "fp8"
 
 
 class TestManifestRemainsPreferred:

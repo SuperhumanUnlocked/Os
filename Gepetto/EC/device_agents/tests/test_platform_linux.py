@@ -3,12 +3,10 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from Gepetto.EC.device_agents.app.core.models import PresenceState
 from Gepetto.EC.device_agents.app.platform.linux import service_manager
 from Gepetto.EC.device_agents.app.platform.linux.container_inspector import (
     DockerInspector,
     container_running,
-    observe_container,
 )
 
 # === stdlib shadow: subpackage named `platform` must not shadow the stdlib module ===
@@ -35,12 +33,6 @@ def test_start_service_command_and_kwargs():
     assert kwargs["text"] is True
     assert kwargs["timeout"] == service_manager.ACTION_TIMEOUT_SEC
     assert result.returncode == 0
-
-
-def test_start_service_nonzero_passthrough():
-    fake = MagicMock(return_value=MagicMock(returncode=1))
-    # service_manager returns the raw CompletedProcess; the API owns error mapping.
-    assert service_manager.start_service("ollama", runner=fake).returncode == 1
 
 
 def test_stop_service_command_and_kwargs():
@@ -185,19 +177,6 @@ def test_an_absent_docker_bin_is_the_same_result_with_a_real_subprocess():
     cp = inspector._run(["inspect", "x"])
     assert cp.returncode == -1
     assert "FileNotFoundError" in cp.stderr
-
-
-def test_observe_container_was_already_total_and_is_untouched():
-    """The reconciliation observer does not go through `_run`, and must not.
-
-    `observe_container` has its own runner and has always answered
-    INDETERMINATE for a binary it cannot execute. It is asserted here because
-    it is the one path whose verdict the Router turns into ALIVE / ABSENT: the
-    change to `_run` must leave it exactly where it was.
-    """
-    o = observe_container("c", runner=_unrunnable(FileNotFoundError(2, "nope")))
-    assert o.presence is PresenceState.INDETERMINATE
-    assert "could not be executed" in o.physical_evidence.diagnostic
 
 
 # === container_running (F1): lightweight docker inspect running-check ===

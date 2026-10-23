@@ -78,6 +78,7 @@ def test_info_profile_absent(tmp_path, monkeypatch):
     monkeypatch.delenv("GEPETTO_SCRIPTS_DIR", raising=False)
     d = client.get("/info").json()
     assert d["profile_bundle_version"] is None
+    assert d["profile_bundle_id"] is None
     assert d["agent_version"] == "9.9.9"        # release intact
     assert d["client_id"] == "internal_2"       # identity intact
 
@@ -151,13 +152,6 @@ def test_profile_bundle_id_is_null_for_a_release_that_predates_it(tmp_path, monk
     d = client.get("/info").json()
     assert d["profile_bundle_id"] is None
     assert d["profile_bundle_version"] == "2026.07.11.1"
-
-
-def test_profile_bundle_id_is_null_without_a_profiles_layout(tmp_path, monkeypatch):
-    monkeypatch.delenv("GEPETTO_SCRIPTS_DIR", raising=False)
-    d = client.get("/info").json()
-    assert d["profile_bundle_id"] is None
-    assert d["profile_bundle_version"] is None
 
 
 def test_the_agent_may_run_ahead_of_the_profile_floor():

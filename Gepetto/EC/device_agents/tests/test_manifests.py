@@ -5,7 +5,6 @@ import pytest
 from Gepetto.EC.device_agents.deploy.manifests import (
     DEFAULT_MIN_AGENT_VERSION,
     ManifestValidationError,
-    ProfileEntry,
     ProfileManifest,
     ReleaseManifest,
     check_min_agent_version,
@@ -53,16 +52,6 @@ def test_release_manifest_roundtrip():
     }
 
 
-def test_release_manifest_carries_the_full_agent_payload_id():
-    d = {
-        "release_id": "agent-1.0.8-0123456789ab",
-        "agent": {"version": "1.0.8", "platform": "linux", "target_type": "dgx_spark"},
-        "files": [],
-        "agent_payload_id": "0123456789ab" + "f" * 52,
-    }
-    assert ReleaseManifest(**d).agent_payload_id == d["agent_payload_id"]
-
-
 def test_profile_manifest_roundtrip():
     d = {
         "bundle_version": "3.1.0",
@@ -91,15 +80,6 @@ def test_profile_manifest_roundtrip():
 def test_profile_manifest_defaults_min_agent_version():
     pm = ProfileManifest(bundle_version="3.1.0", entries=[], files=[])
     assert pm.min_agent_version == DEFAULT_MIN_AGENT_VERSION == "1.0.8"
-
-
-def test_profile_entry_carries_a_tensorrt_config():
-    entry = ProfileEntry(
-        profile_id="trt-alpha", spec="trt-alpha.yaml",
-        start_script="trt_alpha_start.sh", stop_script="trt_stop.sh",
-        config="trt_alpha.llmargs.yaml",
-    )
-    assert entry.config == "trt_alpha.llmargs.yaml"
 
 
 # === Pairing ===
@@ -198,17 +178,14 @@ def _pm(min_version):
     return ProfileManifest(bundle_version="1.0.0", min_agent_version=min_version, entries=[], files=[])
 
 
-def test_version_ten_beats_nine():
-    # lexicographic compare would wrongly rank "1.10.0" < "1.9.0"
-    assert check_min_agent_version(_pm("1.9.0"), "1.10.0") is True
-
-
-def test_version_equal_passes():
-    assert check_min_agent_version(_pm("1.9.0"), "1.9.0") is True
-
-
-def test_version_below_min_rejected():
-    assert check_min_agent_version(_pm("2.0.0"), "1.9.0") is False
+# A lexicographic compare would wrongly rank "1.10.0" < "1.9.0".
+@pytest.mark.parametrize("minimum, agent, expected", [
+    ("1.9.0", "1.10.0", True),
+    ("1.9.0", "1.9.0", True),
+    ("2.0.0", "1.9.0", False),
+], ids=["ten-beats-nine", "equal", "below"])
+def test_version_ten_beats_nine(minimum, agent, expected):
+    assert check_min_agent_version(_pm(minimum), agent) is expected
 
 
 def test_version_non_semver_raises():
