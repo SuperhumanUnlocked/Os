@@ -70,9 +70,9 @@ Every fact is `{"provenance": TAG, "value": ...}`. `value: null` always carries 
 
 ## Units
 
-- **Row:** a tracked product test module. That is every module `pytest --collect-only` collects in the root world (`Gepetto --ignore=Gepetto/E3/assessment`) and the assessment world (`Gepetto/E3/assessment`), plus the node tests (`*.test.js|cjs|mjs`). Untracked files are left out, so two runs on the same tree agree.
+- **Row:** a tracked product test module. That is every module `pytest --collect-only` collects in the root world (`Gepetto --ignore=Gepetto/E3/assessment`) and the assessment world (`Gepetto/E3/assessment`), plus the node tests (`*.test.js|cjs|mjs`). Untracked files are left out, so two runs on the same tree agree; a tracked file deleted in the worktree is left out too, because the worktree is what is observed.
 - **World:** `Gepetto/<X>`, so E3, EC, M2, MK, Epoptis, persistence, config and tests. `Gepetto/<file>` counts as `Gepetto`.
-- **Owner folder:** `<X>/<package>` (for example `E3/devtools`, `EC/ui`, `MK/governance`, `M2/flow`). A test in a world's own `tests/` belongs to `<X>`.
+- **Owner folder:** `<X>/<package>` (for example `E3/devtools`, `EC/router`, `MK/governance`, `M2/flow`). A test in a world's own `tests/` belongs to `<X>`.
 
 ## Columns
 

@@ -29,25 +29,12 @@ def store(tmp_path):
 
 
 def test_absent_row_defaults_to_running(store):
-    """No row yet (freshly migrated DB) => 'running'."""
-    assert store.read_desired_state() == "running"
+    """A freshly migrated DB has the table but no row => 'running'.
 
-
-def test_recovery_sanity_fresh_migrate_up_defaults_running(tmp_path):
-    """A fresh `migrate up` DB has the table but no row => 'running'.
-
-    Pins the baseline-exclusion decision at the accessor level: because the
-    table is never seeded, reconstruction leaves it empty and the default must
-    hold. (The probe-gate-level pin lands in AP-2.)
+    The table is never seeded, so reconstruction leaves it empty and this
+    default is what a recovered registry reads.
     """
-    db = tmp_path / "fresh.db"
-    apply_registry_migrations(db)
-    reg = RegistryStore(db)
-    try:
-        acc = OllamaDesiredStateStore(reg)
-        assert acc.read_desired_state() == "running"
-    finally:
-        reg.close()
+    assert store.read_desired_state() == "running"
 
 
 def test_write_then_read_stopped(store):

@@ -6,8 +6,6 @@ nothing downstream can say which profile set is deployed.
 """
 from __future__ import annotations
 
-import pytest
-
 import Gepetto.EC.registry.generator.vllm  # noqa: F401 - registers the emitter
 from Gepetto.EC.device_agents.deploy.manifests import (
     compute_profile_bundle_id,
@@ -28,11 +26,12 @@ class TestProfileBundleId:
         result = generate_client_release([_row()], tmp_path / "r")
         assert result.profile_bundle_id == compute_profile_bundle_id(tmp_path / "r")
         assert len(result.profile_bundle_id) == 64
-
-    def test_two_runs_agree(self, tmp_path):
-        one = generate_client_release([_row()], tmp_path / "a")
-        two = generate_client_release([_row()], tmp_path / "b")
-        assert one.profile_bundle_id == two.profile_bundle_id
+        # Two runs agree, and an empty release has a digest, not a null.
+        assert generate_client_release([_row()], tmp_path / "again").profile_bundle_id == (
+            result.profile_bundle_id
+        )
+        empty = generate_client_release([], tmp_path / "empty")
+        assert empty.profile_bundle_id == EMPTY_DIGEST == content_id([])
 
     def test_one_changed_byte_moves_it(self, tmp_path):
         before = generate_client_release([_row()], tmp_path / "a")
@@ -49,10 +48,6 @@ class TestProfileBundleId:
         wet = generate_client_release([_row()], tmp_path / "r")
         assert dry.profile_bundle_id == wet.profile_bundle_id
 
-    def test_empty_release_has_a_digest_not_a_null(self, tmp_path):
-        result = generate_client_release([], tmp_path / "r")
-        assert result.profile_bundle_id == EMPTY_DIGEST == content_id([])
-
 
 class TestFraming:
     """The digest frames each element by length, so a path/content boundary
@@ -64,7 +59,6 @@ class TestFraming:
     def test_order_does_not_matter(self):
         pair = [("b.yaml", b"2"), ("a.yaml", b"1")]
         assert content_id(pair) == content_id(list(reversed(pair)))
-
-    @pytest.mark.parametrize("entries", [[], [("a", b"")], [("", b"a")]])
-    def test_degenerate_inputs_still_digest(self, entries):
-        assert len(content_id(entries)) == 64
+        # Degenerate inputs still digest.
+        for entries in ([], [("a", b"")], [("", b"a")]):
+            assert len(content_id(entries)) == 64

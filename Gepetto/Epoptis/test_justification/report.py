@@ -442,7 +442,9 @@ def generate(product_root: Path, *, root_python: Path | None = None, collect: bo
     started = time.perf_counter()
     root = product_root.resolve()
     before = observe.worktree_state(root)
-    tracked = observe.tracked_files(root)
+    # The observed tree is the worktree: a tracked file deleted there but not
+    # yet committed is gone from what the numbers describe.
+    tracked = [path for path in observe.tracked_files(root) if (root / path).is_file()]
 
     def read(path: str) -> bytes:
         return (root / path).read_bytes()

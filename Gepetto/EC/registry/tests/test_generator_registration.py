@@ -266,13 +266,6 @@ class TestTheSixTrackedProfilesAreUnchanged:
     receives.
     """
 
-    def test_the_baseline_still_carries_exactly_six(self):
-        rows = _tracked_rows()
-        assert [row["runtime_profile_id"] for row in rows] == sorted(
-            TRACKED_REVISIONS
-        )
-        assert {row["runtime"] for row in rows} == {"vllm", "tensorrt"}
-
     @pytest.mark.parametrize("profile_id", sorted(TRACKED_REVISIONS))
     def test_profile_revision_is_unchanged(self, profile_id):
         row = next(
@@ -284,7 +277,10 @@ class TestTheSixTrackedProfilesAreUnchanged:
     def test_every_tracked_row_generates(self):
         """The rows are complete apart from the two host facts; a refusal here
         would mean the emitter's required set moved, not that the export did."""
-        for index, row in enumerate(_tracked_rows()):
+        rows = _tracked_rows()
+        assert [row["runtime_profile_id"] for row in rows] == sorted(TRACKED_REVISIONS)
+        assert {row["runtime"] for row in rows} == {"vllm", "tensorrt"}
+        for index, row in enumerate(rows):
             instance = RuntimeInstance(**{
                 **_STAMPS, **row,
                 **_host_facts(row["runtime_profile_id"], index),

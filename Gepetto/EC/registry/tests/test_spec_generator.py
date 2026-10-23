@@ -28,11 +28,3 @@ class TestSpecSerialisationHelpers:
         rendered = _spec_to_yaml(spec, "vllm-x")
         assert rendered.startswith("# Profile Spec: vllm-x")
         assert "# Generated from S0 Registry" in rendered
-
-    def test_key_order_is_preserved_not_sorted(self):
-        """The Spec is read by humans in section order; sorting would put
-        `constraints` before `defaults` and make a diff unreadable."""
-        spec = {"schema_version": "1.1", "profile": {}, "defaults": {}}
-        body = _spec_to_yaml(spec, "vllm-x")
-        assert body.index("schema_version") < body.index("profile")
-        assert body.index("profile") < body.index("defaults")

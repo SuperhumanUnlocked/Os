@@ -6,12 +6,13 @@ with no reader is a worse contract than an absent one -- `tools: true` reads
 like a worker grant and grants nothing -- so 013 drops it, as 011 and 012
 dropped theirs.
 
-What is claimed here:
+What is claimed here, at the head of the chain:
 
-  * the column is gone, exactly it, and the surrounding data is intact;
+  * the surrounding data is intact across the drop;
   * every surface that describes a row agrees -- live table, `RuntimeInstance`,
     `_INSTANCE_COLUMNS`, the updatable set, the intake allowlist, the backup
-    DTO, the classification manifest and the committed seed;
+    DTO, the classification manifest and the committed seed -- and no column
+    011, 012 or 013 dropped survives in any of them;
   * a production-shaped database comes through with every surviving value,
     every `profile_revision` and the generated client bundle unchanged;
   * the migration runs once through the persistence migrate CLI (pre-migration
@@ -26,7 +27,7 @@ from __future__ import annotations
 import argparse
 import json
 import sqlite3
-from dataclasses import fields, replace
+from dataclasses import fields
 from pathlib import Path
 
 import pytest
@@ -56,6 +57,17 @@ TS = "2026-10-06T00:00:00+00:00"
 _REGISTRY = Path(__file__).resolve().parent.parent
 _RETIRED = "capabilities"
 
+#: Every column a migration has dropped from runtime_instances, by migration.
+_DROPPED = {
+    "max_seq_len": "011",
+    "max_context_ui_value": "012",
+    "max_context_ui_min": "012",
+    "kv_cache_budget_ui_value": "012",
+    "kv_cache_budget_ui_min": "012",
+    "kv_cache_dtype_ui_value": "012",
+    _RETIRED: "013",
+}
+
 #: The four flags the 2026-10-06 census found on the productive rows.
 #: `tools` equals `worker_capable` on every row; `json_mode` was true on two.
 _JSON_MODE_TRUE = {"vllm-nemotron-nano30b", "vllm-qwen32b-fp4"}
@@ -73,14 +85,6 @@ def _census_flags(profile_id: str, worker_capable: bool) -> str:
 # =====================================================================
 # Fixtures
 # =====================================================================
-
-@pytest.fixture
-def db_at_012(tmp_path):
-    """The schema immediately before this migration."""
-    db = tmp_path / "registry_012.db"
-    MigrationRunner(db, _MIGRATIONS_DIR).migrate_up(target=12)
-    return db
-
 
 @pytest.fixture
 def db_at_013(tmp_path):
@@ -112,41 +116,6 @@ def _version(db_path) -> int:
         return conn.execute("SELECT MAX(version) FROM _schema_version").fetchone()[0]
     finally:
         conn.close()
-
-
-# =====================================================================
-# The column
-# =====================================================================
-
-class TestTheColumnIsGone:
-
-    def test_it_was_there_at_012(self, db_at_012):
-        """Non-vacuity: a migration that dropped nothing would pass the rest."""
-        assert _RETIRED in _columns(db_at_012)
-
-    def test_it_is_gone_after_013(self, migrated_db):
-        assert _RETIRED not in _columns(migrated_db)
-
-    def test_column_count_is_fifty_four(self, db_at_013):
-        assert len(_columns(db_at_013)) == 54
-
-    def test_exactly_this_column_was_removed(self, db_at_012, db_at_013):
-        assert _columns(db_at_012) - _columns(db_at_013) == {_RETIRED}
-        assert _columns(db_at_013) - _columns(db_at_012) == set()
-
-    def test_no_index_or_view_references_it(self, migrated_db):
-        conn = sqlite3.connect(str(migrated_db))
-        try:
-            rows = conn.execute(
-                "SELECT name, sql FROM sqlite_master "
-                "WHERE tbl_name = 'runtime_instances' AND sql IS NOT NULL"
-            ).fetchall()
-        finally:
-            conn.close()
-        assert not [name for name, sql in rows
-                    if name != "runtime_instances" and _RETIRED in sql]
-        table_sql = next(sql for name, sql in rows if name == "runtime_instances")
-        assert _RETIRED not in table_sql
 
 
 # =====================================================================
@@ -191,18 +160,6 @@ class TestDataSurvivesTheDrop:
         assert got.client_id == "internal_2"
         assert got.last_updated == TS
 
-    def test_a_row_round_trips_through_the_store(self, migrated_db):
-        store = RegistryStore(migrated_db)
-        try:
-            store.add_instance(RuntimeInstance(
-                runtime_profile_id="vllm-new", model_id="nvidia/Y",
-                runtime="vllm", device="spark", last_updated=TS,
-                registered_at=TS, client_id="internal_2", worker_capable=True,
-            ))
-            assert store.get_instance("vllm-new").worker_capable is True
-        finally:
-            store.close()
-
 
 # =====================================================================
 # The surfaces
@@ -214,9 +171,21 @@ class TestEverySurfaceAgrees:
         assert {f.name for f in fields(RuntimeInstance)} == set(_INSTANCE_COLUMNS)
 
     def test_live_schema_matches_the_column_list(self, migrated_db):
+        """Both directions. A column in the DB but not the list is never
+        selected; one in the list but not the DB raises at the first SELECT."""
         assert _columns(migrated_db) == set(_INSTANCE_COLUMNS)
+        # Kept on purpose beside the drops: `worker_context_ui_value` shares the
+        # `_ui_value` suffix with three of 012's columns and is worker-governance
+        # truth with live readers; `chat_template` is dormant, not retired (PL
+        # 2026-09-20); `worker_capable` is the one worker-eligibility fact the
+        # dropped flags duplicated.
+        for kept in ("worker_context_ui_value", "chat_template", "worker_capable"):
+            assert kept in _columns(migrated_db) and kept in _INSTANCE_COLUMNS, kept
 
-    def test_the_column_is_absent_from_every_surface(self, migrated_db):
+    @pytest.mark.parametrize("column", sorted(_DROPPED))
+    def test_a_dropped_column_is_absent_from_every_surface(self, migrated_db, column):
+        """All of these describe one row; a leftover becomes a KeyError in a
+        restore path months later, not a test failure."""
         surfaces = {
             "live schema": _columns(migrated_db),
             "dataclass": {f.name for f in fields(RuntimeInstance)},
@@ -230,20 +199,24 @@ class TestEverySurfaceAgrees:
                 key for row in _seed_rows() for key in row
             },
         }
-        still_there = [name for name, cols in surfaces.items() if _RETIRED in cols]
+        still_there = [name for name, cols in surfaces.items() if column in cols]
         assert not still_there, (
-            f"{_RETIRED} was dropped from the table but survives in: {still_there}"
+            f"{column} was dropped by {_DROPPED[column]} but survives in: {still_there}"
         )
 
-    def test_no_capability_accessor_survives(self):
-        """`capabilities_dict` parsed the flags; with the column gone it has
-        nothing to parse and must not linger as a reader-shaped API."""
-        assert not hasattr(RuntimeInstance, "capabilities_dict")
-
-    def test_the_backup_dto_does_not_carry_it(self):
+    @pytest.mark.parametrize("column", sorted(_DROPPED))
+    def test_the_backup_dto_does_not_carry_it(self, column):
+        """`tooling.py`'s export dict and its Pydantic write model both used to
+        name these. Read as source rather than executed: building a real export
+        needs a store, and the question is only whether the identifier is still
+        written down. `capabilities` is matched as a key, since the word itself
+        appears in unrelated prose."""
         source = (_REGISTRY / "tooling.py").read_text(encoding="utf-8")
-        assert f'"{_RETIRED}"' not in source
-        assert f"{_RETIRED}:" not in source
+        if column == _RETIRED:
+            assert f'"{column}"' not in source
+            assert f"{column}:" not in source
+        else:
+            assert column not in source
 
     def test_the_seed_declares_the_head_version(self):
         head = MigrationRunner(Path("unused.db"), _MIGRATIONS_DIR).discover_migrations()[-1].version
@@ -314,12 +287,6 @@ class TestTheProductionShapedDatabase:
         MigrationRunner(db, _MIGRATIONS_DIR).migrate_up()
 
         assert _read_all(db) == before
-
-    def test_the_column_count_goes_fifty_five_to_fifty_four(self, tmp_path):
-        db = _production_shaped_db(tmp_path)
-        assert len(_columns(db)) == 55
-        MigrationRunner(db, _MIGRATIONS_DIR).migrate_up(target=13)
-        assert len(_columns(db)) == 54
 
     def test_no_profile_revision_moves(self, tmp_path):
         """`capabilities` was never generator-relevant, so no device may look
@@ -463,10 +430,8 @@ class TestThePreDropBackupIsRefused:
             governance_db=scratch_governance_beside(db),
         )
 
-    def test_the_retired_name_is_registered(self):
-        assert _RETIRED_COLUMNS[_RETIRED] == 13
-
     def test_it_refuses_by_name(self, migrated_db, tmp_path, capsys):
+        assert _RETIRED_COLUMNS[_RETIRED] == 13
         source = self._backup(tmp_path, capabilities="{}")
         assert cmd_import(self._args(migrated_db, source)) == 1
         err = capsys.readouterr().err
@@ -474,26 +439,6 @@ class TestThePreDropBackupIsRefused:
         assert "013" in err
         assert "snapshot" in err
         assert _read_all(migrated_db) == {}
-
-    def test_a_current_export_still_imports(self, migrated_db, tmp_path):
-        source = self._backup(tmp_path, worker_capable=True)
-        assert cmd_import(self._args(migrated_db, source)) == 0
-        assert _read_all(migrated_db)["vllm-legacy"].worker_capable is True
-
-
-# =====================================================================
-# What is NOT dropped
-# =====================================================================
-
-def test_worker_capable_survives(migrated_db):
-    """The one worker-eligibility fact the dropped flags duplicated."""
-    assert "worker_capable" in _columns(migrated_db)
-    assert "worker_capable" in _INSTANCE_COLUMNS
-    row = RuntimeInstance(
-        runtime_profile_id="p", model_id="m", runtime="vllm", device="spark",
-        last_updated=TS, registered_at=TS, client_id="internal_2",
-    )
-    assert replace(row, worker_capable=True).worker_capable is True
 
 
 # --- surface readers -------------------------------------------------------

@@ -12,10 +12,10 @@ Pre-restore guards each refuse (exit 1) before any write: envelope/format,
 non-public columns, unknown tables, missing table, live L0 identity, and
 exact schema-version match.
 
-AP-2b adds the write-surface guard + seed-refresh contract: a restore cannot
-inject rows that bypass validation (the validated batch import precedes the
-clear, so a bad row leaves the DB untouched), and the export reads live
-state so it reflects writes made through the raw store too.
+AP-2b adds the write-surface guard: a restore cannot inject rows that bypass
+validation (the validated batch import precedes the clear, so a bad row leaves
+the DB untouched). That the export reads live state is persistence's contract
+and tested there.
 """
 from __future__ import annotations
 
@@ -118,11 +118,21 @@ class TestRoundtrip:
         db = _prepared_db(tmp_path)
         base1 = _export(db)
         src = _write(tmp_path, base1)
+        before = datetime.now(timezone.utc)
         rc = cmd_import_baseline(_ns(db, src))
+        after = datetime.now(timezone.utc)
         assert rc == 0
         base2 = _export(db)
         # Public payload identical; envelope timestamps may differ.
         assert base1["tables"] == base2["tables"]
+        # The runtime-never-seed timestamps are synthesized: timezone-aware,
+        # within the import window, one value per run.
+        with RegistryStore(db) as store:
+            for inst in store.list_instances():
+                ts = datetime.fromisoformat(inst.last_updated)
+                assert ts.tzinfo is not None
+                assert before <= ts <= after
+                assert inst.last_updated == inst.registered_at
 
     def test_pre_restore_backup_written(self, tmp_path):
         db = _prepared_db(tmp_path)
@@ -133,76 +143,43 @@ class TestRoundtrip:
         )
         assert backups  # fail-closed pre-backup ran before the clear
 
-    def test_timestamps_synthesized_approx_now(self, tmp_path):
-        db = _prepared_db(tmp_path, n_rows=1)
-        src = _write(tmp_path, _export(db))
-        before = datetime.now(timezone.utc)
-        cmd_import_baseline(_ns(db, src))
-        after = datetime.now(timezone.utc)
-        with RegistryStore(db) as store:
-            inst = store.list_instances()[0]
-        ts = datetime.fromisoformat(inst.last_updated)
-        assert ts.tzinfo is not None                 # timezone-aware
-        assert before <= ts <= after                 # within the import window
-        assert inst.last_updated == inst.registered_at  # one value per run
-
 
 # Pre-restore guards
 
 
 class TestGuards:
-    def test_wrong_db_role_refused(self, tmp_path):
+    @pytest.mark.parametrize("case", [
+        "db_role", "schema_owner", "non_public_column", "unknown_table",
+        "missing_runtime_instances", "schema_version", "identity", "missing_source",
+    ])
+    def test_a_bad_baseline_is_refused_before_any_write(self, tmp_path, case):
         db = _prepared_db(tmp_path)
         base = _export(db)
-        base["db_role"] = "governance"
-        assert cmd_import_baseline(_ns(db, _write(tmp_path, base))) == 1
-
-    def test_wrong_schema_owner_refused(self, tmp_path):
-        db = _prepared_db(tmp_path)
-        base = _export(db)
-        base["schema_owner"] = "MK"
-        assert cmd_import_baseline(_ns(db, _write(tmp_path, base))) == 1
-
-    def test_non_public_column_refused(self, tmp_path):
-        db = _prepared_db(tmp_path)
-        base = _export(db)
-        base["tables"]["runtime_instances"]["columns"].append("runtime_status")
-        assert cmd_import_baseline(_ns(db, _write(tmp_path, base))) == 1
-
-    def test_unknown_table_refused(self, tmp_path):
-        db = _prepared_db(tmp_path)
-        base = _export(db)
-        base["tables"]["ghosts"] = {"columns": [], "rows": []}
-        assert cmd_import_baseline(_ns(db, _write(tmp_path, base))) == 1
-
-    def test_missing_runtime_instances_refused(self, tmp_path):
-        db = _prepared_db(tmp_path)
-        base = _export(db)
-        del base["tables"]["runtime_instances"]
-        assert cmd_import_baseline(_ns(db, _write(tmp_path, base))) == 1
-
-    def test_version_mismatch_refused(self, tmp_path):
-        db = _prepared_db(tmp_path)
-        base = _export(db)
-        base["schema_version"] = 999
-        assert cmd_import_baseline(_ns(db, _write(tmp_path, base))) == 1
-
-    def test_identity_mismatch_refused(self, tmp_path):
-        # Export from a correctly-stamped DB, import into a wrong-stamped one.
-        db_ok = _prepared_db(tmp_path, name="ok.db")
-        base = _export(db_ok)
-        db_wrong = _prepared_db(
-            tmp_path, name="wrong.db", role="governance", owner="MK", n_rows=0
-        )
-        src = _write(tmp_path, base)
-        assert cmd_import_baseline(_ns(db_wrong, src)) == 1
-
-    def test_missing_source_refused(self, tmp_path):
-        db = _prepared_db(tmp_path)
-        assert cmd_import_baseline(_ns(db, tmp_path / "nope.json")) == 1
+        target = db
+        if case == "db_role":
+            base["db_role"] = "governance"
+        elif case == "schema_owner":
+            base["schema_owner"] = "MK"
+        elif case == "non_public_column":
+            base["tables"]["runtime_instances"]["columns"].append("runtime_status")
+        elif case == "unknown_table":
+            base["tables"]["ghosts"] = {"columns": [], "rows": []}
+        elif case == "missing_runtime_instances":
+            del base["tables"]["runtime_instances"]
+        elif case == "schema_version":
+            base["schema_version"] = 999
+        elif case == "identity":
+            # Export from a correctly-stamped DB, import into a wrong-stamped one.
+            target = _prepared_db(tmp_path, name="wrong.db", role="governance", owner="MK", n_rows=0)
+        src = tmp_path / "nope.json" if case == "missing_source" else _write(tmp_path, base)
+        with RegistryStore(target) as store:
+            before = store.list_instances()
+        assert cmd_import_baseline(_ns(target, src)) == 1
+        with RegistryStore(target) as store:
+            assert store.list_instances() == before
 
 
-# Write-surface guard + seed-refresh contract
+# Write-surface guard
 
 
 class TestWriteSurfaceGuard:
@@ -268,28 +245,3 @@ class TestWriteSurfaceGuard:
         assert cmd_import_baseline(_ns(db, src)) == 1
         with RegistryStore(db) as store:
             assert store.list_instances() == before
-
-
-class TestSeedRefreshContract:
-    """The git seed is operator-refreshed via export-baseline (a live read).
-
-    export-baseline reads live state, so a row written via the raw
-    RegistryStore (the S2 bypass path, not RegistryTooling) is captured at the
-    next refresh. Nothing auto-refreshes the seed; closing the raw-store
-    bypass entirely is a separate BL.
-    """
-
-    def test_reexport_tracks_live_mutation_via_raw_store(self, tmp_path):
-        db = _prepared_db(tmp_path, n_rows=1)
-        before = {
-            r["runtime_profile_id"]
-            for r in _export(db)["tables"]["runtime_instances"]["rows"]
-        }
-        with RegistryStore(db) as store:  # raw write, bypasses tooling
-            store.add_instance(_inst(9))
-        after = {
-            r["runtime_profile_id"]
-            for r in _export(db)["tables"]["runtime_instances"]["rows"]
-        }
-        assert "vllm-test-9" not in before
-        assert "vllm-test-9" in after

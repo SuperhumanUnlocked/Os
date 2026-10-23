@@ -131,10 +131,14 @@ class TestMapping:
         """UNRECORDED means BL-052 evidenced nothing. NULLing a column that
         holds a stale legacy value is the point: a wrong value is worse than
         an absent one."""
-        ingest_launch_manifest(tooling, _write(tmp_path, [_profile()]))
+        ingest_launch_manifest(
+            tooling, _write(tmp_path, [_profile(reasoning_parser="UNRECORDED")])
+        )
         row = tooling.get_instance("vllm-x")
         assert row.chat_template is None
         assert row.served_model_name is None
+        # An UNRECORDED parser is NULL, not the evidenced-absence token.
+        assert row.reasoning_parser is None
         # `port` used to be asserted here. It is no longer an ingest column
         # at all, so its NULLing would prove nothing about UNRECORDED.
 
@@ -146,12 +150,6 @@ class TestMapping:
             tooling, _write(tmp_path, [_profile(reasoning_parser=None)])
         )
         assert tooling.get_instance("vllm-x").reasoning_parser == "none"
-
-    def test_unrecorded_parser_is_null_not_the_absence_token(self, tooling, tmp_path):
-        ingest_launch_manifest(
-            tooling, _write(tmp_path, [_profile(reasoning_parser="UNRECORDED")])
-        )
-        assert tooling.get_instance("vllm-x").reasoning_parser is None
 
     def test_null_and_unrecorded_do_not_produce_the_same_row(self, tooling, tmp_path):
         """The distinction the design exists for, restated under D7.
@@ -205,20 +203,17 @@ class TestMapping:
         assert row.chat_template == "operator-chosen.jinja"
         assert row.served_model_name == "operator-name"
 
-    def test_tensorrt_ceiling_key_is_accepted(self, tooling, tmp_path):
-        """vLLM says max_model_len, TensorRT-LLM says max_seq_len; one fact."""
+    @pytest.mark.parametrize("vllm_key, trt_key, value, column", [
+        # vLLM says max_model_len, TensorRT-LLM says max_seq_len; one fact.
+        ("max_model_len", "max_seq_len", 40960, "context_max_technical"),
+        ("gpu_memory_utilization", "free_gpu_memory_fraction", 0.80, "kv_cache_budget_max_technical"),
+    ])
+    def test_the_tensorrt_spelling_of_a_fact_is_accepted(self, tooling, tmp_path, vllm_key, trt_key, value, column):
         profile = _profile()
-        del profile["launch"]["max_model_len"]
-        profile["launch"]["max_seq_len"] = 40960
+        del profile["launch"][vllm_key]
+        profile["launch"][trt_key] = value
         ingest_launch_manifest(tooling, _write(tmp_path, [profile]))
-        assert tooling.get_instance("vllm-x").context_max_technical == 40960
-
-    def test_trt_budget_key_is_accepted(self, tooling, tmp_path):
-        profile = _profile()
-        del profile["launch"]["gpu_memory_utilization"]
-        profile["launch"]["free_gpu_memory_fraction"] = 0.80
-        ingest_launch_manifest(tooling, _write(tmp_path, [profile]))
-        assert tooling.get_instance("vllm-x").kv_cache_budget_max_technical == 0.80
+        assert getattr(tooling.get_instance("vllm-x"), column) == value
 
     def test_unlisted_kv_cache_dtype_is_appended_to_allowed(self, tooling, tmp_path):
         ingest_launch_manifest(tooling, _write(tmp_path, [_profile()]))
@@ -257,23 +252,16 @@ class TestMapping:
         manifest's 8101, so a ruling applied to the row did not survive the
         next ingest.
         """
-        ingest_launch_manifest(
+        report = ingest_launch_manifest(
             tooling, _write(tmp_path, [_profile(endpoint_port=8101)])
         )
         row = tooling.get_instance("vllm-x")
         assert row.port == 8001
         assert row.endpoint == "http://127.0.0.1:8001"
         assert row.health_url == "http://127.0.0.1:8001/v1/models"
-
-    def test_an_evidenced_port_is_reported_as_projection_evidence(
-        self, tooling, tmp_path
-    ):
-        """Not written is not the same as not heard. The manifest still gets
-        to say what the freeze observed; it just is not authority over what
-        the row serves on now."""
-        report = ingest_launch_manifest(
-            tooling, _write(tmp_path, [_profile(endpoint_port=8101)])
-        )
+        # Not written is not the same as not heard. The manifest still gets to
+        # say what the freeze observed; it just is not authority over what the
+        # row serves on now.
         written = report.written[0]
         assert written.projection_evidence.get("endpoint_port") == 8101
         assert "endpoint_port" not in written.cli_flag_keys
@@ -314,22 +302,20 @@ class TestMapping:
         assert row.start_script == "vllm_x_start.sh"
         assert row.stop_script == "vllm_stop.sh"
 
-    def test_tensorrt_stop_script_is_the_trt_one(self, tmp_path):
         db = tmp_path / "trt.db"
         apply_registry_migrations(db)
-        store = RegistryStore(db)
-        store.add_instance(_row(
-            runtime_profile_id="trt-x", runtime="tensorrt", container_name="trt_x",
-        ))
-        tool = RegistryTooling(store)
-        profile = _profile()
-        profile["profile_key"] = "trt-x"
-        profile["runtime"]["family"] = "tensorrt_llm"
-        ingest_launch_manifest(tool, _write(tmp_path, [profile]))
-        row = tool.get_instance("trt-x")
+        with RegistryStore(db) as store:
+            store.add_instance(_row(
+                runtime_profile_id="trt-x", runtime="tensorrt", container_name="trt_x",
+            ))
+            tool = RegistryTooling(store)
+            profile = _profile()
+            profile["profile_key"] = "trt-x"
+            profile["runtime"]["family"] = "tensorrt_llm"
+            ingest_launch_manifest(tool, _write(tmp_path, [profile]))
+            row = tool.get_instance("trt-x")
         assert row.start_script == "trt_x_start.sh"
         assert row.stop_script == "trt_stop.sh"
-        store.close()
 
 
 # =====================================================================
@@ -493,15 +479,10 @@ class TestRefusals:
         assert len(report.written) == 1
         assert tooling.get_instance("vllm-x").model_revision == "abc123"
 
-    def test_malformed_manifest_is_refused(self, tmp_path):
+    @pytest.mark.parametrize("content", ["just a string", yaml.safe_dump({"schema_version": "0.1"})])
+    def test_a_manifest_that_is_not_a_profile_list_is_refused(self, tmp_path, content):
         path = tmp_path / "bad.yaml"
-        path.write_text("just a string", encoding="utf-8")
-        with pytest.raises(ManifestIngestError):
-            load_manifest(path)
-
-    def test_manifest_without_profiles_is_refused(self, tmp_path):
-        path = tmp_path / "empty.yaml"
-        path.write_text(yaml.safe_dump({"schema_version": "0.1"}), encoding="utf-8")
+        path.write_text(content, encoding="utf-8")
         with pytest.raises(ManifestIngestError):
             load_manifest(path)
 
@@ -519,13 +500,21 @@ class TestIdempotency:
         assert len(first.written) == 1
         assert len(second.written) == 0
         assert len(second.unchanged) == 1
-
-    def test_revision_is_stable_across_a_second_run(self, tooling, tmp_path):
-        path = _write(tmp_path, [_profile()])
-        first = ingest_launch_manifest(tooling, path)
-        second = ingest_launch_manifest(tooling, path)
         assert second.unchanged[0].revision_before == first.written[0].revision_after
         assert second.unchanged[0].revision_after == first.written[0].revision_after
+        # Without an addendum nothing is attributed to an overlay.
+        assert first.ok and first.written[0].sources == {}
+
+        # The same holds with an overlay.
+        addendum = _addendum(tmp_path, [_overlay(
+            served_model_name={"value": "srv", "source": "INSPECT"},
+            mounts={"value": {"hf_cache": "/a:/b"}, "source": "INSPECT"},
+        )])
+        overlay_first = ingest_launch_manifest(tooling, path, addendum_path=addendum)
+        overlay_second = ingest_launch_manifest(tooling, path, addendum_path=addendum)
+        assert len(overlay_first.written) == 1
+        assert len(overlay_second.written) == 0
+        assert len(overlay_second.unchanged) == 1
 
     def test_ingest_moves_the_revision(self, tooling, tmp_path):
         report = ingest_launch_manifest(tooling, _write(tmp_path, [_profile()]))
@@ -557,10 +546,9 @@ class TestReport:
         # longer clears it, so it is not outstanding here.
         assert "port" not in worklist
 
-    def test_a_null_port_is_still_worklisted(self, tmp_path):
-        """M7 stopped the ingest *writing* port. It did not stop it *asking*:
-        a row with no port cannot be generated, and the worklist is where the
-        operator learns that."""
+        # M7 stopped the ingest *writing* port. It did not stop it *asking*: a
+        # row with no port cannot be generated, and the worklist is where the
+        # operator learns that.
         db = tmp_path / "noport.db"
         apply_registry_migrations(db)
         with RegistryStore(db) as store:
@@ -574,13 +562,6 @@ class TestReport:
         report = ingest_launch_manifest(tooling, _write(tmp_path, [_profile()]))
         assert report.written[0].resolution_required
         assert report.ok
-
-    def test_not_persisted_names_dropped_evidenced_keys(self, tooling, tmp_path):
-        report = ingest_launch_manifest(tooling, _write(tmp_path, [_profile()]))
-        not_persisted = report.written[0].not_persisted
-        assert "launch.command" in not_persisted
-        assert "runtime.observed_version" in not_persisted
-        assert "runtime.image_id" in not_persisted
 
     def test_model_native_max_position_embeddings_is_not_persisted(
         self, tooling, tmp_path
@@ -626,13 +607,6 @@ class TestReport:
         )
         assert tooling.get_instance("vllm-x").context_max_technical == 40960
 
-    def test_consumed_keys_are_not_reported_as_dropped(self, tooling, tmp_path):
-        """profile_key selects the row and state gates it — both are acted on,
-        so calling them 'not persisted' would misdescribe the run."""
-        report = ingest_launch_manifest(tooling, _write(tmp_path, [_profile()]))
-        assert "profile_key" not in report.written[0].not_persisted
-        assert "state" not in report.written[0].not_persisted
-
     def test_unknown_key_is_reported_unmapped_never_guessed(self, tooling, tmp_path):
         """A model.* key with no column and no cli_flags rule must surface for
         a human ruling rather than being inferred into some column."""
@@ -666,7 +640,12 @@ class TestReport:
 
         assert result.written["model_revision"] == "abc123"
         assert "chat_template" in result.unrecorded_skipped
-        assert "launch.command" in result.not_persisted
+        for dropped in ("launch.command", "runtime.observed_version", "runtime.image_id"):
+            assert dropped in result.not_persisted
+        # profile_key selects the row and state gates it -- both are acted on,
+        # so calling them 'not persisted' would misdescribe the run.
+        assert "profile_key" not in result.not_persisted
+        assert "state" not in result.not_persisted
         # Nothing is in two classes at once.
         assert not set(result.written) & set(result.unrecorded_skipped)
         # `nulled` is now empty by construction: the ingest no longer clears a
@@ -721,16 +700,6 @@ class TestOverlayMerge:
             "openai/gpt-oss-120b"
         )
 
-    def test_base_wins_when_it_is_evidenced_and_agrees(self, tooling, tmp_path):
-        report = ingest_launch_manifest(
-            tooling, _write(tmp_path, [_profile()]),
-            addendum_path=_addendum(tmp_path, [_overlay(
-                dtype={"value": "bfloat16", "source": "E3"},
-            )]),
-        )
-        assert tooling.get_instance("vllm-x").dtype == "bfloat16"
-        assert report.written[0].sources["dtype"] == "BASE"
-
     def test_disagreement_refuses_the_profile(self, tooling, tmp_path):
         """An overlay that contradicts the frozen manifest is a governance
         problem, not a merge problem: neither side may silently win."""
@@ -761,11 +730,15 @@ class TestOverlayMerge:
             addendum_path=_addendum(tmp_path, [_overlay(
                 served_model_name={"value": "srv", "source": "INSPECT"},
                 trust_remote_code={"value": True, "source": "E3"},
+                dtype={"value": "bfloat16", "source": "E3"},
             )]),
         )
         sources = report.written[0].sources
         assert sources["served_model_name"] == "OVERLAY:INSPECT"
         assert sources["trust_remote_code"] == "OVERLAY:E3"
+        # The base wins when it is evidenced and the overlay agrees.
+        assert sources["dtype"] == "BASE"
+        assert tooling.get_instance("vllm-x").dtype == "bfloat16"
 
     def test_entry_without_a_source_is_refused(self, tooling, tmp_path):
         """An overlay value with no provenance is indistinguishable from a
@@ -777,11 +750,6 @@ class TestOverlayMerge:
                     dtype={"value": "float16"},
                 )]),
             )
-
-    def test_no_addendum_behaves_exactly_as_before(self, tooling, tmp_path):
-        report = ingest_launch_manifest(tooling, _write(tmp_path, [_profile()]))
-        assert report.ok
-        assert report.written[0].sources == {}
 
     def test_projection_evidence_is_reported_never_written(self, tooling, tmp_path):
         """Flag FORMS describe how a fact reaches a command line. They are
@@ -837,6 +805,27 @@ class TestCliFlagsNamespaces:
         }
         assert "env_names" not in flags["container"]
 
+        # `environment: {}` is evidenced absence -- the freeze saw only the
+        # secret name it does not record. It must not create an empty mapping.
+        ingest_launch_manifest(
+            tooling, _write(tmp_path, [_profile()]),
+            addendum_path=_addendum(tmp_path, [_overlay(
+                environment={"value": {}, "source": "INSPECT"},
+            )]),
+        )
+        flags = json.loads(tooling.get_instance("vllm-x").cli_flags)
+        assert "env" not in flags.get("container", {})
+
+        # With nothing evidenced at all, both namespaces are omitted.
+        db = tmp_path / "bare.db"
+        apply_registry_migrations(db)
+        with RegistryStore(db) as store:
+            store.add_instance(_row())
+            profile = _profile()
+            del profile["launch"]["enable_auto_tool_choice"]
+            ingest_launch_manifest(RegistryTooling(store), _write(tmp_path, [profile]))
+            assert store.get_instance("vllm-x").cli_flags == "{}"
+
     def test_a_secret_named_variable_refuses_the_profile(
         self, tooling, tmp_path
     ):
@@ -868,24 +857,6 @@ class TestCliFlagsNamespaces:
         assert not report.ok
         assert "must be strings" in report.refused[0].reason
 
-    def test_an_empty_environment_writes_no_env_key(self, tooling, tmp_path):
-        """`environment: {}` is evidenced absence -- the freeze saw only the
-        secret name it does not record. It must not create an empty mapping."""
-        ingest_launch_manifest(
-            tooling, _write(tmp_path, [_profile()]),
-            addendum_path=_addendum(tmp_path, [_overlay(
-                environment={"value": {}, "source": "INSPECT"},
-            )]),
-        )
-        flags = json.loads(tooling.get_instance("vllm-x").cli_flags)
-        assert "env" not in flags.get("container", {})
-
-    def test_empty_namespaces_are_omitted(self, tooling, tmp_path):
-        profile = _profile()
-        del profile["launch"]["enable_auto_tool_choice"]
-        ingest_launch_manifest(tooling, _write(tmp_path, [profile]))
-        assert tooling.get_instance("vllm-x").cli_flags == "{}"
-
     def test_old_flat_keys_are_replaced_on_reingest(self, tooling, tmp_path):
         """A row carrying WO-2-B2's flat shape must come out namespaced, not
         merged with its own history."""
@@ -916,23 +887,19 @@ class TestTargetCommonFrame:
     def test_frame_reaches_a_profile_with_no_mount_evidence(
         self, tooling, tmp_path
     ):
+        # Without a frame, the profile's own mount evidence is what lands.
+        ingest_launch_manifest(
+            tooling, _write(tmp_path, [_profile()]),
+            addendum_path=_addendum(tmp_path, [_overlay(
+                mounts={"value": {"hf_cache": self.HF}, "source": "INSPECT"},
+            )]),
+        )
+        assert _mounts(tooling) == {"hf_cache": self.HF}
+
         ingest_launch_manifest(
             tooling, _write(tmp_path, [_profile()]),
             addendum_path=_addendum(
                 tmp_path, [_overlay()],
-                common_frame=_frame("internal_2", hf_cache=self.HF),
-            ),
-        )
-        assert _mounts(tooling) == {"hf_cache": self.HF}
-
-    def test_frame_reaches_a_profile_with_no_overlay_entry_at_all(
-        self, tooling, tmp_path
-    ):
-        """The strongest form: nothing in the addendum names this profile."""
-        ingest_launch_manifest(
-            tooling, _write(tmp_path, [_profile()]),
-            addendum_path=_addendum(
-                tmp_path, [{"profile_key": "vllm-x", "launch": {}}],
                 common_frame=_frame("internal_2", hf_cache=self.HF),
             ),
         )
@@ -1022,15 +989,6 @@ class TestTargetCommonFrame:
                 ),
             )
 
-    def test_no_frame_leaves_behaviour_unchanged(self, tooling, tmp_path):
-        ingest_launch_manifest(
-            tooling, _write(tmp_path, [_profile()]),
-            addendum_path=_addendum(tmp_path, [_overlay(
-                mounts={"value": {"hf_cache": self.HF}, "source": "INSPECT"},
-            )]),
-        )
-        assert _mounts(tooling) == {"hf_cache": self.HF}
-
 
 class TestHistoricalMounts:
     """Observed at freeze time, deliberately not carried forward. The live
@@ -1055,27 +1013,7 @@ class TestHistoricalMounts:
             tooling.get_instance("vllm-x").cli_flags or ""
         )
 
-    def test_they_are_reported_by_name(self, tooling, tmp_path):
-        """A silent drop would read as a gap someone later 'fixes' by
-        re-adding a dead host path."""
-        report = self._run(tooling, tmp_path)
-        assert any(
-            "HISTORICAL_NOT_PROJECTED" in item and "llm_api_config" in item
-            for item in report.results[0].not_persisted
-        )
-
-    def test_they_do_not_land_in_unmapped(self, tooling, tmp_path):
-        """Before M1 the key fell through to `unmapped`, which says 'no rule
-        for this' -- the opposite of a stated decision."""
-        report = self._run(tooling, tmp_path)
-        assert not any(
-            "historical" in item for item in report.results[0].unmapped
-        )
-
-    def test_a_historical_mount_does_not_conflict_with_a_live_one(
-        self, tooling, tmp_path
-    ):
-        """It is not a mount at all, so it cannot disagree with the frame."""
+        # It is not a mount at all, so it cannot disagree with the frame.
         hf = TestTargetCommonFrame.HF
         report = ingest_launch_manifest(
             tooling, _write(tmp_path, [_profile()]),
@@ -1089,6 +1027,20 @@ class TestHistoricalMounts:
         )
         assert report.ok
         assert _mounts(tooling) == {"hf_cache": hf}
+
+    def test_they_are_reported_by_name(self, tooling, tmp_path):
+        """A silent drop would read as a gap someone later 'fixes' by
+        re-adding a dead host path."""
+        report = self._run(tooling, tmp_path)
+        assert any(
+            "HISTORICAL_NOT_PROJECTED" in item and "llm_api_config" in item
+            for item in report.results[0].not_persisted
+        )
+        # Before M1 the key fell through to `unmapped`, which says 'no rule for
+        # this' -- the opposite of a stated decision.
+        assert not any(
+            "historical" in item for item in report.results[0].unmapped
+        )
 
 
 class TestCliFlagsValidator:
@@ -1111,36 +1063,25 @@ class TestCliFlagsValidator:
                 ),
             )
 
-    def test_the_namespaced_shape_is_accepted(self, tooling):
-        payload = json.dumps(
-            {"container": {"mounts": {"a": "b:c"}}, "runtime": {"x": 1}}
-        )
-        assert tooling.update_instance("vllm-x", cli_flags=payload)
+    @pytest.mark.parametrize("payload", [
+        {"container": {"mounts": {"a": "b:c"}}, "runtime": {"x": 1}},
+        {},
+        {"container": {"env": {"TIKTOKEN_RS_CACHE_DIR": "/tiktoken-cache"}}},
+        # env and env_names may coexist on different names.
+        {"container": {"env": {"CACHE_DIR": "/x"}, "env_names": ["OTHER_VAR"]}},
+    ])
+    def test_the_namespaced_shape_is_accepted(self, tooling, payload):
+        assert tooling.update_instance("vllm-x", cli_flags=json.dumps(payload))
 
-    def test_empty_object_is_accepted(self, tooling):
-        assert tooling.update_instance("vllm-x", cli_flags="{}")
-
-    # --- container.env ----------------------------------------------------
-
-    def test_container_env_is_accepted(self, tooling):
-        payload = json.dumps(
-            {"container": {"env": {"TIKTOKEN_RS_CACHE_DIR": "/tiktoken-cache"}}}
-        )
-        assert tooling.update_instance("vllm-x", cli_flags=payload)
-
-    def test_container_env_values_must_be_strings(self, tooling):
-        with pytest.raises(Exception, match="NAME -> value"):
-            tooling.update_instance(
-                "vllm-x",
-                cli_flags=json.dumps({"container": {"env": {"OFFLINE": 1}}}),
-            )
-
-    def test_container_env_must_be_a_mapping(self, tooling):
-        with pytest.raises(Exception, match="NAME -> value"):
-            tooling.update_instance(
-                "vllm-x",
-                cli_flags=json.dumps({"container": {"env": ["NAME=value"]}}),
-            )
+    @pytest.mark.parametrize("container, message", [
+        ({"env": {"OFFLINE": 1}}, "NAME -> value"),
+        ({"env": ["NAME=value"]}, "NAME -> value"),
+        # Adding `env` widened the allow-list; it did not open it.
+        ({"envs": {"A": "b"}}, "unknown container key"),
+    ])
+    def test_a_malformed_container_namespace_is_rejected(self, tooling, container, message):
+        with pytest.raises(Exception, match=message):
+            tooling.update_instance("vllm-x", cli_flags=json.dumps({"container": container}))
 
     def test_a_secret_name_in_container_env_is_rejected(self, tooling):
         """Stricter than env_names, and deliberately: this shape holds the
@@ -1163,37 +1104,8 @@ class TestCliFlagsValidator:
                 }}),
             )
 
-    def test_env_and_env_names_may_coexist_on_different_names(self, tooling):
-        payload = json.dumps({"container": {
-            "env": {"CACHE_DIR": "/x"},
-            "env_names": ["OTHER_VAR"],
-        }})
-        assert tooling.update_instance("vllm-x", cli_flags=payload)
-
-    def test_an_unknown_container_key_is_still_rejected(self, tooling):
-        """Adding `env` widened the allow-list; it did not open it."""
-        with pytest.raises(Exception, match="unknown container key"):
-            tooling.update_instance(
-                "vllm-x",
-                cli_flags=json.dumps({"container": {"envs": {"A": "b"}}}),
-            )
-
 
 class TestOverlayIdempotency:
-
-    def test_second_run_with_overlay_writes_nothing(self, tooling, tmp_path):
-        manifest = _write(tmp_path, [_profile()])
-        addendum = _addendum(tmp_path, [_overlay(
-            served_model_name={"value": "srv", "source": "INSPECT"},
-            mounts={"value": {"hf_cache": "/a:/b"}, "source": "INSPECT"},
-        )])
-        first = ingest_launch_manifest(
-            tooling, manifest, addendum_path=addendum)
-        second = ingest_launch_manifest(
-            tooling, manifest, addendum_path=addendum)
-        assert len(first.written) == 1
-        assert len(second.written) == 0
-        assert len(second.unchanged) == 1
 
     def test_an_overlay_port_is_projection_evidence_not_a_write(
         self, tooling, tmp_path
@@ -1216,41 +1128,21 @@ class TestOverlayIdempotency:
 
 # === BL-149 AP-3: duplicate keys in frozen launch truth ===
 
-def test_load_manifest_refuses_a_duplicate_key(tmp_path):
-    """Owner semantics unchanged: `yaml.YAMLError` still becomes `ManifestIngestError`.
+@pytest.mark.parametrize("loader, text, unreadable, key", [
+    # This path writes frozen launch truth onto canonical Registry rows, so a
+    # silently overridden value becomes canonical state under a `FROZEN` label.
+    (load_manifest, "profiles:\n  - profile_key: p1\n    state: FROZEN\n    state: DRAFT\n",
+     "manifest unreadable", "state"),
+    # The overlay exists so that every recovered value carries provenance; a
+    # duplicate silently rewrites the value or the `source` that vouches for it.
+    (load_addendum, "profiles:\n  - profile_key: p1\n    source: measured\n    source: guessed\n",
+     "addendum unreadable", "source"),
+])
+def test_a_duplicate_key_is_refused(tmp_path, loader, text, unreadable, key):
+    """Owner semantics unchanged: `yaml.YAMLError` still becomes `ManifestIngestError`."""
+    p = tmp_path / "frozen.yaml"
+    p.write_text(text, encoding="utf-8")
 
-    This path writes frozen launch truth onto canonical Registry rows, so a
-    silently overridden value becomes canonical state under a `FROZEN` label.
-    """
-    p = tmp_path / "manifest.yaml"
-    p.write_text(
-        "profiles:\n"
-        "  - profile_key: p1\n"
-        "    state: FROZEN\n"
-        "    state: DRAFT\n",
-        encoding="utf-8",
-    )
-
-    with pytest.raises(ManifestIngestError, match="manifest unreadable") as excinfo:
-        load_manifest(p)
-    assert "duplicate key 'state'" in str(excinfo.value)
-
-
-def test_load_addendum_refuses_a_duplicate_key(tmp_path):
-    """Same translation for the evidence overlay.
-
-    The overlay exists so that every recovered value carries provenance; a
-    duplicate silently rewrites the value or the `source` that vouches for it.
-    """
-    p = tmp_path / "addendum.yaml"
-    p.write_text(
-        "profiles:\n"
-        "  - profile_key: p1\n"
-        "    source: measured\n"
-        "    source: guessed\n",
-        encoding="utf-8",
-    )
-
-    with pytest.raises(ManifestIngestError, match="addendum unreadable") as excinfo:
-        load_addendum(p)
-    assert "duplicate key 'source'" in str(excinfo.value)
+    with pytest.raises(ManifestIngestError, match=unreadable) as excinfo:
+        loader(p)
+    assert f"duplicate key '{key}'" in str(excinfo.value)

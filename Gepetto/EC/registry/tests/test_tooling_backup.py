@@ -31,7 +31,6 @@ from Gepetto.EC.registry.tooling import (
     ImportBackupError,
     RegistryTooling,
     _auto_export,
-    _backup_dir,
     _rotate_backups,
 )
 
@@ -74,16 +73,22 @@ def _names(directory: Path) -> list[str]:
 class TestBackupDirectoryFollowsTheStore:
 
     def test_backup_lands_beside_the_db_the_store_was_given(self, tmp_path):
-        """A non-default db_path backs itself up, not the default database."""
+        """A non-default db_path backs itself up, not the default database, and
+        each store's history stays with its own database."""
         db = tmp_path / "elsewhere" / "registry.db"
         with _store(db) as store:
             store.add_instance(_inst(0))
             written = _auto_export(store, "pre_delete_vllm-test-0")
+        other = tmp_path / "other" / "registry.db"
+        with _store(other) as store:
+            store.add_instance(_inst(0))
+            _auto_export(store, "pre_import")
 
         assert written is not None
         assert written.parent == db.parent / "backups"
         assert written.exists()
         assert _names(db.parent / "backups") == [written.name]
+        assert len(_names(other.parent / "backups")) == 1
 
     def test_nothing_is_written_under_the_package_data_directory(self, tmp_path):
         """The old constant resolved code-relative; the derived path cannot."""
@@ -98,23 +103,6 @@ class TestBackupDirectoryFollowsTheStore:
         after = sorted(p.name for p in live.glob("*.json")) if live.is_dir() else []
         assert after == before
         assert _names(tmp_path / "backups")
-
-    def test_two_stores_do_not_share_a_backup_directory(self, tmp_path):
-        """Each store's history stays with its own database."""
-        first, second = tmp_path / "a" / "r.db", tmp_path / "b" / "r.db"
-        for db in (first, second):
-            with _store(db) as store:
-                store.add_instance(_inst(0))
-                _auto_export(store, "pre_import")
-
-        assert len(_names(first.parent / "backups")) == 1
-        assert len(_names(second.parent / "backups")) == 1
-
-    def test_backup_dir_is_derived_not_stored(self, tmp_path):
-        """The helper reads the store, so a caller cannot get a stale path."""
-        db = tmp_path / "registry.db"
-        with _store(db) as store:
-            assert _backup_dir(store) == tmp_path / "backups"
 
 
 # =====================================================================

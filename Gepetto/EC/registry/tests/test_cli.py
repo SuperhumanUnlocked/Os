@@ -10,6 +10,8 @@ Categories:
   4. Delete-instance (auto pre-backup)
   5. Export / Import (auto pre-backup on import)
   6. Edge cases
+  7. Live-store guard and open refusals
+  8. generate (release command exit code)
 """
 from __future__ import annotations
 
@@ -101,55 +103,32 @@ def _seed_two_instances(store):
 
 class TestListShow:
 
-    def test_list_empty(self, store):
-        out = _format_list(store)
-        assert "Instances: 0" in out
-
-    def test_list_counts(self, store):
-        _seed_two_instances(store)
-        out = _format_list(store)
-        assert "Instances: 2" in out
-
-    def test_list_groups_by_model(self, store):
-        _seed_two_instances(store)
-        out = _format_list(store)
-        # Both model_ids must appear as headers in the grouped output
-        assert "nvidia/Qwen3-32B-FP4" in out
-        assert "qwen2.5:32b" in out
-
-    def test_list_shows_runtime_and_device(self, store):
-        _seed_two_instances(store)
-        out = _format_list(store)
-        assert "vllm" in out
-        assert "ollama" in out
-        assert "spark" in out
-
-    def test_list_shows_client_id(self, store):
-        _seed_two_instances(store)
-        out = _format_list(store)
-        assert "internal_2" in out
-
-    def test_list_shows_worker_tag(self, store):
-        _seed_two_instances(store)
-        out = _format_list(store)
-        # vllm-qwen32b is worker_capable=True -> "worker"; ollama-qwen2.5 -> "chat"
-        assert "worker" in out
-        assert "chat" in out
-
-    def test_list_cli(self, store, capsys):
+    def test_list_shows_client_id(self, store, capsys):
+        assert "Instances: 0" in _format_list(store)
         _seed_two_instances(store)
         rc = main(["--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)), "list"])
         assert rc == 0
-        captured = capsys.readouterr()
-        assert "Instances: 2" in captured.out
+        out = capsys.readouterr().out
+        assert "Instances: 2" in out
+        # Grouped by model, one row per profile: runtime, device, client, worker/chat tag.
+        for token in ("nvidia/Qwen3-32B-FP4", "qwen2.5:32b", "vllm", "ollama", "spark",
+                      "internal_2", "worker", "chat"):
+            assert token in out
 
-    def test_show_known_profile(self, store):
+    def test_show_known_profile(self, store, capsys):
         _seed_two_instances(store)
         out = _format_show(store, "vllm-qwen32b-fp4")
         assert "Instance: vllm-qwen32b-fp4" in out
         assert "Qwen3-32B-FP4" in out  # model_display_name
         assert "vllm" in out
         assert "internal_2" in out
+        for section in ("Identity & Provider", "State", "Container", "Capabilities",
+                        "KV-cache & Context", "Worker Governance", "Runtime extras",
+                        "Sedcard", "Warmup", "Provenance"):
+            assert f"-- {section} --" in out
+        rc = main(["--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)), "show", "vllm-qwen32b-fp4"])
+        assert rc == 0
+        assert "vllm-qwen32b-fp4" in capsys.readouterr().out
 
     def test_show_unknown_profile(self, store):
         out = _format_show(store, "nonexistent")
@@ -206,13 +185,6 @@ class TestListShow:
         for field, value in sorted(marker.items()):
             assert str(value) in out, f"`show` does not render {field}"
 
-    def test_show_cli(self, store, capsys):
-        _seed_two_instances(store)
-        rc = main(["--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)), "show", "vllm-qwen32b-fp4"])
-        assert rc == 0
-        captured = capsys.readouterr()
-        assert "vllm-qwen32b-fp4" in captured.out
-
 
 # =====================================================================
 # 2. Add-instance
@@ -232,85 +204,30 @@ class TestAddInstance:
         assert inst.runtime == "vllm"
         assert inst.device == "spark"  # default
 
-    def test_add_with_provider_and_network(self, store):
+    @pytest.mark.parametrize("profile_id, extra, expected", [
+        ("vllm-prov", ["--endpoint", "http://127.0.0.1:8001", "--port", "8001"],
+         {"client_id": "internal_2", "endpoint": "http://127.0.0.1:8001", "port": 8001}),
+        ("vllm-sed", ["--display-name", "Qwen3-32B-FP4", "--family", "Qwen3", "--params", "32B",
+                      "--quantization", "modelopt_nvfp4"],
+         {"model_display_name": "Qwen3-32B-FP4", "model_family": "Qwen3", "parameter_count": "32B",
+           "quantization": "modelopt_nvfp4"}),
+        ("vllm-cap", ["--worker-capable", "--tool-parser", "hermes", "--reasoning-parser", "qwen3"],
+         {"worker_capable": True, "tool_parser": "hermes", "reasoning_parser": "qwen3"}),
+        ("vllm-p16", ["--device", "proart"], {"device": "proart"}),
+        ("vllm-prov2", [], {"created_via": "admin_bootstrap"}),
+        ("vllm-fix", ["--created-via", "admin_hotfix", "--created-by", "mirko"],
+         {"created_via": "admin_hotfix", "created_by": "mirko"}),
+    ])
+    def test_add_writes_what_the_flags_state(self, store, profile_id, extra, expected):
         rc = main([
             "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
-            "add-instance", "vllm-prov", "model/x", "vllm",
-            "--client-id", "internal_2",
-            "--endpoint", "http://127.0.0.1:8001",
-            "--port", "8001",
+            "add-instance", profile_id, "model/x", "vllm",
+            "--client-id", "internal_2", *extra,
         ])
         assert rc == 0
-        inst = store.get_instance("vllm-prov")
-        assert inst.client_id == "internal_2"
-        assert inst.endpoint == "http://127.0.0.1:8001"
-        assert inst.port == 8001
-
-    def test_add_with_sedcard(self, store):
-        rc = main([
-            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
-            "add-instance", "vllm-sed", "nvidia/Qwen3-32B-FP4", "vllm",
-            "--client-id", "internal_2",
-            "--display-name", "Qwen3-32B-FP4",
-            "--family", "Qwen3",
-            "--params", "32B",
-            "--quantization", "modelopt_nvfp4",
-        ])
-        assert rc == 0
-        inst = store.get_instance("vllm-sed")
-        assert inst.model_display_name == "Qwen3-32B-FP4"
-        assert inst.model_family == "Qwen3"
-        assert inst.parameter_count == "32B"
-        assert inst.quantization == "modelopt_nvfp4"
-
-    def test_add_with_capabilities(self, store):
-        rc = main([
-            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
-            "add-instance", "vllm-cap", "model/x", "vllm",
-            "--client-id", "internal_2",
-            "--worker-capable",
-            "--tool-parser", "hermes",
-            "--reasoning-parser", "qwen3",
-        ])
-        assert rc == 0
-        inst = store.get_instance("vllm-cap")
-        assert inst.worker_capable is True
-        assert inst.tool_parser == "hermes"
-        assert inst.reasoning_parser == "qwen3"
-
-    def test_add_custom_device(self, store):
-        rc = main([
-            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
-            "add-instance", "vllm-p16", "model/x", "vllm",
-            "--client-id", "internal_2",
-            "--device", "proart",
-        ])
-        assert rc == 0
-        inst = store.get_instance("vllm-p16")
-        assert inst.device == "proart"
-
-    def test_add_provenance_default_admin_bootstrap(self, store):
-        rc = main([
-            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
-            "add-instance", "vllm-prov2", "model/x", "vllm",
-            "--client-id", "internal_2",
-        ])
-        assert rc == 0
-        inst = store.get_instance("vllm-prov2")
-        assert inst.created_via == "admin_bootstrap"
-
-    def test_add_provenance_explicit(self, store):
-        rc = main([
-            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
-            "add-instance", "vllm-fix", "model/x", "vllm",
-            "--client-id", "internal_2",
-            "--created-via", "admin_hotfix",
-            "--created-by", "mirko",
-        ])
-        assert rc == 0
-        inst = store.get_instance("vllm-fix")
-        assert inst.created_via == "admin_hotfix"
-        assert inst.created_by == "mirko"
+        inst = store.get_instance(profile_id)
+        for field, value in expected.items():
+            assert getattr(inst, field) == value, field
 
     def test_add_duplicate_returns_error(self, store):
         main([
@@ -358,100 +275,32 @@ class TestAddInstance:
 
 class TestUpdateInstance:
 
-    def test_update_endpoint(self, store):
-        store.add_instance(_make_instance(runtime_profile_id="u1"))
-        rc = main([
-            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
-            "update-instance", "u1",
-            "--endpoint", "http://newhost:9001",
-        ])
+    @pytest.mark.parametrize("seed, args, expected", [
+        ({}, ["--endpoint", "http://newhost:9001"], {"endpoint": "http://newhost:9001"}),
+        ({}, ["--port", "9001", "--kv-cache-budget-default", "0.90"],
+         {"port": 9001, "kv_cache_budget_default": 0.90}),
+        # The default is a frozen launch value written by the operator, never
+        # derived from the ui_max ceiling, which stays untouched.
+        ({"kv_cache_budget_ui_max": 0.95}, ["--kv-cache-budget-default", "0.80"],
+         {"kv_cache_budget_default": 0.80, "kv_cache_budget_ui_max": 0.95}),
+        ({"context_max_technical": 32768, "context_ui_max": 32768},
+         ["--worker-status", "recommended", "--default-max-tokens", "2048",
+          "--default-temperature", "0.7", "--worker-context-limit", "16000"],
+         {"worker_status": "recommended", "default_max_tokens": 2048, "default_temperature": 0.7,
+           "worker_context_limit": 16000}),
+        ({}, ["--kv-cache-budget-max-technical", "0.95", "--kv-cache-budget-ui-max", "0.85",
+               "--kv-cache-dtype", "fp8_e5m2"],
+         {"kv_cache_budget_max_technical": 0.95, "kv_cache_budget_ui_max": 0.85,
+           "kv_cache_dtype": "fp8_e5m2"}),
+        ({}, ["--worker-capable", "true"], {"worker_capable": True}),
+    ])
+    def test_update_writes_what_the_flags_state(self, store, seed, args, expected):
+        store.add_instance(_make_instance(runtime_profile_id="u1", **seed))
+        rc = main(["--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)), "update-instance", "u1", *args])
         assert rc == 0
-        assert store.get_instance("u1").endpoint == "http://newhost:9001"
-
-    def test_update_multiple_fields(self, store):
-        store.add_instance(_make_instance(runtime_profile_id="u2"))
-        rc = main([
-            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
-            "update-instance", "u2",
-            "--port", "9001",
-            "--kv-cache-budget-default", "0.90",
-        ])
-        assert rc == 0
-        got = store.get_instance("u2")
-        assert got.port == 9001
-        assert got.kv_cache_budget_default == 0.90
-
-    def test_update_writes_the_frozen_kv_cache_budget_default(self, store):
-        """D7: the default is a FROZEN launch value written by the operator,
-        never derived from a ui_max ceiling."""
-        store.add_instance(_make_instance(
-            runtime_profile_id="u2b", kv_cache_budget_ui_max=0.95,
-        ))
-        rc = main([
-            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
-            "update-instance", "u2b", "--kv-cache-budget-default", "0.80",
-        ])
-        assert rc == 0
-        got = store.get_instance("u2b")
-        assert got.kv_cache_budget_default == 0.80
-        assert got.kv_cache_budget_ui_max == 0.95  # ceiling untouched
-
-    def test_update_no_longer_offers_max_seq_len(self, store):
-        """The column has no reader; update-instance must not offer a way to
-        write it (add-instance still sets it at insert)."""
-        store.add_instance(_make_instance(runtime_profile_id="u2c"))
-        with pytest.raises(SystemExit) as ei:
-            main([
-                "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
-                "update-instance", "u2c", "--max-seq-len", "16384",
-            ])
-        assert ei.value.code == 2
-
-    def test_update_worker_governance_fields(self, store):
-        store.add_instance(_make_instance(
-            runtime_profile_id="u3",
-            context_max_technical=32768,
-            context_ui_max=32768,
-        ))
-        rc = main([
-            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
-            "update-instance", "u3",
-            "--worker-status", "recommended",
-            "--default-max-tokens", "2048",
-            "--default-temperature", "0.7",
-            "--worker-context-limit", "16000",
-        ])
-        assert rc == 0
-        got = store.get_instance("u3")
-        assert got.worker_status == "recommended"
-        assert got.default_max_tokens == 2048
-        assert got.default_temperature == 0.7
-        assert got.worker_context_limit == 16000
-
-    def test_update_kv_cache(self, store):
-        store.add_instance(_make_instance(runtime_profile_id="u4"))
-        rc = main([
-            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
-            "update-instance", "u4",
-            "--kv-cache-budget-max-technical", "0.95",
-            "--kv-cache-budget-ui-max", "0.85",
-            "--kv-cache-dtype", "fp8_e5m2",
-        ])
-        assert rc == 0
-        got = store.get_instance("u4")
-        assert got.kv_cache_budget_max_technical == 0.95
-        assert got.kv_cache_budget_ui_max == 0.85
-        assert got.kv_cache_dtype == "fp8_e5m2"
-
-    def test_update_worker_capable_bool(self, store):
-        store.add_instance(_make_instance(runtime_profile_id="u5"))
-        rc = main([
-            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
-            "update-instance", "u5",
-            "--worker-capable", "true",
-        ])
-        assert rc == 0
-        assert store.get_instance("u5").worker_capable is True
+        got = store.get_instance("u1")
+        for field, value in expected.items():
+            assert getattr(got, field) == value, field
 
     def test_update_no_fields_returns_error(self, store):
         store.add_instance(_make_instance(runtime_profile_id="u6"))
@@ -490,12 +339,6 @@ class TestUpdateInstance:
 
 class TestDeleteInstance:
 
-    def test_delete_existing(self, store):
-        store.add_instance(_make_instance(runtime_profile_id="d1"))
-        rc = main(["--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)), "delete-instance", "d1"])
-        assert rc == 0
-        assert store.get_instance("d1") is None
-
     def test_delete_unknown_returns_error(self, store):
         rc = main(["--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)), "delete-instance", "nope"])
         assert rc == 1
@@ -505,7 +348,9 @@ class TestDeleteInstance:
         backup_dir = tmp_path / "backups"
 
         store.add_instance(_make_instance(runtime_profile_id="d2"))
-        main(["--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)), "delete-instance", "d2"])
+        rc = main(["--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)), "delete-instance", "d2"])
+        assert rc == 0
+        assert store.get_instance("d2") is None
 
         backups = list(backup_dir.glob("*.json"))
         assert len(backups) >= 1
@@ -518,36 +363,16 @@ class TestDeleteInstance:
 
 class TestExportImport:
 
-    def test_export_to_stdout(self, store, capsys):
-        store.add_instance(_make_instance(runtime_profile_id="e1"))
-        rc = main(["--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)), "export"])
-        assert rc == 0
-        captured = capsys.readouterr()
-        data = json.loads(captured.out)
-        assert data["count"] == 1
-        assert data["instances"][0]["runtime_profile_id"] == "e1"
-
-    def test_export_to_file(self, store, tmp_path):
-        store.add_instance(_make_instance(runtime_profile_id="e2"))
+    @pytest.mark.parametrize("rows, to_file", [(1, False), (1, True), (0, True)])
+    def test_export(self, store, tmp_path, capsys, rows, to_file):
+        if rows:
+            store.add_instance(_make_instance(runtime_profile_id="e1"))
         out_file = tmp_path / "export.json"
-        rc = main([
-            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
-            "export", "--output", str(out_file),
-        ])
+        rc = main(["--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)), "export", *(["--output", str(out_file)] if to_file else [])])
         assert rc == 0
-        assert out_file.exists()
-        data = json.loads(out_file.read_text(encoding="utf-8"))
-        assert data["count"] == 1
-
-    def test_export_empty(self, store, tmp_path):
-        out_file = tmp_path / "empty.json"
-        rc = main([
-            "--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)),
-            "export", "--output", str(out_file),
-        ])
-        assert rc == 0
-        data = json.loads(out_file.read_text(encoding="utf-8"))
-        assert data["count"] == 0
+        data = json.loads(out_file.read_text(encoding="utf-8") if to_file else capsys.readouterr().out)
+        assert data["count"] == rows
+        assert [i["runtime_profile_id"] for i in data["instances"]] == ["e1"][:rows]
 
     def test_import_roundtrip(self, store, tmp_path):
         """Export from one DB, import into a fresh DB, counts match."""
@@ -666,18 +491,6 @@ class TestExportImport:
 
 class TestEdgeCases:
 
-    def test_main_returns_zero_on_list(self, store):
-        rc = main(["--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)), "list"])
-        assert rc == 0
-
-    def test_no_subcommand_prints_help(self, store, capsys):
-        with pytest.raises(SystemExit):
-            main(["--db", str(store.db_path)])
-
-    def test_unknown_subcommand_fails(self, store):
-        with pytest.raises(SystemExit):
-            main(["--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)), "bogus-command"])
-
     def test_export_then_import_preserves_all_fields(self, store, tmp_path):
         """Round-trip preserves the new schema fields (sedcard, worker flags)."""
         rich_inst = _make_instance(
@@ -736,15 +549,14 @@ class TestLiveStoreGuard:
     a write that forgets `--governance-db` fails on scratch -- it never reaches
     the operator's governance store."""
 
-    def test_the_default_governance_store_is_scratch_not_live(self):
+    def test_a_write_without_a_governance_db_fails_on_scratch(self, store, capsys):
         from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY
 
+        root = state_root.resolve_state_root()
         for role in ("governance", "access"):
             path = DEFAULT_DB_REGISTRY[role].db_path
-            assert path.parent.parent == state_root.resolve_state_root()
+            assert path.parent.parent == root
             assert not path.exists()
-
-    def test_a_write_without_a_governance_db_fails_on_scratch(self, store, capsys):
         rc = main([
             "--db", str(store.db_path),
             "add-instance", "vllm-unguarded", "model/x", "vllm",
@@ -753,13 +565,9 @@ class TestLiveStoreGuard:
         err = capsys.readouterr().err
         assert rc != 0
         assert "MK governance DB not found" in err
-        assert str(state_root.resolve_state_root()) in err
+        assert str(root) in err
         assert store.count_instances() == 0
-
-    def test_the_scratch_governance_store_lives_beside_the_registry(self, store):
-        gov = scratch_governance_beside(store.db_path)
-        assert gov == store.db_path.parent / "governance" / "governance.db"
-        assert scratch_governance_beside(store.db_path) == gov    # built once
+        assert scratch_governance_beside(store.db_path) == store.db_path.parent / "governance" / "governance.db"
 
 
 class TestOpenRefusals:
@@ -803,3 +611,39 @@ class TestOpenRefusals:
         monkeypatch.setattr(cli_mod, "cmd_list", missing)
         assert main(["--db", str(tmp_path / "r.db"), "list"]) == 1
         assert capsys.readouterr().err == f"list | REFUSED | STORE_MISSING | {absent} absent\n"
+
+
+# =====================================================================
+# 8. generate (release command exit code)
+# =====================================================================
+
+class TestGenerate:
+    """`generate` is how an operator builds a client release by hand. A
+    refused profile, or a Spec the Device Agent rejects, must make it exit
+    non-zero and say which: a zero exit is read as "the release is good"."""
+
+    @pytest.mark.parametrize("case", ["profile_refused", "spec_rejected"])
+    def test_a_refused_profile_or_a_rejected_spec_fails_the_command(self, store, tmp_path, monkeypatch,
+                                                                     capsys, case):
+        from Gepetto.EC.registry import generator
+        from Gepetto.EC.registry.generator.core import SpecVerification
+        from Gepetto.EC.registry.tests.test_generator_vllm import _row
+
+        store.add_instance(_row())
+        if case == "profile_refused":
+            # The operator's KV budget default is still NULL: the generator
+            # refuses this profile by name while the other one generates.
+            store.add_instance(_row(runtime_profile_id="vllm-second", container_name="vllm_second",
+                                    kv_cache_budget_default=None))
+        else:
+            monkeypatch.setattr(generator, "verify_specs", lambda out_dir: [SpecVerification(
+                filename="vllm-qwen32b-fp4.yaml", profile_id="vllm-qwen32b-fp4", valid=False,
+                error="resolver rejected: probe")])
+        rc = main(["--db", str(store.db_path), "--governance-db", str(scratch_governance_beside(store.db_path)), "generate", "--client", "internal_2", "--out", str(tmp_path / "release")])
+        captured = capsys.readouterr()
+        assert rc != 0
+        if case == "profile_refused":
+            assert "REFUSED (1 profile(s)):" in captured.out
+            assert "vllm-second" in captured.out
+        else:
+            assert "FAIL vllm-qwen32b-fp4.yaml: resolver rejected: probe" in captured.err

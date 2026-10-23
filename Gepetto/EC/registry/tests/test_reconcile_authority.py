@@ -118,33 +118,27 @@ def _intake(db, source, *extra) -> int:
 class TestIsStateRootRegistry:
     """One file, however it is spelled, is one answer."""
 
-    def test_the_exact_path_is_authoritative(self, authoritative_db):
-        assert is_state_root_registry(authoritative_db) is True
-
-    def test_case_differences_do_not_matter_on_windows(self, authoritative_db):
-        """`os.path.normcase` is the platform's own rule: a no-op on POSIX,
-        where two spellings really are two files."""
-        shouted = str(authoritative_db).upper()
-        expected = os.path.normcase(shouted) == os.path.normcase(str(authoritative_db))
-        assert is_state_root_registry(shouted) is expected
-
-    def test_a_dot_segment_resolves_to_the_same_file(self, authoritative_db):
-        assert is_state_root_registry(
-            authoritative_db.parent / "." / authoritative_db.name
-        ) is True
-
-    def test_a_parent_traversal_resolves_to_the_same_file(self, authoritative_db):
-        assert is_state_root_registry(
-            authoritative_db.parent / ".." / "registry" / authoritative_db.name
-        ) is True
-
-    def test_a_relative_path_resolves_to_the_same_file(
-        self, authoritative_db, monkeypatch,
-    ):
-        """The spelling an operator gets by `cd`-ing to the directory."""
-        monkeypatch.chdir(authoritative_db.parent)
-        assert is_state_root_registry(authoritative_db.name) is True
-        assert is_state_root_registry(f".{os.sep}{authoritative_db.name}") is True
+    @pytest.mark.parametrize("spelling", ["exact", "case", "dot-segment", "parent-traversal", "relative"])
+    def test_one_file_however_spelled_is_authoritative(self, authoritative_db, monkeypatch, spelling):
+        """Case: `os.path.normcase` is the platform's own rule, a no-op on POSIX,
+        where two spellings really are two files. Relative: the spelling an
+        operator gets by `cd`-ing to the directory."""
+        if spelling == "exact":
+            assert is_state_root_registry(authoritative_db) is True
+        elif spelling == "case":
+            shouted = str(authoritative_db).upper()
+            expected = os.path.normcase(shouted) == os.path.normcase(str(authoritative_db))
+            assert is_state_root_registry(shouted) is expected
+        elif spelling == "dot-segment":
+            assert is_state_root_registry(authoritative_db.parent / "." / authoritative_db.name) is True
+        elif spelling == "parent-traversal":
+            assert is_state_root_registry(
+                authoritative_db.parent / ".." / "registry" / authoritative_db.name
+            ) is True
+        else:
+            monkeypatch.chdir(authoritative_db.parent)
+            assert is_state_root_registry(authoritative_db.name) is True
+            assert is_state_root_registry(f".{os.sep}{authoritative_db.name}") is True
 
     def test_a_sibling_file_is_not_authoritative(self, authoritative_db):
         assert is_state_root_registry(
@@ -274,51 +268,52 @@ class TestNonAuthoritativeRegistryIsSkipped:
         with RegistryStore(scratch_db) as store:
             assert store.get_instance("vllm-auth") is not None
 
-    def test_nothing_reaches_the_deploy_port(self, scratch_db, tmp_path, deploy_seam):
-        _intake(scratch_db, _file(tmp_path, _payload()))
-        assert not deploy_seam.reached
-
     def test_the_reason_is_reported(self, scratch_db, tmp_path, deploy_seam, capsys):
         _intake(scratch_db, _file(tmp_path, _payload()))
         out = capsys.readouterr().out
         assert NOT_STATE_ROOT_REGISTRY in out
         assert "reconcile --all" in out
 
-    def test_a_copied_registry_is_skipped(
-        self, authoritative_db, tmp_path, deploy_seam,
+    @pytest.mark.parametrize("shape, command", [
+        ("scratch", "intake"),
+        ("copy", "intake"),
+        ("alternate-root", "intake"),
+        ("scratch", "update-instance"),
+        ("scratch", "delete-instance"),
+    ])
+    def test_every_writer_on_a_foreign_registry_is_skipped_by_name(
+        self, request, tmp_path, deploy_seam, capsys, shape, command,
     ):
-        """The most plausible accident: an operator copies the real database
-        aside and works on the copy."""
-        copy = tmp_path / "registry.copy.db"
-        shutil.copyfile(authoritative_db, copy)
-        assert _intake(copy, _file(tmp_path, _payload())) == 0
-        assert not deploy_seam.reached
-        with RegistryStore(copy) as store:
-            assert store.get_instance("vllm-auth") is not None
+        """Nothing reaches the deploy port, and the skip says it was this
+        guard. The deploy port alone cannot prove that: the production-root
+        refusal stops it too, so only the named reason shows the row-authority
+        rule held.
 
-    def test_an_alternate_root_is_skipped(self, tmp_path, deploy_seam):
-        """Same filename, same layout, different root — the shape a second
-        state root or a restored backup tree has."""
-        alt = tmp_path / "other-root" / "registry" / "registry.db"
-        alt.parent.mkdir(parents=True)
-        apply_registry_migrations(alt)
-        assert _intake(alt, _file(tmp_path, _payload())) == 0
+        Copy: the most plausible accident, an operator copies the real
+        database aside and works on the copy. Alternate root: same filename,
+        same layout, different root -- the shape a second state root or a
+        restored backup tree has."""
+        if shape == "scratch":
+            db = request.getfixturevalue("scratch_db")
+        elif shape == "copy":
+            db = tmp_path / "registry.copy.db"
+            shutil.copyfile(request.getfixturevalue("authoritative_db"), db)
+        else:
+            db = tmp_path / "other-root" / "registry" / "registry.db"
+            db.parent.mkdir(parents=True)
+            apply_registry_migrations(db)
+        assert _intake(db, _file(tmp_path, _payload())) == 0
+        if command != "intake":
+            capsys.readouterr()
+            extra = ["--kv-cache-budget-default", "0.5"] if command == "update-instance" else []
+            assert main([
+                "--db", str(db), "--governance-db", str(scratch_governance_beside(db)), command, "vllm-auth",
+                *extra,
+            ]) == 0
+        assert NOT_STATE_ROOT_REGISTRY in capsys.readouterr().out
         assert not deploy_seam.reached
-
-    def test_update_instance_is_skipped(self, scratch_db, tmp_path, deploy_seam):
-        _intake(scratch_db, _file(tmp_path, _payload()))
-        assert main([
-            "--db", str(scratch_db), "--governance-db", str(scratch_governance_beside(scratch_db)), "update-instance", "vllm-auth",
-            "--kv-cache-budget-default", "0.5",
-        ]) == 0
-        assert not deploy_seam.reached
-
-    def test_delete_instance_is_skipped(self, scratch_db, tmp_path, deploy_seam):
-        _intake(scratch_db, _file(tmp_path, _payload()))
-        assert main([
-            "--db", str(scratch_db), "--governance-db", str(scratch_governance_beside(scratch_db)), "delete-instance", "vllm-auth",
-        ]) == 0
-        assert not deploy_seam.reached
+        with RegistryStore(db) as store:
+            assert (store.get_instance("vllm-auth") is None) is (command == "delete-instance")
 
 
 class TestTheGuardCoversEverySanctionedWriter:

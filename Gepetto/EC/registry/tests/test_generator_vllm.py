@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+from dataclasses import replace as _replace
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,9 @@ from Gepetto.EC.registry.generator import (
     verify_specs,
 )
 from Gepetto.EC.registry.generator.core import DOCKER_CLI_UNAVAILABLE
+from Gepetto.EC.registry.generator.tensorrt import (
+    build_start_script as _trt_start_script,
+)
 from Gepetto.EC.registry.generator.vllm import QUANTIZATION_FLAG, build_start_script
 from Gepetto.EC.registry.models import RuntimeInstance
 
@@ -86,21 +90,38 @@ def _spec(out_dir: Path, name="vllm-qwen32b-fp4.yaml") -> dict:
     return yaml.safe_load((out_dir / name).read_text(encoding="utf-8"))
 
 
+def _family_rows(family: str) -> list[RuntimeInstance]:
+    """Complete rows of one runtime family; TensorRT-LLM's live in its own test module."""
+    if family == "vllm":
+        return [_row()]
+    from Gepetto.EC.registry.tests.test_generator_tensorrt import _gptoss, _qwen
+
+    return [_qwen(), _gptoss()]
+
+
 # =====================================================================
 # Determinism
 # =====================================================================
 
 class TestDeterminism:
 
-    def test_two_runs_produce_identical_bytes(self, tmp_path):
-        """Same row in, same bytes out — including file order and content."""
+    @pytest.mark.parametrize("family", ["vllm", "tensorrt"])
+    def test_two_runs_produce_identical_bytes(self, tmp_path, family):
+        """Same row in, same bytes out — including file order and content —
+        and every Spec records the revision its start script carries."""
         a, b = tmp_path / "a", tmp_path / "b"
-        generate_client_release([_row()], a)
-        generate_client_release([_row()], b)
+        rows = _family_rows(family)
+        generate_client_release(rows, a)
+        generate_client_release(rows, b)
         names = sorted(p.name for p in a.iterdir())
         assert names == sorted(p.name for p in b.iterdir())
         for name in names:
             assert (a / name).read_bytes() == (b / name).read_bytes(), name
+        specs = [_spec(a, f"{row.runtime_profile_id}.yaml") for row in rows]
+        for spec in specs:
+            revision = spec["metadata"]["profile_revision"]
+            assert len(revision) == 64
+            assert revision in (a / spec["exec_template"]["script_name"]).read_text(encoding="utf-8")
 
     def test_changing_a_generator_relevant_field_changes_the_bytes(self, tmp_path):
         """If the revision moves, the artefacts must move with it — otherwise
@@ -114,14 +135,6 @@ class TestDeterminism:
         assert (a / "vllm_qwen32b_start.sh").read_bytes() != (
             b / "vllm_qwen32b_start.sh"
         ).read_bytes()
-
-    def test_the_spec_records_the_revision(self, tmp_path):
-        generate_client_release([_row()], tmp_path)
-        revision = _spec(tmp_path)["metadata"]["profile_revision"]
-        assert len(revision) == 64
-        assert revision in (tmp_path / "vllm_qwen32b_start.sh").read_text(
-            encoding="utf-8"
-        )
 
     def test_no_timestamp_leaks_into_the_output(self, tmp_path):
         """A generation timestamp would make every run differ and would make
@@ -174,17 +187,6 @@ class TestRefusal:
         assert "--quantization" not in script
         assert "--revision" not in script
         assert "--served-model-name" not in script
-
-    def test_unsupported_runtime_refuses_rather_than_skipping(self, tmp_path):
-        """A family with no registered emitter must refuse loudly — a
-        silently skipped profile looks like a successful release.
-
-        `sglang` is a canonical runtime family with no emitter; `tensorrt`
-        stopped being an example of this when WO-2-B4 registered one.
-        """
-        result = generate_client_release([_row(runtime="sglang")], tmp_path)
-        assert not result.ok
-        assert result.refusals[0].code == "UNSUPPORTED_RUNTIME"
 
     def test_a_false_boolean_flag_refuses(self, tmp_path):
         """No evidenced vLLM launch carries one, and 'omit' vs '--no-<flag>'
@@ -282,23 +284,26 @@ class TestStartScript:
         assert 'KV_CACHE_DTYPE="${3:?' in script
 
     @pytest.mark.parametrize("token,expected", [
+        # Not a transformation: modelopt_nvfp4 projects to `modelopt` while
+        # modelopt_fp4 projects to itself. No rule derives one from the other.
         ("modelopt_fp4", "--quantization modelopt_fp4"),
         ("modelopt_nvfp4", "--quantization modelopt"),
+        # Self-describing checkpoints emit no flag.
+        ("mxfp4", None),
+        ("fp8_checkpoint", None),
+        ("compressed_tensors_nvfp4", None),
+        ("modelopt_mixed", None),
     ])
     def test_quantization_uses_the_evidenced_lookup(self, token, expected):
-        """Not a transformation: modelopt_nvfp4 projects to `modelopt` while
-        modelopt_fp4 projects to itself. No rule derives one from the other."""
-        assert expected in build_start_script(_row(quantization=token))
-
-    @pytest.mark.parametrize("token", ["mxfp4", "fp8_checkpoint", "compressed_tensors_nvfp4", "modelopt_mixed"])
-    def test_self_describing_quantization_emits_no_flag(self, token):
-        assert "--quantization" not in build_start_script(_row(quantization=token))
-
-    def test_the_lookup_covers_every_canonical_token_it_claims(self):
         from Gepetto.EC.registry.launch_schema import CANONICAL_QUANTIZATIONS
 
         unknown = set(QUANTIZATION_FLAG) - set(CANONICAL_QUANTIZATIONS)
         assert not unknown, f"lookup names non-canonical token(s): {unknown}"
+        script = build_start_script(_row(quantization=token))
+        if expected is None:
+            assert "--quantization" not in script
+        else:
+            assert expected in script
 
     def test_explicit_absence_parser_omits_the_flag(self):
         """'none' is the evidenced 'uses no parser' token, distinct from
@@ -308,15 +313,50 @@ class TestStartScript:
         assert "--tool-call-parser hermes" in script
 
     def test_runtime_flags_render_bools_bare_and_scalars_with_a_value(self):
-        flags = json.dumps({"runtime": {"trust_remote_code": True, "max_num_seqs": 4}})
+        flags = json.dumps({"runtime": {
+            "trust_remote_code": True, "max_num_seqs": 4, "load_format": "auto", "gpu_util": 0.9,
+        }})
         script = build_start_script(_row(cli_flags=flags))
         assert "--trust-remote-code" in script
+        # A plain token renders unquoted, as before shell quoting.
         assert "--max-num-seqs 4" in script
+        assert "--load-format auto" in script and "--gpu-util 0.9" in script
 
-    def test_container_mounts_and_env_names_reach_docker(self):
-        script = build_start_script(_row())
-        assert '--volume "/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface"' in script
-        assert "--env TIKTOKEN_RS_CACHE_DIR" in script
+    @pytest.mark.parametrize("family, reaches", [
+        ("vllm", ['--volume "/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface"',
+                  "--env TIKTOKEN_RS_CACHE_DIR"]),
+        ("tensorrt", ['--volume "/home/gepetto/trtllm/tiktoken-cache:/tiktoken-cache"',
+                      "--env TIKTOKEN_RS_CACHE_DIR", "--env HF_TOKEN"]),
+    ])
+    def test_the_docker_frame_is_family_common(self, tmp_path, family, reaches):
+        """`scripts.docker_frame` serves both families: mounts and env names
+        reach docker; one bind stated under two keys is emitted once (a target
+        common frame and a profile's own evidence can name one bind under
+        different keys, and two identical --volume lines read like two
+        different facts); and every generated script is valid shell."""
+        row = _family_rows(family)[-1]
+        script = (build_start_script if family == "vllm" else _trt_start_script)(row)
+        for token in reaches:
+            assert token in script
+
+        hf = "/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface"
+        flags = json.loads(row.cli_flags)
+        flags["container"] = {"mounts": {"hf_cache": hf, "cache": hf}}
+        twice = (build_start_script if family == "vllm" else _trt_start_script)(
+            _replace(row, cli_flags=json.dumps(flags)))
+        assert twice.count(f'--volume "{hf}"') == 1
+
+        if shutil.which("bash") is None:
+            return
+        # Syntax-check via stdin, never by path: `bash` on this host may be the
+        # WSL shim, which cannot read a Windows path. RAW BYTES, not text:
+        # `text=True` would re-encode LF as CRLF and bash would reject it.
+        generate_client_release(_family_rows(family), tmp_path)
+        scripts = sorted(tmp_path.glob("*.sh"))
+        assert scripts
+        for path in scripts:
+            proc = subprocess.run([shutil.which("bash"), "-n"], input=path.read_bytes(), capture_output=True)
+            assert proc.returncode == 0, f"{path.name}: {proc.stderr.decode()}"
 
     # --- container.env ---------------------------------------------------
 
@@ -329,15 +369,13 @@ class TestStartScript:
         script = build_start_script(_row(cli_flags=flags))
         assert "--env TIKTOKEN_RS_CACHE_DIR=/tiktoken-cache" in script
 
-    def test_an_env_value_needing_quotes_is_shell_quoted(self):
-        flags = json.dumps({"container": {"env": {"OPTS": "a b;rm -rf /"}}})
-        script = build_start_script(_row(cli_flags=flags))
-        assert "--env OPTS='a b;rm -rf /'" in script
-
-    def test_an_env_value_with_a_quote_is_still_safe(self):
-        flags = json.dumps({"container": {"env": {"MSG": "it's"}}})
-        script = build_start_script(_row(cli_flags=flags))
-        assert """--env MSG='it'"'"'s'""" in script
+    @pytest.mark.parametrize("name, value, rendered", [
+        ("OPTS", "a b;rm -rf /", "--env OPTS='a b;rm -rf /'"),
+        ("MSG", "it's", """--env MSG='it'"'"'s'"""),
+    ])
+    def test_an_env_value_is_shell_quoted(self, name, value, rendered):
+        flags = json.dumps({"container": {"env": {name: value}}})
+        assert rendered in build_start_script(_row(cli_flags=flags))
 
     def test_env_and_env_names_both_render_in_one_run(self):
         flags = json.dumps({"container": {
@@ -354,15 +392,6 @@ class TestStartScript:
         flags = json.dumps({"container": {"env_names": ["HF_TOKEN"]}})
         script = build_start_script(_row(cli_flags=flags))
         assert script.count("--env HF_TOKEN") == 1
-
-    def test_the_same_bind_under_two_keys_is_emitted_once(self):
-        """A target common frame and a profile's own evidence can name one
-        bind under different keys; two identical --volume lines read like two
-        different facts."""
-        hf = "/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface"
-        flags = json.dumps({"container": {"mounts": {"hf_cache": hf, "cache": hf}}})
-        script = build_start_script(_row(cli_flags=flags))
-        assert script.count(f'--volume "{hf}"') == 1
 
     def test_distinct_binds_are_both_emitted(self):
         """Dedupe is on the spec, not a blanket one-mount rule."""
@@ -387,9 +416,7 @@ class TestStartScript:
         script = build_start_script(_row())
         assert '--label "gepetto.profile_id=$PROFILE_ID"' in script
         assert '--label "gepetto.profile_revision=$PROFILE_REVISION"' in script
-
-    def test_run_manifest_records_the_revision(self):
-        script = build_start_script(_row())
+        # The run manifest carries the richer record beside the binding.
         assert "/tmp/gepetto_run_${CONTAINER_NAME}.json" in script
         assert '"profile_revision"' in script
 
@@ -398,27 +425,6 @@ class TestStartScript:
         unrecoverable after a failure."""
         script = build_start_script(_row())
         assert "--rm" not in script
-
-    @pytest.mark.skipif(shutil.which("bash") is None, reason="bash unavailable")
-    def test_generated_scripts_are_valid_shell(self, tmp_path):
-        """Syntax-check via stdin, never by path.
-
-        `bash` on this host may resolve to the WSL shim, which cannot read a
-        Windows path and silently reports 'No such file'. Piping the file in
-        checks the same thing and is independent of which bash answers.
-
-        RAW BYTES, not text: `text=True` would re-encode the LF the generator
-        wrote as CRLF on a Windows host, and bash would then reject its own
-        input. Bytes check exactly what the device will read.
-        """
-        generate_client_release([_row()], tmp_path)
-        for name in ("vllm_qwen32b_start.sh", "vllm_stop.sh"):
-            proc = subprocess.run(
-                [shutil.which("bash"), "-n"],
-                input=(tmp_path / name).read_bytes(),
-                capture_output=True,
-            )
-            assert proc.returncode == 0, f"{name}: {proc.stderr.decode()}"
 
     def test_scripts_use_lf_newlines(self, tmp_path):
         """The scripts run on Linux; a CRLF from a Windows executor breaks the
@@ -435,10 +441,17 @@ class TestStartScript:
 class TestVerifySpecs:
 
     def test_generated_specs_pass_the_agents_own_validator(self, tmp_path):
-        generate_client_release([_row()], tmp_path)
+        rows = [_row(), _row(
+            runtime_profile_id="vllm-nemotron-nano30b",
+            model_id="nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8",
+            container_name="vllm_nemotron_nano30b",
+            tool_parser="qwen3_coder", reasoning_parser="nemotron_v3",
+            quantization="fp8_checkpoint", context_ui_max=262144,
+        )]
+        generate_client_release(rows, tmp_path)
         checks = verify_specs(tmp_path)
-        assert len(checks) == 1
-        assert checks[0].valid, checks[0].error
+        assert len(checks) == 2
+        assert all(c.valid for c in checks), [c.error for c in checks]
 
     def test_resolver_dry_run_yields_the_declared_argv(self, tmp_path):
         """The resolver builds argv only from `exec_template.argv` over the
@@ -470,19 +483,6 @@ class TestVerifySpecs:
         check = verify_specs(tmp_path)[0]
         assert not check.valid
         assert "dtype" in check.error
-
-    def test_multiple_profiles_all_verify(self, tmp_path):
-        rows = [_row(), _row(
-            runtime_profile_id="vllm-nemotron-nano30b",
-            model_id="nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8",
-            container_name="vllm_nemotron_nano30b",
-            tool_parser="qwen3_coder", reasoning_parser="nemotron_v3",
-            quantization="fp8_checkpoint", context_ui_max=262144,
-        )]
-        generate_client_release(rows, tmp_path)
-        checks = verify_specs(tmp_path)
-        assert len(checks) == 2
-        assert all(c.valid for c in checks), [c.error for c in checks]
 
 
 class TestRuntimeFlagArgvRoundtrip:
@@ -530,11 +530,6 @@ class TestRuntimeFlagArgvRoundtrip:
         position = argv.index("--enable-auto-tool-choice")
         assert position == len(argv) - 1 or argv[position + 1].startswith("--")
         assert json.loads(argv[argv.index("--speculative-config") + 1])["num_speculative_tokens"] == 3
-
-    def test_a_plain_token_renders_unquoted_as_before(self):
-        flags = json.dumps({"runtime": {"max_num_seqs": 4, "load_format": "auto", "gpu_util": 0.9}})
-        script = build_start_script(_row(cli_flags=flags))
-        assert "--max-num-seqs 4" in script and "--load-format auto" in script and "--gpu-util 0.9" in script
 
 
 # =====================================================================

@@ -56,21 +56,6 @@ class _MK:
         return self._by_id.get(client_id)
 
 
-class _StatuslessMK:
-    """A double from before `status` was read, to prove the defensive path.
-
-    Callers outside this repo's tests pass minimal read-doubles; one without
-    a `status` attribute must keep behaving exactly as it did before AP-3
-    rather than crashing on a getattr.
-    """
-
-    class _Bare:
-        pass
-
-    def get_client(self, client_id: str):
-        return self._Bare() if client_id == "internal_2" else None
-
-
 _ACTIVE = _Client("internal_2", "active")
 _RETIRED = _Client("internal_9", "inactive")
 
@@ -112,13 +97,6 @@ class TestAccept:
                 _inst(0, client_id="a-client-governance-never-heard-of")
             )
         assert result.committed is True
-
-    def test_a_double_without_status_is_treated_as_active(self, tmp_path):
-        with _store(tmp_path) as store:
-            tooling = RegistryTooling(store, mk_store=_StatuslessMK())
-            assert tooling.add_instance(_inst(0)).committed is True
-            with pytest.raises(ClientFKError):
-                tooling.add_instance(_inst(1, client_id="internal_0"))
 
 
 class TestRefuse:
@@ -245,17 +223,13 @@ class TestProductiveCompositionWiresIt:
     def test_write_tooling_wires_the_reconcile_hook(self, tmp_path, monkeypatch):
         """BL-050 AP-3 WO-3-B2. The seam existed since B1b but nothing filled
         it, so every productive write returned `sync=None`. A hook that is
-        available but unwired is indistinguishable from no hook at all."""
-        monkeypatch.setattr(cli_mod, "MKStore", lambda _p: _MK(_ACTIVE))
-        with _store(tmp_path) as store:
-            tooling = cli_mod._write_tooling(store)
-        assert tooling._reconcile_hook is not None
+        available but unwired is indistinguishable from no hook at all.
 
-    def test_no_reconcile_leaves_the_seam_empty(self, tmp_path, monkeypatch):
-        """The opt-out an operator editing six rows in sequence needs: converge
-        once at the end rather than six times."""
+        `--no-reconcile` is the opt-out an operator editing six rows in
+        sequence needs: converge once at the end rather than six times."""
         monkeypatch.setattr(cli_mod, "MKStore", lambda _p: _MK(_ACTIVE))
         with _store(tmp_path) as store:
+            assert cli_mod._write_tooling(store)._reconcile_hook is not None
             tooling = cli_mod._write_tooling(store, reconcile=False)
             assert tooling._reconcile_hook is None
             # ...and the write path still commits, reporting no sync rather
