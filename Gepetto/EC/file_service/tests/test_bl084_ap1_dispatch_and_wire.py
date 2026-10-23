@@ -54,6 +54,7 @@ def _sha(raw: bytes) -> str:
     b"alpha\r\nbeta\r\n",
     b"x" * 20000,                 # spans calculate_file_hash's 8192 chunking
     bytes(range(256)) * 40,       # non-UTF-8: only the streaming side can hash it
+    b"content\n",
 ])
 def test_m0_hash_basis(tmp_path, raw):
     """calculate_file_hash and the snapshot sha are the SAME digest over the
@@ -70,15 +71,10 @@ def test_m0_hash_basis(tmp_path, raw):
 
     assert FileOperations.calculate_file_hash(target) == direct
     assert is_sha256_hex(FileOperations.calculate_file_hash(target))
+    # The second spelling is gone, not merely unused: a caller cannot get one.
+    assert not FileOperations.calculate_file_hash(target).startswith("sha256:")
     if b"\x00" not in raw:
         assert load_snapshot(target).sha256 == direct
-
-
-def test_m0_no_prefixed_spelling_survives(tmp_path):
-    """The second spelling is gone, not merely unused: a caller cannot get one."""
-    target = tmp_path / "t.txt"
-    target.write_bytes(b"content\n")
-    assert not FileOperations.calculate_file_hash(target).startswith("sha256:")
 
 
 # ===========================================================================
@@ -150,7 +146,8 @@ def test_base_sha256_length_is_declared_not_retyped():
 # write pending) and the HTTP `internal_0` (both auto) cover AUTO.
 
 
-def test_pending_edit_range_stages_the_base_token(mcp_adapter, temp_workspace):
+@patch("time.sleep")
+def test_pending_edit_range_stages_the_base_token(_sleep, mcp_adapter, temp_workspace):
     """PENDING: the Hub record carries the sha of the snapshot the edit was
     materialized from, so approval can refuse a target that moved since."""
     create_session(mcp_adapter)
@@ -170,8 +167,9 @@ def test_pending_edit_range_stages_the_base_token(mcp_adapter, temp_workspace):
     assert is_sha256_hex(record.target_pre_hash)
 
 
+@patch("time.sleep")
 def test_pending_approval_of_a_crlf_edit_writes_the_materialized_bytes(
-    mcp_adapter, temp_workspace
+    _sleep, mcp_adapter, temp_workspace
 ):
     """M3, the whole point: what the operator approved is what lands on disk.
 
@@ -207,8 +205,9 @@ def test_pending_approval_of_a_crlf_edit_writes_the_materialized_bytes(
     assert target.read_bytes() == expected_after
 
 
+@patch("time.sleep")
 def test_pending_payload_hash_certifies_the_content_not_the_file(
-    mcp_adapter, temp_workspace
+    _sleep, mcp_adapter, temp_workspace
 ):
     """payload_hash is taken over the in-memory bytes, so a translation on the
     way to disk could no longer hide behind the integrity check that is
@@ -232,7 +231,8 @@ def test_pending_payload_hash_certifies_the_content_not_the_file(
     assert record.payload_bytes == len(on_disk)
 
 
-def test_pending_approval_refuses_a_target_that_moved(mcp_adapter, temp_workspace):
+@patch("time.sleep")
+def test_pending_approval_refuses_a_target_that_moved(_sleep, mcp_adapter, temp_workspace):
     """The pending drift guard, now the SAME one the auto path runs."""
     create_session(mcp_adapter)
     target = temp_workspace["workspace"] / "drift.txt"
@@ -410,29 +410,24 @@ class TestHttpEditRangeParity:
         # takes back, so it has to identify the file.
         assert ranged["file_sha256"] == _sha(raw)
 
-    def test_auto_edit_range_applies_and_preserves_crlf(self):
-        raw = b"alpha\r\nbeta\r\ngamma\r\n"
-        target = self._seed("crlf.txt", raw)
+    @pytest.mark.parametrize(
+        ("rel", "raw", "expected"),
+        [
+            ("crlf.txt", b"alpha\r\nbeta\r\ngamma\r\n", b"alpha\r\nBETA\r\ngamma\r\n"),
+            ("lf.txt", b"alpha\nbeta\ngamma\n", b"alpha\nBETA\ngamma\n"),
+        ],
+        ids=["auto_edit_range_applies_and_preserves_crlf", "auto_edit_range_preserves_lf"],
+    )
+    def test_auto_edit_range_applies_and_preserves_crlf(self, rel, raw, expected):
+        target = self._seed(rel, raw)
 
         resp = self.client.post("/access_edit_range", json={
-            "client_id": "internal_0", "path": "crlf.txt", "start": 2, "end": 2,
+            "client_id": "internal_0", "path": rel, "start": 2, "end": 2,
             "replacement": "BETA", "base_sha256": _sha(raw),
         })
 
         assert resp.status_code == 200, resp.json()
-        assert target.read_bytes() == b"alpha\r\nBETA\r\ngamma\r\n"
-
-    def test_auto_edit_range_preserves_lf(self):
-        raw = b"alpha\nbeta\ngamma\n"
-        target = self._seed("lf.txt", raw)
-
-        resp = self.client.post("/access_edit_range", json={
-            "client_id": "internal_0", "path": "lf.txt", "start": 2, "end": 2,
-            "replacement": "BETA", "base_sha256": _sha(raw),
-        })
-
-        assert resp.status_code == 200, resp.json()
-        assert target.read_bytes() == b"alpha\nBETA\ngamma\n"
+        assert target.read_bytes() == expected
 
     def test_sha_round_trips_from_read_into_edit_range(self):
         """The contract the two halves make together, over the wire."""
@@ -462,12 +457,21 @@ class TestHttpEditRangeParity:
         body = resp.json()
         assert body["status"] == "error"
         assert body["failure_class"] == domain.STALE_BASE.name
+        # M2's AUTO clause: the executor's guard stays typed, not flattened.
+        assert body["failure_class"] != "operation_failed"
+        assert body["failure_class"] == STALE_BASE_REASON
         assert _sha(raw) not in resp.text
         assert target.read_bytes() == raw
 
-    def test_invalid_range_on_http_carries_line_count(self):
-        """Parity with MCP: same key, same place, same value."""
-        raw = b"one\ntwo\nthree\n"
+    @pytest.mark.parametrize(
+        ("raw", "line_count"),
+        [(b"one\ntwo\nthree\n", 3), (b"one\ntwo\n", 2)],
+        ids=["invalid_range_on_http_carries_line_count", "http_carries_invalid_range_class_and_line_count"],
+    )
+    def test_invalid_range_on_http_carries_line_count(self, raw, line_count):
+        """Parity with MCP: same key, same place, same value. HTTP projects no
+        remediation (MCP-only, register R14); it carries the class, the line
+        count and a 422 (F165-07)."""
         self._seed("r.txt", raw)
 
         resp = self.client.post("/access_edit_range", json={
@@ -476,8 +480,10 @@ class TestHttpEditRangeParity:
         })
 
         body = resp.json()
+        assert resp.status_code == 422, body
         assert body["failure_class"] == domain.INVALID_RANGE.name
-        assert body["line_count"] == 3
+        assert body["failure_class"] == "invalid_range"
+        assert body["line_count"] == line_count
 
     def test_mixed_newlines_on_http(self):
         raw = b"alpha\r\nbeta\ngamma\n"
@@ -531,39 +537,20 @@ class TestHttpEditRangeParity:
 
         assert resp.json()["failure_class"] == domain.STALE_BASE.name
 
-    def test_auto_edit_range_drift_is_typed_integrity_not_operation_failed(self):
-        """M2's AUTO clause. The executor's guard fires between materialization
-        and write; the router must keep that typed rather than flatten it."""
-        raw = b"one\ntwo\n"
-        self._seed("x.txt", raw)
-
-        # A base that is well-formed and current-looking but not the file's.
-        resp = self.client.post("/access_edit_range", json={
-            "client_id": "internal_0", "path": "x.txt", "start": 1, "end": 1,
-            "replacement": "X", "base_sha256": _sha(b"not this file"),
-        })
-
-        body = resp.json()
-        assert body["failure_class"] != "operation_failed"
-        assert body["failure_class"] == STALE_BASE_REASON
-
     # --- M4: write/append newline preservation, over the wire ---
 
-    def test_http_write_preserves_lf(self):
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [("a\nb\n", b"a\nb\n"), ("a\r\nb\r\n", b"a\r\nb\r\n")],
+        ids=["http_write_preserves_lf", "http_write_preserves_crlf"],
+    )
+    def test_http_write_preserves_lf(self, content, expected):
         target = self.workspace / "w.txt"
         resp = self.client.post(
-            "/access_write", json={"client_id": "internal_0", "path": "w.txt", "content": "a\nb\n"}
+            "/access_write", json={"client_id": "internal_0", "path": "w.txt", "content": content}
         )
         assert resp.status_code == 200, resp.json()
-        assert target.read_bytes() == b"a\nb\n"
-
-    def test_http_write_preserves_crlf(self):
-        target = self.workspace / "w.txt"
-        resp = self.client.post(
-            "/access_write", json={"client_id": "internal_0", "path": "w.txt", "content": "a\r\nb\r\n"}
-        )
-        assert resp.status_code == 200, resp.json()
-        assert target.read_bytes() == b"a\r\nb\r\n"
+        assert target.read_bytes() == expected
 
     def test_http_append_keeps_an_lf_file_single_convention(self):
         """Appending used to splice CRLF onto an LF file, manufacturing exactly
@@ -576,13 +563,29 @@ class TestHttpEditRangeParity:
         assert target.read_bytes() == b"first\nsecond\n"
         assert load_snapshot(target).newline == "LF"
 
-    def test_http_append_keeps_a_crlf_file_single_convention(self):
+    @pytest.mark.parametrize(
+        "client_via_header",
+        [False, True],
+        ids=[
+            "http_append_keeps_a_crlf_file_single_convention",
+            "auto_crlf_target_normalizes_lf_caller_without_doubling",
+        ],
+    )
+    def test_http_append_keeps_a_crlf_file_single_convention(self, client_via_header):
         target = self._seed("a.txt", b"first\r\n")
-        resp = self.client.post(
-            "/access_append", json={"client_id": "internal_0", "path": "a.txt", "content": "second\r\n"}
-        )
+        if client_via_header:
+            resp = self.client.post(
+                "/access_append",
+                json={"path": "a.txt", "content": "second\r\n"},
+                headers={"X-Access-Client-Id": "internal_0"},
+            )
+        else:
+            resp = self.client.post(
+                "/access_append", json={"client_id": "internal_0", "path": "a.txt", "content": "second\r\n"}
+            )
         assert resp.status_code == 200, resp.json()
         assert target.read_bytes() == b"first\r\nsecond\r\n"
+        assert b"\r\r\n" not in target.read_bytes()
         assert load_snapshot(target).newline == "CRLF"
 
     def test_appended_file_stays_editable(self):
@@ -678,17 +681,6 @@ class TestHttpAppendNewlines(_HttpAppend):
         assert resp.status_code == 200, body
         assert target.read_bytes() == b"first\nsecond\n"
         assert body["bytes_written"] == len("second\r\n".encode("utf-8"))
-
-    def test_auto_crlf_target_normalizes_lf_caller_without_doubling(self):
-        target = self._seed("a.txt", b"first\r\n")
-        resp = self.client.post(
-            "/access_append",
-            json={"path": "a.txt", "content": "second\r\n"},
-            headers={"X-Access-Client-Id": "internal_0"},
-        )
-        assert resp.status_code == 200, resp.json()
-        assert target.read_bytes() == b"first\r\nsecond\r\n"
-        assert b"\r\r\n" not in target.read_bytes()
 
     def test_auto_empty_and_newline_free_keep_caller_bytes(self):
         empty = self._seed("empty.txt", b"")

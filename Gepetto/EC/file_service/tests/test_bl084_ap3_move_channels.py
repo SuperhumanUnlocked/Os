@@ -53,25 +53,6 @@ BL084_VERBS = ("access_edit_range", "access_move")
 
 class TestChannelDeclaration:
     @pytest.mark.parametrize("tool", BL084_VERBS)
-    def test_the_tool_is_declared_on_every_channel(self, tool):
-        spec = tool_catalog._CATALOG[tool]
-        assert spec["channels"] == (tool_catalog.WORKER, tool_catalog.MCP)
-        assert spec["http_endpoint"] == f"/{tool}"
-        assert spec["worker_description"]
-
-    def test_access_move_is_no_longer_staged_outside_the_catalog(self):
-        """WO-3-A parked this entry in a side table because catalog membership
-        WAS exposure. The seam honours `channels` now, so the staging table has
-        no reason to exist and is gone -- an empty one would be a place for the
-        next tool to be forgotten in.
-
-        Sole guard for the staging table's absence: it asserts catalog
-        membership alongside, so it proves the seam rather than only the
-        removal."""
-        assert "access_move" in tool_catalog.catalog_tool_names()
-        assert not hasattr(tool_catalog, "_DECLARED_UNEXPOSED")
-
-    @pytest.mark.parametrize("tool", BL084_VERBS)
     def test_the_manifest_reports_it_first_class_everywhere(self, tool):
         assert MANIFEST[tool].exposure_kind == {
             "mcp": "tool", "http": "tool", "worker": "tool",
@@ -185,15 +166,9 @@ class TestWorkerSurface:
             "source_path", "destination_path", "overwrite", "dry_run",
         }
         assert emitted["required"] == ["source_path", "destination_path"]
-
-    def test_the_worker_schema_carries_no_single_path(self):
-        """A two-endpoint operation must not advertise a field that invites a
-        caller to name one target."""
-        emitted = {
-            t["function"]["name"]: t["function"]["parameters"]["properties"]
-            for t in format_openai_tools()
-        }
-        assert "path" not in emitted["access_move"]
+        # A two-endpoint operation must not advertise a field that invites a
+        # caller to name one target.
+        assert "path" not in emitted["properties"]
 
     def test_the_declared_defaults_reach_the_worker_wire(self):
         emitted = {
@@ -270,15 +245,6 @@ class TestWorkerSurface:
             403, {"status": "denied", "reason": detail}, reason_map
         )
         assert decoded.failure_class != "unknown"
-
-    def test_every_granted_reason_also_has_its_own_remediation(self):
-        """Two halves of one answer: the decode says how often the worker may
-        try again, the contract says what to change. On MCP the token's OWN
-        text is projected (see TestChannelParity); this pins that every token
-        has one to project."""
-        sentinel = canonical_remediation("unknown")
-        for reason in domain.FAILURE_REASONS:
-            assert canonical_remediation(reason.name) != sentinel, reason.name
 
 
 # ============================================================================

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import dataclasses
 
+import pytest
+
 from Gepetto.EC.contracts import tool_failure_contract as tfc
 from Gepetto.EC.contracts.tool_failure_contract import (
     D7_NONCOMPLIANT_CLASSES,
@@ -27,55 +29,72 @@ def _apply(body: dict, issue=None) -> dict:
     return _Body()._apply_failure_policy(body, issue)
 
 
-# --- the two acceptance cases ----------------------------------------------
+# --- the two acceptance cases + post-AP-3 per-class layers -------------------
+#
+# Post-AP-3 no class is quarantined; every class carries both layers.
+#
+# not_found_body_now_carries_remediation_too: was the option-C showcase:
+# file_not_found said "list the directory before reading", so MCP carried the
+# machine layer only. BL-123 AP-3 rewrote the string to correct this call's own
+# path argument, the quarantine emptied, and the prose layer switched on here
+# with no render-path edit. The AP-3/R3b root-discovery cue ("workspace root")
+# is the reason this rewrite exists.
+#
+# formerly_quarantined_class_carries_remediation_on_mcp: was quarantined for
+# "Re-read the file..."; AP-3 rewrote it to rebuild the call against current
+# content, which corrects THIS call.
+#
+# clean_class_carries_remediation_on_mcp: INVALID_TOOL_ARGS is D7-compliant.
+#
+# path_not_found_now_gets_its_specific_remediation: the AP-6 T2 addition, end
+# to end: no longer the UNKNOWN sentinel.
 
 
-def test_denied_body_carries_class_code_and_remediation() -> None:
-    fc = FailureClass.WORKSPACE_BOUNDARY_VIOLATION.value
-    body = _apply({"status": "denied", "failure_class": fc, "reason": "outside_client_root"})
+@pytest.mark.parametrize(
+    ("fc", "body_in", "issue_code", "check_issue_fn", "not_d7", "remediation_cue", "not_unknown"),
+    [
+        (FailureClass.WORKSPACE_BOUNDARY_VIOLATION.value,
+         {"status": "denied", "reason": "outside_client_root"},
+         "path.outside_workspace", True, False, None, False),
+        (FailureClass.FILE_NOT_FOUND.value,
+         {"status": "error", "reason": "file_not_found: x.py"},
+         "file.not_found", False, True, "workspace root", False),
+        (FailureClass.WRITE_INTEGRITY_ERROR.value,
+         {"status": "error"},
+         "file.write_integrity", False, False, None, False),
+        (FailureClass.INVALID_TOOL_ARGS.value,
+         {"status": "error"},
+         "system.invalid_tool_args", False, False, None, False),
+        (FailureClass.PATH_NOT_FOUND.value,
+         {"status": "error"},
+         "path.not_found", False, False, None, True),
+    ],
+    ids=[
+        "denied_body_carries_class_code_and_remediation",
+        "not_found_body_now_carries_remediation_too",
+        "formerly_quarantined_class_carries_remediation_on_mcp",
+        "clean_class_carries_remediation_on_mcp",
+        "path_not_found_now_gets_its_specific_remediation",
+    ],
+)
+def test_denied_body_carries_class_code_and_remediation(
+    fc, body_in, issue_code, check_issue_fn, not_d7, remediation_cue, not_unknown,
+) -> None:
+    if not_d7:
+        assert fc not in D7_NONCOMPLIANT_CLASSES
+    body = _apply({**body_in, "failure_class": fc})
 
     assert body["failure_class"] == fc                       # raw, untouched
-    assert body["reason"] == "outside_client_root"           # diagnostic, untouched
-    assert body["issue_code"] == issue_code_and_class(fc)[0] == "path.outside_workspace"
+    if "reason" in body_in:
+        assert body["reason"] == body_in["reason"]           # diagnostic, untouched
+    assert body["issue_code"] == issue_code
+    if check_issue_fn:
+        assert issue_code_and_class(fc)[0] == issue_code
     assert body["remediation"] == canonical_remediation(fc)
-
-
-def test_not_found_body_now_carries_remediation_too() -> None:
-    """Was the option-C showcase: file_not_found said "list the directory
-    before reading", so MCP carried the machine layer only. BL-123 AP-3 rewrote
-    the string to correct this call's own path argument, the quarantine emptied,
-    and the prose layer switched on here with no render-path edit."""
-    fc = FailureClass.FILE_NOT_FOUND.value
-    assert fc not in D7_NONCOMPLIANT_CLASSES
-    body = _apply({"status": "error", "failure_class": fc, "reason": "file_not_found: x.py"})
-
-    assert body["failure_class"] == fc
-    assert body["reason"] == "file_not_found: x.py"
-    assert body["issue_code"] == "file.not_found"
-    assert body["remediation"] == canonical_remediation(fc)
-    # The AP-3/R3b root-discovery cue is the reason this rewrite exists.
-    assert "workspace root" in body["remediation"]
-
-
-# --- post-AP-3: no class is quarantined; every class carries both layers -----
-
-
-def test_formerly_quarantined_class_carries_remediation_on_mcp() -> None:
-    # Was quarantined for "Re-read the file..."; AP-3 rewrote it to rebuild the
-    # call against current content, which corrects THIS call.
-    fc = FailureClass.WRITE_INTEGRITY_ERROR.value
-    body = _apply({"status": "error", "failure_class": fc})
-    assert body["failure_class"] == fc
-    assert body["issue_code"] == "file.write_integrity"
-    assert body["remediation"] == canonical_remediation(fc)
-
-
-def test_clean_class_carries_remediation_on_mcp() -> None:
-    fc = FailureClass.INVALID_TOOL_ARGS.value          # D7-compliant
-    body = _apply({"status": "error", "failure_class": fc})
-    assert body["failure_class"] == fc
-    assert body["issue_code"] == "system.invalid_tool_args"
-    assert body["remediation"] == canonical_remediation(fc)
+    if remediation_cue is not None:
+        assert remediation_cue in body["remediation"]
+    if not_unknown:
+        assert body["remediation"] != canonical_remediation(FailureClass.UNKNOWN.value)
 
 
 def test_mcp_emits_remediation_for_every_class() -> None:
@@ -88,6 +107,10 @@ def test_mcp_emits_remediation_for_every_class() -> None:
         # Every class keeps the machine layer regardless.
         assert body["failure_class"] == fc.value
         assert body["issue_code"]
+        # The machine layer is total.
+        assert "." in body["issue_code"], fc.value
+        if fc.value not in D7_NONCOMPLIANT_CLASSES:
+            assert body["remediation"], fc.value
     assert set(suppressed) == set(D7_NONCOMPLIANT_CLASSES) == set()
     # 28 after BL-165 WO-3-D1 (+capability_not_granted); 27 after WO-3-E1
     # retired the limits-service transient (no producer: the gate's Permit
@@ -108,15 +131,6 @@ def test_no_off_call_prose_reaches_the_mcp_wire() -> None:
         text = body.get("remediation", "").lower()
         for phrase in off_call:
             assert phrase not in text, f"{fc.value}: {phrase!r} reached the MCP wire"
-
-
-def test_path_not_found_now_gets_its_specific_remediation() -> None:
-    """The AP-6 T2 addition, end to end: no longer the UNKNOWN sentinel."""
-    fc = FailureClass.PATH_NOT_FOUND.value
-    body = _apply({"status": "error", "failure_class": fc})
-    assert body["issue_code"] == "path.not_found"
-    assert body["remediation"] == canonical_remediation(fc)
-    assert body["remediation"] != canonical_remediation(FailureClass.UNKNOWN.value)
 
 
 # --- what must NOT change ---------------------------------------------------
@@ -141,15 +155,6 @@ def test_raw_failure_class_and_reason_are_never_rewritten() -> None:
         body = _apply(dict(original))
         assert body["failure_class"] == original["failure_class"]
         assert body["reason"] == original["reason"]
-
-
-def test_every_failure_class_yields_a_code() -> None:
-    """The machine layer is total; remediation is not (option C suppresses 7)."""
-    for fc in FailureClass:
-        body = _apply({"status": "error", "failure_class": fc.value})
-        assert body["issue_code"] and "." in body["issue_code"], fc.value
-        if fc.value not in D7_NONCOMPLIANT_CLASSES:
-            assert body["remediation"], fc.value
 
 
 def test_wire_issue_code_is_reused_not_recomputed() -> None:

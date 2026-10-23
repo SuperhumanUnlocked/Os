@@ -76,28 +76,38 @@ def write_executor(mock_file_ops):
     return WriteExecutor(file_ops=mock_file_ops)
 
 
-def test_execute_write_calls_file_ops(write_executor, mock_file_ops, temp_dir):
-    
-    payload_file = temp_dir["payload_dir"] / "req_test123.txt"
-    payload_file.write_text("Test Content", encoding='utf-8')
-    
+@pytest.mark.parametrize(
+    "payload_name, path, content",
+    [
+        ("req_test123.txt", "test.txt", "Test Content"),
+        ("req_utf8.txt", "utf8_test.txt", "Hello 世界 🌍 Ümläüt"),
+    ],
+    ids=["execute_write_calls_file_ops", "utf8_content_handling"],
+)
+def test_execute_write_calls_file_ops(
+    write_executor, mock_file_ops, temp_dir, payload_name, path, content
+):
+
+    payload_file = temp_dir["payload_dir"] / payload_name
+    payload_file.write_text(content, encoding='utf-8')
+
     request = {
         "action": "write",
-        "path": "test.txt",
+        "path": path,
         "current_client_root": str(temp_dir["workspace_root"]),
         "payload_file": str(payload_file),
         "payload_hash": "sha256:abc123"
     }
-    
+
     result = write_executor.execute_from_event(request)
-    
+
     assert result["status"] == "success"
-    assert result["bytes_written"] == len("Test Content".encode('utf-8'))
-    
+    assert result["bytes_written"] == len(content.encode('utf-8'))
+
     assert mock_file_ops.write_file.called
     call_args = mock_file_ops.write_file.call_args[0]
-    assert call_args[0].relative == "test.txt"
-    assert call_args[1] == "Test Content"
+    assert call_args[0].relative == path
+    assert call_args[1] == content
 
 
 def test_append_mixed_newlines_is_not_flattened(write_executor, mock_file_ops, temp_dir):
@@ -135,46 +145,40 @@ def test_append_mixed_newlines_is_not_flattened(write_executor, mock_file_ops, t
     assert pending["reason_code"] != "operation_failed"
 
 
-def test_execute_append_prehash_absent_target_gone(write_executor, mock_file_ops, temp_dir):
-    """append carrying target_pre_hash whose target is absent at exec
-    fails target_gone (integrity) BEFORE any mutate — no recreate."""
-    payload_file = temp_dir["payload_dir"] / "req_test456.txt"
-    payload_file.write_text("Append Content", encoding='utf-8')
+@pytest.mark.parametrize(
+    "action, path, content, payload_hash, pre_hash",
+    [
+        ("append", "test.txt", "Append Content", "sha256:def456",
+         "sha256:original123"),
+        ("edit", "gone_target.txt", "stale content", "sha256:payload",
+         "sha256:recorded_at_request"),
+        ("write", "gone_target.txt", "stale content", "sha256:payload",
+         "sha256:recorded_at_request"),
+    ],
+    ids=[
+        "execute_append_prehash_absent_target_gone",
+        "prehash_absent_target_gone_per_carrier-edit",
+        "prehash_absent_target_gone_per_carrier-write",
+    ],
+)
+def test_execute_append_prehash_absent_target_gone(
+    write_executor, mock_file_ops, temp_dir,
+    action, path, content, payload_hash, pre_hash,
+):
+    """any pre-hash carrier (append, edit, write) whose target is absent at
+    exec fails target_gone (integrity) BEFORE any mutate — no recreate,
+    nothing is written."""
+    payload_file = temp_dir["payload_dir"] / f"req_{action}.txt"
+    payload_file.write_text(content, encoding='utf-8')
 
     # target does not exist on disk + pre_hash present -> drift, not a create.
     request = {
-        "action": "append",
-        "path": "test.txt",
-        "current_client_root": str(temp_dir["workspace_root"]),
-        "payload_file": str(payload_file),
-        "payload_hash": "sha256:def456",
-        "target_pre_hash": "sha256:original123"
-    }
-
-    result = write_executor.execute_from_event(request)
-
-    assert result["status"] == "error"
-    assert result["failure_class"] == "integrity"
-    assert result["reason_code"] == "target_gone"
-    assert result["reason"].startswith(TARGET_GONE_REASON_PREFIX)
-    assert not mock_file_ops.append_file.called
-    assert not (temp_dir["workspace_root"] / "test.txt").exists()
-
-
-@pytest.mark.parametrize("action", ["edit", "write"])
-def test_prehash_absent_target_gone_per_carrier(action, write_executor, mock_file_ops, temp_dir):
-    """any pre-hash carrier whose target vanished before exec fails
-    target_gone (integrity) before mutate; nothing is written."""
-    payload_file = temp_dir["payload_dir"] / f"req_{action}.txt"
-    payload_file.write_text("stale content", encoding="utf-8")
-
-    request = {
         "action": action,
-        "path": "gone_target.txt",
+        "path": path,
         "current_client_root": str(temp_dir["workspace_root"]),
         "payload_file": str(payload_file),
-        "payload_hash": "sha256:payload",
-        "target_pre_hash": "sha256:recorded_at_request",
+        "payload_hash": payload_hash,
+        "target_pre_hash": pre_hash,
     }
 
     result = write_executor.execute_from_event(request)
@@ -185,7 +189,7 @@ def test_prehash_absent_target_gone_per_carrier(action, write_executor, mock_fil
     assert result["reason"].startswith(TARGET_GONE_REASON_PREFIX)
     assert not mock_file_ops.write_file.called
     assert not mock_file_ops.append_file.called
-    assert not (temp_dir["workspace_root"] / "gone_target.txt").exists()
+    assert not (temp_dir["workspace_root"] / path).exists()
 
 
 def test_path_resolution_failure_domain_error(write_executor, mock_file_ops, temp_dir):
@@ -232,31 +236,6 @@ def test_file_ops_error_propagation(write_executor, mock_file_ops, temp_dir):
     assert result["status"] == "error"
     assert result["failure_class"] == "domain"
     assert "Disk full" in result["error"]
-
-
-def test_utf8_content_handling(write_executor, mock_file_ops, temp_dir):
-    
-    content_utf8 = "Hello 世界 🌍 Ümläüt"
-    payload_file = temp_dir["payload_dir"] / "req_utf8.txt"
-    payload_file.write_text(content_utf8, encoding='utf-8')
-    
-    request = {
-        "action": "write",
-        "path": "utf8_test.txt",
-        "current_client_root": str(temp_dir["workspace_root"]),
-        "payload_file": str(payload_file),
-        "payload_hash": "sha256:abc123"
-    }
-    
-    result = write_executor.execute_from_event(request)
-    
-    assert result["status"] == "success"
-    
-    expected_bytes = len(content_utf8.encode('utf-8'))
-    assert result["bytes_written"] == expected_bytes
-    
-    call_args = mock_file_ops.write_file.call_args[0]
-    assert call_args[1] == content_utf8
 
 
 def test_unknown_action_type(write_executor, temp_dir):
@@ -424,7 +403,8 @@ def test_execute_from_content_delete_carries_path(write_executor, temp_dir):
 
 def test_execute_from_content_never_checks_pre_hash(write_executor, mock_file_ops, temp_dir):
     """Auto path uses target_pre_hash=None: no drift check even when the target
-    already exists (the invariant the router relies on)."""
+    already exists (the invariant the router relies on). Also M5's
+    compatibility half: a caller passing no expected_sha256 reads no hash."""
     target = temp_dir["workspace_root"] / "exists.txt"
     target.write_text("old", encoding="utf-8")
     mock_file_ops.calculate_file_hash = Mock()
@@ -440,41 +420,35 @@ def test_execute_from_content_never_checks_pre_hash(write_executor, mock_file_op
 
 # Typed reason_code production (the discriminator the router maps on, 3.3)
 
-def test_reason_code_path_validation(write_executor, temp_dir):
-    """Boundary escape -> reason_code=path_validation."""
+@pytest.mark.parametrize(
+    "action, path, content, make_dir, reason_code",
+    [
+        # Boundary escape -> reason_code=path_validation.
+        ("write", "../../etc/passwd", "x", False, "path_validation"),
+        # Delete of a missing target -> reason_code=file_not_found.
+        ("delete", "missing.txt", None, False, "file_not_found"),
+        # Delete of a directory -> reason_code=is_directory.
+        ("delete", "subdir", None, True, "is_directory"),
+    ],
+    ids=[
+        "reason_code_path_validation",
+        "reason_code_file_not_found_on_delete",
+        "reason_code_is_directory_on_delete",
+    ],
+)
+def test_reason_code_path_validation(
+    write_executor, temp_dir, action, path, content, make_dir, reason_code
+):
+    if make_dir:
+        (temp_dir["workspace_root"] / path).mkdir()
     result = write_executor.execute_from_content(
-        action="write",
-        path="../../etc/passwd",
+        action=action,
+        path=path,
         current_client_root=str(temp_dir["workspace_root"]),
-        content="x",
+        content=content,
     )
     assert result["status"] == "error"
-    assert result["reason_code"] == "path_validation"
-
-
-def test_reason_code_file_not_found_on_delete(write_executor, temp_dir):
-    """Delete of a missing target -> reason_code=file_not_found."""
-    result = write_executor.execute_from_content(
-        action="delete",
-        path="missing.txt",
-        current_client_root=str(temp_dir["workspace_root"]),
-        content=None,
-    )
-    assert result["status"] == "error"
-    assert result["reason_code"] == "file_not_found"
-
-
-def test_reason_code_is_directory_on_delete(write_executor, temp_dir):
-    """Delete of a directory -> reason_code=is_directory."""
-    (temp_dir["workspace_root"] / "subdir").mkdir()
-    result = write_executor.execute_from_content(
-        action="delete",
-        path="subdir",
-        current_client_root=str(temp_dir["workspace_root"]),
-        content=None,
-    )
-    assert result["status"] == "error"
-    assert result["reason_code"] == "is_directory"
+    assert result["reason_code"] == reason_code
 
 
 def test_reason_code_operation_failed_on_file_ops_error(write_executor, mock_file_ops, temp_dir):
@@ -601,26 +575,6 @@ def test_expected_sha256_missing_target_is_target_gone_not_a_create(
     assert result["reason_code"] == "target_gone"
     assert result["reason"].startswith(TARGET_GONE_REASON_PREFIX)
     assert not mock_file_ops.write_file.called
-
-
-def test_omitting_expected_sha256_keeps_todays_behaviour(
-    write_executor, mock_file_ops, temp_dir
-):
-    """M5's compatibility half: a caller with no drift window passes nothing,
-    and no hash is read even though the target exists."""
-    target = temp_dir["workspace_root"] / "exists.txt"
-    target.write_bytes(b"old\n")
-    mock_file_ops.calculate_file_hash = Mock()
-
-    result = write_executor.execute_from_content(
-        action="write",
-        path="exists.txt",
-        current_client_root=str(temp_dir["workspace_root"]),
-        content="new",
-    )
-
-    assert result["status"] == "success"
-    assert not mock_file_ops.calculate_file_hash.called
 
 
 def test_expected_sha256_is_not_the_calculate_file_hash_spelling(

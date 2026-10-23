@@ -7,6 +7,7 @@ these tests lock the constants and assert per-bound MCP/HTTP parity.
 import shutil
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 import pydantic
 import pytest
@@ -76,20 +77,19 @@ class TestBoundsConstants:
     equality proof for every consumer that reads `bounds.<NAME>`.
     """
 
-    def test_max_depth(self):
-        assert BOUNDS.MAX_DEPTH == (0, 10)
-
-    def test_max_results(self):
-        assert BOUNDS.MAX_RESULTS == (1, 100)
-
-    def test_context_lines(self):
-        assert BOUNDS.CONTEXT_LINES == (0, 10)
-
-    def test_paths_len(self):
-        assert BOUNDS.PATHS_LEN == (1, 50)
-
-    def test_lines(self):
-        assert BOUNDS.LINES == (1, 500)
+    @pytest.mark.parametrize(
+        ("name", "expected"),
+        [
+            ("MAX_DEPTH", (0, 10)),
+            ("MAX_RESULTS", (1, 100)),
+            ("CONTEXT_LINES", (0, 10)),
+            ("PATHS_LEN", (1, 50)),
+            ("LINES", (1, 500)),
+        ],
+        ids=["max_depth", "max_results", "context_lines", "paths_len", "lines"],
+    )
+    def test_max_depth(self, name, expected):
+        assert getattr(BOUNDS, name) == expected
 
     def test_input_limits_are_the_contract_declarations(self):
         """bounds.py re-exports; it does not carry a second copy of the value."""
@@ -122,74 +122,59 @@ def _assert_rejected(call, field):
     assert any(field in err["loc"] for err in excinfo.value.errors()), excinfo.value
 
 
+_TOO_MANY_PATHS = [f"f{i}.txt" for i in range(BOUNDS.PATHS_LEN[1] + 1)]
+
+
 class TestMCPBounds:
     """The MCP adapter rejects out-of-bound inputs at the boundary, before
     routing — so no session is required to observe the rejection. Reject,
     do not clamp: the argument validation refuses the call.
     """
 
-    # read_multi: paths length + lines
-
-    def test_read_multi_paths_over_max(self, mcp_adapter):
-        too_many = [f"f{i}.txt" for i in range(BOUNDS.PATHS_LEN[1] + 1)]
-        _assert_rejected(lambda: mcp_adapter.handle_read_multi(too_many), 'paths')
-
-    def test_read_multi_paths_under_min(self, mcp_adapter):
-        _assert_rejected(lambda: mcp_adapter.handle_read_multi([]), 'paths')
-
-    def test_read_multi_lines_under_min(self, mcp_adapter):
-        _assert_rejected(lambda: mcp_adapter.handle_read_multi(["test.txt"], lines=0), 'lines')
-
-    def test_read_multi_lines_over_max(self, mcp_adapter):
-        _assert_rejected(lambda: mcp_adapter.handle_read_multi(
-            ["test.txt"], lines=BOUNDS.LINES[1] + 1
-        ), 'lines')
-
-    # read_preview / read_tail: lines
-
-    def test_read_preview_lines_under_min(self, mcp_adapter):
-        _assert_rejected(lambda: mcp_adapter.handle_read_preview("test.txt", lines=0), 'lines')
-
-    def test_read_preview_lines_over_max(self, mcp_adapter):
-        _assert_rejected(lambda: mcp_adapter.handle_read_preview(
-            "test.txt", lines=BOUNDS.LINES[1] + 1
-        ), 'lines')
-
-    def test_read_tail_lines_under_min(self, mcp_adapter):
-        _assert_rejected(lambda: mcp_adapter.handle_read_tail("test.txt", lines=0), 'lines')
-
-    def test_read_tail_lines_over_max(self, mcp_adapter):
-        _assert_rejected(lambda: mcp_adapter.handle_read_tail(
-            "test.txt", lines=BOUNDS.LINES[1] + 1
-        ), 'lines')
-
-    # tree: max_depth
-
-    def test_tree_max_depth_under_min(self, mcp_adapter):
-        _assert_rejected(lambda: mcp_adapter.handle_tree(".", max_depth=BOUNDS.MAX_DEPTH[0] - 1), 'max_depth')
-
-    def test_tree_max_depth_over_max(self, mcp_adapter):
-        _assert_rejected(lambda: mcp_adapter.handle_tree(".", max_depth=BOUNDS.MAX_DEPTH[1] + 1), 'max_depth')
-
-    # search_content: max_results + context_lines
-
-    def test_search_max_results_under_min(self, mcp_adapter):
-        _assert_rejected(lambda: mcp_adapter.handle_search_content("q", max_results=0), 'max_results')
-
-    def test_search_max_results_over_max(self, mcp_adapter):
-        _assert_rejected(lambda: mcp_adapter.handle_search_content(
-            "q", max_results=BOUNDS.MAX_RESULTS[1] + 1
-        ), 'max_results')
-
-    def test_search_context_lines_under_min(self, mcp_adapter):
-        _assert_rejected(lambda: mcp_adapter.handle_search_content(
-            "q", context_lines=BOUNDS.CONTEXT_LINES[0] - 1
-        ), 'context_lines')
-
-    def test_search_context_lines_over_max(self, mcp_adapter):
-        _assert_rejected(lambda: mcp_adapter.handle_search_content(
-            "q", context_lines=BOUNDS.CONTEXT_LINES[1] + 1
-        ), 'context_lines')
+    @pytest.mark.parametrize(
+        ("call", "field"),
+        [
+            # read_multi: paths length + lines
+            (lambda a: a.handle_read_multi(_TOO_MANY_PATHS), 'paths'),
+            (lambda a: a.handle_read_multi([]), 'paths'),
+            (lambda a: a.handle_read_multi(["test.txt"], lines=0), 'lines'),
+            (lambda a: a.handle_read_multi(["test.txt"], lines=BOUNDS.LINES[1] + 1), 'lines'),
+            # read_preview / read_tail: lines
+            (lambda a: a.handle_read_preview("test.txt", lines=0), 'lines'),
+            (lambda a: a.handle_read_preview("test.txt", lines=BOUNDS.LINES[1] + 1), 'lines'),
+            (lambda a: a.handle_read_tail("test.txt", lines=0), 'lines'),
+            (lambda a: a.handle_read_tail("test.txt", lines=BOUNDS.LINES[1] + 1), 'lines'),
+            # tree: max_depth
+            (lambda a: a.handle_tree(".", max_depth=BOUNDS.MAX_DEPTH[0] - 1), 'max_depth'),
+            (lambda a: a.handle_tree(".", max_depth=BOUNDS.MAX_DEPTH[1] + 1), 'max_depth'),
+            # search_content: max_results + context_lines
+            (lambda a: a.handle_search_content("q", max_results=0), 'max_results'),
+            (lambda a: a.handle_search_content(
+                "q", max_results=BOUNDS.MAX_RESULTS[1] + 1), 'max_results'),
+            (lambda a: a.handle_search_content(
+                "q", context_lines=BOUNDS.CONTEXT_LINES[0] - 1), 'context_lines'),
+            (lambda a: a.handle_search_content(
+                "q", context_lines=BOUNDS.CONTEXT_LINES[1] + 1), 'context_lines'),
+        ],
+        ids=[
+            "read_multi_paths_over_max",
+            "read_multi_paths_under_min",
+            "read_multi_lines_under_min",
+            "read_multi_lines_over_max",
+            "read_preview_lines_under_min",
+            "read_preview_lines_over_max",
+            "read_tail_lines_under_min",
+            "read_tail_lines_over_max",
+            "tree_max_depth_under_min",
+            "tree_max_depth_over_max",
+            "search_max_results_under_min",
+            "search_max_results_over_max",
+            "search_context_lines_under_min",
+            "search_context_lines_over_max",
+        ],
+    )
+    def test_read_multi_paths_over_max(self, mcp_adapter, call, field):
+        _assert_rejected(lambda: call(mcp_adapter), field)
 
 
 class TestQueryMinLength:
@@ -204,29 +189,19 @@ class TestQueryMinLength:
     REJECT, from one declaration.
     """
 
-    def test_mcp_rejects_empty_query(self, mcp_adapter):
+    def test_mcp_rejects_empty_query(self, mcp_adapter, http_client):
+        """The point of T3: one declaration, no transport-specific hole."""
         _assert_rejected(lambda: mcp_adapter.handle_search_content(""), "query")
+        resp = http_client.post(
+            "/access_search_content",
+            json={"client_id": "internal_2", "query": "", "path": "."},
+        )
+        assert resp.status_code == 422
 
-    def test_mcp_accepts_the_minimum_length_query(self, mcp_adapter):
+    @patch('time.sleep')  # prevent real fast-path delay
+    def test_mcp_accepts_the_minimum_length_query(self, mock_sleep, mcp_adapter):
         result = mcp_adapter.handle_search_content("q")
         assert result["status"] != "error" or "query" not in result.get("message", "")
-
-    def test_http_rejects_empty_query_422(self, http_client):
-        resp = http_client.post(
-            "/access_search_content",
-            json={"client_id": "internal_2", "query": "", "path": "."},
-        )
-        assert resp.status_code == 422
-
-    def test_both_transports_reject_the_same_input(self, mcp_adapter, http_client):
-        """The point of T3: one declaration, no transport-specific hole."""
-        with pytest.raises(pydantic.ValidationError):
-            mcp_adapter.handle_search_content("")
-        resp = http_client.post(
-            "/access_search_content",
-            json={"client_id": "internal_2", "query": "", "path": "."},
-        )
-        assert resp.status_code == 422
 
     def test_rejection_boundary_is_the_declared_value(self):
         from Gepetto.EC.contracts.domains import fileops
@@ -241,98 +216,51 @@ class TestHTTPBounds:
     """HTTP rejects the same out-of-bound inputs with 422 (Pydantic Field
     bounds)."""
 
-    def test_http_read_preview_lines_over_max_422(self, http_client):
-        resp = http_client.post(
-            "/access_read_preview",
-            json={"client_id": CLIENT, "path": "test.txt",
-                  "lines": BOUNDS.LINES[1] + 1},
-        )
-        assert resp.status_code == 422
-
-    def test_http_read_preview_lines_under_min_422(self, http_client):
-        resp = http_client.post(
-            "/access_read_preview",
-            json={"client_id": CLIENT, "path": "test.txt", "lines": 0},
-        )
-        assert resp.status_code == 422
-
-    def test_http_read_tail_lines_over_max_422(self, http_client):
-        resp = http_client.post(
-            "/access_read_tail",
-            json={"client_id": CLIENT, "path": "test.txt",
-                  "lines": BOUNDS.LINES[1] + 1},
-        )
-        assert resp.status_code == 422
-
-    def test_http_tree_max_depth_over_max_422(self, http_client):
-        resp = http_client.post(
-            "/access_tree",
-            json={"client_id": CLIENT, "path": ".",
-                  "max_depth": BOUNDS.MAX_DEPTH[1] + 1},
-        )
-        assert resp.status_code == 422
-
-    def test_http_tree_max_depth_under_min_422(self, http_client):
-        resp = http_client.post(
-            "/access_tree",
-            json={"client_id": CLIENT, "path": ".",
-                  "max_depth": BOUNDS.MAX_DEPTH[0] - 1},
-        )
-        assert resp.status_code == 422
-
-    def test_http_search_max_results_over_max_422(self, http_client):
-        resp = http_client.post(
-            "/access_search_content",
-            json={"client_id": CLIENT, "query": "q", "path": ".",
-                  "max_results": BOUNDS.MAX_RESULTS[1] + 1},
-        )
-        assert resp.status_code == 422
-
-    def test_http_search_max_results_under_min_422(self, http_client):
-        resp = http_client.post(
-            "/access_search_content",
-            json={"client_id": CLIENT, "query": "q", "path": ".",
-                  "max_results": 0},
-        )
-        assert resp.status_code == 422
-
-    def test_http_search_context_lines_over_max_422(self, http_client):
-        resp = http_client.post(
-            "/access_search_content",
-            json={"client_id": CLIENT, "query": "q", "path": ".",
-                  "context_lines": BOUNDS.CONTEXT_LINES[1] + 1},
-        )
-        assert resp.status_code == 422
-
-    def test_http_search_context_lines_under_min_422(self, http_client):
-        resp = http_client.post(
-            "/access_search_content",
-            json={"client_id": CLIENT, "query": "q", "path": ".",
-                  "context_lines": BOUNDS.CONTEXT_LINES[0] - 1},
-        )
-        assert resp.status_code == 422
-
-    def test_http_read_multi_paths_over_max_422(self, http_client):
-        too_many = [f"f{i}.txt" for i in range(BOUNDS.PATHS_LEN[1] + 1)]
-        resp = http_client.post(
-            "/access_read_multi",
-            json={"client_id": CLIENT, "paths": too_many, "lines": 10},
-        )
-        assert resp.status_code == 422
-
-    def test_http_read_multi_paths_under_min_422(self, http_client):
-        resp = http_client.post(
-            "/access_read_multi",
-            json={"client_id": CLIENT, "paths": [], "lines": 10},
-        )
-        assert resp.status_code == 422
-
-    def test_http_read_multi_lines_over_max_422(self, http_client):
-        resp = http_client.post(
-            "/access_read_multi",
-            json={"client_id": CLIENT, "paths": ["test.txt"],
-                  "lines": BOUNDS.LINES[1] + 1},
-        )
+    @pytest.mark.parametrize(
+        ("endpoint", "body"),
+        [
+            ("/access_read_preview",
+             {"path": "test.txt", "lines": BOUNDS.LINES[1] + 1}),
+            ("/access_read_preview",
+             {"path": "test.txt", "lines": 0}),
+            ("/access_read_tail",
+             {"path": "test.txt", "lines": BOUNDS.LINES[1] + 1}),
+            ("/access_tree",
+             {"path": ".", "max_depth": BOUNDS.MAX_DEPTH[1] + 1}),
+            ("/access_tree",
+             {"path": ".", "max_depth": BOUNDS.MAX_DEPTH[0] - 1}),
+            ("/access_search_content",
+             {"query": "q", "path": ".", "max_results": BOUNDS.MAX_RESULTS[1] + 1}),
+            ("/access_search_content",
+             {"query": "q", "path": ".", "max_results": 0}),
+            ("/access_search_content",
+             {"query": "q", "path": ".", "context_lines": BOUNDS.CONTEXT_LINES[1] + 1}),
+            ("/access_search_content",
+             {"query": "q", "path": ".", "context_lines": BOUNDS.CONTEXT_LINES[0] - 1}),
+            ("/access_read_multi",
+             {"paths": _TOO_MANY_PATHS, "lines": 10}),
+            ("/access_read_multi",
+             {"paths": [], "lines": 10}),
+            ("/access_read_multi",
+             {"paths": ["test.txt"], "lines": BOUNDS.LINES[1] + 1}),
+        ],
+        ids=[
+            "http_read_preview_lines_over_max_422",
+            "http_read_preview_lines_under_min_422",
+            "http_read_tail_lines_over_max_422",
+            "http_tree_max_depth_over_max_422",
+            "http_tree_max_depth_under_min_422",
+            "http_search_max_results_over_max_422",
+            "http_search_max_results_under_min_422",
+            "http_search_context_lines_over_max_422",
+            "http_search_context_lines_under_min_422",
+            "http_read_multi_paths_over_max_422",
+            "http_read_multi_paths_under_min_422",
+            "http_read_multi_lines_over_max_422",
+        ],
+    )
+    def test_http_read_preview_lines_over_max_422(self, http_client, endpoint, body):
+        resp = http_client.post(endpoint, json={"client_id": CLIENT, **body})
         assert resp.status_code == 422
 
 
@@ -340,54 +268,35 @@ class TestBoundsParity:
     """Each bound is rejected by BOTH transports for the same out-of-bound
     value: MCP refuses the call at argument validation, HTTP returns 422."""
 
-    def test_parity_lines_over_max(self, mcp_adapter, http_client):
-        bad = BOUNDS.LINES[1] + 1
+    @pytest.mark.parametrize(
+        ("call", "endpoint", "body"),
+        [
+            (lambda a: a.handle_read_preview("test.txt", lines=BOUNDS.LINES[1] + 1),
+             "/access_read_preview",
+             {"path": "test.txt", "lines": BOUNDS.LINES[1] + 1}),
+            (lambda a: a.handle_tree(".", max_depth=BOUNDS.MAX_DEPTH[1] + 1),
+             "/access_tree",
+             {"path": ".", "max_depth": BOUNDS.MAX_DEPTH[1] + 1}),
+            (lambda a: a.handle_search_content("q", max_results=BOUNDS.MAX_RESULTS[1] + 1),
+             "/access_search_content",
+             {"query": "q", "path": ".", "max_results": BOUNDS.MAX_RESULTS[1] + 1}),
+            (lambda a: a.handle_search_content("q", context_lines=BOUNDS.CONTEXT_LINES[1] + 1),
+             "/access_search_content",
+             {"query": "q", "path": ".", "context_lines": BOUNDS.CONTEXT_LINES[1] + 1}),
+            (lambda a: a.handle_read_multi(_TOO_MANY_PATHS),
+             "/access_read_multi",
+             {"paths": _TOO_MANY_PATHS, "lines": 10}),
+        ],
+        ids=[
+            "parity_lines_over_max",
+            "parity_max_depth_over_max",
+            "parity_max_results_over_max",
+            "parity_context_lines_over_max",
+            "parity_paths_over_max",
+        ],
+    )
+    def test_parity_lines_over_max(self, mcp_adapter, http_client, call, endpoint, body):
         with pytest.raises(pydantic.ValidationError):
-            mcp_adapter.handle_read_preview("test.txt", lines=bad)
-        http = http_client.post(
-            "/access_read_preview",
-            json={"client_id": CLIENT, "path": "test.txt", "lines": bad},
-        )
-        assert http.status_code == 422
-
-    def test_parity_max_depth_over_max(self, mcp_adapter, http_client):
-        bad = BOUNDS.MAX_DEPTH[1] + 1
-        with pytest.raises(pydantic.ValidationError):
-            mcp_adapter.handle_tree(".", max_depth=bad)
-        http = http_client.post(
-            "/access_tree",
-            json={"client_id": CLIENT, "path": ".", "max_depth": bad},
-        )
-        assert http.status_code == 422
-
-    def test_parity_max_results_over_max(self, mcp_adapter, http_client):
-        bad = BOUNDS.MAX_RESULTS[1] + 1
-        with pytest.raises(pydantic.ValidationError):
-            mcp_adapter.handle_search_content("q", max_results=bad)
-        http = http_client.post(
-            "/access_search_content",
-            json={"client_id": CLIENT, "query": "q", "path": ".",
-                  "max_results": bad},
-        )
-        assert http.status_code == 422
-
-    def test_parity_context_lines_over_max(self, mcp_adapter, http_client):
-        bad = BOUNDS.CONTEXT_LINES[1] + 1
-        with pytest.raises(pydantic.ValidationError):
-            mcp_adapter.handle_search_content("q", context_lines=bad)
-        http = http_client.post(
-            "/access_search_content",
-            json={"client_id": CLIENT, "query": "q", "path": ".",
-                  "context_lines": bad},
-        )
-        assert http.status_code == 422
-
-    def test_parity_paths_over_max(self, mcp_adapter, http_client):
-        too_many = [f"f{i}.txt" for i in range(BOUNDS.PATHS_LEN[1] + 1)]
-        with pytest.raises(pydantic.ValidationError):
-            mcp_adapter.handle_read_multi(too_many)
-        http = http_client.post(
-            "/access_read_multi",
-            json={"client_id": CLIENT, "paths": too_many, "lines": 10},
-        )
+            call(mcp_adapter)
+        http = http_client.post(endpoint, json={"client_id": CLIENT, **body})
         assert http.status_code == 422

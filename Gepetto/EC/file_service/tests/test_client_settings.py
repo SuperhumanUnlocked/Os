@@ -135,40 +135,63 @@ def _route_dry_run(svc: AccessService, client_id: str, path: str):
 class TestCheckAccessStep4:
     """The gate answers allow vs pending from the client's write grant."""
 
-    def test_auto_approve_write(self, svc):
-        """auto_client (internal_2) with an auto write grant -> status allow."""
-        decision = _decide(svc, "internal_2", "write")
-        assert decision.status == "allow"
-        assert decision.reason == "write_auto_approved"
+    @pytest.mark.parametrize(
+        ("client_id", "action", "status", "reason"),
+        [
+            # auto_client (internal_2) with an auto write grant -> status allow.
+            ("internal_2", "write", "allow", "write_auto_approved"),
+            # confirm_client (internal_3) with a confirmation write grant -> pending_confirmation.
+            ("internal_3", "write", "pending_confirmation", None),
+            ("internal_2", "edit", "allow", None),
+            ("internal_2", "delete", "allow", None),
+            ("internal_2", "append", "allow", None),
+            ("internal_3", "edit", "pending_confirmation", None),
+            ("internal_3", "delete", "pending_confirmation", None),
+        ],
+        ids=[
+            "test_auto_approve_write",
+            "pending_write",
+            "auto_approve_edit",
+            "auto_approve_delete",
+            "auto_approve_append",
+            "pending_edit",
+            "pending_delete",
+        ],
+    )
+    def test_auto_approve_write(self, svc, client_id, action, status, reason):
+        """The write grant mode decides allow vs pending_confirmation per action."""
+        decision = _decide(svc, client_id, action)
+        assert decision.status == status
+        if reason is not None:
+            assert decision.reason == reason
 
-    def test_pending_write(self, svc):
-        """confirm_client (internal_3) with a confirmation write grant -> pending_confirmation."""
-        decision = _decide(svc, "internal_3", "write")
-        assert decision.status == "pending_confirmation"
-
-    def test_auto_approve_edit(self, svc):
-        decision = _decide(svc, "internal_2", "edit")
-        assert decision.status == "allow"
-
-    def test_auto_approve_delete(self, svc):
-        decision = _decide(svc, "internal_2", "delete")
-        assert decision.status == "allow"
-
-    def test_auto_approve_append(self, svc):
-        decision = _decide(svc, "internal_2", "append")
-        assert decision.status == "allow"
-
-    def test_pending_edit(self, svc):
-        decision = _decide(svc, "internal_3", "edit")
-        assert decision.status == "pending_confirmation"
-
-    def test_pending_delete(self, svc):
-        decision = _decide(svc, "internal_3", "delete")
-        assert decision.status == "pending_confirmation"
-
-    def test_read_still_allowed(self, svc):
-        """Read operations still go through normal path (allow)."""
-        decision = _decide(svc, "internal_2", "read_preview")
+    @pytest.mark.parametrize(
+        ("client_id", "action"),
+        [
+            # Read operations still go through normal path (allow).
+            ("internal_2", "read_preview"),
+            # ext_client (external_1, external, read grant auto) reads without session.
+            ("external_1", "read_preview"),
+            # ext_client (external_1) lists without session.
+            ("external_1", "list"),
+            ("external_1", "tree"),
+            # local_remote (internal_2) with read grant auto -> reads allowed.
+            ("internal_2", "read_preview"),
+            # edit_dry_run is a read action: read grant auto -> allow without session.
+            ("internal_2", "edit_dry_run"),
+        ],
+        ids=[
+            "test_read_still_allowed",
+            "external_read_auto_bypasses_session",
+            "external_list_auto_bypasses_session",
+            "external_tree_auto_bypasses_session",
+            "local_read_auto_true_allows",
+            "edit_dry_run_read_grant_auto_allows",
+        ],
+    )
+    def test_read_still_allowed(self, svc, client_id, action):
+        """An auto read grant allows read actions without a session, across client_types."""
+        decision = _decide(svc, client_id, action)
         assert decision.status == "allow"
 
     def test_runtime_toggle(self, svc, gov_tooling):
@@ -237,48 +260,86 @@ class TestDualPathWriteEndpoints:
     def teardown_method(self):
         shutil.rmtree(self.temp_dir)
 
-    # --- /access_write ---
+    # --- /access_write, /access_append, /access_delete ---
 
-    def test_write_auto_returns_200(self):
+    @pytest.mark.parametrize(
+        ("endpoint", "payload", "seed", "expect"),
+        [
+            (
+                "/access_write",
+                {"path": "new_file.txt", "content": "hello world"},
+                None,
+                {"success": True, "file_equals": ("new_file.txt", "hello world")},
+            ),
+            (
+                "/access_append",
+                {"path": "test.txt", "content": "appended\n"},
+                None,
+                {"file_contains": ("test.txt", "appended")},
+            ),
+            (
+                "/access_delete",
+                {"path": "to_delete.txt"},
+                ("to_delete.txt", "delete me\n"),
+                {"success": True, "bytes_deleted": True, "file_absent": "to_delete.txt"},
+            ),
+        ],
+        ids=["test_write_auto_returns_200", "append_auto_returns_200", "delete_auto_returns_200"],
+    )
+    def test_write_auto_returns_200(self, endpoint, payload, seed, expect):
+        """An auto write grant (internal_2) executes the write action -> 200."""
+        if seed is not None:
+            (self.workspace / seed[0]).write_text(seed[1])
         resp = self.client.post(
-            "/access_write",
-            json={"path": "new_file.txt", "content": "hello world"},
+            endpoint,
+            json=payload,
             headers={"X-Access-Client-Id": "internal_2"},
         )
         assert resp.status_code == 200
-        assert resp.json()["status"] == "success"
-        assert (self.workspace / "new_file.txt").read_text() == "hello world"
+        if expect.get("success"):
+            assert resp.json()["status"] == "success"
+        if expect.get("bytes_deleted"):
+            assert resp.json()["bytes_deleted"] > 0
+        if "file_equals" in expect:
+            name, text = expect["file_equals"]
+            assert (self.workspace / name).read_text() == text
+        if "file_contains" in expect:
+            name, text = expect["file_contains"]
+            assert text in (self.workspace / name).read_text()
+        if "file_absent" in expect:
+            assert not (self.workspace / expect["file_absent"]).exists()
 
-    def test_write_pending_returns_202(self):
+    @pytest.mark.parametrize(
+        ("endpoint", "payload", "seed", "expect_request_id"),
+        [
+            ("/access_write", {"path": "new_file.txt", "content": "hello"}, None, True),
+            ("/access_append", {"path": "test.txt", "content": "appended\n"}, None, False),
+            ("/access_delete", {"path": "to_delete2.txt"}, ("to_delete2.txt", "delete me\n"), True),
+        ],
+        ids=[
+            "test_write_pending_returns_202",
+            "append_pending_returns_202",
+            "delete_pending_returns_202",
+        ],
+    )
+    def test_write_pending_returns_202(self, endpoint, payload, seed, expect_request_id):
+        """A confirmation write grant (internal_3) parks the write action -> 202."""
+        target = None
+        if seed is not None:
+            target = self.workspace / seed[0]
+            target.write_text(seed[1])
         resp = self.client.post(
-            "/access_write",
-            json={"path": "new_file.txt", "content": "hello"},
+            endpoint,
+            json=payload,
             headers={"X-Access-Client-Id": "internal_3"},
         )
         assert resp.status_code == 202
         assert resp.json()["status"] == "pending_confirmation"
-        assert "request_id" in resp.json()
-
-    # --- /access_append ---
-
-    def test_append_auto_returns_200(self):
-        resp = self.client.post(
-            "/access_append",
-            json={"path": "test.txt", "content": "appended\n"},
-            headers={"X-Access-Client-Id": "internal_2"},
-        )
-        assert resp.status_code == 200
-        content = (self.workspace / "test.txt").read_text()
-        assert "appended" in content
-
-    def test_append_pending_returns_202(self):
-        resp = self.client.post(
-            "/access_append",
-            json={"path": "test.txt", "content": "appended\n"},
-            headers={"X-Access-Client-Id": "internal_3"},
-        )
-        assert resp.status_code == 202
-        assert resp.json()["status"] == "pending_confirmation"
+        if expect_request_id:
+            assert "request_id" in resp.json()
+        if target is not None:
+            # File still exists (pending)
+            assert target.exists()
 
     # --- /access_edit ---
 
@@ -357,33 +418,6 @@ class TestDualPathWriteEndpoints:
 
     # --- /access_delete ---
 
-    def test_delete_auto_returns_200(self):
-        target = self.workspace / "to_delete.txt"
-        target.write_text("delete me\n")
-        resp = self.client.post(
-            "/access_delete",
-            json={"path": "to_delete.txt"},
-            headers={"X-Access-Client-Id": "internal_2"},
-        )
-        assert resp.status_code == 200
-        assert resp.json()["status"] == "success"
-        assert resp.json()["bytes_deleted"] > 0
-        assert not target.exists()
-
-    def test_delete_pending_returns_202(self):
-        target = self.workspace / "to_delete2.txt"
-        target.write_text("delete me\n")
-        resp = self.client.post(
-            "/access_delete",
-            json={"path": "to_delete2.txt"},
-            headers={"X-Access-Client-Id": "internal_3"},
-        )
-        assert resp.status_code == 202
-        assert resp.json()["status"] == "pending_confirmation"
-        assert "request_id" in resp.json()
-        # File still exists (pending)
-        assert target.exists()
-
     def test_delete_not_found_returns_404(self):
         resp = self.client.post(
             "/access_delete",
@@ -412,58 +446,40 @@ class TestDualPathWriteEndpoints:
 class TestReadAutoApproveBypass:
     """Verify an auto read grant bypasses the session gate uniformly across client_types."""
 
-    def test_external_read_auto_bypasses_session(self, svc):
-        """ext_client (external_1, external, read grant auto) reads without session."""
-        decision = _decide(svc, "external_1", "read_preview")
-        assert decision.status == "allow"
-
-    def test_external_list_auto_bypasses_session(self, svc):
-        """ext_client (external_1) lists without session."""
-        decision = _decide(svc, "external_1", "list")
-        assert decision.status == "allow"
-
-    def test_external_tree_auto_bypasses_session(self, svc):
-        decision = _decide(svc, "external_1", "tree")
-        assert decision.status == "allow"
-
-    def test_external_read_no_auto_requires_session(self, svc, gov_tooling):
-        """ext_client with its read grant switched to session -> session_required."""
-        gov_tooling.set_grant("external_1", "file_access", "read", "session", actor="test")
-        decision = _decide(svc, "external_1", "read_preview")
+    @pytest.mark.parametrize(
+        ("client_id", "action", "reason"),
+        [
+            # ext_client with its read grant switched to session -> session_required.
+            ("external_1", "read_preview", None),
+            ("external_1", "list", None),
+            # internal_2 with read grant session -> session_required.
+            # Symmetry with external: client_type is no longer a read-policy axis.
+            ("internal_2", "read_preview", "no_active_session_pending_approval"),
+            # internal with read_auto=False -> list session_required.
+            ("internal_3", "list", "no_active_session_pending_approval"),
+            # internal with read_auto=False -> tree session_required.
+            ("internal_2", "tree", None),
+            # edit_dry_run is a read action: read grant session, no session -> session_required.
+            ("internal_2", "edit_dry_run", "no_active_session_pending_approval"),
+        ],
+        ids=[
+            "test_external_read_no_auto_requires_session",
+            "external_list_no_auto_requires_session",
+            "local_read_auto_false_requires_session",
+            "local_list_auto_false_requires_session",
+            "local_tree_auto_false_requires_session",
+            "edit_dry_run_read_grant_session_requires_session",
+        ],
+    )
+    def test_external_read_no_auto_requires_session(
+        self, svc, gov_tooling, client_id, action, reason
+    ):
+        """A client whose read grant is switched to session -> session_required."""
+        gov_tooling.set_grant(client_id, "file_access", "read", "session", actor="test")
+        decision = _decide(svc, client_id, action)
         assert decision.status == "session_required"
-
-    def test_external_list_no_auto_requires_session(self, svc, gov_tooling):
-        gov_tooling.set_grant("external_1", "file_access", "read", "session", actor="test")
-        decision = _decide(svc, "external_1", "list")
-        assert decision.status == "session_required"
-
-    def test_local_read_auto_true_allows(self, svc):
-        """local_remote (internal_2) with read grant auto -> reads allowed."""
-        decision = _decide(svc, "internal_2", "read_preview")
-        assert decision.status == "allow"
-
-    def test_local_read_auto_false_requires_session(self, svc, gov_tooling):
-        """internal_2 with read grant session -> session_required.
-
-        Symmetry with external: client_type is no longer a read-policy axis.
-        """
-        gov_tooling.set_grant("internal_2", "file_access", "read", "session", actor="test")
-        decision = _decide(svc, "internal_2", "read_preview")
-        assert decision.status == "session_required"
-        assert decision.reason == "no_active_session_pending_approval"
-
-    def test_local_list_auto_false_requires_session(self, svc, gov_tooling):
-        """internal with read_auto=False -> list session_required."""
-        gov_tooling.set_grant("internal_3", "file_access", "read", "session", actor="test")
-        decision = _decide(svc, "internal_3", "list")
-        assert decision.status == "session_required"
-        assert decision.reason == "no_active_session_pending_approval"
-
-    def test_local_tree_auto_false_requires_session(self, svc, gov_tooling):
-        """internal with read_auto=False -> tree session_required."""
-        gov_tooling.set_grant("internal_2", "file_access", "read", "session", actor="test")
-        decision = _decide(svc, "internal_2", "tree")
-        assert decision.status == "session_required"
+        if reason is not None:
+            assert decision.reason == reason
 
     def test_local_write_unaffected_by_read_setting(self, svc, gov_tooling):
         """Turning off read_auto does NOT affect write operations."""
@@ -471,45 +487,30 @@ class TestReadAutoApproveBypass:
         decision = _decide(svc, "internal_2", "write")
         assert decision.status == "allow"  # write_auto is still True for internal_2
 
-    def test_runtime_toggle_read_auto_external(self, svc, gov_tooling):
-        """Switching the read grant mode at runtime affects the next read (external)."""
-        assert _decide(svc, "external_1", "read_preview").status == "allow"
-        gov_tooling.set_grant("external_1", "file_access", "read", "session", actor="test")
-        assert _decide(svc, "external_1", "read_preview").status == "session_required"
-        gov_tooling.set_grant("external_1", "file_access", "read", "auto", actor="test")
-        assert _decide(svc, "external_1", "read_preview").status == "allow"
+    @pytest.mark.parametrize(
+        "client_id",
+        ["external_1", "internal_2"],
+        ids=["test_runtime_toggle_read_auto_external", "runtime_toggle_read_auto_local"],
+    )
+    def test_runtime_toggle_read_auto_external(self, svc, gov_tooling, client_id):
+        """Switching the read grant mode at runtime affects the next read.
 
-    def test_runtime_toggle_read_auto_local(self, svc, gov_tooling):
-        """Switching the read grant mode at runtime affects the next read (local).
-
-        Internal client toggles through session_required (symmetric to
-        external).
+        External and internal clients toggle through session_required alike.
         """
-        assert _decide(svc, "internal_2", "read_preview").status == "allow"
-        gov_tooling.set_grant("internal_2", "file_access", "read", "session", actor="test")
-        assert _decide(svc, "internal_2", "read_preview").status == "session_required"
-        gov_tooling.set_grant("internal_2", "file_access", "read", "auto", actor="test")
-        assert _decide(svc, "internal_2", "read_preview").status == "allow"
+        assert _decide(svc, client_id, "read_preview").status == "allow"
+        gov_tooling.set_grant(client_id, "file_access", "read", "session", actor="test")
+        assert _decide(svc, client_id, "read_preview").status == "session_required"
+        gov_tooling.set_grant(client_id, "file_access", "read", "auto", actor="test")
+        assert _decide(svc, client_id, "read_preview").status == "allow"
 
 
 class TestEditDryRunGovernance:
     """The gate treats edit_dry_run as a read action.
 
     edit_dry_run is state-less from the target's perspective, so its policy
-    follows the read grant mode + session state — symmetric to read_preview.
+    follows the read grant mode + session state — symmetric to read_preview
+    (its allow / session_required rows live in the read series above).
     """
-
-    def test_edit_dry_run_read_grant_auto_allows(self, svc):
-        """read grant auto → allow without session."""
-        decision = _decide(svc, "internal_2", "edit_dry_run")
-        assert decision.status == "allow"
-
-    def test_edit_dry_run_read_grant_session_requires_session(self, svc, gov_tooling):
-        """read grant session, no session → session_required."""
-        gov_tooling.set_grant("internal_2", "file_access", "read", "session", actor="test")
-        decision = _decide(svc, "internal_2", "edit_dry_run")
-        assert decision.status == "session_required"
-        assert decision.reason == "no_active_session_pending_approval"
 
     def test_edit_dry_run_file_not_found_denied(self, svc):
         """Missing target → denied/file_not_found (Step 0.5 pre-check)."""

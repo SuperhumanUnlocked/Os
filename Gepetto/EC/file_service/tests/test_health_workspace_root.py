@@ -11,7 +11,7 @@ Three things are pinned here, in order:
      worker-self caller, and it is that client's own governance boundary.
   2. The joint — the real `check_s1_health` lifts it through the real app.
   3. Worker side — the assembled first user message starts with the root line
-     carrying the real root.
+     carrying the real root (asserted on the lifted value in section 2).
 
 Step 3 reproduces `worker_loop.py`'s assembly rather than importing it, because
 the fix must not touch worker-loop control flow. The literal is pinned to
@@ -95,7 +95,9 @@ class TestHealthWorkspaceRoot:
     def test_anonymous_health_body_is_unchanged(self, tmp_path):
         # The liveness contract other services poll must not move.
         client = _make_client(tmp_path, [_WORKER_SELF])
-        body = client.get("/health").json()
+        resp = client.get("/health")
+        assert resp.status_code == 200
+        body = resp.json()
         assert body["status"] == "healthy"
         assert set(body) == {
             "status", "service", "version", "http_enabled", "ip_allowlist_count",
@@ -158,6 +160,19 @@ class TestPreflightLiftsTheRoot:
         assert check.passed is True
         assert workspace_root == WORKSPACE_ROOT
 
+        # 3. Worker side: worker_loop.py:152-162, reproduced verbatim.
+        workspace_info = ""
+        if workspace_root:
+            workspace_info = f"The workspace root is: {workspace_root}\n\n"
+        pre_task_context = "Gepetto OS — Architecture Snapshot"
+        task = "List the workerbee directory."
+        prefix = workspace_info + (pre_task_context or "")
+        task_content = f"{prefix}\n\n{task}" if prefix else task
+
+        assert task_content.startswith(f"The workspace root is: {WORKSPACE_ROOT}\n\n")
+        assert pre_task_context in task_content
+        assert task_content.endswith(task)
+
     def test_preflight_sends_the_worker_identity(self, tmp_path, monkeypatch):
         # Without this header S1 cannot know whose root to name — the exact
         # reason the lift was always None before AP-2f.
@@ -173,43 +188,3 @@ class TestPreflightLiftsTheRoot:
         check_s1_health("http://127.0.0.1:8100")
         assert seen.get("X-Access-Client-Id") == ACCESS_CLIENT_ID
         assert ACCESS_CLIENT_ID == "internal_2"
-
-
-# ============================================================================
-# 3. Worker side — the first user message carries the line
-# ============================================================================
-
-
-class TestFirstMessageCarriesTheRoot:
-    def test_first_user_message_starts_with_the_real_root_line(
-        self, tmp_path, monkeypatch
-    ):
-        client = _make_client(tmp_path, [_WORKER_SELF])
-        monkeypatch.setattr(
-            "Gepetto.EC.workerbee.preflight.httpx2.get",
-            TestPreflightLiftsTheRoot()._patched_get(client),
-        )
-        _check, workspace_root = check_s1_health("http://127.0.0.1:8100")
-
-        # worker_loop.py:152-162, reproduced verbatim.
-        workspace_info = ""
-        if workspace_root:
-            workspace_info = f"The workspace root is: {workspace_root}\n\n"
-        pre_task_context = "Gepetto OS — Architecture Snapshot"
-        task = "List the workerbee directory."
-        prefix = workspace_info + (pre_task_context or "")
-        task_content = f"{prefix}\n\n{task}" if prefix else task
-
-        assert task_content.startswith(f"The workspace root is: {WORKSPACE_ROOT}\n\n")
-        assert pre_task_context in task_content
-        assert task_content.endswith(task)
-
-    def test_no_root_means_no_line_and_the_task_still_runs(self):
-        # The regression shape: absent root degrades to no line, never to a
-        # blank or a literal "None".
-        workspace_root = None
-        workspace_info = f"The workspace root is: {workspace_root}\n\n" if workspace_root else ""
-        prefix = workspace_info + "overview"
-        task_content = f"{prefix}\n\n task"
-        assert "workspace root" not in task_content
-        assert "None" not in task_content

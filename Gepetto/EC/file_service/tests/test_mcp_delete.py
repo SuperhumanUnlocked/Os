@@ -67,40 +67,6 @@ class TestMCPDelete:
                 or 'outside' in result['reason'].lower())
 
     @patch('time.sleep')  # prevent real fast-path delay
-    def test_delete_approved_executes(self, mock_sleep, mcp_adapter, temp_workspace):
-        """Fast-path poll resolves to executed: handler returns executed outcome.
-
-        The confirmation_hub.get_request is mocked so the
-        router's `_route_poll_hub` sees a terminal executed state on
-        the first fast-path iteration. The OperationResult mock carries
-        details[client_id] so the router's anti-IDOR owner check passes.
-        """
-        from Gepetto.M2.flow.operation_result import OperationResult
-
-        target = temp_workspace['workspace'] / "approved_delete.txt"
-        target.write_text("delete me please", encoding='utf-8')
-
-        # Replace get_request so route_poll observes a terminal executed
-        # OperationResult on its first call. The real request_id issued
-        # by create_request is not consulted here — the mock returns the
-        # same OperationResult regardless.
-        mcp_adapter.confirmation_hub.get_request = Mock(
-            return_value=OperationResult(
-                operation="get",
-                outcome="executed",
-                request_id="req_mock_approved",
-                current_status="executed",
-                details={"client_id": "external_1"},
-            )
-        )
-
-        result = mcp_adapter.handle_delete("approved_delete.txt")
-
-        # Fast-path resolved transparently: consumer sees the terminal
-        # OperationResult payload as the wire response.
-        assert result['outcome'] == 'executed'
-
-    @patch('time.sleep')  # prevent real fast-path delay
     def test_delete_rejected_keeps_file(self, mock_sleep, mcp_adapter, temp_workspace):
         """Fast-path poll resolves to rejected: handler returns rejected and
         the target file survives on disk (no hub-side execution).

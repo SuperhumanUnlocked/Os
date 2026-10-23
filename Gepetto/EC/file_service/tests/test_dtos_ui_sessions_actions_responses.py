@@ -84,12 +84,6 @@ class TestSessionRequestDTO:
         dto = SessionRequestDTO(**payload)
         assert dto.status == "approved"
 
-    def test_extra_field_forbidden(self):
-        payload = _session_request_payload()
-        payload["unknown_extra"] = "x"
-        with pytest.raises(ValidationError):
-            SessionRequestDTO(**payload)
-
 
 class TestSessionsListResponse:
     """GET /ops/sessions/list response wrapper. status='success', no count field."""
@@ -105,14 +99,31 @@ class TestSessionsListResponse:
         resp = SessionsListResponse(status="success", sessions=[])
         assert resp.sessions == []
 
-    def test_status_literal_pin(self):
-        """status must be 'success' on this GET wrapper; action endpoints use 'ok'."""
+    @pytest.mark.parametrize(
+        "build",
+        [
+            # status must be 'success' on this GET wrapper; action endpoints use 'ok'.
+            lambda: SessionsListResponse(status="ok", sessions=[]),
+            # status='ok' is mandatory on action endpoints; 'success' is invalid.
+            lambda: SessionRevokeResponse(status="success", revoked=True),
+            lambda: SessionRequestApproveResponse(
+                status="success",
+                approved=True,
+                client_id="external_1",
+                session=None,
+            ),
+            lambda: SessionRequestDenyResponse(status="success", denied=True),
+        ],
+        ids=[
+            "status_literal_pin",
+            "status_literal_pins_ok_against_success",
+            "TestSessionRequestApproveResponse_status_literal_pin",
+            "TestSessionRequestDenyResponse_status_literal_pin",
+        ],
+    )
+    def test_status_literal_pin(self, build):
         with pytest.raises(ValidationError):
-            SessionsListResponse(status="ok", sessions=[])
-
-    def test_extra_field_forbidden(self):
-        with pytest.raises(ValidationError):
-            SessionsListResponse(status="success", sessions=[], count=0)
+            build()
 
 
 class TestSessionRevokeResponse:
@@ -123,18 +134,30 @@ class TestSessionRevokeResponse:
         assert resp.status == "ok"
         assert resp.revoked is True
 
-    def test_status_literal_pins_ok_against_success(self):
-        """status='ok' is mandatory on action endpoints; 'success' is invalid."""
+    @pytest.mark.parametrize(
+        "dto_cls, make_kwargs",
+        [
+            (SessionRevokeResponse, lambda: dict(status="ok")),
+            # the item is built outside the raises block: only the missing
+            # count may fail.
+            (SessionRequestsListResponse, lambda: dict(
+                status="success",
+                requests=[SessionRequestDTO(**_session_request_payload())],
+            )),
+            (SessionRequestDenyResponse, lambda: dict(status="ok")),
+            (SessionRequestActionRequest, dict),
+        ],
+        ids=[
+            "revoked_is_required",
+            "count_is_required",
+            "denied_is_required",
+            "target_client_id_is_required",
+        ],
+    )
+    def test_revoked_is_required(self, dto_cls, make_kwargs):
+        kwargs = make_kwargs()
         with pytest.raises(ValidationError):
-            SessionRevokeResponse(status="success", revoked=True)
-
-    def test_revoked_is_required(self):
-        with pytest.raises(ValidationError):
-            SessionRevokeResponse(status="ok")
-
-    def test_extra_field_forbidden(self):
-        with pytest.raises(ValidationError):
-            SessionRevokeResponse(status="ok", revoked=True, message="x")
+            dto_cls(**kwargs)
 
 
 class TestSessionRequestsListResponse:
@@ -149,11 +172,6 @@ class TestSessionRequestsListResponse:
         assert resp.count == 1
         assert len(resp.requests) == 1
 
-    def test_count_is_required(self):
-        item = SessionRequestDTO(**_session_request_payload())
-        with pytest.raises(ValidationError):
-            SessionRequestsListResponse(status="success", requests=[item])
-
     def test_requests_must_be_session_request_dto_shape(self):
         """Items must be full SessionRequestDTO shape; PendingRequestDTO-like dicts are rejected."""
         with pytest.raises(ValidationError):
@@ -161,12 +179,6 @@ class TestSessionRequestsListResponse:
                 status="success",
                 count=1,
                 requests=[{"request_id": "r1", "action": "write"}],
-            )
-
-    def test_extra_field_forbidden(self):
-        with pytest.raises(ValidationError):
-            SessionRequestsListResponse(
-                status="success", count=0, requests=[], page=1
             )
 
 
@@ -207,25 +219,6 @@ class TestSessionRequestApproveResponse:
                 session=None,
             )
 
-    def test_status_literal_pin(self):
-        with pytest.raises(ValidationError):
-            SessionRequestApproveResponse(
-                status="success",
-                approved=True,
-                client_id="external_1",
-                session=None,
-            )
-
-    def test_extra_field_forbidden(self):
-        with pytest.raises(ValidationError):
-            SessionRequestApproveResponse(
-                status="ok",
-                approved=True,
-                client_id="external_1",
-                session=None,
-                session_id="sess_x",
-            )
-
 
 class TestSessionRequestDenyResponse:
     """POST /ops/sessions/requests/deny response wrapper. status='ok', denied: bool. No request_id echo."""
@@ -235,21 +228,6 @@ class TestSessionRequestDenyResponse:
         assert resp.status == "ok"
         assert resp.denied is True
 
-    def test_status_literal_pin(self):
-        with pytest.raises(ValidationError):
-            SessionRequestDenyResponse(status="success", denied=True)
-
-    def test_denied_is_required(self):
-        with pytest.raises(ValidationError):
-            SessionRequestDenyResponse(status="ok")
-
-    def test_extra_field_forbidden(self):
-        """request_id is rejected (not in the response shape)."""
-        with pytest.raises(ValidationError):
-            SessionRequestDenyResponse(
-                status="ok", denied=True, request_id="req_x"
-            )
-
 
 class TestSessionRequestActionRequest:
     """Shared body DTO for approve+deny. Endpoints keep ``req: dict`` and validate inline; wire-stable 400 lives in test_ops_sessions_wire.py."""
@@ -258,13 +236,41 @@ class TestSessionRequestActionRequest:
         body = SessionRequestActionRequest(target_client_id="external_1")
         assert body.target_client_id == "external_1"
 
-    def test_target_client_id_is_required(self):
-        with pytest.raises(ValidationError):
-            SessionRequestActionRequest()
-
-    def test_extra_field_forbidden_intentional_hardening(self):
+    @pytest.mark.parametrize(
+        "build",
+        [
+            lambda: SessionRequestDTO(**{**_session_request_payload(), "unknown_extra": "x"}),
+            lambda: SessionsListResponse(status="success", sessions=[], count=0),
+            lambda: SessionRevokeResponse(status="ok", revoked=True, message="x"),
+            lambda: SessionRequestsListResponse(
+                status="success", count=0, requests=[], page=1
+            ),
+            lambda: SessionRequestApproveResponse(
+                status="ok",
+                approved=True,
+                client_id="external_1",
+                session=None,
+                session_id="sess_x",
+            ),
+            # request_id is rejected (not in the response shape).
+            lambda: SessionRequestDenyResponse(
+                status="ok", denied=True, request_id="req_x"
+            ),
+            lambda: SessionRequestActionRequest(
+                target_client_id="external_1", junk="x"
+            ),
+        ],
+        ids=[
+            "TestSessionRequestDTO_extra_field_forbidden",
+            "TestSessionsListResponse_extra_field_forbidden",
+            "TestSessionRevokeResponse_extra_field_forbidden",
+            "TestSessionRequestsListResponse_extra_field_forbidden",
+            "TestSessionRequestApproveResponse_extra_field_forbidden",
+            "TestSessionRequestDenyResponse_extra_field_forbidden",
+            "extra_field_forbidden_intentional_hardening",
+        ],
+    )
+    def test_extra_field_forbidden_intentional_hardening(self, build):
         """extra='forbid' is intentional contract hardening; the endpoint translates ValidationError to wire-stable 400."""
         with pytest.raises(ValidationError):
-            SessionRequestActionRequest(
-                target_client_id="external_1", junk="x"
-            )
+            build()

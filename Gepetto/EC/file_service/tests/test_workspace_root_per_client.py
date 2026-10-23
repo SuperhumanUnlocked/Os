@@ -22,6 +22,7 @@ SlotActivation(workspace_root=...).
 """
 
 import re
+import sys
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -247,54 +248,43 @@ class TestStep0PerClientEnforcement:
             decision.reason or ""
         )
 
-    def test_path_outside_client_root_denies(self, tmp_path):
-        """A path that escapes the per-client root via traversal → denied."""
-        _, svc = _make_app(tmp_path, [_OCCUPIED_EXTERNAL_AUTHORIZED])
-        # Absolute path to tmp_path itself is one level above workspace.
-        outside_abs = str(tmp_path.resolve())
-        decision = _route(
-            svc,
-            client_id="external_1",
-            action="read_preview",
-            path=outside_abs,
-        )
-        assert decision.status == "denied"
-        assert decision.reason is not None
-        assert "workspace_boundary_violation" in decision.reason
-
-    def test_drive_mismatch_denies(self, tmp_path):
-        """A path on a different Windows drive → denied with drive reason.
-
-        Skip on non-Windows because Path.drive on POSIX is always empty,
-        so the drive-mismatch branch is unreachable there.
-        """
-        import sys
-        if sys.platform != "win32":
-            pytest.skip("Drive-letter mismatch only meaningful on Windows")
-        _, svc = _make_app(tmp_path, [_OCCUPIED_EXTERNAL_AUTHORIZED])
-        # tmp_path is typically on C: in CI; pick a different drive.
-        # If the test machine puts tmp_path elsewhere, fall back to E:.
-        ws_drive = Path(tmp_path).drive.lower()
-        other_drive = "e:" if ws_drive != "e:" else "f:"
-        bogus = f"{other_drive}\\some\\path"
-        decision = _route(
-            svc,
-            client_id="external_1",
-            action="read_preview",
-            path=bogus,
-        )
-        assert decision.status == "denied"
-        assert decision.reason is not None
-        assert "workspace_boundary_violation" in decision.reason
-
-    def test_relative_traversal_denies(self, tmp_path):
-        """A relative path with .. that escapes the root → denied."""
+    @pytest.mark.parametrize(
+        "path_of",
+        [
+            # Absolute path to tmp_path itself is one level above workspace.
+            lambda tmp_path: str(tmp_path.resolve()),
+            # A path on a different Windows drive. tmp_path is typically on C:
+            # in CI; pick a different drive (fall back to F: when it is on E:).
+            pytest.param(
+                lambda tmp_path: (
+                    ("e:" if Path(tmp_path).drive.lower() != "e:" else "f:")
+                    + "\\some\\path"
+                ),
+                # Path.drive on POSIX is always empty, so the drive-mismatch
+                # branch is unreachable there.
+                marks=pytest.mark.skipif(
+                    sys.platform != "win32",
+                    reason="Drive-letter mismatch only meaningful on Windows",
+                ),
+            ),
+            # A relative path with .. that escapes the root.
+            lambda tmp_path: "../../etc/passwd",
+        ],
+        ids=[
+            "test_path_outside_client_root_denies",
+            "drive_mismatch_denies",
+            "relative_traversal_denies",
+        ],
+    )
+    def test_path_outside_client_root_denies(self, tmp_path, path_of):
+        """A path that escapes the per-client root (absolute outside, other
+        drive, relative traversal) → denied as a boundary violation."""
         _, svc = _make_app(tmp_path, [_OCCUPIED_EXTERNAL_AUTHORIZED])
         decision = _route(
             svc,
             client_id="external_1",
             action="read_preview",
-            path="../../etc/passwd",
+            path=path_of(tmp_path),
         )
         assert decision.status == "denied"
         assert decision.reason is not None
@@ -354,8 +344,11 @@ class TestApplyWorkspaceRootChangeIdempotent:
             [_OCCUPIED_EXTERNAL_AUTHORIZED, _OCCUPIED_LOCAL_AUTHORIZED],
             workspace=workspace,
         )
+        # Three sessions: one for the target, one for the neighbour,
+        # one for a third bound slot (internal_0).
         svc.session_store.set("external_1", _make_session("external_1"))
         svc.session_store.set("internal_2", _make_session("internal_2"))
+        svc.session_store.set("internal_0", _make_session("internal_0"))
         svc.session_request_store.set(
             "external_1", _make_session_request("external_1")
         )
@@ -398,6 +391,8 @@ class TestApplyWorkspaceRootChangeIdempotent:
         assert svc.session_store.get("internal_2") is not None
         assert svc.session_request_store.get("internal_2") is not None
         assert svc.confirmation_hub.store.get(int_req).status == "pending"
+        # A third bound slot's session survives as well.
+        assert svc.session_store.get("internal_0") is not None
 
     def test_different_value_rejects_pending_with_correct_reason(self, tmp_path):
         """Pending write rejection carries WORKSPACE_ROOT_CHANGE_REJECT_REASON."""
@@ -430,64 +425,6 @@ class TestApplyWorkspaceRootChangeIdempotent:
         assert rejected_record.status == "rejected"
         rj = _json.loads(rejected_record.result_json) if rejected_record.result_json else {}
         assert rj.get("reason") == WORKSPACE_ROOT_CHANGE_REJECT_REASON
-
-    def test_other_clients_sessions_untouched(self, tmp_path):
-        """Sessions of OTHER clients survive a per-client root change."""
-        workspace = _make_workspace(tmp_path)
-        _, svc = _make_app(
-            tmp_path,
-            [_OCCUPIED_EXTERNAL_AUTHORIZED, _OCCUPIED_LOCAL_AUTHORIZED],
-            workspace=workspace,
-        )
-        # Three sessions: one for the target, one for the neighbour,
-        # one for a third bound slot (internal_0).
-        svc.session_store.set("external_1", _make_session("external_1"))
-        svc.session_store.set("internal_2", _make_session("internal_2"))
-        svc.session_store.set("internal_0", _make_session("internal_0"))
-
-        new_root = workspace.parent / "new_root_b"
-        new_root.mkdir()
-        svc.apply_workspace_root_change_for_client(
-            svc.mk_store.get_client("external_1"),
-            new_root=str(new_root),
-            actor="internal_0",
-        )
-        assert svc.session_store.get("external_1") is None
-        assert svc.session_store.get("internal_2") is not None
-        assert svc.session_store.get("internal_0") is not None
-
-    def test_other_clients_pending_untouched(self, tmp_path):
-        """Pending writes of OTHER clients survive a per-client root change."""
-        workspace = _make_workspace(tmp_path)
-        _, svc = _make_app(
-            tmp_path,
-            [_OCCUPIED_EXTERNAL_AUTHORIZED, _OCCUPIED_LOCAL_AUTHORIZED],
-            workspace=workspace,
-        )
-        ext_req = svc.confirmation_hub.create_request(
-            client_id="external_1",
-            action="write",
-            path="sample.txt",
-            content="x",
-            client_root_at_request=str(workspace),
-        )
-        int_req = svc.confirmation_hub.create_request(
-            client_id="internal_2",
-            action="write",
-            path="sample.txt",
-            content="y",
-            client_root_at_request=str(workspace),
-        )
-
-        new_root = workspace.parent / "new_root_c"
-        new_root.mkdir()
-        svc.apply_workspace_root_change_for_client(
-            svc.mk_store.get_client("external_1"),
-            new_root=str(new_root),
-            actor="internal_0",
-        )
-        assert svc.confirmation_hub.store.get(ext_req).status == "rejected"
-        assert svc.confirmation_hub.store.get(int_req).status == "pending"
 
 
 # ============================================
@@ -731,82 +668,32 @@ class TestEndpointsHttpContract:
             assert key in preview, f"Missing preview field: {key}"
         assert preview["proposed_root"] == str(new_root)
 
-    def test_put_unoccupied_slot_409(self, tmp_path):
-        """PUT against a valid but unoccupied slot → 409."""
-        workspace = _make_workspace(tmp_path)
-        client, _ = _make_app(
-            tmp_path,
-            [_AUTHORIZED_ADMIN],  # external_1 stays unoccupied
-            workspace=workspace,
-        )
-        new_root = workspace.parent / "new_root_http_d"
-        new_root.mkdir()
-        resp = client.put(
-            "/ops/clients/external_1/workspace_root",
-            json={"workspace_root": str(new_root)},
-            headers={"X-Access-Client-Id": "internal_0"},
-        )
-        assert resp.status_code == 409, resp.text
-
-    def test_put_unknown_slot_404(self, tmp_path):
-        """PUT against an unknown slot id → 404."""
+    @pytest.mark.parametrize(
+        ("slot_id", "new_root_name", "expected_status"),
+        [
+            # An unknown slot id → 404.
+            ("internal_99", "new_root_http_e", 404),
+            # A valid but unoccupied slot (external_1 stays unoccupied) → 409.
+            ("external_1", "new_root_http_d", 409),
+        ],
+        ids=["test_put_unknown_slot_404", "put_unoccupied_slot_409"],
+    )
+    def test_put_unknown_slot_404(self, tmp_path, slot_id, new_root_name, expected_status):
+        """PUT against an unknown slot id → 404; against an unoccupied slot → 409."""
         workspace = _make_workspace(tmp_path)
         client, _ = _make_app(
             tmp_path,
             [_AUTHORIZED_ADMIN],
             workspace=workspace,
         )
-        new_root = workspace.parent / "new_root_http_e"
+        new_root = workspace.parent / new_root_name
         new_root.mkdir()
         resp = client.put(
-            "/ops/clients/internal_99/workspace_root",
+            f"/ops/clients/{slot_id}/workspace_root",
             json={"workspace_root": str(new_root)},
             headers={"X-Access-Client-Id": "internal_0"},
         )
-        assert resp.status_code == 404, resp.text
-
-    def test_get_clients_returns_governance_dto_shape(self, tmp_path):
-        """GET /ops/clients projects rows through GovernanceClientDTO.
-
-        Pin-test: shape includes grants + is_bound + workspace_root and excludes
-        the legacy *_authorized + policy_role + runtime fields. Mirrors
-        test_ops_authz.test_ops_clients_get_authorized.
-        """
-        client, _ = _make_app(tmp_path, [_AUTHORIZED_ADMIN])
-        resp = client.get(
-            "/ops/clients",
-            headers={"X-Access-Client-Id": "internal_0"},
-        )
-        assert resp.status_code == 200, resp.text
-        body = resp.json()
-        assert body["status"] == "success"
-        # bootstrap base + provisioned internal_1/2/3 +
-        # external_1/external_2 = 6.
-        assert len(body["clients"]) == 6
-        first = body["clients"][0]
-        # Present:
-        for key in (
-            "client_id",
-            "display_name",
-            "client_type",
-            "grants",
-            "workspace_root",
-            "is_bound",
-        ):
-            assert key in first, f"Missing DTO field: {key}"
-        # Absent:
-        for key in (
-            "governance_authorized",
-            "policy_role",
-            "max_lines",
-        ):
-            assert key not in first, f"Unexpected leakage: {key}"
-        # grants: {cluster: {kind: mode}} for every slot.
-        for row in body["clients"]:
-            assert all(
-                isinstance(kinds, dict) for kinds in row["grants"].values()
-            ), row
-        assert set(body["grant_vocabulary"]["clusters"]) == {"file_access"}
+        assert resp.status_code == expected_status, resp.text
 
 
 # ============================================
@@ -1118,55 +1005,78 @@ class TestApprovalModeOutcome:
     paths.
     """
 
-    def test_decision_mode_outcome_for_auto_read(self, tmp_path):
-        """Read with an auto read grant -> auto + approved."""
+    @pytest.mark.parametrize(
+        ("activation", "action", "path", "seed_target", "status", "mode", "outcome"),
+        [
+            # Read with an auto read grant -> auto + approved.
+            (
+                _OCCUPIED_EXTERNAL_AUTHORIZED,  # read grant: auto
+                "read_preview", "hello.md", True,
+                "allow", ApprovalMode.AUTO, ApprovalOutcome.APPROVED,
+            ),
+            # External read without auto-approve and without active session
+            # -> creates pending session_request and returns session_required
+            # with workflow + pending. (Session read grant: builds the pending
+            # session-request path.)
+            (
+                SlotActivation(
+                    slot="external_1",
+                    display_name="Claude",
+                    grants={"file_access": {"read": "session"}},
+                    governance_authorized=True,
+                ),
+                "read_preview", "hello.md", True,
+                "session_required", ApprovalMode.WORKFLOW, ApprovalOutcome.PENDING,
+            ),
+            # Write with an auto write grant -> auto + approved.
+            (
+                SlotActivation(
+                    slot="external_1",
+                    display_name="Claude",
+                    grants={"file_access": {"read": "auto", "write": "auto"}},
+                    governance_authorized=True,
+                ),
+                "write", "new_file.md", False,
+                "allow", ApprovalMode.AUTO, ApprovalOutcome.APPROVED,
+            ),
+            # Write without auto-approve -> pending_confirmation with workflow +
+            # pending. _OCCUPIED_EXTERNAL_AUTHORIZED keeps the default write
+            # grant (confirmation), so writes go through ConfirmationHub.
+            (
+                _OCCUPIED_EXTERNAL_AUTHORIZED,
+                "write", "new_file.md", False,
+                "pending_confirmation", ApprovalMode.WORKFLOW, ApprovalOutcome.PENDING,
+            ),
+        ],
+        ids=[
+            "test_decision_mode_outcome_for_auto_read",
+            "decision_mode_outcome_for_session_required",
+            "decision_mode_outcome_for_auto_write",
+            "decision_mode_outcome_for_workflow_write",
+        ],
+    )
+    def test_decision_mode_outcome_for_auto_read(
+        self, tmp_path, activation, action, path, seed_target, status, mode, outcome
+    ):
+        """The grant mode decides the approval pathway: mode + outcome per row."""
         workspace = _make_workspace(tmp_path)
         _, svc = _make_app(
             tmp_path,
-            [_OCCUPIED_EXTERNAL_AUTHORIZED],  # read grant: auto
+            [activation],
             workspace=workspace,
         )
-        target = workspace / "hello.md"
-        target.write_text("hello")
+        if seed_target:
+            target = workspace / path
+            target.write_text("hello")
         decision = _route(
             svc,
             client_id="external_1",
-            action="read_preview",
-            path="hello.md",
+            action=action,
+            path=path,
         )
-        assert decision.status == "allow"
-        assert decision.approval_mode is ApprovalMode.AUTO
-        assert decision.approval_outcome is ApprovalOutcome.APPROVED
-
-    def test_decision_mode_outcome_for_session_required(self, tmp_path):
-        """External read without auto-approve and without active
-        session -> creates pending session_request and returns
-        session_required with workflow + pending."""
-        workspace = _make_workspace(tmp_path)
-        # External slot with a session read grant: builds the pending
-        # session-request path.
-        external_no_auto = SlotActivation(
-            slot="external_1",
-            display_name="Claude",
-            grants={"file_access": {"read": "session"}},
-            governance_authorized=True,
-        )
-        _, svc = _make_app(
-            tmp_path,
-            [external_no_auto],
-            workspace=workspace,
-        )
-        target = workspace / "hello.md"
-        target.write_text("hello")
-        decision = _route(
-            svc,
-            client_id="external_1",
-            action="read_preview",
-            path="hello.md",
-        )
-        assert decision.status == "session_required"
-        assert decision.approval_mode is ApprovalMode.WORKFLOW
-        assert decision.approval_outcome is ApprovalOutcome.PENDING
+        assert decision.status == status
+        assert decision.approval_mode is mode
+        assert decision.approval_outcome is outcome
 
     def test_decision_mode_outcome_for_session_recently_denied(self, tmp_path):
         """Within the F2 grace window after a denied session_request ->
@@ -1210,51 +1120,6 @@ class TestApprovalModeOutcome:
         assert decision.approval_mode is ApprovalMode.WORKFLOW
         # Read-session deny within the grace window: 'denied', not 'rejected'.
         assert decision.approval_outcome is ApprovalOutcome.DENIED
-
-    def test_decision_mode_outcome_for_auto_write(self, tmp_path):
-        """Write with an auto write grant -> auto + approved."""
-        workspace = _make_workspace(tmp_path)
-        external_auto_write = SlotActivation(
-            slot="external_1",
-            display_name="Claude",
-            grants={"file_access": {"read": "auto", "write": "auto"}},
-            governance_authorized=True,
-        )
-        _, svc = _make_app(
-            tmp_path,
-            [external_auto_write],
-            workspace=workspace,
-        )
-        decision = _route(
-            svc,
-            client_id="external_1",
-            action="write",
-            path="new_file.md",
-        )
-        assert decision.status == "allow"
-        assert decision.approval_mode is ApprovalMode.AUTO
-        assert decision.approval_outcome is ApprovalOutcome.APPROVED
-
-    def test_decision_mode_outcome_for_workflow_write(self, tmp_path):
-        """Write without auto-approve -> pending_confirmation with
-        workflow + pending."""
-        workspace = _make_workspace(tmp_path)
-        # _OCCUPIED_EXTERNAL_AUTHORIZED keeps the default write grant
-        # (confirmation), so writes go through ConfirmationHub.
-        _, svc = _make_app(
-            tmp_path,
-            [_OCCUPIED_EXTERNAL_AUTHORIZED],
-            workspace=workspace,
-        )
-        decision = _route(
-            svc,
-            client_id="external_1",
-            action="write",
-            path="new_file.md",
-        )
-        assert decision.status == "pending_confirmation"
-        assert decision.approval_mode is ApprovalMode.WORKFLOW
-        assert decision.approval_outcome is ApprovalOutcome.PENDING
 
     def test_decision_mode_outcome_for_denied_paths(self, tmp_path):
         """Identity-only and resolver-stage denials carry

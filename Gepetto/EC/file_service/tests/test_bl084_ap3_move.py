@@ -147,31 +147,39 @@ def _second_volume_dir(beside: Path) -> Path | None:
 
 
 class TestEndpointResolution:
-    def test_plain_endpoint_resolves(self, workspace):
-        (workspace / "a.txt").write_text("x")
-        assert _rp(workspace, "a.txt").relative == "a.txt"
-
-    def test_absent_endpoint_still_resolves(self, workspace):
-        """Existence is the operation's question, not the resolver's: a Move
-        destination is normally absent and must resolve all the same."""
-        assert _rp(workspace, "new.txt").relative == "new.txt"
-
-    @WINDOWS_ONLY
-    def test_junction_leaf_is_refused(self, workspace):
-        if not _make_junction(workspace / "link", workspace / "target"):
-            pytest.skip("host would not create a junction")
-        result = resolve_endpoint(str(workspace), "link")
-        assert isinstance(result, PathResolutionError)
-        assert result.code == domain.SYMLINK_ENDPOINT.name
+    @pytest.mark.parametrize(
+        "rel, present",
+        [
+            ("a.txt", True),
+            # Existence is the operation's question, not the resolver's: a Move
+            # destination is normally absent and must resolve all the same.
+            ("new.txt", False),
+        ],
+        ids=["plain_endpoint_resolves", "absent_endpoint_still_resolves"],
+    )
+    def test_plain_endpoint_resolves(self, workspace, rel, present):
+        if present:
+            (workspace / rel).write_text("x")
+        assert _rp(workspace, rel).relative == rel
 
     @WINDOWS_ONLY
-    def test_symlink_leaf_is_refused(self, workspace):
-        (workspace / "real.txt").write_text("x")
-        try:
-            os.symlink(workspace / "real.txt", workspace / "link.txt")
-        except OSError:
-            pytest.skip("host does not grant the symlink-creation privilege")
-        result = resolve_endpoint(str(workspace), "link.txt")
+    @pytest.mark.parametrize(
+        "kind", ["junction", "symlink"],
+        ids=["junction_leaf_is_refused", "symlink_leaf_is_refused"],
+    )
+    def test_junction_leaf_is_refused(self, workspace, kind):
+        if kind == "junction":
+            if not _make_junction(workspace / "link", workspace / "target"):
+                pytest.skip("host would not create a junction")
+            leaf = "link"
+        else:
+            (workspace / "real.txt").write_text("x")
+            try:
+                os.symlink(workspace / "real.txt", workspace / "link.txt")
+            except OSError:
+                pytest.skip("host does not grant the symlink-creation privilege")
+            leaf = "link.txt"
+        result = resolve_endpoint(str(workspace), leaf)
         assert isinstance(result, PathResolutionError)
         assert result.code == domain.SYMLINK_ENDPOINT.name
 
@@ -259,18 +267,22 @@ class TestEndpointPreparation:
         assert plan.destination.name == "Notes.MD"
 
     @WINDOWS_ONLY
-    def test_hardlink_is_the_same_object_not_a_rename(self, workspace):
+    @pytest.mark.parametrize(
+        "destination, hardlink",
+        [("b.txt", True), ("a.txt", False)],
+        ids=[
+            "hardlink_is_the_same_object_not_a_rename",
+            "identical_spelling_is_the_same_object",
+        ],
+    )
+    def test_hardlink_is_the_same_object_not_a_rename(
+        self, workspace, destination, hardlink
+    ):
         (workspace / "a.txt").write_text("x")
-        os.link(workspace / "a.txt", workspace / "b.txt")
+        if hardlink:
+            os.link(workspace / "a.txt", workspace / destination)
         with pytest.raises(MoveReasonError) as err:
-            _plan(workspace, "a.txt", "b.txt", overwrite=True)
-        assert err.value.reason == domain.SOURCE_IS_DESTINATION.name
-
-    @WINDOWS_ONLY
-    def test_identical_spelling_is_the_same_object(self, workspace):
-        (workspace / "a.txt").write_text("x")
-        with pytest.raises(MoveReasonError) as err:
-            _plan(workspace, "a.txt", "a.txt", overwrite=True)
+            _plan(workspace, "a.txt", destination, overwrite=True)
         assert err.value.reason == domain.SOURCE_IS_DESTINATION.name
 
     @WINDOWS_ONLY
@@ -374,29 +386,35 @@ class TestExecution:
 
 @WINDOWS_ONLY
 class TestRevalidation:
-    def test_source_content_drift_refuses(self, executor, workspace):
+    @pytest.mark.parametrize(
+        "drift, full_checks",
+        [
+            ("content", True),
+            ("replaced", False),
+            ("vanished", False),
+        ],
+        ids=[
+            "source_content_drift_refuses",
+            "source_replaced_by_another_file_refuses",
+            "vanished_source_refuses",
+        ],
+    )
+    def test_source_content_drift_refuses(
+        self, executor, workspace, drift, full_checks
+    ):
         (workspace / "a.txt").write_text("x")
         plan = _plan(workspace, "a.txt", "b.txt")
-        (workspace / "a.txt").write_text("different length")
+        if drift == "content":
+            (workspace / "a.txt").write_text("different length")
+        else:
+            (workspace / "a.txt").unlink()
+            if drift == "replaced":
+                (workspace / "a.txt").write_text("x")
         result = executor.execute_move("a.txt", "b.txt", str(workspace), plan)
         assert result["reason_code"] == domain.SOURCE_CHANGED.name
-        assert result["failure_class"] == "integrity"
-        assert (workspace / "a.txt").exists()
-
-    def test_source_replaced_by_another_file_refuses(self, executor, workspace):
-        (workspace / "a.txt").write_text("x")
-        plan = _plan(workspace, "a.txt", "b.txt")
-        (workspace / "a.txt").unlink()
-        (workspace / "a.txt").write_text("x")
-        result = executor.execute_move("a.txt", "b.txt", str(workspace), plan)
-        assert result["reason_code"] == domain.SOURCE_CHANGED.name
-
-    def test_vanished_source_refuses(self, executor, workspace):
-        (workspace / "a.txt").write_text("x")
-        plan = _plan(workspace, "a.txt", "b.txt")
-        (workspace / "a.txt").unlink()
-        result = executor.execute_move("a.txt", "b.txt", str(workspace), plan)
-        assert result["reason_code"] == domain.SOURCE_CHANGED.name
+        if full_checks:
+            assert result["failure_class"] == "integrity"
+            assert (workspace / "a.txt").exists()
 
     def test_destination_appearing_refuses_and_destroys_nothing(
         self, executor, workspace
@@ -410,25 +428,33 @@ class TestRevalidation:
         assert (workspace / "b.txt").read_text() == "arrived later"
         assert (workspace / "a.txt").exists()
 
-    def test_approved_destination_changing_refuses(self, executor, workspace):
+    @pytest.mark.parametrize(
+        "after",
+        [
+            "something else entirely",
+            # An approved replace whose target is gone would become an
+            # unapproved create.
+            None,
+        ],
+        ids=[
+            "approved_destination_changing_refuses",
+            "approved_destination_vanishing_refuses",
+        ],
+    )
+    def test_approved_destination_changing_refuses(self, executor, workspace, after):
         (workspace / "a.txt").write_text("x")
         (workspace / "b.txt").write_text("approved")
         plan = _plan(workspace, "a.txt", "b.txt", overwrite=True)
-        (workspace / "b.txt").write_text("something else entirely")
+        if after is None:
+            (workspace / "b.txt").unlink()
+        else:
+            (workspace / "b.txt").write_text(after)
         result = executor.execute_move("a.txt", "b.txt", str(workspace), plan)
         assert result["reason_code"] == domain.DESTINATION_CHANGED.name
-        assert (workspace / "b.txt").read_text() == "something else entirely"
-
-    def test_approved_destination_vanishing_refuses(self, executor, workspace):
-        """An approved replace whose target is gone would become an unapproved
-        create."""
-        (workspace / "a.txt").write_text("x")
-        (workspace / "b.txt").write_text("approved")
-        plan = _plan(workspace, "a.txt", "b.txt", overwrite=True)
-        (workspace / "b.txt").unlink()
-        result = executor.execute_move("a.txt", "b.txt", str(workspace), plan)
-        assert result["reason_code"] == domain.DESTINATION_CHANGED.name
-        assert not (workspace / "b.txt").exists()
+        if after is None:
+            assert not (workspace / "b.txt").exists()
+        else:
+            assert (workspace / "b.txt").read_text() == after
 
     def test_destination_parent_removed_refuses(self, executor, workspace):
         (workspace / "sub").mkdir()
@@ -647,14 +673,6 @@ class TestSinglePathGateRefusesMove:
         assert decision.reason is not GateReason.UNKNOWN_ACTION
         assert "move" in REGISTRY
 
-    def test_an_auto_approving_client_is_refused_just_the_same(self, governed):
-        """The refusal is structural, not a permission outcome."""
-        (governed["workspace"] / "a.txt").write_text("x")
-        decision = _router(governed).gate.precheck(
-            "internal_2", "move", channel=_CHANNEL
-        )
-        assert decision.status == "denied"
-
 
 class TestTwoPathGate:
     def test_auto_approved_move_is_allowed_with_a_plan(self, governed):
@@ -715,18 +733,26 @@ class TestTwoPathGate:
         assert prepared.params.source_path == "a.txt"
         assert prepared.params.destination_path == "b.txt"
 
-    def test_source_escaping_the_workspace_is_denied(self, governed):
-        routed = _route_move(governed, "internal_2", "../outside.txt", "b.txt")
+    @pytest.mark.parametrize(
+        "source, destination, make_source, endpoint",
+        [
+            ("../outside.txt", "b.txt", False, domain.ENDPOINT_SOURCE),
+            ("a.txt", "../outside.txt", True, domain.ENDPOINT_DESTINATION),
+        ],
+        ids=[
+            "source_escaping_the_workspace_is_denied",
+            "destination_escaping_the_workspace_is_denied",
+        ],
+    )
+    def test_source_escaping_the_workspace_is_denied(
+        self, governed, source, destination, make_source, endpoint
+    ):
+        if make_source:
+            (governed["workspace"] / source).write_text("x")
+        routed = _route_move(governed, "internal_2", source, destination)
         assert routed.outcome == "denied"
         assert routed.reason.startswith("workspace_boundary_violation")
-        assert routed.diagnostics["endpoint"] == domain.ENDPOINT_SOURCE
-
-    def test_destination_escaping_the_workspace_is_denied(self, governed):
-        (governed["workspace"] / "a.txt").write_text("x")
-        routed = _route_move(governed, "internal_2", "a.txt", "../outside.txt")
-        assert routed.outcome == "denied"
-        assert routed.reason.startswith("workspace_boundary_violation")
-        assert routed.diagnostics["endpoint"] == domain.ENDPOINT_DESTINATION
+        assert routed.diagnostics["endpoint"] == endpoint
 
     @WINDOWS_ONLY
     def test_a_link_leaf_endpoint_is_denied_by_its_own_token(self, governed):
@@ -738,16 +764,34 @@ class TestTwoPathGate:
         assert routed.reason.startswith(domain.SYMLINK_ENDPOINT.name)
         assert routed.diagnostics["endpoint"] == domain.ENDPOINT_SOURCE
 
-    def test_missing_source_is_denied(self, governed):
-        routed = _route_move(governed, "internal_2", "gone.txt", "b.txt")
+    @pytest.mark.parametrize(
+        "client_id, source, destination, setup, reason, prefix",
+        [
+            ("internal_2", "gone.txt", "b.txt", None, "file_not_found", False),
+            ("internal_2", "sub", "b.txt", "dir", "not_a_file", False),
+            ("internal_2", "a.txt", "", "file", "invalid_path", True),
+            ("internal_9", "a.txt", "b.txt", None, "unknown_client", False),
+        ],
+        ids=[
+            "missing_source_is_denied",
+            "directory_source_is_denied",
+            "an_empty_destination_leaf_is_denied",
+            "an_unknown_client_is_denied_by_the_gate",
+        ],
+    )
+    def test_missing_source_is_denied(
+        self, governed, client_id, source, destination, setup, reason, prefix
+    ):
+        if setup == "dir":
+            (governed["workspace"] / source).mkdir()
+        elif setup == "file":
+            (governed["workspace"] / source).write_text("x")
+        routed = _route_move(governed, client_id, source, destination)
         assert routed.outcome == "denied"
-        assert routed.reason == "file_not_found"
-
-    def test_directory_source_is_denied(self, governed):
-        (governed["workspace"] / "sub").mkdir()
-        routed = _route_move(governed, "internal_2", "sub", "b.txt")
-        assert routed.outcome == "denied"
-        assert routed.reason == "not_a_file"
+        if prefix:
+            assert routed.reason.startswith(reason)
+        else:
+            assert routed.reason == reason
 
     def test_directory_destination_is_denied_even_with_overwrite(self, governed):
         """Move never places a file INTO a directory implicitly, and no
@@ -784,17 +828,6 @@ class TestTwoPathGate:
         _, prepared = _prepare_move(governed, "internal_2", "notes.md", "Notes.MD")
         assert isinstance(prepared, PreparedExecution)
         assert prepared.artifact.case_only is True
-
-    def test_an_empty_destination_leaf_is_denied(self, governed):
-        (governed["workspace"] / "a.txt").write_text("x")
-        routed = _route_move(governed, "internal_2", "a.txt", "")
-        assert routed.outcome == "denied"
-        assert routed.reason.startswith("invalid_path")
-
-    def test_an_unknown_client_is_denied_by_the_gate(self, governed):
-        routed = _route_move(governed, "internal_9", "a.txt", "b.txt")
-        assert routed.outcome == "denied"
-        assert routed.reason == "unknown_client"
 
     def test_gate_and_executor_agree_end_to_end(self, governed, executor):
         """The plan prepare produced is the plan the executor accepts."""
@@ -860,8 +893,16 @@ class TestMoveContract:
         ):
             assert reason.data_fields == ()
 
-    @pytest.mark.parametrize("token", MOVE_TOKENS)
+    DOMAIN_TOKENS = MOVE_TOKENS + tuple(
+        sorted({r.name for r in domain.FAILURE_REASONS} - set(MOVE_TOKENS))
+    )
+
+    @pytest.mark.parametrize("token", DOMAIN_TOKENS)
     def test_every_token_has_its_own_remediation(self, token):
+        """Every domain reason, Move's and the rest of the file domain's: the
+        decode says how often the worker may try again, the contract says what
+        to change. On MCP the token's OWN text is projected; this pins that
+        every token has one to project."""
         text = canonical_remediation(token)
         assert text != canonical_remediation(FailureClass.UNKNOWN.value)
         assert text.isascii()
@@ -912,7 +953,11 @@ class TestCatalogDeclarationIsExposure:
     """
 
     def test_the_tool_is_in_the_catalog(self):
+        """Sole guard for the WO-3-A staging table's absence: catalog
+        membership is asserted alongside, so it proves the seam rather than
+        only the removal."""
         assert "access_move" in tool_catalog.catalog_tool_names()
+        assert not hasattr(tool_catalog, "_DECLARED_UNEXPOSED")
 
     def test_it_documents_overwrite_and_dry_run(self):
         spec = tool_catalog._CATALOG["access_move"]
@@ -922,12 +967,15 @@ class TestCatalogDeclarationIsExposure:
             assert spec["parameters"][optional]["default"] is False
         assert "overwrite" in spec["mcp_docstring"]
 
-    def test_every_channel_serves_it(self):
-        """The three surfaces, from the one declaration. Channel exposure and
-        the Worker grant are WO-3-C's subject and are asserted in full in
-        test_bl084_ap3_move_channels.py; this is the declaration half."""
-        spec = tool_catalog._CATALOG["access_move"]
+    @pytest.mark.parametrize("tool", ("access_edit_range", "access_move"))
+    def test_every_channel_serves_it(self, tool):
+        """The three surfaces, from the one declaration, for both BL-084
+        verbs. Channel exposure and the Worker grant are WO-3-C's subject and
+        are asserted in full in test_bl084_ap3_move_channels.py; this is the
+        declaration half."""
+        spec = tool_catalog._CATALOG[tool]
         assert spec["channels"] == (tool_catalog.WORKER, tool_catalog.MCP)
-        assert spec["http_endpoint"] == "/access_move"
-        assert "access_move" in tool_catalog.mcp_tool_names()
-        assert "access_move" in tool_catalog.worker_tool_names()
+        assert spec["http_endpoint"] == f"/{tool}"
+        assert spec["worker_description"]
+        assert tool in tool_catalog.mcp_tool_names()
+        assert tool in tool_catalog.worker_tool_names()

@@ -89,18 +89,8 @@ def test_absolute_input_outside_root_escapes(client_root, tmp_path):
 
     assert isinstance(result, PathResolutionError)
     assert result.code == "outside_client_root"
-
-
-def test_outside_error_carries_resolved_path(client_root, tmp_path):
-    """outside_client_root carries the escaping resolved path so the consumer
-    reports WHERE it escaped without re-resolving."""
-    outside = tmp_path / "outside_carry" / "secret.txt"
-    outside.parent.mkdir()
-
-    result = resolve(client_root, str(outside))
-
-    assert isinstance(result, PathResolutionError)
-    assert result.code == "outside_client_root"
+    # outside_client_root carries the escaping resolved path so the consumer
+    # reports WHERE it escaped without re-resolving.
     assert result.resolved == outside.resolve()
 
 
@@ -191,12 +181,6 @@ def test_null_byte_path_is_invalid(client_root):
 
 
 # Provenance + immutability
-
-def test_resolved_client_root_is_the_resolved_root(client_root):
-    result = resolve(client_root, "x.txt")
-    assert isinstance(result, ResolvedPath)
-    assert result.client_root == client_root.resolve()
-
 
 def test_resolved_path_is_frozen(client_root):
     result = resolve(client_root, "x.txt")

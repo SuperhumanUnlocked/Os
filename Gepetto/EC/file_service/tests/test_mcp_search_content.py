@@ -94,6 +94,17 @@ class TestMCPSearchContent:
 
         assert result['match_count'] == 3
         assert [e['reason'] for e in result['reduction']['events']] == ['result_limit']
+        # BL-128 AP-2 seam parity: the producer's `reduction` crosses M2 and the
+        # MCP projection unchanged, beside -- never inside or over -- the merged
+        # status-body names.
+        assert result['status'] == 'success'
+        assert result['reduction'] == {"events": [{
+            "stage": "tool", "reason": "result_limit", "unit": "matches",
+            "limit": 3, "delivered": 3,
+        }]}
+        for merged in ("status", "signals", "meta", "reason", "failure_class")[1:]:
+            assert merged not in result
+            assert merged not in result['reduction']
 
     def test_search_enrichment_cut_projects(self, mcp_adapter, temp_workspace):
         """On a cut the enrichment fields project through the adapter:
@@ -148,22 +159,6 @@ class TestSearchReductionOverMcp:
     """BL-128 AP-2 seam parity: the producer's `reduction` crosses M2 and the
     MCP projection unchanged, beside -- never inside or over -- the merged
     status-body names."""
-
-    def test_reduction_reaches_the_mcp_body_unchanged(self, mcp_adapter, temp_workspace):
-        content = "\n".join([f"match line {i}" for i in range(50)])
-        (temp_workspace['workspace'] / "many.txt").write_text(content)
-        create_session(mcp_adapter)
-
-        result = mcp_adapter.handle_search_content("match", max_results=3)
-
-        assert result['status'] == 'success'
-        assert result['reduction'] == {"events": [{
-            "stage": "tool", "reason": "result_limit", "unit": "matches",
-            "limit": 3, "delivered": 3,
-        }]}
-        for merged in ("status", "signals", "meta", "reason", "failure_class")[1:]:
-            assert merged not in result
-            assert merged not in result['reduction']
 
     def test_an_unreduced_search_has_no_reduction_key(self, mcp_adapter, temp_workspace):
         (temp_workspace['workspace'] / "one.txt").write_text("match here\n")

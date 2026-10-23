@@ -86,18 +86,121 @@ class TestGrantChangeEcho:
         echo = GrantChangeEcho(cluster="file_access", kind="write", mode="auto")
         assert echo.model_dump() == {"cluster": "file_access", "kind": "write", "mode": "auto"}
 
-    def test_mode_defaults_to_none(self):
-        """A revoke echoes the pair without a mode."""
-        echo = GrantChangeEcho(cluster="file_access", kind="read")
-        assert echo.mode is None
+    @pytest.mark.parametrize(
+        "build, attr",
+        [
+            # A revoke echoes the pair without a mode.
+            (lambda: GrantChangeEcho(cluster="file_access", kind="read"), "mode"),
+            # old_root is None on first-time set.
+            (lambda: WorkspaceRootChangeResult(**{**_result_payload(), "old_root": None}),
+             "old_root"),
+            (lambda: WorkspaceRootChangeResult(**{**_result_payload(), "correlation_id": None}),
+             "correlation_id"),
+            (lambda: GovernanceGrantUpdateResponse(
+                status="success",
+                slot_id="internal_2",
+                updated=GrantChangeEcho(cluster="file_access", kind="read", mode="auto"),
+                grants=_GRANTS,
+            ), "pending_remaining_manual"),
+        ],
+        ids=[
+            "mode_defaults_to_none",
+            "old_root_can_be_none",
+            "correlation_id_can_be_none",
+            "pending_remaining_defaults_to_none",
+        ],
+    )
+    def test_mode_defaults_to_none(self, build, attr):
+        assert getattr(build(), attr) is None
 
-    def test_pair_is_required(self):
+    @pytest.mark.parametrize(
+        "build",
+        [
+            lambda: GrantChangeEcho(cluster="file_access"),
+            lambda: GovernanceClientListResponse(
+                status="success", clients=[], session_ttl=_TTL
+            ),
+            # The UI fills the grant-mode explanation from session_ttl; a
+            # response without it is a contract break, not a degraded success.
+            lambda: GovernanceClientListResponse(
+                status="success", clients=[], grant_vocabulary=_vocabulary()
+            ),
+            lambda: GovernanceGrantRevokeResponse(
+                status="success",
+                slot_id="internal_2",
+                updated=GrantChangeEcho(cluster="file_access", kind="write"),
+                grants={},
+            ),
+        ],
+        ids=[
+            "pair_is_required",
+            "grant_vocabulary_is_required",
+            "session_ttl_is_required",
+            "revoked_is_required",
+        ],
+    )
+    def test_pair_is_required(self, build):
         with pytest.raises(ValidationError):
-            GrantChangeEcho(cluster="file_access")
+            build()
 
-    def test_extra_field_rejected(self):
+    @pytest.mark.parametrize(
+        "build",
+        [
+            lambda: GrantChangeEcho(cluster="file_access", kind="read", rogue_field="should_fail"),
+            lambda: GrantVocabularyDTO(clusters={}, modes=[], rogue="drift"),
+            # Domain-to-DTO drift fence: an unknown field in the result payload raises.
+            lambda: WorkspaceRootChangeResult(
+                **{**_result_payload(), "new_field_added_later": "drift"}
+            ),
+            lambda: GovernanceClientListResponse(
+                status="success",
+                clients=[],
+                grant_vocabulary=_vocabulary(),
+                session_ttl=_TTL,
+                rogue="drift",
+            ),
+            lambda: GovernanceGrantUpdateResponse(
+                status="success",
+                slot_id="internal_2",
+                updated=GrantChangeEcho(cluster="file_access", kind="read", mode="auto"),
+                grants=_GRANTS,
+                rogue="drift",
+            ),
+            lambda: GovernanceGrantRevokeResponse(
+                status="success",
+                slot_id="internal_2",
+                updated=GrantChangeEcho(cluster="file_access", kind="write"),
+                revoked=False,
+                grants={},
+                rogue="drift",
+            ),
+            lambda: WorkspaceRootChangeResponse(
+                status="success",
+                slot_id="external_1",
+                result=WorkspaceRootChangeResult(**_result_payload()),
+                rogue="drift",
+            ),
+            lambda: WorkspaceRootChangePreviewResponse(
+                status="success",
+                slot_id="external_1",
+                preview=_preview_dto(),
+                rogue="drift",
+            ),
+        ],
+        ids=[
+            "extra_field_rejected",
+            "TestGrantVocabularyDTO_extra_field_rejected",
+            "TestWorkspaceRootChangeResult_extra_field_rejected",
+            "TestGovernanceClientListResponse_extra_field_rejected",
+            "TestGovernanceGrantUpdateResponse_extra_field_rejected",
+            "TestGovernanceGrantRevokeResponse_extra_field_rejected",
+            "TestWorkspaceRootChangeResponse_extra_field_rejected",
+            "TestWorkspaceRootChangePreviewResponse_extra_field_rejected",
+        ],
+    )
+    def test_extra_field_rejected(self, build):
         with pytest.raises(ValidationError):
-            GrantChangeEcho(cluster="file_access", kind="read", rogue_field="should_fail")
+            build()
 
 
 class TestGrantVocabularyDTO:
@@ -111,10 +214,6 @@ class TestGrantVocabularyDTO:
     def test_examples_validate(self):
         for example in GrantVocabularyDTO.model_config["json_schema_extra"]["examples"]:
             GrantVocabularyDTO.model_validate(example)
-
-    def test_extra_field_rejected(self):
-        with pytest.raises(ValidationError):
-            GrantVocabularyDTO(clusters={}, modes=[], rogue="drift")
 
 
 class TestWorkspaceRootChangeResult:
@@ -134,32 +233,21 @@ class TestWorkspaceRootChangeResult:
         result = WorkspaceRootChangeResult(**payload)
         assert result.status == "noop"
 
-    def test_status_invalid_rejected(self):
-        payload = _result_payload()
-        # 'success' is the outer envelope value; inner result must reject it.
-        payload["status"] = "success"
+    @pytest.mark.parametrize(
+        "build",
+        [
+            # 'success' is the outer envelope value; inner result must reject it.
+            lambda: WorkspaceRootChangeResult(**{**_result_payload(), "status": "success"}),
+            lambda: GovernanceClientListResponse(
+                status="error", clients=[], grant_vocabulary=_vocabulary(),
+                session_ttl=_TTL,
+            ),
+        ],
+        ids=["status_invalid_rejected", "status_must_be_success"],
+    )
+    def test_status_invalid_rejected(self, build):
         with pytest.raises(ValidationError):
-            WorkspaceRootChangeResult(**payload)
-
-    def test_old_root_can_be_none(self):
-        """old_root is None on first-time set."""
-        payload = _result_payload()
-        payload["old_root"] = None
-        result = WorkspaceRootChangeResult(**payload)
-        assert result.old_root is None
-
-    def test_correlation_id_can_be_none(self):
-        payload = _result_payload()
-        payload["correlation_id"] = None
-        result = WorkspaceRootChangeResult(**payload)
-        assert result.correlation_id is None
-
-    def test_extra_field_rejected(self):
-        """Domain-to-DTO drift fence: an unknown field in the result payload raises."""
-        payload = _result_payload()
-        payload["new_field_added_later"] = "drift"
-        with pytest.raises(ValidationError):
-            WorkspaceRootChangeResult(**payload)
+            build()
 
 
 class TestGovernanceClientListResponse:
@@ -187,19 +275,6 @@ class TestGovernanceClientListResponse:
         )
         assert resp.clients == []
 
-    def test_grant_vocabulary_is_required(self):
-        with pytest.raises(ValidationError):
-            GovernanceClientListResponse(
-                status="success", clients=[], session_ttl=_TTL
-            )
-
-    def test_status_must_be_success(self):
-        with pytest.raises(ValidationError):
-            GovernanceClientListResponse(
-                status="error", clients=[], grant_vocabulary=_vocabulary(),
-                session_ttl=_TTL,
-            )
-
     def test_is_bound_serialised_in_dump(self):
         """GovernanceClientDTO.is_bound (computed_field) propagates through the list response in model_dump()."""
         resp = GovernanceClientListResponse(
@@ -211,24 +286,14 @@ class TestGovernanceClientListResponse:
         dumped = resp.model_dump()
         assert dumped["clients"][0]["is_bound"] is True
         assert dumped["clients"][1]["is_bound"] is False
-
-    def test_extra_field_rejected(self):
-        with pytest.raises(ValidationError):
-            GovernanceClientListResponse(
-                status="success",
-                clients=[],
-                grant_vocabulary=_vocabulary(),
-                session_ttl=_TTL,
-                rogue="drift",
-            )
-
-    def test_session_ttl_is_required(self):
-        """The UI fills the grant-mode explanation from it; a response
-        without it is a contract break, not a degraded success."""
-        with pytest.raises(ValidationError):
-            GovernanceClientListResponse(
-                status="success", clients=[], grant_vocabulary=_vocabulary()
-            )
+        # is_bound is a computed_field, so it surfaces in the DTO's own
+        # model_dump() (plain @property would not).
+        dto_dumped = resp.clients[0].model_dump()
+        assert "is_bound" in dto_dumped, (
+            "is_bound missing from model_dump() — computed_field decorator "
+            "may have been lost. UI contract broken."
+        )
+        assert dto_dumped["is_bound"] is True
 
     def test_session_ttl_serialised_in_dump(self):
         resp = GovernanceClientListResponse(
@@ -263,80 +328,44 @@ class TestSessionTtlText:
 class TestGovernanceGrantUpdateResponse:
     """PUT /ops/clients/{slot_id}/grants response wrapper."""
 
-    def test_construction_and_dump_shape(self):
-        resp = GovernanceGrantUpdateResponse(
-            status="success",
-            slot_id="internal_2",
-            updated=GrantChangeEcho(cluster="file_access", kind="write", mode="auto"),
-            grants=_GRANTS,
-            pending_remaining_manual=2,
-        )
-        assert resp.model_dump() == {
-            "status": "success",
-            "slot_id": "internal_2",
-            "updated": {"cluster": "file_access", "kind": "write", "mode": "auto"},
-            "grants": _GRANTS,
-            "pending_remaining_manual": 2,
-        }
-
-    def test_pending_remaining_defaults_to_none(self):
-        resp = GovernanceGrantUpdateResponse(
-            status="success",
-            slot_id="internal_2",
-            updated=GrantChangeEcho(cluster="file_access", kind="read", mode="auto"),
-            grants=_GRANTS,
-        )
-        assert resp.pending_remaining_manual is None
-
-    def test_extra_field_rejected(self):
-        with pytest.raises(ValidationError):
-            GovernanceGrantUpdateResponse(
+    @pytest.mark.parametrize(
+        "build, expected_dump",
+        [
+            (lambda: GovernanceGrantUpdateResponse(
                 status="success",
                 slot_id="internal_2",
-                updated=GrantChangeEcho(cluster="file_access", kind="read", mode="auto"),
+                updated=GrantChangeEcho(cluster="file_access", kind="write", mode="auto"),
                 grants=_GRANTS,
-                rogue="drift",
-            )
-
-
-class TestGovernanceGrantRevokeResponse:
-    """DELETE /ops/clients/{slot_id}/grants/{cluster}/{kind} response wrapper."""
-
-    def test_construction_and_dump_shape(self):
-        resp = GovernanceGrantRevokeResponse(
-            status="success",
-            slot_id="internal_2",
-            updated=GrantChangeEcho(cluster="file_access", kind="write"),
-            revoked=True,
-            grants={"file_access": {"read": "session"}},
-        )
-        assert resp.model_dump() == {
-            "status": "success",
-            "slot_id": "internal_2",
-            "updated": {"cluster": "file_access", "kind": "write", "mode": None},
-            "revoked": True,
-            "grants": {"file_access": {"read": "session"}},
-        }
-
-    def test_revoked_is_required(self):
-        with pytest.raises(ValidationError):
-            GovernanceGrantRevokeResponse(
+                pending_remaining_manual=2,
+            ), {
+                "status": "success",
+                "slot_id": "internal_2",
+                "updated": {"cluster": "file_access", "kind": "write", "mode": "auto"},
+                "grants": _GRANTS,
+                "pending_remaining_manual": 2,
+            }),
+            # DELETE /ops/clients/{slot_id}/grants/{cluster}/{kind} response wrapper.
+            (lambda: GovernanceGrantRevokeResponse(
                 status="success",
                 slot_id="internal_2",
                 updated=GrantChangeEcho(cluster="file_access", kind="write"),
-                grants={},
-            )
-
-    def test_extra_field_rejected(self):
-        with pytest.raises(ValidationError):
-            GovernanceGrantRevokeResponse(
-                status="success",
-                slot_id="internal_2",
-                updated=GrantChangeEcho(cluster="file_access", kind="write"),
-                revoked=False,
-                grants={},
-                rogue="drift",
-            )
+                revoked=True,
+                grants={"file_access": {"read": "session"}},
+            ), {
+                "status": "success",
+                "slot_id": "internal_2",
+                "updated": {"cluster": "file_access", "kind": "write", "mode": None},
+                "revoked": True,
+                "grants": {"file_access": {"read": "session"}},
+            }),
+        ],
+        ids=[
+            "construction_and_dump_shape",
+            "TestGovernanceGrantRevokeResponse_construction_and_dump_shape",
+        ],
+    )
+    def test_construction_and_dump_shape(self, build, expected_dump):
+        assert build().model_dump() == expected_dump
 
 
 class TestWorkspaceRootChangeResponse:
@@ -351,28 +380,12 @@ class TestWorkspaceRootChangeResponse:
         assert resp.slot_id == "external_1"
         assert resp.result.status == "ok"
         assert resp.result.correlation_id == "corr-test-123"
-
-    def test_result_field_is_nested_object(self):
-        """result is a nested object (not flattened): body['result']['status'] / ['correlation_id']."""
-        resp = WorkspaceRootChangeResponse(
-            status="success",
-            slot_id="external_1",
-            result=WorkspaceRootChangeResult(**_result_payload()),
-        )
+        # result is a nested object (not flattened): body['result']['status'] / ['correlation_id'].
         dumped = resp.model_dump()
         assert "result" in dumped
         assert isinstance(dumped["result"], dict)
         assert dumped["result"]["status"] == "ok"
         assert dumped["result"]["correlation_id"] == "corr-test-123"
-
-    def test_extra_field_rejected(self):
-        with pytest.raises(ValidationError):
-            WorkspaceRootChangeResponse(
-                status="success",
-                slot_id="external_1",
-                result=WorkspaceRootChangeResult(**_result_payload()),
-                rogue="drift",
-            )
 
 
 class TestWorkspaceRootChangePreviewResponse:
@@ -406,12 +419,3 @@ class TestWorkspaceRootChangePreviewResponse:
             "affected_pending_request_ids",
         ):
             assert key in dumped["preview"], f"Missing preview field: {key}"
-
-    def test_extra_field_rejected(self):
-        with pytest.raises(ValidationError):
-            WorkspaceRootChangePreviewResponse(
-                status="success",
-                slot_id="external_1",
-                preview=_preview_dto(),
-                rogue="drift",
-            )

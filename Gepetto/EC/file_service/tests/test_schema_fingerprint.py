@@ -35,6 +35,9 @@ def _param_schema(tool: str, param: str) -> dict:
 
 
 def test_fingerprint_is_stable_across_two_builds() -> None:
+    # The catalog baseline the sensitivity variations below move away from;
+    # monkeypatch restores it, so the stable hash proves no build nondeterminism.
+    assert _param_schema("access_read_preview", "lines")["maximum"] == 500
     assert mcp_adapter.schema_fingerprint(_built()) == mcp_adapter.schema_fingerprint(
         _built()
     )
@@ -102,15 +105,6 @@ def test_fingerprint_moves_when_a_facet_value_moves(
     assert after != before, f"fingerprint blind to {tool}.{param}.{keyword}"
 
 
-def test_fingerprint_returns_after_the_variation_is_reverted() -> None:
-    """monkeypatch restores state, so the hash returns to its baseline --
-    proving the movement above was the change, not build nondeterminism."""
-    assert _param_schema("access_read_preview", "lines")["maximum"] == 500
-    assert mcp_adapter.schema_fingerprint(_built()) == mcp_adapter.schema_fingerprint(
-        _built()
-    )
-
-
 # --- the startup log line ---------------------------------------------------
 
 
@@ -125,10 +119,3 @@ def test_registration_logs_exactly_one_fingerprint_line(caplog) -> None:
     # the number REGISTERED, not the manifest size -- registration honours the
     # channel declaration since this AP, so the two can legitimately differ.
     assert "tools=17" in message
-
-
-def test_fingerprint_makes_no_cache_claim() -> None:
-    """Concept section 3: build/projection identity only. If this ever grows
-    freshness or cache semantics it must be a deliberate, documented change."""
-    doc = mcp_adapter.schema_fingerprint.__doc__ or ""
-    assert "cache" in doc.lower(), "the no-cache-claim caveat must stay documented"

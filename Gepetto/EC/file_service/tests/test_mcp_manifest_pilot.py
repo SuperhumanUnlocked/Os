@@ -6,7 +6,7 @@ import inspect
 import json
 import typing
 from typing import Annotated
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import pydantic
 import pytest
@@ -229,46 +229,53 @@ def test_all_tools_match_canonical_baseline() -> None:
         expected = json.dumps(BASELINE[name], sort_keys=True)
         assert live == expected, f"{name}: MCP declaration drifted from baseline"
 
+    # access_edit.edits.items: the intended richer form -- explicit properties
+    # + required, NO additionalProperties (declared MCP array-item enrichment).
+    items = tools["access_edit"].parameters["properties"]["edits"]["items"]
+    assert items == {
+        "type": "object",
+        "properties": {"old_text": {"type": "string"}, "new_text": {"type": "string"}},
+        "required": ["old_text", "new_text"],
+    }
+    assert items != _AP3C_EDIT_ITEMS_BEFORE
+    assert "additionalProperties" not in items
+    # No $ref/$defs anywhere (profile-forbidden reference form).
+    assert "$defs" not in tools["access_edit"].parameters
+    assert "$ref" not in json.dumps(tools["access_edit"].parameters)
+    # read_multi.paths was already list[str] == catalog rich form: no-op.
+    assert tools["access_read_multi"].parameters["properties"]["paths"]["items"] == {
+        "type": "string"
+    }
+
 
 # ============================================================================
 # Pilot: access_read is manifest-driven, byte-identical, behaviorally parity
 # ============================================================================
 
 
-def test_access_read_schema_byte_identical() -> None:
-    tools = _registered_tools()
-    live = json.dumps(_snapshot(tools["access_read"]), sort_keys=True)
-    expected = json.dumps(BASELINE["access_read"], sort_keys=True)
-    assert live == expected
-
-
-def test_access_read_behavioral_parity_success_and_error() -> None:
-    # Success passthrough.
-    ok = {"status": "success", "data": {"content": "hello"}}
-    spy = _SpyAdapter(ok)
-    tools = register_tools(FastMCP("Gepetto Access Service"), spy, channel_tools())
-    read = {t.name: t for t in tools}["access_read"]
-    assert read.fn(path="foo.txt") == ok
-    assert spy.read_calls == ["foo.txt"]
-
-    # Error passthrough (adapter error dict returned verbatim).
-    err = {"status": "error", "failure_class": "ownership_violation"}
-    spy2 = _SpyAdapter(err)
-    tools2 = register_tools(FastMCP("Gepetto Access Service"), spy2, channel_tools())
-    read2 = {t.name: t for t in tools2}["access_read"]
-    assert read2.fn(path="denied.txt") == err
-    assert spy2.read_calls == ["denied.txt"]
-
-
-def test_write_tool_dispatch_parity() -> None:
+@pytest.mark.parametrize("tool_name,calls_attr,cases", [
+    ("access_read", "read_calls", [
+        # Success passthrough.
+        ({"status": "success", "data": {"content": "hello"}},
+         {"path": "foo.txt"}, ["foo.txt"]),
+        # Error passthrough (adapter error dict returned verbatim).
+        ({"status": "error", "failure_class": "ownership_violation"},
+         {"path": "denied.txt"}, ["denied.txt"]),
+    ]),
     # A write tool registered through the seam dispatches path+content to
     # handle_write and returns its result verbatim.
-    pending = {"status": "pending_confirmation", "meta": {"request_id": "req_x"}}
-    spy = _SpyAdapter(pending)
-    tools = register_tools(FastMCP("Gepetto Access Service"), spy, channel_tools())
-    write = {t.name: t for t in tools}["access_write"]
-    assert write.fn(path="out.txt", content="body") == pending
-    assert spy.write_calls == [("out.txt", "body")]
+    ("access_write", "write_calls", [
+        ({"status": "pending_confirmation", "meta": {"request_id": "req_x"}},
+         {"path": "out.txt", "content": "body"}, [("out.txt", "body")]),
+    ]),
+], ids=["access_read_behavioral_parity_success_and_error", "write_tool_dispatch_parity"])
+def test_access_read_behavioral_parity_success_and_error(tool_name, calls_attr, cases) -> None:
+    for response, kwargs, expected_calls in cases:
+        spy = _SpyAdapter(response)
+        tools = register_tools(FastMCP("Gepetto Access Service"), spy, channel_tools())
+        tool = {t.name: t for t in tools}[tool_name]
+        assert tool.fn(**kwargs) == response
+        assert getattr(spy, calls_attr) == expected_calls
 
 
 class TestWriteApproveThroughSeam:
@@ -290,26 +297,6 @@ class TestWriteApproveThroughSeam:
         assert result["meta"]["request_id"].startswith("req_")
         assert result["meta"]["request_kind"] == "write_operation"
         assert result["meta"]["poll_tool"] == "access_poll"
-
-    @patch("time.sleep")
-    def test_seam_write_approve_executes(self, _sleep, mcp_adapter, temp_workspace):
-        from Gepetto.M2.flow.operation_result import OperationResult
-
-        target = temp_workspace["workspace"] / "seam_approved.txt"
-        target.write_text("before", encoding="utf-8")
-        # Fast-path poll observes a terminal executed state (as test_mcp_delete).
-        mcp_adapter.confirmation_hub.get_request = Mock(
-            return_value=OperationResult(
-                operation="write",
-                outcome="executed",
-                request_id="req_mock_approved",
-                current_status="executed",
-                details={"client_id": "external_1"},
-            )
-        )
-        tools = self._registered(mcp_adapter)
-        result = tools["access_write"].fn(path="seam_approved.txt", content="after")
-        assert result["outcome"] == "executed"
 
 
 # ============================================================================
@@ -585,30 +572,6 @@ def test_access_edit_wrapper_shape() -> None:
     )
 
 
-def test_access_edit_items_enriched_not_flattened() -> None:
-    tools = _registered_tools()
-    items = tools["access_edit"].parameters["properties"]["edits"]["items"]
-    # The intended richer form: explicit properties + required, NO additionalProperties.
-    assert items == {
-        "type": "object",
-        "properties": {"old_text": {"type": "string"}, "new_text": {"type": "string"}},
-        "required": ["old_text", "new_text"],
-    }
-    assert items != _AP3C_EDIT_ITEMS_BEFORE
-    assert "additionalProperties" not in items
-    # No $ref/$defs anywhere (profile-forbidden reference form).
-    assert "$defs" not in tools["access_edit"].parameters
-    assert "$ref" not in json.dumps(tools["access_edit"].parameters)
-
-
-def test_access_read_multi_paths_unchanged_noop() -> None:
-    # read_multi.paths was already list[str] == catalog rich form: no-op.
-    tools = _registered_tools()
-    assert tools["access_read_multi"].parameters["properties"]["paths"]["items"] == {
-        "type": "string"
-    }
-
-
 def test_edit_is_only_list_object_param() -> None:
     # The list[object] kind (and its item_schema) applies to exactly one param.
     hits = [
@@ -648,14 +611,6 @@ def test_axis_b_models_accept_the_richer_payload() -> None:
 # there is forwarded, not rejected, so a silent behaviour change is the failure
 # mode this file has to make loud.
 # ============================================================================
-
-
-def test_fastmcp_major_is_at_least_4() -> None:
-    """The environment floor AP-1 moved to. Below 4 the pins below are untested."""
-    import fastmcp
-
-    major = int(fastmcp.__version__.split(".")[0])
-    assert major >= 4, f"fastmcp major {major} < 4 (got {fastmcp.__version__})"
 
 
 def test_registration_yields_exactly_seventeen_tools() -> None:

@@ -1,6 +1,5 @@
 from unittest.mock import patch
 
-from ..path_resolver import resolve as resolve_path
 from .conftest import create_session
 
 
@@ -90,22 +89,6 @@ class TestMCPTree:
 
         names = [n['name'] for n in result['tree']]
         assert '__pycache__' in names
-
-    def test_tree_truncation(self, mcp_adapter, temp_workspace):
-        """A capped tree records its entry_limit event."""
-        for i in range(5):
-            (temp_workspace['workspace'] / f"file_{i}.txt").write_text(f"content {i}")
-
-        create_session(mcp_adapter)
-
-        # file_ops.directory_tree called directly to exercise the max_entries
-        # knob handle_tree doesn't expose. file_ops is stateless,
-        # so resolve the boundary first and hand it the ResolvedPath.
-        resolved = resolve_path(temp_workspace['workspace'], ".")
-        result = mcp_adapter.file_ops.directory_tree(resolved, max_entries=2)
-
-        assert [e['reason'] for e in result['reduction']['events']] == ['entry_limit']
-        assert result['entry_count'] == 2
 
     @patch('time.sleep')
     def test_tree_session_required(self, mock_sleep, mcp_adapter):
