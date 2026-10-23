@@ -8107,6 +8107,15 @@
     "Gepetto/Epoptis/dependency_reporting/tests/test_test_justification.py"
    ]
   },
+  "Gepetto/Epoptis/test_justification/suspicion.py": {
+   "production": [
+    "Gepetto/Epoptis/test_justification/report.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/Epoptis/dependency_reporting/tests/test_test_justification.py"
+   ]
+  },
   "Gepetto/M2/__init__.py": {
    "production": [
     "Gepetto/E3/comms_harness/capture.py",

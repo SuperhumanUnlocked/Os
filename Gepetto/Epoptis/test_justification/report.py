@@ -17,10 +17,10 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import archives, lines, observe
+from . import archives, lines, observe, suspicion
 from .render import render_markdown
 
-SCHEMA = "gepetto-test-justification-v1"
+SCHEMA = "gepetto-test-justification-v2"
 OBSERVED, DERIVED, DECLARED, DISPOSITION = "OBSERVED", "DERIVED", "DECLARED", "DISPOSITION"
 PROVENANCE = {
     OBSERVED: "measured now from product bytes, the collection or the run archive",
@@ -32,6 +32,10 @@ MODULE_ROOT = Path(__file__).resolve().parent
 DEFAULT_PRODUCT_ROOT = MODULE_ROOT.parents[2]
 DEFAULT_REPORTS_DIR = MODULE_ROOT.parent / "dependency_reporting" / "reports" / "test_justification"
 COLLECT_TIMEOUT = 900.0
+SUSPICION_COLUMNS = ("never_fail_suspicion", "duplicate_suspicion", "example_series")
+HINWEIS_MAX = 3
+LOOK_FIRST = 20
+STALE_MAP = "module changed since HEAD and absent from the import map, which may not list it yet"
 
 EXIT_OK, EXIT_USAGE, EXIT_INVARIANT, EXIT_OUTPUT_REFUSED = 0, 2, 3, 4
 
@@ -54,8 +58,9 @@ class Inputs:
     """Everything the report reads, gathered once so the build itself is pure."""
 
     def __init__(self, root: Path, tracked: list[str], read, collections: dict[str, observe.Collection] | None,
-                 consumer_map: bytes | None, archive: archives.Archive | None):
+                 consumer_map: bytes | None, archive: archives.Archive | None, dirty: frozenset[str] = frozenset()):
         self.root = root
+        self.dirty = dirty
         self.tracked = tracked
         self.read = read
         self.collections = collections
@@ -122,6 +127,7 @@ def build(inputs: Inputs) -> dict:
     cost_unknown = (archive.timing_unknown if archive else "run archive not read") or None
 
     rows = []
+    scans: dict[str, suspicion.ModuleScan] = {}
     for module, pytest_world in modules.items():
         raw = inputs.read(module)
         own = counts.get(module) or lines.count_bytes(raw, module)
@@ -132,16 +138,17 @@ def build(inputs: Inputs) -> dict:
             cases = fact(OBSERVED, None, f"{pytest_world} world: {collection_unknown[pytest_world]}")
         else:
             cases = fact(OBSERVED, nodes_by_module.get(module, 0))
-        if reach is None:
-            mapped = fact(DECLARED, None, map_unknown)
-        elif module not in reach and module.endswith(".py"):
-            mapped = fact(DECLARED, None, "module absent from the import map (map older than the module)")
+        # The map lists a test only under the production modules it imports, so a
+        # committed module it does not name imports none; a changed one may simply
+        # not be mapped yet.
+        stale = (reach is not None and module not in reach and module.endswith(".py") and module in inputs.dirty)
+        map_gap = map_unknown if reach is None else (STALE_MAP if stale else None)
+        if map_gap:
+            mapped = fact(DECLARED, None, map_gap)
         else:
-            mapped = fact(DECLARED, len(reach.get(module, ())))
-        if reach is None:
-            prod = fact(DERIVED, None, map_unknown)
-        elif module not in reach and module.endswith(".py"):
-            prod = fact(DERIVED, None, "module absent from the import map (map older than the module)")
+            mapped = fact(DECLARED, len(reach.get(module, ())), listed=module in reach)
+        if map_gap:
+            prod = fact(DERIVED, None, map_gap)
         else:
             reached = sorted(p for p in reach.get(module, ()) if p in production)
             acc = lines.zero()
@@ -165,6 +172,9 @@ def build(inputs: Inputs) -> dict:
             freq = fact(OBSERVED, None, frequency_unknown)
         else:
             freq = fact(OBSERVED, sum(1 for p in plans if p.selects(module, pytest_world)), of_plans=len(plans))
+        if pytest_world != "node":
+            scans[module] = suspicion.scan(module, raw, production, tests)
+        reach_fact = _reach(module, mapped, reach, subject, production, counts)
         rows.append({
             "module": module,
             "world": observe.world_of(module),
@@ -182,20 +192,29 @@ def build(inputs: Inputs) -> dict:
                 "execution_cost_seconds": cost,
                 "execution_frequency": freq,
                 "comment_code_ratio": ratio(own["comment"] if own else None, own["code"] if own else None, "comment/code"),
-                "disposition": fact(DISPOSITION, None),
+                "reach": reach_fact,
+                "empty_reach": (fact(DERIVED, reach_fact["value"] == 0) if reach_fact["value"] is not None
+                                else fact(DERIVED, None, reach_fact["unknown"])),
             },
         })
+    _suspicion_facts(rows, scans, suspicion.cross_module(scans))
+    for row in rows:
+        row["facts"]["disposition"] = fact(DISPOSITION, None)
+    reached = {p for r in rows for p in r["facts"]["reach"].get("files", ())}
+    reach_unknown = [r["module"] for r in rows if r["facts"]["reach"]["value"] is None]
 
     def group(key) -> dict[str, dict]:
         names = sorted({key(r["module"]) for r in rows} | {key(p) for p in tests | production if p.startswith("Gepetto/")})
         return {name: _aggregate(name, key, rows, tests, production, counts, nodes_by_module, collection_unknown,
-                                 plans, frequency_unknown, timing, cost_unknown) for name in names}
+                                 plans, frequency_unknown, timing, cost_unknown, reached, reach_unknown)
+                for name in names}
 
     system = _aggregate(None, None, rows, tests, production, counts, nodes_by_module, collection_unknown,
-                        plans, frequency_unknown, timing, cost_unknown)
+                        plans, frequency_unknown, timing, cost_unknown, reached, reach_unknown)
     unknown = Counter(name for r in rows for name, f in r["facts"].items() if f.get("unknown"))
     return {
         "rows": rows,
+        "look_first": look_first(rows),
         "worlds": group(observe.world_of),
         "owners": group(observe.owner_folder),
         "system": system,
@@ -210,7 +229,7 @@ def build(inputs: Inputs) -> dict:
 
 
 def _aggregate(name, key, rows, tests, production, counts, nodes_by_module, collection_unknown,
-               plans, frequency_unknown, timing, cost_unknown) -> dict:
+               plans, frequency_unknown, timing, cost_unknown, reached, reach_unknown) -> dict:
     def mine(path: str) -> bool:
         return key is None or key(path) == name
 
@@ -244,6 +263,26 @@ def _aggregate(name, key, rows, tests, production, counts, nodes_by_module, coll
         freq = fact(OBSERVED, sum(1 for p in plans if any(p.selects(r["module"], r["pytest_world"]) for r in members)),
                     of_plans=len(plans))
     subjects = Counter(r["facts"]["gegenstand"]["value"] or "UNKNOWN" for r in members)
+    holes = sorted(p for p in production if mine(p) and counts.get(p) and counts[p]["code"] and p not in reached)
+    if reach_unknown:
+        holes_fact = fact(DERIVED, None, f"reach of {len(reach_unknown)} modules is UNKNOWN, so an unreached file "
+                                         "cannot be told from one reached only by them", candidates=len(holes))
+    else:
+        holes_fact = fact(DERIVED, len(holes), files=[{"file": p, "code": counts[p]["code"]} for p in holes],
+                          code=sum(counts[p]["code"] for p in holes),
+                          of_files=sum(1 for p in production if mine(p) and counts.get(p) and counts[p]["code"]))
+    hinweis = Counter("UNKNOWN" if r["facts"]["hinweis"]["value"] is None else r["facts"]["hinweis"]["value"]
+                      for r in members)
+    extra = {
+        "unreached_production_files": holes_fact,
+        "empty_reach_modules": fact(DERIVED, sum(1 for r in members if r["facts"]["empty_reach"]["value"] is True)),
+        "hinweis": fact(DERIVED, {str(k): hinweis[k] for k in (0, 1, 2, 3, "UNKNOWN") if hinweis[k]}),
+        "hinweis_2_3_modules": fact(DERIVED, hinweis[2] + hinweis[3]),
+    }
+    for column in SUSPICION_COLUMNS:
+        values = [r["facts"][column]["value"] for r in members]
+        extra[column] = fact(DERIVED, sum(v for v in values if v),
+                             modules=sum(1 for v in values if v), unknown_modules=values.count(None))
     return {
         "modules": fact(OBSERVED, len(members), node_test_modules=node_modules),
         "gegenstand": fact(DERIVED, dict(sorted(subjects.items()))),
@@ -257,7 +296,69 @@ def _aggregate(name, key, rows, tests, production, counts, nodes_by_module, coll
         "execution_frequency": freq,
         "comment_code_ratio_tests": ratio(test_py["comment"], test_py["code"], "comment/code"),
         "comment_code_ratio_production": ratio(prod["comment"], prod["code"], "comment/code"),
-    }
+    } | extra
+
+
+def _reach(module: str, mapped: dict, reach: dict | None, subject: observe.Subject, production: set[str],
+           counts: dict) -> dict:
+    """Production files the module reaches: the import map's word plus the module's own references."""
+    if mapped["value"] is None:
+        return fact(DERIVED, None, mapped["unknown"])
+    from_map = set(reach.get(module, ())) & production
+    referenced = set(subject.targets.get(observe.PRODUCT_CODE, ()))
+    if module.endswith(".py"):
+        referenced &= production
+    files = sorted(from_map | referenced)
+    acc = lines.zero()
+    for path in files:
+        if counts.get(path):
+            lines.add(acc, counts[path])
+    return fact(DERIVED, len(files), basis=f"{DECLARED} import map + own references", files=files,
+                from_map=len(from_map), from_references=len(referenced), production_code_lines=acc["code"])
+
+
+def _suspicion_facts(rows: list[dict], scans: dict[str, suspicion.ModuleScan], found: suspicion.Suspicions) -> None:
+    for row in rows:
+        facts, module = row["facts"], row["module"]
+        scan = scans.get(module)
+        why = ("node test: the AST heuristics read Python only" if scan is None else scan.unknown)
+        if why:
+            for column in SUSPICION_COLUMNS:
+                facts[column] = fact(DERIVED, None, why)
+        else:
+            flagged = [{"function": f.name, "line": f.line, "reasons": f.never_fail}
+                       for f in scan.functions if f.never_fail]
+            facts["never_fail_suspicion"] = fact(DERIVED, len(flagged), of_functions=len(scan.functions),
+                                                 functions=flagged)
+            duplicates = found.duplicates.get(module, [])
+            facts["duplicate_suspicion"] = fact(DERIVED, len(duplicates), of_functions=len(scan.functions),
+                                                functions=duplicates)
+            series = found.series.get(module, [])
+            facts["example_series"] = fact(DERIVED, len(series), functions=sum(s["functions"] for s in series),
+                                           series=series)
+        facts["hinweis"] = hinweis(facts)
+
+
+def hinweis(facts: dict) -> dict:
+    """0-3: one point per present signal (never-fail, duplicate, series, empty reach), capped at 3."""
+    signals = {"never_fail_suspicion": facts["never_fail_suspicion"], "duplicate_suspicion": facts["duplicate_suspicion"],
+               "example_series": facts["example_series"], "empty_reach": facts["empty_reach"]}
+    missing = {f["unknown"]: name for name, f in signals.items() if f["value"] is None}
+    if missing:
+        return fact(DERIVED, None, "; ".join(f"{name} UNKNOWN: {why}" for why, name in missing.items()))
+    present = [name for name, f in signals.items() if f["value"]]
+    weight = sum(facts[c].get("functions", 0) if c == "example_series" else facts[c]["value"]
+                 for c in SUSPICION_COLUMNS)
+    return fact(DERIVED, min(HINWEIS_MAX, len(present)), signals=present, weight=weight)
+
+
+def look_first(rows: list[dict]) -> list[dict]:
+    """The modules with the highest Hinweis; ties go to the one with more flagged functions."""
+    ranked = sorted((r for r in rows if r["facts"]["hinweis"]["value"]),
+                    key=lambda r: (-r["facts"]["hinweis"]["value"], -r["facts"]["hinweis"]["weight"], r["module"]))
+    return [{"module": r["module"], "world": r["world"], "owner_folder": r["owner_folder"],
+             "hinweis": r["facts"]["hinweis"]["value"], "signals": r["facts"]["hinweis"]["signals"]}
+            for r in ranked[:LOOK_FIRST]]
 
 
 def _archive_block(archive: archives.Archive | None) -> dict:
@@ -353,7 +454,8 @@ def generate(product_root: Path, *, root_python: Path | None = None, collect: bo
     archive = None
     if read_archive:
         archive = archives.read_archive(archive_path or observe.git_common_dir(root) / "gepetto-run-archive")
-    body = build(Inputs(root, tracked, read, collections, consumer_map, archive))
+    body = build(Inputs(root, tracked, read, collections, consumer_map, archive,
+                        observe.dirty_paths(before["porcelain"])))
     after = observe.worktree_state(root)
     report = {
         "schema": SCHEMA,

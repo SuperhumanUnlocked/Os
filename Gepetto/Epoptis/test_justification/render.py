@@ -40,6 +40,54 @@ def _group_table(title: str, groups: dict[str, dict]) -> list[str]:
     return out + [""]
 
 
+def _short(node: str) -> str:
+    """`Gepetto/A/tests/test_x.py::f` -> `test_x.py`, the part a reader recognises."""
+    return node.split("::")[0].rsplit("/", 1)[-1]
+
+
+def _target_name(target: str) -> str:
+    path, _, name = target.partition("::")
+    return f"{name} ({path.rsplit('/', 1)[-1]})"
+
+
+def _n(count: int, one: str, many: str) -> str:
+    return f"{count} {one if count == 1 else many}"
+
+
+def why(facts: dict, module: str = "") -> list[str]:
+    """The Hinweis signals of one module, in words a non-programmer can follow."""
+    out = []
+    nf = facts["never_fail_suspicion"]
+    if nf.get("value"):
+        reasons = [r for f in nf["functions"] for r in f["reasons"]]
+        parts = [f"{reasons.count(code)} {text}" for code, text in (
+            ("NO_ASSERTION", "ohne jede Prüfung"), ("TAUTOLOGY", "mit einer Prüfung, die immer stimmt"),
+            ("CONSTANT", "die nur feste Werte vergleichen"), ("CATCH_ALL", "die jeden Fehler abfangen"))
+            if reasons.count(code)]
+        verb = "kann" if nf["value"] == 1 else "können"
+        out.append(f"{nf['value']} von {nf['of_functions']} Testfunktionen {verb} kaum scheitern ({', '.join(parts)})")
+    dup = facts["duplicate_suspicion"]
+    if dup.get("value"):
+        same = sum(1 for d in dup["functions"] if d["kind"] == "IDENTICAL_BODY")
+        own = _short(module)
+        partners = sorted({"derselben Datei" if _short(p) == own and p.startswith(module + "::") else _short(p)
+                           for d in dup["functions"] for p in d["partners"]})
+        verb = "prüft" if dup["value"] == 1 else "prüfen"
+        text = f"{_n(dup['value'], 'Testfunktion', 'Testfunktionen')} {verb} dasselbe wie ein anderer Test"
+        if same:
+            text += f" ({same} davon wortgleich)"
+        out.append(text + f", z. B. in {', '.join(partners[:3])}")
+    series = facts["example_series"]
+    if series.get("value"):
+        top = series["series"][0]
+        out.append(f"Beispielreihe: {top['functions']} Testfunktionen rufen {_target_name(top['targets'][0])} "
+                   f"gleich auf, nur mit anderen Werten" + (f" (+{_n(series['value'] - 1, 'weitere Reihe', 'weitere Reihen')})"
+                                                           if series["value"] > 1 else ""))
+    if facts["empty_reach"].get("value"):
+        out.append("erreicht keinen Produktionscode; prüft eher Werkzeuge, Kataloge oder Texte")
+    return out
+
+
 def render_markdown(report: dict) -> str:
     src = report["source"]
     s = report["system"]
@@ -75,16 +123,51 @@ def render_markdown(report: dict) -> str:
         f"{archive.get('timing_unknown') or ''}",
         "",
     ]
+    rows = {r["module"]: r for r in report["rows"]}
+    out += ["## Wo zuerst hinschauen", "",
+            "Die Module mit dem höchsten Hinweis (0 bis 3). Ein Hinweis zeigt nur, wo ein Mensch zuerst "
+            "nachsehen kann; er sagt nicht, dass ein Test falsch oder überflüssig ist. Je ein Punkt für: "
+            "Tests, die kaum scheitern können · Tests, die dasselbe prüfen wie andere · eine Beispielreihe · "
+            "kein erreichter Produktionscode (höchstens 3).", "",
+            "| # | Modul | Hinweis | Warum |", "|---|---|---|---|"]
+    for i, item in enumerate(report["look_first"], 1):
+        out.append(f"| {i} | {item['module']} | {item['hinweis']} | "
+                   f"{' · '.join(why(rows[item['module']]['facts'], item['module']))} |")
+    out += ["", "## Hinweis und Reichweite je Welt", "",
+            "| Welt | Module | Hinweis 0/1/2/3/UNKNOWN | Module mit Hinweis 2-3 | Kaum scheiternde Funktionen | "
+            "Doppelt-Verdacht Funktionen | Beispielreihen | Ohne Reichweite | Unerreichte Produktionsdateien |",
+            "|---|---|---|---|---|---|---|---|---|"]
+    for name, g in [*report["worlds"].items(), ("System", report["system"])]:
+        h = g["hinweis"]["value"]
+        holes = g["unreached_production_files"]
+        out.append(f"| {name} | {_v(g['modules'])} | {'/'.join(str(h.get(k, 0)) for k in ('0', '1', '2', '3', 'UNKNOWN'))} | "
+                   f"{_v(g['hinweis_2_3_modules'])} | {_v(g['never_fail_suspicion'])} | "
+                   f"{_v(g['duplicate_suspicion'])} | {_v(g['example_series'])} | {_v(g['empty_reach_modules'])} | "
+                   f"{_v(holes)}" + ("" if holes["value"] is None else f" von {holes['of_files']}") + " |")
+    out.append("")
     out += _group_table("Welten", report["worlds"])
     out += _group_table("Owner-Ordner", report["owners"])
     out += ["## Module", "",
-            "| Modul | Gegenstand | Fälle | Zeilen (Code/Komm./Leer) | Prod. erreicht | Test/Code | Komm./Code | Kosten s | Frequenz |",
-            "|---|---|---|---|---|---|---|---|---|"]
+            "| Modul | Gegenstand | Fälle | Zeilen (Code/Komm./Leer) | Prod. erreicht | Test/Code | Komm./Code | Kosten s | "
+            "Frequenz | Reichweite Dateien | Kaum scheiternd | Doppelt | Reihen | Hinweis |",
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in report["rows"]:
         f = r["facts"]
         out.append(f"| {r['module']} | {_v(f['gegenstand'])} | {_v(f['cases'])} | {_lines(f['lines'])} | "
                    f"{_v(f['production_loc'])} | {_v(f['test_code_ratio'])} | {_v(f['comment_code_ratio'])} | "
-                   f"{_v(f['execution_cost_seconds'])} | {_freq(f['execution_frequency'])} |")
+                   f"{_v(f['execution_cost_seconds'])} | {_freq(f['execution_frequency'])} | {_v(f['reach'])} | "
+                   f"{_v(f['never_fail_suspicion'])} | {_v(f['duplicate_suspicion'])} | {_v(f['example_series'])} | "
+                   f"{_v(f['hinweis'])} |")
+    out += ["", "## Unerreichte Produktionsdateien", "",
+            "Produktionsdateien mit Code, die kein Testmodul erreicht (Dateiebene, nicht Zeilen).", ""]
+    holes = report["system"]["unreached_production_files"]
+    if holes["value"] is None:
+        out.append(f"UNKNOWN: {holes['unknown']}")
+    else:
+        for name, g in report["owners"].items():
+            files = g["unreached_production_files"].get("files") or []
+            if files:
+                out.append(f"- **{name}** ({len(files)}): " + ", ".join(f"`{f['file']}` ({f['code']})" for f in files))
     cov = report["coverage"]
     out += ["", "## UNKNOWN", "",
             f"- Facts UNKNOWN per column: {cov['unknown_facts_per_column']}",

@@ -69,6 +69,15 @@ def worktree_state(root: Path) -> dict[str, object]:
     }
 
 
+def dirty_paths(porcelain: str) -> frozenset[str]:
+    """Paths `git status --porcelain` names, both sides of a rename included."""
+    out = set()
+    for line in porcelain.splitlines():
+        if len(line) > 3:
+            out.update(p.strip().strip('"') for p in line[3:].split(" -> "))
+    return frozenset(out)
+
+
 def git_common_dir(root: Path) -> Path:
     return Path(git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
 
