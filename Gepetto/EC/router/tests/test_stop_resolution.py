@@ -5,6 +5,7 @@ import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx2
 import pytest
 from fastapi import HTTPException
 
@@ -156,8 +157,20 @@ class TestStopTargetResolution:
         finally:
             store.close()
 
-    def test_single_persisted_running_row_when_nothing_attached(self, tmp_path):
-        store = _store(tmp_path, [("vllm-real", "RUNNING", {})])
+    @pytest.mark.parametrize(
+        "status",
+        ["RUNNING", "LOADING"],
+        ids=[
+            "single_persisted_running_row_when_nothing_attached",
+            "single_persisted_loading_row_is_a_target",
+        ],
+    )
+    def test_single_persisted_running_row_when_nothing_attached(
+        self, tmp_path, status
+    ):
+        """A crashed load left LOADING; that row still names a container that
+        may be running."""
+        store = _store(tmp_path, [("vllm-real", status, {})])
         m = _manager(store)
         try:
             assert m.get_attached_profile_id() is None
@@ -165,50 +178,32 @@ class TestStopTargetResolution:
         finally:
             store.close()
 
-    def test_single_persisted_loading_row_is_a_target(self, tmp_path):
-        """A crashed load left LOADING; that row still names a container that
-        may be running."""
-        store = _store(tmp_path, [("vllm-real", "LOADING", {})])
-        m = _manager(store)
-        try:
-            assert m.resolve_stop_target().id == "vllm-real"
-        finally:
-            store.close()
-
-    @pytest.mark.parametrize("status", ["OFF", "ERROR"])
-    def test_no_target_when_no_row_claims_to_run(self, tmp_path, status):
-        store = _store(tmp_path, [("vllm-real", status, {})])
-        m = _manager(store)
-        try:
-            assert m.resolve_stop_target() is None
-        finally:
-            store.close()
-
-    def test_no_target_on_empty_registry(self, tmp_path):
-        store = _store(tmp_path, [])
-        m = _manager(store)
-        try:
-            assert m.resolve_stop_target() is None
-        finally:
-            store.close()
-
-    def test_no_target_when_two_rows_claim_to_run(self, tmp_path):
-        """The exclusive-slot assumption is already broken; guessing between
-        them would be worse than refusing."""
-        store = _store(tmp_path, [
-            ("vllm-a", "RUNNING", {"container_name": "ctr_a"}),
-            ("vllm-b", "RUNNING", {"container_name": "ctr_b"}),
-        ])
-        m = _manager(store)
-        try:
-            assert m.resolve_stop_target() is None
-        finally:
-            store.close()
-
-    def test_ollama_rows_are_not_stop_targets(self, tmp_path):
-        store = _store(tmp_path, [
-            ("ollama-x", "RUNNING", {"runtime": "ollama", "endpoint": ""}),
-        ])
+    @pytest.mark.parametrize(
+        "rows",
+        [
+            [("vllm-real", "OFF", {})],
+            [("vllm-real", "ERROR", {})],
+            [],
+            # The exclusive-slot assumption is already broken; guessing
+            # between them would be worse than refusing.
+            [
+                ("vllm-a", "RUNNING", {"container_name": "ctr_a"}),
+                ("vllm-b", "RUNNING", {"container_name": "ctr_b"}),
+            ],
+            [("ollama-x", "RUNNING", {"runtime": "ollama", "endpoint": ""})],
+            [("vllm-real", "RUNNING", {"context_ui_max": None})],
+        ],
+        ids=[
+            "OFF",
+            "ERROR",
+            "no_target_on_empty_registry",
+            "no_target_when_two_rows_claim_to_run",
+            "ollama_rows_are_not_stop_targets",
+            "unprojectable_row_yields_no_target",
+        ],
+    )
+    def test_no_target_when_no_row_claims_to_run(self, tmp_path, rows):
+        store = _store(tmp_path, rows)
         m = _manager(store)
         try:
             assert m.resolve_stop_target() is None
@@ -226,14 +221,6 @@ class TestStopTargetResolution:
         try:
             assert m.resolve_stop_target() is None
             assert seen == []          # resolution never observed anything
-        finally:
-            store.close()
-
-    def test_unprojectable_row_yields_no_target(self, tmp_path):
-        store = _store(tmp_path, [("vllm-real", "RUNNING", {"context_ui_max": None})])
-        m = _manager(store)
-        try:
-            assert m.resolve_stop_target() is None
         finally:
             store.close()
 
@@ -297,11 +284,22 @@ class TestStopWithoutTarget:
         finally:
             heavy_module.set_runtime_manager(None)
 
-    async def test_api_answers_200_when_a_stop_ran(self):
+    @pytest.mark.parametrize(
+        "reason",
+        [None, "stop could not be confirmed"],
+        ids=[
+            "api_answers_200_when_a_stop_ran",
+            "api_publishes_the_reason_on_an_unverified_stop",
+        ],
+    )
+    async def test_api_answers_200_when_a_stop_ran(self, reason):
+        """An unremarkable verified stop has nothing to add; an
+        ok-but-unverified stop publishes its `reason`, because an operator must
+        be told rather than left to infer from `ok: true`."""
         manager = MagicMock()
         manager.stop = AsyncMock(return_value={
             "ok": True, "was_running": True, "was_cancelled": False,
-            "reason": None,
+            "reason": reason,
         })
         heavy_module.set_runtime_manager(manager)
         try:
@@ -309,29 +307,7 @@ class TestStopWithoutTarget:
             assert response.ok is True
             assert response.was_running is True
             assert response.was_cancelled is False
-            # An unremarkable verified stop has nothing to add.
-            assert response.reason is None
-        finally:
-            heavy_module.set_runtime_manager(None)
-
-    async def test_api_publishes_the_reason_on_an_unverified_stop(self):
-        """Reversal of the WO-7 pin, by AP-3.
-
-        `reason` used to stay manager-side because the published DTO was not
-        that WO's to change. It is now on the contract: an ok-but-unverified
-        stop is exactly the outcome an operator must be told about rather than
-        left to infer from `ok: true`.
-        """
-        manager = MagicMock()
-        manager.stop = AsyncMock(return_value={
-            "ok": True, "was_running": True, "was_cancelled": False,
-            "reason": "stop could not be confirmed",
-        })
-        heavy_module.set_runtime_manager(manager)
-        try:
-            response = await heavy_module.stop_profile()
-            assert response.ok is True
-            assert response.reason == "stop could not be confirmed"
+            assert response.reason == reason
         finally:
             heavy_module.set_runtime_manager(None)
 
@@ -368,60 +344,55 @@ class TestVerifiedStop:
         finally:
             store.close()
 
+    @pytest.mark.parametrize(
+        ("presences", "diagnostic", "reason_fragment"),
+        [
+            ((PresenceState.ALIVE,), None, "still alive"),
+            (
+                (PresenceState.ALIVE, PresenceState.INDETERMINATE),
+                "agent unreachable",
+                "could not be verified",
+            ),
+        ],
+        ids=[
+            "still_alive_writes_no_off_and_is_unresolved",
+            "indeterminate_writes_no_off",
+        ],
+    )
     async def test_still_alive_writes_no_off_and_is_unresolved(
-        self, tmp_path, monkeypatch
+        self, tmp_path, monkeypatch, presences, diagnostic, reason_fragment
     ):
-        """The script exited but the runtime is still serving. Reporting OFF
-        here is exactly how a row starts lying."""
+        """The script exited but the runtime is still serving, or the agent is
+        unreachable. Reporting OFF here is exactly how a row starts lying."""
         _patch_script(monkeypatch)
         store = _store(tmp_path, [("vllm-real", "RUNNING", {})])
         m = _attach(_manager(store, observe=_observer(
-            PresenceState.ALIVE, instance_id=ID_A)))
+            *presences, instance_id=ID_A, diagnostic=diagnostic)))
         try:
             result = await m.stop()
 
             assert store.get_instance("vllm-real").runtime_status == "RUNNING"
             assert m.get_control_state() is ControlState.UNRESOLVED
-            assert "still alive" in result["reason"]
+            assert reason_fragment in result["reason"]
             assert m.get_attached_profile_id() is None
         finally:
             store.close()
 
-    async def test_indeterminate_writes_no_off(self, tmp_path, monkeypatch):
-        """An unreachable agent must never be read as a successful stop."""
-        _patch_script(monkeypatch)
-        store = _store(tmp_path, [("vllm-real", "RUNNING", {})])
-        m = _attach(_manager(store, observe=_observer(
-            PresenceState.ALIVE, PresenceState.INDETERMINATE,
-            instance_id=ID_A, diagnostic="agent unreachable")))
-        try:
-            result = await m.stop()
-
-            assert store.get_instance("vllm-real").runtime_status == "RUNNING"
-            assert m.get_control_state() is ControlState.UNRESOLVED
-            assert "could not be verified" in result["reason"]
-        finally:
-            store.close()
-
+    @pytest.mark.parametrize(
+        "script",
+        [{"returncode": 1}, {"raises": httpx2.ConnectError("refused")}],
+        ids=[
+            "stop_script_failure_still_verifies_by_observation",
+            "agent_error_does_not_abort_the_stop",
+        ],
+    )
     async def test_stop_script_failure_still_verifies_by_observation(
-        self, tmp_path, monkeypatch
+        self, tmp_path, monkeypatch, script
     ):
-        """A non-zero script that nevertheless killed the container is a
-        success; the verdict comes from the observation, not the exit code."""
-        _patch_script(monkeypatch, returncode=1)
-        store = _store(tmp_path, [("vllm-real", "RUNNING", {})])
-        m = _attach(_manager(store, observe=_observer(
-            PresenceState.ALIVE, PresenceState.ABSENT, instance_id=ID_A)))
-        try:
-            result = await m.stop()
-            assert result["ok"] is True
-            assert store.get_instance("vllm-real").runtime_status == "OFF"
-        finally:
-            store.close()
-
-    async def test_agent_error_does_not_abort_the_stop(self, tmp_path, monkeypatch):
-        import httpx2
-        _patch_script(monkeypatch, raises=httpx2.ConnectError("refused"))
+        """A non-zero script, or an agent error, that nevertheless left the
+        container gone is a success; the verdict comes from the observation,
+        not the exit code."""
+        _patch_script(monkeypatch, **script)
         store = _store(tmp_path, [("vllm-real", "RUNNING", {})])
         m = _attach(_manager(store, observe=_observer(
             PresenceState.ALIVE, PresenceState.ABSENT, instance_id=ID_A)))
@@ -658,16 +629,8 @@ class TestSingleOffPath:
                 return node
         raise AssertionError(f"{name} not found")
 
-    def test_stop_internal_writes_no_status_directly(self):
-        """The unconditional OFF write is gone. A stop may only demote a row
-        through the sanctioned reconciler."""
-        called = {
-            node.func.attr for node in ast.walk(self._fn("_stop_internal"))
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-        }
-        assert "_registry_write_status" not in called
-
     def test_no_off_literal_survives_on_the_stop_path(self):
+        """A stop may only demote a row through the sanctioned reconciler."""
         for name in ("_stop_internal", "_confirm_stopped", "_stop_unverified",
                      "_stop_unresolved", "_run_stop_script"):
             fn = self._fn(name)

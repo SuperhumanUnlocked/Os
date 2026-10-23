@@ -6730,7 +6730,6 @@
     "Gepetto/EC/router/tests/test_api_heavy_chat_null_content.py",
     "Gepetto/EC/router/tests/test_api_heavy_resolve_preview.py",
     "Gepetto/EC/router/tests/test_api_heavy_status.py",
-    "Gepetto/EC/router/tests/test_client_deploy.py",
     "Gepetto/EC/router/tests/test_deploy_gate.py",
     "Gepetto/EC/router/tests/test_host_shutdown.py",
     "Gepetto/EC/router/tests/test_refresh_and_availability.py",
@@ -7147,6 +7146,11 @@
     "Gepetto/EC/router/tests/test_start_gate.py",
     "Gepetto/EC/router/tests/test_stop_resolution.py"
    ]
+  },
+  "Gepetto/EC/router/tests/conftest.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
   },
   "Gepetto/EC/router/tests/test_api_clients.py": {
    "production": [],
@@ -12020,13 +12024,16 @@
      "Gepetto/EC/router/tests/test_control_reconciliation.py",
      "Gepetto/EC/router/tests/test_deploy_gate.py",
      "Gepetto/EC/router/tests/test_deploy_state.py",
+     "Gepetto/EC/router/tests/test_dto_factory.py",
      "Gepetto/EC/router/tests/test_dtos_ui.py",
      "Gepetto/EC/router/tests/test_health.py",
+     "Gepetto/EC/router/tests/test_host_shutdown.py",
      "Gepetto/EC/router/tests/test_ollama_lifecycle.py",
      "Gepetto/EC/router/tests/test_qualified_launch.py",
      "Gepetto/EC/router/tests/test_readiness_evaluation.py",
      "Gepetto/EC/router/tests/test_refresh_and_availability.py",
      "Gepetto/EC/router/tests/test_restart_matrix.py",
+     "Gepetto/EC/router/tests/test_runtime_launch_contract.py",
      "Gepetto/EC/router/tests/test_runtime_observation_client.py",
      "Gepetto/EC/router/tests/test_runtime_reconciler.py",
      "Gepetto/EC/router/tests/test_s2_registry.py",

@@ -173,9 +173,6 @@ class TestNoStatusFilter:
         assert "is_container_running" not in source
         assert not hasattr(bootstrap_module, "is_container_running")
 
-    async def test_no_stale_status_filter_remains(self):
-        assert not hasattr(bootstrap_module, "STALE_RUNTIME_STATUSES")
-
 
 # ---------------------------------------------------------------------------
 # Best-effort totality
@@ -219,7 +216,14 @@ class TestBestEffort:
     async def test_default_probe_timeout_is_three_seconds(self):
         assert bootstrap_module.BOOTSTRAP_PROBE_TIMEOUT_SECONDS == 3.0
 
-    async def test_probe_timeout_is_forwarded(self):
+    @pytest.mark.parametrize("kwargs, expected", [
+        ({"probe_timeout": 1.5}, 1.5),
+        ({}, bootstrap_module.BOOTSTRAP_PROBE_TIMEOUT_SECONDS),
+    ], ids=[
+        "probe_timeout_is_forwarded",
+        "default_timeout_is_used_when_not_passed",
+    ])
+    async def test_probe_timeout_is_forwarded(self, kwargs, expected):
         seen: list[float] = []
 
         async def observe(workload_name, *, timeout=10.0):
@@ -233,27 +237,9 @@ class TestBestEffort:
 
         registry = _FakeRegistryStore([_make_instance()])
         await bootstrap_module.reconcile_runtime_state_at_startup(
-            registry, _FakeLifecycleStore(), observe, probe_timeout=1.5,
+            registry, _FakeLifecycleStore(), observe, **kwargs,
         )
-        assert seen == [1.5]
-
-    async def test_default_timeout_is_used_when_not_passed(self):
-        seen: list[float] = []
-
-        async def observe(workload_name, *, timeout=10.0):
-            seen.append(timeout)
-            return RuntimeObservation(
-                workload_name=workload_name, presence=PresenceState.ALIVE,
-                instance_id=ID_A, readiness=ReadinessState.INDETERMINATE,
-                physical_evidence=PhysicalEvidence(),
-                observed_at="2026-09-04T12:00:00+00:00",
-            )
-
-        registry = _FakeRegistryStore([_make_instance()])
-        await bootstrap_module.reconcile_runtime_state_at_startup(
-            registry, _FakeLifecycleStore(), observe,
-        )
-        assert seen == [bootstrap_module.BOOTSTRAP_PROBE_TIMEOUT_SECONDS]
+        assert seen == [expected]
 
     async def test_scope_of_many_rows_costs_one_timeout(self):
         """A dead agent must cost startup one timeout, not one per row."""

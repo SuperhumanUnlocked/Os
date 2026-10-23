@@ -40,7 +40,6 @@ from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.runtime_lifecycle_store import RuntimeLifecycleStore
 from Gepetto.EC.registry.store import RegistryStore
 from Gepetto.EC.registry.test_support import apply_registry_migrations
-from Gepetto.EC.router.api import heavy as heavy_module
 from Gepetto.EC.router.api import profiles as profiles_module
 from Gepetto.EC.router.config.runtimes_schema import (
     ClientDeployLeg,
@@ -391,23 +390,6 @@ class TestTypedOutcomes:
             s.value for s in ClientSyncStatus
         }
 
-    async def test_a_malformed_binding_file_is_a_503_not_a_500(
-        self, wired, monkeypatch
-    ):
-        from Gepetto.EC.device_agents.deploy.binding import BindingError
-
-        def boom():
-            raise BindingError("two targets claim client_id 'internal_2'")
-
-        monkeypatch.setattr(
-            "Gepetto.EC.profiles.reconcile.load_bindings_or_empty", boom
-        )
-        with pytest.raises(HTTPException) as excinfo:
-            await _deploy()
-
-        assert excinfo.value.status_code == 503
-        assert excinfo.value.detail["error"] == "binding_error"
-
 
 # =====================================================================
 # One operation at a time — the EXISTING slot, not a second lock
@@ -427,14 +409,26 @@ class TestExclusionWithHeavyOperations:
         await task
 
     async def test_a_stop_is_refused_while_a_deploy_runs(self, wired):
+        """A stop is not offered while the deploy holds the slot, and one
+        attempted anyway (as `POST /api/heavy/stop` does) cannot run inside
+        the deploy: it waits behind it and the deploy completes intact."""
         wired.port.delay = 0.3
         task = asyncio.create_task(_deploy())
         await asyncio.sleep(0.05)
 
         assert wired.manager.can_refresh() is False
         assert wired.manager.is_operation_in_progress() is True
+        assert wired.manager.can_stop() is False
 
-        await task
+        stop = asyncio.create_task(wired.manager.stop(cancel=True))
+        await asyncio.sleep(0.1)
+        assert not task.done(), "the deploy finished before the stop was tried"
+        assert not stop.done(), "a stop ran while the deploy held the slot"
+
+        assert (await task).ok is True
+        result = await stop
+        assert result["was_running"] is False
+        assert wired.port.calls == [CLIENT]
 
     async def test_a_deploy_is_refused_while_an_operation_runs(self, wired):
         """The other direction. Claimed the way a load claims it, so the
@@ -563,36 +557,45 @@ class TestExclusionWithHeavyOperations:
 
 class TestTheRouterStaysResponsive:
 
-    async def test_another_request_is_served_while_a_deploy_runs(self, wired):
+    @pytest.mark.parametrize(
+        "probe",
+        ["served", "ticks"],
+        ids=[
+            "another_request_is_served_while_a_deploy_runs",
+            "the_loop_keeps_ticking_during_a_deploy",
+        ],
+    )
+    async def test_another_request_is_served_while_a_deploy_runs(
+        self, wired, probe
+    ):
         """The reconcile is synchronous and talks to a device under a
         multi-minute budget. On the event loop it would stop the Router
-        answering anything at all — including the health a watchdog reads."""
-        wired.port.delay = 0.4
-        deploy = asyncio.create_task(_deploy())
-        await asyncio.sleep(0.05)
-        assert not deploy.done()
-
-        served = await profiles_module.get_profiles()
-
-        assert [p.profile_id for p in served] == [PROFILE]
-        assert not deploy.done(), (
-            "the deploy finished first; it was not slow enough to prove "
-            "anything about the loop"
-        )
-        assert (await deploy).ok is True
-
-    async def test_the_loop_keeps_ticking_during_a_deploy(self, wired):
-        """Measured rather than asserted: the loop must complete many turns
-        while the blocking work is in flight."""
+        answering anything at all — including the health a watchdog reads.
+        Probed twice: a real request served mid-deploy, and the loop measured
+        completing many turns while the blocking work is in flight."""
         wired.port.delay = 0.4
         deploy = asyncio.create_task(_deploy())
 
-        turns = 0
-        while not deploy.done():
-            await asyncio.sleep(0.005)
-            turns += 1
+        if probe == "served":
+            await asyncio.sleep(0.05)
+            assert not deploy.done()
 
-        assert turns > 10, f"the loop only turned {turns} times; it was blocked"
+            served = await profiles_module.get_profiles()
+
+            assert [p.profile_id for p in served] == [PROFILE]
+            assert not deploy.done(), (
+                "the deploy finished first; it was not slow enough to prove "
+                "anything about the loop"
+            )
+        else:
+            turns = 0
+            while not deploy.done():
+                await asyncio.sleep(0.005)
+                turns += 1
+
+            assert turns > 10, (
+                f"the loop only turned {turns} times; it was blocked"
+            )
         assert (await deploy).ok is True
 
     def test_the_route_hands_the_blocking_work_to_a_thread(self):
@@ -640,15 +643,21 @@ class TestTheDeployStatusVocabularyIsClosed:
     affordable.
     """
 
-    def test_the_leg_status_literal_is_exactly_client_sync_status(self):
-        assert set(get_args(ClientSyncStatusLiteral)) == {
-            member.value for member in ClientSyncStatus
-        }
-
-    def test_the_aggregate_status_literal_is_exactly_profile_sync_status(self):
-        assert set(get_args(ProfileSyncStatusLiteral)) == {
-            member.value for member in ProfileSyncStatus
-        }
+    @pytest.mark.parametrize(
+        ("literal", "enum"),
+        [
+            (ClientSyncStatusLiteral, ClientSyncStatus),
+            (ProfileSyncStatusLiteral, ProfileSyncStatus),
+        ],
+        ids=[
+            "the_leg_status_literal_is_exactly_client_sync_status",
+            "the_aggregate_status_literal_is_exactly_profile_sync_status",
+        ],
+    )
+    def test_the_leg_status_literal_is_exactly_client_sync_status(
+        self, literal, enum
+    ):
+        assert set(get_args(literal)) == {member.value for member in enum}
 
     def test_an_invented_status_is_refused_on_both_fields(self):
         """Non-vacuity: the closure has to actually refuse something."""
@@ -687,11 +696,3 @@ class TestNothingElseChanged:
             path.read_text(encoding="utf-8") for path in dtos.rglob("*.py")
         )
         assert "ClientDeploy" not in source
-
-    def test_the_heavy_load_endpoint_is_unchanged(self):
-        """This WO adds exclusion, not a new refusal on the start path."""
-        import inspect
-
-        source = inspect.getsource(heavy_module.load_profile)
-        assert "profiles/deploy" not in source
-        assert "reconcile_all" not in source

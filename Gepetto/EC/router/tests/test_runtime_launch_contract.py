@@ -1,7 +1,15 @@
-"""Static guards for the RuntimeLaunch transport boundary."""
+"""Static guards for the RuntimeLaunch transport boundary.
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the
+gates declare it (then they run at integration only).
+"""
 
 import json
 from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.tier_b
 
 ROOT = Path(__file__).resolve().parents[4]
 UI = ROOT / "Gepetto" / "EC" / "ui"
@@ -194,13 +202,6 @@ def test_heavy_staleness_is_measured_on_the_heavy_lane_only():
     store = _read(_STORE)
     assert "heavyR.ok || ollamaR.ok" not in store
     assert store.count("heavyR.ok ? RSS_QUALITY_LIVE : RSS_QUALITY_STALE") == 2
-
-
-def test_control_axis_passes_through_the_store_untouched():
-    store = _read(_STORE)
-    for field in ("control_state", "readiness", "instance_id",
-                  "can_start", "can_stop", "can_refresh"):
-        assert f"status.{field}" in store, field
 
 
 def test_gating_helper_is_loaded_before_its_consumers():

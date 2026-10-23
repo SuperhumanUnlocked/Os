@@ -1,6 +1,9 @@
 """Contract tests pinning the public shape of S2 UI DTOs. Drift in field
 presence, type stability, sub-DTO composition, or json_schema_extra examples
 fails the test rather than silently breaking the UI contract.
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the
+gates declare it (then they run at integration only).
 """
 
 from typing import Optional, get_type_hints
@@ -17,6 +20,8 @@ from Gepetto.EC.router.dtos.ui import (
     RuntimeStatusUiDTO,
 )
 
+pytestmark = pytest.mark.tier_b
+
 # Helpers
 
 def _examples(dto_cls) -> list[dict]:
@@ -29,14 +34,86 @@ def _examples(dto_cls) -> list[dict]:
 class TestActiveProfileDTO:
     """Sub-DTO carried inside ClientRuntimeStatusDTO.active_profiles."""
 
-    EXPECTED_INPUT_FIELDS = {
-        "profile_id",
-        "runtime_status",
-        "runtime_status_since",
-    }
-
-    def test_input_fields_match_contract(self):
-        assert set(ActiveProfileDTO.model_fields.keys()) == self.EXPECTED_INPUT_FIELDS
+    @pytest.mark.parametrize(
+        ("dto_cls", "expected", "count"),
+        [
+            (
+                ActiveProfileDTO,
+                {
+                    "profile_id",
+                    "runtime_status",
+                    "runtime_status_since",
+                },
+                3,
+            ),
+            (
+                RuntimeProfileDTO,
+                {
+                    "profile_id",
+                    "client_id",
+                    "runtime",
+                    "model_id",
+                    "model_display_name",
+                    # BL-152 AP-7 (F152-21): which runtime build this profile is on.
+                    "container_image",
+                    "runtime_version",
+                    # BL-157 AP-4-pre: the release, derived by EC from container_image.
+                    "runtime_release",
+                    "worker_capable",
+                    "kv_cache_budget_ui_max",
+                    "runtime_status",
+                    "runtime_status_since",
+                    # BL-152 AP-4 deploy axis.
+                    "deploy_state",
+                    "deploy_reason",
+                },
+                14,
+            ),
+            (DeployReasonDTO, {"code", "source_code", "field"}, 3),
+            (
+                ClientRuntimeStatusDTO,
+                {
+                    "client_id",
+                    "display_name",
+                    "active_profiles",
+                },
+                3,
+            ),
+            (
+                RuntimeStatusUiDTO,
+                # Lifecycle axis (BL-051) + control axis (BL-143 AP-3, extended
+                # by AP-X with `control_diagnostic`). Fifteen names.
+                {
+                    "state",
+                    "active_profile_id",
+                    "active_runtime",
+                    "since",
+                    "last_error",
+                    "activity",
+                    "health_checks",
+                    "warnings",
+                    "control_state",
+                    "readiness",
+                    "instance_id",
+                    "can_start",
+                    "can_stop",
+                    "can_refresh",
+                    "control_diagnostic",
+                },
+                15,
+            ),
+        ],
+        ids=[
+            "input_fields_match_contract",
+            "runtime_profile_input_fields_match_contract",
+            "reason_input_fields_match_contract",
+            "client_runtime_status_input_fields_match_contract",
+            "runtime_status_ui_input_fields_match_contract",
+        ],
+    )
+    def test_input_fields_match_contract(self, dto_cls, expected, count):
+        assert set(dto_cls.model_fields.keys()) == expected
+        assert len(expected) == count
 
     def test_runtime_status_accepts_canonical_uppercase_values(self):
         for value in ("OFF", "LOADING", "RUNNING", "ERROR"):
@@ -47,28 +124,43 @@ class TestActiveProfileDTO:
             )
             assert dto.runtime_status == value
 
-    def test_runtime_status_rejects_lowercase(self):
-        """Migration 007 canonicalised states uppercase — lowercase must fail."""
+    @pytest.mark.parametrize(
+        "value",
+        ["running", "STARTING"],
+        ids=["runtime_status_rejects_lowercase", "runtime_status_rejects_unknown_state"],
+    )
+    def test_runtime_status_rejects_lowercase(self, value):
+        """Migration 007 canonicalised states uppercase — lowercase must fail,
+        and so must a state outside the canonical set."""
         with pytest.raises(ValidationError):
             ActiveProfileDTO(
                 profile_id="p",
-                runtime_status="running",
+                runtime_status=value,
                 runtime_status_since="2026-05-03T12:00:00+00:00",
             )
 
-    def test_runtime_status_rejects_unknown_state(self):
-        with pytest.raises(ValidationError):
-            ActiveProfileDTO(
-                profile_id="p",
-                runtime_status="STARTING",
-                runtime_status_since="2026-05-03T12:00:00+00:00",
-            )
-
-    def test_examples_round_trip(self):
-        examples = _examples(ActiveProfileDTO)
-        assert len(examples) >= 1
+    @pytest.mark.parametrize(
+        ("dto_cls", "min_examples"),
+        [
+            (ActiveProfileDTO, 1),
+            (RuntimeProfileDTO, 1),
+            (DeployReasonDTO, 1),
+            (ClientRuntimeStatusDTO, 2),  # explicit: empty + populated
+            (RuntimeStatusUiDTO, 1),
+        ],
+        ids=[
+            "examples_round_trip",
+            "runtime_profile_examples_round_trip",
+            "reason_examples_round_trip",
+            "client_runtime_status_examples_round_trip",
+            "runtime_status_ui_examples_round_trip",
+        ],
+    )
+    def test_examples_round_trip(self, dto_cls, min_examples):
+        examples = _examples(dto_cls)
+        assert len(examples) >= min_examples
         for example in examples:
-            dto = ActiveProfileDTO(**example)
+            dto = dto_cls(**example)
             assert dto.model_dump() == example
 
 
@@ -77,32 +169,42 @@ class TestActiveProfileDTO:
 class TestRuntimeProfileDTO:
     """Per-profile UI projection."""
 
-    EXPECTED_INPUT_FIELDS = {
-        "profile_id",
-        "client_id",
-        "runtime",
-        "model_id",
-        "model_display_name",
-        # BL-152 AP-7 (F152-21): which runtime build this profile is on.
-        "container_image",
-        "runtime_version",
-        # BL-157 AP-4-pre: the release, derived by EC from container_image.
-        "runtime_release",
-        "worker_capable",
-        "kv_cache_budget_ui_max",
-        "runtime_status",
-        "runtime_status_since",
-        # BL-152 AP-4 deploy axis.
-        "deploy_state",
-        "deploy_reason",
-    }
-
-    def test_input_fields_match_contract(self):
-        assert set(RuntimeProfileDTO.model_fields.keys()) == self.EXPECTED_INPUT_FIELDS
-
-    def test_worker_capable_is_bool(self):
-        hints = get_type_hints(RuntimeProfileDTO)
-        assert hints["worker_capable"] is bool
+    @pytest.mark.parametrize(
+        ("dto_cls", "expected"),
+        [
+            (RuntimeProfileDTO, {"worker_capable": bool}),
+            # A bare `str` here would let any spelling reach the UI, and the
+            # UI keys the operator's next action on these values.
+            (
+                RuntimeProfileDTO,
+                {
+                    "deploy_state": Optional[DeployState],
+                    "deploy_reason": Optional[DeployReasonDTO],
+                },
+            ),
+            # State stays `str` (not Literal[...]) — see runtime.py docstring.
+            (RuntimeStatusUiDTO, {"state": str}),
+            (
+                RuntimeStatusUiDTO,
+                {"can_start": bool, "can_stop": bool, "can_refresh": bool},
+            ),
+            # Same reasoning as `state`: the vocabularies are documented on
+            # the field descriptions; pinning them as enums here would tighten
+            # the contract the UI consumes.
+            (RuntimeStatusUiDTO, {"control_state": str, "readiness": str}),
+        ],
+        ids=[
+            "worker_capable_is_bool",
+            "the_state_is_the_closed_enum_not_a_string",
+            "state_is_plain_str",
+            "can_flags_are_strictly_bool",
+            "control_state_and_readiness_are_plain_str",
+        ],
+    )
+    def test_worker_capable_is_bool(self, dto_cls, expected):
+        hints = get_type_hints(dto_cls)
+        for name, hint in expected.items():
+            assert hints[name] == hint, f"{name} should be {hint}"
 
     def test_runtime_status_uses_uppercase_literal(self):
         """Per-profile status uses the canonical uppercase set."""
@@ -110,13 +212,6 @@ class TestRuntimeProfileDTO:
             self._build(runtime_status="running")
         dto = self._build(runtime_status="RUNNING")
         assert dto.runtime_status == "RUNNING"
-
-    def test_examples_round_trip(self):
-        examples = _examples(RuntimeProfileDTO)
-        assert len(examples) >= 1
-        for example in examples:
-            dto = RuntimeProfileDTO(**example)
-            assert dto.model_dump() == example
 
     def test_examples_cover_running_and_off(self):
         """The two examples should illustrate at least one RUNNING and one OFF
@@ -127,23 +222,14 @@ class TestRuntimeProfileDTO:
 
     # --- BL-152 AP-7: the never-completed row (F152-22) --------------------
 
-    def test_kv_cache_budget_ui_max_accepts_null(self):
-        """The column is nullable and `add-instance` cannot set it.
-
-        A required `float` here is what made ONE staged row raise inside the
-        mapper and return 500 for the WHOLE listing — the exact opposite of
-        AC4. `null` is the honest reading of an empty column.
-        """
-        dto = self._build(kv_cache_budget_ui_max=None)
-        assert dto.kv_cache_budget_ui_max is None
-
     def test_null_ceiling_is_not_coalesced_to_zero(self):
         """`0.0` is a real ceiling — "no KV budget permitted". Substituting it
         for an absent one would put an Assessment ruling nobody made on the
-        wire, which is the one thing this DTO must never do."""
-        assert self._build(kv_cache_budget_ui_max=None).model_dump()[
-            "kv_cache_budget_ui_max"
-        ] is None
+        wire, which is the one thing this DTO must never do. The column is
+        nullable and `add-instance` cannot set it, so `null` is accepted."""
+        dto = self._build(kv_cache_budget_ui_max=None)
+        assert dto.kv_cache_budget_ui_max is None
+        assert dto.model_dump()["kv_cache_budget_ui_max"] is None
 
     def test_a_ceiling_that_is_present_is_still_a_float(self):
         """Nullable is not untyped: a non-numeric ceiling is still refused."""
@@ -218,21 +304,6 @@ class TestRuntimeProfileDTO:
 class TestDeployAxis:
     """BL-152 AP-4. Closed on the wire, and required of every producer."""
 
-    EXPECTED_REASON_FIELDS = {"code", "source_code", "field"}
-
-    def test_reason_input_fields_match_contract(self):
-        assert (
-            set(DeployReasonDTO.model_fields.keys())
-            == self.EXPECTED_REASON_FIELDS
-        )
-
-    def test_the_state_is_the_closed_enum_not_a_string(self):
-        """A bare `str` here would let any spelling reach the UI, and the UI
-        keys the operator's next action on these values."""
-        hints = get_type_hints(RuntimeProfileDTO)
-        assert hints["deploy_state"] == Optional[DeployState]
-        assert hints["deploy_reason"] == Optional[DeployReasonDTO]
-
     def test_an_unknown_state_is_refused(self):
         with pytest.raises(ValidationError):
             TestRuntimeProfileDTO()._build(deploy_state="PROBABLY_FINE")
@@ -253,25 +324,31 @@ class TestDeployAxis:
         """No defaults, for the reason the control axis has none: a producer
         that forgot to derive must fail here, not reach the UI as a plausible
         `DEPLOYED`."""
+        complete = dict(
+            profile_id="p",
+            client_id="internal_2",
+            runtime="vllm",
+            model_id="qwen3-8b",
+            model_display_name="Qwen3 8B",
+            container_image="nvcr.io/nvidia/vllm:26.07-py3",
+            runtime_version="0.11.0",
+            runtime_release="vLLM 26.07-py3",
+            worker_capable=True,
+            kv_cache_budget_ui_max=0.85,
+            runtime_status="RUNNING",
+            runtime_status_since="2026-05-03T12:14:08+00:00",
+            deploy_state=DeployState.DEPLOYED,
+            deploy_reason=DeployReasonDTO(code=DeployReason.REVISION_MATCHES),
+        )
+        RuntimeProfileDTO(**complete)
         for missing in ("deploy_state", "deploy_reason"):
-            defaults = dict(
-                profile_id="p",
-                client_id="internal_2",
-                runtime="vllm",
-                model_id="qwen3-8b",
-                model_display_name="Qwen3 8B",
-                worker_capable=True,
-                kv_cache_budget_ui_max=0.85,
-                runtime_status="RUNNING",
-                runtime_status_since="2026-05-03T12:14:08+00:00",
-                deploy_state=DeployState.DEPLOYED,
-                deploy_reason=DeployReasonDTO(
-                    code=DeployReason.REVISION_MATCHES
-                ),
-            )
-            defaults.pop(missing)
-            with pytest.raises(ValidationError):
-                RuntimeProfileDTO(**defaults)
+            payload = dict(complete)
+            payload.pop(missing)
+            with pytest.raises(ValidationError) as raised:
+                RuntimeProfileDTO(**payload)
+            assert [
+                (error["loc"], error["type"]) for error in raised.value.errors()
+            ] == [((missing,), "missing")]
 
     def test_null_is_accepted_for_a_row_with_no_deploy_axis(self):
         dto = TestRuntimeProfileDTO()._build(
@@ -292,26 +369,11 @@ class TestDeployAxis:
         ]
         assert naming and naming[0]["field"]
 
-    def test_reason_examples_round_trip(self):
-        examples = _examples(DeployReasonDTO)
-        assert len(examples) >= 1
-        for example in examples:
-            assert DeployReasonDTO(**example).model_dump() == example
-
 
 # ClientRuntimeStatusDTO
 
 class TestClientRuntimeStatusDTO:
     """Per-client read-only view."""
-
-    EXPECTED_INPUT_FIELDS = {
-        "client_id",
-        "display_name",
-        "active_profiles",
-    }
-
-    def test_input_fields_match_contract(self):
-        assert set(ClientRuntimeStatusDTO.model_fields.keys()) == self.EXPECTED_INPUT_FIELDS
 
     def test_no_governance_fields_on_dto(self):
         """DTO carries no governance fields."""
@@ -324,9 +386,33 @@ class TestClientRuntimeStatusDTO:
         }
         assert ClientRuntimeStatusDTO.model_fields.keys().isdisjoint(forbidden)
 
-    def test_display_name_is_optional(self):
-        hints = get_type_hints(ClientRuntimeStatusDTO)
-        assert type(None) in hints["display_name"].__args__
+    @pytest.mark.parametrize(
+        ("dto_cls", "fields", "member"),
+        [
+            (ClientRuntimeStatusDTO, ("display_name",), None),
+            (RuntimeStatusUiDTO, ("instance_id",), None),
+            (
+                RuntimeStatusUiDTO,
+                ("active_profile_id", "active_runtime", "last_error", "activity"),
+                None,
+            ),
+            (RuntimeStatusUiDTO, ("health_checks",), None),
+            (RuntimeStatusUiDTO, ("control_diagnostic",), str),
+        ],
+        ids=[
+            "display_name_is_optional",
+            "instance_id_is_optional",
+            "optional_string_fields",
+            "health_checks_is_optional_dict",
+            "control_diagnostic_is_optional_str",
+        ],
+    )
+    def test_display_name_is_optional(self, dto_cls, fields, member):
+        hints = get_type_hints(dto_cls)
+        for field in fields:
+            assert type(None) in hints[field].__args__, f"{field} should accept None"
+            if member is not None:
+                assert member in hints[field].__args__
 
     def test_constructs_with_empty_active_profiles(self):
         dto = ClientRuntimeStatusDTO(
@@ -371,13 +457,6 @@ class TestClientRuntimeStatusDTO:
         )
         assert len(dto.active_profiles) == 2
 
-    def test_examples_round_trip(self):
-        examples = _examples(ClientRuntimeStatusDTO)
-        assert len(examples) >= 2  # explicit: empty + populated
-        for example in examples:
-            dto = ClientRuntimeStatusDTO(**example)
-            assert dto.model_dump() == example
-
     def test_examples_cover_empty_and_populated(self):
         examples = _examples(ClientRuntimeStatusDTO)
         sizes = {len(ex["active_profiles"]) for ex in examples}
@@ -390,26 +469,6 @@ class TestClientRuntimeStatusDTO:
 class TestRuntimeStatusUiDTO:
     """Response model for /router/api/heavy/status."""
 
-    # Lifecycle axis (BL-051) + control axis (BL-143 AP-3, extended by AP-X
-    # with `control_diagnostic`). Fifteen names.
-    EXPECTED_INPUT_FIELDS = {
-        "state",
-        "active_profile_id",
-        "active_runtime",
-        "since",
-        "last_error",
-        "activity",
-        "health_checks",
-        "warnings",
-        "control_state",
-        "readiness",
-        "instance_id",
-        "can_start",
-        "can_stop",
-        "can_refresh",
-        "control_diagnostic",
-    }
-
     CONTROL_FIELDS = {
         "control_state",
         "readiness",
@@ -419,15 +478,6 @@ class TestRuntimeStatusUiDTO:
         "can_refresh",
         "control_diagnostic",
     }
-
-    def test_input_fields_match_contract(self):
-        assert set(RuntimeStatusUiDTO.model_fields.keys()) == self.EXPECTED_INPUT_FIELDS
-        assert len(self.EXPECTED_INPUT_FIELDS) == 15
-
-    def test_state_is_plain_str(self):
-        """State stays `str` (not Literal[...]) — see runtime.py docstring."""
-        hints = get_type_hints(RuntimeStatusUiDTO)
-        assert hints["state"] is str
 
     def test_control_axis_is_required_with_no_defaults(self):
         """A control fact the producer forgot must fail loudly, not default.
@@ -440,25 +490,6 @@ class TestRuntimeStatusUiDTO:
             assert RuntimeStatusUiDTO.model_fields[name].is_required(), (
                 f"{name} must be required"
             )
-
-    def test_can_flags_are_strictly_bool(self):
-        hints = get_type_hints(RuntimeStatusUiDTO)
-        for name in ("can_start", "can_stop", "can_refresh"):
-            assert hints[name] is bool, f"{name} should be bool"
-
-    def test_control_state_and_readiness_are_plain_str(self):
-        """Same reasoning as `state`: str, not Literal[...].
-
-        The vocabularies are documented on the field descriptions; pinning them
-        as enums here would tighten the contract the UI consumes.
-        """
-        hints = get_type_hints(RuntimeStatusUiDTO)
-        assert hints["control_state"] is str
-        assert hints["readiness"] is str
-
-    def test_instance_id_is_optional(self):
-        hints = get_type_hints(RuntimeStatusUiDTO)
-        assert type(None) in hints["instance_id"].__args__
 
     def test_control_axis_omission_is_a_validation_error(self):
         """Constructing without the control axis must raise, not silently pass."""
@@ -473,15 +504,6 @@ class TestRuntimeStatusUiDTO:
                 health_checks=None,
                 warnings=[],
             )
-
-    def test_optional_string_fields(self):
-        hints = get_type_hints(RuntimeStatusUiDTO)
-        for field in ("active_profile_id", "active_runtime", "last_error", "activity"):
-            assert type(None) in hints[field].__args__, f"{field} should accept None"
-
-    def test_health_checks_is_optional_dict(self):
-        hints = get_type_hints(RuntimeStatusUiDTO)
-        assert type(None) in hints["health_checks"].__args__
 
     def test_warnings_default_is_constructible_as_list(self):
         dto = RuntimeStatusUiDTO(
@@ -502,18 +524,6 @@ class TestRuntimeStatusUiDTO:
             control_diagnostic=None,
         )
         assert dto.warnings == []
-
-    def test_examples_round_trip(self):
-        examples = _examples(RuntimeStatusUiDTO)
-        assert len(examples) >= 1
-        for example in examples:
-            dto = RuntimeStatusUiDTO(**example)
-            assert dto.model_dump() == example
-
-    def test_control_diagnostic_is_optional_str(self):
-        hints = get_type_hints(RuntimeStatusUiDTO)
-        assert type(None) in hints["control_diagnostic"].__args__
-        assert str in hints["control_diagnostic"].__args__
 
     def test_only_the_unresolved_example_carries_a_diagnostic(self):
         """BL-143 AP-X. The field answers "why is the scope unresolved", so it

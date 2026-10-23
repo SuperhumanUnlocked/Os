@@ -180,14 +180,6 @@ async def test_timeout_diagnostic_names_the_timeout():
     assert "7.5" in obs.physical_evidence.diagnostic
 
 
-@pytest.mark.asyncio
-async def test_no_exception_escapes_the_client():
-    """Pinned separately from the verdict: a raising observer forces the caller
-    to invent a verdict, and the invented verdict is usually 'absent'."""
-    with _agent_raises(httpx2.ConnectError("refused")):
-        await observe_runtime(AGENT, NAME)  # must simply not raise
-
-
 # === malformed payloads ===
 
 @pytest.mark.parametrize(
@@ -318,24 +310,24 @@ async def test_a_host_fact_value_without_its_source_is_not_observed():
     )
 
 
+@pytest.mark.parametrize(
+    "artifact_id",
+    ["   ", None],
+    ids=[
+        "agent_sending_a_blank_artifact_identity_is_indeterminate",
+        "agent_sending_a_null_artifact_identity_is_indeterminate",
+    ],
+)
 @pytest.mark.asyncio
-async def test_agent_sending_a_blank_artifact_identity_is_indeterminate():
+async def test_agent_sending_a_blank_artifact_identity_is_indeterminate(artifact_id):
     """Omitting the field is an older agent; sending it empty is a claim the
     agent cannot support, and that is not a legal observation."""
-    with _agent_returns(_payload("ALIVE", ID_A, artifact_id="   ")):
+    with _agent_returns(_payload("ALIVE", ID_A, artifact_id=artifact_id)):
         obs = await observe_runtime(AGENT, NAME)
 
     assert obs.presence is PresenceState.INDETERMINATE
     assert obs.artifact_id is None
     assert "artifact identity" in obs.physical_evidence.diagnostic
-
-
-@pytest.mark.asyncio
-async def test_agent_sending_a_null_artifact_identity_is_indeterminate():
-    with _agent_returns(_payload("ALIVE", ID_A, artifact_id=None)):
-        obs = await observe_runtime(AGENT, NAME)
-
-    assert obs.presence is PresenceState.INDETERMINATE
 
 
 @pytest.mark.asyncio

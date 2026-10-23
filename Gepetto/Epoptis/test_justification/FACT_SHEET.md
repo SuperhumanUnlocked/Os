@@ -200,6 +200,12 @@ Each signal is worth one point, the total is capped at 3, and nothing else enter
 
 ---
 
+## Writing new tests
+
+Three or more cases of the same rule are written as one table-driven test (`@pytest.mark.parametrize`), each row with its own expectation, never as a series of near-identical functions. Every new test carries its criticality tier: A (critical state, all gates) unmarked; B (effective, no consequential fault) `tier_b`, T3 only; C (pure form) is not written. A merge never folds an A test into a B keeper.
+
+---
+
 ## Run Archive (optional input)
 
 This input is read as plain JSON, and only the shapes in `archives.py` are recognised:

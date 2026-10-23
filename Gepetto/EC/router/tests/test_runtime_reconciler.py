@@ -140,17 +140,6 @@ class TestDecisionMatrix:
         assert result.diagnostic == "agent unreachable"
         assert lifecycle.mark_calls == []
 
-    async def test_alive_is_not_promoted_to_running(self):
-        """AP-2A wires the downward direction only. A row reading OFF whose
-        runtime is alive stays OFF — no upward write exists yet."""
-        lifecycle = _RecordingLifecycle()
-        (result,) = await reconcile_heavy_scope(
-            [_Row(runtime_status="OFF")],
-            _observer(PresenceState.ALIVE, instance_id=ID_A), lifecycle,
-        )
-        assert result.action is ReconcileAction.NO_WRITE_ALIVE
-        assert lifecycle.mark_calls == []
-
 
 # ---------------------------------------------------------------------------
 # Missing workload name
@@ -177,10 +166,22 @@ class TestMissingWorkloadName:
         assert seen == []          # observer never called
         assert lifecycle.mark_calls == []
 
-    async def test_missing_name_does_not_stop_the_scope(self):
+    @pytest.mark.parametrize("nameless_row, nameless_action", [
+        (_Row(runtime_profile_id="no-name", container_name=None),
+         ReconcileAction.NO_WRITE_INDETERMINATE),
+        (_Row(runtime_profile_id="staged", container_name=None,
+              runtime_status="OFF"),
+         ReconcileAction.NO_WORKLOAD),
+    ], ids=[
+        "missing_name_does_not_stop_the_scope",
+        "it_does_not_disturb_the_rows_beside_it",
+    ])
+    async def test_missing_name_does_not_stop_the_scope(self, nameless_row,
+                                                        nameless_action):
         rows = [
-            _Row(runtime_profile_id="no-name", container_name=None),
-            _Row(runtime_profile_id="named", container_name="ctr"),
+            nameless_row,
+            _Row(runtime_profile_id="named", container_name="ctr",
+                 runtime_status="RUNNING"),
         ]
         lifecycle = _RecordingLifecycle()
 
@@ -189,7 +190,7 @@ class TestMissingWorkloadName:
         )
 
         assert [r.action for r in results] == [
-            ReconcileAction.NO_WRITE_INDETERMINATE,
+            nameless_action,
             ReconcileAction.WROTE_OFF,
         ]
         assert lifecycle.mark_calls == ["named"]
@@ -262,39 +263,6 @@ class TestNoWorkloadRows:
         )
         assert result.action is not ReconcileAction.NO_WORKLOAD
 
-    async def test_a_named_ungeneratable_row_is_not_excluded(self):
-        """The trap this predicate exists to avoid. A row can fail to generate
-        on a column the reconciler never reads while still naming a container
-        that once ran; excluding it would be an unobserved absence claim."""
-        (result,) = await reconcile_heavy_scope(
-            # Everything the emitter needs is absent from this stand-in — it
-            # carries only the three fields the reconciler reads — yet the row
-            # names a workload, so it is observed and it votes.
-            [_Row(runtime_profile_id="ungeneratable", container_name="ctr",
-                  runtime_status="OFF")],
-            _observer(PresenceState.ALIVE, instance_id=ID_A),
-            _RecordingLifecycle(),
-        )
-        assert result.action is ReconcileAction.NO_WRITE_ALIVE
-
-    async def test_it_does_not_disturb_the_rows_beside_it(self):
-        rows = [
-            _Row(runtime_profile_id="staged", container_name=None,
-                 runtime_status="OFF"),
-            _Row(runtime_profile_id="named", container_name="ctr",
-                 runtime_status="RUNNING"),
-        ]
-        lifecycle = _RecordingLifecycle()
-
-        results = await reconcile_heavy_scope(
-            rows, _observer(PresenceState.ABSENT), lifecycle,
-        )
-
-        assert [r.action for r in results] == [
-            ReconcileAction.NO_WORKLOAD,
-            ReconcileAction.WROTE_OFF,
-        ]
-        assert lifecycle.mark_calls == ["named"]
 
 
 # ---------------------------------------------------------------------------

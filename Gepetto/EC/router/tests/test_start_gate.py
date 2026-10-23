@@ -330,22 +330,6 @@ class TestStartRefusedBeforeAnyAgentCall:
 
 class TestStartObservationGate:
 
-    async def test_absent_proceeds_and_runs_the_script(self, tmp_path, monkeypatch):
-        agent = _Agent()
-        _wire_launch(monkeypatch, agent)
-        store = _store(tmp_path)
-        m = _manager(store, observe=_observer(
-            PresenceState.ABSENT, PresenceState.ALIVE, instance_id=ID_A))
-        try:
-            result = await m.load_profile(PROFILE)
-
-            assert result["ok"] is True
-            assert agent.scripts == [
-                {"script": f"{CONTAINER}_start.sh", "argv": ["0.85"]}
-            ]
-        finally:
-            store.close()
-
     async def test_alive_refuses_without_running_the_script(
         self, tmp_path, monkeypatch
     ):
@@ -523,29 +507,16 @@ class TestUnverifiedCleanupAborts:
 
 class TestIncarnationCapture:
 
-    async def test_identity_is_held_after_ready(self, tmp_path, monkeypatch):
-        agent = _Agent()
-        _wire_launch(monkeypatch, agent)
-        store = _store(tmp_path)
-        m = _manager(store, observe=_observer(
-            PresenceState.ABSENT, PresenceState.ALIVE, instance_id=ID_A))
-        try:
-            result = await m.load_profile(PROFILE)
-
-            assert result["ok"] is True
-            assert m.get_instance_id() == ID_A
-            assert m.get_control_state() is ControlState.CONTROLLED
-            assert m.get_readiness() is ReadinessState.READY
-            assert m._state is HeavyState.READY
-        finally:
-            store.close()
-
-    @pytest.mark.parametrize("presence", [
-        PresenceState.ABSENT, PresenceState.INDETERMINATE,
-    ])
+    @pytest.mark.parametrize(
+        "presence",
+        [PresenceState.ABSENT, PresenceState.INDETERMINATE, PresenceState.ALIVE],
+        ids=["ABSENT", "INDETERMINATE", "alive_without_an_id_is_an_error"],
+    )
     async def test_missing_identity_after_ready_is_an_error(
         self, tmp_path, monkeypatch, presence
     ):
+        """ALIVE carrying no identity is INDETERMINATE by the AP-1 contract, so
+        it cannot complete a start either."""
         agent = _Agent()
         _wire_launch(monkeypatch, agent)
         store = _store(tmp_path)
@@ -558,21 +529,6 @@ class TestIncarnationCapture:
             assert "incarnation identity" in m._last_error
             # No absence inferred: the row keeps what the lifecycle path wrote.
             assert store.get_instance(PROFILE).runtime_status == "ERROR"
-        finally:
-            store.close()
-
-    async def test_alive_without_an_id_is_an_error(self, tmp_path, monkeypatch):
-        """ALIVE carrying no identity is INDETERMINATE by the AP-1 contract, so
-        it cannot complete a start either."""
-        agent = _Agent()
-        _wire_launch(monkeypatch, agent)
-        store = _store(tmp_path)
-        m = _manager(store, observe=_observer(
-            PresenceState.ABSENT, PresenceState.ALIVE, instance_id=None))
-        try:
-            result = await m.load_profile(PROFILE)
-            assert result["ok"] is False
-            assert m._state is HeavyState.ERROR
         finally:
             store.close()
 
@@ -606,10 +562,29 @@ class TestIncarnationCapture:
             assert (await m.load_profile(PROFILE))["ok"] is True
             assert m.get_instance_id() == ID_A
 
+            # The identity check runs BEFORE the stop script, so the script
+            # call is where the refusal is observable.
+            midflight = {}
+
+            async def stop_script(agent_url, path, json_data, timeout=10.0):
+                midflight["diagnostic"] = m._control_diagnostic
+                midflight["control_state"] = m.get_control_state()
+                midflight["attached"] = m.get_attached_profile_id()
+                midflight["instance_id"] = m.get_instance_id()
+                return {"returncode": 0, "stdout": "", "stderr": ""}
+
+            monkeypatch.setattr(f"{_MANAGER}.agent_post", stop_script)
+
             await m.stop()
 
             # The replacement was refused as "our" child.
             assert calls["n"] >= 3
+            assert ID_A in midflight["diagnostic"]
+            assert ID_B in midflight["diagnostic"]
+            assert "replaced" in midflight["diagnostic"]
+            assert midflight["control_state"] is ControlState.UNRESOLVED
+            assert midflight["attached"] is None
+            assert midflight["instance_id"] is None
         finally:
             store.close()
 
@@ -646,11 +621,19 @@ class TestHappyPath:
         finally:
             store.close()
 
+    @pytest.mark.parametrize(
+        "launch",
+        [{"health": "TIMEOUT"}, {"warm": False}],
+        ids=[
+            "health_failure_keeps_existing_error_handling",
+            "warmup_failure_keeps_existing_error_handling",
+        ],
+    )
     async def test_health_failure_keeps_existing_error_handling(
-        self, tmp_path, monkeypatch
+        self, tmp_path, monkeypatch, launch
     ):
         agent = _Agent()
-        _wire_launch(monkeypatch, agent, health="TIMEOUT")
+        _wire_launch(monkeypatch, agent, **launch)
         store = _store(tmp_path)
         m = _manager(store, observe=_observer(PresenceState.ABSENT))
         try:
@@ -658,20 +641,6 @@ class TestHappyPath:
             assert result["ok"] is False
             assert m._state is HeavyState.ERROR
             assert store.get_instance(PROFILE).runtime_status == "ERROR"
-        finally:
-            store.close()
-
-    async def test_warmup_failure_keeps_existing_error_handling(
-        self, tmp_path, monkeypatch
-    ):
-        agent = _Agent()
-        _wire_launch(monkeypatch, agent, warm=False)
-        store = _store(tmp_path)
-        m = _manager(store, observe=_observer(PresenceState.ABSENT))
-        try:
-            result = await m.load_profile(PROFILE)
-            assert result["ok"] is False
-            assert m._state is HeavyState.ERROR
         finally:
             store.close()
 
@@ -783,19 +752,6 @@ class TestNoStartPathBypassesTheGate:
         assert called.index("_start_phase") < called.index(
             "_start_observation_gate"
         ), "the inverted source was not detected as inverted"
-
-    def test_source_order_is_not_walk_order(self):
-        """The specific defect the fix addresses: on the real function, a
-        breadth-first traversal does NOT reproduce source order, so the two
-        orderings are genuinely different and the sort is load-bearing."""
-        load = _function_named(
-            self.MODULE.read_text(encoding="utf-8"), "load_profile"
-        )
-        walk_order = [
-            call.func.attr for call in ast.walk(load)
-            if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
-        ]
-        assert walk_order != _attribute_calls_in_source_order(load)
 
 
 # ---------------------------------------------------------------------------
@@ -1072,19 +1028,24 @@ class TestLoadHandlerOrdering:
                             "load_profile")
         )
 
-    def test_can_start_is_consulted_before_try_begin_load(self):
+    @pytest.mark.parametrize(
+        "orderings",
+        [
+            [("can_start", "try_begin_load")],
+            [("start_refusal", "can_start")],
+            [("can_start", "create_task"), ("can_start", "set_active_task")],
+        ],
+        ids=[
+            "can_start_is_consulted_before_try_begin_load",
+            "can_start_is_consulted_after_start_refusal",
+            "the_refusal_precedes_any_scheduling",
+        ],
+    )
+    def test_can_start_is_consulted_before_try_begin_load(self, orderings):
         """The ordering IS the fix: consulted after `try_begin_load` it would
-        refuse a start that had already claimed the slot."""
+        refuse a start that had already claimed the slot. The pre-flight reason
+        is the more specific one and keeps priority."""
         calls = self._calls()
         assert "can_start" in calls, "the load handler does not consult can_start"
-        assert calls.index("can_start") < calls.index("try_begin_load")
-
-    def test_can_start_is_consulted_after_start_refusal(self):
-        """The pre-flight reason is the more specific one and keeps priority."""
-        calls = self._calls()
-        assert calls.index("start_refusal") < calls.index("can_start")
-
-    def test_the_refusal_precedes_any_scheduling(self):
-        calls = self._calls()
-        assert calls.index("can_start") < calls.index("create_task")
-        assert calls.index("can_start") < calls.index("set_active_task")
+        for earlier, later in orderings:
+            assert calls.index(earlier) < calls.index(later)

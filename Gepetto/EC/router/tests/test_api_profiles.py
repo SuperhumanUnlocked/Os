@@ -7,6 +7,8 @@ listing route derives deploy state, so a manager without the seam would have
 repository's own config is `spark-509a`.
 `test_deploy_gate.TestTheDeviceReadingPathsCannotReachTheNetwork` makes that a
 property of the package rather than a habit of this module.
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
 """
 
 from __future__ import annotations
@@ -33,6 +35,8 @@ from Gepetto.EC.router.core.deploy_state import DeployReason, DeployState
 from Gepetto.EC.router.core.runtime_manager import RuntimeManager
 
 from ._inventory_seam import generatable
+
+pytestmark = pytest.mark.tier_b
 
 AGENT = "http://agent.invalid:8000"
 
@@ -320,62 +324,39 @@ class TestStateAndReasonOnTheWire:
         assert len(body) == 1
         return body[0]
 
-    def test_deployed(self):
-        row = self._one(
-            reader=lambda i: _CountingReader(
-                _reported((i.runtime_profile_id, profile_revision(i)))
-            )
-        )
-        assert row["deploy_state"] == DeployState.DEPLOYED.value
-        assert row["deploy_reason"]["code"] == DeployReason.REVISION_MATCHES.value
-
-    def test_stale(self):
-        row = self._one(
-            reader=lambda i: _CountingReader(
-                _reported((i.runtime_profile_id, "a" * 64))
-            )
-        )
-        assert row["deploy_state"] == DeployState.STALE.value
-        assert row["deploy_reason"]["code"] == DeployReason.REVISION_MISMATCH.value
-
-    def test_not_deployed(self):
-        row = self._one(reader=lambda i: _CountingReader(_reported()))
-        assert row["deploy_state"] == DeployState.NOT_DEPLOYED.value
-        assert (
-            row["deploy_reason"]["code"]
-            == DeployReason.PROFILE_ABSENT_ON_DEVICE.value
-        )
-
-    def test_unverified_when_the_inventory_is_incomplete(self):
-        row = self._one(
-            reader=lambda i: _CountingReader(_reported(complete=False))
-        )
-        assert row["deploy_state"] == DeployState.UNVERIFIED.value
-        assert (
-            row["deploy_reason"]["code"]
-            == DeployReason.AGENT_INVENTORY_INCOMPLETE.value
-        )
-
-    def test_unverified_when_the_agent_is_too_old(self):
-        row = self._one(
-            reader=lambda i: _CountingReader(
-                InventoryRead(status=InventoryStatus.AGENT_TOO_OLD)
-            )
-        )
-        assert row["deploy_state"] == DeployState.UNVERIFIED.value
-        assert row["deploy_reason"]["code"] == DeployReason.AGENT_TOO_OLD.value
-
-    def test_unverified_when_the_revision_is_not_reported(self):
-        row = self._one(
-            reader=lambda i: _CountingReader(
-                _reported((i.runtime_profile_id, None))
-            )
-        )
-        assert row["deploy_state"] == DeployState.UNVERIFIED.value
-        assert (
-            row["deploy_reason"]["code"]
-            == DeployReason.REVISION_NOT_REPORTED.value
-        )
+    @pytest.mark.parametrize(
+        ("reader", "state", "reason"),
+        [
+            (lambda i: _CountingReader(
+                _reported((i.runtime_profile_id, profile_revision(i)))),
+             DeployState.DEPLOYED, DeployReason.REVISION_MATCHES),
+            (lambda i: _CountingReader(
+                _reported((i.runtime_profile_id, "a" * 64))),
+             DeployState.STALE, DeployReason.REVISION_MISMATCH),
+            (lambda i: _CountingReader(_reported()),
+             DeployState.NOT_DEPLOYED, DeployReason.PROFILE_ABSENT_ON_DEVICE),
+            (lambda i: _CountingReader(_reported(complete=False)),
+             DeployState.UNVERIFIED, DeployReason.AGENT_INVENTORY_INCOMPLETE),
+            (lambda i: _CountingReader(
+                InventoryRead(status=InventoryStatus.AGENT_TOO_OLD)),
+             DeployState.UNVERIFIED, DeployReason.AGENT_TOO_OLD),
+            (lambda i: _CountingReader(
+                _reported((i.runtime_profile_id, None))),
+             DeployState.UNVERIFIED, DeployReason.REVISION_NOT_REPORTED),
+        ],
+        ids=[
+            "deployed",
+            "stale",
+            "not_deployed",
+            "unverified_when_the_inventory_is_incomplete",
+            "unverified_when_the_agent_is_too_old",
+            "unverified_when_the_revision_is_not_reported",
+        ],
+    )
+    def test_deployed(self, reader, state, reason):
+        row = self._one(reader=reader)
+        assert row["deploy_state"] == state.value
+        assert row["deploy_reason"]["code"] == reason.value
 
     def test_unverified_when_the_row_names_no_client(self):
         """And no read is issued for it: there is no device to ask."""
@@ -780,36 +761,34 @@ class TestProfilesToken:
         a function of the rows, not of the request."""
         assert self._tok([_make_instance()]) == self._tok([_make_instance()])
 
-    def test_a_new_row_moves_it(self):
-        one = self._tok([_make_instance(runtime_profile_id="vllm-a")])
-        two = self._tok([
-            _make_instance(runtime_profile_id="vllm-a"),
-            _make_instance(runtime_profile_id="vllm-b"),
-        ])
-        assert one != two
-
-    def test_a_deleted_row_moves_it(self):
-        both = self._tok([
-            _make_instance(runtime_profile_id="vllm-a"),
-            _make_instance(runtime_profile_id="vllm-b"),
-        ])
-        one = self._tok([_make_instance(runtime_profile_id="vllm-a")])
-        assert both != one
-
-    def test_an_updated_row_moves_it(self):
-        """`update_instance` stamps `last_updated` on every write it performs,
-        so a sanctioned edit always moves the token even though the id set is
-        unchanged."""
-        before = self._tok([_make_instance(last_updated="2026-09-21T10:00:00+00:00")])
-        after = self._tok([_make_instance(last_updated="2026-09-21T10:00:01+00:00")])
-        assert before != after
-
-    def test_a_swapped_row_moves_it_although_the_count_does_not(self):
-        """The case `profile_count` cannot catch, which is why the digest is
-        the signal and the count is only beside it."""
-        a = self._tok([_make_instance(runtime_profile_id="vllm-a")])
-        b = self._tok([_make_instance(runtime_profile_id="vllm-b")])
-        assert a != b
+    @pytest.mark.parametrize(
+        ("before", "after"),
+        [
+            ([{"runtime_profile_id": "vllm-a"}],
+             [{"runtime_profile_id": "vllm-a"}, {"runtime_profile_id": "vllm-b"}]),
+            ([{"runtime_profile_id": "vllm-a"}, {"runtime_profile_id": "vllm-b"}],
+             [{"runtime_profile_id": "vllm-a"}]),
+            # `update_instance` stamps `last_updated` on every write it
+            # performs, so a sanctioned edit always moves the token even
+            # though the id set is unchanged.
+            ([{"last_updated": "2026-09-21T10:00:00+00:00"}],
+             [{"last_updated": "2026-09-21T10:00:01+00:00"}]),
+            # The case `profile_count` cannot catch, which is why the digest
+            # is the signal and the count is only beside it.
+            ([{"runtime_profile_id": "vllm-a"}],
+             [{"runtime_profile_id": "vllm-b"}]),
+        ],
+        ids=[
+            "a_new_row_moves_it",
+            "a_deleted_row_moves_it",
+            "an_updated_row_moves_it",
+            "a_swapped_row_moves_it_although_the_count_does_not",
+        ],
+    )
+    def test_a_new_row_moves_it(self, before, after):
+        assert self._tok([_make_instance(**row) for row in before]) != self._tok(
+            [_make_instance(**row) for row in after]
+        )
 
     def test_row_order_does_not_move_it(self):
         """A caller handing the rows back in another order has not changed the

@@ -45,14 +45,17 @@ async def test_refresh_timeout_retries_and_fails():
 
 
 @pytest.mark.asyncio
-async def test_refresh_no_retry_on_http_4xx():
-    """HTTP 404 → unhealthy, NO retry (backend responded)."""
+@pytest.mark.parametrize("status_code", [404, 500],
+                         ids=["refresh_no_retry_on_http_4xx",
+                              "refresh_no_retry_on_http_5xx"])
+async def test_refresh_no_retry_on_http_4xx(status_code):
+    """HTTP 4xx/5xx → unhealthy, NO retry (backend responded)."""
     prober = HealthProber(cache_ttl_s=30, http_timeout_s=5, retry_backoff_s=2)
 
     with patch('httpx2.AsyncClient') as mock_client_class:
         mock_client = AsyncMock()
         mock_response = MagicMock()
-        mock_response.status_code = 404
+        mock_response.status_code = status_code
         mock_client.get = AsyncMock(return_value=mock_response)
         mock_client_class.return_value.__aenter__.return_value = mock_client
 
@@ -64,30 +67,7 @@ async def test_refresh_no_retry_on_http_4xx():
 
     probe = prober._cache["test-backend"]
     assert probe.healthy is False
-    assert "404" in probe.error
-
-
-@pytest.mark.asyncio
-async def test_refresh_no_retry_on_http_5xx():
-    """HTTP 500 → unhealthy, NO retry (backend responded)."""
-    prober = HealthProber(cache_ttl_s=30, http_timeout_s=5, retry_backoff_s=2)
-
-    with patch('httpx2.AsyncClient') as mock_client_class:
-        mock_client = AsyncMock()
-        mock_response = MagicMock()
-        mock_response.status_code = 500
-        mock_client.get = AsyncMock(return_value=mock_response)
-        mock_client_class.return_value.__aenter__.return_value = mock_client
-
-        await prober.refresh_backend_health(
-            "test-backend", "http://localhost:11434", "/api/tags",
-            required=True, desired_state="running",
-        )
-        assert mock_client.get.call_count == 1  # No retry on HTTP error
-
-    probe = prober._cache["test-backend"]
-    assert probe.healthy is False
-    assert "500" in probe.error
+    assert str(status_code) in probe.error
 
 
 # =============================================================================
@@ -257,39 +237,26 @@ async def test_health_stopped_is_downgrade_neutral_with_healthy_peer():
 
 
 @pytest.mark.asyncio
-async def test_health_threads_desired_running_into_probe():
-    """Managed + desired='running' -> refresh scheduled with desired_state='running'."""
-    prober = MagicMock()
-    prober.get_cached_health.return_value = _fresh_probe(last_check=None, error="np")
-    prober.is_cache_stale.return_value = True
-    prober.refresh_backend_health = AsyncMock()
-
-    config = MagicMock()
-    config.backends = [_backend("spark-ollama", required=True,
-                                lifecycle="managed", runtime_id="ollama")]
-    store = MagicMock()
-    store.read_desired_state.return_value = "running"
-
-    with patch(f"{_SERVICE}.get_config", return_value=config), \
-         patch(f"{_SERVICE}.get_health_prober", return_value=prober), \
-         patch(f"{_SERVICE}.get_ollama_desired_state_store", return_value=store):
-        await get_health()
-        await asyncio.sleep(0)  # let the fire-and-forget task settle
-
-    store.read_desired_state.assert_called_once_with("ollama")
-    assert prober.refresh_backend_health.call_args.kwargs["desired_state"] == "running"
-
-
-@pytest.mark.asyncio
-async def test_health_absent_row_probes(tmp_path):
-    """Absent desired-state row -> accessor yields 'running' -> probe scheduled
-    (gate-level pin of the baseline-exclusion decision)."""
-    db = tmp_path / "registry.db"
-    apply_registry_migrations(db)
-    reg = RegistryStore(db)
+@pytest.mark.parametrize("source", ["desired_running", "absent_row", "read_error"],
+                         ids=["health_threads_desired_running_into_probe",
+                              "health_absent_row_probes",
+                              "health_read_error_probes"])
+async def test_health_threads_desired_running_into_probe(tmp_path, source):
+    """Managed backend -> refresh scheduled with desired_state='running' when
+    the row says 'running', when no desired-state row exists (gate-level pin of
+    the baseline-exclusion decision), and when the desired-state read errors."""
+    reg = None
+    if source == "desired_running":
+        store = MagicMock()
+        store.read_desired_state.return_value = "running"
+    else:
+        db = tmp_path / "registry.db"
+        apply_registry_migrations(db)
+        reg = RegistryStore(db)
+        store = OllamaDesiredStateStore(reg)  # fresh DB, no row
+        if source == "read_error":
+            reg.close()  # force read error: connection closed underneath the accessor
     try:
-        real_store = OllamaDesiredStateStore(reg)  # fresh DB, no row
-
         prober = MagicMock()
         prober.get_cached_health.return_value = _fresh_probe(last_check=None, error="np")
         prober.is_cache_stale.return_value = True
@@ -301,40 +268,16 @@ async def test_health_absent_row_probes(tmp_path):
 
         with patch(f"{_SERVICE}.get_config", return_value=config), \
              patch(f"{_SERVICE}.get_health_prober", return_value=prober), \
-             patch(f"{_SERVICE}.get_ollama_desired_state_store", return_value=real_store):
+             patch(f"{_SERVICE}.get_ollama_desired_state_store", return_value=store):
             await get_health()
-            await asyncio.sleep(0)
+            await asyncio.sleep(0)  # let the fire-and-forget task settle
 
+        if source == "desired_running":
+            store.read_desired_state.assert_called_once_with("ollama")
         assert prober.refresh_backend_health.call_args.kwargs["desired_state"] == "running"
     finally:
-        reg.close()
-
-
-@pytest.mark.asyncio
-async def test_health_read_error_probes(tmp_path):
-    """Desired-state read error -> accessor yields 'running' -> probe scheduled."""
-    db = tmp_path / "registry.db"
-    apply_registry_migrations(db)
-    reg = RegistryStore(db)
-    real_store = OllamaDesiredStateStore(reg)
-    reg.close()  # force read error: connection closed underneath the accessor
-
-    prober = MagicMock()
-    prober.get_cached_health.return_value = _fresh_probe(last_check=None, error="np")
-    prober.is_cache_stale.return_value = True
-    prober.refresh_backend_health = AsyncMock()
-
-    config = MagicMock()
-    config.backends = [_backend("spark-ollama", required=True,
-                                lifecycle="managed", runtime_id="ollama")]
-
-    with patch(f"{_SERVICE}.get_config", return_value=config), \
-         patch(f"{_SERVICE}.get_health_prober", return_value=prober), \
-         patch(f"{_SERVICE}.get_ollama_desired_state_store", return_value=real_store):
-        await get_health()
-        await asyncio.sleep(0)
-
-    assert prober.refresh_backend_health.call_args.kwargs["desired_state"] == "running"
+        if reg is not None and source == "absent_row":
+            reg.close()
 
 
 @pytest.mark.asyncio
