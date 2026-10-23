@@ -8024,6 +8024,11 @@
    "providers": [],
    "tests": []
   },
+  "Gepetto/Epoptis/dependency_reporting/tests/test_test_justification.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
   "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py": {
    "production": [],
    "providers": [],
@@ -8048,6 +8053,58 @@
     "Gepetto/Epoptis/dependency_reporting/tests/test_host_observation_cache.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_liveness_and_output.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py"
+   ]
+  },
+  "Gepetto/Epoptis/test_justification/__init__.py": {
+   "production": [
+    "Gepetto/Epoptis/test_justification/report.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/Epoptis/dependency_reporting/tests/test_test_justification.py"
+   ]
+  },
+  "Gepetto/Epoptis/test_justification/archives.py": {
+   "production": [
+    "Gepetto/Epoptis/test_justification/report.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/Epoptis/dependency_reporting/tests/test_test_justification.py"
+   ]
+  },
+  "Gepetto/Epoptis/test_justification/lines.py": {
+   "production": [
+    "Gepetto/Epoptis/test_justification/report.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/Epoptis/dependency_reporting/tests/test_test_justification.py"
+   ]
+  },
+  "Gepetto/Epoptis/test_justification/observe.py": {
+   "production": [
+    "Gepetto/Epoptis/test_justification/report.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/Epoptis/dependency_reporting/tests/test_test_justification.py"
+   ]
+  },
+  "Gepetto/Epoptis/test_justification/render.py": {
+   "production": [
+    "Gepetto/Epoptis/test_justification/report.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/Epoptis/dependency_reporting/tests/test_test_justification.py"
+   ]
+  },
+  "Gepetto/Epoptis/test_justification/report.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/Epoptis/dependency_reporting/tests/test_test_justification.py"
    ]
   },
   "Gepetto/M2/__init__.py": {
@@ -9785,6 +9842,7 @@
     "Gepetto/Epoptis/dependency_reporting/report.py",
     "Gepetto/Epoptis/dependency_reporting/runtimes.py",
     "Gepetto/Epoptis/dependency_reporting/worlds.py",
+    "Gepetto/Epoptis/test_justification/report.py",
     "Gepetto/M2/caller_gate.py",
     "Gepetto/M2/dtos/ui/__init__.py",
     "Gepetto/M2/flow/action_registry.py",
@@ -10129,6 +10187,7 @@
     "Gepetto/Epoptis/dependency_reporting/tests/test_observation.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_probes.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_runtime_context.py",
+    "Gepetto/Epoptis/dependency_reporting/tests/test_test_justification.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py",
     "Gepetto/M2/flow/stores/tests/test_pending_retention.py",
     "Gepetto/M2/flow/stores/tests/test_sqlite_pending_store.py",
