@@ -5,6 +5,7 @@ Preflight coverage for the two live dependency checks.
 from unittest.mock import MagicMock, patch
 
 import httpx2
+import pytest
 
 from Gepetto.EC.workerbee.preflight import (
     check_s1_health,
@@ -57,35 +58,23 @@ class TestS1Health:
         assert result.passed is True
         assert ws_root is None
 
-    def test_unhealthy(self):
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.json.return_value = {"status": "degraded"}
-        with patch("Gepetto.EC.workerbee.preflight.httpx2.get", return_value=mock_resp):
+    @pytest.mark.parametrize("patch_kwargs,detail_fragment", [
+        (
+            lambda: {"return_value": MagicMock(
+                status_code=200, **{"json.return_value": {"status": "degraded"}},
+            )},
+            None,
+        ),
+        (lambda: {"return_value": MagicMock(status_code=503)}, "503"),
+        (lambda: {"side_effect": httpx2.TimeoutException("timeout")}, "timeout"),
+        (lambda: {"side_effect": ConnectionError("refused")}, None),
+    ], ids=["unhealthy", "http_error", "timeout", "connection_error"])
+    def test_unhealthy(self, patch_kwargs, detail_fragment):
+        with patch("Gepetto.EC.workerbee.preflight.httpx2.get", **patch_kwargs()):
             result, ws_root = check_s1_health("http://127.0.0.1:8100")
         assert result.passed is False
-        assert ws_root is None
-
-    def test_http_error(self):
-        mock_resp = MagicMock()
-        mock_resp.status_code = 503
-        with patch("Gepetto.EC.workerbee.preflight.httpx2.get", return_value=mock_resp):
-            result, ws_root = check_s1_health("http://127.0.0.1:8100")
-        assert result.passed is False
-        assert "503" in result.detail
-        assert ws_root is None
-
-    def test_timeout(self):
-        with patch("Gepetto.EC.workerbee.preflight.httpx2.get", side_effect=httpx2.TimeoutException("timeout")):
-            result, ws_root = check_s1_health("http://127.0.0.1:8100")
-        assert result.passed is False
-        assert "timeout" in result.detail
-        assert ws_root is None
-
-    def test_connection_error(self):
-        with patch("Gepetto.EC.workerbee.preflight.httpx2.get", side_effect=ConnectionError("refused")):
-            result, ws_root = check_s1_health("http://127.0.0.1:8100")
-        assert result.passed is False
+        if detail_fragment is not None:
+            assert detail_fragment in result.detail
         assert ws_root is None
 
 
@@ -138,50 +127,34 @@ class TestCombinedPreflight:
 
 class TestBootstrapBudget:
 
-    def test_normal_content_passes(self):
-        """#7: Normal bootstrap content passes budget check."""
+    @pytest.mark.parametrize("system_prompt,pre_task_context,max_chars,passed,fragments", [
+        # Normal bootstrap content passes budget check.
+        ("A" * 2000, "B" * 1000, None, True, ("3000 chars",)),
+        # Oversized bootstrap fails budget check.
+        ("A" * 10000, "B" * 5000, None, False, ("bootstrap_too_large", "15000 chars")),
+        # None system_prompt or pre_task_context counted as 0 chars.
+        (None, None, None, True, ("0 chars",)),
+        # Custom threshold is respected.
+        ("A" * 500, None, 400, False, ()),
+        # Content exactly at the limit passes.
+        ("A" * 12000, None, 12000, True, ()),
+    ], ids=[
+        "normal_content_passes",
+        "oversized_content_fails",
+        "none_values_treated_as_empty",
+        "custom_max_chars",
+        "exact_limit_passes",
+    ])
+    def test_normal_content_passes(
+        self, system_prompt, pre_task_context, max_chars, passed, fragments,
+    ):
         from Gepetto.EC.workerbee.preflight import check_bootstrap_budget
+        extra = {} if max_chars is None else {"max_chars": max_chars}
         result = check_bootstrap_budget(
-            system_prompt="A" * 2000,
-            pre_task_context="B" * 1000,
+            system_prompt=system_prompt,
+            pre_task_context=pre_task_context,
+            **extra,
         )
-        assert result.passed is True
-        assert "3000 chars" in result.detail
-
-    def test_oversized_content_fails(self):
-        """#8: Oversized bootstrap fails budget check."""
-        from Gepetto.EC.workerbee.preflight import check_bootstrap_budget
-        result = check_bootstrap_budget(
-            system_prompt="A" * 10000,
-            pre_task_context="B" * 5000,
-        )
-        assert result.passed is False
-        assert "bootstrap_too_large" in result.detail
-        assert "15000 chars" in result.detail
-
-    def test_none_values_treated_as_empty(self):
-        """None system_prompt or pre_task_context counted as 0 chars."""
-        from Gepetto.EC.workerbee.preflight import check_bootstrap_budget
-        result = check_bootstrap_budget(system_prompt=None, pre_task_context=None)
-        assert result.passed is True
-        assert "0 chars" in result.detail
-
-    def test_custom_max_chars(self):
-        """Custom threshold is respected."""
-        from Gepetto.EC.workerbee.preflight import check_bootstrap_budget
-        result = check_bootstrap_budget(
-            system_prompt="A" * 500,
-            pre_task_context=None,
-            max_chars=400,
-        )
-        assert result.passed is False
-
-    def test_exact_limit_passes(self):
-        """Content exactly at the limit passes."""
-        from Gepetto.EC.workerbee.preflight import check_bootstrap_budget
-        result = check_bootstrap_budget(
-            system_prompt="A" * 12000,
-            pre_task_context=None,
-            max_chars=12000,
-        )
-        assert result.passed is True
+        assert result.passed is passed
+        for fragment in fragments:
+            assert fragment in result.detail

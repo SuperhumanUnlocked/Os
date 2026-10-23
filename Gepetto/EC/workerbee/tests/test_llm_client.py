@@ -1,6 +1,7 @@
 from unittest.mock import MagicMock
 
 import httpx2
+import pytest
 
 from Gepetto.EC.workerbee.llm_client import LLM_REQUEST_TIMEOUT, call_llm
 
@@ -58,8 +59,17 @@ class TestCallLlmSuccess:
 
 class TestCallLlmFailures:
 
-    def test_non_200_is_error_envelope(self):
+    @pytest.mark.parametrize("failure,message_part", [
+        pytest.param(None, "503", id="non_200_is_error_envelope"),
+        pytest.param(httpx2.TimeoutException("read timed out"), "LLM timeout",
+                     id="timeout_is_error_envelope"),
+        pytest.param(RuntimeError("connection refused"), "connection refused",
+                     id="transport_exception_is_error_envelope"),
+    ])
+    def test_non_200_is_error_envelope(self, failure, message_part):
         def fake_post(url, **kwargs):
+            if failure is not None:
+                raise failure
             resp = MagicMock()
             resp.status_code = 503
             resp.text = "service unavailable"
@@ -67,23 +77,5 @@ class TestCallLlmFailures:
 
         result = call_llm([], [], "http://vllm", "m", 0.0, 10, post_fn=fake_post)
         assert result["error"] is True
-        assert "503" in result["message"]
-        assert "wall_clock_ms" in result
-
-    def test_timeout_is_error_envelope(self):
-        def fake_post(url, **kwargs):
-            raise httpx2.TimeoutException("read timed out")
-
-        result = call_llm([], [], "http://vllm", "m", 0.0, 10, post_fn=fake_post)
-        assert result["error"] is True
-        assert "LLM timeout" in result["message"]
-        assert "wall_clock_ms" in result
-
-    def test_transport_exception_is_error_envelope(self):
-        def fake_post(url, **kwargs):
-            raise RuntimeError("connection refused")
-
-        result = call_llm([], [], "http://vllm", "m", 0.0, 10, post_fn=fake_post)
-        assert result["error"] is True
-        assert "connection refused" in result["message"]
+        assert message_part in result["message"]
         assert "wall_clock_ms" in result

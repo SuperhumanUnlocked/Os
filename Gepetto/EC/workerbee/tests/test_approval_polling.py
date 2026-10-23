@@ -169,15 +169,19 @@ class TestApprovalDecision:
 
 class TestWritePollConstants:
 
-    def test_poll_interval(self):
-        assert WRITE_POLL_INTERVAL == 5
-
-    def test_poll_max(self):
-        assert WRITE_POLL_MAX == 45
-
-    def test_max_iterations(self):
-        """45s / 5s = 9 poll iterations max."""
-        assert WRITE_POLL_MAX // WRITE_POLL_INTERVAL == 9
+    @pytest.mark.parametrize("actual,expected", [
+        (WRITE_POLL_INTERVAL, 5),
+        (WRITE_POLL_MAX, 45),
+        # 45s / 5s = 9 poll iterations max.
+        (WRITE_POLL_MAX // WRITE_POLL_INTERVAL, 9),
+        (
+            (READ_SESSION_POLL_INTERVAL, READ_SESSION_POLL_MAX,
+             READ_SESSION_POLL_MAX_SERVER_ERRORS),
+            (5, 180, 3),
+        ),
+    ], ids=["poll_interval", "poll_max", "max_iterations", "constants"])
+    def test_poll_interval(self, actual, expected):
+        assert actual == expected
 
 
 # ============================================================================
@@ -290,45 +294,32 @@ class TestWritePollGovernanceVocabulary:
             for r in caplog.records
         )
 
-    def test_three_403_do_not_freeze_via_run_loop(self):
-        """A 403 on every poll never yields S1_UNAVAILABLE (regression guard)."""
-        result = poll_write_approval(
-            "req-1", "http://s1", "tc-1",
-            get_fn=_FakeTransport(_poll_status_response(403)), sleep_fn=_no_sleep,
-        ).result
-        assert result["failure_class"] == "ownership_violation"
-        assert result["failure_class"] != "s1_unavailable"
-
-    def test_422_terminal_invalid_tool_args(self):
-        """Bare 422 -> terminal invalid_tool_args, not counted."""
-        fake_get = _FakeTransport(_poll_status_response(422, {}))
-        result = poll_write_approval(
-            "req-1", "http://s1", "tc-1", get_fn=fake_get, sleep_fn=_no_sleep,
-        ).result
-        assert result["status"] == "error"
-        assert result["failure_class"] == "invalid_tool_args"
-        assert fake_get.call_count == 1
-
-    def test_409_body_classed_mapping_fires(self):
-        """409 WITH a typed body failure_class -> that class is honored."""
-        fake_get = _FakeTransport(_poll_status_response(
-            409, {"failure_class": "write_failed"},
-        ))
+    @pytest.mark.parametrize("status_code,body,expected_class", [
+        # Bare 422 -> terminal invalid_tool_args, not counted.
+        (422, {}, "invalid_tool_args"),
+        # 409 WITH a typed body failure_class -> that class is honored.
+        (409, {"failure_class": "write_failed"}, "write_failed"),
+        # 409 with no typed body -> fail-closed UNKNOWN terminal, not counted.
+        (409, {}, "unknown"),
+        # A stray 4xx (e.g. 400) is terminal, never the freeze.
+        (400, {}, None),
+    ], ids=[
+        "422_terminal_invalid_tool_args",
+        "409_body_classed_mapping_fires",
+        "409_no_body_class_fail_closed_unknown",
+        "stray_4xx_is_terminal_not_freeze",
+    ])
+    def test_422_terminal_invalid_tool_args(self, status_code, body, expected_class):
+        """A non-5xx 4xx at the write poll is terminal on the first poll."""
+        fake_get = _FakeTransport(_poll_status_response(status_code, body))
         result = poll_write_approval(
             "req-1", "http://s1", "tc-1", get_fn=fake_get, sleep_fn=_no_sleep,
         ).result
         assert result["status"] == "error"
-        assert result["failure_class"] == "write_failed"
-        assert fake_get.call_count == 1
-
-    def test_409_no_body_class_fail_closed_unknown(self):
-        """409 with no typed body -> fail-closed UNKNOWN terminal, not counted."""
-        fake_get = _FakeTransport(_poll_status_response(409, {}))
-        result = poll_write_approval(
-            "req-1", "http://s1", "tc-1", get_fn=fake_get, sleep_fn=_no_sleep,
-        ).result
-        assert result["status"] == "error"
-        assert result["failure_class"] == "unknown"
+        if expected_class is None:
+            assert result["failure_class"] != "s1_unavailable"
+        else:
+            assert result["failure_class"] == expected_class
         assert fake_get.call_count == 1
 
     def test_delete_404_is_success_goal_reached(self):
@@ -379,16 +370,6 @@ class TestWritePollGovernanceVocabulary:
         # Looped the full window rather than failing fast on a server error.
         assert fake_get.call_count == WRITE_POLL_MAX // WRITE_POLL_INTERVAL
 
-    def test_stray_4xx_is_terminal_not_freeze(self):
-        """A stray 4xx (e.g. 400) is terminal, never the freeze."""
-        fake_get = _FakeTransport(_poll_status_response(400, {}))
-        result = poll_write_approval(
-            "req-1", "http://s1", "tc-1", get_fn=fake_get, sleep_fn=_no_sleep,
-        ).result
-        assert result["status"] == "error"
-        assert result["failure_class"] != "s1_unavailable"
-        assert fake_get.call_count == 1
-
 
 # ============================================================================
 # Read-session approval poll — direct terminal outcomes + REISSUE decision
@@ -399,11 +380,6 @@ class TestReadSessionPoll:
     """poll_read_session terminal outcomes. On approved it returns a REISSUE
     decision -- it never calls the executor (no recursion); the single bounded
     re-issue is owned by execute_tool_call (tested in test_worker_loop)."""
-
-    def test_constants(self):
-        assert READ_SESSION_POLL_INTERVAL == 5
-        assert READ_SESSION_POLL_MAX == 180
-        assert READ_SESSION_POLL_MAX_SERVER_ERRORS == 3
 
     def test_approved_returns_reissue_decision(self):
         """Matrix #1: approved -> REISSUE_ORIGINAL_CALL decision (no result, no

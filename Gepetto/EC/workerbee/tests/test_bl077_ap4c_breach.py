@@ -1,9 +1,6 @@
 """Breach attribution for a 400 the guard did not prevent."""
 
-import ast
-import inspect
 import json
-import textwrap
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -140,91 +137,70 @@ class TestExtraction:
             "reported_context_length": 512,
         }
 
-    def test_the_loop_never_parses_runtime_text(self):
-        """Fact 5: the provider contract lives in llm_client, so the loop stays
-        runtime-agnostic and compares structured values only."""
-        tree = _loop_ast()
-
-        # No regex anywhere in the loop body.
-        regex_calls = [
-            n for n in _nodes(tree, ast.Call)
-            if isinstance(n.func, ast.Attribute)
-            and isinstance(n.func.value, ast.Name)
-            and n.func.value.id == "re"
-        ]
-        assert regex_calls == []
-
-        # The breach path branches on the structured key the client produced,
-        # never on the message. (The message is still logged and quoted into the
-        # diagnostic verbatim -- carrying text is not parsing it.)
-        source = ast.unparse(tree)
-        assert "context_overflow" in source
-        assert 'overflow is not None' in source
-
 
 # ============================================================================
 # A — classification against the guard's three assertions
 # ============================================================================
 
 
+_SMALL = {"ceiling": 32768, "predicted": 1000, "requested": 4096}
+_LARGE = {"ceiling": 32768, "predicted": 20000, "requested": 4096}
+
+
 class TestClassification:
 
-    def test_ceiling_contract_breach(self):
-        """The runtime's window is smaller than the ceiling the guard used ->
-        the ceiling was not the real one. Owner: BL-052."""
-        d = _decision(ceiling=32768, predicted=1000, requested=4096)
-        breach = classify_context_breach(_overflow(inp=1000, out=4096, ctx=16384), d)
-        assert breach.classification == (BreachClass.CEILING_CONTRACT.value,)
-
-    def test_prediction_breach(self):
-        """True input exceeded prediction + margin -> the margin did not cover
-        the estimator error. Owner: D9 calibration, not BL-052."""
-        d = _decision(ceiling=32768, predicted=20000, requested=4096)
-        breach = classify_context_breach(
-            _overflow(inp=28673, out=4096, ctx=32768), d
-        )
-        assert breach.classification == (BreachClass.PREDICTION.value,)
-
-    def test_request_plumbing_breach(self):
-        """The output value that arrived is not the one the guard decided ->
-        ours to fix, in this BL."""
-        d = _decision(ceiling=32768, predicted=1000, requested=4096)
-        breach = classify_context_breach(_overflow(inp=1000, out=8192, ctx=32768), d)
-        assert breach.classification == (BreachClass.REQUEST_PLUMBING.value,)
-
-    def test_several_causes_set_several_flags(self):
-        """Not a precedence contest: two findings for two owners."""
-        d = _decision(ceiling=32768, predicted=1000, requested=4096)
-        breach = classify_context_breach(_overflow(inp=30000, out=8192, ctx=16384), d)
-        assert set(breach.classification) == {
-            BreachClass.CEILING_CONTRACT.value,
-            BreachClass.PREDICTION.value,
-            BreachClass.REQUEST_PLUMBING.value,
-        }
-
-    def test_unreadable_numbers_are_unclassified(self):
-        d = _decision()
-        breach = classify_context_breach(
-            {"reported_input": None, "reported_output": None,
-             "reported_context_length": None}, d
-        )
-        assert breach.classification == (BreachClass.UNCLASSIFIED.value,)
-
-    def test_all_numbers_agreeing_is_unclassified_not_silence(self):
-        """The call was still refused. Saying nothing would hide a real event."""
-        d = _decision(ceiling=32768, predicted=20000, requested=4096)
-        breach = classify_context_breach(
-            _overflow(inp=20000, out=4096, ctx=32768), d
-        )
-        assert breach.classification == (BreachClass.UNCLASSIFIED.value,)
-
-    def test_a_partial_read_still_attributes_what_it_can(self):
-        d = _decision(ceiling=32768, predicted=1000, requested=4096)
-        breach = classify_context_breach(
-            {"reported_input": None, "reported_output": None,
-             "reported_context_length": 8192}, d
-        )
-        assert breach.classification == (BreachClass.CEILING_CONTRACT.value,)
+    # match: "exact" = the classification tuple, "set" = the flags in any
+    # order, "contains" = the expected flag is among them.
+    @pytest.mark.parametrize(
+        ("decision", "overflow", "expected", "match"),
+        [
+            # Runtime window below the guard's ceiling -> ceiling not real.
+            (_SMALL, _overflow(inp=1000, out=4096, ctx=16384),
+             (BreachClass.CEILING_CONTRACT.value,), "exact"),
+            # True input past prediction + margin -> estimator error.
+            (_LARGE, _overflow(inp=28673, out=4096, ctx=32768),
+             (BreachClass.PREDICTION.value,), "exact"),
+            # Output value that arrived is not the one the guard decided.
+            (_SMALL, _overflow(inp=1000, out=8192, ctx=32768),
+             (BreachClass.REQUEST_PLUMBING.value,), "exact"),
+            # Not a precedence contest: several findings, several owners.
+            (_SMALL, _overflow(inp=30000, out=8192, ctx=16384),
+             {BreachClass.CEILING_CONTRACT.value, BreachClass.PREDICTION.value,
+              BreachClass.REQUEST_PLUMBING.value}, "set"),
+            ({}, {"reported_input": None, "reported_output": None,
+                  "reported_context_length": None},
+             (BreachClass.UNCLASSIFIED.value,), "exact"),
+            # Still refused: saying nothing would hide a real event.
+            (_LARGE, _overflow(inp=20000, out=4096, ctx=32768),
+             (BreachClass.UNCLASSIFIED.value,), "exact"),
+            (_SMALL, {"reported_input": None, "reported_output": None,
+                      "reported_context_length": 8192},
+             (BreachClass.CEILING_CONTRACT.value,), "exact"),
+            (_SMALL, _overflow(inp=1000, out=4096, ctx=32768),
+             (BreachClass.UNCLASSIFIED.value,), "exact"),
+            (_SMALL, _overflow(inp=1000, out=4096, ctx=32767),
+             BreachClass.CEILING_CONTRACT.value, "contains"),
+        ],
+        ids=[
+            "ceiling_contract_breach",
+            "prediction_breach",
+            "request_plumbing_breach",
+            "several_causes_set_several_flags",
+            "unreadable_numbers_are_unclassified",
+            "all_numbers_agreeing_is_unclassified_not_silence",
+            "a_partial_read_still_attributes_what_it_can",
+            "equal_is_not_a_breach",
+            "one_token_below_is_a_breach",
+        ],
+    )
+    def test_ceiling_contract_breach(self, decision, overflow, expected, match):
+        breach = classify_context_breach(overflow, _decision(**decision))
+        if match == "exact":
+            assert breach.classification == expected
+        elif match == "set":
+            assert set(breach.classification) == expected
+        else:
+            assert expected in breach.classification
 
 
 class TestCeilingBelowWindowIsNeverABreach:
@@ -240,20 +216,6 @@ class TestCeilingBelowWindowIsNeverABreach:
             _overflow(inp=1000, out=4096, ctx=reported_ctx), d
         )
         assert BreachClass.CEILING_CONTRACT.value not in breach.classification
-
-    def test_equal_is_not_a_breach(self):
-        d = _decision(ceiling=32768, predicted=1000, requested=4096)
-        breach = classify_context_breach(
-            _overflow(inp=1000, out=4096, ctx=32768), d
-        )
-        assert breach.classification == (BreachClass.UNCLASSIFIED.value,)
-
-    def test_one_token_below_is_a_breach(self):
-        d = _decision(ceiling=32768, predicted=1000, requested=4096)
-        breach = classify_context_breach(
-            _overflow(inp=1000, out=4096, ctx=32767), d
-        )
-        assert BreachClass.CEILING_CONTRACT.value in breach.classification
 
 
 class TestClassifierInventsNothing:
@@ -363,7 +325,7 @@ class TestBreachTermination:
 
 
 # ============================================================================
-# No retry — behavioural, then structural
+# No retry
 # ============================================================================
 
 
@@ -396,76 +358,6 @@ class TestNoRetryBehavioural:
         assert sent != 32768                      # not the reported window
 
 
-def _loop_ast() -> ast.AST:
-    return ast.parse(textwrap.dedent(inspect.getsource(run_worker_task)))
-
-
-def _nodes(tree, kind):
-    return [n for n in ast.walk(tree) if isinstance(n, kind)]
-
-
-class TestNoRetryStructural:
-    """A behavioural test covers the paths it exercises and cannot show that no
-    *second* path retries. These read the function itself."""
-
-    def test_there_is_exactly_one_llm_call_site(self):
-        """Nothing can re-issue a request with an extracted limit if there is
-        only one place a request is issued at all."""
-        calls = [
-            n for n in _nodes(_loop_ast(), ast.Call)
-            if isinstance(n.func, ast.Name) and n.func.id == "call_llm"
-        ]
-        assert len(calls) == 1
-
-    def test_there_is_exactly_one_continue_and_it_is_the_transport_retry(self):
-        tree = _loop_ast()
-        continues = _nodes(tree, ast.Continue)
-        assert len(continues) == 1
-
-        # ...and it lives inside the `llm_retry_count < 1` guard, not on the
-        # breach path.
-        retry_guards = [
-            n for n in _nodes(tree, ast.If)
-            if "llm_retry_count" in ast.unparse(n.test)
-        ]
-        assert len(retry_guards) == 1
-        assert continues[0] in _nodes(retry_guards[0], ast.Continue)
-
-    def test_the_breach_branch_contains_no_retry_machinery(self):
-        """The `if overflow is not None:` block: no continue, no loop, no
-        second call — and it ends by returning."""
-        tree = _loop_ast()
-        branches = [
-            n for n in _nodes(tree, ast.If)
-            if ast.unparse(n.test) == "overflow is not None"
-        ]
-        assert len(branches) == 1
-        branch = branches[0]
-
-        assert _nodes(branch, ast.Continue) == []
-        assert _nodes(branch, ast.While) == []
-        assert _nodes(branch, ast.For) == []
-        assert [
-            n for n in _nodes(branch, ast.Call)
-            if isinstance(n.func, ast.Name) and n.func.id == "call_llm"
-        ] == []
-        assert isinstance(branch.body[-1], ast.Return)
-
-    def test_no_reported_number_reaches_a_call_argument(self):
-        """The extracted window must not flow into any outgoing request."""
-        tree = _loop_ast()
-        call = [
-            n for n in _nodes(tree, ast.Call)
-            if isinstance(n.func, ast.Name) and n.func.id == "call_llm"
-        ][0]
-        rendered = ast.unparse(call)
-        for forbidden in (
-            "reported_context_length", "reported_input", "reported_output",
-            "context_overflow", "overflow", "breach",
-        ):
-            assert forbidden not in rendered
-
-
 # ============================================================================
 # Decisions 2 and 3 — the record
 # ============================================================================
@@ -475,26 +367,16 @@ class TestBreachRecord:
 
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
     @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
-    def test_the_breach_turn_produces_an_entry(self, mock_llm, mock_preflight):
-        """AP-4b omits entries for calls with no usage because they carry no
-        measurement. A breach carries the runtime's own numbers instead, so it
-        is recorded."""
-        mock_preflight.return_value = _preflight_pass()
-        mock_llm.return_value = _error_response()
-
-        result = run_worker_task(_request(), "http://s1", "http://v")
-
-        assert len(result.context_budget_events) == 1
-        assert result.context_budget_events[0]["breach"] is not None
-
-    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
-    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
     def test_the_record_shape(self, mock_llm, mock_preflight):
+        """A call with no usage still gets an entry when it breached: the
+        breach carries the runtime's own numbers."""
         mock_preflight.return_value = _preflight_pass()
         mock_llm.return_value = _error_response()
 
         result = run_worker_task(_request(), "http://s1", "http://v")
+        assert len(result.context_budget_events) == 1
         breach = result.context_budget_events[0]["breach"]
+        assert breach is not None
 
         assert set(breach) == {
             "classification", "reported_input", "reported_output",

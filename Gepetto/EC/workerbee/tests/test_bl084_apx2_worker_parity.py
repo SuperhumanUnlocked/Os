@@ -7,6 +7,8 @@ because the read projection never handed it one, and the refusal it then read
 told it to "rebuild the call against the file's current content", which names no
 argument. Both halves are asserted here, plus the tools-block text that tells it
 where the value comes from in the first place.
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
 """
 
 from __future__ import annotations
@@ -69,6 +71,7 @@ def _model_sees(body_text: str, tool: str, max_chars: int = 10_000) -> dict:
 # ============================================================================
 
 
+@pytest.mark.tier_b
 class TestWorkerReadCarriesFileSha256:
     """The value access_edit_range takes as base_sha256 has to reach the model.
 
@@ -245,6 +248,7 @@ def _s1_search_body(root, matches: int) -> str:
     return json.dumps({"status": "success", **result})
 
 
+@pytest.mark.tier_b
 class TestWorkerCarriesToolReduction:
     """Channel parity for the new fact: what MCP and HTTP hand over, the Worker
     receives intact -- as the head of its reduction chain, consumed rather

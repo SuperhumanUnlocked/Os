@@ -134,26 +134,25 @@ class TestFieldsReachTheLoop:
         assert profile.runtime_running is False
         assert profile.runtime_context_ceiling is None
 
+    @pytest.mark.parametrize("worker_context_limit,context_ui_max,expected", [
+        # A row stating 8192 must arrive as 8192 — never widened en route.
+        pytest.param(8192, 32768, 8192, id="resolved_ceiling_survives_the_chain"),
+        # The branch the old fallback could not express: no worker budget, a
+        # real bounds value, and no 32768 anywhere.
+        pytest.param(None, 16384, 16384, id="bounds_only_row_survives_the_chain"),
+    ])
     @patch("Gepetto.EC.workerbee.http_adapter.run_worker_task")
-    def test_resolved_ceiling_survives_the_chain(self, mock_run, client):
-        """A row stating 8192 must arrive as 8192 — never widened en route."""
-        instance = _instance(worker_context_limit=8192, context_ui_max=32768)
+    def test_resolved_ceiling_survives_the_chain(
+        self, mock_run, client, worker_context_limit, context_ui_max, expected
+    ):
+        instance = _instance(
+            worker_context_limit=worker_context_limit, context_ui_max=context_ui_max
+        )
         resp, mock_run = _post_real_bundle(client, instance, mock_run)
 
         assert resp.status_code == 200
         profile = mock_run.call_args.kwargs["request"].governance_bundle.profile
-        assert profile.context_limit == 8192
-
-    @patch("Gepetto.EC.workerbee.http_adapter.run_worker_task")
-    def test_bounds_only_row_survives_the_chain(self, mock_run, client):
-        """The branch the old fallback could not express: no worker budget, a
-        real bounds value, and no 32768 anywhere."""
-        instance = _instance(worker_context_limit=None, context_ui_max=16384)
-        resp, mock_run = _post_real_bundle(client, instance, mock_run)
-
-        assert resp.status_code == 200
-        profile = mock_run.call_args.kwargs["request"].governance_bundle.profile
-        assert profile.context_limit == 16384
+        assert profile.context_limit == expected
 
     @patch("Gepetto.EC.workerbee.http_adapter.run_worker_task")
     def test_a_declared_field_alone_would_not_have_passed_this(self, mock_run, client):

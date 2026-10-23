@@ -176,19 +176,17 @@ class TestRunEndpoint:
 
 class TestValidation:
 
-    def test_missing_task(self, client):
-        payload = _run_payload()
-        del payload["task"]
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {k: v for k, v in _run_payload().items() if k != "task"},
+            {"task": "test", "model_id": "test"},
+            {},
+        ],
+        ids=["missing_task", "missing_governance_bundle", "empty_body"],
+    )
+    def test_missing_task(self, client, payload):
         resp = client.post("/run", json=payload)
-        assert resp.status_code == 422
-
-    def test_missing_governance_bundle(self, client):
-        payload = {"task": "test", "model_id": "test"}
-        resp = client.post("/run", json=payload)
-        assert resp.status_code == 422
-
-    def test_empty_body(self, client):
-        resp = client.post("/run", json={})
         assert resp.status_code == 422
 
 

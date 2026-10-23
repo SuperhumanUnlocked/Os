@@ -100,9 +100,8 @@ class TestSubsetFiltering:
         names = [t["function"]["name"] for t in tools]
         assert sorted(names) == sorted(subset)
 
-    def test_subset_excludes_others(self):
-        subset = ["access_list"]
-        tools = format_openai_tools(tool_names=subset)
+        # A one-tool subset does not expose other tools.
+        tools = format_openai_tools(tool_names=["access_list"])
         names = [t["function"]["name"] for t in tools]
         assert "access_read_preview" not in names
         assert "access_search_content" not in names
@@ -132,19 +131,6 @@ class TestSubsetFiltering:
 class TestGovernanceFieldExclusion:
     """Verify governance fields (client_id etc.) never reach the LLM."""
 
-    GOVERNANCE_FIELDS = {"client_id", "session_id"}
-
-    def test_no_governance_fields_in_formatted_output(self):
-        """Governance fields must not appear as parameters in OpenAI format."""
-        tools = format_openai_tools()
-        for tool in tools:
-            props = tool["function"]["parameters"]["properties"]
-            for gov_field in self.GOVERNANCE_FIELDS:
-                assert gov_field not in props, (
-                    f"Governance field '{gov_field}' exposed in "
-                    f"{tool['function']['name']}"
-                )
-
     def test_canonical_tools_declare_governance_fields(self):
         """Every canonical tool must declare its governance_fields."""
         for name, defn in CANONICAL_TOOLS.items():
@@ -168,9 +154,17 @@ class TestGovernanceFieldExclusion:
 
 class TestHTTPEndpointLookup:
 
-    def test_known_tool_returns_endpoint(self):
-        endpoint, method = get_http_endpoint("access_list")
-        assert endpoint == "/access_list"
+    @pytest.mark.parametrize("name", [
+        "access_list", "access_edit", "access_delete", "access_read",
+    ], ids=[
+        "known_tool_returns_endpoint",
+        "TestAccessEditTool-endpoint",
+        "TestAccessDeleteTool-endpoint",
+        "TestAccessReadTool-endpoint",
+    ])
+    def test_known_tool_returns_endpoint(self, name):
+        endpoint, method = get_http_endpoint(name)
+        assert endpoint == f"/{name}"
         assert method == "POST"
 
     def test_unknown_tool_returns_none(self):
@@ -198,6 +192,7 @@ class TestEnhancedDescriptions:
         """All 16 canonical tools have non-empty descriptions."""
         assert len(CANONICAL_TOOLS) == 16
         for name, defn in CANONICAL_TOOLS.items():
+            assert isinstance(defn["description"], str), f"{name} description not a str"
             assert len(defn["description"]) > 20, f"{name} description too short"
 
     # The three tests below were INVERTED at BL-123 AP-4a. They previously
@@ -336,8 +331,17 @@ class TestWorkerProjectionByteIdentical:
         assert "exclude_patterns" not in emitted["access_tree"]
 
     def test_governance_fields_still_absent(self):
-        blob = json.dumps(format_openai_tools())
+        tools = format_openai_tools()
+        blob = json.dumps(tools)
         assert "client_id" not in blob and "session_id" not in blob
+        # Governance fields must not appear as parameters in OpenAI format.
+        for tool in tools:
+            props = tool["function"]["parameters"]["properties"]
+            for gov_field in ("client_id", "session_id"):
+                assert gov_field not in props, (
+                    f"Governance field '{gov_field}' exposed in "
+                    f"{tool['function']['name']}"
+                )
 
 
 class TestAllToolNames:
@@ -345,9 +349,6 @@ class TestAllToolNames:
 
     def test_matches_canonical_keys(self):
         assert ALL_TOOL_NAMES == sorted(CANONICAL_TOOLS.keys())
-
-    def test_is_sorted(self):
-        assert ALL_TOOL_NAMES == sorted(ALL_TOOL_NAMES)
 
 
 # ============================================================================
@@ -425,11 +426,6 @@ class TestWriteToolNames:
 
 class TestAccessEditTool:
 
-    def test_endpoint(self):
-        endpoint, method = get_http_endpoint("access_edit")
-        assert endpoint == "/access_edit"
-        assert method == "POST"
-
     def test_has_edits_array_param(self):
         """access_edit has an array parameter 'edits' with object items."""
         defn = CANONICAL_TOOLS["access_edit"]
@@ -455,10 +451,15 @@ class TestAccessEditTool:
         desc = CANONICAL_TOOLS["access_edit"]["description"]
         assert "dry_run" in desc.lower() or "preview" in desc.lower()
 
-    def test_openai_format_includes_edit(self):
+    @pytest.mark.parametrize("name", ["access_edit", "access_delete", "access_read"], ids=[
+        "openai_format_includes_edit",
+        "openai_format_includes_delete",
+        "openai_format_includes_read",
+    ])
+    def test_openai_format_includes_edit(self, name):
         tools = format_openai_tools()
         names = [t["function"]["name"] for t in tools]
-        assert "access_edit" in names
+        assert name in names
 
     def test_edits_items_in_openai_format(self):
         """OpenAI format preserves items schema for edits array."""
@@ -469,11 +470,6 @@ class TestAccessEditTool:
 
 class TestAccessDeleteTool:
 
-    def test_endpoint(self):
-        endpoint, method = get_http_endpoint("access_delete")
-        assert endpoint == "/access_delete"
-        assert method == "POST"
-
     def test_required_params(self):
         """path is required."""
         defn = CANONICAL_TOOLS["access_delete"]
@@ -483,11 +479,6 @@ class TestAccessDeleteTool:
         """access_delete has only the path parameter."""
         defn = CANONICAL_TOOLS["access_delete"]
         assert list(defn["parameters"].keys()) == ["path"]
-
-    def test_openai_format_includes_delete(self):
-        tools = format_openai_tools()
-        names = [t["function"]["name"] for t in tools]
-        assert "access_delete" in names
 
     def test_total_tool_count_is_16(self):
         """Whole-file read; access_stat; access_find; and at BL-084 AP-3 the
@@ -508,26 +499,11 @@ class TestAccessReadTool:
         """access_read is worker-selectable (in CANONICAL_TOOLS)."""
         assert "access_read" in CANONICAL_TOOLS
 
-    def test_has_non_empty_description(self):
-        """The worker_description was populated (was None)."""
-        defn = CANONICAL_TOOLS["access_read"]
-        assert isinstance(defn["description"], str) and len(defn["description"]) > 20
-
     def test_only_path_param_required(self):
         """access_read takes a single required path parameter."""
         defn = CANONICAL_TOOLS["access_read"]
         assert defn["required"] == ["path"]
         assert list(defn["parameters"].keys()) == ["path"]
-
-    def test_endpoint(self):
-        endpoint, method = get_http_endpoint("access_read")
-        assert endpoint == "/access_read"
-        assert method == "POST"
-
-    def test_openai_format_includes_read(self):
-        tools = format_openai_tools()
-        names = [t["function"]["name"] for t in tools]
-        assert "access_read" in names
 
 
 # ============================================================================

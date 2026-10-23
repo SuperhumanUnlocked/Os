@@ -78,31 +78,25 @@ def test_full_policy_enables():
     assert state._enabled is True
 
 
-def test_invalid_budget_kind_raises():
+@pytest.mark.parametrize("fc,section,key,value,match", [
+    (FailureClass.INVALID_PATH.value, "budget", "kind", "banana", "budget.kind"),
+    (FailureClass.INVALID_PATH.value, "budget", "n", 0, "budget.n"),
+    (FailureClass.S1_UNAVAILABLE.value, "retry", "kind", "teleport", "retry.kind"),
+    # section None: the class entry is deleted from the policy.
+    (FailureClass.FILE_NOT_FOUND.value, None, None, None, "incomplete"),
+], ids=[
+    "invalid_budget_kind_raises",
+    "nonpositive_n_raises",
+    "invalid_retry_kind_raises",
+    "incomplete_policy_raises",
+])
+def test_invalid_budget_kind_raises(fc, section, key, value, match):
     p = _full_policy()
-    p[FailureClass.INVALID_PATH.value]["budget"]["kind"] = "banana"
-    with pytest.raises(ValueError, match="budget.kind"):
-        LoopControlState.from_policy(p)
-
-
-def test_nonpositive_n_raises():
-    p = _full_policy()
-    p[FailureClass.INVALID_PATH.value]["budget"]["n"] = 0
-    with pytest.raises(ValueError, match="budget.n"):
-        LoopControlState.from_policy(p)
-
-
-def test_invalid_retry_kind_raises():
-    p = _full_policy()
-    p[FailureClass.S1_UNAVAILABLE.value]["retry"]["kind"] = "teleport"
-    with pytest.raises(ValueError, match="retry.kind"):
-        LoopControlState.from_policy(p)
-
-
-def test_incomplete_policy_raises():
-    p = _full_policy()
-    del p[FailureClass.FILE_NOT_FOUND.value]
-    with pytest.raises(ValueError, match="incomplete"):
+    if section is None:
+        del p[fc]
+    else:
+        p[fc][section][key] = value
+    with pytest.raises(ValueError, match=match):
         LoopControlState.from_policy(p)
 
 
@@ -130,12 +124,23 @@ def test_same_failure_class_not_reset_by_success():
     assert d.should_abort
 
 
-def test_same_call_signature_aborts_at_n():
+@pytest.mark.parametrize("fc,sig", [
+    (FailureClass.FILE_NOT_FOUND.value, "read(/missing)"),
+    (FailureClass.S1_UNAVAILABLE.value, "any"),
+    # A single 422 (invalid_tool_args) must NOT terminate the task -- the model
+    # can retry with corrected args. Identical wrong-arg repeats are capped at
+    # the same_call_signature budget (n=3), never the unknown n=1 sentinel.
+    (FailureClass.INVALID_TOOL_ARGS.value, "read_range(/f, start_line, end_line)"),
+], ids=[
+    "same_call_signature_aborts_at_n",
+    "transient_aborts_at_n",
+    "invalid_tool_args_recoverable_then_capped",
+])
+def test_same_call_signature_aborts_at_n(fc, sig):
     state = LoopControlState.from_policy(_full_policy())
-    sig = "read(/missing)"
-    assert not _fail(state, FailureClass.FILE_NOT_FOUND.value, signature=sig).should_abort
-    assert not _fail(state, FailureClass.FILE_NOT_FOUND.value, signature=sig).should_abort
-    d = _fail(state, FailureClass.FILE_NOT_FOUND.value, signature=sig)
+    assert not _fail(state, fc, signature=sig).should_abort   # 1st survives
+    assert not _fail(state, fc, signature=sig).should_abort   # 2nd survives
+    d = _fail(state, fc, signature=sig)                        # 3rd caps
     assert d.should_abort
     assert d.termination == Termination.TERMINAL_DENIAL_LOOP.value
 
@@ -153,60 +158,37 @@ def test_same_call_signature_partial_reset_on_success():
     assert _fail(state, FailureClass.FILE_NOT_FOUND.value, signature=sig).should_abort
 
 
-def test_transient_aborts_at_n():
-    state = LoopControlState.from_policy(_full_policy())
-    for _ in range(2):
-        assert not _fail(state, FailureClass.S1_UNAVAILABLE.value, signature="any").should_abort
-    d = _fail(state, FailureClass.S1_UNAVAILABLE.value, signature="any")
-    assert d.should_abort
-    assert d.termination == Termination.TERMINAL_DENIAL_LOOP.value
-
-
-def test_task_terminal_stops_immediately():
-    state = LoopControlState.from_policy(_full_policy())
-    d = state.record_tool_result(
-        failure_class=FailureClass.CLIENT_ROOT_UNVERIFIABLE.value,
-        terminal_scope=TerminalScope.TASK.value,
-        call_signature="read(/x)", is_success=False,
-    )
-    assert d.should_abort
-    assert d.termination == Termination.TASK_TERMINAL_DENIAL.value
-
-
-@pytest.mark.parametrize("fc", [
-    FailureClass.OPERATOR_REJECTED.value,
-    FailureClass.OWNERSHIP_VIOLATION.value,
-    # BL-165 AP-3: a grant refusal ends the task, exempt from the table.
-    FailureClass.CAPABILITY_NOT_GRANTED.value,
+@pytest.mark.parametrize("fc,scope,sig,check_fc", [
+    (FailureClass.CLIENT_ROOT_UNVERIFIABLE.value, TerminalScope.TASK.value, "read(/x)", False),
+    # Reject-family and ownership_violation are task-terminal: loop control
+    # short-circuits with no budget counting, even though these classes are
+    # deliberately absent from failure_class_actions.
+    (FailureClass.OPERATOR_REJECTED.value, TerminalScope.TASK.value, "write(/x)", True),
+    (FailureClass.OWNERSHIP_VIOLATION.value, TerminalScope.TASK.value, "write(/x)", True),
+    # A grant refusal ends the task, exempt from the table.
+    (FailureClass.CAPABILITY_NOT_GRANTED.value, TerminalScope.TASK.value, "write(/x)", True),
+    # scope None: _fail derives terminal_scope from the real projection, so this
+    # also pins canonical_terminal_scope(approval_timeout) == task -- NOT the
+    # `unknown` sentinel that mis-fired the n=1 same_failure_class budget.
+    (FailureClass.APPROVAL_TIMEOUT.value, None, "read(/x)", True),
+    # The shipped worker_policy.yaml stays complete without an entry, and the
+    # first refusal ends the task (retry none).
+    (FailureClass.CAPABILITY_NOT_GRANTED.value, None, "read(/x)", False),
+], ids=[
+    "task_terminal_stops_immediately",
+    "reject_family_stops_immediately-operator_rejected",
+    "reject_family_stops_immediately-ownership_violation",
+    "reject_family_stops_immediately-capability_not_granted",
+    "approval_timeout_is_task_terminal_not_unknown_loop",
+    "capability_not_granted_needs_no_policy_entry_and_stops_the_task",
 ])
-def test_reject_family_stops_immediately(fc):
-    """Reject-family and ownership_violation are task-terminal: loop control
-    short-circuits to TASK_TERMINAL_DENIAL with no budget counting, even though
-    these classes are deliberately absent from failure_class_actions."""
+def test_task_terminal_stops_immediately(fc, scope, sig, check_fc):
     state = LoopControlState.from_policy(_full_policy())
-    d = state.record_tool_result(
-        failure_class=fc,
-        terminal_scope=TerminalScope.TASK.value,
-        call_signature="write(/x)", is_success=False,
-    )
+    d = _fail(state, fc, signature=sig, scope=scope)
     assert d.should_abort
     assert d.termination == Termination.TASK_TERMINAL_DENIAL.value
-    assert d.failure_class == fc
-
-
-def test_approval_timeout_is_task_terminal_not_unknown_loop():
-    """An approval timeout stops the task via APPROVAL_TIMEOUT
-    (task-terminal, TASK_TERMINAL_DENIAL, no budget counting) -- NOT the `unknown`
-    sentinel that previously mis-fired the n=1 same_failure_class budget as a loop
-    abort. _fail derives terminal_scope from the real projection, so this also
-    pins canonical_terminal_scope(approval_timeout) == task. The class is
-    deliberately absent from failure_class_actions (task classes are exempt from
-    the completeness guard)."""
-    state = LoopControlState.from_policy(_full_policy())
-    d = _fail(state, FailureClass.APPROVAL_TIMEOUT.value, signature="read(/x)")
-    assert d.should_abort
-    assert d.termination == Termination.TASK_TERMINAL_DENIAL.value
-    assert d.failure_class == FailureClass.APPROVAL_TIMEOUT.value
+    if check_fc:
+        assert d.failure_class == fc
 
 
 def test_untyped_error_is_ignored():
@@ -241,21 +223,6 @@ def test_real_worker_policy_is_complete_and_valid():
 # invalid_tool_args (HTTP 422) -- recoverable, capped, never the n=1 sentinel
 
 
-def test_invalid_tool_args_recoverable_then_capped():
-    """A single 422 (invalid_tool_args) must NOT terminate the task --
-    the model can retry with corrected args. Identical wrong-arg repeats are
-    capped at the same_call_signature budget (n=3), never the unknown n=1
-    sentinel."""
-    state = LoopControlState.from_policy(_full_policy())
-    fc = FailureClass.INVALID_TOOL_ARGS.value
-    sig = "read_range(/f, start_line, end_line)"
-    assert not _fail(state, fc, signature=sig).should_abort   # 1st survives
-    assert not _fail(state, fc, signature=sig).should_abort   # 2nd survives
-    d = _fail(state, fc, signature=sig)                        # 3rd caps
-    assert d.should_abort
-    assert d.termination == Termination.TERMINAL_DENIAL_LOOP.value
-
-
 def test_invalid_tool_args_corrected_signature_not_capped():
     """A corrected call (different signature) does not inherit the wrong call's
     strikes -- self-correction is not penalized."""
@@ -264,12 +231,3 @@ def test_invalid_tool_args_corrected_signature_not_capped():
     _fail(state, fc, signature="read_range(/f, wrong)")
     _fail(state, fc, signature="read_range(/f, wrong)")
     assert not _fail(state, fc, signature="read_range(/f, fixed)").should_abort
-
-
-def test_capability_not_granted_needs_no_policy_entry_and_stops_the_task():
-    """Task-scoped (BL-165 AP-3): the shipped worker_policy.yaml stays complete
-    without an entry, and the first refusal ends the task (retry none)."""
-    state = LoopControlState.from_policy(_full_policy())
-    d = _fail(state, FailureClass.CAPABILITY_NOT_GRANTED.value, signature="read(/x)")
-    assert d.should_abort
-    assert d.termination == Termination.TASK_TERMINAL_DENIAL.value

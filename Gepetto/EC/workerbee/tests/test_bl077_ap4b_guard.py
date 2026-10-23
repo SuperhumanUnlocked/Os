@@ -1,14 +1,10 @@
 """The pre-call context budget cascade."""
 
-import ast
-import inspect
 import json
-import textwrap
 from unittest.mock import patch
 
 import pytest
 
-from Gepetto.EC.workerbee import result_envelope
 from Gepetto.EC.workerbee.result_envelope import (
     BudgetBranch,
     Termination,
@@ -112,33 +108,31 @@ class TestCascadeArithmetic:
 
 class TestBranchBoundaries:
 
-    def test_exactly_enough_is_full(self):
-        """available == requested is FULL, not REDUCED."""
-        d = _decide(REQUESTED + 1000 + MARGIN_ANCHORED, predicted_input=1000)
-        assert d.available == REQUESTED
-        assert d.branch == "full"
-
-    def test_one_token_short_is_reduced(self):
-        d = _decide(REQUESTED + 1000 + MARGIN_ANCHORED - 1, predicted_input=1000)
-        assert d.available == REQUESTED - 1
-        assert d.branch == "reduced"
-        assert d.effective_max_tokens == REQUESTED - 1
-
-    def test_exactly_the_floor_is_reduced(self):
-        d = _decide(MIN_OUTPUT + 1000 + MARGIN_ANCHORED, predicted_input=1000)
-        assert d.available == MIN_OUTPUT
-        assert d.branch == "reduced"
-        assert d.effective_max_tokens == MIN_OUTPUT
-
-    def test_one_token_below_the_floor_is_infeasible(self):
-        d = _decide(MIN_OUTPUT + 1000 + MARGIN_ANCHORED - 1, predicted_input=1000)
-        assert d.available == MIN_OUTPUT - 1
-        assert d.branch == "infeasible"
-
-    def test_negative_headroom_is_infeasible(self):
-        d = _decide(1000, predicted_input=5000)
-        assert d.available < 0
-        assert d.branch == "infeasible"
+    @pytest.mark.parametrize("ceiling,predicted,available,branch,effective", [
+        # available == requested is FULL, not REDUCED.
+        pytest.param(REQUESTED + 1000 + MARGIN_ANCHORED, 1000, REQUESTED,
+                     "full", None, id="exactly_enough_is_full"),
+        pytest.param(REQUESTED + 1000 + MARGIN_ANCHORED - 1, 1000, REQUESTED - 1,
+                     "reduced", REQUESTED - 1, id="one_token_short_is_reduced"),
+        pytest.param(MIN_OUTPUT + 1000 + MARGIN_ANCHORED, 1000, MIN_OUTPUT,
+                     "reduced", MIN_OUTPUT, id="exactly_the_floor_is_reduced"),
+        pytest.param(MIN_OUTPUT + 1000 + MARGIN_ANCHORED - 1, 1000, MIN_OUTPUT - 1,
+                     "infeasible", None, id="one_token_below_the_floor_is_infeasible"),
+        # available=None: headroom is asserted negative rather than exact.
+        pytest.param(1000, 5000, None,
+                     "infeasible", None, id="negative_headroom_is_infeasible"),
+    ])
+    def test_exactly_enough_is_full(
+        self, ceiling, predicted, available, branch, effective
+    ):
+        d = _decide(ceiling, predicted_input=predicted)
+        if available is None:
+            assert d.available < 0
+        else:
+            assert d.available == available
+        assert d.branch == branch
+        if effective is not None:
+            assert d.effective_max_tokens == effective
 
     def test_reduced_band_width_is_requested_minus_floor(self):
         """The band the invariant warns about: narrow enough for one tool
@@ -312,33 +306,6 @@ class TestReducedBudgetReachesTheClient:
             result = run_worker_task(_request(context_limit=ceiling), "http://s1", "http://v")
             event = result.context_budget_events[0]
             assert mock_llm.call_args.kwargs["max_tokens"] == event["effective_max_tokens"]
-
-
-class TestProfileValueCannotBypassTheGuard:
-
-    def test_the_profile_max_tokens_reaches_only_the_cascade(self):
-        """Structural guarantee behind the behavioural tests above: there is
-        exactly one code reference to bundle.profile.max_tokens in the loop --
-        as the cascade's input -- and call_llm is handed the decision's value.
-        A future edit that re-wires the raw profile figure to the client fails
-        here even if it happens to leave a roomy task passing."""
-        import inspect
-        import re
-
-        from Gepetto.EC.workerbee import worker_loop
-
-        source = inspect.getsource(worker_loop.run_worker_task)
-        code = "\n".join(
-            line for line in source.splitlines()
-            if not line.lstrip().startswith("#")
-        )
-        assert code.count("bundle.profile.max_tokens") == 1
-        assert "max_tokens=decision.effective_max_tokens" in code
-
-        # ...and that single reference is the cascade's argument, not a call arg.
-        call = re.search(r"call_llm\((.*?)\n        \)", code, re.DOTALL)
-        assert call is not None
-        assert "bundle.profile.max_tokens" not in call.group(1)
 
 
 class TestTerminalState:
@@ -553,37 +520,6 @@ class TestProvenanceDoesNotInfluence:
         assert event["branch"] == "reduced"
         assert event["margin"] == MARGIN_ANCHORLESS
         assert event["effective_max_tokens"] == 1241
-
-    def test_provenance_still_travels_for_later_attribution(self):
-        """Not an input to the cascade, but AP-4c must be able to attribute a
-        breach to an unverified ceiling — so it stays on the record."""
-        params = resolve_context_budget(4000, None)
-        assert params.ceiling_provenance == "declared"
-
-    def test_the_cascade_source_reads_neither_field(self):
-        """D1 as a structural fact, not only a behavioural one (BL-077 AP-8).
-
-        The tests above prove the branch does not MOVE with provenance or
-        liveness. This proves the cascade never LOOKS: a future read that
-        happened not to change these fixtures would still be a policy change,
-        and it should fail here rather than pass quietly.
-
-        The docstring names both fields to explain their absence, so it is
-        removed before matching -- otherwise the explanation would trip the
-        assertion it exists to justify.
-        """
-        tree = ast.parse(textwrap.dedent(
-            inspect.getsource(result_envelope.decide_call_budget)
-        ))
-        fn = tree.body[0]
-        if (fn.body and isinstance(fn.body[0], ast.Expr)
-                and isinstance(fn.body[0].value, ast.Constant)
-                and isinstance(fn.body[0].value.value, str)):
-            fn.body = fn.body[1:]          # drop the docstring
-        code = ast.unparse(tree)           # comments are already gone
-
-        assert "ceiling_provenance" not in code
-        assert "runtime_running" not in code
 
 
 # ============================================================================

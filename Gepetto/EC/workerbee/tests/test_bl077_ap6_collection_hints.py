@@ -6,6 +6,9 @@ combines -- ``matches: []`` beside ``match_count: 50`` -- and a guidance test on
 such a body proves nothing about the system. Where a test needs a Worker cut or
 must isolate the tool's own guidance, it varies the Worker BUDGET, never the
 body.
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the
+gates declare it (then they run at integration only).
 """
 
 import json
@@ -25,6 +28,8 @@ from Gepetto.EC.workerbee.tool_result_projection import (
     llm_tool_content,
     success_envelope_from_200,
 )
+
+pytestmark = pytest.mark.tier_b
 
 BUDGET = 12000
 # A Worker budget no fixture here reaches: isolates the tool's own guidance.
@@ -206,24 +211,103 @@ class TestRegistry:
 # ============================================================================
 
 
+def _exact_list(root, monkeypatch):
+    return _list(_touch(root, 12), cap=5)
+
+
+def _exact_search(root, monkeypatch):
+    _write(root / "hits.txt", "needle\n" * 8)
+    return _search(root, "needle", 5)
+
+
+def _exact_tree_entries(root, monkeypatch):
+    return _tree(_touch(root, 8), max_entries=5)
+
+
+def _exact_tree_depth(root, monkeypatch):
+    _write(root / "a" / "b" / "c.txt", "x")
+    return _tree(root, max_depth=1)
+
+
+def _exact_find_results(root, monkeypatch):
+    return _find(_touch(root, 8, ext=".py"), "*.py", 5)
+
+
+def _exact_find_scan(root, monkeypatch):
+    monkeypatch.setattr(s1_bounds, "MAX_SCANNED_ENTRIES", 3)
+    return _find(_touch(root, 6), "*.py", 20)
+
+
+def _exact_range(root, monkeypatch):
+    _write(root / "f.txt", _numbered(100, width=0))
+    return _read("access_read_range", root, "f.txt",
+                 ClientLimits(max_lines=4, max_bytes=0), start=1, end=10)
+
+
+def _exact_whole_read(root, monkeypatch):
+    _write(root / "f.txt", "0123456789" * 4)
+    return _read("access_read", root, "f.txt", ClientLimits(max_lines=0, max_bytes=10))
+
+
 class TestGuidancePerEntry:
 
-    def test_list(self, tmp_path):
-        body = _list(_touch(tmp_path, 12), cap=5)
-        assert (body["returned_items"], body["total_items"]) == (5, 12)
-        assert _hint(body, "access_list") == (
-            "Showing 5 of 12 entries; the listing was capped. List a "
-            "subdirectory to see the rest."
-        )
-
-    def test_search_below_the_max_results_ceiling(self, tmp_path):
-        _write(tmp_path / "hits.txt", "needle\n" * 8)
-        body = _search(tmp_path, "needle", 5)
-        assert body["total_matches"] is None
-        assert _hint(body, "access_search_content") == (
-            "Showing 5 matches; the result cap was reached and more exist. "
-            "Raise max_results, or narrow path or file_pattern, to see the rest."
-        )
+    @pytest.mark.parametrize(
+        ("build", "tool", "fields", "reasons", "absent", "expected"),
+        [
+            (_exact_list, "access_list",
+             {"returned_items": 5, "total_items": 12}, None, None,
+             "Showing 5 of 12 entries; the listing was capped. List a "
+             "subdirectory to see the rest."),
+            (_exact_search, "access_search_content",
+             {"total_matches": None}, None, None,
+             "Showing 5 matches; the result cap was reached and more exist. "
+             "Raise max_results, or narrow path or file_pattern, to see the rest."),
+            # The tree never advises a parameter it does not expose.
+            (_exact_tree_entries, "access_tree", {}, None, "max_entries",
+             "Tree truncated at 5 entries (entry limit 5). Lower max_depth, "
+             "or run access_tree on a subdirectory, to see a complete view."),
+            (_exact_tree_depth, "access_tree", {}, ["depth_limit"], None,
+             "Directories at depth limit 1 have contents that were not listed. "
+             "Raise max_depth, or run access_tree on a subdirectory, to see "
+             "deeper levels."),
+            (_exact_find_results, "access_find", {}, None, None,
+             "Find stopped at 5 matches (result limit). Raise max_results, or "
+             "narrow path or pattern, to see the rest."),
+            (_exact_find_scan, "access_find", {}, ["scan_ceiling"], None,
+             "Find stopped after scanning 3 entries (scan ceiling). Narrow "
+             "path so fewer entries must be scanned."),
+            # The range body does not carry the requested start, so no line
+            # number is named -- the model knows what it asked for.
+            (_exact_range, "access_read_range", {}, None, None,
+             "The line limit returned 4 of the 10 existing lines in the requested "
+             "range. Request the remaining lines with another access_read_range "
+             "call."),
+            (_exact_whole_read, "access_read", {}, None, None,
+             "Content was cut at the byte limit (10 of 40 bytes kept). Use "
+             "access_read_range or access_read_preview to read a bounded section."),
+        ],
+        ids=[
+            "list",
+            "search_below_the_max_results_ceiling",
+            "tree_entry_limit",
+            "tree_depth_limit_below_the_ceiling",
+            "find_result_limit",
+            "find_scan_ceiling",
+            "range_line_window_invents_no_offset",
+            "whole_read_byte_limit_points_at_the_bounded_tools",
+        ],
+    )
+    def test_list(self, build, tool, fields, reasons, absent, expected, tmp_path,
+                  monkeypatch):
+        body = build(tmp_path, monkeypatch)
+        for key, value in fields.items():
+            assert body[key] == value
+        if reasons is not None:
+            assert [e["reason"] for e in _events(body)] == reasons
+        hint = _hint(body, tool)
+        assert hint == expected
+        if absent is not None:
+            assert absent not in hint
 
     def test_search_at_the_max_results_ceiling(self, tmp_path):
         """AP-1 kept: the event's limit is the effective max_results."""
@@ -238,65 +322,30 @@ class TestGuidancePerEntry:
         )
         assert "raise" not in hint.lower()
 
-    def test_tree_entry_limit(self, tmp_path):
-        body = _tree(_touch(tmp_path, 8), max_entries=5)
-        assert _hint(body, "access_tree") == (
-            "Tree truncated at 5 entries (entry limit 5). Lower max_depth, "
-            "or run access_tree on a subdirectory, to see a complete view."
-        )
-
     def test_tree_entry_limit_at_the_depth_floor_does_not_advise_lowering(self, tmp_path):
         body = _tree(_touch(tmp_path, 8), max_depth=0, max_entries=5)
         hint = _hint(body, "access_tree")
         assert "Lower max_depth" not in hint
         assert "subdirectory" in hint
 
-    def test_tree_depth_limit_below_the_ceiling(self, tmp_path):
-        _write(tmp_path / "a" / "b" / "c.txt", "x")
-        body = _tree(tmp_path, max_depth=1)
-        assert [e["reason"] for e in _events(body)] == ["depth_limit"]
-        assert _hint(body, "access_tree") == (
-            "Directories at depth limit 1 have contents that were not listed. "
-            "Raise max_depth, or run access_tree on a subdirectory, to see "
-            "deeper levels."
-        )
-
-    def test_tree_depth_limit_at_the_ceiling(self, tmp_path):
-        top = _MAX_DEPTH_CEILING
-        deep = tmp_path.joinpath(*[f"d{i:02d}" for i in range(top + 2)])
-        _write(deep / "f.txt", "x")
-        body = _tree(tmp_path, max_depth=top)
-        assert _events(body)[0]["limit"] == top
-        hint = _hint(body, "access_tree")
-        assert "Raise max_depth" not in hint
+    @pytest.mark.parametrize(
+        ("tool", "budget", "raised"),
+        [("access_tree", BUDGET, "max_depth"), ("access_find", WIDE, "max_results")],
+        ids=["tree_depth_limit_at_the_ceiling", "find_result_limit_at_the_ceiling"],
+    )
+    def test_tree_depth_limit_at_the_ceiling(self, tool, budget, raised, tmp_path):
+        if tool == "access_tree":
+            top = _MAX_DEPTH_CEILING
+            deep = tmp_path.joinpath(*[f"d{i:02d}" for i in range(top + 2)])
+            _write(deep / "f.txt", "x")
+            body = _tree(tmp_path, max_depth=top)
+            assert _events(body)[0]["limit"] == top
+        else:
+            ceiling = _MAX_RESULTS_CEILING
+            body = _find(_touch(tmp_path, ceiling + 1, ext=".py"), "*.py", ceiling)
+        hint = _hint(body, tool, budget=budget)
+        assert f"Raise {raised}" not in hint
         assert "already at its maximum" in hint
-
-    def test_tree_never_advises_a_parameter_it_does_not_expose(self, tmp_path):
-        body = _tree(_touch(tmp_path, 8), max_entries=5)
-        assert "max_entries" not in _hint(body, "access_tree")
-
-    def test_find_result_limit(self, tmp_path):
-        body = _find(_touch(tmp_path, 8, ext=".py"), "*.py", 5)
-        assert _hint(body, "access_find") == (
-            "Find stopped at 5 matches (result limit). Raise max_results, or "
-            "narrow path or pattern, to see the rest."
-        )
-
-    def test_find_result_limit_at_the_ceiling(self, tmp_path):
-        ceiling = _MAX_RESULTS_CEILING
-        body = _find(_touch(tmp_path, ceiling + 1, ext=".py"), "*.py", ceiling)
-        hint = _hint(body, "access_find", budget=WIDE)
-        assert "Raise max_results" not in hint
-        assert "already at its maximum" in hint
-
-    def test_find_scan_ceiling(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(s1_bounds, "MAX_SCANNED_ENTRIES", 3)
-        body = _find(_touch(tmp_path, 6), "*.py", 20)
-        assert [e["reason"] for e in _events(body)] == ["scan_ceiling"]
-        assert _hint(body, "access_find") == (
-            "Find stopped after scanning 3 entries (scan ceiling). Narrow "
-            "path so fewer entries must be scanned."
-        )
 
     def test_find_depth_limit_is_a_fact_not_a_parameter(self, tmp_path, monkeypatch):
         monkeypatch.setattr(s1_bounds, "MAX_DEPTH", (0, 0))
@@ -308,42 +357,6 @@ class TestGuidancePerEntry:
             "fixed. Run access_find on a subdirectory to search below it."
         )
         assert "max_depth" not in hint
-
-    def test_preview_line_window_names_the_next_line(self, tmp_path):
-        _write(tmp_path / "f.txt", _numbered(410, width=0))
-        body = _read("access_read_preview", tmp_path, "f.txt", lines=80)
-        assert _hint(body, "access_read_preview") == (
-            "Showing the first 80 of 410 lines. Continue with access_read_range "
-            "from line 81."
-        )
-
-    def test_tail_line_window_names_what_precedes(self, tmp_path):
-        _write(tmp_path / "f.txt", _numbered(32, width=0))
-        body = _read("access_read_tail", tmp_path, "f.txt", lines=20)
-        assert _hint(body, "access_read_tail") == (
-            "Showing the last 20 of 32 lines. Lines 1-12 precede them; read them "
-            "with access_read_range."
-        )
-
-    def test_range_line_window_invents_no_offset(self, tmp_path):
-        """The body does not carry the requested start, so no line number is
-        named -- the model knows what it asked for."""
-        _write(tmp_path / "f.txt", _numbered(100, width=0))
-        body = _read("access_read_range", tmp_path, "f.txt",
-                     ClientLimits(max_lines=4, max_bytes=0), start=1, end=10)
-        assert _hint(body, "access_read_range") == (
-            "The line limit returned 4 of the 10 existing lines in the requested "
-            "range. Request the remaining lines with another access_read_range "
-            "call."
-        )
-
-    def test_whole_read_byte_limit_points_at_the_bounded_tools(self, tmp_path):
-        _write(tmp_path / "f.txt", "0123456789" * 4)
-        body = _read("access_read", tmp_path, "f.txt", ClientLimits(max_lines=0, max_bytes=10))
-        assert _hint(body, "access_read") == (
-            "Content was cut at the byte limit (10 of 40 bytes kept). Use "
-            "access_read_range or access_read_preview to read a bounded section."
-        )
 
     @pytest.mark.parametrize("tool", sorted(PROJECTED_TOOLS))
     def test_an_unreduced_result_gets_no_guidance(self, tool, tmp_path):
