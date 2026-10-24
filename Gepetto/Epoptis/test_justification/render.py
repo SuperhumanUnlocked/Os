@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from . import history
+
 UNKNOWN = "UNKNOWN"
 
 
@@ -123,6 +125,8 @@ def render_markdown(report: dict) -> str:
         f"{archive.get('timing_unknown') or ''}",
         "",
     ]
+    if "history" in report:
+        out += history.render(report["history"])
     rows = {r["module"]: r for r in report["rows"]}
     out += ["## Wo zuerst hinschauen", "",
             "Die Module mit dem höchsten Hinweis (0 bis 3). Ein Hinweis zeigt nur, wo ein Mensch zuerst "

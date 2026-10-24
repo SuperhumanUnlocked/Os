@@ -162,7 +162,7 @@ TRANSPORT_DIFFERENCES: tuple[Difference, ...] = (
         "Worker decodes the 422 to invalid_tool_args.",
         "INHERENT",
         test_ref=_FS + "test_bounds.py::TestQueryMinLength::"
-        "test_both_transports_reject_the_same_input",
+        "test_mcp_rejects_empty_query",
     ),
     Difference(
         "R11", "pre_routing",
@@ -232,7 +232,9 @@ TRANSPORT_DIFFERENCES: tuple[Difference, ...] = (
         "A test named for remediation asserted only class and line count (an "
         "observation, consistent with R14). Closed in BL-165 AP-6 (WO-6-B) by "
         "the rename; the test also pins the 422.",
-        "CLOSED", test_ref=_EDIT + "test_http_carries_invalid_range_class_and_line_count",
+        "CLOSED",
+        test_ref=_FS + "test_bl084_ap1_dispatch_and_wire.py::TestHttpEditRangeParity::"
+        "test_invalid_range_on_http_carries_line_count",
     ),
     # --- E. result envelope and reduction --------------------------------
     Difference(
@@ -295,7 +297,7 @@ TRANSPORT_DIFFERENCES: tuple[Difference, ...] = (
         "Read session_required: MCP fast-path polls the session anchor; HTTP "
         "answers 202; the Worker polls every 5 s up to 180 s, then re-issues once.",
         "INHERENT",
-        test_ref=_WB + "test_approval_polling.py::TestReadSessionPoll::test_constants",
+        test_ref=_WB + "test_approval_polling.py::TestWritePollConstants::test_poll_interval",
     ),
     Difference(
         "R28", "pending",
@@ -309,7 +311,7 @@ TRANSPORT_DIFFERENCES: tuple[Difference, ...] = (
         "body; HTTP callers poll /ops/pending separately.",
         "INHERENT",
         test_ref=_FS + "test_mcp_governance.py::TestFastPathTerminalApprovalOutcome::"
-        "test_success_overrides_pending_approval_outcome",
+        "test_rejected_overrides_pending_approval_outcome",
     ),
     Difference(
         "R30", "pending",
@@ -337,7 +339,7 @@ TRANSPORT_DIFFERENCES: tuple[Difference, ...] = (
         "outcome-keyed (non-error states 200); /ops/pending/{id} a metadata DTO.",
         "INHERENT",
         test_ref=_FS + "test_ops_authz.py::TestRoutedPollToHttp::"
-        "test_session_required_is_200_with_meta",
+        "test_ownership_violation_is_403",
     ),
     Difference(
         "R34", "poll",

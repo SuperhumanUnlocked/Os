@@ -17,7 +17,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import archives, lines, observe, suspicion
+from . import archives, history, lines, observe, suspicion
 from .render import render_markdown
 
 SCHEMA = "gepetto-test-justification-v2"
@@ -376,7 +376,8 @@ def _archive_block(archive: archives.Archive | None) -> dict:
         "plan_gates": dict(Counter(p.gate for p in plans)),
         "timing_run": None if archive.timing is None else {
             "run_id": archive.timing.run_id, "created": archive.timing.created,
-            "target_tip": archive.timing.source_head, "span_seconds": archive.timing.span_seconds},
+            "target_tip": archive.timing.source_head, "span_seconds": archive.timing.span_seconds,
+            "timed_batches": len(archive.timing.batches), "planned_batches": archive.timing.planned_batches},
         "timing_unknown": archive.timing_unknown,
     }
 
@@ -518,7 +519,14 @@ def main(argv: list[str] | None = None) -> int:
     if not report["source"]["worktree_unchanged"]:
         print("INVARIANT: the product worktree changed during observation; no report written", file=sys.stderr)
         return EXIT_INVARIANT
+    # Written only after the unchanged-worktree check: the snapshot is the one
+    # file this run adds to the product tree, and it must describe what was observed.
+    snapshot = history.compact(report, history.devinfra_revision(args.product_root.resolve()))
+    snapshot_dir = args.reports_dir / history.SNAPSHOT_DIR
+    name = history.filename(snapshot)
+    report["history"] = history.compare(*history.load(snapshot_dir), name, snapshot)
     markdown = render_markdown(report)
+    _write_atomic(snapshot_dir / name, history.dumps(snapshot))
     _write_atomic(args.reports_dir / "latest.json", json.dumps(report, indent=1, ensure_ascii=False) + "\n")
     _write_atomic(args.reports_dir / "latest.md", markdown)
     if args.print_md:

@@ -66,6 +66,8 @@ class Timing:
     span_seconds: float
     batches: list[dict]
     module_seconds: dict[str, float]
+    # An aborted run times fewer batches than it planned; its span is not a T3's.
+    planned_batches: int = 0
 
 
 @dataclass
@@ -101,7 +103,7 @@ def _plan(record: dict, raw) -> Plan | None:
                 record.get("state_hashes", {}).get("target_tip"), selectors, deselected, whole)
 
 
-def _timing(record: dict, payload: Path) -> tuple[Timing | None, str | None]:
+def _timing(record: dict, payload: Path, planned: int) -> tuple[Timing | None, str | None]:
     sidecars = sorted(payload.glob("*.timing.json")) if payload.is_dir() else []
     if not sidecars:
         return None, f"no timing sidecar under {payload}"
@@ -127,7 +129,7 @@ def _timing(record: dict, payload: Path) -> tuple[Timing | None, str | None]:
         batches.append({"provider": data.get("provider"), "wall_seconds": round(wall, 3), "workers": data.get("workers")})
     return Timing(record["run_id"], record["timestamps"]["created"], record.get("state_hashes", {}).get("target_tip"),
                   round(max(ends) - min(starts), 3), batches,
-                  {k: round(v, 3) for k, v in modules.items()}), None
+                  {k: round(v, 3) for k, v in modules.items()}, planned), None
 
 
 def read_archive(path: Path) -> Archive:
@@ -158,13 +160,14 @@ def read_archive(path: Path) -> Archive:
         except (KeyError, TypeError):
             archive.unreadable_plans.append(f"{record['run_id']}: no plan reference")
             continue
-        plan = _plan(record, _load(plan_path))
+        raw = _load(plan_path)
+        plan = _plan(record, raw)
         if plan is None:
             archive.unreadable_plans.append(f"{record['run_id']}: plan absent or unrecognised at {plan_path}")
             continue
         archive.plans.append(plan)
         if archive.timing is None and archive.timing_unknown is None:
-            archive.timing, archive.timing_unknown = _timing(record, payload)
+            archive.timing, archive.timing_unknown = _timing(record, payload, len(raw["batches"]))
     if archive.timing is None and archive.timing_unknown is None:
         archive.timing_unknown = "no integrate record with a readable plan"
     return archive

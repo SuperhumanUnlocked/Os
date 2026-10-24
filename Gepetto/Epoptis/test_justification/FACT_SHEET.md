@@ -1,8 +1,8 @@
 # Test Justification Report - Fact Sheet
 
 **Component:** Gepetto.Epoptis.test_justification
-**Fact Sheet Version:** v0.2.0 (pilot, part 2)
-**Last Updated:** 2026-10-22
+**Fact Sheet Version:** v0.3.0 (pilot, part 3: history)
+**Last Updated:** 2026-10-24
 **Maintainer:** Mirko Kubin
 **Status:** Pilot
 
@@ -26,7 +26,7 @@ cd <lane root>
 |---|---|---|
 | `--product-root` | derived from module location | Observed worktree |
 | `--product-python` | `<root>\.venv\Scripts\python.exe` | Root-world interpreter for collection; the assessment world uses `<root>\Gepetto\E3\assessment\.venv` |
-| `--reports-dir` | `Gepetto/Epoptis/dependency_reporting/reports/test_justification/` (gitignored with the Dependency Report's `reports/`) | Output directory. Refused inside a release root, and inside the product worktree unless git-ignored |
+| `--reports-dir` | `Gepetto/Epoptis/dependency_reporting/reports/test_justification/` (`latest.*` gitignored with the Dependency Report's `reports/`; `snapshots/` versioned) | Output directory. Refused inside a release root, and inside the product worktree unless `latest.json` there is git-ignored |
 | `--run-archive` | `<git common dir>\gepetto-run-archive` | Run records to read cost and frequency from |
 | `--no-archive` | off | Cost and frequency become UNKNOWN |
 | `--no-collect` | off | No pytest child; cases become UNKNOWN; rows come from `test_*.py` in test trees |
@@ -46,16 +46,17 @@ cd <lane root>
 
 ## Output
 
-Both files are replaced atomically per run (temp file in the same directory, then rename).
+Each file is written atomically (temp file in the same directory, then rename).
 
 | File | Role |
 |---|---|
-| `latest.json` | Complete record, schema `gepetto-test-justification-v2` |
-| `latest.md` | Lossy view; carries absolute `generated_at` |
+| `latest.json` | Complete record, schema `gepetto-test-justification-v2`; replaced per run, not versioned |
+| `latest.md` | Lossy view; carries absolute `generated_at`; replaced per run, not versioned |
+| `snapshots/<YYYYMMDD-HHMM>-<product-sha12>-<devinfra-rev12>.json` | One new file per run, **versioned**; schema `gepetto-test-justification-snapshot-v1` (`history.py`) |
 
 Top-level blocks: `source` (root, HEAD, branch, dirty entries before/after, `worktree_unchanged`), `provenance` (tag legend), `inputs` (tracked file count, import map path, per-world collection argv/exit/seconds/nodes), `rows` (one per tracked test module), `look_first` (the top 20 by Hinweis), `worlds` and `owners` (summaries), `system`, `coverage` (UNKNOWN counts per column, unclassifiable files, collection and archive state), optional `cohort`, `run.duration_seconds`.
 
-`latest.md` sections: System, **Wo zuerst hinschauen** (top 20 with the reasons in plain words), Hinweis und Reichweite je Welt, Welten, Owner-Ordner, Module, Unerreichte Produktionsdateien, UNKNOWN, Cohort.
+`latest.md` sections: System, **Veränderung seit dem letzten Schnappschuss**, **Wo zuerst hinschauen** (top 20 with the reasons in plain words), Hinweis und Reichweite je Welt, Welten, Owner-Ordner, Module, Unerreichte Produktionsdateien, UNKNOWN, Cohort.
 
 Every fact is `{"provenance": TAG, "value": ...}`. `value: null` always carries `unknown: <reason>`; the one exception is `disposition`, which is empty by design until a human records one.
 
@@ -65,6 +66,21 @@ Every fact is `{"provenance": TAG, "value": ...}`. `value: null` always carries 
 | DERIVED | Computed from other facts |
 | DECLARED | Read from a committed declaration: `Gepetto/E3/quality/catalog_consumers.json` |
 | DISPOSITION | Human ruling; empty in this part |
+
+## History (part 3)
+
+A report keeps its own before/after, so the change is read off the tool rather than off a hand-kept table.
+
+- **Snapshot.** Each run writes one compact file next to `latest.json`:
+  - `identity`: product HEAD, the activated DevInfra revision (`git config gepetto.devinfraRevision`, `none` when unset) and whether the worktree was clean;
+  - per world (`Gepetto/<X>`), per pytest world (`root`, `assessment`: cases only) and for the system: modules, cases, test functions, test lines `.py` (code/comment/blank/files), the Hinweis distribution, runtime where known. A value that is not known is `null`, with its reason under `unknown`.
+  - Test functions are the suspicion scan's `of_functions` summed per world; node tests have none, and a module the scan could not read makes the count `null`.
+  - System runtime is the newest archived T3 span with its `runtime_run`, which may be a run on an older tree. A run that timed fewer batches than its plan has (aborted, partial) gives `null` with that reason, because its span is not a T3's; `coverage.archive.timing_run` carries `timed_batches` and `planned_batches`.
+- **Provenance.** `OBSERVED` when a report run wrote it; `DECLARED` when it was seeded from a committed baseline document (`seeded_from` names it). The comparison says which.
+- **Previous** = the newest snapshot (by file name, which starts with the UTC time) whose identity differs from this run's. A re-run at the same identity measures nothing new, so it is skipped. If there is none, the section says so.
+- **`latest.md` section "Veränderung seit dem letzten Schnappschuss"**: per scope, before → after (Δ) for cases, test functions, test lines `.py`, modules with Hinweis 1 or 2, and runtime. `latest.json` carries the same as `history`.
+- **Seed.** `20261021-2045-bd1c5cc4ed96-4940b937b52a.json` is the BL-163 baseline (product `bd1c5cc4`, DevInfra `4940b937`), DECLARED from Baseline block B and the WO-2-C report: system and pytest-world totals only; functions and Hinweis did not exist then and are `null`.
+- **Written last.** The snapshot is written only after the unchanged-worktree check passed, so it always describes what was observed.
 
 ---
 
@@ -231,7 +247,7 @@ A plan containing a `full_pytest` batch selects the whole root world, minus any 
 
 ## Invariants
 
-- No file under the product worktree is written, except the reports directory when it is git-ignored.
+- No file under the product worktree is written, except the reports directory when its `latest.json` is git-ignored; there, `snapshots/` is the one versioned output (one new file per run).
 - No gate, plan or development-tooling code is executed or imported.
 - A missing observation is UNKNOWN with a reason, never zero.
 - Reports contain no verdict, recommendation or disposition.

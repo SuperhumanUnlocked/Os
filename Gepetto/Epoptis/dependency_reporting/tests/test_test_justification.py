@@ -12,6 +12,7 @@ from pathlib import Path
 
 from Gepetto.Epoptis.test_justification import (
     archives,
+    history,
     lines,
     observe,
     report,
@@ -208,6 +209,87 @@ def test_real_tree_run_completes_and_leaves_the_worktree_unchanged(tmp_path):
     assert data["system"]["test_lines_py"]["value"]["files"] > 0 and data["rows"]
     assert (out / "latest.md").read_text(encoding="utf-8") == render_markdown(data)
     assert len(data["look_first"]) <= report.LOOK_FIRST
+    snapshots, unreadable = history.load(out / history.SNAPSHOT_DIR)
+    assert list(snapshots) == [data["history"]["snapshot"]] and unreadable == []
+    taken = snapshots[data["history"]["snapshot"]]
+    assert taken["provenance"] == history.OBSERVED and taken["identity"]["product_head"] == data["source"]["head"]
+    assert taken["system"]["test_lines"]["lines"] == data["system"]["test_lines_py"]["value"]["lines"]
+    assert data["history"]["previous"] is None
+
+
+def test_the_seeded_baseline_snapshot_is_declared_and_well_formed():
+    snapshots, unreadable = history.load(ROOT / report.DEFAULT_REPORTS_DIR.relative_to(ROOT) / history.SNAPSHOT_DIR)
+    seed = snapshots["20261021-2045-bd1c5cc4ed96-4940b937b52a.json"]
+    assert unreadable == []
+    assert seed["provenance"] == history.DECLARED
+    assert history.filename(seed) == "20261021-2045-bd1c5cc4ed96-4940b937b52a.json"
+    lines_ = seed["system"]["test_lines"]
+    assert lines_["code"] + lines_["comment"] + lines_["blank"] == lines_["lines"]
+    assert sum(w["cases"] for w in seed["pytest_worlds"].values()) == seed["system"]["cases"]
+
+
+# --- history: snapshots and the change since the last one -----------------------
+
+def _report(tmp_path: Path, *, head: str = "a" * 40, at: str = "2026-10-24T10:05:00+00:00") -> dict:
+    body = _build(tmp_path)
+    return {"generated_at": at, "source": {"head": head, "dirty_entries_before": 0},
+            "inputs": {"collection": {"root": {"nodes": 5, "unknown": None}}}, **body}
+
+
+class TestHistory:
+    def test_a_snapshot_carries_identity_and_per_scope_totals(self, tmp_path):
+        snap = history.compact(_report(tmp_path), "b" * 40)
+        assert history.filename(snap) == f"20261024-1005-{'a' * 12}-{'b' * 12}.json"
+        assert snap["identity"] == {"product_head": "a" * 40, "devinfra_revision": "b" * 40, "worktree_clean": True}
+        assert snap["system"]["cases"] == 5 and snap["pytest_worlds"] == {"root": {"cases": 5}}
+        # test_core 2 + test_reads 1 + test_map 1 + test_hook 1; the node test has no Python functions.
+        assert snap["system"]["functions"] == 5 and snap["worlds"]["A"]["functions"] == 4
+        assert snap["worlds"]["B"]["functions"] is None and "no Python test module" in snap["worlds"]["B"]["unknown"]["functions"]
+        assert snap["system"]["runtime_seconds"] == 15.0 and snap["system"]["runtime_run"] == "run:fixture"
+        assert json.loads(history.dumps(snap)) == snap
+
+    def test_a_run_that_stopped_early_gives_no_runtime(self, tmp_path):
+        archive = _write_archive(tmp_path)
+        (tmp_path / "payload" / "receipt-batch-2.timing.json").unlink()
+        timing = archives.read_archive(archive).timing
+        assert (len(timing.batches), timing.planned_batches) == (1, 2)
+        (tmp_path / "build").mkdir()
+        partial = _report(tmp_path / "build")
+        partial["coverage"]["archive"]["timing_run"]["timed_batches"] = 1
+        snap = history.compact(partial, None)
+        assert snap["system"]["runtime_seconds"] is None
+        assert snap["system"]["unknown"]["runtime_seconds"] == "run run:fixture timed 1 of 2 planned batches"
+
+    def test_the_previous_one_is_the_newest_at_another_identity(self, tmp_path):
+        current = history.compact(_report(tmp_path, head="c" * 40), "r" * 40)
+        older = dict(current, identity=dict(current["identity"], product_head="a" * 40))
+        same = dict(current, taken_at="2026-10-24T09:00:00+00:00")
+        snapshots = {"20261020-0000-old.json": older, "20261023-0000-same.json": same}
+        assert history.previous(snapshots, current) == "20261020-0000-old.json"
+        # A dirty run at the same HEAD is another identity than the clean one.
+        dirty = dict(current, identity=dict(current["identity"], worktree_clean=False))
+        assert history.previous({"20261023-0000-same.json": same}, dirty) == "20261023-0000-same.json"
+
+    def test_the_comparison_states_before_after_and_delta(self, tmp_path):
+        current = history.compact(_report(tmp_path, head="c" * 40), "r" * 40)
+        seed = json.loads(history.dumps(current))
+        seed.update(provenance=history.DECLARED, identity=dict(current["identity"], product_head="a" * 40), worlds={})
+        seed["system"] = dict(seed["system"], cases=7, functions=None, runtime_seconds=20.0)
+        block = history.compare({"20261021-seed.json": seed, "20261024-now.json": current}, [], "20261024-now.json", current)
+        assert block["previous"] == "20261021-seed.json" and block["previous_provenance"] == history.DECLARED
+        system = next(r["metrics"] for r in block["rows"] if r["scope"] == "System")
+        assert system["cases"] == {"before": 7, "after": 5, "delta": -2}
+        assert system["runtime_seconds"] == {"before": 20.0, "after": 15.0, "delta": -5.0}
+        assert system["functions"] == {"before": None, "after": 5, "delta": None}
+        text = "\n".join(history.render(block))
+        assert "## Veränderung seit dem letzten Schnappschuss" in text and "gesetzt aus der Baseline" in text
+        assert "| System | 7 → 5 (-2) | UNKNOWN → 5 |" in text
+
+    def test_without_an_earlier_snapshot_the_section_says_so(self, tmp_path):
+        current = history.compact(_report(tmp_path), None)
+        block = history.compare({}, ["broken.json"], history.filename(current), current)
+        assert block["previous"] is None and history.filename(current).endswith("-none.json")
+        assert history.render(block)[2].startswith("Kein Vergleich: no earlier snapshot with a different identity.")
 
 
 # --- Reichweite, Verdacht, Hinweis ---------------------------------------------
