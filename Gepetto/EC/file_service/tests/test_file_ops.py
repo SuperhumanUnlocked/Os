@@ -508,6 +508,41 @@ class TestFind:
         finally:
             shutil.rmtree(outside, ignore_errors=True)
 
+    @pytest.mark.parametrize("walk", ["find", "directory_tree", "search_content"])
+    def test_a_junction_out_of_the_root_is_never_walked(self, walk):
+        """An NTFS junction needs no privilege to create and is not a symlink to
+        Python, so the symlink rule above alone would let every walk through
+        it. No walk may return a name or a line from beyond the client root;
+        a direct read through the junction stays refused by the resolver."""
+        if os.name != "nt":
+            pytest.skip("NTFS junctions exist only on Windows")
+        outside = Path(tempfile.mkdtemp())
+        link = self.workspace / "escape"
+        try:
+            (outside / "secret.py").write_text("OUTSIDE-LINE x\n")
+            rc = os.system('cmd /c mklink /J "%s" "%s" >nul 2>&1' % (link, outside))
+            assert rc == 0 and link.is_junction(), "the host must create the junction"
+
+            root = _rp(self.workspace, ".")
+            if walk == "find":
+                result = self.file_ops.find(root, pattern="*", type_filter="any",
+                                            max_results=100)
+            elif walk == "directory_tree":
+                result = self.file_ops.directory_tree(root, max_depth=5)
+            else:
+                result = self.file_ops.search_content(root, query="x")
+
+            body = str(result)
+            assert "a.py" in body  # the walk itself ran over the root
+            assert "secret" not in body
+            assert "OUTSIDE-LINE" not in body
+            refused = _resolve_path(self.workspace, "escape/secret.py")
+            assert getattr(refused, "code", None) == "outside_client_root"
+        finally:
+            if link.is_junction():
+                os.rmdir(link)
+            shutil.rmtree(outside, ignore_errors=True)
+
 
 @pytest.mark.tier_b
 class TestBreadthFirstStarvation:
