@@ -66,6 +66,38 @@ class Difference:
         if self.status != "DEBT" and self.owner is not None:
             raise ValueError(f"{self.id}: only a DEBT row has an owner")
 
+    @property
+    def proof_id(self) -> str:
+        """The row's stable product proof id; derived, so it cannot drift from ``id``."""
+        return f"EC.contracts.{self.id}"
+
+    @property
+    def proposed_roles(self) -> tuple[str, ...]:
+        return PROPOSED_ROLES[self.id]
+
+
+# Product proposals only (Amendment v0.3); DevInfra decides which role a gate
+# requires. WIRING where two channels must agree, NON_VACUITY where a row
+# guards against an empty tool inventory, ORACLE for a single-channel pin.
+_WIRING = ("R1", "R2", "R3", "R5", "R14", "R15", "R20", "R22", "R23", "R24", "R30", "R31", "R32", "R34")
+PROPOSED_ROLES: dict[str, tuple[str, ...]] = {
+    f"R{n}": ("WIRING",) if f"R{n}" in _WIRING else ("NON_VACUITY",) if n == 8 else ("ORACLE",)
+    for n in range(1, 35)
+}
+
+# The register's own proof: a register whose refs dangle proves nothing.
+REGISTER_COMPLETENESS: dict[str, object] = {
+    "proof_id": "EC.contracts.transport_register.complete",
+    "property": "Every register test_ref resolves to a test node and every CLOSED row names the AP that closed it.",
+    "owner": "EC.Contracts",
+    "world": "root",
+    "evidence_associations": (
+        "Gepetto/EC/contracts/tests/test_transport_register.py::test_every_test_ref_resolves_to_a_test_node",
+        "Gepetto/EC/contracts/tests/test_transport_register.py::test_every_closed_row_names_the_ap_that_closed_it",
+    ),
+    "proposed_roles": ("NON_VACUITY",),
+}
+
 
 _PINS = "Gepetto/EC/contracts/tests/test_transport_pins.py::"
 _FS = "Gepetto/EC/file_service/tests/"

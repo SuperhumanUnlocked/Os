@@ -566,8 +566,8 @@ cannot reach a client.
 They are `Literal`s rather than the imported enums **on purpose**: importing
 `EC.profiles.contracts` here would make a Router config module a foreign
 consumer of the `Gepetto/EC/profiles/` capability root, which is a
-cross-capability production edge needing a reviewed disposition in
-`<gepetto.devinfraRoot>/tests/quality/test_consumer_containment.py`. `test_client_deploy.py::`
+cross-capability production edge needing a reviewed disposition in DevInfra's
+consumer-containment check (a gate property, so it has no product proof id). `test_client_deploy.py::`
 `TestTheDeployStatusVocabularyIsClosed` welds each `Literal` to its enum — a
 member added, removed or renamed fails there — and imports the enums from the
 test side, which the containment graph does not count.

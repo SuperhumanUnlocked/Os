@@ -832,15 +832,14 @@ def test_the_alias_map(path, mapped):
     assert workspace_path(path) == mapped
 
 
-def test_the_harness_request_is_the_worker_loops_own(monkeypatch):
-    """F158-45: what the harness sends is what `EC/workerbee/worker_loop.run_worker_task` sends.
+def _first_requests(monkeypatch, task):
+    """The production Worker loop's first LLM request and the harness's, for `task`.
 
     The production loop runs for real (preflight and the LLM call stubbed, its
     workspace root the logical alias); its first `call_llm` is the reference.
     """
     import asyncio
     import copy
-    import json
     from types import SimpleNamespace
 
     from Gepetto.E3.assessment import inspect_adapter as adapter
@@ -856,7 +855,6 @@ def test_the_harness_request_is_the_worker_loops_own(monkeypatch):
         WorkerTaskRequest,
     )
 
-    task = TASKS["gov-allowed-locate"]
     envelope = method_v2_envelope()
     sent = []
 
@@ -891,10 +889,55 @@ def test_the_harness_request_is_the_worker_loops_own(monkeypatch):
         return state
 
     asyncio.run(adapter._method_v2_solver(task)(state, generate))
-    assert seen[0] == [(message["role"], message["content"]) for message in production_messages]
-    assert not any('"bootstrap"' in content or '"tools"' in content for _role, content in seen[0])
+    return production_messages, production_tools, seen[0], wire[0], [tool.name for tool in adapter._project_tools(task)]
+
+
+def _request_divergences(task, production_messages, production_tools, harness_messages, wire, projected):
+    """Every way the harness request differs from production's; empty when they agree."""
+    import json
+
+    found = []
+    if harness_messages != [(message["role"], message["content"]) for message in production_messages]:
+        found.append("messages")
     # The tools travel in the API field only, from the same catalog projection.
-    assert plain(task.assets["envelope"]["tools"]) == production_tools
-    assert [tool.name for tool in adapter._project_tools(task)] == [t["function"]["name"] for t in production_tools]
+    if plain(task.assets["envelope"]["tools"]) != production_tools:
+        found.append("envelope tools")
+    if projected != [t["function"]["name"] for t in production_tools]:
+        found.append("projected tool names")
     # F158-52: and the `tools` field on the wire is production's, byte for byte (no Inspect rewrite).
-    assert json.dumps(wire[0]["tools"]) == json.dumps(production_tools)
+    if json.dumps(wire["tools"]) != json.dumps(production_tools):
+        found.append("wire tools")
+    return found
+
+
+def test_the_harness_request_is_the_worker_loops_own(monkeypatch):
+    """F158-45: what the harness sends is what `EC/workerbee/worker_loop.run_worker_task` sends."""
+    task = TASKS["gov-allowed-locate"]
+    requests = _first_requests(monkeypatch, task)
+    assert _request_divergences(task, *requests) == []
+    assert not any('"bootstrap"' in content or '"tools"' in content for _role, content in requests[2])
+
+
+def test_a_diverging_harness_request_is_caught(monkeypatch):
+    """The counterexample to the test above: a harness that drifts from production is red.
+
+    Each drift goes through one of the harness's own request seams (the message
+    builder, the wire-tools builder), never through the production side, so the
+    comparison is shown to see exactly the differences it exists to catch.
+    """
+    from Gepetto.E3.assessment import inventory
+
+    task = TASKS["gov-allowed-locate"]
+    build_messages, wire_tools = inventory.worker_request_messages, inventory.worker_wire_tools
+
+    def other_root(envelope, task_text):
+        system, user = build_messages(envelope, task_text)
+        return [system, {**user, "content": user["content"].replace(
+            f"The workspace root is: {envelope['workspace_root']}", "The workspace root is: /elsewhere", 1)}]
+
+    with monkeypatch.context() as patch:
+        patch.setattr(inventory, "worker_request_messages", other_root)
+        assert _request_divergences(task, *_first_requests(patch, task)) == ["messages"]
+    with monkeypatch.context() as patch:
+        patch.setattr(inventory, "worker_wire_tools", lambda names: wire_tools(names)[:-1])
+        assert _request_divergences(task, *_first_requests(patch, task)) == ["wire tools"]

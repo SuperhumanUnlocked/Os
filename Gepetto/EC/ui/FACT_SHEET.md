@@ -724,9 +724,10 @@ Gepetto/EC/ui/
 ## Verification
 
 The four `js/panels/*.test.js` files (`completion-contract-view`,
-`reconcile-pending`, `runtime-launch-contract`, `ui-behavior`) are the members
-of the `ec_ui.*` evidence Families (`<gepetto.devinfraRoot>/gepetto_devinfra/quality/catalog.py`,
-`<gepetto.devinfraRoot>/tests/quality/test_ui_catalog.py`), run with `node --test <file>`.
+`reconcile-pending`, `runtime-launch-contract`, `ui-behavior`) are the evidence of
+the product proof ids `EC.ui.completion`, `EC.ui.pending`, `EC.ui.runtime` and
+`EC.ui.behavior` (which roles a gate requires of them is DevInfra's decision), run
+with `node --test <file>`.
 
 `tests/test_ui_external_consumer_ledger.py` is the third member every `ec_ui.*`
 Family carries (with `EC/router/tests/test_runtime_launch_contract.py` on

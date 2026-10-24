@@ -340,7 +340,8 @@ write still commits; converge later with `reconcile --all`.
 `ec_profiles.desired_release_convergence`, owner `EC.Profiles`, prefix trigger
 `Gepetto/EC/profiles/**`, module-root ORACLE `pytest:Gepetto/EC/profiles`; the
 owner boundary is **`complete=True`**, with the two-directional partition
-measured in `<gepetto.devinfraRoot>/tests/quality/test_capability_catalog.py`.
+measured by DevInfra's owner-completeness check (a gate property, so it has no
+product proof id).
 
 WIRING members (outside the prefix, as a WIRING member must be), declared in
 `<gepetto.devinfraRoot>/gepetto_devinfra/quality/catalog_capabilities.py`:

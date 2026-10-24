@@ -21,9 +21,12 @@ def test_every_maintained_live_assertion_has_one_disposition():
     rows = visibility.LIVE_PROPERTIES
     assert len(rows) == len({r["node"] for r in rows})
     assert measured == {r["node"] for r in rows}
+    assert len(rows) == len({r["proof_id"] for r in rows})
     for row in rows:
         assert row["disposition"] in {"COVERED", "UNIQUE_MATERIAL", "DIAGNOSTIC_ONLY", "NOT_MATERIAL"}
-        assert row["property"] and row["reason"] and row["owner"] and row["family"]
+        assert row["property"] and row["reason"] and row["owner"]
+        # A product proof id, never a DevInfra Family name (Amendment v0.3).
+        assert row["proof_id"].startswith("Epoptis.live.") and "family" not in row
         if row["disposition"] == "COVERED":
             assert row["normal_evidence"]
 
