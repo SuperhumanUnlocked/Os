@@ -15,6 +15,8 @@ from Gepetto.EC.file_service.dtos.ui import (
     WorkspaceRootChangePreviewDTO,
 )
 
+pytestmark = pytest.mark.tier_b
+
 
 def _examples(dto_cls) -> list[dict]:
     schema_extra = dto_cls.model_config.get("json_schema_extra", {})

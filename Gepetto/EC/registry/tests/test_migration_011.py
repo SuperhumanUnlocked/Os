@@ -14,6 +14,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.tier_b
+
 _REGISTRY = Path(__file__).resolve().parent.parent
 
 

@@ -103,6 +103,7 @@ def _seed_two_instances(store):
 
 class TestListShow:
 
+    @pytest.mark.tier_b
     def test_list_shows_client_id(self, store, capsys):
         assert "Instances: 0" in _format_list(store)
         _seed_two_instances(store)
@@ -115,6 +116,7 @@ class TestListShow:
                       "internal_2", "worker", "chat"):
             assert token in out
 
+    @pytest.mark.tier_b
     def test_show_known_profile(self, store, capsys):
         _seed_two_instances(store)
         out = _format_show(store, "vllm-qwen32b-fp4")
@@ -134,6 +136,7 @@ class TestListShow:
         out = _format_show(store, "nonexistent")
         assert "not found" in out
 
+    @pytest.mark.tier_b
     def test_show_renders_all_sections(self, store):
         """show output must include the 10 declared sections."""
         _seed_two_instances(store)
@@ -149,6 +152,7 @@ class TestListShow:
         assert "-- Warmup --" in out
         assert "-- Provenance --" in out
 
+    @pytest.mark.tier_b
     def test_show_renders_every_provisionable_column(self, store):
         """A column a release can refuse over must be readable in `show`.
 

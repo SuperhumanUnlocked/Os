@@ -274,6 +274,7 @@ def test_exact_flags_an_unlisted_file(tmp_path):
     assert errors == ["unlisted file: scripts/stowaway.sh"]
 
 
+@pytest.mark.tier_b
 def test_exact_names_every_offender(tmp_path):
     root = _make_bundle(tmp_path)
     (root / "profiles" / "a.txt").write_bytes(b"a")

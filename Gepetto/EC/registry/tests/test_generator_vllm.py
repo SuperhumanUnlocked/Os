@@ -536,6 +536,7 @@ class TestRuntimeFlagArgvRoundtrip:
 # F157-07: "no docker CLI" is one run fact, "image not pulled" an image fact
 # =====================================================================
 
+@pytest.mark.tier_b
 class TestDockerCliAvailability:
 
     def _two_spec_release(self, tmp_path) -> Path:

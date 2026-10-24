@@ -113,6 +113,7 @@ def app_with_session_request(tmp_path):
 # GET /ops/sessions/list
 # ============================================
 
+@pytest.mark.tier_b
 class TestOpsSessionsList:
 
     def test_list_happy_returns_success_status_and_sessions(self, app_with_session_request):
@@ -186,6 +187,7 @@ class TestOpsSessionsRevoke:
 # GET /ops/sessions/requests
 # ============================================
 
+@pytest.mark.tier_b
 class TestOpsSessionsRequestsList:
 
     def test_requests_list_returns_count_and_items(self, app_with_session_request):

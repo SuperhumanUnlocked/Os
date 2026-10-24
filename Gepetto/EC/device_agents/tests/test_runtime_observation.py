@@ -67,6 +67,7 @@ def _runner(returncode=0, stdout="", stderr=""):
 
 # === probe construction: liveness and identity from ONE observation ===
 
+@pytest.mark.tier_b
 def test_probe_asks_for_running_id_and_artifact_in_one_call():
     """Liveness and both identities must come from the same inspect, or they can
     describe two different incarnations."""
@@ -206,6 +207,7 @@ def test_running_without_artifact_identity_is_indeterminate():
 
 # === artifact identity evidence ===
 
+@pytest.mark.tier_b
 def test_artifact_identity_is_recorded_in_the_evidence():
     obs = observe_container("w", runner=_runner(0, _line()))
     assert obs.physical_evidence.facts["observed_artifact_id"] == ART_A
@@ -226,6 +228,7 @@ def test_readiness_is_never_derived_from_presence():
 
 # === evidence ===
 
+@pytest.mark.tier_b
 def test_indeterminate_always_carries_a_diagnostic():
     """An uncertain observation that cannot say why is not actionable."""
     cases = [
@@ -239,6 +242,7 @@ def test_indeterminate_always_carries_a_diagnostic():
         assert obs.physical_evidence.diagnostic
 
 
+@pytest.mark.tier_b
 def test_evidence_carries_the_raw_physical_facts():
     obs = observe_container(
         "vllm-qwen", runner=_runner(0, _line(instance=ID_A), stderr="")
@@ -265,6 +269,7 @@ def test_alive_with_blank_identity_is_demoted():
     assert obs.presence is PresenceState.INDETERMINATE
 
 
+@pytest.mark.tier_b
 def test_demotion_preserves_an_existing_diagnostic():
     obs = new_observation(
         "w", PresenceState.ALIVE, instance_id=None, diagnostic="probe was flaky"
@@ -298,6 +303,7 @@ def test_alive_with_blank_artifact_identity_is_demoted():
     assert obs.artifact_id is None
 
 
+@pytest.mark.tier_b
 def test_both_identities_missing_are_named_in_one_reason():
     """The diagnostic says what is actually wrong, not just the first failure."""
     obs = new_observation("w", PresenceState.ALIVE)
@@ -443,6 +449,7 @@ def test_the_agent_starts_the_host_read_once_at_startup(monkeypatch):
 
 # === device neutrality (M6) ===
 
+@pytest.mark.tier_b
 def test_dto_field_names_carry_no_runtime_technology_vocabulary():
     """The DTO must survive a device backend that is not Docker."""
     banned = ("docker", "container", "spark", "systemd", "image", "ollama")
@@ -456,6 +463,7 @@ def test_dto_field_names_carry_no_runtime_technology_vocabulary():
         assert not any(word in name.lower() for word in banned), name
 
 
+@pytest.mark.tier_b
 def test_presence_and_readiness_values_are_technology_neutral():
     assert {s.value for s in PresenceState} == {"ALIVE", "ABSENT", "INDETERMINATE"}
     assert {s.value for s in ReadinessState} == {"READY", "NOT_READY", "INDETERMINATE"}

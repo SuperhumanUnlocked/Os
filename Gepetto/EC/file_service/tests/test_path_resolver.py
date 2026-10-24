@@ -36,6 +36,7 @@ def test_relative_inside_root_resolves(client_root):
     assert result.client_root == client_root.resolve()
 
 
+@pytest.mark.tier_b
 def test_relative_output_uses_forward_slashes(client_root):
     nested = client_root / "a" / "b"
     nested.mkdir(parents=True)
@@ -198,6 +199,7 @@ def test_resolution_error_is_frozen():
 
 # Observability events (NEEDS-EPOPTIS-CONTRACT)
 
+@pytest.mark.tier_b
 def test_escape_emits_boundary_event(client_root, caplog):
     with caplog.at_level(logging.WARNING):
         resolve(client_root, "../../etc/passwd")

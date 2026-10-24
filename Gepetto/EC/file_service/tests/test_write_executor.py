@@ -451,6 +451,7 @@ def test_reason_code_path_validation(
     assert result["reason_code"] == reason_code
 
 
+@pytest.mark.tier_b
 def test_reason_code_operation_failed_on_file_ops_error(write_executor, mock_file_ops, temp_dir):
     """A generic file_ops error -> reason_code=operation_failed."""
     mock_file_ops.write_file.side_effect = RuntimeError("disk full")
@@ -552,6 +553,7 @@ def test_expected_sha256_drift_never_echoes_the_current_sha(
     assert set(result["details"]) == {"path"}
 
 
+@pytest.mark.tier_b
 def test_expected_sha256_reason_code_is_the_declared_contract_token():
     assert STALE_BASE_REASON == _fileops.STALE_BASE.name
     assert _fileops.STALE_BASE.data_fields == ()
@@ -602,6 +604,7 @@ def test_expected_sha256_is_not_the_calculate_file_hash_spelling(
 # ============================================================================
 
 
+@pytest.mark.tier_b
 def test_stale_base_and_target_gone_carry_the_same_keys(write_executor, temp_dir):
     """Both branches of the expected_sha256 drift guard are refusals of the same
     kind and must hand back the same key set.

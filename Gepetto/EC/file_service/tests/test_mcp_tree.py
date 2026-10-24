@@ -1,11 +1,14 @@
 from unittest.mock import patch
 
+import pytest
+
 from .conftest import create_session
 
 
 class TestMCPTree:
     """Recursive tree: structure, sizes, depth/exclude/truncation knobs, governance."""
 
+    @pytest.mark.tier_b
     def test_tree_basic(self, mcp_adapter, temp_workspace):
         create_session(mcp_adapter)
 
@@ -20,6 +23,7 @@ class TestMCPTree:
         assert 'test.txt' in names
         assert 'subdir' in names
 
+    @pytest.mark.tier_b
     def test_tree_file_has_size(self, mcp_adapter, temp_workspace):
         create_session(mcp_adapter)
 
@@ -31,6 +35,7 @@ class TestMCPTree:
             assert 'size' in f
             assert isinstance(f['size'], int)
 
+    @pytest.mark.tier_b
     def test_tree_directory_has_children(self, mcp_adapter, temp_workspace):
         sub = temp_workspace['workspace'] / "subdir" / "nested.txt"
         sub.write_text("nested content")
@@ -44,6 +49,7 @@ class TestMCPTree:
         assert len(subdir) == 1
         assert 'children' in subdir[0]
 
+    @pytest.mark.tier_b
     def test_tree_max_depth_zero(self, mcp_adapter, temp_workspace):
         """max_depth=0 returns only root level; dirs carry no children."""
         create_session(mcp_adapter)
@@ -55,6 +61,7 @@ class TestMCPTree:
         for d in dirs:
             assert 'children' not in d
 
+    @pytest.mark.tier_b
     def test_tree_exclude_patterns(self, mcp_adapter, temp_workspace):
         """__pycache__ is in the default exclude list and should not appear."""
         (temp_workspace['workspace'] / "__pycache__").mkdir()
@@ -67,6 +74,7 @@ class TestMCPTree:
         names = [n['name'] for n in result['tree']]
         assert '__pycache__' not in names
 
+    @pytest.mark.tier_b
     def test_tree_skips_venv_by_default(self, mcp_adapter, temp_workspace):
         """BL-128 AP-7: `.venv` joined the default exclusions on the MCP channel."""
         (temp_workspace['workspace'] / ".venv").mkdir()
@@ -79,6 +87,7 @@ class TestMCPTree:
         names = [n['name'] for n in result['tree']]
         assert '.venv' not in names
 
+    @pytest.mark.tier_b
     def test_tree_custom_exclude_overrides_default(self, mcp_adapter, temp_workspace):
         """Custom exclude_patterns replaces defaults, not appends."""
         (temp_workspace['workspace'] / "__pycache__").mkdir()
@@ -97,6 +106,7 @@ class TestMCPTree:
         assert result['status'] == 'session_required'
 
 
+@pytest.mark.tier_b
 class TestTreeReductionOverMcp:
     """BL-128 AP-2 seam parity: the D9 depth event reaches the MCP body."""
 

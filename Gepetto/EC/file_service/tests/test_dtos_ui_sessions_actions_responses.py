@@ -61,6 +61,7 @@ def _active_session_payload() -> dict:
     }
 
 
+@pytest.mark.tier_b
 class TestSessionRequestDTO:
     """Item DTO mirroring SessionRequest.to_dict()."""
 
@@ -85,6 +86,7 @@ class TestSessionRequestDTO:
         assert dto.status == "approved"
 
 
+@pytest.mark.tier_b
 class TestSessionsListResponse:
     """GET /ops/sessions/list response wrapper. status='success', no count field."""
 
@@ -126,6 +128,7 @@ class TestSessionsListResponse:
             build()
 
 
+@pytest.mark.tier_b
 class TestSessionRevokeResponse:
     """POST /ops/sessions/revoke response wrapper. status='ok', revoked: single bool (not list of IDs)."""
 
@@ -160,6 +163,7 @@ class TestSessionRevokeResponse:
             dto_cls(**kwargs)
 
 
+@pytest.mark.tier_b
 class TestSessionRequestsListResponse:
     """GET /ops/sessions/requests response wrapper. status='success', count + requests (SessionRequestDTO items)."""
 
@@ -185,6 +189,7 @@ class TestSessionRequestsListResponse:
 class TestSessionRequestApproveResponse:
     """POST /ops/sessions/requests/approve response wrapper. approved=Literal[True]; nested ActiveSessionDTO (or None). Denial path returns 404, not this DTO."""
 
+    @pytest.mark.tier_b
     def test_construction_with_session(self):
         session = ActiveSessionDTO(**_active_session_payload())
         resp = SessionRequestApproveResponse(
@@ -199,6 +204,7 @@ class TestSessionRequestApproveResponse:
         assert resp.session is not None
         assert resp.session.session_id == "sess_8f3a2c91"
 
+    @pytest.mark.tier_b
     def test_session_can_be_none(self):
         """session: Optional[ActiveSessionDTO] — None is valid (endpoint emits None when session is absent)."""
         resp = SessionRequestApproveResponse(
@@ -220,6 +226,7 @@ class TestSessionRequestApproveResponse:
             )
 
 
+@pytest.mark.tier_b
 class TestSessionRequestDenyResponse:
     """POST /ops/sessions/requests/deny response wrapper. status='ok', denied: bool. No request_id echo."""
 
@@ -229,6 +236,7 @@ class TestSessionRequestDenyResponse:
         assert resp.denied is True
 
 
+@pytest.mark.tier_b
 class TestSessionRequestActionRequest:
     """Shared body DTO for approve+deny. Endpoints keep ``req: dict`` and validate inline; wire-stable 400 lives in test_ops_sessions_wire.py."""
 

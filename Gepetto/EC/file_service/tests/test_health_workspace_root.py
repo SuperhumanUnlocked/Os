@@ -23,6 +23,7 @@ gate; here it is the *value* that is under test.
 from pathlib import Path
 from typing import Iterable
 
+import pytest
 from fastapi.testclient import TestClient
 
 from Gepetto.EC.file_service.adapters.http_adapter import create_app
@@ -92,6 +93,7 @@ class TestHealthWorkspaceRoot:
         assert resp.status_code == 200
         assert resp.json()["workspace_root"] == WORKSPACE_ROOT
 
+    @pytest.mark.tier_b
     def test_anonymous_health_body_is_unchanged(self, tmp_path):
         # The liveness contract other services poll must not move.
         client = _make_client(tmp_path, [_WORKER_SELF])

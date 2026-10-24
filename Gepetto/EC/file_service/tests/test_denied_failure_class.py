@@ -26,6 +26,7 @@ def test_routed_read_to_http_denied_forwards_failure_class() -> None:
     assert body["status"] == "denied"
 
 
+@pytest.mark.tier_b
 def test_routed_read_to_http_denied_without_failure_class_omits_field() -> None:
     """An unmapped denied read result (failure_class None) renders the
     pre-Addendum-C shape: no failure_class key, 403/reason unchanged."""
@@ -41,6 +42,7 @@ def test_routed_read_to_http_denied_without_failure_class_omits_field() -> None:
     assert body["status"] == "denied"
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize(
     ("routed_kwargs", "path", "expected", "absent"),
     [

@@ -8,6 +8,8 @@ without the BL-050 work.
 """
 from __future__ import annotations
 
+import pytest
+
 from Gepetto.EC.registry.spec_generator import _derive_filename, _spec_to_yaml
 
 
@@ -20,6 +22,7 @@ class TestSpecSerialisationHelpers:
     def test_filename_is_the_registry_pk(self):
         assert _derive_filename("vllm-qwen32b-fp4") == "vllm-qwen32b-fp4.yaml"
 
+    @pytest.mark.tier_b
     def test_yaml_carries_a_provenance_header(self):
         spec = {
             "schema_version": "1.1",

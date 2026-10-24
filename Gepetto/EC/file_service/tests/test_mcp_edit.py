@@ -13,6 +13,7 @@ from .conftest import create_session
 class TestEditDryRun:
     """dry_run=True: preview flow (read governance)."""
 
+    @pytest.mark.tier_b
     @pytest.mark.parametrize(
         ("filename", "content", "edits", "diff_fragments"),
         [
@@ -179,6 +180,7 @@ class TestEditValidation:
         assert result['edit_details'][0]['error'] == error
         assert result['edit_details'][0]['matches_found'] == matches_found
 
+    @pytest.mark.tier_b
     def test_empty_edits_list(self, mcp_adapter, temp_workspace):
         create_session(mcp_adapter)
 

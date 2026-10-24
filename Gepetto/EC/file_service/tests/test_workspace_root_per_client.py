@@ -607,6 +607,7 @@ class TestCrossClientIsolation:
 class TestEndpointsHttpContract:
     """End-to-end HTTP behaviour for the two new endpoints + GET shape."""
 
+    @pytest.mark.tier_b
     def test_put_200_audit_fed_from_server_minted_request_id(self, tmp_path):
         """PUT → 200; the audit correlation is fed from the adapter's
         server-minted X-Request-ID (http_<8hex>), no client value honored."""
@@ -635,6 +636,7 @@ class TestEndpointsHttpContract:
         assert re.fullmatch(r"http_[0-9a-f]{8}", req_id)
         assert body["result"]["correlation_id"] == req_id
 
+    @pytest.mark.tier_b
     def test_post_preview_200(self, tmp_path):
         """POST preview → 200 with full DTO shape."""
         workspace = _make_workspace(tmp_path)
@@ -885,6 +887,7 @@ class TestAccessDecisionDiagnostics:
     without re-running the resolver.
     """
 
+    @pytest.mark.tier_b
     def test_access_decision_includes_resolved_path_on_file_not_found(self, tmp_path):
         """Read against a non-existent path -> AccessDecision carries
         resolved_path, client_workspace_root, and requested_path_kind."""
@@ -955,6 +958,7 @@ class TestAccessDecisionDiagnostics:
         assert decision.client_workspace_root is None
         assert decision.requested_path_kind is None
 
+    @pytest.mark.tier_b
     def test_access_decision_includes_diagnostics_on_successful_relative_read(self, tmp_path):
         """Successful read decision -> diagnostics are populated as well
         (not only on errors). Claude needs to see WHERE its relative
@@ -993,6 +997,7 @@ class TestAccessDecisionDiagnostics:
 # decision was reached, separate from WHAT it was.
 # ============================================
 
+@pytest.mark.tier_b
 class TestApprovalModeOutcome:
     """AccessDecision carries approval_mode + approval_outcome at every
     return point that is past identity validation.

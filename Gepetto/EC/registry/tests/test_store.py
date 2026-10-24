@@ -724,6 +724,7 @@ class TestRuntimeInstanceProperties:
         inst = _make_instance() if raw is None else _make_instance(**{field: raw})
         assert getattr(inst, accessor) == parsed
 
+    @pytest.mark.tier_b
     @pytest.mark.parametrize("display, expected", [
         ("Qwen3-32B (NVFP4)", "Qwen3-32B (NVFP4) on spark (vllm)"),
         (None, "vllm-qwen32b-fp4 on spark (vllm)"),

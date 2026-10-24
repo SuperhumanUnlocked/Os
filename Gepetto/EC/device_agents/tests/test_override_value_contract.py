@@ -79,6 +79,7 @@ class TestMalformedOverrideIsNamed:
             ("INVALID_NUMERIC_VALUE", "kv_cache_budget"),
         ]
 
+    @pytest.mark.tier_b
     def test_message_does_not_echo_the_submitted_value(self):
         secret = "synthetic-secret-value"
         result = _resolve(secret)

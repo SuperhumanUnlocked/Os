@@ -81,12 +81,14 @@ def _sha(path: Path) -> str:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.tier_b
 def test_actions_are_the_cluster_minus_read_multi():
     assert "read_multi" in CLUSTER_ACTIONS
     assert FILE_ACTIONS == CLUSTER_ACTIONS - {"read_multi"}
     assert len(FILE_ACTIONS) == 16
 
 
+@pytest.mark.tier_b
 def test_executor_shape(ex):
     assert isinstance(ex, Executor)
     assert ex.cluster == "file_access"
@@ -289,6 +291,7 @@ def test_list_respects_the_scope_limits(ex, ws):
     assert payload["returned_items"] == 1 < payload["total_items"]
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize("action,params,check", [
     ("list", op.ListParams(path="."),
      lambda p: {"a.txt", "b.txt"} <= {f["name"] for f in p["files"]}),
@@ -461,6 +464,7 @@ def test_approved_writes_run_through_execute(ex, ws):
     assert not (ws / "b.txt").exists()
 
 
+@pytest.mark.tier_b
 def test_execute_detailed_keeps_the_producer_message(ex, ws):
     detail = ex.execute_detailed(ex.prepare(_scope(ws), op.EditRangeParams(
         path="a.txt", start=1, end=1, replacement="x\n", base_sha256="0" * 64),

@@ -1,9 +1,12 @@
+import pytest
+
 from .conftest import create_session
 
 
 class TestMCPReads:
     """Read happy-paths: list/read_preview, limit enforcement, response shape."""
 
+    @pytest.mark.tier_b
     def test_handle_list_with_session(self, mcp_adapter):
         create_session(mcp_adapter)
 
@@ -13,6 +16,7 @@ class TestMCPReads:
         assert 'files' in result
         assert 'directories' in result
 
+    @pytest.mark.tier_b
     def test_handle_read_with_session(self, mcp_adapter):
         create_session(mcp_adapter)
 
@@ -23,6 +27,7 @@ class TestMCPReads:
         assert 'Line 1' in result['content']
         assert 'Line 3' in result['content']
 
+    @pytest.mark.tier_b
     def test_handle_read_preview_with_session(self, mcp_adapter):
         create_session(mcp_adapter)
 
@@ -41,6 +46,7 @@ class TestMCPReads:
         assert result['status'] == 'success'
         assert result['lines_returned'] <= 10
 
+    @pytest.mark.tier_b
     def test_response_format(self, mcp_adapter):
         """Response carries the required fields; paths stay relative."""
         create_session(mcp_adapter)
@@ -58,6 +64,7 @@ class TestMCPReads:
         assert not result['path'].startswith('D:')
         assert not result['path'].startswith('C:')
 
+    @pytest.mark.tier_b
     def test_list_files_include_size(self, mcp_adapter, temp_workspace):
         """Size present on each file entry."""
         create_session(mcp_adapter)
@@ -71,6 +78,7 @@ class TestMCPReads:
         assert isinstance(file_entries[0]['size'], int)
         assert file_entries[0]['size'] > 0
 
+    @pytest.mark.tier_b
     def test_list_directories_no_size(self, mcp_adapter):
         """access_list directory entries carry no size field."""
         create_session(mcp_adapter)
@@ -82,6 +90,7 @@ class TestMCPReads:
             assert 'size' not in d
 
 
+@pytest.mark.tier_b
 class TestReadReductionOverMcp:
     """BL-128 AP-2 seam parity: a FileOpResult's `reduction` survives the
     router's to_dict normalization and the MCP projection."""

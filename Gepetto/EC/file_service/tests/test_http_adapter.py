@@ -112,6 +112,7 @@ class TestHTTPAdapter:
     # Tests
     # ============================================
     
+    @pytest.mark.tier_b
     def test_read_preview_returns_content(self):
         response = self.client.post(
             "/access_read_preview",
@@ -124,6 +125,7 @@ class TestHTTPAdapter:
         assert "content" in data
         assert "Line 1" in data["content"]
 
+    @pytest.mark.tier_b
     def test_access_read_returns_full_content(self):
         """/access_read returns the whole file (route_read('read'))."""
         response = self.client.post(
@@ -136,6 +138,7 @@ class TestHTTPAdapter:
         assert "content" in data
         assert "Line 1" in data["content"]
     
+    @pytest.mark.tier_b
     @pytest.mark.parametrize(
         "path,exists,kind,size_is_int,has_mtime",
         [
@@ -215,6 +218,7 @@ class TestHTTPAdapter:
         for key in absent_keys:
             assert key not in data
 
+    @pytest.mark.tier_b
     def test_find_by_pattern_returns_matches(self):
         """/access_find with a glob returns matching relative paths."""
         response = self.client.post(
@@ -229,6 +233,7 @@ class TestHTTPAdapter:
         assert "reduction" not in data
         assert "scanned_entries" in data
 
+    @pytest.mark.tier_b
     def test_find_type_directory(self):
         """type=directory returns only directory entries."""
         response = self.client.post(
@@ -241,6 +246,7 @@ class TestHTTPAdapter:
         assert data["status"] == "success"
         assert data["matches"] == ["subdir"]
 
+    @pytest.mark.tier_b
     def test_reduction_reaches_the_http_body_unchanged(self):
         """BL-128 AP-2 seam parity: the producer's `reduction` crosses M2 and
         the HTTP projection unchanged, beside the merged status-body names."""
@@ -259,6 +265,7 @@ class TestHTTPAdapter:
             assert merged not in data
             assert merged not in data["reduction"]
 
+    @pytest.mark.tier_b
     def test_an_unreduced_http_read_has_no_reduction_key(self):
         response = self.client.post(
             "/access_read_range",
@@ -271,6 +278,7 @@ class TestHTTPAdapter:
         assert data["lines_returned"] == 2
         assert "reduction" not in data
 
+    @pytest.mark.tier_b
     @pytest.mark.parametrize(
         "endpoint,body",
         [
@@ -293,6 +301,7 @@ class TestHTTPAdapter:
         )
         assert response.status_code == 422
 
+    @pytest.mark.tier_b
     def test_read_multi_full_returns_whole_files(self):
         """full=true reads complete files (relational per-file shape)."""
         (self.workspace / "a.txt").write_text("AAA\nBBB\nCCC\n")
@@ -331,6 +340,7 @@ class TestHTTPAdapter:
         assert data["files"][0]["path"] == "a.txt"
         assert "results" not in data  # nothing was read
 
+    @pytest.mark.tier_b
     def test_read_multi_full_missing_file_is_relational_not_batch(self):
         """A single missing file stays a per-file failure (relational shape),
         NOT a whole-call batch rejection; the present file still reads whole."""
@@ -348,6 +358,7 @@ class TestHTTPAdapter:
         assert by_path["test.txt"]["status"] == "success"
         assert by_path["does_not_exist.txt"]["status"] != "success"
 
+    @pytest.mark.tier_b
     @pytest.mark.parametrize(
         "lines",
         [2, 10],
@@ -441,6 +452,7 @@ class TestHTTPAdapter:
         data = response.json()
         assert data["status"] == "success"
     
+    @pytest.mark.tier_b
     def test_list_directory(self):
         response = self.client.post(
             "/access_list",
@@ -453,6 +465,7 @@ class TestHTTPAdapter:
     
 
 
+    @pytest.mark.tier_b
     def test_access_tree_returns_tree(self):
         response = self.client.post(
             "/access_tree",
@@ -464,6 +477,7 @@ class TestHTTPAdapter:
         assert "tree" in data
         assert "entry_count" in data
 
+    @pytest.mark.tier_b
     def test_access_search_content_finds_text(self):
         response = self.client.post(
             "/access_search_content",
@@ -474,6 +488,7 @@ class TestHTTPAdapter:
         assert data["status"] == "success"
         assert data["match_count"] >= 1
 
+    @pytest.mark.tier_b
     def test_access_read_multi_partial_failure(self):
         response = self.client.post(
             "/access_read_multi",
@@ -657,6 +672,7 @@ class TestOpsReadEndpoints:
         
         return app, client, [request_id_1, request_id_2]
     
+    @pytest.mark.tier_b
     def test_ops_pending_list_returns_request_metadata(self, app_with_pending):
         """GET /ops/pending returns metadata for all pending requests (no payload)."""
         app, client, request_ids = app_with_pending
@@ -687,6 +703,7 @@ class TestOpsReadEndpoints:
             assert "content" not in req
             assert "payload" not in req
     
+    @pytest.mark.tier_b
     def test_ops_pending_list_empty_when_no_requests(self, tmp_path):
         # Setup minimal config (no requests created)
         config_dir = tmp_path / "config_empty"
@@ -728,6 +745,7 @@ class TestOpsReadEndpoints:
         assert data["count"] == 0
         assert data["pending_requests"] == []
     
+    @pytest.mark.tier_b
     def test_ops_pending_detail_returns_metadata(self, app_with_pending):
         """GET /ops/pending/{id} returns metadata without payload."""
         app, client, request_ids = app_with_pending
@@ -775,6 +793,7 @@ class TestOpsReadEndpoints:
         assert "content" not in req
         assert "payload" not in req
 
+    @pytest.mark.tier_b
     def test_ops_pending_detail_terminal_rejected_carries_outcome(self, app_with_pending):
         """Rejected request's detail-poll returns outcome + reason +
         resolved_by/_at fields.
@@ -803,6 +822,7 @@ class TestOpsReadEndpoints:
         # failure_class stays null for rejected (only set on failed).
         assert req["failure_class"] is None
 
+    @pytest.mark.tier_b
     @pytest.mark.parametrize(
         "fixture_name,method,url",
         [
@@ -1040,6 +1060,7 @@ class TestOpsActionEndpoints:
     # APPROVE TESTS
     # ========================================
     
+    @pytest.mark.tier_b
     @pytest.mark.parametrize(
         "operation,index,outcome",
         [
@@ -1156,6 +1177,7 @@ class TestOpsActionEndpoints:
     # REJECT TESTS
     # ========================================
     
+    @pytest.mark.tier_b
     def test_ops_reject_with_reason_body_propagates(self, app_with_pending):
         """Reject with structured reason body propagates reason through to result.
 
@@ -1177,6 +1199,7 @@ class TestOpsActionEndpoints:
         assert data["reason"] == "Stale draft, superseded by req X"
         assert data["resolved_by"] == "internal_0"
 
+    @pytest.mark.tier_b
     def test_ops_reject_without_body_defaults_reason(self, app_with_pending):
         """Reject without a body still works and now carries a default reason.
 
@@ -1243,6 +1266,7 @@ from Gepetto.EC.contracts.governance_diagnostics import (  # noqa: E402
 )
 
 
+@pytest.mark.tier_b
 class TestHttpDefaultOmitsDiagnostics:
     """The default HTTP requester body OMITS the audit diagnostic fields
     (HTTP has no debug surface). The functional `meta` poll/pending contract

@@ -392,6 +392,7 @@ class TestDualPathWriteEndpoints:
         # File unchanged (dry run)
         assert "line two" in (self.workspace / "test.txt").read_text()
 
+    @pytest.mark.tier_b
     def test_edit_validation_error_returns_422(self):
         resp = self.client.post(
             "/access_edit",
@@ -404,6 +405,7 @@ class TestDualPathWriteEndpoints:
         assert resp.status_code == 422
         assert resp.json()["failure_class"] == "edit_validation_failed"
 
+    @pytest.mark.tier_b
     def test_edit_file_not_found_returns_400(self):
         resp = self.client.post(
             "/access_edit",
@@ -418,6 +420,7 @@ class TestDualPathWriteEndpoints:
 
     # --- /access_delete ---
 
+    @pytest.mark.tier_b
     def test_delete_not_found_returns_404(self):
         resp = self.client.post(
             "/access_delete",

@@ -11,6 +11,7 @@ from .conftest import create_session
 class TestMCPReadMulti:
     """Batch read: aggregated success counts, per-file errors, line limit, empty/session/path-escape edges."""
 
+    @pytest.mark.tier_b
     def test_read_multi_basic(self, mcp_adapter, temp_workspace):
         (temp_workspace['workspace'] / "second.txt").write_text("Alpha\nBeta\n")
 
@@ -33,6 +34,7 @@ class TestMCPReadMulti:
         assert r1['status'] == 'success'
         assert 'Alpha' in r1['content']
 
+    @pytest.mark.tier_b
     def test_read_multi_partial_error(self, mcp_adapter, temp_workspace):
         """Missing file produces a per-file error; sibling reads still succeed."""
         create_session(mcp_adapter)
@@ -105,6 +107,7 @@ class TestMCPReadMultiFull:
     reads. Gates on the batch byte ceiling only (the allow_full_file permission
     gate was retired)."""
 
+    @pytest.mark.tier_b
     def test_full_reads_whole_files(self, mcp_adapter, temp_workspace):
         (temp_workspace['workspace'] / "second.txt").write_text("Alpha\nBeta\nGamma\n")
         create_session(mcp_adapter)

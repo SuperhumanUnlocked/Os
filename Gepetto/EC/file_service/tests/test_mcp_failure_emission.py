@@ -17,6 +17,8 @@ from Gepetto.EC.contracts.tool_failure_contract import (
 )
 from Gepetto.EC.file_service.adapters.mcp_adapter import MCPAdapter
 
+pytestmark = pytest.mark.tier_b
+
 
 class _Body:
     """Minimal stand-in for the adapter instance the seam needs."""

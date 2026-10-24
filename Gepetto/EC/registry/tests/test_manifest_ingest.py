@@ -172,6 +172,7 @@ class TestMapping:
         # said nothing.
         assert tooling.get_instance("vllm-x").reasoning_parser == "none"
 
+    @pytest.mark.tier_b
     def test_an_unrecorded_column_is_reported_as_skipped(self, tooling, tmp_path):
         """Not written is not the same as not heard: the report names every
         column the manifest was silent about, so a gap stays a stated fact."""
@@ -530,6 +531,7 @@ class TestReport:
         )
         assert report.results == []
 
+    @pytest.mark.tier_b
     def test_resolution_worklist_names_the_still_null_columns(self, tooling, tmp_path):
         report = ingest_launch_manifest(tooling, _write(tmp_path, [_profile()]))
         worklist = report.written[0].resolution_required
@@ -616,6 +618,7 @@ class TestReport:
         assert "model.architecture" in report.unmapped_keys
         assert report.ok  # reported, not fatal
 
+    @pytest.mark.tier_b
     def test_the_three_report_classes_say_three_different_things(self, tmp_path):
         """`written` / `unrecorded_skipped` / `not_persisted` are not degrees
         of the same thing:
@@ -724,6 +727,7 @@ class TestOverlayMerge:
         assert not report.ok
         assert any(r.profile_key == "not-in-base" for r in report.refused)
 
+    @pytest.mark.tier_b
     def test_sources_are_reported_per_key(self, tooling, tmp_path):
         report = ingest_launch_manifest(
             tooling, _write(tmp_path, [_profile()]),
@@ -1028,6 +1032,7 @@ class TestHistoricalMounts:
         assert report.ok
         assert _mounts(tooling) == {"hf_cache": hf}
 
+    @pytest.mark.tier_b
     def test_they_are_reported_by_name(self, tooling, tmp_path):
         """A silent drop would read as a gap someone later 'fixes' by
         re-adding a dead host path."""

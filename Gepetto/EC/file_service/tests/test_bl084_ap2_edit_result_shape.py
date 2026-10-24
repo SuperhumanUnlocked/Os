@@ -39,6 +39,8 @@ from Gepetto.MK.governance.testing import SlotActivation, provision_test_governa
 
 from .conftest import create_session
 
+pytestmark = pytest.mark.tier_b
+
 SHA = "a1" * 32
 
 

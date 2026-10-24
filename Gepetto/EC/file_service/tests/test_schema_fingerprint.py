@@ -34,6 +34,7 @@ def _param_schema(tool: str, param: str) -> dict:
 # --- stability --------------------------------------------------------------
 
 
+@pytest.mark.tier_b
 def test_fingerprint_is_stable_across_two_builds() -> None:
     # The catalog baseline the sensitivity variations below move away from;
     # monkeypatch restores it, so the stable hash proves no build nondeterminism.
@@ -48,6 +49,7 @@ def test_fingerprint_is_a_sha256_hex_digest() -> None:
     assert len(fp) == 64 and all(c in "0123456789abcdef" for c in fp)
 
 
+@pytest.mark.tier_b
 def test_projection_is_canonically_ordered() -> None:
     """Tool order and key order are fixed, so the hash cannot move on a
     dict-ordering accident."""
@@ -64,6 +66,7 @@ def test_projection_is_canonically_ordered() -> None:
     )
 
 
+@pytest.mark.tier_b
 def test_projection_carries_no_volatile_input() -> None:
     """No timestamp, path, pid or env value may enter the hash."""
     blob = json.dumps(mcp_adapter.tools_list_projection(_built()))
@@ -74,6 +77,7 @@ def test_projection_carries_no_volatile_input() -> None:
 # --- sensitivity: any facet change moves it ---------------------------------
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize(
     "tool,param,keyword,varied",
     [
@@ -108,6 +112,7 @@ def test_fingerprint_moves_when_a_facet_value_moves(
 # --- the startup log line ---------------------------------------------------
 
 
+@pytest.mark.tier_b
 def test_registration_logs_exactly_one_fingerprint_line(caplog) -> None:
     with caplog.at_level(logging.INFO, logger=mcp_adapter.__name__):
         tools = _built()

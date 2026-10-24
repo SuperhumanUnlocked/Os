@@ -91,6 +91,7 @@ class TestThePreDropBackupIsRefused:
         assert cmd_import(self._args(migrated_db, source)) == 1
         assert _read_all(migrated_db) == {}
 
+    @pytest.mark.tier_b
     def test_the_refusal_names_every_retired_key_it_found(
         self, migrated_db, tmp_path, capsys,
     ):
@@ -109,6 +110,7 @@ class TestThePreDropBackupIsRefused:
             "the refusal reports what the file carries, not the whole table"
         )
 
+    @pytest.mark.tier_b
     def test_the_refusal_names_the_migration_and_the_way_back(
         self, migrated_db, tmp_path, capsys,
     ):

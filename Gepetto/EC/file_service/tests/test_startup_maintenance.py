@@ -200,6 +200,7 @@ def test_access_service_preserves_fresh_approved_within_grace(
         assert svc_on.confirmation_hub.store.get(request_id).status == "approved"
 
 
+@pytest.mark.tier_b
 def test_default_grace_constant_is_300(temp_workspace):
     """The single canonical default remains 300 s (no shadow value drifted in)."""
     assert DEFAULT_STALE_APPROVED_GRACE_SECONDS == 300

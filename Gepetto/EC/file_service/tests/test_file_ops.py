@@ -53,6 +53,7 @@ def _reasons(body) -> list:
     return [e["reason"] for e in body.get("reduction", {}).get("events", [])]
 
 
+@pytest.mark.tier_b
 class TestTruncation:
 
     def test_no_truncation_needed(self):
@@ -102,6 +103,7 @@ class TestFileOperations:
     def teardown_method(self):
         shutil.rmtree(self.temp_dir)
     
+    @pytest.mark.tier_b
     def test_list_directory_root(self):
         limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.list_directory(_rp(self.workspace, "."), limits)
@@ -111,6 +113,7 @@ class TestFileOperations:
         assert len(result["files"]) == 2
         assert len(result["directories"]) == 1
     
+    @pytest.mark.tier_b
     def test_list_directory_subdirectory(self):
         limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.list_directory(_rp(self.workspace, "subdir"), limits)
@@ -119,12 +122,14 @@ class TestFileOperations:
         assert len(result["files"]) == 1
         assert result["files"][0]["name"] == "nested.txt"
     
+    @pytest.mark.tier_b
     def test_list_nonexistent_directory(self):
         limits = ClientLimits(max_lines=0, max_bytes=0)
         
         with pytest.raises(FileNotFoundError):
             self.file_ops.list_directory(_rp(self.workspace, "nonexistent"), limits)
     
+    @pytest.mark.tier_b
     def test_read_preview_no_limit(self):
         limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.read_preview(_rp(self.workspace, "test.txt"), lines=3, limits=limits)
@@ -153,6 +158,7 @@ class TestFileOperations:
         assert len(result.content.encode('utf-8')) <= 20
         assert _reasons(result) == ["byte_limit"]
     
+    @pytest.mark.tier_b
     def test_read_file_no_limit(self):
         limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.read_file(_rp(self.workspace, "test.txt"), limits=limits)
@@ -163,6 +169,7 @@ class TestFileOperations:
         assert "Line 1" in result.content
         assert "Line 5" in result.content
 
+    @pytest.mark.tier_b
     def test_read_file_ignores_max_lines(self):
         """read_file returns all lines even when max_lines is set"""
         limits = ClientLimits(max_lines=2, max_bytes=0)
@@ -180,6 +187,7 @@ class TestFileOperations:
         assert len(result.content.encode('utf-8')) <= 20
         assert _reasons(result) == ["byte_limit"]
 
+    @pytest.mark.tier_b
     def test_read_tail_no_limit(self):
         limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.read_tail(_rp(self.workspace, "test.txt"), lines=2, limits=limits)
@@ -199,6 +207,7 @@ class TestFileOperations:
         assert _reasons(result) == ["line_window"]
         assert "Line 5" in result.content
     
+    @pytest.mark.tier_b
     def test_read_range_valid(self):
         limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.read_range(_rp(self.workspace, "test.txt"), start=2, end=4, limits=limits)
@@ -216,6 +225,7 @@ class TestFileOperations:
         assert result.lines_returned == 2
         assert _reasons(result) == ["line_window"]
     
+    @pytest.mark.tier_b
     def test_read_range_invalid(self):
         limits = ClientLimits(max_lines=0, max_bytes=0)
         
@@ -225,6 +235,7 @@ class TestFileOperations:
         with pytest.raises(ValueError):
             self.file_ops.read_range(_rp(self.workspace, "test.txt"), start=5, end=2, limits=limits)
     
+    @pytest.mark.tier_b
     def test_read_nonexistent_file(self):
         limits = ClientLimits(max_lines=0, max_bytes=0)
         
@@ -240,6 +251,7 @@ class TestEffectiveByteCap:
         limits = ClientLimits(max_lines=0, max_bytes=0)
         assert effective_byte_cap(limits) == bounds.DEFAULT_BYTE_CEILING
 
+    @pytest.mark.tier_b
     def test_positive_is_honoured(self):
         """A positive max_bytes is returned unchanged."""
         limits = ClientLimits(max_lines=0, max_bytes=4096)
@@ -298,6 +310,7 @@ class TestByteCeilingEnforcement:
         assert len(result.content.encode('utf-8')) <= 20
 
 
+@pytest.mark.tier_b
 class TestStat:
     """access_stat: O(1) path metadata, no content read, no
     directory walk. Boundary (outside-root -> denied) is enforced upstream in
@@ -373,6 +386,7 @@ class TestFind:
     def teardown_method(self):
         shutil.rmtree(self.temp_dir)
 
+    @pytest.mark.tier_b
     def test_glob_matches_recursively(self):
         r = self.file_ops.find(_rp(self.workspace, "."), pattern="*.py",
                                type_filter="any", max_results=100)
@@ -380,6 +394,7 @@ class TestFind:
         assert r["match_count"] == 3
         assert _reasons(r) == []
 
+    @pytest.mark.tier_b
     def test_deterministic_order_across_runs(self):
         r1 = self.file_ops.find(_rp(self.workspace, "."), pattern="*",
                                 type_filter="any", max_results=100)
@@ -393,11 +408,13 @@ class TestFind:
             "a.py", "b.txt", "sub", "sub2", "sub/c.py", "sub/d.md", "sub2/e.py",
         ]
 
+    @pytest.mark.tier_b
     def test_type_directory_filter(self):
         r = self.file_ops.find(_rp(self.workspace, "."), pattern="*",
                                type_filter="directory", max_results=100)
         assert r["matches"] == ["sub", "sub2"]
 
+    @pytest.mark.tier_b
     def test_type_file_filter(self):
         r = self.file_ops.find(_rp(self.workspace, "."), pattern="*.py",
                                type_filter="file", max_results=100)
@@ -427,6 +444,7 @@ class TestFind:
             "limit": 2, "delivered": 2,
         }]
 
+    @pytest.mark.tier_b
     def test_max_depth_root_only(self, monkeypatch):
         """max_depth=0 => root entries only; the un-entered real subdirs mark
         the result depth-truncated."""
@@ -441,6 +459,7 @@ class TestFind:
             "limit": 0,
         }]
 
+    @pytest.mark.tier_b
     def test_depth_cut_is_recorded_beside_an_exactly_full_result(self, monkeypatch):
         """When both max_depth and max_results trip in one walk, the single
         depth cut is recorded; the single match that exactly fills
@@ -460,6 +479,7 @@ class TestFind:
         assert r["matches"] == ["prio/m.py"]
         assert _reasons(r) == ["depth_limit"]
 
+    @pytest.mark.tier_b
     def test_missing_root_raises_file_not_found(self):
         """A missing (but in-jail) root raises -> router maps to denied/race."""
         with pytest.raises(FileNotFoundError):
@@ -486,6 +506,7 @@ class TestFind:
             shutil.rmtree(outside, ignore_errors=True)
 
 
+@pytest.mark.tier_b
 class TestBreadthFirstStarvation:
     """BL-154: the walk is BREADTH-FIRST, so a bounded budget is spent across a
     level instead of being sunk into whichever subtree sorts first.
@@ -660,6 +681,7 @@ class TestBreadthFirstStarvation:
         assert t["entry_count"] == 3                     # deep.txt never counted
 
 
+@pytest.mark.tier_b
 class TestFindCaseSemantics:
     """access_find matches case-insensitively (BL-077 AP-7.1), identically on
     every platform, and returns entries at their real on-disk casing.
@@ -740,6 +762,7 @@ class TestFindCaseSemantics:
         assert _reasons(r) == ["result_limit"]
 
 
+@pytest.mark.tier_b
 class TestSearchContentEnrichment:
     """access_search_content count enrichment: the result_limit event via N+1,
     cost-aware total_matches (free-only), match_count unchanged. The file has 5
@@ -808,6 +831,7 @@ class TestSearchContentEnrichment:
         assert r["total_matches_known"] is True
 
 
+@pytest.mark.tier_b
 class TestSearchContentCaseSemantics:
     """access_search_content case policy (BL-128 D11), identical on every
     platform: query and line compare casefolded; file_pattern matches the
@@ -899,6 +923,7 @@ class TestSearchContentCaseSemantics:
         assert _reasons(r) == []
 
 
+@pytest.mark.tier_b
 class TestSearchCoverageCounters:
     """files_searched counts files whose content was actually scanned;
     oversized and unreadable files count in files_skipped only, so the two sum
@@ -930,6 +955,7 @@ class TestSearchCoverageCounters:
         assert "reduction" not in r
 
 
+@pytest.mark.tier_b
 class TestDefaultExcludedDirs:
     """BL-128 AP-7 (F128-07): search, tree and find skip `.venv` by default, from
     one source (fileops.DEFAULT_EXCLUDED_DIRS) that the Catalog default also
@@ -1041,6 +1067,7 @@ class TestDeleteFile:
         assert result["path"] == "victim.txt"
         assert result["bytes_deleted"] == len(b"goodbye")
 
+    @pytest.mark.tier_b
     def test_delete_returns_path_and_bytes_deleted_only(self):
         """Return dict contains exactly path and bytes_deleted (no abs_path)."""
         target = self.workspace / "small.txt"
@@ -1130,6 +1157,7 @@ class TestEditFilePurity:
             )
 
 
+@pytest.mark.tier_b
 class TestReductionEvents:
     """BL-128 AP-2: every producer records `reduction.events` at its cut site,
     only when information was provably omitted (D8), and an unreduced result

@@ -102,6 +102,7 @@ class TestManifestCarriesSource:
         assert _release_manifest(out, tmp_path)["source"] is None
         assert "no git provenance" in capsys.readouterr().out
 
+    @pytest.mark.tier_b
     def test_summary_echoes_the_source_block(self, tmp_path):
         summary = build.build_bundle(
             "dgx_spark", tmp_path / "b.tar.gz", profiles_dir=_Build.release, client_id=CLIENT_ID, today=FIXED_DAY, git_runner=fake_git()

@@ -111,6 +111,7 @@ class TestRefuse:
             # Refused before the write: nothing landed.
             assert store.get_instance("vllm-test-0") is None
 
+    @pytest.mark.tier_b
     def test_the_two_refusals_say_which_one_it_was(self, tmp_path):
         """An operator fixes an unknown client and a retired one in different
         places, so the message has to tell them apart."""

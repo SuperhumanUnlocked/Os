@@ -518,6 +518,7 @@ class TestATempRegistryNeverConverges:
             assert row.kv_cache_budget_default == 0.5
         assert NOT_STATE_ROOT_REGISTRY in capsys.readouterr().out
 
+    @pytest.mark.tier_b
     def test_the_skip_is_reported_not_silent(self, db_path, tmp_path, deploy_seam, capsys):
         """A withheld convergence has to be visible. Silence here is
         indistinguishable from `--no-reconcile`, which is a different fact:

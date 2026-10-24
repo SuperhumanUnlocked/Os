@@ -38,6 +38,7 @@ def _pair_dirs(tmp_path: Path):
 
 # === Model round-trips ===
 
+@pytest.mark.tier_b
 def test_release_manifest_roundtrip():
     d = {
         "release_id": "rel-2026-07-11",
@@ -52,6 +53,7 @@ def test_release_manifest_roundtrip():
     }
 
 
+@pytest.mark.tier_b
 def test_profile_manifest_roundtrip():
     d = {
         "bundle_version": "3.1.0",

@@ -1,5 +1,7 @@
 from unittest.mock import Mock, patch
 
+import pytest
+
 # target_pre_hash is bare 64 lowercase hex since BL-084 AP-1 M0 unified the
 # two hash spellings; the validator is the contract-bound one, not a re-typed
 # format check here.
@@ -66,6 +68,7 @@ class TestMCPDelete:
         assert ('boundary' in result['reason'].lower()
                 or 'outside' in result['reason'].lower())
 
+    @pytest.mark.tier_b
     @patch('time.sleep')  # prevent real fast-path delay
     def test_delete_rejected_keeps_file(self, mock_sleep, mcp_adapter, temp_workspace):
         """Fast-path poll resolves to rejected: handler returns rejected and

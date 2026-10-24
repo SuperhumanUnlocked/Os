@@ -527,6 +527,7 @@ class TestNativeFailures:
         assert err.value.details["endpoint"] == domain.ENDPOINT_SOURCE
         assert source.exists()
 
+    @pytest.mark.tier_b
     def test_open_destination_names_the_destination(self, workspace):
         (workspace / "a.txt").write_text("x")
         destination = workspace / "b.txt"
@@ -536,6 +537,7 @@ class TestNativeFailures:
                 move_file(workspace / "a.txt", destination, replace=True)
         assert err.value.details["endpoint"] == domain.ENDPOINT_DESTINATION
 
+    @pytest.mark.tier_b
     def test_endpoint_attribution_admits_when_it_cannot_tell(self, workspace):
         """`unknown` is a declared value, not a fallback nobody meant: probing
         two healthy endpoints must not blame one of them."""
@@ -861,6 +863,7 @@ class TestTwoPathGate:
 class TestMoveContract:
     MOVE_TOKENS = tuple(r.name for r in domain.MOVE_FAILURE_REASONS)
 
+    @pytest.mark.tier_b
     def test_the_concept_reasons_are_all_declared(self):
         required = {
             "source_is_destination",
@@ -875,6 +878,7 @@ class TestMoveContract:
         }
         assert required <= set(domain.FAILURE_REASON_NAMES)
 
+    @pytest.mark.tier_b
     def test_permission_and_sharing_reasons_are_endpoint_specific(self):
         for reason in (
             domain.ENDPOINT_PERMISSION_DENIED,
@@ -883,6 +887,7 @@ class TestMoveContract:
         ):
             assert reason.data_fields == ("endpoint",)
 
+    @pytest.mark.tier_b
     def test_the_drift_group_echoes_nothing_back(self):
         """Move's fingerprints are taken by the system, never supplied, so
         there is nothing a caller could re-assert instead of re-observing."""
@@ -897,6 +902,7 @@ class TestMoveContract:
         sorted({r.name for r in domain.FAILURE_REASONS} - set(MOVE_TOKENS))
     )
 
+    @pytest.mark.tier_b
     @pytest.mark.parametrize("token", DOMAIN_TOKENS)
     def test_every_token_has_its_own_remediation(self, token):
         """Every domain reason, Move's and the rest of the file domain's: the
@@ -907,6 +913,7 @@ class TestMoveContract:
         assert text != canonical_remediation(FailureClass.UNKNOWN.value)
         assert text.isascii()
 
+    @pytest.mark.tier_b
     @pytest.mark.parametrize("token", MOVE_TOKENS)
     def test_every_token_is_explicitly_classified(self, token):
         """Declared, not merely resolvable: the fallback would file a refused
@@ -916,6 +923,7 @@ class TestMoveContract:
         code, _klass = issue_code_and_class(token)
         assert code == _ISSUE_TAXONOMY[token][0]
 
+    @pytest.mark.tier_b
     @pytest.mark.parametrize("token", MOVE_TOKENS)
     def test_no_token_entered_the_closed_failure_class_taxonomy(self, token):
         """A new FailureClass member would oblige MK's worker_policy loop
@@ -959,6 +967,7 @@ class TestCatalogDeclarationIsExposure:
         assert "access_move" in tool_catalog.catalog_tool_names()
         assert not hasattr(tool_catalog, "_DECLARED_UNEXPOSED")
 
+    @pytest.mark.tier_b
     def test_it_documents_overwrite_and_dry_run(self):
         spec = tool_catalog._CATALOG["access_move"]
         assert set(spec["required"]) == {"source_path", "destination_path"}

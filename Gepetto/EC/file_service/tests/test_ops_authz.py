@@ -145,6 +145,7 @@ _OCCUPIED_NON_WORKER = SlotActivation(
 class TestOpsClientsGetAuthz:
     """GET /ops/clients gate via governance_authorized."""
 
+    @pytest.mark.tier_b
     def test_ops_clients_get_authorized(self, tmp_path):
         """Authorized caller -> 200 with the provisioned roster projected as DTOs."""
         client = _make_app(tmp_path, [_AUTHORIZED_ADMIN])
@@ -423,6 +424,7 @@ class TestOpsClientsGrantAuthz:
         assert hub.store.get(r1).status == "pending"
         assert hub.store.get(r2).status == "pending"
 
+    @pytest.mark.tier_b
     def test_write_to_auto_zero_pendings_reports_zero(self, tmp_path):
         """write -> auto with no queue reports 0 (present regardless)."""
         client = _make_app(
@@ -432,6 +434,7 @@ class TestOpsClientsGrantAuthz:
         assert resp.status_code == 200, resp.text
         assert resp.json()["pending_remaining_manual"] == 0
 
+    @pytest.mark.tier_b
     def test_pending_count_is_per_client(self, tmp_path):
         """The count is scoped to the changed slot, not the whole queue."""
         client = _make_app(
@@ -445,6 +448,7 @@ class TestOpsClientsGrantAuthz:
         assert resp.status_code == 200, resp.text
         assert resp.json()["pending_remaining_manual"] == 1  # only internal_2's
 
+    @pytest.mark.tier_b
     @pytest.mark.parametrize(
         ("kind", "mode"),
         [("write", "confirmation"), ("read", "auto")],
@@ -644,6 +648,7 @@ class TestRoutedPollToHttp:
             else:
                 assert value == expected
 
+    @pytest.mark.tier_b
     def test_error_carries_reason_data_meta_omits_diagnostics(self):
         # poll body keeps reason/data/functional-meta; diagnostics omitted.
         status, body = routed_poll_to_http(
@@ -698,6 +703,7 @@ class TestOpsSessionsSelfPoll:
         assert resp.status_code == 200, resp.text
         assert resp.json()["outcome"] == "session_required"
 
+    @pytest.mark.tier_b
     def test_approved_returns_approved_with_repeat_hint(self, tmp_path):
         client = _make_app(tmp_path, [_WORKER_SELF])
         self._seed_pending(client, "internal_2")

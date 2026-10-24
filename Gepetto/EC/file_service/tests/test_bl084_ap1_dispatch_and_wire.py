@@ -128,6 +128,7 @@ def test_the_worker_grant_is_the_policy_and_the_catalog_together():
     assert "access_edit_range" not in _worker_projection({"file_access": {"read": "auto"}})
 
 
+@pytest.mark.tier_b
 def test_base_sha256_length_is_declared_not_retyped():
     """The 64 on the wire resolves to the domain declaration object itself."""
     schema = tool_catalog._CATALOG["access_edit_range"]["parameters"]["base_sha256"]
@@ -282,6 +283,7 @@ def test_stale_base_reaches_the_mcp_wire_as_stale_base(mcp_adapter, temp_workspa
     assert _sha(b"one\ntwo\n") not in repr(result)
 
 
+@pytest.mark.tier_b
 def test_invalid_range_reaches_the_mcp_wire_with_line_count(
     mcp_adapter, temp_workspace
 ):
@@ -463,6 +465,7 @@ class TestHttpEditRangeParity:
         assert _sha(raw) not in resp.text
         assert target.read_bytes() == raw
 
+    @pytest.mark.tier_b
     @pytest.mark.parametrize(
         ("raw", "line_count"),
         [(b"one\ntwo\nthree\n", 3), (b"one\ntwo\n", 2)],

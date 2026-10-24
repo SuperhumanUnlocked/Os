@@ -33,6 +33,7 @@ class TestPublicImports:
         module = importlib.import_module(name)
         assert hasattr(module, "__path__"), f"{name} is not a package"
 
+    @pytest.mark.tier_b
     def test_ui_dtos_are_re_exported_exactly(self):
         """`dtos.ui.__all__` is the published UI contract: exactly these four,
         each the very class its defining module holds, not a copy."""

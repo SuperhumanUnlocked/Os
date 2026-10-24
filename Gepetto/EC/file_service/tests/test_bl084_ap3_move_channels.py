@@ -52,6 +52,7 @@ BL084_VERBS = ("access_edit_range", "access_move")
 
 
 class TestChannelDeclaration:
+    @pytest.mark.tier_b
     @pytest.mark.parametrize("tool", BL084_VERBS)
     def test_the_manifest_reports_it_first_class_everywhere(self, tool):
         assert MANIFEST[tool].exposure_kind == {
@@ -157,6 +158,7 @@ class TestWorkerSurface:
         counter cannot see would be a budget with a hole in it."""
         assert tool in WRITE_TOOL_NAMES
 
+    @pytest.mark.tier_b
     def test_the_worker_schema_advertises_the_move_parameters(self):
         emitted = {
             t["function"]["name"]: t["function"]["parameters"]
@@ -329,6 +331,7 @@ class TestChannelParity:
         )
         assert response.status_code != 404
 
+    @pytest.mark.tier_b
     def test_success_bodies_are_identical(self):
         (self.workspace / "a.txt").write_text("payload")
         http = self._http(source_path="a.txt", destination_path="b.txt")
@@ -346,6 +349,7 @@ class TestChannelParity:
         }
         assert set(self._comparable(http)) == set(self._comparable(mcp))
 
+    @pytest.mark.tier_b
     def test_the_success_body_carries_nothing_beyond_the_shaped_result(self):
         """surface_projection adds the envelope and nothing else: no resolved
         absolute paths, no executor internals, no fingerprints."""
@@ -368,6 +372,7 @@ class TestChannelParity:
         assert (self.workspace / "a.txt").exists()
         assert not (self.workspace / "b.txt").exists()
 
+    @pytest.mark.tier_b
     def test_overwrite_is_reported_the_same_way_on_both(self):
         (self.workspace / "a.txt").write_text("new")
         (self.workspace / "b.txt").write_text("old")
@@ -382,6 +387,7 @@ class TestChannelParity:
         assert http["replaced"] is True and mcp["replaced"] is True
         assert set(self._comparable(http)) == set(self._comparable(mcp))
 
+    @pytest.mark.tier_b
     def test_destination_exists_is_the_same_refusal_on_both(self):
         """Typed failure #1: a declared reason, carried as itself."""
         (self.workspace / "a.txt").write_text("x")
@@ -407,6 +413,7 @@ class TestChannelParity:
             assert body["endpoint"] == domain.ENDPOINT_DESTINATION
         assert self._comparable(http) == self._comparable(mcp)
 
+    @pytest.mark.tier_b
     def test_a_refusal_carries_its_remediation_to_the_model(self):
         """The MCP projection emits remediation; a declared Move reason must
         resolve to its own, not to the UNKNOWN sentinel."""
@@ -422,6 +429,7 @@ class TestChannelParity:
         # taxonomy look like one to every consumer that branches on that field.
         assert "failure_class" not in mcp
 
+    @pytest.mark.tier_b
     def test_a_case_only_rename_reports_itself_on_both_channels(self):
         (self.workspace / "notes.md").write_text("x")
         http = self._http(source_path="notes.md", destination_path="Notes.MD")

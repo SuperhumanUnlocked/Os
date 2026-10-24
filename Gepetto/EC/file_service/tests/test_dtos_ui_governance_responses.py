@@ -29,6 +29,8 @@ from Gepetto.EC.file_service.dtos.ui.governance import (
     session_ttl_text,
 )
 
+pytestmark = pytest.mark.tier_b
+
 
 def _client_dto(client_id: str = "external_1", bound: bool = True) -> GovernanceClientDTO:
     return GovernanceClientDTO(

@@ -1,11 +1,14 @@
 from unittest.mock import patch
 
+import pytest
+
 from .conftest import create_session
 
 
 class TestMCPSearchContent:
     """Grep semantics: matches, case-insensitivity, context, file pattern, binary skip, truncation, governance."""
 
+    @pytest.mark.tier_b
     def test_search_basic_match(self, mcp_adapter, temp_workspace):
         create_session(mcp_adapter)
 
@@ -20,6 +23,7 @@ class TestMCPSearchContent:
         assert isinstance(m['context_before'], list)
         assert isinstance(m['context_after'], list)
 
+    @pytest.mark.tier_b
     def test_search_case_insensitive(self, mcp_adapter, temp_workspace):
         create_session(mcp_adapter)
 
@@ -28,6 +32,7 @@ class TestMCPSearchContent:
         assert result['match_count'] >= 1
         assert 'Line 1' in result['matches'][0]['line_content']
 
+    @pytest.mark.tier_b
     def test_search_no_match(self, mcp_adapter, temp_workspace):
         create_session(mcp_adapter)
 
@@ -37,6 +42,7 @@ class TestMCPSearchContent:
         assert result['match_count'] == 0
         assert result['matches'] == []
 
+    @pytest.mark.tier_b
     def test_search_context_lines(self, mcp_adapter, temp_workspace):
         create_session(mcp_adapter)
 
@@ -46,6 +52,7 @@ class TestMCPSearchContent:
         assert len(m['context_before']) <= 1
         assert len(m['context_after']) <= 1
 
+    @pytest.mark.tier_b
     def test_search_file_pattern(self, mcp_adapter, temp_workspace):
         (temp_workspace['workspace'] / "script.py").write_text("hello world\n")
 
@@ -56,6 +63,7 @@ class TestMCPSearchContent:
         assert result['match_count'] == 1
         assert result['matches'][0]['path'] == 'script.py'
 
+    @pytest.mark.tier_b
     def test_search_file_pattern_is_case_insensitive(self, mcp_adapter, temp_workspace):
         """BL-128 D11 over the MCP seam: an upper-case pattern selects a
         mixed-case file, and the path comes back at its on-disk casing."""
@@ -69,6 +77,7 @@ class TestMCPSearchContent:
         assert result['matches'][0]['path'] == 'Script.Py'
         assert result['matches'][0]['line_content'] == 'hello world'
 
+    @pytest.mark.tier_b
     def test_search_skips_binary(self, mcp_adapter, temp_workspace):
         """Files with null bytes are skipped."""
         (temp_workspace['workspace'] / "binary.dat").write_bytes(
@@ -83,6 +92,7 @@ class TestMCPSearchContent:
         assert len(binary_matches) == 0
         assert result['files_skipped'] >= 1
 
+    @pytest.mark.tier_b
     def test_search_truncation(self, mcp_adapter, temp_workspace):
         """A cut search records its result_limit event."""
         content = "\n".join([f"match line {i}" for i in range(50)])
@@ -106,6 +116,7 @@ class TestMCPSearchContent:
             assert merged not in result
             assert merged not in result['reduction']
 
+    @pytest.mark.tier_b
     def test_search_enrichment_cut_projects(self, mcp_adapter, temp_workspace):
         """On a cut the enrichment fields project through the adapter:
         total_matches null (cost-aware), match_count unchanged; the cut itself
@@ -122,6 +133,7 @@ class TestMCPSearchContent:
         assert result['total_matches'] is None
         assert result['total_matches_known'] is False
 
+    @pytest.mark.tier_b
     def test_search_enrichment_exhausted_projects(self, mcp_adapter, temp_workspace):
         """When the search exhausts within the cap, total_matches is known
         for free and there is no reduction."""
@@ -137,6 +149,7 @@ class TestMCPSearchContent:
         assert result['total_matches'] == result['match_count']
         assert result['total_matches_known'] is True
 
+    @pytest.mark.tier_b
     def test_search_subdirectory(self, mcp_adapter, temp_workspace):
         sub = temp_workspace['workspace'] / "subdir"
         (sub / "deep.txt").write_text("deep content\n")
@@ -155,6 +168,7 @@ class TestMCPSearchContent:
         assert result['status'] == 'session_required'
 
 
+@pytest.mark.tier_b
 class TestSearchReductionOverMcp:
     """BL-128 AP-2 seam parity: the producer's `reduction` crosses M2 and the
     MCP projection unchanged, beside -- never inside or over -- the merged

@@ -1,5 +1,6 @@
 import json
 
+import pytest
 from fastapi.testclient import TestClient
 
 from Gepetto.EC.device_agents.app import __version__ as APP_PKG_VERSION
@@ -117,6 +118,7 @@ def test_info_env_unset_no_500(tmp_path, monkeypatch):
     assert d["agent_version"] == APP_PKG_VERSION  # fallback still present
 
 
+@pytest.mark.tier_b
 def test_health_unchanged():
     r = client.get("/health")
     assert r.status_code == 200

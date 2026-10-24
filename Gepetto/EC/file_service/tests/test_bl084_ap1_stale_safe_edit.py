@@ -217,6 +217,7 @@ def test_read_sha_round_trips_into_edit_range(workspace, ops):
     assert result["content_after"] == "ONE\ntwo\n"
 
 
+@pytest.mark.tier_b
 def test_read_payloads_are_unchanged_by_the_loader_switch(workspace, ops):
     """Regression fence: read_file/read_range moved onto load_snapshot, and the
     payload they return must stay byte-identical to the readlines() form."""
@@ -473,6 +474,7 @@ def test_multiline_replacement_uses_the_targets_convention(workspace, ops):
     )
 
 
+@pytest.mark.tier_b
 def test_edit_result_diff_is_on_the_logical_lf_view(workspace, ops):
     """content_after is for disk; the diff is for a reader, and must be in the
     same LF view the caller's old_text matched against."""
@@ -547,6 +549,7 @@ def test_edit_range_refuses_a_mixed_newline_target(workspace, ops):
 # --------------------------------------------------------------------------
 
 
+@pytest.mark.tier_b
 def test_edit_reason_error_is_a_value_error(workspace, ops):
     """It must degrade into the callers' existing typed ValueError family, so a
     consumer that has not been taught the new tokens still classifies it."""
@@ -657,6 +660,7 @@ def test_non_utf8_append_target_keeps_the_caller_bytes(workspace, ops):
     assert result["bytes_written"] == len("z\r\n".encode("utf-8"))
 
 
+@pytest.mark.tier_b
 def test_executor_reports_caller_bytes_after_crlf_append(workspace, ops):
     _seed(workspace, "t.txt", b"a\r\n")
     caller = "b\n"

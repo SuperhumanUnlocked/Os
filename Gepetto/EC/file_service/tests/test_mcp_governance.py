@@ -134,6 +134,7 @@ class TestMCPProjectionAtSpawn:
         assert 'access_write' not in self._spawn(mcp_adapter)
 
 
+@pytest.mark.tier_b
 class TestMCPGovernanceInit:
     """Adapter initialization and basic enforcement."""
 
@@ -258,6 +259,7 @@ class TestMCPPolling:
     trigger any polling.
     """
 
+    @pytest.mark.tier_b
     @patch('time.sleep')
     def test_no_polling_on_denied(self, mock_sleep, mcp_adapter):
         """T8: Denied read does NOT trigger polling (DR-1)"""
@@ -372,6 +374,7 @@ class TestMCPPolling:
         assert result['reason'] == 'ownership violation'
         assert 'message' not in result
 
+    @pytest.mark.tier_b
     def test_handle_poll_error_carries_reason_without_message(self, mcp_adapter):
         mcp_adapter.router = MagicMock()
         mcp_adapter.router.route_poll.return_value = RoutedPollResult(
@@ -391,6 +394,7 @@ class TestMCPPolling:
         assert "client_id" not in result
         assert result["meta"] == {"request_id": "req-1"}
 
+    @pytest.mark.tier_b
     def test_handle_poll_target_gone_reason_prefix_survives(self, mcp_adapter):
         """A target_gone integrity failure's reason-prefix marker
         survives projection to the MCP surface (reason-prefix contract, so the
@@ -415,6 +419,7 @@ class TestMCPPolling:
         assert result["reason"].startswith(TARGET_GONE_REASON_PREFIX)
         assert "message" not in result
 
+    @pytest.mark.tier_b
     def test_session_required_handoff_preserves_original_read_context(
         self, mcp_adapter,
     ):
@@ -444,6 +449,7 @@ class TestMCPPolling:
         assert result["meta"]["request_kind"] == "read_session"
         assert result["meta"]["poll_tool"] == "access_poll"
 
+    @pytest.mark.tier_b
     def test_session_required_handoff_emits_pending_approval_signal(
         self, mcp_adapter,
     ):
@@ -577,6 +583,7 @@ class TestMCPPolling:
         # exactly 5 sleep calls.
         assert mock_sleep.call_count == 5
 
+    @pytest.mark.tier_b
     @patch('time.sleep')
     def test_fast_path_helper_handles_both_read_and_write_pending(
         self, mock_sleep, mcp_adapter,
@@ -806,6 +813,7 @@ class TestSessionRequestDenyGrace:
 # with the HTTP success path (decision_to_http + diagnostics_dict).
 
 
+@pytest.mark.tier_b
 class TestMCPResponseDiagnostics:
     """Verify MCP tool responses carry the diagnostic fields.
     
@@ -939,6 +947,7 @@ class TestFastPathTerminalApprovalOutcome:
 # integration through the handlers is covered by the per-handler tests.
 
 
+@pytest.mark.tier_b
 class TestMCPWireMapping:
     """Wire-mapping helpers: success, error, session_required terminal."""
 

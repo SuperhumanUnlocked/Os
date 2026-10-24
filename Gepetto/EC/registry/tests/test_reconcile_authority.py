@@ -221,6 +221,7 @@ class TestHookSelection:
         assert result.status is ProfileSyncStatus.DEGRADED
         assert NOT_STATE_ROOT_REGISTRY in result.message
 
+    @pytest.mark.tier_b
     def test_the_skip_names_the_database_it_refused(self, scratch_db):
         with RegistryStore(scratch_db) as store:
             hook = cli._reconcile_hook_for(store)
@@ -268,6 +269,7 @@ class TestNonAuthoritativeRegistryIsSkipped:
         with RegistryStore(scratch_db) as store:
             assert store.get_instance("vllm-auth") is not None
 
+    @pytest.mark.tier_b
     def test_the_reason_is_reported(self, scratch_db, tmp_path, deploy_seam, capsys):
         _intake(scratch_db, _file(tmp_path, _payload()))
         out = capsys.readouterr().out

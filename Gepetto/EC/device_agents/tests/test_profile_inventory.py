@@ -325,10 +325,12 @@ class TestRefusalsAreReported:
 
 class TestDeterministicAnswer:
 
+    @pytest.mark.tier_b
     def test_profiles_are_ordered_by_canonical_id(self, specs_dir):
         ids = _ids(_get())
         assert ids == sorted(ids)
 
+    @pytest.mark.tier_b
     def test_two_calls_against_an_unchanged_device_are_identical(self, specs_dir):
         (specs_dir / "broken.yaml").write_text("a: [\n", encoding="utf-8")
         shutil.copyfile(

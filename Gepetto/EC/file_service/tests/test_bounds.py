@@ -91,6 +91,7 @@ class TestBoundsConstants:
     def test_max_depth(self, name, expected):
         assert getattr(BOUNDS, name) == expected
 
+    @pytest.mark.tier_b
     def test_input_limits_are_the_contract_declarations(self):
         """bounds.py re-exports; it does not carry a second copy of the value."""
         from Gepetto.EC.contracts.domains import fileops
@@ -99,6 +100,7 @@ class TestBoundsConstants:
             assert getattr(BOUNDS, name) is getattr(fileops, name)
             assert getattr(BOUNDS, name) == fileops.constraint(name).as_range
 
+    @pytest.mark.tier_b
     def test_output_safety_caps_stay_defined_in_bounds(self):
         """The non-model-facing caps did NOT move to the contracts layer."""
         from Gepetto.EC.contracts.domains import fileops

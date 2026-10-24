@@ -61,6 +61,7 @@ def _detail_payload() -> dict:
 
 class TestPendingRequestDetailDTO:
 
+    @pytest.mark.tier_b
     def test_construction_from_ist_payload(self):
         dto = PendingRequestDetailDTO(**_detail_payload())
         assert dto.request_id == "req_8f3a2c91"
@@ -102,6 +103,7 @@ class TestPendingRequestDetailDTO:
         for attr in attrs:
             assert getattr(dto, attr) is None, attr
 
+    @pytest.mark.tier_b
     @pytest.mark.parametrize(
         "dto_cls, kwargs_sets",
         [
@@ -125,6 +127,7 @@ class TestPendingRequestDetailDTO:
             with pytest.raises(ValidationError):
                 dto_cls(**kwargs)
 
+    @pytest.mark.tier_b
     def test_status_accepts_any_string(self):
         """current_status is a PendingStatus Literal.
 
@@ -138,6 +141,7 @@ class TestPendingRequestDetailDTO:
             dto = PendingRequestDetailDTO(**payload)
             assert dto.current_status == status_val
 
+    @pytest.mark.tier_b
     @pytest.mark.parametrize(
         "dto_cls, kwargs",
         [
@@ -151,6 +155,7 @@ class TestPendingRequestDetailDTO:
         with pytest.raises(ValidationError):
             dto_cls(**kwargs)
 
+    @pytest.mark.tier_b
     @pytest.mark.parametrize(
         "overrides, expected, resolved_at_set",
         [
@@ -199,6 +204,7 @@ class TestPendingRequestDetailDTO:
         if resolved_at_set:
             assert dto.resolved_at is not None
 
+    @pytest.mark.tier_b
     def test_failure_class_rejects_unknown(self):
         """FailureClass Literal narrows to {domain, integrity}."""
         payload = _detail_payload()
@@ -206,6 +212,7 @@ class TestPendingRequestDetailDTO:
         with pytest.raises(ValidationError):
             PendingRequestDetailDTO(**payload)
 
+    @pytest.mark.tier_b
     @pytest.mark.parametrize(
         "dto_cls, make_kwargs",
         [
@@ -265,6 +272,7 @@ class TestPendingRequestDetailDTO:
         with pytest.raises(ValidationError):
             dto_cls(**kwargs)
 
+    @pytest.mark.tier_b
     def test_preview_field_accepted(self):
         """Reversed at BL-084 AP-3 (WO-3-B M4), deliberately.
 
@@ -280,6 +288,7 @@ class TestPendingRequestDetailDTO:
         dto = PendingRequestDetailDTO(**payload)
         assert dto.preview == "--- a/notes.md +++ b/notes.md"
 
+    @pytest.mark.tier_b
     def test_preview_truncation_is_reported_beside_the_preview(self):
         """A cut projection has to say so. AP-2 computed this flag and handed
         it to the requester only, so the operator deciding on the preview was
@@ -289,6 +298,7 @@ class TestPendingRequestDetailDTO:
         payload["preview_truncated"] = True
         assert PendingRequestDetailDTO(**payload).preview_truncated is True
 
+    @pytest.mark.tier_b
     def test_a_single_path_request_needs_none_of_the_move_fields(self):
         """Omitting them is how a write says "no second endpoint"."""
         dto = PendingRequestDetailDTO(**_detail_payload())
@@ -298,6 +308,7 @@ class TestPendingRequestDetailDTO:
         assert dto.preview is None
         assert dto.preview_truncated is None
 
+    @pytest.mark.tier_b
     def test_a_move_detail_carries_both_endpoints(self):
         payload = _detail_payload()
         payload.update({
@@ -324,6 +335,7 @@ class TestPendingRequestDetailDTO:
 # ============================================================================
 
 
+@pytest.mark.tier_b
 class TestPendingListResponse:
 
     def test_construction_with_requests(self):
@@ -347,6 +359,7 @@ class TestPendingListResponse:
 # ============================================================================
 
 
+@pytest.mark.tier_b
 class TestPendingDetailResponse:
 
     def test_construction_from_detail_dto(self):
@@ -380,6 +393,7 @@ class TestPendingDetailResponse:
 # message (display strings are UI concern).
 
 
+@pytest.mark.tier_b
 class TestPendingOperationResultDTO:
 
     def test_minimal_construction(self):
@@ -488,6 +502,7 @@ class TestPendingOperationResultDTO:
 # ============================================================================
 
 
+@pytest.mark.tier_b
 class TestPendingRejectRequest:
 
     def test_with_reason(self):

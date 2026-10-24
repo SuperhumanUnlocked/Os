@@ -242,6 +242,7 @@ class TestTheScriptColumnsMustNameTheArtefacts:
         assert refusals[0].code == "REQUIRED_FIELD_NULL"
         assert "container_name" in refusals[0].missing_fields
 
+    @pytest.mark.tier_b
     def test_the_refusal_renders_its_field_and_its_reason(self):
         """`__str__` is what `generate` prints and what `EC.profiles` puts in
         a sync message; a refusal about a wrong VALUE must not print as
