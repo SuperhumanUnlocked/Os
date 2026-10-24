@@ -125,6 +125,48 @@ LIVE_PROPERTIES = ({'node': 'Gepetto/Epoptis/dependency_reporting/live_tests/tes
             'bytes.'})
 
 
+_T = "Gepetto/Epoptis/dependency_reporting/tests/"
+
+# Product proof records (Amendment v0.3) for the reporter's offline-proven
+# properties, in the shape `EC/contracts/proof_records.py` loads. Kept apart
+# from LIVE_PROPERTIES, whose rows are exactly the live nodes.
+PROOFS = (
+    {"proof_id": "Epoptis.real_observation.cache_is_real",
+     "property": "The cache the offline suites replay is a cache of a real observation, not a fake.",
+     "owner": "E3", "world": "root", "proposed_roles": ("ORACLE", "NON_VACUITY"),
+     "evidence_associations": (_T + "test_host_observation_cache.py::TestObservationCacheIsACacheNotAFake",
+                               _T + "test_host_observation_cache.py::TestObservationCacheTakesALiveObservation")},
+    {"proof_id": "Epoptis.real_observation.argv_transport",
+     "property": "Argv resolves through the real PATH before it is spawned, and a process that never started is "
+                 "typed apart from one that exited non-zero.",
+     "owner": "E3", "world": "root", "proposed_roles": ("ORACLE", "NON_VACUITY"),
+     "evidence_associations": (_T + "test_probes.py::TestArgvTransportIsReal", _T + "test_probes.py::TestArgvResolutionLive")},
+    {"proof_id": "Epoptis.real_observation.host_inventory",
+     "property": "A declared interpreter is located on the real filesystem and PATH.",
+     "owner": "E3", "world": "root", "proposed_roles": ("ORACLE", "NON_VACUITY"),
+     "evidence_associations": (_T + "test_runtime_context.py::TestHostInventoryResolvesItsProbeBinary",
+                               _T + "test_runtime_context.py::TestHostInventoryLive")},
+    {"proof_id": "Epoptis.real_observation.installed_metadata",
+     "property": "Installed metadata is parsed from the environment's own dist-info and agrees with an independent reader.",
+     "owner": "E3", "world": "root", "proposed_roles": ("ORACLE", "NON_VACUITY"),
+     "evidence_associations": (_T + "test_world_state.py::TestInstalledMetadataIsRead",
+                               _T + "test_world_state.py::TestInstalledMetadataLive")},
+    {"proof_id": "Epoptis.live_visibility",
+     "property": "Every maintained live assertion has exactly one disposition, and every named normal assertion "
+                 "exists and is not live.",
+     "owner": "E3", "world": "root", "proposed_roles": ("NON_VACUITY",),
+     "evidence_associations": (_T + "test_live_visibility.py",)},
+    {"proof_id": "Epoptis.manifest_anchors",
+     "property": "Every anchor in the shipped dependency manifest still holds.",
+     "owner": "E3", "world": "root", "proposed_roles": ("ORACLE",),
+     "evidence_associations": (_T + "test_manifest_loader.py::test_every_anchor_in_the_shipped_manifest_still_holds",)},
+    {"proof_id": "Epoptis.release_sync_contract",
+     "property": "A release root's release.json carries the closed manifest-v1 contract the reporter reads.",
+     "owner": "E3", "world": "root", "proposed_roles": ("ORACLE",),
+     "evidence_associations": (_T + "test_world_state.py::TestReleaseSyncContractPin",)},
+)
+
+
 def main() -> None:
     print(json.dumps({"purpose": "Manual live-evidence visibility; outside release acceptance",
         "execution": "NOT_RUN", "properties": LIVE_PROPERTIES,

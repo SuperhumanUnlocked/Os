@@ -60,7 +60,25 @@ CONSUMERS = {
         "Gepetto/E3/assessment/FACT_SHEET.md",
         "Gepetto/M2/FACT_SHEET.md",
         )},
+    # Amendment v0.3 proof registers. The root register names the EC.UI Node
+    # suites as proof evidence; its validator checks that those suites exist and
+    # declare test cases, and reads this ledger's proof row as data. A renamed
+    # UI suite turns the validator red at its next run; no UI behaviour depends
+    # on either file.
+    "Gepetto/EC/contracts/proof_register_root.py": ("NOT_MATERIAL", "Names EC.UI Node test paths as proof evidence; reads no UI bytes."),
+    "Gepetto/EC/contracts/tests/test_proof_registers.py": ("KEEP", "Resolves the proof registers' EC.UI test paths (existence, declared cases) and reads this ledger's proof row; no UI semantic dependency."),
 }
+
+# Product proof record (Amendment v0.3) for the property this ledger proves, in
+# the shape `EC/contracts/proof_records.py` loads; read as data by the root
+# proof-register validator.
+PROOFS = (
+    {"proof_id": "EC.ui.external_consumers",
+     "property": "Every product file outside the UI tree that reads UI bytes is declared in this ledger with a "
+                 "disposition and a reason.",
+     "owner": "EC.UI", "world": "root", "proposed_roles": ("ORACLE",),
+     "evidence_associations": ("Gepetto/EC/ui/tests/test_ui_external_consumer_ledger.py::test_external_consumer_ledger_is_terminal",)},
+)
 
 
 def ui_readers(root: Path = ROOT) -> set[str]:

@@ -1,16 +1,20 @@
 """The product proof registers (Amendment v0.3): one shape, one vocabulary, real evidence.
 
-Carriers proven here: the transport register, the root-world register, the
-Epoptis live-property rows, and -- read as data, never imported, because the
-Assessment package does not import in this world -- the Assessment register.
-Every root-world association must name a node pytest really collects at
-HEAD; the Assessment register's own test does the same in its world.
+Carriers proven here: the transport register and its agreements table, the
+root-world register, the config registry's proof rows, the Epoptis
+live-property and proof rows, the UI ledger's proof row and -- read as data,
+never imported, because the Assessment package does not import in this world
+-- the Assessment register. Every root-world pytest association must name a
+node pytest really collects at HEAD; a Node suite must exist and declare test
+cases (its testcase-level collection is not measured). The Assessment
+register's own test resolves its associations in its world.
 """
 
 from __future__ import annotations
 
 import ast
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -24,6 +28,10 @@ from Gepetto.Epoptis.dependency_reporting.live_tests import visibility
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 ASSESSMENT_REGISTER = REPO_ROOT / "Gepetto/E3/assessment/proof_register.py"
+UI_LEDGER = REPO_ROOT / "Gepetto/EC/ui/tests/test_ui_external_consumer_ledger.py"
+# Read as data, not imported: an import would make every config-registry change
+# select this validator, a selection change the registers must not cause.
+CONFIG_REGISTRY = REPO_ROOT / "Gepetto/config/env_registry.py"
 REGISTER_FILES = (Path(root_register.__file__), ASSESSMENT_REGISTER)
 
 
@@ -38,8 +46,12 @@ def _literal(path: Path, name: str):
 def _carriers() -> dict[str, tuple[pr.ProofRecord, ...]]:
     return {
         "transport": pr.transport_records(tr.TRANSPORT_DIFFERENCES, tr.REGISTER_COMPLETENESS),
+        "agreements": pr.records_from_rows(tr.AGREEMENTS),
+        "config": pr.records_from_rows(_literal(CONFIG_REGISTRY, "PROOFS")),
         "root": pr.records_from_rows(root_register.ROOT_PROOFS),
         "live": pr.live_records(visibility.LIVE_PROPERTIES),
+        "epoptis": pr.records_from_rows(visibility.PROOFS),
+        "ui_ledger": pr.records_from_rows(_literal(UI_LEDGER, "PROOFS")),
         "assessment": pr.records_from_rows(_literal(ASSESSMENT_REGISTER, "ASSESSMENT_PROOFS")),
     }
 
@@ -47,14 +59,28 @@ def _carriers() -> dict[str, tuple[pr.ProofRecord, ...]]:
 def test_every_proof_id_is_unique_across_all_carriers() -> None:
     carriers = _carriers()
     records = pr.require_unique(*carriers.values())
-    assert {name: len(c) for name, c in carriers.items()} == {"transport": 35, "root": 19, "live": 11, "assessment": 2}
-    assert len(records) == 67
+    assert {name: len(c) for name, c in carriers.items()} == {
+        "transport": 35, "agreements": 18, "config": 3, "root": 60, "live": 11, "epoptis": 7, "ui_ledger": 1,
+        "assessment": 9}
+    # The 133 ids of the WO-P5-B vocabulary plus the 11 Epoptis live policy ids.
+    assert len(records) == 144
+
+
+def test_the_status_counts_are_the_ruled_ones() -> None:
+    """Disputed stay disputed (PL R5), policy stays policy, one owner stays open (PL R3)."""
+    records = pr.require_unique(*_carriers().values()).values()
+    by_status = {s: sorted(r.proof_id for r in records if r.status == s) for s in pr.STATUSES}
+    assert by_status["disputed"] == ["EC.device_agents.binding_on_state_root", "S1.workspace.containment",
+                                     "persistence.connection_contract"]
+    assert len(by_status["policy"]) == 11 and all(p.startswith("Epoptis.live.") for p in by_status["policy"])
+    assert len(by_status["active"]) == 130
+    assert [r.proof_id for r in records if r.owner is None] == ["M2.ui_endpoint.response_model"]
 
 
 def test_each_carrier_holds_only_its_world() -> None:
     carriers = _carriers()
     assert {r.world for r in carriers["assessment"]} == {"assessment"}
-    assert {r.world for name in ("transport", "root", "live") for r in carriers[name]} == {"root"}
+    assert {r.world for name, c in carriers.items() if name != "assessment" for r in c} == {"root"}
 
 
 def test_the_transport_rows_carry_their_proof_ids_and_roles() -> None:
@@ -100,13 +126,19 @@ def _collected(paths: list[str]) -> set[str]:
     return {line.strip() for line in done.stdout.splitlines() if "::" in line}
 
 
+_NODE_CASE = re.compile(r"\b(?:test|it|describe)\s*\(")
+
+
 def test_every_root_world_association_resolves_to_a_collected_node() -> None:
     records = [r for name, c in _carriers().items() if name != "assessment" for r in c]
     selectors = sorted({s for r in records for s in r.evidence_associations})
     files = sorted({s.partition("::")[0] for s in selectors})
     assert all((REPO_ROOT / f).is_file() for f in files), [f for f in files if not (REPO_ROOT / f).is_file()]
-    nodes = _collected(files)
-    unresolved = [s for s in selectors if not pr.association_resolves(s, nodes)]
+    suites = [f for f in files if f.endswith(".js")]
+    assert all(f in selectors for f in suites), "a Node association names a whole suite"
+    assert [f for f in suites if not _NODE_CASE.search((REPO_ROOT / f).read_text(encoding="utf-8"))] == []
+    nodes = _collected([f for f in files if f.endswith(".py")])
+    unresolved = [s for s in selectors if not s.endswith(".js") and not pr.association_resolves(s, nodes)]
     assert unresolved == []
 
 

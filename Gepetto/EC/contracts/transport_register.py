@@ -391,3 +391,112 @@ def difference(row_id: str) -> Difference:
         if row.id == row_id:
             return row
     raise KeyError(row_id)
+
+
+# --- Agreements -----------------------------------------------------------
+# The other half of the channel story: where MCP, HTTP, the Worker and the
+# declarations must say the SAME thing. Proof-record rows (the shape
+# `proof_records.records_from_rows` loads), kept apart from the difference
+# rows above because a difference is a status decision and an agreement is
+# not. Associations are the tests that claim each agreement today.
+_CT = "Gepetto/EC/contracts/tests/"
+_FST = "Gepetto/EC/file_service/tests/"
+_WBT = "Gepetto/EC/workerbee/tests/"
+
+AGREEMENTS: tuple[dict[str, object], ...] = (
+    {"proof_id": "S1.adapters.channel_behaviour",
+     "property": "The MCP and HTTP adapters serve the same request behaviour: happy paths, limits and response shape.",
+     "owner": "S1", "world": "root", "proposed_roles": ("ORACLE",),
+     "evidence_associations": (_FST + "test_http_adapter.py::TestHTTPAdapter", _FST + "test_mcp_reads.py::TestMCPReads")},
+    {"proof_id": "S1.mcp.dispatch_covers_manifest",
+     "property": "The MCP dispatch map covers every manifest tool, and the canonical manifest baseline is complete.",
+     "owner": "S1", "world": "root", "proposed_roles": ("NON_VACUITY",),
+     "evidence_associations": (_FST + "test_mcp_manifest_pilot.py",
+                               _FST + "test_mcp_manifest_pilot.py::test_dispatch_map_covers_every_manifest_tool")},
+    {"proof_id": "S1.mcp.manifest_seam_parity",
+     "property": "The manifest-driven MCP seam reaches the same governance approval cycle and read behaviour as "
+                 "hand registration.",
+     "owner": "S1", "world": "root", "proposed_roles": ("ORACLE", "WIRING"),
+     "evidence_associations": (_FST + "test_mcp_manifest_pilot.py",
+                               _FST + "test_mcp_manifest_pilot.py::TestWriteApproveThroughSeam",
+                               _FST + "test_mcp_manifest_pilot.py::test_access_read_behavioral_parity_success_and_error")},
+    {"proof_id": "EC.contracts.tool_catalog_membership",
+     "property": "Tool names and channel membership agree between the canonical declarations and their Worker and "
+                 "MCP consumers.",
+     "owner": "EC.Contracts", "world": "root", "proposed_roles": ("ORACLE", "WIRING"),
+     "evidence_associations": (_CT + "test_tool_catalog.py::TestChannelMembership",
+                               _CT + "test_tool_catalog.py::TestWorkerProjection",
+                               _WBT + "test_tool_schema.py::TestAllToolNames")},
+    {"proof_id": "EC.workerbee.advertised_params_accepted",
+     "property": "Every parameter the Worker advertises is accepted by its endpoint DTO, and every required DTO field "
+                 "is advertised as required.",
+     "owner": "EC.WorkerBee", "world": "root", "proposed_roles": ("ORACLE",),
+     "evidence_associations": (_WBT + "test_tool_schema.py::TestToolSchemaEndpointContract",)},
+    {"proof_id": "EC.workerbee.projection_frozen",
+     "property": "The Worker's OpenAI tool projection cannot drift silently; a change is a declared projection change.",
+     "owner": "EC.WorkerBee", "world": "root", "proposed_roles": ("WIRING",),
+     "evidence_associations": (_WBT + "test_tool_schema.py::TestWorkerProjectionByteIdentical",)},
+    {"proof_id": "EC.contracts.facet_conformance",
+     "property": "Facet x tool x parameter x projection conformance is exhaustive, every hole is justified by "
+                 "declared topology, and the matrix is not empty.",
+     "owner": "EC.Contracts", "world": "root", "proposed_roles": ("WIRING", "NON_VACUITY"),
+     "evidence_associations": (_CT + "test_conformance_matrix.py", _CT + "test_conformance_matrix.py::test_matrix_is_non_trivial")},
+    {"proof_id": "EC.contracts.facet_single_source",
+     "property": "Each enforced facet value has one authoritative site, proven per consuming layer.",
+     "owner": "EC.Contracts", "world": "root", "proposed_roles": ("ORACLE", "WIRING"),
+     "evidence_associations": (_CT + "test_runtime_alignment.py",)},
+    {"proof_id": "EC.contracts.facet_omissions",
+     "property": "Every facet omission states a reason, and every facet is accounted for on every projection.",
+     "owner": "EC.Contracts", "world": "root", "proposed_roles": ("NON_VACUITY",),
+     "evidence_associations": (_CT + "test_facet_model.py",)},
+    {"proof_id": "S1.input_bounds_parity",
+     "property": "Every canonical input bound is rejected by both transports for the same out-of-bound value.",
+     "owner": "S1", "world": "root", "proposed_roles": ("ORACLE",),
+     "evidence_associations": (_CT + "test_domain_fileops.py", _FST + "test_bounds.py::TestBoundsParity")},
+    {"proof_id": "EC.contracts.capability_manifest_sync",
+     "property": "The capability manifest and the M2 action registry describe the same actions.",
+     "owner": "EC.Contracts", "world": "root", "proposed_roles": ("ORACLE", "WIRING"),
+     "evidence_associations": (_CT + "test_capability_manifest.py",)},
+    {"proof_id": "EC.contracts.schema_fingerprint",
+     "property": "The schema fingerprint is stable on identical state and moves on any facet change.",
+     "owner": "EC.Contracts", "world": "root", "proposed_roles": ("ORACLE", "NON_VACUITY"),
+     "evidence_associations": (_FST + "test_schema_fingerprint.py",)},
+    {"proof_id": "EC.contracts.failure_vocabulary_total",
+     "property": "Every failure class resolves to a dot-namespaced code and a class, and every declared reason has "
+                 "a taxonomy row.",
+     "owner": "EC.Contracts", "world": "root", "proposed_roles": ("ORACLE", "NON_VACUITY"),
+     "evidence_associations": (_CT + "test_tool_failure_contract.py::test_issue_code_and_class_pins_rulings",
+                               _CT + "test_tool_failure_contract.py::test_issue_code_and_class_total_over_enum",
+                               _CT + "test_tool_failure_contract.py::test_every_declared_reason_has_an_explicit_taxonomy_row")},
+    {"proof_id": "S1.mcp.failure_emission",
+     "property": "A denied MCP body carries class, code and remediation for every class; a success body is untouched.",
+     "owner": "S1", "world": "root", "proposed_roles": ("ORACLE", "NON_VACUITY"),
+     "evidence_associations": (_FST + "test_denied_failure_class.py",
+                               _FST + "test_mcp_failure_emission.py::test_denied_body_carries_class_code_and_remediation",
+                               _FST + "test_mcp_failure_emission.py::test_mcp_emits_remediation_for_every_class",
+                               _FST + "test_mcp_failure_emission.py::test_success_body_is_untouched")},
+    {"proof_id": "EC.workerbee.failure_decode",
+     "property": "The Worker types a refusal identically from the wire and from a body-less path, and gives the "
+                 "model a lean message with a retryable hint.",
+     "owner": "EC.WorkerBee", "world": "root", "proposed_roles": ("ORACLE", "WIRING"),
+     "evidence_associations": (_WBT + "test_tool_decode.py::test_decoded_from_class_parity_with_wire",
+                               _WBT + "test_tool_result_projection.py::TestLeanErrorMessageAndRetryable")},
+    {"proof_id": "EC.contracts.governance_diagnostics",
+     "property": "Governance diagnostics have one typed field set, are kept for audit and left out of default "
+                 "payloads, and their consumers use the DTO.",
+     "owner": "EC.Contracts", "world": "root", "proposed_roles": ("ORACLE", "WIRING", "NON_VACUITY"),
+     "evidence_associations": (_CT + "test_governance_diagnostics.py",
+                               _CT + "test_governance_diagnostics.py::TestFieldSetMembership",
+                               _CT + "test_governance_diagnostics.py::TestSSoTConsumersUseTheDto",
+                               _FST + "test_mcp_governance.py::TestMCPGovernanceInit",
+                               _FST + "test_mcp_governance.py::TestMCPResponseDiagnostics")},
+    {"proof_id": "S1.access_decision_diagnostics",
+     "property": "An AccessDecision carries the resolved path, the client workspace root and the path kind whenever "
+                 "the resolver ran.",
+     "owner": "S1", "world": "root", "proposed_roles": ("WIRING",),
+     "evidence_associations": (_FST + "test_workspace_root_per_client.py::TestAccessDecisionDiagnostics",)},
+    {"proof_id": "EC.contracts.legacy_exceptions_live",
+     "property": "Every legacy-symbol exception is still needed.",
+     "owner": "EC.Contracts", "world": "root", "proposed_roles": ("NON_VACUITY",),
+     "evidence_associations": (_CT + "test_no_legacy_symbols.py::test_every_exception_is_still_needed",)},
+)
