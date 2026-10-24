@@ -11198,7 +11198,6 @@
      "Gepetto/E3/assessment/tests/test_stage_selection.py",
      "Gepetto/E3/assessment/tests/test_subject_probe.py",
      "Gepetto/E3/assessment/tests/test_tool_use.py",
-     "Gepetto/E3/assessment/tests/test_world_isolation.py",
      "Gepetto/persistence/tests/test_state_root.py"
     ],
     "pyyaml": [

@@ -14,11 +14,31 @@ import importlib
 import sys
 from pathlib import Path
 
-import pytest
-
 LANE_ROOT = Path(__file__).resolve().parents[4]
-WORLD_VENV = LANE_ROOT / "Gepetto" / "E3" / "assessment" / ".venv"
-ROOT_VENV = LANE_ROOT / ".venv"
+WORLD_VENV_PARTS = ("Gepetto", "E3", "assessment", ".venv")
+PREFIX = Path(sys.prefix).resolve()
+
+
+def _bound_root() -> Path | None:
+    """The product root whose assessment venv runs this process, or None.
+
+    The world interpreter is bound, not located: `<X>\\.venv\\...\\python` maps to
+    `<X>\\Gepetto\\E3\\assessment\\.venv\\...\\python`, and a lane without its own
+    venv runs the canonical root's. So the root venv this world must stay apart
+    from is the one beside the running world venv, whichever worktree holds the
+    tests.
+    """
+    tail = tuple(part.lower() for part in PREFIX.parts[-len(WORLD_VENV_PARTS):])
+    if tail != tuple(part.lower() for part in WORLD_VENV_PARTS):
+        return None
+    return PREFIX.parents[len(WORLD_VENV_PARTS) - 1]
+
+
+BOUND_ROOT = _bound_root()
+# The lane's own root venv is forbidden too, even where the binding is elsewhere.
+ROOT_VENVS = tuple(
+    {LANE_ROOT / ".venv"} | ({BOUND_ROOT / ".venv"} if BOUND_ROOT is not None else set())
+)
 
 # What the Assessment code imports at top level or on its first real call.
 ENTRY_MODULES = (
@@ -37,19 +57,20 @@ def _within(path: Path, parent: Path) -> bool:
     return True
 
 
-@pytest.mark.tier_b
 def test_this_is_the_assessment_venv():
-    assert _within(Path(sys.prefix), WORLD_VENV), sys.prefix
-    assert not _within(Path(sys.prefix), ROOT_VENV), sys.prefix
+    assert BOUND_ROOT is not None, sys.prefix
+    assert (BOUND_ROOT / "Gepetto" / "__init__.py").is_file(), sys.prefix
+    assert not any(_within(PREFIX, venv) for venv in ROOT_VENVS), sys.prefix
 
 
-@pytest.mark.tier_b
 def test_the_root_venv_is_not_on_the_path():
-    offenders = [entry for entry in sys.path if entry and _within(Path(entry), ROOT_VENV)]
+    offenders = [
+        entry for entry in sys.path
+        if entry and any(_within(Path(entry), venv) for venv in ROOT_VENVS)
+    ]
     assert offenders == []
 
 
-@pytest.mark.tier_b
 def test_nothing_is_imported_from_the_root_venv():
     """Every loaded module -- third-party packages and the lane source tree alike --
     must come from this world's venv, the base interpreter or the lane's own
@@ -59,12 +80,12 @@ def test_nothing_is_imported_from_the_root_venv():
     leaked = sorted(
         (name, module.__file__)
         for name, module in list(sys.modules.items())
-        if getattr(module, "__file__", None) and _within(Path(module.__file__), ROOT_VENV)
+        if getattr(module, "__file__", None)
+        and any(_within(Path(module.__file__), venv) for venv in ROOT_VENVS)
     )
     assert leaked == [], leaked[:10]
 
 
-@pytest.mark.tier_b
 def test_the_assessment_packages_resolve_inside_this_world():
     for name in ("inspect_ai", "inspect_evals", "fastapi", "pydantic"):
         module = importlib.import_module(name)
