@@ -31,6 +31,7 @@ from Gepetto.EC.file_service.access_service import AccessService
 from Gepetto.EC.file_service.file_action_executor import make_scope
 from Gepetto.EC.file_service.file_ops import (
     MOVE_DISTINCT,
+    MOVE_SAME_OBJECT,
     FileOperations,
     MoveFingerprint,
     MoveReasonError,
@@ -291,6 +292,20 @@ class TestEndpointPreparation:
         (workspace / "a.txt").write_text("x")
         plan = _plan(workspace, "a.txt", "sub/a.txt")
         assert plan.case_only is False
+
+    @WINDOWS_ONLY
+    def test_case_differing_hardlink_in_another_directory_is_not_case_only(
+        self, workspace
+    ):
+        """The same object under a case-differing leaf is a rename only within
+        one parent; across directories there is nothing to rename."""
+        (workspace / "sub").mkdir()
+        (workspace / "a.txt").write_text("x")
+        os.link(workspace / "a.txt", workspace / "sub" / "A.TXT")
+        assert (
+            classify_move_pair(workspace / "a.txt", workspace / "sub" / "A.TXT")
+            == MOVE_SAME_OBJECT
+        )
 
     def test_classification_of_a_missing_destination_is_distinct(self, workspace):
         (workspace / "a.txt").write_text("x")

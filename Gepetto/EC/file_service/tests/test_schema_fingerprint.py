@@ -62,6 +62,19 @@ def test_projection_is_canonically_ordered() -> None:
 
 
 @pytest.mark.tier_b
+def test_fingerprint_ignores_schema_key_insertion_order() -> None:
+    """The same schema built with its keys in another order is the same
+    projection, so the hash must not move."""
+    before = mcp_adapter.schema_fingerprint(_built())
+    tools = _built()
+    for tool in tools:
+        items = list(tool.parameters.items())
+        tool.parameters.clear()
+        tool.parameters.update(reversed(items))
+    assert mcp_adapter.schema_fingerprint(tools) == before
+
+
+@pytest.mark.tier_b
 def test_projection_carries_no_volatile_input() -> None:
     """No timestamp, path, pid or env value may enter the hash."""
     blob = json.dumps(mcp_adapter.tools_list_projection(_built()))

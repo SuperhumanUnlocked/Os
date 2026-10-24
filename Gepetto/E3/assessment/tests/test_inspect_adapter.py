@@ -341,6 +341,34 @@ def test_log_level_failure_becomes_bound_result_with_error_identity(tmp_path):
     assert result.run_id == "run-failed"
 
 
+def test_a_sampleless_log_without_a_log_error_is_refused(tmp_path):
+    """Zero samples is only evidence when Inspect says the log itself failed."""
+    log_path = tmp_path / "empty.json"
+    log_path.write_bytes(b"empty-log")
+    log = FakeInspectModel({})
+    log.status = "success"
+    log.samples = []
+    log.eval = FakeInspectModel({"run_id": "run-empty", "eval_id": "eval-empty"})
+    log.eval.run_id = "run-empty"
+    log.stats = FakeInspectModel(
+        {
+            "started_at": "2026-08-15T10:00:00Z",
+            "completed_at": "2026-08-15T10:00:02Z",
+        }
+    )
+    log.stats.started_at = "2026-08-15T10:00:00Z"
+    log.stats.completed_at = "2026-08-15T10:00:02Z"
+    log.error = None
+    log.plan = FakeInspectModel({})
+    log.results = None
+    log.metadata = {}
+
+    with pytest.raises(AssessmentExecutionError, match="one sample"):
+        InspectExecutionEngine()._map_result(
+            subject=subject(), task=task(), log=log, log_path=log_path
+        )
+
+
 @pytest.mark.tier_b
 def test_live_vllm_alias_is_preflight_bound_and_passed_to_inspect(
     monkeypatch, tmp_path
@@ -985,6 +1013,48 @@ def test_run2_fixture_preserves_unexecuted_tool_result_without_sentinel():
         }
     ]
     assert "assessment_inert_tool" not in json.dumps(semantic)
+
+
+@pytest.mark.tier_b
+def test_a_tool_result_carrying_an_error_is_failed_not_completed():
+    """Only a parse error means the call never ran; any other error means it ran and failed."""
+    semantic = _semantic_evidence(
+        {
+            "messages": [
+                {
+                    "role": "tool",
+                    "tool_call_id": "call-1",
+                    "function": "access_read_range",
+                    "content": "",
+                    "error": {"type": "timeout", "message": "tool timed out"},
+                }
+            ]
+        }
+    )
+
+    assert semantic["tool_results"][0]["execution_status"] == "failed"
+    assert semantic["tool_results"][0]["content_available"] is False
+
+
+@pytest.mark.tier_b
+def test_usage_is_the_whole_sample_aggregate_not_the_last_generate_call():
+    """A multi-turn sample cost every generate call; `output.usage` is only the last."""
+    semantic = _semantic_evidence(
+        {
+            "output": {"usage": {"input_tokens": 9, "output_tokens": 2}},
+            "model_usage": {
+                "openai-api/nvidia/Qwen3-32B-NVFP4": {
+                    "input_tokens": 120,
+                    "output_tokens": 40,
+                    "reasoning_tokens": 30,
+                }
+            },
+        }
+    )
+
+    assert semantic["usage"]["input_tokens"] == 120
+    assert semantic["usage"]["output_tokens"] == 40
+    assert semantic["usage"]["reasoning_tokens"] == 30
 
 
 @pytest.mark.parametrize(

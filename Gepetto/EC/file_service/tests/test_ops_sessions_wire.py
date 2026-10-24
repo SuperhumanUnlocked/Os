@@ -320,3 +320,22 @@ class TestOpsSessionsRequestsDeny:
         assert data["denied"] is True
         # No request_id field in deny response.
         assert "request_id" not in data
+
+    def test_denied_request_is_no_longer_pending(self, app_with_session_request):
+        """denied:true must mean the request left the pending list, so the
+        operator cannot approve it later by accident."""
+        app, client = app_with_session_request
+
+        client.post(
+            "/ops/sessions/requests/deny",
+            headers={"X-Access-Client-Id": "internal_0"},
+            json={"target_client_id": "external_1"},
+        )
+
+        response = client.get(
+            "/ops/sessions/requests",
+            headers={"X-Access-Client-Id": "internal_0"},
+        )
+        data = response.json()
+        assert data["count"] == 0
+        assert [r["client_id"] for r in data["requests"]] == []

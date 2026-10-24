@@ -5,6 +5,7 @@ from __future__ import annotations
 import inspect
 import json
 import typing
+from types import SimpleNamespace
 from typing import Annotated
 from unittest.mock import patch
 
@@ -482,6 +483,30 @@ def test_no_title_key_anywhere_in_tools_list() -> None:
     for name, tool in tools.items():
         blob = json.dumps(tool.parameters)
         assert '"title"' not in blob, f"{name}: title key survives in inputSchema"
+
+
+@pytest.mark.tier_b
+def test_schema_policy_strips_titles_from_nested_schema_nodes() -> None:
+    """The policy itself removes titles at the root, in properties and in
+    array items -- the wire check above cannot tell that apart from the
+    framework pruning them first."""
+    schema = {
+        "title": "root",
+        "type": "object",
+        "properties": {
+            "edits": {
+                "title": "Edits",
+                "type": "array",
+                "items": {
+                    "title": "Edit",
+                    "type": "object",
+                    "properties": {"old_text": {"title": "Old Text", "type": "string"}},
+                },
+            },
+        },
+    }
+    apply_schema_policy([SimpleNamespace(parameters=schema)])
+    assert '"title"' not in json.dumps(schema)
 
 
 @pytest.mark.tier_b

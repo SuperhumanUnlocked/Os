@@ -33,8 +33,12 @@ _LOWER = "abcdef01-1111-4111-8111-abcdefabcdef"
     [(_LOWER, CorrelationFormat.CANONICAL), (_LOWER.upper(), CorrelationFormat.INVALID)],
     [("", CorrelationFormat.INVALID)],
     [("corr-nope", CorrelationFormat.INVALID), ("not-a-uuid", CorrelationFormat.INVALID)],
+    # Well-formed UUIDs of another version (1, 7) are not the v4 contract.
+    [("11111111-1111-1111-8111-111111111111", CorrelationFormat.INVALID),
+     ("11111111-1111-7111-8111-111111111111", CorrelationFormat.INVALID)],
 ], ids=["validate_canonical", "validate_legacy_is_invalid", "validate_uppercase_is_invalid",
-        "validate_empty_is_invalid", "validate_garbage_is_invalid"])
+        "validate_empty_is_invalid", "validate_garbage_is_invalid",
+        "validate_non_v4_version_is_invalid"])
 def test_validate_uppercase_is_invalid(cases):
     for value, expected in cases:
         assert validate(value) is expected

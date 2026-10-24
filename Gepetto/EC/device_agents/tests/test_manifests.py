@@ -9,6 +9,7 @@ from Gepetto.EC.device_agents.deploy.manifests import (
     ReleaseManifest,
     check_min_agent_version,
     compute_hashes,
+    content_id,
     validate_pairing,
     verify_hashes,
 )
@@ -164,6 +165,16 @@ def test_hashes_detect_mismatch(tmp_path):
     (tmp_path / "a.txt").write_text("tampered", encoding="utf-8")
     errors = verify_hashes(manifest, tmp_path)
     assert any("sha256 mismatch" in e and "a.txt" in e for e in errors)
+
+
+def test_content_id_ignores_entry_order_but_not_bytes():
+    """Bundle identity is compared across machines whose file walks differ in
+    order; only the (path, bytes) set may move it."""
+    entries = [("b.txt", b"beta"), ("a.txt", b"alpha"), ("sub/c.txt", b"gamma")]
+    assert content_id(entries) == content_id(list(reversed(entries)))
+    assert content_id(entries) != content_id(
+        [("b.txt", b"beta"), ("a.txt", b"alphA"), ("sub/c.txt", b"gamma")]
+    )
 
 
 def test_hashes_detect_missing(tmp_path):

@@ -106,6 +106,29 @@ class TestMalformedOverrideIsNamed:
         assert body["errors"][0]["field"] == "kv_cache_budget"
 
 
+@pytest.mark.parametrize(
+    ("profile_id", "crash", "status"),
+    [
+        pytest.param("no-such-profile", None, 404, id="unknown-profile"),
+        pytest.param(PROFILE, RuntimeError("boom"), 500, id="resolver-crash"),
+    ],
+)
+def test_endpoint_reserves_200_for_a_performed_validation(profile_id, crash, status):
+    """A 200 tells the Router a verdict exists; an unknown profile or an agent
+    crash has none, so it must not reach the caller as a non-validated 200."""
+    from Gepetto.EC.device_agents.app.main import app
+
+    with patch(
+        "Gepetto.EC.device_agents.app.api.resolve.resolve",
+        side_effect=crash or resolve,
+    ), TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post(
+            "/resolve", json={"profile_id": profile_id, "overrides": {}},
+        )
+
+    assert response.status_code == status, response.text
+
+
 # The Spec is generated from the Registry, so its ceiling and default are
 # Registry facts, not literals a test may restate: reading them back is what
 # keeps this file about the OVERRIDE contract rather than about one profile's

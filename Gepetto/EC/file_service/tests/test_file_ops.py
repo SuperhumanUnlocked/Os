@@ -70,8 +70,15 @@ class TestTruncation:
             # Truncation should not break UTF-8 encoding; each emoji is 4 bytes.
             ("🔒" * 100, 50, None),
             ("Hello 🌍 World 🚀" * 20, 100, None),
+            # One byte over the cap is already over it.
+            ("x" * 51, 50, "x"),
         ],
-        ids=["ascii_truncation", "utf8_safe_truncation", "mixed_utf8_truncation"],
+        ids=[
+            "ascii_truncation",
+            "utf8_safe_truncation",
+            "mixed_utf8_truncation",
+            "one_byte_over_the_cap_is_cut",
+        ],
     )
     def test_ascii_truncation(self, content, max_bytes, prefix):
         result, truncated = truncate_to_bytes_safe(content, max_bytes)
@@ -1151,6 +1158,27 @@ class TestEditFilePurity:
                 _rp(self.workspace, "gone.txt"),
                 [EditOperation("a", "b")],
             )
+
+    def test_edit_file_refuses_old_text_that_matches_exactly_twice(self):
+        """Uniqueness starts at two: replacing the first of two matches would
+        silently pick one occurrence the caller did not identify."""
+        from Gepetto.EC.file_service.file_ops import (
+            EditOperation,
+            EditValidationError,
+        )
+
+        target = self.workspace / "twice.txt"
+        target.write_text("word\nword\n", encoding="utf-8")
+
+        with pytest.raises(EditValidationError) as exc:
+            self.file_ops.edit_file(
+                _rp(self.workspace, "twice.txt"),
+                [EditOperation("word", "replaced")],
+            )
+
+        assert [(d["error"], d["matches_found"]) for d in exc.value.details] == [
+            ("multiple_matches", 2)
+        ]
 
 
 @pytest.mark.tier_b

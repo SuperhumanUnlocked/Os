@@ -320,6 +320,43 @@ class TestExecuteEndpoint:
         assert body["content"] == "Hello from S2"
         assert body["runtime"] == "vllm"
 
+    @patch("Gepetto.M2.service.forward_to_s2", new_callable=AsyncMock)
+    @patch("Gepetto.M2.service.decide_route")
+    def test_chat_forwards_conversation_history_to_s2(self, mock_decide, mock_fwd, client):
+        """Heavy chat answers in context only if S2 receives the full history."""
+        history = [
+            {"role": "user", "content": "Hello"},
+            {"role": "assistant", "content": "Hi there!"},
+            {"role": "user", "content": "What is 2+2?"},
+        ]
+        mock_decide.return_value = RoutingDecision(target="s2", reason="chat-only", bundle=None)
+        mock_fwd.return_value = {"content": "4", "model": "test", "tokens": {}}
+
+        resp = client.post("/execute", json={
+            "message": "What is 2+2?", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4",
+            "correlation_id": CANON, "messages": history,
+        })
+        assert resp.status_code == 200
+        assert mock_fwd.call_args.kwargs["messages"] == history
+
+    @patch("Gepetto.M2.service.decide_route")
+    def test_s2_timeout_reaches_caller_as_504(self, mock_decide, client):
+        """A timed-out S2 call is a gateway timeout (504), not an upstream error (502)."""
+        import httpx2 as _httpx2
+
+        mock_decide.return_value = RoutingDecision(target="s2", reason="chat-only", bundle=None)
+        mock_client = AsyncMock()
+        mock_client.post.side_effect = _httpx2.TimeoutException("timeout")
+
+        with patch("Gepetto.M2.flow.execution_router.httpx2.AsyncClient") as MockAC:
+            MockAC.return_value.__aenter__.return_value = mock_client
+            resp = client.post("/execute", json={
+                "message": "test", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4",
+                "correlation_id": CANON,
+            })
+        assert resp.status_code == 504
+        assert resp.json()["error"] == "s2_timeout"
+
 
 # ============================================================================
 # transport-error unification + HTTP status correction

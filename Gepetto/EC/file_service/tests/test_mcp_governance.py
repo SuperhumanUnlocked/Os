@@ -450,6 +450,41 @@ class TestMCPPolling:
         assert result["meta"]["poll_tool"] == "access_poll"
 
     @pytest.mark.tier_b
+    @pytest.mark.parametrize(
+        "poll",
+        [
+            RoutedPollResult(outcome="denied", reason="session_denied"),
+            RoutedPollResult(
+                outcome="error", failure_class="operation_failed",
+                reason="executor_failed",
+            ),
+        ],
+        ids=["denied", "error"],
+    )
+    def test_session_required_terminal_poll_keeps_original_reason(
+        self, mcp_adapter, poll,
+    ):
+        """A terminal poll replaces the top-level reason; the read's own reason
+        survives as meta.original_reason so the consumer still sees why the
+        read stopped in the first place."""
+        mcp_adapter._fast_path_poll = Mock(return_value=poll)
+        original = RoutedReadResult(
+            outcome="session_required",
+            reason="no_active_session_pending_approval",
+            meta={"request_created": True},
+        )
+
+        result = mcp_adapter._handle_session_required(
+            "list", MagicMock(), original,
+        )
+
+        assert result["status"] == poll.outcome
+        assert result["reason"] == poll.reason
+        assert result["meta"]["original_reason"] == (
+            "no_active_session_pending_approval"
+        )
+
+    @pytest.mark.tier_b
     def test_session_required_handoff_emits_pending_approval_signal(
         self, mcp_adapter,
     ):

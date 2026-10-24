@@ -408,7 +408,7 @@ class TestExclusionWithHeavyOperations:
 
         await task
 
-    async def test_a_stop_is_refused_while_a_deploy_runs(self, wired):
+    async def test_a_stop_during_a_deploy_waits_for_it_then_stops(self, wired):
         """A stop is not offered while the deploy holds the slot, and one
         attempted anyway (as `POST /api/heavy/stop` does) cannot run inside
         the deploy: it waits behind it and the deploy completes intact."""

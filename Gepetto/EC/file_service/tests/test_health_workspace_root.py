@@ -30,6 +30,7 @@ from Gepetto.EC.file_service.adapters.http_adapter import create_app
 from Gepetto.EC.file_service.test_support import (
     TESTCLIENT_ADDR,
     apply_access_migrations,
+    seed_anchor_binding,
     seed_ip_bindings,
 )
 from Gepetto.EC.workerbee.approval_polling import ACCESS_CLIENT_ID
@@ -105,6 +106,16 @@ class TestHealthWorkspaceRoot:
             "status", "service", "version", "http_enabled", "ip_allowlist_count",
         }
         assert "workspace_root" not in body
+
+    @pytest.mark.tier_b
+    def test_ip_allowlist_count_counts_only_ip_bindings(self, tmp_path):
+        # A process_anchor binding is not an allowlist entry.
+        client = _make_client(tmp_path, [_WORKER_SELF])
+        seed_anchor_binding(
+            client.app.state.access_service.mk_store.db_path, "internal_3", "anchor-x",
+        )
+        body = client.get("/health").json()
+        assert body["ip_allowlist_count"] == 3
 
     def test_non_worker_authorized_caller_gets_no_key(self, tmp_path):
         client = _make_client(tmp_path, [_WORKER_SELF, _NON_WORKER])

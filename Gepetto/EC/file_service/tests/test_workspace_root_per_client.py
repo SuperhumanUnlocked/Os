@@ -871,6 +871,25 @@ class TestApplyWorkspaceRootPathValidation:
         assert body["error"] == "workspace_root_not_found"
         assert str(bogus) in body["message"]
 
+    def test_endpoint_returns_400_for_whitespace_only_root(self, tmp_path):
+        """A whitespace-only root is refused at the endpoint before any path
+        resolution (which could otherwise resolve it to the process cwd)."""
+        workspace = _make_workspace(tmp_path)
+        client, _ = _make_app(
+            tmp_path,
+            [_AUTHORIZED_ADMIN, _OCCUPIED_EXTERNAL_AUTHORIZED],
+            workspace=workspace,
+        )
+        resp = client.put(
+            "/ops/clients/external_1/workspace_root",
+            json={"workspace_root": "   "},
+            headers={"X-Access-Client-Id": "internal_0"},
+        )
+        assert resp.status_code == 400, resp.text
+        assert resp.json()["error"] == (
+            "workspace_root must be a non-empty, non-whitespace string"
+        )
+
 
 # ============================================
 # TestAccessDecisionDiagnostics (4 tests)

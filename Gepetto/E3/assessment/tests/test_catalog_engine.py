@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from inspect_ai import Task
@@ -50,6 +51,7 @@ from Gepetto.E3.assessment.catalog_engine import (
     CatalogTaskSpec,
     UnsupportedCanonicalSampleShape,
     _identity,
+    _outcome_counts,
     catalog_assessment_task,
     dataset_digest,
     materialize_dataset,
@@ -1040,6 +1042,21 @@ def test_recovery_maps_every_upstream_metric(recovered, recorded_log, restamped)
         count for bucket in output["counts"].values() for count in bucket.values()
     )
     assert total == len(recorded_log.samples) - output["unscored"]
+
+
+@pytest.mark.tier_b
+def test_an_errored_sample_is_counted_as_an_error():
+    """The recorded log has no failed sample, so its mapping cannot show errors are counted."""
+    output = _outcome_counts(
+        [
+            SimpleNamespace(error=None, scores={"choice": {"value": "C"}}),
+            SimpleNamespace(error={"message": "provider unavailable"}, scores=None),
+        ]
+    )
+
+    assert output["errors"] == 1
+    assert output["unscored"] == 1
+    assert output["counts"] == {"choice": {"C": 1}}
 
 
 @pytest.mark.tier_b

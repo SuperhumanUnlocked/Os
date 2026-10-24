@@ -744,7 +744,39 @@ class TestOpsReadEndpoints:
         assert data["status"] == "success"
         assert data["count"] == 0
         assert data["pending_requests"] == []
-    
+
+    @pytest.mark.tier_b
+    def test_ops_pending_list_caps_limit_at_100(self, app_with_pending):
+        """A caller-supplied limit above the cap still yields at most 100 rows."""
+        app, client, _ = app_with_pending
+        hub = app.state.access_service.confirmation_hub
+        for i in range(99):
+            hub.create_request(
+                client_id="internal_1", action="write", path=f"bulk_{i}.txt",
+                content="x", client_root_at_request="/seed/root",
+            )
+
+        response = client.get(
+            "/ops/pending",
+            params={"limit": 500},
+            headers={"X-Access-Client-Id": "internal_0"}
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["count"] == 100
+        assert len(data["pending_requests"]) == 100
+
+    @pytest.mark.tier_b
+    def test_pending_path_normaliser_refuses_traversal(self):
+        """'..' anywhere in the path is refused, so the operator list shows such
+        a path verbatim instead of a canonicalised spelling of it."""
+        from Gepetto.EC.file_service.adapters.http_common import normalize_path
+
+        assert normalize_path("a/./b") == "a/b"
+        with pytest.raises(ValueError, match="traversal"):
+            normalize_path("a/../b")
+
     @pytest.mark.tier_b
     def test_ops_pending_detail_returns_metadata(self, app_with_pending):
         """GET /ops/pending/{id} returns metadata without payload."""

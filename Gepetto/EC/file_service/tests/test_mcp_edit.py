@@ -188,6 +188,23 @@ class TestEditValidation:
 
         assert result['status'] == 'error'
 
+    @pytest.mark.parametrize(
+        "edit",
+        [{"new_text": "y"}, {"old_text": "x"}],
+        ids=["missing_old_text", "missing_new_text"],
+    )
+    def test_edit_missing_old_or_new_text_is_refused(self, mcp_adapter, temp_workspace, edit):
+        """An edit object without both keys is refused as input, before routing."""
+        create_session(mcp_adapter)
+        (temp_workspace['workspace'] / "shape.txt").write_text("x\n", encoding='utf-8')
+
+        result = mcp_adapter.handle_edit("shape.txt", [edit], dry_run=True)
+
+        assert result == {
+            "status": "error",
+            "message": "Edit 0: missing old_text or new_text",
+        }
+
     def test_mixed_valid_invalid_edits_all_rejected(self, mcp_adapter, temp_workspace):
         """One invalid edit in the list rejects ALL edits (atomicity); details name only the invalid."""
         create_session(mcp_adapter)

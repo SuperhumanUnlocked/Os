@@ -429,6 +429,11 @@ class TestResolveCheck:
     def test_not_validated_fails(self):
         assert bv.resolve_check(_URL, "p", opener=_opener({"validated": False})) == 1
 
+    def test_body_without_a_verdict_fails(self):
+        """Only an explicit validated=true proves the profile; an error body
+        that carries no verdict must not pass the activation probe."""
+        assert bv.resolve_check(_URL, "p", opener=_opener({"detail": "x"})) == 1
+
     def test_unreachable_is_unverifiable(self):
         assert bv.resolve_check(
             _URL, "p", opener=_opener(raises=OSError("refused")),
