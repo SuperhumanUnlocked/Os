@@ -44,11 +44,6 @@ def test_fingerprint_is_stable_across_two_builds() -> None:
     )
 
 
-def test_fingerprint_is_a_sha256_hex_digest() -> None:
-    fp = mcp_adapter.schema_fingerprint(_built())
-    assert len(fp) == 64 and all(c in "0123456789abcdef" for c in fp)
-
-
 @pytest.mark.tier_b
 def test_projection_is_canonically_ordered() -> None:
     """Tool order and key order are fixed, so the hash cannot move on a

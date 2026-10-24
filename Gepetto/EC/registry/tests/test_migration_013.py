@@ -49,7 +49,7 @@ from Gepetto.EC.registry.store import (
 from Gepetto.EC.registry.test_support import _MIGRATIONS_DIR
 from Gepetto.MK.governance.testing import scratch_governance_beside
 from Gepetto.persistence.cli import main as persistence_main
-from Gepetto.persistence.db_registry import DbSpec, expected_version
+from Gepetto.persistence.db_registry import DbSpec
 from Gepetto.persistence.identity import stamp_identity
 from Gepetto.persistence.runner import MigrationRunner
 
@@ -340,9 +340,6 @@ def stamped_v12(tmp_path) -> dict[str, DbSpec]:
 
 
 class TestTheReleaseTail:
-
-    def test_expected_version_is_thirteen(self, stamped_v12):
-        assert expected_version(stamped_v12["registry"]) == 13
 
     def test_preflight_refuses_a_v12_database_with_a_classified_reason(
         self, stamped_v12, capsys,

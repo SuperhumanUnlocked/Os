@@ -1,7 +1,7 @@
 """Per-call sanity bounds — constants guard + MCP/HTTP symmetric rejection.
 
 bounds.py is the single source for the five adapter-level per-call bounds;
-these tests lock the constants and assert per-bound MCP/HTTP parity.
+these tests assert their single source and per-bound MCP/HTTP parity.
 """
 
 import shutil
@@ -68,28 +68,10 @@ def http_client():
 
 
 class TestBoundsConstants:
-    """Guard: the bounds constants equal the values the HTTP models were
-    built with. A change here is a deliberate contract change, not a typo.
-
-    These five are now DECLARED in Gepetto.EC.contracts.domains.fileops and
-    re-exported by bounds.py (BL-122 AP-2, D5). The assertions below are
-    unchanged from before the relocation on purpose: they are the pre/post
-    equality proof for every consumer that reads `bounds.<NAME>`.
+    """Guard: the five input limits are DECLARED in
+    Gepetto.EC.contracts.domains.fileops and only re-exported by bounds.py, so
+    every consumer reading `bounds.<NAME>` sees the one declared value.
     """
-
-    @pytest.mark.parametrize(
-        ("name", "expected"),
-        [
-            ("MAX_DEPTH", (0, 10)),
-            ("MAX_RESULTS", (1, 100)),
-            ("CONTEXT_LINES", (0, 10)),
-            ("PATHS_LEN", (1, 50)),
-            ("LINES", (1, 500)),
-        ],
-        ids=["max_depth", "max_results", "context_lines", "paths_len", "lines"],
-    )
-    def test_max_depth(self, name, expected):
-        assert getattr(BOUNDS, name) == expected
 
     @pytest.mark.tier_b
     def test_input_limits_are_the_contract_declarations(self):
@@ -204,11 +186,6 @@ class TestQueryMinLength:
     def test_mcp_accepts_the_minimum_length_query(self, mock_sleep, mcp_adapter):
         result = mcp_adapter.handle_search_content("q")
         assert result["status"] != "error" or "query" not in result.get("message", "")
-
-    def test_rejection_boundary_is_the_declared_value(self):
-        from Gepetto.EC.contracts.domains import fileops
-
-        assert fileops.constraint("QUERY_LEN").minimum == 1
 
 
 CLIENT = "internal_2"

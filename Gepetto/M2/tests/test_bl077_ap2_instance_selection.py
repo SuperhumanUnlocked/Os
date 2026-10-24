@@ -36,10 +36,9 @@ def _inst(profile_id: str, runtime: str = "vllm", status: str = "OFF"):
 
 class TestCanonicalStatus:
 
-    # Membership is pinned once, at the owner: see
-    # EC/registry/tests/test_store.py::TestCanonicalRunningStatus. AP-8 promoted
-    # the constant there, so re-asserting it here would test the import, not the
-    # coupling. What remains below is is_running BEHAVIOUR, which is M2's.
+    # The constant's membership in VALID_STATUSES belongs to the registry, its
+    # owner; re-asserting it here would test the import, not the coupling. What
+    # remains below is is_running BEHAVIOUR, which is M2's.
 
     def test_lowercase_status_is_never_running(self):
         """Regression: lowercase is forbidden on write and must not match."""

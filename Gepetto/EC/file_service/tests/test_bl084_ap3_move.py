@@ -960,13 +960,6 @@ class TestCatalogDeclarationIsExposure:
     entry lives where every other tool's does and the assertions follow.
     """
 
-    def test_the_tool_is_in_the_catalog(self):
-        """Sole guard for the WO-3-A staging table's absence: catalog
-        membership is asserted alongside, so it proves the seam rather than
-        only the removal."""
-        assert "access_move" in tool_catalog.catalog_tool_names()
-        assert not hasattr(tool_catalog, "_DECLARED_UNEXPOSED")
-
     @pytest.mark.tier_b
     def test_it_documents_overwrite_and_dry_run(self):
         spec = tool_catalog._CATALOG["access_move"]

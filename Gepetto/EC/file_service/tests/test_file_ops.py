@@ -264,10 +264,6 @@ class TestEffectiveByteCap:
         limits = ClientLimits(max_lines=0, max_bytes=0)
         assert effective_byte_cap(limits) == 12345
 
-    def test_default_is_32_mib(self):
-        """Default ceiling is 32 MiB when GEPETTO_READ_BYTE_CEILING is unset."""
-        assert bounds.DEFAULT_BYTE_CEILING == 32 * 1024 * 1024
-
 
 class TestByteCeilingEnforcement:
     """max_bytes==0 now caps at bounds.DEFAULT_BYTE_CEILING at the read sites

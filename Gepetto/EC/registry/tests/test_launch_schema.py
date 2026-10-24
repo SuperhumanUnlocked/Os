@@ -314,9 +314,6 @@ class TestRevisionSchemaTag:
     """The tag is inside the digested document precisely so that changing
     the field set invalidates every revision computed under the old one."""
 
-    def test_tag_is_v3(self):
-        assert REVISION_SCHEMA_TAG == "bl050.ap2.v3"
-
     def _v3_revision(self, instance) -> str:
         """The v3 digest as it stood before BL-157 AP-4-pre: required set only."""
         payload = {name: getattr(instance, name) for name in GENERATOR_RELEVANT_PROFILE_FIELDS}

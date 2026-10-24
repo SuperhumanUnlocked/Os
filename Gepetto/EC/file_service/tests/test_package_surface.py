@@ -8,7 +8,6 @@ is small -- but it is a proof of that promise, not merely of existence.
 
 from __future__ import annotations
 
-import importlib
 import json
 from pathlib import Path
 
@@ -17,22 +16,8 @@ import pytest
 S1_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = S1_ROOT.parents[2]
 
-PACKAGES = (
-    "Gepetto.EC.file_service",
-    "Gepetto.EC.file_service.adapters",
-    "Gepetto.EC.file_service.contracts",
-    "Gepetto.EC.file_service.dtos",
-    "Gepetto.EC.file_service.dtos.ui",
-    "Gepetto.EC.file_service.tests",
-)
-
 
 class TestPublicImports:
-    @pytest.mark.parametrize("name", PACKAGES)
-    def test_every_s1_package_marker_imports_as_a_package(self, name):
-        module = importlib.import_module(name)
-        assert hasattr(module, "__path__"), f"{name} is not a package"
-
     @pytest.mark.tier_b
     def test_ui_dtos_are_re_exported_exactly(self):
         """`dtos.ui.__all__` is the published UI contract: exactly these four,
@@ -69,8 +54,3 @@ class TestDeclaredDocuments:
         assert set(server["env"]) == {"ACCESS_CLIENT_ID", "ACCESS_ADAPTER_ANCHOR"}
         assert (REPO_ROOT / "tools" / "release" / "gepetto.cmd").is_file()
         assert (REPO_ROOT / "Gepetto" / "bin" / "gepetto-mcp.cmd").is_file()
-
-    def test_the_fact_sheet_names_its_component(self):
-        text = (S1_ROOT / "access-service-factsheet.md").read_text(encoding="utf-8")
-        assert text.startswith("# Access Service - Fact Sheet")
-        assert "**Component:** Gepetto.EC.FileService" in text

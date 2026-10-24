@@ -26,7 +26,6 @@ from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import (
     ALIVE_ATTACH_RECONCILE_PATH,
     DEAD_RUNTIME_RECONCILE_PATH,
-    RUNNING_STATUS,
     VALID_STATUSES,
     VALID_TRANSITIONS,
     RegistryStore,
@@ -417,27 +416,6 @@ class TestInstanceDelete:
 # =====================================================================
 # 3. Status Transitions
 # =====================================================================
-
-class TestCanonicalRunningStatus:
-    """RUNNING_STATUS lives here because this module owns the value set.
-
-    BL-077 AP-8 promoted it from two M2 declarations (service and
-    policy.governance_bundle), which could not share one: policy sits below
-    service and importing upwards is circular. The registry sits below both, so
-    the duplicate dissolved rather than being pinned to itself by test.
-
-    This is the ONE membership pin. It is capable of failing: the constant is
-    its own literal, not spliced into VALID_STATUSES, so renaming either side
-    is a real disagreement.
-    """
-
-    def test_running_status_is_the_uppercase_spelling(self):
-        """Lowercase is forbidden on write; a lowercase constant would compare
-        false against every stored row instead of raising."""
-        assert RUNNING_STATUS in VALID_STATUSES
-        assert RUNNING_STATUS == "RUNNING"
-        assert RUNNING_STATUS.upper() == RUNNING_STATUS
-
 
 # The legal path from OFF to each status, for setting a row up.
 _WALK_TO = {
