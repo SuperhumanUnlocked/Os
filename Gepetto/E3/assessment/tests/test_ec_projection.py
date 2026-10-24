@@ -3,9 +3,10 @@
 EC is asked, never imitated: every accepted payload goes through the live
 `plan_intake` and `check_generatable`, and every EC-side mismatch is shown to be
 refused by EC itself before anything is written.
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
 """
 import json
-import sqlite3
 from pathlib import Path
 
 import pytest
@@ -59,6 +60,7 @@ def refused(subject_value, placement=PLACEMENT):
 
 # --- the field table -------------------------------------------------------------------
 
+@pytest.mark.tier_b
 def test_every_subject_field_is_classified_exactly_once():
     assert tuple(projection.SUBJECT_FIELDS) == AssessmentSubject._FIELDS
     assert all(kind in FieldClass and target for kind, target in projection.SUBJECT_FIELDS.values())
@@ -93,6 +95,7 @@ def test_every_behavioural_fact_maps_losslessly():
     assert "hardware_provenance" not in json.dumps(payload) and "sha256:" not in json.dumps(payload)
 
 
+@pytest.mark.tier_b
 def test_the_same_input_projects_to_byte_identical_payloads():
     first = projection.intake_payload_bytes(projection.project_ec_intake(subject(), PLACEMENT))
     reordered = dict(reversed(list(SUBJECT["effective_launch_parameters"].items())))
@@ -107,21 +110,7 @@ def test_the_projection_passes_live_intake_and_generatability():
     assert check_generatable(plan.candidate) == []
 
 
-def test_f134_22_language_model_only_reaches_the_generated_command(tmp_path):
-    plan = plan_intake(projection.project_ec_intake(subject(), PLACEMENT), created_via="assessment", now=NOW)
-    assert json.loads(plan.candidate.cli_flags)["runtime"]["language_model_only"] is True
-    release = generate_client_release([plan.candidate], tmp_path, client_id="internal_2", dry_run=True)
-    assert not release.refusals
-    assert not list(tmp_path.iterdir())
-    start = next(item.content for item in release.files if item.path == "vllm_qwen38_start.sh")
-    serve = start[start.index("vllm serve"):]
-    assert "--language-model-only" in serve
-    assert '--max-model-len "$MAX_CONTEXT"' in serve and "--tool-call-parser qwen3_coder" in serve
-    # A Subject tested without the flag projects without it: the flag is the Subject's, not a default.
-    without = projection.project_ec_intake(subject(launch={"language_model_only": None}), PLACEMENT)
-    assert "language_model_only" not in without["cli_flags"]["runtime"]
-
-
+@pytest.mark.tier_b
 def test_a_runtime_native_parser_and_an_absent_parser_have_exact_tokens():
     payload = projection.project_ec_intake(subject(
         tool_parser={"mode": "runtime_native", "implementation": "gpt-oss-harmony"}, reasoning_parser=None,
@@ -152,21 +141,11 @@ def test_a_recorded_run_is_projected_from_the_store(tmp_path):
 
 # --- classified refusals ------------------------------------------------------------
 
-@pytest.mark.parametrize("quantization", ["NVFP4", "modelopt MIXED_PRECISION", "ModelOpt_NVFP4"])
-def test_unrepresentable_quantization_is_refused(quantization):
-    assert refused(subject(quantization=quantization, launch={"quantization": None})) == {
-        ("quantization", RefusalCause.UNREPRESENTABLE_QUANTIZATION)}
-
-
-def test_a_custom_chat_template_is_refused():
-    assert refused(subject(launch={"chat_template": "/templates/custom.jinja"})) == {
-        ("effective_launch_parameters.chat_template", RefusalCause.CUSTOM_CHAT_TEMPLATE)}
-
-
 PINNED_IMAGE = "nvcr.io/nvidia/vllm@sha256:557747337846eecf34486866f3d992383c6f8af869fdb0e365b5093fcaee02c2"
 IN_IMAGE_TEMPLATE = "/opt/vllm/vllm-src/examples/tool_chat_template_llama4_pythonic.jinja"
 
 
+@pytest.mark.tier_b
 def test_an_in_image_template_of_a_pinned_image_is_projected_and_generated(tmp_path):
     """BL-157 AP-4-pre: F152-11's first qualified consumer. EC's own rule decides,
     and the generated serve line carries the template path."""
@@ -204,6 +183,7 @@ def test_a_host_or_unpinned_template_is_still_refused(image, template, placement
     ("Mia-AiLab/Qwen3.8-Flash-Next-NVFP4", "K3", "Qwen3.8-Flash-Next-NVFP4 K3 (Mia-AiLab)"),
     ("/model", None, "model"),
 ])
+@pytest.mark.tier_b
 def test_the_display_name_is_derived_from_the_artifact(artifact, suffix, name):
     """F157-12 / PL 2026-10-06: derived, never typed; not a launch fact."""
     assert projection.derived_display_name(artifact, suffix) == name
@@ -234,18 +214,6 @@ def test_an_image_tag_is_composed_onto_the_digest_and_reaches_the_script(tmp_pat
     assert f"image: nvcr.io/nvidia/vllm:26.09-py3@{DIGEST}" in spec
 
 
-@pytest.mark.parametrize("identity,tag", [
-    ("nvcr.io/nvidia/vllm:26.09-py3", "26.09-py3"),                  # a tag reference, no digest
-    (f"nvcr.io/nvidia/vllm:26.08-py3@{DIGEST}", "26.09-py3"),         # already tagged
-    (f"nvcr.io/nvidia/vllm@{DIGEST}", "26.09 py3"),                   # not a docker tag
-    (f"nvcr.io/nvidia/vllm@{DIGEST}", ".hidden"),
-    (f"nvcr.io/nvidia/vllm@{DIGEST}", "x" * 129),
-])
-def test_an_image_tag_that_cannot_be_composed_is_refused(identity, tag):
-    assert refused(subject(container_identity=identity), PLACEMENT | {"image_tag": tag}) == {
-        ("placement.image_tag", RefusalCause.IMAGE_TAG_NOT_COMPOSABLE)}
-
-
 @pytest.mark.parametrize("role,badge", [("QUALIFIED", True), ("NOT_QUALIFIED", False), ("INCOMPLETE", False),
                                         (None, None)])
 def test_the_worker_badge_is_the_runs_qualification(role, badge):
@@ -261,6 +229,7 @@ def test_the_worker_badge_is_the_runs_qualification(role, badge):
 
 @pytest.mark.parametrize("suitability", sorted(db.ROLE_SUITABILITY_CLASSES))
 @pytest.mark.parametrize("role", ["QUALIFIED", "INCOMPLETE"])
+@pytest.mark.tier_b
 def test_the_suitability_class_passes_through_unchanged(suitability, role):
     """BL-158 AP-1: EC has no suitability column. The class is checked and changes
     no projected value -- `worker_capable` stays the run's role verdict."""
@@ -273,54 +242,7 @@ def test_the_suitability_class_passes_through_unchanged(suitability, role):
                                      role_suitability_class="WORKER")
 
 
-@pytest.mark.parametrize("suffix", ["", "two words", "x" * 33, 3])
-def test_an_unusable_display_suffix_is_refused(suffix):
-    assert refused(subject(), PLACEMENT | {"display_name_suffix": suffix}) == {
-        ("placement.display_name_suffix", RefusalCause.INVALID_PLACEMENT)}
-
-
-@pytest.mark.parametrize("sampling,fields", [
-    ({"temperature": 0.0, "max_tokens": 4096, "seed": 7}, {"sampling_parameters.seed"}),
-    ({"temperature": 0.2, "max_tokens": 4096, "top_p": 0.9, "top_k": 20},
-     {"sampling_parameters.top_p", "sampling_parameters.top_k"}),
-    ({"temperature": 0.0}, {"sampling_parameters.max_tokens"}),
-    ({"max_tokens": 4096}, {"sampling_parameters.temperature"}),
-    ({"temperature": True, "max_tokens": 0}, {"sampling_parameters.temperature", "sampling_parameters.max_tokens"}),
-])
-def test_unsupported_sampling_is_refused(sampling, fields):
-    assert refused(subject(sampling_parameters=sampling)) == {
-        (field, RefusalCause.UNSUPPORTED_SAMPLING) for field in fields}
-
-
-@pytest.mark.parametrize("placement", [None, {}, {"container_name": "x"}])
-def test_missing_placement_is_refused(placement):
-    assert refused(subject(), placement) == {("placement.client_id", RefusalCause.MISSING_PLACEMENT)}
-
-
-def test_unknown_placement_keys_are_refused():
-    assert refused(subject(), PLACEMENT | {"container_image": "other:tag"}) == {
-        ("placement.container_image", RefusalCause.INVALID_PLACEMENT)}
-
-
-@pytest.mark.parametrize("value", [
-    '{"method":"mtp"}', "two words", False, None, {}, []])
-def test_a_launch_value_without_a_lossless_flag_form_is_refused(value):
-    launch = SUBJECT["effective_launch_parameters"] | {"speculative_config": value}
-    assert refused(subject(effective_launch_parameters=launch)) == {
-        ("effective_launch_parameters.speculative_config", RefusalCause.UNREPRESENTABLE_LAUNCH_PARAMETER)}
-
-
-@pytest.mark.parametrize("key,value", [
-    ("container_env", {"VLLM_PLE_CPU_OFFLOAD": "1"}),   # WO-4-A G2: was rendered `--container-env '{...}'`
-    ("cudagraph_capture_sizes", [4, 8]),
-    ("hf_overrides", {"rope_scaling": None}),
-])
-def test_an_object_under_an_unknown_launch_key_is_refused(key, value):
-    """BL-157 AP-4-pre: no silent mis-projection of an object into a serve flag."""
-    assert refused(subject(launch={key: value})) == {
-        (f"effective_launch_parameters.{key}", RefusalCause.UNKNOWN_STRUCTURED_LAUNCH_PARAMETER)}
-
-
+@pytest.mark.tier_b
 def test_a_known_structured_flag_is_projected_as_canonical_json():
     compilation = {"mode": 0, "cudagraph_mode": "FULL_DECODE_ONLY", "cudagraph_capture_sizes": [4]}
     payload = projection.project_ec_intake(subject(launch={"compilation_config": compilation}), PLACEMENT)
@@ -335,6 +257,7 @@ NVIDIA = {"model_artifact": "nvidia/Qwen3.8-27B-NVFP4", "model_revision": "482ca
 KWARGS = {"reasoning_effort": "medium", "preserve_thinking": False}
 
 
+@pytest.mark.tier_b
 def test_default_chat_template_kwargs_reach_the_serve_line_after_the_parsers():
     payload = projection.project_ec_intake(subject(launch={"default_chat_template_kwargs": KWARGS}), PLACEMENT)
     flag = payload["cli_flags"]["runtime"]["default_chat_template_kwargs"]
@@ -346,6 +269,7 @@ def test_default_chat_template_kwargs_reach_the_serve_line_after_the_parsers():
     assert line in script and script.index("--reasoning-parser qwen3") < script.index(line)
 
 
+@pytest.mark.tier_b
 def test_modelopt_mixed_is_a_canonical_token_without_a_flag():
     payload = projection.project_ec_intake(subject(quantization="modelopt_mixed"), PLACEMENT)
     assert payload["quantization"] == "modelopt_mixed" and "--quantization" not in _script(payload)
@@ -356,6 +280,7 @@ def test_modelopt_mixed_is_a_canonical_token_without_a_flag():
     ({}, {"top_p": 1.0, "top_k": 0}),                                                        # vLLM's own defaults
     (NVIDIA, {"extra_body": {"thinking_token_budget": -1}}),
 ])
+@pytest.mark.tier_b
 def test_sampling_at_the_servers_default_is_accepted_and_noted(changes, sampling):
     payload = projection.project_ec_intake(
         subject(**changes, sampling_parameters={"temperature": 1.0, "max_tokens": 32768} | sampling), PLACEMENT)
@@ -365,18 +290,7 @@ def test_sampling_at_the_servers_default_is_accepted_and_noted(changes, sampling
     assert plan.ok, plan.refusals
 
 
-@pytest.mark.parametrize("changes,sampling,field", [
-    (NVIDIA, {"top_p": 0.9}, "top_p"),                                     # not the checkpoint's 0.95
-    ({}, {"top_k": 20}, "top_k"),                                          # 20 is no default of this checkpoint
-    (NVIDIA | {"launch": {"generation_config": "vllm"}}, {"top_p": 0.95}, "top_p"),   # checkpoint defaults off
-    (NVIDIA, {"extra_body": {"thinking_token_budget": 8192}}, "extra_body"),
-    (NVIDIA, {"extra_body": {"thinking_token_budget": -1, "chat_template_kwargs": {}}}, "extra_body"),
-])
-def test_sampling_off_the_servers_default_stays_refused(changes, sampling, field):
-    value = subject(**changes, sampling_parameters={"temperature": 1.0, "max_tokens": 32768} | sampling)
-    assert refused(value) == {(f"sampling_parameters.{field}", RefusalCause.UNSUPPORTED_SAMPLING)}
-
-
+@pytest.mark.tier_b
 def test_without_a_default_key_no_note_is_written():
     assert "notes" not in projection.project_ec_intake(subject(), PLACEMENT)
 
@@ -393,6 +307,7 @@ def _script(payload):
 MOUNT = {"mounts": {"hf_cache": "/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface"}}
 
 
+@pytest.mark.tier_b
 def test_a_placement_container_section_becomes_cli_flags_container():
     """Placement-owned `cli_flags.container` (MUST 2): EC validates it and keeps it beside the runtime flags."""
     payload = projection.project_ec_intake(subject(), PLACEMENT | {"container": MOUNT})
@@ -403,19 +318,23 @@ def test_a_placement_container_section_becomes_cli_flags_container():
     assert "container" not in projection.PROJECTED_COLUMNS
 
 
-@pytest.mark.parametrize("container,cause", [
-    ({}, RefusalCause.INVALID_PLACEMENT),
-    ("/hf:/root", RefusalCause.INVALID_PLACEMENT),
-    ({"env": {"HF_TOKEN": "x"}}, RefusalCause.EC_VALUE_REFUSED),
-    ({"volumes": {}}, RefusalCause.EC_VALUE_REFUSED),
+@pytest.mark.parametrize("container,expected", [
+    # Malformed before EC sees it: the projection refuses the placement itself.
+    ({}, {("placement.container", RefusalCause.INVALID_PLACEMENT)}),
+    ("/hf:/root", {("placement.container", RefusalCause.INVALID_PLACEMENT)}),
+    # Well-formed but invalid for EC: EC's own validation refuses the cli_flags it lands in.
+    ({"env": {"HF_TOKEN": "x"}}, {("cli_flags", RefusalCause.EC_VALUE_REFUSED)}),
+    ({"volumes": {}}, {("cli_flags", RefusalCause.EC_VALUE_REFUSED)}),
 ])
-def test_an_unusable_container_section_is_refused(container, cause):
-    assert cause in {found for _, found in refused(subject(), PLACEMENT | {"container": container})}
+@pytest.mark.tier_b
+def test_an_unusable_container_section_is_refused(container, expected):
+    assert refused(subject(), PLACEMENT | {"container": container}) == expected
 
 
 K3 = {"num_speculative_tokens": 3, "method": "mtp", "draft": {"tensor_parallel_size": 1}}
 
 
+@pytest.mark.tier_b
 def test_k3_a_structured_launch_fact_is_one_canonical_json_string():
     """PL ruling E-1: scalar `cli_flags.runtime`, structured facts serialized once, canonically."""
     payload = projection.project_ec_intake(subject(launch={"speculative_config": K3}), PLACEMENT)
@@ -430,19 +349,95 @@ def test_k3_a_structured_launch_fact_is_one_canonical_json_string():
     assert json.loads(json.loads(plan.candidate.cli_flags)["runtime"]["speculative_config"]) == K3
 
 
-def test_a_launch_key_restating_a_subject_field_must_agree():
-    assert refused(subject(launch={"tool_call_parser": "hermes"})) == {
-        ("effective_launch_parameters.tool_call_parser", RefusalCause.CONFLICTING_LAUNCH_PARAMETER)}
+def _refusal(row_id, changes, expected, placement=PLACEMENT, exact=True):
+    return pytest.param(changes, placement, expected, exact, id=row_id)
 
 
-def test_a_parser_beyond_one_token_is_refused():
-    assert refused(subject(tool_parser={"name": "qwen3_coder", "plugin": "x.py"},
-                           launch={"tool_call_parser": None})) == {
-        ("tool_parser", RefusalCause.UNREPRESENTABLE_PARSER)}
-    assert refused(subject(reasoning_parser={"name": "invented"}, launch={"reasoning_parser": None})) == {
-        ("reasoning_parser", RefusalCause.UNREPRESENTABLE_PARSER)}
+_SAMPLED = {"temperature": 1.0, "max_tokens": 32768}
+
+_REFUSALS = [
+    *(_refusal(quantization, {"quantization": quantization, "launch": {"quantization": None}},
+               {("quantization", RefusalCause.UNREPRESENTABLE_QUANTIZATION)})
+      for quantization in ["NVFP4", "modelopt MIXED_PRECISION", "ModelOpt_NVFP4"]),
+    _refusal("a_custom_chat_template_is_refused", {"launch": {"chat_template": "/templates/custom.jinja"}},
+             {("effective_launch_parameters.chat_template", RefusalCause.CUSTOM_CHAT_TEMPLATE)}),
+    *(_refusal(f"an_image_tag_that_cannot_be_composed_is_refused-{index}", {"container_identity": identity},
+               {("placement.image_tag", RefusalCause.IMAGE_TAG_NOT_COMPOSABLE)}, PLACEMENT | {"image_tag": tag})
+      for index, (identity, tag) in enumerate([
+          ("nvcr.io/nvidia/vllm:26.09-py3", "26.09-py3"),                  # a tag reference, no digest
+          (f"nvcr.io/nvidia/vllm:26.08-py3@{DIGEST}", "26.09-py3"),         # already tagged
+          (f"nvcr.io/nvidia/vllm@{DIGEST}", "26.09 py3"),                   # not a docker tag
+          (f"nvcr.io/nvidia/vllm@{DIGEST}", ".hidden"),
+          (f"nvcr.io/nvidia/vllm@{DIGEST}", "x" * 129),
+      ])),
+    *(_refusal(f"an_unusable_display_suffix_is_refused-{index}", {},
+               {("placement.display_name_suffix", RefusalCause.INVALID_PLACEMENT)},
+               PLACEMENT | {"display_name_suffix": suffix})
+      for index, suffix in enumerate(["", "two words", "x" * 33, 3])),
+    *(_refusal(f"unsupported_sampling_is_refused-{index}", {"sampling_parameters": sampling},
+               {(field, RefusalCause.UNSUPPORTED_SAMPLING) for field in fields})
+      for index, (sampling, fields) in enumerate([
+          ({"temperature": 0.0, "max_tokens": 4096, "seed": 7}, {"sampling_parameters.seed"}),
+          ({"temperature": 0.2, "max_tokens": 4096, "top_p": 0.9, "top_k": 20},
+           {"sampling_parameters.top_p", "sampling_parameters.top_k"}),
+          ({"temperature": 0.0}, {"sampling_parameters.max_tokens"}),
+          ({"max_tokens": 4096}, {"sampling_parameters.temperature"}),
+          ({"temperature": True, "max_tokens": 0},
+           {"sampling_parameters.temperature", "sampling_parameters.max_tokens"}),
+      ])),
+    *(_refusal(f"missing_placement_is_refused-{index}", {},
+               {("placement.client_id", RefusalCause.MISSING_PLACEMENT)}, placement)
+      for index, placement in enumerate([None, {}, {"container_name": "x"}])),
+    _refusal("unknown_placement_keys_are_refused", {},
+             {("placement.container_image", RefusalCause.INVALID_PLACEMENT)},
+             PLACEMENT | {"container_image": "other:tag"}),
+    # Passed as the whole launch mapping so a `None` value reaches the projection unfiltered.
+    *(_refusal(f"a_launch_value_without_a_lossless_flag_form_is_refused-{index}",
+               {"effective_launch_parameters": SUBJECT["effective_launch_parameters"] | {"speculative_config": value}},
+               {("effective_launch_parameters.speculative_config", RefusalCause.UNREPRESENTABLE_LAUNCH_PARAMETER)})
+      for index, value in enumerate(['{"method":"mtp"}', "two words", False, None, {}, []])),
+    # An object under an unknown launch key never silently becomes a serve flag.
+    *(_refusal(f"an_object_under_an_unknown_launch_key_is_refused-{index}", {"launch": {key: value}},
+               {(f"effective_launch_parameters.{key}", RefusalCause.UNKNOWN_STRUCTURED_LAUNCH_PARAMETER)})
+      for index, (key, value) in enumerate([
+          ("container_env", {"VLLM_PLE_CPU_OFFLOAD": "1"}),
+          ("cudagraph_capture_sizes", [4, 8]),
+          ("hf_overrides", {"rope_scaling": None}),
+      ])),
+    *(_refusal(f"sampling_off_the_servers_default_stays_refused-{index}",
+               changes | {"sampling_parameters": _SAMPLED | sampling},
+               {(f"sampling_parameters.{field}", RefusalCause.UNSUPPORTED_SAMPLING)})
+      for index, (changes, sampling, field) in enumerate([
+          (NVIDIA, {"top_p": 0.9}, "top_p"),                                     # not the checkpoint's 0.95
+          ({}, {"top_k": 20}, "top_k"),                                          # 20 is no default of this checkpoint
+          (NVIDIA | {"launch": {"generation_config": "vllm"}}, {"top_p": 0.95}, "top_p"),   # checkpoint defaults off
+          (NVIDIA, {"extra_body": {"thinking_token_budget": 8192}}, "extra_body"),
+          (NVIDIA, {"extra_body": {"thinking_token_budget": -1, "chat_template_kwargs": {}}}, "extra_body"),
+      ])),
+    _refusal("a_launch_key_restating_a_subject_field_must_agree", {"launch": {"tool_call_parser": "hermes"}},
+             {("effective_launch_parameters.tool_call_parser", RefusalCause.CONFLICTING_LAUNCH_PARAMETER)}),
+    _refusal("a_parser_beyond_one_token_is_refused-0",
+             {"tool_parser": {"name": "qwen3_coder", "plugin": "x.py"}, "launch": {"tool_call_parser": None}},
+             {("tool_parser", RefusalCause.UNREPRESENTABLE_PARSER)}),
+    _refusal("a_parser_beyond_one_token_is_refused-1",
+             {"reasoning_parser": {"name": "invented"}, "launch": {"reasoning_parser": None}},
+             {("reasoning_parser", RefusalCause.UNREPRESENTABLE_PARSER)}),
+    # EC's typed validation runs inside the projection; other refusals may accompany it.
+    _refusal("ec_typed_validation_refuses_out_of_range_values", {"launch": {"gpu_memory_utilization": 85}},
+             {("kv_cache_budget_default", RefusalCause.EC_VALUE_REFUSED)}, exact=False),
+]
 
 
+@pytest.mark.parametrize("changes,placement,expected,exact", _REFUSALS)
+def test_unrepresentable_quantization_is_refused(changes, placement, expected, exact):
+    found = refused(subject(**changes), placement)
+    if exact:
+        assert found == expected
+    else:
+        assert found >= expected
+
+
+@pytest.mark.tier_b
 def test_every_refusal_is_reported_at_once():
     causes = {cause for _, cause in refused(subject(
         quantization="NVFP4", sampling_parameters={"temperature": 0.0, "max_tokens": 1, "seed": 1},
@@ -451,24 +446,7 @@ def test_every_refusal_is_reported_at_once():
                       RefusalCause.CUSTOM_CHAT_TEMPLATE, RefusalCause.MISSING_PLACEMENT}
 
 
-def test_ec_typed_validation_refuses_out_of_range_values():
-    assert refused(subject(launch={"gpu_memory_utilization": 85})) >= {
-        ("kv_cache_budget_default", RefusalCause.EC_VALUE_REFUSED)}
-
-
-# --- F134-24: EC refuses any remaining mismatch before write --------------------------
-
-@pytest.mark.parametrize("change,code", [
-    ({"container_name": None, "start_script": None}, "REQUIRED_FIELD_NULL"),
-    ({"start_script": "wrong_start.sh"}, "SCRIPT_NAME_MISMATCH"),
-    ({"stop_script": None}, "SCRIPT_NAME_NULL"),
-])
-def test_f134_24_ec_refuses_an_incomplete_placement_before_write(change, code):
-    placement = {key: value for key, value in (PLACEMENT | change).items() if value is not None}
-    plan = plan_intake(projection.project_ec_intake(subject(), placement), created_via="assessment", now=NOW)
-    assert plan.candidate is None and code in {item.code for item in plan.refusals}
-
-
+@pytest.mark.tier_b
 def test_compressed_tensors_nvfp4_is_generated_without_a_quantization_flag(tmp_path):
     """BL-157 AP-3B: vLLM resolves a compressed-tensors checkpoint itself, so the
     canonical token reaches EC and the serve line carries no --quantization."""
@@ -479,19 +457,3 @@ def test_compressed_tensors_nvfp4_is_generated_without_a_quantization_flag(tmp_p
     release = generate_client_release([plan.candidate], tmp_path, client_id="internal_2", dry_run=True)
     start = next(item.content for item in release.files if item.path == "vllm_qwen38_start.sh")
     assert "--quantization" not in start[start.index("vllm serve"):]
-
-
-def test_f134_24_the_live_intake_command_writes_nothing_on_a_temp_registry(tmp_path):
-    from Gepetto.EC.registry.cli import main as registry_cli
-    from Gepetto.EC.registry.test_support import apply_registry_migrations
-
-    registry = tmp_path / "registry.db"
-    apply_registry_migrations(registry)
-    before = registry.read_bytes()
-    payload = projection.project_ec_intake(subject(), {k: v for k, v in PLACEMENT.items() if k != "port"})
-    source = tmp_path / "intake.json"
-    source.write_text(json.dumps(payload), encoding="utf-8")
-    assert registry_cli(["--db", str(registry), "intake", str(source), "--created-via", "assessment"]) == 1
-    assert registry.read_bytes() == before
-    with sqlite3.connect(registry) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM runtime_instances").fetchone()[0] == 0

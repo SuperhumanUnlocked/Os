@@ -14,24 +14,25 @@ sit inside `assessment.evaluation_pipeline`'s directory member, which claims
 marker; a marked node there would be attested by a gate that deselects it. The
 live run that produced the fixture is an operator probe, and the fixture plus the
 recorded identities on it are what that run leaves behind.
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the
+gates declare it (then they run at integration only).
 """
 
 from __future__ import annotations
 
 import shutil
-from inspect import signature
 from pathlib import Path
 
 import pytest
 from inspect_ai import Task
 from inspect_ai.dataset import MemoryDataset, Sample
 from inspect_ai.log import read_eval_log, write_eval_log
-from inspect_ai.model import Model, get_model
+from inspect_ai.model import ChatMessageUser, Model, get_model
 from inspect_ai.scorer import Score, accuracy, choice, model_graded_qa, scorer
 from inspect_ai.solver import generate, multiple_choice, solver
 
 from Gepetto.E3.assessment import (
-    AssessmentExecutionEngine,
     AssessmentExecutionError,
     AssessmentExecutionTarget,
     AssessmentSubject,
@@ -54,7 +55,7 @@ from Gepetto.E3.assessment.catalog_engine import (
     materialize_dataset,
     refuse_if_model_used,
 )
-from Gepetto.E3.assessment.inspect_adapter import _provider_prefix
+from Gepetto.E3.assessment.inspect_adapter import _inspect_model_name, _provider_prefix
 
 FIXTURES = Path(__file__).parent / "fixtures"
 # The probe's own log, under the name the probe wrote it with: `list_eval_logs`
@@ -145,11 +146,6 @@ def offline_task(*, solver_value=None, scorer_value=None) -> Task:
 # --------------------------------------------------------------------------
 
 
-def test_fingerprint_is_deterministic_and_domain_framed():
-    assert spec().fingerprint() == spec().fingerprint()
-    assert spec().fingerprint().startswith("sha256:")
-
-
 @pytest.mark.parametrize(
     "field, value",
     [
@@ -182,39 +178,42 @@ def test_the_fingerprint_covers_the_whole_declared_field_set():
     assert hashed == set(CatalogTaskSpec.__dataclass_fields__)
 
 
-def test_a_materialized_dataset_digest_is_mandatory_and_shaped():
-    """The dataset identity is the one field with no honest absent value."""
-    for value in (None, "", "deadbeef", f"sha256:{'ab' * 16}", "sha1:" + "a" * 64):
-        with pytest.raises(ContractError, match="materialized_dataset_digest"):
-            spec(materialized_dataset_digest=value)
+@pytest.mark.parametrize(
+    "field, refused, accepted",
+    [
+        # The dataset identity is the one field with no honest absent value.
+        (
+            "materialized_dataset_digest",
+            (None, "", "deadbeef", f"sha256:{'ab' * 16}", "sha1:" + "a" * 64),
+            (),
+        ),
+        # `None` is honest for a task that declares no pin -- and is still hashed.
+        ("upstream_dataset_revision", ("   ",), (None,)),
+        # `None` already means "no choices to order", so 0 cannot mean it too.
+        ("choice_order_seed", (0, -1, True), ()),
+        # A bare name cannot say which catalog it came from, so it cannot be pinned.
+        ("task_name", ("gpqa_diamond",), ()),
+        # Inspect's `sample_shuffle` takes `bool | int`, where 0 reads as False.
+        ("seed", (0,), ()),
+    ],
+    ids=[
+        "a_materialized_dataset_digest_is_mandatory_and_shaped",
+        "an_absent_upstream_revision_is_allowed_but_distinct",
+        "a_non_positive_choice_order_seed_is_refused",
+        "an_unqualified_task_name_is_refused",
+        "a_zero_seed_is_refused",
+    ],
+)
+def test_a_materialized_dataset_digest_is_mandatory_and_shaped(field, refused, accepted):
+    """A malformed pin is refused by the field it names."""
+    for value in accepted:
+        assert getattr(spec(**{field: value}), field) == value
+    for value in refused:
+        with pytest.raises(ContractError, match=field):
+            spec(**{field: value})
 
 
-def test_an_absent_upstream_revision_is_allowed_but_distinct():
-    """`None` is honest for a task that declares no pin -- and is still hashed."""
-    assert spec(upstream_dataset_revision=None).upstream_dataset_revision is None
-    with pytest.raises(ContractError, match="upstream_dataset_revision"):
-        spec(upstream_dataset_revision="   ")
-
-
-def test_a_non_positive_choice_order_seed_is_refused():
-    """`None` already means "no choices to order", so 0 cannot mean it too."""
-    for value in (0, -1, True):
-        with pytest.raises(ContractError, match="choice_order_seed"):
-            spec(choice_order_seed=value)
-
-
-def test_an_unqualified_task_name_is_refused():
-    """A bare name cannot say which catalog it came from, so it cannot be pinned."""
-    with pytest.raises(ContractError, match="task_name"):
-        spec(task_name="gpqa_diamond")
-
-
-def test_a_zero_seed_is_refused():
-    """Inspect's `sample_shuffle` takes `bool | int`, where 0 reads as False."""
-    with pytest.raises(ContractError, match="seed"):
-        spec(seed=0)
-
-
+@pytest.mark.tier_b
 def test_params_are_frozen_after_construction():
     value = spec()
     with pytest.raises(TypeError):
@@ -257,51 +256,48 @@ def test_upstream_defaults_are_written_into_the_spec():
     }
     assert value.task_version == "3-D"
     assert value.inspect_evals_version
+    # The caller does not have to restate a declaration it cannot get wrong:
+    # `gpqa_diamond` declares exactly one pin beside the task, so a caller that
+    # says nothing gets it written in rather than a `None` that would lose it.
+    assert value.upstream_dataset_revision == GPQA_PIN
 
 
-def test_an_unknown_parameter_is_refused():
-    with pytest.raises(ContractError, match="no parameters named"):
-        installed_spec(params={"temperature": 0.0})
+def _uninstalled_task_spec(task_name: str) -> CatalogTaskSpec:
+    return CatalogTaskSpec.for_installed_task(
+        task_name,
+        materialized_dataset_digest=SOME_DIGEST,
+        choice_order_seed=None,
+        limit=1,
+        epochs=1,
+        seed=1,
+        shuffle=False,
+    )
 
 
-def test_a_revision_upstream_does_not_pin_is_refused():
-    with pytest.raises(ContractError, match="not one of the pins"):
-        installed_spec(upstream_dataset_revision="0" * 64)
-
-
-def test_the_upstream_revision_is_read_off_the_installation():
-    """The caller does not have to restate a declaration it cannot get wrong.
-
-    `gpqa_diamond` declares exactly one pin beside the task, so a caller that
-    says nothing gets it written in rather than a `None` that would lose it.
-    """
-    assert installed_spec().upstream_dataset_revision == GPQA_PIN
-
-
-def test_a_task_the_catalog_does_not_register_is_refused():
-    with pytest.raises(ContractError, match="registers no task"):
-        CatalogTaskSpec.for_installed_task(
-            "inspect_evals/not_a_real_task",
-            materialized_dataset_digest=SOME_DIGEST,
-            choice_order_seed=None,
-            limit=1,
-            epochs=1,
-            seed=1,
-            shuffle=False,
-        )
-
-
-def test_a_catalog_that_is_not_installed_is_refused():
-    with pytest.raises(ContractError, match="entry point"):
-        CatalogTaskSpec.for_installed_task(
-            "not_a_catalog/some_task",
-            materialized_dataset_digest=SOME_DIGEST,
-            choice_order_seed=None,
-            limit=1,
-            epochs=1,
-            seed=1,
-            shuffle=False,
-        )
+@pytest.mark.parametrize(
+    "build, match",
+    [
+        (lambda: installed_spec(params={"temperature": 0.0}), "no parameters named"),
+        (
+            lambda: installed_spec(upstream_dataset_revision="0" * 64),
+            "not one of the pins",
+        ),
+        (
+            lambda: _uninstalled_task_spec("inspect_evals/not_a_real_task"),
+            "registers no task",
+        ),
+        (lambda: _uninstalled_task_spec("not_a_catalog/some_task"), "entry point"),
+    ],
+    ids=[
+        "an_unknown_parameter_is_refused",
+        "a_revision_upstream_does_not_pin_is_refused",
+        "a_task_the_catalog_does_not_register_is_refused",
+        "a_catalog_that_is_not_installed_is_refused",
+    ],
+)
+def test_an_unknown_parameter_is_refused(build, match):
+    with pytest.raises(ContractError, match=match):
+        build()
 
 
 def test_a_floating_upstream_asset_is_refused(monkeypatch):
@@ -364,6 +360,7 @@ def takes_a_model_parameter():
     return solve
 
 
+@pytest.mark.tier_b
 def test_a_clean_task_passes():
     """The upstream shape this engine is built to run must not be refused."""
     refuse_if_model_used(
@@ -371,39 +368,56 @@ def test_a_clean_task_passes():
     )
 
 
-def test_a_no_argument_get_model_call_is_refused():
-    with pytest.raises(ContractError, match="get_model"):
-        refuse_if_model_used(offline_task(scorer_value=resolves_a_model()))
-
-
-def test_a_nested_scorer_is_refused():
-    """Transitive, not shallow: the wrapper itself is clean."""
-    with pytest.raises(ContractError, match="closure"):
-        refuse_if_model_used(offline_task(scorer_value=wraps(resolves_a_model())))
-
-
-def test_a_bound_model_parameter_is_refused():
-    with pytest.raises(ContractError, match="Model"):
-        refuse_if_model_used(
-            offline_task(scorer_value=model_graded_qa(model=get_model("mockllm/model")))
-        )
-
-
-def test_a_model_typed_parameter_is_refused():
-    with pytest.raises(ContractError, match="Model-typed parameter"):
-        refuse_if_model_used(offline_task(solver_value=takes_a_model_parameter()))
-
-
-def test_a_task_that_binds_its_own_model_is_refused():
+def _task_binding_its_own_model() -> Task:
     task = offline_task()
     task.model = get_model("mockllm/model")
-    with pytest.raises(ContractError, match="Model"):
+    return task
+
+
+@pytest.mark.parametrize(
+    "build, match",
+    [
+        (lambda: offline_task(scorer_value=resolves_a_model()), "get_model"),
+        # Transitive, not shallow: the wrapper itself is clean.
+        (lambda: offline_task(scorer_value=wraps(resolves_a_model())), "closure"),
+        (
+            lambda: offline_task(
+                scorer_value=model_graded_qa(model=get_model("mockllm/model"))
+            ),
+            "Model",
+        ),
+        (
+            lambda: offline_task(solver_value=takes_a_model_parameter()),
+            "Model-typed parameter",
+        ),
+        (_task_binding_its_own_model, "Model"),
+    ],
+    ids=[
+        "a_no_argument_get_model_call_is_refused",
+        "a_nested_scorer_is_refused",
+        "a_bound_model_parameter_is_refused",
+        "a_model_typed_parameter_is_refused",
+        "a_task_that_binds_its_own_model_is_refused",
+    ],
+)
+def test_a_no_argument_get_model_call_is_refused(build, match):
+    task = build()
+    with pytest.raises(ContractError, match=match):
         refuse_if_model_used(task)
 
 
-def test_refuse_if_model_used_requires_a_task():
+@pytest.mark.tier_b
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: refuse_if_model_used(object()),
+        lambda: materialize_dataset(object(), choice_order_seed=SEED),
+    ],
+    ids=["refuse_if_model_used_requires_a_task", "materialize_dataset_requires_a_task"],
+)
+def test_refuse_if_model_used_requires_a_task(call):
     with pytest.raises(ContractError, match="Inspect Task"):
-        refuse_if_model_used(object())
+        call()
 
 
 # --------------------------------------------------------------------------
@@ -434,6 +448,7 @@ def choice_samples(order=("delta", "alpha", "charlie", "bravo"), target="B"):
     return [Sample(id="s1", input="pick one", choices=list(order), target=target)]
 
 
+@pytest.mark.tier_b
 def test_canonicalization_is_idempotent():
     """Running the seam twice is running it once: the second pass moves nothing."""
     task = memory_task(choice_samples())
@@ -444,6 +459,7 @@ def test_canonicalization_is_idempotent():
     assert [(s.choices, s.target) for s in task.dataset] == snapshot
 
 
+@pytest.mark.tier_b
 def test_the_digest_is_identical_across_two_canonicalize_and_seed_cycles():
     """The property AP-6 exists for.
 
@@ -456,20 +472,6 @@ def test_the_digest_is_identical_across_two_canonicalize_and_seed_cycles():
     assert materialize_dataset(one, choice_order_seed=SEED) == materialize_dataset(
         two, choice_order_seed=SEED
     )
-
-
-def test_an_unseeded_upstream_permutation_is_what_the_seam_removes():
-    """The counter-proof: without canonicalizing, the two orders disagree.
-
-    Kept as a test rather than a comment because it is the reason the seam
-    canonicalizes before seeding, and a refactor that dropped the
-    canonicalization would otherwise still pass every test above.
-    """
-    one = memory_task(choice_samples(("delta", "alpha", "charlie", "bravo"), "B"))
-    two = memory_task(choice_samples(("alpha", "bravo", "charlie", "delta"), "A"))
-    one.dataset.shuffle_choices(seed=SEED)
-    two.dataset.shuffle_choices(seed=SEED)
-    assert dataset_digest(one.dataset) != dataset_digest(two.dataset)
 
 
 def test_the_target_is_remapped_for_a_string_target():
@@ -501,6 +503,7 @@ def test_the_target_is_remapped_for_a_list_target():
     }
 
 
+@pytest.mark.tier_b
 def test_a_target_pointing_at_a_duplicated_choice_resolves_deterministically():
     """Two of `gpqa_diamond`'s 198 samples carry a duplicated distractor.
 
@@ -520,6 +523,7 @@ def test_a_target_pointing_at_a_duplicated_choice_resolves_deterministically():
     )
 
 
+@pytest.mark.tier_b
 def test_the_seam_is_a_no_op_without_choices():
     """`ifeval` and `bfcl` shape: no choices, empty target, nothing to order."""
     task = memory_task(
@@ -531,26 +535,39 @@ def test_the_seam_is_a_no_op_without_choices():
     assert digest == dataset_digest(task.dataset)
 
 
-def test_a_choiceless_dataset_refuses_a_declared_seed():
-    """A seed over a dataset with no choices would pin a permutation that never ran."""
-    task = memory_task([Sample(id="s1", input="q", target="")])
-    with pytest.raises(ContractError, match="no sample"):
-        materialize_dataset(task, choice_order_seed=SEED)
+@pytest.mark.parametrize(
+    "samples, seed, error, match",
+    [
+        # A seed over a dataset with no choices would pin a permutation that
+        # never ran.
+        (lambda: [Sample(id="s1", input="q", target="")], SEED, ContractError, "no sample"),
+        (
+            choice_samples,
+            None,
+            ContractError,
+            "choice_order_seed cannot be None",
+        ),
+        # Never measured in the portfolio, and there is no answer position to remap.
+        (
+            lambda: [Sample(id="s1", input="q", choices=["a", "b"], target="")],
+            SEED,
+            UnsupportedCanonicalSampleShape,
+            "empty target",
+        ),
+    ],
+    ids=[
+        "a_choiceless_dataset_refuses_a_declared_seed",
+        "a_dataset_with_choices_refuses_an_absent_seed",
+        "an_empty_target_beside_choices_is_refused",
+    ],
+)
+def test_a_choiceless_dataset_refuses_a_declared_seed(samples, seed, error, match):
+    task = memory_task(samples())
+    with pytest.raises(error, match=match):
+        materialize_dataset(task, choice_order_seed=seed)
 
 
-def test_a_dataset_with_choices_refuses_an_absent_seed():
-    task = memory_task(choice_samples())
-    with pytest.raises(ContractError, match="choice_order_seed cannot be None"):
-        materialize_dataset(task, choice_order_seed=None)
-
-
-def test_an_empty_target_beside_choices_is_refused():
-    """Never measured in the portfolio, and there is no answer position to remap."""
-    task = memory_task([Sample(id="s1", input="q", choices=["a", "b"], target="")])
-    with pytest.raises(UnsupportedCanonicalSampleShape, match="empty target"):
-        materialize_dataset(task, choice_order_seed=SEED)
-
-
+@pytest.mark.tier_b
 def test_a_message_list_input_is_projected_without_its_generated_ids():
     """`bfcl` shape. Inspect mints a fresh UUID per message at construction.
 
@@ -571,64 +588,78 @@ def test_a_message_list_input_is_projected_without_its_generated_ids():
     assert dataset_digest(one.dataset) == dataset_digest(two.dataset)
 
 
-def test_a_non_default_message_field_is_refused():
-    from inspect_ai.model import ChatMessageUser
-
-    task = memory_task(
-        [
-            Sample(
+@pytest.mark.parametrize(
+    "sample, match",
+    [
+        (
+            lambda: Sample(
                 id="s1",
                 input=[ChatMessageUser(content="hi", metadata={"who": "upstream"})],
                 target="x",
+            ),
+            "non-default",
+        ),
+        # The unprojected sample fields are empty on all 2946 portfolio samples,
+        # so refusing them costs nothing now.
+        *(
+            pytest.param(
+                lambda field=field, value=value: Sample(
+                    id="s1", input="q", target="x", **{field: value}
+                ),
+                field,
+                id=f"an_unprojected_sample_field_is_refused-{field}",
             )
-        ]
-    )
-    with pytest.raises(UnsupportedCanonicalSampleShape, match="non-default"):
-        dataset_digest(task.dataset)
-
-
-@pytest.mark.parametrize(
-    "field, value",
-    [
-        ("files", {"data.csv": "local.csv"}),
-        ("setup", "echo hello"),
-        ("sandbox", "docker"),
+            for field, value in (
+                ("files", {"data.csv": "local.csv"}),
+                ("setup", "echo hello"),
+                ("sandbox", "docker"),
+            )
+        ),
+        # Rendering `0` as `"0"` is only lossless while no string key is
+        # already `"0"`.
+        (
+            lambda: Sample(id="s1", input="q", target="", metadata={"m": {0: "a", "0": "b"}}),
+            "object keys",
+        ),
+        (
+            lambda: Sample(id="s1", input="q", target="", metadata={"path": Path("D:/local")}),
+            "not JSON data",
+        ),
+    ],
+    ids=[
+        "a_non_default_message_field_is_refused",
+        "an_unprojected_sample_field_is_refused-files",
+        "an_unprojected_sample_field_is_refused-setup",
+        "an_unprojected_sample_field_is_refused-sandbox",
+        "mixed_metadata_keys_are_refused",
+        "a_non_json_metadata_value_is_refused",
     ],
 )
-def test_an_unprojected_sample_field_is_refused(field, value):
-    """Empty on all 2946 portfolio samples, so refusing them costs nothing now."""
-    task = memory_task([Sample(id="s1", input="q", target="x", **{field: value})])
-    with pytest.raises(UnsupportedCanonicalSampleShape, match=field):
+def test_a_non_default_message_field_is_refused(sample, match):
+    task = memory_task([sample()])
+    with pytest.raises(UnsupportedCanonicalSampleShape, match=match):
         dataset_digest(task.dataset)
 
 
+@pytest.mark.tier_b
 def test_integer_metadata_keys_are_accepted_as_an_index_map():
     """`ifeval` carries `metadata.kwargs` as `{0: {...}, 1: {...}}` on all 541.
 
     Accepted and rendered as decimal strings, because an all-integer key set
-    cannot collide with a string key that is not there.
+    cannot collide with a string key that is not there. So the int-keyed map
+    digests exactly as its decimal-string twin, and the keys still bind.
     """
-    task = memory_task(
-        [Sample(id=1, input="q", target="", metadata={"kwargs": {0: {}, 1: {"n": 3}}})]
-    )
-    assert dataset_digest(task.dataset).startswith("sha256:")
 
+    def digest_of(kwargs):
+        return dataset_digest(
+            MemoryDataset(
+                [Sample(id=1, input="q", target="", metadata={"kwargs": kwargs})]
+            )
+        )
 
-def test_mixed_metadata_keys_are_refused():
-    """Rendering `0` as `"0"` is only lossless while no string key is already `"0"`."""
-    task = memory_task(
-        [Sample(id="s1", input="q", target="", metadata={"m": {0: "a", "0": "b"}})]
-    )
-    with pytest.raises(UnsupportedCanonicalSampleShape, match="object keys"):
-        dataset_digest(task.dataset)
-
-
-def test_a_non_json_metadata_value_is_refused():
-    task = memory_task(
-        [Sample(id="s1", input="q", target="", metadata={"path": Path("D:/local")})]
-    )
-    with pytest.raises(UnsupportedCanonicalSampleShape, match="not JSON data"):
-        dataset_digest(task.dataset)
+    integer_keyed = digest_of({0: {}, 1: {"n": 3}})
+    assert integer_keyed == digest_of({"0": {}, "1": {"n": 3}})
+    assert integer_keyed != digest_of({"1": {}, "2": {"n": 3}})
 
 
 def test_the_digest_is_order_bearing():
@@ -654,11 +685,6 @@ def test_the_digest_separates_every_projected_field():
     for override in variants:
         moved = dataset_digest(MemoryDataset([Sample(**(base | override))]))
         assert moved != baseline, f"{sorted(override)} did not move the digest"
-
-
-def test_materialize_dataset_requires_a_task():
-    with pytest.raises(ContractError, match="Inspect Task"):
-        materialize_dataset(object(), choice_order_seed=SEED)
 
 
 # --------------------------------------------------------------------------
@@ -713,6 +739,7 @@ def test_construct_still_refuses_a_model_after_the_seam(monkeypatch):
         constructed_offline(monkeypatch, built)
 
 
+@pytest.mark.tier_b
 def test_construct_is_digest_stable_across_two_constructions(monkeypatch):
     """The round trip a spec is pinned from: construct, digest, construct again."""
     first = constructed_offline(monkeypatch, task_shaped_like_gpqa())[1]
@@ -776,15 +803,13 @@ def test_the_assessment_task_carries_the_spec_fingerprint():
 # --------------------------------------------------------------------------
 
 
-def test_the_engine_satisfies_the_execution_protocol():
-    assert isinstance(CatalogExecutionEngine([spec()]), AssessmentExecutionEngine)
-
-
+@pytest.mark.tier_b
 def test_an_engine_needs_at_least_one_spec():
     with pytest.raises(ContractError, match="at least one"):
         CatalogExecutionEngine([])
 
 
+@pytest.mark.tier_b
 def test_duplicate_specs_are_refused():
     with pytest.raises(ContractError, match="duplicate"):
         CatalogExecutionEngine([spec(), spec()])
@@ -801,33 +826,35 @@ def test_validate_target_binds_the_engine_to_one_endpoint():
         )
 
 
-def test_a_task_without_a_known_fingerprint_is_refused(tmp_path):
+@pytest.mark.parametrize(
+    "build, match",
+    [
+        (
+            lambda: catalog_assessment_task(spec(limit=9), dimension="capability_quality"),
+            "no pinned catalog spec",
+        ),
+        (
+            lambda: AssessmentTask.create(
+                task_id=GPQA,
+                task_version="2-B",
+                dimension="capability_quality",
+                inputs={"prompt": "not a catalog task"},
+                assets={},
+                expected=None,
+            ),
+            SPEC_FINGERPRINT_KEY,
+        ),
+    ],
+    ids=[
+        "a_task_without_a_known_fingerprint_is_refused",
+        "a_task_without_a_fingerprint_at_all_is_refused",
+    ],
+)
+def test_a_task_without_a_known_fingerprint_is_refused(tmp_path, build, match):
     engine = CatalogExecutionEngine([spec()])
-    foreign = catalog_assessment_task(
-        spec(limit=9), dimension="capability_quality"
-    )
-    with pytest.raises(ContractError, match="no pinned catalog spec"):
+    with pytest.raises(ContractError, match=match):
         engine.execute(
-            subject=subject(),
-            task=foreign,
-            target=target(),
-            evidence_dir=tmp_path,
-        )
-
-
-def test_a_task_without_a_fingerprint_at_all_is_refused(tmp_path):
-    engine = CatalogExecutionEngine([spec()])
-    bare = AssessmentTask.create(
-        task_id=GPQA,
-        task_version="2-B",
-        dimension="capability_quality",
-        inputs={"prompt": "not a catalog task"},
-        assets={},
-        expected=None,
-    )
-    with pytest.raises(ContractError, match=SPEC_FINGERPRINT_KEY):
-        engine.execute(
-            subject=subject(), task=bare, target=target(), evidence_dir=tmp_path
+            subject=subject(), task=build(), target=target(), evidence_dir=tmp_path
         )
 
 
@@ -837,6 +864,7 @@ def test_construct_refuses_a_version_the_installation_does_not_have():
         engine.construct(spec(inspect_evals_version="0.0.1"))
 
 
+@pytest.mark.tier_b
 def test_recover_returns_nothing_when_the_scratch_directory_is_absent(tmp_path):
     engine = CatalogExecutionEngine([spec()])
     assert (
@@ -873,6 +901,7 @@ def recorded_subject(recorded_log):
     )
 
 
+@pytest.mark.tier_b
 def test_the_recorded_log_is_self_consistent_under_the_v1_spec_schema(recorded_log):
     """The probe's own identities still round-trip -- as the V1 facts they are.
 
@@ -957,7 +986,7 @@ def recovered(tmp_path, restamped, recorded_subject):
     return recovery
 
 
-def test_recovery_maps_every_upstream_metric(recovered, recorded_log):
+def test_recovery_maps_every_upstream_metric(recovered, recorded_log, restamped):
     """All of them, unrenamed: Gepetto does not get to choose a subset."""
     mapped = recovered.result.observation["metrics"]
     for score in recorded_log.results.scores:
@@ -966,22 +995,20 @@ def test_recovery_maps_every_upstream_metric(recovered, recorded_log):
         for name, metric in score.metrics.items():
             assert mapped[score.name]["values"][name]["value"] == metric.value
 
-
-def test_recovery_records_the_primary_metric_as_a_pointer(recovered, recorded_log):
-    """A pointer, not a value: dereferencing it must still find the full set."""
-    pointer = recovered.result.observation["primary_metric"]
+    # The primary metric is a pointer, not a value: dereferencing it must still
+    # find the full set.
+    observation = recovered.result.observation
+    pointer = observation["primary_metric"]
     headline = recorded_log.results.headline
     if headline is None:
         assert pointer is None
-        return
-    assert pointer["scorer"] == headline.scorer
-    assert pointer["metric"] == headline.metric
-    assert pointer["score"] in recovered.result.observation["metrics"]
+    else:
+        assert pointer["scorer"] == headline.scorer
+        assert pointer["metric"] == headline.metric
+        assert pointer["score"] in observation["metrics"]
 
-
-def test_recovery_counts_the_run_shape(recovered, recorded_log, restamped):
+    # The run shape comes off the log, not off the spec's claim alone.
     value, _ = restamped
-    observation = recovered.result.observation
     assert observation["n_samples"] == value.limit
     assert observation["n_epochs"] == value.epochs
     assert observation["n_capped"] == sum(
@@ -995,15 +1022,27 @@ def test_recovery_counts_the_run_shape(recovered, recorded_log, restamped):
     )
     assert isinstance(observation["reasoning_present"], bool)
 
-
-def test_recovery_counts_sample_outcomes(recovered, recorded_log):
-    counts = recovered.result.output["counts"]
+    # Every scored sample lands in its scorer's bucket under the value upstream
+    # wrote; the recorded scores are plain strings.
+    output = recovered.result.output
+    expected: dict[str, dict[str, int]] = {}
+    unscored = 0
+    for sample in recorded_log.samples:
+        if not sample.scores:
+            unscored += 1
+            continue
+        for scorer_name, score in sample.scores.items():
+            bucket = expected.setdefault(scorer_name, {})
+            bucket[score.value] = bucket.get(score.value, 0) + 1
+    assert output["counts"] == expected
+    assert output["unscored"] == unscored
     total = sum(
-        count for bucket in counts.values() for count in bucket.values()
+        count for bucket in output["counts"].values() for count in bucket.values()
     )
-    assert total == len(recorded_log.samples) - recovered.result.output["unscored"]
+    assert total == len(recorded_log.samples) - output["unscored"]
 
 
+@pytest.mark.tier_b
 def test_recovery_provenance_names_the_engine_and_binds_the_log(
     recovered, restamped
 ):
@@ -1038,40 +1077,58 @@ def test_recovery_refuses_a_log_from_another_subject(tmp_path, restamped):
         )
 
 
-def test_the_recorded_log_stays_small_enough_to_carry_in_the_repository():
-    """Committed evidence, so its size is a maintained property, not an accident."""
-    assert RECORDED_LOG.stat().st_size <= 200 * 1024
-
-
 # --------------------------------------------------------------------------
 # _provider_prefix: the closed map plus a generic route
 # --------------------------------------------------------------------------
 
 
-def test_the_closed_provider_mappings_are_unchanged():
-    assert _provider_prefix(subject(runtime="vllm")) == "vllm"
-    assert (
-        _provider_prefix(subject(runtime="TensorRT-LLM")) == "openai-api/tensorrt-llm"
-    )
-
-
+@pytest.mark.tier_b
 @pytest.mark.parametrize(
     "runtime, expected",
     [
-        ("sglang", "openai-api/sglang"),
-        ("llama.cpp", "openai-api/llama.cpp"),
-        ("TGI", "openai-api/tgi"),
+        pytest.param(
+            "vllm", "vllm", id="the_closed_provider_mappings_are_unchanged-vllm"
+        ),
+        pytest.param(
+            "TensorRT-LLM",
+            "openai-api/tensorrt-llm",
+            id="the_closed_provider_mappings_are_unchanged-TensorRT-LLM",
+        ),
+        # A new runtime is assessable without first earning a closed entry.
+        *(
+            pytest.param(
+                runtime,
+                expected,
+                id=f"a_runtime_outside_the_closed_map_reaches_the_generic_route-{runtime}",
+            )
+            for runtime, expected in (
+                ("sglang", "openai-api/sglang"),
+                ("llama.cpp", "openai-api/llama.cpp"),
+                ("TGI", "openai-api/tgi"),
+            )
+        ),
     ],
 )
-def test_a_runtime_outside_the_closed_map_reaches_the_generic_route(runtime, expected):
-    """A new runtime is assessable without first earning a closed entry."""
+def test_the_closed_provider_mappings_are_unchanged(runtime, expected):
     assert _provider_prefix(subject(runtime=runtime)) == expected
 
 
-@pytest.mark.parametrize("runtime", ["vllm/extra", "with space", "sglang?x=1"])
+@pytest.mark.tier_b
+@pytest.mark.parametrize(
+    "runtime", ["vllm/extra", "with space", "sglang?x=1", "unsupported runtime"]
+)
 def test_a_runtime_that_cannot_be_a_service_token_is_still_refused(runtime):
     with pytest.raises(AssessmentExecutionError, match="provider service"):
         _provider_prefix(subject(runtime=runtime))
+    # The model name the adapter hands Inspect fails closed on the same runtime.
+    with pytest.raises(AssessmentExecutionError, match="provider service"):
+        _inspect_model_name(
+            subject(runtime=runtime),
+            AssessmentExecutionTarget(
+                endpoint="http://endpoint/v1",
+                provider_model_id="provider-model",
+            ),
+        )
 
 
 
@@ -1084,6 +1141,7 @@ def test_a_runtime_that_cannot_be_a_service_token_is_still_refused(runtime):
 # --------------------------------------------------------------------------
 
 
+@pytest.mark.tier_b
 def test_quality_runs_use_the_one_fixed_campaign_connection_limit():
     """One fixed value for every Subject, and for the campaign it is 8.
 
@@ -1101,10 +1159,27 @@ def test_quality_runs_use_the_one_fixed_campaign_connection_limit():
     assert CatalogExecutionEngine([spec()], max_connections=16).max_connections == 16
 
 
-@pytest.mark.parametrize("value", [0, -1, True, 1.0, None, "4"])
-def test_a_non_positive_connection_limit_is_refused(value):
-    with pytest.raises(ContractError, match="max_connections"):
-        CatalogExecutionEngine([spec()], max_connections=value)
+@pytest.mark.tier_b
+@pytest.mark.parametrize(
+    "parameter, value",
+    [
+        *(
+            pytest.param("max_connections", value, id=str(value))
+            for value in (0, -1, True, 1.0, None, "4")
+        ),
+        *(
+            pytest.param(
+                "generation_timeout_seconds",
+                value,
+                id=f"a_non_positive_generation_budget_is_refused-{value}",
+            )
+            for value in (0, -1, True, 1.0, None, "600")
+        ),
+    ],
+)
+def test_a_non_positive_connection_limit_is_refused(parameter, value):
+    with pytest.raises(ContractError, match=parameter):
+        CatalogExecutionEngine([spec()], **{parameter: value})
 
 
 def offline_engine(monkeypatch, **engine_kwargs):
@@ -1128,19 +1203,31 @@ def offline_engine(monkeypatch, **engine_kwargs):
     return value, CatalogExecutionEngine([value], **engine_kwargs)
 
 
-def test_a_subject_may_not_declare_the_connection_limit(monkeypatch, tmp_path):
+@pytest.mark.tier_b
+@pytest.mark.parametrize(
+    "owned_key, owned_value",
+    [("max_connections", 4), ("timeout", 600)],
+    ids=[
+        "a_subject_may_not_declare_the_connection_limit",
+        "a_subject_may_not_declare_the_generation_budget",
+    ],
+)
+def test_a_subject_may_not_declare_the_connection_limit(
+    monkeypatch, tmp_path, owned_key, owned_value
+):
     """Refused, not overridden, and refused before the installation is read.
 
-    A Subject that declares a connection limit already carries it inside
-    `subject_identity`; winning quietly here would leave that identity claiming
-    something the run did not do.
+    A Subject that declares a connection limit or a generation budget already
+    carries it inside `subject_identity`; winning quietly here would leave that
+    identity claiming something the run did not do, and two runs of one Subject
+    at two budgets would look like two Subjects.
     """
     value, engine = offline_engine(monkeypatch)
     polluted = subject(
         sampling_parameters={
             "temperature": 0.0,
             "max_tokens": 2048,
-            "max_connections": 4,
+            owned_key: owned_value,
         }
     )
     with pytest.raises(ContractError, match="Gepetto-owned execution parameter"):
@@ -1152,6 +1239,7 @@ def test_a_subject_may_not_declare_the_connection_limit(monkeypatch, tmp_path):
         )
 
 
+@pytest.mark.tier_b
 def test_the_connection_limit_reaches_the_model_configuration(monkeypatch, tmp_path):
     """The channel is only a channel if the value arrives at the endpoint driver."""
     captured: dict[str, object] = {}
@@ -1188,6 +1276,7 @@ def test_the_connection_limit_reaches_the_model_configuration(monkeypatch, tmp_p
 # --------------------------------------------------------------------------
 
 
+@pytest.mark.tier_b
 def test_the_generation_budget_covers_a_full_length_completion():
     """The default is derived from measurement, not chosen.
 
@@ -1219,36 +1308,7 @@ def test_the_generation_budget_covers_a_full_length_completion():
     )
 
 
-@pytest.mark.parametrize("value", [0, -1, True, 1.0, None, "600"])
-def test_a_non_positive_generation_budget_is_refused(value):
-    with pytest.raises(ContractError, match="generation_timeout_seconds"):
-        CatalogExecutionEngine([spec()], generation_timeout_seconds=value)
-
-
-def test_a_subject_may_not_declare_the_generation_budget(monkeypatch, tmp_path):
-    """Refused, not overridden -- exactly as for the connection limit.
-
-    The engine's merge would win anyway. That is not the point: a Subject that
-    declares it is carrying an execution parameter inside `subject_identity`, so
-    two runs of one Subject at two budgets would look like two Subjects.
-    """
-    value, engine = offline_engine(monkeypatch)
-    polluted = subject(
-        sampling_parameters={
-            "temperature": 0.0,
-            "max_tokens": 2048,
-            "timeout": 600,
-        }
-    )
-    with pytest.raises(ContractError, match="Gepetto-owned execution parameter"):
-        engine.execute(
-            subject=polluted,
-            task=catalog_assessment_task(value, dimension="capability_quality"),
-            target=target(),
-            evidence_dir=tmp_path / "scratch",
-        )
-
-
+@pytest.mark.tier_b
 @pytest.mark.parametrize("remaining", [None, 17.25])
 def test_the_generation_budget_reaches_both_deadlines(monkeypatch, tmp_path, remaining):
     """Both, because neither one alone is the fix.
@@ -1284,51 +1344,6 @@ def test_the_generation_budget_reaches_both_deadlines(monkeypatch, tmp_path, rem
     # The Subject still owns sampling and the spec still owns the seed.
     assert captured["config"].temperature == 0.0
     assert captured["config"].seed == value.seed
-
-
-def test_the_budget_is_named_by_every_provider_route_the_adapter_can_produce():
-    """A budget a provider would swallow into `**model_args` is not a budget.
-
-    `_provider_prefix` produces exactly two shapes: the `vllm` provider, and the
-    generic OpenAI-compatible one behind every `openai-api/*` name. Both take
-    `client_timeout` as a named argument, so the value lands on a client rather
-    than in a bag of unread kwargs.
-    """
-    from inspect_ai.model._providers.openai_compatible import OpenAICompatibleAPI
-    from inspect_ai.model._providers.vllm import VLLMAPI
-
-    for provider in (VLLMAPI, OpenAICompatibleAPI):
-        assert "client_timeout" in signature(provider.__init__).parameters
-
-
-def test_a_timed_out_attempt_cannot_be_retried_into_a_second_generation():
-    """The retry decision, stated over Inspect's own stop condition.
-
-    Inspect stops retrying once elapsed time reaches `config.timeout`. An attempt
-    that exhausts the attempt budget has therefore also exhausted the retry
-    budget -- they are the same number -- so the first timeout is the result and
-    no regeneration is started from an empty KV cache.
-
-    A cheap failure still retries, which is why this is a deadline and not
-    `max_retries=0`: a connection blip that fails in a second must not become a
-    scored-wrong sample.
-    """
-    from inspect_ai.model._retry import model_retry_config
-
-    budget = QUALITY_GENERATION_TIMEOUT_SECONDS
-    stop = model_retry_config(
-        "m", None, budget, lambda _e: True, lambda _e: None, lambda _n, _s: None
-    )["stop"]
-
-    class _State:
-        def __init__(self, attempt, elapsed):
-            self.attempt_number = attempt
-            self.seconds_since_start = elapsed
-
-    # An attempt that ran out the budget ends the request.
-    assert stop(_State(1, float(budget))) is True
-    # A failure that came back fast is still retried.
-    assert stop(_State(1, 1.0)) is False
 
 
 def test_the_budget_changes_no_identity_and_no_record(

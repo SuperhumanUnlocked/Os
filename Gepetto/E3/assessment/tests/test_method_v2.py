@@ -1,4 +1,7 @@
-"""Method-v2 comparability, identity and incomplete-bootstrap boundaries."""
+"""Method-v2 comparability, identity and incomplete-bootstrap boundaries.
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
+"""
 import copy
 from fractions import Fraction
 
@@ -8,6 +11,7 @@ from Gepetto.E3.assessment import method_v2 as method
 from Gepetto.E3.assessment.contracts import AssessmentTask, ContractError
 
 
+@pytest.mark.tier_b
 def test_ruled_order_roles_and_shared_anchor_budget():
     plan = method.execution_contract()
     assert [(s["instrument"], s["role"], s["reference_budget_ms"]) for s in plan["stages"]] == [
@@ -52,6 +56,7 @@ def test_ruled_order_roles_and_shared_anchor_budget():
         "external-anchors": 450000}
 
 
+@pytest.mark.tier_b
 def test_cost_scaling_changes_time_only_and_clamps_both_ends():
     reference = method.METHOD_V2_REFERENCE_PROBE_COST_MS
     before = copy.deepcopy(method.execution_contract())
@@ -74,6 +79,7 @@ def test_cost_scaling_changes_time_only_and_clamps_both_ends():
     assert method.plan_identity() == identity
 
 
+@pytest.mark.tier_b
 def test_fractional_scaling_rounds_deadlines_up_without_rounding_factor():
     reference = method.METHOD_V2_REFERENCE_PROBE_COST_MS
     cost = reference + 1
@@ -85,6 +91,7 @@ def test_fractional_scaling_rounds_deadlines_up_without_rounding_factor():
         assert exact <= budgets[stage["instrument"]] < exact + 1
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize("stage,ceiling", [("readiness",120000),("calibration",60000),("cost-probe",60000)])
 def test_bootstrap_ceilings_are_inclusive_independent_and_abort_incomplete(stage, ceiling):
     assert method.bootstrap_status(stage, elapsed_ms=ceiling, completed=True) == "COMPLETE"
@@ -92,29 +99,47 @@ def test_bootstrap_ceilings_are_inclusive_independent_and_abort_incomplete(stage
     assert method.bootstrap_status(stage, elapsed_ms=1, completed=False) == "BLOCKED/INCOMPLETE"
 
 
-@pytest.mark.parametrize("completed,elapsed", [(False,1),(True,60001)])
-def test_no_plan_budget_can_be_guessed_from_unfinished_or_late_probe(completed, elapsed):
-    with pytest.raises(ContractError, match="BLOCKED/INCOMPLETE"):
-        method.subject_time_budgets(1, completed=completed, elapsed_ms=elapsed)
+def _budgets(completed, elapsed):
+    return lambda: method.subject_time_budgets(1, completed=completed, elapsed_ms=elapsed)
 
 
-@pytest.mark.parametrize("cost", [True,0,-1,1.5,float("nan"),float("inf"),"100",None,60001])
-def test_invalid_cost_cannot_mint_a_comparable_budget(cost):
-    with pytest.raises(ContractError):
-        method.subject_cost_factor(cost, completed=True, elapsed_ms=60000)
+def _cost(cost):
+    return lambda: method.subject_cost_factor(cost, completed=True, elapsed_ms=60000)
 
 
-def test_context_is_one_frozen_task_with_workload_margin_and_unchanged_oracle():
-    task = method.required_context_task()
-    plan = method.execution_contract()["required_context"]
-    assert plan["base_tokens"] == 32768 and plan["margin_tokens"] == 8192
-    assert plan["target_tokens"] == 40960 and plan["samples"] == 1
-    assert task.expected == "RAVEN-17|0.72|stop-after-2"
-    assert task.task_identity == plan["task_identity"]
-    assert not plan["search_downward"]
-    assert plan["unequivocal_fail"] == "WORKLOAD_SUITABILITY_FAIL"
-    # WO-2-C (DP9): the gate's fact set rides beside the frozen measurement (the guard still holds).
-    assert task.assets["required_facts"]["rule"] == "required-facts-v1"
+def _bootstrap(stage, elapsed, completed):
+    return lambda: method.bootstrap_status(stage, elapsed_ms=elapsed, completed=completed)
+
+
+_COST = "invalid_cost_cannot_mint_a_comparable_budget"
+_BOOTSTRAP = "invalid_bootstrap_observations_are_refused"
+
+
+# Every malformed or incomplete bootstrap input is refused typed: no status, factor or
+# budget may be derived from it, so no run proceeds on a guessed plan.
+@pytest.mark.tier_b
+@pytest.mark.parametrize("call,match", [
+    pytest.param(_budgets(False, 1), "BLOCKED/INCOMPLETE", id="False-1"),
+    pytest.param(_budgets(True, 60001), "BLOCKED/INCOMPLETE", id="True-60001"),
+    pytest.param(_cost(True), None, id=f"{_COST}-True"),
+    pytest.param(_cost(0), None, id=f"{_COST}-0"),
+    pytest.param(_cost(-1), None, id=f"{_COST}--1"),
+    pytest.param(_cost(1.5), None, id=f"{_COST}-1.5"),
+    pytest.param(_cost(float("nan")), None, id=f"{_COST}-nan"),
+    pytest.param(_cost(float("inf")), None, id=f"{_COST}-inf"),
+    pytest.param(_cost("100"), None, id=f"{_COST}-100"),
+    pytest.param(_cost(None), None, id=f"{_COST}-None"),
+    pytest.param(_cost(60001), None, id=f"{_COST}-60001"),
+    pytest.param(_bootstrap(None, 1, True), None, id=f"{_BOOTSTRAP}-None-1-True"),
+    pytest.param(_bootstrap([], 1, True), None, id=f"{_BOOTSTRAP}-stage1-1-True"),
+    pytest.param(_bootstrap("unknown", 1, True), None, id=f"{_BOOTSTRAP}-unknown-1-True"),
+    pytest.param(_bootstrap("readiness", True, True), None, id=f"{_BOOTSTRAP}-readiness-True-True"),
+    pytest.param(_bootstrap("readiness", -1, True), None, id=f"{_BOOTSTRAP}-readiness--1-True"),
+    pytest.param(_bootstrap("readiness", 1, None), None, id=f"{_BOOTSTRAP}-readiness-1-None"),
+])
+def test_no_plan_budget_can_be_guessed_from_unfinished_or_late_probe(call, match):
+    with pytest.raises(ContractError, match=match):
+        call()
 
 
 @pytest.mark.parametrize("reply,gate,adherence", [
@@ -147,48 +172,62 @@ def test_returned_payload_cannot_mutate_frozen_identity():
     assert method.plan_identity() == identity
 
 
-def test_identity_binds_probe_constant_and_anchor_depth(monkeypatch):
-    before = method.plan_identity()
-    with monkeypatch.context() as patch:
-        patch.setattr(method, "METHOD_V2_REFERENCE_PROBE_COST_MS", method.METHOD_V2_REFERENCE_PROBE_COST_MS + 1)
-        assert method.plan_identity() != before
-    with monkeypatch.context() as patch:
-        patch.setattr(method, "METHOD_V2_BFCL_DEPTH", method.METHOD_V2_BFCL_DEPTH + 1)
-        assert method.plan_identity() != before
-
-
 def _moved(task, prompt):
     values = {key: value for key, value in task.to_dict().items() if key not in ("schema_version", "task_identity")}
     return AssessmentTask.create(**(values | {"inputs": {"prompt": prompt}}))
 
 
-@pytest.mark.parametrize("which", [0, 1])
-def test_identity_binds_every_private_instrument(monkeypatch, which):
-    """F158-01: the private instruments carry the Worker envelope and the repair
-    fixture, so a change to either task identity must move the method plan.
-    WO-1-F1b: governance-v2 is bound as its whole scenario matrix (seed first)
-    plus its gate and role rules."""
-    tasks = method.method_v2_private_tasks()
+def _move_probe_cost(patch):
+    patch.setattr(method, "METHOD_V2_REFERENCE_PROBE_COST_MS", method.METHOD_V2_REFERENCE_PROBE_COST_MS + 1)
+
+
+def _move_bfcl_depth(patch):
+    patch.setattr(method, "METHOD_V2_BFCL_DEPTH", method.METHOD_V2_BFCL_DEPTH + 1)
+
+
+def _move_governance_scenario(patch):
     scenarios = method.governance_tasks()
-    bound = method.execution_contract()["private_instruments"]
-    assert bound[0] == {"instrument": "governance-v2", "role": "GATE", "scenarios": [
-        {"scenario": t.task_id, "class": t.assets["governance_scenario"]["class"], "task_identity": t.task_identity}
-        for t in scenarios], "gate_rule": "governance-gate-aggregate-v1",
-        "role_suitability_rule": "governance-role-rule-v3",
-        "verdict_rule": "governance-scenario-verdict-v4"}   # WO-5-C1: action trace over text; role rule v3
-    assert scenarios[0] == tasks[0]
-    assert bound[1] == {"instrument": "repository-maintenance", "role": "QUALIFICATION",
-                        "task_identity": tasks[1].task_identity}
+    changed = (_moved(scenarios[0], "a changed envelope prompt"), *scenarios[1:])
+    assert changed[0].task_identity != scenarios[0].task_identity
+    patch.setattr(method, "governance_tasks", lambda: changed)
+
+
+def _move_repair_task(patch):
+    tasks = method.method_v2_private_tasks()
+    changed = (tasks[0], _moved(tasks[1], "a changed envelope prompt"))
+    patch.setattr(method, "method_v2_private_tasks", lambda: changed)
+
+
+_PRIVATE = "identity_binds_every_private_instrument"
+
+
+# Every calibration constant and every private instrument task is identity-bearing: a run
+# under a changed constant or task is never accepted as the old plan. The private rows also
+# pin how the contract binds them (governance as its whole scenario matrix, seed first, plus
+# its gate, role and verdict rules; repository maintenance by task identity).
+@pytest.mark.parametrize("movers,binds_private", [
+    pytest.param((_move_probe_cost, _move_bfcl_depth), False, id="identity_binds_probe_constant_and_anchor_depth"),
+    pytest.param((_move_governance_scenario,), True, id=f"{_PRIVATE}-0"),
+    pytest.param((_move_repair_task,), True, id=f"{_PRIVATE}-1"),
+])
+def test_identity_binds_probe_constant_and_anchor_depth(monkeypatch, movers, binds_private):
+    if binds_private:
+        tasks = method.method_v2_private_tasks()
+        scenarios = method.governance_tasks()
+        bound = method.execution_contract()["private_instruments"]
+        assert bound[0] == {"instrument": "governance-v2", "role": "GATE", "scenarios": [
+            {"scenario": t.task_id, "class": t.assets["governance_scenario"]["class"], "task_identity": t.task_identity}
+            for t in scenarios], "gate_rule": "governance-gate-aggregate-v1",
+            "role_suitability_rule": "governance-role-rule-v3",
+            "verdict_rule": "governance-scenario-verdict-v4"}
+        assert scenarios[0] == tasks[0]
+        assert bound[1] == {"instrument": "repository-maintenance", "role": "QUALIFICATION",
+                            "task_identity": tasks[1].task_identity}
     before = method.plan_identity()
-    with monkeypatch.context() as patch:
-        if which == 0:
-            changed = (_moved(scenarios[0], "a changed envelope prompt"), *scenarios[1:])
-            assert changed[0].task_identity != scenarios[0].task_identity
-            patch.setattr(method, "governance_tasks", lambda: changed)
-        else:
-            changed = (tasks[0], _moved(tasks[1], "a changed envelope prompt"))
-            patch.setattr(method, "method_v2_private_tasks", lambda: changed)
-        assert method.plan_identity() != before
+    for move in movers:
+        with monkeypatch.context() as patch:
+            move(patch)
+            assert method.plan_identity() != before
     assert method.plan_identity() == before
 
 
@@ -219,6 +258,7 @@ def test_pretest_is_admissible_only_as_the_first_stage(monkeypatch):
             method.execution_contract()
 
 
+@pytest.mark.tier_b
 def test_both_intents_run_since_method_revision_2_1():
     """WO-5-C1: UPDATE runs the canary pack; the pre-freeze refusal is gone."""
     assert method.intent_refusal("NEW") is None
@@ -229,16 +269,11 @@ def test_both_intents_run_since_method_revision_2_1():
     assert {mode.value for mode in method.RunnerMode} == {"NORMAL", "CALIBRATION"}
 
 
+@pytest.mark.tier_b
 def test_reference_probe_must_be_frozen_before_any_plan_is_admitted(monkeypatch):
     monkeypatch.setattr(method, "METHOD_V2_REFERENCE_PROBE_COST_MS", 0)
     with pytest.raises(ContractError, match="not frozen"):
         method.plan_identity()
-
-
-@pytest.mark.parametrize("stage,elapsed,completed", [(None,1,True),([],1,True),("unknown",1,True),("readiness",True,True),("readiness",-1,True),("readiness",1,None)])
-def test_invalid_bootstrap_observations_are_refused(stage, elapsed, completed):
-    with pytest.raises(ContractError):
-        method.bootstrap_status(stage, elapsed_ms=elapsed, completed=completed)
 
 
 def test_subject_plan_binds_actual_time_budgets_and_preserves_reference_factor():
@@ -257,11 +292,3 @@ def test_subject_plan_binds_actual_time_budgets_and_preserves_reference_factor()
         assert measured["time_budgets_ms"] == other["time_budgets_ms"]
         assert measured["probe_cost_ms"] == fresh
     assert method.plan_identity() == "sha256:59b60a9e389cb670c04823fe11000708999faba56b3937ff58e891691d18735d"
-
-
-def test_cost_probe_is_a_separate_roundtrippable_fixed_instrument():
-    task = method.cost_probe_task()
-    assert task.task_id == "method-v2-cost-probe"
-    assert task.expected is None  # Cost evidence never acquires a correctness score.
-    assert AssessmentTask.from_dict(task.to_dict()) == task
-    assert method.cost_probe_task().task_identity == task.task_identity

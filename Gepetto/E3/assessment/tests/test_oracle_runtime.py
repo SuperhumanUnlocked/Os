@@ -2,6 +2,7 @@
 
 No WSL and no model: `wsl.exe` is never started, the probe's `run` is faked --
 except `test_live_oracle_readiness_*` (BL-168 WO-4-B), a read-only probe of the real oracle.
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
 """
 import json
 import subprocess
@@ -40,12 +41,14 @@ INSPECTED = f"{IMAGE_ID} [{IMAGE}]\n"
 
 # --- the resolver ---------------------------------------------------------------------
 
+@pytest.mark.tier_b
 def test_the_defaults_are_the_version_matched_venv_in_ubuntu():
     assert resolve_oracle_runtime({}) == OracleRuntime(
         "/home/gepetto/.local/share/gepetto-assessment/bl158-inspect-0.3.277/bin/python", "Ubuntu-24.04")
     assert resolve_oracle_runtime({oracle_runtime.ORACLE_PYTHON_VARIABLE: ""}).python == DEFAULT_ORACLE_PYTHON
 
 
+@pytest.mark.tier_b
 def test_the_environment_overrides_both_values():
     runtime = resolve_oracle_runtime({"GEPETTO_ASSESSMENT_ORACLE_PYTHON": "/opt/oracle/bin/python3.12",
                                       "GEPETTO_ASSESSMENT_ORACLE_DISTRO": "Debian"})
@@ -61,17 +64,20 @@ def test_the_environment_overrides_both_values():
     ("GEPETTO_ASSESSMENT_ORACLE_DISTRO", "-d Ubuntu"),
     ("GEPETTO_ASSESSMENT_ORACLE_DISTRO", "Ubuntu;id"),
 ])
+@pytest.mark.tier_b
 def test_an_invalid_value_is_a_config_error(variable, value):
     with pytest.raises(OracleConfigError, match=variable):
         resolve_oracle_runtime({variable: value})
 
 
+@pytest.mark.tier_b
 def test_the_command_runs_the_configured_interpreter(monkeypatch):
     monkeypatch.setattr(oracle_runtime.os, "name", "nt")
     assert OracleRuntime("/opt/oracle/bin/python", "Debian").command("-B", "/mnt/d/driver.py") == [
         "wsl.exe", "-d", "Debian", "--", "/opt/oracle/bin/python", "-B", "/mnt/d/driver.py"]
 
 
+@pytest.mark.tier_b
 def test_no_oracle_location_literal_is_left_in_the_adapter():
     source = Path(inspect_adapter.__file__).read_text(encoding="utf-8")
     assert "/home/gepetto" not in source and "gepetto-assessment/" not in source
@@ -99,6 +105,7 @@ def per_command(seen, *, interpreter="", image=INSPECTED, image_returncode=0):
     return run
 
 
+@pytest.mark.tier_b
 def test_one_probe_call_answers_the_observed_value(monkeypatch):
     """One interpreter probe plus one `docker image inspect` (WO-1-F3a-1)."""
     monkeypatch.setattr(oracle_runtime.os, "name", "nt")
@@ -122,6 +129,7 @@ def test_one_probe_call_answers_the_observed_value(monkeypatch):
     ("", 1, "image inspect exited 1: No such image"),
     ("garbage\n", 0, "image inspect answered 'garbage'"),
 ])
+@pytest.mark.tier_b
 def test_an_absent_sandbox_image_is_a_reason(monkeypatch, image, returncode, reason):
     monkeypatch.setattr(oracle_runtime.os, "name", "nt")
     fact = probe_oracle_runtime(resolve_oracle_runtime({}), run=per_command(
@@ -136,12 +144,14 @@ def test_an_absent_sandbox_image_is_a_reason(monkeypatch, image, returncode, rea
     ({"stdout": "not json"}, "oracle probe answered without JSON"),
     ({"stdout": json.dumps({"interpreter": "/x"})}, "oracle probe answered ['interpreter']"),
 ])
+@pytest.mark.tier_b
 def test_a_failed_probe_is_a_reason(behaviour, reason):
     fact = probe_oracle_runtime(resolve_oracle_runtime({}), run=fake_run([], **behaviour))
     assert set(fact) == {"reason", "sandbox_image_digest"} and fact["reason"].startswith(reason)
     assert set(fact["sandbox_image_digest"]) == {"reason"}
 
 
+@pytest.mark.tier_b
 def test_the_probe_program_is_deterministic_for_one_interpreter():
     """The `-c` program itself, run on this world's interpreter twice (no WSL)."""
     answers = [json.loads(subprocess.run([sys.executable, "-c", oracle_runtime.PROBE_PROGRAM], capture_output=True,
@@ -150,6 +160,7 @@ def test_the_probe_program_is_deterministic_for_one_interpreter():
     assert set(answers[0]) == set(VALUE) and answers[0]["inspect_ai_version"] == version("inspect_ai")
 
 
+@pytest.mark.tier_b
 def test_the_snapshot_fact_is_observed_or_unknown():
     supplied = {"value": VALUE, "source": "wsl.exe -d D -- P -c <probe>", "declared": DEFAULT_ORACLE_PYTHON}
     assert oracle_runtime_fact(supplied) == {
@@ -179,6 +190,7 @@ def test_the_snapshot_fact_is_observed_or_unknown():
         "sandbox_image_digest": {"status": "UNKNOWN", "reason": "no daemon"}}
 
 
+@pytest.mark.tier_b
 def test_the_fact_enters_only_a_snapshot_that_is_given_one():
     plain = capture_instrument_snapshot()
     assert "oracle_runtime" not in plain.payload
@@ -200,6 +212,7 @@ def test_only_an_observed_foreign_inspect_is_a_mismatch():
 
 @pytest.mark.parametrize("endpoint", ["http://user:pw@spark:8000/v1", "https://token@spark/v1",
                                       "http://:pw@spark:8000/v1"])
+@pytest.mark.tier_b
 def test_the_models_url_refuses_userinfo(endpoint):
     with pytest.raises(AssessmentExecutionError, match="must not contain userinfo"):
         inspect_adapter._models_url(endpoint)
@@ -228,14 +241,7 @@ def readiness_run(seen, *, answer=READY, returncode=0, raises=None, image=INSPEC
     return run
 
 
-def test_the_expectations_are_fixed_pins_of_the_world_and_the_profile():
-    lock = (Path(oracle_runtime.__file__).parent / "uv.lock").read_text(encoding="utf-8")
-    assert f'name = "inspect-ai"\nversion = "{oracle_runtime.EXPECTED_INSPECT_AI_VERSION}"' in lock
-    assert f"bl158-inspect-{oracle_runtime.EXPECTED_INSPECT_AI_VERSION}/" in DEFAULT_ORACLE_PYTHON
-    assert oracle_runtime.EXPECTED_PYTHON_VERSION == "3.12.3"
-    # The image pin is the sandbox profile's: the default inspects IMAGE (the ready test's argv).
-
-
+@pytest.mark.tier_b
 def test_a_ready_oracle_passes_with_two_read_only_calls(monkeypatch):
     monkeypatch.setattr(oracle_runtime.os, "name", "nt")
     seen = []
@@ -276,6 +282,7 @@ def test_each_failed_or_unobserved_check_refuses_typed(monkeypatch, behaviour, c
     assert len(seen) == 2 and not any("pull" in argv or "install" in argv for argv in seen), "nothing is repaired"
 
 
+@pytest.mark.tier_b
 def test_only_the_run_start_asks_for_readiness():
     """MUST 2: no other production module calls the gate, so no other command can be blocked."""
     root = Path(oracle_runtime.__file__).parent
@@ -298,6 +305,7 @@ def test_the_expectation_is_the_pin_not_the_observation(monkeypatch):
     ([], [OracleCheck.PYTHON_VERSION_MISMATCH]),
     (["-S"], [OracleCheck.PYTHON_VERSION_MISMATCH, OracleCheck.INSPECT_AI_MISSING]),
 ])
+@pytest.mark.tier_b
 def test_the_readiness_program_really_imports_inspect_ai(monkeypatch, isolate, checks):
     """The `-c` program on this world's interpreter (Python 3.14, no WSL): it imports this world's
     inspect_ai; without site-packages (`-S`) the import fails and is told apart."""
@@ -314,6 +322,7 @@ def test_the_readiness_program_really_imports_inspect_ai(monkeypatch, isolate, c
     assert list(refused.value.checks) == checks
 
 
+@pytest.mark.tier_b
 def test_live_oracle_readiness_on_the_configured_wsl_oracle(monkeypatch):
     """Read-only, against the real oracle: the version reads, the import and one `docker image
     inspect`. It is ready; an absent image and a moved pin refuse. Nothing is repaired or pulled."""

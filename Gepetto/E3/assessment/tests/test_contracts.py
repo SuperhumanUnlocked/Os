@@ -1,3 +1,8 @@
+"""The Assessment contracts: Subject, Task and Result identity and their closed shapes.
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the
+gates declare it (then they run at integration only).
+"""
 from __future__ import annotations
 
 import json
@@ -103,6 +108,7 @@ def test_every_subject_field_participates_in_identity(field, replacement):
 
 
 @pytest.mark.parametrize("field", ["quantization", "tool_parser", "reasoning_parser"])
+@pytest.mark.tier_b
 def test_explicit_absence_is_valid_and_identity_relevant(field):
     configured = subject()
     absent = subject(**{field: None})
@@ -113,17 +119,18 @@ def test_explicit_absence_is_valid_and_identity_relevant(field):
     assert restored.subject_identity == absent.subject_identity
 
 
-@pytest.mark.parametrize("field", ["tool_parser", "reasoning_parser"])
-def test_empty_parser_mapping_is_not_an_absence_encoding(field):
-    with pytest.raises(ContractError, match="null or a non-empty JSON object"):
-        subject(**{field: {}})
+@pytest.mark.parametrize(("field", "empty", "match"), [
+    pytest.param("tool_parser", {}, "null or a non-empty JSON object", id="tool_parser"),
+    pytest.param("reasoning_parser", {}, "null or a non-empty JSON object", id="reasoning_parser"),
+    pytest.param("quantization", "", "non-empty", id="empty_quantization_is_not_an_absence_encoding"),
+])
+@pytest.mark.tier_b
+def test_empty_parser_mapping_is_not_an_absence_encoding(field, empty, match):
+    with pytest.raises(ContractError, match=match):
+        subject(**{field: empty})
 
 
-def test_empty_quantization_is_not_an_absence_encoding():
-    with pytest.raises(ContractError, match="non-empty"):
-        subject(quantization="")
-
-
+@pytest.mark.tier_b
 def test_run_ephemera_does_not_change_subject_identity():
     assessed = subject()
     first = result(subject_value=assessed, run_id="run-a", started_at="2026-01-01T00:00:00Z")
@@ -136,6 +143,7 @@ def test_task_version_participates_in_task_identity():
     assert task(task_version="1.0.0").task_identity != task(task_version="1.0.1").task_identity
 
 
+@pytest.mark.tier_b
 def test_result_binds_one_subject_and_one_task_exactly():
     assessed = subject()
     assessed_task = task()
@@ -147,6 +155,7 @@ def test_result_binds_one_subject_and_one_task_exactly():
 
 
 @pytest.mark.parametrize("duplicate", ["task_id", "task_version"])
+@pytest.mark.tier_b
 def test_result_rejects_reintroduced_duplicate_task_truth(duplicate):
     payload = result().to_dict()
     payload[duplicate] = "contradictory"
@@ -162,6 +171,7 @@ def test_result_rejects_reintroduced_duplicate_task_truth(duplicate):
         (AssessmentResult.from_dict, lambda: result().to_dict()),
     ],
 )
+@pytest.mark.tier_b
 def test_unknown_and_missing_contract_fields_reject(factory, payload):
     unknown = payload()
     unknown["future_field"] = True
@@ -182,6 +192,7 @@ def test_unknown_and_missing_contract_fields_reject(factory, payload):
         ({1: "not-a-string-key"}, lambda value: result(observation=value)),
     ],
 )
+@pytest.mark.tier_b
 def test_malformed_or_non_json_payloads_reject(value, factory):
     with pytest.raises(ContractError):
         factory(value)
@@ -195,6 +206,7 @@ def test_malformed_or_non_json_payloads_reject(value, factory):
         (result(), AssessmentResult.from_dict),
     ],
 )
+@pytest.mark.tier_b
 def test_serialize_deserialize_serialize_is_stable(value, loader):
     encoded = serialize(value)
     restored = loader(json.loads(encoded))
@@ -202,6 +214,7 @@ def test_serialize_deserialize_serialize_is_stable(value, loader):
     assert restored == value
 
 
+@pytest.mark.tier_b
 def test_model_only_and_incomplete_subjects_reject():
     with pytest.raises(ContractError, match="missing"):
         AssessmentSubject.create(model_artifact="vendor/model")
@@ -221,6 +234,7 @@ def test_schema_and_identity_tampering_reject():
         AssessmentTask.from_dict(wrong_identity)
 
 
+@pytest.mark.tier_b
 def test_result_factory_rejects_untyped_subject_or_task():
     with pytest.raises(ContractError, match="AssessmentSubject"):
         AssessmentResult.create(

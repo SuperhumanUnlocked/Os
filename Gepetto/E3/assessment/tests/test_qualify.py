@@ -2,6 +2,8 @@
 
 The real `run_method_v2` runs with the fake engine of `test_method_v2_runner`.
 The Subject server probe is offline, and every store is a `tmp_path` database.
+Tests marked `tier_b` protect shape/format only; the marker is inert until the
+gates declare it (then they run at integration only).
 """
 import json
 import sqlite3
@@ -90,44 +92,92 @@ def test_qualify_passes_the_device_agent_and_reads_the_key_only_from_the_environ
     assert written and all(SECRET.encode() not in data for data in written)
 
 
-@pytest.mark.parametrize("damage", [
-    lambda path: path.write_text("{", encoding="utf-8"),
-    lambda path: path.write_text(json.dumps({"subject": {}}), encoding="utf-8"),
-    lambda path: path.write_text(json.dumps(json.loads(path.read_text()) | {"api_key": SECRET}),
-                                 encoding="utf-8"),
-    lambda path: path.write_text(json.dumps(json.loads(path.read_text()) | {"frozen_confirmation": False}),
-                                 encoding="utf-8"),
-])
-def test_an_invalid_subject_file_is_usage_and_runs_nothing(tmp_path, store, calls, damage):
+def _usage(damage=None, extra=(), env=(), no_judge=True, replace=None, err=()):
+    """One refused `qualify`: a damaged subject file, extra arguments, environment, an
+    argument value replaced in place, and the texts the refusal must name."""
+    return dict(damage=damage, extra=extra, env=env, no_judge=no_judge, replace=replace, err=err)
+
+
+_BOTH_URLS = ("--workload", "vllm-qwen", "--agent-url", "http://spark:8080")
+
+# Every refusal is usage and comes before anything runs, writes a scope or touches the store.
+_USAGE_REFUSALS = {
+    "an_invalid_subject_file_is_usage_and_runs_nothing": [_usage(damage=damage) for damage in (
+        lambda path: path.write_text("{", encoding="utf-8"),
+        lambda path: path.write_text(json.dumps({"subject": {}}), encoding="utf-8"),
+        lambda path: path.write_text(json.dumps(json.loads(path.read_text()) | {"api_key": SECRET}),
+                                     encoding="utf-8"),
+        lambda path: path.write_text(json.dumps(json.loads(path.read_text()) | {"frozen_confirmation": False}),
+                                     encoding="utf-8"),
+    )],
+    "incomplete_operator_arguments_are_usage": [_usage(extra=extra) for extra in (
+        ("--agent-url", "http://spark:8080"),
+        ("--workload", "vllm-qwen"),
+        ("--api-key-env", "GEPETTO_TEST_UNSET_KEY"),
+    )],
+    "a_url_with_userinfo_is_usage_and_persists_nothing": [
+        _usage(extra=_BOTH_URLS, no_judge=False, replace=replace, err=("must not contain userinfo",))
+        for replace in (("--endpoint", "http://user:secret@spark:8000/v1"),
+                        ("--agent-url", "http://token@spark:8080"))],
+    "an_invalid_oracle_configuration_is_usage_and_runs_nothing": [
+        _usage(env=((variable, value),), err=(variable,)) for variable, value in (
+            ("GEPETTO_ASSESSMENT_ORACLE_PYTHON", "relative/bin/python"),
+            ("GEPETTO_ASSESSMENT_ORACLE_PYTHON", "C:\\venv\\python.exe"),
+            ("GEPETTO_ASSESSMENT_ORACLE_DISTRO", "Ubuntu 24.04; rm"),
+        )],
+    # A judged run needs its Judge or an explicit --no-judge.
+    "a_judged_run_without_a_judge_is_refused_before_anything_runs": [
+        _usage(extra=extra, no_judge=False, err=(cli.JUDGE_REQUIRED, "reasoning"))
+        for extra in ((), ("--runner-mode", "CALIBRATION"),
+                      ("--runner-mode", "CALIBRATION", "--stages", "reasoning"))],
+}
+
+
+@pytest.mark.parametrize("row", [pytest.param(row, id=f"{name}-{index}")
+                                 for name, rows in _USAGE_REFUSALS.items() for index, row in enumerate(rows)])
+def test_an_invalid_subject_file_is_usage_and_runs_nothing(tmp_path, store, calls, monkeypatch, capsys, row):
+    for variable, value in row["env"]:
+        monkeypatch.setenv(variable, value)
     path = subject_file(tmp_path)
-    damage(path)
-    assert qualify(tmp_path, store, subject_path=path) == cli.EXIT_USAGE
+    if row["damage"] is not None:
+        row["damage"](path)
+    args = ["--db", str(store), "qualify", "--subject", str(path), "--endpoint", "http://spark:8000/v1",
+            "--scope", str(tmp_path / "scope"), "--intent", "NEW", *row["extra"],
+            *(["--no-judge"] if row["no_judge"] else [])]
+    if row["replace"] is not None:
+        option, value = row["replace"]
+        args[args.index(option) + 1] = value
+    assert cli.main(args) == cli.EXIT_USAGE
+    error = capsys.readouterr().err
+    assert all(text in error for text in row["err"]), error
     assert calls == [] and not (tmp_path / "scope").exists()
+    with sqlite3.connect(store) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM qualification_runs").fetchone()[0] == 0
 
 
-@pytest.mark.parametrize("extra", [
-    ("--agent-url", "http://spark:8080"),
-    ("--workload", "vllm-qwen"),
-    ("--api-key-env", "GEPETTO_TEST_UNSET_KEY"),
-])
-def test_incomplete_operator_arguments_are_usage(tmp_path, store, calls, extra):
-    assert qualify(tmp_path, store, *extra) == cli.EXIT_USAGE
-    assert calls == []
-
-
+@pytest.mark.tier_b
 def test_an_unusable_store_is_refused_before_the_run(tmp_path, calls):
     assert qualify(tmp_path, tmp_path / "unmigrated.db") == cli.EXIT_REFUSED
     assert calls == [] and not (tmp_path / "unmigrated.db").exists()
 
 
+def _run_count(store):
+    with sqlite3.connect(store) as conn:
+        return conn.execute("SELECT COUNT(*) FROM qualification_runs").fetchone()[0]
+
+
+@pytest.mark.tier_b
 def test_a_run_that_does_not_terminate_publishes_nothing(tmp_path, store, calls, capsys):
     assert qualify(tmp_path, store) == cli.EXIT_OK
     capsys.readouterr()
+    assert _run_count(store) == 1
     assert qualify(tmp_path, store) == cli.EXIT_RUN_FAILED  # the scope already holds a run
     assert "run failed" in capsys.readouterr().err
     assert len(calls) == 2
+    assert _run_count(store) == 1
 
 
+@pytest.mark.tier_b
 def test_a_publish_refusal_keeps_the_scope_for_a_retry(tmp_path, store, calls, monkeypatch, capsys):
     def refuse(**kwargs):
         raise publish.PublishError(publish.PublishFailure.STORE_REFUSED, "locked")
@@ -142,6 +192,7 @@ def test_a_publish_refusal_keeps_the_scope_for_a_retry(tmp_path, store, calls, m
 
 # --- BL-158 AP-1 (WO-1-C1a): --intent and --runner-mode ------------------------------
 
+@pytest.mark.tier_b
 def test_the_intent_is_required_and_new_is_recorded(tmp_path, store, calls, capsys):
     args = ["--db", str(store), "qualify", "--subject", str(subject_file(tmp_path)),
             "--endpoint", "http://spark:8000/v1", "--scope", str(tmp_path / "scope")]
@@ -158,20 +209,19 @@ def test_the_intent_is_required_and_new_is_recorded(tmp_path, store, calls, caps
 
 
 @pytest.mark.parametrize("mode", [[], ["--runner-mode", "CALIBRATION"]])
+@pytest.mark.tier_b
 def test_update_runs_since_method_revision_2_1(tmp_path, store, calls, capsys, mode):
-    """WO-5-C1: UPDATE runs; WO-5-C2: a NORMAL UPDATE compares against --baseline (test_benchmark)."""
+    """An UPDATE runs; a NORMAL UPDATE needs a baseline to compare against (test_benchmark)."""
     if not mode:
         assert qualify(tmp_path, store, intent="UPDATE") == cli.EXIT_USAGE
         assert "UPDATE_NEEDS_BASELINE" in capsys.readouterr().err and calls == []
+        assert _run_count(store) == 0
         return
     assert qualify(tmp_path, store, *mode, intent="UPDATE") == cli.EXIT_OK
-    captured = capsys.readouterr()
-    out = json.loads(captured.out)
+    out = json.loads(capsys.readouterr().out)
     assert (out["assessment_intent"], out["role_qualification"]) == ("UPDATE", "INCOMPLETE")
     assert calls[0]["assessment_intent"] == "UPDATE"
-    if not mode:
-        # the projection is announced before stage 1, beside the ceiling, marked ESTIMATE
-        assert "ESTIMATE: projected expected wall" in captured.err and "update-pack-v1" in captured.err
+    assert db.read_run(store, out["run_identity"])["assessment_intent"] == "UPDATE"
     with sqlite3.connect(store) as conn:
         assert conn.execute("SELECT COUNT(*) FROM qualification_runs").fetchone()[0] == 1
 
@@ -200,35 +250,7 @@ def test_a_calibration_run_is_published_and_never_rulable(tmp_path, store, calls
 
 # --- WO-1-D2: userinfo and the oracle configuration are usage, before anything runs ---
 
-@pytest.mark.parametrize("option,value", [
-    ("--endpoint", "http://user:secret@spark:8000/v1"),
-    ("--agent-url", "http://token@spark:8080"),
-])
-def test_a_url_with_userinfo_is_usage_and_persists_nothing(tmp_path, store, calls, capsys, option, value):
-    args = ["--db", str(store), "qualify", "--subject", str(subject_file(tmp_path)),
-            "--endpoint", "http://spark:8000/v1", "--scope", str(tmp_path / "scope"), "--intent", "NEW",
-            "--workload", "vllm-qwen", "--agent-url", "http://spark:8080"]
-    args[args.index(option) + 1] = value
-    assert cli.main(args) == cli.EXIT_USAGE
-    assert "must not contain userinfo" in capsys.readouterr().err
-    assert calls == [] and not (tmp_path / "scope").exists()
-    with sqlite3.connect(store) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM qualification_runs").fetchone()[0] == 0
-
-
-@pytest.mark.parametrize("variable,value", [
-    ("GEPETTO_ASSESSMENT_ORACLE_PYTHON", "relative/bin/python"),
-    ("GEPETTO_ASSESSMENT_ORACLE_PYTHON", "C:\\venv\\python.exe"),
-    ("GEPETTO_ASSESSMENT_ORACLE_DISTRO", "Ubuntu 24.04; rm"),
-])
-def test_an_invalid_oracle_configuration_is_usage_and_runs_nothing(tmp_path, store, calls, monkeypatch, capsys,
-                                                                   variable, value):
-    monkeypatch.setenv(variable, value)
-    assert qualify(tmp_path, store) == cli.EXIT_USAGE
-    assert variable in capsys.readouterr().err
-    assert calls == [] and not (tmp_path / "scope").exists()
-
-
+@pytest.mark.tier_b
 def test_qualify_resolves_the_oracle_once_and_passes_it_to_the_run(tmp_path, store, calls, monkeypatch):
     monkeypatch.setenv("GEPETTO_ASSESSMENT_ORACLE_PYTHON", "/opt/oracle/bin/python")
     monkeypatch.setenv("GEPETTO_ASSESSMENT_ORACLE_DISTRO", "Debian")
@@ -238,27 +260,27 @@ def test_qualify_resolves_the_oracle_once_and_passes_it_to_the_run(tmp_path, sto
 
 # --- BL-158 WO-2-C (L158-05): a judged run needs its Judge, or an explicit --no-judge -------
 
-@pytest.mark.parametrize("extra", [(), ("--runner-mode", "CALIBRATION"),
-                                   ("--runner-mode", "CALIBRATION", "--stages", "reasoning")])
-def test_a_judged_run_without_a_judge_is_refused_before_anything_runs(tmp_path, store, calls, capsys, extra):
-    assert qualify(tmp_path, store, *extra, no_judge=False) == cli.EXIT_USAGE
-    error = capsys.readouterr().err
-    assert cli.JUDGE_REQUIRED in error and "reasoning" in error
-    assert calls == [] and not (tmp_path / "scope").exists()
-
-
-@pytest.mark.parametrize("extra", [(), ("--runner-mode", "CALIBRATION", "--stages", "coding")])
-def test_no_judge_runs_and_publishes_the_judged_stages_unjudged(tmp_path, store, calls, capsys, extra):
+@pytest.mark.parametrize(("extra", "stages"), [((), None),
+                                               (("--runner-mode", "CALIBRATION", "--stages", "coding"), ("coding",))])
+@pytest.mark.tier_b
+def test_no_judge_runs_and_publishes_the_judged_stages_unjudged(tmp_path, store, calls, capsys, extra, stages):
     assert qualify(tmp_path, store, *extra, "--no-judge", no_judge=False) == cli.EXIT_OK
-    assert len(calls) == 1 and json.loads(capsys.readouterr().out)["outcome"] == "recorded"
+    out = json.loads(capsys.readouterr().out)
+    assert len(calls) == 1 and out["outcome"] == "recorded"
+    judged = set(cli._judged_stages(stages))
+    rows = [item for item in db.read_run(store, out["run_identity"])["observations"] if item["instrument"] in judged]
+    assert judged and {item["instrument"] for item in rows} == judged
+    assert all(item["judge"] is None for item in rows), "a --no-judge run records no judgement"
 
 
+@pytest.mark.tier_b
 def test_a_block_without_judged_stages_needs_neither(tmp_path, store, calls):
     assert qualify(tmp_path, store, "--runner-mode", "CALIBRATION", "--stages", "governance-v2,required-context",
                    no_judge=False) == cli.EXIT_OK
     assert len(calls) == 1
 
 
+@pytest.mark.tier_b
 def test_a_pretest_only_block_needs_no_judge_and_is_recorded(tmp_path, store, calls, capsys):
     # BL-158 WO-3-B: the pretest phase's run on the frozen start set, as the operator types it.
     assert qualify(tmp_path, store, "--runner-mode", "CALIBRATION", "--stages", "pretest",
@@ -269,12 +291,14 @@ def test_a_pretest_only_block_needs_no_judge_and_is_recorded(tmp_path, store, ca
         "recorded", ["pretest"], "INCOMPLETE")
 
 
+@pytest.mark.tier_b
 def test_no_judge_and_a_judge_exclude_each_other(tmp_path, store, calls, capsys):
     assert qualify(tmp_path, store, "--no-judge", "--judge", "agent-cli:claude-code",
                    "--judge-model", "claude-opus-5-5") == cli.EXIT_USAGE
     assert "--no-judge" in capsys.readouterr().err and calls == []
 
 
+@pytest.mark.tier_b
 def test_the_judged_stages_are_the_rubric_bearing_ones():
     assert cli._judged_stages(None) == ["reasoning", "coding", "repository-maintenance"]
     assert cli._judged_stages(("pretest", "governance-v2", "required-context")) == []
@@ -283,6 +307,7 @@ def test_the_judged_stages_are_the_rubric_bearing_ones():
 
 # --- BL-158 WO-X-4: migrate on first use, the disposition at the end of qualify ---------------------
 
+@pytest.mark.tier_b
 def test_a_store_behind_the_code_is_migrated_on_first_use(tmp_path, monkeypatch, capsys):
     from Gepetto.E3.assessment.tests.test_assessment_db import _migrations_up_to
 
@@ -300,6 +325,7 @@ def test_a_store_behind_the_code_is_migrated_on_first_use(tmp_path, monkeypatch,
     assert capsys.readouterr().err == ""
 
 
+@pytest.mark.tier_b
 def test_status_never_migrates(tmp_path, monkeypatch):
     from Gepetto.E3.assessment.tests.test_assessment_db import _migrations_up_to
 
@@ -316,6 +342,7 @@ def _disposition(store):
             for run, row in db.read_dispositions(store).items()}
 
 
+@pytest.mark.tier_b
 def test_qualify_sets_a_stated_disposition_through_the_store_function(tmp_path, store, calls, monkeypatch, capsys):
     monkeypatch.setenv("USERNAME", "mirko")
     assert qualify(tmp_path, store, "--disposition", "ADOPT", "--disposition-rationale", "WO-X-4") == cli.EXIT_OK
@@ -326,12 +353,14 @@ def test_qualify_sets_a_stated_disposition_through_the_store_function(tmp_path, 
                                                             "outcome": "recorded"}
 
 
+@pytest.mark.tier_b
 def test_a_scripted_disposition_without_rationale_is_usage_before_the_run(tmp_path, store, calls):
     assert qualify(tmp_path, store, "--disposition", "DEFER") == cli.EXIT_USAGE
     assert calls == [] and not (tmp_path / "scope").exists()
     assert qualify(tmp_path, store, "--disposition", "later", "--disposition-rationale", "x") == cli.EXIT_USAGE
 
 
+@pytest.mark.tier_b
 def test_a_tty_is_asked_once_and_later_leaves_the_run_open(tmp_path, store, calls, monkeypatch, capsys):
     answers = iter(["later"])
     monkeypatch.setattr(cli, "_interactive", lambda: True)
@@ -340,6 +369,7 @@ def test_a_tty_is_asked_once_and_later_leaves_the_run_open(tmp_path, store, call
     assert _disposition(store) == {} and '"disposition": "OPEN"' in capsys.readouterr().err
 
 
+@pytest.mark.tier_b
 def test_a_tty_answer_sets_the_disposition_and_asks_the_rationale(tmp_path, store, calls, monkeypatch, capsys):
     prompts, answers = [], iter(["defer", "wait for EPOPTIS"])
     monkeypatch.setenv("USERNAME", "op")
@@ -351,6 +381,7 @@ def test_a_tty_answer_sets_the_disposition_and_asks_the_rationale(tmp_path, stor
     assert prompts == ["disposition? [ADOPT/DELETE/DEFER/later] ", "rationale (one line): "]
 
 
+@pytest.mark.tier_b
 def test_no_prompt_never_asks(tmp_path, store, calls, monkeypatch):
     monkeypatch.setattr(cli, "_interactive", lambda: True)
     monkeypatch.setattr("builtins.input", lambda prompt: pytest.fail("asked"))
@@ -358,6 +389,7 @@ def test_no_prompt_never_asks(tmp_path, store, calls, monkeypatch):
     assert _disposition(store) == {}
 
 
+@pytest.mark.tier_b
 def test_a_refused_disposition_warns_and_keeps_the_exit_code(tmp_path, store, calls, monkeypatch, capsys):
     answers = iter(["ADOPT", ""])                          # an empty rationale is refused by the store
     monkeypatch.setattr(cli, "_interactive", lambda: True)
@@ -376,6 +408,7 @@ def _oracle_unreachable(monkeypatch):
     monkeypatch.setattr(runner, "check_oracle_readiness", refuse)
 
 
+@pytest.mark.tier_b
 def test_qualify_with_an_unready_oracle_fails_before_any_artifact(tmp_path, store, calls, monkeypatch, capsys):
     _oracle_unreachable(monkeypatch)
     assert qualify(tmp_path, store) == cli.EXIT_RUN_FAILED
@@ -385,6 +418,7 @@ def test_qualify_with_an_unready_oracle_fails_before_any_artifact(tmp_path, stor
         assert conn.execute("SELECT COUNT(*) FROM qualification_runs").fetchone()[0] == 0
 
 
+@pytest.mark.tier_b
 def test_an_unready_oracle_never_blocks_the_other_commands(tmp_path, store, calls, monkeypatch, capsys):
     assert qualify(tmp_path, store) == cli.EXIT_OK
     capsys.readouterr()

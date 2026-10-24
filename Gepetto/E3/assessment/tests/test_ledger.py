@@ -3,6 +3,7 @@
 Runs are real `run_method_v2` output with the fake engine of `test_method_v2_runner`;
 PRETEST rows come from the real engine on the offline fake runtime of
 `test_method_v2_private`. Every store is a `tmp_path` database.
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
 """
 import json
 import sqlite3
@@ -35,7 +36,9 @@ from Gepetto.E3.assessment.tests.test_method_v2_runner import (  # noqa: F401
 )
 from Gepetto.E3.assessment.tests.test_metrics import subject
 
-FIRST = "2026-10-08T12:00:00+00:00"
+pytestmark = pytest.mark.tier_b
+
+FIRST ="2026-10-08T12:00:00+00:00"
 
 
 @pytest.fixture

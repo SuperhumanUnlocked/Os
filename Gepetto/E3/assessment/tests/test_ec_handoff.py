@@ -3,6 +3,7 @@
 Every Registry here is a temp database prepared by EC's own migrations, and every
 write goes through EC's operator CLI. `--registry` has no default, so no test can
 reach the productive Registry by leaving it out.
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
 """
 import json
 import os
@@ -126,6 +127,7 @@ def test_k3_a_structured_launch_fact_is_handed_off(store, snapshot, registry, go
 
 # --- UNCHANGED / UPDATE -----------------------------------------------------------------
 
+@pytest.mark.tier_b
 def test_the_same_ruling_and_placement_again_is_unchanged(store, snapshot, registry, governance):
     ruling = ruled(store, snapshot)
     created = ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, apply=True, now=NOW)
@@ -208,6 +210,7 @@ def test_an_omitted_placement_column_keeps_the_rows_value(store, snapshot, regis
     assert ec_row(registry).endpoint == "http://spark:8199"
 
 
+@pytest.mark.tier_b
 def test_a_container_name_collision_is_refused_by_ec(store, snapshot, registry, governance):
     ec_handoff.handoff(store, ruled(store, snapshot), PLACEMENT, registry=registry, governance=governance, apply=True, now=NOW)
     second = ruled(store, snapshot, run_identity="method-v2-0002", runtime_profile_id="vllm-qwen38-k3",
@@ -217,6 +220,7 @@ def test_a_container_name_collision_is_refused_by_ec(store, snapshot, registry, 
     assert caught.value.kind is HandoffFailure.EC_REFUSED and "CONTAINER_NAME_COLLISION" in str(caught.value)
 
 
+@pytest.mark.tier_b
 def test_a_changed_placement_is_an_update_too(store, snapshot, registry, governance):
     ruling = ruled(store, snapshot)
     ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, apply=True, now=NOW)
@@ -226,6 +230,7 @@ def test_a_changed_placement_is_an_update_too(store, snapshot, registry, governa
 
 # --- refusals: nothing written, nothing recorded -----------------------------------------
 
+@pytest.mark.tier_b
 def test_an_unknown_ruling_is_refused(store, registry, governance):
     with pytest.raises(HandoffError) as caught:
         ec_handoff.handoff(store, "sha256:" + "0" * 64, PLACEMENT, registry=registry, governance=governance, apply=True)
@@ -306,6 +311,7 @@ def test_a_missing_registry_is_refused(store, snapshot, tmp_path, governance):
     assert not (tmp_path / "absent.db").exists()
 
 
+@pytest.mark.tier_b
 def test_a_handoff_row_needs_a_recorded_ruling(store):
     with pytest.raises(db.AssessmentStoreError, match="recorded ruling"):
         db.record_handoff(store, ruling_identity="sha256:" + "1" * 64, runtime_profile_id="p",
@@ -314,6 +320,7 @@ def test_a_handoff_row_needs_a_recorded_ruling(store):
 
 # --- the operator command --------------------------------------------------------------
 
+@pytest.mark.tier_b
 def test_the_cli_plans_applies_and_is_idempotent(store, snapshot, registry, governance, tmp_path, capsys):
     ruling = ruled(store, snapshot)
     placement = tmp_path / "placement.json"
@@ -365,6 +372,7 @@ def test_a_handoff_plan_never_migrates_a_store_behind_the_code(tmp_path, monkeyp
     assert db.status(path).state is db.StoreState.NEEDS_MIGRATION and rows(registry) == []
 
 
+@pytest.mark.tier_b
 def test_a_handoff_apply_still_migrates_on_first_use(tmp_path, monkeypatch, registry, governance, capsys):
     # The same store and command the plan refuses: --apply keeps migrating first, then
     # reaches the handler (here: an unknown ruling, so nothing reaches EC).
@@ -422,6 +430,7 @@ def test_a_placement_container_replaces_the_rows_on_update(store, snapshot, regi
     assert json.loads(ec_row(registry).cli_flags)["container"] == moved
 
 
+@pytest.mark.tier_b
 def test_a_create_carries_its_container_section(store, snapshot, registry, governance):
     """MUST 2: the generated start script needs the HF-cache mount; only placement can state it."""
     applied = ec_handoff.handoff(store, ruled(store, snapshot), PLACEMENT | {"container": MOUNT},
@@ -430,6 +439,7 @@ def test_a_create_carries_its_container_section(store, snapshot, registry, gover
     assert json.loads(ec_row(registry).cli_flags)["container"] == MOUNT
 
 
+@pytest.mark.tier_b
 def test_a_create_with_only_a_client_is_placement_incomplete(store, snapshot, registry, governance):
     with pytest.raises(HandoffError) as caught:
         ec_handoff.handoff(store, ruled(store, snapshot), {"client_id": "internal_2"}, registry=registry,
@@ -472,6 +482,7 @@ def test_the_plan_opens_no_live_database(store, snapshot, registry, governance, 
     assert reads and all(Path(path).resolve() != store.resolve() for path in reads)
 
 
+@pytest.mark.tier_b
 def test_assessment_reaches_ec_only_through_its_cli():
     """The handoff module names EC's CLI and imports nothing from EC."""
     import ast
@@ -487,6 +498,7 @@ def test_assessment_reaches_ec_only_through_its_cli():
 
 # --- F157-12: derived display name ---------------------------------------------------
 
+@pytest.mark.tier_b
 def test_create_and_update_always_write_the_derived_display_name(store, snapshot, registry, governance):
     """PL 2026-10-06: always derived; an UPDATE re-derives and overwrites."""
     ec_handoff.handoff(store, ruled(store, snapshot), PLACEMENT | {"display_name_suffix": "K0"},
@@ -535,6 +547,7 @@ def test_a_conflicting_recorded_handoff_refuses_before_ec_writes(store, snapshot
     assert registry.read_bytes() == before and rows(registry) == [] and handoffs(store) == recorded
 
 
+@pytest.mark.tier_b
 def test_a_colliding_derived_name_is_refused_before_any_write(store, snapshot, registry, governance):
     ec_handoff.handoff(store, ruled(store, snapshot), PLACEMENT, registry=registry, governance=governance,
                        apply=True, now=NOW)
@@ -551,6 +564,7 @@ def test_a_colliding_derived_name_is_refused_before_any_write(store, snapshot, r
     assert ec_row(registry, "vllm-qwen38-k3").model_display_name == "Qwen3.8-35B-NVFP4 K3 (Qwen)"
 
 
+@pytest.mark.tier_b
 def test_equal_names_are_accepted_across_runtime_families(store, snapshot, registry, governance):
     """R3 (PL 2026-10-06): the collision is judged within one runtime family. The
     UI groups by runtime and shows the release, so a tensorrt row of the same
@@ -582,6 +596,7 @@ WORKSPACE_NOTE = {"kind": "DEPLOYMENT_CONTRACT_MISMATCH", "contract": "workspace
 
 
 @pytest.mark.parametrize("role_class", ["APPROVAL_GATED_WORKER", "AUTONOMOUS_WORKER"])
+@pytest.mark.tier_b
 def test_a_worker_handoff_warns_of_the_workspace_contract_and_proceeds(store, snapshot, registry, governance,
                                                                        tmp_path, capsys, role_class):
     ruling = ruled_as(store, snapshot, role_class)
@@ -600,6 +615,7 @@ def test_a_worker_handoff_warns_of_the_workspace_contract_and_proceeds(store, sn
     assert rows(registry) == [("vllm-qwen38-k0", "assessment")] and len(handoffs(store)) == 1
 
 
+@pytest.mark.tier_b
 def test_a_chat_handoff_carries_no_note(store, snapshot, registry, governance, tmp_path, capsys):
     ruling = ruled_as(store, snapshot, "CHAT")
     assert ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance).integration_notes == ()
@@ -611,6 +627,7 @@ def test_a_chat_handoff_carries_no_note(store, snapshot, registry, governance, t
     assert err == "" and json.loads(out)["integration_notes"] == []
 
 
+@pytest.mark.tier_b
 def test_the_release_constant_alone_removes_the_note(store, snapshot, registry, governance, monkeypatch):
     ruling = ruled_as(store, snapshot, "APPROVAL_GATED_WORKER")
     monkeypatch.setattr(db, "BL169_WORKSPACE_PATH_CONTRACT_RELEASED", True)
@@ -701,6 +718,7 @@ def test_a_benchmark_backed_by_an_overridden_run_is_refused(store, snapshot, reg
     assert caught.value.kind is HandoffFailure.CALIBRATION_OVERRIDE
 
 
+@pytest.mark.tier_b
 def test_the_cli_rules_on_a_benchmark_or_a_run_never_both(store, snapshot, capsys):
     benchmark = benchmarked(store, snapshot)
     assert cli.main(["rule", "--benchmark", benchmark, "--by", "PL", "--rationale", "DP58", "--db", str(store)]) == \
@@ -712,6 +730,7 @@ def test_the_cli_rules_on_a_benchmark_or_a_run_never_both(store, snapshot, capsy
                   "--db", str(store)])
 
 
+@pytest.mark.tier_b
 def test_an_update_writes_the_sampling_note_only_when_stated():
     existing = {"notes": "operator note", "cli_flags": None}
     assert "notes" not in ec_handoff.update_payload({"runtime_profile_id": "p"}, existing)
@@ -814,6 +833,7 @@ def test_a_quiescent_database_is_copied_without_creating_a_sidecar(registry, tmp
         assert tables == conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").fetchall()
 
 
+@pytest.mark.tier_b
 def test_a_database_with_one_sidecar_of_two_is_refused(registry, tmp_path):
     registry.with_name(registry.name + "-wal").write_bytes(b"")
     with pytest.raises(HandoffError) as refused:
@@ -821,6 +841,7 @@ def test_a_database_with_one_sidecar_of_two_is_refused(registry, tmp_path):
     assert refused.value.kind is HandoffFailure.COPY_FAILED
 
 
+@pytest.mark.tier_b
 def test_a_database_that_changes_while_it_is_copied_is_refused(registry, tmp_path, monkeypatch):
     real = os.stat
     calls = []
@@ -866,6 +887,7 @@ def test_a_productive_plan_writes_nothing_and_its_apply_runs_bound_children(stor
     assert roots and set(roots) == {LANE_ROOT}
 
 
+@pytest.mark.tier_b
 def test_a_development_handoff_keeps_its_byte_copies_and_unbound_children(store, snapshot, registry, governance,
                                                                           monkeypatch):
     roots = []

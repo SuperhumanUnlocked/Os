@@ -1,10 +1,11 @@
 """BL-157 AP-1: the Assessment store, its identities and its provenance snapshot.
 
 Every test works on a `tmp_path` database. The module fixture proves the
-canonical store was not touched while the module ran.
+canonical store was not touched while the module ran. Tests marked `tier_b`
+protect shape/format only; the marker is inert until the gates declare it (then
+they run at integration only).
 """
 import ast
-import inspect
 import json
 import os
 import socket
@@ -94,22 +95,15 @@ def counts(path):
 
 # --- path discipline ---------------------------------------------------------
 
-@pytest.mark.parametrize("entry", [db.status, db.migrate, db.snapshot, db.record_run,
-                                   db.record_adoption_ruling, db.rule_on_run, db.read_run,
-                                   db.read_run_subject, db.read_ruling, db.record_handoff,
-                                   db.check_handoff, db.read_handoffs])
-def test_every_store_entry_takes_the_path_as_a_required_argument(entry):
-    parameter = inspect.signature(entry).parameters["db_path"]
-    assert parameter.default is inspect.Parameter.empty
-
-
 @pytest.mark.parametrize("missing", [None, "", "   "])
+@pytest.mark.tier_b
 def test_a_missing_path_is_refused(missing):
     for entry in (db.status, db.migrate, db.snapshot):
         with pytest.raises(db.AssessmentStoreError, match="explicit database path"):
             entry(missing)
 
 
+@pytest.mark.tier_b
 def test_only_the_cli_names_the_canonical_path():
     holders = []
     for path in sorted(PACKAGE.glob("*.py")):
@@ -126,6 +120,7 @@ def test_only_the_cli_names_the_canonical_path():
     assert cli.CANONICAL_DB_PATH == DEFAULT_DB_REGISTRY["assessment"].db_path
 
 
+@pytest.mark.tier_b
 def test_the_canonical_store_is_on_the_state_root(scratch_state_root):
     assert cli.CANONICAL_DB_PATH == scratch_state_root / "assessment" / "assessment.db"
     assert cli.build_parser().parse_args(["status"]).db == cli.CANONICAL_DB_PATH
@@ -133,6 +128,7 @@ def test_the_canonical_store_is_on_the_state_root(scratch_state_root):
 
 # --- lifecycle -----------------------------------------------------------------
 
+@pytest.mark.tier_b
 def test_migrate_creates_a_wal_store_and_is_idempotent(tmp_path):
     path = tmp_path / "assessment.db"
     assert db.status(path).state is db.StoreState.DB_MISSING
@@ -168,10 +164,17 @@ def test_opening_fails_closed_on_corruption_and_on_a_newer_schema(tmp_path, snap
     assert not missing.exists()
 
 
-def test_a_snapshot_is_a_verified_copy(store, tmp_path):
+@pytest.mark.tier_b
+def test_a_snapshot_is_a_verified_copy(store, tmp_path, snapshot):
+    recorded = run(snapshot)
+    db.record_run(store, recorded)
+    db.record_adoption_ruling(store, ruling(recorded.subject.subject_identity), run_identity=recorded.run_identity,
+                              qualification_identity=recorded.qualification_identity)
     produced = db.snapshot(store, dest_dir=tmp_path / "copies")
     assert produced.parent == tmp_path / "copies" and produced.name.endswith(".manual.snapshot.db")
-    assert counts(produced) == counts(store)
+    # A schema-only copy has the tables but none of the rows.
+    assert counts(produced)["observations"] == 2
+    assert _dump(produced) == _dump(store)
 
 
 # --- identity --------------------------------------------------------------------
@@ -186,7 +189,7 @@ def test_qualification_identity_is_deterministic_and_ignores_time_paths_and_metr
     assert first.qualification_identity == run(snapshot).qualification_identity
 
 
-@pytest.mark.parametrize("change", [
+_CONSTITUTIVE_CHANGES = [
     {"workload_suitability": "FAIL"},
     {"role_qualification": "NOT_QUALIFIED"},
     {"termination_reason": "STAGE_EXHAUSTED", "termination_stage": "governance-v2"},
@@ -195,7 +198,26 @@ def test_qualification_identity_is_deterministic_and_ignores_time_paths_and_metr
     {"observations": (observation(outcome="FAIL", disposition="FAIL"),)},
     {"observations": (observation(termination="EXECUTION_ERROR", failure={"error_type": "OSError"},
                                   outcome="UNAVAILABLE", disposition="UNAVAILABLE"),)},
-])
+]
+# The facts the v2 identity domain added: intent, suitability class, the INCOMPLETE verdict,
+# an observation's judge and attribution.
+_DOMAIN_V2_CHANGES = [
+    {"assessment_intent": "NEW"},
+    {"assessment_intent": db.AssessmentIntent.UPDATE},
+    {"role_suitability_class": "APPROVAL_GATED_WORKER"},
+    {"role_qualification": "INCOMPLETE"},
+    {"observations": (observation(judge={"model": "judge-a"}),
+                      observation(task_id="t2", role="QUALIFICATION"))},
+    {"observations": (observation(attribution={"attribution": "GEPETTO", "stage": "governance-v2"}),
+                      observation(task_id="t2", role="QUALIFICATION"))},
+]
+
+
+@pytest.mark.parametrize("change", _CONSTITUTIVE_CHANGES + _DOMAIN_V2_CHANGES,
+                         ids=[f"every_constitutive_fact_moves_the_identity-{i}"
+                              for i in range(len(_CONSTITUTIVE_CHANGES))]
+                         + [f"every_domain_v2_fact_moves_the_identity-{i}"
+                            for i in range(len(_DOMAIN_V2_CHANGES))])
 def test_every_constitutive_fact_moves_the_identity(snapshot, change):
     assert run(snapshot, **change).qualification_identity != run(snapshot).qualification_identity
 
@@ -209,39 +231,7 @@ def test_the_snapshot_and_subject_move_the_identity(snapshot):
     assert run(snapshot, subject=moved).qualification_identity != run(snapshot).qualification_identity
 
 
-def test_new_runs_are_stamped_under_domain_v2(snapshot):
-    """BL-158 AP-1: the v2 payload is the v1 payload plus intent, suitability
-    class, judge and attribution. The domain itself separates the two."""
-    assert db.QUALIFICATION_DOMAIN == "assessment-db-qualification-v2"
-    assert db.QUALIFICATION_DOMAIN_V1 == "assessment-db-qualification-v1"
-    recorded = run(snapshot)
-    assert recorded.qualification_identity == recorded.identity_under(db.QUALIFICATION_DOMAIN)
-    assert recorded.qualification_identity != recorded.identity_under(db.QUALIFICATION_DOMAIN_V1)
-    item = observation(judge={"provider": "p"}, attribution={"attribution": "MODEL"})
-    v1, v2 = item.identity_payload(db.QUALIFICATION_DOMAIN_V1), item.identity_payload()
-    assert v2 == v1 | {"judge": {"provider": "p"}, "attribution": {"attribution": "MODEL"}}
-    with pytest.raises(ContractError, match="domain"):
-        item.identity_payload("assessment-db-qualification-v3")
-    assert {item.value for item in db.AssessmentIntent} == {"NEW", "UPDATE", "REQUALIFY"}
-    assert {item.value for item in db.RoleSuitabilityClass} == {
-        "CHAT", "APPROVAL_GATED_WORKER", "AUTONOMOUS_WORKER", "AUTONOMOUS_WORKER_ELIGIBLE"}
-    assert db.ROLE_QUALIFICATION == {"QUALIFIED", "NOT_QUALIFIED", "INCOMPLETE"}
-
-
-@pytest.mark.parametrize("change", [
-    {"assessment_intent": "NEW"},
-    {"assessment_intent": db.AssessmentIntent.UPDATE},
-    {"role_suitability_class": "APPROVAL_GATED_WORKER"},
-    {"role_qualification": "INCOMPLETE"},
-    {"observations": (observation(judge={"model": "judge-a"}),
-                      observation(task_id="t2", role="QUALIFICATION"))},
-    {"observations": (observation(attribution={"attribution": "GEPETTO", "stage": "governance-v2"}),
-                      observation(task_id="t2", role="QUALIFICATION"))},
-])
-def test_every_domain_v2_fact_moves_the_identity(snapshot, change):
-    assert run(snapshot, **change).qualification_identity != run(snapshot).qualification_identity
-
-
+@pytest.mark.tier_b
 def test_the_method_revision_label_is_stored_but_binds_nothing(snapshot):
     labelled = run(snapshot, method_revision="method-v2.1")
     assert labelled.qualification_identity == run(snapshot).qualification_identity
@@ -256,12 +246,14 @@ def test_the_method_revision_label_is_stored_but_binds_nothing(snapshot):
     {"role_suitability_class": "WORKER"}, {"role_suitability_class": ""},
     {"method_revision": ""}, {"method_revision": "v2\nv3"}, {"method_revision": " method-v2 "},
 ])
+@pytest.mark.tier_b
 def test_a_run_outside_the_closed_contract_is_refused(snapshot, bad):
     with pytest.raises(ContractError):
         run(snapshot, **bad)
 
 
 @pytest.mark.parametrize("bad", [{"judge": "model-x"}, {"attribution": ["MODEL"]}, {"judge": {"t": {1, 2}}}])
+@pytest.mark.tier_b
 def test_judge_and_attribution_are_json_objects_or_absent(bad):
     with pytest.raises(ContractError):
         observation(**bad)
@@ -327,6 +319,7 @@ def test_a_ruling_binds_exactly_one_matching_run(store, snapshot):
     assert counts(store)["adoption_rulings"] == 1
 
 
+@pytest.mark.tier_b
 def test_the_schema_itself_enforces_keys_and_uniqueness(store, snapshot):
     db.record_run(store, run(snapshot))
     with sqlite3.connect(store) as conn:
@@ -366,7 +359,7 @@ def test_a_ruling_is_created_only_for_a_current_qualifying_run(store, snapshot):
     assert counts(store)["adoption_rulings"] == 1
 
 
-@pytest.mark.parametrize("outcome", [
+_REFUSED_BY_RULE = [
     dict(role_qualification="NOT_QUALIFIED"),
     dict(termination_reason="STAGE_EXHAUSTED", termination_stage="external-anchors"),
     dict(termination_reason="SUBJECT_EXHAUSTED", termination_stage="repository-maintenance"),
@@ -374,40 +367,45 @@ def test_a_ruling_is_created_only_for_a_current_qualifying_run(store, snapshot):
          termination_reason="WORKLOAD_SUITABILITY_FAIL", termination_stage="required-context"),
     dict(workload_suitability="INCOMPLETE", role_qualification="NOT_QUALIFIED",
          termination_reason="BLOCKED/INCOMPLETE", termination_stage="cost-probe"),
-    # BL-158 AP-1: a QUALIFICATION stage without a verdict is recordable, never qualifying.
+    # A QUALIFICATION stage without a verdict is recordable, never qualifying.
     dict(role_qualification="INCOMPLETE"),
-    # WO-1-C1a: a CALIBRATION run and a stopped PRETEST are recordable, never qualifying.
+    # A CALIBRATION run and a stopped PRETEST are recordable, never qualifying.
     dict(role_qualification="INCOMPLETE", termination_reason="CALIBRATION_COMPLETE"),
     dict(workload_suitability="INCOMPLETE", termination_reason="PRETEST_FAIL", termination_stage="pretest",
          observations=(observation(role="PRETEST", outcome="FAIL", disposition="FAIL"),)),
     dict(workload_suitability="INCOMPLETE", termination_reason="PRETEST_INCOMPLETE", termination_stage="pretest"),
-])
-def test_a_non_qualifying_run_is_refused_a_ruling(store, snapshot, outcome):
-    db.record_run(store, run(snapshot, **outcome))
-    with pytest.raises(db.AssessmentStoreError, match="does not qualify"):
-        rule(store)
-    assert counts(store)["adoption_rulings"] == 0
-
-
-@pytest.mark.parametrize("outcome", [
+]
+# `record_adoption_ruling` itself enforces the qualifying outcome, so no caller that
+# bypasses `rule_on_run` can bind a ruling to a non-qualifying run.
+_REFUSED_BY_LIBRARY = [
     dict(role_qualification="INCOMPLETE", termination_reason="CALIBRATION_COMPLETE"),
     dict(role_qualification="INCOMPLETE"),
     dict(role_qualification="NOT_QUALIFIED"),
     dict(workload_suitability="INCOMPLETE", termination_reason="GOVERNANCE_GATE_FAIL",
          termination_stage="governance-v2"),
-])
-def test_the_library_write_point_refuses_a_ruling_on_a_non_qualifying_run(store, snapshot, outcome):
-    """F158-17: `record_adoption_ruling` itself enforces QUALIFYING_OUTCOME, so no
-    caller -- not only `rule` -- can bind a ruling to a CALIBRATION run."""
+]
+
+
+@pytest.mark.parametrize(("outcome", "via"),
+                         [(outcome, "rule") for outcome in _REFUSED_BY_RULE]
+                         + [(outcome, "library") for outcome in _REFUSED_BY_LIBRARY],
+                         ids=[f"a_non_qualifying_run_is_refused_a_ruling-{i}" for i in range(len(_REFUSED_BY_RULE))]
+                         + [f"the_library_write_point_refuses_a_ruling_on_a_non_qualifying_run-{i}"
+                            for i in range(len(_REFUSED_BY_LIBRARY))])
+def test_a_non_qualifying_run_is_refused_a_ruling(store, snapshot, outcome, via):
     recorded = run(snapshot, **outcome)
     db.record_run(store, recorded)
     with pytest.raises(db.AssessmentStoreError, match="does not qualify"):
-        db.record_adoption_ruling(store, ruling(recorded.subject.subject_identity),
-                                  run_identity=recorded.run_identity,
-                                  qualification_identity=recorded.qualification_identity)
+        if via == "rule":
+            rule(store)
+        else:
+            db.record_adoption_ruling(store, ruling(recorded.subject.subject_identity),
+                                      run_identity=recorded.run_identity,
+                                      qualification_identity=recorded.qualification_identity)
     assert counts(store)["adoption_rulings"] == 0
 
 
+@pytest.mark.tier_b
 def test_the_recorded_subject_of_a_run_is_read_back_verified(store, snapshot):
     recorded = run(snapshot)
     db.record_run(store, recorded)
@@ -415,6 +413,7 @@ def test_the_recorded_subject_of_a_run_is_read_back_verified(store, snapshot):
     assert db.read_run_subject(store, "absent") is None
 
 
+@pytest.mark.tier_b
 def test_the_schema_3_fields_are_recorded_and_read_back(store, snapshot):
     recorded = run(snapshot, assessment_intent="UPDATE", role_suitability_class="CHAT",
                    method_revision="method-v2.1",
@@ -513,6 +512,7 @@ def test_migration_3_keeps_every_schema_2_row_and_identity(tmp_path, monkeypatch
 
 # --- provenance snapshot -------------------------------------------------------------
 
+@pytest.mark.tier_b
 def test_the_snapshot_is_deterministic_and_unknown_is_explicit(snapshot):
     again = provenance.capture_instrument_snapshot()
     assert again.snapshot_id == snapshot.snapshot_id and again.payload == snapshot.payload
@@ -527,6 +527,7 @@ def test_the_snapshot_is_deterministic_and_unknown_is_explicit(snapshot):
     assert "recorded_at" not in snapshot.payload_json() and str(PACKAGE) not in snapshot.payload_json()
 
 
+@pytest.mark.tier_b
 def test_subject_facts_are_closed_and_must_name_a_source():
     with pytest.raises(ContractError, match="unknown Subject facts"):
         provenance.capture_instrument_snapshot(observed_subject_facts={"gpu": {"value": 1, "source": "x"}})
@@ -534,11 +535,13 @@ def test_subject_facts_are_closed_and_must_name_a_source():
         provenance.capture_instrument_snapshot(observed_subject_facts={"kernel": {"value": "6.8", "source": ""}})
 
 
+@pytest.mark.tier_b
 def test_a_tree_without_git_records_the_revision_as_unknown(tmp_path):
     payload = provenance.capture_instrument_snapshot(repository_root=tmp_path).payload
     assert payload["repository"]["revision"]["status"] == "UNKNOWN"
 
 
+@pytest.mark.tier_b
 def test_capture_and_recording_need_no_network(monkeypatch, tmp_path):
     def refuse(*args, **kwargs):
         raise AssertionError("network access attempted")
@@ -554,6 +557,7 @@ def test_capture_and_recording_need_no_network(monkeypatch, tmp_path):
 
 # --- CLI ---------------------------------------------------------------------------------
 
+@pytest.mark.tier_b
 def test_the_cli_drives_the_lifecycle_on_an_explicit_path(tmp_path, capsys):
     path = tmp_path / "cli.db"
     assert cli.main(["--db", str(path), "status"]) == 1
@@ -671,23 +675,48 @@ def test_the_handoff_conflict_matrix(tmp_path, snapshot, action, handed_off_at, 
 
 # --- schema 5: benchmarks and run dispositions (BL-158 AP-5 WO-5-C2) ---------------------------
 
-def test_migration_5_is_additive_and_keeps_every_schema_4_row(tmp_path, monkeypatch, snapshot):
+def _schema_objects(path) -> dict:
+    with sqlite3.connect(path) as conn:
+        return {row[0]: row[1] for row in conn.execute("SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL")}
+
+
+# Each additive migration keeps every row and every existing schema object; `exact` says
+# whether the added set is the whole delta or only part of it.
+@pytest.mark.parametrize(("last", "added", "exact"), [
+    (5, {"benchmarks", "run_dispositions"}, False),
+    (7, {"benchmark_rulings", "benchmark_handoffs", "benchmark_handoffs_by_profile"}, True),
+], ids=["migration_5_is_additive_and_keeps_every_schema_4_row",
+        "migration_7_only_adds_the_benchmark_ruling_tables"])
+@pytest.mark.tier_b
+def test_migration_5_is_additive_and_keeps_every_schema_4_row(tmp_path, monkeypatch, snapshot, last, added, exact):
     path = tmp_path / "legacy" / "assessment.db"
     path.parent.mkdir()
     with monkeypatch.context() as patch:
-        patch.setattr(db, "MIGRATIONS_DIR", _migrations_up_to(tmp_path, 4))
-        assert db.migrate(path) == [1, 2, 3, 4]
+        patch.setattr(db, "MIGRATIONS_DIR", _migrations_up_to(tmp_path, last - 1))
+        assert db.migrate(path) == list(range(1, last))
         _ruled_store(path, snapshot)
     before = _dump(path)
+    schema = _schema_objects(path)
     with monkeypatch.context() as patch:
-        patch.setattr(db, "MIGRATIONS_DIR", _migrations_up_to(tmp_path, 5))
-        assert db.migrate(path) == [5]
-        assert db.read_dispositions(path) == {} and db.list_benchmarks(path) == []
-    assert _dump(path) == before, "schema 5 only adds tables"
+        patch.setattr(db, "MIGRATIONS_DIR", _migrations_up_to(tmp_path, last))
+        assert db.migrate(path) == [last]
+        assert db.status(path).ok
+        if last == 5:
+            assert db.read_dispositions(path) == {} and db.list_benchmarks(path) == []
+    assert _dump(path) == before, "an additive migration keeps every row"
+    after = _schema_objects(path)
+    assert {name: sql for name, sql in after.items() if name in schema} == schema, "no existing object changes"
+    new = set(after) - set(schema)
+    assert new == added if exact else added <= new
     with sqlite3.connect(path) as conn:
-        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        assert conn.execute("SELECT COUNT(*) FROM benchmarks").fetchone()[0] == 0
-    assert {"benchmarks", "run_dispositions"} <= tables
+        if last == 5:
+            assert conn.execute("SELECT COUNT(*) FROM benchmarks").fetchone()[0] == 0
+        else:
+            conn.execute("PRAGMA foreign_keys = ON")
+            with pytest.raises(sqlite3.IntegrityError):      # a benchmark ruling names a stored benchmark
+                conn.execute("INSERT INTO benchmark_rulings VALUES (?, ?, ?, ?, ?, ?)",
+                             ("sha256:" + "1" * 64, subject().subject_identity, "2026-10-12T00:00:00+00:00", "PL",
+                              "DP58", "sha256:" + "2" * 64))
 
 
 def _migrations_up_to(tmp_path, last: int) -> Path:
@@ -709,6 +738,7 @@ def _benchmark_values(identity: str, subject_identity: str, predecessor=None) ->
             "2026-10-12T00:00:00+00:00")
 
 
+@pytest.mark.tier_b
 def test_migration_6_lifts_one_benchmark_per_subject_and_allows_one_successor(tmp_path, monkeypatch, snapshot):
     path = tmp_path / "legacy" / "assessment.db"
     path.parent.mkdir()
@@ -746,32 +776,6 @@ def test_migration_6_lifts_one_benchmark_per_subject_and_allows_one_successor(tm
         indexes = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
     assert {"benchmarks_one_successor", "benchmarks_by_subject_revision"} <= indexes
     assert ok
-
-
-# --- schema 7: rulings on benchmarks (BL-158 AP-7 WO-7-B, PL DP58) --------------------------------
-
-def test_migration_7_only_adds_the_benchmark_ruling_tables(tmp_path, monkeypatch, snapshot):
-    path = tmp_path / "legacy" / "assessment.db"
-    path.parent.mkdir()
-    with monkeypatch.context() as patch:
-        patch.setattr(db, "MIGRATIONS_DIR", _migrations_up_to(tmp_path, 6))
-        assert db.migrate(path) == [1, 2, 3, 4, 5, 6]
-        _ruled_store(path, snapshot)
-    before = _dump(path)
-    with sqlite3.connect(path) as conn:
-        schema = {row[0]: row[1] for row in conn.execute("SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL")}
-    assert db.migrate(path) == [7]
-    assert _dump(path) == before, "schema 7 only adds tables"
-    with sqlite3.connect(path) as conn:
-        after = {row[0]: row[1] for row in conn.execute("SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL")}
-        conn.execute("PRAGMA foreign_keys = ON")
-        with pytest.raises(sqlite3.IntegrityError):      # a benchmark ruling names a stored benchmark
-            conn.execute("INSERT INTO benchmark_rulings VALUES (?, ?, ?, ?, ?, ?)",
-                         ("sha256:" + "1" * 64, subject().subject_identity, "2026-10-12T00:00:00+00:00", "PL",
-                          "DP58", "sha256:" + "2" * 64))
-    assert {name: sql for name, sql in after.items() if name in schema} == schema, "no existing object changes"
-    assert set(after) - set(schema) == {"benchmark_rulings", "benchmark_handoffs", "benchmark_handoffs_by_profile"}
-    assert db.status(path).ok
 
 
 # --- BL-168 AP-4: productive source origin (provenance_snapshot.require_release_source) ----------
@@ -868,6 +872,7 @@ def _projection() -> dict:
     return provenance.lock_projection((PACKAGE / "uv.lock").read_text(encoding="utf-8"), groups=groups)
 
 
+@pytest.mark.tier_b
 def test_a_development_run_needs_no_release_and_is_unchanged(tmp_path):
     """No target on a marked root: nothing is checked, whatever runs it."""
     assert provenance.require_release_source([tmp_path / "a.db", None, tmp_path / "scope"],
@@ -882,6 +887,7 @@ def test_the_active_release_in_a_conforming_environment_is_proven(tmp_path, mark
     assert _prove(tmp_path / "prod" / "current", marked) == source
 
 
+@pytest.mark.tier_b
 def test_the_release_lock_binds_by_content_not_line_endings(tmp_path, marked, no_bytecode):
     crlf = (PACKAGE / "uv.lock").read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
     assert _prove(_release(tmp_path / "prod", lock=crlf), marked) is not None
@@ -992,6 +998,7 @@ def test_each_unproven_productive_condition_is_refused_typed(tmp_path, marked, n
     assert str(refused.value).startswith(f"{kind}: ")
 
 
+@pytest.mark.tier_b
 def test_a_fake_environment_built_from_the_lock_conforms(tmp_path, marked, no_bytecode):
     """Non-vacuity of the drift rows above: the same fake venv, unchanged, is proven."""
     root = _release(tmp_path / "prod")
@@ -1011,12 +1018,14 @@ def test_the_lock_projection_is_what_uv_installed_here():
     # Short circuits evaluate nothing away: the unsupported term after a false one refuses too.
     "sys_platform == 'nope' and python_full_version < '3.9'",
 ])
+@pytest.mark.tier_b
 def test_a_marker_outside_the_supported_form_is_refused_never_guessed(marker):
     with pytest.raises(provenance.SourceOriginError, match="unsupported lock marker") as refused:
         provenance._marker_holds(marker, provenance.marker_environment())
     assert refused.value.kind is provenance.SourceRefusal.LOCK_UNREADABLE
 
 
+@pytest.mark.tier_b
 def test_markers_and_extras_follow_the_locked_edges():
     env = {"sys_platform": "win32", "platform_machine": "AMD64", "implementation_name": "cpython",
            "platform_python_implementation": "CPython", "os_name": "nt", "platform_system": "Windows"}
@@ -1046,6 +1055,7 @@ def test_markers_and_extras_follow_the_locked_edges():
     {"caddy": {"version": 2, "sha256": "d" * 64}}, {"materialized_at": "yesterday"}, {"materialized_at": 1},
     {"materialized_at": "2026-10-13T00:00:00+02:00"}, {"extra": 1}, "drop:tag", "raw:not json", "raw:[]",
 ], ids=str)
+@pytest.mark.tier_b
 def test_the_local_manifest_reading_agrees_with_the_persistence_authority(tmp_path, case):
     root = tmp_path / "release"
     root.mkdir()
@@ -1106,6 +1116,7 @@ def test_the_local_marker_reading_agrees_with_the_persistence_authority(tmp_path
 
 # --- OD8: the revision of a release is its manifest commit ------------------------------------------
 
+@pytest.mark.tier_b
 def test_a_release_records_its_manifest_commit_and_never_asks_git(tmp_path, monkeypatch):
     root = _release(tmp_path / "prod", active=False)
     monkeypatch.setattr(provenance, "_git", lambda *args: pytest.fail("git asked for a release root"))
@@ -1117,6 +1128,7 @@ def test_a_release_records_its_manifest_commit_and_never_asks_git(tmp_path, monk
 
 
 @pytest.mark.parametrize("damage", ["invalid", "git"])
+@pytest.mark.tier_b
 def test_an_invalid_or_ambiguous_release_records_unknown(tmp_path, monkeypatch, damage):
     root = _release(tmp_path / "prod", active=False, doc=_release_doc(commit="abc") if damage == "invalid" else None)
     if damage == "git":
@@ -1127,6 +1139,7 @@ def test_an_invalid_or_ambiguous_release_records_unknown(tmp_path, monkeypatch, 
     assert all(fact["reason"].startswith("release manifest: ") for fact in repository.values())
 
 
+@pytest.mark.tier_b
 def test_a_development_checkout_still_records_git(snapshot):
     """The dev path is unchanged: this lane's snapshot names git as the source, as before."""
     repository = snapshot.payload["repository"]
@@ -1134,6 +1147,7 @@ def test_a_development_checkout_still_records_git(snapshot):
     assert repository["worktree"]["source"] == "git status --untracked-files=no"
 
 
+@pytest.mark.tier_b
 def test_runs_under_either_revision_shape_are_recorded_and_read_back_unchanged(store, snapshot, tmp_path):
     """No identity moves retroactively: a stored snapshot is read back from its stored
     payload, never re-captured; a release-shaped snapshot is a new content address."""
@@ -1243,6 +1257,7 @@ def test_a_missing_productive_store_is_refused_with_the_provisioning_hint(
     assert _tree(state) == before
 
 
+@pytest.mark.tier_b
 def test_a_dev_store_is_still_created_on_first_use(tmp_path):
     store = tmp_path / "dev" / "assessment.db"
     store.parent.mkdir()

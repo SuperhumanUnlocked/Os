@@ -18,12 +18,16 @@ this whole BL has been repairing elsewhere.
 The durable Assessment -> EC transfer is BL-157 and targets the Registry
 `intake` command, which is a CLI contract and not an import: this boundary is
 what it will have to keep.
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
 """
 
 from __future__ import annotations
 
 import ast
 import pathlib
+
+import pytest
 
 ASSESSMENT_PACKAGE = pathlib.Path(__file__).resolve().parents[1]
 
@@ -88,6 +92,7 @@ def test_no_assessment_module_imports_a_registry_write_surface():
         assert not imported & WRITE_SURFACE_CLASSES, path.name
 
 
+@pytest.mark.tier_b
 def test_the_scan_sees_the_package_it_claims_to_cover():
     """Non-vacuity, in both directions.
 
@@ -109,6 +114,7 @@ def test_the_scan_sees_the_package_it_claims_to_cover():
     assert all("tests" not in path.parts for path in _production_modules())
 
 
+@pytest.mark.tier_b
 def test_the_scanners_would_notice_an_offender():
     """Non-vacuity of the two detectors themselves."""
     calling = ast.parse("store.add_instance(row)")

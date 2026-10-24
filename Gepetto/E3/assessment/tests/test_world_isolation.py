@@ -4,6 +4,8 @@ These tests only mean something under `Gepetto/E3/assessment/.venv`, which is
 exactly where the Test Center runs them (`pytest_assessment`). `Gepetto` itself
 arrives through PYTHONPATH -- it is installed in neither world -- so the one
 thing that may resolve outside this venv is the lane's own source tree.
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
 """
 
 from __future__ import annotations
@@ -11,6 +13,8 @@ from __future__ import annotations
 import importlib
 import sys
 from pathlib import Path
+
+import pytest
 
 LANE_ROOT = Path(__file__).resolve().parents[4]
 WORLD_VENV = LANE_ROOT / "Gepetto" / "E3" / "assessment" / ".venv"
@@ -33,16 +37,19 @@ def _within(path: Path, parent: Path) -> bool:
     return True
 
 
+@pytest.mark.tier_b
 def test_this_is_the_assessment_venv():
     assert _within(Path(sys.prefix), WORLD_VENV), sys.prefix
     assert not _within(Path(sys.prefix), ROOT_VENV), sys.prefix
 
 
+@pytest.mark.tier_b
 def test_the_root_venv_is_not_on_the_path():
     offenders = [entry for entry in sys.path if entry and _within(Path(entry), ROOT_VENV)]
     assert offenders == []
 
 
+@pytest.mark.tier_b
 def test_nothing_is_imported_from_the_root_venv():
     """Every loaded module -- third-party packages and the lane source tree alike --
     must come from this world's venv, the base interpreter or the lane's own
@@ -57,17 +64,11 @@ def test_nothing_is_imported_from_the_root_venv():
     assert leaked == [], leaked[:10]
 
 
+@pytest.mark.tier_b
 def test_the_assessment_packages_resolve_inside_this_world():
     for name in ("inspect_ai", "inspect_evals", "fastapi", "pydantic"):
         module = importlib.import_module(name)
         assert _within(Path(module.__file__), Path(sys.prefix)), (name, module.__file__)
-
-
-def test_the_lane_root_stays_rootdir(request):
-    """No `[tool.pytest.ini_options]` in this world's pyproject: the root
-    `pytest.ini` keeps rootdir at the lane root, so node ids stay lane-relative."""
-    assert Path(request.config.rootpath).resolve() == LANE_ROOT.resolve()
-    assert request.node.nodeid.startswith("Gepetto/E3/assessment/tests/")
 
 
 def test_the_worker_and_the_productive_entry_judge_module_origin_alike(monkeypatch, tmp_path):

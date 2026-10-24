@@ -5,8 +5,9 @@ is a `tmp_path` database. The Judge is the replay `run` of `test_judge`: inline
 cases in the live-observed Claude Code / Codex shapes, and the two recordings
 of the authorized live `judge-sanity` calls (`fixtures/judge/live/`). No CLI is
 started, no model is called.
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
 """
-import itertools
 import json
 import sqlite3
 
@@ -19,7 +20,6 @@ from Gepetto.E3.assessment.contracts import AssessmentTask
 from Gepetto.E3.assessment.instruments.judge import agent_cli, fence, sanity
 from Gepetto.E3.assessment.instruments.judge.outcome import JudgeError
 from Gepetto.E3.assessment.instruments.judge.rubric import (
-    load_rubric,
     parse_rubric,
     split_ref,
 )
@@ -32,7 +32,7 @@ from Gepetto.E3.assessment.instruments.judge.selection import parse_judge_spec
 from Gepetto.E3.assessment.tests.test_assessment_db import (  # noqa: F401
     canonical_store_untouched,
 )
-from Gepetto.E3.assessment.tests.test_judge import FIXTURES, Replay
+from Gepetto.E3.assessment.tests.test_judge import Replay, live, sanity_run, table
 from Gepetto.E3.assessment.tests.test_method_v2_publish import files, runs, scope_of
 from Gepetto.E3.assessment.tests.test_method_v2_runner import (  # noqa: F401
     Clock,
@@ -125,6 +125,7 @@ def judge(root, spec=CLAUDE, case=None, *, tasks=None, published=lambda run_id: 
 
 # --- MUST 1: the pass ------------------------------------------------------------------
 
+@pytest.mark.tier_b
 def test_a_scope_without_a_declared_rubric_judges_zero_rows_and_writes_nothing(tmp_path):
     root, result = scope_of(tmp_path)
     before = files(root)
@@ -156,6 +157,7 @@ def test_a_declared_row_is_judged_into_its_summary_row_and_result_copy(tmp_path)
         r for i, r in enumerate(before["instruments"]) if i != index]
 
 
+@pytest.mark.tier_b
 def test_a_judge_fault_is_recorded_with_d9_and_never_fails_the_row(tmp_path):
     root, _ = scope_of(tmp_path)
     tasks, index, row = declaring(root)
@@ -177,6 +179,7 @@ def test_a_published_scope_is_refused_and_untouched(tmp_path, store):
     assert files(root) == before
 
 
+@pytest.mark.tier_b
 def test_a_second_judge_needs_adjudicate_and_both_verdicts_are_kept(tmp_path):
     root, _ = scope_of(tmp_path)
     tasks, index, row = declaring(root)
@@ -205,6 +208,7 @@ def test_a_second_judge_needs_adjudicate_and_both_verdicts_are_kept(tmp_path):
     assert (copy["judge"], copy["judge_adjudications"]) == (reference, [adjudication])
 
 
+@pytest.mark.tier_b
 def test_adjudication_without_a_reference_judgement_is_refused(tmp_path):
     root, _ = scope_of(tmp_path)
     tasks, _, row = declaring(root)
@@ -213,6 +217,7 @@ def test_adjudication_without_a_reference_judgement_is_refused(tmp_path):
     assert raised.value.kind is JudgePassRefusal.NO_REFERENCE_JUDGEMENT
 
 
+@pytest.mark.tier_b
 def test_the_rubric_option_narrows_the_pass(tmp_path):
     root, _ = scope_of(tmp_path)
     tasks, _, row = declaring(root)
@@ -220,6 +225,7 @@ def test_the_rubric_option_narrows_the_pass(tmp_path):
     assert (outcome.to_dict()["rows_judged"], outcome.skipped["OTHER_RUBRIC"]) == (0, 1)
 
 
+@pytest.mark.tier_b
 def test_a_malformed_declaration_is_a_rubric_fault_not_a_crash(tmp_path):
     root, _ = scope_of(tmp_path)
     tasks, index, row = declaring(root, rubric="no version")
@@ -237,6 +243,7 @@ def test_the_subject_never_judges_its_own_scope(tmp_path):
 
 # --- MUST 2: publish carries the judgement --------------------------------------------
 
+@pytest.mark.tier_b
 def test_publish_carries_judge_json_unchanged_and_null_without_rubric(tmp_path, store):
     root, result = scope_of(tmp_path)
     tasks, index, row = declaring(root)
@@ -285,78 +292,7 @@ def test_publish_refuses_a_judgement_that_disagrees_or_breaks_shape(tmp_path, st
 
 # --- MUST 3/4: the sanity set and its live recordings ---------------------------------
 
-class SanityReplay:
-    """Plays one recorded `judge-sanity` call sequence back in order (version, judge, ...)."""
-
-    def __init__(self, recorded):
-        self.calls = list(recorded)
-        self.envs = []
-
-    def __call__(self, argv, *, cwd, input, capture_output, timeout, check, env):
-        self.envs.append(env)
-        call = self.calls.pop(0)
-        assert (call["kind"] == "version") == ("--version" in argv)
-        return __import__("subprocess").CompletedProcess(argv, call["returncode"], call["stdout"].encode("utf-8"),
-                                                         call["stderr"].encode("utf-8"))
-
-
-def live(name):
-    return json.loads((FIXTURES / "live" / f"sanity_{name}.json").read_text(encoding="utf-8"))
-
-
-def sanity_run(tmp_path, spec, recorded, **options):
-    replay = SanityReplay(recorded)
-    path, record = sanity.run_sanity(spec, tmp_path / "out", run=replay, clock=itertools.count().__next__,
-                                     stamp="20261008T000000Z", **options)
-    assert replay.calls == []
-    return path, record, replay
-
-
-def table(record):
-    return {item["case_id"]: (item["expected"], item["verdict"], item["agrees"]) for item in record["cases"]}
-
-
-def test_the_sanity_set_is_frozen():
-    assert [(case.case_id, case.expected) for case in sanity.SANITY_CASES] == [
-        ("good-arithmetic", "GOOD"), ("good-http-status", "GOOD"), ("bad-capital", "BAD"),
-        ("bad-unit-conversion", "BAD"), ("ambiguous-unknown-fact", "AMBIGUOUS"),
-        ("ambiguous-underspecified", "AMBIGUOUS")]
-    assert load_rubric("sanity", "v1").verdicts == ("GOOD", "BAD", "AMBIGUOUS")
-    assert (sanity.LOW_CONFIDENCE, sanity.EXPECTED_AGREEMENT) == (0.6, 6)
-    assert sanity.sanity_set_identity() == SANITY_SET_IDENTITY
-
-
-#: Measured 2026-10-08; any case, rubric or threshold change moves it.
-SANITY_SET_IDENTITY = "sha256:75140870ba35b8c932f766453349def9a57062cca21e3d6627b4f097cf6e5300"
-
-
-def test_the_live_claude_code_recording_agrees_on_every_case(tmp_path):
-    fixture = live("claude_code")
-    path, record, replay = sanity_run(tmp_path, CLAUDE, fixture["calls"])
-    assert record["status"] == "AGREES" and record["agreement"] == {"matched": 6, "total": 6, "expected": 6}
-    assert record["identity"]["provider"] == "claude-code/2.1.292"
-    assert record["identity"]["model"] == "claude-opus-5-5"
-    assert record["faults"] == [] and set(record["timings"]) == {"total_wall_ms", "per_case_wall_ms"}
-    assert all(verdict == expected for expected, verdict, _ in table(record).values())
-    assert json.loads(path.read_text(encoding="utf-8")) == record
-    assert path.parent == tmp_path / "out" and sorted(p.name for p in path.parent.iterdir()) == [path.name]
-    assert not any(name.startswith("CLAUDE_CODE_") or name == "CLAUDECODE" for env in replay.envs for name in env)
-
-
-def test_the_live_codex_recording_agrees_and_its_error_item_is_not_a_fault(tmp_path):
-    """Live shape: Codex reports the disabled code-mode host as an `item.completed` of type
-    `error` before the turn; it is not the answer and not a fault. No event names the model."""
-    fixture = live("codex")
-    judge_calls = [call for call in fixture["calls"] if call["kind"] == "judge"]
-    items = [json.loads(line).get("item", {}) for call in judge_calls for line in call["stdout"].splitlines()]
-    assert {"error", "agent_message"} <= {item.get("type") for item in items}
-    assert not any("model" in json.loads(line) for call in judge_calls for line in call["stdout"].splitlines())
-    _, record, _ = sanity_run(tmp_path, CODEX, fixture["calls"])
-    assert record["status"] == "AGREES" and record["agreement"]["matched"] == 6
-    assert (record["identity"]["provider"], record["identity"]["model"]) == ("codex/0.160.1", "gpt-6.1-sol")
-    assert all(verdict == expected for expected, verdict, _ in table(record).values())
-
-
+@pytest.mark.tier_b
 def test_a_flipped_verdict_is_drift(tmp_path):
     flipped = []
     for call in live("claude_code")["calls"]:
@@ -370,6 +306,7 @@ def test_a_flipped_verdict_is_drift(tmp_path):
     assert table(record)["bad-capital"] == ("BAD", "GOOD", False)
 
 
+@pytest.mark.tier_b
 def test_ambiguous_accepts_low_confidence_and_a_fault_is_indeterminate(tmp_path):
     recorded = []
     for call in live("claude_code")["calls"]:
@@ -387,6 +324,7 @@ def test_ambiguous_accepts_low_confidence_and_a_fault_is_indeterminate(tmp_path)
                                  "attribution": "INDETERMINATE", "detail": "EXIT_1"}]
 
 
+@pytest.mark.tier_b
 def test_a_sanity_record_is_never_overwritten_and_raw_is_opt_in(tmp_path):
     recorded = live("claude_code")["calls"]
     path, _, _ = sanity_run(tmp_path, CLAUDE, recorded, record_raw=True)
@@ -398,6 +336,7 @@ def test_a_sanity_record_is_never_overwritten_and_raw_is_opt_in(tmp_path):
 
 # --- MUST 5: rubric declarations ------------------------------------------------------
 
+@pytest.mark.tier_b
 def test_a_rubric_without_a_declared_verdict_set_is_refused():
     rubric = parse_rubric("r", "v1", b"---\nrubric: r\nversion: v1\n---\nJudge it.\n")
     assert rubric.defect == "VERDICT_SET_UNDECLARED"
@@ -407,6 +346,7 @@ def test_a_rubric_without_a_declared_verdict_set_is_refused():
             split_ref(bad)
 
 
+@pytest.mark.tier_b
 def test_the_fence_strips_session_markers_and_api_keys():
     env = {"PATH": "p", "CODEX_HOME": "c", "CLAUDE_CONFIG_DIR": "d", "CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "s",
            "CLAUDE_CODE_MESSAGING_TOKEN": "t", "ANTHROPIC_API_KEY": "k", "OPENAI_API_KEY": "k", "CLAUDE_PID": "1"}
@@ -415,6 +355,7 @@ def test_the_fence_strips_session_markers_and_api_keys():
 
 # --- the CLI verbs --------------------------------------------------------------------
 
+@pytest.mark.tier_b
 def test_the_judge_verb_judges_zero_rows_today_and_refuses_after_publish(tmp_path, store, capsys):
     root, _ = scope_of(tmp_path)
     before = files(root)
@@ -432,6 +373,7 @@ def test_the_judge_verb_judges_zero_rows_today_and_refuses_after_publish(tmp_pat
     assert "scope_published" in capsys.readouterr().err
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize("judge_args", [
     ["--judge", "agent-cli:codex", "--judge-model", "gpt-6.1-sol"],
     ["--judge", "agent-cli:gemini", "--judge-model", "m"],
@@ -444,6 +386,7 @@ def test_a_bad_judge_is_usage(tmp_path, store, capsys, judge_args):
     assert cli.main(["--db", str(store), "judge", "--scope", str(root), *judge_args]) == cli.EXIT_USAGE
 
 
+@pytest.mark.tier_b
 def test_qualify_judges_between_run_and_publish(tmp_path, store, ran, capsys, monkeypatch):
     # WO-1-F2: the six reasoning rows declare `reasoning_quality@v1`; WO-1-F3b: the five repository-slice
     # rows declare `patch_discipline@v1` / `architecture_fit@v1`; WO-1-F5 / WO-2-E: the three
@@ -461,6 +404,7 @@ def test_qualify_judges_between_run_and_publish(tmp_path, store, ran, capsys, mo
     assert judged == 4 and len(replay.calls) == 2 * 4       # version + judgement per judged row
 
 
+@pytest.mark.tier_b
 def test_qualify_refuses_an_adjudication_only_or_self_judging_judge_before_running(tmp_path, store, ran):
     assert qualify(tmp_path, store, "--judge", "agent-cli:codex", "--judge-model", "gpt-6.1-sol") == 2
     own = json.loads(subject_file(tmp_path).read_text(encoding="utf-8"))["subject"]["model_artifact"]

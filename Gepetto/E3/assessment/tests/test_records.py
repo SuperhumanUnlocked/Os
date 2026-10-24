@@ -2,6 +2,8 @@
 
 BL-157 AP-2 retired `QualificationRecord`, its tiers, test depth and operator
 input with the V1 store; their tests went with them.
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
 """
 
 from __future__ import annotations
@@ -25,19 +27,25 @@ def ruling(**overrides) -> AdoptionRuling:
     return AdoptionRuling.create(**values)
 
 
+@pytest.mark.tier_b
 def test_adoption_ruling_derives_and_verifies_its_identity():
     built = ruling()
     assert built.ruling_identity.startswith("sha256:")
     assert AdoptionRuling.from_dict(built.to_dict()) == built
 
 
+@pytest.mark.tier_b
 def test_adoption_ruling_identity_covers_every_field():
-    assert ruling().ruling_identity != ruling(ruled_by="Somebody Else").ruling_identity
-    assert ruling().ruling_identity != ruling(rationale="different reason").ruling_identity
-    assert (
-        ruling().ruling_identity
-        != ruling(ruled_on="2026-09-12T09:30:01+00:00").ruling_identity
-    )
+    varied = {
+        "subject_identity": "sha256:" + "2" * 64,
+        "ruled_on": "2026-09-12T09:30:01+00:00",
+        "ruled_by": "Somebody Else",
+        "rationale": "different reason",
+    }
+    # Every field of the ruling is varied, so none can drop out of the identity unnoticed.
+    assert set(varied) == set(ruling().to_dict()) - {"ruling_identity"}
+    for field, value in varied.items():
+        assert ruling().ruling_identity != ruling(**{field: value}).ruling_identity, field
 
 
 def test_adoption_ruling_refuses_a_tampered_identity():
@@ -51,6 +59,7 @@ def test_adoption_ruling_refuses_a_tampered_identity():
     "field",
     ["subject_identity", "ruled_on", "ruled_by", "rationale"],
 )
+@pytest.mark.tier_b
 def test_every_adoption_ruling_field_is_mandatory_and_non_empty(field):
     with pytest.raises(ContractError):
         ruling(**{field: "   "})
@@ -60,10 +69,12 @@ def test_every_adoption_ruling_field_is_mandatory_and_non_empty(field):
     "moment",
     ["2026-09-12T09:30:00", "2026-09-12T09:30:00+02:00", "12.09.2026"],
 )
+@pytest.mark.tier_b
 def test_adoption_ruling_requires_an_iso_utc_instant(moment):
     with pytest.raises(ContractError, match="ISO-8601"):
         ruling(ruled_on=moment)
 
 
+@pytest.mark.tier_b
 def test_adoption_ruling_accepts_the_zulu_spelling():
     assert ruling(ruled_on="2026-09-12T09:30:00Z").ruled_on == "2026-09-12T09:30:00Z"

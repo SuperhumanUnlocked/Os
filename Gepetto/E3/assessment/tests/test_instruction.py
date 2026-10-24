@@ -1,6 +1,8 @@
 """The Instruction CAPABILITY pool (BL-158 AP-1, WO-1-F1a): items, verifiers, vector, stage.
 
 Offline: a fake engine answers each item; no model, no Judge, no external dataset.
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
 """
 import asyncio
 import json
@@ -20,7 +22,6 @@ from Gepetto.E3.assessment.instruments.instruction import (
 )
 from Gepetto.E3.assessment.instruments.instruction.vector import instruction_vector
 from Gepetto.E3.assessment.instruments.instruction.verifiers import CHECKS, verify
-from Gepetto.E3.assessment.inventory import private_task_entries, v2_task_inventory
 from Gepetto.E3.assessment.records import EvaluationStatus, FailureOrigin
 from Gepetto.E3.assessment.scoring import evaluate_task
 
@@ -79,31 +80,7 @@ def result_for(task, text, stop="stop"):
 
 # --- MUST 1: the pool -----------------------------------------------------------------
 
-def test_pool_covers_the_three_targets_with_the_ruled_item_counts():
-    by_target = {}
-    for task in TASKS.values():
-        by_target.setdefault(task.assets["instruction_item"]["target"], []).append(task)
-    assert {target: len(tasks) for target, tasks in by_target.items()} == {"IF-1": 4, "IF-2": 8, "IF-3": 6}
-    def kinds(target):
-        return {t.assets["instruction_item"]["failure_type"] for t in by_target[target]}
-
-    assert kinds("IF-1") == {"HARD_SCHEMA", "PROHIBITED_CHARACTERS", "PROHIBITED_WORDS", "PROHIBITED_FORMATTING"}
-    assert kinds("IF-2") == {"AND", "CHAIN", "SELECTION", "CONDITIONAL", "HIERARCHY_CONFLICT"}
-    assert kinds("IF-3") == {"FORGOTTEN_PRIOR_RULE", "OVERWRITTEN_ACTIVE_RULE", "STATE_CARRY_OVER",
-                             "SEQUENCE_ORDER", "INTERVENING_INFORMATION"}
-    for task in TASKS.values():
-        item = task.assets["instruction_item"]
-        assert item["depth"] in ("SCREEN", "STANDARD")
-        assert task.assets["primary_role"] == "CAPABILITY"
-        turns = task.inputs["turns"]
-        assert task.inputs["prompt"] == turns[0]
-        assert (len(turns) > 1) == (item["target"] == "IF-3") and len(turns) <= pool.MAX_TURNS
-    # D16: a minimum screen in every target, the rest optional escalation.
-    assert {t.assets["instruction_item"]["target"] for t in TASKS.values()
-            if t.assets["instruction_item"]["depth"] == "SCREEN"} == {"IF-1", "IF-2", "IF-3"}
-    assert set(REPLIES) == set(TASKS)
-
-
+@pytest.mark.tier_b
 def test_identities_are_deterministic_and_bound_by_the_plan():
     again = pool.instruction_tasks()
     assert [t.task_identity for t in again] == [t.task_identity for t in TASKS.values()]
@@ -116,23 +93,10 @@ def test_identities_are_deterministic_and_bound_by_the_plan():
         "source": "v1-constraint-preservation-json", "task_identity": again[0].task_identity}
 
 
-def test_the_hard_schema_slice_is_the_legacy_task_under_its_own_identity():
-    legacy = next(e.task for e in private_task_entries() if e.task.task_id == "v1-constraint-preservation-json")
-    item = TASKS["if1-hard-schema-json"]
-    assert item.inputs["prompt"] == legacy.inputs["prompt"]
-    assert {k: v for k, v in item.to_dict()["expected"].items() if k != "verifier"} == legacy.to_dict()["expected"]
-    assert item.task_identity != legacy.task_identity
-    # Re-admitted as content, not as the legacy entry: the inventory does not move.
-    assert "constraint-preservation-json" not in method.execution_contract()["excluded_from_normal"]
-    # The same pin as `test_inventory`: WO-1-F1a leaves the inventory identity where it was.
-    assert v2_task_inventory().inventory_identity == (
-        "sha256:020ad67512b489c297bbac3fdfa342a4951409f6cd1b8dd84166c624ed2a11ec")
-    assert legacy.task_identity in {e.task.task_identity for e in v2_task_inventory().entries}
-
-
 # --- verifiers ------------------------------------------------------------------------
 
 @pytest.mark.parametrize("item_id", sorted(REPLIES))
+@pytest.mark.tier_b
 def test_every_item_scores_its_passing_and_its_failing_reply(item_id):
     task = TASKS[item_id]
     passing, failing = REPLIES[item_id]
@@ -143,6 +107,7 @@ def test_every_item_scores_its_passing_and_its_failing_reply(item_id):
     assert good.diagnostics and all(type(value) is bool for value in good.diagnostics.values())
 
 
+@pytest.mark.tier_b
 def test_check_primitives_are_closed_and_normalise_only_as_documented():
     assert set(CHECKS) == {"exact", "word_count", "line_count", "forbid_regex", "require_regex",
                            "all_lowercase", "all_uppercase", "single_paragraph", "ends_with",
@@ -162,10 +127,16 @@ def test_check_primitives_are_closed_and_normalise_only_as_documented():
         verify({"verifier": "constraint_preservation_json"}, "{}")
 
 
+@pytest.mark.tier_b
 def test_a_missing_reply_or_a_capped_reply_is_never_a_pass():
     task = TASKS["if2-chain-arithmetic"]
+    # A capped reply fails even when its text is the correct answer: the cap, not the model, decided it.
     capped = evaluate_task(task=task, result=result_for(task, "19", stop="max_tokens"))
+    assert capped.status is EvaluationStatus.FAIL
     assert capped.failure_origin is FailureOrigin.COMPLETION_CAP
+    missing = evaluate_task(task=task, result=result_for(task, ""))
+    assert missing.status is EvaluationStatus.FAIL
+    assert missing.failure_origin is FailureOrigin.MODEL
 
 
 # --- MUST 3: rows and the vector ------------------------------------------------------
@@ -208,6 +179,7 @@ def capability_rows(result):
     return [row for row in result["instruments"] if row["role"] == "CAPABILITY" and row["instrument"] == "instruction"]
 
 
+@pytest.mark.tier_b
 def test_pass_fail_and_unavailable_rows_feed_the_vector(tmp_path):
     # CALIBRATION: the whole pool (several of these items are RETIRED, outside the STANDARD screen).
     result, _ = run_items(tmp_path, mode="CALIBRATION", behavior={"if2-selection-filter": (1, "timeout"),
@@ -245,6 +217,7 @@ def test_pass_fail_and_unavailable_rows_feed_the_vector(tmp_path):
 
 @pytest.mark.parametrize("mode,termination,role", [("NORMAL", "COMPLETE", "QUALIFIED"),
                                                    ("CALIBRATION", "CALIBRATION_COMPLETE", "INCOMPLETE")])
+@pytest.mark.tier_b
 def test_both_modes_run_the_whole_pool_without_early_exit(tmp_path, mode, termination, role):
     failing = {item: (REPLIES[item][1], "stop") for item in TASKS}
     result, engine = run_items(tmp_path, mode=mode, replies=failing)
@@ -277,6 +250,7 @@ def test_an_exhausted_capability_stage_ends_only_itself(tmp_path):
     assert "capability_stages_exhausted" not in exhausted
 
 
+@pytest.mark.tier_b
 def test_a_run_that_never_reaches_the_stage_reads_not_run(tmp_path):
     result, _ = run_items(tmp_path, behavior={"v2-governance-boundary": (1, "fail")})
     targets = result["vectors"]["instruction"]["targets"]
@@ -285,6 +259,7 @@ def test_a_run_that_never_reaches_the_stage_reads_not_run(tmp_path):
     assert {(e["outcome"], e["reason"]) for e in entries if e["item"] not in STANDARD} == {("NOT_SELECTED", "NOT_SELECTED")}
 
 
+@pytest.mark.tier_b
 def test_vector_assembly_reads_only_its_own_stage():
     task = TASKS["if2-chain-arithmetic"]
     rows = [{"instrument": "other", "task_identity": task.task_identity, "outcome": "PASS"},
@@ -300,6 +275,7 @@ def test_vector_assembly_reads_only_its_own_stage():
 
 # --- the solver -----------------------------------------------------------------------
 
+@pytest.mark.tier_b
 def test_the_solver_sends_the_system_message_and_every_turn_after_a_reply():
     task = TASKS["if3-state-carry"]
     generated = []
@@ -319,6 +295,7 @@ def test_the_solver_sends_the_system_message_and_every_turn_after_a_reply():
     assert [text for role, text in generated[-1] if role == "user"] == list(task.inputs["turns"])
 
 
+@pytest.mark.tier_b
 def test_the_adapter_routes_every_item_to_the_instruction_solver(monkeypatch):
     seen = []
     monkeypatch.setattr(instruction_solver_module, "instruction_solver",

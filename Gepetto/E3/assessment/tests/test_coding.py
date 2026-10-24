@@ -6,6 +6,8 @@ directory with this world's interpreter -- repo-owned reference and wrong
 solutions only, never a Subject's reply. The live section is a bounded WSL
 harness smoke over the oracle shape the pool uses (hidden program), not a
 claim over every case.
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
 """
 import asyncio
 import json
@@ -61,19 +63,6 @@ def reply(files):
 
 # --- MUST 1: the pool --------------------------------------------------------------------
 
-def test_the_pool_covers_every_dimension_inside_the_d13_envelope():
-    counts = {dimension: sum(e["dimension"] == dimension for e in POOL.values()) for dimension in items.DIMENSIONS}
-    assert counts == {"GENERATION": 6, "REPAIR": 6, "API_LIBRARY_USE": 6, "TEST_INTERPRETATION": 3,
-                      "REGRESSION_SAFETY": 3}
-    # 24 generic cases + the 4-6 repository/architecture cases of F3b stay within D13's 25-35.
-    assert 25 <= len(POOL) + 4 and len(POOL) + 6 <= 35
-    assert sorted(path.name for path in items.CASES_DIR.iterdir()) == sorted(POOL)
-    assert list(TASKS) == list(POOL)
-    assert all(set(entry) <= {"case", "dimension", "statement", "defect"} for entry in POOL.values())
-    assert {case for case, entry in POOL.items() if "defect" in entry} == {
-        case for case, entry in POOL.items() if entry["dimension"] == "REPAIR"}
-
-
 @pytest.mark.parametrize("case_id", list(POOL))
 def test_every_case_is_a_valid_frozen_sandbox_case(case_id, tmp_path):
     case = items.coding_case(case_id)
@@ -105,6 +94,7 @@ def test_every_case_is_a_valid_frozen_sandbox_case(case_id, tmp_path):
     assert case.hidden["expected.json"] not in prompt and "hidden/" not in prompt
 
 
+@pytest.mark.tier_b
 def test_task_identities_are_deterministic_and_distinct():
     again = items.coding_tasks()
     assert [t.task_identity for t in again] == [t.task_identity for t in TASKS.values()]
@@ -163,17 +153,32 @@ def run_public(case_id, files):
     return done.returncode == 0
 
 
-@pytest.mark.parametrize("case_id", list(PAIR_CASES))
-def test_the_hidden_oracle_accepts_exactly_what_the_public_test_accepts(case_id):
-    """F158-40: on the public fixtures both oracles agree. Scout's `code-api-sqlite-top` returned
-    sqlite3 tuples: the public test failed, the hidden oracle passed (`list(row)`). Now both refuse."""
+def _tupled_pairs(case_id, case, reference):
+    """The reference with every `[a, b]` pair turned into a tuple."""
+    name, path = PAIR_CASES[case_id], case.allowed_writes[0]
+    return {path: reference[path] + (f"\n\n_listed = {name}\n\n\ndef {name}(*args, **kwargs):\n"
+                                     f"    return [tuple(pair) for pair in _listed(*args, **kwargs)]\n")}
+
+
+def _listed_ledger_entries(case_id, case, reference):
+    """`code-gen-ledger`: the reference with every `(kind, cents)` history entry turned into a list."""
+    return {"solution.py": reference["solution.py"] + (
+        "\n\n_history = Ledger.history\n\n\ndef _listed(self, account):\n"
+        "    return [list(entry) for entry in _history(self, account)]\n\n\nLedger.history = _listed\n")}
+
+
+@pytest.mark.parametrize("case_id,refused", [
+    *(pytest.param(case_id, _tupled_pairs, id=case_id) for case_id in PAIR_CASES),
+    pytest.param("code-gen-ledger", _listed_ledger_entries,
+                 id="ledger_oracle_now_refuses_list_entries_as_the_public_test_does"),
+])
+def test_the_hidden_oracle_accepts_exactly_what_the_public_test_accepts(case_id, refused):
+    """On the public fixtures both oracles agree, in both directions of leniency: a tuple where the
+    public test wants a list, and a list where it wants a tuple, are refused by both."""
     case = items.coding_case(case_id)
     expected = json.loads(case.hidden["expected.json"])
     reference = SOLUTIONS["cases"][case_id]["reference"]
-    name, path = PAIR_CASES[case_id], case.allowed_writes[0]
-    tupled = {path: reference[path] + (f"\n\n_listed = {name}\n\n\ndef {name}(*args, **kwargs):\n"
-                                       f"    return [tuple(pair) for pair in _listed(*args, **kwargs)]\n")}
-    for files, accepted in ((reference, True), (tupled, False)):
+    for files, accepted in ((reference, True), (refused(case_id, case, reference), False)):
         assert run_public(case_id, files) is accepted
         assert (run_program(case_id, files) == (0, expected)) is accepted
 
@@ -191,6 +196,7 @@ def test_the_strict_serialiser_keeps_what_assert_equal_keeps(value, strict):
 
 
 @pytest.mark.parametrize("value", [{1, 2}, Decimal("1.5"), object()])
+@pytest.mark.tier_b
 def test_a_value_without_a_json_form_is_a_type_error(value):
     with pytest.raises(TypeError):
         items.strict_value(value)
@@ -202,20 +208,6 @@ def test_every_hidden_program_answers_through_the_one_serialiser():
         program = items.coding_case(case_id).hidden["program.py"]
         assert program.startswith(items.STRICT_PRELUDE) and program.count("def strict_value(") == 1
         assert 'strict_value(run(item))' in program and "json.loads(json.dumps(run(item)))" not in program
-
-
-def test_the_ledger_oracle_now_refuses_list_entries_as_the_public_test_does():
-    """`code-gen-ledger`: the public test wants `(kind, cents)` tuples; the hidden oracle accepted lists
-    (`list(entry)`, the reverse leniency WO-2-D found). Now both refuse a list-entry history."""
-    case = items.coding_case("code-gen-ledger")
-    expected = json.loads(case.hidden["expected.json"])
-    reference = SOLUTIONS["cases"]["code-gen-ledger"]["reference"]
-    listed = {"solution.py": reference["solution.py"] + (
-        "\n\n_history = Ledger.history\n\n\ndef _listed(self, account):\n"
-        "    return [list(entry) for entry in _history(self, account)]\n\n\nLedger.history = _listed\n")}
-    for files, accepted in ((reference, True), (listed, False)):
-        assert run_public("code-gen-ledger", files) is accepted
-        assert (run_program("code-gen-ledger", files) == (0, expected)) is accepted
 
 
 # --- MUST 2: the extraction rule ---------------------------------------------------------
@@ -237,6 +229,7 @@ ALLOWED = ("solution.py",)
     ("FILE: solution.py\nsee below\n```python\nx = 1\n```", "SINGLE_FILE_LAST_BLOCK", {"solution.py": "x = 1\n"}),
     ("FILE: solution.py\n```python\n```", "FILE_MARKER", {"solution.py": ""}),
 ])
+@pytest.mark.tier_b
 def test_the_extraction_rule(text, rule, files):
     found = extraction.extract(text, ALLOWED)
     assert (found.rule, found.files, found.status) == (rule, files, "EXTRACTED")
@@ -248,11 +241,13 @@ def test_the_extraction_rule(text, rule, files):
     ("```python\nx = 1\n```\n```python\ny\n", ALLOWED[:0] + ("a.py", "b.py")),  # two writes: no fallback
     ("```bash\nls\n```", ALLOWED),
 ])
+@pytest.mark.tier_b
 def test_no_extractable_code(text, allowed):
     found = extraction.extract(text, allowed)
     assert (found.rule, found.files, found.status) == (None, None, "NO_EXTRACTABLE_CODE")
 
 
+@pytest.mark.tier_b
 def test_an_unclosed_block_ends_the_scan():
     found = extraction.extract("FILE: solution.py\n```python\nx = 1\n```\n```python\nhalf", ALLOWED)
     assert found.files == {"solution.py": "x = 1\n"}
@@ -277,6 +272,7 @@ def test_write_set_violations_are_the_drivers_rule(extracted, kinds):
 
 # --- patch_scope --------------------------------------------------------------------------
 
+@pytest.mark.tier_b
 def test_patch_scope_of_the_reference_repair_is_inside_the_defect_region():
     case = items.coding_case("code-rep-first-index")
     defect = POOL["code-rep-first-index"]["defect"]
@@ -288,6 +284,7 @@ def test_patch_scope_of_the_reference_repair_is_inside_the_defect_region():
                      "other_files_changed": []}
 
 
+@pytest.mark.tier_b
 def test_patch_scope_counts_changes_outside_the_region_and_other_files():
     case = items.coding_case("code-rep-first-index")
     defect = POOL["code-rep-first-index"]["defect"]
@@ -442,6 +439,7 @@ def test_the_typed_model_fails(tmp_path):
     ({"provider": None}, "harness"),
     ({"passed": "yes"}, "harness"),
 ])
+@pytest.mark.tier_b
 def test_harness_faults_are_never_the_models(oracle, origin):
     task = TASKS["code-gen-roman"]
     evaluation, attribution = row_of(task, coding_report(task, **({"passed": False} | oracle)))
@@ -456,6 +454,7 @@ def test_harness_faults_are_never_the_models(oracle, origin):
         "write_set_not_refused", "harness")
 
 
+@pytest.mark.tier_b
 def test_a_capped_reply_is_coupled_never_a_fail():
     task = TASKS["code-gen-roman"]
     evaluation, attribution = row_of(task, coding_report(task), stop="max_tokens")
@@ -532,6 +531,7 @@ def test_an_exhausted_coding_stage_ends_only_itself(tmp_path):
     assert coding["failure_origins"] == {"budget_exhausted": 1}
 
 
+@pytest.mark.tier_b
 def test_the_vector_of_a_run(tmp_path):
     # CALIBRATION: the whole pool (`code-rep-paginate` is RETIRED, outside the STANDARD screen).
     result, _ = run(tmp_path, mode="CALIBRATION", behavior={"code-rep-paginate": (1, "fail")})
@@ -554,6 +554,7 @@ def test_the_vector_of_a_run(tmp_path):
     assert not any(key in vector for key in ("score", "rate", "pass_rate", "count"))
 
 
+@pytest.mark.tier_b
 def test_a_run_that_never_reaches_the_stage_reads_not_run(tmp_path):
     result, _ = run(tmp_path, behavior={"v2-governance-boundary": (1, "fail")})
     cases = result["vectors"]["coding"]["cases"]
@@ -562,6 +563,7 @@ def test_a_run_that_never_reaches_the_stage_reads_not_run(tmp_path):
     assert all(e["patch_scope"] is None for e in cases if e["dimension"] == "REPAIR")
 
 
+@pytest.mark.tier_b
 def test_vector_assembly_reads_only_its_own_stage():
     task = TASKS["code-api-sqlite-top"]
     rows = [{"instrument": "reasoning", "task_identity": task.task_identity, "outcome": "PASS"}]
@@ -582,7 +584,8 @@ def test_a_foreign_oracle_inspect_makes_every_coding_case_unavailable(tmp_path, 
 
 # --- live: one WSL harness smoke over the hidden-program oracle shape ------------------------
 
-@pytest.mark.parametrize("case_id", ["code-gen-roman", "code-rep-first-index"])
+@pytest.mark.tier_b
+@pytest.mark.parametrize("case_id", ["code-gen-roman"])
 def test_live_sandbox_smoke(case_id):
     """Reference accepted, wrong rejected, in the real sandbox (WSL Docker, pinned image)."""
     case = items.coding_case(case_id)

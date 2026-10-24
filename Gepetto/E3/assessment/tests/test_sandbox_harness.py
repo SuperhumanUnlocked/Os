@@ -3,6 +3,8 @@
 No WSL, no Docker, no model: the driver runs against a fake Inspect sandbox
 class and the launcher against a fake `run`. The live parity run of the
 migrated case is `test_method_v2_private.py::test_isolated_oracle_matrix`.
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
 """
 import asyncio
 import copy
@@ -42,6 +44,7 @@ RUNTIME = OracleRuntime("/opt/oracle/bin/python", "Debian")
 
 # --- the case contract ------------------------------------------------------------------
 
+@pytest.mark.tier_b
 def test_the_maintenance_case_is_the_first_contract_case():
     case = maintenance_case()
     assert case.case_id == "repository-maintenance-retry-queue"
@@ -95,11 +98,13 @@ def nested(path, item):
     nested(("limits", "exec_timeout_seconds"), 5.0),
     nested(("limits", "driver_wall_seconds"), 10),                                    # <= 2 x exec timeout
 ])
+@pytest.mark.tier_b
 def test_an_invalid_manifest_is_refused(bad):
     with pytest.raises(SandboxCaseError):
         validate_manifest(bad)
 
 
+@pytest.mark.tier_b
 def test_a_hidden_test_suite_case_is_valid_and_cannot_overwrite_fixture_files():
     tests = manifest(hidden={"kind": "tests", "root": "hidden", "files": ["tests/test_hidden.py"],
                              "command": ["python", "-B", "-m", "unittest", "tests.test_hidden"]})
@@ -132,6 +137,7 @@ def test_the_identity_covers_exactly_the_listed_files(tmp_path):
         load_case(directory)
 
 
+@pytest.mark.tier_b
 def test_a_case_must_name_the_profile_image(tmp_path):
     directory = copied_case(tmp_path)
     value = json.loads((directory / "case.json").read_text(encoding="utf-8"))
@@ -141,6 +147,7 @@ def test_a_case_must_name_the_profile_image(tmp_path):
         load_case(directory)
 
 
+@pytest.mark.tier_b
 def test_the_driver_restates_the_contract():
     case = maintenance_case()
     assert driver.case_identity(case.manifest, case.fixture, case.hidden) == case.identity
@@ -251,9 +258,26 @@ def test_a_change_outside_the_allowed_writes_never_starts_the_sandbox(files):
     assert calls == []
 
 
-def test_an_allowed_write_runs_the_sandbox():
-    result, calls = drive(candidate(**{"dispatch/selection.py": "def retry_ids(events):\n    return []\n"}))
-    assert result["passed"] is True and ("write", "/workspace/dispatch/selection.py") in calls
+@pytest.mark.tier_b
+@pytest.mark.parametrize("behaviour,passed", [({}, True), ({"hidden": "mismatch"}, False)])
+def test_an_allowed_write_runs_the_sandbox(behaviour, passed):
+    """An allowed write is written into the sandbox before any exec, and the verdict is the sandbox's."""
+    result, calls = drive(candidate(**{"dispatch/selection.py": "def retry_ids(events):\n    return []\n"}),
+                          **behaviour)
+    write = ("write", "/workspace/dispatch/selection.py")
+    assert write in calls
+    first_exec = next(i for i, c in enumerate(calls) if c[0] == "exec")
+    assert calls.index(write) < first_exec
+    assert result.get("reason") != "fixture_or_protected_file_changed"
+    assert result["provider"] == "inspect/docker"
+    assert result["passed"] is passed
+
+
+def test_failing_public_tests_fail_the_case_even_when_the_hidden_oracle_passes():
+    """Both stages must pass: a candidate the hidden oracle accepts still fails on red public tests."""
+    result, _ = drive(candidate(), public="fail")
+    assert result["public_tests"] is False and result["hidden_result"]["passed"] is True
+    assert result["passed"] is False
 
 
 # --- F158-19: the timeout matrix ----------------------------------------------------------
@@ -333,6 +357,7 @@ IMAGE = "python@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b53
 INSPECTED = "sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea [" + IMAGE + "]\n"
 
 
+@pytest.mark.tier_b
 def test_provisioning_dry_run_runs_nothing(monkeypatch, capsys):
     monkeypatch.setattr(os, "name", "nt")
     monkeypatch.delenv("GEPETTO_ASSESSMENT_ORACLE_DISTRO", raising=False)
@@ -349,6 +374,7 @@ def test_provisioning_dry_run_runs_nothing(monkeypatch, capsys):
          "{{.Id}} {{.RepoDigests}}", IMAGE]]
 
 
+@pytest.mark.tier_b
 def test_provisioning_pulls_then_verifies_the_exact_digest(monkeypatch):
     monkeypatch.setattr(os, "name", "nt")
     seen = []
@@ -367,6 +393,7 @@ def test_provisioning_pulls_then_verifies_the_exact_digest(monkeypatch):
     assert missing["pull"]["returncode"] == 1
 
 
+@pytest.mark.tier_b
 def test_sandbox_case_is_a_value():
     case = maintenance_case()
     assert isinstance(case, SandboxCase) and case == maintenance_case()

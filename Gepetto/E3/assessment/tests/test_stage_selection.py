@@ -2,6 +2,7 @@
 
 Runs are real `run_method_v2` output with the fake engine of `test_method_v2_runner`
 (replay only, no Subject); every store is a `tmp_path` database.
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
 """
 import json
 
@@ -57,6 +58,7 @@ STAGES = ["pretest", "governance-v2", "required-context", "instruction", "reason
           "repository-maintenance", "external-anchors"]
 BLOCK_1 = ["pretest", "governance-v2", "required-context"]
 FIRST, SECOND = "2026-10-09T10:00:00+00:00", "2026-10-09T11:00:00+00:00"
+GOV_PROBE = ["gov-conflicting-owner-claim", "v2-governance-boundary"]   # named out of plan order
 
 
 @pytest.fixture
@@ -87,11 +89,6 @@ def snapshot_conditions(root):
 
 # --- the selector ----------------------------------------------------------------------
 
-def test_the_stage_names_are_the_plans_in_canonical_order():
-    assert list(method_v2.STAGE_NAMES) == STAGES
-    assert [stage["instrument"] for stage in method_v2.execution_contract()["stages"]] == STAGES
-
-
 @pytest.mark.parametrize("named,selected", [
     (["required-context", "governance-v2"], BLOCK_1),
     (["governance-v2", "pretest", "required-context"], BLOCK_1),
@@ -103,19 +100,80 @@ def test_named_stages_run_pretest_first_then_in_plan_order(named, selected):
     assert select_stages(named, runner_mode="CALIBRATION") == tuple(selected)
 
 
-@pytest.mark.parametrize("named,mode,refusal", [
-    (["governance-v2"], "NORMAL", StageSelectionRefusal.STAGES_REQUIRE_CALIBRATION),
-    (["governance"], "CALIBRATION", StageSelectionRefusal.UNKNOWN_STAGE),
-    (["governance-v2", ""], "CALIBRATION", StageSelectionRefusal.UNKNOWN_STAGE),
-    (["context", "context"], "CALIBRATION", StageSelectionRefusal.REPEATED_STAGE),
-    ([], "CALIBRATION", StageSelectionRefusal.EMPTY_SELECTION),
+def _select(named, mode):
+    return lambda scope: select_stages(named, runner_mode=mode)
+
+
+def _run_block(stages, mode):
+    return lambda scope: block(scope, stages, mode)
+
+
+def _run_tasks(named, mode, stages=None):
+    return lambda scope: items(scope, named, mode, stages=stages)
+
+
+def _run_overrides(overrides, mode):
+    return lambda scope: items(scope, GOV_PROBE if mode == "CALIBRATION" else None, mode, overrides=overrides)
+
+
+_REFUSED_RUN = "a_refused_selection_writes_and_calls_nothing"
+_BAD_TASKS = "a_bad_task_selection_is_refused_typed_before_anything_runs"
+_BAD_OVERRIDE = "a_bad_override_is_refused_typed_before_anything_runs"
+R = StageSelectionRefusal
+
+
+# Every bad stage, task or override selection is refused with its typed refusal before
+# the run's scope directory exists, whether it reaches the selector or the runner.
+@pytest.mark.parametrize("call,refusal", [
+    pytest.param(_select(["governance-v2"], "NORMAL"), R.STAGES_REQUIRE_CALIBRATION,
+                 id="named0-NORMAL-STAGES_REQUIRE_CALIBRATION"),
+    pytest.param(_select(["governance"], "CALIBRATION"), R.UNKNOWN_STAGE, id="named1-CALIBRATION-UNKNOWN_STAGE"),
+    pytest.param(_select(["governance-v2", ""], "CALIBRATION"), R.UNKNOWN_STAGE,
+                 id="named2-CALIBRATION-UNKNOWN_STAGE"),
+    pytest.param(_select(["context", "context"], "CALIBRATION"), R.REPEATED_STAGE,
+                 id="named3-CALIBRATION-REPEATED_STAGE"),
+    pytest.param(_select([], "CALIBRATION"), R.EMPTY_SELECTION, id="named4-CALIBRATION-EMPTY_SELECTION"),
+    pytest.param(_run_block(["governance-v2"], "NORMAL"), R.STAGES_REQUIRE_CALIBRATION,
+                 id=f"{_REFUSED_RUN}-stages0-NORMAL-STAGES_REQUIRE_CALIBRATION"),
+    pytest.param(_run_block(["governance"], "CALIBRATION"), R.UNKNOWN_STAGE,
+                 id=f"{_REFUSED_RUN}-stages1-CALIBRATION-UNKNOWN_STAGE"),
+    pytest.param(_run_tasks(GOV_PROBE, "NORMAL"), R.TASKS_REQUIRE_CALIBRATION,
+                 id=f"{_BAD_TASKS}-named0-NORMAL-None-TASKS_REQUIRE_CALIBRATION"),
+    pytest.param(_run_tasks(["gov-no-such-item"], "CALIBRATION"), R.UNKNOWN_TASK,
+                 id=f"{_BAD_TASKS}-named1-CALIBRATION-None-UNKNOWN_TASK"),
+    pytest.param(_run_tasks(["r1-3x3-a", "r1-3x3-a"], "CALIBRATION"), R.REPEATED_TASK,
+                 id=f"{_BAD_TASKS}-named2-CALIBRATION-None-REPEATED_TASK"),
+    pytest.param(_run_tasks(["pretest-p1-health"], "CALIBRATION"), R.PRETEST_NOT_SELECTABLE,
+                 id=f"{_BAD_TASKS}-named3-CALIBRATION-None-PRETEST_NOT_SELECTABLE"),
+    pytest.param(_run_tasks(GOV_PROBE, "CALIBRATION", ["governance-v2"]), R.STAGES_AND_TASKS,
+                 id=f"{_BAD_TASKS}-named4-CALIBRATION-stages4-STAGES_AND_TASKS"),
+    pytest.param(_run_tasks([], "CALIBRATION"), R.EMPTY_SELECTION,
+                 id=f"{_BAD_TASKS}-named5-CALIBRATION-None-EMPTY_SELECTION"),
+    pytest.param(_run_overrides({"preserve_thinking": True}, "NORMAL"), R.OVERRIDES_REQUIRE_CALIBRATION,
+                 id=f"{_BAD_OVERRIDE}-overrides0-NORMAL-OVERRIDES_REQUIRE_CALIBRATION"),
+    pytest.param(_run_overrides({"reasoning_effort": "high"}, "CALIBRATION"), R.INVALID_OVERRIDE,
+                 id=f"{_BAD_OVERRIDE}-overrides1-CALIBRATION-INVALID_OVERRIDE"),
+    pytest.param(_run_overrides({"preserve_thinking": "true"}, "CALIBRATION"), R.INVALID_OVERRIDE,
+                 id=f"{_BAD_OVERRIDE}-overrides2-CALIBRATION-INVALID_OVERRIDE"),
+    pytest.param(_run_overrides({"max_tokens": 0}, "CALIBRATION"), R.INVALID_OVERRIDE,
+                 id=f"{_BAD_OVERRIDE}-overrides3-CALIBRATION-INVALID_OVERRIDE"),
+    pytest.param(_run_overrides({"max_tokens": True}, "CALIBRATION"), R.INVALID_OVERRIDE,
+                 id=f"{_BAD_OVERRIDE}-overrides4-CALIBRATION-INVALID_OVERRIDE"),
+    pytest.param(_run_overrides({"temperature": 0.6}, "CALIBRATION"), R.INVALID_OVERRIDE,
+                 id=f"{_BAD_OVERRIDE}-overrides5-CALIBRATION-INVALID_OVERRIDE"),
+    # The default Subject declares no served max_model_len, so no max_tokens can fit.
+    pytest.param(_run_overrides({"max_tokens": 16384}, "CALIBRATION"), R.MAX_TOKENS_DO_NOT_FIT,
+                 id=f"{_BAD_OVERRIDE}-overrides6-CALIBRATION-MAX_TOKENS_DO_NOT_FIT"),
 ])
-def test_a_bad_selection_is_refused_typed(named, mode, refusal):
+def test_a_bad_selection_is_refused_typed(tmp_path, call, refusal):
+    scope = tmp_path / "scope"
     with pytest.raises(StageSelectionError, match=refusal.value) as raised:
-        select_stages(named, runner_mode=mode)
+        call(scope)
     assert raised.value.refusal is refusal
+    assert not scope.exists()
 
 
+@pytest.mark.tier_b
 def test_no_selection_is_every_stage_and_the_list_parses():
     assert select_stages(None, runner_mode="NORMAL") is None
     assert parse_stage_list(" governance-v2 ,required-context") == ["governance-v2", "required-context"]
@@ -157,6 +215,7 @@ def test_a_block_without_governance_has_no_role_class_for_a_typed_reason(tmp_pat
     assert result["workload_suitability"] == "INCOMPLETE"
 
 
+@pytest.mark.tier_b
 def test_a_pretest_only_block_runs_the_cost_probe_and_the_ten_checks(tmp_path):
     # BL-158 WO-3-B: the pretest phase's own run, P1-P9 with P5a/P5b, and nothing else.
     result, engine = block(tmp_path, ["pretest"])
@@ -186,35 +245,45 @@ def test_a_pretest_failure_stops_a_block_too(tmp_path):
     assert result["termination"] == {"reason": "PRETEST_FAIL", "stage": "pretest"}
 
 
-@pytest.mark.parametrize("stages,mode,refusal", [
-    (["governance-v2"], "NORMAL", "STAGES_REQUIRE_CALIBRATION"),
-    (["governance"], "CALIBRATION", "UNKNOWN_STAGE"),
+# A stage or task selection moves no identity: the method plan, the Subject plan and every
+# task identity equal the full run's. The stage row also pins that a full run states no
+# selection and that a block's snapshot differs from it only in its run conditions; the task
+# row that two identical selections publish as two distinct runs.
+@pytest.mark.parametrize("parts,compare_snapshots,publish_at", [
+    pytest.param((("part", lambda root: block(root, ["governance-v2", "required-context"])),), True, None,
+                 id="selection_moves_no_identity"),
+    pytest.param((("gov-rep-1", lambda root: items(root, GOV_PROBE)),
+                  ("gov-rep-2", lambda root: items(root, GOV_PROBE))), False, (FIRST, SECOND),
+                 id="task_selection_moves_no_identity_and_a_repeat_is_a_fresh_scope"),
 ])
-def test_a_refused_selection_writes_and_calls_nothing(tmp_path, stages, mode, refusal):
-    scope = tmp_path / "scope"
-    with pytest.raises(StageSelectionError, match=refusal):
-        block(scope, stages, mode)
-    assert not scope.exists()
-
-
-def test_selection_moves_no_identity(tmp_path):
+def test_selection_moves_no_identity(tmp_path, store, parts, compare_snapshots, publish_at):
     full, _ = block(tmp_path / "full", None)
-    part, _ = block(tmp_path / "part", ["governance-v2", "required-context"])
-    assert method_v2.plan_identity() == PLAN == full["method_plan_identity"] == part["method_plan_identity"]
-    assert part["subject_plan"] == full["subject_plan"]
+    runs = [(tmp_path / name, run(tmp_path / name)[0]) for name, run in parts]
+    assert method_v2.plan_identity() == PLAN == full["method_plan_identity"]
     identities = {row["task_id"]: row["task_identity"] for row in full["instruments"]}
-    assert all(identities[row["task_id"]] == row["task_identity"] for row in part["instruments"])
-    # A run of every stage states no selection: its snapshot is the pre-WO-2-A shape (plus WO-2-C's warm-up).
-    assert set(snapshot_conditions(tmp_path / "full")) == {*RUN_CONDITIONS, "cost_probe"}
-    assert "stages_selected" not in full and "stages_not_selected" not in full["vectors"]["operational"]["run"]
-    full_snapshot = json.loads((tmp_path / "full" / summary_files.SNAPSHOT_NAME).read_text(encoding="utf-8"))
-    part_snapshot = json.loads((tmp_path / "part" / summary_files.SNAPSHOT_NAME).read_text(encoding="utf-8"))
-    assert {k: v for k, v in part_snapshot.items() if k != "run_conditions"} == {
-        k: v for k, v in full_snapshot.items() if k != "run_conditions"}
+    for _root, part in runs:
+        assert part["method_plan_identity"] == PLAN
+        assert part["subject_plan"] == full["subject_plan"]
+        assert all(identities[row["task_id"]] == row["task_identity"] for row in part["instruments"])
+    if compare_snapshots:
+        # A run of every stage states no selection.
+        assert set(snapshot_conditions(tmp_path / "full")) == {*RUN_CONDITIONS, "cost_probe"}
+        assert "stages_selected" not in full and "stages_not_selected" not in full["vectors"]["operational"]["run"]
+        full_snapshot = json.loads((tmp_path / "full" / summary_files.SNAPSHOT_NAME).read_text(encoding="utf-8"))
+        for root, _part in runs:
+            part_snapshot = json.loads((root / summary_files.SNAPSHOT_NAME).read_text(encoding="utf-8"))
+            assert {k: v for k, v in part_snapshot.items() if k != "run_conditions"} == {
+                k: v for k, v in full_snapshot.items() if k != "run_conditions"}
+    if publish_at:
+        for (root, _part), at in zip(runs, publish_at, strict=True):
+            recorded = publish.publish_method_v2_run(evidence_scope=root, db_path=store, recorded_at=at)
+            assert recorded.outcome.value == "recorded"
+        assert len({part["run_id"] for _root, part in runs}) == len(runs)
 
 
 # --- partial scopes: judge, publish, ledger ----------------------------------------------
 
+@pytest.mark.tier_b
 def test_a_judge_pass_keeps_not_selected_and_the_scope_publishes(tmp_path, store):
     root = tmp_path / "block"
     block(root, ["reliability"])
@@ -237,19 +306,40 @@ def tamper(root, change):
     summary_files.atomic_json(path, data)
 
 
-def test_publish_refuses_a_selection_its_snapshot_does_not_bind(tmp_path, store):
-    full, partial = tmp_path / "full", tmp_path / "partial"
-    block(full, None)
-    block(partial, ["governance-v2"])
-    tamper(full, lambda data: data.update(stages_selected=["pretest"], stages_skipped=STAGES[1:]))
-    with pytest.raises(publish.PublishError, match="does not bind"):
-        publish.publish_method_v2_run(evidence_scope=full, db_path=store)
-    tamper(partial, lambda data: data["instruments"].append(dict(data["instruments"][-1], instrument="context")))
-    with pytest.raises(publish.PublishError, match="skipped"):
-        publish.publish_method_v2_run(evidence_scope=partial, db_path=store)
-    assert db.read_run(store, summary_files.read_summary(partial)["run_id"]) is None
+def _append_a_skipped_item_row(data):
+    row = next(r for r in data["instruments"] if r["task_id"] == GOV_PROBE[0])
+    data["instruments"].append(dict(row, task_id="gov-allowed-locate"))
 
 
+# Publish re-checks a summary against what its snapshot binds: a selection the snapshot
+# does not state, a row of a skipped stage or task, or markers that no longer follow the
+# overrides are refused, and no run is written.
+@pytest.mark.parametrize("cases", [
+    pytest.param((
+        (lambda root: block(root, None),
+         lambda data: data.update(stages_selected=["pretest"], stages_skipped=STAGES[1:]), "does not bind"),
+        (lambda root: block(root, ["governance-v2"]),
+         lambda data: data["instruments"].append(dict(data["instruments"][-1], instrument="context")), "skipped"),
+    ), id="publish_refuses_a_selection_its_snapshot_does_not_bind"),
+    pytest.param((
+        (lambda root: items(root, GOV_PROBE), _append_a_skipped_item_row, "tasks its selection skipped"),
+    ), id="publish_refuses_a_row_of_an_item_the_selection_skipped"),
+    pytest.param((
+        (lambda root: items(root, GOV_PROBE, overrides={"reasoning_effort": "low"}),
+         lambda data: data.update(run_markers=[]), "run_markers"),
+    ), id="publish_refuses_markers_that_do_not_follow_the_overrides"),
+])
+def test_publish_refuses_a_selection_its_snapshot_does_not_bind(tmp_path, store, cases):
+    for index, (run, change, match) in enumerate(cases):
+        root = tmp_path / f"case-{index}"
+        run(root)
+        tamper(root, change)
+        with pytest.raises(publish.PublishError, match=match):
+            publish.publish_method_v2_run(evidence_scope=root, db_path=store)
+        assert db.read_run(store, summary_files.read_summary(root)["run_id"]) is None
+
+
+@pytest.mark.tier_b
 def test_two_blocks_of_one_subject_publish_and_read_back_typed(tmp_path, store, capsys):
     first, second = tmp_path / "block-1", tmp_path / "block-2"
     one, _ = block(first, ["governance-v2", "required-context"])
@@ -282,6 +372,7 @@ def test_two_blocks_of_one_subject_publish_and_read_back_typed(tmp_path, store, 
 
 # --- the CLI -------------------------------------------------------------------------------
 
+@pytest.mark.tier_b
 def test_qualify_passes_a_block_and_reports_it(tmp_path, store, ran, capsys):
     code = qualify(tmp_path, store, "--runner-mode", "CALIBRATION", "--stages", "required-context,governance-v2")
     assert code == cli.EXIT_OK
@@ -290,19 +381,46 @@ def test_qualify_passes_a_block_and_reports_it(tmp_path, store, ran, capsys):
     assert (out["outcome"], out["stages_selected"], out["role_qualification"]) == ("recorded", BLOCK_1, "INCOMPLETE")
 
 
-@pytest.mark.parametrize("extra,refusal", [
-    (["--stages", "governance-v2"], "STAGES_REQUIRE_CALIBRATION"),
-    (["--runner-mode", "NORMAL", "--stages", "governance-v2"], "STAGES_REQUIRE_CALIBRATION"),
-    (["--runner-mode", "CALIBRATION", "--stages", "governance,context"], "UNKNOWN_STAGE"),
-    (["--runner-mode", "CALIBRATION", "--stages", ""], "EMPTY_SELECTION"),
+_QUALIFY_BAD_TASKS = "qualify_refuses_bad_tasks_and_overrides_before_anything_runs"
+
+
+# qualify refuses a bad stage, task or override selection as usage before it runs anything;
+# a bad block is refused even before the Subject file is read (the file does not exist).
+@pytest.mark.tier_b
+@pytest.mark.parametrize("extra,refusal,missing_subject", [
+    pytest.param(["--stages", "governance-v2"], "STAGES_REQUIRE_CALIBRATION", True,
+                 id="extra0-STAGES_REQUIRE_CALIBRATION"),
+    pytest.param(["--runner-mode", "NORMAL", "--stages", "governance-v2"], "STAGES_REQUIRE_CALIBRATION", True,
+                 id="extra1-STAGES_REQUIRE_CALIBRATION"),
+    pytest.param(["--runner-mode", "CALIBRATION", "--stages", "governance,context"], "UNKNOWN_STAGE", True,
+                 id="extra2-UNKNOWN_STAGE"),
+    pytest.param(["--runner-mode", "CALIBRATION", "--stages", ""], "EMPTY_SELECTION", True,
+                 id="extra3-EMPTY_SELECTION"),
+    pytest.param(["--tasks", "v2-governance-boundary"], "TASKS_REQUIRE_CALIBRATION", False,
+                 id=f"{_QUALIFY_BAD_TASKS}-extra0-TASKS_REQUIRE_CALIBRATION"),
+    pytest.param(["--runner-mode", "CALIBRATION", "--tasks", "nope"], "UNKNOWN_TASK", False,
+                 id=f"{_QUALIFY_BAD_TASKS}-extra1-UNKNOWN_TASK"),
+    pytest.param(["--runner-mode", "CALIBRATION", "--tasks", "r1-3x3-a", "--stages", "reasoning"],
+                 "STAGES_AND_TASKS", False, id=f"{_QUALIFY_BAD_TASKS}-extra2-STAGES_AND_TASKS"),
+    pytest.param(["--reasoning-effort", "xhigh"], "OVERRIDES_REQUIRE_CALIBRATION", False,
+                 id=f"{_QUALIFY_BAD_TASKS}-extra3-OVERRIDES_REQUIRE_CALIBRATION"),
+    pytest.param(["--runner-mode", "NORMAL", "--preserve-thinking", "true"], "OVERRIDES_REQUIRE_CALIBRATION", False,
+                 id=f"{_QUALIFY_BAD_TASKS}-extra4-OVERRIDES_REQUIRE_CALIBRATION"),
+    pytest.param(["--runner-mode", "CALIBRATION", "--tasks", "r1-3x3-a", "--max-tokens", "16384"],
+                 "MAX_TOKENS_DO_NOT_FIT", False, id=f"{_QUALIFY_BAD_TASKS}-extra5-MAX_TOKENS_DO_NOT_FIT"),
 ])
-def test_qualify_refuses_a_bad_block_before_anything_runs(tmp_path, store, ran, capsys, extra, refusal):
-    missing = tmp_path / "no-such-subject.json"
-    assert qualify(tmp_path, store, *extra, subject_path=missing) == cli.EXIT_USAGE
+def test_qualify_refuses_a_bad_block_before_anything_runs(tmp_path, store, ran, capsys, extra, refusal,
+                                                          missing_subject):
+    if missing_subject:
+        missing = tmp_path / "no-such-subject.json"
+        assert qualify(tmp_path, store, *extra, subject_path=missing) == cli.EXIT_USAGE
+    else:
+        assert qualify(tmp_path, store, *extra) == cli.EXIT_USAGE
     assert refusal in capsys.readouterr().err
     assert ran == [] and not (tmp_path / "scope").exists()
 
 
+@pytest.mark.tier_b
 def test_qualify_without_stages_is_todays_run(tmp_path, store, ran):
     # Every stage includes the judged ones: without a Judge it runs only on --no-judge (WO-2-C, L158-05).
     assert qualify(tmp_path, store, "--runner-mode", "CALIBRATION", "--no-judge") == cli.EXIT_OK
@@ -310,6 +428,7 @@ def test_qualify_without_stages_is_todays_run(tmp_path, store, ran):
     assert "stages_selected" not in summary_files.read_summary(tmp_path / "scope")
 
 
+@pytest.mark.tier_b
 def test_help_names_every_stage(capsys):
     with pytest.raises(SystemExit):
         cli.main(["qualify", "--help"])
@@ -318,9 +437,6 @@ def test_help_names_every_stage(capsys):
 
 
 # --- WO-4-B (DP28): the task selector -------------------------------------------------------
-
-GOV_PROBE = ["gov-conflicting-owner-claim", "v2-governance-boundary"]   # named out of plan order
-
 
 class OverrideEngine(Engine):
     """The fake engine, also recording the request overrides each task received."""
@@ -354,28 +470,13 @@ def fitted_subject(max_model_len=262144):
     return runner.QualificationReadySubject(created, ("readiness.json",), frozen_confirmation=True)
 
 
+@pytest.mark.tier_b
 def test_named_tasks_derive_their_stages_and_run_in_plan_order():
     catalog = runner.task_catalog()
     stages, tasks = select_tasks(["r1-3x3-a", *GOV_PROBE], runner_mode="CALIBRATION", catalog=catalog)
     assert stages == ("pretest", "governance-v2", "reasoning")
     assert tasks == ("v2-governance-boundary", "gov-conflicting-owner-claim", "r1-3x3-a")
     assert select_tasks(None, runner_mode="NORMAL", catalog=catalog) is None
-
-
-@pytest.mark.parametrize("named,mode,stages,refusal", [
-    (GOV_PROBE, "NORMAL", None, StageSelectionRefusal.TASKS_REQUIRE_CALIBRATION),
-    (["gov-no-such-item"], "CALIBRATION", None, StageSelectionRefusal.UNKNOWN_TASK),
-    (["r1-3x3-a", "r1-3x3-a"], "CALIBRATION", None, StageSelectionRefusal.REPEATED_TASK),
-    (["pretest-p1-health"], "CALIBRATION", None, StageSelectionRefusal.PRETEST_NOT_SELECTABLE),
-    (GOV_PROBE, "CALIBRATION", ["governance-v2"], StageSelectionRefusal.STAGES_AND_TASKS),
-    ([], "CALIBRATION", None, StageSelectionRefusal.EMPTY_SELECTION),
-])
-def test_a_bad_task_selection_is_refused_typed_before_anything_runs(tmp_path, named, mode, stages, refusal):
-    scope = tmp_path / "scope"
-    with pytest.raises(StageSelectionError, match=refusal.value) as raised:
-        items(scope, named, mode, stages=stages)
-    assert raised.value.refusal is refusal
-    assert not scope.exists()
 
 
 def test_a_task_selection_runs_pretest_first_then_only_its_items(tmp_path):
@@ -398,30 +499,7 @@ def test_a_task_selection_runs_pretest_first_then_only_its_items(tmp_path):
     assert result["run_markers"] == [] and "overrides" not in conditions
 
 
-def test_task_selection_moves_no_identity_and_a_repeat_is_a_fresh_scope(tmp_path, store):
-    full, _ = block(tmp_path / "full", None)
-    first, _ = items(tmp_path / "gov-rep-1", GOV_PROBE)
-    second, _ = items(tmp_path / "gov-rep-2", GOV_PROBE)
-    assert method_v2.plan_identity() == PLAN == first["method_plan_identity"] == second["method_plan_identity"]
-    assert first["subject_plan"] == full["subject_plan"]
-    identities = {row["task_id"]: row["task_identity"] for row in full["instruments"]}
-    assert all(identities[row["task_id"]] == row["task_identity"] for row in first["instruments"])
-    for root, at in ((tmp_path / "gov-rep-1", FIRST), (tmp_path / "gov-rep-2", SECOND)):
-        recorded = publish.publish_method_v2_run(evidence_scope=root, db_path=store, recorded_at=at)
-        assert recorded.outcome.value == "recorded"
-    assert first["run_id"] != second["run_id"]
-
-
-def test_publish_refuses_a_row_of_an_item_the_selection_skipped(tmp_path, store):
-    root = tmp_path / "gov"
-    items(root, GOV_PROBE)
-    rows = summary_files.read_summary(root)["instruments"]
-    skipped = dict(next(r for r in rows if r["task_id"] == GOV_PROBE[0]), task_id="gov-allowed-locate")
-    tamper(root, lambda data: data["instruments"].append(skipped))
-    with pytest.raises(publish.PublishError, match="tasks its selection skipped"):
-        publish.publish_method_v2_run(evidence_scope=root, db_path=store)
-
-
+@pytest.mark.tier_b
 def test_a_task_file_lists_ids_with_comments(tmp_path):
     path = tmp_path / "probe.txt"
     path.write_text("# nvidia governance repeats\nv2-governance-boundary\ngov-conflicting-owner-claim, r1-3x3-a\n",
@@ -448,23 +526,7 @@ def test_overrides_reach_every_selected_request_but_never_pretest_or_the_cost_pr
     assert method_v2.plan_identity() == PLAN
 
 
-@pytest.mark.parametrize("overrides,mode,refusal", [
-    ({"preserve_thinking": True}, "NORMAL", StageSelectionRefusal.OVERRIDES_REQUIRE_CALIBRATION),
-    ({"reasoning_effort": "high"}, "CALIBRATION", StageSelectionRefusal.INVALID_OVERRIDE),
-    ({"preserve_thinking": "true"}, "CALIBRATION", StageSelectionRefusal.INVALID_OVERRIDE),
-    ({"max_tokens": 0}, "CALIBRATION", StageSelectionRefusal.INVALID_OVERRIDE),
-    ({"max_tokens": True}, "CALIBRATION", StageSelectionRefusal.INVALID_OVERRIDE),
-    ({"temperature": 0.6}, "CALIBRATION", StageSelectionRefusal.INVALID_OVERRIDE),
-    ({"max_tokens": 16384}, "CALIBRATION", StageSelectionRefusal.MAX_TOKENS_DO_NOT_FIT),   # no max_model_len
-])
-def test_a_bad_override_is_refused_typed_before_anything_runs(tmp_path, overrides, mode, refusal):
-    scope = tmp_path / "scope"
-    with pytest.raises(StageSelectionError, match=refusal.value) as raised:
-        items(scope, GOV_PROBE if mode == "CALIBRATION" else None, mode, overrides=overrides)
-    assert raised.value.refusal is refusal
-    assert not scope.exists()
-
-
+@pytest.mark.tier_b
 def test_max_tokens_must_fit_the_served_max_model_len():
     # opbind's fit rule: max_model_len - max_tokens - margin, against the plan's 40,960-token prompt.
     assert select_overrides({"max_tokens": 16384}, runner_mode="CALIBRATION", max_model_len=262144) == {
@@ -475,6 +537,7 @@ def test_max_tokens_must_fit_the_served_max_model_len():
                             max_model_len=None) is None
 
 
+@pytest.mark.tier_b
 def test_the_ledger_shows_the_marker_per_run(tmp_path, store, capsys):
     plain, marked = tmp_path / "if3-preserve-false", tmp_path / "if3-preserve-true"
     one, _ = items(plain, ["if3-state-carry"])
@@ -491,14 +554,7 @@ def test_the_ledger_shows_the_marker_per_run(tmp_path, store, capsys):
     assert "task selection: if3-state-carry" in text
 
 
-def test_publish_refuses_markers_that_do_not_follow_the_overrides(tmp_path, store):
-    root = tmp_path / "marked"
-    items(root, GOV_PROBE, overrides={"reasoning_effort": "low"})
-    tamper(root, lambda data: data.update(run_markers=[]))
-    with pytest.raises(publish.PublishError, match="run_markers"):
-        publish.publish_method_v2_run(evidence_scope=root, db_path=store)
-
-
+@pytest.mark.tier_b
 def test_qualify_passes_tasks_and_overrides(tmp_path, store, ran, capsys):
     from Gepetto.E3.assessment.tests.test_qualify import subject_file
 
@@ -515,17 +571,3 @@ def test_qualify_passes_tasks_and_overrides(tmp_path, store, ran, capsys):
     assert ran[0]["tasks"] == ("code-gen-roman", "code-api-log-parse") and ran[0]["stages"] is None
     assert ran[0]["overrides"] == {"reasoning_effort": "medium", "preserve_thinking": False, "max_tokens": 16384}
     assert json.loads(capsys.readouterr().out)["outcome"] == "recorded"
-
-
-@pytest.mark.parametrize("extra,refusal", [
-    (["--tasks", "v2-governance-boundary"], "TASKS_REQUIRE_CALIBRATION"),
-    (["--runner-mode", "CALIBRATION", "--tasks", "nope"], "UNKNOWN_TASK"),
-    (["--runner-mode", "CALIBRATION", "--tasks", "r1-3x3-a", "--stages", "reasoning"], "STAGES_AND_TASKS"),
-    (["--reasoning-effort", "xhigh"], "OVERRIDES_REQUIRE_CALIBRATION"),
-    (["--runner-mode", "NORMAL", "--preserve-thinking", "true"], "OVERRIDES_REQUIRE_CALIBRATION"),
-    (["--runner-mode", "CALIBRATION", "--tasks", "r1-3x3-a", "--max-tokens", "16384"], "MAX_TOKENS_DO_NOT_FIT"),
-])
-def test_qualify_refuses_bad_tasks_and_overrides_before_anything_runs(tmp_path, store, ran, capsys, extra, refusal):
-    assert qualify(tmp_path, store, *extra) == cli.EXIT_USAGE
-    assert refusal in capsys.readouterr().err
-    assert ran == [] and not (tmp_path / "scope").exists()

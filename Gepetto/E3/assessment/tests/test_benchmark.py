@@ -4,6 +4,7 @@ qualification, `qualify --intent UPDATE --baseline` the divergence outcome.
 
 The real `run_method_v2` runs with the fake engine of `test_method_v2_runner`; every store is a
 `tmp_path` database.
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
 """
 import json
 from collections import Counter
@@ -184,6 +185,7 @@ def test_a_confirmed_capability_flip_is_material_divergence(tmp_path, store, cap
     assert {o["observation"] for r in rows[1:] for o in r["attribution"]["observations"]} == {"CONFIRMATION_REPEAT"}
 
 
+@pytest.mark.tier_b
 def test_an_unconfirmed_flip_stays_consistent(tmp_path, store, capsys, fails):
     identity = new_baseline(tmp_path, store, capsys)["benchmark"]["benchmark_identity"]
     fails.value = {"code-rs-query-string": (1,)}
