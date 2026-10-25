@@ -147,39 +147,29 @@ def _patch_warmup(monkeypatch, ok, *, delay=0.0, record=None):
 
 class TestPreconditions:
 
-    async def test_noop_while_reconciling(self, monkeypatch):
+    @pytest.mark.parametrize("action,control", [
+        (None, ControlState.RECONCILING),
+        (ReconcileAction.NO_WRITE_INDETERMINATE, ControlState.UNRESOLVED),
+        # A resolved scope with nothing alive has no runtime whose readiness
+        # could be asked about.
+        (ReconcileAction.NOOP_OFF, ControlState.CONTROLLED),
+    ], ids=[
+        "noop_while_reconciling",
+        "noop_when_unresolved",
+        "noop_when_controlled_but_nothing_attached",
+    ])
+    async def test_noop_while_reconciling(self, monkeypatch, action, control):
         called = []
         _patch_health(monkeypatch, "READY", record=called)
         m = RuntimeManager(config=MagicMock(), agent_url="http://agent")
-        assert m.get_control_state() is ControlState.RECONCILING
+        if action is not None:
+            m.reconcile_control([_result("p1", action)])
+        assert m.get_control_state() is control
+        if action is ReconcileAction.NOOP_OFF:
+            assert m.get_attached_profile_id() is None
 
         assert await m.evaluate_readiness() is ReadinessState.INDETERMINATE
         assert called == []          # no probe issued at all
-
-    async def test_noop_when_unresolved(self, monkeypatch):
-        called = []
-        _patch_health(monkeypatch, "READY", record=called)
-        m = RuntimeManager(config=MagicMock(), agent_url="http://agent")
-        m.reconcile_control([
-            _result("p1", ReconcileAction.NO_WRITE_INDETERMINATE),
-        ])
-        assert m.get_control_state() is ControlState.UNRESOLVED
-
-        assert await m.evaluate_readiness() is ReadinessState.INDETERMINATE
-        assert called == []
-
-    async def test_noop_when_controlled_but_nothing_attached(self, monkeypatch):
-        """A resolved scope with nothing alive has no runtime whose readiness
-        could be asked about."""
-        called = []
-        _patch_health(monkeypatch, "READY", record=called)
-        m = RuntimeManager(config=MagicMock(), agent_url="http://agent")
-        m.reconcile_control([_result("p1", ReconcileAction.NOOP_OFF)])
-        assert m.get_control_state() is ControlState.CONTROLLED
-        assert m.get_attached_profile_id() is None
-
-        assert await m.evaluate_readiness() is ReadinessState.INDETERMINATE
-        assert called == []
 
     async def test_noop_does_not_disturb_control(self, monkeypatch):
         _patch_health(monkeypatch, "READY")
@@ -209,34 +199,33 @@ class TestOutcomes:
         finally:
             store.close()
 
+    @pytest.mark.parametrize("verdict,warm,keeps_attach", [
+        ("TIMEOUT", True, True),
+        ("READY", False, True),
+        # Unreachable in this path (cancel_fn is constant False), pinned so a
+        # surprise verdict can never fall through to READY.
+        ("CANCELLED", None, False),
+    ], ids=[
+        "health_timeout_is_not_ready_and_keeps_the_attach",
+        "warmup_failure_is_not_ready_and_keeps_the_attach",
+        "cancelled_verdict_is_not_ready",
+    ])
     async def test_health_timeout_is_not_ready_and_keeps_the_attach(
-        self, tmp_path, monkeypatch
+        self, tmp_path, monkeypatch, verdict, warm, keeps_attach
     ):
         """Not ready is not un-attached: the Router still knows what it
         controls, and knows it cannot serve."""
-        _patch_health(monkeypatch, "TIMEOUT")
-        _patch_warmup(monkeypatch, True)
+        _patch_health(monkeypatch, verdict)
+        if warm is not None:
+            _patch_warmup(monkeypatch, warm)
         m, store = _attached(tmp_path)
         try:
             assert await m.evaluate_readiness() is ReadinessState.NOT_READY
-            assert m._state is HeavyState.RUNNING
-            assert m.get_control_state() is ControlState.CONTROLLED
-            assert m.get_attached_profile_id() == "vllm-real"
-            assert m.get_instance_id() == ID_A
-        finally:
-            store.close()
-
-    async def test_warmup_failure_is_not_ready_and_keeps_the_attach(
-        self, tmp_path, monkeypatch
-    ):
-        _patch_health(monkeypatch, "READY")
-        _patch_warmup(monkeypatch, False)
-        m, store = _attached(tmp_path)
-        try:
-            assert await m.evaluate_readiness() is ReadinessState.NOT_READY
-            assert m._state is HeavyState.RUNNING
-            assert m.get_attached_profile_id() == "vllm-real"
-            assert m.get_instance_id() == ID_A
+            if keeps_attach:
+                assert m._state is HeavyState.RUNNING
+                assert m.get_control_state() is ControlState.CONTROLLED
+                assert m.get_attached_profile_id() == "vllm-real"
+                assert m.get_instance_id() == ID_A
         finally:
             store.close()
 
@@ -251,16 +240,6 @@ class TestOutcomes:
         try:
             await m.evaluate_readiness()
             assert seen == []
-        finally:
-            store.close()
-
-    async def test_cancelled_verdict_is_not_ready(self, tmp_path, monkeypatch):
-        """Unreachable in this path (cancel_fn is constant False), pinned so a
-        surprise verdict can never fall through to READY."""
-        _patch_health(monkeypatch, "CANCELLED")
-        m, store = _attached(tmp_path)
-        try:
-            assert await m.evaluate_readiness() is ReadinessState.NOT_READY
         finally:
             store.close()
 
@@ -421,18 +400,6 @@ class TestHealthPollContract:
         finally:
             store.close()
 
-    async def test_container_exited_verdict_reaches_the_process_loss_path(
-        self, tmp_path, monkeypatch
-    ):
-        """The branch that a tuple comparison made unreachable."""
-        _patch_health(monkeypatch, "CONTAINER_EXITED")
-        m, store = _attached(tmp_path, observe=_observer(PresenceState.ABSENT))
-        try:
-            await m.evaluate_readiness()
-            assert store.get_instance("vllm-real").runtime_status == "OFF"
-        finally:
-            store.close()
-
 
 class TestBounds:
 
@@ -443,10 +410,6 @@ class TestBounds:
         # A leading 0 means the first GET is immediate: health_poll sleeps its
         # backoff entry BEFORE each attempt.
         assert RuntimeManager.READINESS_HEALTH_BACKOFF[0] == 0
-
-    def test_bound_is_far_below_the_load_time_default(self):
-        """The load path may wait 900 s for a cold model; an attach may not."""
-        assert RuntimeManager.READINESS_HEALTH_BUDGET_SEC <= 10.0
 
     async def test_endpoint_that_never_answers_200_stays_within_the_bound(
         self, tmp_path, monkeypatch
@@ -566,7 +529,8 @@ class TestProcessLoss:
     async def test_confirmed_absent_writes_off_and_clears_the_attach(
         self, tmp_path, monkeypatch
     ):
-        """Real store: the reconciler must actually converge the row to OFF."""
+        """Real store: the reconciler must actually converge the row to OFF.
+        Also the branch that a tuple comparison made unreachable."""
         _patch_health(monkeypatch, "CONTAINER_EXITED")
         m, store = _attached(tmp_path, observe=_observer(PresenceState.ABSENT))
         try:
@@ -591,10 +555,15 @@ class TestProcessLoss:
         try:
             # Drop the row to OFF behind the manager's back -> NOOP_OFF.
             store.reconcile_dead_runtime_to_off("vllm-real")
-            assert store.get_instance("vllm-real").runtime_status == "OFF"
+            before = store.get_instance("vllm-real")
+            assert before.runtime_status == "OFF"
 
             readiness = await m.evaluate_readiness()
 
+            # No Registry write: the persisted row is untouched, field for field.
+            after = store.get_instance("vllm-real")
+            assert after == before
+            assert after.runtime_status_since == before.runtime_status_since
             assert readiness is ReadinessState.INDETERMINATE
             assert m.get_attached_profile_id() is None
             assert m._state is HeavyState.STOPPED

@@ -58,16 +58,14 @@ def test_cli_verify_exit_codes(tmp_path):
 
 # === minimal SemVer ===
 
-def test_version_ten_beats_nine():
-    assert bv.version_ge("1.10.0", "1.9.0") is True
-
-
-def test_version_equal_passes():
-    assert bv.version_ge("1.0.0", "1.0.0") is True
-
-
-def test_version_below_min_rejected():
-    assert bv.version_ge("1.8.0", "1.9.0") is False
+# 1.10.0 vs 1.9.0 is the pair a lexicographic compare gets wrong.
+@pytest.mark.parametrize("current, minimum, expected", [
+    ("1.10.0", "1.9.0", True),
+    ("1.0.0", "1.0.0", True),
+    ("1.8.0", "1.9.0", False),
+], ids=["ten-beats-nine", "equal", "below"])
+def test_version_ten_beats_nine(current, minimum, expected):
+    assert bv.version_ge(current, minimum) is expected
 
 
 def test_version_malformed_raises():
@@ -276,6 +274,7 @@ def test_exact_flags_an_unlisted_file(tmp_path):
     assert errors == ["unlisted file: scripts/stowaway.sh"]
 
 
+@pytest.mark.tier_b
 def test_exact_names_every_offender(tmp_path):
     root = _make_bundle(tmp_path)
     (root / "profiles" / "a.txt").write_bytes(b"a")
@@ -429,6 +428,11 @@ class TestResolveCheck:
 
     def test_not_validated_fails(self):
         assert bv.resolve_check(_URL, "p", opener=_opener({"validated": False})) == 1
+
+    def test_body_without_a_verdict_fails(self):
+        """Only an explicit validated=true proves the profile; an error body
+        that carries no verdict must not pass the activation probe."""
+        assert bv.resolve_check(_URL, "p", opener=_opener({"detail": "x"})) == 1
 
     def test_unreachable_is_unverifiable(self):
         assert bv.resolve_check(

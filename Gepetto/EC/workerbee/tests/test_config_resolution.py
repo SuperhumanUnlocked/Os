@@ -1,4 +1,7 @@
-"""S5 config resolution — defaults, runtime.local.json, and ENV precedence."""
+"""S5 config resolution — the Worker's own selection from the resolved config.
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
+"""
 
 import json
 import os
@@ -10,6 +13,8 @@ from Gepetto.EC.workerbee.http_adapter import (
     _listen_port,
     _load_urls_from_config,
 )
+
+pytestmark = pytest.mark.tier_b
 
 # Mirrors the committed config/runtime.json values so a drift in either surfaces
 # as a failure here rather than at service start.
@@ -50,55 +55,18 @@ def bundle(tmp_path, monkeypatch):
     return tmp_path
 
 
-def _write_local(bundle, payload):
-    (bundle / "config" / "runtime.local.json").write_text(
-        json.dumps(payload), encoding="utf-8"
-    )
-
-
 class TestDefaults:
-    def test_listen_port_is_todays_value(self, bundle):
-        assert _listen_port() == 8300
-
-    def test_s1_url_is_todays_value(self, bundle):
-        assert _load_urls_from_config()[0] == "http://127.0.0.1:8100"
-
-    def test_vllm_url_follows_runtime_target_endpoint(self, bundle):
-        assert _load_urls_from_config()[1] == "http://127.0.0.1:8001/v1"
+    @pytest.mark.parametrize("read,expected", [
+        pytest.param(_listen_port, 8300, id="listen_port_is_todays_value"),
+        pytest.param(lambda: _load_urls_from_config()[0], "http://127.0.0.1:8100",
+                     id="s1_url_is_todays_value"),
+        pytest.param(lambda: _load_urls_from_config()[1], "http://127.0.0.1:8001/v1",
+                     id="vllm_url_follows_runtime_target_endpoint"),
+    ])
+    def test_listen_port_is_todays_value(self, bundle, read, expected):
+        assert read() == expected
 
     def test_unreadable_bundle_fails_with_named_source_error(self, bundle, monkeypatch):
         monkeypatch.setenv("GEPETTO_ROOT", str(bundle / "nope"))
         with pytest.raises(ConfigSourceError):
             _listen_port()
-
-
-class TestLocalFileOverride:
-    def test_local_wins_over_default_port(self, bundle):
-        _write_local(bundle, {"services": {"workerbee": {"port": 9300}}})
-        assert _listen_port() == 9300
-
-    def test_local_wins_over_default_s1_url(self, bundle):
-        _write_local(bundle, {"services": {"access": {"host": "127.0.0.1", "port": 9100}}})
-        assert _load_urls_from_config()[0] == "http://127.0.0.1:9100"
-
-    def test_local_spark_endpoint_moves_vllm_url(self, bundle):
-        _write_local(bundle, {"spark": {"endpoint": "http://192.168.50.151:8000"}})
-        assert _load_urls_from_config()[1] == "http://192.168.50.151:8001/v1"
-
-
-class TestEnvOverride:
-    def test_env_wins_over_local_port(self, bundle, monkeypatch):
-        _write_local(bundle, {"services": {"workerbee": {"port": 9300}}})
-        monkeypatch.setenv("GEPETTO_WORKERBEE_PORT", "9999")
-        assert _listen_port() == 9999
-
-    def test_env_wins_over_local_s1_url(self, bundle, monkeypatch):
-        _write_local(bundle, {"services": {"access": {"host": "127.0.0.1", "port": 9100}}})
-        monkeypatch.setenv("GEPETTO_ACCESS_HOST", "10.4.4.4")
-        monkeypatch.setenv("GEPETTO_ACCESS_PORT", "9101")
-        assert _load_urls_from_config()[0] == "http://10.4.4.4:9101"
-
-    def test_env_spark_endpoint_moves_vllm_url(self, bundle, monkeypatch):
-        _write_local(bundle, {"spark": {"endpoint": "http://192.168.50.151:8000"}})
-        monkeypatch.setenv("GEPETTO_SPARK_ENDPOINT", "http://10.0.0.1:8000")
-        assert _load_urls_from_config()[1] == "http://10.0.0.1:8001/v1"

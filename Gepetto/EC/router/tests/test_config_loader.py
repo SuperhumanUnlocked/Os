@@ -180,24 +180,41 @@ runtime:
     return str(config_file)
 
 
-def test_runtime_target_projects_backend(spark_config_path, clean_env):
-    config = load_config(spark_config_path)
-    
-    spark_backend = [b for b in config.backends if b.id == "spark-ollama"][0]
-    assert spark_backend.base_url == "http://127.0.0.1:11434"
-
-
-def test_runtime_target_endpoint_projects_backend(
-    spark_config_path, monkeypatch, clean_env
+def test_runtime_target_projects_backend(
+    spark_config_path, tmp_path, monkeypatch, clean_env
 ):
     monkeypatch.setenv(
-        "GEPETTO_SPARK_ENDPOINT", "http://192.168.50.197:8000"
+        "GEPETTO_ROOT",
+        str(_gepetto_bundle(tmp_path, runtime_target_host="10.20.30.40")),
     )
-    
+
     config = load_config(spark_config_path)
-    
+
     spark_backend = [b for b in config.backends if b.id == "spark-ollama"][0]
-    assert spark_backend.base_url == "http://192.168.50.197:11434"
+    assert spark_backend.base_url == "http://10.20.30.40:11434"
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "expected"),
+    [
+        ("http://192.168.50.197:8000", "http://192.168.50.197:11434"),
+        ("http://10.0.0.1:8000", "http://10.0.0.1:11434"),
+    ],
+    ids=[
+        "runtime_target_endpoint_projects_backend",
+        "runtime_target_projection_preserves_backend_port",
+    ],
+)
+def test_runtime_target_endpoint_projects_backend(
+    spark_config_path, monkeypatch, clean_env, endpoint, expected
+):
+    monkeypatch.setenv("GEPETTO_SPARK_ENDPOINT", endpoint)
+
+    config = load_config(spark_config_path)
+
+    spark_backend = [b for b in config.backends if b.id == "spark-ollama"][0]
+    assert ":11434" in spark_backend.base_url
+    assert spark_backend.base_url == expected
 
 
 def test_runtime_target_projection_ignores_other_backend(
@@ -211,18 +228,6 @@ def test_runtime_target_projection_ignores_other_backend(
 
     other_backend = [b for b in config.backends if b.id == "other-ollama"][0]
     assert other_backend.base_url == "http://127.0.0.1:11434"
-
-
-def test_runtime_target_projection_preserves_backend_port(
-    spark_config_path, monkeypatch, clean_env
-):
-    monkeypatch.setenv("GEPETTO_SPARK_ENDPOINT", "http://10.0.0.1:8000")
-    
-    config = load_config(spark_config_path)
-    
-    spark_backend = [b for b in config.backends if b.id == "spark-ollama"][0]
-    assert ":11434" in spark_backend.base_url
-    assert spark_backend.base_url == "http://10.0.0.1:11434"
 
 
 def test_retired_spark_host_env_cannot_change_backend(
@@ -261,15 +266,26 @@ def test_unreachable_config_layer_is_a_named_failure(tmp_path, clean_env, monkey
         load_config(str(yaml_file))
 
 
-def test_local_override_moves_router_port(tmp_path, clean_env, monkeypatch):
-    bundle = _gepetto_bundle(tmp_path)
-    (bundle / "config" / "runtime.local.json").write_text(
-        json.dumps({"services": {"router": {"port": 9002}}}), encoding="utf-8"
-    )
-    monkeypatch.setenv("GEPETTO_ROOT", str(bundle))
+@pytest.mark.parametrize(
+    ("local_port", "env_port", "expected"),
+    [(9002, None, 9002), (None, "9003", 9003)],
+    ids=["local_override_moves_router_port", "gepetto_env_override_moves_router_port"],
+)
+def test_local_override_moves_router_port(
+    tmp_path, clean_env, monkeypatch, local_port, env_port, expected
+):
+    if local_port is not None:
+        bundle = _gepetto_bundle(tmp_path)
+        (bundle / "config" / "runtime.local.json").write_text(
+            json.dumps({"services": {"router": {"port": local_port}}}),
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("GEPETTO_ROOT", str(bundle))
+    if env_port is not None:
+        monkeypatch.setenv("GEPETTO_ROUTER_PORT", env_port)
     yaml_file = tmp_path / "router.yaml"
     yaml_file.write_text(_MINIMAL_YAML.format(extra=""))
-    assert load_config(str(yaml_file)).runtime.port == 9002
+    assert load_config(str(yaml_file)).runtime.port == expected
 
 
 def test_router_bind_host_comes_from_gepetto_config(tmp_path, clean_env, monkeypatch):
@@ -295,13 +311,6 @@ def test_router_direct_entry_rejects_non_loopback_host(tmp_path, clean_env, monk
     assert "GEPETTO_ROUTER_HOST" in raised.value.issues[0].message
 
 
-def test_gepetto_env_override_moves_router_port(tmp_path, clean_env, monkeypatch):
-    monkeypatch.setenv("GEPETTO_ROUTER_PORT", "9003")
-    yaml_file = tmp_path / "router.yaml"
-    yaml_file.write_text(_MINIMAL_YAML.format(extra=""))
-    assert load_config(str(yaml_file)).runtime.port == 9003
-
-
 def test_cors_origin_derived_from_access_service(tmp_path, clean_env, monkeypatch):
     monkeypatch.setenv(
         "GEPETTO_ROOT",
@@ -310,14 +319,6 @@ def test_cors_origin_derived_from_access_service(tmp_path, clean_env, monkeypatc
     yaml_file = tmp_path / "router.yaml"
     yaml_file.write_text(_MINIMAL_YAML.format(extra=""))
     assert load_config(str(yaml_file)).runtime.cors_origins == ["http://10.0.0.5:9100"]
-
-
-def test_cors_does_not_mask_an_unreachable_config_layer(tmp_path, clean_env, monkeypatch):
-    monkeypatch.setenv("GEPETTO_ROOT", str(tmp_path / "no-bundle"))
-    yaml_file = tmp_path / "router.yaml"
-    yaml_file.write_text(_MINIMAL_YAML.format(extra=""))
-    with pytest.raises(ConfigSourceError):
-        load_config(str(yaml_file))
 
 
 def test_yaml_cors_entries_kept_as_extras(tmp_path, clean_env):

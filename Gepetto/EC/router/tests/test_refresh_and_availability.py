@@ -1,3 +1,5 @@
+"""Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only)."""
+
 from __future__ import annotations
 
 import ast
@@ -508,6 +510,7 @@ class TestRefreshEndpoint:
         finally:
             heavy_module.set_runtime_manager(None)
 
+    @pytest.mark.tier_b
     def test_response_model_is_a_distinct_dto_from_the_status_dto(self):
         """Both are published UI DTOs since AP-3, and they stay separate.
 
@@ -523,6 +526,7 @@ class TestRefreshEndpoint:
         # The distinguishing field, stated rather than implied.
         assert "diagnostics" not in RuntimeStatusUiDTO.model_fields
 
+    @pytest.mark.tier_b
     def test_response_model_is_published_from_the_ui_dto_package(self):
         """AP-3 moved it out of `api/heavy.py`: the control facts it carries are
         UI contract, and the published UI contract has one home."""
@@ -535,6 +539,7 @@ class TestRefreshEndpoint:
         assert Exported.__module__ == "Gepetto.EC.router.dtos.ui.runtime"
         assert "HeavyRefreshResponse" in ui_package.__all__
 
+    @pytest.mark.tier_b
     def test_control_state_description_names_every_control_state(self):
         """The field described only `CONTROLLED | UNRESOLVED` while
         `ControlState` also defines `RECONCILING` — the startup value. A UI
@@ -585,26 +590,29 @@ class TestCommandAvailability:
 
     # can_stop — a target resolves in ANY control state
 
-    @pytest.mark.parametrize("control", [
-        ControlState.CONTROLLED, ControlState.UNRESOLVED, ControlState.RECONCILING,
+    @pytest.mark.parametrize("control,attached,status,expected", [
+        (ControlState.CONTROLLED,  False, "RUNNING", True),
+        (ControlState.UNRESOLVED,  False, "RUNNING", True),
+        (ControlState.RECONCILING, False, "RUNNING", True),
+        (ControlState.CONTROLLED,  False, "OFF",     False),
+        (ControlState.CONTROLLED,  False, "ERROR",   False),
+        (ControlState.UNRESOLVED,  True,  "OFF",     True),
+    ], ids=[
+        "can_stop_with_a_persisted_target-CONTROLLED",
+        "can_stop_with_a_persisted_target-UNRESOLVED",
+        "can_stop_with_a_persisted_target-RECONCILING",
+        "cannot_stop_without_a_target-OFF",
+        "cannot_stop_without_a_target-ERROR",
+        "can_stop_with_an_attached_profile",
     ])
-    def test_can_stop_with_a_persisted_target(self, tmp_path, control):
+    def test_can_stop_with_a_persisted_target(self, tmp_path, control, attached,
+                                              status, expected):
         """UNRESOLVED is exactly when an operator most needs to stop something;
         refusing then would strand the runtime the Router lost track of."""
-        m, store = self._m(tmp_path, control=control, attached=False, busy=False,
-                           rows=[("vllm-x", "RUNNING", {})])
+        m, store = self._m(tmp_path, control=control, attached=attached,
+                           busy=False, rows=[("vllm-x", status, {})])
         try:
-            assert m.can_stop() is True
-        finally:
-            store.close()
-
-    @pytest.mark.parametrize("status", ["OFF", "ERROR"])
-    def test_cannot_stop_without_a_target(self, tmp_path, status):
-        m, store = self._m(tmp_path, control=ControlState.CONTROLLED,
-                           attached=False, busy=False,
-                           rows=[("vllm-x", status, {})])
-        try:
-            assert m.can_stop() is False
+            assert m.can_stop() is expected
         finally:
             store.close()
 
@@ -639,14 +647,6 @@ class TestCommandAvailability:
             # The other two are unchanged by this finding.
             assert m.can_start() is False
             assert m.can_refresh() is False
-        finally:
-            store.close()
-
-    def test_can_stop_with_an_attached_profile(self, tmp_path):
-        m, store = self._m(tmp_path, control=ControlState.UNRESOLVED,
-                           attached=True, busy=False)
-        try:
-            assert m.can_stop() is True
         finally:
             store.close()
 
@@ -852,28 +852,25 @@ class TestHealthProgressIsClearedWithTheAttach:
         assert m.get_status()["health_checks"] == {"attempted": 29, "max": 60}
         return m
 
-    async def test_an_unresolved_refresh_clears_them(self, tmp_path):
-        store = _store(tmp_path, [("p1", "RUNNING", {})])
-        try:
-            m = self._with_progress(_manager(store, observe=_observer({})))
-            await m.refresh()
-
-            assert m.get_control_state() is ControlState.UNRESOLVED
-            assert m.get_status()["health_checks"] is None
-        finally:
-            store.close()
-
-    async def test_a_resolved_empty_scope_clears_them(self, tmp_path):
-        """Nothing alive is a legitimate CONTROLLED verdict, and it clears the
-        attach memory just as UNRESOLVED does."""
+    @pytest.mark.parametrize("default,expected_control", [
+        (PresenceState.INDETERMINATE, ControlState.UNRESOLVED),
+        # Nothing alive is a legitimate CONTROLLED verdict, and it clears the
+        # attach memory just as UNRESOLVED does.
+        (PresenceState.ABSENT, ControlState.CONTROLLED),
+    ], ids=[
+        "an_unresolved_refresh_clears_them",
+        "a_resolved_empty_scope_clears_them",
+    ])
+    async def test_an_unresolved_refresh_clears_them(self, tmp_path, default,
+                                                     expected_control):
         store = _store(tmp_path, [("p1", "RUNNING", {})])
         try:
             m = self._with_progress(_manager(
-                store, observe=_observer({}, default=PresenceState.ABSENT)
+                store, observe=_observer({}, default=default)
             ))
             await m.refresh()
 
-            assert m.get_control_state() is ControlState.CONTROLLED
+            assert m.get_control_state() is expected_control
             assert m.get_attached_profile_id() is None
             assert m.get_status()["health_checks"] is None
         finally:

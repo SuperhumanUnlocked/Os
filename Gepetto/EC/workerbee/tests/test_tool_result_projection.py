@@ -1,4 +1,9 @@
+"""Tests marked `tier_b` protect shape/format only; the marker is inert until the
+gates declare it (then they run at integration only)."""
+
 import json
+
+import pytest
 
 from Gepetto.EC.contracts.governance_diagnostics import GovernanceWrapper
 from Gepetto.EC.file_service.file_ops import ClientLimits, FileOperations
@@ -148,24 +153,22 @@ class TestLeanErrorMessageAndRetryable:
         assert "client_id" not in msg
         assert "denied" in msg
 
-    def test_error_message_plain_passes_through(self):
-        assert lean_error_message("Tool call timed out after 15s") == "Tool call timed out after 15s"
-
-    def test_error_message_none_passes_through(self):
-        assert lean_error_message(None) is None
-
-    def test_error_message_unparseable_body_passes_through(self):
-        # Truncated/garbled JSON must not throw — message passes through.
-        assert lean_error_message("HTTP 500: {not valid json") == "HTTP 500: {not valid json"
-
-    def test_reject_is_not_retryable(self):
-        full = {"status": "rejected", "trace_ref": "tc-r", "message": "Rejected."}
-        assert llm_tool_content(full)["retryable"] is False
-
-    def test_timeout_error_is_retryable(self):
-        full = {"status": "error", "trace_ref": "tc-t",
-                "error_type": "tool_timeout", "message": "timed out"}
-        assert llm_tool_content(full)["retryable"] is True
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "Tool call timed out after 15s",
+            None,
+            # Truncated/garbled JSON must not throw — message passes through.
+            "HTTP 500: {not valid json",
+        ],
+        ids=[
+            "error_message_plain_passes_through",
+            "error_message_none_passes_through",
+            "error_message_unparseable_body_passes_through",
+        ],
+    )
+    def test_error_message_plain_passes_through(self, message):
+        assert lean_error_message(message) == message
 
     def test_http_error_is_not_retryable(self):
         full = {"status": "error", "trace_ref": "tc-h",
@@ -228,6 +231,7 @@ class TestLeanErrorMessageAndRetryable:
 # ============================================================================
 
 
+@pytest.mark.tier_b
 class TestReadAffordance:
     """Single-file reads project content as model data; S1 line metadata
     survives worker char-truncation as envelope fields; non-read JSON is

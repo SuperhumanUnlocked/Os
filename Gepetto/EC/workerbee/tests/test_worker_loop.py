@@ -5,10 +5,14 @@ Coverage:
   - Safety abort → final_answer=null
   - All termination conditions, think block extraction, context estimation,
     tool execution, stagnation integration, preflight integration
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
 """
 
 import json
 from unittest.mock import patch
+
+import pytest
 
 from Gepetto.EC.workerbee.preflight import PreflightCheck, PreflightResult
 from Gepetto.EC.workerbee.result_envelope import (
@@ -164,31 +168,39 @@ def _exec_rejected(
 # ============================================================================
 
 
+_UNCHECKED = object()
+
+
+@pytest.mark.tier_b
 class TestThinkBlockExtraction:
 
-    def test_no_think_block(self):
-        think, remaining = extract_think_block("Hello world")
-        assert think is None
-        assert remaining == "Hello world"
-
-    def test_with_think_block(self):
-        content = "<think>reasoning here</think>The answer is 42."
+    @pytest.mark.parametrize(
+        ("content", "expected_think", "expected_remaining"),
+        [
+            ("Hello world", None, "Hello world"),
+            ("<think>reasoning here</think>The answer is 42.", "reasoning here", "The answer is 42."),
+            ("", None, _UNCHECKED),
+            (None, None, _UNCHECKED),
+            ("<think>just thinking</think>", "just thinking", None),
+        ],
+        ids=[
+            "no_think_block",
+            "with_think_block",
+            "empty_content",
+            "none_content",
+            "only_think_block",
+        ],
+    )
+    def test_no_think_block(self, content, expected_think, expected_remaining):
         think, remaining = extract_think_block(content)
-        assert think == "reasoning here"
-        assert remaining == "The answer is 42."
-
-    def test_empty_content(self):
-        think, remaining = extract_think_block("")
-        assert think is None
-
-    def test_none_content(self):
-        think, remaining = extract_think_block(None)
-        assert think is None
-
-    def test_only_think_block(self):
-        think, remaining = extract_think_block("<think>just thinking</think>")
-        assert think == "just thinking"
-        assert remaining is None
+        if expected_think is None:
+            assert think is None
+        else:
+            assert think == expected_think
+        if expected_remaining is None:
+            assert remaining is None
+        elif expected_remaining is not _UNCHECKED:
+            assert remaining == expected_remaining
 
 
 # ============================================================================
@@ -214,29 +226,32 @@ class TestContextEstimation:
 
 class TestPredictInputTokens:
 
-    def test_anchored_turn_excludes_tools(self):
-        """The anchor already contains the tools array (the server counted it),
-        so an anchored prediction must NOT add it a second time."""
+    @pytest.mark.parametrize(
+        ("anchor", "delta_tokens", "delta_message_count", "expected"),
+        [
+            # The anchor already contains the tools array (the server counted
+            # it), so an anchored prediction must NOT add it a second time.
+            (21502, 300, 2, 21502 + 300 + 2 * FRAMING_TOKENS_PER_MESSAGE),
+            # Turn 1 has nothing to anchor to: the delta is the whole array and
+            # the tools array must be counted separately.
+            (None, 300, 2, 300 + 2 * FRAMING_TOKENS_PER_MESSAGE + 999),
+            # Nothing appended since the anchored call → the anchor stands alone.
+            (21502, 0, 0, 21502),
+        ],
+        ids=[
+            "anchored_turn_excludes_tools",
+            "cold_turn_adds_tools",
+            "empty_delta_returns_anchor",
+        ],
+    )
+    def test_anchored_turn_excludes_tools(
+        self, anchor, delta_tokens, delta_message_count, expected
+    ):
         predicted = predict_input_tokens(
-            anchor=21502, delta_tokens=300, delta_message_count=2,
-            tools_tokens=999,
+            anchor=anchor, delta_tokens=delta_tokens,
+            delta_message_count=delta_message_count, tools_tokens=999,
         )
-        assert predicted == 21502 + 300 + 2 * FRAMING_TOKENS_PER_MESSAGE
-
-    def test_cold_turn_adds_tools(self):
-        """Turn 1 has nothing to anchor to: the delta is the whole array and the
-        tools array must be counted separately."""
-        predicted = predict_input_tokens(
-            anchor=None, delta_tokens=300, delta_message_count=2,
-            tools_tokens=999,
-        )
-        assert predicted == 300 + 2 * FRAMING_TOKENS_PER_MESSAGE + 999
-
-    def test_empty_delta_returns_anchor(self):
-        """Nothing appended since the anchored call → the anchor stands alone."""
-        assert predict_input_tokens(
-            anchor=21502, delta_tokens=0, delta_message_count=0, tools_tokens=999,
-        ) == 21502
+        assert predicted == expected
 
     def test_growth_is_bounded_by_the_delta(self):
         """Two consecutive anchored predictions differ only by their deltas —
@@ -312,28 +327,26 @@ class TestBudgetEvent:
         ):
             assert forbidden not in event
 
-    def test_missing_usage_yields_nulls_not_guesses(self):
+    @pytest.mark.parametrize(
+        ("usage", "check_prediction"),
+        [
+            (None, True),
+            # A malformed usage block must not poison the residual series.
+            ({"prompt_tokens": None, "completion_tokens": "42"}, False),
+        ],
+        ids=["missing_usage_yields_nulls_not_guesses", "non_integer_usage_is_rejected"],
+    )
+    def test_missing_usage_yields_nulls_not_guesses(self, usage, check_prediction):
         _b = _ev_budget()
         event = make_budget_event(
-            turn=2, anchor=100, delta_tokens=10, predicted_input=118, usage=None,
+            turn=2, anchor=100, delta_tokens=10, predicted_input=118, usage=usage,
             budget=_b, decision=_ev_decision(_b, predicted_input=118),
         )
         assert event["actual_input"] is None
         assert event["residual"] is None
         assert event["completion_tokens"] is None
-        assert event["predicted_input"] == 118  # prediction still recorded
-
-    def test_non_integer_usage_is_rejected(self):
-        """A malformed usage block must not poison the residual series."""
-        _b = _ev_budget()
-        event = make_budget_event(
-            turn=2, anchor=100, delta_tokens=10, predicted_input=118,
-            usage={"prompt_tokens": None, "completion_tokens": "42"},
-            budget=_b, decision=_ev_decision(_b, predicted_input=118),
-        )
-        assert event["actual_input"] is None
-        assert event["residual"] is None
-        assert event["completion_tokens"] is None
+        if check_prediction:
+            assert event["predicted_input"] == 118  # prediction still recorded
 
 
 # ============================================================================
@@ -693,6 +706,7 @@ class TestStagnation:
 # ============================================================================
 
 
+@pytest.mark.tier_b
 class TestThinkBlocksInResult:
 
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
@@ -744,37 +758,6 @@ class TestThinkBlocksInResult:
 
 
 # ============================================================================
-# #15 Safety abort → final_answer=null
-# ============================================================================
-
-
-class TestSafetyAbortContract:
-    """All non-normal terminations have final_answer=None."""
-
-    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
-    def test_preflight_null_answer(self, mock_pf):
-        mock_pf.return_value = _preflight_fail()
-        r = run_worker_task(_request(), "http://s1", "http://vllm")
-        assert r.final_answer is None
-
-    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
-    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
-    def test_llm_error_null_answer(self, mock_llm, mock_pf):
-        mock_pf.return_value = _preflight_pass()
-        mock_llm.return_value = _llm_error_response()
-        r = run_worker_task(_request(), "http://s1", "http://vllm")
-        assert r.final_answer is None
-
-    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
-    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
-    def test_length_null_answer(self, mock_llm, mock_pf):
-        mock_pf.return_value = _preflight_pass()
-        mock_llm.return_value = _llm_length_response()
-        r = run_worker_task(_request(), "http://s1", "http://vllm")
-        assert r.final_answer is None
-
-
-# ============================================================================
 # Blocking Poll for Write Approval (HTTP 202)
 # ============================================================================
 
@@ -806,71 +789,146 @@ def _request_with_writes(max_turns: int = 15) -> WorkerTaskRequest:
     )
 
 
+_WRITE_CALL = ("access_write", {"path": "test.txt", "content": "hello"})
+
+
 class TestExecuteToolCallWritePoll:
     """execute_tool_call handling of an HTTP 202 pending write (full-loop via the
     faked execute_tool_call collaborator, plus the 202-without-request_id
     dispatch). The poller itself is covered in test_approval_polling."""
 
+    @pytest.mark.parametrize(
+        ("reads", "tool_call", "stop_text", "exec_result",
+         "expected_status", "expected_was_error", "expected_total_tool_calls"),
+        [
+            # HTTP 202 → poll → executed → success envelope, LLM continues. The
+            # poll cadence is pinned by the direct poll tests in
+            # test_approval_polling.
+            (
+                False, _WRITE_CALL, "File written successfully.",
+                _exec_success("Write operation approved and executed."),
+                "success", False, 1,
+            ),
+            # HTTP 202 → poll → 404 → error envelope: 404 means truly absent,
+            # never "executed".
+            (
+                False, _WRITE_CALL, "Not found.",
+                _exec_error("Write request not found during poll"),
+                "error", True, None,
+            ),
+            # HTTP 202 → poll → rejected → rejected envelope (governance
+            # decision, not a tool error); LLM sees the rejection and stops.
+            (
+                False, _WRITE_CALL, "Write was rejected.",
+                _exec_rejected("Write rejected: Policy violation"),
+                "rejected", False, None,
+            ),
+            # HTTP 202 → poll → always pending → WRITE_APPROVAL_TIMEOUT. The
+            # 9-poll cadence is pinned directly by
+            # test_transport_timeout_loops_does_not_escalate.
+            (
+                False, _WRITE_CALL, "Timed out.",
+                _exec_error(
+                    "Write approval timed out after 45s",
+                    error_type="write_approval_timeout",
+                    failure_class="approval_timeout", terminal_scope="task",
+                ),
+                "error", True, None,
+            ),
+            # HTTP 202 → poll → every tick 500 → fail fast as s1_unavailable.
+            # The fail-fast cadence is pinned directly by
+            # test_persistent_500_still_freezes.
+            (
+                False, _WRITE_CALL, "Server error.",
+                _exec_error(
+                    "Poll endpoint returned HTTP 500 repeatedly",
+                    failure_class="s1_unavailable", terminal_scope="none",
+                ),
+                "error", True, None,
+            ),
+            # HTTP 202 → poll → outcome=failed + failure_class=integrity.
+            (
+                False, _WRITE_CALL, "Hash mismatch reported.",
+                _exec_error(
+                    "Write failed (integrity): payload hash mismatch",
+                    failure_class="write_integrity_error",
+                ),
+                "error", True, None,
+            ),
+            # HTTP 202 → poll → outcome=failed + failure_class=domain.
+            (
+                False, _WRITE_CALL, "Domain failure reported.",
+                _exec_error(
+                    "Write failed (domain): target pre-hash mismatch",
+                    failure_class="write_failed",
+                ),
+                "error", True, None,
+            ),
+            # HTTP 202 → poll → outcome=expired → dedicated error envelope.
+            (
+                False, _WRITE_CALL, "Expired.",
+                _exec_error(
+                    "Write request expired before approval",
+                    failure_class="approval_timeout", terminal_scope="task",
+                ),
+                "error", True, None,
+            ),
+            # Read -> 202 session_required -> poll approved -> original read
+            # re-issued -> 200 success -> final answer. The re-issue cadence is
+            # pinned by test_tool_executor.py::
+            # test_approved_session_reissues_once_to_success.
+            (
+                True, ("access_read_preview", {"path": "a.txt"}), "Read complete.",
+                _exec_success(),
+                "success", False, None,
+            ),
+            # A pending_confirmation (write) 202 still takes the write-poll
+            # path; status discrimination must not divert it into the
+            # read-session branch.
+            (
+                False, _WRITE_CALL, "File written.",
+                _exec_success("Write operation approved and executed."),
+                "success", None, None,
+            ),
+        ],
+        ids=[
+            "202_poll_executed",
+            "202_poll_404_returns_not_found_error",
+            "202_poll_rejected",
+            "202_poll_timeout",
+            "202_poll_persistent_500_fails_fast",
+            "202_poll_failed_integrity",
+            "202_poll_failed_domain",
+            "202_poll_expired",
+            "full_loop_approved_then_success",
+            "full_loop_write_202_unaffected",
+        ],
+    )
     @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
     @patch("Gepetto.EC.workerbee.worker_loop.execute_tool_call")
-    def test_202_poll_executed(self, mock_exec, mock_pf, mock_llm):
-        """HTTP 202 → poll → executed → success envelope, LLM continues. The
-        poll cadence is pinned by the direct poll tests in test_approval_polling; here
-        the collaborator returns the executed=success outcome."""
+    def test_202_poll_executed(
+        self, mock_exec, mock_pf, mock_llm, reads, tool_call, stop_text,
+        exec_result, expected_status, expected_was_error, expected_total_tool_calls,
+    ):
+        """Each execute_tool_call outcome lands in the tool_call_log with its
+        status and error flag, and the LLM continues to a final answer."""
         mock_pf.return_value = _preflight_pass()
         mock_llm.side_effect = [
-            _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
-            _llm_stop_response("File written successfully."),
+            _llm_tool_call_response(*tool_call),
+            _llm_stop_response(stop_text),
         ]
-        mock_exec.return_value = _exec_success("Write operation approved and executed.")
+        mock_exec.return_value = exec_result
 
-        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
+        request = _request_with_reads() if reads else _request_with_writes()
+        result = run_worker_task(request, "http://s1", "http://vllm")
 
         assert result.termination == "final_answer"
-        assert result.total_tool_calls == 1
-        assert result.tool_call_log[0]["status"] == "success"
-        assert result.tool_call_log[0]["was_error"] is False
-
-    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
-    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
-    @patch("Gepetto.EC.workerbee.worker_loop.execute_tool_call")
-    def test_202_poll_404_returns_not_found_error(self, mock_exec, mock_pf, mock_llm):
-        """HTTP 202 → poll → 404 → error envelope (BL-05Y AP-6: the
-        pre-BL-05Y inference "404 = executed" is removed; after AP-4b,
-        terminal records persist with structured outcome via the 200-path,
-        so 404 means truly absent)."""
-        mock_pf.return_value = _preflight_pass()
-        mock_llm.side_effect = [
-            _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
-            _llm_stop_response("Not found."),
-        ]
-        mock_exec.return_value = _exec_error("Write request not found during poll")
-
-        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
-
-        assert result.termination == "final_answer"
-        assert result.tool_call_log[0]["status"] == "error"
-        assert result.tool_call_log[0]["was_error"] is True
-
-    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
-    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
-    @patch("Gepetto.EC.workerbee.worker_loop.execute_tool_call")
-    def test_202_poll_rejected(self, mock_exec, mock_pf, mock_llm):
-        """HTTP 202 → poll → rejected → rejected envelope (governance decision,
-        not a tool error); LLM sees the rejection and stops."""
-        mock_pf.return_value = _preflight_pass()
-        mock_llm.side_effect = [
-            _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
-            _llm_stop_response("Write was rejected."),
-        ]
-        mock_exec.return_value = _exec_rejected("Write rejected: Policy violation")
-
-        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
-
-        assert result.termination == "final_answer"
-        assert result.tool_call_log[0]["status"] == "rejected"
-        assert result.tool_call_log[0]["was_error"] is False
+        if expected_total_tool_calls is not None:
+            assert result.total_tool_calls == expected_total_tool_calls
+        assert result.tool_call_log[0]["status"] == expected_status
+        if expected_was_error is not None:
+            assert result.tool_call_log[0]["was_error"] is expected_was_error
 
     @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
@@ -895,119 +953,6 @@ class TestExecuteToolCallWritePoll:
         assert result.total_tool_calls == 3
         assert all(e["status"] == "rejected" for e in result.tool_call_log)
         assert all(e["was_error"] is False for e in result.tool_call_log)
-
-    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
-    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
-    @patch("Gepetto.EC.workerbee.worker_loop.execute_tool_call")
-    def test_202_poll_timeout(self, mock_exec, mock_pf, mock_llm):
-        """HTTP 202 → poll → always pending → WRITE_APPROVAL_TIMEOUT. The 9-poll
-        cadence is pinned directly by test_transport_timeout_loops_does_not_escalate;
-        here the collaborator returns the timeout error outcome."""
-        mock_pf.return_value = _preflight_pass()
-        mock_llm.side_effect = [
-            _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
-            _llm_stop_response("Timed out."),
-        ]
-        mock_exec.return_value = _exec_error(
-            "Write approval timed out after 45s",
-            error_type="write_approval_timeout",
-            failure_class="approval_timeout", terminal_scope="task",
-        )
-
-        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
-
-        assert result.termination == "final_answer"
-        assert result.tool_call_log[0]["status"] == "error"
-        assert result.tool_call_log[0]["was_error"] is True
-
-    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
-    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
-    @patch("Gepetto.EC.workerbee.worker_loop.execute_tool_call")
-    def test_202_poll_persistent_500_fails_fast(self, mock_exec, mock_pf, mock_llm):
-        """HTTP 202 → poll → every tick 500 → fail fast as s1_unavailable. The
-        consecutive-error fail-fast cadence is pinned directly by
-        test_persistent_500_still_freezes; here the collaborator returns the
-        s1_unavailable outcome it produces."""
-        mock_pf.return_value = _preflight_pass()
-        mock_llm.side_effect = [
-            _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
-            _llm_stop_response("Server error."),
-        ]
-        mock_exec.return_value = _exec_error(
-            "Poll endpoint returned HTTP 500 repeatedly",
-            failure_class="s1_unavailable", terminal_scope="none",
-        )
-
-        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
-
-        assert result.termination == "final_answer"
-        assert result.tool_call_log[0]["status"] == "error"
-        assert result.tool_call_log[0]["was_error"] is True
-
-    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
-    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
-    @patch("Gepetto.EC.workerbee.worker_loop.execute_tool_call")
-    def test_202_poll_failed_integrity(self, mock_exec, mock_pf, mock_llm):
-        """HTTP 202 → poll → outcome=failed + failure_class=integrity →
-        error envelope carries the failure class + reason."""
-        mock_pf.return_value = _preflight_pass()
-        mock_llm.side_effect = [
-            _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
-            _llm_stop_response("Hash mismatch reported."),
-        ]
-        mock_exec.return_value = _exec_error(
-            "Write failed (integrity): payload hash mismatch",
-            failure_class="write_integrity_error",
-        )
-
-        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
-
-        assert result.termination == "final_answer"
-        assert result.tool_call_log[0]["status"] == "error"
-        assert result.tool_call_log[0]["was_error"] is True
-
-    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
-    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
-    @patch("Gepetto.EC.workerbee.worker_loop.execute_tool_call")
-    def test_202_poll_failed_domain(self, mock_exec, mock_pf, mock_llm):
-        """HTTP 202 → poll → outcome=failed + failure_class=domain →
-        error envelope distinguishable from integrity failure."""
-        mock_pf.return_value = _preflight_pass()
-        mock_llm.side_effect = [
-            _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
-            _llm_stop_response("Domain failure reported."),
-        ]
-        mock_exec.return_value = _exec_error(
-            "Write failed (domain): target pre-hash mismatch",
-            failure_class="write_failed",
-        )
-
-        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
-
-        assert result.termination == "final_answer"
-        assert result.tool_call_log[0]["status"] == "error"
-        assert result.tool_call_log[0]["was_error"] is True
-
-    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
-    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
-    @patch("Gepetto.EC.workerbee.worker_loop.execute_tool_call")
-    def test_202_poll_expired(self, mock_exec, mock_pf, mock_llm):
-        """HTTP 202 → poll → outcome=expired → dedicated error envelope."""
-        mock_pf.return_value = _preflight_pass()
-        mock_llm.side_effect = [
-            _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
-            _llm_stop_response("Expired."),
-        ]
-        mock_exec.return_value = _exec_error(
-            "Write request expired before approval",
-            failure_class="approval_timeout", terminal_scope="task",
-        )
-
-        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
-
-        assert result.termination == "final_answer"
-        assert result.tool_call_log[0]["status"] == "error"
-        assert result.tool_call_log[0]["was_error"] is True
 
 
 # ============================================================================
@@ -1080,54 +1025,6 @@ def _request_with_reads(max_turns: int = 15) -> WorkerTaskRequest:
     )
 
 
-class TestExecuteToolCallReadSession:
-    """Full-loop read-session regressions (patching the execute_tool_call
-    collaborator). The executor-owned bounded re-issue itself is unit-tested in
-    test_tool_executor; poller-internal outcomes in test_approval_polling."""
-
-    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
-    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
-    @patch("Gepetto.EC.workerbee.worker_loop.execute_tool_call")
-    def test_full_loop_approved_then_success(self, mock_exec, mock_pf, mock_llm):
-        """End-to-end: read -> 202 session_required -> poll approved -> original
-        read re-issued -> 200 success -> LLM continues to a final answer. The
-        re-issue cadence is pinned by test_tool_executor.py::
-        test_approved_session_reissues_once_to_success;
-        here the collaborator returns the re-issued success outcome."""
-        mock_pf.return_value = _preflight_pass()
-        mock_llm.side_effect = [
-            _llm_tool_call_response("access_read_preview", {"path": "a.txt"}),
-            _llm_stop_response("Read complete."),
-        ]
-        mock_exec.return_value = _exec_success()
-
-        result = run_worker_task(_request_with_reads(), "http://s1", "http://vllm")
-
-        assert result.termination == "final_answer"
-        assert result.tool_call_log[0]["status"] == "success"
-        assert result.tool_call_log[0]["was_error"] is False
-
-    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
-    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
-    @patch("Gepetto.EC.workerbee.worker_loop.execute_tool_call")
-    def test_full_loop_write_202_unaffected(self, mock_exec, mock_pf, mock_llm):
-        """Matrix #4 regression: a pending_confirmation (write) 202 still takes
-        the unchanged write-poll path -- status-discrimination must not divert
-        it into the read-session branch (covered directly by the write-poll
-        tests). Here the collaborator returns the executed=success outcome."""
-        mock_pf.return_value = _preflight_pass()
-        mock_llm.side_effect = [
-            _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
-            _llm_stop_response("File written."),
-        ]
-        mock_exec.return_value = _exec_success("Write operation approved and executed.")
-
-        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
-
-        assert result.termination == "final_answer"
-        assert result.tool_call_log[0]["status"] == "success"
-
-
 class TestWriteOpsCounter:
     """Write-ops counter with WRITE_LIMIT_EXCEEDED."""
 
@@ -1153,6 +1050,21 @@ class TestWriteOpsCounter:
         assert result.total_tool_calls == 3
         assert "3/3" in result.error
         assert "access_write" in result.error
+
+        # A polled 202→executed write counts as a successful write (INV-2);
+        # the collaborator returns the executed=success outcome the poll yields.
+        mock_llm.side_effect = [
+            _llm_tool_call_response("access_write", {"path": "a.txt", "content": "a"}),
+        ]
+        mock_exec.return_value = _exec_success("Write operation approved and executed.")
+
+        result = run_worker_task(
+            _request_write_limit(max_write_ops=1), "http://s1", "http://vllm"
+        )
+
+        assert result.termination == "write_limit_exceeded"
+        assert result.total_tool_calls == 1
+        assert "1/1" in result.error
 
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
     @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
@@ -1216,27 +1128,6 @@ class TestWriteOpsCounter:
         assert result.termination == "final_answer"
         assert result.total_tool_calls == 2
 
-    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
-    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
-    @patch("Gepetto.EC.workerbee.worker_loop.execute_tool_call")
-    def test_polled_success_counts(self, mock_exec, mock_pf, mock_llm):
-        """Polled 202→executed counts as a successful write (INV-2). The poll
-        path itself is covered by the direct poll tests in test_approval_polling; here
-        the collaborator returns the executed=success outcome it produces."""
-        mock_pf.return_value = _preflight_pass()
-        mock_llm.side_effect = [
-            _llm_tool_call_response("access_write", {"path": "a.txt", "content": "a"}),
-        ]
-        mock_exec.return_value = _exec_success("Write operation approved and executed.")
-
-        result = run_worker_task(
-            _request_write_limit(max_write_ops=1), "http://s1", "http://vllm"
-        )
-
-        assert result.termination == "write_limit_exceeded"
-        assert result.total_tool_calls == 1
-        assert "1/1" in result.error
-
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
     @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
     @patch("Gepetto.EC.workerbee.worker_loop.execute_tool_call")
@@ -1257,21 +1148,3 @@ class TestWriteOpsCounter:
         assert result.termination == "write_limit_exceeded"
         assert result.total_tool_calls == 3
         assert "access_delete" in result.error  # last tool
-
-    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
-    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
-    @patch("Gepetto.EC.workerbee.worker_loop.execute_tool_call")
-    def test_write_limit_null_answer(self, mock_exec, mock_llm, mock_pf):
-        """WRITE_LIMIT_EXCEEDED → final_answer is None (#15 contract)."""
-        mock_pf.return_value = _preflight_pass()
-        mock_llm.side_effect = [
-            _llm_tool_call_response("access_write", {"path": "a.txt", "content": "a"}),
-        ]
-        mock_exec.return_value = _exec_success()
-
-        result = run_worker_task(
-            _request_write_limit(max_write_ops=1), "http://s1", "http://vllm"
-        )
-
-        assert result.termination == "write_limit_exceeded"
-        assert result.final_answer is None

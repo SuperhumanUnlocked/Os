@@ -2,6 +2,7 @@
 
 Fake server and fake device agent only; a socket guard proves no test reaches the
 network.
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
 """
 import json
 import socket
@@ -82,6 +83,7 @@ def probe(**kwargs):
     return subject_probe.probe_subject_facts(**(values | kwargs))
 
 
+@pytest.mark.tier_b
 def test_the_version_endpoint_is_the_server_root():
     assert subject_probe.version_url("http://spark:8000/v1") == "http://spark:8000/version"
     assert subject_probe.version_url("https://h/x/v1/") == "https://h/version"
@@ -89,6 +91,7 @@ def test_the_version_endpoint_is_the_server_root():
         subject_probe.version_url("not a url")
 
 
+@pytest.mark.tier_b
 def test_observable_facts_are_observed_with_channel_and_declaration():
     facts = probe()
     declared = subject()
@@ -100,18 +103,21 @@ def test_observable_facts_are_observed_with_channel_and_declaration():
     assert facts["kernel"] == {"value": KERNEL, "source": f"GET {OBSERVATION_URL} host_facts.kernel"}
 
 
+@pytest.mark.tier_b
 def test_image_and_host_facts_come_from_one_observation_read():
     reader = agent()
     probe(observation_reader=reader)
     assert reader.calls == ["vllm-qwen"]
 
 
+@pytest.mark.tier_b
 def test_host_facts_are_observed_whatever_the_workload_presence():
     facts = probe(observation_reader=agent(presence="ABSENT"))
     assert "no ALIVE image identity" in facts["container_image_id"]["reason"]
     assert facts["kernel"]["value"] == KERNEL
 
 
+@pytest.mark.tier_b
 def test_an_unusable_observation_still_yields_its_host_facts():
     facts = probe(observation_reader=agent(observed_at=""))
     assert facts["container_image_id"]["reason"].startswith("probe failed: AssessmentObservationError")
@@ -131,6 +137,7 @@ def test_an_unusable_observation_still_yields_its_host_facts():
     ({"driver_version": HOST["driver_version"]}, "kernel", "host_facts carry no kernel"),
     ("garbage", "kernel", subject_probe.NO_HOST_FACTS),
 ])
+@pytest.mark.tier_b
 def test_an_unavailable_host_fact_is_unknown_with_the_agents_reason(host, fact, reason):
     result = probe(observation_reader=agent(host=host))[fact]
     assert result == {"reason": reason} or (set(result) == {"reason"} and reason in result["reason"])
@@ -151,11 +158,13 @@ def test_an_unavailable_host_fact_is_unknown_with_the_agents_reason(host, fact, 
     ({"observation_reader": agent(error=observation.AssessmentObservationError("HTTP 503"))},
      "kernel", "probe failed: AssessmentObservationError: HTTP 503"),
 ])
+@pytest.mark.tier_b
 def test_a_failed_probe_is_unknown_with_its_reason(kwargs, fact, reason):
     result = probe(**kwargs)[fact]
     assert set(result) == {"reason"} and reason in result["reason"]
 
 
+@pytest.mark.tier_b
 def test_declared_and_observed_are_both_recorded_and_compared_exactly():
     mismatch = provenance.capture_instrument_snapshot(observed_subject_facts=probe()).payload["subject"]
     image = mismatch["container_image_id"]
@@ -202,6 +211,7 @@ def checkpoint(answer):
     return get_json
 
 
+@pytest.mark.tier_b
 def test_checkpoint_sampling_defaults_are_observed_at_the_pinned_revision():
     """BL-157 AP-4-pre MUST 7: what vLLM applies for unsent sampling keys, with its source."""
     get_json = checkpoint(SCOUT_GENERATION_CONFIG)
@@ -214,6 +224,7 @@ def test_checkpoint_sampling_defaults_are_observed_at_the_pinned_revision():
         "status": "OBSERVED", "value": {"temperature": 0.6, "top_p": 0.9}, "source": f"GET {SCOUT_CONFIG_URL}"}
 
 
+@pytest.mark.tier_b
 def test_a_checkpoint_without_generation_config_is_an_empty_observation():
     from urllib.error import HTTPError
 
@@ -228,12 +239,14 @@ def test_a_checkpoint_without_generation_config_is_an_empty_observation():
     ({"subject": pinned(), "get_json": checkpoint(URLError("offline"))}, "probe failed: URLError"),
     ({"subject": pinned(), "get_json": checkpoint(["not", "an", "object"])}, "answered with no JSON object"),
 ])
+@pytest.mark.tier_b
 def test_unobservable_checkpoint_defaults_are_unknown_with_a_reason(kwargs, reason):
     fact = probe(**kwargs)["checkpoint_sampling_defaults"]
     assert set(fact) == {"reason"} and reason in fact["reason"]
 
 
 @pytest.mark.parametrize("fact", [{"reason": ""}, {"value": 1}, {"value": 1, "source": "x", "extra": 2}])
+@pytest.mark.tier_b
 def test_the_snapshot_refuses_any_other_fact_shape(fact):
     with pytest.raises(ContractError):
         provenance.capture_instrument_snapshot(observed_subject_facts={"kernel": fact})
@@ -254,6 +267,7 @@ def _outcomes(result):
             [(row["instrument"], row["outcome"], row["disposition"]) for row in result["instruments"]])
 
 
+@pytest.mark.tier_b
 def test_the_run_binds_observed_facts_once_at_start(tmp_path, monkeypatch):
     get_json = server()
     result, snapshot = _run(tmp_path, monkeypatch, "a", get_json=get_json)
@@ -276,6 +290,7 @@ def test_probe_results_never_change_the_qualification(tmp_path, monkeypatch):
     assert observed["method_plan_identity"] == failed["method_plan_identity"]
 
 
+@pytest.mark.tier_b
 def test_an_unexpected_probe_crash_is_a_reason_not_an_abort(tmp_path, monkeypatch):
     def crash(**kwargs):
         raise RuntimeError("probe bug")
@@ -289,6 +304,7 @@ def test_an_unexpected_probe_crash_is_a_reason_not_an_abort(tmp_path, monkeypatc
     assert {fact["reason"] for fact in facts.values()} == {"probe failed: RuntimeError: probe bug"}
 
 
+@pytest.mark.tier_b
 def test_observed_facts_publish_once_and_retry_is_already_recorded(tmp_path, monkeypatch):
     result, snapshot = _run(tmp_path, monkeypatch, "scope")
     store = tmp_path / "assessment.db"

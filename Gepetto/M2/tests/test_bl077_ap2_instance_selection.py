@@ -36,10 +36,9 @@ def _inst(profile_id: str, runtime: str = "vllm", status: str = "OFF"):
 
 class TestCanonicalStatus:
 
-    # Membership is pinned once, at the owner: see
-    # EC/registry/tests/test_store.py::TestCanonicalRunningStatus. AP-8 promoted
-    # the constant there, so re-asserting it here would test the import, not the
-    # coupling. What remains below is is_running BEHAVIOUR, which is M2's.
+    # The constant's membership in VALID_STATUSES belongs to the registry, its
+    # owner; re-asserting it here would test the import, not the coupling. What
+    # remains below is is_running BEHAVIOUR, which is M2's.
 
     def test_lowercase_status_is_never_running(self):
         """Regression: lowercase is forbidden on write and must not match."""
@@ -49,6 +48,9 @@ class TestCanonicalStatus:
     def test_other_canonical_states_are_not_running(self):
         for status in sorted(VALID_STATUSES - {RUNNING_STATUS}):
             assert is_running(_inst("p1", status=status)) is False
+        # A selected non-running row stays distinguishable for the caller, which
+        # is what makes 'select, do not refuse' safe.
+        assert is_running(select_instance([_inst("a", "vllm", "OFF")])) is False
 
 
 # ============================================================================
@@ -58,38 +60,24 @@ class TestCanonicalStatus:
 
 class TestRunningFirst:
 
-    def test_running_beats_non_running(self):
-        chosen = select_instance([
-            _inst("a-off", "vllm", "OFF"),
-            _inst("b-running", "vllm", "RUNNING"),
-        ])
-        assert chosen.runtime_profile_id == "b-running"
-
-    def test_running_outranks_runtime_priority(self):
-        """Criterion 1 dominates criterion 2: a RUNNING tensorrt row wins over
-        an OFF vllm row even though vllm has the better runtime priority."""
-        chosen = select_instance([
-            _inst("a-vllm-off", "vllm", "OFF"),
-            _inst("z-trt-running", "tensorrt", "RUNNING"),
-        ])
-        assert chosen.runtime_profile_id == "z-trt-running"
-
-    def test_running_outranks_profile_id_ordering(self):
-        """Criterion 1 dominates criterion 3 too — the alphabetically first row
-        is not selected when a later one is RUNNING."""
-        chosen = select_instance([
-            _inst("aaa", "vllm", "LOADING"),
-            _inst("zzz", "vllm", "RUNNING"),
-        ])
-        assert chosen.runtime_profile_id == "zzz"
-
-    @pytest.mark.parametrize("non_running", sorted(VALID_STATUSES - {"RUNNING"}))
-    def test_running_beats_every_other_canonical_state(self, non_running):
-        chosen = select_instance([
-            _inst("a-other", "vllm", non_running),
-            _inst("b-running", "vllm", "RUNNING"),
-        ])
-        assert chosen.runtime_profile_id == "b-running"
+    @pytest.mark.parametrize("cases", [
+        [([_inst("a-off", "vllm", "OFF"), _inst("b-running", "vllm", "RUNNING")],
+          "b-running")],
+        # Criterion 1 dominates criterion 2: a RUNNING tensorrt row wins over an
+        # OFF vllm row even though vllm has the better runtime priority.
+        [([_inst("a-vllm-off", "vllm", "OFF"), _inst("z-trt-running", "tensorrt", "RUNNING")],
+          "z-trt-running")],
+        # Criterion 1 dominates criterion 3 too: the alphabetically first row is
+        # not selected when a later one is RUNNING.
+        [([_inst("aaa", "vllm", "LOADING"), _inst("zzz", "vllm", "RUNNING")], "zzz")],
+        [([_inst("a-other", "vllm", non_running), _inst("b-running", "vllm", "RUNNING")],
+          "b-running")
+         for non_running in sorted(VALID_STATUSES - {"RUNNING"})],
+    ], ids=["running_beats_non_running", "running_outranks_runtime_priority",
+            "running_outranks_profile_id_ordering", "running_beats_every_other_canonical_state"])
+    def test_running_beats_non_running(self, cases):
+        for rows, expected in cases:
+            assert select_instance(rows).runtime_profile_id == expected
 
 
 # ============================================================================
@@ -99,38 +87,25 @@ class TestRunningFirst:
 
 class TestRuntimePriority:
 
-    def test_vllm_before_tensorrt_before_sglang(self):
-        chosen = select_instance([
-            _inst("c", "sglang", "RUNNING"),
-            _inst("b", "tensorrt", "RUNNING"),
-            _inst("a", "vllm", "RUNNING"),
-        ])
-        assert chosen.runtime == "vllm"
-
-    def test_trt_and_tensorrt_share_a_rank(self):
-        """Equal priority falls through to the profile-id tie-break."""
-        chosen = select_instance([
-            _inst("z-trt", "trt", "RUNNING"),
-            _inst("a-tensorrt", "tensorrt", "RUNNING"),
-        ])
-        assert chosen.runtime_profile_id == "a-tensorrt"
-
-    def test_unknown_runtime_sorts_last_but_is_selectable(self):
-        chosen = select_instance([
-            _inst("a-mystery", "some-new-runtime", "RUNNING"),
-            _inst("z-vllm", "vllm", "RUNNING"),
-        ])
-        assert chosen.runtime_profile_id == "z-vllm"
-        # Still selectable when it is the only candidate.
-        solo = select_instance([_inst("a-mystery", "some-new-runtime", "RUNNING")])
-        assert solo.runtime_profile_id == "a-mystery"
-
-    def test_priority_applies_among_non_running_rows_too(self):
-        chosen = select_instance([
-            _inst("a-trt", "tensorrt", "OFF"),
-            _inst("z-vllm", "vllm", "OFF"),
-        ])
-        assert chosen.runtime == "vllm"
+    @pytest.mark.parametrize("cases", [
+        [([_inst("c", "sglang", "RUNNING"), _inst("b", "tensorrt", "RUNNING"),
+           _inst("a", "vllm", "RUNNING")], "runtime", "vllm")],
+        # Equal priority falls through to the profile-id tie-break.
+        [([_inst("z-trt", "trt", "RUNNING"), _inst("a-tensorrt", "tensorrt", "RUNNING")],
+          "runtime_profile_id", "a-tensorrt")],
+        # An unknown runtime sorts last, but is still selectable when it is the
+        # only candidate.
+        [([_inst("a-mystery", "some-new-runtime", "RUNNING"), _inst("z-vllm", "vllm", "RUNNING")],
+          "runtime_profile_id", "z-vllm"),
+         ([_inst("a-mystery", "some-new-runtime", "RUNNING")], "runtime_profile_id", "a-mystery")],
+        [([_inst("a-trt", "tensorrt", "OFF"), _inst("z-vllm", "vllm", "OFF")],
+          "runtime", "vllm")],
+    ], ids=["vllm_before_tensorrt_before_sglang", "trt_and_tensorrt_share_a_rank",
+            "unknown_runtime_sorts_last_but_is_selectable",
+            "priority_applies_among_non_running_rows_too"])
+    def test_trt_and_tensorrt_share_a_rank(self, cases):
+        for rows, attr, expected in cases:
+            assert getattr(select_instance(rows), attr) == expected
 
 
 # ============================================================================
@@ -180,12 +155,6 @@ class TestNoRunningInstance:
         ])
         assert chosen is not None
         assert chosen.runtime_profile_id == "z-vllm"  # runtime priority decides
-
-    def test_caller_can_tell_the_row_is_not_running(self):
-        """The contract that makes 'select, do not refuse' safe: the caller — the
-        later BL-077 ceiling guard included — can distinguish the case."""
-        chosen = select_instance([_inst("a", "vllm", "OFF")])
-        assert is_running(chosen) is False
 
     def test_all_off_is_still_deterministic(self):
         rows = [

@@ -1,4 +1,4 @@
-"""Registry bounds writer and retired UI-value writer contracts."""
+"""Registry bounds writer contracts."""
 
 from __future__ import annotations
 
@@ -40,10 +40,6 @@ def _seed(store: RegistryStore) -> str:
         runtime_status="OFF",
     ))
     return profile_id
-
-
-def test_legacy_ui_value_writer_is_absent():
-    assert not hasattr(RegistryStore, "update_runtime_ui_values")
 
 
 def test_bounds_writer_updates_only_admitted_bounds(store):

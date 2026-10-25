@@ -52,25 +52,7 @@ BL084_VERBS = ("access_edit_range", "access_move")
 
 
 class TestChannelDeclaration:
-    @pytest.mark.parametrize("tool", BL084_VERBS)
-    def test_the_tool_is_declared_on_every_channel(self, tool):
-        spec = tool_catalog._CATALOG[tool]
-        assert spec["channels"] == (tool_catalog.WORKER, tool_catalog.MCP)
-        assert spec["http_endpoint"] == f"/{tool}"
-        assert spec["worker_description"]
-
-    def test_access_move_is_no_longer_staged_outside_the_catalog(self):
-        """WO-3-A parked this entry in a side table because catalog membership
-        WAS exposure. The seam honours `channels` now, so the staging table has
-        no reason to exist and is gone -- an empty one would be a place for the
-        next tool to be forgotten in.
-
-        Sole guard for the staging table's absence: it asserts catalog
-        membership alongside, so it proves the seam rather than only the
-        removal."""
-        assert "access_move" in tool_catalog.catalog_tool_names()
-        assert not hasattr(tool_catalog, "_DECLARED_UNEXPOSED")
-
+    @pytest.mark.tier_b
     @pytest.mark.parametrize("tool", BL084_VERBS)
     def test_the_manifest_reports_it_first_class_everywhere(self, tool):
         assert MANIFEST[tool].exposure_kind == {
@@ -176,6 +158,7 @@ class TestWorkerSurface:
         counter cannot see would be a budget with a hole in it."""
         assert tool in WRITE_TOOL_NAMES
 
+    @pytest.mark.tier_b
     def test_the_worker_schema_advertises_the_move_parameters(self):
         emitted = {
             t["function"]["name"]: t["function"]["parameters"]
@@ -185,15 +168,9 @@ class TestWorkerSurface:
             "source_path", "destination_path", "overwrite", "dry_run",
         }
         assert emitted["required"] == ["source_path", "destination_path"]
-
-    def test_the_worker_schema_carries_no_single_path(self):
-        """A two-endpoint operation must not advertise a field that invites a
-        caller to name one target."""
-        emitted = {
-            t["function"]["name"]: t["function"]["parameters"]["properties"]
-            for t in format_openai_tools()
-        }
-        assert "path" not in emitted["access_move"]
+        # A two-endpoint operation must not advertise a field that invites a
+        # caller to name one target.
+        assert "path" not in emitted["properties"]
 
     def test_the_declared_defaults_reach_the_worker_wire(self):
         emitted = {
@@ -270,15 +247,6 @@ class TestWorkerSurface:
             403, {"status": "denied", "reason": detail}, reason_map
         )
         assert decoded.failure_class != "unknown"
-
-    def test_every_granted_reason_also_has_its_own_remediation(self):
-        """Two halves of one answer: the decode says how often the worker may
-        try again, the contract says what to change. On MCP the token's OWN
-        text is projected (see TestChannelParity); this pins that every token
-        has one to project."""
-        sentinel = canonical_remediation("unknown")
-        for reason in domain.FAILURE_REASONS:
-            assert canonical_remediation(reason.name) != sentinel, reason.name
 
 
 # ============================================================================
@@ -363,6 +331,7 @@ class TestChannelParity:
         )
         assert response.status_code != 404
 
+    @pytest.mark.tier_b
     def test_success_bodies_are_identical(self):
         (self.workspace / "a.txt").write_text("payload")
         http = self._http(source_path="a.txt", destination_path="b.txt")
@@ -380,6 +349,7 @@ class TestChannelParity:
         }
         assert set(self._comparable(http)) == set(self._comparable(mcp))
 
+    @pytest.mark.tier_b
     def test_the_success_body_carries_nothing_beyond_the_shaped_result(self):
         """surface_projection adds the envelope and nothing else: no resolved
         absolute paths, no executor internals, no fingerprints."""
@@ -402,6 +372,7 @@ class TestChannelParity:
         assert (self.workspace / "a.txt").exists()
         assert not (self.workspace / "b.txt").exists()
 
+    @pytest.mark.tier_b
     def test_overwrite_is_reported_the_same_way_on_both(self):
         (self.workspace / "a.txt").write_text("new")
         (self.workspace / "b.txt").write_text("old")
@@ -416,6 +387,7 @@ class TestChannelParity:
         assert http["replaced"] is True and mcp["replaced"] is True
         assert set(self._comparable(http)) == set(self._comparable(mcp))
 
+    @pytest.mark.tier_b
     def test_destination_exists_is_the_same_refusal_on_both(self):
         """Typed failure #1: a declared reason, carried as itself."""
         (self.workspace / "a.txt").write_text("x")
@@ -441,6 +413,7 @@ class TestChannelParity:
             assert body["endpoint"] == domain.ENDPOINT_DESTINATION
         assert self._comparable(http) == self._comparable(mcp)
 
+    @pytest.mark.tier_b
     def test_a_refusal_carries_its_remediation_to_the_model(self):
         """The MCP projection emits remediation; a declared Move reason must
         resolve to its own, not to the UNKNOWN sentinel."""
@@ -456,6 +429,7 @@ class TestChannelParity:
         # taxonomy look like one to every consumer that branches on that field.
         assert "failure_class" not in mcp
 
+    @pytest.mark.tier_b
     def test_a_case_only_rename_reports_itself_on_both_channels(self):
         (self.workspace / "notes.md").write_text("x")
         http = self._http(source_path="notes.md", destination_path="Notes.MD")

@@ -33,15 +33,12 @@ and no device.
 """
 from __future__ import annotations
 
-import pytest
-
 from Gepetto.EC.profiles.contracts import (
     ClientSyncStatus,
     ProfileChange,
     ProfileSyncResult,
     ProfileSyncStatus,
     ProfileWriteOp,
-    ReconcileHook,
 )
 from Gepetto.EC.registry.launch_schema import GENERATOR_RELEVANT_PROFILE_FIELDS
 from Gepetto.EC.registry.models import RuntimeInstance
@@ -416,37 +413,8 @@ class TestWrittenFields:
 
 
 class TestContractsVocabulary:
-    """The seam's own types, exercised through the shapes the writers build."""
-
-    def test_spy_satisfies_the_protocol(self):
-        assert isinstance(_Spy(), ReconcileHook)
-
-    @pytest.mark.parametrize(
-        "status, ok",
-        [
-            (ProfileSyncStatus.SYNCED, True),
-            (ProfileSyncStatus.UNCHANGED, True),
-            # Not converged: a mutation may have happened and could not be
-            # confirmed. Counting it as success is how an unverified
-            # activation becomes an unnoticed one (R25).
-            (ProfileSyncStatus.ACTIVATION_UNVERIFIED, False),
-            (ProfileSyncStatus.DEGRADED, False),
-            (ProfileSyncStatus.FAILED, False),
-            (ProfileSyncStatus.REGISTRY_COMMITTED_PROFILE_SYNC_FAILED, False),
-        ],
-    )
-    def test_ok_is_true_only_for_converged_statuses(self, status, ok):
-        assert ProfileSyncResult(status).ok is ok
-
-    def test_per_client_cannot_be_edited_after_the_fact(self):
-        result = ProfileSyncResult(
-            ProfileSyncStatus.SYNCED, {"internal_2": ClientSyncStatus.UNCHANGED}
-        )
-        with pytest.raises(TypeError):
-            result.per_client["internal_0"] = ClientSyncStatus.FAILED
-
-    def test_per_client_defaults_to_an_empty_mapping(self):
-        assert dict(ProfileSyncResult(ProfileSyncStatus.SYNCED).per_client) == {}
+    """The seam's own types, exercised through the shapes the writers build.
+    `ProfileSyncResult` itself is EC.profiles' and tested there."""
 
     def test_null_client_id_is_on_neither_side_of_a_change(self):
         """A row with no client has no deployment target, so it must not land

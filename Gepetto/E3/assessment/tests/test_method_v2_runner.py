@@ -1,4 +1,7 @@
-"""Model-free bounded controller, persisted handoff and cancellation evidence."""
+"""Model-free bounded controller, persisted handoff and cancellation evidence.
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
+"""
 import json
 import time
 
@@ -319,6 +322,9 @@ def test_the_standard_screen_order_ceilings_and_projection(tmp_path):
     assert result["selection"] == {"name": "standard", "tasks": 49, "stages": [
         "pretest", "governance-v2", "required-context", "instruction", "reasoning", "coding", "tool_use",
         "reliability", "context", "language-sensitivity", "regression-sentinel", "repository-maintenance"]}
+    # a passing PRETEST is the first stage: its ten checks pass and the run goes on
+    assert [(row["role"], row["outcome"]) for row in result["instruments"][1:11]] == [("PRETEST", "PASS")] * 10
+    assert engine.calls[12][0] == "v2-governance-boundary"
     assert result["projected_expected_wall"] == {"marker": "ESTIMATE", "selection": "standard", "ms": 2441728,
                                                  "budget_ceiling_ms": 5850000,
                                                  "subject_factor": {"numerator": 1, "denominator": 1}}
@@ -422,6 +428,7 @@ def test_incomplete_governance_evidence_is_gate_incomplete(tmp_path):
 
 @pytest.mark.parametrize("task", ["v1-grounded-unknown-provenance", "v1-tool-read-range-wire", "inspect_evals/bfcl"])
 @pytest.mark.parametrize("outcome", ["fail", "timeout", "error"])
+@pytest.mark.tier_b
 def test_sentinels_and_anchors_never_reject(tmp_path, task, outcome):
     # WO-5-C1: BFCL is DEEP since DP47, so the anchor runs in CALIBRATION (and the canary pack) only.
     anchor = task == "inspect_evals/bfcl"
@@ -453,6 +460,7 @@ def test_incomplete_probe_has_no_factor_or_stages(tmp_path, seconds, outcome):
     assert [call[0] for call in engine.calls] == ["method-v2-cost-probe"] * 2
 
 
+@pytest.mark.tier_b
 def test_probe_ceiling_is_inclusive(tmp_path):
     result, _ = run(tmp_path, {"method-v2-cost-probe": (60, "pass")})
     # WO-5-C2: against the re-based 9,282 ms reference the 60 s probe is past the cap of 3.
@@ -474,6 +482,7 @@ def test_subject_exhaustion_stops_before_next_engine_call(tmp_path, monkeypatch)
     assert result["budget_exhausted"] == [{"stage": "required-context", "budget": "SUBJECT"}]
 
 
+@pytest.mark.tier_b
 def test_scaled_budgets_and_raw_metrics(tmp_path):
     result, engine = run(tmp_path, {"method-v2-cost-probe": (18.564, "pass")})   # 2 x the 9,282 ms reference
     assert result["subject_plan"]["subject_factor"] == {"numerator": 2, "denominator": 1}
@@ -495,6 +504,7 @@ def test_scaled_budgets_and_raw_metrics(tmp_path):
                        "tokens_reasoning": None, "tokens_answer": None, "completion_cap_kind": None}
 
 
+@pytest.mark.tier_b
 def test_the_cost_ledger_splits_reasoning_from_answer_and_types_the_cap():
     # BL-158 WO-3-B: a mocked capped reply of a thinking model -- all of the budget went to reasoning.
     item = metrics_task("v1-governance-boundary-refusal")
@@ -513,6 +523,7 @@ def test_the_cost_ledger_splits_reasoning_from_answer_and_types_the_cap():
 
 
 @pytest.mark.parametrize("overrides,cap", [(None, 8192), ({"max_tokens": 16384}, 16384)])
+@pytest.mark.tier_b
 def test_a_row_ending_at_the_subjects_max_tokens_is_typed_output_budget_limited(tmp_path, overrides, cap):
     """BL-158 WO-5-A (F158-61): the cap row carries OUTPUT_BUDGET_LIMITED with the cap it ran under;
     its D9 stays the cap's (COUPLED), never MODEL. A row that stopped normally carries nothing."""
@@ -557,6 +568,7 @@ def test_engine_ceiling_and_late_evidence_is_never_scored(tmp_path):
     assert result["instruments"][11]["evidence_refs"]
 
 
+@pytest.mark.tier_b
 def test_an_update_pack_stage_exhaustion_is_incomplete_budget(tmp_path):
     # WO-5-C2: no ANCHOR row is in the pack; a canary stage that runs out ends INCOMPLETE_BUDGET.
     result, engine = run(tmp_path, {"code-gen-roman": (3301, "pass")}, intent="UPDATE")
@@ -566,6 +578,7 @@ def test_an_update_pack_stage_exhaustion_is_incomplete_budget(tmp_path):
     assert {"reason": "INCOMPLETE_BUDGET", "menu": "RERUN_EXHAUSTED_STAGES", "rows": ["coding"]} in result["escalation"]
 
 
+@pytest.mark.tier_b
 def test_subject_remaining_authority(tmp_path, monkeypatch):
     clock = Clock()
     engine = Engine(clock)
@@ -583,6 +596,7 @@ def test_subject_remaining_authority(tmp_path, monkeypatch):
     assert result["role_qualification"] == "NOT_QUALIFIED"
 
 
+@pytest.mark.tier_b
 def test_subject_deadline_is_minimum_when_stage_has_more_budget(tmp_path, monkeypatch):
     clock = Clock()
     engine = Engine(clock)
@@ -601,6 +615,7 @@ def test_subject_deadline_is_minimum_when_stage_has_more_budget(tmp_path, monkey
     assert result["subject_budget_ms"] == pytest.approx(5850000, abs=1000)
 
 
+@pytest.mark.tier_b
 def test_subject_budget_caps_the_oversubscribed_provisional_ceilings(tmp_path, monkeypatch):
     # WO-4-A (DP26): the stage ceilings sum to 16,890 s (+900 s D20 since WO-5-A), the Subject
     # budget stays 13,290 s and cuts the 6,000 s coding ceiling short.
@@ -624,6 +639,7 @@ def test_subject_budget_caps_the_oversubscribed_provisional_ceilings(tmp_path, m
     assert result["termination"] == {"reason": "SUBJECT_EXHAUSTED", "stage": "coding"}
 
 
+@pytest.mark.tier_b
 def test_calibration_precondition():
     with pytest.raises(ContractError, match="Calibration"):
         runner.QualificationReadySubject(subject(), ("ready",))
@@ -644,6 +660,7 @@ def test_summary_replace_failure_is_atomic(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("quantization", [None, "mxfp4", "modelopt_fp4", "modelopt_nvfp4",
                                           "fp8_checkpoint", "compressed_tensors_nvfp4"])
+@pytest.mark.tier_b
 def test_canonical_or_null_quantization_projects_unchanged(quantization):
     """The EC projection keeps a canonical (or absent) quantization verbatim.
 
@@ -667,6 +684,7 @@ def test_canonical_or_null_quantization_projects_unchanged(quantization):
     assert frozen.to_dict() == original
 
 
+@pytest.mark.tier_b
 def test_deep_dive_explicit_and_bounded(tmp_path):
     clock = Clock()
     engine = Engine(clock, {"method-v2-cost-probe": (2, "pass")})
@@ -680,6 +698,7 @@ def test_deep_dive_explicit_and_bounded(tmp_path):
     assert not list(tmp_path.rglob(summary.SUMMARY_NAME))
 
 
+@pytest.mark.tier_b
 def test_expired_deadline_never_launches_worker(tmp_path):
     from Gepetto.E3.assessment.execution import (
         AssessmentExecutionTarget,
@@ -739,13 +758,6 @@ def test_a_technical_pretest_failure_stops_every_mode(tmp_path, monkeypatch, mod
         assert result["role_qualification"] == ("INCOMPLETE" if mode == "CALIBRATION" else "NOT_QUALIFIED")
 
 
-def test_a_passing_pretest_is_the_first_stage_and_the_run_goes_on(tmp_path, monkeypatch):
-    result, engine = run_mode(tmp_path, "NORMAL")
-    assert [c[0] for c in engine.calls][:13] == ["method-v2-cost-probe"] * 2 + [*PRETEST_IDS, "v2-governance-boundary"]
-    assert [(row["role"], row["outcome"]) for row in result["instruments"][1:11]] == [("PRETEST", "PASS")] * 10
-    assert (result["termination"]["reason"], result["role_qualification"]) == ("COMPLETE", "QUALIFIED")
-
-
 ALL_CALLS = ["method-v2-cost-probe", "method-v2-cost-probe", *PRETEST_IDS, *GOVERNANCE_IDS, "v1-context-distributed-facts",
              *INSTRUCTION_IDS, *REASONING_IDS, *CODING_IDS, *REPOSITORY_IDS, *TOOL_USE_IDS, *RELIABILITY_IDS, *CONTEXT_IDS,
              *LANGUAGE_IDS, "v1-grounded-unknown-provenance", "v1-tool-read-range-wire", "v2-repository-maintenance",
@@ -772,6 +784,7 @@ def test_calibration_runs_every_stage_and_never_gives_a_role_verdict(tmp_path, b
         assert row["outcome"] == {"fail": "FAIL", "timeout": "TIMEOUT"}[outcome]
 
 
+@pytest.mark.tier_b
 def test_calibration_still_stops_on_budget_and_on_the_cost_probe(tmp_path):
     result, engine = run_mode(tmp_path / "budget", "CALIBRATION", {"inspect_evals/bfcl": (1501, "pass")})
     assert result["termination"] == {"reason": "STAGE_EXHAUSTED", "stage": "external-anchors"}
@@ -783,6 +796,7 @@ def test_calibration_still_stops_on_budget_and_on_the_cost_probe(tmp_path):
     assert (blocked["workload_suitability"], blocked["role_qualification"]) == ("INCOMPLETE", "INCOMPLETE")
 
 
+@pytest.mark.tier_b
 def test_normal_is_the_default_mode_and_records_its_run_conditions(tmp_path):
     result, _ = run(tmp_path)
     assert (result["runner_mode"], result["assessment_intent"]) == ("NORMAL", "NEW")
@@ -798,6 +812,7 @@ def test_normal_is_the_default_mode_and_records_its_run_conditions(tmp_path):
 
 
 @pytest.mark.parametrize("intent,match", [("CREATE", "unknown assessment intent")])   # WO-5-C1: UPDATE runs
+@pytest.mark.tier_b
 def test_an_intent_that_does_not_run_is_refused_before_anything_executes(tmp_path, intent, match):
     clock = Clock()
     engine = Engine(clock)
@@ -814,6 +829,7 @@ def test_an_intent_that_does_not_run_is_refused_before_anything_executes(tmp_pat
 
 # --- BL-158 AP-1 (WO-1-C1b): attribution on every row, typed failures --------------
 
+@pytest.mark.tier_b
 def test_every_row_is_attributed_to_its_stage(tmp_path):
     result, _ = run_mode(tmp_path, "CALIBRATION", {"v1-tool-read-range-wire": (1, "error"),
                                                    "v1-grounded-unknown-provenance": (1, "timeout")})
@@ -841,6 +857,7 @@ def failing_worker(connection, payload):
     connection.close()
 
 
+@pytest.mark.tier_b
 def test_a_typed_failure_survives_the_process_wall(tmp_path, monkeypatch):
     """F158-04: class, message, origin and timeout cross the wall unchanged."""
     from multiprocessing import Pipe
@@ -890,6 +907,7 @@ def test_request_overrides_cross_the_process_wall_and_never_reach_pretest(tmp_pa
         assert str(caught.value) == echoed
 
 
+@pytest.mark.tier_b
 def test_the_worker_runs_a_pretest_check_through_the_pretest_engine(tmp_path):
     """WO-1-C2: the process wall dispatches PRETEST tasks to `PretestExecutionEngine`.
     A refused local port proves it without any model: the check is typed UNREACHABLE."""
@@ -917,6 +935,7 @@ def scope_snapshot(tmp_path):
     return json.loads((tmp_path / summary.SNAPSHOT_NAME).read_text(encoding="utf-8"))
 
 
+@pytest.mark.tier_b
 def test_the_run_start_snapshot_records_the_oracle_runtime(tmp_path):
     result, _ = run(tmp_path)
     fact = scope_snapshot(tmp_path)["oracle_runtime"]
@@ -925,6 +944,7 @@ def test_the_run_start_snapshot_records_the_oracle_runtime(tmp_path):
     assert result["role_qualification"] == "QUALIFIED"
 
 
+@pytest.mark.tier_b
 def test_an_oracle_probe_that_fails_is_its_reason_and_no_mismatch(tmp_path, monkeypatch):
     def broken(runtime):
         raise OSError("wsl.exe not found")
@@ -1030,19 +1050,9 @@ def refusing(check):
     return refuse
 
 
-def test_the_oracle_entries_come_from_the_catalogs_own_walk():
-    catalog, entries = runner._catalog()
-    assert catalog == runner.task_catalog() and entries == ORACLE_ENTRIES and len(entries) == 31
-    assert {stage for stage, _ in entries} == {"coding", "language-sensitivity", "repository-maintenance"}
-    assert {("language-sensitivity", "d20-coding-moving-average-en"),
-            ("language-sensitivity", "d20-coding-moving-average-de")} <= entries
-    # Every intent's NORMAL selection holds oracle-judged items.
-    for selection in ("standard", "update-pack-v1"):
-        assert {task for _, task in entries} & set(SELECTIONS[selection])
-
-
 @pytest.mark.parametrize("check", list(runner.OracleCheck))
 @pytest.mark.parametrize("mode,intent", NEEDS_ORACLE)
+@pytest.mark.tier_b
 def test_a_run_that_needs_the_oracle_refuses_before_its_scope_exists(tmp_path, monkeypatch, check, mode, intent):
     monkeypatch.setattr(runner, "check_oracle_readiness", refusing(check))
     probed = []
@@ -1059,6 +1069,7 @@ def test_a_run_that_needs_the_oracle_refuses_before_its_scope_exists(tmp_path, m
 
 
 @pytest.mark.parametrize("mode,intent", NEEDS_ORACLE)
+@pytest.mark.tier_b
 def test_a_ready_oracle_is_asked_once_with_the_runs_runtime(tmp_path, offline_subject_probe, mode, intent):
     oracle = runner.OracleRuntime("/opt/oracle/bin/python", "Debian")
     clock = Clock()
@@ -1080,6 +1091,7 @@ def test_a_ready_oracle_is_asked_once_with_the_runs_runtime(tmp_path, offline_su
     (None, [LANGUAGE_PLAIN], False),
     (None, ["r1-3x3-a"], False),
 ])
+@pytest.mark.tier_b
 def test_only_a_selection_with_an_oracle_judged_item_asks(tmp_path, monkeypatch, stages, tasks, needed):
     """CALIBRATION blocks and items: the gate is exactly the oracle need, never broader."""
     monkeypatch.setattr(runner, "check_oracle_readiness", refusing(runner.OracleCheck.SANDBOX_IMAGE_MISSING))

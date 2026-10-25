@@ -180,13 +180,7 @@ def test_bootstrap_sequence_and_interactivity(bundle, capsys, locks):
         assert f"step {n}:" in out
     assert out.count("+ ") >= len(runner.calls)
 
-
-def test_bootstrap_identity_only_four_fields(bundle, capsys, locks):
-    # Identity provisioning writes exactly the four D-8 fields; no permission inputs.
-    runner = _Runner()
-    ops.bootstrap(_binding(), MANIFEST, bundle, runner=runner, locks_dir=locks)
-    # the identity file is scp'd from a local temp; assert the sudo-cp targets config
-    ssh_calls = [c[0] for c in runner.calls if c[0][0] == "ssh"]
+    # the identity file is scp'd from a local temp; the sudo-cp targets config
     assert any("cp ~/.gepetto-identity.json /opt/gepetto/device-agent/config/identity.json"
                in a[-1] for a in ssh_calls)
 
@@ -200,18 +194,11 @@ def _as_production(monkeypatch):
     monkeypatch.setattr(deploy_cli, "production_refusal", lambda: None)
 
 
-def test_cli_deploy_binding_error_exit(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("command", ["deploy", "bootstrap"])
+def test_cli_deploy_binding_error_exit(tmp_path, monkeypatch, capsys, command):
     _as_production(monkeypatch)
     monkeypatch.setattr(binding_mod, "_DEFAULT_BINDING_PATH", tmp_path / "absent.yaml")
-    rc = deploy_main(["deploy", "--target", "spark", "--bundle", str(tmp_path / "x.tar.gz")])
-    assert rc == 3
-    assert "binding error" in capsys.readouterr().err
-
-
-def test_cli_bootstrap_binding_error_exit(tmp_path, monkeypatch, capsys):
-    _as_production(monkeypatch)
-    monkeypatch.setattr(binding_mod, "_DEFAULT_BINDING_PATH", tmp_path / "absent.yaml")
-    rc = deploy_main(["bootstrap", "--target", "spark", "--bundle", str(tmp_path / "x.tar.gz")])
+    rc = deploy_main([command, "--target", "spark", "--bundle", str(tmp_path / "x.tar.gz")])
     assert rc == 3
     assert "binding error" in capsys.readouterr().err
 

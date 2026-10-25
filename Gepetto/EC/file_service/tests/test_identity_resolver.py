@@ -72,18 +72,6 @@ class TestInternalIpPath:
             "internal_1", [_ip("192.168.50.0/24")], actor="op")
         assert _resolve_ip(store, "internal_1", "192.168.50.99").outcome is Outcome.RESOLVED
 
-    def test_wrong_ip_is_binding_mismatch(self, env):
-        db, tooling, store = env
-        tooling.replace_active_client_bindings(
-            "internal_2", [_ip("127.0.0.1")], actor="op")
-        r = _resolve_ip(store, "internal_2", "10.0.0.1")
-        assert r.failure is IdentityFailure.BINDING_MISMATCH
-
-    def test_no_bindings_is_missing_binding(self, env):
-        db, tooling, store = env  # internal_0 seeded with no bindings
-        r = _resolve_ip(store, "internal_0", "127.0.0.1")
-        assert r.failure is IdentityFailure.MISSING_BINDING
-
 
 class TestExternalAnchorPath:
     def test_matching_anchor_resolves(self, env):
@@ -94,41 +82,50 @@ class TestExternalAnchorPath:
         assert r.outcome is Outcome.RESOLVED
         assert r.binding_kind is BindingKind.PROCESS_ANCHOR
 
-    def test_wrong_anchor_is_binding_mismatch(self, env):
+    @pytest.mark.parametrize(
+        ("cid", "bindings", "resolve", "presented", "expected"),
+        [
+            ("external_1", [_anchor("claude-desktop-01")], _resolve_anchor, "wrong",
+             IdentityFailure.BINDING_MISMATCH),
+            ("internal_2", [_ip("127.0.0.1")], _resolve_ip, "10.0.0.1",
+             IdentityFailure.BINDING_MISMATCH),
+            # internal_0 seeded with no bindings
+            ("internal_0", None, _resolve_ip, "127.0.0.1",
+             IdentityFailure.MISSING_BINDING),
+            ("external_1", [_anchor("x")], _resolve_anchor, "",
+             IdentityFailure.BINDING_MISMATCH),
+            # Transitional external still carrying ip_allowlist (pre-migration) ->
+            # KIND_MISMATCH: kind-consistency is enforced at the resolver.
+            ("external_1", [_ip("::1")], _resolve_anchor, "anything",
+             IdentityFailure.KIND_MISMATCH),
+            ("internal_9", None, _resolve_ip, "127.0.0.1",
+             IdentityFailure.UNKNOWN_CLIENT),
+            ("BOGUS", None, _resolve_ip, "127.0.0.1",
+             IdentityFailure.INVALID_CLIENT_ID_FORMAT),
+            ("internal_2", [_anchor("some-anchor")], _resolve_ip, "127.0.0.1",
+             IdentityFailure.KIND_MISMATCH),
+        ],
+        ids=[
+            "wrong_anchor_is_binding_mismatch",
+            "wrong_ip_is_binding_mismatch",
+            "no_bindings_is_missing_binding",
+            "empty_anchor_never_matches",
+            "external_on_ip_allowlist_is_kind_mismatch",
+            "unknown_client",
+            "malformed_client_id",
+            "internal_on_wrong_kind_is_kind_mismatch",
+        ],
+    )
+    def test_wrong_anchor_is_binding_mismatch(
+        self, env, cid, bindings, resolve, presented, expected,
+    ):
         db, tooling, store = env
-        tooling.replace_active_client_bindings(
-            "external_1", [_anchor("claude-desktop-01")], actor="op")
-        assert _resolve_anchor(store, "external_1", "wrong").failure is \
-            IdentityFailure.BINDING_MISMATCH
-
-    def test_empty_anchor_never_matches(self, env):
-        db, tooling, store = env
-        tooling.replace_active_client_bindings(
-            "external_1", [_anchor("x")], actor="op")
-        assert _resolve_anchor(store, "external_1", "").failure is \
-            IdentityFailure.BINDING_MISMATCH
-
-    def test_external_on_ip_allowlist_is_kind_mismatch(self, env):
-        """Transitional external still carrying ip_allowlist (pre-migration) ->
-        KIND_MISMATCH: kind-consistency is enforced at the resolver."""
-        db, tooling, store = env
-        tooling.replace_active_client_bindings(
-            "external_1", [_ip("::1")], actor="op")
-        r = _resolve_anchor(store, "external_1", "anything")
-        assert r.failure is IdentityFailure.KIND_MISMATCH
+        if bindings is not None:
+            tooling.replace_active_client_bindings(cid, bindings, actor="op")
+        assert resolve(store, cid, presented).failure is expected
 
 
 class TestLifecycleAndIdentity:
-    def test_unknown_client(self, env):
-        _, _, store = env
-        assert _resolve_ip(store, "internal_9", "127.0.0.1").failure is \
-            IdentityFailure.UNKNOWN_CLIENT
-
-    def test_malformed_client_id(self, env):
-        _, _, store = env
-        assert _resolve_ip(store, "BOGUS", "127.0.0.1").failure is \
-            IdentityFailure.INVALID_CLIENT_ID_FORMAT
-
     def test_inactive_client(self, env):
         db, tooling, store = env
         tooling.replace_active_client_bindings(
@@ -137,49 +134,35 @@ class TestLifecycleAndIdentity:
         assert _resolve_ip(store, "internal_3", "127.0.0.1").failure is \
             IdentityFailure.INACTIVE_CLIENT
 
-    def test_internal_on_wrong_kind_is_kind_mismatch(self, env):
-        db, tooling, store = env
-        tooling.replace_active_client_bindings(
-            "internal_2", [_anchor("some-anchor")], actor="op")
-        assert _resolve_ip(store, "internal_2", "127.0.0.1").failure is \
-            IdentityFailure.KIND_MISMATCH
-
 
 class TestLayer1Allowlist:
-    def test_ip_in_union_passes(self, env):
+    @pytest.mark.parametrize(
+        ("cid", "bindings", "expected"),
+        [
+            ("internal_2", [_ip("127.0.0.1")], {"8.8.8.8": False}),
+            ("internal_2", [_ip("127.0.0.1"), _ip("192.168.50.197")],
+             {"127.0.0.1": True, "192.168.50.197": True}),
+            ("internal_1", [_ip("10.1.0.0/16")], {"10.1.2.3": True}),
+            ("external_1", [_anchor("anchor")], {"127.0.0.1": False}),
+            ("internal_2", [_ip("127.0.0.1")], {"not-an-ip": False}),
+        ],
+        ids=[
+            "unbound_ip_denied",
+            "ip_in_union_passes",
+            "cidr_union_contains",
+            "process_anchor_not_counted_as_ip",
+            "garbage_ip_denied",
+        ],
+    )
+    def test_unbound_ip_denied(self, env, cid, bindings, expected):
         db, tooling, store = env
-        tooling.replace_active_client_bindings(
-            "internal_2", [_ip("127.0.0.1"), _ip("192.168.50.197")], actor="op")
-        assert ip_allowlisted(store, "127.0.0.1") is True
-        assert ip_allowlisted(store, "192.168.50.197") is True
-
-    def test_cidr_union_contains(self, env):
-        db, tooling, store = env
-        tooling.replace_active_client_bindings(
-            "internal_1", [_ip("10.1.0.0/16")], actor="op")
-        assert ip_allowlisted(store, "10.1.2.3") is True
-
-    def test_unbound_ip_denied(self, env):
-        db, tooling, store = env
-        tooling.replace_active_client_bindings(
-            "internal_2", [_ip("127.0.0.1")], actor="op")
-        assert ip_allowlisted(store, "8.8.8.8") is False
+        tooling.replace_active_client_bindings(cid, bindings, actor="op")
+        for ip, allowed in expected.items():
+            assert ip_allowlisted(store, ip) is allowed
 
     def test_empty_bindings_denies_all(self, env):
         _, _, store = env  # no bindings anywhere
         assert ip_allowlisted(store, "127.0.0.1") is False
-
-    def test_process_anchor_not_counted_as_ip(self, env):
-        db, tooling, store = env
-        tooling.replace_active_client_bindings(
-            "external_1", [_anchor("anchor")], actor="op")
-        assert ip_allowlisted(store, "127.0.0.1") is False
-
-    def test_garbage_ip_denied(self, env):
-        db, tooling, store = env
-        tooling.replace_active_client_bindings(
-            "internal_2", [_ip("127.0.0.1")], actor="op")
-        assert ip_allowlisted(store, "not-an-ip") is False
 
 
 class TestListAllActiveBindings:

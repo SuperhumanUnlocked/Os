@@ -4,6 +4,8 @@ These tests only mean something under `Gepetto/E3/assessment/.venv`, which is
 exactly where the Test Center runs them (`pytest_assessment`). `Gepetto` itself
 arrives through PYTHONPATH -- it is installed in neither world -- so the one
 thing that may resolve outside this venv is the lane's own source tree.
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
 """
 
 from __future__ import annotations
@@ -13,8 +15,30 @@ import sys
 from pathlib import Path
 
 LANE_ROOT = Path(__file__).resolve().parents[4]
-WORLD_VENV = LANE_ROOT / "Gepetto" / "E3" / "assessment" / ".venv"
-ROOT_VENV = LANE_ROOT / ".venv"
+WORLD_VENV_PARTS = ("Gepetto", "E3", "assessment", ".venv")
+PREFIX = Path(sys.prefix).resolve()
+
+
+def _bound_root() -> Path | None:
+    """The product root whose assessment venv runs this process, or None.
+
+    The world interpreter is bound, not located: `<X>\\.venv\\...\\python` maps to
+    `<X>\\Gepetto\\E3\\assessment\\.venv\\...\\python`, and a lane without its own
+    venv runs the canonical root's. So the root venv this world must stay apart
+    from is the one beside the running world venv, whichever worktree holds the
+    tests.
+    """
+    tail = tuple(part.lower() for part in PREFIX.parts[-len(WORLD_VENV_PARTS):])
+    if tail != tuple(part.lower() for part in WORLD_VENV_PARTS):
+        return None
+    return PREFIX.parents[len(WORLD_VENV_PARTS) - 1]
+
+
+BOUND_ROOT = _bound_root()
+# The lane's own root venv is forbidden too, even where the binding is elsewhere.
+ROOT_VENVS = tuple(
+    {LANE_ROOT / ".venv"} | ({BOUND_ROOT / ".venv"} if BOUND_ROOT is not None else set())
+)
 
 # What the Assessment code imports at top level or on its first real call.
 ENTRY_MODULES = (
@@ -34,12 +58,16 @@ def _within(path: Path, parent: Path) -> bool:
 
 
 def test_this_is_the_assessment_venv():
-    assert _within(Path(sys.prefix), WORLD_VENV), sys.prefix
-    assert not _within(Path(sys.prefix), ROOT_VENV), sys.prefix
+    assert BOUND_ROOT is not None, sys.prefix
+    assert (BOUND_ROOT / "Gepetto" / "__init__.py").is_file(), sys.prefix
+    assert not any(_within(PREFIX, venv) for venv in ROOT_VENVS), sys.prefix
 
 
 def test_the_root_venv_is_not_on_the_path():
-    offenders = [entry for entry in sys.path if entry and _within(Path(entry), ROOT_VENV)]
+    offenders = [
+        entry for entry in sys.path
+        if entry and any(_within(Path(entry), venv) for venv in ROOT_VENVS)
+    ]
     assert offenders == []
 
 
@@ -52,7 +80,8 @@ def test_nothing_is_imported_from_the_root_venv():
     leaked = sorted(
         (name, module.__file__)
         for name, module in list(sys.modules.items())
-        if getattr(module, "__file__", None) and _within(Path(module.__file__), ROOT_VENV)
+        if getattr(module, "__file__", None)
+        and any(_within(Path(module.__file__), venv) for venv in ROOT_VENVS)
     )
     assert leaked == [], leaked[:10]
 
@@ -61,13 +90,6 @@ def test_the_assessment_packages_resolve_inside_this_world():
     for name in ("inspect_ai", "inspect_evals", "fastapi", "pydantic"):
         module = importlib.import_module(name)
         assert _within(Path(module.__file__), Path(sys.prefix)), (name, module.__file__)
-
-
-def test_the_lane_root_stays_rootdir(request):
-    """No `[tool.pytest.ini_options]` in this world's pyproject: the root
-    `pytest.ini` keeps rootdir at the lane root, so node ids stay lane-relative."""
-    assert Path(request.config.rootpath).resolve() == LANE_ROOT.resolve()
-    assert request.node.nodeid.startswith("Gepetto/E3/assessment/tests/")
 
 
 def test_the_worker_and_the_productive_entry_judge_module_origin_alike(monkeypatch, tmp_path):

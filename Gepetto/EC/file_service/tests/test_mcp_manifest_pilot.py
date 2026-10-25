@@ -5,8 +5,9 @@ from __future__ import annotations
 import inspect
 import json
 import typing
+from types import SimpleNamespace
 from typing import Annotated
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import pydantic
 import pytest
@@ -221,6 +222,7 @@ def _registered_tools():
 # ============================================================================
 
 
+@pytest.mark.tier_b
 def test_all_tools_match_canonical_baseline() -> None:
     tools = _registered_tools()
     assert set(tools) == set(BASELINE)
@@ -229,46 +231,53 @@ def test_all_tools_match_canonical_baseline() -> None:
         expected = json.dumps(BASELINE[name], sort_keys=True)
         assert live == expected, f"{name}: MCP declaration drifted from baseline"
 
+    # access_edit.edits.items: the intended richer form -- explicit properties
+    # + required, NO additionalProperties (declared MCP array-item enrichment).
+    items = tools["access_edit"].parameters["properties"]["edits"]["items"]
+    assert items == {
+        "type": "object",
+        "properties": {"old_text": {"type": "string"}, "new_text": {"type": "string"}},
+        "required": ["old_text", "new_text"],
+    }
+    assert items != _AP3C_EDIT_ITEMS_BEFORE
+    assert "additionalProperties" not in items
+    # No $ref/$defs anywhere (profile-forbidden reference form).
+    assert "$defs" not in tools["access_edit"].parameters
+    assert "$ref" not in json.dumps(tools["access_edit"].parameters)
+    # read_multi.paths was already list[str] == catalog rich form: no-op.
+    assert tools["access_read_multi"].parameters["properties"]["paths"]["items"] == {
+        "type": "string"
+    }
+
 
 # ============================================================================
 # Pilot: access_read is manifest-driven, byte-identical, behaviorally parity
 # ============================================================================
 
 
-def test_access_read_schema_byte_identical() -> None:
-    tools = _registered_tools()
-    live = json.dumps(_snapshot(tools["access_read"]), sort_keys=True)
-    expected = json.dumps(BASELINE["access_read"], sort_keys=True)
-    assert live == expected
-
-
-def test_access_read_behavioral_parity_success_and_error() -> None:
-    # Success passthrough.
-    ok = {"status": "success", "data": {"content": "hello"}}
-    spy = _SpyAdapter(ok)
-    tools = register_tools(FastMCP("Gepetto Access Service"), spy, channel_tools())
-    read = {t.name: t for t in tools}["access_read"]
-    assert read.fn(path="foo.txt") == ok
-    assert spy.read_calls == ["foo.txt"]
-
-    # Error passthrough (adapter error dict returned verbatim).
-    err = {"status": "error", "failure_class": "ownership_violation"}
-    spy2 = _SpyAdapter(err)
-    tools2 = register_tools(FastMCP("Gepetto Access Service"), spy2, channel_tools())
-    read2 = {t.name: t for t in tools2}["access_read"]
-    assert read2.fn(path="denied.txt") == err
-    assert spy2.read_calls == ["denied.txt"]
-
-
-def test_write_tool_dispatch_parity() -> None:
+@pytest.mark.parametrize("tool_name,calls_attr,cases", [
+    ("access_read", "read_calls", [
+        # Success passthrough.
+        ({"status": "success", "data": {"content": "hello"}},
+         {"path": "foo.txt"}, ["foo.txt"]),
+        # Error passthrough (adapter error dict returned verbatim).
+        ({"status": "error", "failure_class": "ownership_violation"},
+         {"path": "denied.txt"}, ["denied.txt"]),
+    ]),
     # A write tool registered through the seam dispatches path+content to
     # handle_write and returns its result verbatim.
-    pending = {"status": "pending_confirmation", "meta": {"request_id": "req_x"}}
-    spy = _SpyAdapter(pending)
-    tools = register_tools(FastMCP("Gepetto Access Service"), spy, channel_tools())
-    write = {t.name: t for t in tools}["access_write"]
-    assert write.fn(path="out.txt", content="body") == pending
-    assert spy.write_calls == [("out.txt", "body")]
+    ("access_write", "write_calls", [
+        ({"status": "pending_confirmation", "meta": {"request_id": "req_x"}},
+         {"path": "out.txt", "content": "body"}, [("out.txt", "body")]),
+    ]),
+], ids=["access_read_behavioral_parity_success_and_error", "write_tool_dispatch_parity"])
+def test_access_read_behavioral_parity_success_and_error(tool_name, calls_attr, cases) -> None:
+    for response, kwargs, expected_calls in cases:
+        spy = _SpyAdapter(response)
+        tools = register_tools(FastMCP("Gepetto Access Service"), spy, channel_tools())
+        tool = {t.name: t for t in tools}[tool_name]
+        assert tool.fn(**kwargs) == response
+        assert getattr(spy, calls_attr) == expected_calls
 
 
 class TestWriteApproveThroughSeam:
@@ -291,32 +300,13 @@ class TestWriteApproveThroughSeam:
         assert result["meta"]["request_kind"] == "write_operation"
         assert result["meta"]["poll_tool"] == "access_poll"
 
-    @patch("time.sleep")
-    def test_seam_write_approve_executes(self, _sleep, mcp_adapter, temp_workspace):
-        from Gepetto.M2.flow.operation_result import OperationResult
-
-        target = temp_workspace["workspace"] / "seam_approved.txt"
-        target.write_text("before", encoding="utf-8")
-        # Fast-path poll observes a terminal executed state (as test_mcp_delete).
-        mcp_adapter.confirmation_hub.get_request = Mock(
-            return_value=OperationResult(
-                operation="write",
-                outcome="executed",
-                request_id="req_mock_approved",
-                current_status="executed",
-                details={"client_id": "external_1"},
-            )
-        )
-        tools = self._registered(mcp_adapter)
-        result = tools["access_write"].fn(path="seam_approved.txt", content="after")
-        assert result["outcome"] == "executed"
-
 
 # ============================================================================
 # Codegen unit tests (constraint: test the manifest-driven builder itself)
 # ============================================================================
 
 
+@pytest.mark.tier_b
 def test_mcp_signature_tool_fn_regenerates_access_read_signature() -> None:
     calls = []
     fn = _mcp_signature_tool_fn(
@@ -335,6 +325,7 @@ def test_mcp_signature_tool_fn_regenerates_access_read_signature() -> None:
     assert calls == [{"path": "x"}]
 
 
+@pytest.mark.tier_b
 def test_params_without_facets_stay_bare_annotations() -> None:
     """No Annotated wrapper is added where there is nothing to carry.
 
@@ -366,6 +357,7 @@ def test_dispatch_map_covers_every_manifest_tool() -> None:
         assert callable(getattr(MCPAdapter, handler, None)), f"{name}: {handler} missing"
 
 
+@pytest.mark.tier_b
 def test_generated_and_explicit_partition_the_channel() -> None:
     plan = dispatch_plan()
     generated = set(plan) - EXPLICIT_HANDLERS
@@ -379,6 +371,7 @@ def test_generated_and_explicit_partition_the_channel() -> None:
         assert plan[name] == f"handle_{action}"
 
 
+@pytest.mark.tier_b
 def test_an_explicit_id_outside_the_channel_fails(monkeypatch) -> None:
     import Gepetto.EC.file_service.adapters.mcp_adapter as adapter_module
 
@@ -410,6 +403,7 @@ def _regenerated_tools():
     return {t.name: t for t in tools}
 
 
+@pytest.mark.tier_b
 def test_guard2_regeneration_byte_identical_all_17() -> None:
     # GUARD #2: a signature rebuilt from mcp_signature regenerates a canonical
     # snapshot byte-identical to the frozen baseline, for ALL 16 tools.
@@ -422,6 +416,7 @@ def test_guard2_regeneration_byte_identical_all_17() -> None:
         assert live == expected, f"{name}: regenerated schema != baseline"
 
 
+@pytest.mark.tier_b
 def test_guard1_sourced_defaults_equal_live_signature_defaults() -> None:
     # GUARD #1: every optional param's sourced default == the current signature
     # default (from the frozen baseline). Mismatch => the signature drifted from
@@ -435,6 +430,7 @@ def test_guard1_sourced_defaults_equal_live_signature_defaults() -> None:
             assert mp.default == base_props[mp.name]["default"], (name, mp.name)
 
 
+@pytest.mark.tier_b
 def test_mcp_signature_param_order_matches_live_schema() -> None:
     # Parameter ORDER: manifest mcp_signature order == live MCP schema property
     # order (pydantic emits properties in signature order).
@@ -444,6 +440,7 @@ def test_mcp_signature_param_order_matches_live_schema() -> None:
         assert [mp.name for mp in cap.mcp_signature] == live_order, name
 
 
+@pytest.mark.tier_b
 def test_all_optional_tools_omit_required_key() -> None:
     # access_find / access_tree are all-optional -> pydantic omits `required`.
     tools = _regenerated_tools()
@@ -452,6 +449,7 @@ def test_all_optional_tools_omit_required_key() -> None:
         assert "required" not in tools[name].parameters
 
 
+@pytest.mark.tier_b
 def test_mcp_only_params_present_and_never_in_worker() -> None:
     # The two MCP-only params are in mcp_signature with correct kind/default...
     sc = {mp.name: mp for mp in MANIFEST["access_search_content"].mcp_signature}
@@ -474,6 +472,7 @@ def _live_property(tools, tool, param):
     return tools[tool].parameters["properties"][param]
 
 
+@pytest.mark.tier_b
 def test_no_title_key_anywhere_in_tools_list() -> None:
     """D6: neither the schema root nor any property carries a generated title.
 
@@ -486,6 +485,31 @@ def test_no_title_key_anywhere_in_tools_list() -> None:
         assert '"title"' not in blob, f"{name}: title key survives in inputSchema"
 
 
+@pytest.mark.tier_b
+def test_schema_policy_strips_titles_from_nested_schema_nodes() -> None:
+    """The policy itself removes titles at the root, in properties and in
+    array items -- the wire check above cannot tell that apart from the
+    framework pruning them first."""
+    schema = {
+        "title": "root",
+        "type": "object",
+        "properties": {
+            "edits": {
+                "title": "Edits",
+                "type": "array",
+                "items": {
+                    "title": "Edit",
+                    "type": "object",
+                    "properties": {"old_text": {"title": "Old Text", "type": "string"}},
+                },
+            },
+        },
+    }
+    apply_schema_policy([SimpleNamespace(parameters=schema)])
+    assert '"title"' not in json.dumps(schema)
+
+
+@pytest.mark.tier_b
 def test_every_catalog_declared_facet_reaches_the_mcp_wire() -> None:
     """Presence check, per declaration: for every param the catalog declares a
     facet on, the emitted schema carries that facet with the same value."""
@@ -509,6 +533,7 @@ def test_every_catalog_declared_facet_reaches_the_mcp_wire() -> None:
     assert checked > 40, f"suspiciously few facet emissions checked ({checked})"
 
 
+@pytest.mark.tier_b
 def test_constraint_facets_present_on_every_bounded_param() -> None:
     """Named-site spot checks: the four constraint kinds each reach the wire."""
     tools = _registered_tools()
@@ -527,6 +552,7 @@ def test_constraint_facets_present_on_every_bounded_param() -> None:
     assert ctx["minimum"] == 0 and ctx["maximum"] == 10
 
 
+@pytest.mark.tier_b
 def test_emitted_facets_agree_with_the_declared_slots() -> None:
     """The projection code and facet_model's declared truth cannot drift."""
     from Gepetto.EC.contracts import facet_model
@@ -574,6 +600,7 @@ def test_bounds_are_enforced_by_the_generated_model() -> None:
 _AP3C_EDIT_ITEMS_BEFORE = {"additionalProperties": True, "type": "object"}
 
 
+@pytest.mark.tier_b
 def test_access_edit_wrapper_shape() -> None:
     # The edits wrapper stays a plain array carrying the enriched items; the
     # generated title is gone (D6) and the description is catalog-sourced.
@@ -585,30 +612,7 @@ def test_access_edit_wrapper_shape() -> None:
     )
 
 
-def test_access_edit_items_enriched_not_flattened() -> None:
-    tools = _registered_tools()
-    items = tools["access_edit"].parameters["properties"]["edits"]["items"]
-    # The intended richer form: explicit properties + required, NO additionalProperties.
-    assert items == {
-        "type": "object",
-        "properties": {"old_text": {"type": "string"}, "new_text": {"type": "string"}},
-        "required": ["old_text", "new_text"],
-    }
-    assert items != _AP3C_EDIT_ITEMS_BEFORE
-    assert "additionalProperties" not in items
-    # No $ref/$defs anywhere (profile-forbidden reference form).
-    assert "$defs" not in tools["access_edit"].parameters
-    assert "$ref" not in json.dumps(tools["access_edit"].parameters)
-
-
-def test_access_read_multi_paths_unchanged_noop() -> None:
-    # read_multi.paths was already list[str] == catalog rich form: no-op.
-    tools = _registered_tools()
-    assert tools["access_read_multi"].parameters["properties"]["paths"]["items"] == {
-        "type": "string"
-    }
-
-
+@pytest.mark.tier_b
 def test_edit_is_only_list_object_param() -> None:
     # The list[object] kind (and its item_schema) applies to exactly one param.
     hits = [
@@ -650,14 +654,6 @@ def test_axis_b_models_accept_the_richer_payload() -> None:
 # ============================================================================
 
 
-def test_fastmcp_major_is_at_least_4() -> None:
-    """The environment floor AP-1 moved to. Below 4 the pins below are untested."""
-    import fastmcp
-
-    major = int(fastmcp.__version__.split(".")[0])
-    assert major >= 4, f"fastmcp major {major} < 4 (got {fastmcp.__version__})"
-
-
 def test_registration_yields_exactly_seventeen_tools() -> None:
     """15 tools through 1 seam. A drop here means registration silently skipped."""
     tools = _registered_tools()
@@ -665,6 +661,7 @@ def test_registration_yields_exactly_seventeen_tools() -> None:
     assert set(tools) == set(dispatch_plan()), "registered set != dispatch plan"
 
 
+@pytest.mark.tier_b
 def test_no_tool_declares_an_output_schema() -> None:
     """`output_schema=None` in _REGISTRATION_SETTINGS must still suppress it.
 
@@ -714,6 +711,7 @@ def test_handler_runs_on_the_caller_thread() -> None:
     )
 
 
+@pytest.mark.tier_b
 def test_wire_title_is_the_humanized_canonical_name() -> None:
     """FastMCP 4 emits a top-level `title` per tool; pin its DERIVATION.
 

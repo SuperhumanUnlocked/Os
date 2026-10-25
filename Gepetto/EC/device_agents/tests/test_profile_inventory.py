@@ -124,20 +124,11 @@ class TestGeneratedReleaseIsReported:
                 f"{entry['profile_id']} was generated with an empty revision"
             )
 
-    def test_the_canonical_id_is_the_registry_primary_key(self, specs_dir):
-        """AP-3B evidence, asserted rather than asserted-about.
-
-        Both emitters write `profile.id = row.runtime_profile_id`
-        (`generator/vllm.py:116`, `generator/tensorrt.py:155`), so the id the
-        agent reports IS the Registry key — no mapping table, no normalisation
-        step, and nothing for AP-3B to reconcile between the two vocabularies.
-        """
-        expected = {row.runtime_profile_id for row in baseline_instances()}
-        assert set(_ids(_get())) == expected
-
+        # The reported id IS the Registry key: both emitters write
+        # `profile.id = row.runtime_profile_id`, so there is no mapping table.
         for path in sorted(specs_dir.glob("*.yaml")):
             spec = yaml.safe_load(path.read_text(encoding="utf-8"))
-            assert spec["profile"]["id"] in expected
+            assert spec["profile"]["id"] in rows
 
     def test_the_revision_is_the_one_the_spec_carries(self, specs_dir):
         """Reported verbatim, not recomputed: the agent holds a file, and what
@@ -279,21 +270,18 @@ class TestRefusalsAreReported:
         # The other five are unaffected: a duplicate is a fact about one id.
         assert len(_ids(payload)) == 5
 
-    def test_a_missing_specs_directory(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(spec_loader, "SPECS_DIR", tmp_path / "nope")
+    @pytest.mark.parametrize("shape", ["missing", "a-file"])
+    def test_a_missing_specs_directory(self, tmp_path, monkeypatch, shape):
+        target = tmp_path / "nope"
+        if shape == "a-file":
+            target.write_text("", encoding="utf-8")
+        monkeypatch.setattr(spec_loader, "SPECS_DIR", target)
 
         payload = _get()
         assert payload["inventory_complete"] is False
         assert payload["profiles"] == []
         assert _issue_codes(payload) == ["INVENTORY_UNAVAILABLE"]
-        assert payload["issues"][0]["spec_file"] == str(tmp_path / "nope")
-
-    def test_a_specs_path_that_is_a_file(self, tmp_path, monkeypatch):
-        not_a_dir = tmp_path / "specs-is-a-file"
-        not_a_dir.write_text("", encoding="utf-8")
-        monkeypatch.setattr(spec_loader, "SPECS_DIR", not_a_dir)
-
-        assert _issue_codes(_get()) == ["INVENTORY_UNAVAILABLE"]
+        assert payload["issues"][0]["spec_file"] == str(target)
 
     def test_the_good_specs_survive_a_broken_neighbour(self, specs_dir):
         """2 valid + 1 broken: the two are listed, the third is named, and the
@@ -337,10 +325,12 @@ class TestRefusalsAreReported:
 
 class TestDeterministicAnswer:
 
+    @pytest.mark.tier_b
     def test_profiles_are_ordered_by_canonical_id(self, specs_dir):
         ids = _ids(_get())
         assert ids == sorted(ids)
 
+    @pytest.mark.tier_b
     def test_two_calls_against_an_unchanged_device_are_identical(self, specs_dir):
         (specs_dir / "broken.yaml").write_text("a: [\n", encoding="utf-8")
         shutil.copyfile(

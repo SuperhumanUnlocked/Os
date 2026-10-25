@@ -235,33 +235,16 @@ def test_exec_script_executes_a_real_script_posix(scripts_dir):
 # parsing semantics live in test_platform_linux.py. Patch target retargeted to the
 # seam function (assertions unchanged).
 
-@patch("Gepetto.EC.device_agents.app.platform.linux.container_inspector.container_running",
-       return_value=True)
-def test_container_running_true(mock_running):
-    """Running container returns running=true."""
+@pytest.mark.parametrize("running", [True, False])
+def test_container_running_route_reports_the_seam_answer(monkeypatch, running):
+    """The legacy boolean endpoint keeps its exact shape (M5) for either answer."""
+    monkeypatch.setattr(
+        "Gepetto.EC.device_agents.app.platform.linux.container_inspector.container_running",
+        lambda name: running,
+    )
     resp = client.get("/runtime/container/vllm-qwen/running")
     assert resp.status_code == 200
-    data = resp.json()
-    assert data["name"] == "vllm-qwen"
-    assert data["running"] is True
-
-
-@patch("Gepetto.EC.device_agents.app.platform.linux.container_inspector.container_running",
-       return_value=False)
-def test_container_running_false_exitcode(mock_running):
-    """Non-zero exit (container not found) → running=false."""
-    resp = client.get("/runtime/container/vllm-qwen/running")
-    assert resp.status_code == 200
-    assert resp.json()["running"] is False
-
-
-@patch("Gepetto.EC.device_agents.app.platform.linux.container_inspector.container_running",
-       return_value=False)
-def test_container_running_false_output(mock_running):
-    """Not running → running=false."""
-    resp = client.get("/runtime/container/stopped-ctr/running")
-    assert resp.status_code == 200
-    assert resp.json()["running"] is False
+    assert resp.json() == {"name": "vllm-qwen", "running": running}
 
 
 # === ollama start/stop ===

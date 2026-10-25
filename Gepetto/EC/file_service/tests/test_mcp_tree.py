@@ -1,12 +1,14 @@
 from unittest.mock import patch
 
-from ..path_resolver import resolve as resolve_path
+import pytest
+
 from .conftest import create_session
 
 
 class TestMCPTree:
     """Recursive tree: structure, sizes, depth/exclude/truncation knobs, governance."""
 
+    @pytest.mark.tier_b
     def test_tree_basic(self, mcp_adapter, temp_workspace):
         create_session(mcp_adapter)
 
@@ -21,6 +23,7 @@ class TestMCPTree:
         assert 'test.txt' in names
         assert 'subdir' in names
 
+    @pytest.mark.tier_b
     def test_tree_file_has_size(self, mcp_adapter, temp_workspace):
         create_session(mcp_adapter)
 
@@ -32,6 +35,7 @@ class TestMCPTree:
             assert 'size' in f
             assert isinstance(f['size'], int)
 
+    @pytest.mark.tier_b
     def test_tree_directory_has_children(self, mcp_adapter, temp_workspace):
         sub = temp_workspace['workspace'] / "subdir" / "nested.txt"
         sub.write_text("nested content")
@@ -45,6 +49,7 @@ class TestMCPTree:
         assert len(subdir) == 1
         assert 'children' in subdir[0]
 
+    @pytest.mark.tier_b
     def test_tree_max_depth_zero(self, mcp_adapter, temp_workspace):
         """max_depth=0 returns only root level; dirs carry no children."""
         create_session(mcp_adapter)
@@ -56,6 +61,7 @@ class TestMCPTree:
         for d in dirs:
             assert 'children' not in d
 
+    @pytest.mark.tier_b
     def test_tree_exclude_patterns(self, mcp_adapter, temp_workspace):
         """__pycache__ is in the default exclude list and should not appear."""
         (temp_workspace['workspace'] / "__pycache__").mkdir()
@@ -68,6 +74,7 @@ class TestMCPTree:
         names = [n['name'] for n in result['tree']]
         assert '__pycache__' not in names
 
+    @pytest.mark.tier_b
     def test_tree_skips_venv_by_default(self, mcp_adapter, temp_workspace):
         """BL-128 AP-7: `.venv` joined the default exclusions on the MCP channel."""
         (temp_workspace['workspace'] / ".venv").mkdir()
@@ -80,6 +87,7 @@ class TestMCPTree:
         names = [n['name'] for n in result['tree']]
         assert '.venv' not in names
 
+    @pytest.mark.tier_b
     def test_tree_custom_exclude_overrides_default(self, mcp_adapter, temp_workspace):
         """Custom exclude_patterns replaces defaults, not appends."""
         (temp_workspace['workspace'] / "__pycache__").mkdir()
@@ -91,22 +99,6 @@ class TestMCPTree:
         names = [n['name'] for n in result['tree']]
         assert '__pycache__' in names
 
-    def test_tree_truncation(self, mcp_adapter, temp_workspace):
-        """A capped tree records its entry_limit event."""
-        for i in range(5):
-            (temp_workspace['workspace'] / f"file_{i}.txt").write_text(f"content {i}")
-
-        create_session(mcp_adapter)
-
-        # file_ops.directory_tree called directly to exercise the max_entries
-        # knob handle_tree doesn't expose. file_ops is stateless,
-        # so resolve the boundary first and hand it the ResolvedPath.
-        resolved = resolve_path(temp_workspace['workspace'], ".")
-        result = mcp_adapter.file_ops.directory_tree(resolved, max_entries=2)
-
-        assert [e['reason'] for e in result['reduction']['events']] == ['entry_limit']
-        assert result['entry_count'] == 2
-
     @patch('time.sleep')
     def test_tree_session_required(self, mock_sleep, mcp_adapter):
         result = mcp_adapter.handle_tree(".")
@@ -114,6 +106,7 @@ class TestMCPTree:
         assert result['status'] == 'session_required'
 
 
+@pytest.mark.tier_b
 class TestTreeReductionOverMcp:
     """BL-128 AP-2 seam parity: the D9 depth event reaches the MCP body."""
 

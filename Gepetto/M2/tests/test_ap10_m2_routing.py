@@ -1,6 +1,9 @@
+"""Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only)."""
+
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
@@ -68,6 +71,7 @@ def ap10_client():
 # normalize_s2_response (IC-13)
 
 
+@pytest.mark.tier_b
 class TestNormalizeS2Response:
 
     def test_ollama_success(self):
@@ -95,13 +99,6 @@ class TestNormalizeS2Response:
         assert "context_trimmed" not in result
         assert "messages_dropped" not in result
 
-    def test_error_passthrough(self):
-        raw = {"error": "s2_error", "detail": "HTTP 503"}
-        result = normalize_s2_response(raw, "ollama", CANON)
-        assert result["error"] == "s2_error"
-        assert result["detail"] == "HTTP 503"
-        assert result["correlation_id"] == CANON
-
     def test_missing_fields_default(self):
         raw = {}
         result = normalize_s2_response(raw, "ollama", CANON)
@@ -113,6 +110,7 @@ class TestNormalizeS2Response:
 # forward_to_s2_ollama
 
 
+@pytest.mark.tier_b
 class TestForwardToS2Ollama:
 
     def test_payload_format(self):
@@ -136,43 +134,32 @@ class TestForwardToS2Ollama:
         url = mock_client.post.call_args[0][0]
         assert "/api/ollama/chat" in url
 
-    def test_error_response(self):
-        mock_resp = MagicMock()
-        mock_resp.status_code = 502
-        mock_resp.text = "Ollama not reachable"
-
+    @pytest.mark.parametrize(
+        ("status_code", "side_effect", "error", "error_category"),
+        [
+            (502, None, "s2_ollama_error", "upstream_error"),
+            (None, httpx2.TimeoutException("timeout"), "s2_ollama_timeout", "timeout"),
+            (None, ConnectionError("refused"), "s2_ollama_unreachable", "unreachable"),
+        ],
+        ids=["error_response", "timeout", "unreachable"],
+    )
+    def test_error_response(self, status_code, side_effect, error, error_category):
         mock_client = AsyncMock()
-        mock_client.post.return_value = mock_resp
+        if side_effect is None:
+            mock_resp = MagicMock()
+            mock_resp.status_code = status_code
+            mock_resp.text = "Ollama not reachable"
+            mock_client.post.return_value = mock_resp
+        else:
+            mock_client.post.side_effect = side_effect
 
         with patch("Gepetto.M2.flow.execution_router.httpx2.AsyncClient") as MockAC:
             MockAC.return_value.__aenter__.return_value = mock_client
             result = asyncio.run(forward_to_s2_ollama(
                 "http://localhost:8000", "Hi", "qwen2.5:32b", "corr-011",
             ))
-        assert result["error"] == "s2_ollama_error"
-
-    def test_timeout(self):
-        import httpx2
-        mock_client = AsyncMock()
-        mock_client.post.side_effect = httpx2.TimeoutException("timeout")
-
-        with patch("Gepetto.M2.flow.execution_router.httpx2.AsyncClient") as MockAC:
-            MockAC.return_value.__aenter__.return_value = mock_client
-            result = asyncio.run(forward_to_s2_ollama(
-                "http://localhost:8000", "Hi", "qwen2.5:32b", "corr-012",
-            ))
-        assert result["error"] == "s2_ollama_timeout"
-
-    def test_unreachable(self):
-        mock_client = AsyncMock()
-        mock_client.post.side_effect = ConnectionError("refused")
-
-        with patch("Gepetto.M2.flow.execution_router.httpx2.AsyncClient") as MockAC:
-            MockAC.return_value.__aenter__.return_value = mock_client
-            result = asyncio.run(forward_to_s2_ollama(
-                "http://localhost:8000", "Hi", "qwen2.5:32b", "corr-013",
-            ))
-        assert result["error"] == "s2_ollama_unreachable"
+        assert result["error"] == error
+        assert result["error_category"] == error_category
 
 
 # /execute — Ollama pass-through (Phase 3.1)

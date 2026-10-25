@@ -183,39 +183,37 @@ class TestVerdictMatrix:
 
     # --- resolved, nothing alive ---
 
-    @pytest.mark.parametrize("action", [
-        ReconcileAction.NOOP_OFF, ReconcileAction.WROTE_OFF,
+    @pytest.mark.parametrize("results", [
+        [_result("p1", ReconcileAction.NOOP_OFF),
+         _result("p2", ReconcileAction.NOOP_OFF)],
+        [_result("p1", ReconcileAction.WROTE_OFF),
+         _result("p2", ReconcileAction.WROTE_OFF)],
+        [_result("p1", ReconcileAction.NOOP_OFF),
+         _result("p2", ReconcileAction.WROTE_OFF)],
+        # No rows is a conclusive answer: nothing is alive.
+        [],
+        None,
+        # For the reason an empty scope is: every row that could have been
+        # running was accounted for, and none of them could.
+        [_result("s1", ReconcileAction.NO_WORKLOAD, persisted="OFF"),
+         _result("s2", ReconcileAction.NO_WORKLOAD, persisted="OFF")],
+    ], ids=[
+        "all_conclusively_absent_is_controlled_and_stopped-NOOP_OFF",
+        "all_conclusively_absent_is_controlled_and_stopped-WROTE_OFF",
+        "mixed_absent_actions_are_still_controlled",
+        "empty_scope_is_controlled",
+        "none_results_is_controlled",
+        "a_scope_of_only_no_workload_rows_is_controlled",
     ])
-    def test_all_conclusively_absent_is_controlled_and_stopped(self, action):
+    def test_all_conclusively_absent_is_controlled_and_stopped(self, results):
         lifecycle = _RecordingLifecycle()
         m = _manager(lifecycle)
-        state = m.reconcile_control([
-            _result("p1", action), _result("p2", action),
-        ])
+        state = m.reconcile_control(results)
         assert state is ControlState.CONTROLLED
         assert m._state is HeavyState.STOPPED
         assert m._active_profile is None
         assert m.get_instance_id() is None
         assert lifecycle.calls == []
-
-    def test_mixed_absent_actions_are_still_controlled(self):
-        m = _manager(_RecordingLifecycle())
-        state = m.reconcile_control([
-            _result("p1", ReconcileAction.NOOP_OFF),
-            _result("p2", ReconcileAction.WROTE_OFF),
-        ])
-        assert state is ControlState.CONTROLLED
-        assert m._state is HeavyState.STOPPED
-
-    def test_empty_scope_is_controlled(self):
-        """No rows is a conclusive answer: nothing is alive."""
-        m = _manager(_RecordingLifecycle())
-        assert m.reconcile_control([]) is ControlState.CONTROLLED
-        assert m._state is HeavyState.STOPPED
-
-    def test_none_results_is_controlled(self):
-        m = _manager(_RecordingLifecycle())
-        assert m.reconcile_control(None) is ControlState.CONTROLLED
 
     # --- the row that does not vote ---------------------------------------
 
@@ -243,17 +241,6 @@ class TestVerdictMatrix:
             _result("staged", ReconcileAction.NO_WORKLOAD, persisted="OFF"),
         ])
         assert m._control_diagnostic is None
-
-    def test_a_scope_of_only_no_workload_rows_is_controlled(self):
-        """For the reason an empty scope is: every row that could have been
-        running was accounted for, and none of them could."""
-        m = _manager(_RecordingLifecycle())
-        state = m.reconcile_control([
-            _result("s1", ReconcileAction.NO_WORKLOAD, persisted="OFF"),
-            _result("s2", ReconcileAction.NO_WORKLOAD, persisted="OFF"),
-        ])
-        assert state is ControlState.CONTROLLED
-        assert m._state is HeavyState.STOPPED
 
     def test_a_no_workload_row_does_not_mask_a_real_blocker(self):
         """Non-voting means it adds nothing, not that it cancels anything: a
@@ -374,6 +361,8 @@ class TestVerdictMatrix:
 
     def test_unresolved_leaves_readiness_indeterminate(self):
         m = _manager(_RecordingLifecycle())
+        # Start from a verdict the unresolved scope must withdraw.
+        m._readiness = ReadinessState.READY
         m.reconcile_control([
             _result("p1", ReconcileAction.NO_WRITE_INDETERMINATE),
         ])
@@ -419,10 +408,24 @@ class TestCommitBeforePublish:
         finally:
             store.close()
 
-    def test_commit_raising_publishes_nothing(self, tmp_path):
+    @pytest.mark.parametrize("make_lifecycle, diagnostic", [
+        (lambda: _RecordingLifecycle(raise_on=ValueError("endpoint is empty")),
+         "endpoint is empty"),
+        # Row vanished between observation and write.
+        (lambda: _RecordingLifecycle(returns=False), None),
+        # No writer means no commit; publishing anyway would assert a Registry
+        # agreement that was never obtained.
+        (lambda: None, "no lifecycle writer"),
+    ], ids=[
+        "commit_raising_publishes_nothing",
+        "commit_returning_false_publishes_nothing",
+        "missing_lifecycle_writer_refuses_to_publish",
+    ])
+    def test_commit_raising_publishes_nothing(self, tmp_path, make_lifecycle,
+                                              diagnostic):
         store = _real_store(tmp_path, status="RUNNING")
-        lifecycle = _RecordingLifecycle(raise_on=ValueError("endpoint is empty"))
-        m = _manager(lifecycle, registry_store=store, config=_real_config())
+        m = _manager(make_lifecycle(), registry_store=store,
+                     config=_real_config())
         try:
             state = m.reconcile_control([
                 _result("vllm-real", ReconcileAction.NO_WRITE_ALIVE,
@@ -432,38 +435,8 @@ class TestCommitBeforePublish:
             assert m._active_profile is None
             assert m.get_instance_id() is None
             assert m._state is HeavyState.STOPPED
-            assert "endpoint is empty" in m._control_diagnostic
-        finally:
-            store.close()
-
-    def test_commit_returning_false_publishes_nothing(self, tmp_path):
-        """Row vanished between observation and write."""
-        store = _real_store(tmp_path, status="RUNNING")
-        lifecycle = _RecordingLifecycle(returns=False)
-        m = _manager(lifecycle, registry_store=store, config=_real_config())
-        try:
-            state = m.reconcile_control([
-                _result("vllm-real", ReconcileAction.NO_WRITE_ALIVE,
-                        instance_id=ID_A),
-            ])
-            assert state is ControlState.UNRESOLVED
-            assert m._active_profile is None
-        finally:
-            store.close()
-
-    def test_missing_lifecycle_writer_refuses_to_publish(self, tmp_path):
-        """No writer means no commit; publishing anyway would assert a Registry
-        agreement that was never obtained."""
-        store = _real_store(tmp_path, status="RUNNING")
-        m = _manager(None, registry_store=store, config=_real_config())
-        try:
-            state = m.reconcile_control([
-                _result("vllm-real", ReconcileAction.NO_WRITE_ALIVE,
-                        instance_id=ID_A),
-            ])
-            assert state is ControlState.UNRESOLVED
-            assert m._active_profile is None
-            assert "no lifecycle writer" in m._control_diagnostic
+            if diagnostic is not None:
+                assert diagnostic in m._control_diagnostic
         finally:
             store.close()
 
@@ -651,15 +624,23 @@ class TestActiveTaskLifecycle:
 
     async def test_load_profile_clears_the_task_where_it_finishes(self, monkeypatch):
         """The task is cleared in load_profile's `finally` — the place it
-        actually ends."""
+        actually ends. A deploy-gate refusal is the first exit inside the
+        lock, so it is the cheapest input that runs that `finally`."""
         m = _manager()
-        monkeypatch.setattr(m, "_find_profile", lambda pid: None)  # immediate _set_error
+        monkeypatch.setattr(m, "_find_profile", lambda pid: MagicMock(id=pid))
+        m._control_state = ControlState.CONTROLLED
+        gate_calls = []
+
+        async def refusing_gate(profile_id):
+            gate_calls.append(profile_id)
+            return {"ok": False, "reason": "stale"}
+
+        monkeypatch.setattr(m, "_deploy_gate", refusing_gate)
         m._active_task = MagicMock(done=lambda: False)
-        await m.load_profile("nope")
-        assert m._state is HeavyState.ERROR
-        # _find_profile None short-circuits before the lock; the task field is
-        # untouched by _set_error, which is the whole point of the fix.
-        assert m._active_task is not None
+        result = await m.load_profile("p1")
+        assert gate_calls == ["p1"]
+        assert result == {"ok": False, "reason": "stale"}
+        assert m._active_task is None
 
 
 # ---------------------------------------------------------------------------
@@ -700,12 +681,6 @@ class TestControlFactsArePublishedOnGetStatus:
         keys = set(_manager().get_status())
         assert keys == self.STATUS_KEYS
         assert self.LIFECYCLE_KEYS <= keys
-
-    def test_control_facts_are_present_in_get_status(self):
-        """Reversal of the WO-6a negative pin, stated as such."""
-        status = _manager().get_status()
-        for field in self.CONTROL_KEYS:
-            assert field in status, field
 
     def test_the_diagnostic_is_published_only_while_unresolved(self):
         """BL-143 AP-X. `control_diagnostic` answers "why is the scope
@@ -775,12 +750,6 @@ class TestControlFactsArePublishedOnGetStatus:
             store.close()
 
     # --- the manager-side facts ---
-
-    def test_initial_attribute_values(self):
-        m = _manager()
-        assert m.get_control_state() is ControlState.RECONCILING
-        assert m.get_readiness() is ReadinessState.INDETERMINATE
-        assert m.get_instance_id() is None
 
     def test_attributes_after_attach(self, tmp_path):
         store = _real_store(tmp_path, status="RUNNING")

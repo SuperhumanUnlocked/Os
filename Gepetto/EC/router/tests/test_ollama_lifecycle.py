@@ -192,11 +192,19 @@ async def test_stop_persist_failure_returns_200_with_warning(desired_store):
 # GET /api/ollama/status
 
 
+@pytest.mark.parametrize(
+    "agent_data",
+    [
+        {"active": True},
+        {"active": True, "extras": "noise", "diagnostics": {"uptime": 42}},
+    ],
+    ids=["ollama_status_strict_active", "ollama_status_extras_filtered"],
+)
 @pytest.mark.asyncio
-async def test_ollama_status_strict_active():
-    """GET /api/ollama/status -> DTO with active=True."""
+async def test_ollama_status_strict_active(agent_data):
+    """GET /api/ollama/status -> DTO with active=True; Agent2 extras are
+    dropped -- outbound is strict {active: bool}."""
     req = _mock_request()
-    agent_data = {"active": True}
     mock_resp = _mock_httpx_response(200, json_data=agent_data)
 
     mock_client = AsyncMock()
@@ -211,23 +219,6 @@ async def test_ollama_status_strict_active():
     mock_client.get.assert_called_once_with(
         "http://192.168.50.151:8000/runtime/ollama/status"
     )
-
-
-@pytest.mark.asyncio
-async def test_ollama_status_extras_filtered():
-    """Agent2 extras are dropped -- outbound is strict {active: bool}."""
-    req = _mock_request()
-    agent_data = {"active": True, "extras": "noise", "diagnostics": {"uptime": 42}}
-    mock_resp = _mock_httpx_response(200, json_data=agent_data)
-
-    mock_client = AsyncMock()
-    mock_client.get.return_value = mock_resp
-
-    with patch("Gepetto.EC.router.api.ollama.httpx2.AsyncClient") as MockClient:
-        MockClient.return_value.__aenter__.return_value = mock_client
-        result = await ollama_status(req)
-
-    assert result.model_dump() == {"active": True}
 
 
 @pytest.mark.parametrize(

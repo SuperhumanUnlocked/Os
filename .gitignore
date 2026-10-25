@@ -107,7 +107,11 @@ Gepetto/config/runtime.local.json
 # never a source artifact -- a productive runtime.local.json points it
 # outside every worktree instead.
 Gepetto/var/
-Gepetto/Epoptis/dependency_reporting/reports/
+Gepetto/Epoptis/dependency_reporting/reports/*
+# Test Justification snapshots are versioned history; latest.* stays ignored.
+!Gepetto/Epoptis/dependency_reporting/reports/test_justification/
+Gepetto/Epoptis/dependency_reporting/reports/test_justification/*
+!Gepetto/Epoptis/dependency_reporting/reports/test_justification/snapshots/
 Gepetto/Epoptis/dependency_reporting/.upstream_cache/
 # Device-agent bundles default into Gepetto/var/dist/; this covers an explicit
 # --output somewhere else.

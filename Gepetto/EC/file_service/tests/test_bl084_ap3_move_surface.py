@@ -122,6 +122,7 @@ def _detail(surface, request_id: str) -> dict:
     return response.json()["request"]
 
 
+@pytest.mark.tier_b
 class TestPendingListBody:
     def test_the_move_row_shows_both_endpoints(self, surface):
         row = _rows(surface)[surface["move_id"]]
@@ -159,6 +160,7 @@ class TestPendingListBody:
         assert set(rows[surface["move_id"]]) == set(rows[surface["write_id"]])
 
 
+@pytest.mark.tier_b
 class TestPendingDetailBody:
     def test_the_move_detail_shows_both_endpoints_and_the_replace_intent(
         self, surface

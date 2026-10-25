@@ -25,11 +25,7 @@ from Gepetto.EC.registry.cli import _UPDATE_FIELD_BY_ARG, main
 from Gepetto.EC.registry.generator.core import _EMITTERS
 from Gepetto.EC.registry.generator.tensorrt import TensorrtEmitter
 from Gepetto.EC.registry.generator.vllm import VllmEmitter
-from Gepetto.EC.registry.intake import (
-    IntakeFileError,
-    load_intake_file,
-    plan_intake,
-)
+from Gepetto.EC.registry.intake import plan_intake
 from Gepetto.EC.registry.launch_schema import FIELD_UNITS, intake_writable
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import (
@@ -165,21 +161,25 @@ def _fingerprint(db_path) -> tuple[int, bytes]:
 
 class TestAcceptPath:
 
-    def test_a_complete_vllm_file_becomes_a_row(self, db_path, tmp_path):
-        assert _intake(db_path, _write(tmp_path, _vllm_payload())) == 0
+    @pytest.mark.parametrize("payload, name, marker", [
+        (_vllm_payload, "profile.yaml", "assessment"),
+        (_vllm_payload, "profile.json", "admin_bootstrap"),
+        (_trt_payload, "profile.yaml", "assessment"),
+    ])
+    def test_a_complete_file_becomes_a_row(self, db_path, tmp_path, payload, name, marker):
+        """YAML or JSON; `created_via` comes from the flag, never from the file."""
+        data = payload()
+        source = _write(tmp_path, data, name=name)
+        assert main(["--db", str(db_path), "--governance-db", str(scratch_governance_beside(db_path)), "intake", source, "--created-via", marker]) == 0
         with RegistryStore(db_path) as store:
-            row = store.get_instance("vllm-intake")
-        assert row.runtime == "vllm"
-        assert row.port == 8199
-        assert row.dtype == "bfloat16"
-        assert row.created_via == "assessment"
-
-    def test_a_complete_tensorrt_file_becomes_a_row(self, db_path, tmp_path):
-        assert _intake(db_path, _write(tmp_path, _trt_payload())) == 0
-        with RegistryStore(db_path) as store:
-            row = store.get_instance("trt-intake")
-        assert row.runtime == "tensorrt"
-        assert json.loads(row.cli_flags)["runtime"]["max_batch_size"] == 1
+            row = store.get_instance(data["runtime_profile_id"])
+        assert row.runtime == data["runtime"]
+        assert row.port == data["port"]
+        assert row.created_via == marker
+        if data["runtime"] == "vllm":
+            assert row.dtype == "bfloat16"
+        else:
+            assert json.loads(row.cli_flags)["runtime"]["max_batch_size"] == 1
 
     def test_the_accepted_row_is_generatable(self, db_path, tmp_path):
         """The point of the whole command: what lands in the table is a row
@@ -213,19 +213,6 @@ class TestAcceptPath:
             two = store.get_instance("vllm-intake-2")
         assert one.cli_flags == two.cli_flags
         assert isinstance(one.cli_flags, str)
-
-    def test_a_json_file_is_accepted_too(self, db_path, tmp_path):
-        source = _write(tmp_path, _vllm_payload(), name="profile.json")
-        assert _intake(db_path, source) == 0
-
-    @pytest.mark.parametrize("marker", ["assessment", "admin_bootstrap"])
-    def test_created_via_comes_from_the_flag(self, db_path, tmp_path, marker):
-        source = _write(tmp_path, _vllm_payload())
-        assert main([
-            "--db", str(db_path), "--governance-db", str(scratch_governance_beside(db_path)), "intake", source, "--created-via", marker,
-        ]) == 0
-        with RegistryStore(db_path) as store:
-            assert store.get_instance("vllm-intake").created_via == marker
 
     def test_created_via_is_required(self, db_path, tmp_path):
         """argparse refuses before the command runs — provenance is never
@@ -429,30 +416,23 @@ class TestRefusalMatrix:
 
 class TestFileShape:
 
-    def test_a_list_is_not_an_intake_file(self, tmp_path):
-        path = tmp_path / "rows.yaml"
-        path.write_text("- a: 1\n", encoding="utf-8")
-        with pytest.raises(IntakeFileError):
-            load_intake_file(path)
-
-    def test_an_empty_file_is_refused(self, tmp_path):
-        path = tmp_path / "empty.yaml"
-        path.write_text("", encoding="utf-8")
-        with pytest.raises(IntakeFileError):
-            load_intake_file(path)
-
-    def test_an_unparseable_file_refuses_without_writing(self, db_path, tmp_path, capsys):
-        path = tmp_path / "broken.json"
-        path.write_text("{not json", encoding="utf-8")
+    @pytest.mark.parametrize("name, content", [
+        ("rows.yaml", "- a: 1\n"),
+        ("empty.yaml", ""),
+        ("broken.json", "{not json"),
+        ("nope.yaml", None),
+    ])
+    def test_a_file_that_is_not_one_mapping_refuses_without_writing(
+        self, db_path, tmp_path, capsys, name, content,
+    ):
+        """A list, an empty file, an unparseable one and a missing one."""
+        path = tmp_path / name
+        if content is not None:
+            path.write_text(content, encoding="utf-8")
         before = _fingerprint(db_path)
         assert _intake(db_path, path) != 0
         assert _fingerprint(db_path) == before
         assert "Nothing was written." in capsys.readouterr().err
-
-    def test_a_missing_file_refuses_without_writing(self, db_path, tmp_path):
-        before = _fingerprint(db_path)
-        assert _intake(db_path, tmp_path / "nope.yaml") != 0
-        assert _fingerprint(db_path) == before
 
 
 # =====================================================================
@@ -475,19 +455,17 @@ class TestReconcileHook:
         assert _intake(db_path, _write(tmp_path, _vllm_payload())) == 0
         assert reconcile_hook.calls == 1
         assert reconcile_hook.profile_ids == ("vllm-intake",)
+        # A duplicate is refused and owes nothing.
+        second = tmp_path / "again"
+        second.mkdir()
+        assert _intake(db_path, _write(second, _vllm_payload())) != 0
+        assert reconcile_hook.calls == 1, "only the first, successful intake"
 
     def test_the_hook_never_fires_on_a_refusal(self, db_path, tmp_path, reconcile_hook):
         payload = _vllm_payload()
         del payload["port"]
         assert _intake(db_path, _write(tmp_path, payload)) != 0
         assert reconcile_hook.calls == 0
-
-    def test_the_hook_never_fires_on_a_duplicate(self, db_path, tmp_path, reconcile_hook):
-        _intake(db_path, _write(tmp_path, _vllm_payload()))
-        second = tmp_path / "again"
-        second.mkdir()
-        assert _intake(db_path, _write(second, _vllm_payload())) != 0
-        assert reconcile_hook.calls == 1, "only the first, successful intake"
 
     def test_no_reconcile_is_honoured(self, db_path, tmp_path, reconcile_hook):
         """The write still commits; only the convergence is deferred."""
@@ -508,39 +486,39 @@ class TestATempRegistryNeverConverges:
     is exactly what every test and every scratch experiment uses.
     """
 
-    def test_intake_commits_and_contacts_nothing(
-        self, db_path, tmp_path, deploy_seam, capsys,
+    @pytest.mark.parametrize("command", ["intake", "add-instance", "update-instance"])
+    def test_a_write_commits_and_contacts_nothing(
+        self, db_path, tmp_path, deploy_seam, capsys, command,
     ):
-        assert _intake(db_path, _write(tmp_path, _vllm_payload())) == 0
+        """update-instance: a complete, generatable row updated on a
+        generator-relevant column -- the exact shape that owed reconciliation
+        and published a bundle to the device during WO-1B."""
+        if command == "add-instance":
+            profile_id = "vllm-probe"
+            assert main([
+                "--db", str(db_path), "--governance-db", str(scratch_governance_beside(db_path)), "add-instance", profile_id, "model/x", "vllm",
+                "--client-id", "internal_2", "--container-name", "vllm_probe",
+                "--image", "img:1", "--port", "8299",
+                "--tool-parser", "hermes", "--reasoning-parser", "qwen3",
+            ]) == 0
+        else:
+            profile_id = "vllm-intake"
+            assert _intake(db_path, _write(tmp_path, _vllm_payload())) == 0
+            if command == "update-instance":
+                capsys.readouterr()
+                assert main([
+                    "--db", str(db_path), "--governance-db", str(scratch_governance_beside(db_path)), "update-instance", profile_id,
+                    "--kv-cache-budget-default", "0.5",
+                ]) == 0
         assert not deploy_seam.reached
         with RegistryStore(db_path) as store:
-            assert store.get_instance("vllm-intake") is not None
+            row = store.get_instance(profile_id)
+        assert row is not None
+        if command == "update-instance":
+            assert row.kv_cache_budget_default == 0.5
         assert NOT_STATE_ROOT_REGISTRY in capsys.readouterr().out
 
-    def test_add_instance_commits_and_contacts_nothing(self, db_path, deploy_seam):
-        assert main([
-            "--db", str(db_path), "--governance-db", str(scratch_governance_beside(db_path)), "add-instance", "vllm-probe", "model/x", "vllm",
-            "--client-id", "internal_2", "--container-name", "vllm_probe",
-            "--image", "img:1", "--port", "8299",
-            "--tool-parser", "hermes", "--reasoning-parser", "qwen3",
-        ]) == 0
-        assert not deploy_seam.reached
-
-    def test_update_instance_commits_and_contacts_nothing(
-        self, db_path, tmp_path, deploy_seam,
-    ):
-        """A complete, generatable row updated on a generator-relevant
-        column — the exact shape that owed reconciliation and published a
-        bundle to the device during WO-1B."""
-        assert _intake(db_path, _write(tmp_path, _vllm_payload())) == 0
-        assert main([
-            "--db", str(db_path), "--governance-db", str(scratch_governance_beside(db_path)), "update-instance", "vllm-intake",
-            "--kv-cache-budget-default", "0.5",
-        ]) == 0
-        assert not deploy_seam.reached
-        with RegistryStore(db_path) as store:
-            assert store.get_instance("vllm-intake").kv_cache_budget_default == 0.5
-
+    @pytest.mark.tier_b
     def test_the_skip_is_reported_not_silent(self, db_path, tmp_path, deploy_seam, capsys):
         """A withheld convergence has to be visible. Silence here is
         indistinguishable from `--no-reconcile`, which is a different fact:
@@ -567,36 +545,21 @@ class TestUpdateInstanceLaunchFlags:
             db_path, _write(tmp_path, _vllm_payload()), "--no-reconcile",
         ) == 0
 
-    def test_dtype_round_trips(self, db_path, tmp_path):
+    @pytest.mark.parametrize("args, expected", [
+        (["--dtype", "float16"], {"dtype": "float16"}),
+        (["--model-revision", "16426c6eb87be9e27c14cc9fb318f9c7a5f8588c"],
+         {"model_revision": "16426c6eb87be9e27c14cc9fb318f9c7a5f8588c"}),
+        (["--dtype", "float16", "--model-revision", "abc123"],
+         {"dtype": "float16", "model_revision": "abc123"}),
+    ])
+    def test_the_launch_flags_round_trip(self, db_path, tmp_path, args, expected):
         self._seed(db_path, tmp_path)
         assert main([
-            "--db", str(db_path), "--governance-db", str(scratch_governance_beside(db_path)), "update-instance", "vllm-intake",
-            "--dtype", "float16", "--no-reconcile",
-        ]) == 0
-        with RegistryStore(db_path) as store:
-            assert store.get_instance("vllm-intake").dtype == "float16"
-
-    def test_model_revision_round_trips(self, db_path, tmp_path):
-        self._seed(db_path, tmp_path)
-        assert main([
-            "--db", str(db_path), "--governance-db", str(scratch_governance_beside(db_path)), "update-instance", "vllm-intake",
-            "--model-revision", "16426c6eb87be9e27c14cc9fb318f9c7a5f8588c",
-            "--no-reconcile",
+            "--db", str(db_path), "--governance-db", str(scratch_governance_beside(db_path)), "update-instance", "vllm-intake", *args, "--no-reconcile",
         ]) == 0
         with RegistryStore(db_path) as store:
             row = store.get_instance("vllm-intake")
-        assert row.model_revision == "16426c6eb87be9e27c14cc9fb318f9c7a5f8588c"
-
-    def test_both_in_one_patch(self, db_path, tmp_path):
-        self._seed(db_path, tmp_path)
-        assert main([
-            "--db", str(db_path), "--governance-db", str(scratch_governance_beside(db_path)), "update-instance", "vllm-intake",
-            "--dtype", "float16", "--model-revision", "abc123",
-            "--no-reconcile",
-        ]) == 0
-        with RegistryStore(db_path) as store:
-            row = store.get_instance("vllm-intake")
-        assert (row.dtype, row.model_revision) == ("float16", "abc123")
+        assert {field: getattr(row, field) for field in expected} == expected
 
     def test_every_mapped_arg_exists_on_the_parser(self):
         """Guards the dest->column table against a rename on either side: an
@@ -668,9 +631,16 @@ class TestEveryRequiredFieldHasAWriter:
     def test_each_checked_field_has_a_sanctioned_writer(self, runtime):
         """A nested fact is written through the column that carries it:
         `cli_flags.runtime.max_batch_size` is reachable because `cli_flags`
-        is intake-writable and `--cli-flags` exists."""
+        is intake-writable and `--cli-flags` exists.
+
+        The lifecycle-script columns must be inside the checked set (F152-14):
+        the check would still pass if `lifecycle_scripts` silently returned
+        nothing, and an emitter whose columns are never checked is exactly
+        the defect this closes."""
+        checked = _checked_fields(runtime)
+        assert {"start_script", "stop_script"} <= set(checked)
         unwritable = []
-        for name in _checked_fields(runtime):
+        for name in checked:
             root = name.split(".")[0]
             if not (intake_writable(root) or root in CLI_WRITABLE_COLUMNS):
                 unwritable.append(name)
@@ -679,23 +649,12 @@ class TestEveryRequiredFieldHasAWriter:
             "flag can set"
         )
 
-    @pytest.mark.parametrize("runtime", sorted(_EMITTERS))
-    def test_the_lifecycle_script_columns_are_inside_the_checked_set(
-        self, runtime
-    ):
-        """Non-vacuity of the two tests above for F152-14: they would still
-        pass if `lifecycle_scripts` silently returned nothing, and an emitter
-        whose columns are never checked is exactly the defect this closes."""
-        assert {"start_script", "stop_script"} <= set(_checked_fields(runtime))
-
-    def test_the_emitters_are_actually_registered(self):
-        """The two tests above pass vacuously against an empty table."""
-        assert set(_EMITTERS) >= {"vllm", "tensorrt"}
-
     def test_intake_alone_can_supply_every_checked_field(self):
         """Stronger than the disjunction above, and the claim MUST 1 makes:
         a single intake file is enough — no follow-up update-instance is
-        needed to make a row generatable."""
+        needed to make a row generatable. Against an empty emitter table
+        every check here would pass vacuously."""
+        assert set(_EMITTERS) >= {"vllm", "tensorrt"}
         not_intakeable = sorted(
             name for runtime in _EMITTERS
             for name in _checked_fields(runtime)

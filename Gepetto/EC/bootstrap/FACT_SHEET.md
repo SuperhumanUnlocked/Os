@@ -571,7 +571,7 @@ machine-facing half — the class of defect that lives in *observations*
 
 ### The purity guard
 
-`test_plan.py::test_the_decision_core_imports_nothing_that_touches_the_machine`
+`test_plan.py::TestPlanProperties::test_the_decision_core_imports_nothing_that_touches_the_machine`
 parses the AST of `facts.py`, `ports.py`, `planning.py`, `observations.py` and
 `preflight.py`, and fails on any import of `os`, `socket`, `subprocess`,
 `shutil`, `pathlib`, `time`, `requests`.

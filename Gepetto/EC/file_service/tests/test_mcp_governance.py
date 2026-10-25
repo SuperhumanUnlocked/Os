@@ -45,17 +45,16 @@ class TestMCPAnchorResolution:
         adapter = self._build(temp_workspace, 'external_1', 'good-anchor')
         assert adapter.client_id == 'external_1'
 
-    def test_wrong_anchor_denied(self, temp_workspace):
+    @pytest.mark.parametrize(
+        "anchor",
+        ['bad-anchor', ''],
+        ids=['wrong_anchor_denied', 'absent_anchor_denied'],
+    )
+    def test_wrong_anchor_denied(self, temp_workspace, anchor):
         seed_anchor_binding(
             temp_workspace['governance_db'], 'external_1', 'good-anchor')
         with pytest.raises(ValueError, match="identity resolution failed"):
-            self._build(temp_workspace, 'external_1', 'bad-anchor')
-
-    def test_absent_anchor_denied(self, temp_workspace):
-        seed_anchor_binding(
-            temp_workspace['governance_db'], 'external_1', 'good-anchor')
-        with pytest.raises(ValueError, match="identity resolution failed"):
-            self._build(temp_workspace, 'external_1', '')
+            self._build(temp_workspace, 'external_1', anchor)
 
     def test_external_without_anchor_binding_denied(self, temp_workspace):
         # external_1 has NO binding at all -> MISSING_BINDING (not
@@ -135,6 +134,7 @@ class TestMCPProjectionAtSpawn:
         assert 'access_write' not in self._spawn(mcp_adapter)
 
 
+@pytest.mark.tier_b
 class TestMCPGovernanceInit:
     """Adapter initialization and basic enforcement."""
 
@@ -162,84 +162,94 @@ class TestMCPGovernanceInit:
 class TestMCPSessionEnforcement:
     """Session gate enforcement for external clients."""
 
+    @pytest.mark.parametrize(
+        "call, expect_meta",
+        [
+            (lambda a: a.handle_list("."), True),
+            (lambda a: a.handle_read_preview("test.txt", lines=5), False),
+        ],
+        ids=['session_enforcement_list_no_session', 'handle_read_preview_no_session'],
+    )
     @patch('time.sleep')
-    def test_session_enforcement_list_no_session(self, mock_sleep, mcp_adapter):
-        """External client without session gets session_required via handle_list"""
-        result = mcp_adapter.handle_list(".")
+    def test_session_enforcement_list_no_session(
+        self, mock_sleep, mcp_adapter, call, expect_meta,
+    ):
+        """External client without session gets session_required (list, read_preview)."""
+        result = call(mcp_adapter)
         assert result['status'] == 'session_required'
-        assert 'meta' in result
-
-    @patch('time.sleep')
-    def test_handle_read_preview_no_session(self, mock_sleep, mcp_adapter):
-        """Read without session should return session_required"""
-        result = mcp_adapter.handle_read_preview("test.txt", lines=5)
-        assert result['status'] == 'session_required'
+        if expect_meta:
+            assert 'meta' in result
 
 
 class TestMCPWriteAutoApprove:
     """MCP Write auto-approve respects client settings."""
 
-    def test_write_auto_approved_executes_directly(self, mcp_adapter, temp_workspace):
-        """write grant auto → write executes directly, no pending request."""
-        create_session(mcp_adapter)
-        GovernanceTooling(temp_workspace['governance_db']).set_grant(
-            "external_1", "file_access", "write", "auto", actor="test"
-        )
-
-        result = mcp_adapter.handle_write("auto_write.txt", "Auto-approved content")
-
-        assert result['status'] == 'success'
+    @staticmethod
+    def _check_write(result, ws):
         assert result['bytes_written'] > 0
-        assert (temp_workspace['workspace'] / "auto_write.txt").read_text() == "Auto-approved content"
+        assert (ws / "auto_write.txt").read_text() == "Auto-approved content"
 
-    def test_append_auto_approved_executes_directly(self, mcp_adapter, temp_workspace):
-        """write grant auto → append executes directly."""
-        create_session(mcp_adapter)
-        (temp_workspace['workspace'] / "append_auto.txt").write_text("Original", encoding='utf-8')
-        GovernanceTooling(temp_workspace['governance_db']).set_grant(
-            "external_1", "file_access", "write", "auto", actor="test"
-        )
-
-        result = mcp_adapter.handle_append("append_auto.txt", "\nAppended")
-
-        assert result['status'] == 'success'
-        content = (temp_workspace['workspace'] / "append_auto.txt").read_text()
+    @staticmethod
+    def _check_append(result, ws):
+        content = (ws / "append_auto.txt").read_text()
         assert "Original" in content
         assert "Appended" in content
 
-    def test_edit_auto_approved_executes_directly(self, mcp_adapter, temp_workspace):
-        """write grant auto → edit (dry_run=False) writes directly."""
-        create_session(mcp_adapter)
-        (temp_workspace['workspace'] / "edit_auto.txt").write_text("Old Value\n", encoding='utf-8')
-        GovernanceTooling(temp_workspace['governance_db']).set_grant(
-            "external_1", "file_access", "write", "auto", actor="test"
-        )
-
-        result = mcp_adapter.handle_edit(
-            "edit_auto.txt",
-            [{"old_text": "Old Value", "new_text": "New Value"}],
-            dry_run=False,
-        )
-
-        assert result['status'] == 'success'
+    @staticmethod
+    def _check_edit(result, ws):
         assert result['edits_applied'] == 1
-        content = (temp_workspace['workspace'] / "edit_auto.txt").read_text()
+        content = (ws / "edit_auto.txt").read_text()
         assert "New Value" in content
         assert "Old Value" not in content
 
-    def test_delete_auto_approved_executes_directly(self, mcp_adapter, temp_workspace):
-        """write grant auto → delete executes directly."""
-        target = temp_workspace['workspace'] / "delete_auto.txt"
-        target.write_text("Delete me", encoding='utf-8')
+    @staticmethod
+    def _check_delete(result, ws):
+        assert result['bytes_deleted'] > 0
+        assert not (ws / "delete_auto.txt").exists()
+
+    @pytest.mark.parametrize(
+        "with_session, seed, call, check",
+        [
+            (True, None,
+             lambda a: a.handle_write("auto_write.txt", "Auto-approved content"),
+             '_check_write'),
+            (True, ("append_auto.txt", "Original"),
+             lambda a: a.handle_append("append_auto.txt", "\nAppended"),
+             '_check_append'),
+            (True, ("edit_auto.txt", "Old Value\n"),
+             lambda a: a.handle_edit(
+                 "edit_auto.txt",
+                 [{"old_text": "Old Value", "new_text": "New Value"}],
+                 dry_run=False,
+             ),
+             '_check_edit'),
+            (False, ("delete_auto.txt", "Delete me"),
+             lambda a: a.handle_delete("delete_auto.txt"),
+             '_check_delete'),
+        ],
+        ids=[
+            'write_auto_approved_executes_directly',
+            'append_auto_approved_executes_directly',
+            'edit_auto_approved_executes_directly',
+            'delete_auto_approved_executes_directly',
+        ],
+    )
+    def test_write_auto_approved_executes_directly(
+        self, mcp_adapter, temp_workspace, with_session, seed, call, check,
+    ):
+        """write grant auto → write/append/edit/delete execute directly, no pending request."""
+        if with_session:
+            create_session(mcp_adapter)
+        if seed is not None:
+            (temp_workspace['workspace'] / seed[0]).write_text(seed[1], encoding='utf-8')
         GovernanceTooling(temp_workspace['governance_db']).set_grant(
             "external_1", "file_access", "write", "auto", actor="test"
         )
 
-        result = mcp_adapter.handle_delete("delete_auto.txt")
+        result = call(mcp_adapter)
 
         assert result['status'] == 'success'
-        assert result['bytes_deleted'] > 0
-        assert not target.exists()
+        getattr(self, check)(result, temp_workspace['workspace'])
 
 
 class TestMCPPolling:
@@ -249,6 +259,7 @@ class TestMCPPolling:
     trigger any polling.
     """
 
+    @pytest.mark.tier_b
     @patch('time.sleep')
     def test_no_polling_on_denied(self, mock_sleep, mcp_adapter):
         """T8: Denied read does NOT trigger polling (DR-1)"""
@@ -363,6 +374,7 @@ class TestMCPPolling:
         assert result['reason'] == 'ownership violation'
         assert 'message' not in result
 
+    @pytest.mark.tier_b
     def test_handle_poll_error_carries_reason_without_message(self, mcp_adapter):
         mcp_adapter.router = MagicMock()
         mcp_adapter.router.route_poll.return_value = RoutedPollResult(
@@ -382,6 +394,7 @@ class TestMCPPolling:
         assert "client_id" not in result
         assert result["meta"] == {"request_id": "req-1"}
 
+    @pytest.mark.tier_b
     def test_handle_poll_target_gone_reason_prefix_survives(self, mcp_adapter):
         """A target_gone integrity failure's reason-prefix marker
         survives projection to the MCP surface (reason-prefix contract, so the
@@ -406,6 +419,7 @@ class TestMCPPolling:
         assert result["reason"].startswith(TARGET_GONE_REASON_PREFIX)
         assert "message" not in result
 
+    @pytest.mark.tier_b
     def test_session_required_handoff_preserves_original_read_context(
         self, mcp_adapter,
     ):
@@ -435,6 +449,42 @@ class TestMCPPolling:
         assert result["meta"]["request_kind"] == "read_session"
         assert result["meta"]["poll_tool"] == "access_poll"
 
+    @pytest.mark.tier_b
+    @pytest.mark.parametrize(
+        "poll",
+        [
+            RoutedPollResult(outcome="denied", reason="session_denied"),
+            RoutedPollResult(
+                outcome="error", failure_class="operation_failed",
+                reason="executor_failed",
+            ),
+        ],
+        ids=["denied", "error"],
+    )
+    def test_session_required_terminal_poll_keeps_original_reason(
+        self, mcp_adapter, poll,
+    ):
+        """A terminal poll replaces the top-level reason; the read's own reason
+        survives as meta.original_reason so the consumer still sees why the
+        read stopped in the first place."""
+        mcp_adapter._fast_path_poll = Mock(return_value=poll)
+        original = RoutedReadResult(
+            outcome="session_required",
+            reason="no_active_session_pending_approval",
+            meta={"request_created": True},
+        )
+
+        result = mcp_adapter._handle_session_required(
+            "list", MagicMock(), original,
+        )
+
+        assert result["status"] == poll.outcome
+        assert result["reason"] == poll.reason
+        assert result["meta"]["original_reason"] == (
+            "no_active_session_pending_approval"
+        )
+
+    @pytest.mark.tier_b
     def test_session_required_handoff_emits_pending_approval_signal(
         self, mcp_adapter,
     ):
@@ -568,6 +618,7 @@ class TestMCPPolling:
         # exactly 5 sleep calls.
         assert mock_sleep.call_count == 5
 
+    @pytest.mark.tier_b
     @patch('time.sleep')
     def test_fast_path_helper_handles_both_read_and_write_pending(
         self, mock_sleep, mcp_adapter,
@@ -797,6 +848,7 @@ class TestSessionRequestDenyGrace:
 # with the HTTP success path (decision_to_http + diagnostics_dict).
 
 
+@pytest.mark.tier_b
 class TestMCPResponseDiagnostics:
     """Verify MCP tool responses carry the diagnostic fields.
     
@@ -883,7 +935,22 @@ class TestFastPathTerminalApprovalOutcome:
     smoke finding (rejected write reported approval_outcome=pending).
     """
 
-    def test_rejected_overrides_pending_approval_outcome(self, mcp_adapter):
+    @pytest.mark.parametrize(
+        "poll, expected_outcome, rejected_row",
+        [
+            (RoutedPollResult(outcome="rejected", reason="operator_rejected"),
+             "rejected", True),
+            (RoutedPollResult(outcome="success", data={"status": "executed"}),
+             "approved", False),
+        ],
+        ids=[
+            'rejected_overrides_pending_approval_outcome',
+            'success_overrides_pending_approval_outcome',
+        ],
+    )
+    def test_rejected_overrides_pending_approval_outcome(
+        self, mcp_adapter, poll, expected_outcome, rejected_row,
+    ):
         routed = RoutedWriteResult(
             outcome="pending_confirmation",
             request_id="req_x",
@@ -896,34 +963,17 @@ class TestFastPathTerminalApprovalOutcome:
         )
         with patch.object(
             mcp_adapter, "_fast_path_poll",
-            return_value=RoutedPollResult(outcome="rejected", reason="operator_rejected"),
+            return_value=poll,
         ):
             resp = mcp_adapter._handle_pending_confirmation(routed)
-        assert resp["status"] == "rejected"
-        assert resp["reason"] == "operator_rejected"
         # approval_outcome is set explicitly by the adapter (functional terminal
         # decision), so it survives even though audit diagnostics are suppressed.
-        assert resp["approval_outcome"] == "rejected"
-        # the 202-snapshot diagnostics are suppressed on the default body.
-        assert "resolved_path" not in resp
-
-    def test_success_overrides_pending_approval_outcome(self, mcp_adapter):
-        routed = RoutedWriteResult(
-            outcome="pending_confirmation",
-            request_id="req_x",
-            diagnostics={
-                "approval_mode": "workflow",
-                "approval_outcome": "pending",
-                "resolved_path": "/abs/w.txt",
-            },
-            meta={},
-        )
-        with patch.object(
-            mcp_adapter, "_fast_path_poll",
-            return_value=RoutedPollResult(outcome="success", data={"status": "executed"}),
-        ):
-            resp = mcp_adapter._handle_pending_confirmation(routed)
-        assert resp["approval_outcome"] == "approved"
+        assert resp["approval_outcome"] == expected_outcome
+        if rejected_row:
+            assert resp["status"] == "rejected"
+            assert resp["reason"] == "operator_rejected"
+            # the 202-snapshot diagnostics are suppressed on the default body.
+            assert "resolved_path" not in resp
 
 
 # TestMCPWireMapping
@@ -932,6 +982,7 @@ class TestFastPathTerminalApprovalOutcome:
 # integration through the handlers is covered by the per-handler tests.
 
 
+@pytest.mark.tier_b
 class TestMCPWireMapping:
     """Wire-mapping helpers: success, error, session_required terminal."""
 
@@ -989,41 +1040,43 @@ class TestMCPWireMapping:
         assert "message" not in response
         assert "resolved_path" not in response
 
-    def test_build_denied_response_shape_stable_for_read(self, mcp_adapter):
-        """_build_denied_response keeps the read-side denied functional shape
-        (status, reason); audit diagnostics omitted by default."""
-        routed = RoutedReadResult(
-            outcome="denied",
-            reason="boundary_violation",
-            diagnostics={
-                "resolved_path": "/abs/x",
-                "approval_mode": "auto",
-            },
-        )
+    @pytest.mark.parametrize(
+        "routed, reason, extra_diag_key",
+        [
+            (RoutedReadResult(
+                outcome="denied",
+                reason="boundary_violation",
+                diagnostics={
+                    "resolved_path": "/abs/x",
+                    "approval_mode": "auto",
+                },
+            ), "boundary_violation", "approval_mode"),
+            (RoutedWriteResult(
+                outcome="denied",
+                reason="path_validation_error",
+                diagnostics={
+                    "resolved_path": "/abs/x",
+                    "race_after_access_check": True,
+                },
+            ), "path_validation_error", "race_after_access_check"),
+        ],
+        ids=[
+            'build_denied_response_shape_stable_for_read',
+            'build_denied_response_shape_stable_for_write',
+        ],
+    )
+    def test_build_denied_response_shape_stable_for_read(
+        self, mcp_adapter, routed, reason, extra_diag_key,
+    ):
+        """_build_denied_response keeps the denied functional shape
+        (status, reason) for read and write alike (read+write share); audit
+        diagnostics omitted by default."""
         response = mcp_adapter._build_denied_response(routed)
 
         assert response["status"] == "denied"
-        assert response["reason"] == "boundary_violation"
+        assert response["reason"] == reason
         assert "resolved_path" not in response
-        assert "approval_mode" not in response
-
-    def test_build_denied_response_shape_stable_for_write(self, mcp_adapter):
-        """The same helper composes the write-side denied wire identically
-        (read+write share); audit diagnostics omitted by default."""
-        routed = RoutedWriteResult(
-            outcome="denied",
-            reason="path_validation_error",
-            diagnostics={
-                "resolved_path": "/abs/x",
-                "race_after_access_check": True,
-            },
-        )
-        response = mcp_adapter._build_denied_response(routed)
-
-        assert response["status"] == "denied"
-        assert response["reason"] == "path_validation_error"
-        assert "resolved_path" not in response
-        assert "race_after_access_check" not in response
+        assert extra_diag_key not in response
 
     def test_build_denied_response_forwards_failure_class_for_read(self, mcp_adapter):
         """A mapped denied read result carries failure_class; an unmapped one
@@ -1042,46 +1095,42 @@ class TestMCPWireMapping:
         response = mcp_adapter._build_denied_response(unmapped)
         assert "failure_class" not in response
 
-    def test_routed_write_to_mcp_response_dispatches_success(self, mcp_adapter):
-        """Success routes through _build_success_response."""
-        routed = RoutedWriteResult(
-            outcome="success",
-            data={"path": "x.txt", "bytes_written": 12},
-            diagnostics={"resolved_path": "/abs/x.txt"},
-        )
+    @pytest.mark.parametrize(
+        "routed, expected, absent",
+        [
+            (RoutedWriteResult(
+                outcome="success",
+                data={"path": "x.txt", "bytes_written": 12},
+                diagnostics={"resolved_path": "/abs/x.txt"},
+            ), {"status": "success", "path": "x.txt", "bytes_written": 12}, ()),
+            (RoutedWriteResult(
+                outcome="denied",
+                reason="boundary_violation",
+                diagnostics={"resolved_path": "/abs/x"},
+            ), {"status": "denied", "reason": "boundary_violation"}, ()),
+            (RoutedWriteResult(
+                outcome="error",
+                failure_class="s1_unavailable",
+                diagnostics={"resolved_path": "/abs/x"},
+            ), {"status": "error", "failure_class": "s1_unavailable",
+                "reason": "s1_unavailable"}, ("message",)),
+        ],
+        ids=[
+            'routed_write_to_mcp_response_dispatches_success',
+            'routed_write_to_mcp_response_dispatches_denied',
+            'routed_write_to_mcp_response_dispatches_error',
+        ],
+    )
+    def test_routed_write_to_mcp_response_dispatches_success(
+        self, mcp_adapter, routed, expected, absent,
+    ):
+        """Success/denied/error route through _build_success/denied/error_response."""
         response = mcp_adapter._routed_write_to_mcp_response(routed)
 
-        assert response["status"] == "success"
-        assert response["path"] == "x.txt"
-        assert response["bytes_written"] == 12
-        assert "resolved_path" not in response  # audit omitted by default
-
-    def test_routed_write_to_mcp_response_dispatches_denied(self, mcp_adapter):
-        """Denied routes through _build_denied_response."""
-        routed = RoutedWriteResult(
-            outcome="denied",
-            reason="boundary_violation",
-            diagnostics={"resolved_path": "/abs/x"},
-        )
-        response = mcp_adapter._routed_write_to_mcp_response(routed)
-
-        assert response["status"] == "denied"
-        assert response["reason"] == "boundary_violation"
-        assert "resolved_path" not in response  # audit omitted by default
-
-    def test_routed_write_to_mcp_response_dispatches_error(self, mcp_adapter):
-        """Error routes through _build_error_response."""
-        routed = RoutedWriteResult(
-            outcome="error",
-            failure_class="s1_unavailable",
-            diagnostics={"resolved_path": "/abs/x"},
-        )
-        response = mcp_adapter._routed_write_to_mcp_response(routed)
-
-        assert response["status"] == "error"
-        assert response["failure_class"] == "s1_unavailable"
-        assert response["reason"] == "s1_unavailable"
-        assert "message" not in response
+        for key, value in expected.items():
+            assert response[key] == value
+        for key in absent:
+            assert key not in response
         assert "resolved_path" not in response  # audit omitted by default
 
 

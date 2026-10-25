@@ -12,6 +12,8 @@ producer + coalesce mechanics live in persistence/tests/test_snapshot.py.
 """
 from __future__ import annotations
 
+import pytest
+
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import RegistryStore
 from Gepetto.EC.registry.test_support import apply_registry_migrations
@@ -43,44 +45,31 @@ class TestRegistryToolingSnapshotHook:
     best-effort, post-success, once per real durable-curated write.
     """
 
-    def test_add_fires_hook_once(self, tmp_path):
-        events: list[str] = []
-        with _store(tmp_path) as store:
-            RegistryTooling(store, snapshot_hook=events.append).add_instance(
-                _inst(0)
-            )
-        assert events == ["add_instance"]
-
-    def test_update_fires_only_on_real_update(self, tmp_path):
+    @pytest.mark.parametrize(
+        "operation", ["add_instance", "update_instance", "delete_instance", "import_instances"]
+    )
+    def test_a_real_write_fires_the_hook_once_and_a_no_op_does_not(self, tmp_path, operation):
         events: list[str] = []
         with _store(tmp_path) as store:
             t = RegistryTooling(store, snapshot_hook=events.append)
-            t.add_instance(_inst(0))
-            events.clear()
-            t.update_instance("vllm-test-0", device="spark2")
-            assert events == ["update_instance"]
+            if operation != "add_instance":
+                t.add_instance(_inst(0))
+                events.clear()
             # A missing profile is a no-op write -> no hook.
-            t.update_instance("does-not-exist", device="x")
-            assert events == ["update_instance"]
-
-    def test_delete_fires_only_on_real_delete(self, tmp_path):
-        events: list[str] = []
-        with _store(tmp_path) as store:
-            t = RegistryTooling(store, snapshot_hook=events.append)
-            t.add_instance(_inst(0))
-            events.clear()
-            t.delete_instance("does-not-exist")
-            assert events == []  # nothing deleted -> no hook
-            t.delete_instance("vllm-test-0")
-            assert events == ["delete_instance"]
-
-    def test_import_fires_hook(self, tmp_path):
-        events: list[str] = []
-        with _store(tmp_path) as store:
-            RegistryTooling(store, snapshot_hook=events.append).import_instances(
-                [_inst(0), _inst(1)], clear_first=True
-            )
-        assert events == ["import_instances"]
+            no_op = {
+                "update_instance": lambda: t.update_instance("does-not-exist", device="x"),
+                "delete_instance": lambda: t.delete_instance("does-not-exist"),
+            }.get(operation)
+            if no_op is not None:
+                no_op()
+                assert events == []
+            {
+                "add_instance": lambda: t.add_instance(_inst(0)),
+                "update_instance": lambda: t.update_instance("vllm-test-0", device="spark2"),
+                "delete_instance": lambda: t.delete_instance("vllm-test-0"),
+                "import_instances": lambda: t.import_instances([_inst(0), _inst(1)], clear_first=True),
+            }[operation]()
+        assert events == [operation]
 
     def test_no_hook_is_a_clean_noop(self, tmp_path):
         with _store(tmp_path) as store:

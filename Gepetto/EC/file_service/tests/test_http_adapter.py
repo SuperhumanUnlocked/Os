@@ -32,84 +32,87 @@ from Gepetto.EC.file_service.test_support import (
 from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
 
 
+def _setup_http_adapter_case(case):
+    """The internal_2 / internal_0 workspace + app shared by TestHTTPAdapter and
+    TestHttpDefaultOmitsDiagnostics (read grant auto, write grant confirmation)."""
+    case.temp_dir = tempfile.mkdtemp()
+    case.workspace = Path(case.temp_dir)
+    
+    # Create test structure
+    (case.workspace / "test.txt").write_text("Line 1\nLine 2\nLine 3\n")
+    (case.workspace / "subdir").mkdir()
+    
+    # Create config directory
+    case.config_dir = case.workspace / "config"
+    case.config_dir.mkdir()
+    
+    # Create data directory
+    (case.workspace / "data").mkdir()
+
+    # Prepare access.db schema via persistence framework
+    # before AccessService instantiates the M² stores (which no longer
+    # create their schema in _init_db()).
+    apply_access_migrations(case.workspace / "data" / "access.db")
+    
+    # Create minimal configs
+    
+    # Build ephemeral governance.db.
+    # Legacy-ID → slot mapping:
+    #   spark_llm   → internal_2 (local_remote, read auto)
+    #   gepetto_ui  → internal_0 (admin, both auto)
+    # Bodies/headers send slot IDs directly (internal_2 / internal_0);
+    # legacy display names preserved for traceability.
+    case.governance_db = provision_test_governance_db(
+        case.workspace,
+        default_workspace_root=case.workspace,
+        activate=[
+            SlotActivation(
+                slot="internal_2",
+                display_name="Spark",
+                grants={"file_access": {"read": "auto", "write": "confirmation"}},
+            ),
+            # internal_0 is already seeded with display_name='Gepetto_UI'
+            # (Seed 001 + Migration 002). We
+            # only need to toggle auto-approve flags for test behaviour.
+            SlotActivation(
+                slot="internal_0",
+                grants={"file_access": {"read": "auto", "write": "auto"}},
+            ),
+        ],
+        filename="governance.db",
+    )
+    
+    # resolver reads IP bindings from governance.db, not service.yaml.
+    seed_ip_bindings(
+        case.governance_db,
+        {"internal_0": ["127.0.0.1"], "internal_2": ["127.0.0.1"]},
+    )
+    # Create app using the REAL adapter factory (with DI for governance DB).
+    case.app = create_app(
+        case.config_dir,
+        mk_db_path=case.governance_db,
+        data_dir=case.workspace / "data",
+    )
+    case.client = TestClient(case.app, client=TESTCLIENT_ADDR)
+
+
+def _teardown_http_adapter_case(case):
+    shutil.rmtree(case.temp_dir)
+
+
 class TestHTTPAdapter:
 
     def setup_method(self):
-        self.temp_dir = tempfile.mkdtemp()
-        self.workspace = Path(self.temp_dir)
-        
-        # Create test structure
-        (self.workspace / "test.txt").write_text("Line 1\nLine 2\nLine 3\n")
-        (self.workspace / "subdir").mkdir()
-        
-        # Create config directory
-        self.config_dir = self.workspace / "config"
-        self.config_dir.mkdir()
-        
-        # Create data directory
-        (self.workspace / "data").mkdir()
+        _setup_http_adapter_case(self)
 
-        # Prepare access.db schema via persistence framework
-        # before AccessService instantiates the M² stores (which no longer
-        # create their schema in _init_db()).
-        apply_access_migrations(self.workspace / "data" / "access.db")
-        
-        # Create minimal configs
-        
-        # Build ephemeral governance.db.
-        # Legacy-ID → slot mapping:
-        #   spark_llm   → internal_2 (local_remote, read auto)
-        #   gepetto_ui  → internal_0 (admin, both auto)
-        # Bodies/headers send slot IDs directly (internal_2 / internal_0);
-        # legacy display names preserved for traceability.
-        self.governance_db = provision_test_governance_db(
-            self.workspace,
-            default_workspace_root=self.workspace,
-            activate=[
-                SlotActivation(
-                    slot="internal_2",
-                    display_name="Spark",
-                    grants={"file_access": {"read": "auto", "write": "confirmation"}},
-                ),
-                # internal_0 is already seeded with display_name='Gepetto_UI'
-                # (Seed 001 + Migration 002). We
-                # only need to toggle auto-approve flags for test behaviour.
-                SlotActivation(
-                    slot="internal_0",
-                    grants={"file_access": {"read": "auto", "write": "auto"}},
-                ),
-            ],
-            filename="governance.db",
-        )
-        
-        # resolver reads IP bindings from governance.db, not service.yaml.
-        seed_ip_bindings(
-            self.governance_db,
-            {"internal_0": ["127.0.0.1"], "internal_2": ["127.0.0.1"]},
-        )
-        # Create app using the REAL adapter factory (with DI for governance DB).
-        self.app = create_app(
-            self.config_dir,
-            mk_db_path=self.governance_db,
-            data_dir=self.workspace / "data",
-        )
-        self.client = TestClient(self.app, client=TESTCLIENT_ADDR)
-    
     def teardown_method(self):
-        shutil.rmtree(self.temp_dir)
+        _teardown_http_adapter_case(self)
 
     # ============================================
     # Tests
     # ============================================
     
-    def test_health_works(self):
-        response = self.client.get("/health")
-        
-        assert response.status_code == 200
-        data = response.json()
-        assert data["status"] == "healthy"
-        assert "service" in data
-    
+    @pytest.mark.tier_b
     def test_read_preview_returns_content(self):
         response = self.client.post(
             "/access_read_preview",
@@ -122,6 +125,7 @@ class TestHTTPAdapter:
         assert "content" in data
         assert "Line 1" in data["content"]
 
+    @pytest.mark.tier_b
     def test_access_read_returns_full_content(self):
         """/access_read returns the whole file (route_read('read'))."""
         response = self.client.post(
@@ -134,59 +138,87 @@ class TestHTTPAdapter:
         assert "content" in data
         assert "Line 1" in data["content"]
     
-    def test_stat_file_returns_metadata(self):
-        """/access_stat on a file: exists + type=file + size + mtime."""
+    @pytest.mark.tier_b
+    @pytest.mark.parametrize(
+        "path,exists,kind,size_is_int,has_mtime",
+        [
+            # Missing path INSIDE the root -> 200 success, exists=false (not
+            # denied, not 404 — stat is not a boundary prober).
+            ("does_not_exist.txt", False, None, False, False),
+            # A file: exists + type=file + size + mtime.
+            ("test.txt", True, "file", True, True),
+            # A directory: type=directory, size_bytes null.
+            ("subdir", True, "directory", False, False),
+        ],
+        ids=[
+            "test_stat_missing_inside_root_is_exists_false",
+            "stat_file_returns_metadata",
+            "stat_directory_has_null_size",
+        ],
+    )
+    def test_stat_missing_inside_root_is_exists_false(
+        self, path, exists, kind, size_is_int, has_mtime
+    ):
+        """/access_stat shape per target: exists, type, size_bytes (int for a
+        file, null otherwise), modified_at for a file."""
         response = self.client.post(
             "/access_stat",
-            json={"client_id": "internal_2", "path": "test.txt"},
+            json={"client_id": "internal_2", "path": path},
         )
         assert response.status_code == 200, response.json()
         data = response.json()
         assert data["status"] == "success"
-        assert data["exists"] is True
-        assert data["type"] == "file"
-        assert isinstance(data["size_bytes"], int)
-        assert data["modified_at"] is not None
+        assert data["exists"] is exists
+        if kind is None:
+            assert data["type"] is None
+        else:
+            assert data["type"] == kind
+        if size_is_int:
+            assert isinstance(data["size_bytes"], int)
+        else:
+            assert data["size_bytes"] is None
+        if has_mtime:
+            assert data["modified_at"] is not None
 
-    def test_stat_directory_has_null_size(self):
-        """/access_stat on a directory: type=directory, size_bytes null."""
+    @pytest.mark.parametrize(
+        "endpoint,body,allowed_codes,denied_body,absent_keys",
+        [
+            # A path escaping the client root -> governed denied (403), never
+            # exists=false — otherwise stat leaks whether outside files exist.
+            ("/access_stat", {"path": "../../etc/passwd"},
+             (403,), True, ("exists",)),
+            # A search root escaping the client jail -> governed denied (403).
+            ("/access_find", {"path": "../..", "pattern": "*", "type": "any"},
+             (403,), True, ()),
+            # Path traversal is caught by workspace boundary check → denied (403)
+            ("/access_read_preview", {"path": "../../../etc/passwd", "lines": 10},
+             (403,), True, ()),
+            ("/access_search_content", {"query": "test", "path": "../../etc"},
+             (400, 403), False, ()),
+        ],
+        ids=[
+            "test_stat_outside_root_is_denied",
+            "find_outside_root_is_denied",
+            "path_traversal_returns_400",
+            "access_search_content_path_traversal_blocked",
+        ],
+    )
+    def test_stat_outside_root_is_denied(
+        self, endpoint, body, allowed_codes, denied_body, absent_keys
+    ):
+        """A path escaping the client root is refused on every endpoint."""
         response = self.client.post(
-            "/access_stat",
-            json={"client_id": "internal_2", "path": "subdir"},
+            endpoint,
+            json={"client_id": "internal_2", **body},
         )
-        assert response.status_code == 200, response.json()
+        assert response.status_code in allowed_codes, response.json()
         data = response.json()
-        assert data["status"] == "success"
-        assert data["exists"] is True
-        assert data["type"] == "directory"
-        assert data["size_bytes"] is None
+        if denied_body:
+            assert data["status"] == "denied"
+        for key in absent_keys:
+            assert key not in data
 
-    def test_stat_missing_inside_root_is_exists_false(self):
-        """Missing path INSIDE the root -> 200 success, exists=false (not denied,
-        not 404 — stat is not a boundary prober)."""
-        response = self.client.post(
-            "/access_stat",
-            json={"client_id": "internal_2", "path": "does_not_exist.txt"},
-        )
-        assert response.status_code == 200, response.json()
-        data = response.json()
-        assert data["status"] == "success"
-        assert data["exists"] is False
-        assert data["type"] is None
-        assert data["size_bytes"] is None
-
-    def test_stat_outside_root_is_denied(self):
-        """A path escaping the client root -> governed denied (403), never
-        exists=false — otherwise stat leaks whether outside files exist."""
-        response = self.client.post(
-            "/access_stat",
-            json={"client_id": "internal_2", "path": "../../etc/passwd"},
-        )
-        assert response.status_code == 403, response.json()
-        data = response.json()
-        assert data["status"] == "denied"
-        assert "exists" not in data
-
+    @pytest.mark.tier_b
     def test_find_by_pattern_returns_matches(self):
         """/access_find with a glob returns matching relative paths."""
         response = self.client.post(
@@ -201,6 +233,7 @@ class TestHTTPAdapter:
         assert "reduction" not in data
         assert "scanned_entries" in data
 
+    @pytest.mark.tier_b
     def test_find_type_directory(self):
         """type=directory returns only directory entries."""
         response = self.client.post(
@@ -213,16 +246,7 @@ class TestHTTPAdapter:
         assert data["status"] == "success"
         assert data["matches"] == ["subdir"]
 
-    def test_find_outside_root_is_denied(self):
-        """A search root escaping the client jail -> governed denied (403)."""
-        response = self.client.post(
-            "/access_find",
-            json={"client_id": "internal_2", "path": "../..",
-                  "pattern": "*", "type": "any"},
-        )
-        assert response.status_code == 403, response.json()
-        assert response.json()["status"] == "denied"
-
+    @pytest.mark.tier_b
     def test_reduction_reaches_the_http_body_unchanged(self):
         """BL-128 AP-2 seam parity: the producer's `reduction` crosses M2 and
         the HTTP projection unchanged, beside the merged status-body names."""
@@ -241,6 +265,7 @@ class TestHTTPAdapter:
             assert merged not in data
             assert merged not in data["reduction"]
 
+    @pytest.mark.tier_b
     def test_an_unreduced_http_read_has_no_reduction_key(self):
         response = self.client.post(
             "/access_read_range",
@@ -253,16 +278,30 @@ class TestHTTPAdapter:
         assert data["lines_returned"] == 2
         assert "reduction" not in data
 
-    def test_find_invalid_type_is_422(self):
-        """An out-of-enum type is rejected by the DTO with 422 (parity with the
-        MCP structured-error rejection)."""
+    @pytest.mark.tier_b
+    @pytest.mark.parametrize(
+        "endpoint,body",
+        [
+            # An out-of-enum type is rejected by the DTO with 422 (parity with
+            # the MCP structured-error rejection).
+            ("/access_find", {"path": ".", "pattern": "*", "type": "bogus"}),
+            # The max_depth constraint is enforced by Pydantic.
+            ("/access_tree", {"path": ".", "max_depth": 99}),
+        ],
+        ids=[
+            "test_find_invalid_type_is_422",
+            "access_tree_constraint_max_depth",
+        ],
+    )
+    def test_find_invalid_type_is_422(self, endpoint, body):
+        """An out-of-contract DTO value is rejected with 422 (Pydantic)."""
         response = self.client.post(
-            "/access_find",
-            json={"client_id": "internal_2", "path": ".",
-                  "pattern": "*", "type": "bogus"},
+            endpoint,
+            json={"client_id": "internal_2", **body},
         )
         assert response.status_code == 422
 
+    @pytest.mark.tier_b
     def test_read_multi_full_returns_whole_files(self):
         """full=true reads complete files (relational per-file shape)."""
         (self.workspace / "a.txt").write_text("AAA\nBBB\nCCC\n")
@@ -301,6 +340,7 @@ class TestHTTPAdapter:
         assert data["files"][0]["path"] == "a.txt"
         assert "results" not in data  # nothing was read
 
+    @pytest.mark.tier_b
     def test_read_multi_full_missing_file_is_relational_not_batch(self):
         """A single missing file stays a per-file failure (relational shape),
         NOT a whole-call batch rejection; the present file still reads whole."""
@@ -318,14 +358,31 @@ class TestHTTPAdapter:
         assert by_path["test.txt"]["status"] == "success"
         assert by_path["does_not_exist.txt"]["status"] != "success"
 
-    def test_read_multi_preview_mode_unchanged(self):
+    @pytest.mark.tier_b
+    @pytest.mark.parametrize(
+        "lines",
+        [2, 10],
+        ids=[
+            "test_read_multi_preview_mode_unchanged",
+            "access_read_multi_returns_results",
+        ],
+    )
+    def test_read_multi_preview_mode_unchanged(self, lines):
         """Default (full absent/false) still returns first-N-lines per file."""
         response = self.client.post(
             "/access_read_multi",
-            json={"client_id": "internal_2", "paths": ["test.txt"], "lines": 2},
+            json={"client_id": "internal_2", "paths": ["test.txt"], "lines": lines},
         )
         assert response.status_code == 200, response.json()
-        assert response.json()["status"] == "success"
+        data = response.json()
+        assert data["status"] == "success"
+        assert len(data["results"]) == 1
+        assert data["results"][0]["status"] == "success"
+        assert data["results"][0]["content"].startswith("Line 1")
+        # per-file entries omit audit diagnostics on the default body.
+        assert "resolved_path" not in data["results"][0]
+        assert "approval_mode" not in data["results"][0]
+        assert data["total_success"] == 1
 
     def test_write_returns_pending_not_executed(self):
         """Test that write operation returns 202 pending, never executes directly"""
@@ -351,16 +408,26 @@ class TestHTTPAdapter:
         # Verify file was NOT written
         assert not (self.workspace / target_path).exists()
     
-    def test_wrong_client_id_for_ip_returns_403(self):
-        response = self.client.post(
-            "/access_read_preview",
-            json={"client_id": "internal_9", "path": "test.txt", "lines": 10}
-        )
+    @pytest.mark.parametrize(
+        "endpoint,body,check_body",
+        [
+            ("/access_read_preview",
+             {"client_id": "internal_9", "path": "test.txt", "lines": 10}, True),
+            ("/access_tree", {"client_id": "unknown_client", "path": "."}, False),
+        ],
+        ids=[
+            "test_wrong_client_id_for_ip_returns_403",
+            "access_tree_wrong_client_rejected",
+        ],
+    )
+    def test_wrong_client_id_for_ip_returns_403(self, endpoint, body, check_body):
+        response = self.client.post(endpoint, json=body)
 
         assert response.status_code == 403
-        data = response.json()
-        assert data["status"] == "denied"
-        assert "not resolved" in data["reason"]
+        if check_body:
+            data = response.json()
+            assert data["status"] == "denied"
+            assert "not resolved" in data["reason"]
     
     def test_client_id_mismatch_returns_403(self):
         response = self.client.post(
@@ -385,17 +452,7 @@ class TestHTTPAdapter:
         data = response.json()
         assert data["status"] == "success"
     
-    def test_path_traversal_returns_400(self):
-        response = self.client.post(
-            "/access_read_preview",
-            json={"client_id": "internal_2", "path": "../../../etc/passwd", "lines": 10}
-        )
-        
-        # Path traversal is caught by workspace boundary check → denied (403)
-        assert response.status_code == 403
-        data = response.json()
-        assert data["status"] == "denied"
-    
+    @pytest.mark.tier_b
     def test_list_directory(self):
         response = self.client.post(
             "/access_list",
@@ -408,6 +465,7 @@ class TestHTTPAdapter:
     
 
 
+    @pytest.mark.tier_b
     def test_access_tree_returns_tree(self):
         response = self.client.post(
             "/access_tree",
@@ -419,6 +477,7 @@ class TestHTTPAdapter:
         assert "tree" in data
         assert "entry_count" in data
 
+    @pytest.mark.tier_b
     def test_access_search_content_finds_text(self):
         response = self.client.post(
             "/access_search_content",
@@ -429,22 +488,7 @@ class TestHTTPAdapter:
         assert data["status"] == "success"
         assert data["match_count"] >= 1
 
-    def test_access_read_multi_returns_results(self):
-        response = self.client.post(
-            "/access_read_multi",
-            json={"client_id": "internal_2", "paths": ["test.txt"], "lines": 10}
-        )
-        assert response.status_code == 200
-        data = response.json()
-        assert data["status"] == "success"
-        assert len(data["results"]) == 1
-        assert data["results"][0]["status"] == "success"
-        assert data["results"][0]["content"].startswith("Line 1")
-        # per-file entries omit audit diagnostics on the default body.
-        assert "resolved_path" not in data["results"][0]
-        assert "approval_mode" not in data["results"][0]
-        assert data["total_success"] == 1
-
+    @pytest.mark.tier_b
     def test_access_read_multi_partial_failure(self):
         response = self.client.post(
             "/access_read_multi",
@@ -466,28 +510,6 @@ class TestHTTPAdapter:
         assert failed["reason"] == "file_not_found"
         # resolved_path is audit-only, omitted from the default body.
         assert "resolved_path" not in failed
-
-    def test_access_tree_wrong_client_rejected(self):
-        response = self.client.post(
-            "/access_tree",
-            json={"client_id": "unknown_client", "path": "."}
-        )
-        assert response.status_code == 403
-
-    def test_access_search_content_path_traversal_blocked(self):
-        response = self.client.post(
-            "/access_search_content",
-            json={"client_id": "internal_2", "query": "test", "path": "../../etc"}
-        )
-        assert response.status_code in [400, 403]
-
-    def test_access_tree_constraint_max_depth(self):
-        """Test that max_depth constraint is enforced by Pydantic."""
-        response = self.client.post(
-            "/access_tree",
-            json={"client_id": "internal_2", "path": ".", "max_depth": 99}
-        )
-        assert response.status_code == 422  # Pydantic validation
 
 
 class TestOpsEndpointsStubs:
@@ -650,6 +672,7 @@ class TestOpsReadEndpoints:
         
         return app, client, [request_id_1, request_id_2]
     
+    @pytest.mark.tier_b
     def test_ops_pending_list_returns_request_metadata(self, app_with_pending):
         """GET /ops/pending returns metadata for all pending requests (no payload)."""
         app, client, request_ids = app_with_pending
@@ -680,6 +703,7 @@ class TestOpsReadEndpoints:
             assert "content" not in req
             assert "payload" not in req
     
+    @pytest.mark.tier_b
     def test_ops_pending_list_empty_when_no_requests(self, tmp_path):
         # Setup minimal config (no requests created)
         config_dir = tmp_path / "config_empty"
@@ -720,7 +744,40 @@ class TestOpsReadEndpoints:
         assert data["status"] == "success"
         assert data["count"] == 0
         assert data["pending_requests"] == []
-    
+
+    @pytest.mark.tier_b
+    def test_ops_pending_list_caps_limit_at_100(self, app_with_pending):
+        """A caller-supplied limit above the cap still yields at most 100 rows."""
+        app, client, _ = app_with_pending
+        hub = app.state.access_service.confirmation_hub
+        for i in range(99):
+            hub.create_request(
+                client_id="internal_1", action="write", path=f"bulk_{i}.txt",
+                content="x", client_root_at_request="/seed/root",
+            )
+
+        response = client.get(
+            "/ops/pending",
+            params={"limit": 500},
+            headers={"X-Access-Client-Id": "internal_0"}
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["count"] == 100
+        assert len(data["pending_requests"]) == 100
+
+    @pytest.mark.tier_b
+    def test_pending_path_normaliser_refuses_traversal(self):
+        """'..' anywhere in the path is refused, so the operator list shows such
+        a path verbatim instead of a canonicalised spelling of it."""
+        from Gepetto.EC.file_service.adapters.http_common import normalize_path
+
+        assert normalize_path("a/./b") == "a/b"
+        with pytest.raises(ValueError, match="traversal"):
+            normalize_path("a/../b")
+
+    @pytest.mark.tier_b
     def test_ops_pending_detail_returns_metadata(self, app_with_pending):
         """GET /ops/pending/{id} returns metadata without payload."""
         app, client, request_ids = app_with_pending
@@ -768,6 +825,7 @@ class TestOpsReadEndpoints:
         assert "content" not in req
         assert "payload" not in req
 
+    @pytest.mark.tier_b
     def test_ops_pending_detail_terminal_rejected_carries_outcome(self, app_with_pending):
         """Rejected request's detail-poll returns outcome + reason +
         resolved_by/_at fields.
@@ -796,14 +854,32 @@ class TestOpsReadEndpoints:
         # failure_class stays null for rejected (only set on failed).
         assert req["failure_class"] is None
 
-    def test_ops_pending_detail_not_found_returns_404(self, app_with_pending):
-        app, client, request_ids = app_with_pending
-        
-        response = client.get(
-            "/ops/pending/REQ-nonexistent",
+    @pytest.mark.tier_b
+    @pytest.mark.parametrize(
+        "fixture_name,method,url",
+        [
+            ("app_with_pending", "get", "/ops/pending/REQ-nonexistent"),
+            ("app_with_pending_actions", "post",
+             "/ops/pending/REQ-nonexistent/approve"),
+            ("app_with_pending_actions", "post",
+             "/ops/pending/REQ-nonexistent/reject"),
+        ],
+        ids=[
+            "test_ops_pending_detail_not_found_returns_404",
+            "ops_approve_request_not_found",
+            "ops_reject_request_not_found",
+        ],
+    )
+    def test_ops_pending_detail_not_found_returns_404(
+        self, request, fixture_name, method, url
+    ):
+        app, client, request_ids = request.getfixturevalue(fixture_name)
+
+        response = getattr(client, method)(
+            url,
             headers={"X-Access-Client-Id": "internal_0"}
         )
-        
+
         assert response.status_code == 404
         data = response.json()
         assert data["status"] == "error"
@@ -859,21 +935,14 @@ class TestOpsReadEndpoints:
         )
         assert response.status_code == 403
 
-    def test_worker_unknown_id_identical_to_foreign(self, app_with_pending):
-        """(c) Anti-IDOR: a pure worker reading an unknown id gets a response
-        identical to reading a foreign id — no existence leak, never 404."""
-        app, client, request_ids = app_with_pending
-        foreign = client.get(
-            f"/ops/pending/{request_ids[0]}",
-            headers={"X-Access-Client-Id": "internal_2"},
-        )
+        # (c) Anti-IDOR: a pure worker reading an unknown id gets a response
+        # identical to reading a foreign id — no existence leak, never 404.
         unknown = client.get(
             "/ops/pending/REQ-nonexistent",
             headers={"X-Access-Client-Id": "internal_2"},
         )
-        assert foreign.status_code == 403
-        assert unknown.status_code == foreign.status_code
-        assert unknown.json() == foreign.json()
+        assert unknown.status_code == response.status_code
+        assert unknown.json() == response.json()
 
     def test_non_worker_non_gov_returns_403(self, app_with_pending):
         """(d) A non-worker, non-governance client (internal_1) is denied
@@ -909,11 +978,10 @@ class TestOpsReadEndpoints:
         assert response.status_code == 403
 
 
-@pytest.fixture
-def app_with_pending(tmp_path):
+def _make_app_with_pending_actions(tmp_path):
     """App with pre-created pending requests. Returns
     (app, client, request_ids) where request_ids is [write, append]."""
-    # Setup workspace
+# Setup workspace
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     (workspace / "test.txt").write_text("Line 1\nLine 2\nLine 3\n")
@@ -1001,8 +1069,21 @@ def app_with_pending(tmp_path):
     )
     assert response2.status_code == 202
     request_ids.append(response2.json()["request_id"])
-    
+
     return app, client, request_ids
+
+
+@pytest.fixture
+def app_with_pending(tmp_path):
+    """App with pre-created pending requests (Action endpoints)."""
+    return _make_app_with_pending_actions(tmp_path)
+
+
+@pytest.fixture
+def app_with_pending_actions(tmp_path):
+    """The Action-endpoint app under a name TestOpsReadEndpoints' own
+    `app_with_pending` fixture does not shadow."""
+    return _make_app_with_pending_actions(tmp_path)
 
 
 class TestOpsActionEndpoints:
@@ -1011,36 +1092,51 @@ class TestOpsActionEndpoints:
     # APPROVE TESTS
     # ========================================
     
-    def test_ops_approve_success(self, app_with_pending):
-        """Approve executes request and returns 200 with OperationResult shape."""
+    @pytest.mark.tier_b
+    @pytest.mark.parametrize(
+        "operation,index,outcome",
+        [
+            # Approve first pending request (internal_2 write).
+            ("approve", 0, "executed"),
+            # Reject second pending request (internal_2 append).
+            ("reject", 1, "rejected"),
+        ],
+        ids=["test_ops_approve_success", "ops_reject_success"],
+    )
+    def test_ops_approve_success(self, app_with_pending, operation, index, outcome):
+        """Approve executes / reject removes the request; 200 with
+        OperationResult shape."""
         app, client, request_ids = app_with_pending
-        
-        # Approve first pending request (internal_2 write)
+
         response = client.post(
-            f"/ops/pending/{request_ids[0]}/approve",
+            f"/ops/pending/{request_ids[index]}/{operation}",
             headers={"X-Access-Client-Id": "internal_0"}
         )
-        
+
         assert response.status_code == 200
         data = response.json()
         # Wire shape: OperationResult mirror
-        assert data["outcome"] == "executed"
-        assert data["operation"] == "approve"
-        assert data["request_id"] == request_ids[0]
-        # resolved_by reflects actual approver, not hardcoded "admin"
+        assert data["outcome"] == outcome
+        assert data["operation"] == operation
+        assert data["request_id"] == request_ids[index]
+        # resolved_by reflects actual approver/rejecter, not hardcoded "admin"
         assert data["resolved_by"] == "internal_0"
         # correlation_id moved from body to X-Request-ID response header
         assert "X-Request-ID" in response.headers
         assert "correlation_id" not in data
     
-    def test_ops_approve_unauthorized_client(self, app_with_pending):
+    @pytest.mark.parametrize(
+        "operation", ["approve", "reject"],
+        ids=["test_ops_approve_unauthorized_client", "ops_reject_unauthorized_client"],
+    )
+    def test_ops_approve_unauthorized_client(self, app_with_pending, operation):
         """Client without governance_authorized returns 403 (Layer 3 authz)."""
         app, client, request_ids = app_with_pending
-        
+
         # internal_1 is occupied but not governance_authorized (externals
         # cannot authenticate over HTTP, so the non-gov caller is an internal).
         response = client.post(
-            f"/ops/pending/{request_ids[0]}/approve",
+            f"/ops/pending/{request_ids[0]}/{operation}",
             headers={"X-Access-Client-Id": "internal_1"}
         )
         
@@ -1048,23 +1144,14 @@ class TestOpsActionEndpoints:
         data = response.json()
         assert data["status"] == "denied"
         assert data["reason"] == "not_governance_authorized"
-    
-    def test_ops_approve_request_not_found(self, app_with_pending):
-        app, client, request_ids = app_with_pending
-        
-        response = client.post(
-            "/ops/pending/REQ-nonexistent/approve",
-            headers={"X-Access-Client-Id": "internal_0"}
-        )
-        
-        assert response.status_code == 404
-        data = response.json()
-        assert data["status"] == "error"
-        assert data["error"] == "NotFound"
-    
-    def test_ops_approve_same_actor_denied(self, app_with_pending):
-        """Client cannot approve own request (Actor!=Actor invariant).
-        
+
+    @pytest.mark.parametrize(
+        "operation", ["approve", "reject"],
+        ids=["test_ops_approve_same_actor_denied", "ops_reject_same_actor_denied"],
+    )
+    def test_ops_approve_same_actor_denied(self, app_with_pending, operation):
+        """Client cannot approve/reject own request (Actor!=Actor invariant).
+
         Uses internal_2 (governance_authorized=True, local_remote) as both
         request source and Ops caller. internal_0 (admin) cannot serve as
         self-actor because admin zone policy 'allow' would auto-execute
@@ -1081,9 +1168,9 @@ class TestOpsActionEndpoints:
         assert response_create.status_code == 202
         self_request_id = response_create.json()["request_id"]
         
-        # Try to approve own request as internal_2
+        # Try to approve/reject own request as internal_2
         response = client.post(
-            f"/ops/pending/{self_request_id}/approve",
+            f"/ops/pending/{self_request_id}/{operation}",
             headers={"X-Access-Client-Id": "internal_2"}
         )
         
@@ -1122,28 +1209,7 @@ class TestOpsActionEndpoints:
     # REJECT TESTS
     # ========================================
     
-    def test_ops_reject_success(self, app_with_pending):
-        """Reject removes request and returns 200."""
-        app, client, request_ids = app_with_pending
-        
-        # Reject second pending request (internal_2 append)
-        response = client.post(
-            f"/ops/pending/{request_ids[1]}/reject",
-            headers={"X-Access-Client-Id": "internal_0"}
-        )
-        
-        assert response.status_code == 200
-        data = response.json()
-        # Wire shape: OperationResult mirror
-        assert data["outcome"] == "rejected"
-        assert data["operation"] == "reject"
-        assert data["request_id"] == request_ids[1]
-        # resolved_by reflects actual rejecter, not hardcoded "admin"
-        assert data["resolved_by"] == "internal_0"
-        # correlation_id moved from body to X-Request-ID response header
-        assert "X-Request-ID" in response.headers
-        assert "correlation_id" not in data
-    
+    @pytest.mark.tier_b
     def test_ops_reject_with_reason_body_propagates(self, app_with_pending):
         """Reject with structured reason body propagates reason through to result.
 
@@ -1165,6 +1231,7 @@ class TestOpsActionEndpoints:
         assert data["reason"] == "Stale draft, superseded by req X"
         assert data["resolved_by"] == "internal_0"
 
+    @pytest.mark.tier_b
     def test_ops_reject_without_body_defaults_reason(self, app_with_pending):
         """Reject without a body still works and now carries a default reason.
 
@@ -1189,66 +1256,6 @@ class TestOpsActionEndpoints:
         assert data["reason"] == "operator_rejected"
 
 
-    def test_ops_reject_unauthorized_client(self, app_with_pending):
-        """Client without governance_authorized returns 403 (Layer 3 authz)."""
-        app, client, request_ids = app_with_pending
-        
-        # internal_1 is occupied but not governance_authorized (externals
-        # cannot authenticate over HTTP, so the non-gov caller is an internal).
-        response = client.post(
-            f"/ops/pending/{request_ids[0]}/reject",
-            headers={"X-Access-Client-Id": "internal_1"}
-        )
-        
-        assert response.status_code == 403
-        data = response.json()
-        assert data["status"] == "denied"
-        assert data["reason"] == "not_governance_authorized"
-    
-    def test_ops_reject_request_not_found(self, app_with_pending):
-        app, client, request_ids = app_with_pending
-        
-        response = client.post(
-            "/ops/pending/REQ-nonexistent/reject",
-            headers={"X-Access-Client-Id": "internal_0"}
-        )
-        
-        assert response.status_code == 404
-        data = response.json()
-        assert data["status"] == "error"
-        assert data["error"] == "NotFound"
-    
-    def test_ops_reject_same_actor_denied(self, app_with_pending):
-        """Client cannot reject own request (Actor!=Actor invariant).
-        
-        Uses internal_2 (governance_authorized=True, local_remote) as both
-        request source and Ops caller. See test_ops_approve_same_actor_denied
-        for rationale (admin's auto-approve zone policy precludes its use).
-        """
-        app, client, request_ids = app_with_pending
-        
-        # Create request from internal_2 (governance_authorized)
-        response_create = client.post(
-            "/access_write",
-            headers={"X-Access-Client-Id": "internal_2"},
-            json={"path": "self.txt", "content": "Self-created"}
-        )
-        assert response_create.status_code == 202
-        self_request_id = response_create.json()["request_id"]
-        
-        # Try to reject own request as internal_2
-        response = client.post(
-            f"/ops/pending/{self_request_id}/reject",
-            headers={"X-Access-Client-Id": "internal_2"}
-        )
-        
-        # MUST return 403 (Actor!=Actor)
-        assert response.status_code == 403
-        data = response.json()
-        assert data["status"] == "denied"
-        assert data["error"] == "Forbidden"
-        assert "Actor\u2260Actor" in data["reason"]
-    
     def test_ops_reject_removes_request(self, app_with_pending):
         app, client, request_ids = app_with_pending
         
@@ -1291,12 +1298,19 @@ from Gepetto.EC.contracts.governance_diagnostics import (  # noqa: E402
 )
 
 
-class TestHttpDefaultOmitsDiagnostics(TestHTTPAdapter):
+@pytest.mark.tier_b
+class TestHttpDefaultOmitsDiagnostics:
     """The default HTTP requester body OMITS the audit diagnostic fields
     (HTTP has no debug surface). The functional `meta` poll/pending contract
-    STAYS. Inherits TestHTTPAdapter's internal_2 fixture (read grant auto,
-    write grant confirmation).
+    STAYS. Uses TestHTTPAdapter's internal_2 setup (read grant auto,
+    write grant confirmation) without inheriting its tests.
     """
+
+    def setup_method(self):
+        _setup_http_adapter_case(self)
+
+    def teardown_method(self):
+        _teardown_http_adapter_case(self)
 
     def test_read_success_omits_diagnostics(self):
         """A successful read (200) carries its data but none of the 6 audit

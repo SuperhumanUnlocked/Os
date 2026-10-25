@@ -3,6 +3,9 @@ Tests for Phase 3.1 — Unified Profiles API (Registry-backed, no YAML overlay).
 
 Profiles built from Registry columns with semantic capabilities; Ollama rows
 filtered out (served live by caller, not via DB).
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the
+gates declare it (then they run at integration only).
 """
 
 from unittest.mock import MagicMock
@@ -12,6 +15,8 @@ import pytest
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.M2.policy.governance_bundle import resolve_context_limit
 from Gepetto.M2.service import _build_profiles_from_registry
+
+pytestmark = pytest.mark.tier_b
 
 
 def _ri(
@@ -139,6 +144,12 @@ class TestBuildProfilesFromColumns:
         p = _find(result, "qwen2.5:32b")
         assert p is None
 
+        # Only Ollama in DB → empty (Ollama is appended live by caller).
+        store = _make_store([
+            _ri("ollama-x", "qwen2.5:7b", runtime="ollama", worker_capable=False),
+        ])
+        assert _build_profiles_from_registry(store, s5_online=False) == []
+
     def test_result_sorted_by_model_id(self):
         store = _make_store(REGISTRY_INSTANCES)
         result = _build_profiles_from_registry(store, s5_online=False)
@@ -148,43 +159,46 @@ class TestBuildProfilesFromColumns:
 
 class TestCapabilitiesFromColumn:
 
-    def test_worker_capable_true_gets_worker_capability(self):
-        """worker_capable=True → capabilities includes 'worker'."""
+    @pytest.mark.parametrize(
+        ("model_id", "included", "exact"),
+        [
+            # worker_capable=True → capabilities includes 'worker' and 'chat'.
+            ("nvidia/Qwen3-8B-NVFP4", ["worker", "chat"], None),
+            # worker_capable=False → capabilities is ['chat'] only.
+            ("nvidia/Llama-3.3-70B-Instruct-NVFP4", ["chat"], ["chat"]),
+        ],
+        ids=["worker_capable_true_gets_worker_capability",
+             "worker_capable_false_chat_only"],
+    )
+    def test_worker_capable_true_gets_worker_capability(self, model_id, included, exact):
         store = _make_store(REGISTRY_INSTANCES)
         result = _build_profiles_from_registry(store, s5_online=False)
 
-        p = _find(result, "nvidia/Qwen3-8B-NVFP4")
-        assert "worker" in p.capabilities
-        assert "chat" in p.capabilities
-
-    def test_worker_capable_false_chat_only(self):
-        """worker_capable=False → capabilities is ['chat'] only."""
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, s5_online=False)
-
-        p = _find(result, "nvidia/Llama-3.3-70B-Instruct-NVFP4")
-        assert p.capabilities == ["chat"]
+        p = _find(result, model_id)
+        for capability in included:
+            assert capability in p.capabilities
+        if exact is not None:
+            assert p.capabilities == exact
 
 
 class TestWorkerReadiness:
 
-    def test_worker_ready_when_capable_and_s5_online(self):
+    @pytest.mark.parametrize(
+        ("model_id", "s5_online", "expected"),
+        [
+            ("nvidia/Qwen3-8B-NVFP4", True, True),
+            ("nvidia/Qwen3-8B-NVFP4", False, False),
+            ("nvidia/Llama-3.3-70B-Instruct-NVFP4", True, False),
+        ],
+        ids=["worker_ready_when_capable_and_s5_online",
+             "worker_not_ready_when_s5_offline",
+             "worker_capable_false_never_ready"],
+    )
+    def test_worker_ready_when_capable_and_s5_online(self, model_id, s5_online, expected):
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, s5_online=True)
-        p = _find(result, "nvidia/Qwen3-8B-NVFP4")
-        assert p.worker_ready is True
-
-    def test_worker_not_ready_when_s5_offline(self):
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, s5_online=False)
-        p = _find(result, "nvidia/Qwen3-8B-NVFP4")
-        assert p.worker_ready is False
-
-    def test_worker_capable_false_never_ready(self):
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, s5_online=True)
-        p = _find(result, "nvidia/Llama-3.3-70B-Instruct-NVFP4")
-        assert p.worker_ready is False
+        result = _build_profiles_from_registry(store, s5_online=s5_online)
+        p = _find(result, model_id)
+        assert p.worker_ready is expected
 
 
 class TestDisplayName:
@@ -211,14 +225,6 @@ class TestEdgeCases:
 
     def test_empty_registry(self):
         store = _make_store([])
-        result = _build_profiles_from_registry(store, s5_online=False)
-        assert result == []
-
-    def test_only_ollama_in_registry_returns_empty(self):
-        """Only Ollama in DB → empty (Ollama is appended live by caller)."""
-        store = _make_store([
-            _ri("ollama-x", "qwen2.5:7b", runtime="ollama", worker_capable=False),
-        ])
         result = _build_profiles_from_registry(store, s5_online=False)
         assert result == []
 

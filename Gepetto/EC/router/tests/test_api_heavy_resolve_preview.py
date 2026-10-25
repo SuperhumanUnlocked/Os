@@ -1,3 +1,5 @@
+"""Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only)."""
+
 from __future__ import annotations
 
 import asyncio
@@ -12,6 +14,8 @@ from Gepetto.EC.router.api import heavy as heavy_module
 from Gepetto.EC.router.core import _agent_helpers
 from Gepetto.EC.router.core._agent_helpers import AgentResolveResult
 from Gepetto.EC.router.dtos.ui import HeavyResolvePreviewResponse
+
+pytestmark = pytest.mark.tier_b
 
 # Realistic Spark-Agent /resolve ok-payload (wire shape). S2 passes both
 # third-party blocks through opaquely, so both must survive the projection
@@ -106,27 +110,28 @@ class TestResolvePreviewContract:
         assert body["warnings"][0]["from"] == 0.95
         assert body["warnings"][0]["to"] == 0.85
 
-    def test_agent_down_returns_200_degraded(self):
-        resp = _post(AgentResolveResult(ok=False, agent_down=True, error="connection refused"))
+    @pytest.mark.parametrize(
+        ("agent_down", "error", "status", "code", "blocks_are_null"),
+        [
+            (True, "connection refused", "agent_down", "AGENT_DOWN", True),
+            (False, "Agent HTTP 500", "agent_error", "AGENT_ERROR", False),
+        ],
+        ids=["agent_down_returns_200_degraded", "agent_error_returns_200_degraded"],
+    )
+    def test_agent_down_returns_200_degraded(
+        self, agent_down, error, status, code, blocks_are_null,
+    ):
+        resp = _post(AgentResolveResult(ok=False, agent_down=agent_down, error=error))
         assert resp.status_code == 200
         body = resp.json()
-        assert body["status"] == "agent_down"
-        assert body["agent_down"] is True
+        assert body["status"] == status
+        assert body["agent_down"] is agent_down
         assert body["validated"] is False
-        assert body["errors"][0]["code"] == "AGENT_DOWN"
-        assert body["errors"][0]["message"] == "connection refused"
-        assert body["effective_launch"] is None
-        assert body["ui_schema"] is None
-
-    def test_agent_error_returns_200_degraded(self):
-        resp = _post(AgentResolveResult(ok=False, agent_down=False, error="Agent HTTP 500"))
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["status"] == "agent_error"
-        assert body["agent_down"] is False
-        assert body["validated"] is False
-        assert body["errors"][0]["code"] == "AGENT_ERROR"
-        assert body["errors"][0]["message"] == "Agent HTTP 500"
+        assert body["errors"][0]["code"] == code
+        assert body["errors"][0]["message"] == error
+        if blocks_are_null:
+            assert body["effective_launch"] is None
+            assert body["ui_schema"] is None
 
     def test_spec_missing_has_its_own_code(self):
         """F157-06: the Agent's "no Spec" answer is classified, not AGENT_ERROR."""
@@ -182,17 +187,25 @@ class TestAgentAnswerClassification:
         assert result.agent_down is False
         assert "vllm-qwen3-8b-fp4" in result.error
 
-    def test_a_404_without_that_answer_stays_a_generic_agent_error(self, monkeypatch):
+    @pytest.mark.parametrize(
+        ("status", "body"),
+        [
+            (404, {"detail": "Not Found"}),
+            (500, {"detail": "Internal agent error"}),
+        ],
+        ids=[
+            "a_404_without_that_answer_stays_a_generic_agent_error",
+            "a_500_stays_a_generic_agent_error",
+        ],
+    )
+    def test_a_404_without_that_answer_stays_a_generic_agent_error(
+        self, monkeypatch, status, body,
+    ):
         """An Agent with no /resolve route answers 404 "Not Found": that is not
         a missing Spec, and calling it one would send the operator to deploy."""
-        result = _resolve_against(monkeypatch, 404, {"detail": "Not Found"})
+        result = _resolve_against(monkeypatch, status, body)
         assert (result.ok, result.spec_missing, result.agent_down) == (False, False, False)
-        assert result.error == "Agent error: HTTP 404"
-
-    def test_a_500_stays_a_generic_agent_error(self, monkeypatch):
-        result = _resolve_against(monkeypatch, 500, {"detail": "Internal agent error"})
-        assert (result.ok, result.spec_missing, result.agent_down) == (False, False, False)
-        assert result.error == "Agent error: HTTP 500"
+        assert result.error == f"Agent error: HTTP {status}"
 
     def test_an_ok_answer_is_unchanged(self, monkeypatch):
         result = _resolve_against(monkeypatch, 200, {"validated": True})

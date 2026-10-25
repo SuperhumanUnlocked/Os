@@ -1,9 +1,15 @@
-"""Observation mapping, the three-valued artifact id, and what it lets through."""
+"""Observation mapping, the three-valued artifact id, and what it lets through.
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
+"""
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
+from Gepetto.E3.assessment import observation as observation_module
 from Gepetto.E3.assessment.contracts import AssessmentSubject
 from Gepetto.E3.assessment.observation import (
     OBSERVATION_PATH,
@@ -14,6 +20,7 @@ from Gepetto.E3.assessment.observation import (
     evaluate_provenance,
     observe_container,
     observe_container_with_retry,
+    read_observation_payload,
     run_binding_for,
     run_window,
     scratch_directory,
@@ -104,18 +111,6 @@ def descriptor(**overrides):
 # --- the six mandatory fields and the rename boundary --------------------------
 
 
-def test_the_observation_carries_exactly_the_six_mandatory_facts():
-    assert ContainerObservation._FIELDS == (
-        "container_id",
-        "image_id",
-        "observed_at",
-        "source_route",
-        "target_endpoint",
-        "run_binding",
-    )
-    assert set(observation().to_dict()) == set(ContainerObservation._FIELDS)
-
-
 @pytest.mark.parametrize("field", ContainerObservation._FIELDS)
 def test_every_field_is_mandatory_and_non_empty(field):
     with pytest.raises(AssessmentObservationError, match=field):
@@ -132,21 +127,40 @@ def test_artifact_id_becomes_image_id_and_instance_id_becomes_container_id():
     assert observed.run_binding == RUN
 
 
-def test_the_route_is_the_agent_observation_route():
-    assert OBSERVATION_PATH == "/runtime/workload/{name}/observation"
+@pytest.mark.tier_b
+def test_a_reply_about_another_workload_is_refused(monkeypatch):
+    """The agent's answer must name the workload asked about, or it is not ours."""
+    answers = []
 
+    class Response:
+        def __init__(self, body):
+            self._body = body
 
-def test_a_reply_about_another_workload_is_refused():
-    from Gepetto.E3.assessment.observation import read_observation_payload
+        def __enter__(self):
+            return self
 
-    assert callable(read_observation_payload)
+        def __exit__(self, *exc):
+            return False
+
+        def read(self, limit=-1):
+            return self._body
+
+    def fake_urlopen(request, timeout=None):
+        return Response(json.dumps(answers[-1]).encode("utf-8"))
+
+    monkeypatch.setattr(observation_module, "urlopen", fake_urlopen)
+
+    answers.append(payload())
+    url, read = read_observation_payload(agent_url=AGENT, workload_name=WORKLOAD)
+    assert read["workload_name"] == WORKLOAD
+    assert url.endswith(f"/runtime/workload/{WORKLOAD}/observation")
+
+    answers.append(payload(workload_name="another-workload"))
+    with pytest.raises(AssessmentObservationError, match="different workload"):
+        read_observation_payload(agent_url=AGENT, workload_name=WORKLOAD)
 
 
 # --- the three-valued artifact id ----------------------------------------------
-
-
-def test_a_present_artifact_id_is_an_observation():
-    assert observe() is not None
 
 
 @pytest.mark.parametrize(
@@ -182,27 +196,31 @@ def test_an_unknown_post_observation_is_unconfirmed_not_broken():
     assert "unknown image id" in verdict.reason
 
 
-@pytest.mark.parametrize("field", ["container_id", "image_id"])
-def test_a_changed_identity_breaks_provenance(field):
-    verdict = evaluate_provenance(observation(), observation(**{field: "moved"}))
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        pytest.param("container_id", "moved", id="container_id"),
+        pytest.param("image_id", "moved", id="image_id"),
+        # A new incarnation of the same image is a new run, and the pair says so.
+        pytest.param(
+            "container_id",
+            "container-0000",
+            id="restart_that_changed_the_container_is_broken_even_on_the_same_image",
+        ),
+    ],
+)
+def test_a_changed_identity_breaks_provenance(field, value):
+    verdict = evaluate_provenance(observation(), observation(**{field: value}))
     assert verdict.state is ProvenanceState.PROVENANCE_BROKEN
     assert verdict.qualifiable is False
     assert field in verdict.reason
 
 
+@pytest.mark.tier_b
 def test_a_restart_on_the_same_image_with_the_same_container_is_confirmed():
     verdict = evaluate_provenance(observation(), observation(observed_at="2026-09-12T11:00:00+00:00"))
     assert verdict.state is ProvenanceState.CONFIRMED
     assert verdict.qualifiable is True
-
-
-def test_a_restart_that_changed_the_container_is_broken_even_on_the_same_image():
-    """A new incarnation of the same image is a new run, and the pair says so."""
-    verdict = evaluate_provenance(
-        observation(), observation(container_id="container-0000")
-    )
-    assert verdict.state is ProvenanceState.PROVENANCE_BROKEN
-    assert "container_id" in verdict.reason
 
 
 def test_qualifiable_is_the_only_accessor_and_is_false_for_both_blocked_states():
@@ -227,6 +245,7 @@ def test_an_observation_pair_from_two_runs_is_refused():
 # --- the post-run retry ---------------------------------------------------------
 
 
+@pytest.mark.tier_b
 def test_the_post_run_read_retries_once_on_a_transport_failure():
     read = reader(payload(), fail_first=True)
     observed = observe_container_with_retry(
@@ -240,6 +259,7 @@ def test_the_post_run_read_retries_once_on_a_transport_failure():
     assert len(read.calls) == 2
 
 
+@pytest.mark.tier_b
 def test_an_honest_unknown_is_not_retried():
     """Asking the same question again cannot change an honest answer."""
     read = reader(payload(artifact_id=None))
@@ -256,6 +276,7 @@ def test_an_honest_unknown_is_not_retried():
     assert len(read.calls) == 1
 
 
+@pytest.mark.tier_b
 def test_the_retry_happens_exactly_once():
     read = reader(payload(), fail_first=True)
 
@@ -289,6 +310,7 @@ def test_an_observation_outside_the_run_window_is_refused():
         )
 
 
+@pytest.mark.tier_b
 def test_an_observation_inside_the_run_window_is_accepted():
     start, end = run_window(started_at=STARTED_AT, tolerance_seconds=300)
     assert validate_pre_observation(
@@ -342,6 +364,7 @@ def test_a_descriptor_may_not_declare_the_container_identity():
         )
 
 
+@pytest.mark.tier_b
 def test_two_observations_of_the_same_image_constitute_the_same_subject():
     first = constitute_subject(descriptor(), observation())
     second = constitute_subject(
@@ -359,6 +382,7 @@ def test_a_different_observed_image_is_a_different_subject():
 # --- scratch directory ----------------------------------------------------------
 
 
+@pytest.mark.tier_b
 def test_the_scratch_directory_is_named_by_the_hex_part(tmp_path):
     run_id = run_binding_for(subject_or_descriptor=descriptor(), started_at=STARTED_AT)
     assert run_id.startswith("run:")
@@ -369,11 +393,13 @@ def test_the_scratch_directory_is_named_by_the_hex_part(tmp_path):
     assert directory.parent == tmp_path
 
 
+@pytest.mark.tier_b
 def test_a_relative_scratch_root_is_refused():
     with pytest.raises(AssessmentObservationError, match="absolute path"):
         scratch_directory("scratch", "run:" + "a" * 32)
 
 
+@pytest.mark.tier_b
 def test_a_run_id_that_yields_no_directory_name_is_refused(tmp_path):
     with pytest.raises(AssessmentObservationError, match="yields no scratch"):
         scratch_directory(tmp_path, "operator-entry")

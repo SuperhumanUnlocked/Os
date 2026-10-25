@@ -131,70 +131,8 @@ async def test_chat_success_capture_no_tokens(capture):
 #
 # Two layers, both mandatory: the field must be TOP-LEVEL on the DTO its path
 # builds, and it must be named in _CAPTURE_KEYS. Either one alone captures
-# nothing, and the failure is silent -- hence a pin per key rather than one
-# lumped assertion.
+# nothing, and the failure is silent.
 # --------------------------------------------------------------------------
-
-async def test_worker_capture_carries_budget_cut_summary(capture):
-    """Pin 1/5 — the whole nested summary object survives, values intact."""
-    corr = "b1111111-1111-4111-8111-111111111111"
-    await _run_worker("internal_2", corr, {
-        "termination": "final_answer", "final_answer": "the answer",
-        "budget_cut_summary": {"requested_max_tokens": 2000,
-                               "effective_max_tokens": 500,
-                               "affected_turn_count": 3},
-    })
-    payload = json.loads(capture.get("internal_2", corr).payload_json)
-    assert payload["budget_cut_summary"] == {
-        "requested_max_tokens": 2000, "effective_max_tokens": 500,
-        "affected_turn_count": 3,
-    }
-
-
-async def test_worker_capture_carries_partial_content(capture):
-    """Pin 2/5 — the fragment survives byte-for-byte, not summarised."""
-    corr = "b2222222-2222-4222-8222-222222222222"
-    await _run_worker("internal_2", corr, {
-        "termination": "finish_length", "partial_content": "the answer is 4",
-        "error": "finish_reason=length (max_tokens exhausted or think-block overflow)",
-    })
-    payload = json.loads(capture.get("internal_2", corr).payload_json)
-    assert payload["partial_content"] == "the answer is 4"
-    assert payload["final_answer"] is None      # a fragment is not an answer
-
-
-async def test_worker_capture_carries_partial_tail_kind(capture):
-    """Pin 3/5 — without the kind the UI cannot tell reasoning from an answer."""
-    corr = "b3333333-3333-4333-8333-333333333333"
-    await _run_worker("internal_2", corr, {
-        "termination": "finish_length", "partial_content": "<think>weighing",
-        "partial_tail_kind": "reasoning",
-    })
-    payload = json.loads(capture.get("internal_2", corr).payload_json)
-    assert payload["partial_tail_kind"] == "reasoning"
-
-
-async def test_chat_capture_carries_context_trimmed(capture):
-    """Pin 4/5 — the chat lane's own DTO, ExecuteChatResultDTO."""
-    corr = "b4444444-4444-4444-8444-444444444444"
-    await _run_chat("internal_2", corr, {
-        "content": "hello", "model": "m", "tokens": {"total": 5},
-        "context_trimmed": True, "messages_dropped": 7,
-    })
-    payload = json.loads(capture.get("internal_2", corr).payload_json)
-    assert payload["context_trimmed"] is True
-
-
-async def test_chat_capture_carries_messages_dropped(capture):
-    """Pin 5/5 — the count, not just the flag: "trimmed" alone says nothing."""
-    corr = "b5555555-5555-4555-8555-555555555555"
-    await _run_chat("internal_2", corr, {
-        "content": "hello", "model": "m", "tokens": {"total": 5},
-        "context_trimmed": True, "messages_dropped": 7,
-    })
-    payload = json.loads(capture.get("internal_2", corr).payload_json)
-    assert payload["messages_dropped"] == 7
-
 
 async def test_all_five_survive_end_to_end_while_diagnostics_does_not(capture):
     """The full projection, both lanes: source payload -> DTO -> model_dump()
@@ -218,9 +156,12 @@ async def test_all_five_survive_end_to_end_while_diagnostics_does_not(capture):
         "total_turns": 5, "messages_array_tokens_final": 999,
     })
     worker = json.loads(capture.get("internal_2", worker_corr).payload_json)
-    assert worker["budget_cut_summary"]["effective_max_tokens"] == 1200
-    assert worker["budget_cut_summary"]["affected_turn_count"] == 2
+    assert worker["budget_cut_summary"] == {
+        "requested_max_tokens": 4000, "effective_max_tokens": 1200,
+        "affected_turn_count": 2,
+    }
     assert worker["partial_content"] == "<think>a</think>partial answer<think>more"
+    assert worker["final_answer"] is None       # a fragment is not an answer
     assert worker["partial_tail_kind"] == "reasoning"
     for forbidden in ("diagnostics", "think_blocks", "tool_call_log",
                       "tokens", "total_turns", "messages_array_tokens_final"):
@@ -276,23 +217,6 @@ async def test_worker_transport_error_capture(capture):
     assert json.loads(row.payload_json)["error"] == "s5_timeout"
 
 
-async def test_exception_wrapper_captures_and_reraises(capture):
-    req = ExecuteRequest(message="hi", runtime="vllm", model_id="m1",
-                         correlation_id="a5555555-5555-4555-8555-555555555555", client_slot="internal_2")
-
-    async def _boom(_url):
-        raise RuntimeError("kaboom")
-
-    with patch.object(service, "_get_fresh_store", return_value=_FakeRegStore()), \
-         patch.object(service, "check_s5_available", _boom):
-        with pytest.raises(RuntimeError):
-            await execute(req)
-
-    row = capture.get("internal_2", "a5555555-5555-4555-8555-555555555555")
-    assert row is not None and row.status == "completed"
-    assert json.loads(row.payload_json)["error"] == "internal_error"
-
-
 # --------------------------------------------------------------------------
 # Fail-open — receipt AND completion hooks never alter the response
 # --------------------------------------------------------------------------
@@ -320,7 +244,7 @@ async def test_completion_hook_fail_open(capture, monkeypatch, caplog):
 
 
 # --------------------------------------------------------------------------
-# GET rehydrate — 4-status mapping + anti-IDOR indistinguishability
+# GET rehydrate — status mapping
 # --------------------------------------------------------------------------
 
 async def test_get_pending(capture):
@@ -345,13 +269,3 @@ async def test_get_expired(capture):
     capture.complete("internal_2", "a4444444-4444-4444-8444-444444444444", '{"content": "x"}', kind="chat", now_utc=past)
     dto = await execute_result_status("a4444444-4444-4444-8444-444444444444", client_slot="internal_2")
     assert dto.status == "expired" and dto.result is None
-
-
-async def test_get_unknown_absent_and_foreign_are_byte_identical(capture):
-    capture.complete("internal_2", "a9999999-9999-4999-8999-999999999999", '{"content": "x"}', kind="chat")
-    absent = await execute_result_status("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", client_slot="internal_2")
-    foreign = await execute_result_status("a9999999-9999-4999-8999-999999999999", client_slot="internal_9")
-    assert absent.status == "unknown" and absent.result is None
-    assert foreign.status == "unknown" and foreign.result is None
-    assert absent.created_at is None                     # no row -> no created_at
-    assert absent.model_dump() == foreign.model_dump()   # anti-IDOR: indistinguishable

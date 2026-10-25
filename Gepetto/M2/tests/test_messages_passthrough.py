@@ -1,10 +1,17 @@
+"""Tests marked `tier_b` protect shape/format only; the marker is inert until the
+gates declare it (then they run at integration only)."""
+
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 
 from Gepetto.M2.flow.execution_router import (
     forward_to_s2,
     forward_to_s2_ollama,
 )
+
+pytestmark = pytest.mark.tier_b
 
 SAMPLE_HISTORY = [
     {"role": "user", "content": "Hello"},

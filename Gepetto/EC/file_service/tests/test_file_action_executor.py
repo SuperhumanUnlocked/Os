@@ -81,12 +81,14 @@ def _sha(path: Path) -> str:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.tier_b
 def test_actions_are_the_cluster_minus_read_multi():
     assert "read_multi" in CLUSTER_ACTIONS
     assert FILE_ACTIONS == CLUSTER_ACTIONS - {"read_multi"}
     assert len(FILE_ACTIONS) == 16
 
 
+@pytest.mark.tier_b
 def test_executor_shape(ex):
     assert isinstance(ex, Executor)
     assert ex.cluster == "file_access"
@@ -284,55 +286,36 @@ def _ok(ex, ws, action, params, **scope_kw):
     return prepared, dict(result.payload or {})
 
 
-def test_list(ex, ws):
-    _, payload = _ok(ex, ws, "list", op.ListParams(path="."))
-    assert {"a.txt", "b.txt"} <= {f["name"] for f in payload["files"]}
-
-
-def test_read(ex, ws):
-    _, payload = _ok(ex, ws, "read", op.ReadFileParams(path="a.txt"))
-    assert payload["content"] == "alpha\nbeta\ngamma\n"
-
-
 def test_list_respects_the_scope_limits(ex, ws):
     _, payload = _ok(ex, ws, "list", op.ListParams(path="."), max_lines=1)
     assert payload["returned_items"] == 1 < payload["total_items"]
 
 
-def test_stat(ex, ws):
-    _, payload = _ok(ex, ws, "stat", op.StatParams(path="a.txt"))
-    assert payload["type"] == "file"
-
-
-def test_find(ex, ws):
-    _, payload = _ok(ex, ws, "find", op.FindParams(path=".", pattern="c.txt"))
-    assert any("c.txt" in str(m) for m in payload.get("matches", payload.values()))
-
-
-def test_read_preview(ex, ws):
-    _, payload = _ok(ex, ws, "read_preview", op.ReadPreviewParams(path="a.txt", lines=1))
-    assert payload["content"].startswith("alpha")
-
-
-def test_read_tail(ex, ws):
-    _, payload = _ok(ex, ws, "read_tail", op.ReadTailParams(path="a.txt", lines=1))
-    assert "gamma" in payload["content"]
-
-
-def test_read_range(ex, ws):
-    _, payload = _ok(ex, ws, "read_range", op.ReadRangeParams(path="a.txt", start=2, end=2))
-    assert "beta" in payload["content"]
-
-
-def test_search_content(ex, ws):
-    _, payload = _ok(ex, ws, "search_content",
-                     op.SearchContentParams(path=".", query="needle"))
-    assert "c.txt" in repr(payload)
-
-
-def test_tree(ex, ws):
-    _, payload = _ok(ex, ws, "tree", op.TreeParams(path="."))
-    assert "sub" in repr(payload)
+@pytest.mark.tier_b
+@pytest.mark.parametrize("action,params,check", [
+    ("list", op.ListParams(path="."),
+     lambda p: {"a.txt", "b.txt"} <= {f["name"] for f in p["files"]}),
+    ("read", op.ReadFileParams(path="a.txt"),
+     lambda p: p["content"] == "alpha\nbeta\ngamma\n"),
+    ("stat", op.StatParams(path="a.txt"),
+     lambda p: p["type"] == "file"),
+    ("find", op.FindParams(path=".", pattern="c.txt"),
+     lambda p: any("c.txt" in str(m) for m in p.get("matches", p.values()))),
+    ("read_preview", op.ReadPreviewParams(path="a.txt", lines=1),
+     lambda p: p["content"].startswith("alpha")),
+    ("read_tail", op.ReadTailParams(path="a.txt", lines=1),
+     lambda p: "gamma" in p["content"]),
+    ("read_range", op.ReadRangeParams(path="a.txt", start=2, end=2),
+     lambda p: "beta" in p["content"]),
+    ("search_content", op.SearchContentParams(path=".", query="needle"),
+     lambda p: "c.txt" in repr(p)),
+    ("tree", op.TreeParams(path="."),
+     lambda p: "sub" in repr(p)),
+], ids=["list", "read", "stat", "find", "read_preview", "read_tail", "read_range",
+        "search_content", "tree"])
+def test_read_tail(ex, ws, action, params, check):
+    _, payload = _ok(ex, ws, action, params)
+    assert check(payload), payload
 
 
 def test_edit_dry_run_never_writes_and_hides_content_after(ex, ws):
@@ -343,29 +326,30 @@ def test_edit_dry_run_never_writes_and_hides_content_after(ex, ws):
     assert (ws / "a.txt").read_bytes() == before
 
 
-def test_write(ex, ws):
-    _, payload = _ok(ex, ws, "write", op.WriteContentParams(path="new.txt", content="n\n"))
-    assert (ws / "new.txt").read_bytes() == b"n\n"
-    assert payload["path"] == "new.txt"
-
-
-def test_append(ex, ws):
-    _ok(ex, ws, "append", op.WriteContentParams(path="b.txt", content="more\n"))
-    assert (ws / "b.txt").read_bytes() == b"bravo\nmore\n"
-
-
-def test_edit(ex, ws):
-    _, payload = _ok(ex, ws, "edit", op.EditParams(
-        path="a.txt", edits=(EditOperation("beta", "BETA"),)))
-    assert (ws / "a.txt").read_bytes() == b"alpha\nBETA\ngamma\n"
-    assert "content_after" not in payload
-
-
-def test_edit_range(ex, ws):
-    _ok(ex, ws, "edit_range", op.EditRangeParams(
-        path="a.txt", start=2, end=2, replacement="BETA\n",
-        base_sha256=_sha(ws / "a.txt")))
-    assert (ws / "a.txt").read_bytes() == b"alpha\nBETA\ngamma\n"
+@pytest.mark.parametrize("action,make_params,rel,expected_bytes,payload_items,payload_absent", [
+    ("write", lambda ws: op.WriteContentParams(path="new.txt", content="n\n"),
+     "new.txt", b"n\n", {"path": "new.txt"}, ()),
+    ("append", lambda ws: op.WriteContentParams(path="b.txt", content="more\n"),
+     "b.txt", b"bravo\nmore\n", {}, ()),
+    ("edit", lambda ws: op.EditParams(path="a.txt", edits=(EditOperation("beta", "BETA"),)),
+     "a.txt", b"alpha\nBETA\ngamma\n", {}, ("content_after",)),
+    ("edit_range", lambda ws: op.EditRangeParams(
+        path="a.txt", start=2, end=2, replacement="BETA\n", base_sha256=_sha(ws / "a.txt")),
+     "a.txt", b"alpha\nBETA\ngamma\n", {}, ()),
+    # expected_bytes None: the target must be gone.
+    ("delete", lambda ws: op.DeleteParams(path="b.txt"),
+     "b.txt", None, {}, ()),
+], ids=["write", "append", "edit", "edit_range", "delete"])
+def test_write(ex, ws, action, make_params, rel, expected_bytes, payload_items, payload_absent):
+    _, payload = _ok(ex, ws, action, make_params(ws))
+    if expected_bytes is None:
+        assert not (ws / rel).exists()
+    else:
+        assert (ws / rel).read_bytes() == expected_bytes
+    for key, value in payload_items.items():
+        assert payload[key] == value
+    for key in payload_absent:
+        assert key not in payload
 
 
 def test_edit_range_dry_run_never_writes(ex, ws):
@@ -375,11 +359,6 @@ def test_edit_range_dry_run_never_writes(ex, ws):
         base_sha256=_sha(ws / "a.txt"), dry_run=True))
     assert payload["dry_run"] is True
     assert (ws / "a.txt").read_bytes() == before
-
-
-def test_delete(ex, ws):
-    _ok(ex, ws, "delete", op.DeleteParams(path="b.txt"))
-    assert not (ws / "b.txt").exists()
 
 
 @pytest.mark.skipif(os.name != "nt", reason="governed Move runs on the Windows primitives only")
@@ -448,18 +427,15 @@ def test_edit_range_stale_and_invalid_range_are_typed_refusals(ex, ws):
     assert dict(bad.payload) == {"line_count": 3}
 
 
-def test_post_prepare_disappearance_is_a_race_fault(ex, ws):
-    prepared = ex.prepare(_scope(ws), op.ReadFileParams(path="b.txt"), action="read")
-    (ws / "b.txt").unlink()
-    with pytest.raises(FileActionFault) as fault:
-        ex.execute(prepared)
-    assert (fault.value.token, fault.value.race) == ("file_not_found", True)
-
-
-def test_edit_range_on_missing_target_is_a_race_fault(ex, ws):
-    prepared = ex.prepare(_scope(ws), op.EditRangeParams(
-        path="nope.txt", start=1, end=1, replacement="x", base_sha256="0" * 64),
-        action="edit_range")
+@pytest.mark.parametrize("action,params,unlink", [
+    ("read", op.ReadFileParams(path="b.txt"), "b.txt"),
+    ("edit_range", op.EditRangeParams(
+        path="nope.txt", start=1, end=1, replacement="x", base_sha256="0" * 64), None),
+], ids=["post_prepare_disappearance_is_a_race_fault", "edit_range_on_missing_target_is_a_race_fault"])
+def test_post_prepare_disappearance_is_a_race_fault(ex, ws, action, params, unlink):
+    prepared = ex.prepare(_scope(ws), params, action=action)
+    if unlink is not None:
+        (ws / unlink).unlink()
     with pytest.raises(FileActionFault) as fault:
         ex.execute(prepared)
     assert (fault.value.token, fault.value.race) == ("file_not_found", True)
@@ -488,6 +464,7 @@ def test_approved_writes_run_through_execute(ex, ws):
     assert not (ws / "b.txt").exists()
 
 
+@pytest.mark.tier_b
 def test_execute_detailed_keeps_the_producer_message(ex, ws):
     detail = ex.execute_detailed(ex.prepare(_scope(ws), op.EditRangeParams(
         path="a.txt", start=1, end=1, replacement="x\n", base_sha256="0" * 64),

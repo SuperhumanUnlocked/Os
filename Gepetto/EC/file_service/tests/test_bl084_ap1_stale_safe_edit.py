@@ -217,6 +217,7 @@ def test_read_sha_round_trips_into_edit_range(workspace, ops):
     assert result["content_after"] == "ONE\ntwo\n"
 
 
+@pytest.mark.tier_b
 def test_read_payloads_are_unchanged_by_the_loader_switch(workspace, ops):
     """Regression fence: read_file/read_range moved onto load_snapshot, and the
     payload they return must stay byte-identical to the readlines() form."""
@@ -275,13 +276,23 @@ def test_malformed_base_is_stale_base_not_a_crash(workspace, ops, bad):
     assert exc.value.reason == domain.STALE_BASE.name
 
 
-def test_identity_is_checked_before_the_range(workspace, ops):
+@pytest.mark.parametrize(
+    "rel,raw,start,end,replacement",
+    [
+        ("r.txt", b"one\ntwo\n", 99, 99, "x"),
+        # Identity is checked first: a stale caller is told it is stale, not
+        # told about the file's internal state.
+        ("mixed.txt", b"alpha\r\nbeta\ngamma\n", 1, 1, "X"),
+    ],
+    ids=["identity_is_checked_before_the_range", "mixed_refusal_still_requires_a_valid_base"],
+)
+def test_identity_is_checked_before_the_range(workspace, ops, rel, raw, start, end, replacement):
     """A stale caller must not learn line_count: it would be a fact about bytes
     it has not seen."""
-    resolved = _seed(workspace, "r.txt", b"one\ntwo\n")
+    resolved = _seed(workspace, rel, raw)
 
     with pytest.raises(EditReasonError) as exc:
-        ops.edit_range(resolved, 99, 99, "x", base_sha256=_sha(b"stale"))
+        ops.edit_range(resolved, start, end, replacement, base_sha256=_sha(b"stale"))
 
     assert exc.value.reason == domain.STALE_BASE.name
     assert "line_count" not in exc.value.details
@@ -292,47 +303,46 @@ def test_identity_is_checked_before_the_range(workspace, ops):
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("start,end", [
-    (0, 1),       # start below 1
-    (2, 1),       # end < start
-    (1, 4),       # end beyond line_count
-    (4, 4),       # start beyond line_count
-    (-1, 2),
-])
-def test_out_of_bounds_range_is_refused_with_line_count(workspace, ops, start, end):
-    raw = b"one\ntwo\nthree\n"
+_THREE = b"one\ntwo\nthree\n"
+
+
+@pytest.mark.parametrize(
+    "raw,start,end,replacement,details",
+    [
+        (_THREE, 0, 1, "x", {"line_count": 3}),       # start below 1
+        (_THREE, 2, 1, "x", {"line_count": 3}),       # end < start
+        (_THREE, 1, 4, "x", {"line_count": 3}),       # end beyond line_count
+        (_THREE, 4, 4, "x", {"line_count": 3}),       # start beyond line_count
+        (_THREE, -1, 2, "x", {"line_count": 3}),
+        # line_count == 0: there is no line 1 to replace, and edit_range is
+        # replacement-only -- appending to an empty file is access_append's job.
+        (b"", 1, 1, "x", {"line_count": 0}),
+        # end == line_count + 1 is an insert, not a replace. Refused, so the two
+        # verbs cannot be confused into an accidental overwrite.
+        (b"one\ntwo\n", 3, 3, "three", None),
+    ],
+    ids=[
+        "out_of_bounds_range_is_refused_with_line_count-0-1",
+        "out_of_bounds_range_is_refused_with_line_count-2-1",
+        "out_of_bounds_range_is_refused_with_line_count-1-4",
+        "out_of_bounds_range_is_refused_with_line_count-4-4",
+        "out_of_bounds_range_is_refused_with_line_count--1-2",
+        "empty_file_has_no_valid_range",
+        "append_spelling_is_not_accepted",
+    ],
+)
+def test_out_of_bounds_range_is_refused_with_line_count(
+    workspace, ops, raw, start, end, replacement, details
+):
     resolved = _seed(workspace, "r.txt", raw)
 
     with pytest.raises(EditReasonError) as exc:
-        ops.edit_range(resolved, start, end, "x", base_sha256=_sha(raw))
+        ops.edit_range(resolved, start, end, replacement, base_sha256=_sha(raw))
 
     assert exc.value.reason == domain.INVALID_RANGE.name
-    assert exc.value.details == {"line_count": 3}
+    if details is not None:
+        assert exc.value.details == details
     assert resolved.absolute.read_bytes() == raw
-
-
-def test_empty_file_has_no_valid_range(workspace, ops):
-    """line_count == 0: there is no line 1 to replace, and edit_range is
-    replacement-only -- appending to an empty file is access_append's job."""
-    resolved = _seed(workspace, "empty.txt", b"")
-
-    with pytest.raises(EditReasonError) as exc:
-        ops.edit_range(resolved, 1, 1, "x", base_sha256=_sha(b""))
-
-    assert exc.value.reason == domain.INVALID_RANGE.name
-    assert exc.value.details == {"line_count": 0}
-
-
-def test_append_spelling_is_not_accepted(workspace, ops):
-    """end == line_count + 1 is an insert, not a replace. Refused, so the two
-    verbs cannot be confused into an accidental overwrite."""
-    raw = b"one\ntwo\n"
-    resolved = _seed(workspace, "r.txt", raw)
-
-    with pytest.raises(EditReasonError) as exc:
-        ops.edit_range(resolved, 3, 3, "three", base_sha256=_sha(raw))
-
-    assert exc.value.reason == domain.INVALID_RANGE.name
 
 
 # --------------------------------------------------------------------------
@@ -340,95 +350,46 @@ def test_append_spelling_is_not_accepted(workspace, ops):
 # --------------------------------------------------------------------------
 
 
-def test_single_line_replace(workspace, ops):
-    raw = b"one\ntwo\nthree\n"
+# (rows from "last_line_edit_keeps_a_final_newline" on: M2/M3, the
+# final-newline state is preserved)
+@pytest.mark.parametrize(
+    "raw,start,end,replacement,content_after,lines_replaced",
+    [
+        (b"one\ntwo\nthree\n", 2, 2, "TWO", "one\nTWO\nthree\n", 1),
+        (b"one\ntwo\nthree\nfour\n", 2, 3, "X", "one\nX\nfour\n", 2),
+        (b"one\ntwo\nthree\n", 2, 2, "", "one\nthree\n", None),
+        (b"one\ntwo\n", 1, 2, "", "", None),
+        (b"one\ntwo\n", 1, 1, "a\nb\nc", "a\nb\nc\ntwo\n", None),
+        (b"one\ntwo\n", 1, 1, "ONE\n", "ONE\ntwo\n", None),
+        (b"one\ntwo\n", 2, 2, "TWO", "one\nTWO\n", None),
+        (b"one\ntwo", 2, 2, "TWO", "one\nTWO", None),
+        (b"one\ntwo", 2, 2, "TWO\n", "one\nTWO", None),
+    ],
+    ids=[
+        "single_line_replace",
+        "multi_line_range_replace",
+        "empty_replacement_deletes_the_range",
+        "deleting_every_line_yields_an_empty_file_not_a_stray_newline",
+        "multiline_replacement_expands_the_range",
+        "replacement_trailing_newline_is_a_terminator_not_a_blank_line",
+        "last_line_edit_keeps_a_final_newline",
+        "last_line_edit_keeps_the_absence_of_a_final_newline",
+        "replacement_cannot_add_a_final_newline_the_file_did_not_have",
+    ],
+)
+def test_single_line_replace(
+    workspace, ops, raw, start, end, replacement, content_after, lines_replaced
+):
     resolved = _seed(workspace, "r.txt", raw)
 
-    result = ops.edit_range(resolved, 2, 2, "TWO", base_sha256=_sha(raw))
+    result = ops.edit_range(resolved, start, end, replacement, base_sha256=_sha(raw))
 
-    assert result["content_after"] == "one\nTWO\nthree\n"
-    assert result["lines_replaced"] == 1
+    assert result["content_after"] == content_after
+    if lines_replaced is not None:
+        assert result["lines_replaced"] == lines_replaced
     assert result["source_sha256"] == _sha(raw)
     # Pure: nothing on disk moved.
     assert resolved.absolute.read_bytes() == raw
-
-
-def test_multi_line_range_replace(workspace, ops):
-    raw = b"one\ntwo\nthree\nfour\n"
-    resolved = _seed(workspace, "r.txt", raw)
-
-    result = ops.edit_range(resolved, 2, 3, "X", base_sha256=_sha(raw))
-
-    assert result["content_after"] == "one\nX\nfour\n"
-    assert result["lines_replaced"] == 2
-
-
-def test_empty_replacement_deletes_the_range(workspace, ops):
-    raw = b"one\ntwo\nthree\n"
-    resolved = _seed(workspace, "r.txt", raw)
-
-    result = ops.edit_range(resolved, 2, 2, "", base_sha256=_sha(raw))
-
-    assert result["content_after"] == "one\nthree\n"
-
-
-def test_deleting_every_line_yields_an_empty_file_not_a_stray_newline(workspace, ops):
-    raw = b"one\ntwo\n"
-    resolved = _seed(workspace, "r.txt", raw)
-
-    result = ops.edit_range(resolved, 1, 2, "", base_sha256=_sha(raw))
-
-    assert result["content_after"] == ""
-
-
-def test_multiline_replacement_expands_the_range(workspace, ops):
-    raw = b"one\ntwo\n"
-    resolved = _seed(workspace, "r.txt", raw)
-
-    result = ops.edit_range(resolved, 1, 1, "a\nb\nc", base_sha256=_sha(raw))
-
-    assert result["content_after"] == "a\nb\nc\ntwo\n"
-
-
-def test_replacement_trailing_newline_is_a_terminator_not_a_blank_line(workspace, ops):
-    raw = b"one\ntwo\n"
-    resolved = _seed(workspace, "r.txt", raw)
-
-    result = ops.edit_range(resolved, 1, 1, "ONE\n", base_sha256=_sha(raw))
-
-    assert result["content_after"] == "ONE\ntwo\n"
-
-
-# --------------------------------------------------------------------------
-# M2/M3: final-newline state is preserved
-# --------------------------------------------------------------------------
-
-
-def test_last_line_edit_keeps_a_final_newline(workspace, ops):
-    raw = b"one\ntwo\n"
-    resolved = _seed(workspace, "r.txt", raw)
-
-    result = ops.edit_range(resolved, 2, 2, "TWO", base_sha256=_sha(raw))
-
-    assert result["content_after"] == "one\nTWO\n"
-
-
-def test_last_line_edit_keeps_the_absence_of_a_final_newline(workspace, ops):
-    raw = b"one\ntwo"
-    resolved = _seed(workspace, "r.txt", raw)
-
-    result = ops.edit_range(resolved, 2, 2, "TWO", base_sha256=_sha(raw))
-
-    assert result["content_after"] == "one\nTWO"
-
-
-def test_replacement_cannot_add_a_final_newline_the_file_did_not_have(workspace, ops):
-    raw = b"one\ntwo"
-    resolved = _seed(workspace, "r.txt", raw)
-
-    result = ops.edit_range(resolved, 2, 2, "TWO\n", base_sha256=_sha(raw))
-
-    assert result["content_after"] == "one\nTWO"
 
 
 def test_edit_file_keeps_the_absence_of_a_final_newline(workspace, ops):
@@ -458,51 +419,46 @@ def _apply(ops, workspace, rel: str, content_after: str) -> bytes:
     return (workspace / rel).read_bytes()
 
 
-def test_crlf_file_stays_crlf_through_edit_file_and_the_write(workspace, ops):
+@pytest.mark.parametrize(
+    "rel,raw,expected",
+    [
+        ("crlf.txt", b"alpha\r\nbeta\r\ngamma\r\n", b"alpha\r\nBETA\r\ngamma\r\n"),
+        ("lf.txt", b"alpha\nbeta\ngamma\n", b"alpha\nBETA\ngamma\n"),
+    ],
+    ids=[
+        "crlf_file_stays_crlf_through_edit_file_and_the_write",
+        "lf_file_stays_lf_through_edit_file_and_the_write",
+    ],
+)
+def test_crlf_file_stays_crlf_through_edit_file_and_the_write(workspace, ops, rel, raw, expected):
     """The defect this AP closes: Path.write_text translates, so on Windows an
     edit used to rewrite every terminator in the file."""
-    resolved = _seed(workspace, "crlf.txt", b"alpha\r\nbeta\r\ngamma\r\n")
+    resolved = _seed(workspace, rel, raw)
 
     result = ops.edit_file(resolved, [EditOperation("beta", "BETA")])
-    assert result["content_after"] == "alpha\r\nBETA\r\ngamma\r\n"
+    assert result["content_after"] == expected.decode("utf-8")
 
-    assert _apply(ops, workspace, "crlf.txt", result["content_after"]) == (
-        b"alpha\r\nBETA\r\ngamma\r\n"
-    )
+    assert _apply(ops, workspace, rel, result["content_after"]) == expected
 
 
-def test_lf_file_stays_lf_through_edit_file_and_the_write(workspace, ops):
-    resolved = _seed(workspace, "lf.txt", b"alpha\nbeta\ngamma\n")
-
-    result = ops.edit_file(resolved, [EditOperation("beta", "BETA")])
-    assert result["content_after"] == "alpha\nBETA\ngamma\n"
-
-    assert _apply(ops, workspace, "lf.txt", result["content_after"]) == (
-        b"alpha\nBETA\ngamma\n"
-    )
-
-
-def test_crlf_file_stays_crlf_through_edit_range_and_the_write(workspace, ops):
-    raw = b"alpha\r\nbeta\r\ngamma\r\n"
-    resolved = _seed(workspace, "crlf.txt", raw)
+@pytest.mark.parametrize(
+    "rel,raw,expected",
+    [
+        ("crlf.txt", b"alpha\r\nbeta\r\ngamma\r\n", b"alpha\r\nBETA\r\ngamma\r\n"),
+        ("lf.txt", b"alpha\nbeta\ngamma\n", b"alpha\nBETA\ngamma\n"),
+    ],
+    ids=[
+        "crlf_file_stays_crlf_through_edit_range_and_the_write",
+        "lf_file_stays_lf_through_edit_range_and_the_write",
+    ],
+)
+def test_crlf_file_stays_crlf_through_edit_range_and_the_write(workspace, ops, rel, raw, expected):
+    resolved = _seed(workspace, rel, raw)
 
     result = ops.edit_range(resolved, 2, 2, "BETA", base_sha256=_sha(raw))
-    assert result["content_after"] == "alpha\r\nBETA\r\ngamma\r\n"
+    assert result["content_after"] == expected.decode("utf-8")
 
-    assert _apply(ops, workspace, "crlf.txt", result["content_after"]) == (
-        b"alpha\r\nBETA\r\ngamma\r\n"
-    )
-
-
-def test_lf_file_stays_lf_through_edit_range_and_the_write(workspace, ops):
-    raw = b"alpha\nbeta\ngamma\n"
-    resolved = _seed(workspace, "lf.txt", raw)
-
-    result = ops.edit_range(resolved, 2, 2, "BETA", base_sha256=_sha(raw))
-
-    assert _apply(ops, workspace, "lf.txt", result["content_after"]) == (
-        b"alpha\nBETA\ngamma\n"
-    )
+    assert _apply(ops, workspace, rel, result["content_after"]) == expected
 
 
 def test_multiline_replacement_uses_the_targets_convention(workspace, ops):
@@ -518,6 +474,7 @@ def test_multiline_replacement_uses_the_targets_convention(workspace, ops):
     )
 
 
+@pytest.mark.tier_b
 def test_edit_result_diff_is_on_the_logical_lf_view(workspace, ops):
     """content_after is for disk; the diff is for a reader, and must be in the
     same LF view the caller's old_text matched against."""
@@ -534,25 +491,25 @@ def test_edit_result_diff_is_on_the_logical_lf_view(workspace, ops):
 # --------------------------------------------------------------------------
 
 
-def test_lf_old_text_matches_across_crlf_lines(workspace, ops):
+@pytest.mark.parametrize(
+    "raw,old_text,new_text,content_after",
+    [
+        (b"alpha\r\nbeta\r\ngamma\r\n", "alpha\nbeta", "alpha\nBETA", "alpha\r\nBETA\r\ngamma\r\n"),
+        (b"one\r\ntwo\r\n", "two\n", "TWO\n", "one\r\nTWO\r\n"),
+    ],
+    ids=["lf_old_text_matches_across_crlf_lines", "single_line_lf_old_text_matches_a_crlf_file"],
+)
+def test_lf_old_text_matches_across_crlf_lines(workspace, ops, raw, old_text, new_text, content_after):
     """The pre-existing caller contract (FACT F5): callers match on the logical
     LF view. A multi-line old_text spelled with \\n must still find a CRLF file."""
-    resolved = _seed(workspace, "crlf.txt", b"alpha\r\nbeta\r\ngamma\r\n")
+    resolved = _seed(workspace, "crlf.txt", raw)
 
     result = ops.edit_file(
-        resolved, [EditOperation("alpha\nbeta", "alpha\nBETA")]
+        resolved, [EditOperation(old_text, new_text)]
     )
 
     assert result["edits_applied"] == 1
-    assert result["content_after"] == "alpha\r\nBETA\r\ngamma\r\n"
-
-
-def test_single_line_lf_old_text_matches_a_crlf_file(workspace, ops):
-    resolved = _seed(workspace, "crlf.txt", b"one\r\ntwo\r\n")
-
-    result = ops.edit_file(resolved, [EditOperation("two\n", "TWO\n")])
-
-    assert result["content_after"] == "one\r\nTWO\r\n"
+    assert result["content_after"] == content_after
 
 
 # --------------------------------------------------------------------------
@@ -587,23 +544,12 @@ def test_edit_range_refuses_a_mixed_newline_target(workspace, ops):
     assert resolved.absolute.read_bytes() == raw
 
 
-def test_mixed_refusal_still_requires_a_valid_base(workspace, ops):
-    """Identity is checked first: a stale caller is told it is stale, not told
-    about the file's internal state."""
-    raw = b"alpha\r\nbeta\ngamma\n"
-    resolved = _seed(workspace, "mixed.txt", raw)
-
-    with pytest.raises(EditReasonError) as exc:
-        ops.edit_range(resolved, 1, 1, "X", base_sha256=_sha(b"stale"))
-
-    assert exc.value.reason == domain.STALE_BASE.name
-
-
 # --------------------------------------------------------------------------
 # Typed-refusal plumbing
 # --------------------------------------------------------------------------
 
 
+@pytest.mark.tier_b
 def test_edit_reason_error_is_a_value_error(workspace, ops):
     """It must degrade into the callers' existing typed ValueError family, so a
     consumer that has not been taught the new tokens still classifies it."""
@@ -653,63 +599,55 @@ def test_edit_range_on_a_missing_target_raises_file_not_found(workspace, ops):
 
 
 @pytest.mark.parametrize(
-    "target,caller,expected",
+    "target,caller,expected,newline",
     [
-        (b"a\n", "b\n", b"a\nb\n"),
-        (b"a\n", "b\r\n", b"a\nb\n"),
-        (b"a\n", "b\r\nc\n", b"a\nb\nc\n"),
-        (b"a\r\n", "b\n", b"a\r\nb\r\n"),
-        (b"a\r\n", "b\r\n", b"a\r\nb\r\n"),
-        (b"a\r\n", "b\nc\r\n", b"a\r\nb\r\nc\r\n"),
-        (b"a\r\n", "x\r\r\n", b"a\r\nx\r\n\r\n"),
-        (b"a\n", "b", b"a\nb"),
-        (b"a\r\n", "b", b"a\r\nb"),
-        (b"\n", "a\r\n", b"\na\n"),
-        (b"\r\n", "a\n", b"\r\na\r\n"),
-        (b"", "b\r\n", b"b\r\n"),
-        (b"hello", "b\r\n", b"hellob\r\n"),
-        (b"hello", "b\n", b"hellob\n"),
+        (b"a\n", "b\n", b"a\nb\n", None),
+        (b"a\n", "b\r\n", b"a\nb\n", None),
+        (b"a\n", "b\r\nc\n", b"a\nb\nc\n", None),
+        (b"a\r\n", "b\n", b"a\r\nb\r\n", None),
+        (b"a\r\n", "b\r\n", b"a\r\nb\r\n", None),
+        (b"a\r\n", "b\nc\r\n", b"a\r\nb\r\nc\r\n", None),
+        (b"a\r\n", "x\r\r\n", b"a\r\nx\r\n\r\n", None),
+        (b"a\n", "b", b"a\nb", None),
+        (b"a\r\n", "b", b"a\r\nb", None),
+        (b"\n", "a\r\n", b"\na\n", None),
+        (b"\r\n", "a\n", b"\r\na\r\n", None),
+        (b"", "b\r\n", b"b\r\n", None),
+        (b"hello", "b\r\n", b"hellob\r\n", None),
+        (b"hello", "b\n", b"hellob\n", None),
+        pytest.param(
+            b"first\n", "second\r\n", b"first\nsecond\n", "LF",
+            id="lf_append_of_crlf_caller_stays_a_single_convention",
+        ),
     ],
 )
-def test_append_adopts_the_target_convention(workspace, ops, target, caller, expected):
+def test_append_adopts_the_target_convention(workspace, ops, target, caller, expected, newline):
     resolved = _seed(workspace, "t.txt", target)
     result = ops.append_file(resolved, caller)
     assert (workspace / "t.txt").read_bytes() == expected
     assert result["bytes_written"] == len(caller.encode("utf-8"))
     assert b"\r\r\n" not in (workspace / "t.txt").read_bytes()
+    if newline is not None:
+        assert load_snapshot(resolved.absolute).newline == newline
 
 
-def test_lf_append_of_crlf_caller_stays_a_single_convention(workspace, ops):
-    resolved = _seed(workspace, "a.txt", b"first\n")
-    ops.append_file(resolved, "second\r\n")
-    raw = (workspace / "a.txt").read_bytes()
-    assert raw == b"first\nsecond\n"
-    assert load_snapshot(resolved.absolute).newline == "LF"
-
-
-def test_mixed_append_target_is_refused_before_mutation(workspace, ops):
-    raw = b"alpha\r\nbeta\ngamma\n"
+@pytest.mark.parametrize(
+    "raw,caller",
+    [
+        (b"alpha\r\nbeta\ngamma\n", "tail\n"),
+        (b"a\rb\r", "c\n"),
+        (b"a\r\nb\n", ""),
+    ],
+    ids=[
+        "mixed_append_target_is_refused_before_mutation",
+        "bare_cr_append_target_is_mixed_and_refused",
+        "empty_append_on_mixed_target_still_refuses",
+    ],
+)
+def test_mixed_append_target_is_refused_before_mutation(workspace, ops, raw, caller):
     resolved = _seed(workspace, "m.txt", raw)
     with pytest.raises(EditReasonError) as exc:
-        ops.append_file(resolved, "tail\n")
-    assert exc.value.reason == domain.MIXED_NEWLINES.name
-    assert (workspace / "m.txt").read_bytes() == raw
-
-
-def test_bare_cr_append_target_is_mixed_and_refused(workspace, ops):
-    raw = b"a\rb\r"
-    resolved = _seed(workspace, "mac.txt", raw)
-    with pytest.raises(EditReasonError) as exc:
-        ops.append_file(resolved, "c\n")
-    assert exc.value.reason == domain.MIXED_NEWLINES.name
-    assert (workspace / "mac.txt").read_bytes() == raw
-
-
-def test_empty_append_on_mixed_target_still_refuses(workspace, ops):
-    raw = b"a\r\nb\n"
-    resolved = _seed(workspace, "m.txt", raw)
-    with pytest.raises(EditReasonError) as exc:
-        ops.append_file(resolved, "")
+        ops.append_file(resolved, caller)
     assert exc.value.reason == domain.MIXED_NEWLINES.name
     assert (workspace / "m.txt").read_bytes() == raw
 
@@ -722,6 +660,7 @@ def test_non_utf8_append_target_keeps_the_caller_bytes(workspace, ops):
     assert result["bytes_written"] == len("z\r\n".encode("utf-8"))
 
 
+@pytest.mark.tier_b
 def test_executor_reports_caller_bytes_after_crlf_append(workspace, ops):
     _seed(workspace, "t.txt", b"a\r\n")
     caller = "b\n"

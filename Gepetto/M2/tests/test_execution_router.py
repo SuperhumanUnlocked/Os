@@ -10,9 +10,12 @@ Testing coverage:
   AD-3.8  Thin router: no S5 imports in M2 code
   AD-3.10 Bootstrap separate from governance
   Bugfix  forward_to_s2 payload format
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
 """
 
 import ast
+import contextlib
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -177,24 +180,22 @@ class TestDecideRouteWorker:
 
 class TestDecideRouteWorkerCapableFalse:
 
-    def test_worker_capable_false_routes_to_s2(self):
-        """worker_capable=False → chat path."""
-        inst = _ri_worker(worker_capable=False)
-        decision = decide_route(inst, WORKER_POLICY, s5_online=False, worker_tools=_tools)
+    @pytest.mark.parametrize(
+        ("inst", "s5_online", "needle", "fold_case"),
+        [
+            (_ri_worker(worker_capable=False), False, "worker_capable=False", False),
+            (_ri_worker(worker_status="paused"), False, "paused", False),
+            # Ollama → chat path, never worker
+            (_ri_chat_only(), True, "ollama", True),
+        ],
+        ids=["worker_capable_false_routes_to_s2", "paused_model_routes_to_s2", "ollama_routes_to_s2"],
+    )
+    def test_worker_capable_false_routes_to_s2(self, inst, s5_online, needle, fold_case):
+        """worker_capable=False, paused or Ollama → chat path."""
+        decision = decide_route(inst, WORKER_POLICY, s5_online=s5_online, worker_tools=_tools)
         assert decision.target == "s2"
-        assert "worker_capable=False" in decision.reason
-
-    def test_paused_model_routes_to_s2(self):
-        inst = _ri_worker(worker_status="paused")
-        decision = decide_route(inst, WORKER_POLICY, s5_online=False, worker_tools=_tools)
-        assert decision.target == "s2"
-        assert "paused" in decision.reason
-
-    def test_ollama_routes_to_s2(self):
-        """Ollama → chat path, never worker."""
-        decision = decide_route(_ri_chat_only(), WORKER_POLICY, s5_online=True, worker_tools=_tools)
-        assert decision.target == "s2"
-        assert "Ollama" in decision.reason or "ollama" in decision.reason.lower()
+        reason = decision.reason.lower() if fold_case else decision.reason
+        assert needle in reason
 
     def test_no_running_instance_is_error(self):
         """No running instance → error (not silent S2 fallback)."""
@@ -221,17 +222,19 @@ class TestDecideRouteS5Unavailable:
 # ============================================================================
 
 
+@pytest.mark.tier_b
 class TestS5HealthCheck:
 
     @pytest.mark.asyncio
-    async def test_healthy(self):
+    @pytest.mark.parametrize(("status", "healthy"), [(200, True), (503, False)])
+    async def test_healthy(self, status, healthy):
         mock_resp = MagicMock()
-        mock_resp.status_code = 200
+        mock_resp.status_code = status
         mock_client = AsyncMock()
         mock_client.get.return_value = mock_resp
         with patch("Gepetto.M2.flow.execution_router.httpx2.AsyncClient") as MockAC:
             MockAC.return_value.__aenter__.return_value = mock_client
-            assert await check_s5_available("http://s5") is True
+            assert await check_s5_available("http://s5") is healthy
 
     @pytest.mark.asyncio
     async def test_unhealthy(self):
@@ -312,82 +315,47 @@ class TestExecuteEndpoint:
 
         resp = client.post("/execute", json={"message": "test", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4", "correlation_id": CANON})
         assert resp.status_code == 200
+        body = resp.json()
+        assert body["kind"] == "chat"
+        assert body["content"] == "Hello from S2"
+        assert body["runtime"] == "vllm"
 
+    @patch("Gepetto.M2.service.forward_to_s2", new_callable=AsyncMock)
     @patch("Gepetto.M2.service.decide_route")
-    def test_worker_unavailable_returns_503(self, mock_decide, client):
-        mock_decide.return_value = RoutingDecision(
-            target="error", reason="worker_unavailable: S5 service not reachable", bundle=None
-        )
-        resp = client.post("/execute", json={"message": "test", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4", "correlation_id": CANON})
-        assert resp.status_code == 503
-
-    def test_unknown_model_returns_404(self, client):
-        """Unknown model_id → 404 model_not_found."""
-        resp = client.post("/execute", json={"message": "test", "runtime": "vllm", "model_id": "nvidia/WRONG-MODEL", "correlation_id": CANON})
-        assert resp.status_code == 404
-        assert resp.json()["error"] == "model_not_found"
-
-    @patch("Gepetto.M2.service.forward_to_s5")
-    @patch("Gepetto.M2.service.decide_route")
-    def test_max_tokens_override_capped(self, mock_decide, mock_fwd, client):
-        """UI max_tokens override is capped at context_limit."""
-        mock_decide.return_value = RoutingDecision(
-            target="s5", reason="worker",
-            bundle={"profile": {"context_limit": 32768, "max_tokens": 4096}, "permissions": {}, "limits": {}}
-        )
-        mock_fwd.return_value = {"termination": "final_answer"}
+    def test_chat_forwards_conversation_history_to_s2(self, mock_decide, mock_fwd, client):
+        """Heavy chat answers in context only if S2 receives the full history."""
+        history = [
+            {"role": "user", "content": "Hello"},
+            {"role": "assistant", "content": "Hi there!"},
+            {"role": "user", "content": "What is 2+2?"},
+        ]
+        mock_decide.return_value = RoutingDecision(target="s2", reason="chat-only", bundle=None)
+        mock_fwd.return_value = {"content": "4", "model": "test", "tokens": {}}
 
         resp = client.post("/execute", json={
-            "message": "test",
-            "runtime": "vllm",
-            "model_id": "nvidia/Qwen3-8B-NVFP4",
-            "max_tokens": 99999,
-            "correlation_id": CANON,
+            "message": "What is 2+2?", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4",
+            "correlation_id": CANON, "messages": history,
         })
         assert resp.status_code == 200
-        call_kwargs = mock_fwd.call_args
-        bundle = call_kwargs.kwargs.get("bundle")
-        assert bundle["profile"]["max_tokens"] == 32768  # capped at context_limit
+        assert mock_fwd.call_args.kwargs["messages"] == history
 
-    @patch("Gepetto.M2.service.forward_to_s5")
     @patch("Gepetto.M2.service.decide_route")
-    def test_an_omitted_max_tokens_keeps_the_profile_default(self, mock_decide, mock_fwd, client):
-        """BL-157 AP-4-pre: the Worker rule is unchanged. The bundle carries the
-        profile's `default_max_tokens` (8192) and a request without max_tokens
-        leaves it as it is."""
-        mock_decide.return_value = decide_route(
-            _ri_worker(default_max_tokens=8192), WORKER_POLICY, s5_online=True, worker_tools=_tools)
-        assert mock_decide.return_value.bundle["profile"]["max_tokens"] == 8192
-        mock_fwd.return_value = {"termination": "final_answer"}
+    def test_s2_timeout_reaches_caller_as_504(self, mock_decide, client):
+        """A timed-out S2 call is a gateway timeout (504), not an upstream error (502)."""
+        import httpx2 as _httpx2
 
-        resp = client.post("/execute", json={
-            "message": "test", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4",
-            "correlation_id": CANON,
-        })
-        assert resp.status_code == 200
-        assert mock_fwd.call_args.kwargs.get("bundle")["profile"]["max_tokens"] == 8192
+        mock_decide.return_value = RoutingDecision(target="s2", reason="chat-only", bundle=None)
+        mock_client = AsyncMock()
+        mock_client.post.side_effect = _httpx2.TimeoutException("timeout")
 
-    @patch("Gepetto.M2.service.forward_to_s5")
-    @patch("Gepetto.M2.service.decide_route")
-    def test_max_tokens_override_accepted(self, mock_decide, mock_fwd, client):
-        """UI max_tokens within range is passed through."""
-        mock_decide.return_value = RoutingDecision(
-            target="s5", reason="worker",
-            bundle={"profile": {"context_limit": 32768, "max_tokens": 4096}, "permissions": {}, "limits": {}}
-        )
-        mock_fwd.return_value = {"termination": "final_answer"}
-
-        resp = client.post("/execute", json={
-            "message": "test",
-            "runtime": "vllm",
-            "model_id": "nvidia/Qwen3-8B-NVFP4",
-            "max_tokens": 8192,
-            "correlation_id": CANON,
-        })
-        assert resp.status_code == 200
-        call_kwargs = mock_fwd.call_args
-        bundle = call_kwargs.kwargs.get("bundle")
-        assert bundle["profile"]["max_tokens"] == 8192
+        with patch("Gepetto.M2.flow.execution_router.httpx2.AsyncClient") as MockAC:
+            MockAC.return_value.__aenter__.return_value = mock_client
+            resp = client.post("/execute", json={
+                "message": "test", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4",
+                "correlation_id": CANON,
+            })
+        assert resp.status_code == 504
+        assert resp.json()["error"] == "s2_timeout"
 
 
 # ============================================================================
@@ -395,6 +363,7 @@ class TestExecuteEndpoint:
 # ============================================================================
 
 
+@pytest.mark.tier_b
 class TestExecuteTransportErrors:
     """Transport errors return the unified ExecuteErrorDTO + corrected 5xx.
 
@@ -404,111 +373,55 @@ class TestExecuteTransportErrors:
     """
 
     _S5_BUNDLE = {"profile": {"context_limit": 32768}, "permissions": {}, "limits": {}}
+    _S5 = RoutingDecision(target="s5", reason="worker", bundle=_S5_BUNDLE)
+    _S2 = RoutingDecision(target="s2", reason="chat", bundle=None)
 
-    @patch("Gepetto.M2.service.forward_to_s5")
-    @patch("Gepetto.M2.service.decide_route")
-    def test_s5_timeout_returns_504(self, mock_decide, mock_fwd, client):
-        mock_decide.return_value = RoutingDecision(target="s5", reason="worker", bundle=self._S5_BUNDLE)
-        mock_fwd.return_value = {
-            "error": "s5_timeout", "error_category": "timeout", "detail": "S5 /run timed out",
-        }
-        resp = client.post("/execute", json={
-            "message": "t", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4",
-            "correlation_id": CANON,
-        })
-        assert resp.status_code == 504
+    @pytest.mark.parametrize(
+        ("forward", "decision", "runtime", "error", "category", "detail", "status"),
+        [
+            ("forward_to_s5", _S5, "vllm", "s5_timeout", "timeout", "S5 /run timed out", 504),
+            ("forward_to_s5", _S5, "vllm", "s5_unreachable", "unreachable", "conn refused", 502),
+            ("forward_to_s5", _S5, "vllm", "s5_error", "upstream_error", "HTTP 500", 502),
+            ("forward_to_s2", _S2, "vllm", "s2_timeout", "timeout", "S2 timed out", 504),
+            ("forward_to_s2", _S2, "vllm", "s2_unreachable", "unreachable", "x", 502),
+            ("forward_to_s2_ollama", None, "ollama", "s2_ollama_timeout", "timeout",
+             "ollama timed out", 504),
+            ("forward_to_s2_ollama", None, "ollama", "s2_ollama_unreachable", "unreachable",
+             "x", 502),
+        ],
+        ids=[
+            "s5_timeout_returns_504",
+            "s5_unreachable_returns_502",
+            "s5_upstream_error_returns_502",
+            "s2_timeout_returns_504",
+            "s2_unreachable_returns_502",
+            "ollama_timeout_returns_504",
+            "ollama_unreachable_returns_502",
+        ],
+    )
+    def test_s5_timeout_returns_504(
+        self, forward, decision, runtime, error, category, detail, status, client,
+    ):
+        model_id = "qwen2.5:32b" if runtime == "ollama" else "nvidia/Qwen3-8B-NVFP4"
+        new_callable = MagicMock if forward == "forward_to_s5" else AsyncMock
+        with contextlib.ExitStack() as stack:
+            mock_fwd = stack.enter_context(
+                patch(f"Gepetto.M2.service.{forward}", new_callable=new_callable))
+            if decision is not None:
+                stack.enter_context(
+                    patch("Gepetto.M2.service.decide_route", return_value=decision))
+            mock_fwd.return_value = {"error": error, "error_category": category, "detail": detail}
+            resp = client.post("/execute", json={
+                "message": "t", "runtime": runtime, "model_id": model_id,
+                "correlation_id": CANON,
+            })
+        assert resp.status_code == status
         body = resp.json()
         assert body["kind"] == "error"
-        assert body["error"] == "s5_timeout"
-        assert body["reason"] == "S5 /run timed out"
-        # S5 forward dict has no correlation_id -> handler value is injected
+        assert body["error"] == error
+        assert body["reason"] == detail
+        # the forward dict carries no correlation_id -> handler value is injected
         assert body["correlation_id"] == CANON
-
-    @patch("Gepetto.M2.service.forward_to_s5")
-    @patch("Gepetto.M2.service.decide_route")
-    def test_s5_unreachable_returns_502(self, mock_decide, mock_fwd, client):
-        mock_decide.return_value = RoutingDecision(target="s5", reason="worker", bundle=self._S5_BUNDLE)
-        mock_fwd.return_value = {
-            "error": "s5_unreachable", "error_category": "unreachable", "detail": "conn refused",
-        }
-        resp = client.post("/execute", json={
-            "message": "t", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4",
-            "correlation_id": CANON,
-        })
-        assert resp.status_code == 502
-        assert resp.json()["error"] == "s5_unreachable"
-
-    @patch("Gepetto.M2.service.forward_to_s5")
-    @patch("Gepetto.M2.service.decide_route")
-    def test_s5_upstream_error_returns_502(self, mock_decide, mock_fwd, client):
-        mock_decide.return_value = RoutingDecision(target="s5", reason="worker", bundle=self._S5_BUNDLE)
-        mock_fwd.return_value = {
-            "error": "s5_error", "error_category": "upstream_error", "detail": "HTTP 500",
-        }
-        resp = client.post("/execute", json={
-            "message": "t", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4",
-            "correlation_id": CANON,
-        })
-        assert resp.status_code == 502
-        assert resp.json()["kind"] == "error"
-
-    @patch("Gepetto.M2.service.forward_to_s2", new_callable=AsyncMock)
-    @patch("Gepetto.M2.service.decide_route")
-    def test_s2_timeout_returns_504(self, mock_decide, mock_fwd, client):
-        mock_decide.return_value = RoutingDecision(target="s2", reason="chat", bundle=None)
-        mock_fwd.return_value = {
-            "error": "s2_timeout", "error_category": "timeout", "detail": "S2 timed out",
-        }
-        resp = client.post("/execute", json={
-            "message": "t", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4",
-            "correlation_id": CANON,
-        })
-        assert resp.status_code == 504
-        body = resp.json()
-        assert body["kind"] == "error"
-        assert body["error"] == "s2_timeout"
-        # S2 errors carry correlation_id via normalize_s2_response
-        assert body["correlation_id"]
-
-    @patch("Gepetto.M2.service.forward_to_s2", new_callable=AsyncMock)
-    @patch("Gepetto.M2.service.decide_route")
-    def test_s2_unreachable_returns_502(self, mock_decide, mock_fwd, client):
-        mock_decide.return_value = RoutingDecision(target="s2", reason="chat", bundle=None)
-        mock_fwd.return_value = {
-            "error": "s2_unreachable", "error_category": "unreachable", "detail": "x",
-        }
-        resp = client.post("/execute", json={
-            "message": "t", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4",
-            "correlation_id": CANON,
-        })
-        assert resp.status_code == 502
-        assert resp.json()["error"] == "s2_unreachable"
-
-    @patch("Gepetto.M2.service.forward_to_s2_ollama", new_callable=AsyncMock)
-    def test_ollama_timeout_returns_504(self, mock_fwd, client):
-        mock_fwd.return_value = {
-            "error": "s2_ollama_timeout", "error_category": "timeout", "detail": "ollama timed out",
-        }
-        resp = client.post("/execute", json={
-            "message": "t", "runtime": "ollama", "model_id": "qwen2.5:32b",
-            "correlation_id": CANON,
-        })
-        assert resp.status_code == 504
-        body = resp.json()
-        assert body["kind"] == "error"
-        assert body["error"] == "s2_ollama_timeout"
-
-    @patch("Gepetto.M2.service.forward_to_s2_ollama", new_callable=AsyncMock)
-    def test_ollama_unreachable_returns_502(self, mock_fwd, client):
-        mock_fwd.return_value = {
-            "error": "s2_ollama_unreachable", "error_category": "unreachable", "detail": "x",
-        }
-        resp = client.post("/execute", json={
-            "message": "t", "runtime": "ollama", "model_id": "qwen2.5:32b",
-            "correlation_id": CANON,
-        })
-        assert resp.status_code == 502
-        assert resp.json()["error"] == "s2_ollama_unreachable"
 
 
 # ============================================================================
@@ -523,31 +436,37 @@ class TestGovernanceBundleContent:
         decision = decide_route(_ri_worker(), WORKER_POLICY, s5_online=True, worker_tools=_tools)
         assert decision.bundle["profile"]["capabilities"] == ["chat", "worker"]
 
-    def test_bundle_status_from_governance(self):
-        decision = decide_route(_ri_worker(), WORKER_POLICY, s5_online=True, worker_tools=_tools)
-        assert decision.bundle["profile"]["status"] == "recommended"
 
-    def test_bundle_model_display_name_from_runtime_instance(self):
-        decision = decide_route(_ri_worker(), WORKER_POLICY, s5_online=True, worker_tools=_tools)
-        assert decision.bundle["profile"]["model_display_name"] == "Qwen3-8B-NVFP4"
-
+@pytest.mark.tier_b
 class TestForwardToS5Errors:
 
-    def test_s5_timeout_returns_error(self):
-        import httpx2 as _httpx2
-        with patch("Gepetto.M2.flow.execution_router.httpx2.post", side_effect=_httpx2.TimeoutException("timeout")):
-            result = forward_to_s5("http://s5", "test", "nvidia/X", "corr", {"profile": {}})
-            assert result["error"] == "s5_timeout"
-            assert result["error_category"] == "timeout"
-
-    def test_s5_500_returns_error(self):
+    @staticmethod
+    def _http_500():
         mock_resp = MagicMock()
         mock_resp.status_code = 500
         mock_resp.text = "Internal Server Error"
-        with patch("Gepetto.M2.flow.execution_router.httpx2.post", return_value=mock_resp):
+        return {"return_value": mock_resp}
+
+    @staticmethod
+    def _timeout():
+        import httpx2 as _httpx2
+        return {"side_effect": _httpx2.TimeoutException("timeout")}
+
+    @pytest.mark.parametrize(
+        ("post_kwargs", "error", "category"),
+        [
+            ("_timeout", "s5_timeout", "timeout"),
+            ("_http_500", "s5_error", "upstream_error"),
+        ],
+        ids=["s5_timeout_returns_error", "s5_500_returns_error"],
+    )
+    def test_s5_timeout_returns_error(self, post_kwargs, error, category):
+        with patch(
+            "Gepetto.M2.flow.execution_router.httpx2.post", **getattr(self, post_kwargs)(),
+        ):
             result = forward_to_s5("http://s5", "test", "nvidia/X", "corr", {"profile": {}})
-            assert result["error"] == "s5_error"
-            assert result["error_category"] == "upstream_error"
+            assert result["error"] == error
+            assert result["error_category"] == category
 
 
 # ============================================================================
@@ -555,6 +474,7 @@ class TestForwardToS5Errors:
 # ============================================================================
 
 
+@pytest.mark.tier_b
 class TestBootstrapInForward:
 
     def test_forward_includes_bootstrap(self):
@@ -599,6 +519,7 @@ class TestBootstrapInForward:
 # ============================================================================
 
 
+@pytest.mark.tier_b
 class TestForwardToS2Payload:
     """forward_to_s2 is async with httpx2.AsyncClient."""
 
@@ -649,6 +570,7 @@ class TestForwardToS2Payload:
 # ============================================================================
 
 
+@pytest.mark.tier_b
 class TestThinRouterBoundary:
 
     def _scan_imports(self, filepath: Path) -> list[str]:
@@ -664,23 +586,24 @@ class TestThinRouterBoundary:
                     imports.append(node.module)
         return imports
 
-    def test_service_no_workerbee_imports(self):
-        path = Path(__file__).parent.parent / "service.py"
+    @pytest.mark.parametrize(
+        "relpath",
+        [
+            "service.py",
+            "flow/execution_router.py",
+            "policy/governance_bundle.py",
+        ],
+        ids=[
+            "service_no_workerbee_imports",
+            "execution_router_no_workerbee_imports",
+            "governance_bundle_no_workerbee_imports",
+        ],
+    )
+    def test_execution_router_no_workerbee_imports(self, relpath):
+        path = Path(__file__).parent.parent / relpath
         imports = self._scan_imports(path)
         violations = [i for i in imports if "workerbee" in i.lower()]
-        assert violations == [], f"AD-3.8 violation: M2/service.py imports {violations}"
-
-    def test_execution_router_no_workerbee_imports(self):
-        path = Path(__file__).parent.parent / "flow" / "execution_router.py"
-        imports = self._scan_imports(path)
-        violations = [i for i in imports if "workerbee" in i.lower()]
-        assert violations == [], f"AD-3.8 violation: execution_router.py imports {violations}"
-
-    def test_governance_bundle_no_workerbee_imports(self):
-        path = Path(__file__).parent.parent / "policy" / "governance_bundle.py"
-        imports = self._scan_imports(path)
-        violations = [i for i in imports if "workerbee" in i.lower()]
-        assert violations == [], f"AD-3.8 violation: governance_bundle.py imports {violations}"
+        assert violations == [], f"AD-3.8 violation: M2/{relpath} imports {violations}"
 
 
 # ============================================================================

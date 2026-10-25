@@ -224,10 +224,15 @@ def test_spec_loader_rejects_retired_environment_transport():
         _validate_spec(spec, PROFILE_IDS[0])
 
 
-@pytest.mark.parametrize("profile_id", PROFILE_IDS)
+RETIRED_KEYS = ("max_context", "kv_cache_dtype", "batch_size", "dtype", "quantization", "parser")
+
+
+# The refusal is per key and profile-independent: every retired key on one
+# profile, and one retired key on every other profile.
 @pytest.mark.parametrize(
-    "retired_key",
-    ["max_context", "kv_cache_dtype", "batch_size", "dtype", "quantization", "parser"],
+    "profile_id, retired_key",
+    [(PROFILE_IDS[0], key) for key in RETIRED_KEYS]
+    + [(profile_id, RETIRED_KEYS[0]) for profile_id in PROFILE_IDS[1:]],
 )
 def test_every_non_budget_override_is_rejected(profile_id, retired_key):
     result = resolve(

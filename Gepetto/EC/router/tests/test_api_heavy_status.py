@@ -1,3 +1,5 @@
+"""Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only)."""
+
 from __future__ import annotations
 
 import pytest
@@ -7,6 +9,8 @@ from pydantic import ValidationError
 
 from Gepetto.EC.router.api import heavy as heavy_module
 from Gepetto.EC.router.dtos.ui import RuntimeStatusUiDTO
+
+pytestmark = pytest.mark.tier_b
 
 
 class _FakeRuntimeManager:

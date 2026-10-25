@@ -8,6 +8,9 @@ the model a JSON fragment that terminated mid-token yet read like a finished
 listing. The model concluded the missing entries did not exist -- the correct
 reading of that payload, which is why it was classified a taught falsehood
 rather than a model error.
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the
+gates declare it (then they run at integration only).
 """
 
 from __future__ import annotations
@@ -27,6 +30,8 @@ from Gepetto.EC.workerbee.tool_result_projection import (
     render_incomplete_notice,
     success_envelope_from_200,
 )
+
+pytestmark = pytest.mark.tier_b
 
 BUDGET = 12000
 
@@ -321,13 +326,15 @@ class TestFitPayloadToBudget:
         assert len(parsed["small"]) >= 1
         assert len(parsed["huge"]) < 400
 
-    def test_unparseable_body_is_returned_unchanged(self) -> None:
+    @pytest.mark.parametrize(
+        ("body", "budget"),
+        [("not json at all", 4), ("[1, 2, 3]", 2)],
+        ids=["unparseable_body_is_returned_unchanged", "non_dict_json_is_returned_unchanged"],
+    )
+    def test_unparseable_body_is_returned_unchanged(self, body: str, budget: int) -> None:
         # No structure to shrink -- and cutting the string is the thing this
         # function exists to prevent, so it must not "fall back" to that.
-        assert fit_payload_to_budget("not json at all", 4) == "not json at all"
-
-    def test_non_dict_json_is_returned_unchanged(self) -> None:
-        assert fit_payload_to_budget("[1, 2, 3]", 2) == "[1, 2, 3]"
+        assert fit_payload_to_budget(body, budget) == body
 
     def test_scalar_only_body_over_budget_stays_valid(self) -> None:
         """Nothing to drop: a valid envelope slightly over budget beats a

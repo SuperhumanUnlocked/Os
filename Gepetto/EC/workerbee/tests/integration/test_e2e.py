@@ -1,15 +1,21 @@
 """
 Testing:
   - Config layer loads correctly (runtime.json + worker_policy.yaml)
-  - All workerbee/M2 modules import cleanly
   - Thin router boundary (AD-3.8) — AST-scan of M2 for EC.workerbee imports
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the
+gates declare it (then they run at integration only).
 """
 
 import ast
 import json
 from pathlib import Path
 
+import pytest
+
 from Gepetto.M2.service import load_worker_policy
+
+pytestmark = pytest.mark.tier_b
 
 
 class TestConfigIntegration:
@@ -30,38 +36,6 @@ class TestConfigIntegration:
         assert "safety_limits" in policy
         assert "loop_policy" in policy
         assert policy["safety_limits"]["max_turns"] == 15
-
-
-class TestModuleImports:
-
-    def test_result_envelope(self):
-        from Gepetto.EC.workerbee.result_envelope import WorkerResult, GovernanceBundle
-
-    def test_turn_degeneration(self):
-        from Gepetto.EC.workerbee.turn_degeneration import TurnDegenerationTracker
-
-    def test_preflight(self):
-        from Gepetto.EC.workerbee.preflight import run_preflight
-
-    def test_worker_loop(self):
-        from Gepetto.EC.workerbee.worker_loop import run_worker_task
-
-    def test_http_adapter(self):
-        from Gepetto.EC.workerbee.http_adapter import app
-        assert app.title == "Gepetto S5 Worker Bee"
-
-    def test_m2_service(self):
-        from Gepetto.M2.service import app
-        assert app.title == "Gepetto M2 Service"
-
-    def test_m2_execution_router(self):
-        from Gepetto.M2.flow.execution_router import decide_route, forward_to_s5
-
-    def test_m2_governance_bundle(self):
-        from Gepetto.M2.policy.governance_bundle import assemble_governance_bundle
-
-    def test_m2_worker_policy(self):
-        from Gepetto.M2.policy.worker_policy import evaluate_limits, evaluate_loop_policy
 
 
 # Thin router boundary (AD-3.8)

@@ -1,5 +1,7 @@
 """Lives in EC/workerbee/tests/ (not M2): AD-3.8 forbids M2 importing EC.workerbee, even in tests."""
 
+import pytest
+
 from Gepetto.EC.workerbee.http_adapter import RunRequest
 
 _MINIMAL_BUNDLE = {
@@ -20,37 +22,29 @@ _MINIMAL_BUNDLE = {
 class TestRunRequestLlmEndpoint:
     """S5 RunRequest Pydantic model accepts llm_endpoint."""
 
-    def test_default_llm_endpoint_is_none(self):
+    @pytest.mark.parametrize(
+        ("extra", "expected"),
+        [
+            ({}, None),
+            ({"llm_endpoint": "http://192.168.50.151:8002/v1"}, "http://192.168.50.151:8002/v1"),
+            ({"llm_endpoint": ""}, ""),
+            ({"llm_endpoint": None}, None),
+        ],
+        ids=[
+            "default_llm_endpoint_is_none",
+            "llm_endpoint_accepted",
+            "llm_endpoint_empty_string_accepted",
+            "llm_endpoint_explicit_none",
+        ],
+    )
+    def test_default_llm_endpoint_is_none(self, extra, expected):
         req = RunRequest(
             task="test",
             model_id="test",
             governance_bundle=_MINIMAL_BUNDLE,
+            **extra,
         )
-        assert req.llm_endpoint is None
-
-    def test_llm_endpoint_accepted(self):
-        req = RunRequest(
-            task="test",
-            model_id="test",
-            governance_bundle=_MINIMAL_BUNDLE,
-            llm_endpoint="http://192.168.50.151:8002/v1",
-        )
-        assert req.llm_endpoint == "http://192.168.50.151:8002/v1"
-
-    def test_llm_endpoint_empty_string_accepted(self):
-        req = RunRequest(
-            task="test",
-            model_id="test",
-            governance_bundle=_MINIMAL_BUNDLE,
-            llm_endpoint="",
-        )
-        assert req.llm_endpoint == ""
-
-    def test_llm_endpoint_explicit_none(self):
-        req = RunRequest(
-            task="test",
-            model_id="test",
-            governance_bundle=_MINIMAL_BUNDLE,
-            llm_endpoint=None,
-        )
-        assert req.llm_endpoint is None
+        if expected is None:
+            assert req.llm_endpoint is None
+        else:
+            assert req.llm_endpoint == expected

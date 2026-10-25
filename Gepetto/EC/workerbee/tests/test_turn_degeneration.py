@@ -1,3 +1,5 @@
+import pytest
+
 from Gepetto.EC.workerbee.turn_degeneration import TurnDegenerationTracker
 
 # Identical successful signature
@@ -14,34 +16,32 @@ class TestIdenticalSignature:
         assert result.reason == "identical_signature"
         assert "identical" in result.detail
 
-    def test_two_identical_no_trigger(self):
+    @pytest.mark.parametrize(
+        "calls",
+        [
+            [("access_list", "M2/"), ("access_list", "M2/")],
+            [("access_list", "M2/"), ("access_list", "EC/"), ("access_list", "MK/")],
+            [("access_list", "M2/"), ("access_tree", "M2/"), ("access_read_preview", "M2/")],
+            # Two identical, one different, then same again: the last 3 are not
+            # all identical, so no trigger.
+            [
+                ("access_list", "M2/"),
+                ("access_list", "M2/"),
+                ("access_list", "EC/"),
+                ("access_list", "M2/"),
+            ],
+        ],
+        ids=[
+            "two_identical_no_trigger",
+            "different_args_no_trigger",
+            "different_tools_no_trigger",
+            "interrupted_sequence_no_trigger",
+        ],
+    )
+    def test_two_identical_no_trigger(self, calls):
         t = TurnDegenerationTracker(max_identical_signature=3)
-        t.record_tool_call("access_list", {"path": "M2/"}, is_success=True)
-        t.record_tool_call("access_list", {"path": "M2/"}, is_success=True)
-        assert t.check() is None
-
-    def test_different_args_no_trigger(self):
-        t = TurnDegenerationTracker(max_identical_signature=3)
-        t.record_tool_call("access_list", {"path": "M2/"}, is_success=True)
-        t.record_tool_call("access_list", {"path": "EC/"}, is_success=True)
-        t.record_tool_call("access_list", {"path": "MK/"}, is_success=True)
-        assert t.check() is None
-
-    def test_different_tools_no_trigger(self):
-        t = TurnDegenerationTracker(max_identical_signature=3)
-        t.record_tool_call("access_list", {"path": "M2/"}, is_success=True)
-        t.record_tool_call("access_tree", {"path": "M2/"}, is_success=True)
-        t.record_tool_call("access_read_preview", {"path": "M2/"}, is_success=True)
-        assert t.check() is None
-
-    def test_interrupted_sequence_no_trigger(self):
-        """Two identical, one different, then same again — the last 3 are not
-        all identical, so no trigger."""
-        t = TurnDegenerationTracker(max_identical_signature=3)
-        t.record_tool_call("access_list", {"path": "M2/"}, is_success=True)
-        t.record_tool_call("access_list", {"path": "M2/"}, is_success=True)
-        t.record_tool_call("access_list", {"path": "EC/"}, is_success=True)
-        t.record_tool_call("access_list", {"path": "M2/"}, is_success=True)
+        for tool, path in calls:
+            t.record_tool_call(tool, {"path": path}, is_success=True)
         assert t.check() is None
 
     def test_arg_order_irrelevant(self):
@@ -104,17 +104,15 @@ class TestEmptyTurns:
         t.record_empty_turn()
         assert t.check() is None
 
-    def test_tool_call_resets_empty(self):
+    @pytest.mark.parametrize(
+        "is_success",
+        [True, False],
+        ids=["tool_call_resets_empty", "failed_tool_call_also_resets_empty"],
+    )
+    def test_tool_call_resets_empty(self, is_success):
         t = TurnDegenerationTracker(max_empty_turns=2)
         t.record_empty_turn()
-        t.record_tool_call("access_list", {"path": "."}, is_success=True)
-        t.record_empty_turn()
-        assert t.check() is None
-
-    def test_failed_tool_call_also_resets_empty(self):
-        t = TurnDegenerationTracker(max_empty_turns=2)
-        t.record_empty_turn()
-        t.record_tool_call("access_list", {"path": "."}, is_success=False)
+        t.record_tool_call("access_list", {"path": "."}, is_success=is_success)
         t.record_empty_turn()
         assert t.check() is None
 

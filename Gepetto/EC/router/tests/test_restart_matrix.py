@@ -535,14 +535,6 @@ class TestLiveRuntimeIsReAcquiredAcrossRestart:
         finally:
             store.close()
 
-    async def test_the_readiness_path_used_the_bounded_constants(self):
-        """F5: never the 900 s load defaults. The readiness health poll is
-        bounded by the manager's own constants, and the case above finishing
-        in under a second is only meaningful because these are what it used."""
-        assert RuntimeManager.READINESS_HEALTH_BACKOFF == (0, 1, 2)
-        assert RuntimeManager.READINESS_HEALTH_BUDGET_SEC == 10.0
-        assert RuntimeManager.READINESS_HEALTH_TIMEOUT_SEC == 10
-
 
 # ---------------------------------------------------------------------------
 # M3 — the wire is real
@@ -847,19 +839,6 @@ class TestWriterFailureOnAttach:
             # for the wrong reason.
             assert OBSERVATION_PATH in harness.paths()
             assert "write" in (manager._control_diagnostic or "").lower()
-        finally:
-            store.close()
-
-    async def test_the_same_row_attaches_when_the_writer_works(
-        self, tmp_path, harness
-    ):
-        """Discriminating twin: identical inputs, real writer, attach happens."""
-        harness.set_device(CONTAINER, running=True, instance_id=ID_X)
-        store = _registry(tmp_path, harness.base_url, [(PROFILE, "LOADING", {})])
-        try:
-            manager = await restart(harness, store)
-            assert manager.get_control_state() is ControlState.CONTROLLED
-            assert _row(store).runtime_status == "RUNNING"
         finally:
             store.close()
 

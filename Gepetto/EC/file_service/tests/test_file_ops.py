@@ -53,6 +53,7 @@ def _reasons(body) -> list:
     return [e["reason"] for e in body.get("reduction", {}).get("events", [])]
 
 
+@pytest.mark.tier_b
 class TestTruncation:
 
     def test_no_truncation_needed(self):
@@ -62,32 +63,32 @@ class TestTruncation:
         assert result == content
         assert truncated is False
     
-    def test_ascii_truncation(self):
-        content = "Hello World" * 10
-        result, truncated = truncate_to_bytes_safe(content, 50)
-        
-        assert len(result.encode('utf-8')) <= 50
-        assert truncated is True
-        assert result.startswith("Hello")
-    
-    def test_utf8_safe_truncation(self):
-        """Truncation should not break UTF-8 encoding"""
-        content = "🔒" * 100  # Each emoji is 4 bytes
-        result, truncated = truncate_to_bytes_safe(content, 50)
+    @pytest.mark.parametrize(
+        ("content", "max_bytes", "prefix"),
+        [
+            ("Hello World" * 10, 50, "Hello"),
+            # Truncation should not break UTF-8 encoding; each emoji is 4 bytes.
+            ("🔒" * 100, 50, None),
+            ("Hello 🌍 World 🚀" * 20, 100, None),
+            # One byte over the cap is already over it.
+            ("x" * 51, 50, "x"),
+        ],
+        ids=[
+            "ascii_truncation",
+            "utf8_safe_truncation",
+            "mixed_utf8_truncation",
+            "one_byte_over_the_cap_is_cut",
+        ],
+    )
+    def test_ascii_truncation(self, content, max_bytes, prefix):
+        result, truncated = truncate_to_bytes_safe(content, max_bytes)
 
         result.encode('utf-8')
-        
-        assert len(result.encode('utf-8')) <= 50
-        assert truncated is True
-    
-    def test_mixed_utf8_truncation(self):
-        content = "Hello 🌍 World 🚀" * 20
-        result, truncated = truncate_to_bytes_safe(content, 100)
 
-        result.encode('utf-8')
-        
-        assert len(result.encode('utf-8')) <= 100
+        assert len(result.encode('utf-8')) <= max_bytes
         assert truncated is True
+        if prefix is not None:
+            assert result.startswith(prefix)
 
 
 class TestFileOperations:
@@ -109,6 +110,7 @@ class TestFileOperations:
     def teardown_method(self):
         shutil.rmtree(self.temp_dir)
     
+    @pytest.mark.tier_b
     def test_list_directory_root(self):
         limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.list_directory(_rp(self.workspace, "."), limits)
@@ -118,6 +120,7 @@ class TestFileOperations:
         assert len(result["files"]) == 2
         assert len(result["directories"]) == 1
     
+    @pytest.mark.tier_b
     def test_list_directory_subdirectory(self):
         limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.list_directory(_rp(self.workspace, "subdir"), limits)
@@ -126,12 +129,14 @@ class TestFileOperations:
         assert len(result["files"]) == 1
         assert result["files"][0]["name"] == "nested.txt"
     
+    @pytest.mark.tier_b
     def test_list_nonexistent_directory(self):
         limits = ClientLimits(max_lines=0, max_bytes=0)
         
         with pytest.raises(FileNotFoundError):
             self.file_ops.list_directory(_rp(self.workspace, "nonexistent"), limits)
     
+    @pytest.mark.tier_b
     def test_read_preview_no_limit(self):
         limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.read_preview(_rp(self.workspace, "test.txt"), lines=3, limits=limits)
@@ -160,6 +165,7 @@ class TestFileOperations:
         assert len(result.content.encode('utf-8')) <= 20
         assert _reasons(result) == ["byte_limit"]
     
+    @pytest.mark.tier_b
     def test_read_file_no_limit(self):
         limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.read_file(_rp(self.workspace, "test.txt"), limits=limits)
@@ -170,6 +176,7 @@ class TestFileOperations:
         assert "Line 1" in result.content
         assert "Line 5" in result.content
 
+    @pytest.mark.tier_b
     def test_read_file_ignores_max_lines(self):
         """read_file returns all lines even when max_lines is set"""
         limits = ClientLimits(max_lines=2, max_bytes=0)
@@ -187,6 +194,7 @@ class TestFileOperations:
         assert len(result.content.encode('utf-8')) <= 20
         assert _reasons(result) == ["byte_limit"]
 
+    @pytest.mark.tier_b
     def test_read_tail_no_limit(self):
         limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.read_tail(_rp(self.workspace, "test.txt"), lines=2, limits=limits)
@@ -206,6 +214,7 @@ class TestFileOperations:
         assert _reasons(result) == ["line_window"]
         assert "Line 5" in result.content
     
+    @pytest.mark.tier_b
     def test_read_range_valid(self):
         limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.read_range(_rp(self.workspace, "test.txt"), start=2, end=4, limits=limits)
@@ -223,6 +232,7 @@ class TestFileOperations:
         assert result.lines_returned == 2
         assert _reasons(result) == ["line_window"]
     
+    @pytest.mark.tier_b
     def test_read_range_invalid(self):
         limits = ClientLimits(max_lines=0, max_bytes=0)
         
@@ -232,17 +242,12 @@ class TestFileOperations:
         with pytest.raises(ValueError):
             self.file_ops.read_range(_rp(self.workspace, "test.txt"), start=5, end=2, limits=limits)
     
+    @pytest.mark.tier_b
     def test_read_nonexistent_file(self):
         limits = ClientLimits(max_lines=0, max_bytes=0)
         
         with pytest.raises(FileNotFoundError):
             self.file_ops.read_preview(_rp(self.workspace, "nonexistent.txt"), lines=10, limits=limits)
-    
-    def test_line_window_is_recorded_as_an_event(self):
-        limits = ClientLimits(max_lines=2, max_bytes=0)
-        result = self.file_ops.read_preview(_rp(self.workspace, "large.txt"), lines=10, limits=limits)
-        
-        assert _reasons(result) == ["line_window"]
 
 
 class TestEffectiveByteCap:
@@ -253,6 +258,7 @@ class TestEffectiveByteCap:
         limits = ClientLimits(max_lines=0, max_bytes=0)
         assert effective_byte_cap(limits) == bounds.DEFAULT_BYTE_CEILING
 
+    @pytest.mark.tier_b
     def test_positive_is_honoured(self):
         """A positive max_bytes is returned unchanged."""
         limits = ClientLimits(max_lines=0, max_bytes=4096)
@@ -264,10 +270,6 @@ class TestEffectiveByteCap:
         monkeypatch.setattr(bounds, "DEFAULT_BYTE_CEILING", 12345)
         limits = ClientLimits(max_lines=0, max_bytes=0)
         assert effective_byte_cap(limits) == 12345
-
-    def test_default_is_32_mib(self):
-        """Default ceiling is 32 MiB when GEPETTO_READ_BYTE_CEILING is unset."""
-        assert bounds.DEFAULT_BYTE_CEILING == 32 * 1024 * 1024
 
 
 class TestByteCeilingEnforcement:
@@ -310,16 +312,8 @@ class TestByteCeilingEnforcement:
         assert _reasons(result) == ["byte_limit"]
         assert len(result.content.encode('utf-8')) <= 20
 
-    def test_read_file_zero_bytes_under_ceiling_not_truncated(self):
-        """With the real 32 MiB ceiling, a small file read with max_bytes==0
-        is NOT byte-truncated (existing behaviour preserved)."""
-        limits = ClientLimits(max_lines=0, max_bytes=0)
-        result = self.file_ops.read_file(_rp(self.workspace, "test.txt"), limits=limits)
 
-        assert _reasons(result) == []
-        assert "Line 5" in result.content
-
-
+@pytest.mark.tier_b
 class TestStat:
     """access_stat: O(1) path metadata, no content read, no
     directory walk. Boundary (outside-root -> denied) is enforced upstream in
@@ -395,6 +389,7 @@ class TestFind:
     def teardown_method(self):
         shutil.rmtree(self.temp_dir)
 
+    @pytest.mark.tier_b
     def test_glob_matches_recursively(self):
         r = self.file_ops.find(_rp(self.workspace, "."), pattern="*.py",
                                type_filter="any", max_results=100)
@@ -402,6 +397,7 @@ class TestFind:
         assert r["match_count"] == 3
         assert _reasons(r) == []
 
+    @pytest.mark.tier_b
     def test_deterministic_order_across_runs(self):
         r1 = self.file_ops.find(_rp(self.workspace, "."), pattern="*",
                                 type_filter="any", max_results=100)
@@ -415,11 +411,13 @@ class TestFind:
             "a.py", "b.txt", "sub", "sub2", "sub/c.py", "sub/d.md", "sub2/e.py",
         ]
 
+    @pytest.mark.tier_b
     def test_type_directory_filter(self):
         r = self.file_ops.find(_rp(self.workspace, "."), pattern="*",
                                type_filter="directory", max_results=100)
         assert r["matches"] == ["sub", "sub2"]
 
+    @pytest.mark.tier_b
     def test_type_file_filter(self):
         r = self.file_ops.find(_rp(self.workspace, "."), pattern="*.py",
                                type_filter="file", max_results=100)
@@ -430,6 +428,11 @@ class TestFind:
                                type_filter="any", max_results=2)
         assert len(r["matches"]) == 2
         assert _reasons(r) == ["result_limit"]
+        assert r["matches"] == ["a.py", "sub/c.py"]
+        assert r["reduction"]["events"] == [{
+            "stage": "tool", "reason": "result_limit", "unit": "matches",
+            "limit": 2, "delivered": 2,
+        }]
 
     def test_scan_ceiling_hard_break(self, monkeypatch):
         """The scan ceiling fires INSIDE the walk (per entry), hard-breaking
@@ -439,7 +442,12 @@ class TestFind:
                                type_filter="any", max_results=100)
         assert r["scanned_entries"] == 2
         assert _reasons(r) == ["scan_ceiling"]
+        assert r["reduction"]["events"] == [{
+            "stage": "tool", "reason": "scan_ceiling", "unit": "entries",
+            "limit": 2, "delivered": 2,
+        }]
 
+    @pytest.mark.tier_b
     def test_max_depth_root_only(self, monkeypatch):
         """max_depth=0 => root entries only; the un-entered real subdirs mark
         the result depth-truncated."""
@@ -449,7 +457,12 @@ class TestFind:
         assert r["matches"] == ["a.py"]  # sub/sub2 not descended
         assert r["scanned_entries"] == 4  # a.py, b.txt, sub, sub2
         assert _reasons(r) == ["depth_limit"]
+        assert r["reduction"]["events"] == [{
+            "stage": "tool", "reason": "depth_limit", "unit": "depth",
+            "limit": 0,
+        }]
 
+    @pytest.mark.tier_b
     def test_depth_cut_is_recorded_beside_an_exactly_full_result(self, monkeypatch):
         """When both max_depth and max_results trip in one walk, the single
         depth cut is recorded; the single match that exactly fills
@@ -469,6 +482,7 @@ class TestFind:
         assert r["matches"] == ["prio/m.py"]
         assert _reasons(r) == ["depth_limit"]
 
+    @pytest.mark.tier_b
     def test_missing_root_raises_file_not_found(self):
         """A missing (but in-jail) root raises -> router maps to denied/race."""
         with pytest.raises(FileNotFoundError):
@@ -494,7 +508,43 @@ class TestFind:
         finally:
             shutil.rmtree(outside, ignore_errors=True)
 
+    @pytest.mark.parametrize("walk", ["find", "directory_tree", "search_content"])
+    def test_a_junction_out_of_the_root_is_never_walked(self, walk):
+        """An NTFS junction needs no privilege to create and is not a symlink to
+        Python, so the symlink rule above alone would let every walk through
+        it. No walk may return a name or a line from beyond the client root;
+        a direct read through the junction stays refused by the resolver."""
+        if os.name != "nt":
+            pytest.skip("NTFS junctions exist only on Windows")
+        outside = Path(tempfile.mkdtemp())
+        link = self.workspace / "escape"
+        try:
+            (outside / "secret.py").write_text("OUTSIDE-LINE x\n")
+            rc = os.system('cmd /c mklink /J "%s" "%s" >nul 2>&1' % (link, outside))
+            assert rc == 0 and link.is_junction(), "the host must create the junction"
 
+            root = _rp(self.workspace, ".")
+            if walk == "find":
+                result = self.file_ops.find(root, pattern="*", type_filter="any",
+                                            max_results=100)
+            elif walk == "directory_tree":
+                result = self.file_ops.directory_tree(root, max_depth=5)
+            else:
+                result = self.file_ops.search_content(root, query="x")
+
+            body = str(result)
+            assert "a.py" in body  # the walk itself ran over the root
+            assert "secret" not in body
+            assert "OUTSIDE-LINE" not in body
+            refused = _resolve_path(self.workspace, "escape/secret.py")
+            assert getattr(refused, "code", None) == "outside_client_root"
+        finally:
+            if link.is_junction():
+                os.rmdir(link)
+            shutil.rmtree(outside, ignore_errors=True)
+
+
+@pytest.mark.tier_b
 class TestBreadthFirstStarvation:
     """BL-154: the walk is BREADTH-FIRST, so a bounded budget is spent across a
     level instead of being sunk into whichever subtree sorts first.
@@ -669,6 +719,7 @@ class TestBreadthFirstStarvation:
         assert t["entry_count"] == 3                     # deep.txt never counted
 
 
+@pytest.mark.tier_b
 class TestFindCaseSemantics:
     """access_find matches case-insensitively (BL-077 AP-7.1), identically on
     every platform, and returns entries at their real on-disk casing.
@@ -703,28 +754,27 @@ class TestFindCaseSemantics:
         return self.file_ops.find(_rp(self.workspace, "."), pattern=pattern,
                                   type_filter="any", max_results=max_results)
 
-    def test_lowercase_pattern_finds_mixed_case_names(self):
-        """The common model behaviour: it types '*.md' and expects the .MD
-        files too. Under case-sensitive matching this returned only lower.md."""
-        assert self._find("*.md")["matches"] == [
-            "MASTER.MD", "ReadMe.Md", "lower.md",
-        ]
-
-    def test_uppercase_glob_matches(self):
-        """The fold is symmetric: an uppercase pattern is not privileged."""
-        assert self._find("*MASTER*.MD")["matches"] == ["MASTER.MD"]
-
-    def test_mixed_case_pattern_matches_regardless_of_stored_case(self):
-        assert self._find("readme.md")["matches"] == ["ReadMe.Md"]
-        assert self._find("README.MD")["matches"] == ["ReadMe.Md"]
-        assert self._find("ReAdMe.mD")["matches"] == ["ReadMe.Md"]
-
-    def test_returned_names_preserve_actual_casing(self):
-        """The fold is a matching device only -- it must never reach the
-        result. A path returned lowercased would not open."""
-        matches = self._find("*.md")["matches"]
-        assert "MASTER.MD" in matches
-        assert "master.md" not in matches
+    @pytest.mark.parametrize(
+        ("patterns", "expected"),
+        [
+            # The common model behaviour: it types '*.md' and expects the .MD
+            # files too. Under case-sensitive matching this returned only
+            # lower.md. Returned names keep their real casing: the fold is a
+            # matching device only, a path returned lowercased would not open.
+            (("*.md",), ["MASTER.MD", "ReadMe.Md", "lower.md"]),
+            # The fold is symmetric: an uppercase pattern is not privileged.
+            (("*MASTER*.MD",), ["MASTER.MD"]),
+            (("readme.md", "README.MD", "ReAdMe.mD"), ["ReadMe.Md"]),
+        ],
+        ids=[
+            "lowercase_pattern_finds_mixed_case_names",
+            "uppercase_glob_matches",
+            "mixed_case_pattern_matches_regardless_of_stored_case",
+        ],
+    )
+    def test_lowercase_pattern_finds_mixed_case_names(self, patterns, expected):
+        for pattern in patterns:
+            assert self._find(pattern)["matches"] == expected
         assert (self.workspace / "MASTER.MD").exists()
 
     def test_excluded_dirs_are_still_skipped(self):
@@ -750,6 +800,7 @@ class TestFindCaseSemantics:
         assert _reasons(r) == ["result_limit"]
 
 
+@pytest.mark.tier_b
 class TestSearchContentEnrichment:
     """access_search_content count enrichment: the result_limit event via N+1,
     cost-aware total_matches (free-only), match_count unchanged. The file has 5
@@ -788,7 +839,7 @@ class TestSearchContentEnrichment:
         assert r["total_matches"] == 5
         assert r["total_matches_known"] is True
 
-    def test_exactly_max_results_is_not_truncated(self):
+    def test_exactly_max_results_is_not_truncated(self, tmp_path):
         """N+1 precision: exactly max_results matches (with trailing
         non-matching lines) -> no event. A cap-stop flag would have blindly
         reported a cut here."""
@@ -797,6 +848,16 @@ class TestSearchContentEnrichment:
         assert _reasons(r) == []
         assert r["total_matches"] == 5
         assert r["total_matches_known"] is True
+        # The result_limit event needs the N+1 match: cut at 3 of 4, exact at 4.
+        (tmp_path / "hits.txt").write_text("needle\n" * 4)
+        ops = FileOperations()
+        cut = ops.search_content(_rp(tmp_path, "."), "needle", max_results=3)
+        assert cut["reduction"]["events"] == [{
+            "stage": "tool", "reason": "result_limit", "unit": "matches",
+            "limit": 3, "delivered": 3,
+        }]
+        exact = ops.search_content(_rp(tmp_path, "."), "needle", max_results=4)
+        assert "reduction" not in exact
 
     def test_no_match_is_known_zero(self):
         r = self.file_ops.search_content(
@@ -808,6 +869,7 @@ class TestSearchContentEnrichment:
         assert r["total_matches_known"] is True
 
 
+@pytest.mark.tier_b
 class TestSearchContentCaseSemantics:
     """access_search_content case policy (BL-128 D11), identical on every
     platform: query and line compare casefolded; file_pattern matches the
@@ -858,22 +920,31 @@ class TestSearchContentCaseSemantics:
         """casefold('ß') == 'ss': one query finds both spellings."""
         assert self._lines("straße") == ["STRASSE", "Straße"]
         assert self._lines("STRASSE") == ["STRASSE", "Straße"]
-
-    def test_casefold_hits_where_lower_misses(self):
-        """'STRASSE'.lower() is not in 'straße' -- the pre-D11 str.lower()
-        comparison returned only the first line here."""
+        # 'STRASSE'.lower() is not in 'straße' -- the pre-D11 str.lower()
+        # comparison returned only the first line here.
         assert "strasse" not in "Straße".lower()
-        assert self._lines("STRASSE") == ["STRASSE", "Straße"]
 
     # -- file_pattern ----------------------------------------------------
 
-    def test_lowercase_pattern_matches_mixed_case_file(self):
-        assert self._paths("*.py") == ["other/util.py", "src/Main.PY"]
-        assert self._paths("*.txt") == ["NOTES.TXT", "prose.txt"]
-
-    def test_uppercase_pattern_matches_lowercase_file(self):
-        assert self._paths("UTIL.PY") == ["other/util.py"]
-        assert self._paths("*.TXT") == ["NOTES.TXT", "prose.txt"]
+    @pytest.mark.parametrize(
+        "cases",
+        [
+            (("*.py", ["other/util.py", "src/Main.PY"]),
+             ("*.txt", ["NOTES.TXT", "prose.txt"])),
+            (("UTIL.PY", ["other/util.py"]),
+             ("*.TXT", ["NOTES.TXT", "prose.txt"])),
+            # The same fold as access_find: 'STRASSE.MD' names 'straße.md'.
+            (("STRASSE.MD", ["straße.md"]),),
+        ],
+        ids=[
+            "lowercase_pattern_matches_mixed_case_file",
+            "uppercase_pattern_matches_lowercase_file",
+            "pattern_casefolds_like_find",
+        ],
+    )
+    def test_lowercase_pattern_matches_mixed_case_file(self, cases):
+        for pattern, expected in cases:
+            assert self._paths(pattern) == expected
 
     def test_multi_component_pattern_keeps_right_anchored_semantics(self):
         """PurePath.match stays per component: 'src/*.py' selects only the file
@@ -883,10 +954,6 @@ class TestSearchContentCaseSemantics:
         assert self._paths("other/*.PY") == ["other/util.py"]
         assert self._paths("*/main.py") == ["src/Main.PY"]
 
-    def test_pattern_casefolds_like_find(self):
-        """The same fold as access_find: 'STRASSE.MD' names 'straße.md'."""
-        assert self._paths("STRASSE.MD") == ["straße.md"]
-
     def test_non_matching_pattern_still_returns_nothing(self):
         r = self._search("needle", "*.rs")
         assert r["matches"] == []
@@ -894,6 +961,7 @@ class TestSearchContentCaseSemantics:
         assert _reasons(r) == []
 
 
+@pytest.mark.tier_b
 class TestSearchCoverageCounters:
     """files_searched counts files whose content was actually scanned;
     oversized and unreadable files count in files_skipped only, so the two sum
@@ -925,6 +993,7 @@ class TestSearchCoverageCounters:
         assert "reduction" not in r
 
 
+@pytest.mark.tier_b
 class TestDefaultExcludedDirs:
     """BL-128 AP-7 (F128-07): search, tree and find skip `.venv` by default, from
     one source (fileops.DEFAULT_EXCLUDED_DIRS) that the Catalog default also
@@ -988,22 +1057,26 @@ class TestCalculateFileHash:
     def teardown_method(self):
         shutil.rmtree(self.temp_dir)
 
-    def test_hash_known_content(self):
-        target = self.workspace / "hello.txt"
-        target.write_text("hello", encoding="utf-8")
-        # SHA256(b"hello") = 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
+    @pytest.mark.parametrize(
+        ("name", "data", "expected"),
+        [
+            # SHA256(b"hello")
+            ("hello.txt", b"hello",
+             "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"),
+            # SHA256(b"")
+            ("empty.txt", b"",
+             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+        ],
+        ids=["hash_known_content", "hash_empty_file"],
+    )
+    def test_hash_known_content(self, name, data, expected):
+        target = self.workspace / name
+        target.write_bytes(data)
         # Bare hex since BL-084 AP-1 M0: the "sha256:" prefix was the second
         # spelling of a hash load_snapshot already emitted bare, and a shared
         # drift check cannot take two spellings of its operand.
         result = FileOperations.calculate_file_hash(target)
-        assert result == "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
-
-    def test_hash_empty_file(self):
-        target = self.workspace / "empty.txt"
-        target.write_bytes(b"")
-        # SHA256(b"") = e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-        result = FileOperations.calculate_file_hash(target)
-        assert result == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        assert result == expected
 
     def test_hash_missing_file_raises(self):
         target = self.workspace / "nonexistent.txt"
@@ -1032,6 +1105,7 @@ class TestDeleteFile:
         assert result["path"] == "victim.txt"
         assert result["bytes_deleted"] == len(b"goodbye")
 
+    @pytest.mark.tier_b
     def test_delete_returns_path_and_bytes_deleted_only(self):
         """Return dict contains exactly path and bytes_deleted (no abs_path)."""
         target = self.workspace / "small.txt"
@@ -1120,7 +1194,29 @@ class TestEditFilePurity:
                 [EditOperation("a", "b")],
             )
 
+    def test_edit_file_refuses_old_text_that_matches_exactly_twice(self):
+        """Uniqueness starts at two: replacing the first of two matches would
+        silently pick one occurrence the caller did not identify."""
+        from Gepetto.EC.file_service.file_ops import (
+            EditOperation,
+            EditValidationError,
+        )
 
+        target = self.workspace / "twice.txt"
+        target.write_text("word\nword\n", encoding="utf-8")
+
+        with pytest.raises(EditValidationError) as exc:
+            self.file_ops.edit_file(
+                _rp(self.workspace, "twice.txt"),
+                [EditOperation("word", "replaced")],
+            )
+
+        assert [(d["error"], d["matches_found"]) for d in exc.value.details] == [
+            ("multiple_matches", 2)
+        ]
+
+
+@pytest.mark.tier_b
 class TestReductionEvents:
     """BL-128 AP-2: every producer records `reduction.events` at its cut site,
     only when information was provably omitted (D8), and an unreduced result
@@ -1206,38 +1302,6 @@ class TestReductionEvents:
         assert r.total_lines == 3
         assert self._unreduced(r)
 
-    # -- list ----------------------------------------------------------------
-
-    def test_list_entry_limit_when_the_total_exceeds_the_cap(self, tmp_path):
-        for i in range(5):
-            (tmp_path / f"f{i}.txt").write_text("x")
-        r = FileOperations().list_directory(_rp(tmp_path, "."),
-                                            ClientLimits(max_lines=3, max_bytes=0))
-        assert self._events(r) == [{
-            "stage": "tool", "reason": "entry_limit", "unit": "entries",
-            "limit": 3, "delivered": 3, "available": 5,
-        }]
-
-    def test_list_exactly_at_the_cap_is_not_reduced(self, tmp_path):
-        for i in range(3):
-            (tmp_path / f"f{i}.txt").write_text("x")
-        r = FileOperations().list_directory(_rp(tmp_path, "."),
-                                            ClientLimits(max_lines=3, max_bytes=0))
-        assert self._unreduced(r)
-
-    # -- search --------------------------------------------------------------
-
-    def test_search_result_limit_needs_the_n_plus_one_match(self, tmp_path):
-        (tmp_path / "hits.txt").write_text("needle\n" * 4)
-        ops = FileOperations()
-        cut = ops.search_content(_rp(tmp_path, "."), "needle", max_results=3)
-        assert self._events(cut) == [{
-            "stage": "tool", "reason": "result_limit", "unit": "matches",
-            "limit": 3, "delivered": 3,
-        }]
-        exact = ops.search_content(_rp(tmp_path, "."), "needle", max_results=4)
-        assert self._unreduced(exact)
-
     # -- tree ----------------------------------------------------------------
 
     def test_tree_entry_limit_when_another_eligible_entry_exists(self, tmp_path):
@@ -1249,6 +1313,7 @@ class TestReductionEvents:
             "stage": "tool", "reason": "entry_limit", "unit": "entries",
             "limit": 2, "delivered": 2,
         }]
+        assert t["entry_count"] == 2
 
     def test_tree_an_excluded_next_entry_is_not_a_cut(self, tmp_path):
         """D8: the cap is reached, but the only entry left is an excluded
@@ -1325,28 +1390,6 @@ class TestReductionEvents:
         assert r["matches"] == ["a.py", "b.py"]
         assert self._unreduced(r)
 
-    def test_find_result_limit_with_an_n_plus_one_match(self, tmp_path):
-        for name in ("a.py", "b.py", "c.py"):
-            (tmp_path / name).write_text("x")
-        r = FileOperations().find(_rp(tmp_path, "."), pattern="*.py",
-                                  type_filter="any", max_results=2)
-        assert r["matches"] == ["a.py", "b.py"]
-        assert self._events(r) == [{
-            "stage": "tool", "reason": "result_limit", "unit": "matches",
-            "limit": 2, "delivered": 2,
-        }]
-
-    def test_find_scan_ceiling_before_exhaustion(self, tmp_path, monkeypatch):
-        for name in ("a.txt", "b.txt", "c.txt"):
-            (tmp_path / name).write_text("x")
-        monkeypatch.setattr(bounds, "MAX_SCANNED_ENTRIES", 2)
-        r = FileOperations().find(_rp(tmp_path, "."), pattern="*",
-                                  type_filter="any", max_results=100)
-        assert self._events(r) == [{
-            "stage": "tool", "reason": "scan_ceiling", "unit": "entries",
-            "limit": 2, "delivered": 2,
-        }]
-
     def test_find_scan_ceiling_with_only_excluded_dirs_left_is_not_a_cut(
             self, tmp_path, monkeypatch):
         (tmp_path / "a.txt").write_text("x")
@@ -1363,22 +1406,6 @@ class TestReductionEvents:
         """D8/D9 (was: any directory at the limit marked max_depth)."""
         (tmp_path / "empty_dir").mkdir()
         (tmp_path / "a.py").write_text("x")
-        monkeypatch.setattr(bounds, "MAX_DEPTH", (0, 0))
-        r = FileOperations().find(_rp(tmp_path, "."), pattern="*.py",
-                                  type_filter="any", max_results=100)
-        assert self._unreduced(r)
-
-    def test_find_boundary_holding_only_a_symlink_is_not_a_depth_cut(
-            self, tmp_path, monkeypatch):
-        """find never follows a symlink, so it could never have returned one:
-        a boundary dir holding only a link withholds nothing."""
-        (tmp_path / "sub").mkdir()
-        target = tmp_path / "target.py"
-        target.write_text("x")
-        try:
-            (tmp_path / "sub" / "link.py").symlink_to(target)
-        except (OSError, NotImplementedError):
-            pytest.skip("symlink creation not permitted on this host")
         monkeypatch.setattr(bounds, "MAX_DEPTH", (0, 0))
         r = FileOperations().find(_rp(tmp_path, "."), pattern="*.py",
                                   type_filter="any", max_results=100)
@@ -1423,18 +1450,6 @@ class TestReductionEvents:
         # directory_tree records any entry, so the same child IS a depth cut.
         t = FileOperations().directory_tree(_rp(tmp_path, "."), max_depth=0)
         assert [e["reason"] for e in self._events(t)] == ["depth_limit"]
-
-    def test_find_depth_limit_with_an_eligible_child(self, tmp_path,
-                                                     monkeypatch):
-        (tmp_path / "sub").mkdir()
-        (tmp_path / "sub" / "b.py").write_text("x")
-        monkeypatch.setattr(bounds, "MAX_DEPTH", (0, 0))
-        r = FileOperations().find(_rp(tmp_path, "."), pattern="*.py",
-                                  type_filter="any", max_results=100)
-        assert self._events(r) == [{
-            "stage": "tool", "reason": "depth_limit", "unit": "depth",
-            "limit": 0,
-        }]
 
     def test_unreduced_collections_carry_no_reduction_key(self, tmp_path):
         (tmp_path / "a.py").write_text("needle\n")

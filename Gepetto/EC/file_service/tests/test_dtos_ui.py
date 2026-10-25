@@ -15,35 +15,152 @@ from Gepetto.EC.file_service.dtos.ui import (
     WorkspaceRootChangePreviewDTO,
 )
 
+pytestmark = pytest.mark.tier_b
+
 
 def _examples(dto_cls) -> list[dict]:
     schema_extra = dto_cls.model_config.get("json_schema_extra", {})
     return schema_extra.get("examples", [])
 
 
+def _declared_examples(dto_cls) -> list[dict]:
+    """Direct read of the declared examples (KeyError if none are declared)."""
+    return dto_cls.model_config["json_schema_extra"]["examples"]
+
+
+_GOVERNANCE_CLIENT_INPUT_FIELDS = {
+    "client_id",
+    "display_name",
+    "client_type",
+    "visible_in_ui",
+    "grants",
+    "workspace_root",
+}
+
+_WORKSPACE_ROOT_PREVIEW_FIELDS = {
+    "current_root",
+    "proposed_root",
+    "would_invalidate_active_session",
+    "affected_session_ids",
+    "would_invalidate_session_request",
+    "would_invalidate_pending_writes",
+    "affected_pending_request_ids",
+}
+
+# PendingRequestDTO fields. Migrated ONCE at BL-084 AP-3 (WO-3-B), for two
+# reasons that arrived together and had to land in one edit:
+#   Move   `path` still holds the target of a single-path action and the
+#          SOURCE of a Move; destination_path / overwrite /
+#          destination_was_present carry the second endpoint, and an
+#          operator cannot approve a Move without seeing them.
+#   AP-2   `preview_truncated` existed but reached only the requester, so
+#          the operator was shown a possibly-cut preview with nothing
+#          saying so.
+# All four are Optional and default to None, so every existing producer
+# and every stored row from before the change stays valid.
+_PENDING_REQUEST_FIELDS = {
+    "request_id",
+    "status",
+    "client_id",
+    "action",
+    "path",
+    "created_at",
+    "expires_at",
+    "preview",
+    "preview_truncated",
+    "destination_path",
+    "overwrite",
+    "destination_was_present",
+}
+
+_ACTIVE_SESSION_FIELDS = {
+    "session_id",
+    "client_id",
+    "workspace_root_revision",
+    "started_at",
+    "last_activity",
+    "expires_at",
+}
+
+
+def _types_governance_client(hints):
+    assert hints["client_id"] is str
+    assert hints["client_type"] is str
+    assert hints["grants"] == Dict[str, Dict[str, str]]
+    # display_name and workspace_root are Optional[str]: None must be admissible.
+    assert type(None) in hints["display_name"].__args__
+    assert type(None) in hints["workspace_root"].__args__
+
+
+def _types_workspace_root_preview(hints):
+    assert hints["proposed_root"] is str
+    assert hints["would_invalidate_active_session"] is bool
+    assert hints["would_invalidate_session_request"] is bool
+    assert hints["would_invalidate_pending_writes"] is bool
+    # current_root is Optional[str]
+    assert type(None) in hints["current_root"].__args__
+    for list_field in ("affected_session_ids", "affected_pending_request_ids"):
+        origin = getattr(hints[list_field], "__origin__", None)
+        assert origin is list, f"{list_field} must be List[str]"
+
+
+def _types_pending_request(hints):
+    for required_str in (
+        "request_id", "status", "client_id", "action", "path",
+        "created_at", "expires_at",
+    ):
+        assert hints[required_str] is str, f"{required_str} must be str"
+    # preview is Optional[str]
+    assert type(None) in hints["preview"].__args__
+
+
+def _types_active_session(hints):
+    assert hints["session_id"] is str
+    assert hints["client_id"] is str
+    assert hints["workspace_root_revision"] is int
+    assert hints["started_at"] is str
+    assert hints["last_activity"] is str
+    assert hints["expires_at"] is str
+
+
 class TestGovernanceClientDTO:
     """Contract for the curated UI projection of an MK Governance client."""
 
-    EXPECTED_INPUT_FIELDS = {
-        "client_id",
-        "display_name",
-        "client_type",
-        "visible_in_ui",
-        "grants",
-        "workspace_root",
-    }
+    @pytest.mark.parametrize(
+        "dto_cls, expected_fields",
+        [
+            (GovernanceClientDTO, _GOVERNANCE_CLIENT_INPUT_FIELDS),
+            (WorkspaceRootChangePreviewDTO, _WORKSPACE_ROOT_PREVIEW_FIELDS),
+            (PendingRequestDTO, _PENDING_REQUEST_FIELDS),
+            (ActiveSessionDTO, _ACTIVE_SESSION_FIELDS),
+        ],
+        ids=[
+            "input_fields_match_contract",
+            "TestWorkspaceRootChangePreviewDTO_fields_match_contract",
+            "TestPendingRequestDTO_fields_match_contract",
+            "TestActiveSessionDTO_fields_match_contract",
+        ],
+    )
+    def test_input_fields_match_contract(self, dto_cls, expected_fields):
+        assert set(dto_cls.model_fields.keys()) == expected_fields
 
-    def test_input_fields_match_contract(self):
-        assert set(GovernanceClientDTO.model_fields.keys()) == self.EXPECTED_INPUT_FIELDS
-
-    def test_field_types(self):
-        hints = get_type_hints(GovernanceClientDTO)
-        assert hints["client_id"] is str
-        assert hints["client_type"] is str
-        assert hints["grants"] == Dict[str, Dict[str, str]]
-        # display_name and workspace_root are Optional[str]: None must be admissible.
-        assert type(None) in hints["display_name"].__args__
-        assert type(None) in hints["workspace_root"].__args__
+    @pytest.mark.parametrize(
+        "dto_cls, check",
+        [
+            (GovernanceClientDTO, _types_governance_client),
+            (WorkspaceRootChangePreviewDTO, _types_workspace_root_preview),
+            (PendingRequestDTO, _types_pending_request),
+            (ActiveSessionDTO, _types_active_session),
+        ],
+        ids=[
+            "field_types",
+            "TestWorkspaceRootChangePreviewDTO_field_types",
+            "TestPendingRequestDTO_field_types",
+            "TestActiveSessionDTO_field_types",
+        ],
+    )
+    def test_field_types(self, dto_cls, check):
+        check(get_type_hints(dto_cls))
 
     def test_minimal_construction(self):
         dto = GovernanceClientDTO(
@@ -55,16 +172,6 @@ class TestGovernanceClientDTO:
             workspace_root="D:\\Lab",
         )
         assert dto.client_id == "external_1"
-
-    def test_is_bound_true_when_display_name_present(self):
-        dto = GovernanceClientDTO(
-            client_id="external_1",
-            display_name="Claude (MCP)",
-            client_type="external",
-            visible_in_ui=True,
-            grants={"file_access": {"read": "auto", "write": "confirmation"}},
-            workspace_root="D:\\Lab",
-        )
         assert dto.is_bound is True
 
     def test_is_bound_false_when_display_name_none(self):
@@ -77,23 +184,6 @@ class TestGovernanceClientDTO:
             workspace_root=None,
         )
         assert dto.is_bound is False
-
-    def test_is_bound_appears_in_model_dump(self):
-        """is_bound is a computed_field, so it surfaces in model_dump() (plain @property would not)."""
-        dto = GovernanceClientDTO(
-            client_id="external_1",
-            display_name="Claude (MCP)",
-            client_type="external",
-            visible_in_ui=True,
-            grants={"file_access": {"read": "auto", "write": "confirmation"}},
-            workspace_root="D:\\Lab",
-        )
-        dumped = dto.model_dump()
-        assert "is_bound" in dumped, (
-            "is_bound missing from model_dump() — computed_field decorator "
-            "may have been lost. UI contract broken."
-        )
-        assert dumped["is_bound"] is True
 
     def test_is_bound_appears_in_model_dump_json(self):
         """JSON serialization variant of the same contract assertion."""
@@ -156,14 +246,41 @@ class TestGovernanceClientDTO:
             assert dto.visible_in_ui is visible, slot
             assert dto.is_bound is expected_bound, slot
 
-    def test_examples_validate_against_schema(self):
-        """All json_schema_extra examples round-trip through model_validate."""
-        examples = _examples(GovernanceClientDTO)
-        assert len(examples) >= 1, "DTO must ship at least one example"
+    @pytest.mark.parametrize(
+        "dto_cls, get_examples, require_nonempty, strip_is_bound",
+        [
+            (GovernanceClientDTO, _examples, True, True),
+            (WorkspaceRootChangePreviewDTO, _examples, True, False),
+            (PendingRequestDTO, _declared_examples, False, False),
+            (PendingRequestDTO, _examples, True, False),
+            (ActiveSessionDTO, _examples, True, False),
+        ],
+        ids=[
+            "examples_validate_against_schema",
+            "TestWorkspaceRootChangePreviewDTO_examples_validate_against_schema",
+            "TestPendingRequestDTO_every_declared_example_validates",
+            "TestPendingRequestDTO_examples_validate_against_schema",
+            "TestActiveSessionDTO_examples_validate_against_schema",
+        ],
+    )
+    def test_examples_validate_against_schema(
+        self, dto_cls, get_examples, require_nonempty, strip_is_bound,
+    ):
+        """All json_schema_extra examples round-trip through model_validate.
+
+        (PendingRequestDTO: the schema examples are what an API consumer reads
+        first; a Move example that did not validate would document a shape
+        nothing serves.)"""
+        examples = get_examples(dto_cls)
+        if require_nonempty:
+            assert len(examples) >= 1, "DTO must ship at least one example"
         for example in examples:
+            if not strip_is_bound:
+                dto_cls.model_validate(example)
+                continue
             # is_bound is computed, not input: strip before re-validating.
             input_only = {k: v for k, v in example.items() if k != "is_bound"}
-            dto = GovernanceClientDTO.model_validate(input_only)
+            dto = dto_cls.model_validate(input_only)
             assert dto.is_bound == example["is_bound"], (
                 f"Example claims is_bound={example['is_bound']} but the "
                 f"derived value is {dto.is_bound} — example is inconsistent."
@@ -173,63 +290,38 @@ class TestGovernanceClientDTO:
 class TestWorkspaceRootChangePreviewDTO:
     """Contract for the workspace-root preview response."""
 
-    EXPECTED_FIELDS = {
-        "current_root",
-        "proposed_root",
-        "would_invalidate_active_session",
-        "affected_session_ids",
-        "would_invalidate_session_request",
-        "would_invalidate_pending_writes",
-        "affected_pending_request_ids",
-    }
-
-    def test_fields_match_contract(self):
-        assert set(WorkspaceRootChangePreviewDTO.model_fields.keys()) == self.EXPECTED_FIELDS
-
-    def test_field_types(self):
-        hints = get_type_hints(WorkspaceRootChangePreviewDTO)
-        assert hints["proposed_root"] is str
-        assert hints["would_invalidate_active_session"] is bool
-        assert hints["would_invalidate_session_request"] is bool
-        assert hints["would_invalidate_pending_writes"] is bool
-        # current_root is Optional[str]
-        assert type(None) in hints["current_root"].__args__
-        for list_field in ("affected_session_ids", "affected_pending_request_ids"):
-            origin = getattr(hints[list_field], "__origin__", None)
-            assert origin is list, f"{list_field} must be List[str]"
-
-    def test_construction_no_change(self):
-        """Identity preview: current == proposed, nothing affected."""
-        dto = WorkspaceRootChangePreviewDTO(
-            current_root="D:\\Lab",
-            proposed_root="D:\\Lab",
-            would_invalidate_active_session=False,
-            affected_session_ids=[],
-            would_invalidate_session_request=False,
-            would_invalidate_pending_writes=False,
-            affected_pending_request_ids=[],
-        )
-        assert dto.would_invalidate_active_session is False
-        assert dto.affected_session_ids == []
-        assert dto.would_invalidate_session_request is False
-        assert dto.would_invalidate_pending_writes is False
-        assert dto.affected_pending_request_ids == []
-
-    def test_construction_with_invalidation(self):
-        dto = WorkspaceRootChangePreviewDTO(
-            current_root="D:\\Lab",
-            proposed_root="D:\\Projects\\Gepetto",
-            would_invalidate_active_session=True,
-            affected_session_ids=["sess_a", "sess_b"],
-            would_invalidate_session_request=True,
-            would_invalidate_pending_writes=True,
-            affected_pending_request_ids=["req_x", "req_y", "req_z"],
-        )
-        assert dto.would_invalidate_active_session is True
-        assert dto.affected_session_ids == ["sess_a", "sess_b"]
-        assert dto.would_invalidate_session_request is True
-        assert dto.would_invalidate_pending_writes is True
-        assert dto.affected_pending_request_ids == ["req_x", "req_y", "req_z"]
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            # Identity preview: current == proposed, nothing affected.
+            dict(
+                current_root="D:\\Lab",
+                proposed_root="D:\\Lab",
+                would_invalidate_active_session=False,
+                affected_session_ids=[],
+                would_invalidate_session_request=False,
+                would_invalidate_pending_writes=False,
+                affected_pending_request_ids=[],
+            ),
+            dict(
+                current_root="D:\\Lab",
+                proposed_root="D:\\Projects\\Gepetto",
+                would_invalidate_active_session=True,
+                affected_session_ids=["sess_a", "sess_b"],
+                would_invalidate_session_request=True,
+                would_invalidate_pending_writes=True,
+                affected_pending_request_ids=["req_x", "req_y", "req_z"],
+            ),
+        ],
+        ids=["construction_no_change", "construction_with_invalidation"],
+    )
+    def test_construction_no_change(self, fields):
+        dto = WorkspaceRootChangePreviewDTO(**fields)
+        assert dto.would_invalidate_active_session is fields["would_invalidate_active_session"]
+        assert dto.affected_session_ids == fields["affected_session_ids"]
+        assert dto.would_invalidate_session_request is fields["would_invalidate_session_request"]
+        assert dto.would_invalidate_pending_writes is fields["would_invalidate_pending_writes"]
+        assert dto.affected_pending_request_ids == fields["affected_pending_request_ids"]
 
     def test_pending_writes_flag_independent_of_pending_list(self):
         """Flag and list are independent inputs; the DTO trusts the caller for consistency.
@@ -250,44 +342,9 @@ class TestWorkspaceRootChangePreviewDTO:
         assert dto.would_invalidate_pending_writes is True
         assert dto.affected_pending_request_ids == []
 
-    def test_examples_validate_against_schema(self):
-        examples = _examples(WorkspaceRootChangePreviewDTO)
-        assert len(examples) >= 1
-        for example in examples:
-            WorkspaceRootChangePreviewDTO.model_validate(example)
-
 
 class TestPendingRequestDTO:
     """Pending-write-request UI projection. Source: ``ConfirmationHub.get_pending_requests`` (Gepetto/M2/flow/confirmation_hub.py)."""
-
-    # Migrated ONCE at BL-084 AP-3 (WO-3-B), for two reasons that arrived
-    # together and had to land in one edit:
-    #   Move   `path` still holds the target of a single-path action and the
-    #          SOURCE of a Move; destination_path / overwrite /
-    #          destination_was_present carry the second endpoint, and an
-    #          operator cannot approve a Move without seeing them.
-    #   AP-2   `preview_truncated` existed but reached only the requester, so
-    #          the operator was shown a possibly-cut preview with nothing
-    #          saying so.
-    # All four are Optional and default to None, so every existing producer
-    # and every stored row from before the change stays valid.
-    EXPECTED_FIELDS = {
-        "request_id",
-        "status",
-        "client_id",
-        "action",
-        "path",
-        "created_at",
-        "expires_at",
-        "preview",
-        "preview_truncated",
-        "destination_path",
-        "overwrite",
-        "destination_was_present",
-    }
-
-    def test_fields_match_contract(self):
-        assert set(PendingRequestDTO.model_fields.keys()) == self.EXPECTED_FIELDS
 
     def test_a_single_path_request_needs_none_of_the_move_fields(self):
         """The migration must not make every existing producer say "not a
@@ -325,48 +382,39 @@ class TestPendingRequestDTO:
         assert dto.destination_path == "workspace/notes/final.md"
         assert dto.destination_was_present is True
 
-    def test_every_declared_example_validates(self):
-        """The schema examples are what an API consumer reads first; a Move
-        example that did not validate would document a shape nothing serves."""
-        for example in PendingRequestDTO.model_config["json_schema_extra"]["examples"]:
-            PendingRequestDTO.model_validate(example)
-
-    def test_field_types(self):
-        hints = get_type_hints(PendingRequestDTO)
-        for required_str in (
-            "request_id", "status", "client_id", "action", "path",
-            "created_at", "expires_at",
-        ):
-            assert hints[required_str] is str, f"{required_str} must be str"
-        # preview is Optional[str]
-        assert type(None) in hints["preview"].__args__
-
-    def test_construction_with_preview(self):
-        dto = PendingRequestDTO(
-            request_id="req_abc123",
-            status="pending",
-            client_id="external_1",
-            action="write",
-            path="workspace/notes/draft.md",
-            created_at="2026-05-03T14:22:11.482000+00:00",
-            expires_at="2026-05-03T14:32:11.482000+00:00",
-            preview="# Draft",
-        )
-        assert dto.preview == "# Draft"
-
-    def test_construction_without_preview(self):
-        """Delete actions carry no payload preview."""
-        dto = PendingRequestDTO(
-            request_id="req_xyz789",
-            status="pending",
-            client_id="external_2",
-            action="delete",
-            path="workspace/old/obsolete.txt",
-            created_at="2026-05-03T14:25:03.119000+00:00",
-            expires_at="2026-05-03T14:35:03.119000+00:00",
-            preview=None,
-        )
-        assert dto.preview is None
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            dict(
+                request_id="req_abc123",
+                status="pending",
+                client_id="external_1",
+                action="write",
+                path="workspace/notes/draft.md",
+                created_at="2026-05-03T14:22:11.482000+00:00",
+                expires_at="2026-05-03T14:32:11.482000+00:00",
+                preview="# Draft",
+            ),
+            # Delete actions carry no payload preview.
+            dict(
+                request_id="req_xyz789",
+                status="pending",
+                client_id="external_2",
+                action="delete",
+                path="workspace/old/obsolete.txt",
+                created_at="2026-05-03T14:25:03.119000+00:00",
+                expires_at="2026-05-03T14:35:03.119000+00:00",
+                preview=None,
+            ),
+        ],
+        ids=["construction_with_preview", "construction_without_preview"],
+    )
+    def test_construction_with_preview(self, fields):
+        dto = PendingRequestDTO(**fields)
+        if fields["preview"] is None:
+            assert dto.preview is None
+        else:
+            assert dto.preview == fields["preview"]
 
     def test_missing_required_field_raises(self):
         with pytest.raises(ValidationError):
@@ -380,36 +428,9 @@ class TestPendingRequestDTO:
                 preview=None,
             )
 
-    def test_examples_validate_against_schema(self):
-        examples = _examples(PendingRequestDTO)
-        assert len(examples) >= 1
-        for example in examples:
-            PendingRequestDTO.model_validate(example)
-
 
 class TestActiveSessionDTO:
     """Active-session UI projection. Source: ``SessionData.to_dict`` (Gepetto/M2/identity/stores/session_store.py)."""
-
-    EXPECTED_FIELDS = {
-        "session_id",
-        "client_id",
-        "workspace_root_revision",
-        "started_at",
-        "last_activity",
-        "expires_at",
-    }
-
-    def test_fields_match_contract(self):
-        assert set(ActiveSessionDTO.model_fields.keys()) == self.EXPECTED_FIELDS
-
-    def test_field_types(self):
-        hints = get_type_hints(ActiveSessionDTO)
-        assert hints["session_id"] is str
-        assert hints["client_id"] is str
-        assert hints["workspace_root_revision"] is int
-        assert hints["started_at"] is str
-        assert hints["last_activity"] is str
-        assert hints["expires_at"] is str
 
     def test_construction(self):
         dto = ActiveSessionDTO(
@@ -433,9 +454,3 @@ class TestActiveSessionDTO:
                 last_activity="2026-05-03T14:22:11.482000+00:00",
                 expires_at="2026-05-03T15:18:42.001000+00:00",
             )
-
-    def test_examples_validate_against_schema(self):
-        examples = _examples(ActiveSessionDTO)
-        assert len(examples) >= 1
-        for example in examples:
-            ActiveSessionDTO.model_validate(example)

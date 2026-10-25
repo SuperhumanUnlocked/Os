@@ -1,4 +1,8 @@
-"""M2 caller gate: resolution, typed 403s, gate-first ordering."""
+"""M2 caller gate: resolution, typed 403s, gate-first ordering.
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the
+gates declare it (then they run at integration only).
+"""
 
 import json
 import sqlite3
@@ -95,34 +99,21 @@ def test_no_transport_is_failclosed(monkeypatch):
     assert ei.value.status_code == 403
 
 
-def test_unknown_slot(monkeypatch):
-    _use_store(monkeypatch, _INTERNAL_2)
-    with pytest.raises(GateError) as ei:
-        resolve("internal_9", make_transport(host="127.0.0.1"))
-    assert ei.value.code == SLOT_UNKNOWN
-
-
-def test_inactive_slot(monkeypatch):
-    _use_store(monkeypatch, {"internal_2": ("inactive", [("ip_allowlist", "127.0.0.1", "active")])})
-    with pytest.raises(GateError) as ei:
-        resolve("internal_2", make_transport(host="127.0.0.1"))
-    assert ei.value.code == SLOT_UNKNOWN
-
-
-def test_external_slot_no_ip_binding(monkeypatch):
+@pytest.mark.parametrize(("roster", "slot", "host", "code"), [
+    (_INTERNAL_2, "internal_9", "127.0.0.1", SLOT_UNKNOWN),
+    ({"internal_2": ("inactive", [("ip_allowlist", "127.0.0.1", "active")])},
+     "internal_2", "127.0.0.1", SLOT_UNKNOWN),
     # Externals carry a process_anchor binding, never an ip_allowlist -> never on
     # this rail.
-    _use_store(monkeypatch, {"external_1": ("active", [("process_anchor", "claude-01", "active")])})
+    ({"external_1": ("active", [("process_anchor", "claude-01", "active")])},
+     "external_1", "127.0.0.1", SLOT_UNKNOWN),
+    (_INTERNAL_2, "internal_2", "8.8.8.8", CALLER_BINDING_MISMATCH),
+], ids=["unknown_slot", "inactive_slot", "external_slot_no_ip_binding", "binding_mismatch"])
+def test_inactive_slot(monkeypatch, roster, slot, host, code):
+    _use_store(monkeypatch, roster)
     with pytest.raises(GateError) as ei:
-        resolve("external_1", make_transport(host="127.0.0.1"))
-    assert ei.value.code == SLOT_UNKNOWN
-
-
-def test_binding_mismatch(monkeypatch):
-    _use_store(monkeypatch, _INTERNAL_2)
-    with pytest.raises(GateError) as ei:
-        resolve("internal_2", make_transport(host="8.8.8.8"))
-    assert ei.value.code == CALLER_BINDING_MISMATCH
+        resolve(slot, make_transport(host=host))
+    assert ei.value.code == code
 
 
 def test_store_unavailable_distinct_marker(monkeypatch):
@@ -385,6 +376,7 @@ class TestWorkerModels:
         assert response.status_code == 503
         assert response.json()["code"] == "NOT_PRODUCTION_ROOT"
 
+    @pytest.mark.tier_b
     def test_a_missing_dev_registry_is_still_an_empty_list(self, default_registry):
         response = _client().get("/api/worker/models")
         assert response.status_code == 200 and response.json() == []

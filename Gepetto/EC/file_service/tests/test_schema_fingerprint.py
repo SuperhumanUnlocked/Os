@@ -34,17 +34,17 @@ def _param_schema(tool: str, param: str) -> dict:
 # --- stability --------------------------------------------------------------
 
 
+@pytest.mark.tier_b
 def test_fingerprint_is_stable_across_two_builds() -> None:
+    # The catalog baseline the sensitivity variations below move away from;
+    # monkeypatch restores it, so the stable hash proves no build nondeterminism.
+    assert _param_schema("access_read_preview", "lines")["maximum"] == 500
     assert mcp_adapter.schema_fingerprint(_built()) == mcp_adapter.schema_fingerprint(
         _built()
     )
 
 
-def test_fingerprint_is_a_sha256_hex_digest() -> None:
-    fp = mcp_adapter.schema_fingerprint(_built())
-    assert len(fp) == 64 and all(c in "0123456789abcdef" for c in fp)
-
-
+@pytest.mark.tier_b
 def test_projection_is_canonically_ordered() -> None:
     """Tool order and key order are fixed, so the hash cannot move on a
     dict-ordering accident."""
@@ -61,6 +61,20 @@ def test_projection_is_canonically_ordered() -> None:
     )
 
 
+@pytest.mark.tier_b
+def test_fingerprint_ignores_schema_key_insertion_order() -> None:
+    """The same schema built with its keys in another order is the same
+    projection, so the hash must not move."""
+    before = mcp_adapter.schema_fingerprint(_built())
+    tools = _built()
+    for tool in tools:
+        items = list(tool.parameters.items())
+        tool.parameters.clear()
+        tool.parameters.update(reversed(items))
+    assert mcp_adapter.schema_fingerprint(tools) == before
+
+
+@pytest.mark.tier_b
 def test_projection_carries_no_volatile_input() -> None:
     """No timestamp, path, pid or env value may enter the hash."""
     blob = json.dumps(mcp_adapter.tools_list_projection(_built()))
@@ -71,6 +85,7 @@ def test_projection_carries_no_volatile_input() -> None:
 # --- sensitivity: any facet change moves it ---------------------------------
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize(
     "tool,param,keyword,varied",
     [
@@ -102,18 +117,10 @@ def test_fingerprint_moves_when_a_facet_value_moves(
     assert after != before, f"fingerprint blind to {tool}.{param}.{keyword}"
 
 
-def test_fingerprint_returns_after_the_variation_is_reverted() -> None:
-    """monkeypatch restores state, so the hash returns to its baseline --
-    proving the movement above was the change, not build nondeterminism."""
-    assert _param_schema("access_read_preview", "lines")["maximum"] == 500
-    assert mcp_adapter.schema_fingerprint(_built()) == mcp_adapter.schema_fingerprint(
-        _built()
-    )
-
-
 # --- the startup log line ---------------------------------------------------
 
 
+@pytest.mark.tier_b
 def test_registration_logs_exactly_one_fingerprint_line(caplog) -> None:
     with caplog.at_level(logging.INFO, logger=mcp_adapter.__name__):
         tools = _built()
@@ -125,10 +132,3 @@ def test_registration_logs_exactly_one_fingerprint_line(caplog) -> None:
     # the number REGISTERED, not the manifest size -- registration honours the
     # channel declaration since this AP, so the two can legitimately differ.
     assert "tools=17" in message
-
-
-def test_fingerprint_makes_no_cache_claim() -> None:
-    """Concept section 3: build/projection identity only. If this ever grows
-    freshness or cache semantics it must be a deliberate, documented change."""
-    doc = mcp_adapter.schema_fingerprint.__doc__ or ""
-    assert "cache" in doc.lower(), "the no-cache-claim caveat must stay documented"

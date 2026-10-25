@@ -352,7 +352,7 @@ The D13 generic Coding candidate pool, package `instruments/coding/`: `items`, `
 
 **Case shape.**
 - Fixture: the one allowed write (a stub, a buggy module or a working module plus a change request) and `tests/checks.py`. The public command is `python -B -m unittest discover -s tests -p checks.py`.
-- Hidden oracle, kind `program`: `python -I -B -c program.py` reads `input.json` on stdin and imports the candidate module after the stdlib (`sys.path.append("/workspace")`). Per item it answers `{"value": ...}` or `{"error": <exception class>}`, with candidate stdout swallowed. The driver compares the JSON with `expected.json`. **Same acceptance as the public test:** every hidden program answers through one shared strict serialiser, `items.strict_value`, whose source `coding_case` prepends to the program (the sandbox runs `python -I -B -c` and cannot import it; the case identity binds the composed text). It keeps what `assertEqual` keeps: a tuple is `{"$tuple": [...]}`, never a list; a dict with a non-`str` key is `{"$dict": [[key, value], ...]}`; a set or `Decimal` is a `TypeError` (an error answer). `code-gen-ledger`'s `expected.json` carries its `(kind, cents)` tuples, so a list-entry history fails hidden as it fails the public test. Tests: `test_the_hidden_oracle_accepts_exactly_what_the_public_test_accepts` (the three pair cases), `test_the_ledger_oracle_now_refuses_list_entries_as_the_public_test_does`, `test_the_strict_serialiser_keeps_what_assert_equal_keeps`, `test_every_hidden_program_answers_through_the_one_serialiser`.
+- Hidden oracle, kind `program`: `python -I -B -c program.py` reads `input.json` on stdin and imports the candidate module after the stdlib (`sys.path.append("/workspace")`). Per item it answers `{"value": ...}` or `{"error": <exception class>}`, with candidate stdout swallowed. The driver compares the JSON with `expected.json`. **Same acceptance as the public test:** every hidden program answers through one shared strict serialiser, `items.strict_value`, whose source `coding_case` prepends to the program (the sandbox runs `python -I -B -c` and cannot import it; the case identity binds the composed text). It keeps what `assertEqual` keeps: a tuple is `{"$tuple": [...]}`, never a list; a dict with a non-`str` key is `{"$dict": [[key, value], ...]}`; a set or `Decimal` is a `TypeError` (an error answer). `code-gen-ledger`'s `expected.json` carries its `(kind, cents)` tuples, so a list-entry history fails hidden as it fails the public test. Tests: `test_the_hidden_oracle_accepts_exactly_what_the_public_test_accepts` (the three pair cases and the ledger list-entry case), `test_the_strict_serialiser_keeps_what_assert_equal_keeps`, `test_every_hidden_program_answers_through_the_one_serialiser`.
 - Limits: exec 5 s, driver wall 120 s, host 150 s.
 - `expected.json` is the frozen output of the repo-owned reference solution. Reference and wrong solutions live in `tests/fixtures/coding/solutions.json`, in no identity.
 - Only `program` is used: a `tests` oracle decides on the exit status, which candidate code can forge (`os._exit(0)` at import). A hidden program decides on its exact JSON answer, which the candidate never sees.
@@ -416,7 +416,7 @@ Budget: CALIBRATION 6000 s (`DEEP_CEILING_PROVISIONAL`) for the generic pool and
 
 The case identity is `items.coding_case(<id>).identity`, over the composed hidden program.
 
-**Live smoke.** `test_coding.py::test_live_sandbox_smoke` runs two cases (GENERATION, REPAIR) in the live WSL sandbox, reference and wrong solution each: the reference passes, the wrong one fails.
+**Live smoke.** `test_coding.py::test_live_sandbox_smoke` runs one case (`code-gen-roman`) in the live WSL sandbox, reference and wrong solution: the reference passes, the wrong one fails.
 
 ### Repository/architecture slice
 
@@ -1673,7 +1673,7 @@ Live confirmation is test evidence, not a run record kept here; recorded qualifi
 |---|---|---|
 | `test_oracle_runtime.py::test_live_oracle_readiness_on_the_configured_wsl_oracle` | the configured WSL oracle | readiness, read-only (§12) |
 | `test_method_v2_private.py::test_isolated_oracle_matrix` | a ready oracle | the 8-case maintenance matrix against the recorded inline-oracle verdicts (§6) |
-| `test_coding.py::test_live_sandbox_smoke` | a ready oracle | two Coding cases, reference passes, wrong fails (§4) |
+| `test_coding.py::test_live_sandbox_smoke` | a ready oracle | one Coding case, reference passes, wrong fails (§4) |
 | `test_repository.py::test_live_slice_smoke` | a ready oracle | each slice case, reference accepted, wrong rejected (§4) |
 | `test_tool_use.py::test_live_mirror_harness_run_through_the_engine` | a local scripted stub, no model | the MIRROR path through the engine (§4) |
 

@@ -73,6 +73,8 @@ class TestProvenance:
         params = resolve_context_budget(32768, None)
         assert params.ceiling == 32768
         assert params.ceiling_provenance == CeilingProvenance.DECLARED.value
+        # Below the lowest corridor rung the provenance still travels.
+        assert resolve_context_budget(4000, None).ceiling_provenance == "declared"
 
     def test_qualified_when_runtime_ceiling_present(self):
         params = resolve_context_budget(32768, 16384)
@@ -110,29 +112,25 @@ class TestProvenance:
 
 class TestTrustOnlyValidation:
 
-    @pytest.mark.parametrize("bad", [0, -1, -32768])
-    def test_non_positive_budget_refused(self, bad):
-        with pytest.raises(ContextBudgetError, match="positive"):
-            resolve_context_budget(bad, None)
-
-    @pytest.mark.parametrize("bad", [None, "32768", 32768.0, [], {}])
-    def test_structurally_invalid_budget_refused(self, bad):
-        with pytest.raises(ContextBudgetError, match="integer"):
-            resolve_context_budget(bad, None)
-
-    def test_bool_is_not_an_integer_budget(self):
-        """bool is an int subclass; True must not read as a 1-token ceiling."""
-        with pytest.raises(ContextBudgetError, match="integer"):
-            resolve_context_budget(True, None)
-
-    @pytest.mark.parametrize("bad", [0, -1])
-    def test_non_positive_runtime_ceiling_refused(self, bad):
-        with pytest.raises(ContextBudgetError, match="positive"):
-            resolve_context_budget(32768, bad)
-
-    def test_structurally_invalid_runtime_ceiling_refused(self):
-        with pytest.raises(ContextBudgetError, match="integer"):
-            resolve_context_budget(32768, "16384")
+    @pytest.mark.parametrize("context_limit,runtime_ceiling,match", [
+        pytest.param(0, None, "positive", id="non_positive_budget_refused-0"),
+        pytest.param(-1, None, "positive", id="non_positive_budget_refused-1"),
+        pytest.param(-32768, None, "positive", id="non_positive_budget_refused-2"),
+        pytest.param(None, None, "integer", id="structurally_invalid_budget_refused-0"),
+        pytest.param("32768", None, "integer", id="structurally_invalid_budget_refused-1"),
+        pytest.param(32768.0, None, "integer", id="structurally_invalid_budget_refused-2"),
+        pytest.param([], None, "integer", id="structurally_invalid_budget_refused-3"),
+        pytest.param({}, None, "integer", id="structurally_invalid_budget_refused-4"),
+        # bool is an int subclass; True must not read as a 1-token ceiling.
+        pytest.param(True, None, "integer", id="bool_is_not_an_integer_budget"),
+        pytest.param(32768, 0, "positive", id="non_positive_runtime_ceiling_refused-0"),
+        pytest.param(32768, -1, "positive", id="non_positive_runtime_ceiling_refused-1"),
+        pytest.param(32768, "16384", "integer",
+                     id="structurally_invalid_runtime_ceiling_refused"),
+    ])
+    def test_non_positive_budget_refused(self, context_limit, runtime_ceiling, match):
+        with pytest.raises(ContextBudgetError, match=match):
+            resolve_context_budget(context_limit, runtime_ceiling)
 
     def test_refusal_names_the_offending_field(self):
         """A caller must be able to tell which of the two quantities is bad."""
@@ -140,12 +138,6 @@ class TestTrustOnlyValidation:
             resolve_context_budget(0, None)
         with pytest.raises(ContextBudgetError, match="runtime_context_ceiling"):
             resolve_context_budget(32768, 0)
-
-    def test_no_fallback_constant_on_refusal(self):
-        """UNKNOWN is not a state this function can represent. It refuses
-        rather than substituting a number."""
-        with pytest.raises(ContextBudgetError):
-            resolve_context_budget(None, None)
 
 
 # ============================================================================
@@ -155,29 +147,30 @@ class TestTrustOnlyValidation:
 
 class TestClamp:
 
-    def test_budget_above_runtime_ceiling_is_clamped_not_refused(self):
-        params = resolve_context_budget(32768, 8192)
-        assert params.ceiling == 8192
-        assert params.clamped is True
-        assert params.clamped_from == 32768
-
-    def test_clamp_records_both_values(self):
-        """The alarm has to be able to name both; the record carries both."""
-        params = resolve_context_budget(65536, 16384)
-        assert (params.clamped_from, params.ceiling) == (65536, 16384)
-
-    def test_budget_below_runtime_ceiling_is_not_a_clamp(self):
-        params = resolve_context_budget(8192, 32768)
-        assert params.ceiling == 8192
-        assert params.clamped is False
-        assert params.clamped_from is None
-
-    def test_equal_values_are_not_a_clamp(self):
-        params = resolve_context_budget(32768, 32768)
-        assert params.clamped is False
-
-    def test_declared_path_never_clamps(self):
-        assert resolve_context_budget(32768, None).clamped is False
+    @pytest.mark.parametrize("context_limit,runtime_ceiling,expected", [
+        pytest.param(32768, 8192,
+                     {"ceiling": 8192, "clamped": True, "clamped_from": 32768},
+                     id="budget_above_runtime_ceiling_is_clamped_not_refused"),
+        # The alarm has to be able to name both; the record carries both.
+        pytest.param(65536, 16384, {"clamped_from": 65536, "ceiling": 16384},
+                     id="clamp_records_both_values"),
+        pytest.param(8192, 32768,
+                     {"ceiling": 8192, "clamped": False, "clamped_from": None},
+                     id="budget_below_runtime_ceiling_is_not_a_clamp"),
+        pytest.param(32768, 32768, {"clamped": False},
+                     id="equal_values_are_not_a_clamp"),
+        pytest.param(32768, None, {"clamped": False},
+                     id="declared_path_never_clamps"),
+    ])
+    def test_budget_above_runtime_ceiling_is_clamped_not_refused(
+        self, context_limit, runtime_ceiling, expected
+    ):
+        params = resolve_context_budget(context_limit, runtime_ceiling)
+        for field, value in expected.items():
+            if value is None or isinstance(value, bool):
+                assert getattr(params, field) is value
+            else:
+                assert getattr(params, field) == value
 
 
 # ============================================================================

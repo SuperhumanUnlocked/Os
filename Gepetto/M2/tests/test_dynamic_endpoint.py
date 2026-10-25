@@ -3,6 +3,9 @@ Tests for Dynamic LLM Endpoint (M2 side).
 
 S5 RunRequest model tests are in EC/workerbee/tests/test_run_request_endpoint.py
 (AD-3.8: M2 must not import EC.workerbee).
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the
+gates declare it (then they run at integration only).
 """
 
 from unittest.mock import MagicMock, patch
@@ -55,6 +58,12 @@ def _seed(store):
                   runtime="ollama", endpoint=None)
 
 
+def _seed_trailing_slash(store):
+    """Seed: 1 vllm instance whose endpoint carries a trailing slash."""
+    _add_instance(store, "vllm-test", "test/model",
+                  runtime="vllm", endpoint="http://127.0.0.1:8001/")
+
+
 def _runtime_target(host: str = "192.168.50.151") -> RuntimeTargetConfig:
     return RuntimeTargetConfig(
         endpoint=f"http://{host}:8000",
@@ -63,28 +72,6 @@ def _runtime_target(host: str = "192.168.50.151") -> RuntimeTargetConfig:
 
 
 class TestResolveLlmEndpoint:
-
-    def test_running_vllm_projects_target_address(self, store):
-        _seed(store)
-        store.update_status("vllm-qwen32b-nvfp4", "LOADING")
-        store.update_status("vllm-qwen32b-nvfp4", "RUNNING")
-        ep = _resolve_llm_endpoint(store, _runtime_target())
-        assert ep == "http://192.168.50.151:8001/v1"
-
-    def test_loopback_target_projects_loopback(self, store):
-        _seed(store)
-        store.update_status("vllm-qwen32b-nvfp4", "LOADING")
-        store.update_status("vllm-qwen32b-nvfp4", "RUNNING")
-        ep = _resolve_llm_endpoint(store, _runtime_target("127.0.0.1"))
-        assert ep == "http://127.0.0.1:8001/v1"
-
-    def test_running_trt_port_preserved(self, store):
-        """Registry-owned port 8002 is preserved."""
-        _seed(store)
-        store.update_status("trt-qwen32b-nvfp4", "LOADING")
-        store.update_status("trt-qwen32b-nvfp4", "RUNNING")
-        ep = _resolve_llm_endpoint(store, _runtime_target())
-        assert ep == "http://192.168.50.151:8002/v1"
 
     def test_no_running_heavy_returns_none(self, store):
         _seed(store)
@@ -95,19 +82,32 @@ class TestResolveLlmEndpoint:
         ep = _resolve_llm_endpoint(None)
         assert ep is None
 
-    def test_endpoint_trailing_slash_normalized(self, store):
-        _add_instance(store, "vllm-test", "test/model",
-                      runtime="vllm", endpoint="http://127.0.0.1:8001/")
-        store.update_status("vllm-test", "LOADING")
-        store.update_status("vllm-test", "RUNNING")
-        ep = _resolve_llm_endpoint(store, _runtime_target())
-        assert ep == "http://192.168.50.151:8001/v1"
-
-    def test_ollama_running_not_returned(self, store):
-        """Ollama instances are always-on but not returned as LLM endpoint."""
-        _seed(store)
-        ep = _resolve_llm_endpoint(store, _runtime_target())
-        assert ep is None
+    @pytest.mark.parametrize(
+        "seed, pid, host, expected",
+        [
+            (_seed_trailing_slash, "vllm-test", "192.168.50.151",
+             "http://192.168.50.151:8001/v1"),
+            (_seed, "vllm-qwen32b-nvfp4", "192.168.50.151",
+             "http://192.168.50.151:8001/v1"),
+            (_seed, "vllm-qwen32b-nvfp4", "127.0.0.1",
+             "http://127.0.0.1:8001/v1"),
+            # Registry-owned port 8002 is preserved.
+            (_seed, "trt-qwen32b-nvfp4", "192.168.50.151",
+             "http://192.168.50.151:8002/v1"),
+        ],
+        ids=[
+            "endpoint_trailing_slash_normalized",
+            "running_vllm_projects_target_address",
+            "loopback_target_projects_loopback",
+            "running_trt_port_preserved",
+        ],
+    )
+    def test_endpoint_trailing_slash_normalized(self, store, seed, pid, host, expected):
+        seed(store)
+        store.update_status(pid, "LOADING")
+        store.update_status(pid, "RUNNING")
+        ep = _resolve_llm_endpoint(store, _runtime_target(host))
+        assert ep == expected
 
     def test_multi_active_returns_deterministic_first_by_profile_id(
         self, store,
@@ -161,12 +161,22 @@ class TestResolveLlmEndpoint:
 
         assert secret not in str(raised.value)
 
-    def test_running_instance_no_endpoint_returns_none(self, store):
+    def test_running_instance_no_endpoint_returns_none(self):
         """Running instance with empty endpoint → None."""
-        _add_instance(store, "vllm-test", "test/model",
-                      runtime="vllm", endpoint="")
-        ep = _resolve_llm_endpoint(store)
+        running = RuntimeInstance(
+            runtime_profile_id="vllm-test", model_id="test/model",
+            runtime="vllm", device="spark", endpoint="",
+            runtime_status="RUNNING", client_id="internal_2",
+            last_updated=TS, registered_at=TS,
+        )
+        mock_store = MagicMock()
+        mock_store.get_running_heavy_instance.return_value = running
+        ep = _resolve_llm_endpoint(mock_store, _runtime_target())
         assert ep is None
+        mock_store.get_running_heavy_instance.assert_called_once_with("spark")
+
+
+@pytest.mark.tier_b
 class TestForwardToS5Payload:
 
     @patch("Gepetto.M2.flow.execution_router.httpx2.post")

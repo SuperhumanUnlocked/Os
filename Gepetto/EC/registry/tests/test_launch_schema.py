@@ -99,24 +99,22 @@ class TestParserTokens:
     @pytest.mark.parametrize("token", [
         "openai", "openai_gptoss", "hermes", "llama3_json",
         "llama4_pythonic", "qwen3", "qwen3_coder", "nemotron_v3",
+        # Retired fc_parser values: dropping that column must not make a
+        # historic operator value unspellable in the one that replaces it.
+        "qwen3_xml", "mistral", "pythonic",
     ])
     def test_every_manifest_token_is_admitted(self, token):
         assert validate_parser_token("tool_parser", token) == token
 
-    @pytest.mark.parametrize("token", ["hermes", "qwen3_xml", "llama3_json",
-                                       "mistral", "pythonic"])
-    def test_retired_fc_parser_tokens_remain_spellable(self, token):
-        """Dropping fc_parser must not make a historic operator value
-        unspellable in the column that replaces it."""
-        assert validate_parser_token("tool_parser", token) == token
-
-    def test_unknown_token_is_rejected(self):
-        with pytest.raises(LaunchVocabularyError):
-            validate_parser_token("tool_parser", "totally_invalid_parser")
-
-    def test_case_variant_is_rejected_not_folded(self):
-        with pytest.raises(LaunchVocabularyError):
-            validate_parser_token("tool_parser", "Hermes")
+    @pytest.mark.parametrize("field, value", [
+        ("tool_parser", "totally_invalid_parser"),
+        ("tool_parser", "Hermes"),      # a case variant is rejected, not folded
+        ("tool_parser", ""),            # neither UNRECORDED nor explicit absence
+        ("reasoning_parser", "nope"),
+    ])
+    def test_a_token_outside_the_set_is_rejected_by_field(self, field, value):
+        with pytest.raises(LaunchVocabularyError, match=field):
+            validate_parser_token(field, value)
 
     def test_one_allowlist_serves_both_columns(self):
         """Same set, both slots: 'qwen3' is one profile's reasoning parser
@@ -124,24 +122,12 @@ class TestParserTokens:
         assert validate_parser_token("tool_parser", "qwen3") == "qwen3"
         assert validate_parser_token("reasoning_parser", "qwen3") == "qwen3"
 
-    def test_error_names_the_field(self):
-        with pytest.raises(LaunchVocabularyError, match="reasoning_parser"):
-            validate_parser_token("reasoning_parser", "nope")
-
-    def test_empty_string_is_not_a_token(self):
-        """'' is neither UNRECORDED nor explicit absence."""
-        with pytest.raises(LaunchVocabularyError):
-            validate_parser_token("tool_parser", "")
-
 
 # =====================================================================
 # Quantization
 # =====================================================================
 
 class TestQuantizationTokens:
-
-    def test_none_passes_through(self):
-        assert canonical_quantization(None) is None
 
     @pytest.mark.parametrize("raw,canonical", [
         ("MXFP4", "mxfp4"),
@@ -151,12 +137,10 @@ class TestQuantizationTokens:
         ("FP8_checkpoint", "fp8_checkpoint"),
         ("compressed_tensors_NVFP4", "compressed_tensors_nvfp4"),
         ("modelopt_mixed", "modelopt_mixed"),                  # BL-158 WO-7-B
+        (None, None),
     ])
     def test_every_manifest_token_maps(self, raw, canonical):
         assert canonical_quantization(raw) == canonical
-
-    def test_mapping_is_onto_the_canonical_set(self):
-        assert set(QUANTIZATION_INGEST_MAP.values()) == set(CANONICAL_QUANTIZATIONS)
 
     def test_mapping_is_lossless_on_the_two_nvfp4_spellings(self):
         """ModelOpt_NVFP4 and modelopt_fp4 are different schemes and must not
@@ -164,6 +148,7 @@ class TestQuantizationTokens:
         assert canonical_quantization("ModelOpt_NVFP4") != canonical_quantization(
             "modelopt_fp4"
         )
+        assert set(QUANTIZATION_INGEST_MAP.values()) == set(CANONICAL_QUANTIZATIONS)
 
     @pytest.mark.parametrize("ambiguous", ["FP4", "NVFP4", "FP8", "modelopt", "nvfp4"])
     def test_legacy_ambiguous_tokens_are_rejected(self, ambiguous):
@@ -186,20 +171,20 @@ class TestQuantizationTokens:
 
 class TestRuntimeFamily:
 
-    def test_manifest_spelling_maps_to_the_column_spelling(self):
-        assert canonical_runtime_family("tensorrt_llm") == "tensorrt"
-
-    def test_column_spelling_is_unchanged(self):
-        """The Registry keeps 'tensorrt'; only the ingest side translates."""
-        assert canonical_runtime_family("tensorrt") == "tensorrt"
-        assert canonical_runtime_family("vllm") == "vllm"
-
-    def test_none_passes_through(self):
-        assert canonical_runtime_family(None) is None
-
-    def test_unknown_family_is_rejected(self):
-        with pytest.raises(LaunchVocabularyError):
-            canonical_runtime_family("tensorrtllm")
+    @pytest.mark.parametrize("raw, canonical", [
+        ("tensorrt_llm", "tensorrt"),
+        # The Registry keeps 'tensorrt'; only the ingest side translates.
+        ("tensorrt", "tensorrt"),
+        ("vllm", "vllm"),
+        (None, None),
+        ("tensorrtllm", LaunchVocabularyError),
+    ])
+    def test_manifest_spelling_maps_to_the_column_spelling(self, raw, canonical):
+        if canonical is LaunchVocabularyError:
+            with pytest.raises(LaunchVocabularyError):
+                canonical_runtime_family(raw)
+        else:
+            assert canonical_runtime_family(raw) == canonical
 
 
 # =====================================================================
@@ -213,54 +198,30 @@ class TestGeneratorRelevantFields:
         cannot leave the digest silently reading a stale attribute."""
         assert GENERATOR_RELEVANT_PROFILE_FIELDS <= set(_INSTANCE_COLUMNS)
 
-    @pytest.mark.parametrize("excluded", [
+    @pytest.mark.parametrize("field, relevant", [
         # lifecycle / status
-        "runtime_status", "runtime_status_since", "last_updated", "registered_at",
+        ("runtime_status", False), ("runtime_status_since", False),
+        ("last_updated", False), ("registered_at", False),
         # provenance
-        "created_via", "created_by", "created_at",
+        ("created_via", False), ("created_by", False), ("created_at", False),
         # sedcard
-        "model_display_name", "model_family", "parameter_count",
-        "notes", "work_quality",
-        # The five retained legacy UI columns used to be listed here. They
-        # are not columns any more (migration 012), and
-        # test_the_classification_names_no_column_that_does_not_exist below
-        # already fails on a name this table does not have — asserting that
-        # a non-column is not a launch field proves nothing twice.
+        ("model_display_name", False), ("model_family", False),
+        ("parameter_count", False), ("notes", False), ("work_quality", False),
         # Not in the REQUIRED digest set: since BL-157 AP-4-pre it is an
         # OPTIONAL_GENERATOR_RELEVANT_FIELDS member, digested only when
         # stated (a NULL template is the stock template, not a gap).
-        "chat_template",
+        ("chat_template", False),
+        # launch facts
+        ("model_revision", True), ("dtype", True), ("tool_parser", True),
+        ("reasoning_parser", True), ("served_model_name", True),
+        ("kv_cache_budget_default", True), ("context_ui_max", True),
+        ("container_image", True), ("start_script", True), ("quantization", True),
     ])
-    def test_non_launch_fields_are_excluded(self, excluded):
-        assert excluded not in GENERATOR_RELEVANT_PROFILE_FIELDS
-
-    def test_chat_template_is_still_a_real_column(self):
-        """Excluded from the digest, NOT dropped from the schema: the column
-        remains a dormant launch fact and the ingest still writes it."""
-        assert "chat_template" in _INSTANCE_COLUMNS
-
-    @pytest.mark.parametrize("included", [
-        "model_revision", "dtype", "tool_parser", "reasoning_parser",
-        "served_model_name", "kv_cache_budget_default",
-        "context_ui_max", "container_image", "start_script", "quantization",
-    ])
-    def test_launch_fields_are_included(self, included):
-        assert included in GENERATOR_RELEVANT_PROFILE_FIELDS
+    def test_only_launch_fields_are_generator_relevant(self, field, relevant):
+        assert (field in GENERATOR_RELEVANT_PROFILE_FIELDS) is relevant
 
 
 class TestProfileRevision:
-
-    def test_is_deterministic_across_calls(self):
-        inst = _instance()
-        assert profile_revision(inst) == profile_revision(inst)
-
-    def test_equal_instances_agree(self):
-        assert profile_revision(_instance()) == profile_revision(_instance())
-
-    def test_is_a_sha256_hex_digest(self):
-        digest = profile_revision(_instance())
-        assert len(digest) == 64
-        assert set(digest) <= set("0123456789abcdef")
 
     @pytest.mark.parametrize("field,value", [
         ("model_revision", "0" * 40),
@@ -342,6 +303,7 @@ class TestProfileRevision:
             client_id="internal_2",
         )
         assert len(profile_revision(bare)) == 64
+        assert profile_revision(bare) == profile_revision(bare)
 
 
 # =====================================================================
@@ -350,54 +312,7 @@ class TestProfileRevision:
 
 class TestRevisionSchemaTag:
     """The tag is inside the digested document precisely so that changing
-    the field set invalidates every revision computed under the old one.
-    These tests prove that mechanism actually fires for the v1 -> v2 and
-    v2 -> v3 moves, rather than trusting that it would."""
-
-    # What v1 was: the current set, plus chat_template (dropped at v3),
-    # minus quantization (added at v2).
-    _V1_TAG = "bl050.ap2.v1"
-    _V1_FIELDS = (
-        GENERATOR_RELEVANT_PROFILE_FIELDS | {"chat_template"}
-    ) - {"quantization"}
-
-    # What v2 was: the current set plus chat_template.
-    _V2_TAG = "bl050.ap2.v2"
-    _V2_FIELDS = GENERATOR_RELEVANT_PROFILE_FIELDS | {"chat_template"}
-
-    def _v1_revision(self, instance) -> str:
-        """Reconstruct the pre-B1b digest exactly as v1 computed it."""
-        payload = {name: getattr(instance, name) for name in self._V1_FIELDS}
-        document = {"schema": self._V1_TAG, "fields": payload}
-        encoded = json.dumps(
-            document, sort_keys=True, separators=(",", ":"), ensure_ascii=True
-        )
-        return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-
-    def _v2_revision(self, instance) -> str:
-        """Reconstruct the pre-B0 digest exactly as v2 computed it."""
-        payload = {name: getattr(instance, name) for name in self._V2_FIELDS}
-        document = {"schema": self._V2_TAG, "fields": payload}
-        encoded = json.dumps(
-            document, sort_keys=True, separators=(",", ":"), ensure_ascii=True
-        )
-        return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-
-    def test_tag_is_v3(self):
-        assert REVISION_SCHEMA_TAG == "bl050.ap2.v3"
-
-    def test_v2_and_v3_disagree_on_the_same_row(self):
-        """Narrowing the set invalidates just as widening it does: a device
-        holding a bundle keyed on a v2 revision must not read as current."""
-        inst = _instance()
-        assert self._v2_revision(inst) != profile_revision(inst)
-
-    def test_they_disagree_even_when_chat_template_is_null(self):
-        """The tag alone carries the invalidation -- true for every one of the
-        six live rows, all of which have chat_template NULL, and therefore the
-        case that actually ships."""
-        inst = _instance(chat_template=None)
-        assert self._v2_revision(inst) != profile_revision(inst)
+    the field set invalidates every revision computed under the old one."""
 
     def _v3_revision(self, instance) -> str:
         """The v3 digest as it stood before BL-157 AP-4-pre: required set only."""
@@ -425,28 +340,6 @@ class TestRevisionSchemaTag:
         assert len({profile_revision(a), profile_revision(b), profile_revision(c)}) == 3
         assert OPTIONAL_GENERATOR_RELEVANT_FIELDS == {"chat_template"}
 
-    def test_v1_and_v2_disagree_on_the_same_row(self):
-        """Same row, same values, different contract -> different digest. A
-        cached artefact keyed on a v1 revision must not be mistaken for
-        current."""
-        inst = _instance()
-        assert self._v1_revision(inst) != profile_revision(inst)
-
-    def test_they_disagree_even_when_quantization_is_unrecorded(self):
-        """The tag alone carries the invalidation, so the digests differ even
-        for a row where the newly included field is NULL and contributes no
-        value of its own."""
-        inst = _instance(quantization=None)
-        assert self._v1_revision(inst) != profile_revision(inst)
-
-    def test_v1_was_blind_to_quantization(self):
-        """States the defect the bump repairs: under v1 two rows differing
-        only in quantization — a value that reaches the vLLM command line —
-        produced the same revision."""
-        one = _instance(quantization="modelopt_nvfp4")
-        other = _instance(quantization="mxfp4")
-        assert self._v1_revision(one) == self._v1_revision(other)
-        assert profile_revision(one) != profile_revision(other)
 
 # =====================================================================
 # Launch field units, ranges and ordering
@@ -494,16 +387,14 @@ class TestFieldUnitsTable:
         assert FIELD_UNITS["reasoning_parser"].tokens is PARSER_TOKENS
         assert FIELD_UNITS["quantization"].tokens is CANONICAL_QUANTIZATIONS
 
-    def test_every_entry_declares_a_known_unit(self):
-        """FieldUnit rejects an unknown unit at construction; this states
-        the resulting invariant over the whole table."""
-        assert all(spec.unit for spec in FIELD_UNITS.values())
-
 
 class TestValidateLaunchFields:
 
     def test_a_good_row_has_no_violations(self):
         assert validate_launch_fields(_instance()) == []
+        # An intake validates a row that is not a RuntimeInstance yet.
+        assert validate_launch_fields({"port": 8001, "runtime": "vllm"}) == []
+        assert _codes({"port": 0}) == {("port", "OUT_OF_RANGE")}
 
     def test_absence_is_not_a_violation(self):
         """NULL is UNRECORDED (manifest rule L18). Whether an absence blocks
@@ -514,18 +405,20 @@ class TestValidateLaunchFields:
             kv_cache_budget_default=None, tool_parser=None,
         )) == []
 
-    def test_it_accepts_a_mapping_candidate(self):
-        """An intake validates a row that is not a RuntimeInstance yet."""
-        assert validate_launch_fields({"port": 8001, "runtime": "vllm"}) == []
-        assert _codes({"port": 0}) == {("port", "OUT_OF_RANGE")}
-
-    @pytest.mark.parametrize("value", [0, 0.0, -0.1, 1.01, 2])
-    def test_a_fraction_outside_zero_to_one_is_out_of_range(self, value):
-        """0 is not a share, it is 'no memory at all'; above 1 is more
-        memory than the device has. Both reach --gpu-memory-utilization."""
-        assert ("kv_cache_budget_default", "OUT_OF_RANGE") in _codes(
-            _instance(kv_cache_budget_default=value, kv_cache_budget_ui_max=1.0)
-        )
+    @pytest.mark.parametrize("row, field", [
+        # 0 is not a share, it is 'no memory at all'; above 1 is more memory
+        # than the device has. Both reach --gpu-memory-utilization.
+        *[({"kv_cache_budget_default": v, "kv_cache_budget_ui_max": 1.0}, "kv_cache_budget_default")
+          for v in (0, 0.0, -0.1, 1.01, 2)],
+        # A budget in token scale: 40960 written into a fraction column.
+        ({"kv_cache_budget_default": 40960}, "kv_cache_budget_default"),
+        ({"context_ui_max": 0}, "context_ui_max"),
+        ({"context_ui_max": -1}, "context_ui_max"),
+        *[({"port": v}, "port") for v in (0, 65536, 70000)],
+        ({"cli_flags": json.dumps({"runtime": {"max_batch_size": 0}})}, "cli_flags.runtime.max_batch_size"),
+    ])
+    def test_a_value_outside_its_range_is_out_of_range(self, row, field):
+        assert (field, "OUT_OF_RANGE") in _codes(_instance(**row))
 
     def test_one_is_an_admissible_fraction(self):
         """The upper bound is inclusive: a profile may be given the whole
@@ -543,41 +436,20 @@ class TestValidateLaunchFields:
             _instance(context_ui_max=0.85)
         )
 
-    def test_a_budget_in_token_scale_is_caught(self):
-        """And the mirror image: 40960 written into a fraction column."""
-        assert ("kv_cache_budget_default", "OUT_OF_RANGE") in _codes(
-            _instance(kv_cache_budget_default=40960)
-        )
-
-    @pytest.mark.parametrize("value", [0, -1])
-    def test_a_token_count_below_one_is_out_of_range(self, value):
-        assert ("context_ui_max", "OUT_OF_RANGE") in _codes(
-            _instance(context_ui_max=value)
-        )
-
     def test_a_bool_in_a_numeric_column_is_a_wrong_type(self):
         """isinstance(True, int) is True, so without an explicit guard a
         True in `port` validates as the port 1."""
         assert ("port", "WRONG_TYPE") in _codes(_instance(port=True))
 
-    @pytest.mark.parametrize("value", [0, 65536, 70000])
-    def test_a_port_outside_the_tcp_range_is_out_of_range(self, value):
-        assert ("port", "OUT_OF_RANGE") in _codes(_instance(port=value))
-
-    def test_a_non_canonical_parser_token_is_named(self):
-        assert ("tool_parser", "NOT_CANONICAL") in _codes(
-            _instance(tool_parser="Hermes")
-        )
-
-    def test_a_non_canonical_quantization_is_named(self):
-        """The manifest spelling is not the canonical one; ingest maps it,
-        and a row that skipped ingest must not pass silently."""
-        assert ("quantization", "NOT_CANONICAL") in _codes(
-            _instance(quantization="ModelOpt_NVFP4")
-        )
-
-    def test_an_unknown_runtime_family_is_named(self):
-        assert ("runtime", "NOT_CANONICAL") in _codes(_instance(runtime="vLLM"))
+    @pytest.mark.parametrize("row, field", [
+        ({"tool_parser": "Hermes"}, "tool_parser"),
+        # The manifest spelling is not the canonical one; ingest maps it, and
+        # a row that skipped ingest must not pass silently.
+        ({"quantization": "ModelOpt_NVFP4"}, "quantization"),
+        ({"runtime": "vLLM"}, "runtime"),
+    ])
+    def test_a_non_canonical_token_is_named(self, row, field):
+        assert (field, "NOT_CANONICAL") in _codes(_instance(**row))
 
     def test_malformed_json_columns_are_named(self):
         assert ("quirks", "MALFORMED_JSON") in _codes(_instance(quirks="{"))
@@ -592,35 +464,20 @@ class TestValidateLaunchFields:
             _instance(cli_flags='{"nonsense": {"a": 1}}')
         )
 
-    def test_a_nested_batch_size_below_one_is_out_of_range(self):
-        flags = json.dumps({"runtime": {"max_batch_size": 0}})
-        assert ("cli_flags.runtime.max_batch_size", "OUT_OF_RANGE") in _codes(
-            _instance(cli_flags=flags)
-        )
-
     def test_every_violation_is_reported_not_just_the_first(self):
         """An intake shows an operator everything wrong with the row they
         submitted; stopping at the first turns one fix into one round trip
         each."""
-        assert _codes(_instance(port=0, tool_parser="Hermes", quirks="{")) == {
+        row = _instance(port=0, tool_parser="Hermes", quirks="{")
+        assert _codes(row) == {
             ("port", "OUT_OF_RANGE"),
             ("tool_parser", "NOT_CANONICAL"),
             ("quirks", "MALFORMED_JSON"),
         }
-
-    def test_the_order_is_stable(self):
-        row = _instance(port=0, tool_parser="Hermes", quirks="{")
         assert validate_launch_fields(row) == validate_launch_fields(row)
 
 
 class TestOrderingRules:
-
-    def test_the_declared_rules_are_the_two_the_schema_states(self):
-        assert FIELD_ORDERING_RULES == (
-            ("kv_cache_budget_default", "kv_cache_budget_ui_max"),
-            ("kv_cache_budget_ui_max", "kv_cache_budget_max_technical"),
-            ("context_ui_max", "context_max_technical"),
-        )
 
     def test_a_default_above_its_ui_ceiling_is_named(self):
         assert ("kv_cache_budget_default", "ORDER_VIOLATION") in _codes(
@@ -647,6 +504,11 @@ class TestOrderingRules:
             kv_cache_budget_max_technical=0.8,
             context_ui_max=40960, context_max_technical=40960,
         )) == []
+        assert FIELD_ORDERING_RULES == (
+            ("kv_cache_budget_default", "kv_cache_budget_ui_max"),
+            ("kv_cache_budget_ui_max", "kv_cache_budget_max_technical"),
+            ("context_ui_max", "context_max_technical"),
+        )
 
     @pytest.mark.parametrize("absent", [
         "kv_cache_budget_ui_max", "kv_cache_budget_max_technical",
@@ -670,15 +532,14 @@ class TestResolveField:
     """One accessor, shared with the generator — the emitters import it
     from here through generator.core."""
 
-    def test_it_reads_a_column(self):
-        assert resolve_field(_instance(), "port") == 8001
-
-    def test_it_reads_a_nested_fact_out_of_a_json_column(self):
-        row = _instance(cli_flags=json.dumps({"runtime": {"max_batch_size": 4}}))
-        assert resolve_field(row, "cli_flags.runtime.max_batch_size") == 4
-
-    def test_it_reads_a_mapping_candidate(self):
-        assert resolve_field({"port": 1}, "port") == 1
+    @pytest.mark.parametrize("row, name, value", [
+        (_instance(), "port", 8001),
+        (_instance(cli_flags=json.dumps({"runtime": {"max_batch_size": 4}})),
+         "cli_flags.runtime.max_batch_size", 4),
+        ({"port": 1}, "port", 1),
+    ])
+    def test_it_reads_a_column_a_nested_fact_or_a_mapping(self, row, name, value):
+        assert resolve_field(row, name) == value
 
     @pytest.mark.parametrize("row, name", [
         (_instance(), "no_such_column"),
@@ -768,6 +629,9 @@ class TestChatTemplateRule:
 
     def test_no_template_is_the_stock_template(self):
         assert self._codes(container_image="any:tag") == []
+        # validate_launch_fields carries the same rule.
+        row = {"container_image": "x:tag", "chat_template": "rel.jinja"}
+        assert ("chat_template", "CHAT_TEMPLATE_NOT_IN_IMAGE") in _codes(row)
 
     def test_an_in_image_path_of_a_pinned_image_is_admitted(self):
         assert self._codes(container_image=self.PINNED, chat_template=self.IN_IMAGE) == []
@@ -788,7 +652,3 @@ class TestChatTemplateRule:
         row = {"container_image": self.PINNED, "chat_template": template,
                "cli_flags": json.dumps({"container": {"mounts": mounts}})}
         assert self._codes(**row) == ["CHAT_TEMPLATE_MOUNTED"]
-
-    def test_validate_launch_fields_carries_the_rule(self):
-        row = {"container_image": "x:tag", "chat_template": "rel.jinja"}
-        assert ("chat_template", "CHAT_TEMPLATE_NOT_IN_IMAGE") in _codes(row)

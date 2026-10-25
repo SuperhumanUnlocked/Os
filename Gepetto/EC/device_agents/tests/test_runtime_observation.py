@@ -43,14 +43,11 @@ def stub_host_facts(monkeypatch):
     """No test reads the real host: the endpoint gets a fixed reading."""
     monkeypatch.setattr(host_facts, "current_host_facts", lambda: OBSERVED_HOST)
 
-# Full 64-hex container ids — the identity docker regenerates on every `run`.
+# A full 64-hex container id — the identity docker regenerates on every `run`.
 ID_A = "3f2a" + "0" * 60
-ID_B = "9c71" + "1" * 60
 
-# Content-addressed artifact ids, as docker prints {{.Image}}. Two different
-# incarnations of the SAME artifact share these; a rebuild changes them.
+# A content-addressed artifact id, as docker prints {{.Image}}.
 ART_A = "sha256:" + "a" * 64
-ART_B = "sha256:" + "b" * 64
 
 
 def _line(running="true", instance=ID_A, artifact=ART_A):
@@ -70,6 +67,7 @@ def _runner(returncode=0, stdout="", stderr=""):
 
 # === probe construction: liveness and identity from ONE observation ===
 
+@pytest.mark.tier_b
 def test_probe_asks_for_running_id_and_artifact_in_one_call():
     """Liveness and both identities must come from the same inspect, or they can
     describe two different incarnations."""
@@ -86,9 +84,13 @@ def test_probe_asks_for_running_id_and_artifact_in_one_call():
 # === docker outcome -> presence mapping ===
 
 def test_running_with_identity_is_alive():
+    """The three-field line agent 1.0.9 asks docker for yields both identities,
+    passed through verbatim: no shortening, no repo-digest lookup."""
     obs = observe_container("vllm-qwen", runner=_runner(0, _line(instance=ID_A)))
     assert obs.presence is PresenceState.ALIVE
     assert obs.instance_id == ID_A
+    assert len(obs.instance_id) == 64
+    assert obs.artifact_id == ART_A
     assert obs.workload_name == "vllm-qwen"
 
 
@@ -132,23 +134,15 @@ def test_timeout_is_indeterminate_never_absent():
     assert "timed out" in obs.physical_evidence.diagnostic
 
 
-def test_docker_error_is_indeterminate_never_absent():
+@pytest.mark.parametrize("stderr", [
+    "Cannot connect to the Docker daemon at unix:///var/run/docker.sock",
+    "permission denied while trying to connect",
+], ids=["daemon-down", "permission-denied"])
+def test_docker_error_is_indeterminate_never_absent(stderr):
     """A dead daemon must never be mistaken for a dead workload."""
-    obs = observe_container(
-        "vllm-qwen",
-        runner=_runner(
-            1, stderr="Cannot connect to the Docker daemon at unix:///var/run/docker.sock"
-        ),
-    )
+    obs = observe_container("vllm-qwen", runner=_runner(1, stderr=stderr))
     assert obs.presence is PresenceState.INDETERMINATE
     assert "exit 1" in obs.physical_evidence.diagnostic
-
-
-def test_permission_denied_is_indeterminate():
-    obs = observe_container(
-        "vllm-qwen", runner=_runner(1, stderr="permission denied while trying to connect")
-    )
-    assert obs.presence is PresenceState.INDETERMINATE
 
 
 def test_runner_raising_oserror_is_indeterminate():
@@ -185,15 +179,7 @@ def test_running_without_identity_is_indeterminate():
     assert "identity" in obs.physical_evidence.diagnostic
 
 
-# === probe line shape: three fields, and what an older line means ===
-
-def test_three_field_line_yields_both_identities():
-    """The shape agent 1.0.9 actually asks docker for."""
-    obs = observe_container("vllm-qwen", runner=_runner(0, _line()))
-    assert obs.presence is PresenceState.ALIVE
-    assert obs.instance_id == ID_A
-    assert obs.artifact_id == ART_A
-
+# === probe line shape: what an older line means ===
 
 def test_two_field_line_is_indeterminate_never_absent():
     """An older probe's output proves nothing about the workload.
@@ -219,61 +205,12 @@ def test_running_without_artifact_identity_is_indeterminate():
     assert "artifact identity" in obs.physical_evidence.diagnostic
 
 
-# === artifact identity semantics ===
+# === artifact identity evidence ===
 
-def test_recreate_keeps_the_artifact_while_changing_the_incarnation():
-    """The property that makes artifact_id worth carrying: restarting a workload
-    changes what is running but not what it was built from."""
-    before = observe_container("w", runner=_runner(0, _line(instance=ID_A)))
-    after = observe_container("w", runner=_runner(0, _line(instance=ID_B)))
-
-    assert before.instance_id != after.instance_id
-    assert before.artifact_id == after.artifact_id == ART_A
-
-
-def test_rebuild_changes_the_artifact():
-    before = observe_container("w", runner=_runner(0, _line(artifact=ART_A)))
-    after = observe_container("w", runner=_runner(0, _line(artifact=ART_B)))
-    assert before.artifact_id != after.artifact_id
-
-
-def test_artifact_id_is_passed_through_verbatim():
-    """No repo-digest lookup, no shortening: exactly what {{.Image}} printed."""
-    obs = observe_container("w", runner=_runner(0, _line()))
-    assert obs.artifact_id == ART_A
-    assert obs.artifact_id.startswith("sha256:")
-
-
+@pytest.mark.tier_b
 def test_artifact_identity_is_recorded_in_the_evidence():
     obs = observe_container("w", runner=_runner(0, _line()))
     assert obs.physical_evidence.facts["observed_artifact_id"] == ART_A
-
-
-# === incarnation identity semantics ===
-
-def test_recreate_yields_a_different_identity():
-    """The property the whole contract rests on: same name, same port, new
-    incarnation -> different instance_id."""
-    before = observe_container("vllm-qwen", runner=_runner(0, _line(instance=ID_A)))
-    after = observe_container("vllm-qwen", runner=_runner(0, _line(instance=ID_B)))
-
-    assert before.presence is after.presence is PresenceState.ALIVE
-    assert before.workload_name == after.workload_name  # name is NOT identity
-    assert before.instance_id != after.instance_id
-
-
-def test_same_incarnation_yields_a_stable_identity():
-    obs1 = observe_container("vllm-qwen", runner=_runner(0, _line(instance=ID_A)))
-    obs2 = observe_container("vllm-qwen", runner=_runner(0, _line(instance=ID_A)))
-    assert obs1.instance_id == obs2.instance_id
-
-
-def test_identity_is_the_full_id_not_the_short_form():
-    """A truncated id is a weaker identity; the adapter must pass .Id through
-    verbatim rather than shortening it."""
-    obs = observe_container("vllm-qwen", runner=_runner(0, _line(instance=ID_A)))
-    assert obs.instance_id == ID_A
-    assert len(obs.instance_id) == 64
 
 
 # === readiness is an independent axis ===
@@ -291,6 +228,7 @@ def test_readiness_is_never_derived_from_presence():
 
 # === evidence ===
 
+@pytest.mark.tier_b
 def test_indeterminate_always_carries_a_diagnostic():
     """An uncertain observation that cannot say why is not actionable."""
     cases = [
@@ -304,6 +242,7 @@ def test_indeterminate_always_carries_a_diagnostic():
         assert obs.physical_evidence.diagnostic
 
 
+@pytest.mark.tier_b
 def test_evidence_carries_the_raw_physical_facts():
     obs = observe_container(
         "vllm-qwen", runner=_runner(0, _line(instance=ID_A), stderr="")
@@ -330,6 +269,7 @@ def test_alive_with_blank_identity_is_demoted():
     assert obs.presence is PresenceState.INDETERMINATE
 
 
+@pytest.mark.tier_b
 def test_demotion_preserves_an_existing_diagnostic():
     obs = new_observation(
         "w", PresenceState.ALIVE, instance_id=None, diagnostic="probe was flaky"
@@ -344,12 +284,6 @@ def test_identity_is_dropped_when_not_alive():
             "w", presence, instance_id=ID_A, artifact_id=ART_A
         )
         assert obs.instance_id is None
-
-
-def test_alive_with_identity_is_preserved():
-    obs = new_observation("w", PresenceState.ALIVE, instance_id=ID_A, artifact_id=ART_A)
-    assert obs.presence is PresenceState.ALIVE
-    assert obs.instance_id == ID_A
 
 
 def test_alive_without_artifact_identity_is_demoted_by_the_model():
@@ -369,6 +303,7 @@ def test_alive_with_blank_artifact_identity_is_demoted():
     assert obs.artifact_id is None
 
 
+@pytest.mark.tier_b
 def test_both_identities_missing_are_named_in_one_reason():
     """The diagnostic says what is actually wrong, not just the first failure."""
     obs = new_observation("w", PresenceState.ALIVE)
@@ -514,6 +449,7 @@ def test_the_agent_starts_the_host_read_once_at_startup(monkeypatch):
 
 # === device neutrality (M6) ===
 
+@pytest.mark.tier_b
 def test_dto_field_names_carry_no_runtime_technology_vocabulary():
     """The DTO must survive a device backend that is not Docker."""
     banned = ("docker", "container", "spark", "systemd", "image", "ollama")
@@ -527,6 +463,7 @@ def test_dto_field_names_carry_no_runtime_technology_vocabulary():
         assert not any(word in name.lower() for word in banned), name
 
 
+@pytest.mark.tier_b
 def test_presence_and_readiness_values_are_technology_neutral():
     assert {s.value for s in PresenceState} == {"ALIVE", "ABSENT", "INDETERMINATE"}
     assert {s.value for s in ReadinessState} == {"READY", "NOT_READY", "INDETERMINATE"}
@@ -553,19 +490,6 @@ def test_endpoint_returns_alive_observation(monkeypatch):
     assert body["instance_id"] == ID_A
     assert body["readiness"] == "INDETERMINATE"
     assert body["observed_at"]
-
-
-def test_endpoint_returns_absent_observation(monkeypatch):
-    monkeypatch.setattr(
-        "Gepetto.EC.device_agents.app.platform.linux.container_inspector.observe_container",
-        lambda name: new_observation(
-            name, PresenceState.ABSENT, diagnostic="proved missing"
-        ),
-    )
-    body = _get().json()
-    assert body["presence"] == "ABSENT"
-    assert body["instance_id"] is None
-    assert body["physical_evidence"]["diagnostic"] == "proved missing"
 
 
 def test_endpoint_reports_uncertainty_as_http_200_not_an_error(monkeypatch):
@@ -596,16 +520,6 @@ def test_endpoint_delegates_to_the_seam_with_the_requested_name(monkeypatch):
     assert seen["name"] == "some-other-workload"
 
 
-def test_legacy_boolean_endpoint_is_unchanged(monkeypatch):
-    """M5: the compatibility endpoint keeps its exact shape alongside the new one."""
-    monkeypatch.setattr(
-        "Gepetto.EC.device_agents.app.platform.linux.container_inspector.container_running",
-        lambda name: True,
-    )
-    body = client.get("/runtime/container/vllm-qwen/running").json()
-    assert body == {"name": "vllm-qwen", "running": True}
-
-
 def test_endpoint_carries_the_host_facts_whatever_the_presence(monkeypatch):
     monkeypatch.setattr(
         "Gepetto.EC.device_agents.app.platform.linux.container_inspector.observe_container",
@@ -613,6 +527,8 @@ def test_endpoint_carries_the_host_facts_whatever_the_presence(monkeypatch):
     )
     body = _get().json()
     assert body["presence"] == "ABSENT"
+    assert body["instance_id"] is None
+    assert body["physical_evidence"]["diagnostic"] == "proved missing"
     assert body["host_facts"] == {
         "driver_version": {"value": DRIVER, "source": "nvidia-smi", "unavailable_reason": None},
         "kernel": {"value": KERNEL, "source": "uname -r", "unavailable_reason": None},

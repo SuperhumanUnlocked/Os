@@ -1,5 +1,7 @@
 from unittest.mock import patch
 
+import pytest
+
 # target_pre_hash is bare 64 lowercase hex since BL-084 AP-1 M0 unified the
 # two hash spellings; the validator is the contract-bound one, not a re-typed
 # format check here.
@@ -11,46 +13,52 @@ from .conftest import create_session
 class TestEditDryRun:
     """dry_run=True: preview flow (read governance)."""
 
-    def test_single_edit_dry_run_returns_preview(self, mcp_adapter, temp_workspace):
-        """Single edit in dry_run returns success + diff preview, no write."""
+    @pytest.mark.tier_b
+    @pytest.mark.parametrize(
+        ("filename", "content", "edits", "diff_fragments"),
+        [
+            # Single edit in dry_run returns success + diff preview, no write.
+            ("edit_test.txt", "Hello World\nLine 2\n",
+             [{"old_text": "Hello World", "new_text": "Hello Gepetto"}],
+             ['-Hello World', '+Hello Gepetto']),
+            # All edits in a multi-edit dry_run reflect in the returned diff.
+            ("multi_edit.txt", "AAA\nBBB\nCCC\n",
+             [
+                 {"old_text": "AAA", "new_text": "XXX"},
+                 {"old_text": "CCC", "new_text": "ZZZ"},
+             ],
+             ['-AAA', '+XXX', '-CCC', '+ZZZ']),
+            # All edits in a list apply in sequence on the same dry_run.
+            ("atomic.txt", "first\nsecond\nthird\n",
+             [
+                 {"old_text": "first", "new_text": "1st"},
+                 {"old_text": "second", "new_text": "2nd"},
+                 {"old_text": "third", "new_text": "3rd"},
+             ],
+             ['+1st', '+2nd', '+3rd']),
+        ],
+        ids=[
+            "single_edit_dry_run_returns_preview",
+            "multiple_edits_dry_run",
+            "multiple_edits_applied_atomically",
+        ],
+    )
+    def test_single_edit_dry_run_returns_preview(
+        self, mcp_adapter, temp_workspace, filename, content, edits, diff_fragments,
+    ):
+        """dry_run returns success + a diff preview reflecting every edit, no write."""
         create_session(mcp_adapter)
-        target = temp_workspace['workspace'] / "edit_test.txt"
-        target.write_text("Hello World\nLine 2\n", encoding='utf-8')
+        target = temp_workspace['workspace'] / filename
+        target.write_text(content, encoding='utf-8')
 
-        result = mcp_adapter.handle_edit(
-            "edit_test.txt",
-            [{"old_text": "Hello World", "new_text": "Hello Gepetto"}],
-            dry_run=True,
-        )
+        result = mcp_adapter.handle_edit(filename, edits, dry_run=True)
 
         assert result['status'] == 'success'
         assert result['dry_run'] is True
-        assert result['edits_preview'] == 1
+        assert result['edits_preview'] == len(edits)
         assert 'diff' in result
-        assert '-Hello World' in result['diff']
-        assert '+Hello Gepetto' in result['diff']
-
-    def test_multiple_edits_dry_run(self, mcp_adapter, temp_workspace):
-        """All edits in a multi-edit dry_run reflect in the returned diff."""
-        create_session(mcp_adapter)
-        target = temp_workspace['workspace'] / "multi_edit.txt"
-        target.write_text("AAA\nBBB\nCCC\n", encoding='utf-8')
-
-        result = mcp_adapter.handle_edit(
-            "multi_edit.txt",
-            [
-                {"old_text": "AAA", "new_text": "XXX"},
-                {"old_text": "CCC", "new_text": "ZZZ"},
-            ],
-            dry_run=True,
-        )
-
-        assert result['status'] == 'success'
-        assert result['edits_preview'] == 2
-        assert '-AAA' in result['diff']
-        assert '+XXX' in result['diff']
-        assert '-CCC' in result['diff']
-        assert '+ZZZ' in result['diff']
+        for fragment in diff_fragments:
+            assert fragment in result['diff']
 
     @patch('time.sleep')
     def test_dry_run_no_session_returns_session_required(self, mock_sleep, mcp_adapter, temp_workspace):
@@ -138,74 +146,64 @@ class TestEditContentIntegrity:
         assert '-Line 1: keep' not in result['diff']
         assert '-Line 3: keep' not in result['diff']
 
-    def test_multiple_edits_applied_atomically(self, mcp_adapter, temp_workspace):
-        """All edits in a list apply in sequence on the same dry_run."""
-        create_session(mcp_adapter)
-        target = temp_workspace['workspace'] / "atomic.txt"
-        target.write_text("first\nsecond\nthird\n", encoding='utf-8')
-
-        result = mcp_adapter.handle_edit(
-            "atomic.txt",
-            [
-                {"old_text": "first", "new_text": "1st"},
-                {"old_text": "second", "new_text": "2nd"},
-                {"old_text": "third", "new_text": "3rd"},
-            ],
-            dry_run=True,
-        )
-
-        assert result['status'] == 'success'
-        assert result['edits_preview'] == 3
-        assert '+1st' in result['diff']
-        assert '+2nd' in result['diff']
-        assert '+3rd' in result['diff']
-
 
 class TestEditValidation:
     """Validation error cases."""
 
-    def test_old_text_not_found(self, mcp_adapter, temp_workspace):
-        """old_text absent from file: edit_validation_failed with not_found."""
+    @pytest.mark.parametrize(
+        ("filename", "content", "old_text", "new_text", "error", "matches_found"),
+        [
+            # old_text absent from file: edit_validation_failed with not_found.
+            ("notfound.txt", "actual content\n", "nonexistent text", "replacement", 'not_found', 0),
+            # old_text appears multiple times: edit_validation_failed with match count.
+            ("dupes.txt", "word\nword\nword\n", "word", "replaced", 'multiple_matches', 3),
+        ],
+        ids=["old_text_not_found", "old_text_multiple_matches"],
+    )
+    def test_old_text_not_found(
+        self, mcp_adapter, temp_workspace, filename, content, old_text, new_text, error, matches_found,
+    ):
+        """old_text not uniquely present: edit_validation_failed with error + match count."""
         create_session(mcp_adapter)
-        target = temp_workspace['workspace'] / "notfound.txt"
-        target.write_text("actual content\n", encoding='utf-8')
+        target = temp_workspace['workspace'] / filename
+        target.write_text(content, encoding='utf-8')
 
         result = mcp_adapter.handle_edit(
-            "notfound.txt",
-            [{"old_text": "nonexistent text", "new_text": "replacement"}],
+            filename,
+            [{"old_text": old_text, "new_text": new_text}],
             dry_run=True,
         )
 
         assert result['status'] == 'error'
         assert result['failure_class'] == 'edit_validation_failed'
         assert len(result['edit_details']) == 1
-        assert result['edit_details'][0]['error'] == 'not_found'
-        assert result['edit_details'][0]['matches_found'] == 0
+        assert result['edit_details'][0]['error'] == error
+        assert result['edit_details'][0]['matches_found'] == matches_found
 
-    def test_old_text_multiple_matches(self, mcp_adapter, temp_workspace):
-        """old_text appears multiple times: edit_validation_failed with match count."""
-        create_session(mcp_adapter)
-        target = temp_workspace['workspace'] / "dupes.txt"
-        target.write_text("word\nword\nword\n", encoding='utf-8')
-
-        result = mcp_adapter.handle_edit(
-            "dupes.txt",
-            [{"old_text": "word", "new_text": "replaced"}],
-            dry_run=True,
-        )
-
-        assert result['status'] == 'error'
-        assert result['failure_class'] == 'edit_validation_failed'
-        assert len(result['edit_details']) == 1
-        assert result['edit_details'][0]['error'] == 'multiple_matches'
-        assert result['edit_details'][0]['matches_found'] == 3
-
+    @pytest.mark.tier_b
     def test_empty_edits_list(self, mcp_adapter, temp_workspace):
         create_session(mcp_adapter)
 
         result = mcp_adapter.handle_edit("test.txt", [], dry_run=True)
 
         assert result['status'] == 'error'
+
+    @pytest.mark.parametrize(
+        "edit",
+        [{"new_text": "y"}, {"old_text": "x"}],
+        ids=["missing_old_text", "missing_new_text"],
+    )
+    def test_edit_missing_old_or_new_text_is_refused(self, mcp_adapter, temp_workspace, edit):
+        """An edit object without both keys is refused as input, before routing."""
+        create_session(mcp_adapter)
+        (temp_workspace['workspace'] / "shape.txt").write_text("x\n", encoding='utf-8')
+
+        result = mcp_adapter.handle_edit("shape.txt", [edit], dry_run=True)
+
+        assert result == {
+            "status": "error",
+            "message": "Edit 0: missing old_text or new_text",
+        }
 
     def test_mixed_valid_invalid_edits_all_rejected(self, mcp_adapter, temp_workspace):
         """One invalid edit in the list rejects ALL edits (atomicity); details name only the invalid."""
@@ -241,36 +239,32 @@ class TestEditValidation:
         assert result['status'] == 'denied'
         assert 'not_found' in result.get('reason', '').lower() or 'not found' in result.get('reason', '').lower()
 
-    def test_edit_file_over_1mb(self, mcp_adapter, temp_workspace):
-        """File > 1MB rejected with 'too large' error."""
+    @pytest.mark.parametrize(
+        ("filename", "data", "old_text", "new_text", "reason_fragment"),
+        [
+            # File > 1MB rejected with 'too large' error.
+            ("large.txt", ("x" * (1_048_577)).encode('utf-8'), "x", "y", 'too large'),
+            # Binary file (null bytes present) rejected with 'binary' error.
+            ("binary.bin", b"Some text\x00with null bytes", "Some text", "replaced", 'binary'),
+        ],
+        ids=["edit_file_over_1mb", "edit_binary_file"],
+    )
+    def test_edit_file_over_1mb(
+        self, mcp_adapter, temp_workspace, filename, data, old_text, new_text, reason_fragment,
+    ):
+        """Oversized or binary target rejected with a reason naming the cause."""
         create_session(mcp_adapter)
-        target = temp_workspace['workspace'] / "large.txt"
-        target.write_text("x" * (1_048_577), encoding='utf-8')
+        target = temp_workspace['workspace'] / filename
+        target.write_bytes(data)
 
         result = mcp_adapter.handle_edit(
-            "large.txt",
-            [{"old_text": "x", "new_text": "y"}],
+            filename,
+            [{"old_text": old_text, "new_text": new_text}],
             dry_run=True,
         )
 
         assert result['status'] == 'error'
-        assert 'too large' in result['reason'].lower()
-        assert 'message' not in result
-
-    def test_edit_binary_file(self, mcp_adapter, temp_workspace):
-        """Binary file (null bytes present) rejected with 'binary' error."""
-        create_session(mcp_adapter)
-        target = temp_workspace['workspace'] / "binary.bin"
-        target.write_bytes(b"Some text\x00with null bytes")
-
-        result = mcp_adapter.handle_edit(
-            "binary.bin",
-            [{"old_text": "Some text", "new_text": "replaced"}],
-            dry_run=True,
-        )
-
-        assert result['status'] == 'error'
-        assert 'binary' in result['reason'].lower()
+        assert reason_fragment in result['reason'].lower()
         assert 'message' not in result
 
 

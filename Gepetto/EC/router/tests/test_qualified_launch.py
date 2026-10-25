@@ -106,51 +106,39 @@ async def test_registry_spec_context_mismatch_aborts_before_exec():
 
 
 @pytest.mark.asyncio
-async def test_agent_unavailable_never_returns_legacy_launch():
-    manager = _manager()
-    with patch(
-        "Gepetto.EC.router.core.runtime_manager._resolve_via_agent",
-        new=AsyncMock(
-            return_value=AgentResolveResult(ok=False, agent_down=True, error="secret")
+@pytest.mark.parametrize(
+    "resolve,expected",
+    [
+        (
+            AgentResolveResult(ok=False, agent_down=True, error="secret"),
+            "AGENT_RESOLVE_UNAVAILABLE: qualified launch could not be resolved",
         ),
+        # F157-06: the device holding no Spec is named as such, not as a rejection.
+        (
+            AgentResolveResult(ok=False, spec_missing=True, error="secret"),
+            "AGENT_RESOLVE_SPEC_NOT_FOUND: device holds no Spec for this profile",
+        ),
+        (
+            AgentResolveResult(ok=False, error="Agent error: HTTP 500"),
+            "AGENT_RESOLVE_FAILED: qualified launch was rejected",
+        ),
+    ],
+    ids=[
+        "agent_unavailable_never_returns_legacy_launch",
+        "agent_spec_missing_aborts_with_its_own_code",
+        "other_agent_errors_still_abort_as_rejected",
+    ],
+)
+async def test_agent_unavailable_never_returns_legacy_launch(resolve, expected):
+    manager = _manager()
+    with patch(
+        "Gepetto.EC.router.core.runtime_manager._resolve_via_agent",
+        new=AsyncMock(return_value=resolve),
     ):
         result = await manager._resolve_phase(_profile(), {})
     assert result is manager._ABORT
-    assert manager.get_status()["last_error"] == (
-        "AGENT_RESOLVE_UNAVAILABLE: qualified launch could not be resolved"
-    )
+    assert manager.get_status()["last_error"] == expected
     assert "secret" not in manager.get_status()["last_error"]
-
-
-@pytest.mark.asyncio
-async def test_agent_spec_missing_aborts_with_its_own_code():
-    """F157-06: the device holding no Spec is named as such, not as a rejection."""
-    manager = _manager()
-    with patch(
-        "Gepetto.EC.router.core.runtime_manager._resolve_via_agent",
-        new=AsyncMock(return_value=AgentResolveResult(
-            ok=False, spec_missing=True, error="secret",
-        )),
-    ):
-        result = await manager._resolve_phase(_profile(), {})
-    assert result is manager._ABORT
-    assert manager.get_status()["last_error"] == (
-        "AGENT_RESOLVE_SPEC_NOT_FOUND: device holds no Spec for this profile"
-    )
-
-
-@pytest.mark.asyncio
-async def test_other_agent_errors_still_abort_as_rejected():
-    manager = _manager()
-    with patch(
-        "Gepetto.EC.router.core.runtime_manager._resolve_via_agent",
-        new=AsyncMock(return_value=AgentResolveResult(ok=False, error="Agent error: HTTP 500")),
-    ):
-        result = await manager._resolve_phase(_profile(), {})
-    assert result is manager._ABORT
-    assert manager.get_status()["last_error"] == (
-        "AGENT_RESOLVE_FAILED: qualified launch was rejected"
-    )
 
 
 @pytest.mark.asyncio

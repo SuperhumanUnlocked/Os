@@ -1,4 +1,4 @@
-"""M2 config resolution — defaults, runtime.local.json, and ENV precedence."""
+"""M2 config resolution — defaults and the ENV spark endpoint."""
 
 import json
 import os
@@ -54,12 +54,6 @@ def bundle(tmp_path, monkeypatch):
     return tmp_path
 
 
-def _write_local(bundle, payload):
-    (bundle / "config" / "runtime.local.json").write_text(
-        json.dumps(payload), encoding="utf-8"
-    )
-
-
 class TestDefaults:
     def test_listen_port_is_todays_value(self, bundle):
         assert _listen_port() == 8200
@@ -77,42 +71,7 @@ class TestDefaults:
             _listen_port()
 
 
-class TestLocalFileOverride:
-    def test_local_wins_over_default_port(self, bundle):
-        _write_local(bundle, {"services": {"m2": {"port": 9200}}})
-        assert _listen_port() == 9200
-
-    def test_local_wins_over_default_peer_urls(self, bundle):
-        _write_local(bundle, {"services": {
-            "workerbee": {"host": "127.0.0.1", "port": 9300},
-            "router": {"host": "127.0.0.1", "port": 9000},
-        }})
-        s5, s2, _ = _load_service_urls()
-        assert s5 == "http://127.0.0.1:9300"
-        assert s2 == "http://127.0.0.1:9000"
-
-    def test_endpoint_override_reaches_agent_projection(self, bundle):
-        _write_local(bundle, {"spark": {"endpoint": "http://192.168.50.151:8000"}})
-        assert _load_service_urls()[2] == "http://192.168.50.151:8000"
-
-
 class TestEnvOverride:
-    def test_env_wins_over_local_port(self, bundle, monkeypatch):
-        _write_local(bundle, {"services": {"m2": {"port": 9200}}})
-        monkeypatch.setenv("GEPETTO_M2_PORT", "9999")
-        assert _listen_port() == 9999
-
-    def test_env_wins_over_local_peer_url(self, bundle, monkeypatch):
-        _write_local(bundle, {"services": {"workerbee": {"host": "127.0.0.1", "port": 9300}}})
-        monkeypatch.setenv("GEPETTO_WORKERBEE_HOST", "10.5.5.5")
-        monkeypatch.setenv("GEPETTO_WORKERBEE_PORT", "9301")
-        assert _load_service_urls()[0] == "http://10.5.5.5:9301"
-
-    def test_retired_host_env_cannot_override_target(self, bundle, monkeypatch):
-        _write_local(bundle, {"spark": {"endpoint": "http://192.168.50.151:8000"}})
-        monkeypatch.setenv("GEPETTO_SPARK_HOST", "10.0.0.1")
-        assert _load_service_urls()[2] == "http://192.168.50.151:8000"
-
     def test_env_spark_endpoint_reaches_agent_url(self, bundle, monkeypatch):
         monkeypatch.setenv("GEPETTO_SPARK_ENDPOINT", "http://10.0.0.1:8000/")
         assert _load_service_urls()[2] == "http://10.0.0.1:8000"

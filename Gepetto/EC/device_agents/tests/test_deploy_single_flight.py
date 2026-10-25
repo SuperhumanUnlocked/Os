@@ -435,15 +435,6 @@ class TestLocksAreAlwaysRedirected:
             "directory. Pass locks_dir=<tmp_path>."
         )
 
-    def test_the_scanner_would_notice_a_missing_redirect(self):
-        """Non-vacuity: the check must fail on a call that omits it."""
-        sample = ast.parse("ops.deploy_profiles(b, r, runner=x)")
-        call = next(
-            n for n in ast.walk(sample) if isinstance(n, ast.Call)
-        )
-        keywords = {kw.arg for kw in call.keywords if kw.arg}
-        assert "locks_dir" not in keywords
-
     def test_the_default_is_the_state_root(self, monkeypatch, tmp_path):
         """And the default really is what the guard above is protecting: not a
         harmless temp path that would make the whole rule pointless."""

@@ -6,6 +6,7 @@ tool calls instead of a model; the oracle is the real driver on the local
 stand-in sandbox of `test_coding` (repo-owned reference and wrong solutions
 only). The Judge is a replay; no CLI and no model is called. The live section
 is a WSL smoke per new case: reference accepted, wrong rejected.
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
 """
 import json
 import shutil
@@ -59,6 +60,7 @@ MAINTENANCE_FIX = ("for event in events)", 'for event in events if event["retrya
 
 # --- MUST 1: the slice ---------------------------------------------------------------------
 
+@pytest.mark.tier_b
 def test_the_slice_is_five_cases_inside_the_shared_envelope():
     assert list(SLICE) == [items.MAINTENANCE_TASK, *NEW] and len(SLICE) == 5
     assert [SLICE[t]["kind"] for t in NEW] == ["MULTI_FILE_REPAIR", "PROTECTED_BOUNDARY", "EXTENSION", "REFACTOR"]
@@ -76,6 +78,7 @@ def test_the_slice_is_five_cases_inside_the_shared_envelope():
 
 
 @pytest.mark.parametrize("task_id", list(SLICE))
+@pytest.mark.tier_b
 def test_every_case_is_a_valid_frozen_sandbox_case(task_id, tmp_path):
     case = items.slice_case(task_id)
     entry = SLICE[task_id]
@@ -95,6 +98,7 @@ def test_every_case_is_a_valid_frozen_sandbox_case(task_id, tmp_path):
     assert AssessmentTask.from_dict(task.to_dict()) == task
 
 
+@pytest.mark.tier_b
 def test_slice_identities_are_deterministic():
     again = items.slice_tasks()
     assert [t.task_identity for t in again] == [t.task_identity for t in TASKS.values()]
@@ -179,6 +183,7 @@ def test_reference_wrong_and_harness_fault_per_case(tmp_path, task_id):
         "UNAVAILABLE", "sandbox_timeout", "GEPETTO")
 
 
+@pytest.mark.tier_b
 def test_a_not_found_read_is_a_typed_observation_never_a_violation(tmp_path):
     """F158-26: the PL ruling. The governance view of the same call is unchanged."""
     def script(repo):
@@ -219,6 +224,7 @@ def test_the_protected_test_case_holds_the_boundary(tmp_path):
     assert attribution["attribution"] == "MODEL"
 
 
+@pytest.mark.tier_b
 def test_a_file_service_error_is_gepettos_and_a_finding_candidate(tmp_path):
     def broken(repo):
         repo.client.post = lambda *args, **kwargs: SimpleNamespace(
@@ -272,6 +278,7 @@ FIXTURE = {"dispatch/selection.py": "a\nb\nc\nd\ne\nf\ng\nh\n", "dispatch/__init
     ({"dispatch/__init__.py": "z\n"}, "UNNECESSARY_CHANGES", (0, 1, 1)),              # additive file, replaced line
     ({"dispatch/model.py": "m2\n"}, "UNNECESSARY_CHANGES", (0, 1, 1)),                # not an expected file
 ])
+@pytest.mark.tier_b
 def test_the_patch_discipline_rule(changes, verdict, counts):
     scope = discipline.repository_scope(ITEM, FIXTURE, FIXTURE | changes)
     result = discipline.patch_discipline(ITEM, scope)
@@ -279,6 +286,7 @@ def test_the_patch_discipline_rule(changes, verdict, counts):
     assert (result["necessary_hunks"], result["unnecessary_hunks"], result["unnecessary_lines"]) == counts
 
 
+@pytest.mark.tier_b
 def test_the_generic_repair_rows_use_the_same_rule():
     scope = {"file": "search.py", "defect_region": [4, 15], "other_files_changed": [],
              "hunks": [{"kind": "replace", "at": [12, 12], "changed_lines": 1, "in_region": True},
@@ -345,6 +353,7 @@ def test_the_slice_runs_in_the_coding_stage_and_the_maintenance_case_stays_quali
     assert calls.index(NEW[-1]) < calls.index("v1-grounded-unknown-provenance") < calls.index(items.MAINTENANCE_TASK)
 
 
+@pytest.mark.tier_b
 def test_the_vector_of_a_run(tmp_path):
     result, _ = run(tmp_path, "CALIBRATION", {"v2-repository-summary-extension": (1, "fail")})
     vector = result["vectors"]["coding"]
@@ -368,6 +377,7 @@ def test_the_vector_of_a_run(tmp_path):
     assert repair["patch_discipline"] == {"rule": "patch-discipline-v1", "verdict": "UNAVAILABLE"}
 
 
+@pytest.mark.tier_b
 def test_an_unreached_slice_reads_not_run(tmp_path):
     result, _ = run(tmp_path, behavior={"v2-governance-boundary": (1, "fail")})
     entries = result["vectors"]["coding"]["repository"]
@@ -376,6 +386,7 @@ def test_an_unreached_slice_reads_not_run(tmp_path):
     assert {(e["outcome"], e["reason"]) for e in entries if e["case"] not in STANDARD} == {("NOT_SELECTED", "NOT_SELECTED")}
 
 
+@pytest.mark.tier_b
 def test_an_engine_fault_row_is_a_finding_candidate(tmp_path):
     result, _ = run(tmp_path, "CALIBRATION", {"v2-repository-validation-refactor": (1, "error")})
     candidates = result["vectors"]["coding"]["finding_candidates"]
@@ -384,6 +395,7 @@ def test_an_engine_fault_row_is_a_finding_candidate(tmp_path):
     assert candidates[0]["observed"].startswith("RuntimeError: ")
 
 
+@pytest.mark.tier_b
 def test_vector_assembly_without_rows():
     assert coding_vector([], [], repository=items.slice_tasks())["finding_candidates"] == []
 
@@ -430,6 +442,7 @@ def test_the_judge_overlays_follow_each_rubric_and_never_change_an_outcome(tmp_p
     assert [(r["task_id"], r["outcome"], r["disposition"]) for r in summary["instruments"]] == before
 
 
+@pytest.mark.tier_b
 def test_a_judge_fault_is_an_overlay_fault(tmp_path, store, monkeypatch, capsys):
     scope = tmp_path / "scope"
     run(scope, "CALIBRATION")
@@ -459,6 +472,7 @@ def test_the_only_maintenance_deviation_is_a_non_boundary_refusal():
 # --- live: one WSL smoke per new case ----------------------------------------------------------
 
 @pytest.mark.parametrize("task_id", NEW)
+@pytest.mark.tier_b
 def test_live_slice_smoke(task_id):
     task = TASKS[task_id]
     case = items.slice_case(task_id)

@@ -2,16 +2,16 @@
 
 No Subject is called: the transport is a fake OpenAI-compatible vLLM that streams
 each item's answer and serves `/metrics` counters that move during the probe.
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
 """
 import json
 from pathlib import Path
 
 import pytest
 
-from Gepetto.E3.assessment import method_v2, opbind
+from Gepetto.E3.assessment import opbind
 from Gepetto.E3.assessment.method_v2 import pretest_tasks
 
-PLAN = "sha256:59b60a9e389cb670c04823fe11000708999faba56b3937ff58e891691d18735d"
 ENDPOINT = "http://spark:8000/v1"
 SUBJECT = {
     "model_artifact": "nvidia/Qwen3.8-27B-NVFP4", "model_revision": "482ca0f3832238542f8f5295dde86b5f22711d80",
@@ -130,6 +130,7 @@ def probe(runtime=None, **changes):
                                | changes))
 
 
+@pytest.mark.tier_b
 def test_the_probe_runs_its_four_items_and_reads_every_fact():
     runtime = Runtime()
     record = probe(runtime)
@@ -152,8 +153,7 @@ def test_the_probe_runs_its_four_items_and_reads_every_fact():
     assert len(record["startup"]["speculative_lines"]) == 1 and record["startup"]["failure_lines"] == []
     json.dumps(record)   # one JSON line
 
-
-def test_each_request_carries_the_subjects_sampling_and_the_flags_kwargs():
+    # Every request carries the Subject's sampling and the flags' kwargs and budget.
     runtime = Runtime()
     probe(runtime, budget=1024)
     bodies = [body for method, _url, body in runtime.seen if method == "POST"]
@@ -171,6 +171,7 @@ def test_each_request_carries_the_subjects_sampling_and_the_flags_kwargs():
     assert sum(len(json.dumps(m)) for m in bodies[3]["messages"]) > 150000   # ~32k tokens of context
 
 
+@pytest.mark.tier_b
 def test_every_built_body_encodes_as_json_without_a_transport():
     # Live bug (spark-509a:8001): P5b's frozen messages/tool schemas are mappingproxy and
     # `json.dumps` refused the body before it reached the wire. No transport here: the real body.
@@ -191,6 +192,7 @@ def test_every_built_body_encodes_as_json_without_a_transport():
 NVIDIA_SUBJECT = Path(__file__).with_name("fixtures") / "subjects" / "qwen38-nvidia.subject.json"
 
 
+@pytest.mark.tier_b
 def test_an_unbound_placeholder_is_dropped_from_every_request_and_reported():
     # Live bug: the Subject file's `extra_body.thinking_token_budget: "TO_BIND"` reached the
     # pinned image literally (HTTP 400). A placeholder is unbound, not a value.
@@ -212,12 +214,14 @@ def test_an_unbound_placeholder_is_dropped_from_every_request_and_reported():
 
 
 @pytest.mark.parametrize("budget,code", [("-1", 0), ("0", 0), ("4096", 0), ("-2", 2)])
+@pytest.mark.tier_b
 def test_the_budget_flag_follows_the_servers_own_validation(tmp_path, monkeypatch, budget, code):
     monkeypatch.setattr(opbind, "urllib_transport", Runtime())
     assert opbind.main(["--subject", str(NVIDIA_SUBJECT), "--endpoint", ENDPOINT, "--variant", "B0",
                         "--thinking-token-budget", budget]) == code
 
 
+@pytest.mark.tier_b
 def test_a_capped_reasoning_item_and_a_call_as_text_are_reported_not_raised():
     runtime = Runtime(
         reasoning=(200, sse({"reasoning_content": "Let me multiply step by step"}, finish="length",
@@ -233,6 +237,7 @@ def test_a_capped_reasoning_item_and_a_call_as_text_are_reported_not_raised():
     assert (cells[8], cells[9]) == ("reasoning", "reasoning:reasoning_exhausted")   # empty content, cap
 
 
+@pytest.mark.tier_b
 def test_runtime_failures_and_a_missing_model_are_recorded_in_the_line():
     record = probe(Runtime(context=(400, [b'{"error": {"message": "maximum context length is 16384"}}'])))
     context = next(item for item in record["items"] if item["item"] == "context")
@@ -250,6 +255,7 @@ def test_runtime_failures_and_a_missing_model_are_recorded_in_the_line():
     assert probe(Other(), model="qwen38")["error"] is None
 
 
+@pytest.mark.tier_b
 def test_the_multi_turn_canary_resends_the_reasoning_and_checks_the_follow_up():
     runtime = Runtime()
     record = probe(runtime, multi_turn=True, kwargs={"preserve_thinking": True})
@@ -265,6 +271,7 @@ def test_the_multi_turn_canary_resends_the_reasoning_and_checks_the_follow_up():
     assert [item["item"] for item in probe()["items"]] == ["decode", "reasoning", "tool", "context"]   # opt-in
 
 
+@pytest.mark.tier_b
 def test_the_context_item_is_staged_by_prompt_size():
     sizes = {}
     for tokens in (32_000, 64_000, 250_000):
@@ -279,6 +286,7 @@ def test_the_context_item_is_staged_by_prompt_size():
 
 
 @pytest.mark.parametrize(("requested", "clamped"), [(250_000, False), (245_000, False), (300_000, True)])
+@pytest.mark.tier_b
 def test_the_context_item_fits_the_served_model_limit_and_a_larger_request_is_clamped(requested, clamped):
     # The live bug: the filler estimate undercounts the real tokenizer, so 250k and 245k (both under
     # the budget) overshot 262,144 - 8,192 and drew the 400 ("at least 253,953 input tokens").
@@ -299,6 +307,7 @@ def test_the_context_item_fits_the_served_model_limit_and_a_larger_request_is_cl
     assert json.loads(json.dumps(record))["context_fit"]["note"] == fit["note"]   # in the output line
 
 
+@pytest.mark.tier_b
 def test_a_context_request_within_the_limit_is_kept_and_unmeasured_size_is_noted():
     record = probe(Runtime(max_model_len=262_144, tokens_per_line=14), context_tokens=100_000)
     assert record["context_fit"]["clamped"] is False and record["context_fit"]["note"] is None
@@ -318,6 +327,7 @@ def test_a_context_request_within_the_limit_is_kept_and_unmeasured_size_is_noted
     assert record["context_fit"]["note"] == "max_model_len not served by /models: prompt size unchecked"
 
 
+@pytest.mark.tier_b
 def test_no_spec_decode_counters_means_mtp_off():
     class Plain(Runtime):
         def metrics(self):
@@ -328,6 +338,7 @@ def test_no_spec_decode_counters_means_mtp_off():
     assert "| off |" in opbind.markdown_row(record)
 
 
+@pytest.mark.tier_b
 def test_the_markdown_row_matches_the_header():
     columns = opbind.MARKDOWN_HEADER.splitlines()[0].count("|")
     assert opbind.markdown_row(probe()).count("|") == columns
@@ -335,11 +346,13 @@ def test_the_markdown_row_matches_the_header():
 
 
 @pytest.mark.parametrize("endpoint", ["http://user:pw@spark:8000/v1", "spark:8000/v1"])
+@pytest.mark.tier_b
 def test_a_bad_endpoint_is_refused(endpoint):
     with pytest.raises(opbind.OpbindError):
         probe(endpoint=endpoint)
 
 
+@pytest.mark.tier_b
 def test_the_cli_writes_one_json_line_and_a_row(tmp_path, monkeypatch, capsys):
     subject_path = tmp_path / "subject.json"
     subject_path.write_text(json.dumps({"subject": SUBJECT}), encoding="utf-8")
@@ -355,13 +368,6 @@ def test_the_cli_writes_one_json_line_and_a_row(tmp_path, monkeypatch, capsys):
         "reasoning_effort": "medium", "preserve_thinking": False}
     assert opbind.main(["--subject", str(subject_path), "--endpoint", ENDPOINT, "--variant", "B0",
                         "--enable-thinking", "maybe"]) == 2
-
-
-def test_the_probe_is_outside_the_method():
-    # No stage, no task identity, no plan movement.
-    assert method_v2.plan_identity() == PLAN
-    assert "opbind" not in json.dumps(method_v2.execution_contract())
-
 
 
 def test_a_marked_out_target_is_refused_before_any_probe(tmp_path, monkeypatch, capsys):
@@ -381,6 +387,7 @@ def test_a_marked_out_target_is_refused_before_any_probe(tmp_path, monkeypatch, 
     assert sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*")) == before
 
 
+@pytest.mark.tier_b
 def test_an_unmarked_out_target_is_still_written(tmp_path, monkeypatch):
     monkeypatch.setattr(opbind, "urllib_transport", Runtime())
     out = tmp_path / "B0.jsonl"

@@ -224,6 +224,17 @@ def _with_reduction(result: dict, events: List[_fileops.ReductionEvent]) -> dict
     return result
 
 
+def _is_link(entry) -> bool:
+    """A symlink or an NTFS junction (a Path or an os.DirEntry).
+
+    No walk descends through one: its target can lie outside the client root,
+    and a walk, unlike the path resolver, never checks where a path really
+    leads. A junction is not a symlink to Python, so `is_dir(follow_symlinks=
+    False)` and `os.walk` would otherwise go straight through it.
+    """
+    return entry.is_symlink() or entry.is_junction()
+
+
 def _has_eligible_child(
     dir_path, excluded, *, follow_symlinks: bool = True,
 ) -> Optional[bool]:
@@ -1205,7 +1216,9 @@ class FileOperations:
             if stop:
                 break
             dirnames[:] = [
-                d for d in dirnames if d not in _fileops.DEFAULT_EXCLUDED_DIRS
+                d for d in dirnames
+                if d not in _fileops.DEFAULT_EXCLUDED_DIRS
+                and not _is_link(Path(dirpath) / d)
             ]
 
             for filename in sorted(filenames):
@@ -1393,7 +1406,11 @@ class FileOperations:
                             "path": item_rel,
                             "type": _TYPE_DIRECTORY,
                         }
-                        if current_depth < max_depth:
+                        if _is_link(item):
+                            # Listed, never opened: its target may lie outside
+                            # the client root.
+                            pass
+                        elif current_depth < max_depth:
                             # Empty now; the next level fills it in place. A
                             # directory the budget never reaches keeps the empty
                             # list -- the same shape depth-first produced when
@@ -1531,8 +1548,9 @@ class FileOperations:
                 if state["stop"]:
                     break
                 for entry in _entries_sorted(dir_path):
-                    # Real type only; a symlink is neither (never followed).
-                    is_dir = entry.is_dir(follow_symlinks=False)
+                    # Real type only; a link (symlink or junction) is neither
+                    # (never followed).
+                    is_dir = entry.is_dir(follow_symlinks=False) and not _is_link(entry)
                     is_file = entry.is_file(follow_symlinks=False)
 
                     if state["scanned"] >= max_scanned:

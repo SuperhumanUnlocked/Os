@@ -29,6 +29,8 @@ def test_normalize_stamps_original_on_error_passthrough():
     raw = {"error": "s2_error", "detail": "HTTP 503"}
     out = normalize_s2_response(raw, "ollama", CANON)
     assert out["correlation_id"] == CANON      # original stamped (was setdefault)
+    assert out["error"] == "s2_error"
+    assert out["detail"] == "HTTP 503"
 
 
 def test_normalize_response_mismatch_logged_original_preserved(caplog):

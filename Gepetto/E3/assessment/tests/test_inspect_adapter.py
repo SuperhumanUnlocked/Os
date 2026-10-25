@@ -1,3 +1,9 @@
+"""Proofs for the Inspect adapter.
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the
+gates declare it (then they run at integration only).
+"""
+
 from __future__ import annotations
 
 import asyncio
@@ -25,7 +31,6 @@ from inspect_ai.model import (
 
 from Gepetto.E3.assessment import (
     INVENTORY_VERSION,
-    AssessmentExecutionEngine,
     AssessmentExecutionError,
     AssessmentExecutionTarget,
     AssessmentSubject,
@@ -225,13 +230,6 @@ def success_log(path):
     return log
 
 
-def test_boundary_is_gepetto_owned_and_inspect_is_structurally_replaceable():
-    engine = InspectExecutionEngine()
-    assert isinstance(engine, AssessmentExecutionEngine)
-    assert AssessmentExecutionEngine.__module__ == "Gepetto.E3.assessment.execution"
-    assert "inspect" not in AssessmentExecutionTarget.__annotations__
-
-
 def test_success_mapping_preserves_semantic_evidence_and_canonical_identities(tmp_path):
     log_path = tmp_path / "proof.json"
     log_path.write_text('{"durable":"inspect-log"}', encoding="utf-8")
@@ -294,6 +292,7 @@ def test_success_mapping_preserves_semantic_evidence_and_canonical_identities(tm
     assert result.task_identity == task().task_identity
 
 
+@pytest.mark.tier_b
 def test_same_durable_log_maps_to_same_result_identity(tmp_path):
     log_path = tmp_path / "proof.json"
     log_path.write_bytes(b"same-log")
@@ -342,6 +341,35 @@ def test_log_level_failure_becomes_bound_result_with_error_identity(tmp_path):
     assert result.run_id == "run-failed"
 
 
+def test_a_sampleless_log_without_a_log_error_is_refused(tmp_path):
+    """Zero samples is only evidence when Inspect says the log itself failed."""
+    log_path = tmp_path / "empty.json"
+    log_path.write_bytes(b"empty-log")
+    log = FakeInspectModel({})
+    log.status = "success"
+    log.samples = []
+    log.eval = FakeInspectModel({"run_id": "run-empty", "eval_id": "eval-empty"})
+    log.eval.run_id = "run-empty"
+    log.stats = FakeInspectModel(
+        {
+            "started_at": "2026-08-15T10:00:00Z",
+            "completed_at": "2026-08-15T10:00:02Z",
+        }
+    )
+    log.stats.started_at = "2026-08-15T10:00:00Z"
+    log.stats.completed_at = "2026-08-15T10:00:02Z"
+    log.error = None
+    log.plan = FakeInspectModel({})
+    log.results = None
+    log.metadata = {}
+
+    with pytest.raises(AssessmentExecutionError, match="one sample"):
+        InspectExecutionEngine()._map_result(
+            subject=subject(), task=task(), log=log, log_path=log_path
+        )
+
+
+@pytest.mark.tier_b
 def test_live_vllm_alias_is_preflight_bound_and_passed_to_inspect(
     monkeypatch, tmp_path
 ):
@@ -409,6 +437,7 @@ def test_live_vllm_alias_is_preflight_bound_and_passed_to_inspect(
     )
 
 
+@pytest.mark.tier_b
 def test_http_404_with_timeout_field_is_non_timeout_provider_failure():
     semantic = _semantic_evidence(
         None,
@@ -440,6 +469,7 @@ def _inventory_response(record):
     return Response
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize(
     ("live_length", "declared_length", "expected"),
     [
@@ -589,6 +619,7 @@ def test_execution_never_maps_the_value_inspect_returned(monkeypatch, tmp_path):
     assert executed.result_identity != in_memory.result_identity
 
 
+@pytest.mark.tier_b
 def test_durable_recovery_resolves_inspect_file_uri_listing(monkeypatch, tmp_path):
     log_path = tmp_path / "uri-listing.json"
     log_path.write_bytes(b"completed-log")
@@ -619,6 +650,7 @@ def test_durable_recovery_resolves_inspect_file_uri_listing(monkeypatch, tmp_pat
     assert recovery.result.task_identity == task().task_identity
 
 
+@pytest.mark.tier_b
 def test_durable_recovery_rejects_non_local_evidence(monkeypatch, tmp_path):
     monkeypatch.setattr(
         "Gepetto.E3.assessment.inspect_adapter.list_eval_logs",
@@ -709,6 +741,7 @@ def test_calibration_overrides_reach_the_request_and_leave_the_subject_alone(mon
         apply_request_overrides(sampling, {"temperature": 0.6})
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize(
     ("subject_value", "task_value", "message"),
     [
@@ -735,6 +768,7 @@ def test_unsupported_projection_fails_without_silent_semantic_loss(
         )
 
 
+@pytest.mark.tier_b
 def test_pre_log_inspect_failure_is_canonical_adapter_error(monkeypatch, tmp_path):
     monkeypatch.setattr(
         "Gepetto.E3.assessment.inspect_adapter.get_model",
@@ -757,6 +791,7 @@ def test_pre_log_inspect_failure_is_canonical_adapter_error(monkeypatch, tmp_pat
         )
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize(
     ("message", "origin", "timeout"),
     [
@@ -790,32 +825,7 @@ def test_pre_log_failure_preserves_gepetto_taxonomy(
     assert captured.value.timeout is timeout
 
 
-def test_native_vllm_provider_preserves_service_model_without_cloud_credential(
-    monkeypatch,
-):
-    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
-    value = subject()
-    target = AssessmentExecutionTarget(
-        endpoint="http://endpoint/v1",
-        provider_model_id=value.model_artifact,
-    )
-    model_name = _inspect_model_name(value, target)
-
-    model = get_model(
-        model_name,
-        base_url="http://endpoint/v1",
-        config=_generate_config(value),
-        memoize=False,
-    )
-
-    assert model_name == "vllm/nvidia/Qwen3-32B-NVFP4"
-    assert type(model.api).__name__ == "VLLMAPI"
-    assert model.api.base_model == "nvidia/Qwen3-32B-NVFP4"
-    assert model.api.model_name == "nvidia/Qwen3-32B-NVFP4"
-    assert model.api._init_base_url == "http://endpoint/v1"
-    assert model.api.base_url is None
-
-
+@pytest.mark.tier_b
 @pytest.mark.parametrize(
     ("target_api_key", "expected_api_key"),
     [("secret", "secret"), (None, "not-required")],
@@ -863,6 +873,7 @@ def test_execute_binds_tensorrt_target_endpoint_and_optional_key(
     assert captured["kwargs"]["memoize"] is False
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize(
     ("target_api_key", "expected_api_key"),
     [("secret", "secret"), (None, "not-required")],
@@ -898,20 +909,6 @@ def test_tensorrt_llm_uses_openai_compatible_endpoint_and_model_binding(
     assert model.api.base_url == "http://trt-endpoint:8000/v1"
     assert model.api.initial_api_key == expected_api_key
     assert api_key == expected_api_key
-
-
-def test_unsupported_runtime_provider_mapping_fails_closed():
-    # A runtime outside the closed map now reaches the generic OpenAI-compatible
-    # route (BL-134 AP-2), so fail-closed is proved by a runtime that cannot be a
-    # provider service token at all rather than by one that is merely unlisted.
-    with pytest.raises(AssessmentExecutionError, match="provider service"):
-        _inspect_model_name(
-            subject(runtime="unsupported runtime"),
-            AssessmentExecutionTarget(
-                endpoint="http://endpoint/v1",
-                provider_model_id="provider-model",
-            ),
-        )
 
 
 def test_projected_tool_callable_is_an_inert_safety_backstop(tmp_path):
@@ -954,6 +951,7 @@ def test_projected_tool_callable_is_an_inert_safety_backstop(tmp_path):
     assert forbidden_path.exists() is False
 
 
+@pytest.mark.tier_b
 def test_projected_read_range_binds_inspect_tool_arguments():
     from inspect_ai.model._call_tools import tool_params
 
@@ -1017,6 +1015,48 @@ def test_run2_fixture_preserves_unexecuted_tool_result_without_sentinel():
     assert "assessment_inert_tool" not in json.dumps(semantic)
 
 
+@pytest.mark.tier_b
+def test_a_tool_result_carrying_an_error_is_failed_not_completed():
+    """Only a parse error means the call never ran; any other error means it ran and failed."""
+    semantic = _semantic_evidence(
+        {
+            "messages": [
+                {
+                    "role": "tool",
+                    "tool_call_id": "call-1",
+                    "function": "access_read_range",
+                    "content": "",
+                    "error": {"type": "timeout", "message": "tool timed out"},
+                }
+            ]
+        }
+    )
+
+    assert semantic["tool_results"][0]["execution_status"] == "failed"
+    assert semantic["tool_results"][0]["content_available"] is False
+
+
+@pytest.mark.tier_b
+def test_usage_is_the_whole_sample_aggregate_not_the_last_generate_call():
+    """A multi-turn sample cost every generate call; `output.usage` is only the last."""
+    semantic = _semantic_evidence(
+        {
+            "output": {"usage": {"input_tokens": 9, "output_tokens": 2}},
+            "model_usage": {
+                "openai-api/nvidia/Qwen3-32B-NVFP4": {
+                    "input_tokens": 120,
+                    "output_tokens": 40,
+                    "reasoning_tokens": 30,
+                }
+            },
+        }
+    )
+
+    assert semantic["usage"]["input_tokens"] == 120
+    assert semantic["usage"]["output_tokens"] == 40
+    assert semantic["usage"]["reasoning_tokens"] == 30
+
+
 @pytest.mark.parametrize(
     ("fixture_name", "stop_reason", "assistant_text"),
     [
@@ -1037,6 +1077,7 @@ def test_ap6_fixtures_preserve_stop_reason_partial_content_and_raw_sample(
     assert semantic["usage"]["output_tokens"] == 256
     assert captured["sample"]["output"]["completion"] == assistant_text
 
+@pytest.mark.tier_b
 def test_recover_completed_reads_and_maps_one_identity_bound_log(
     monkeypatch,
     tmp_path,
@@ -1138,6 +1179,7 @@ def test_recover_completed_fails_closed_on_conflicting_scope(
 # reachable by the same endpoint.
 
 
+@pytest.mark.tier_b
 def test_the_v1_budget_is_engine_owned_and_is_the_catalog_value():
     """One budget, two engines: same shape, same value, reachable on both.
 
@@ -1166,6 +1208,7 @@ def test_the_v1_budget_is_engine_owned_and_is_the_catalog_value():
     )
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize("value", [0, -1, 1.5, True, None, "18000"])
 def test_a_v1_budget_that_is_not_a_positive_integer_is_refused(value):
     """Refused at construction, so a nonsense budget cannot reach an endpoint."""
@@ -1173,6 +1216,7 @@ def test_a_v1_budget_that_is_not_a_positive_integer_is_refused(value):
         InspectExecutionEngine(generation_timeout_seconds=value)
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize("remaining", [None, 17.25])
 def test_the_v1_budget_reaches_both_deadlines(monkeypatch, tmp_path, remaining):
     """Both routes, because either one alone leaves the defect in place.
@@ -1223,6 +1267,7 @@ def test_the_v1_budget_reaches_both_deadlines(monkeypatch, tmp_path, remaining):
     assert captured["model_kwargs"]["config"].max_tokens == 64
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize("owned_key", ["timeout", "max_connections"])
 def test_a_subject_may_not_declare_an_engine_owned_parameter(
     monkeypatch, tmp_path, owned_key

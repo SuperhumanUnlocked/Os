@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from Gepetto.EC.file_service.adapters.http_common import (
     routed_read_multi_entry_to_http,
     routed_read_to_http,
@@ -24,6 +26,7 @@ def test_routed_read_to_http_denied_forwards_failure_class() -> None:
     assert body["status"] == "denied"
 
 
+@pytest.mark.tier_b
 def test_routed_read_to_http_denied_without_failure_class_omits_field() -> None:
     """An unmapped denied read result (failure_class None) renders the
     pre-Addendum-C shape: no failure_class key, 403/reason unchanged."""
@@ -39,63 +42,69 @@ def test_routed_read_to_http_denied_without_failure_class_omits_field() -> None:
     assert body["status"] == "denied"
 
 
-def test_routed_read_multi_entry_preserves_full_success_data_omits_diagnostics() -> None:
-    # the default requester body keeps data, omits audit diagnostics.
-    routed = RoutedReadResult(
-        outcome="success",
-        data={
-            "content": "abc",
-            "lines_returned": 1,
-            "total_lines": 3,
-            "extra_data": "kept",
-        },
-        diagnostics={"client_id": "internal_2", "resolved_path": "/abs/x"},
-    )
+@pytest.mark.tier_b
+@pytest.mark.parametrize(
+    ("routed_kwargs", "path", "expected", "absent"),
+    [
+        # the default requester body keeps data, omits audit diagnostics.
+        (
+            {
+                "outcome": "success",
+                "data": {
+                    "content": "abc",
+                    "lines_returned": 1,
+                    "total_lines": 3,
+                    "extra_data": "kept",
+                },
+                "diagnostics": {"client_id": "internal_2", "resolved_path": "/abs/x"},
+            },
+            "x.txt",
+            {"status": "success", "content": "abc", "extra_data": "kept"},
+            ("client_id", "resolved_path"),
+        ),
+        # failure_class/reason are top-level (kept); diagnostics omitted.
+        (
+            {
+                "outcome": "denied",
+                "failure_class": "file_not_found",
+                "reason": "file_not_found",
+                "diagnostics": {"race_after_access_check": True, "resolved_path": "/abs/missing"},
+            },
+            "missing.txt",
+            {"status": "denied", "failure_class": "file_not_found", "reason": "file_not_found"},
+            ("race_after_access_check", "resolved_path"),
+        ),
+        # data + failure_class + reason kept; diagnostics omitted.
+        (
+            {
+                "outcome": "error",
+                "data": {"partial": True},
+                "failure_class": "operation_failed",
+                "reason": "read_failed",
+                "diagnostics": {"client_id": "external_1"},
+            },
+            "x.txt",
+            {"status": "error", "partial": True, "failure_class": "operation_failed",
+             "reason": "read_failed"},
+            ("client_id",),
+        ),
+    ],
+    ids=[
+        "routed_read_multi_entry_preserves_full_success_data_omits_diagnostics",
+        "routed_read_multi_entry_preserves_denied_failure_class_omits_diagnostics",
+        "routed_read_multi_entry_preserves_error_data_failure_class_omits_diagnostics",
+    ],
+)
+def test_routed_read_multi_entry_preserves_full_success_data_omits_diagnostics(
+    routed_kwargs, path, expected, absent,
+) -> None:
+    routed = RoutedReadResult(**routed_kwargs)
 
-    body = routed_read_multi_entry_to_http(routed, "x.txt")
+    body = routed_read_multi_entry_to_http(routed, path)
 
-    assert body["status"] == "success"
-    assert body["path"] == "x.txt"
-    assert body["content"] == "abc"
-    assert body["extra_data"] == "kept"
-    assert "client_id" not in body
-    assert "resolved_path" not in body
-
-
-def test_routed_read_multi_entry_preserves_denied_failure_class_omits_diagnostics() -> None:
-    # failure_class/reason are top-level (kept); diagnostics omitted.
-    routed = RoutedReadResult(
-        outcome="denied",
-        failure_class="file_not_found",
-        reason="file_not_found",
-        diagnostics={"race_after_access_check": True, "resolved_path": "/abs/missing"},
-    )
-
-    body = routed_read_multi_entry_to_http(routed, "missing.txt")
-
-    assert body["status"] == "denied"
-    assert body["path"] == "missing.txt"
-    assert body["failure_class"] == "file_not_found"
-    assert body["reason"] == "file_not_found"
-    assert "race_after_access_check" not in body
-    assert "resolved_path" not in body
-
-
-def test_routed_read_multi_entry_preserves_error_data_failure_class_omits_diagnostics() -> None:
-    # data + failure_class + reason kept; diagnostics omitted.
-    routed = RoutedReadResult(
-        outcome="error",
-        data={"partial": True},
-        failure_class="operation_failed",
-        reason="read_failed",
-        diagnostics={"client_id": "external_1"},
-    )
-
-    body = routed_read_multi_entry_to_http(routed, "x.txt")
-
-    assert body["status"] == "error"
-    assert body["path"] == "x.txt"
-    assert body["partial"] is True
-    assert body["failure_class"] == "operation_failed"
-    assert body["reason"] == "read_failed"
-    assert "client_id" not in body
+    assert body["path"] == path
+    for key, value in expected.items():
+        assert body[key] == value, key
+        assert type(body[key]) is type(value), key
+    for key in absent:
+        assert key not in body

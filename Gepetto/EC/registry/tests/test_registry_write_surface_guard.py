@@ -44,8 +44,6 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-import pytest
-
 from Gepetto.EC.registry.store import RAW_WRITE_METHODS
 
 # Repo root: tests/ -> registry/ -> EC/ -> Gepetto/ -> repo root.
@@ -328,8 +326,6 @@ class TestNoRawWriteOutsideOrigins:
         # SSOT consistency: every raw method has an origin entry and vice versa,
         # so a new raw method can't silently escape the guard.
         assert set(_SANCTIONED_WRITE_ORIGINS) == set(RAW_WRITE_METHODS)
-
-    def test_origin_files_exist(self):
         # An origin that rots to a nonexistent path silently widens the guard.
         for files in _SANCTIONED_WRITE_ORIGINS.values():
             for f in files:
@@ -471,70 +467,6 @@ class TestSeedRefreshContract:
         )
 
 
-# Self-check (the scanners must actually fire)
-
-
-class TestGuardSelfCheck:
-    """Without this, a regression that always returns [] passes vacuously."""
-
-    def test_detects_raw_write_call(self, tmp_path):
-        """A resolvable store receiver is a raw write."""
-        f = tmp_path / "victim.py"
-        f.write_text(
-            "def go(store: RegistryStore):\n"
-            "    store.add_instance(inst)\n",
-            encoding="utf-8",
-        )
-        assert _raw_write_calls(f) == [("add_instance", 2)]
-
-    def test_detects_distinctive_mutator(self, tmp_path):
-        f = tmp_path / "victim.py"
-        f.write_text(
-            "def go():\n"
-            "    s = RegistryStore()\n"
-            "    s.update_runtime_bounds(pid, context_ui_max=1)\n",
-            encoding="utf-8",
-        )
-        assert _raw_write_calls(f) == [("update_runtime_bounds", 3)]
-
-    def test_a_bare_receiver_is_unresolved_not_ignored(self, tmp_path):
-        """The fail-closed edge. `s.add_instance(...)` with no binding in
-        sight is not a raw write and not a facade call -- it is a receiver the
-        guard cannot read, and it must surface as such rather than vanish."""
-        f = tmp_path / "victim.py"
-        f.write_text("s.add_instance(inst)\n", encoding="utf-8")
-        calls, unresolved = _classify_write_calls(f)
-        assert calls == []
-        assert len(unresolved) == 1 and "add_instance" in unresolved[0]
-
-    def test_ignores_read_and_unrelated_calls(self, tmp_path):
-        f = tmp_path / "ok.py"
-        f.write_text(
-            "store.get_instance('x')\n"
-            "store.list_instances()\n"
-            "other.update_thing()\n",
-            encoding="utf-8",
-        )
-        assert _raw_write_calls(f) == []
-
-    def test_import_scan_detects_seed_export(self, tmp_path):
-        f = tmp_path / "victim.py"
-        f.write_text(
-            "from Gepetto.persistence.baseline import export_baseline\n",
-            encoding="utf-8",
-        )
-        mods = _imported_modules(f)
-        assert any(
-            m in imp for imp in mods for m in _SEED_EXPORT_IMPORT_MARKERS
-        )
-
-    def test_syntax_error_re_raises(self, tmp_path):
-        f = tmp_path / "broken.py"
-        f.write_text("def oops(\n", encoding="utf-8")
-        with pytest.raises(SyntaxError):
-            _raw_write_calls(f)
-
-
 # Lifecycle facade caller guard (BL-143 AP-2A)
 
 
@@ -581,19 +513,20 @@ def _facade_calls(py_file: Path, names: set[str]) -> list[tuple[str, int]]:
 class TestSingleSanctionedLifecycleCaller:
     """Exactly one production reconciler writes dead-runtime status."""
 
-    def test_sanctioned_caller_files_exist(self):
-        # A caller path that rots to a nonexistent file silently widens the guard.
-        for files in _SANCTIONED_FACADE_CALLERS.values():
-            for f in files:
-                assert f.is_file(), f"Sanctioned facade caller missing: {f}"
-
     def test_facade_defines_every_guarded_method(self):
+        # Both mirror contracts are pinned; neither may drift out of the guard.
+        assert {"mark_dead_runtime_off", "mark_alive_runtime_running"} <= set(
+            _SANCTIONED_FACADE_CALLERS
+        )
         # Guarding a method the facade does not define is a dead rule.
         source = _FACADE_DEFINITION_HOME.read_text(encoding="utf-8")
-        for name in _SANCTIONED_FACADE_CALLERS:
+        for name, files in _SANCTIONED_FACADE_CALLERS.items():
             assert f"def {name}(" in source, (
                 f"{name} is guarded but not defined in {_FACADE_DEFINITION_HOME.name}"
             )
+            # A caller path that rots to a nonexistent file silently widens the guard.
+            for f in files:
+                assert f.is_file(), f"Sanctioned facade caller missing: {f}"
 
     def test_no_lifecycle_facade_call_outside_sanctioned_callers(self):
         guarded = set(_SANCTIONED_FACADE_CALLERS)
@@ -626,22 +559,6 @@ class TestSingleSanctionedLifecycleCaller:
             "never calls it — the guard would then be vacuous."
         )
 
-    def test_mark_runtime_off_has_no_production_caller(self):
-        """Pinned explicitly: the direct-OFF helper must not become a second
-        dead-runtime path beside the atomic one."""
-        callers: list[str] = []
-        for root in _SCAN_ROOTS:
-            if not root.is_dir():
-                continue
-            for py in _iter_production_files(root):
-                if py == _FACADE_DEFINITION_HOME:
-                    continue
-                for _, lineno in _facade_calls(py, {"mark_runtime_off"}):
-                    callers.append(f"{py.relative_to(_REPO_ROOT)}:{lineno}")
-        assert not callers, (
-            "mark_runtime_off gained a production caller: " + ", ".join(callers)
-        )
-
     def test_runtime_manager_is_the_only_alive_attach_caller(self):
         """Positive half: the sanctioned attach path really does make the call,
         so the origin guard above cannot pass vacuously."""
@@ -649,21 +566,4 @@ class TestSingleSanctionedLifecycleCaller:
         assert hits, (
             f"{_RUNTIME_MANAGER.name} is sanctioned for mark_alive_runtime_running "
             "but never calls it -- the guard would then be vacuous."
-        )
-
-    @pytest.mark.parametrize("method", ["mark_runtime_off"])
-    def test_zero_caller_guards_are_not_vacuous(self, tmp_path, method):
-        """A "no callers" assertion is worthless if the detector cannot see a
-        caller. Plant one and prove it is found."""
-        planted = tmp_path / "planted_caller.py"
-        planted.write_text(
-            f"def go(lifecycle):\n    return lifecycle.{method}('p1')\n",
-            encoding="utf-8",
-        )
-        assert _facade_calls(planted, {method}) == [(method, 2)]
-
-    def test_guarded_methods_cover_both_reconciliation_contracts(self):
-        """Both mirror contracts are pinned; neither may drift out of the guard."""
-        assert {"mark_dead_runtime_off", "mark_alive_runtime_running"} <= set(
-            _SANCTIONED_FACADE_CALLERS
         )

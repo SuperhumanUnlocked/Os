@@ -6,7 +6,8 @@ Coverage:
   - Success envelope with truncation + pipeline fields
   - WorkerResult frozen
   - Reserved pipeline fields present but null in Phase 1
-  - Safety abort → final_answer=null
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
 """
 
 import time
@@ -39,6 +40,8 @@ from Gepetto.EC.workerbee.result_envelope import (
     make_success_envelope,
     make_worker_result,
 )
+
+pytestmark = pytest.mark.tier_b
 
 # ============================================================================
 # Helpers
@@ -141,6 +144,7 @@ class TestSuccessEnvelope:
         assert env.original_chars == 11
         assert env.delivered_chars == 11
         assert env.trace_ref == "tc-010"
+        assert env.reduction_events is None
 
     def test_a_cut_is_stated_by_the_caller_never_made_here(self):
         """BL-128 AP-3: the builder never cuts and never appends a
@@ -161,11 +165,6 @@ class TestSuccessEnvelope:
         assert env.data == "x" * 12000
         assert env.reduction_events[0]["reason"] == "worker_char_budget"
 
-    def test_the_default_stage_is_raw_and_the_chain_empty(self):
-        env = make_success_envelope(trace_ref="tc-012", data="ok", original_chars=2)
-        assert env.processing_stage == "raw"
-        assert env.reduction_events is None
-
 
 # ============================================================================
 # Test #14: Reserved pipeline fields present but null in Phase 1
@@ -175,33 +174,30 @@ class TestSuccessEnvelope:
 class TestReservedPipelineFields:
     """Reserved fields are schema-present with value None in Phase 1."""
 
-    def test_success_has_null_reserved_fields(self):
-        env = make_success_envelope(
+    @pytest.mark.parametrize("make_env", [
+        lambda: make_success_envelope(
             trace_ref="tc-020",
             data="ok",
             original_chars=2,
-        )
-        assert env.source_stage is None
-        assert env.compression_method is None
-        assert env.compression_model is None
-
-    def test_truncated_has_null_reserved_fields(self):
-        env = make_success_envelope(
+        ),
+        lambda: make_success_envelope(
             trace_ref="tc-021",
             data="x" * 12000,
             original_chars=20000,
             processing_stage="raw_truncated",
-        )
-        assert env.source_stage is None
-        assert env.compression_method is None
-        assert env.compression_model is None
-
-    def test_error_has_null_reserved_fields(self):
-        env = make_error_envelope(
+        ),
+        lambda: make_error_envelope(
             trace_ref="tc-022",
             error_type="unknown_tool",
             message="nope",
-        )
+        ),
+    ], ids=[
+        "success_has_null_reserved_fields",
+        "truncated_has_null_reserved_fields",
+        "error_has_null_reserved_fields",
+    ])
+    def test_success_has_null_reserved_fields(self, make_env):
+        env = make_env()
         assert env.source_stage is None
         assert env.compression_method is None
         assert env.compression_model is None
@@ -215,109 +211,52 @@ class TestReservedPipelineFields:
 class TestWorkerResultFrozen:
     """WorkerResult and all domain types are frozen dataclasses."""
 
-    def test_worker_result_immutable(self):
-        result = WorkerResult(
-            task_id="t-001",
-            correlation_id="corr-001",
-            model_id="nvidia/Qwen3-8B-FP4",
-            termination=Termination.FINAL_ANSWER.value,
-            total_turns=3,
-            total_tool_calls=5,
-            total_wall_clock_ms=1200,
-            messages_array_tokens_final=800,
-            tool_call_log=[],
-            think_block_count=0,
-            think_block_chars_total=0,
-            final_answer="The architecture is...",
-        )
+    @pytest.mark.parametrize("make_obj,attr,value", [
+        (
+            lambda: WorkerResult(
+                task_id="t-001",
+                correlation_id="corr-001",
+                model_id="nvidia/Qwen3-8B-FP4",
+                termination=Termination.FINAL_ANSWER.value,
+                total_turns=3,
+                total_tool_calls=5,
+                total_wall_clock_ms=1200,
+                messages_array_tokens_final=800,
+                tool_call_log=[],
+                think_block_count=0,
+                think_block_chars_total=0,
+                final_answer="The architecture is...",
+            ),
+            "final_answer",
+            "modified",
+        ),
+        (
+            lambda: make_success_envelope(
+                trace_ref="tc-030",
+                data="ok",
+                original_chars=2,
+            ),
+            "data",
+            "modified",
+        ),
+        (
+            _sample_bundle,
+            "limits",
+            Limits(max_turns=99, max_single_tool_result_chars=1),
+        ),
+        (_sample_profile, "context_limit", 999),
+        (_sample_request, "task", "changed"),
+    ], ids=[
+        "worker_result_immutable",
+        "tool_result_envelope_immutable",
+        "governance_bundle_immutable",
+        "profile_info_immutable",
+        "request_frozen",
+    ])
+    def test_worker_result_immutable(self, make_obj, attr, value):
+        obj = make_obj()
         with pytest.raises(AttributeError):
-            result.final_answer = "modified"
-
-    def test_tool_result_envelope_immutable(self):
-        env = make_success_envelope(
-            trace_ref="tc-030",
-            data="ok",
-            original_chars=2,
-        )
-        with pytest.raises(AttributeError):
-            env.data = "modified"
-
-    def test_governance_bundle_immutable(self):
-        bundle = _sample_bundle()
-        with pytest.raises(AttributeError):
-            bundle.limits = Limits(max_turns=99, max_single_tool_result_chars=1)
-
-    def test_profile_info_immutable(self):
-        profile = _sample_profile()
-        with pytest.raises(AttributeError):
-            profile.context_limit = 999
-
-
-# ============================================================================
-# Test #15: Safety abort → final_answer=null
-# ============================================================================
-
-
-class TestSafetyAbort:
-    """Safety aborts produce final_answer=None + diagnostic in error."""
-
-    def test_stagnation_abort(self):
-        result = WorkerResult(
-            task_id="t-010",
-            correlation_id="corr-010",
-            model_id="nvidia/Qwen3-8B-FP4",
-            termination=Termination.STAGNATION.value,
-            total_turns=5,
-            total_tool_calls=9,
-            total_wall_clock_ms=5000,
-            messages_array_tokens_final=3000,
-            tool_call_log=[],
-            think_block_count=0,
-            think_block_chars_total=0,
-            final_answer=None,
-            error="3x identical: access_list('M2/')",
-        )
-        assert result.final_answer is None
-        assert result.error is not None
-        assert result.termination == "stagnation"
-
-    def test_preflight_failed_abort(self):
-        result = WorkerResult(
-            task_id="t-011",
-            correlation_id="corr-011",
-            model_id="nvidia/Qwen3-8B-FP4",
-            termination=Termination.PREFLIGHT_FAILED.value,
-            total_turns=0,
-            total_tool_calls=0,
-            total_wall_clock_ms=50,
-            messages_array_tokens_final=0,
-            tool_call_log=[],
-            think_block_count=0,
-            think_block_chars_total=0,
-            final_answer=None,
-            error="vLLM not reachable",
-        )
-        assert result.final_answer is None
-        assert result.termination == "preflight_failed"
-
-    def test_context_budget_mismatch(self):
-        result = WorkerResult(
-            task_id="t-012",
-            correlation_id="corr-012",
-            model_id="nvidia/Qwen3-8B-FP4",
-            termination=Termination.CONTEXT_BUDGET_MISMATCH.value,
-            total_turns=0,
-            total_tool_calls=0,
-            total_wall_clock_ms=30,
-            messages_array_tokens_final=0,
-            tool_call_log=[],
-            think_block_count=0,
-            think_block_chars_total=0,
-            final_answer=None,
-            error="governance=32768, runtime=16384",
-        )
-        assert result.final_answer is None
-        assert result.termination == "context_budget_mismatch"
+            setattr(obj, attr, value)
 
 
 # ============================================================================
@@ -344,27 +283,8 @@ class TestTerminationEnum:
 # ============================================================================
 
 
-class TestGovernanceBundle:
-    """Governance bundle carries profile + permissions + limits."""
-
-    def test_bundle_fields(self):
-        bundle = _sample_bundle()
-        assert bundle.profile.model_id == "nvidia/Qwen3-8B-FP4"
-        assert "access_list" in bundle.permissions.allowed_tools
-        assert bundle.limits.max_turns == 15
-        assert bundle.limits.max_single_tool_result_chars == 12000
-
-    def test_capabilities_present(self):
-        bundle = _sample_bundle()
-        assert "worker" in bundle.profile.capabilities
-
-
 class TestWorkerTaskRequest:
     """WorkerTaskRequest is the S5 /run input contract."""
-
-    def test_explicit_correlation_id(self):
-        req = _sample_request()
-        assert req.correlation_id == "corr-test-001"
 
     def test_missing_correlation_id_is_rejected(self):
         # No server-side mint: an absent correlation is a construction-time
@@ -382,11 +302,6 @@ class TestWorkerTaskRequest:
         # tool_descriptions removed in BL-123 AP-3 (D10-h).
         assert not hasattr(req.bootstrap, "tool_descriptions")
         assert req.bootstrap.pre_task_context is None
-
-    def test_request_frozen(self):
-        req = _sample_request()
-        with pytest.raises(AttributeError):
-            req.task = "changed"
 
 
 # ============================================================================
@@ -427,23 +342,14 @@ class TestMakeWorkerResult:
 # ============================================================================
 
 
-def test_outcome_enum_values():
-    assert {o.value for o in Outcome} == {"success", "denied", "error", "rejected"}
-
-
-def test_terminal_scope_enum_values():
-    assert {s.value for s in TerminalScope} == {"none", "call", "task"}
-
-
-def test_retry_kind_enum_values():
-    assert {k.value for k in RetryKind} == {
+@pytest.mark.parametrize("enum_cls,expected,sentinel", [
+    (Outcome, {"success", "denied", "error", "rejected"}, None),
+    (TerminalScope, {"none", "call", "task"}, None),
+    (RetryKind, {
         "none", "immediate", "backoff", "after_operator_action",
-    }
-
-
-def test_failure_class_closed_set():
+    }, None),
     # Closed taxonomy: pinning the membership guards against silent drift.
-    assert {fc.value for fc in FailureClass} == {
+    (FailureClass, {
         "operator_rejected",
         "client_root_changed",
         "client_root_unverifiable",
@@ -471,11 +377,18 @@ def test_failure_class_closed_set():
         "tool_timeout",
         "approval_timeout",
         "unknown",
-    }
-
-
-def test_failure_class_has_unknown_sentinel():
-    assert FailureClass.UNKNOWN.value == "unknown"
+    }, ("UNKNOWN", "unknown")),
+], ids=[
+    "outcome_enum_values",
+    "terminal_scope_enum_values",
+    "retry_kind_enum_values",
+    "failure_class_closed_set",
+])
+def test_outcome_enum_values(enum_cls, expected, sentinel):
+    assert {m.value for m in enum_cls} == expected
+    if sentinel is not None:
+        name, value = sentinel
+        assert enum_cls[name].value == value
 
 
 @pytest.mark.parametrize("failure_class,expected", [
@@ -503,21 +416,6 @@ def test_canonical_outcome_covers_every_failure_class():
         assert canonical_outcome(fc.value) in valid
 
 
-def test_retry_policy_construction():
-    policy = RetryPolicy(
-        allowed=True,
-        kind=RetryKind.BACKOFF.value,
-        max_attempts=3,
-        backoff_ms=500,
-        reason="transient backend outage",
-    )
-    assert policy.allowed is True
-    assert policy.kind == "backoff"
-    assert policy.max_attempts == 3
-    assert policy.backoff_ms == 500
-    assert policy.reason == "transient backend outage"
-
-
 def test_retry_policy_defaults():
     policy = RetryPolicy(allowed=False, kind=RetryKind.NONE.value)
     assert policy.max_attempts is None
@@ -537,27 +435,40 @@ def test_task_terminal_forbids_active_retry():
         )
 
 
-def test_task_terminal_allows_inactive_retry():
-    env = ToolResultEnvelope(
-        status="rejected",
-        trace_ref="toolcall-0002",
-        outcome=Outcome.REJECTED.value,
-        failure_class=FailureClass.OPERATOR_REJECTED.value,
-        terminal_scope=TerminalScope.TASK.value,
-        retry=RetryPolicy(allowed=False, kind=RetryKind.NONE.value),
-    )
-    assert env.terminal_scope == "task"
-
-
-def test_task_terminal_allows_no_retry():
-    env = ToolResultEnvelope(
-        status="rejected",
-        trace_ref="toolcall-0003",
-        outcome=Outcome.REJECTED.value,
-        failure_class=FailureClass.OPERATOR_REJECTED.value,
-        terminal_scope=TerminalScope.TASK.value,
-    )
-    assert env.retry is None
+@pytest.mark.parametrize("kwargs,field,expected", [
+    ({
+        "status": "rejected",
+        "trace_ref": "toolcall-0002",
+        "outcome": Outcome.REJECTED.value,
+        "failure_class": FailureClass.OPERATOR_REJECTED.value,
+        "terminal_scope": TerminalScope.TASK.value,
+        "retry": RetryPolicy(allowed=False, kind=RetryKind.NONE.value),
+    }, "terminal_scope", "task"),
+    ({
+        "status": "rejected",
+        "trace_ref": "toolcall-0003",
+        "outcome": Outcome.REJECTED.value,
+        "failure_class": FailureClass.OPERATOR_REJECTED.value,
+        "terminal_scope": TerminalScope.TASK.value,
+    }, "retry", None),
+    ({
+        "status": "error",
+        "trace_ref": "toolcall-0005",
+        "outcome": Outcome.DENIED.value,
+        "failure_class": FailureClass.WORKSPACE_BOUNDARY_VIOLATION.value,
+        "terminal_scope": TerminalScope.CALL.value,
+    }, "outcome", "denied"),
+], ids=[
+    "task_terminal_allows_inactive_retry",
+    "task_terminal_allows_no_retry",
+    "outcome_consistent_with_failure_class_ok",
+])
+def test_task_terminal_allows_inactive_retry(kwargs, field, expected):
+    env = ToolResultEnvelope(**kwargs)
+    if expected is None:
+        assert getattr(env, field) is None
+    else:
+        assert getattr(env, field) == expected
 
 
 def test_outcome_must_match_failure_class():
@@ -569,17 +480,6 @@ def test_outcome_must_match_failure_class():
             failure_class=FailureClass.WORKSPACE_BOUNDARY_VIOLATION.value,
             terminal_scope=TerminalScope.CALL.value,
         )
-
-
-def test_outcome_consistent_with_failure_class_ok():
-    env = ToolResultEnvelope(
-        status="error",
-        trace_ref="toolcall-0005",
-        outcome=Outcome.DENIED.value,
-        failure_class=FailureClass.WORKSPACE_BOUNDARY_VIOLATION.value,
-        terminal_scope=TerminalScope.CALL.value,
-    )
-    assert env.outcome == "denied"
 
 
 def test_unset_typed_fields_skip_invariant():

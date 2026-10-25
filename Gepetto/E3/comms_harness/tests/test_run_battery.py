@@ -362,9 +362,7 @@ def _marked_governance(tmp_path, monkeypatch):
 
 
 class TestWriteGrantPrecondition:
-    """``check_write_grant``: B8/B9/B10 need file_access.write == auto. A
-    productive-authority refusal of the governance or result store is a hard
-    precondition failure that stops the battery; an ordinary failed task is not."""
+    """``check_write_grant``: B8/B9/B10 need file_access.write == auto."""
 
     @pytest.fixture
     def db(self, tmp_path):
@@ -396,6 +394,11 @@ class TestWriteGrantPrecondition:
             rb.check_write_grant("internal_9", db=db)
         with pytest.raises(rb.PreconditionFailed, match="governance DB not found"):
             rb.check_write_grant("internal_2", db=tmp_path / "absent.db")
+
+
+class TestProductiveRefusal:
+    """A productive-authority refusal of the governance or result store is a hard
+    precondition failure that stops the battery; an ordinary failed task is not."""
 
     def test_the_governance_root_read_raises_instead_of_falling_back(self, tmp_path, monkeypatch):
         from Gepetto.E3.comms_harness import capture

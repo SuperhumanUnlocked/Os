@@ -1,6 +1,12 @@
+"""Tests marked `tier_b` protect shape/format only; the marker is inert until the
+gates declare it (then they run at integration only).
+"""
+
 from __future__ import annotations
 
 from typing import Optional
+
+import pytest
 
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.router.core.deploy_state import (
@@ -15,6 +21,8 @@ from Gepetto.EC.router.dtos.ui.factory import (
     runtime_instance_to_profile_dto,
 )
 from Gepetto.MK.governance.models import DEFAULT_GRANTS, Client
+
+pytestmark = pytest.mark.tier_b
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -108,21 +116,16 @@ class TestFullMapping:
 
     # --- BL-152 AP-7 ------------------------------------------------------
 
-    def test_a_null_ceiling_maps_rather_than_raises(self):
-        """The column is nullable and `add-instance` cannot set it. This
-        mapper raising on such a row is what took the whole listing down with
-        a 500; it now maps, and the row stays listed."""
-        inst = _make_instance(kv_cache_budget_ui_max=None)
-        assert runtime_instance_to_profile_dto(inst).kv_cache_budget_ui_max is None
-
     def test_a_null_ceiling_is_not_replaced_with_a_number(self):
         """Not `0.0`, not the technical ceiling, not anything. `0.0` is a real
-        ruling ("no KV budget permitted") and the mapper does not make one."""
+        ruling ("no KV budget permitted") and the mapper does not make one.
+        The null row maps rather than raises, so the listing stays up."""
         inst = _make_instance(
             kv_cache_budget_ui_max=None, kv_cache_budget_max_technical=0.95,
         )
-        dumped = runtime_instance_to_profile_dto(inst).model_dump()
-        assert dumped["kv_cache_budget_ui_max"] is None
+        dto = runtime_instance_to_profile_dto(inst)
+        assert dto.kv_cache_budget_ui_max is None
+        assert dto.model_dump()["kv_cache_budget_ui_max"] is None
 
     def test_runtime_build_columns_are_carried_verbatim(self):
         """F152-21. Both raw, neither parsed, neither derived from the other."""
@@ -254,11 +257,9 @@ def _make_client(
 
 class TestActiveStatusesConstant:
 
-    def test_active_set_excludes_off(self):
-        assert "OFF" not in ACTIVE_RUNTIME_STATUSES
-
     def test_active_set_includes_loading_running_error(self):
         assert ACTIVE_RUNTIME_STATUSES == frozenset({"LOADING", "RUNNING", "ERROR"})
+        assert "OFF" not in ACTIVE_RUNTIME_STATUSES
 
 
 class TestClientRuntimeStatusMapping:

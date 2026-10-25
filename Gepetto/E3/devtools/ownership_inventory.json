@@ -10,7 +10,7 @@
     "unregistered": 11,
     "total": 11
   },
-  "note": "Shrink-only. Unregistered entries may leave and may not be added without a catalog reason; exempt tracks explicitly declared broadening. Enforced by tests/devtools/test_ownership_ratchet.py in the verified DevInfra export against this explicit product candidate. Counts record debt, not total collection. The collected count is the root-provider inventory; Assessment has its separate interpreter/world. Comms capture-only classes remain product files but are excluded from product plans by class.",
+  "note": "Shrink-only. Unregistered entries may leave and may not be added without a catalog reason; exempt tracks explicitly declared broadening. Enforced at T3 by the DevInfra engine ownership census, which validates every entry and recomputes the recorded counts. Counts record debt, not total collection. The collected count is the root-provider inventory; Assessment has its separate interpreter/world. Comms capture-only classes remain product files but are excluded from product plans by class.",
   "exempt": {},
   "unregistered": {
     "Gepetto/Epoptis/": [

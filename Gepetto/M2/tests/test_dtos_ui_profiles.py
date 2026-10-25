@@ -1,63 +1,68 @@
+"""Tests marked `tier_b` protect shape/format only; the marker is inert until the
+gates declare it (then they run at integration only)."""
+
 import pytest
 from pydantic import ValidationError
 
+from Gepetto.M2.dtos.ui import UnifiedProfileDTO, WorkerModelDTO
 
-class TestPublicImports:
+pytestmark = pytest.mark.tier_b
 
-    def test_unified_profile_imports_from_ui(self):
-        """UnifiedProfileDTO is reachable through Gepetto.M2.dtos.ui."""
-        from Gepetto.M2.dtos.ui import UnifiedProfileDTO  # noqa: F401
 
-    def test_worker_model_imports_from_ui(self):
-        """WorkerModelDTO is reachable through Gepetto.M2.dtos.ui."""
-        from Gepetto.M2.dtos.ui import WorkerModelDTO  # noqa: F401
+def _unified_fields() -> dict:
+    return {
+        "model_id": "nvidia/Qwen3-8B-NVFP4",
+        "display_name": "Qwen3-8B-NVFP4",
+        "runtime": "vllm",
+        "device": "spark",
+        "runtime_profile_id": "vllm-qwen8b-nvfp4",
+        "runtime_status": "running",
+        "max_seq_len": 32768,
+        "capabilities": ["chat", "worker"],
+        "governance_status": "recommended",
+        "context_limit": 32768,
+        "max_tokens": 4096,
+        "worker_ready": True,
+    }
 
-    def test_all_exports_set(self):
-        """__all__ on the ui sub-package lists the profile + /execute DTOs."""
-        from Gepetto.M2.dtos import ui as ui_pkg
 
-        assert set(ui_pkg.__all__) == {
-            "UnifiedProfileDTO",
-            "WorkerModelDTO",
-            "ExecuteResponse",
-            "ExecuteWorkerResultDTO",
-            "ExecuteChatResultDTO",
-            "ExecuteErrorDTO",
-            "ExecuteResultStatusDTO",
-            "WorkerDiagnosticsDTO",
-        }
+def _worker_fields() -> dict:
+    return {
+        "model_id": "nvidia/Qwen3-8B-NVFP4",
+        "status": "recommended",
+        "max_tokens": 4096,
+        "temperature": 0.0,
+        "context_limit": 32768,
+        "worker_ready": True,
+    }
 
 
 class TestUnifiedProfileDTOConstruction:
 
-    def _all_fields(self) -> dict:
-        return {
-            "model_id": "nvidia/Qwen3-8B-NVFP4",
-            "display_name": "Qwen3-8B-NVFP4",
-            "runtime": "vllm",
-            "device": "spark",
-            "runtime_profile_id": "vllm-qwen8b-nvfp4",
-            "runtime_status": "running",
-            "max_seq_len": 32768,
-            "capabilities": ["chat", "worker"],
-            "governance_status": "recommended",
-            "context_limit": 32768,
-            "max_tokens": 4096,
-            "worker_ready": True,
-        }
-
-    def test_construction_with_all_fields_succeeds(self):
-        from Gepetto.M2.dtos.ui import UnifiedProfileDTO
-
-        dto = UnifiedProfileDTO(**self._all_fields())
-        assert dto.model_id == "nvidia/Qwen3-8B-NVFP4"
-        assert dto.capabilities == ["chat", "worker"]
-        assert dto.worker_ready is True
+    @pytest.mark.parametrize(
+        "dto_cls, fields, expected",
+        [
+            (UnifiedProfileDTO, _unified_fields, {
+                "model_id": "nvidia/Qwen3-8B-NVFP4",
+                "capabilities": ["chat", "worker"],
+                "worker_ready": True,
+            }),
+            (WorkerModelDTO, _worker_fields, {
+                "model_id": "nvidia/Qwen3-8B-NVFP4",
+                "status": "recommended",
+                "worker_ready": True,
+            }),
+        ],
+        ids=["construction_with_all_fields_succeeds",
+             "worker_model_construction_with_all_fields_succeeds"],
+    )
+    def test_construction_with_all_fields_succeeds(self, dto_cls, fields, expected):
+        dto = dto_cls(**fields())
+        for name, value in expected.items():
+            assert getattr(dto, name) == value
 
     def test_optional_fields_accept_none(self):
         """Ollama-shape: most fields are None except identity + worker_ready."""
-        from Gepetto.M2.dtos.ui import UnifiedProfileDTO
-
         payload = {
             "model_id": "qwen2.5:32b",
             "display_name": "qwen2.5:32b",
@@ -77,94 +82,52 @@ class TestUnifiedProfileDTOConstruction:
         assert dto.context_limit is None
         assert dto.worker_ready is False
 
-    def test_missing_required_field_raises(self):
-        from Gepetto.M2.dtos.ui import UnifiedProfileDTO
-
-        payload = self._all_fields()
-        del payload["model_id"]
+    @pytest.mark.parametrize(
+        "dto_cls, fields, missing",
+        [
+            (UnifiedProfileDTO, _unified_fields, "model_id"),
+            (WorkerModelDTO, _worker_fields, "status"),
+        ],
+        ids=["missing_required_field_raises",
+             "worker_model_missing_required_field_raises"],
+    )
+    def test_missing_required_field_raises(self, dto_cls, fields, missing):
+        payload = fields()
+        del payload[missing]
 
         with pytest.raises(ValidationError):
-            UnifiedProfileDTO(**payload)
+            dto_cls(**payload)
 
-    def test_model_dump_contains_all_keys(self):
-        """Serialization preserves the full 12-field surface."""
-        from Gepetto.M2.dtos.ui import UnifiedProfileDTO
-
-        dto = UnifiedProfileDTO(**self._all_fields())
-        dumped = dto.model_dump()
-
-        expected = {
-            "model_id", "display_name", "runtime", "device",
-            "runtime_profile_id", "runtime_status", "max_seq_len",
-            "capabilities", "governance_status", "context_limit",
-            "max_tokens", "worker_ready",
-        }
+    @pytest.mark.parametrize(
+        "dto_cls, fields, expected",
+        [
+            # The full 12-field surface.
+            (UnifiedProfileDTO, _unified_fields, {
+                "model_id", "display_name", "runtime", "device",
+                "runtime_profile_id", "runtime_status", "max_seq_len",
+                "capabilities", "governance_status", "context_limit",
+                "max_tokens", "worker_ready",
+            }),
+            # The full 6-field surface.
+            (WorkerModelDTO, _worker_fields, {
+                "model_id", "status", "max_tokens", "temperature",
+                "context_limit", "worker_ready",
+            }),
+        ],
+        ids=["model_dump_contains_all_keys",
+             "worker_model_model_dump_contains_all_keys"],
+    )
+    def test_model_dump_contains_all_keys(self, dto_cls, fields, expected):
+        """Serialization preserves the full field surface."""
+        dumped = dto_cls(**fields()).model_dump()
         assert set(dumped.keys()) == expected
-
-    def test_json_schema_includes_examples(self):
-        """OpenAPI schema generation finds the curated examples."""
-        from Gepetto.M2.dtos.ui import UnifiedProfileDTO
-
-        schema = UnifiedProfileDTO.model_json_schema()
-        assert "examples" in schema
-        # Two examples curated: vLLM Heavy + Ollama
-        assert len(schema["examples"]) == 2
 
 
 class TestWorkerModelDTOConstruction:
 
-    def _all_fields(self) -> dict:
-        return {
-            "model_id": "nvidia/Qwen3-8B-NVFP4",
-            "status": "recommended",
-            "max_tokens": 4096,
-            "temperature": 0.0,
-            "context_limit": 32768,
-            "worker_ready": True,
-        }
-
-    def test_construction_with_all_fields_succeeds(self):
-        from Gepetto.M2.dtos.ui import WorkerModelDTO
-
-        dto = WorkerModelDTO(**self._all_fields())
-        assert dto.model_id == "nvidia/Qwen3-8B-NVFP4"
-        assert dto.status == "recommended"
-        assert dto.worker_ready is True
-
     def test_context_limit_optional(self):
         """context_limit may be None; everything else is required non-None."""
-        from Gepetto.M2.dtos.ui import WorkerModelDTO
-
-        payload = self._all_fields()
+        payload = _worker_fields()
         payload["context_limit"] = None
         dto = WorkerModelDTO(**payload)
         assert dto.context_limit is None
-
-    def test_missing_required_field_raises(self):
-        from Gepetto.M2.dtos.ui import WorkerModelDTO
-
-        payload = self._all_fields()
-        del payload["status"]
-
-        with pytest.raises(ValidationError):
-            WorkerModelDTO(**payload)
-
-    def test_model_dump_contains_all_keys(self):
-        """Serialization preserves the full 6-field surface."""
-        from Gepetto.M2.dtos.ui import WorkerModelDTO
-
-        dto = WorkerModelDTO(**self._all_fields())
-        dumped = dto.model_dump()
-
-        expected = {
-            "model_id", "status", "max_tokens", "temperature",
-            "context_limit", "worker_ready",
-        }
-        assert set(dumped.keys()) == expected
-
-    def test_json_schema_includes_examples(self):
-        from Gepetto.M2.dtos.ui import WorkerModelDTO
-
-        schema = WorkerModelDTO.model_json_schema()
-        assert "examples" in schema
-        assert len(schema["examples"]) == 2

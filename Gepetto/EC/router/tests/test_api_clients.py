@@ -1,3 +1,5 @@
+"""Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only)."""
+
 from __future__ import annotations
 
 import json
@@ -10,6 +12,8 @@ from fastapi.testclient import TestClient
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.router.api import clients as clients_module
 from Gepetto.MK.governance.models import DEFAULT_GRANTS, Client
+
+pytestmark = pytest.mark.tier_b
 
 # Fakes
 
@@ -125,19 +129,42 @@ class TestEndpointShape:
 
 class TestFiltering:
 
-    def test_filters_by_client_id(self):
-        instances = [
-            _make_instance(
-                runtime_profile_id="vllm-mine",
-                client_id="internal_2",
-                runtime_status="RUNNING",
+    @pytest.mark.parametrize(
+        ("instance_specs", "expected_ids"),
+        [
+            (
+                [
+                    dict(
+                        runtime_profile_id="vllm-mine",
+                        client_id="internal_2",
+                        runtime_status="RUNNING",
+                    ),
+                    dict(
+                        runtime_profile_id="vllm-other",
+                        client_id="internal_3",
+                        runtime_status="RUNNING",
+                    ),
+                ],
+                {"vllm-mine"},
             ),
-            _make_instance(
-                runtime_profile_id="vllm-other",
-                client_id="internal_3",
-                runtime_status="RUNNING",
+            (
+                [
+                    dict(
+                        runtime_profile_id="vllm-on",
+                        runtime_status="RUNNING",
+                    ),
+                    dict(
+                        runtime_profile_id="vllm-off",
+                        runtime_status="OFF",
+                    ),
+                ],
+                {"vllm-on"},
             ),
-        ]
+        ],
+        ids=["filters_by_client_id", "excludes_off_profiles"],
+    )
+    def test_filters_by_client_id(self, instance_specs, expected_ids):
+        instances = [_make_instance(**spec) for spec in instance_specs]
         clients_module.set_registry_store(_FakeRegistryStore(instances))
         clients_module.set_mk_store(_FakeMKStore({"internal_2": _make_client()}))
 
@@ -145,27 +172,7 @@ class TestFiltering:
         resp = client.get("/api/clients/internal_2/status")
 
         ids = {p["profile_id"] for p in resp.json()["active_profiles"]}
-        assert ids == {"vllm-mine"}
-
-    def test_excludes_off_profiles(self):
-        instances = [
-            _make_instance(
-                runtime_profile_id="vllm-on",
-                runtime_status="RUNNING",
-            ),
-            _make_instance(
-                runtime_profile_id="vllm-off",
-                runtime_status="OFF",
-            ),
-        ]
-        clients_module.set_registry_store(_FakeRegistryStore(instances))
-        clients_module.set_mk_store(_FakeMKStore({"internal_2": _make_client()}))
-
-        client = TestClient(_make_app())
-        resp = client.get("/api/clients/internal_2/status")
-
-        ids = {p["profile_id"] for p in resp.json()["active_profiles"]}
-        assert ids == {"vllm-on"}
+        assert ids == expected_ids
 
     def test_active_profiles_sorted_by_profile_id(self):
         instances = [
@@ -221,23 +228,28 @@ class TestMKLookup:
 
 class TestModuleDIIsolation:
 
-    def test_503_when_registry_store_not_set(self):
-        clients_module.set_mk_store(_FakeMKStore({}))
+    @pytest.mark.parametrize(
+        ("set_store", "expected_detail"),
+        [
+            (
+                lambda: clients_module.set_mk_store(_FakeMKStore({})),
+                "RegistryStore not initialized",
+            ),
+            (
+                lambda: clients_module.set_registry_store(_FakeRegistryStore([])),
+                "MKStore not initialized",
+            ),
+        ],
+        ids=["503_when_registry_store_not_set", "503_when_mk_store_not_set"],
+    )
+    def test_503_when_registry_store_not_set(self, set_store, expected_detail):
+        set_store()
 
         client = TestClient(_make_app())
         resp = client.get("/api/clients/internal_2/status")
 
         assert resp.status_code == 503
-        assert "RegistryStore not initialized" in resp.json()["detail"]
-
-    def test_503_when_mk_store_not_set(self):
-        clients_module.set_registry_store(_FakeRegistryStore([]))
-
-        client = TestClient(_make_app())
-        resp = client.get("/api/clients/internal_2/status")
-
-        assert resp.status_code == 503
-        assert "MKStore not initialized" in resp.json()["detail"]
+        assert expected_detail in resp.json()["detail"]
 
     def test_setters_with_none_reset_to_503(self):
         clients_module.set_registry_store(_FakeRegistryStore([]))

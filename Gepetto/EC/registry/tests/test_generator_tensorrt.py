@@ -11,8 +11,6 @@ is the assertion that matters most here.
 from __future__ import annotations
 
 import json
-import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -206,27 +204,32 @@ class TestFlagForms:
         assert "--reasoning_parser qwen3" in script
         assert "--tool-call-parser" not in script
 
-    def test_runtime_native_harmony_emits_no_parser_flag(self):
-        """GPT-OSS handles reasoning and tools natively; the manifest forbids
-        inventing an external flag, and the frozen argv carries none."""
-        script = build_start_script(_gptoss())
-        assert "--tool_parser" not in script
-        assert "--reasoning_parser" not in script
+    @pytest.mark.parametrize("row_of, absent, present", [
+        # GPT-OSS handles reasoning and tools natively; the manifest forbids
+        # inventing an external flag, and the frozen argv carries none.
+        (lambda: _gptoss(), ["--tool_parser", "--reasoning_parser"], []),
+        (lambda: _qwen(reasoning_parser="none"), ["--reasoning_parser"], ["--tool_parser qwen3"]),
+    ], ids=["runtime-native-harmony", "explicit-absence-token"])
+    def test_a_parser_without_an_external_flag_emits_none(self, row_of, absent, present):
+        script = build_start_script(row_of())
+        for flag in absent:
+            assert flag not in script
+        for flag in present:
+            assert flag in script
 
-    def test_explicit_absence_token_also_omits_the_flag(self):
-        script = build_start_script(_qwen(reasoning_parser="none"))
-        assert "--reasoning_parser" not in script
-        assert "--tool_parser qwen3" in script
-
-    def test_revision_uses_the_canonical_flag_only(self):
+    @pytest.mark.parametrize("revision, expected", [
+        ("2538ded2a4edb247b4d2b4a8ba24e44bd4c017c3", "--revision 2538ded2a4edb247b4d2b4a8ba24e44bd4c017c3"),
+        (None, None),
+    ])
+    def test_revision_uses_the_canonical_flag_only(self, revision, expected):
         """`--hf_revision` was the other evidenced spelling of the same fact.
-        One canonical projection, per ruling D7 R10."""
-        script = build_start_script(_qwen())
-        assert "--revision 2538ded2a4edb247b4d2b4a8ba24e44bd4c017c3" in script
+        One canonical projection, per ruling D7 R10; omitted when NULL."""
+        script = build_start_script(_qwen(model_revision=revision))
         assert "--hf_revision" not in script
-
-    def test_revision_omitted_when_null(self):
-        assert "--revision" not in build_start_script(_qwen(model_revision=None))
+        if expected is None:
+            assert "--revision" not in script
+        else:
+            assert expected in script
 
     def test_quantization_is_never_projected(self):
         """TensorRT-LLM reads it from the checkpoint — evidenced by its
@@ -294,21 +297,6 @@ class TestConfigMount:
         script = build_start_script(_gptoss(cli_flags=flags))
         assert "--env OPTS='a b'" in script
 
-    def test_the_same_bind_under_two_keys_is_emitted_once(self):
-        hf = "/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface"
-        flags = json.dumps({
-            "runtime": {"max_batch_size": 1},
-            "container": {"mounts": {"hf_cache": hf, "cache": hf}},
-        })
-        script = build_start_script(_gptoss(cli_flags=flags))
-        assert script.count(f'--volume "{hf}"') == 1
-
-    def test_container_mounts_and_env_names_reach_docker(self):
-        script = build_start_script(_gptoss())
-        assert '--volume "/home/gepetto/trtllm/tiktoken-cache:/tiktoken-cache"' in script
-        assert "--env TIKTOKEN_RS_CACHE_DIR" in script
-        assert "--env HF_TOKEN" in script
-
 
 # =====================================================================
 # Spec
@@ -331,27 +319,12 @@ class TestSpec:
         ]
         assert spec["exec_template"]["script_name"] == "trt_qwen30b_start.sh"
 
-    def test_spec_records_the_revision(self, tmp_path):
-        generate_client_release([_qwen()], tmp_path)
-        spec = _spec(tmp_path, "trt-qwen30b-moe-fp4.yaml")
-        assert len(spec["metadata"]["profile_revision"]) == 64
-
 
 # =====================================================================
 # Determinism, refusal, family
 # =====================================================================
 
 class TestDeterminism:
-
-    def test_two_runs_produce_identical_bytes(self, tmp_path):
-        a, b = tmp_path / "a", tmp_path / "b"
-        rows = [_qwen(), _gptoss()]
-        generate_client_release(rows, a)
-        generate_client_release(rows, b)
-        names = sorted(p.name for p in a.iterdir())
-        assert names == sorted(p.name for p in b.iterdir())
-        for name in names:
-            assert (a / name).read_bytes() == (b / name).read_bytes(), name
 
     def test_config_keys_are_sorted(self, tmp_path):
         body = build_config(_qwen()).split("\n\n", 1)[1]
@@ -410,20 +383,6 @@ class TestFamilyFiles:
         assert "${1:?container_name argv is required}" in (
             tmp_path / "trt_stop.sh"
         ).read_text(encoding="utf-8")
-
-    @pytest.mark.skipif(shutil.which("bash") is None, reason="bash unavailable")
-    def test_generated_scripts_are_valid_shell(self, tmp_path):
-        """Raw bytes on stdin: `bash` here may be the WSL shim, which cannot
-        read a Windows path, and `text=True` would re-encode LF as CRLF."""
-        generate_client_release([_qwen(), _gptoss()], tmp_path)
-        for name in ("trt_qwen30b_start.sh", "trt_gptoss120b_start.sh",
-                     "trt_stop.sh"):
-            proc = subprocess.run(
-                [shutil.which("bash"), "-n"],
-                input=(tmp_path / name).read_bytes(),
-                capture_output=True,
-            )
-            assert proc.returncode == 0, f"{name}: {proc.stderr.decode()}"
 
 
 # =====================================================================

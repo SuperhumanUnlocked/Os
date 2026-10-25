@@ -9,7 +9,7 @@ from Gepetto.EC.device_agents.deploy.binding import (
     load_binding,
     load_target_manifest,
 )
-from Gepetto.EC.device_agents.deploy.unit import SERVICE_NAME, render_unit
+from Gepetto.EC.device_agents.deploy.unit import render_unit
 
 _VALID = {
     "target_type": "dgx_spark", "host": "spark-1", "ssh_user": "gep",
@@ -46,13 +46,22 @@ def test_binding_defaults_applied(tmp_path):
     assert len(b.defaults_applied) == 2
 
 
+# An enumeration must not yield a Binding a direct load would refuse, so both
+# entry points meet every refusal.
+_ENTRY_POINTS = {
+    "load": lambda path: load_binding("spark", path=path),
+    "list": lambda path: list_bindings(path=path),
+}
+
+
+@pytest.mark.parametrize("entry_point", sorted(_ENTRY_POINTS))
 @pytest.mark.parametrize("field", _MANDATORY)
-def test_binding_missing_mandatory_named(tmp_path, field):
+def test_binding_missing_mandatory_named(tmp_path, field, entry_point):
     entry = dict(_VALID)
     del entry[field]
     p = _write(tmp_path, {"spark": entry})
     with pytest.raises(BindingError) as ei:
-        load_binding("spark", path=p)
+        _ENTRY_POINTS[entry_point](p)
     assert field in str(ei.value)
 
 
@@ -63,9 +72,10 @@ def test_binding_unknown_target(tmp_path):
     assert "unknown target" in str(ei.value)
 
 
-def test_binding_missing_file(tmp_path):
+@pytest.mark.parametrize("entry_point", sorted(_ENTRY_POINTS))
+def test_binding_missing_file(tmp_path, entry_point):
     with pytest.raises(BindingError) as ei:
-        load_binding("spark", path=tmp_path / "absent.yaml")
+        _ENTRY_POINTS[entry_point](tmp_path / "absent.yaml")
     assert "not found" in str(ei.value)
 
 
@@ -110,24 +120,6 @@ def test_list_bindings_applies_the_same_defaults_as_load(tmp_path):
     p = _write(tmp_path, {"spark": dict(_VALID)})
     enumerated = list_bindings(path=p)["internal_2"]
     assert enumerated == load_binding("spark", path=p)
-
-
-@pytest.mark.parametrize("field", _MANDATORY)
-def test_list_bindings_rejects_what_load_rejects(tmp_path, field):
-    """An enumeration must not yield a Binding a direct load would refuse."""
-    entry = dict(_VALID)
-    del entry[field]
-    p = _write(tmp_path, {"spark": entry})
-    with pytest.raises(BindingError) as ei:
-        list_bindings(path=p)
-    assert field in str(ei.value)
-
-
-def test_list_bindings_missing_file_reports_like_load(tmp_path):
-    absent = tmp_path / "absent.yaml"
-    with pytest.raises(BindingError) as ei:
-        list_bindings(path=absent)
-    assert "not found" in str(ei.value)
 
 
 def test_both_entry_points_default_to_the_state_root(tmp_path, monkeypatch):
@@ -175,10 +167,6 @@ def test_render_unit_full():
 def test_render_unit_missing_key_raises():
     with pytest.raises(KeyError):
         render_unit({"service_user": "x"})  # other placeholders absent
-
-
-def test_service_name_fixed():
-    assert SERVICE_NAME == "gepetto-device-agent"  # C-12
 
 
 # === BL-149 AP-3: a duplicate key is refused, not resolved ===

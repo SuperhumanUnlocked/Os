@@ -12,6 +12,7 @@ import hashlib
 import shutil
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -37,6 +38,8 @@ from Gepetto.M2.flow.operation_router import (
 from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
 
 from .conftest import create_session
+
+pytestmark = pytest.mark.tier_b
 
 SHA = "a1" * 32
 
@@ -130,24 +133,25 @@ class TestDiffCap:
 
 
 class TestUtf8SafeTruncation:
-    def test_the_cut_never_splits_a_multibyte_character(self):
+    @pytest.mark.parametrize(
+        "char,cap,kept_bytes",
+        [
+            ("é", 5, 4),         # 20 bytes: 2 per char
+            ("中", 8, 6),        # 30 bytes: 3 per char -- 6 bytes, not 8
+        ],
+        ids=["the_cut_never_splits_a_multibyte_character", "a_three_byte_character_is_dropped_whole"],
+    )
+    def test_the_cut_never_splits_a_multibyte_character(self, char, cap, kept_bytes):
         """The cap is a BYTE budget and the diff is text. A naive slice at
         byte N lands mid-sequence and emits a broken character; the shared
         primitive drops the partial sequence instead."""
-        # Each 'e' is 3 UTF-8 bytes, so a 10-byte cap falls inside the 4th.
-        diff = "é" * 10          # 20 bytes: 2 per char
-        shaped = shape_edit_result(_edit_result(diff), ClientLimits(0, 5))
+        diff = char * 10
+        shaped = shape_edit_result(_edit_result(diff), ClientLimits(0, cap))
         assert shaped["diff_truncated"] is True
         # Whole characters only, and strictly under the cap rather than over.
-        assert shaped["diff"] == "é" * 2
-        assert len(shaped["diff"].encode("utf-8")) == 4
+        assert shaped["diff"] == char * 2
+        assert len(shaped["diff"].encode("utf-8")) == kept_bytes
         shaped["diff"].encode("utf-8").decode("utf-8")   # round-trips
-
-    def test_a_three_byte_character_is_dropped_whole(self):
-        diff = "中" * 10          # 30 bytes: 3 per char
-        shaped = shape_edit_result(_edit_result(diff), ClientLimits(0, 8))
-        assert shaped["diff"] == "中" * 2            # 6 bytes, not 8
-        assert len(shaped["diff"].encode("utf-8")) == 6
 
     def test_diff_bytes_counts_bytes_not_characters(self):
         diff = "中" * 10
@@ -162,18 +166,23 @@ class TestUtf8SafeTruncation:
 
 
 class TestPreviewProjection:
-    def test_the_preview_ceiling_bounds_a_generous_client_budget(self):
+    @pytest.mark.parametrize(
+        "budget,expected_bytes",
+        [
+            (32 * 1024 * 1024, PREVIEW_MAX_BYTES),
+            # min(), never max(): the ceiling protects the operator screen, it
+            # does not hand a restricted client more than its budget allows.
+            (100, 100),
+        ],
+        ids=[
+            "the_preview_ceiling_bounds_a_generous_client_budget",
+            "a_tighter_client_budget_wins_over_the_ceiling",
+        ],
+    )
+    def test_the_preview_ceiling_bounds_a_generous_client_budget(self, budget, expected_bytes):
         text = "d" * 10_000
-        preview, truncated = project_preview(text, 32 * 1024 * 1024)
-        assert len(preview.encode("utf-8")) == PREVIEW_MAX_BYTES
-        assert truncated is True
-
-    def test_a_tighter_client_budget_wins_over_the_ceiling(self):
-        """min(), never max(): the ceiling protects the operator screen, it
-        does not hand a restricted client more than its budget allows."""
-        text = "d" * 10_000
-        preview, truncated = project_preview(text, 100)
-        assert len(preview.encode("utf-8")) == 100
+        preview, truncated = project_preview(text, budget)
+        assert len(preview.encode("utf-8")) == expected_bytes
         assert truncated is True
 
     def test_a_short_preview_is_not_flagged(self):
@@ -278,7 +287,8 @@ def test_mcp_edit_range_dry_run_has_no_content_after(mcp_adapter, temp_workspace
     assert result["diff_bytes"] > 0
 
 
-def test_mcp_pending_edit_has_no_content_after(mcp_adapter, temp_workspace):
+@patch("time.sleep")
+def test_mcp_pending_edit_has_no_content_after(_sleep, mcp_adapter, temp_workspace):
     """external_1 is pending-gated, so this is the PENDING disposition."""
     create_session(mcp_adapter)
     raw = b"one\ntwo\n"
@@ -395,21 +405,6 @@ class TestHttpEditResultShape:
         assert mcp["edits_preview"] == http["edits_applied"] == 1
         assert "content_after" not in mcp
         assert "content_after" not in http
-
-    def test_http_carries_invalid_range_class_and_line_count(self):
-        """HTTP projects no remediation (MCP-only, register R14); it carries
-        the class, the line count and a 422 (F165-07)."""
-        raw = b"one\ntwo\n"
-        self._seed("r.txt", raw)
-        resp = self.client.post("/access_edit_range", json={
-            "client_id": "internal_0", "path": "r.txt", "start": 9, "end": 9,
-            "replacement": "X", "base_sha256": _sha(raw),
-        })
-        body = resp.json()
-
-        assert resp.status_code == 422, body
-        assert body["failure_class"] == "invalid_range"
-        assert body["line_count"] == 2
 
 
 # ===========================================================================

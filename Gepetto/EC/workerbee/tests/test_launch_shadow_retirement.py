@@ -1,6 +1,13 @@
-"""Architecture guard for the retired Worker launch shadow source."""
+"""Architecture guard for the retired Worker launch shadow source.
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
+"""
 
 from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.tier_b
 
 WORKER = Path(__file__).resolve().parents[1]
 

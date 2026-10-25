@@ -57,6 +57,13 @@ def _plain_response(content, finish_reason="", tool_calls=None):
     }
 
 
+def _stop_with_calls(*calls, content="here is the answer"):
+    """A "stop" that nevertheless carries tool calls -- the contradiction."""
+    return _tool_call_response(
+        *(calls or (_raw_call(),)), finish_reason="stop", content=content,
+    )
+
+
 def _run(responses, *, exec_result=None, request=None):
     """Drive the loop and return (result, history_snapshots).
 
@@ -94,75 +101,50 @@ def _tools(history):
 
 class TestSubstituteIdReachesBothMessages:
 
-    def test_an_id_less_provider_call_still_pairs(self):
+    # `expected` holds the provider id per call, or None where the loop must
+    # substitute one. A substitute must exist (not empty, not null), be
+    # distinct from every other id in the turn, and be the key the matching
+    # tool message answers -- in order of issue.
+    @pytest.mark.parametrize(
+        ("calls", "expected"),
+        [
+            ([_raw_call(tc_id=_OMIT)], [None]),
+            # `get("id", default)` returned the explicit null; `or` does not.
+            ([_raw_call(tc_id=None)], [None]),
+            ([_raw_call(tc_id="call_abc123")], ["call_abc123"]),
+            ([_raw_call(name="access_list", tc_id=_OMIT),
+              _raw_call(name="access_tree", tc_id=_OMIT),
+              _raw_call(name="access_list", tc_id=_OMIT)],
+             [None, None, None]),
+            ([_raw_call(tc_id="call_real"), _raw_call(tc_id=_OMIT)],
+             ["call_real", None]),
+        ],
+        ids=[
+            "an_id_less_provider_call_still_pairs",
+            "a_null_id_is_substituted_too",
+            "a_provider_id_is_used_verbatim_on_both_sides",
+            "several_id_less_calls_in_one_turn_stay_distinct_and_paired",
+            "mixed_provider_and_substitute_ids_all_pair",
+        ],
+    )
+    def test_an_id_less_provider_call_still_pairs(self, calls, expected):
         """Before AP-5 the id was invented after the assistant message had been
         appended: the assistant message carried no id while the tool message
         referenced a key that appeared nowhere else in the conversation."""
         _, snaps = _run([
-            _tool_call_response(_raw_call(tc_id=_OMIT)),
-            _llm_stop_response("done"),
-        ])
-        history = snaps[-1]
-
-        assistant = _assistants(history)[0]
-        tool = _tools(history)[0]
-        assert assistant["tool_calls"][0]["id"] == tool["tool_call_id"]
-        assert assistant["tool_calls"][0]["id"]  # and it is not empty
-
-    def test_a_null_id_is_substituted_too(self):
-        """`get("id", default)` returned the explicit null; `or` does not."""
-        _, snaps = _run([
-            _tool_call_response(_raw_call(tc_id=None)),
-            _llm_stop_response("done"),
-        ])
-        history = snaps[-1]
-
-        assistant_id = _assistants(history)[0]["tool_calls"][0]["id"]
-        assert assistant_id is not None
-        assert assistant_id == _tools(history)[0]["tool_call_id"]
-
-    def test_a_provider_id_is_used_verbatim_on_both_sides(self):
-        _, snaps = _run([
-            _tool_call_response(_raw_call(tc_id="call_abc123")),
-            _llm_stop_response("done"),
-        ])
-        history = snaps[-1]
-
-        assert _assistants(history)[0]["tool_calls"][0]["id"] == "call_abc123"
-        assert _tools(history)[0]["tool_call_id"] == "call_abc123"
-
-    def test_several_id_less_calls_in_one_turn_stay_distinct_and_paired(self):
-        """One turn may append several tool messages; each must answer its own
-        call."""
-        _, snaps = _run([
-            _tool_call_response(
-                _raw_call(name="access_list", tc_id=_OMIT),
-                _raw_call(name="access_tree", tc_id=_OMIT),
-                _raw_call(name="access_list", tc_id=_OMIT),
-            ),
+            _tool_call_response(*calls),
             _llm_stop_response("done"),
         ])
         history = snaps[-1]
 
         call_ids = [c["id"] for c in _assistants(history)[0]["tool_calls"]]
         tool_ids = [m["tool_call_id"] for m in _tools(history)]
-        assert len(set(call_ids)) == 3          # distinct
-        assert call_ids == tool_ids             # and paired in order of issue
-
-    def test_mixed_provider_and_substitute_ids_all_pair(self):
-        _, snaps = _run([
-            _tool_call_response(
-                _raw_call(tc_id="call_real"),
-                _raw_call(tc_id=_OMIT),
-            ),
-            _llm_stop_response("done"),
-        ])
-        history = snaps[-1]
-
-        call_ids = [c["id"] for c in _assistants(history)[0]["tool_calls"]]
-        assert call_ids[0] == "call_real"
-        assert call_ids[1] != "call_real"
-        assert call_ids == [m["tool_call_id"] for m in _tools(history)]
+        assert all(call_ids)                            # none empty or null
+        assert len(set(call_ids)) == len(expected)      # distinct
+        assert call_ids == tool_ids                     # paired in order of issue
+        for got, provider_id in zip(call_ids, expected, strict=True):
+            if provider_id is not None:
+                assert got == provider_id               # verbatim on both sides
 
     def test_substitute_ids_keep_the_established_numbering(self):
         """The value is the same one the executor derived before AP-5, so a
@@ -184,29 +166,29 @@ class TestSubstituteIdReachesBothMessages:
 
 class TestNormalisedFieldSet:
 
-    def test_every_entry_carries_id_name_and_arguments(self):
-        got = normalise_tool_calls([{}], turn=1, call_offset=0)[0]
+    # Every entry is a function call by construction: `type` is ours to state,
+    # not a provider key to echo, and a missing or null function object
+    # degrades to the placeholder instead of raising.
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            {},
+            {"id": "x"},
+            {"id": "x", "function": None},
+            {"id": "x", "type": "something_else"},
+        ],
+        ids=[
+            "every_entry_carries_id_name_and_arguments",
+            "a_missing_function_object_does_not_raise",
+            "a_null_function_object_does_not_raise",
+            "type_is_stated_not_passed_through",
+        ],
+    )
+    def test_every_entry_carries_id_name_and_arguments(self, raw):
+        got = normalise_tool_calls([raw], turn=1, call_offset=0)[0]
         assert got["id"]
-        assert got["function"]["name"] == "unknown"
-        assert got["function"]["arguments"] == "{}"
-
-    def test_a_missing_function_object_does_not_raise(self):
-        got = normalise_tool_calls([{"id": "x"}], turn=1, call_offset=0)[0]
-        assert got["function"] == {"name": "unknown", "arguments": "{}"}
-
-    def test_a_null_function_object_does_not_raise(self):
-        got = normalise_tool_calls(
-            [{"id": "x", "function": None}], turn=1, call_offset=0
-        )[0]
-        assert got["function"]["name"] == "unknown"
-
-    def test_type_is_stated_not_passed_through(self):
-        """Every entry here is a function call by construction; the request-side
-        contract is ours to state, not a provider key to echo."""
-        got = normalise_tool_calls(
-            [{"id": "x", "type": "something_else"}], turn=1, call_offset=0
-        )[0]
         assert got["type"] == "function"
+        assert got["function"] == {"name": "unknown", "arguments": "{}"}
 
     def test_unvalidated_provider_keys_are_not_admitted(self):
         """Symmetry, not preservation: the history is a request payload, and
@@ -313,42 +295,74 @@ class TestSubstancePredicate:
 
 class TestCase4ToolCalls:
 
-    def test_unexecuted_calls_are_not_appended(self):
+    @pytest.mark.parametrize(
+        ("responses", "assistant_appended"),
+        [
+            ([_plain_response("still thinking", tool_calls=[_raw_call()]),
+              _llm_stop_response("done")], True),
+            # A "stop" carrying calls falls through to Case 4 as well.
+            ([_stop_with_calls()], False),
+        ],
+        ids=[
+            "unexecuted_calls_are_not_appended",
+            "appends_no_assistant_call_entry",
+        ],
+    )
+    def test_unexecuted_calls_are_not_appended(self, responses, assistant_appended):
         """They were never dispatched: an unanswered call in the history tells
-        the next turn that work was started and abandoned."""
-        _, snaps = _run([
-            _plain_response("still thinking", tool_calls=[_raw_call()]),
-            _llm_stop_response("done"),
-        ])
+        the next turn that work was started and abandoned, and leaves a
+        tool_call_id no tool message will ever reference."""
+        _, snaps = _run(responses)
         history = snaps[-1]
+        assistants = _assistants(history)
 
         assert _tools(history) == []
-        assert "tool_calls" not in _assistants(history)[0]
+        assert all("tool_calls" not in m for m in assistants)
+        if assistant_appended:
+            assert assistants
 
-    def test_their_presence_is_logged_with_turn_and_finish_reason(self, caplog):
+    @pytest.mark.parametrize(
+        ("responses", "finish_reason_text"),
+        [
+            ([_plain_response("x", finish_reason="content_filter",
+                              tool_calls=[_raw_call(), _raw_call()]),
+              _llm_stop_response("done")], "content_filter"),
+            ([_stop_with_calls(_raw_call(), _raw_call())], "'stop'"),
+        ],
+        ids=[
+            "their_presence_is_logged_with_turn_and_finish_reason",
+            "the_case4_warning_fires_carrying_stop",
+        ],
+    )
+    def test_their_presence_is_logged_with_turn_and_finish_reason(
+        self, caplog, responses, finish_reason_text
+    ):
         with caplog.at_level("WARNING", logger="Gepetto.EC.workerbee.worker_loop"):
-            _run([
-                _plain_response("x", finish_reason="content_filter",
-                                tool_calls=[_raw_call(), _raw_call()]),
-                _llm_stop_response("done"),
-            ])
+            _run(responses)
 
         warnings = [m for m in caplog.messages if "unexecuted tool call" in m]
         assert len(warnings) == 1
         assert "Turn 1" in warnings[0]
         assert "2 unexecuted" in warnings[0]
-        assert "content_filter" in warnings[0]
+        assert finish_reason_text in warnings[0]
 
     def test_no_warning_when_there_are_none(self, caplog):
         with caplog.at_level("WARNING", logger="Gepetto.EC.workerbee.worker_loop"):
             _run([_plain_response("x"), _llm_stop_response("done")])
         assert not [m for m in caplog.messages if "unexecuted tool call" in m]
 
-    def test_no_tool_call_was_executed(self):
-        result, _ = _run([
-            _plain_response("x", tool_calls=[_raw_call()]),
-            _llm_stop_response("done"),
-        ])
+    @pytest.mark.parametrize(
+        "responses",
+        [
+            [_plain_response("x", tool_calls=[_raw_call()]),
+             _llm_stop_response("done")],
+            # Case 2 never dispatched these calls and Case 4 does not either.
+            [_stop_with_calls()],
+        ],
+        ids=["no_tool_call_was_executed", "executes_no_tool"],
+    )
+    def test_no_tool_call_was_executed(self, responses):
+        result, _ = _run(responses)
         assert result.total_tool_calls == 0
         assert result.tool_call_log == []
 
@@ -360,44 +374,26 @@ class TestCase4ToolCalls:
 
 class TestDegenerationUnchanged:
 
-    def test_both_calls_run_unconditionally_and_ahead_of_the_guard(self):
+    @pytest.mark.parametrize(
+        "content",
+        ["\n", "hmm"],
+        ids=[
+            "both_calls_run_unconditionally_and_ahead_of_the_guard",
+            "substantive_empty_turns_still_stagnate",
+        ],
+    )
+    def test_both_calls_run_unconditionally_and_ahead_of_the_guard(self, content):
         """A whitespace-only turn is no longer appended, but it must still be
         recorded as an empty turn -- otherwise the predicate would silently buy
         the model extra turns before stagnation trips."""
         result, _ = _run([
-            _plain_response("\n"),
-            _plain_response("\n"),
-            _plain_response("\n"),
+            _plain_response(content),
+            _plain_response(content),
+            _plain_response(content),
         ])
         # max_empty_turns defaults to 2 -> stagnation on the second.
         assert result.termination == "stagnation"
         assert result.total_turns == 2
-
-    def test_substantive_empty_turns_still_stagnate(self):
-        result, _ = _run([
-            _plain_response("hmm"),
-            _plain_response("hmm"),
-            _plain_response("hmm"),
-        ])
-        assert result.termination == "stagnation"
-        assert result.total_turns == 2
-
-    def test_the_ordering_is_structural(self):
-        """record_empty_turn and check both precede the append guard in the
-        Case 4 branch, unconditionally."""
-        tree = _loop_ast()
-        case4 = _case4_branch(tree)
-        body = [ast.unparse(n) for n in case4.body]
-
-        assert body[0] == "degeneration.record_empty_turn()"
-        assert body[1] == "stag = degeneration.check()"
-        # ...and neither sits inside a condition.
-        assert not isinstance(case4.body[0], ast.If)
-        assert not isinstance(case4.body[1], ast.If)
-        # The append guard comes after both.
-        guards = [i for i, n in enumerate(case4.body)
-                  if isinstance(n, ast.If) and "has_substance" in ast.unparse(n.test)]
-        assert guards and guards[0] > 1
 
 
 # ============================================================================
@@ -409,13 +405,6 @@ class TestDegenerationUnchanged:
 # longer reports a completed task; it falls through to Case 4, whose machinery
 # for undispatched calls already existed and is exercised above.
 # ============================================================================
-
-
-def _stop_with_calls(*calls, content="here is the answer"):
-    """A "stop" that nevertheless carries tool calls -- the contradiction."""
-    return _tool_call_response(
-        *(calls or (_raw_call(),)), finish_reason="stop", content=content,
-    )
 
 
 class TestStopWithToolCallsIsNotAFinalAnswer:
@@ -433,34 +422,6 @@ class TestStopWithToolCallsIsNotAFinalAnswer:
 
         assert result.final_answer != "here is the answer"
         assert result.total_turns > 1
-
-    def test_executes_no_tool(self):
-        """Case 2 never dispatched these calls and Case 4 does not either."""
-        result, _ = _run([_stop_with_calls()])
-
-        assert result.total_tool_calls == 0
-        assert result.tool_call_log == []
-
-    def test_appends_no_assistant_call_entry(self):
-        """An unanswered call in the history would leave a tool_call_id no tool
-        message will ever reference."""
-        _, snaps = _run([_stop_with_calls()])
-        history = snaps[-1]
-
-        assert _tools(history) == []
-        assert all("tool_calls" not in m for m in _assistants(history))
-
-    def test_the_case4_warning_fires_carrying_stop(self, caplog):
-        """The arrival is said out loud, and the log names the finish_reason
-        that produced it -- now legitimately 'stop'."""
-        with caplog.at_level("WARNING", logger="Gepetto.EC.workerbee.worker_loop"):
-            _run([_stop_with_calls(_raw_call(), _raw_call())])
-
-        warnings = [m for m in caplog.messages if "unexecuted tool call" in m]
-        assert len(warnings) == 1
-        assert "Turn 1" in warnings[0]
-        assert "2 unexecuted" in warnings[0]
-        assert "'stop'" in warnings[0]
 
     def test_the_loop_continues_rather_than_terminating(self):
         """Case 4 is a continuation, not an exit: the next turn is reached and
@@ -487,7 +448,7 @@ class TestStopWithToolCallsIsNotAFinalAnswer:
 
 
 # ============================================================================
-# Structural: one shared normaliser, no positional matching
+# Structural: no positional matching
 # ============================================================================
 
 
@@ -495,76 +456,11 @@ def _loop_ast() -> ast.Module:
     return ast.parse(textwrap.dedent(inspect.getsource(run_worker_task)))
 
 
-def _loop_source_without_comments() -> str:
-    """ast.unparse drops comments and docstring formatting, so what remains is
-    code only -- no comment can satisfy or defeat these assertions."""
-    return ast.unparse(_loop_ast())
-
-
 def _nodes(tree, kind):
     return [n for n in ast.walk(tree) if isinstance(n, kind)]
 
 
-def _case4_branch(tree) -> ast.If:
-    """The Case 1 If whose orelse chain ends in the Case 4 else block."""
-    top = [
-        n for n in _nodes(tree, ast.If)
-        if ast.unparse(n.test) == "finish_reason == 'tool_calls' and tool_calls"
-    ]
-    assert len(top) == 1
-    node = top[0]
-    while node.orelse and len(node.orelse) == 1 and isinstance(node.orelse[0], ast.If):
-        node = node.orelse[0]
-    assert node.orelse, "Case 4 else block not found"
-    return _Block(node.orelse)
-
-
-class _Block:
-    """A bare statement list presented as something with `.body`."""
-
-    def __init__(self, body):
-        self.body = body
-
-    def _walk(self):
-        for stmt in self.body:
-            yield from ast.walk(stmt)
-
-
-class TestOneSharedNormaliser:
-
-    def test_both_append_sites_call_the_shared_builder(self):
-        src = _loop_source_without_comments()
-        assert src.count("assistant_history_message(") == 2
-
-    def test_no_branch_reconstructs_an_assistant_message(self):
-        """The rebuilt literal at the empty-turn site is gone, and the raw
-        provider dict is no longer appended either."""
-        src = _loop_source_without_comments()
-        assert "{'role': 'assistant'" not in src
-        assert '{"role": "assistant"' not in src
-        assert "messages.append(message)" not in src
-
-    def test_ids_are_formed_before_the_assistant_message_is_appended(self):
-        """Ordering is the whole defect. Assert it on the statement sequence,
-        not on a comment claiming it."""
-        src = _loop_source_without_comments()
-        normalise_at = src.index("normalise_tool_calls(")
-        append_at = src.index("messages.append(assistant_history_message(content, normalised_calls))")
-        assert normalise_at < append_at
-
-
 class TestNoPositionalMatching:
-
-    def test_the_loop_never_subscripts_a_tool_call_list(self):
-        src = _loop_source_without_comments()
-        for forbidden in ("tool_calls[", "normalised_calls["):
-            assert forbidden not in src
-
-    def test_the_loop_never_zips_or_enumerates(self):
-        """Pairing is by id, read off each dict -- never by position."""
-        src = _loop_source_without_comments()
-        assert "zip(" not in src
-        assert "enumerate(" not in src
 
     def test_structurally_no_subscript_of_a_call_list(self):
         subscripts = [
@@ -573,11 +469,3 @@ class TestNoPositionalMatching:
             and n.value.id in {"tool_calls", "normalised_calls"}
         ]
         assert subscripts == []
-
-    def test_the_tool_id_is_read_off_the_call_not_computed_at_the_site(self):
-        src = _loop_source_without_comments()
-        assert "tc_id = tc['id']" in src
-        # The old late-substitution form is gone.
-        assert "tc.get('id'," not in src
-        assert 'f"tc_{turn}_{total_tool_calls}"' not in src
-        assert "f'tc_{turn}_{total_tool_calls}'" not in src

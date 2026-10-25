@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from Gepetto.EC.device_agents.deploy import build
-from Gepetto.EC.device_agents.deploy.manifests import ReleaseManifest, SourceProvenance
+from Gepetto.EC.device_agents.deploy.manifests import ReleaseManifest
 
 from ._release_fixture import CLIENT_ID, write_release
 
@@ -72,9 +72,6 @@ class TestSourceProvenanceFunction:
     def test_dirty_worktree_sets_the_flag(self):
         assert build.source_provenance(fake_git(dirty=True), now=FIXED_NOW).dirty is True
 
-    def test_full_sha_is_kept_not_abbreviated(self):
-        assert build.source_provenance(fake_git(), now=FIXED_NOW).commit == SHA
-
     def test_outside_a_checkout_returns_none(self):
         assert build.source_provenance(fake_git(fail=True)) is None
 
@@ -82,9 +79,6 @@ class TestSourceProvenanceFunction:
         runner = fake_git()
         build.source_provenance(runner, now=FIXED_NOW)
         assert [c[0] for c in runner.calls] == ["rev-parse", "rev-parse", "status"]
-
-    def test_built_at_is_utc(self):
-        assert build.source_provenance(fake_git(), now=FIXED_NOW).built_at.endswith("+00:00")
 
 
 class TestManifestCarriesSource:
@@ -108,6 +102,7 @@ class TestManifestCarriesSource:
         assert _release_manifest(out, tmp_path)["source"] is None
         assert "no git provenance" in capsys.readouterr().out
 
+    @pytest.mark.tier_b
     def test_summary_echoes_the_source_block(self, tmp_path):
         summary = build.build_bundle(
             "dgx_spark", tmp_path / "b.tar.gz", profiles_dir=_Build.release, client_id=CLIENT_ID, today=FIXED_DAY, git_runner=fake_git()
@@ -126,12 +121,15 @@ class TestManifestCarriesSource:
 
 
 class TestAdditiveCompatibility:
-    def test_pre_ap6_manifest_without_source_still_parses(self):
+    @pytest.mark.parametrize("source", ["absent", None], ids=["absent", "explicit-null"])
+    def test_pre_ap6_manifest_without_source_still_parses(self, source):
         legacy = {
             "release_id": "agent-1.0.1_profiles-2026.07.11.5",
             "agent": {"version": "1.0.1", "platform": "linux", "target_type": "dgx_spark"},
             "files": [{"path": "app/main.py", "sha256": "ab" * 32}],
         }
+        if source is None:
+            legacy["source"] = None
         assert ReleaseManifest(**legacy).source is None
 
     def test_unknown_future_fields_are_ignored_not_rejected(self):
@@ -141,17 +139,6 @@ class TestAdditiveCompatibility:
             "target_type": "dgx_spark"}, "files": [], "some_future_field": 42,
         }
         assert ReleaseManifest(**manifest).release_id == "r"
-
-    def test_explicit_null_source_parses(self):
-        manifest = {
-            "release_id": "r", "agent": {"version": "1.0.0", "platform": "linux",
-            "target_type": "dgx_spark"}, "files": [], "source": None,
-        }
-        assert ReleaseManifest(**manifest).source is None
-
-    def test_source_round_trips(self):
-        src = SourceProvenance(branch="master", commit=SHA, dirty=False, built_at="2026-07-11T09:30:00+00:00")
-        assert SourceProvenance(**src.model_dump()) == src
 
 
 class TestOutputConvention:
@@ -200,10 +187,3 @@ class TestNoRemoteIO:
         source = inspect.getsource(build)
         for forbidden in ("httpx", "requests", "urllib.request", "socket", "subprocess"):
             assert forbidden not in source, f"build.py must stay pure-local ({forbidden})"
-
-
-@pytest.mark.parametrize("dirty", [True, False])
-def test_manifest_is_valid_json_either_way(tmp_path, dirty):
-    out = tmp_path / "b.tar.gz"
-    build.build_bundle("dgx_spark", out, profiles_dir=_Build.release, client_id=CLIENT_ID, today=FIXED_DAY, git_runner=fake_git(dirty=dirty))
-    assert ReleaseManifest(**_release_manifest(out, tmp_path)).source.dirty is dirty

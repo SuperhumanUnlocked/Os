@@ -242,56 +242,30 @@ class TestHeavyProfileFields:
         p = _find_profile(cfg, "vllm-qwen32b-fp4")
         assert p is not None
 
-    def test_runtime_type(self, store):
+    @pytest.mark.parametrize(
+        "expected",
+        [
+            [("vllm-qwen32b-fp4", "runtime", "vllm"),
+             ("trt-qwen32b-fp4", "runtime", "tensorrt")],
+            [("vllm-qwen32b-fp4", "display", "Qwen3-32B-FP4")],
+            [("vllm-qwen32b-fp4", "model_name", "nvidia/Qwen3-32B-FP4")],
+            [("vllm-qwen32b-fp4", "endpoint", "http://127.0.0.1:8001")],
+            [("vllm-qwen32b-fp4", "health_url", "http://127.0.0.1:8001/v1/models")],
+            [("vllm-qwen32b-fp4", "container_name", "vllm_qwen32b")],
+            [("vllm-qwen32b-fp4", "start_script", "vllm_qwen32b_start.sh"),
+             ("vllm-qwen32b-fp4", "stop_script", "vllm_stop.sh")],
+            [("vllm-qwen32b-fp4", "max_seq_len", 32768)],
+        ],
+        ids=[
+            "runtime_type", "display_name", "model_name", "endpoint",
+            "health_url", "container_name", "scripts", "max_seq_len",
+        ],
+    )
+    def test_runtime_type(self, store, expected):
         _seed(store)
         cfg = load_from_registry(store, RUNTIME_JSON)
-        p = _find_profile(cfg, "vllm-qwen32b-fp4")
-        assert p.runtime == "vllm"
-        p2 = _find_profile(cfg, "trt-qwen32b-fp4")
-        assert p2.runtime == "tensorrt"
-
-    def test_display_name(self, store):
-        _seed(store)
-        cfg = load_from_registry(store, RUNTIME_JSON)
-        p = _find_profile(cfg, "vllm-qwen32b-fp4")
-        assert p.display == "Qwen3-32B-FP4"
-
-    def test_model_name(self, store):
-        _seed(store)
-        cfg = load_from_registry(store, RUNTIME_JSON)
-        p = _find_profile(cfg, "vllm-qwen32b-fp4")
-        assert p.model_name == "nvidia/Qwen3-32B-FP4"
-
-    def test_endpoint(self, store):
-        _seed(store)
-        cfg = load_from_registry(store, RUNTIME_JSON)
-        p = _find_profile(cfg, "vllm-qwen32b-fp4")
-        assert p.endpoint == "http://127.0.0.1:8001"
-
-    def test_health_url(self, store):
-        _seed(store)
-        cfg = load_from_registry(store, RUNTIME_JSON)
-        p = _find_profile(cfg, "vllm-qwen32b-fp4")
-        assert p.health_url == "http://127.0.0.1:8001/v1/models"
-
-    def test_container_name(self, store):
-        _seed(store)
-        cfg = load_from_registry(store, RUNTIME_JSON)
-        p = _find_profile(cfg, "vllm-qwen32b-fp4")
-        assert p.container_name == "vllm_qwen32b"
-
-    def test_scripts(self, store):
-        _seed(store)
-        cfg = load_from_registry(store, RUNTIME_JSON)
-        p = _find_profile(cfg, "vllm-qwen32b-fp4")
-        assert p.start_script == "vllm_qwen32b_start.sh"
-        assert p.stop_script == "vllm_stop.sh"
-
-    def test_max_seq_len(self, store):
-        _seed(store)
-        cfg = load_from_registry(store, RUNTIME_JSON)
-        p = _find_profile(cfg, "vllm-qwen32b-fp4")
-        assert p.max_seq_len == 32768
+        for profile_id, field, value in expected:
+            assert getattr(_find_profile(cfg, profile_id), field) == value
 
     def test_context_ceiling_comes_from_context_ui_max(self, store):
         """BL-050 AP-2: the projected ceiling is context_ui_max.
@@ -311,25 +285,6 @@ class TestHeavyProfileFields:
         p = _find_profile(cfg, "vllm-divergent")
         assert p.max_seq_len == 131072
 
-    def test_a_row_without_a_context_ceiling_does_not_project(self, store):
-        """A NULL context_ui_max refuses rather than falling back.
-
-        AP-2 phrased this as "max_seq_len alone is not sufficient"; with that
-        column dropped in migration 011 there is nothing left to fall back TO,
-        and the assertion becomes the simpler and stronger one: no ceiling, no
-        projection, named error."""
-        _add_instance(
-            store, "vllm-legacy-only", "test/model", runtime="vllm",
-            container_name="c", start_script="s.sh", stop_script="stop.sh",
-            context_ui_max=None,
-        )
-        failure = _projection_failure(store, "vllm-legacy-only")
-        assert (
-            "REGISTRY_PROFILE_PROJECTION_ERROR[vllm-legacy-only.context_ui_max]"
-            in str(failure)
-        )
-        assert failure.field == "context_ui_max"
-
     def test_missing_context_ceiling_is_explicit(self, store):
         """Router must not invent a sequence length for an incomplete row."""
         _add_instance(store, "vllm-test", "test/model",
@@ -340,6 +295,7 @@ class TestHeavyProfileFields:
             "REGISTRY_PROFILE_PROJECTION_ERROR[vllm-test.context_ui_max]"
             in str(failure)
         )
+        assert failure.field == "context_ui_max"
 
     @pytest.mark.parametrize("invalid", [0, -1])
     def test_invalid_context_ceiling_is_explicit(self, store, invalid):
@@ -363,26 +319,36 @@ class TestWorkerEligibilityAndTemperatureProjection:
     from their own Registry columns; the retired `capabilities` flags were
     never projected after F152-15, and migration 013 dropped the column."""
 
-    @pytest.mark.parametrize("flag", [True, False])
-    def test_worker_capable_is_projected_from_its_column(self, store, flag):
-        _add_instance(store, "vllm-test", "test/model", runtime="vllm", worker_capable=flag)
+    @pytest.mark.parametrize(
+        ("column", "value"),
+        [
+            ("worker_capable", True),
+            ("worker_capable", False),
+            ("default_temperature", 0.0),
+            ("default_temperature", 0.2),
+            ("default_temperature", None),
+            # Heavy chat resolves an omitted max_tokens from this column.
+            ("default_max_tokens", 8192),
+            ("default_max_tokens", None),
+        ],
+        ids=[
+            "worker_capable_is_projected_from_its_column-True",
+            "worker_capable_is_projected_from_its_column-False",
+            "default_temperature_is_projected-0.0",
+            "default_temperature_is_projected-0.2",
+            "default_temperature_is_projected-None",
+            "default_max_tokens_is_projected-8192",
+            "default_max_tokens_is_projected-None",
+        ],
+    )
+    def test_worker_capable_is_projected_from_its_column(self, store, column, value):
+        _add_instance(store, "vllm-test", "test/model", runtime="vllm", **{column: value})
         cfg = load_from_registry(store, RUNTIME_JSON)
-        assert _find_profile(cfg, "vllm-test").worker_capable is flag
-
-    @pytest.mark.parametrize("temperature", [0.0, 0.2, None])
-    def test_default_temperature_is_projected(self, store, temperature):
-        _add_instance(store, "vllm-test", "test/model", runtime="vllm",
-                      default_temperature=temperature)
-        cfg = load_from_registry(store, RUNTIME_JSON)
-        assert _find_profile(cfg, "vllm-test").default_temperature == temperature
-
-    @pytest.mark.parametrize("max_tokens", [8192, None])
-    def test_default_max_tokens_is_projected(self, store, max_tokens):
-        """BL-157 AP-4-pre: heavy chat resolves an omitted max_tokens from it."""
-        _add_instance(store, "vllm-test", "test/model", runtime="vllm",
-                      default_max_tokens=max_tokens)
-        cfg = load_from_registry(store, RUNTIME_JSON)
-        assert _find_profile(cfg, "vllm-test").default_max_tokens == max_tokens
+        projected = getattr(_find_profile(cfg, "vllm-test"), column)
+        if column == "worker_capable":
+            assert projected is value
+        else:
+            assert projected == value
 
     def test_the_capabilities_column_is_not_read(self, store):
         """Migration 013 dropped the column (BL-157 AP-5, F157-05): neither the
@@ -423,9 +389,46 @@ class TestWarmupConfig:
 # =====================================================================
 
 class TestRuntimeTargetConfig:
-    def test_agent_url(self, store):
-        cfg = load_from_registry(store, RUNTIME_JSON)
-        assert cfg.runtime_target.agent.endpoint == "http://127.0.0.1:8000"
+    @pytest.mark.parametrize(
+        ("runtime_config", "seeded", "read", "expected"),
+        [
+            (RUNTIME_JSON, False,
+             lambda cfg: cfg.runtime_target.agent.endpoint,
+             "http://127.0.0.1:8000"),
+            (REMOTE_RUNTIME_CONFIG, True,
+             lambda cfg: cfg.runtime_target.agent.endpoint,
+             "http://192.168.50.151:8000"),
+            (REMOTE_RUNTIME_CONFIG, True,
+             lambda cfg: cfg.runtimes.ollama.endpoint,
+             "http://192.168.50.151:11434"),
+            (REMOTE_RUNTIME_CONFIG, True,
+             lambda cfg: cfg.runtimes.ollama.health_url,
+             "http://192.168.50.151:11434/api/tags"),
+            (REMOTE_RUNTIME_CONFIG, True,
+             lambda cfg: _find_profile(cfg, "vllm-qwen32b-fp4").endpoint,
+             "http://192.168.50.151:8001"),
+            (REMOTE_RUNTIME_CONFIG, True,
+             lambda cfg: _find_profile(cfg, "vllm-qwen32b-fp4").health_url,
+             "http://192.168.50.151:8001/v1/models"),
+            (REMOTE_RUNTIME_CONFIG, True,
+             lambda cfg: _find_profile(cfg, "trt-qwen32b-fp4").endpoint,
+             "http://192.168.50.151:8002"),
+        ],
+        ids=[
+            "agent_url",
+            "agent_projection",
+            "ollama_endpoint_projected",
+            "ollama_health_projected",
+            "heavy_endpoint_projected",
+            "heavy_health_url_projected",
+            "registry_trt_port_preserved",
+        ],
+    )
+    def test_agent_url(self, store, runtime_config, seeded, read, expected):
+        if seeded:
+            _seed(store)
+        cfg = load_from_registry(store, runtime_config)
+        assert read(cfg) == expected
 
 
 # =====================================================================
@@ -435,13 +438,14 @@ class TestRuntimeTargetConfig:
 class TestHealthDefaults:
     """Health defaults from runtime.json."""
 
-    def test_backoff_sec(self, store):
+    @pytest.mark.parametrize(
+        ("field", "expected"),
+        [("backoff_sec", [1, 2, 5]), ("timeout_sec", 60)],
+        ids=["backoff_sec", "timeout_sec"],
+    )
+    def test_backoff_sec(self, store, field, expected):
         cfg = load_from_registry(store, RUNTIME_JSON)
-        assert cfg.runtimes.heavy.health_defaults.backoff_sec == [1, 2, 5]
-
-    def test_timeout_sec(self, store):
-        cfg = load_from_registry(store, RUNTIME_JSON)
-        assert cfg.runtimes.heavy.health_defaults.timeout_sec == 60
+        assert getattr(cfg.runtimes.heavy.health_defaults, field) == expected
 
 
 # =====================================================================
@@ -449,39 +453,6 @@ class TestHealthDefaults:
 # =====================================================================
 
 class TestRuntimeTargetProjection:
-    def test_agent_projection(self, store):
-        _seed(store)
-        cfg = load_from_registry(store, REMOTE_RUNTIME_CONFIG)
-        assert cfg.runtime_target.agent.endpoint == "http://192.168.50.151:8000"
-
-    def test_ollama_endpoint_projected(self, store):
-        _seed(store)
-        cfg = load_from_registry(store, REMOTE_RUNTIME_CONFIG)
-        assert cfg.runtimes.ollama.endpoint == "http://192.168.50.151:11434"
-
-    def test_ollama_health_projected(self, store):
-        _seed(store)
-        cfg = load_from_registry(store, REMOTE_RUNTIME_CONFIG)
-        assert cfg.runtimes.ollama.health_url == "http://192.168.50.151:11434/api/tags"
-
-    def test_heavy_endpoint_projected(self, store):
-        _seed(store)
-        cfg = load_from_registry(store, REMOTE_RUNTIME_CONFIG)
-        p = _find_profile(cfg, "vllm-qwen32b-fp4")
-        assert p.endpoint == "http://192.168.50.151:8001"
-
-    def test_heavy_health_url_projected(self, store):
-        _seed(store)
-        cfg = load_from_registry(store, REMOTE_RUNTIME_CONFIG)
-        p = _find_profile(cfg, "vllm-qwen32b-fp4")
-        assert p.health_url == "http://192.168.50.151:8001/v1/models"
-
-    def test_registry_trt_port_preserved(self, store):
-        _seed(store)
-        cfg = load_from_registry(store, REMOTE_RUNTIME_CONFIG)
-        p = _find_profile(cfg, "trt-qwen32b-fp4")
-        assert p.endpoint == "http://192.168.50.151:8002"
-
     def test_retired_host_env_has_no_effect(self, store, monkeypatch):
         monkeypatch.setenv("GEPETTO_SPARK_HOST", "synthetic-secret-value")
         _seed(store)
@@ -530,33 +501,22 @@ class TestStatusWriteBack:
             lifecycle_store=RuntimeLifecycleStore(store),
         )
 
-    def test_write_loading(self, store):
+    @pytest.mark.parametrize(
+        ("writes", "expected"),
+        [
+            (["LOADING"], "LOADING"),
+            (["LOADING", "RUNNING"], "RUNNING"),
+            (["LOADING", "ERROR"], "ERROR"),
+            (["LOADING", "RUNNING", "OFF"], "OFF"),
+        ],
+        ids=["write_loading", "write_running", "write_error", "write_off_after_running"],
+    )
+    def test_write_loading(self, store, writes, expected):
         mgr = self._make_manager(store)
-        mgr._registry_write_status("vllm-qwen32b-fp4", "LOADING")
+        for status in writes:
+            mgr._registry_write_status("vllm-qwen32b-fp4", status)
         inst = store.get_instance("vllm-qwen32b-fp4")
-        assert inst.runtime_status == "LOADING"
-
-    def test_write_running(self, store):
-        mgr = self._make_manager(store)
-        mgr._registry_write_status("vllm-qwen32b-fp4", "LOADING")
-        mgr._registry_write_status("vllm-qwen32b-fp4", "RUNNING")
-        inst = store.get_instance("vllm-qwen32b-fp4")
-        assert inst.runtime_status == "RUNNING"
-
-    def test_write_error(self, store):
-        mgr = self._make_manager(store)
-        mgr._registry_write_status("vllm-qwen32b-fp4", "LOADING")
-        mgr._registry_write_status("vllm-qwen32b-fp4", "ERROR")
-        inst = store.get_instance("vllm-qwen32b-fp4")
-        assert inst.runtime_status == "ERROR"
-
-    def test_write_off_after_running(self, store):
-        mgr = self._make_manager(store)
-        mgr._registry_write_status("vllm-qwen32b-fp4", "LOADING")
-        mgr._registry_write_status("vllm-qwen32b-fp4", "RUNNING")
-        mgr._registry_write_status("vllm-qwen32b-fp4", "OFF")
-        inst = store.get_instance("vllm-qwen32b-fp4")
-        assert inst.runtime_status == "OFF"
+        assert inst.runtime_status == expected
 
     def test_invalid_transition_does_not_raise(self, store):
         """Stale status (e.g., from crash) → write fails but doesn't raise."""
@@ -974,19 +934,31 @@ class TestUnprojectableRowContainment:
         with pytest.raises(RuntimeError, match="DB unavailable"):
             load_from_registry(store, RUNTIME_JSON)
 
+    @pytest.mark.parametrize(
+        "read_path",
+        ["boot", "live"],
+        ids=[
+            "a_non_projection_error_in_the_per_row_step_still_propagates",
+            "a_non_projection_error_still_propagates_through_the_live_read",
+        ],
+    )
     def test_a_non_projection_error_in_the_per_row_step_still_propagates(
-        self, store, monkeypatch
+        self, store, monkeypatch, read_path
     ):
         """Only `RegistryProfileProjectionError` is a statement about one row.
         Anything else is a bug or an unknown, and swallowing it here would
         turn it into a silently missing profile."""
         _seed_one_valid(store)
+        mgr = _manager(store) if read_path == "live" else None
         monkeypatch.setattr(
             "Gepetto.EC.router.config.runtimes_loader._instance_to_profile",
             _raise_value_error,
         )
         with pytest.raises(ValueError, match="not a row fact"):
-            load_from_registry(store, RUNTIME_JSON)
+            if read_path == "boot":
+                load_from_registry(store, RUNTIME_JSON)
+            else:
+                mgr.get_profiles()
 
     # --- live read path ------------------------------------------------
 
@@ -1057,18 +1029,6 @@ class TestUnprojectableRowContainment:
         monkeypatch.setattr(store, "list_instances", _broken)
         assert mgr.get_profiles() == []
         assert mgr.get_profile_projection_issues() == ()
-
-    def test_a_non_projection_error_still_propagates_through_the_live_read(
-        self, store, monkeypatch
-    ):
-        _seed_one_valid(store)
-        mgr = _manager(store)
-        monkeypatch.setattr(
-            "Gepetto.EC.router.config.runtimes_loader._instance_to_profile",
-            _raise_value_error,
-        )
-        with pytest.raises(ValueError, match="not a row fact"):
-            mgr.get_profiles()
 
     def test_attaching_one_named_row_is_still_all_or_nothing_for_that_row(
         self, store

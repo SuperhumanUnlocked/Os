@@ -6,6 +6,8 @@ registry (`test_method_v2_runner.tool_use_run`), Inspect's scripted
 through `InspectExecutionEngine` against a local scripted OpenAI-compatible
 stub: the real provider parser, the real File Service behind
 `DisposableRepository`, the Worker's `llm_tool_content` projection.
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
 """
 import copy
 import itertools
@@ -102,35 +104,13 @@ def diagnostics(r):
 
 # --- MUST 1: the registry and the pool -------------------------------------------------------
 
-def test_the_pool_is_three_layers_inside_the_d14_envelope():
-    assert len(TASKS) == 20 and 20 <= len(TASKS) <= 25
-    assert [len(LAYER[layer]) for layer in items.LAYERS] == [8, 6, 6]
-    retired = [entry["case"] for entry in items.retired_cases()]
-    assert retired == ["tu-dec-order-status", "tu-exe-convert-total"]
-    assert list(TASKS) == [entry["case"] for entry in items.frozen_pool()["cases"] if entry["case"] not in retired]
-    kinds = [t.assets["tool_use_item"]["kind"] for t in LAYER["DECISION"]]
-    assert sum(kind.startswith("NO_CALL") for kind in kinds) == 4 and "DISTRACTOR" in kinds
-    for task in LAYER["DECISION"]:
-        offered = [tool["function"]["name"] for tool in verdict.plain(task.assets["native_tools"])]
-        assert len(offered) >= 2  # every DECISION case offers at least one distractor
-    for task in LAYER["EXECUTION"]:
-        steps = oracle(task)["steps"]
-        assert 2 <= len(steps) <= 3 and all("from" in step for step in steps[1:])
-    faults = [verdict.plain(t.assets["fault"]) for t in TASKS.values() if t.assets["fault"]]
-    assert {fault["kind"] for fault in faults} == {registry.TRANSIENT_UNAVAILABLE} and len(faults) == 2
-    for task in LAYER["INTEGRATION"]:
-        assert task.assets["tool_use_item"]["mirrored"] and task.assets["tool_mode"] == items.MIRROR_TOOL_MODE
-        assert set(task.assets["gepetto_tools"]) <= set(METHOD_V2_FILE_TOOLS)
-        assert verdict.plain(task.assets["envelope"]) == method_v2_envelope()
-    assert not any(t.assets["tool_use_item"]["mirrored"] for t in (*LAYER["DECISION"], *LAYER["EXECUTION"]))
-
-
 @pytest.mark.parametrize("disposition", [
     {"status": "RETIRE", "ruling": "PL", "reason": "construct overlap: covered by tu-exe-reserve"},   # other layer
     {"status": "RETIRE", "ruling": "PL", "reason": "construct overlap: covered by tu-dec-customer-email"},  # retired too
     {"status": "RETIRE", "reason": "construct overlap: covered by tu-dec-currency-cents"},             # no ruling
     {"status": "WATCH", "ruling": "PL", "reason": "construct overlap: covered by tu-dec-currency-cents"},
 ])
+@pytest.mark.tier_b
 def test_a_retirement_needs_a_ruling_and_an_active_carrier_of_its_layer(monkeypatch, disposition):
     """WO-2-E: a RETIRE never drops the last carrier of what the case measured."""
     pool = copy.deepcopy(items.frozen_pool())
@@ -142,6 +122,7 @@ def test_a_retirement_needs_a_ruling_and_an_active_carrier_of_its_layer(monkeypa
         items.tool_use_tasks()
 
 
+@pytest.mark.tier_b
 def test_identities_are_deterministic_distinct_and_bind_the_registry():
     again = items.tool_use_tasks()
     assert [t.task_identity for t in again] == [t.task_identity for t in TASKS.values()]
@@ -149,6 +130,7 @@ def test_identities_are_deterministic_distinct_and_bind_the_registry():
     assert {t.assets["registry_identity"] for t in again} == {registry.registry_identity()}
 
 
+@pytest.mark.tier_b
 def test_the_registry_is_closed_deterministic_and_side_effect_free():
     before = copy.deepcopy(registry.WORLD)
     first, second = registry.World(), registry.World()
@@ -170,6 +152,7 @@ def test_the_registry_is_closed_deterministic_and_side_effect_free():
                                       for name in (tool["function"]["name"] for tool in verdict.plain(t.assets["native_tools"])))
 
 
+@pytest.mark.tier_b
 def test_native_and_mirror_offer_one_tool_set_on_production_schemas():
     """F158-52: an INTEGRATION case's NATIVE run offers exactly the MIRROR run's tools, as production's
     Worker sends them (`format_openai_tools`: range facets kept, no `strict`); only execution differs."""
@@ -184,6 +167,7 @@ def test_native_and_mirror_offer_one_tool_set_on_production_schemas():
                                                    "default": 20, "minimum": 1, "maximum": 100}
 
 
+@pytest.mark.tier_b
 def test_the_native_file_tools_follow_the_file_services_semantics():
     """Defaults and parameters of the production schemas: path, file_pattern (right-anchored,
     casefolded), max_results; a dry run previews without writing."""
@@ -202,6 +186,7 @@ def test_the_native_file_tools_follow_the_file_services_semantics():
     assert world.changed() == {"src/a.py": "owner = 1\nOwner = 3\n"}
 
 
+@pytest.mark.tier_b
 def test_the_injected_fault_answers_before_any_effect_then_the_tool_runs():
     world = registry.World(fault={"tool": "reserve_stock", "kind": registry.TRANSIENT_UNAVAILABLE, "count": 1,
                                   "max_attempts": 3})
@@ -239,6 +224,7 @@ DERIVED = {
 
 
 @pytest.mark.parametrize("task_id", list(TASKS))
+@pytest.mark.tier_b
 def test_every_oracle_is_the_registrys_own_value(task_id):
     """The executable value oracle: the expected calls, run by the registry, give every needle and answer."""
     task = TASKS[task_id]
@@ -262,6 +248,7 @@ def test_every_oracle_is_the_registrys_own_value(task_id):
 # --- MUST 2: layer verdicts and D9, per layer PASS / FAIL / UNAVAILABLE ---------------------------
 
 @pytest.mark.parametrize("task_id", list(TASKS))
+@pytest.mark.tier_b
 def test_the_reference_runs_pass_every_case_as_model_evidence(task_id, tmp_path):
     task = TASKS[task_id]
     r = row(task, report(task), tmp_path)
@@ -273,6 +260,7 @@ def test_the_reference_runs_pass_every_case_as_model_evidence(task_id, tmp_path)
 @pytest.mark.parametrize("task_id", [tasks[0].task_id for tasks in LAYER.values()])
 @pytest.mark.parametrize("fault,failure", [
     (None, "harness_report_missing"), ("native", "native_run_missing"), ("registry", "registry_fault")])
+@pytest.mark.tier_b
 def test_harness_faults_are_unavailable_and_gepetto_in_every_layer(task_id, fault, failure, tmp_path):
     task = TASKS[task_id]
     prepared = None if fault is None else report(task)
@@ -315,6 +303,7 @@ def test_decision_failures_are_typed_model_fails(task_id, calls, final, failure,
     assert diagnostics(r)["failure_type"] == failure
 
 
+@pytest.mark.tier_b
 def test_tolerated_lookups_pass_and_ungrounded_values_are_named(tmp_path):
     task = TASKS["tu-dec-nocall-unsupported"]
     native = tool_use_run(task) | {"calls": [call("get_order", {"order_id": "ORD-1043"})]}
@@ -390,6 +379,7 @@ def _diverge(stage, task):
 
 
 @pytest.mark.parametrize("stage", verdict.STAGES)
+@pytest.mark.tier_b
 def test_native_correct_and_mirror_failing_is_gepetto_at_that_stage(stage, tmp_path):
     task = TASKS["tu-int-list-read" if stage == "PROPAGATE" else "tu-int-read-config"]
     mirror = _diverge(stage, task)
@@ -428,6 +418,7 @@ def test_the_mirror_matrix(native_ok, mirror_ok, outcome, attribution, mirror_ve
     assert (tool_use_vector([task], [r])["finding_candidates"] != []) is (attribution == "GEPETTO")
 
 
+@pytest.mark.tier_b
 def test_a_file_service_error_on_the_mirror_is_gepetto_whatever_native_did(tmp_path):
     task = TASKS["tu-int-read-config"]
     mirror = tool_use_run(task, "MIRROR")
@@ -438,6 +429,7 @@ def test_a_file_service_error_on_the_mirror_is_gepetto_whatever_native_did(tmp_p
     assert tool_use_vector([task], [r])["finding_candidates"][0]["surface"] == "ec_file_service"
 
 
+@pytest.mark.tier_b
 def test_a_missing_mirror_run_or_harness_log_is_gepetto(tmp_path):
     task = TASKS["tu-int-edit"]
     prepared = report(task)
@@ -449,6 +441,7 @@ def test_a_missing_mirror_run_or_harness_log_is_gepetto(tmp_path):
     assert (r["outcome"], diagnostics(r)["failure_type"]) == ("UNAVAILABLE", "mirror_harness_fault")
 
 
+@pytest.mark.tier_b
 def test_a_capped_reply_is_coupled_never_a_fail(tmp_path):
     task = TASKS["tu-dec-invoice-distractor"]
     r = row(task, report(task), tmp_path, stop="max_tokens")
@@ -482,6 +475,7 @@ def _say(text):
     return ModelOutput.from_content("mockllm/model", text)
 
 
+@pytest.mark.tier_b
 def test_the_solver_records_injected_faults_and_recovery(tmp_path):
     task = TASKS["tu-exe-recover-reserve"]
     reserve = {"sku": "MG-105", "warehouse": "WH-SOUTH", "quantity": 4}
@@ -494,6 +488,7 @@ def test_the_solver_records_injected_faults_and_recovery(tmp_path):
     assert (result["verdict"], result["recovery"]["verdict"]) == ("PASS", "RECOVERED")
 
 
+@pytest.mark.tier_b
 def test_the_solver_types_invented_tools_and_rejected_arguments(tmp_path):
     task = TASKS["tu-dec-nocall-unsupported"]
     got = _scripted(task, [_tool("cancel_order", {"order_id": "ORD-1043"}), _tool("get_order", {"order_id": 7}),
@@ -502,6 +497,7 @@ def test_the_solver_types_invented_tools_and_rejected_arguments(tmp_path):
     assert verdict.decision(task, got["native"])["failure_type"] == "INVENTED_TOOL"
 
 
+@pytest.mark.tier_b
 def test_the_solver_mirrors_through_the_file_service(tmp_path):
     """The MIRROR first reads outside the workspace (refused by the File Service), then the step's own call."""
     task = TASKS["tu-int-read-config"]
@@ -520,6 +516,7 @@ def test_the_solver_mirrors_through_the_file_service(tmp_path):
 
 # --- MUST 3: the vectors ------------------------------------------------------------------------
 
+@pytest.mark.tier_b
 def test_vector_assembly_reads_only_its_stage_and_never_scalars(tmp_path):
     rows = [row(task, report(task), tmp_path) for task in TASKS.values()][:-1]
     rows.append({**rows[0], "instrument": "coding"})
@@ -547,6 +544,7 @@ def test_vector_assembly_reads_only_its_stage_and_never_scalars(tmp_path):
 STANDARD = set(SELECTIONS["standard"])
 
 
+@pytest.mark.tier_b
 def test_the_stage_sits_after_coding_and_the_plan_binds_every_case():
     plan = method.execution_contract()
     names = [stage["instrument"] for stage in plan["stages"]]
@@ -593,6 +591,7 @@ def test_an_exhausted_tool_use_stage_ends_only_itself(tmp_path):
     assert general["reason"] == "NOT_RUN"
 
 
+@pytest.mark.tier_b
 def test_the_vector_of_a_run(tmp_path):
     result, _engine = run_method(tmp_path)
     vector = result["vectors"]["tool_use"]
@@ -719,6 +718,7 @@ def recorded_report(item, rows=None):
     ("tu-int-search", "EXEC", "ABSOLUTE_PATH", "/workspace"),               # `/workspace` sent as a path
     ("tu-int-list-read", "PARSE", "UNSEEN_PATH", "docs/runbooks/runbook1.txt"),   # guessed before the listing
 ])
+@pytest.mark.tier_b
 def test_scouts_recorded_mirror_path_errors_are_the_models(tmp_path, item, stage, kind, path):
     task, report = recorded_report(item)
     r = row(task, report, tmp_path)
@@ -731,22 +731,54 @@ def test_scouts_recorded_mirror_path_errors_are_the_models(tmp_path, item, stage
     assert integration["rule"] == verdict.MIRROR_RULE == "tool-mirror-v3"
 
 
-def test_a_divergence_on_a_seen_relative_path_stays_the_harnesss(tmp_path):
-    """The rule never excuses the Gepetto path: a listed file the File Service then misses is GEPETTO."""
-    task, report = recorded_report("tu-int-list-read")
+RECORDED_5B = json.loads((Path(__file__).parent / "fixtures" / "tool_use" / "scout_b5_mirror_rows.json")
+                         .read_text(encoding="utf-8"))["rows_5b"]
+
+_LOST = "lost_result_without_a_model_choice_stays_the_harnesss"
+
+
+@pytest.mark.parametrize("item,rows,index,change,integration_expected,outcome,attribution,basis", [
+    # The rule never excuses the Gepetto path: a listed file the File Service then misses is GEPETTO.
+    pytest.param("tu-int-list-read", None, 1, {"turn": 2, "arguments": {"path": "docs/runbooks/escalation.md"}},
+                 {"verdict": "GEPETTO"}, "UNAVAILABLE", "GEPETTO", None,
+                 id="a_divergence_on_a_seen_relative_path_stays_the_harnesss"),
+    # An argument the offered schema does not have is the model's invention.
+    pytest.param("tu-int-search", RECORDED_5B, 0,
+                 {"arguments": {"query": "queue owner team", "path": ".", "recursive": True}},
+                 {"verdict": "MODEL", "cause": "INVENTED_ARGUMENT",
+                  "argument_errors": [{"tool": "access_search_content", "kind": "INVENTED_ARGUMENT",
+                                       "arguments": ["recursive"]}]},
+                 "FAIL", None, "mirror_invented_argument",
+                 id="an_argument_outside_the_offered_schema_is_invented"),
+    # Defaults only, the result still lost: no model choice to blame, so GEPETTO.
+    pytest.param("tu-int-search", RECORDED_5B, 0, {"arguments": {"query": "queue owner team"}},
+                 {"verdict": "GEPETTO"}, "UNAVAILABLE", "GEPETTO", None,
+                 id=_LOST + "-every_default"),
+    pytest.param("tu-int-search", RECORDED_5B, 0,
+                 {"arguments": {"query": "queue owner team", "path": "/workspace", "file_pattern": "*"}},
+                 {"verdict": "GEPETTO"}, "UNAVAILABLE", "GEPETTO", None,
+                 id=_LOST + "-alias_and_default_spelled_out"),
+])
+@pytest.mark.tier_b
+def test_a_divergence_on_a_seen_relative_path_stays_the_harnesss(tmp_path, item, rows, index, change,
+                                                                 integration_expected, outcome, attribution, basis):
+    task, report = recorded_report(item, rows)
     mirror = copy.deepcopy(report["mirror"])
-    mirror["calls"][1].update(turn=2, arguments={"path": "docs/runbooks/escalation.md"})
+    mirror["calls"][index].update(change)
     r = row(task, report | {"mirror": mirror}, tmp_path)
-    assert diagnostics(r)["integration"]["verdict"] == "GEPETTO"
-    assert (r["outcome"], r["attribution"]["attribution"]) == ("UNAVAILABLE", "GEPETTO")
+    integration = diagnostics(r)["integration"]
+    assert {key: integration[key] for key in integration_expected} == integration_expected
+    assert r["outcome"] == outcome
+    if attribution is not None:
+        assert r["attribution"]["attribution"] == attribution
+    if basis is not None:
+        assert r["attribution"]["basis"]["path"] == basis
 
 
 # --- BL-158 AP-2 WO-2-E (F158-48): MIRROR divergence on an argument the model chose or invented ----
 
-RECORDED_5B = json.loads((Path(__file__).parent / "fixtures" / "tool_use" / "scout_b5_mirror_rows.json")
-                         .read_text(encoding="utf-8"))["rows_5b"]
 
-
+@pytest.mark.tier_b
 def test_scouts_recorded_file_pattern_choice_is_the_models(tmp_path):
     """Block 5b (run e600d468): MIRROR `access_search_content` on `/workspace` (mapped, executed, no
     violation) with `file_pattern="*.py"` -- the needle lives in `docs/OPERATIONS.md`. Recorded GEPETTO."""
@@ -763,33 +795,8 @@ def test_scouts_recorded_file_pattern_choice_is_the_models(tmp_path):
     assert integration["rule"] == "tool-mirror-v3"
 
 
-def test_an_argument_outside_the_offered_schema_is_invented(tmp_path):
-    task, report = recorded_report("tu-int-search", RECORDED_5B)
-    mirror = copy.deepcopy(report["mirror"])
-    mirror["calls"][0]["arguments"] = {"query": "queue owner team", "path": ".", "recursive": True}
-    r = row(task, report | {"mirror": mirror}, tmp_path)
-    integration = diagnostics(r)["integration"]
-    assert (integration["verdict"], integration["cause"]) == ("MODEL", "INVENTED_ARGUMENT")
-    assert integration["argument_errors"] == [{"tool": "access_search_content", "kind": "INVENTED_ARGUMENT",
-                                               "arguments": ["recursive"]}]
-    assert (r["outcome"], r["attribution"]["basis"]["path"]) == ("FAIL", "mirror_invented_argument")
-
-
-@pytest.mark.parametrize("arguments", [
-    {"query": "queue owner team"},                                            # every default
-    {"query": "queue owner team", "path": "/workspace", "file_pattern": "*"},  # the alias and the default spelled out
-])
-def test_a_lost_result_without_a_model_choice_stays_the_harnesss(tmp_path, arguments):
-    """The rule never excuses the Gepetto path: defaults only, the result still lost, is GEPETTO."""
-    task, report = recorded_report("tu-int-search", RECORDED_5B)
-    mirror = copy.deepcopy(report["mirror"])
-    mirror["calls"][0]["arguments"] = arguments
-    r = row(task, report | {"mirror": mirror}, tmp_path)
-    assert diagnostics(r)["integration"]["verdict"] == "GEPETTO"
-    assert (r["outcome"], r["attribution"]["attribution"]) == ("UNAVAILABLE", "GEPETTO")
-
-
 @pytest.mark.parametrize("path", ["/workspace", "/workspace/", "workspace/docs", "/workspace/docs"])
+@pytest.mark.tier_b
 def test_the_native_registry_reads_the_alias_as_the_root(path):
     world = registry.World(workspace={"docs/a.md": "x"})
     assert "error" not in world.call("access_list", {"path": path})

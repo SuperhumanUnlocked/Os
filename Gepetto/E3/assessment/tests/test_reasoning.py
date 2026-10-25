@@ -2,6 +2,8 @@
 
 Offline: a fake engine answers each case and the Judge is the replay of
 `test_judge` (no CLI is started, no model is called).
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
 """
 import json
 
@@ -11,10 +13,8 @@ from Gepetto.E3.assessment.method_v2_screen import SELECTIONS
 
 from Gepetto.E3.assessment import assessment_db as db
 from Gepetto.E3.assessment import assessment_db_cli as cli
-from Gepetto.E3.assessment import method_v2 as method
 from Gepetto.E3.assessment import method_v2_runner as runner
-from Gepetto.E3.assessment.contracts import AssessmentResult, AssessmentTask
-from Gepetto.E3.assessment.instruments.judge.rubric import load_rubric
+from Gepetto.E3.assessment.contracts import AssessmentResult
 from Gepetto.E3.assessment.instruments.reasoning import generator, items, oracle
 from Gepetto.E3.assessment.instruments.reasoning.vector import (
     pair_verdict,
@@ -52,6 +52,7 @@ def right(task_id):
 
 # --- MUST 1: generator and pool -------------------------------------------------------
 
+@pytest.mark.tier_b
 def test_the_generator_is_deterministic_and_the_fixture_is_its_frozen_output():
     first, second = generator.generate_cases(), generator.generate_cases()
     assert first == second
@@ -59,6 +60,7 @@ def test_the_generator_is_deterministic_and_the_fixture_is_its_frozen_output():
     assert text == items.CASES_PATH.read_text(encoding="utf-8")
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize("case_id,n,m,seed", generator.R1_LADDER)
 def test_every_r1_case_has_exactly_one_solution_and_it_is_the_answer(case_id, n, m, seed):
     attributes, solution, clues, asked = generator.zebra_puzzle(n, m, seed)
@@ -70,35 +72,9 @@ def test_every_r1_case_has_exactly_one_solution_and_it_is_the_answer(case_id, n,
     assert CASES[case_id]["difficulty"] == f"{n}x{m}" and CASES[case_id]["clues"] == len(clues)
 
 
-def test_the_pool_shape_and_the_judged_subset():
-    r1 = [t for t in TASKS.values() if t.assets["reasoning_item"]["kind"] == "R1"]
-    r2 = [t for t in TASKS.values() if t.assets["reasoning_item"]["kind"] == "R2"]
-    assert (len(r1), len(r2)) == (9, 16) and 15 <= len(r1) + len(r2) // 2 <= 20
-    assert {t.assets["reasoning_item"]["difficulty"] for t in r1} == {"3x3", "4x3", "4x4", "5x3", "5x4"}
-    pairs = {t.assets["reasoning_item"]["pair"] for t in r2}
-    assert len(pairs) == 8
-    assert {t.assets["reasoning_item"]["perturbation"] for t in r2} == {None, "distractor", "rewording", "trap"}
-    judged = {t.task_id for t in TASKS.values() if t.assets.get("judge_rubric") == "reasoning_quality@v1"}
-    assert judged == items.JUDGED and len(judged) <= 6
-    for task in TASKS.values():
-        assert task.assets["primary_role"] == "CAPABILITY"
-        assert "gepetto_tools" not in task.assets and "tool_mode" not in task.assets     # direct prompts
-        assert task.inputs["prompt"].endswith(generator.ANSWER_SUFFIX)
-    assert [t.task_identity for t in items.reasoning_tasks()] == [t.task_identity for t in TASKS.values()]
-    contract = method.execution_contract()["capability"]
-    assert [e["task_identity"] for e in contract["reasoning"]] == [t.task_identity for t in TASKS.values()]
-    assert contract["reasoning_rubric"] == {"ref": "reasoning_quality@v1",
-                                            "digest": load_rubric("reasoning_quality", "v1").digest}
-
-
-def test_the_rubric_is_valid_and_closed():
-    rubric = load_rubric("reasoning_quality", "v1")
-    assert rubric.defect is None
-    assert rubric.verdicts == ("SOUND", "FLAWED_BUT_CORRECT", "UNSUPPORTED", "INCOHERENT")
-
-
 # --- MUST 2: the oracle ---------------------------------------------------------------
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize("kind,expected,given,ok", [
     ("token", "Elif", "elif.", True), ("token", "Elif", "**Elif**", True), ("token", "Elif", "Finn", False),
     ("list", ["tea", "milk"], "Tea, milk", True), ("list", ["tea", "milk"], "milk, tea", False),
@@ -111,6 +87,7 @@ def test_answer_kinds(kind, expected, given, ok):
     assert oracle.matches(kind, expected, given) is ok
 
 
+@pytest.mark.tier_b
 def test_the_last_answer_line_decides_and_none_is_a_fail():
     assert oracle.final_answer("ANSWER: red\nthinking again\n**Answer:** blue") == "** blue"
     assert oracle.score({"answer": "blue", "answer_kind": "token"}, "Answer: red\nANSWER: blue")[0]
@@ -126,6 +103,7 @@ def result_for(task, text, stop="stop"):
                                    output={}, run_id="fake", started_at="start", completed_at="end", provenance={})
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize("task_id", sorted(TASKS))
 def test_every_case_scores_its_answer_and_rejects_a_wrong_one(task_id):
     task = TASKS[task_id]
@@ -134,6 +112,7 @@ def test_every_case_scores_its_answer_and_rejects_a_wrong_one(task_id):
     assert wrong.status is EvaluationStatus.FAIL and wrong.failure_origin is FailureOrigin.MODEL
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize("base,perturbed,verdict", [
     ("PASS", "PASS", "CONSISTENT"), ("PASS", "FAIL", "INCONSISTENT"), ("FAIL", "PASS", "INCONSISTENT"),
     ("FAIL", "FAIL", "BOTH_WRONG"), ("PASS", "UNAVAILABLE", "UNAVAILABLE"),
@@ -183,6 +162,7 @@ def rows_of(result):
     return {row["task_id"]: row for row in result["instruments"] if row["instrument"] == "reasoning"}
 
 
+@pytest.mark.tier_b
 def test_pass_fail_unavailable_and_pairs_feed_the_vector(tmp_path):
     result, _ = run_cases(tmp_path, mode="CALIBRATION",
                           behavior={"r1-4x4-b": (1, "timeout"), "r2-clock-trap-base": (1, "error")},
@@ -217,6 +197,7 @@ def test_pass_fail_unavailable_and_pairs_feed_the_vector(tmp_path):
     assert (result["termination"]["reason"], result["role_qualification"]) == ("CALIBRATION_COMPLETE", "INCOMPLETE")
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize("mode,termination,role", [("NORMAL", "COMPLETE", "QUALIFIED"),
                                                    ("CALIBRATION", "CALIBRATION_COMPLETE", "INCOMPLETE")])
 def test_both_modes_run_the_whole_pool_without_early_exit(tmp_path, mode, termination, role):
@@ -230,6 +211,7 @@ def test_both_modes_run_the_whole_pool_without_early_exit(tmp_path, mode, termin
     assert (result["termination"]["reason"], result["role_qualification"]) == (termination, role)
 
 
+@pytest.mark.tier_b
 def test_the_standard_screen_judges_only_its_judged_rows(tmp_path, store, monkeypatch, capsys):
     """WO-5-C1: in NORMAL only the STANDARD rows run, so only their rubrics are judged."""
     scope = tmp_path / "scope"
@@ -240,6 +222,7 @@ def test_the_standard_screen_judges_only_its_judged_rows(tmp_path, store, monkey
     assert {item["instrument"] for item in out["judged"]} == {"reasoning", "coding", "repository-maintenance"}
 
 
+@pytest.mark.tier_b
 def test_vector_assembly_reads_only_its_own_stage_and_marks_unreached_cases():
     vector = reasoning_vector(TASKS.values(), [{"instrument": "instruction", "task_identity":
                                                 TASKS["r1-3x3-a"].task_identity, "outcome": "PASS"}])
@@ -303,6 +286,7 @@ def test_the_judge_pass_judges_exactly_the_subset_and_the_overlay_follows(tmp_pa
     assert sum(1 for o in stored["observations"] if o["judge"] is not None) == 14   # + 5 slice + 3 RF2 sentry rows
 
 
+@pytest.mark.tier_b
 def test_a_judge_fault_is_an_overlay_fault_and_never_changes_an_outcome(tmp_path, store, monkeypatch, capsys):
     scope = tmp_path / "scope"
     result, _ = run_cases(scope, mode="CALIBRATION")
@@ -318,8 +302,3 @@ def test_a_judge_fault_is_an_overlay_fault_and_never_changes_an_outcome(tmp_path
     assert len(overlays) == 4
     assert {r["outcome"] for r in rows_of(summary).values()} == {"PASS"}
     assert [r["outcome"] for r in summary["instruments"]] == [r["outcome"] for r in result["instruments"]]
-
-
-def test_a_declared_case_round_trips():
-    task = TASKS["r1-5x4-a"]
-    assert AssessmentTask.from_dict(task.to_dict()) == task

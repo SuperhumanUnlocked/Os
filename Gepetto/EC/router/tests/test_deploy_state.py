@@ -173,32 +173,59 @@ class TestTheStateReasonMatrix:
         verdict = derive_deploy_state(_row(), [_Refusal()], issue, _reported())
         assert verdict.reason is DeployReason.REGISTRY_ROW_NOT_GENERATABLE
 
-    def test_a_row_naming_no_client(self):
+    @pytest.mark.parametrize("blank", [None, "", "   "])
+    def test_a_blank_client_is_no_client(self, blank):
         """No client, no device: not deployed anywhere and not absent from
         anywhere either."""
-        verdict = derive_deploy_state(
-            _row(client_id=None), [], None, _reported(),
-        )
+        verdict = derive_deploy_state(_row(client_id=blank), [], None, _reported())
+        assert verdict.reason is DeployReason.CLIENT_UNBOUND
         assert verdict == DeployVerdict(
             DeployState.UNVERIFIED, DeployReason.CLIENT_UNBOUND
         )
 
-    @pytest.mark.parametrize("blank", [None, "", "   "])
-    def test_a_blank_client_is_no_client(self, blank):
-        verdict = derive_deploy_state(_row(client_id=blank), [], None, _reported())
-        assert verdict.reason is DeployReason.CLIENT_UNBOUND
-
-    def test_an_agent_that_predates_the_endpoint(self):
-        verdict = derive_deploy_state(_row(), [], None, TOO_OLD)
-        assert verdict == DeployVerdict(
-            DeployState.UNVERIFIED, DeployReason.AGENT_TOO_OLD
+    @pytest.mark.parametrize(
+        ("read", "desired", "expected"),
+        [
+            # The agent predates the endpoint.
+            (TOO_OLD, None,
+             DeployVerdict(DeployState.UNVERIFIED, DeployReason.AGENT_TOO_OLD)),
+            (UNREACHABLE, None,
+             DeployVerdict(DeployState.UNVERIFIED, DeployReason.AGENT_UNREACHABLE)),
+            # Installed, but the agent cannot say WHICH version. The Router
+            # will not call a profile current on the strength of its name.
+            (_reported(("vllm-alpha", None)), None,
+             DeployVerdict(
+                 DeployState.UNVERIFIED, DeployReason.REVISION_NOT_REPORTED)),
+            # The device could not account for everything it holds, so its
+            # silence about this id is not a statement about this id.
+            (_reported(("other", "rev"), complete=False), None,
+             DeployVerdict(
+                 DeployState.UNVERIFIED, DeployReason.AGENT_INVENTORY_INCOMPLETE)),
+            # The ONLY state entitled to claim absence, and only because the
+            # agent said its listing was complete.
+            (_reported(("other", "rev"), complete=True), None,
+             DeployVerdict(
+                 DeployState.NOT_DEPLOYED, DeployReason.PROFILE_ABSENT_ON_DEVICE)),
+            (_reported(("vllm-alpha", "sha256:old")), "sha256:new",
+             DeployVerdict(DeployState.STALE, DeployReason.REVISION_MISMATCH)),
+            (_reported(("vllm-alpha", "sha256:same")), "sha256:same",
+             DeployVerdict(DeployState.DEPLOYED, DeployReason.REVISION_MATCHES)),
+        ],
+        ids=[
+            "an_agent_that_predates_the_endpoint",
+            "an_agent_that_did_not_answer",
+            "a_profile_listed_without_a_revision",
+            "an_absent_id_in_an_incomplete_inventory",
+            "an_absent_id_in_a_complete_inventory",
+            "a_different_revision_is_stale",
+            "the_same_revision_is_deployed",
+        ],
+    )
+    def test_an_agent_that_predates_the_endpoint(self, read, desired, expected):
+        verdict = derive_deploy_state(
+            _row(), [], None, read, desired_revision=desired,
         )
-
-    def test_an_agent_that_did_not_answer(self):
-        verdict = derive_deploy_state(_row(), [], None, UNREACHABLE)
-        assert verdict == DeployVerdict(
-            DeployState.UNVERIFIED, DeployReason.AGENT_UNREACHABLE
-        )
+        assert verdict == expected
 
     def test_a_reported_read_with_no_inventory_is_still_unreachable(self):
         """Fail-closed on an impossible value rather than dereferencing None."""
@@ -207,54 +234,6 @@ class TestTheStateReasonMatrix:
             InventoryRead(status=InventoryStatus.REPORTED, inventory=None),
         )
         assert verdict.reason is DeployReason.AGENT_UNREACHABLE
-
-    def test_a_profile_listed_without_a_revision(self):
-        """Installed, but the agent cannot say WHICH version. The Router will
-        not call a profile current on the strength of its name."""
-        verdict = derive_deploy_state(
-            _row(), [], None, _reported(("vllm-alpha", None)),
-        )
-        assert verdict == DeployVerdict(
-            DeployState.UNVERIFIED, DeployReason.REVISION_NOT_REPORTED
-        )
-
-    def test_an_absent_id_in_an_incomplete_inventory(self):
-        """The device could not account for everything it holds, so its
-        silence about this id is not a statement about this id."""
-        verdict = derive_deploy_state(
-            _row(), [], None, _reported(("other", "rev"), complete=False),
-        )
-        assert verdict == DeployVerdict(
-            DeployState.UNVERIFIED, DeployReason.AGENT_INVENTORY_INCOMPLETE
-        )
-
-    def test_an_absent_id_in_a_complete_inventory(self):
-        """The ONLY state entitled to claim absence, and only because the
-        agent said its listing was complete."""
-        verdict = derive_deploy_state(
-            _row(), [], None, _reported(("other", "rev"), complete=True),
-        )
-        assert verdict == DeployVerdict(
-            DeployState.NOT_DEPLOYED, DeployReason.PROFILE_ABSENT_ON_DEVICE
-        )
-
-    def test_a_different_revision_is_stale(self):
-        verdict = derive_deploy_state(
-            _row(), [], None, _reported(("vllm-alpha", "sha256:old")),
-            desired_revision="sha256:new",
-        )
-        assert verdict == DeployVerdict(
-            DeployState.STALE, DeployReason.REVISION_MISMATCH
-        )
-
-    def test_the_same_revision_is_deployed(self):
-        verdict = derive_deploy_state(
-            _row(), [], None, _reported(("vllm-alpha", "sha256:same")),
-            desired_revision="sha256:same",
-        )
-        assert verdict == DeployVerdict(
-            DeployState.DEPLOYED, DeployReason.REVISION_MATCHES
-        )
 
     def test_the_desired_revision_defaults_to_the_rows_own(self):
         """The override exists for the tests above; production computes it,
@@ -291,16 +270,13 @@ class TestTheVocabularyIsClosedAndComplete:
         """The partition is not decoration: every pairing it declares is one
         the derivation actually produces. Collected by running the whole
         matrix above, so a reason nobody can reach fails here."""
-        produced = {
-            verdict.state: verdict.reason
-            for verdict in _every_verdict()
-        }
-        reached = {
-            v.reason for v in _every_verdict() if v.state is state
-        }
-        assert reached, f"no case in this module reaches {state}"
-        assert reached <= REASONS_BY_STATE[state]
-        assert state in produced
+        produced = {(v.state, v.reason) for v in _every_verdict()}
+        declared = {(state, reason) for reason in REASONS_BY_STATE[state]}
+        assert declared, f"{state} declares no reason"
+        assert declared <= produced, (
+            f"declared but never produced: {sorted(declared - produced)}"
+        )
+        assert {p for p in produced if p[0] is state} <= declared
 
     def test_states_and_reasons_are_plain_strings_on_the_wire(self):
         """`str`-Enums, so a caller that serialises one gets the code and not
@@ -435,59 +411,65 @@ class TestTheReaderIsTotal:
         assert read.status is InventoryStatus.AGENT_TOO_OLD
         assert "404" in read.diagnostic
 
-    @pytest.mark.parametrize("code", [400, 401, 403, 500, 502, 503])
-    @pytest.mark.asyncio
-    async def test_every_other_status_error_is_unreachable(self, code):
-        read = await read_profile_inventory(
-            AGENT, transport=_Transport(raises=_status_error(code)),
-        )
-        assert read.status is InventoryStatus.AGENT_UNREACHABLE
-        assert str(code) in read.diagnostic
-
     @pytest.mark.parametrize(
-        "boom",
+        ("transport_kwargs", "needle", "no_inventory"),
         [
-            httpx2.TimeoutException("timed out"),
-            httpx2.ConnectError("refused"),
-            httpx2.HTTPError("transport"),
-            ValueError("Agent2 response not JSON (HTTP 200): <html>"),
-            RuntimeError("unforeseen"),
+            *(
+                pytest.param(
+                    {"raises": _status_error(code)}, str(code), False,
+                    id=f"every_other_status_error_is_unreachable-{code}",
+                )
+                for code in (400, 401, 403, 500, 502, 503)
+            ),
+            *(
+                pytest.param(
+                    {"raises": boom}, "", True,
+                    id=f"every_failure_resolves_to_unreachable-{name}",
+                )
+                for name, boom in (
+                    ("timeout", httpx2.TimeoutException("timed out")),
+                    ("connect", httpx2.ConnectError("refused")),
+                    ("http", httpx2.HTTPError("transport")),
+                    ("non-json", ValueError(
+                        "Agent2 response not JSON (HTTP 200): <html>")),
+                    ("unforeseen", RuntimeError("unforeseen")),
+                )
+            ),
+            *(
+                pytest.param(
+                    {"answer": payload}, "schema violation", False,
+                    id=f"a_schema_violation_is_unreachable-{name}",
+                )
+                for name, payload in (
+                    ("wrong-type",
+                     {"inventory_complete": ["not", "a", "bool"], "profiles": []}),
+                    ("missing-required", {"profiles": []}),
+                    ("wrong-entry-shape",
+                     {"inventory_complete": True, "profiles": [{"revision": "x"}]}),
+                )
+            ),
+            *(
+                pytest.param(
+                    {"answer": payload}, None, False,
+                    id=f"a_non_object_payload_is_unreachable-{payload!r}",
+                )
+                for payload in ([], "text", None, 7)
+            ),
         ],
-        ids=["timeout", "connect", "http", "non-json", "unforeseen"],
     )
     @pytest.mark.asyncio
-    async def test_every_failure_resolves_to_unreachable(self, boom):
+    async def test_every_other_status_error_is_unreachable(
+        self, transport_kwargs, needle, no_inventory
+    ):
         read = await read_profile_inventory(
-            AGENT, transport=_Transport(raises=boom),
+            AGENT, transport=_Transport(**transport_kwargs),
         )
         assert read.status is InventoryStatus.AGENT_UNREACHABLE
-        assert read.inventory is None
-        assert read.diagnostic
-
-    @pytest.mark.parametrize(
-        "payload",
-        [
-            {"inventory_complete": ["not", "a", "bool"], "profiles": []},
-            {"profiles": []},
-            {"inventory_complete": True, "profiles": [{"revision": "x"}]},
-        ],
-        ids=["wrong-type", "missing-required", "wrong-entry-shape"],
-    )
-    @pytest.mark.asyncio
-    async def test_a_schema_violation_is_unreachable(self, payload):
-        read = await read_profile_inventory(
-            AGENT, transport=_Transport(answer=payload),
-        )
-        assert read.status is InventoryStatus.AGENT_UNREACHABLE
-        assert "schema violation" in read.diagnostic
-
-    @pytest.mark.parametrize("payload", [[], "text", None, 7])
-    @pytest.mark.asyncio
-    async def test_a_non_object_payload_is_unreachable(self, payload):
-        read = await read_profile_inventory(
-            AGENT, transport=_Transport(answer=payload),
-        )
-        assert read.status is InventoryStatus.AGENT_UNREACHABLE
+        if needle is not None:
+            assert read.diagnostic
+            assert needle in read.diagnostic
+        if no_inventory:
+            assert read.inventory is None
 
     @pytest.mark.asyncio
     async def test_one_request_to_one_path_under_a_finite_budget(self):
@@ -524,26 +506,25 @@ class TestTheReaderMirrorsTheAgentContract:
     deployables — so the two are compared directly, not each against its own
     literal."""
 
-    def test_the_response_fields_match_field_for_field(self):
+    @pytest.mark.parametrize(
+        "pairs",
+        [
+            [("ProfileInventory", "ProfilesResponse")],
+            [
+                ("InstalledProfile", "InstalledProfile"),
+                ("InventoryIssue", "ProfileInventoryIssue"),
+            ],
+        ],
+        ids=["the_response_fields_match_field_for_field", "the_entry_fields_match"],
+    )
+    def test_the_response_fields_match_field_for_field(self, pairs):
         from Gepetto.EC.device_agents.app.core import models as agent
+        from Gepetto.EC.router.core import _inventory as router
 
-        assert set(ProfileInventory.model_fields) == set(
-            agent.ProfilesResponse.model_fields
-        )
-
-    def test_the_entry_fields_match(self):
-        from Gepetto.EC.device_agents.app.core import models as agent
-        from Gepetto.EC.router.core._inventory import (
-            InstalledProfile,
-            InventoryIssue,
-        )
-
-        assert set(InstalledProfile.model_fields) == set(
-            agent.InstalledProfile.model_fields
-        )
-        assert set(InventoryIssue.model_fields) == set(
-            agent.ProfileInventoryIssue.model_fields
-        )
+        for router_name, agent_name in pairs:
+            assert set(getattr(router, router_name).model_fields) == set(
+                getattr(agent, agent_name).model_fields
+            ), (router_name, agent_name)
 
     def test_the_path_is_the_one_the_agent_serves(self):
         """Read off the agent app's own schema rather than off `app.routes`:

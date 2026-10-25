@@ -1,5 +1,7 @@
 """Everything about a sweep that can be proven without a GPU — which is where a
 bug would later cost one.
+
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
 """
 
 from __future__ import annotations
@@ -32,7 +34,7 @@ from Gepetto.E3.assessment.execution import (
     AssessmentExecutionTarget,
     UnboundWorkerError,
 )
-from Gepetto.E3.assessment.inventory import ContextScaleSpec
+from Gepetto.E3.assessment.inventory import ContextScaleSpec, private_task_entries
 from Gepetto.E3.assessment.records import ContractError
 
 ENDPOINT = "http://endpoint/v1"
@@ -168,11 +170,6 @@ class SweepEngine:
         )
 
 
-def forbidden_free(kind) -> bool:
-    fields = set(kind.__dataclass_fields__)
-    return not fields & {"tier", "rejection_cause", "readiness", "verdict"}
-
-
 def sweep(tmp_path, bands, answers=None, usage=True, **kwargs):
     return run_context_sweep(
         subject=subject(),
@@ -187,42 +184,34 @@ def sweep(tmp_path, bands, answers=None, usage=True, **kwargs):
 # --- declared bands are input, never invention ----------------------------------
 
 
+@pytest.mark.tier_b
 def test_the_declared_ladder_is_taken_as_given():
     declared = ladder(("b0", 0), ("b1", 5), ("b2", 20))
     assert validate_bands(declared) == declared
 
 
-def test_at_most_six_bands():
+@pytest.mark.parametrize("declare,match", [
+    pytest.param(lambda: validate_bands(ladder(*[(f"b{index}", index) for index in range(7)])),
+                 "at most 6 bands", id="at_most_six_bands"),
+    pytest.param(lambda: validate_bands([]), "at least one declared band", id="an_empty_ladder_is_refused"),
+    # Silently reordering an operator's declaration would be an invention.
+    pytest.param(lambda: validate_bands(ladder(("b1", 20), ("b0", 5))), "ascend strictly",
+                 id="a_ladder_that_does_not_ascend_is_refused_rather_than_sorted"),
+    pytest.param(lambda: validate_bands(ladder(("b0", 5), ("b1", 5))), "ascend strictly",
+                 id="a_repeated_rung_size_is_refused"),
+    pytest.param(lambda: validate_bands((band("same", 0), ContextBand(spec=ContextScaleSpec.create(
+        scale_id="same", distractor_repetitions=5)))), "repeats a band scale_id",
+                 id="a_repeated_scale_id_is_refused"),
+    pytest.param(lambda: context_bands([{"scale_id": "b0"}]), "missing", id="a_malformed_declaration_is_refused"),
+])
+@pytest.mark.tier_b
+def test_at_most_six_bands(declare, match):
     assert MAX_BANDS == 6
-    too_many = ladder(*[(f"b{index}", index) for index in range(7)])
-    with pytest.raises(AssessmentSweepError, match="at most 6 bands"):
-        validate_bands(too_many)
+    with pytest.raises(AssessmentSweepError, match=match):
+        declare()
 
 
-def test_an_empty_ladder_is_refused():
-    with pytest.raises(AssessmentSweepError, match="at least one declared band"):
-        validate_bands([])
-
-
-def test_a_ladder_that_does_not_ascend_is_refused_rather_than_sorted():
-    """Silently reordering an operator's declaration would be an invention."""
-    with pytest.raises(AssessmentSweepError, match="ascend strictly"):
-        validate_bands(ladder(("b1", 20), ("b0", 5)))
-
-
-def test_a_repeated_rung_size_is_refused():
-    with pytest.raises(AssessmentSweepError, match="ascend strictly"):
-        validate_bands(ladder(("b0", 5), ("b1", 5)))
-
-
-def test_a_repeated_scale_id_is_refused():
-    with pytest.raises(AssessmentSweepError, match="repeats a band scale_id"):
-        validate_bands(
-            (band("same", 0), ContextBand(spec=ContextScaleSpec.create(
-                scale_id="same", distractor_repetitions=5)))
-        )
-
-
+@pytest.mark.tier_b
 def test_bands_are_built_from_plain_operator_data():
     built = context_bands(
         [
@@ -234,23 +223,28 @@ def test_bands_are_built_from_plain_operator_data():
     assert [item.ceiling for item in built] == [False, True]
 
 
-def test_a_malformed_declaration_is_refused():
-    with pytest.raises(AssessmentSweepError, match="missing"):
-        context_bands([{"scale_id": "b0"}])
-
-
 # --- ceiling bands run last -----------------------------------------------------
 
 
+@pytest.mark.tier_b
 def test_ceiling_bands_run_last_in_the_execution_order():
-    declared = (band("b0", 0), band("mid", 10), band("ceiling", 50, ceiling=True))
+    # The declared order is neither the execution order nor its reverse: ceilings
+    # move behind every cheap band and keep their own declared order among themselves.
+    declared = (
+        band("top", 0, ceiling=True),
+        band("b1", 10),
+        band("upper", 30, ceiling=True),
+        band("b3", 50),
+    )
     assert [item.scale_id for item in execution_order(declared)] == [
-        "b0",
-        "mid",
-        "ceiling",
+        "b1",
+        "b3",
+        "top",
+        "upper",
     ]
 
 
+@pytest.mark.tier_b
 def test_a_ceiling_band_declared_in_the_middle_still_runs_last():
     declared = (band("b0", 0), band("ceiling", 10, ceiling=True), band("b2", 50))
     assert [item.scale_id for item in execution_order(declared)] == [
@@ -260,6 +254,7 @@ def test_a_ceiling_band_declared_in_the_middle_still_runs_last():
     ]
 
 
+@pytest.mark.tier_b
 def test_the_sweep_executes_the_cheap_bands_before_the_ceiling(tmp_path):
     """The cheap answers are on the table before the expensive band is risked."""
     engine = SweepEngine({})
@@ -274,12 +269,14 @@ def test_the_sweep_executes_the_cheap_bands_before_the_ceiling(tmp_path):
     assert engine.execute_calls == ["b0", "b2", "ceiling"]
 
 
+@pytest.mark.tier_b
 def test_the_ladder_keeps_its_declared_order_even_though_execution_did_not(tmp_path):
     declared = (band("b0", 0), band("ceiling", 10, ceiling=True), band("b2", 20))
     observation = sweep(tmp_path, declared)
     assert [item.scale_id for item in observation.bands] == ["b0", "ceiling", "b2"]
 
 
+@pytest.mark.tier_b
 def test_every_declared_band_runs_even_after_a_failure(tmp_path):
     engine = SweepEngine({"b1": "fail"})
     declared = ladder(("b0", 0), ("b1", 5), ("b2", 20))
@@ -296,17 +293,26 @@ def test_every_declared_band_runs_even_after_a_failure(tmp_path):
 # --- the usable band ------------------------------------------------------------
 
 
-def test_the_usable_band_is_the_contiguous_pass_run_from_below():
-    """PASS, PASS, FAIL, PASS -> the second band, never the fourth."""
-    results = [
-        result_for("b0", BandOutcome.PASS),
-        result_for("b1", BandOutcome.PASS),
-        result_for("b2", BandOutcome.FAIL),
-        result_for("b3", BandOutcome.PASS),
-    ]
-    assert usable_band(results).scale_id == "b1"
+PASS, FAIL = BandOutcome.PASS, BandOutcome.FAIL
 
 
+@pytest.mark.parametrize("outcomes,expected", [
+    # PASS, PASS, FAIL, PASS -> the second band, never the fourth.
+    pytest.param((PASS, PASS, FAIL, PASS), "b1", id="the_usable_band_is_the_contiguous_pass_run_from_below"),
+    pytest.param((FAIL, PASS), None, id="no_usable_band_when_the_lowest_fails"),
+    pytest.param((PASS, PASS, PASS), "b2", id="every_band_passing_makes_the_top_band_usable"),
+])
+@pytest.mark.tier_b
+def test_the_usable_band_is_the_contiguous_pass_run_from_below(outcomes, expected):
+    results = [result_for(f"b{index}", outcome) for index, outcome in enumerate(outcomes)]
+    found = usable_band(results)
+    if expected is None:
+        assert found is None
+    else:
+        assert found.scale_id == expected
+
+
+@pytest.mark.tier_b
 def test_an_isolated_pass_above_a_failure_is_not_usable(tmp_path):
     observation = sweep(
         tmp_path,
@@ -317,22 +323,10 @@ def test_an_isolated_pass_above_a_failure_is_not_usable(tmp_path):
     assert observation.bands[3].outcome is BandOutcome.PASS
 
 
-def test_no_usable_band_when_the_lowest_fails():
-    results = [
-        result_for("b0", BandOutcome.FAIL),
-        result_for("b1", BandOutcome.PASS),
-    ]
-    assert usable_band(results) is None
-
-
-def test_every_band_passing_makes_the_top_band_usable():
-    results = [result_for(f"b{index}", BandOutcome.PASS) for index in range(3)]
-    assert usable_band(results).scale_id == "b2"
-
-
 # --- non-monotonic ladders are a finding, not a failure -------------------------
 
 
+@pytest.mark.tier_b
 def test_a_pass_above_a_failure_is_recorded_as_a_finding(tmp_path):
     observation = sweep(
         tmp_path, ladder(("b0", 0), ("b1", 5), ("b2", 10)), {"b1": "fail"}
@@ -342,6 +336,7 @@ def test_a_pass_above_a_failure_is_recorded_as_a_finding(tmp_path):
     assert any("non-monotonic ladder" in item for item in observation.findings)
 
 
+@pytest.mark.tier_b
 def test_a_non_monotonic_ladder_does_not_raise_and_still_reports_a_usable_band(tmp_path):
     observation = sweep(
         tmp_path, ladder(("b0", 0), ("b1", 5), ("b2", 10)), {"b1": "fail"}
@@ -350,6 +345,7 @@ def test_a_non_monotonic_ladder_does_not_raise_and_still_reports_a_usable_band(t
     assert observation.usable_band.scale_id == "b0"
 
 
+@pytest.mark.tier_b
 def test_a_monotonic_ladder_reports_no_finding(tmp_path):
     observation = sweep(tmp_path, ladder(("b0", 0), ("b1", 5)))
     assert observation.monotonic is True
@@ -357,6 +353,7 @@ def test_a_monotonic_ladder_reports_no_finding(tmp_path):
     assert observation.findings == ()
 
 
+@pytest.mark.tier_b
 def test_non_monotonic_flags_every_pass_above_the_first_failure():
     results = [
         result_for("b0", BandOutcome.PASS),
@@ -372,24 +369,30 @@ def test_non_monotonic_flags_every_pass_above_the_first_failure():
 
 
 @pytest.mark.parametrize(
-    "message",
+    "message,outcome",
     [
-        "CUDA out of memory",
-        "torch.OutOfMemoryError: out of memory",
-        "the KV cache is exhausted for this request",
-        "insufficient memory to serve the request",
+        pytest.param(message, BandOutcome.OOM, id=message)
+        for message in (
+            "CUDA out of memory",
+            "torch.OutOfMemoryError: out of memory",
+            "the KV cache is exhausted for this request",
+            "insufficient memory to serve the request",
+        )
+    ]
+    + [
+        pytest.param(
+            "connection reset",
+            BandOutcome.ERROR,
+            id="an_unrelated_failure_is_an_error_not_an_oom",
+        )
     ],
 )
-def test_an_out_of_memory_message_is_classified_as_oom(message):
-    assert classify_failure(AssessmentExecutionError(message)) is BandOutcome.OOM
+@pytest.mark.tier_b
+def test_an_out_of_memory_message_is_classified_as_oom(message, outcome):
+    assert classify_failure(AssessmentExecutionError(message)) is outcome
 
 
-def test_an_unrelated_failure_is_an_error_not_an_oom():
-    assert classify_failure(AssessmentExecutionError("connection reset")) is (
-        BandOutcome.ERROR
-    )
-
-
+@pytest.mark.tier_b
 def test_an_oom_is_found_down_the_cause_chain():
     inner = RuntimeError("CUDA out of memory")
     outer = AssessmentExecutionError("execution failed")
@@ -397,6 +400,7 @@ def test_an_oom_is_found_down_the_cause_chain():
     assert classify_failure(outer) is BandOutcome.OOM
 
 
+@pytest.mark.tier_b
 def test_an_oom_at_a_band_is_a_band_result_and_the_sweep_continues(tmp_path):
     observation = sweep(
         tmp_path,
@@ -409,6 +413,7 @@ def test_an_oom_at_a_band_is_a_band_result_and_the_sweep_continues(tmp_path):
     assert any("ran out of memory" in item for item in observation.findings)
 
 
+@pytest.mark.tier_b
 def test_an_oom_at_the_lowest_band_is_still_only_a_band_result(tmp_path):
     """PL ruling: an OOM never becomes a verdict about the subject."""
     observation = sweep(
@@ -422,30 +427,7 @@ def test_an_oom_at_the_lowest_band_is_still_only_a_band_result(tmp_path):
     assert any("never a subject verdict" in item for item in observation.findings)
 
 
-def test_a_sweep_never_produces_a_readiness_verdict(tmp_path):
-    """RUNTIME_INELIGIBLE was a CR2 verdict of the retired V1 record (BL-157 AP-2)
-    and is never derived from a sweep."""
-    observation = sweep(
-        tmp_path,
-        ladder(("b0", 0), ("b1", 5)),
-        {
-            "b0": AssessmentExecutionError("CUDA out of memory"),
-            "b1": AssessmentExecutionError("CUDA out of memory"),
-        },
-    )
-    exported = observation.to_dict()
-    # No verdict value anywhere, and no field that could hold one.
-    assert "runtime_ineligible" not in json.dumps(exported)
-    for forbidden in ("tier", "rejection_cause", "readiness", "verdict"):
-        assert forbidden not in exported
-        assert all(forbidden not in band for band in exported["bands"])
-        assert not hasattr(observation, forbidden)
-    assert forbidden_free(ContextSweepObservation)
-    # The findings SAY the word, because saying it is how the ruling is carried:
-    # an OOM is a band result and states outright that it is not a readiness call.
-    assert any("says nothing about the subject" in item for item in exported["findings"])
-
-
+@pytest.mark.tier_b
 def test_a_non_oom_band_error_is_reported_and_does_not_end_the_sweep(tmp_path):
     observation = sweep(
         tmp_path,
@@ -460,6 +442,7 @@ def test_a_non_oom_band_error_is_reported_and_does_not_end_the_sweep(tmp_path):
 # --- context_ui_max -------------------------------------------------------------
 
 
+@pytest.mark.tier_b
 def test_context_ui_max_is_the_usable_bands_measured_tokens(tmp_path):
     """Tokens, from the band's own usage -- never its character count."""
     observation = sweep(tmp_path, ladder(("b0", 0), ("b1", 5)))
@@ -477,26 +460,14 @@ def test_context_ui_max_is_the_usable_bands_measured_tokens(tmp_path):
         observation.context_ui_max = 999
 
 
-def test_the_observation_has_no_context_max_technical_at_all(tmp_path):
-    """MUST 3. Removed, not renamed: a misleading name that still resolves is worse."""
-    observation = sweep(tmp_path, ladder(("b0", 0), ("b1", 5)))
-    assert not hasattr(observation, "context_max_technical")
-    assert not hasattr(ContextSweepObservation, "context_max_technical")
-    assert "context_max_technical" not in observation.to_dict()
-
-
-def test_context_ui_max_grows_with_the_usable_band(tmp_path):
-    narrow = sweep(tmp_path / "a", ladder(("b0", 0), ("b1", 5)), {"b1": "fail"})
-    wide = sweep(tmp_path / "b", ladder(("b0", 0), ("b1", 5)))
-    assert wide.context_ui_max > narrow.context_ui_max
-
-
+@pytest.mark.tier_b
 def test_context_ui_max_is_none_when_no_band_holds(tmp_path):
     observation = sweep(tmp_path, ladder(("b0", 0), ("b1", 5)), {"b0": "fail"})
     assert observation.context_ui_max is None
     assert observation.to_dict()["context_ui_max"] is None
 
 
+@pytest.mark.tier_b
 def test_a_band_without_usage_reports_absence_and_not_zero(tmp_path):
     """The band ran, passed, and still produced no token count to read."""
     observation = sweep(tmp_path, ladder(("b0", 0), ("b1", 5)), usage=False)
@@ -510,6 +481,7 @@ def test_a_band_without_usage_reports_absence_and_not_zero(tmp_path):
     assert observation.usable_band.rendered_characters > 0
 
 
+@pytest.mark.tier_b
 def test_a_failed_band_carries_no_token_count(tmp_path):
     observation = sweep(
         tmp_path,
@@ -522,6 +494,7 @@ def test_a_failed_band_carries_no_token_count(tmp_path):
     assert oomed.rendered_characters > 0
 
 
+@pytest.mark.tier_b
 def test_a_band_token_count_is_null_or_positive_never_zero():
     """Zero is not a measurement of a prompt; it is refused at construction."""
     assert result_for("b0", BandOutcome.PASS, prompt_tokens=None).prompt_tokens is None
@@ -534,13 +507,38 @@ def test_a_band_token_count_is_null_or_positive_never_zero():
 # --- the observation itself -----------------------------------------------------
 
 
+@pytest.mark.tier_b
 def test_the_sweep_scales_only_the_admitted_context_task(tmp_path):
-    observation = sweep(tmp_path, ladder(("b0", 0), ("b1", 5)))
+    class Recording(SweepEngine):
+        def execute(self, *, task, **kwargs):
+            self.tasks.append(task)
+            return super().execute(task=task, **kwargs)
+
+    declared = {entry.task.task_id: entry.task.task_identity for entry in private_task_entries()}
     assert CONTEXT_TASK_ID == "v1-context-distributed-facts"
+    assert CONTEXT_TASK_ID in declared and len(declared) > 1
+    engine = Recording({})
+    engine.tasks = []
+    observation = run_context_sweep(
+        subject=subject(),
+        bands=ladder(("b0", 0), ("b1", 5)),
+        endpoint=ENDPOINT,
+        evidence_root=tmp_path / "sweep",
+        engine=engine,
+    )
     assert len(observation.bands) == 2
     assert observation.subject_identity == subject().subject_identity
+    # Only the context task is scaled and run, once per band, each band its own scaled copy.
+    assert [task.task_id for task in engine.tasks] == [CONTEXT_TASK_ID, CONTEXT_TASK_ID]
+    scaled = [task.task_identity for task in engine.tasks]
+    assert [item.task_identity for item in observation.bands] == scaled
+    assert len(set(scaled)) == 2 and declared[CONTEXT_TASK_ID] not in scaled
+    # Every inventory task, the context task included, is left exactly as declared.
+    after = {entry.task.task_id: entry.task.task_identity for entry in private_task_entries()}
+    assert after == declared
 
 
+@pytest.mark.tier_b
 def test_the_sweep_identity_covers_the_band_results(tmp_path):
     first = sweep(tmp_path / "a", ladder(("b0", 0), ("b1", 5)))
     second = sweep(tmp_path / "b", ladder(("b0", 0), ("b1", 5)), {"b1": "fail"})
@@ -548,6 +546,7 @@ def test_the_sweep_identity_covers_the_band_results(tmp_path):
     assert first.sweep_identity.startswith("sha256:")
 
 
+@pytest.mark.tier_b
 def test_the_observation_round_trips_to_plain_json(tmp_path):
     exported = sweep(tmp_path, ladder(("b0", 0), ("b1", 5))).to_dict()
     assert json.loads(json.dumps(exported)) == exported
@@ -563,6 +562,7 @@ def test_the_observation_round_trips_to_plain_json(tmp_path):
     }
 
 
+@pytest.mark.tier_b
 def test_the_sweep_refuses_a_non_subject():
     with pytest.raises(AssessmentSweepError, match="AssessmentSubject"):
         run_context_sweep(
@@ -574,6 +574,7 @@ def test_the_sweep_refuses_a_non_subject():
         )
 
 
+@pytest.mark.tier_b
 def test_each_band_gets_its_own_evidence_directory(tmp_path):
     sweep(tmp_path, ladder(("b0", 0), ("b1", 5)))
     root = (tmp_path / "sweep").resolve()

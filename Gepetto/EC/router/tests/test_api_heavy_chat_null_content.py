@@ -184,16 +184,40 @@ class TestTemperatureResolution:
         assert resp.status_code == 200, resp.text
         return sent["temperature"]
 
-    @pytest.mark.parametrize("explicit", [0.0, 1.1])
-    def test_an_explicit_temperature_wins_even_zero(self, monkeypatch, explicit):
-        assert self._sent_temperature(
-            monkeypatch, profile_default=0.3, body_extra={"temperature": explicit}) == explicit
-
-    def test_an_omitted_temperature_takes_the_profile_default(self, monkeypatch):
-        assert self._sent_temperature(monkeypatch, profile_default=0.3, body_extra={}) == 0.3
-
-    def test_without_a_profile_default_the_fallback_is_0_7(self, monkeypatch):
-        assert self._sent_temperature(monkeypatch, profile_default=None, body_extra={}) == 0.7
+    @pytest.mark.parametrize(
+        ("field", "profile_default", "body_extra", "expected"),
+        [
+            ("temperature", 0.3, {"temperature": 0.0}, 0.0),
+            ("temperature", 0.3, {"temperature": 1.1}, 1.1),
+            ("temperature", 0.3, {}, 0.3),
+            ("temperature", None, {}, 0.7),
+            ("max_tokens", 8192, {"max_tokens": 96}, 96),
+            ("max_tokens", 8192, {"max_tokens": 16384}, 16384),
+            ("max_tokens", 8192, {}, 8192),
+            ("max_tokens", None, {}, 2048),
+        ],
+        ids=[
+            "an_explicit_temperature_wins_even_zero-0.0",
+            "an_explicit_temperature_wins_even_zero-1.1",
+            "an_omitted_temperature_takes_the_profile_default",
+            "without_a_profile_default_the_fallback_is_0_7",
+            "an_explicit_max_tokens_wins_over_the_profile-96",
+            "an_explicit_max_tokens_wins_over_the_profile-16384",
+            "an_omitted_max_tokens_takes_the_profile_default",
+            "without_a_profile_default_the_fallback_is_2048",
+        ],
+    )
+    def test_an_explicit_temperature_wins_even_zero(
+        self, monkeypatch, field, profile_default, body_extra, expected,
+    ):
+        if field == "temperature":
+            sent_value = self._sent_temperature(
+                monkeypatch, profile_default=profile_default, body_extra=body_extra)
+        else:
+            sent, _ = TestMaxTokensResolution()._send(
+                monkeypatch, profile_default=profile_default, body_extra=body_extra)
+            sent_value = sent["max_tokens"]
+        assert sent_value == expected
 
 
 class TestMaxTokensResolution:
@@ -220,19 +244,6 @@ class TestMaxTokensResolution:
             "messages": messages or [{"role": "user", "content": "hi"}], **body_extra})
         assert resp.status_code == 200, resp.text
         return sent, resp.json()
-
-    @pytest.mark.parametrize("explicit", [96, 16384])
-    def test_an_explicit_max_tokens_wins_over_the_profile(self, monkeypatch, explicit):
-        sent, _ = self._send(monkeypatch, profile_default=8192, body_extra={"max_tokens": explicit})
-        assert sent["max_tokens"] == explicit
-
-    def test_an_omitted_max_tokens_takes_the_profile_default(self, monkeypatch):
-        sent, _ = self._send(monkeypatch, profile_default=8192, body_extra={})
-        assert sent["max_tokens"] == 8192
-
-    def test_without_a_profile_default_the_fallback_is_2048(self, monkeypatch):
-        sent, _ = self._send(monkeypatch, profile_default=None, body_extra={})
-        assert sent["max_tokens"] == 2048
 
     def test_the_context_fit_cut_uses_the_resolved_default(self, monkeypatch):
         """BL-077: history is trimmed to `max_seq - max_tokens - margin`. The

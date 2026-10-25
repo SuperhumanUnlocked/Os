@@ -33,6 +33,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Iterable
 
+import pytest
 from fastapi.testclient import TestClient
 
 from Gepetto.EC.file_service.adapters.http_adapter import create_app
@@ -144,6 +145,7 @@ _OCCUPIED_NON_WORKER = SlotActivation(
 class TestOpsClientsGetAuthz:
     """GET /ops/clients gate via governance_authorized."""
 
+    @pytest.mark.tier_b
     def test_ops_clients_get_authorized(self, tmp_path):
         """Authorized caller -> 200 with the provisioned roster projected as DTOs."""
         client = _make_app(tmp_path, [_AUTHORIZED_ADMIN])
@@ -157,6 +159,11 @@ class TestOpsClientsGetAuthz:
         # bootstrap-only base + provisioned internal_1/2/3 = 4
         # (the harness no longer seeds the 7-slot roster; no filter applied).
         assert len(body["clients"]) == 4
+        # grants: {cluster: {kind: mode}} for every slot.
+        for row in body["clients"]:
+            assert all(
+                isinstance(kinds, dict) for kinds in row["grants"].values()
+            ), row
         # GovernanceClientDTO contract: identity + grants + boundary only.
         # Runtime fields, *_authorized fields and policy_role are excluded;
         # the computed `is_bound` plus per-client `workspace_root` are added.
@@ -195,11 +202,27 @@ class TestOpsClientsGetAuthz:
         assert resp.status_code == 200, resp.text
         assert resp.json()["session_ttl"] == "1 hour 30 minutes"
 
-    def test_ops_clients_get_unauthorized(self, tmp_path):
-        """governance_authorized=False -> 403 not_governance_authorized."""
+    @pytest.mark.parametrize(
+        "route",
+        [
+            "/ops/clients",
+            # M2/flow router /ops/pending/* inherits the central authz gate.
+            "/ops/pending",
+            # M2/identity router /ops/sessions/* inherits the central authz gate.
+            "/ops/sessions/list",
+        ],
+        ids=[
+            "test_ops_clients_get_unauthorized",
+            "ops_pending_unauthorized_returns_403",
+            "ops_sessions_unauthorized_returns_403",
+        ],
+    )
+    def test_ops_clients_get_unauthorized(self, tmp_path, route):
+        """governance_authorized=False -> 403 not_governance_authorized on every
+        ops router family (EC /ops/clients, M2/flow, M2/identity)."""
         client = _make_app(tmp_path, [_OCCUPIED_LOCAL_UNAUTHORIZED])
         resp = client.get(
-            "/ops/clients",
+            route,
             headers={"X-Access-Client-Id": "internal_2"},
         )
         assert resp.status_code == 403, resp.text
@@ -309,47 +332,54 @@ class TestOpsClientsGrantAuthz:
         assert "read" not in _grants_of(client, "internal_0").get("file_access", {})
         assert client.get("/ops/clients", headers=_ADMIN).status_code == 200
 
-    def test_undeclared_cluster_is_400(self, tmp_path):
+    @pytest.mark.parametrize(
+        ("grant", "error", "revoke_path", "read_stays_session"),
+        [
+            (
+                {"cluster": "shell_access", "kind": "read", "mode": "auto"},
+                "undeclared_cluster",
+                "/ops/clients/internal_2/grants/shell_access/read",
+                False,
+            ),
+            (
+                {"cluster": "file_access", "kind": "execute", "mode": "auto"},
+                "undeclared_kind",
+                None,
+                False,
+            ),
+            (
+                {"cluster": "file_access", "kind": "read", "mode": "always"},
+                "invalid_grant_mode",
+                None,
+                True,
+            ),
+        ],
+        ids=[
+            "undeclared_cluster_is_400",
+            "test_undeclared_kind_is_400",
+            "invalid_mode_is_400_and_writes_nothing",
+        ],
+    )
+    def test_undeclared_kind_is_400(
+        self, tmp_path, grant, error, revoke_path, read_stays_session
+    ):
+        """A grant outside the declared vocabulary -> 400 with the vocabulary error."""
         client = _make_app(
             tmp_path, [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL_AUTHORIZED]
         )
         resp = client.put(
             "/ops/clients/internal_2/grants",
-            json={"cluster": "shell_access", "kind": "read", "mode": "auto"},
+            json=grant,
             headers=_ADMIN,
         )
         assert resp.status_code == 400, resp.text
-        assert resp.json()["error"] == "undeclared_cluster"
-        revoke = client.delete(
-            "/ops/clients/internal_2/grants/shell_access/read", headers=_ADMIN,
-        )
-        assert revoke.status_code == 400, revoke.text
-        assert revoke.json()["error"] == "undeclared_cluster"
-
-    def test_undeclared_kind_is_400(self, tmp_path):
-        client = _make_app(
-            tmp_path, [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL_AUTHORIZED]
-        )
-        resp = client.put(
-            "/ops/clients/internal_2/grants",
-            json={"cluster": "file_access", "kind": "execute", "mode": "auto"},
-            headers=_ADMIN,
-        )
-        assert resp.status_code == 400, resp.text
-        assert resp.json()["error"] == "undeclared_kind"
-
-    def test_invalid_mode_is_400_and_writes_nothing(self, tmp_path):
-        client = _make_app(
-            tmp_path, [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL_AUTHORIZED]
-        )
-        resp = client.put(
-            "/ops/clients/internal_2/grants",
-            json={"cluster": "file_access", "kind": "read", "mode": "always"},
-            headers=_ADMIN,
-        )
-        assert resp.status_code == 400, resp.text
-        assert resp.json()["error"] == "invalid_grant_mode"
-        assert _grants_of(client, "internal_2")["file_access"]["read"] == "session"
+        assert resp.json()["error"] == error
+        if revoke_path is not None:
+            revoke = client.delete(revoke_path, headers=_ADMIN)
+            assert revoke.status_code == 400, revoke.text
+            assert revoke.json()["error"] == error
+        if read_stays_session:
+            assert _grants_of(client, "internal_2")["file_access"]["read"] == "session"
 
     def test_unknown_and_unoccupied_slot(self, tmp_path):
         """404 unknown slot, 409 unoccupied slot (identity through the gate)."""
@@ -394,6 +424,7 @@ class TestOpsClientsGrantAuthz:
         assert hub.store.get(r1).status == "pending"
         assert hub.store.get(r2).status == "pending"
 
+    @pytest.mark.tier_b
     def test_write_to_auto_zero_pendings_reports_zero(self, tmp_path):
         """write -> auto with no queue reports 0 (present regardless)."""
         client = _make_app(
@@ -403,6 +434,7 @@ class TestOpsClientsGrantAuthz:
         assert resp.status_code == 200, resp.text
         assert resp.json()["pending_remaining_manual"] == 0
 
+    @pytest.mark.tier_b
     def test_pending_count_is_per_client(self, tmp_path):
         """The count is scoped to the changed slot, not the whole queue."""
         client = _make_app(
@@ -416,23 +448,23 @@ class TestOpsClientsGrantAuthz:
         assert resp.status_code == 200, resp.text
         assert resp.json()["pending_remaining_manual"] == 1  # only internal_2's
 
-    def test_write_to_confirmation_omits_pending_remaining(self, tmp_path):
-        """write -> confirmation: no count (None), even with pendings queued."""
+    @pytest.mark.tier_b
+    @pytest.mark.parametrize(
+        ("kind", "mode"),
+        [("write", "confirmation"), ("read", "auto")],
+        ids=[
+            "test_write_to_confirmation_omits_pending_remaining",
+            "read_change_omits_pending_remaining",
+        ],
+    )
+    def test_write_to_confirmation_omits_pending_remaining(self, tmp_path, kind, mode):
+        """write -> confirmation, or any read grant change: no count (None),
+        even with pendings queued."""
         client = _make_app(
             tmp_path, [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL_AUTHORIZED]
         )
         self._seed_pending(client, "internal_2", "a.txt")
-        resp = self._set(client, "write", "confirmation")
-        assert resp.status_code == 200, resp.text
-        assert resp.json().get("pending_remaining_manual") is None
-
-    def test_read_change_omits_pending_remaining(self, tmp_path):
-        """A read grant change: no count (None)."""
-        client = _make_app(
-            tmp_path, [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL_AUTHORIZED]
-        )
-        self._seed_pending(client, "internal_2", "a.txt")
-        resp = self._set(client, "read", "auto")
+        resp = self._set(client, kind, mode)
         assert resp.status_code == 200, resp.text
         assert resp.json().get("pending_remaining_manual") is None
 
@@ -467,21 +499,9 @@ class TestOpsAuthzNegativeCases:
 
 
 # ============================================
-# Test 6: /ops/pending GET unauthorized (M2/flow router)
+# Test 6: /ops/pending GET unauthorized (M2/flow router) -- a row of
+# TestOpsClientsGetAuthz::test_ops_clients_get_unauthorized
 # ============================================
-
-class TestOpsPendingAuthz:
-    """M2/flow router /ops/pending/* inherits the central authz gate."""
-
-    def test_ops_pending_unauthorized_returns_403(self, tmp_path):
-        """governance_authorized=False -> 403 for /ops/pending GET."""
-        client = _make_app(tmp_path, [_OCCUPIED_LOCAL_UNAUTHORIZED])
-        resp = client.get(
-            "/ops/pending",
-            headers={"X-Access-Client-Id": "internal_2"},
-        )
-        assert resp.status_code == 403, resp.text
-        assert resp.json()["reason"] == "not_governance_authorized"
 
 
 # ============================================
@@ -529,21 +549,9 @@ class TestActorNonIdentityRegression:
 
 
 # ============================================
-# Test 8: /ops/sessions GET unauthorized (M2/identity router)
+# Test 8: /ops/sessions GET unauthorized (M2/identity router) -- a row of
+# TestOpsClientsGetAuthz::test_ops_clients_get_unauthorized
 # ============================================
-
-class TestOpsSessionsAuthz:
-    """M2/identity router /ops/sessions/* inherits the central authz gate."""
-
-    def test_ops_sessions_unauthorized_returns_403(self, tmp_path):
-        """governance_authorized=False -> 403 for /ops/sessions/list."""
-        client = _make_app(tmp_path, [_OCCUPIED_LOCAL_UNAUTHORIZED])
-        resp = client.get(
-            "/ops/sessions/list",
-            headers={"X-Access-Client-Id": "internal_2"},
-        )
-        assert resp.status_code == 403, resp.text
-        assert resp.json()["reason"] == "not_governance_authorized"
 
 
 # ============================================
@@ -595,42 +603,52 @@ class TestRoutedPollToHttp:
     errors carry a non-200, mapped by failure_class.
     """
 
-    def test_session_required_is_200_with_meta(self):
-        status, body = routed_poll_to_http(
-            _poll_stub("session_required", meta={"requested_at": "t0"}))
-        assert status == 200
-        assert body["outcome"] == "session_required"
-        assert body["meta"] == {"requested_at": "t0"}
+    @pytest.mark.parametrize(
+        ("stub", "expected_status", "expected_body"),
+        [
+            (
+                _poll_stub("session_required", meta={"requested_at": "t0"}),
+                200,
+                [(("outcome",), "session_required"), (("meta",), {"requested_at": "t0"})],
+            ),
+            (
+                _poll_stub("approved", meta={"repeat_original_call": True}),
+                200,
+                [(("outcome",), "approved"), (("meta", "repeat_original_call"), True)],
+            ),
+            (_poll_stub("denied"), 200, [(("outcome",), "denied")]),
+            (
+                _poll_stub("error", failure_class="ownership_violation"),
+                403,
+                [(("outcome",), "error"), (("failure_class",), "ownership_violation")],
+            ),
+            (_poll_stub("error", failure_class="s1_unavailable"), 503, []),
+            (_poll_stub("error", failure_class="operation_failed"), 500, []),
+        ],
+        ids=[
+            "session_required_is_200_with_meta",
+            "approved_is_200",
+            "denied_is_200",
+            "test_ownership_violation_is_403",
+            "s1_unavailable_is_503",
+            "unmapped_error_is_500",
+        ],
+    )
+    def test_ownership_violation_is_403(self, stub, expected_status, expected_body):
+        """Each poll state maps to its HTTP status; the body carries the
+        expected fields (a True flag is checked by identity)."""
+        status, body = routed_poll_to_http(stub)
+        assert status == expected_status
+        for keys, expected in expected_body:
+            value = body
+            for key in keys:
+                value = value[key]
+            if expected is True:
+                assert value is True
+            else:
+                assert value == expected
 
-    def test_approved_is_200(self):
-        status, body = routed_poll_to_http(
-            _poll_stub("approved", meta={"repeat_original_call": True}))
-        assert status == 200
-        assert body["outcome"] == "approved"
-        assert body["meta"]["repeat_original_call"] is True
-
-    def test_denied_is_200(self):
-        status, body = routed_poll_to_http(_poll_stub("denied"))
-        assert status == 200
-        assert body["outcome"] == "denied"
-
-    def test_ownership_violation_is_403(self):
-        status, body = routed_poll_to_http(
-            _poll_stub("error", failure_class="ownership_violation"))
-        assert status == 403
-        assert body["outcome"] == "error"
-        assert body["failure_class"] == "ownership_violation"
-
-    def test_s1_unavailable_is_503(self):
-        status, _ = routed_poll_to_http(
-            _poll_stub("error", failure_class="s1_unavailable"))
-        assert status == 503
-
-    def test_unmapped_error_is_500(self):
-        status, _ = routed_poll_to_http(
-            _poll_stub("error", failure_class="operation_failed"))
-        assert status == 500
-
+    @pytest.mark.tier_b
     def test_error_carries_reason_data_meta_omits_diagnostics(self):
         # poll body keeps reason/data/functional-meta; diagnostics omitted.
         status, body = routed_poll_to_http(
@@ -685,6 +703,7 @@ class TestOpsSessionsSelfPoll:
         assert resp.status_code == 200, resp.text
         assert resp.json()["outcome"] == "session_required"
 
+    @pytest.mark.tier_b
     def test_approved_returns_approved_with_repeat_hint(self, tmp_path):
         client = _make_app(tmp_path, [_WORKER_SELF])
         self._seed_pending(client, "internal_2")

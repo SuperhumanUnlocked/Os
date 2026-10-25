@@ -156,6 +156,15 @@ class TestExport:
         rows = data["tables"]["widgets"]["rows"]
         # Inserted 2 then 1; ORDER BY id,name -> 1 then 2.
         assert rows == [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}]
+        # The export reads live state, so a row written after one export --
+        # through any writer, not only the validated one -- is in the next.
+        with sqlite3.connect(db) as conn:
+            conn.execute(
+                "INSERT INTO widgets (id, name, secret_local, live_state) "
+                "VALUES (3, 'c', 'local-c', 'OFF')"
+            )
+        again = export_baseline(db, _manifest(), POLICY, classes=PUBLIC)
+        assert again["tables"]["widgets"]["rows"][-1] == {"id": 3, "name": "c"}
 
     def test_schema_version_captured(self, tmp_path):
         db = _make_db(tmp_path)

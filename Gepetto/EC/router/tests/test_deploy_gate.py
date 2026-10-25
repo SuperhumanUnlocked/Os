@@ -310,6 +310,9 @@ class TestTheInTaskGate:
 
     @pytest.mark.parametrize("case", REFUSING)
     async def test_every_non_deployed_state_is_refused(self, tmp_path, case):
+        """STALE is the case that MUST be caught here rather than left to
+        `/resolve`: the agent would validate the Spec it is HOLDING, so resolve
+        succeeds and the Router starts the old profile."""
         store = _store(tmp_path)
         reader, state, reason = _cases(store)[case]
         manager = _manager(store, reader)
@@ -383,22 +386,6 @@ class TestTheInTaskGate:
 
         assert seen["resolve"] == 1
         assert manager.get_last_deploy_refusal() is None
-
-    async def test_a_stale_profile_never_reaches_resolve_or_cleanup(
-        self, tmp_path
-    ):
-        """STALE is the case that MUST be caught here rather than left to
-        `/resolve`: the agent would validate the Spec it is HOLDING, so resolve
-        succeeds and the Router starts the old profile."""
-        store = _store(tmp_path)
-        reader, _, _ = _cases(store)["stale"]
-        manager = _manager(store, reader)
-        seen = _spy_phases(manager)
-
-        result = await manager.load_profile(PROFILE)
-
-        assert seen == {"resolve": 0, "cleanup": 0}
-        assert result["deploy"]["deploy_state"] == DeployState.STALE.value
 
     async def test_a_refusal_is_published_and_typed(self, tmp_path):
         store = _store(tmp_path)

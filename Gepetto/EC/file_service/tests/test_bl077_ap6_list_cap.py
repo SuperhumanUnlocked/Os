@@ -4,6 +4,8 @@ import shutil
 import tempfile
 from pathlib import Path
 
+import pytest
+
 from Gepetto.EC.file_service.file_ops import ClientLimits, FileOperations
 from Gepetto.EC.file_service.path_resolver import resolve as _resolve_path
 
@@ -39,6 +41,7 @@ class TestListDirectoryCap:
             _rp(self.workspace, "."), ClientLimits(max_lines=max_lines, max_bytes=0)
         )
 
+    @pytest.mark.tier_b
     def test_zero_max_lines_is_unlimited(self):
         """The documented sentinel maps onto 'no entry cap' with no special
         case, so an ungoverned caller keeps today's behaviour exactly."""
@@ -53,12 +56,14 @@ class TestListDirectoryCap:
         assert result["returned_items"] == 4
         assert len(result["files"]) + len(result["directories"]) == 4
 
+    @pytest.mark.tier_b
     def test_total_items_stays_the_true_total(self):
         """The whole directory is still walked: 'N of M' is only actionable if
         M is real."""
         result = self._list(4)
         assert result["total_items"] == 10
 
+    @pytest.mark.tier_b
     def test_the_entry_limit_event_tracks_the_difference(self):
         assert self._list(4)["reduction"] == {"events": [{
             "stage": "tool", "reason": "entry_limit", "unit": "entries",
@@ -67,11 +72,13 @@ class TestListDirectoryCap:
         assert "reduction" not in self._list(10)
         assert "reduction" not in self._list(99)
 
+    @pytest.mark.tier_b
     def test_a_cap_at_exactly_the_entry_count_is_not_truncation(self):
         result = self._list(10)
         assert result["returned_items"] == result["total_items"] == 10
         assert "reduction" not in result
 
+    @pytest.mark.tier_b
     def test_the_cap_falls_on_the_combined_sorted_stream(self):
         """Not per list: a per-list cap would empty one while the other
         survives, and the delivered sample would stop representing the
@@ -82,6 +89,7 @@ class TestListDirectoryCap:
         assert [d["name"] for d in result["directories"]] == ["e00", "e02"]
         assert [f["name"] for f in result["files"]] == ["e01", "e03"]
 
+    @pytest.mark.tier_b
     def test_the_cut_is_the_alphabetical_tail(self):
         """The policy stated plainly: the first N entries of the sorted stream
         are delivered, exactly like `ls | head -N`. It is deterministic and
@@ -95,11 +103,13 @@ class TestListDirectoryCap:
         )
         assert delivered == ["e00", "e01", "e02"]
 
+    @pytest.mark.tier_b
     def test_cap_of_one_still_returns_one_entry(self):
         result = self._list(1)
         assert result["returned_items"] == 1
         assert [e["reason"] for e in result["reduction"]["events"]] == ["entry_limit"]
 
+    @pytest.mark.tier_b
     def test_unreduced_shape_carries_only_the_listing_keys(self):
         """No reduction, no `reduction` key -- and no legacy flag (BL-128)."""
         result = self._list(0)
@@ -108,6 +118,7 @@ class TestListDirectoryCap:
         }
         assert result["path"] == "."
 
+    @pytest.mark.tier_b
     def test_empty_directory(self):
         empty = self.workspace / "e00"
         result = self.file_ops.list_directory(
@@ -118,6 +129,7 @@ class TestListDirectoryCap:
         assert result["returned_items"] == 0
         assert "reduction" not in result
 
+    @pytest.mark.tier_b
     def test_max_bytes_does_not_cap_entries(self):
         """max_bytes is a size limit and is deliberately not the entry lever;
         bytes are bounded downstream by the worker's result budget."""

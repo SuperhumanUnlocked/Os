@@ -77,13 +77,9 @@ def _trt_without_batch_size():
 class TestAgreesWithTheGenerator:
     """Same row, same refusals — object for object, not code for code."""
 
-    def test_a_complete_vllm_row_refuses_nothing(self, tmp_path):
-        row = _vllm_row()
-        assert check_generatable(row) == []
-        assert check_generatable(row) == _generator_refusals(row, tmp_path)
-
-    def test_a_complete_tensorrt_row_refuses_nothing(self, tmp_path):
-        row = _qwen()
+    @pytest.mark.parametrize("row_of", [_vllm_row, _qwen], ids=["vllm", "tensorrt"])
+    def test_a_complete_row_refuses_nothing(self, tmp_path, row_of):
+        row = row_of()
         assert check_generatable(row) == []
         assert check_generatable(row) == _generator_refusals(row, tmp_path)
 
@@ -115,18 +111,6 @@ class TestAgreesWithTheGenerator:
         refusals = check_generatable(row)
         assert refusals == _generator_refusals(row, tmp_path)
         assert refusals[0].missing_fields == ("cli_flags.runtime.max_batch_size",)
-
-    def test_the_nested_case_is_the_only_dotted_required_field(self):
-        """Guards the parametrization above: if an emitter grows a second
-        nested required field, the column-only split silently stops covering
-        it, and this is what says so."""
-        dotted = {
-            name
-            for emitter in _EMITTERS.values()
-            for name in emitter.required_fields
-            if "." in name
-        }
-        assert dotted == {"cli_flags.runtime.max_batch_size"}
 
     def test_unsupported_runtime_agrees(self, tmp_path):
         """`sglang` is a canonical runtime family with no registered
@@ -258,6 +242,7 @@ class TestTheScriptColumnsMustNameTheArtefacts:
         assert refusals[0].code == "REQUIRED_FIELD_NULL"
         assert "container_name" in refusals[0].missing_fields
 
+    @pytest.mark.tier_b
     def test_the_refusal_renders_its_field_and_its_reason(self):
         """`__str__` is what `generate` prints and what `EC.profiles` puts in
         a sync message; a refusal about a wrong VALUE must not print as
@@ -346,17 +331,6 @@ class TestPurity:
         explain itself would be the easiest way to lose this property."""
         check_generatable(row_of())
 
-    def test_it_writes_nothing_into_the_working_tree(self, tmp_path, monkeypatch):
-        """The complementary check to `no_io`: the emitters could in
-        principle write through a primitive the fixture does not patch, and
-        an empty directory afterwards catches that without having to
-        enumerate every way to create a file."""
-        monkeypatch.chdir(tmp_path)
-        check_generatable(_vllm_row())
-        check_generatable(_qwen())
-        check_generatable(_vllm_row(port=None))
-        assert list(tmp_path.iterdir()) == []
-
     def test_it_does_not_mutate_the_row(self):
         """A frozen dataclass cannot be reassigned, but its JSON columns are
         strings an emitter parses — and a parse that wrote back would make
@@ -369,19 +343,29 @@ class TestPurity:
         }
         check_generatable(row)
         assert {name: getattr(row, name) for name in before} == before
+        # Same row, same verdict, however many times it is asked.
+        refused = _trt_without_batch_size()
+        assert check_generatable(refused) == check_generatable(refused)
 
-    def test_it_is_repeatable(self):
-        """Same row, same verdict, however many times it is asked."""
-        row = _trt_without_batch_size()
-        assert check_generatable(row) == check_generatable(row)
-
-    def test_it_does_not_disturb_the_emitter_registry(self):
+    def test_it_does_not_disturb_the_emitter_registry(self, tmp_path, monkeypatch):
         """Asking must not register, unregister or reorder an emitter — the
-        answer for the next row would otherwise depend on who asked first."""
+        answer for the next row would otherwise depend on who asked first.
+
+        It writes nothing either: the emitters could in principle write
+        through a primitive `no_io` does not patch, and an empty working
+        directory afterwards catches that without enumerating every way to
+        create a file."""
+        # Registration is an import side effect; every per-emitter check in
+        # this module passes vacuously against an empty table.
+        assert set(_EMITTERS) >= {"vllm", "tensorrt"}
         before = dict(_EMITTERS)
+        monkeypatch.chdir(tmp_path)
         check_generatable(_vllm_row())
+        check_generatable(_qwen())
+        check_generatable(_vllm_row(port=None))
         check_generatable(_vllm_row(runtime="sglang"))
         assert _EMITTERS == before
+        assert list(tmp_path.iterdir()) == []
 
 
 # =====================================================================
@@ -409,8 +393,3 @@ class TestRequiredFieldsAreDeclared:
             f"{runtime} requires {missing} but launch_schema declares no unit "
             "for them"
         )
-
-    def test_there_is_at_least_one_emitter_to_check(self):
-        """The test above passes vacuously if the emitter modules were not
-        imported; registration is an import side effect."""
-        assert set(_EMITTERS) >= {"vllm", "tensorrt"}

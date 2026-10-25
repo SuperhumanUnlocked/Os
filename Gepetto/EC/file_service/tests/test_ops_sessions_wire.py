@@ -113,6 +113,7 @@ def app_with_session_request(tmp_path):
 # GET /ops/sessions/list
 # ============================================
 
+@pytest.mark.tier_b
 class TestOpsSessionsList:
 
     def test_list_happy_returns_success_status_and_sessions(self, app_with_session_request):
@@ -149,42 +150,44 @@ class TestOpsSessionsList:
 
 class TestOpsSessionsRevoke:
 
-    def test_revoke_happy_returns_ok_status_and_revoked_true(self, app_with_session_request):
-        """Wire shape: status='ok' (NOT 'success'), revoked:bool=true."""
+    @pytest.mark.parametrize(
+        "target_client_id,expected_revoked",
+        [
+            # Wire shape: status='ok' (NOT 'success'), revoked:bool=true.
+            ("internal_2", True),
+            # Idempotent: revoking a non-existent session returns
+            # revoked=false, still 200.
+            ("external_99", False),
+        ],
+        ids=[
+            "test_revoke_happy_returns_ok_status_and_revoked_true",
+            "revoke_unknown_client_returns_ok_revoked_false",
+        ],
+    )
+    def test_revoke_happy_returns_ok_status_and_revoked_true(
+        self, app_with_session_request, target_client_id, expected_revoked
+    ):
+        """Wire shape: status='ok' (NOT 'success'), revoked:bool."""
         app, client = app_with_session_request
 
         response = client.post(
             "/ops/sessions/revoke",
             headers={"X-Access-Client-Id": "internal_0"},
-            json={"client_id": "internal_2"},
+            json={"client_id": target_client_id},
         )
 
         assert response.status_code == 200
         data = response.json()
         # Action endpoints use "ok", not "success".
         assert data["status"] == "ok"
-        assert data["revoked"] is True
-
-    def test_revoke_unknown_client_returns_ok_revoked_false(self, app_with_session_request):
-        """Idempotent: revoking a non-existent session returns revoked=false, still 200."""
-        app, client = app_with_session_request
-
-        response = client.post(
-            "/ops/sessions/revoke",
-            headers={"X-Access-Client-Id": "internal_0"},
-            json={"client_id": "external_99"},
-        )
-
-        assert response.status_code == 200
-        data = response.json()
-        assert data["status"] == "ok"
-        assert data["revoked"] is False
+        assert data["revoked"] is expected_revoked
 
 
 # ============================================
 # GET /ops/sessions/requests
 # ============================================
 
+@pytest.mark.tier_b
 class TestOpsSessionsRequestsList:
 
     def test_requests_list_returns_count_and_items(self, app_with_session_request):
@@ -258,35 +261,37 @@ class TestOpsSessionsRequestsApprove:
 
         assert response.status_code == 404
 
-    def test_approve_missing_target_client_id_returns_400_not_422(self, app_with_session_request):
-        """Missing target_client_id → 400 (NOT FastAPI default 422)."""
+    @pytest.mark.parametrize(
+        "endpoint,body",
+        [
+            # extra='forbid' hardening: unknown body field -> 400 (intentional).
+            # Contract hardening: previously tolerated extra fields now produce
+            # 400 due to extra="forbid" on SessionRequestActionRequest.
+            ("approve", {"target_client_id": "external_1", "junk_field": "x"}),
+            # Missing target_client_id -> 400 (NOT FastAPI default 422).
+            # req: dict signature preserved, model_validate inline,
+            # hand-built JSONResponse with 400 -- NOT FastAPI's default 422.
+            ("approve", {}),
+            ("deny", {}),
+            ("deny", {"target_client_id": "external_1", "extra_thing": True}),
+        ],
+        ids=[
+            "test_approve_extra_field_returns_400",
+            "approve_missing_target_client_id_returns_400_not_422",
+            "deny_missing_target_client_id_returns_400_not_422",
+            "deny_extra_field_returns_400",
+        ],
+    )
+    def test_approve_extra_field_returns_400(self, app_with_session_request, endpoint, body):
+        """Bad action body (missing target_client_id or unknown field) -> 400."""
         app, client = app_with_session_request
 
         response = client.post(
-            "/ops/sessions/requests/approve",
+            f"/ops/sessions/requests/{endpoint}",
             headers={"X-Access-Client-Id": "internal_0"},
-            json={},
+            json=body,
         )
 
-        # req: dict signature preserved, model_validate inline,
-        # hand-built JSONResponse with 400 — NOT FastAPI's default 422.
-        assert response.status_code == 400
-        data = response.json()
-        assert data["status"] == "error"
-        assert data["error"] == "BadRequest"
-
-    def test_approve_extra_field_returns_400(self, app_with_session_request):
-        """extra='forbid' hardening: unknown body field → 400 (intentional)."""
-        app, client = app_with_session_request
-
-        response = client.post(
-            "/ops/sessions/requests/approve",
-            headers={"X-Access-Client-Id": "internal_0"},
-            json={"target_client_id": "external_1", "junk_field": "x"},
-        )
-
-        # Contract hardening: previously tolerated extra fields now produce
-        # 400 due to extra="forbid" on SessionRequestActionRequest.
         assert response.status_code == 400
         data = response.json()
         assert data["status"] == "error"
@@ -316,32 +321,21 @@ class TestOpsSessionsRequestsDeny:
         # No request_id field in deny response.
         assert "request_id" not in data
 
-    def test_deny_missing_target_client_id_returns_400_not_422(self, app_with_session_request):
-        """Missing target_client_id → 400 (NOT 422)."""
+    def test_denied_request_is_no_longer_pending(self, app_with_session_request):
+        """denied:true must mean the request left the pending list, so the
+        operator cannot approve it later by accident."""
         app, client = app_with_session_request
 
-        response = client.post(
+        client.post(
             "/ops/sessions/requests/deny",
             headers={"X-Access-Client-Id": "internal_0"},
-            json={},
+            json={"target_client_id": "external_1"},
         )
 
-        assert response.status_code == 400
-        data = response.json()
-        assert data["status"] == "error"
-        assert data["error"] == "BadRequest"
-
-    def test_deny_extra_field_returns_400(self, app_with_session_request):
-        """extra='forbid' hardening: unknown body field → 400 (intentional)."""
-        app, client = app_with_session_request
-
-        response = client.post(
-            "/ops/sessions/requests/deny",
+        response = client.get(
+            "/ops/sessions/requests",
             headers={"X-Access-Client-Id": "internal_0"},
-            json={"target_client_id": "external_1", "extra_thing": True},
         )
-
-        assert response.status_code == 400
         data = response.json()
-        assert data["status"] == "error"
-        assert data["error"] == "BadRequest"
+        assert data["count"] == 0
+        assert [r["client_id"] for r in data["requests"]] == []

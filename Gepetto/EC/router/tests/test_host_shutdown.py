@@ -5,6 +5,8 @@ import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.runtime_lifecycle_store import RuntimeLifecycleStore
 from Gepetto.EC.registry.store import RegistryStore
@@ -202,80 +204,38 @@ class TestRunningSurvivesHostShutdown:
 
 class TestInFlightLoadIsAbandoned:
 
-    async def test_checking_overlap_does_not_stop_or_write_off(self, tmp_path, monkeypatch):
-        in_checking = asyncio.Event()
+    @pytest.mark.parametrize("phase", ["checking", "starting", "warming"], ids=[
+        "checking_overlap_does_not_stop_or_write_off",
+        "starting_overlap_does_not_stop_or_write_off",
+        "warming_overlap_does_not_stop_or_write_off",
+    ])
+    async def test_checking_overlap_does_not_stop_or_write_off(
+        self, tmp_path, monkeypatch, phase
+    ):
+        in_phase = asyncio.Event()
+        manager_box = {}
 
-        async def health(*, cancel_fn, **kwargs):
-            in_checking.set()
+        async def checking_health(*, cancel_fn, **kwargs):
+            in_phase.set()
             for _ in range(300):
                 if cancel_fn():
                     return "CANCELLED", 1, 1
                 await asyncio.sleep(0.01)
             return "READY", 1, 1
 
-        store = _store(tmp_path, [(PROFILE, "OFF", {})])
-        manager = _manager(store, observe=_observer(PresenceState.ABSENT))
-        manager._control_state = ControlState.CONTROLLED
-        stops = _count_stop_internal(manager)
-        task = await _start_load(manager, monkeypatch, health=health)
-        try:
-            await asyncio.wait_for(in_checking.wait(), timeout=5)
-            assert store.get_instance(PROFILE).runtime_status == "LOADING"
-            await asyncio.wait_for(manager.release_host_work(), timeout=5)
-            assert task.done()
-            assert stops == []
-            assert store.get_instance(PROFILE).runtime_status == "LOADING"
-        finally:
-            manager._host_exiting = True
-            if not task.done():
-                await asyncio.wait_for(task, timeout=10)
-            store.close()
-
-    async def test_starting_overlap_does_not_stop_or_write_off(self, tmp_path, monkeypatch):
-        in_starting = asyncio.Event()
-        manager_box = {}
+        async def ready_health(**kwargs):
+            return "READY", 1, 1
 
         async def agent_post(agent_url, path, json_data, timeout=10.0):
-            in_starting.set()
+            in_phase.set()
             for _ in range(300):
                 if manager_box["m"]._host_exiting:
                     return {"returncode": 0, "stdout": "", "stderr": ""}
                 await asyncio.sleep(0.01)
             return {"returncode": 0, "stdout": "", "stderr": ""}
 
-        async def health(**kwargs):
-            return "READY", 1, 1
-
-        store = _store(tmp_path, [(PROFILE, "OFF", {})])
-        manager = _manager(store, observe=_observer(PresenceState.ABSENT))
-        manager._control_state = ControlState.CONTROLLED
-        manager_box["m"] = manager
-        stops = _count_stop_internal(manager)
-        task = await _start_load(
-            manager, monkeypatch, health=health, agent_post=agent_post,
-        )
-        try:
-            await asyncio.wait_for(in_starting.wait(), timeout=5)
-            assert manager._state is HeavyState.STARTING
-            await asyncio.wait_for(manager.release_host_work(), timeout=5)
-            assert task.done()
-            assert stops == []
-            assert store.get_instance(PROFILE).runtime_status == "LOADING"
-        finally:
-            manager._host_exiting = True
-            if not task.done():
-                await asyncio.wait_for(task, timeout=10)
-            store.close()
-
-    async def test_warming_overlap_does_not_stop_or_write_off(self, tmp_path, monkeypatch):
-        in_warming = asyncio.Event()
-        manager_box = {}
-
-        async def health(**kwargs):
-            return "READY", 1, 1
-
         async def warmup(**kwargs):
-            in_warming.set()
+            in_phase.set()
             for _ in range(300):
                 if manager_box["m"]._host_exiting:
                     return False
@@ -288,11 +248,19 @@ class TestInFlightLoadIsAbandoned:
         manager_box["m"] = manager
         stops = _count_stop_internal(manager)
         task = await _start_load(
-            manager, monkeypatch, health=health, warmup=warmup,
+            manager, monkeypatch,
+            health=checking_health if phase == "checking" else ready_health,
+            agent_post=agent_post if phase == "starting" else None,
+            warmup=warmup if phase == "warming" else None,
         )
         try:
-            await asyncio.wait_for(in_warming.wait(), timeout=5)
-            assert manager._state is HeavyState.WARMING
+            await asyncio.wait_for(in_phase.wait(), timeout=5)
+            if phase == "checking":
+                assert store.get_instance(PROFILE).runtime_status == "LOADING"
+            elif phase == "starting":
+                assert manager._state is HeavyState.STARTING
+            else:
+                assert manager._state is HeavyState.WARMING
             await asyncio.wait_for(manager.release_host_work(), timeout=5)
             assert task.done()
             assert stops == []

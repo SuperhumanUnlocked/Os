@@ -2,6 +2,7 @@
 
 Every scope here is real `run_method_v2` output produced with the fake engine
 of `test_method_v2_runner`, and every store is a `tmp_path` database.
+Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
 """
 import json
 import sqlite3
@@ -79,6 +80,7 @@ def test_a_completed_run_is_published_verbatim_from_its_scope(tmp_path, store):
     assert stored["snapshot_id"] == publish.InstrumentSnapshot.from_payload(snapshot).snapshot_id
 
 
+@pytest.mark.tier_b
 def test_schema_3_fields_are_null_unless_the_scope_states_them(tmp_path, store):
     """BL-158 AP-1. The runner states the operator's intent (WO-1-C1a) and, since
     WO-1-F1b, the governance role class and, since WO-5-C1, the method revision `v2.1`. A scope
@@ -149,6 +151,7 @@ def _rewrite_snapshot(change):
     return apply
 
 
+@pytest.mark.tier_b
 def test_a_pre_bl158_scope_without_run_conditions_still_publishes(tmp_path, store):
     root, result = scope_of(tmp_path)
     _rewrite_snapshot(lambda s: s.pop("run_conditions"))(root)
@@ -160,6 +163,7 @@ def test_a_pre_bl158_scope_without_run_conditions_still_publishes(tmp_path, stor
     (lambda s: s.pop("cost_probe"), "differ from the snapshot"),          # stated in the snapshot, not the summary
     (lambda s: s.update(cost_probe={"warm_up": False}), "differ from the snapshot"),
 ])
+@pytest.mark.tier_b
 def test_the_warm_up_condition_is_bound_like_any_run_condition(tmp_path, store, change, match):
     """WO-2-C (F158-42): `cost_probe.warm_up` is a run condition the summary restates exactly."""
     root, _result = scope_of(tmp_path)
@@ -168,6 +172,7 @@ def test_the_warm_up_condition_is_bound_like_any_run_condition(tmp_path, store, 
         publish.publish_method_v2_run(evidence_scope=root, db_path=store)
 
 
+@pytest.mark.tier_b
 def test_a_malformed_warm_up_condition_is_refused():
     from Gepetto.E3.assessment.provenance_snapshot import run_conditions
 
@@ -180,6 +185,7 @@ def test_a_malformed_warm_up_condition_is_refused():
             run_conditions(base | {"cost_probe": bad})
 
 
+@pytest.mark.tier_b
 def test_an_unobservable_subject_binds_every_fact_as_unknown_with_a_reason(tmp_path):
     """Offline server and no named agent. The declared container identity is
     never promoted to an observation."""
@@ -191,6 +197,7 @@ def test_an_unobservable_subject_binds_every_fact_as_unknown_with_a_reason(tmp_p
     assert facts["container_image_id"]["reason"] == "no device agent and workload were named for this run"
 
 
+@pytest.mark.tier_b
 def test_a_retry_is_already_recorded_and_keeps_the_first_time(tmp_path, store):
     root, result = scope_of(tmp_path)
     first = publish.publish_method_v2_run(evidence_scope=root, db_path=store, recorded_at=FIRST)
@@ -288,6 +295,7 @@ def test_a_damaged_scope_records_nothing(tmp_path, store, damage, kind):
     assert files(root) == before
 
 
+@pytest.mark.tier_b
 def test_a_scope_that_never_terminated_is_incomplete(tmp_path, store):
     with pytest.raises(publish.PublishError) as raised:
         publish.publish_method_v2_run(evidence_scope=tmp_path / "absent", db_path=store)
@@ -317,6 +325,7 @@ def test_a_store_error_records_nothing_and_keeps_the_scope(tmp_path, store):
     assert files(root) != before and runs(store) == 1
 
 
+@pytest.mark.tier_b
 def test_the_cli_publishes_an_explicit_scope(tmp_path, store, capsys):
     root, result = scope_of(tmp_path)
     assert cli.main(["--db", str(store), "publish", "--scope", str(root)]) == 0

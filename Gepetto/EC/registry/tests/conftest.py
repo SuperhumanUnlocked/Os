@@ -5,6 +5,16 @@ import pytest
 from Gepetto.persistence import state_root
 
 
+def pytest_configure(config):
+    # Inert until the gate machinery declares it: today no lifecycle deselects
+    # `tier_b`, so these tests still run at every level.
+    config.addinivalue_line(
+        "markers",
+        "tier_b: shape/format-only evidence (no consequential fault); meant for "
+        "integration (T3) only",
+    )
+
+
 @pytest.fixture(autouse=True)
 def _no_live_governance_or_access(tmp_path_factory, monkeypatch):
     """BL-162 F162-23. No test here may reach the live governance/access store.

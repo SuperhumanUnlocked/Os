@@ -181,12 +181,18 @@ class TestProfileSyncResult:
         a raising hook has legs to report statuses for but no evidence behind
         them."""
         assert ProfileSyncResult(ProfileSyncStatus.UNCHANGED).clients == ()
+        assert dict(ProfileSyncResult(ProfileSyncStatus.SYNCED).per_client) == {}
 
     def test_ok_is_true_only_for_a_converged_run(self):
         assert ProfileSyncResult(ProfileSyncStatus.SYNCED).ok is True
         assert ProfileSyncResult(ProfileSyncStatus.UNCHANGED).ok is True
         assert ProfileSyncResult(ProfileSyncStatus.DEGRADED).ok is False
         assert ProfileSyncResult(ProfileSyncStatus.FAILED).ok is False
+        # Not converged: a mutation may have happened and could not be
+        # confirmed. Counting it as success is how an unverified activation
+        # becomes an unnoticed one (R25).
+        assert ProfileSyncResult(ProfileSyncStatus.ACTIVATION_UNVERIFIED).ok is False
+        assert ProfileSyncResult(ProfileSyncStatus.REGISTRY_COMMITTED_PROFILE_SYNC_FAILED).ok is False
 
     def test_a_status_is_comparable_against_its_wire_value(self):
         """`str`-valued so a log line, a JSON report and a literal comparison

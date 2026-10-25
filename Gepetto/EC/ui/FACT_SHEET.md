@@ -712,19 +712,34 @@ Gepetto/EC/ui/
 │       └── *.test.js                       # node tests (4 files, not loaded by index.html)
 ├── config/
 │   └── runtime_specs.v0.json              # Layout for the sole kv_cache_budget control
+├── tests/
+│   └── test_ui_external_consumer_ledger.py # pytest: every outside reader of UI bytes is declared
 └── Gepetto.ico
 ```
 
-**Total:** 28 served text files plus the icon (~11,300 lines), 4 node test files (~3,500 lines)
+**Total:** 28 served text files plus the icon (~11,300 lines), 4 node test files (~3,500 lines), 1 pytest file
 
 ---
 
 ## Verification
 
 The four `js/panels/*.test.js` files (`completion-contract-view`,
-`reconcile-pending`, `runtime-launch-contract`, `ui-behavior`) are the members
-of the `ec_ui.*` evidence Families (`<gepetto.devinfraRoot>/gepetto_devinfra/quality/catalog.py`,
-`<gepetto.devinfraRoot>/tests/quality/test_ui_catalog.py`), run with `node --test <file>`.
+`reconcile-pending`, `runtime-launch-contract`, `ui-behavior`) are the evidence of
+the product proof ids `EC.ui.completion`, `EC.ui.pending`, `EC.ui.runtime` and
+`EC.ui.behavior` (which roles a gate requires of them is DevInfra's decision), run
+with `node --test <file>`.
+
+`tests/test_ui_external_consumer_ledger.py` is the third member every `ec_ui.*`
+Family carries (with `EC/router/tests/test_runtime_launch_contract.py` on
+`runtime` and `behavior`). It `git grep`s `Gepetto/` and `tools/` for anything
+that names UI bytes (`GEPETTO_UI_ROOT`, `EC/ui`, `runtime-launch-renderer.js`,
+`runtime_specs.v0.json`, `/ "ui"`) and requires every hit outside this folder to
+be in its ledger with a disposition (`WIRING`, `ORACLE`, `KEEP`, `NOT_MATERIAL`)
+and a reason: such a file reads the UI without importing it, so no import map
+selects its tests on a UI change. A new hit is red until it is ledgered. Run it
+with `python -m pytest Gepetto/EC/ui/tests/test_ui_external_consumer_ledger.py`;
+the folder's pytest files belong to `ec_ui.residual_tests` (the EC.UI owner
+sweep), so a Python test added here is owned the day it lands.
 
 ## Smoke Test
 
