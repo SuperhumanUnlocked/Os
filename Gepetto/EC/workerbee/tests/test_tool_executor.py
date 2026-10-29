@@ -64,7 +64,8 @@ def _session_poll_response(outcome: str, *, meta: dict | None = None) -> MagicMo
 
 
 def _poll_pending_response() -> MagicMock:
-    """A still-pending write-poll response (used as a get that must not fire)."""
+    """A still-pending write-poll response: a poll that must keep polling, or a
+    get that must never fire."""
     resp = MagicMock()
     resp.status_code = 200
     resp.json.return_value = {
@@ -152,7 +153,7 @@ class TestExecuteToolCallWrite202:
         accepted.json.return_value = {"status": "pending_confirmation", "request_id": "req-abc123"}
         terminal = MagicMock()
         terminal.status_code = 200
-        # PendingDetailResponse: every detail field is on the wire, null until terminal.
+        # Field names are S1's PendingDetailResponse.request, not the poller's guesses.
         terminal.json.return_value = {
             "status": "success",
             "request": {"request_id": "req-abc123", "current_status": outcome,
