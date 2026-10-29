@@ -1,7 +1,10 @@
 import json
 from unittest.mock import MagicMock
 
+import pytest
+
 from Gepetto.EC.workerbee.tool_executor import execute_tool_call
+from Gepetto.EC.workerbee.tool_result_projection import llm_tool_content
 
 # ---------------------------------------------------------------------------
 # Transport seam fakes + response builders (mirrors of the worker-loop test
@@ -127,6 +130,58 @@ class TestExecuteToolCallWrite202:
 
         assert result["status"] == "error"
         assert fake_get.call_count == 0  # no poll without request_id
+
+    @pytest.mark.parametrize(
+        "outcome, failure_class, reason, status, model_failure_class",
+        [
+            ("executed", None, None, "success", None),
+            ("rejected", None, "operator declined", "rejected", "operator_rejected"),
+            ("expired", None, None, "error", "approval_timeout"),
+            ("failed", "integrity", "payload hash mismatch", "error", "write_integrity_error"),
+        ],
+        ids=["executed", "rejected", "expired", "failed_integrity"],
+    )
+    def test_terminal_write_poll_reaches_the_model_as_decided(
+        self, outcome, failure_class, reason, status, model_failure_class,
+    ):
+        """A write that was not executed must never read as executed to the
+        model: the real poller decodes the real S1 detail wire, and only what
+        llm_tool_content projects is asserted."""
+        accepted = MagicMock()
+        accepted.status_code = 202
+        accepted.json.return_value = {"status": "pending_confirmation", "request_id": "req-abc123"}
+        terminal = MagicMock()
+        terminal.status_code = 200
+        # PendingDetailResponse: every detail field is on the wire, null until terminal.
+        terminal.json.return_value = {
+            "status": "success",
+            "request": {"request_id": "req-abc123", "current_status": outcome,
+                        "outcome": outcome, "failure_class": failure_class,
+                        "reason": reason, "resolved_by": "internal_0",
+                        "resolved_at": "2026-10-29T12:00:00+00:00"},
+        }
+        polls = _FakeTransport(_poll_pending_response(), terminal)
+        polled_urls = []
+
+        def get_fn(url, **kwargs):
+            polled_urls.append(url)
+            return polls(url, **kwargs)
+
+        result = execute_tool_call(
+            "access_write", {"path": "test.txt", "content": "hello"},
+            "http://s1", "tc-1", 12000,
+            post_fn=_FakeTransport(accepted), get_fn=get_fn, sleep_fn=_no_sleep,
+        )
+        seen = llm_tool_content(result)
+
+        assert polled_urls == ["http://s1/ops/pending/req-abc123"] * 2
+        assert seen["status"] == status
+        assert seen.get("failure_class") == model_failure_class
+        if outcome == "executed":
+            assert seen["data"] == "Write operation approved and executed."
+        else:
+            assert seen["retryable"] is False
+            assert "executed" not in json.dumps(seen).lower()
 
 
 # ============================================================================

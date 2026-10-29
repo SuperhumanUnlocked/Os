@@ -7645,6 +7645,7 @@
     "Gepetto/EC/workerbee/tests/test_bl077_ap6_collection_hints.py",
     "Gepetto/EC/workerbee/tests/test_bl084_apx2_worker_parity.py",
     "Gepetto/EC/workerbee/tests/test_structural_truncation.py",
+    "Gepetto/EC/workerbee/tests/test_tool_executor.py",
     "Gepetto/EC/workerbee/tests/test_tool_result_projection.py",
     "Gepetto/MK/governance/tests/test_d0_preservation.py"
    ]
@@ -12099,6 +12100,7 @@
      "Gepetto/EC/workerbee/tests/test_run_request_endpoint.py",
      "Gepetto/EC/workerbee/tests/test_structural_truncation.py",
      "Gepetto/EC/workerbee/tests/test_tool_decode.py",
+     "Gepetto/EC/workerbee/tests/test_tool_executor.py",
      "Gepetto/EC/workerbee/tests/test_tool_result_projection.py",
      "Gepetto/EC/workerbee/tests/test_tool_schema.py",
      "Gepetto/EC/workerbee/tests/test_turn_degeneration.py",
