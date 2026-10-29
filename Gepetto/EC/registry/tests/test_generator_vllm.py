@@ -24,6 +24,7 @@ import yaml
 
 import Gepetto.EC.registry.generator.vllm  # noqa: F401 - registers the emitter
 from Gepetto.EC.device_agents.app.core import resolver as agent_resolver
+from Gepetto.EC.device_agents.app.core.spec_loader import _validate_spec
 from Gepetto.EC.registry.generator import (
     GenerationError,
     generate_client_release,
@@ -473,6 +474,27 @@ class TestVerifySpecs:
         check = verify_specs(tmp_path)[0]
         assert check.valid, check.error
         assert check.argv[0] == "0.85"
+
+    @pytest.mark.parametrize("shortfall", [0.05, 0.5, 1.0])
+    def test_a_schema_valid_budget_below_its_own_floor_is_a_resolver_refusal(
+        self, tmp_path, shortfall,
+    ):
+        """The schema check does not look at the default's value; only the
+        resolver measures it against the floor the same Spec declares. A budget
+        under that floor must come back as the resolver's refusal, not as a
+        valid Spec."""
+        generate_client_release([_row()], tmp_path)
+        target = tmp_path / "vllm-qwen32b-fp4.yaml"
+        spec = yaml.safe_load(target.read_text(encoding="utf-8"))
+        floor = spec["constraints"]["kv_cache_budget"]["base_range"]["min"]
+        spec["defaults"]["kv_cache_budget"] = round(floor - shortfall, 2)
+        target.write_text(yaml.safe_dump(spec), encoding="utf-8")
+
+        _validate_spec(yaml.safe_load(target.read_text(encoding="utf-8")), "vllm-qwen32b-fp4")
+        check = verify_specs(tmp_path)[0]
+        assert check.valid is False
+        assert check.error.startswith("resolver rejected:"), check.error
+        assert "BELOW_MIN[kv_cache_budget]:" in check.error
 
     def test_a_hand_broken_spec_is_reported_not_ignored(self, tmp_path):
         generate_client_release([_row()], tmp_path)

@@ -368,6 +368,38 @@ class TestInstanceUpdate:
                 got.kv_cache_budget_default) == (
             "0" * 40, "float16", "/opt/vllm/templates/other.jinja", "renamed", 0.5)
 
+    @pytest.mark.parametrize("field, value", [
+        ("endpoint", "http://127.0.0.1:9001"),
+        ("port", 9001),
+        ("tool_parser", "hermes"),
+        ("worker_capable", True),
+    ])
+    def test_update_leaves_every_other_row_untouched(self, store, db_path, ts, field, value):
+        """The update is keyed on one profile id; any other row -- including its
+        last_updated and provenance -- must survive byte-for-byte, or a write to
+        one runtime silently rewrites its neighbours."""
+        store.add_instance(_make_instance(runtime_profile_id="a", ts=ts))
+        store.add_instance(_make_instance(
+            runtime_profile_id="b", endpoint="http://127.0.0.1:8002", ts=ts,
+        ))
+
+        def raw_row(profile_id):
+            with sqlite3.connect(str(db_path)) as observer:
+                observer.row_factory = sqlite3.Row
+                row = observer.execute(
+                    "SELECT * FROM runtime_instances WHERE runtime_profile_id = ?",
+                    (profile_id,),
+                ).fetchone()
+            return dict(row)
+
+        before_model, before_raw = store.get_instance("b"), raw_row("b")
+
+        assert store.update_instance("a", **{field: value}) is True
+
+        assert getattr(store.get_instance("a"), field) == value
+        assert store.get_instance("b") == before_model
+        assert raw_row("b") == before_raw
+
     def test_update_nonexistent_returns_false(self, store):
         assert store.update_instance("nope", endpoint="x") is False
 
