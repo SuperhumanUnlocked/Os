@@ -8179,6 +8179,7 @@
     "Gepetto/EC/file_service/tests/test_denied_failure_class.py",
     "Gepetto/EC/file_service/tests/test_dtos_ui_sessions_pending_responses.py",
     "Gepetto/EC/file_service/tests/test_file_action_executor.py",
+    "Gepetto/EC/file_service/tests/test_http_adapter.py",
     "Gepetto/EC/file_service/tests/test_mcp_delete.py",
     "Gepetto/EC/file_service/tests/test_mcp_governance.py",
     "Gepetto/EC/file_service/tests/test_ops_authz.py",
@@ -8341,6 +8342,7 @@
     "Gepetto/EC/file_service/tests/test_denied_failure_class.py",
     "Gepetto/EC/file_service/tests/test_dtos_ui_sessions_pending_responses.py",
     "Gepetto/EC/file_service/tests/test_file_action_executor.py",
+    "Gepetto/EC/file_service/tests/test_http_adapter.py",
     "Gepetto/EC/file_service/tests/test_mcp_delete.py",
     "Gepetto/EC/file_service/tests/test_mcp_governance.py",
     "Gepetto/EC/file_service/tests/test_persistence_bootstrap.py",
@@ -8446,6 +8448,7 @@
    "providers": [],
    "tests": [
     "Gepetto/EC/file_service/tests/test_dtos_ui_sessions_pending_responses.py",
+    "Gepetto/EC/file_service/tests/test_http_adapter.py",
     "Gepetto/EC/file_service/tests/test_mcp_delete.py",
     "Gepetto/M2/flow/tests/test_operation_result.py",
     "Gepetto/M2/flow/tests/test_operation_router_poll.py"
