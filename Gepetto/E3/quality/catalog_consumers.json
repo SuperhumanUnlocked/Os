@@ -4538,7 +4538,8 @@
     "Gepetto/EC/device_agents/tests/test_nemotron_start_contract.py",
     "Gepetto/EC/device_agents/tests/test_override_value_contract.py",
     "Gepetto/EC/device_agents/tests/test_profile_inventory.py",
-    "Gepetto/EC/device_agents/tests/test_qualified_launch.py"
+    "Gepetto/EC/device_agents/tests/test_qualified_launch.py",
+    "Gepetto/EC/registry/tests/test_generator_vllm.py"
    ]
   },
   "Gepetto/EC/device_agents/app/loop_guard.py": {
@@ -7644,6 +7645,7 @@
     "Gepetto/EC/workerbee/tests/test_bl077_ap6_collection_hints.py",
     "Gepetto/EC/workerbee/tests/test_bl084_apx2_worker_parity.py",
     "Gepetto/EC/workerbee/tests/test_structural_truncation.py",
+    "Gepetto/EC/workerbee/tests/test_tool_executor.py",
     "Gepetto/EC/workerbee/tests/test_tool_result_projection.py",
     "Gepetto/MK/governance/tests/test_d0_preservation.py"
    ]
@@ -8178,6 +8180,7 @@
     "Gepetto/EC/file_service/tests/test_denied_failure_class.py",
     "Gepetto/EC/file_service/tests/test_dtos_ui_sessions_pending_responses.py",
     "Gepetto/EC/file_service/tests/test_file_action_executor.py",
+    "Gepetto/EC/file_service/tests/test_http_adapter.py",
     "Gepetto/EC/file_service/tests/test_mcp_delete.py",
     "Gepetto/EC/file_service/tests/test_mcp_governance.py",
     "Gepetto/EC/file_service/tests/test_ops_authz.py",
@@ -8340,6 +8343,7 @@
     "Gepetto/EC/file_service/tests/test_denied_failure_class.py",
     "Gepetto/EC/file_service/tests/test_dtos_ui_sessions_pending_responses.py",
     "Gepetto/EC/file_service/tests/test_file_action_executor.py",
+    "Gepetto/EC/file_service/tests/test_http_adapter.py",
     "Gepetto/EC/file_service/tests/test_mcp_delete.py",
     "Gepetto/EC/file_service/tests/test_mcp_governance.py",
     "Gepetto/EC/file_service/tests/test_persistence_bootstrap.py",
@@ -8445,6 +8449,7 @@
    "providers": [],
    "tests": [
     "Gepetto/EC/file_service/tests/test_dtos_ui_sessions_pending_responses.py",
+    "Gepetto/EC/file_service/tests/test_http_adapter.py",
     "Gepetto/EC/file_service/tests/test_mcp_delete.py",
     "Gepetto/M2/flow/tests/test_operation_result.py",
     "Gepetto/M2/flow/tests/test_operation_router_poll.py"
@@ -12095,6 +12100,7 @@
      "Gepetto/EC/workerbee/tests/test_run_request_endpoint.py",
      "Gepetto/EC/workerbee/tests/test_structural_truncation.py",
      "Gepetto/EC/workerbee/tests/test_tool_decode.py",
+     "Gepetto/EC/workerbee/tests/test_tool_executor.py",
      "Gepetto/EC/workerbee/tests/test_tool_result_projection.py",
      "Gepetto/EC/workerbee/tests/test_tool_schema.py",
      "Gepetto/EC/workerbee/tests/test_turn_degeneration.py",

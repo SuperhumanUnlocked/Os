@@ -29,6 +29,7 @@ from Gepetto.EC.file_service.test_support import (
     apply_access_migrations,
     seed_ip_bindings,
 )
+from Gepetto.M2.flow.operation_result import OperationResult
 from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
 
 
@@ -1204,7 +1205,57 @@ class TestOpsActionEndpoints:
         full_path = Path(workspace_root) / pending_path.lstrip('/')
         assert full_path.exists(), f"File should exist after approve: {full_path}"
         assert full_path.read_text() == "Test write content"
-    
+
+    @pytest.mark.parametrize(
+        "hub_result, status",
+        [
+            (dict(outcome="not_pending", current_status="executed"), 409),
+            (dict(outcome="failed", current_status="failed", failure_class="integrity"), 422),
+            (OSError("disk full"), 500),
+            # A domain failure is a completed decision, not a transport error.
+            (dict(outcome="failed", current_status="failed", failure_class="domain"), 200),
+        ],
+        ids=["race_lost_409", "integrity_422", "hub_raises_500", "domain_failure_200"],
+    )
+    def test_ops_approve_maps_hub_outcome_to_status(
+        self, app_with_pending, monkeypatch, hub_result, status,
+    ):
+        """The real route must surface what the Hub decided; only the Hub's
+        verdict is injected, so lookup, ops auth and Actor!=Actor stay real."""
+        app, client, request_ids = app_with_pending
+        request_id = request_ids[0]
+        calls = []
+
+        def approve_request(rid, *, approved_by):
+            calls.append((rid, approved_by))
+            if isinstance(hub_result, Exception):
+                raise hub_result
+            return OperationResult(
+                operation="approve", request_id=rid, resolved_by=approved_by,
+                **hub_result,
+            )
+
+        monkeypatch.setattr(
+            app.state.access_service.confirmation_hub, "approve_request", approve_request,
+        )
+        response = client.post(
+            f"/ops/pending/{request_id}/approve",
+            headers={"X-Access-Client-Id": "internal_0"},
+        )
+
+        assert calls == [(request_id, "internal_0")]
+        assert response.status_code == status
+        data = response.json()
+        if isinstance(hub_result, Exception):
+            assert data == {
+                "status": "error", "error": "ExecutionFailed", "message": "disk full",
+            }
+            return
+        assert data["request_id"] == request_id
+        assert data["operation"] == "approve"
+        assert data["outcome"] == hub_result["outcome"]
+        assert data.get("failure_class") == hub_result.get("failure_class")
+
     # ========================================
     # REJECT TESTS
     # ========================================
