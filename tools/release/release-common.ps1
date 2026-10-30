@@ -284,12 +284,17 @@ function Invoke-Native([string]$What, [string]$Exe, [string[]]$Arguments, [strin
 # Step 6b: the interpreter (materialize, and again before every cut-over)
 # --------------------------------------------------------------------------- #
 
-function Assert-ReleaseInterpreter([string]$ReleaseDir, [string]$PythonVersion) {
+function Assert-ReleaseInterpreter(
+    [string]$ReleaseDir, [string]$PythonVersion,
+    [string]$VenvDir = '.venv', [string]$PinFile = '.python-version'
+) {
     <# The venv's base interpreter is the one the manifest names: uv-managed,
-       present, reporting `python`, and equal to the release's own pin.
+       present, reporting `python`, and equal to the pin beside that venv's
+       project. $VenvDir and $PinFile are relative to $ReleaseDir; a nested
+       world is held to the same one interpreter as the root.
        Needs $script:Uv. #>
-    $cfg = Join-Path $ReleaseDir '.venv\pyvenv.cfg'
-    if (-not (Test-Path -LiteralPath $cfg -PathType Leaf)) { throw ".venv\pyvenv.cfg is missing" }
+    $cfg = Join-Path $ReleaseDir "$VenvDir\pyvenv.cfg"
+    if (-not (Test-Path -LiteralPath $cfg -PathType Leaf)) { throw "$VenvDir\pyvenv.cfg is missing" }
     $homeLine = @(Get-Content -LiteralPath $cfg | Where-Object { $_ -match '^\s*home\s*=' }) | Select-Object -First 1
     if (-not $homeLine) { throw "pyvenv.cfg names no home interpreter" }
     $homeDir = [System.IO.Path]::GetFullPath(($homeLine -split '=', 2)[1].Trim())
@@ -304,13 +309,13 @@ function Assert-ReleaseInterpreter([string]$ReleaseDir, [string]$PythonVersion) 
     if ($reported -cne "Python $PythonVersion") {
         throw "the managed interpreter $base reports '$reported', the manifest names $PythonVersion"
     }
-    $pinFile = Join-Path $ReleaseDir '.python-version'
-    $pin = if (Test-Path -LiteralPath $pinFile) {
-        @(Get-Content -LiteralPath $pinFile | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') }) |
+    $pinPath = Join-Path $ReleaseDir $PinFile
+    $pin = if (Test-Path -LiteralPath $pinPath) {
+        @(Get-Content -LiteralPath $pinPath | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') }) |
             Select-Object -First 1
     }
     if ("$pin" -cne $PythonVersion) {
-        throw "the release pins Python '$pin' in .python-version but its interpreter is $PythonVersion; a release names one exact interpreter"
+        throw "the release pins Python '$pin' in $PinFile but its interpreter is $PythonVersion; a release names one exact interpreter"
     }
     return $base
 }
