@@ -8,8 +8,11 @@ they run at integration only).
 import ast
 import json
 import os
+import platform
+import shutil
 import socket
 import sqlite3
+import subprocess
 import sys
 import sysconfig
 from pathlib import Path
@@ -780,10 +783,11 @@ def test_migration_6_lifts_one_benchmark_per_subject_and_allows_one_successor(tm
 
 # --- BL-168 AP-4: productive source origin (provenance_snapshot.require_release_source) ----------
 #
-# Every layout is a scratch ProdRoot under tmp_path: `releases/<id>` with a manifest v1 and
-# copies of this world's lock, pyproject and Python pin, `current` a real NTFS junction. The
-# environment is this world's own venv (its lock beside it), or a fake venv whose dist-info
-# set is built from the projection. Nothing here reads or writes a productive root.
+# Every layout is a scratch ProdRoot under tmp_path: `releases/<id>` with a manifest v1,
+# copies of this world's lock, pyproject and Python pin, and at its assessment world a fake
+# venv whose dist-info set is the lock's runtime projection; `current` is a real NTFS
+# junction. This world's own venv is the development interpreter, never a release's.
+# Nothing here reads or writes a productive root.
 
 _RELEASE_COMMIT = "4942fdf6" + "0" * 32
 _RELEASE_KINDS = {provenance.SourceRefusal.NOT_A_RELEASE, provenance.SourceRefusal.INVALID_RELEASE,
@@ -804,10 +808,13 @@ def _junction(link: Path, target: Path) -> None:
     _winapi.CreateJunction(str(target), str(link))
 
 
+_WORLD = Path("Gepetto", "E3", "assessment")
+
+
 def _release(prod: Path, *, release_id: str = "r1", doc=None, lock: bytes | None = None, pin: str | None = None,
              active: bool = True) -> Path:
     root = prod / "releases" / release_id
-    world = root / "Gepetto" / "E3" / "assessment"
+    world = root / _WORLD
     world.mkdir(parents=True)
     assert not provenance._inside_vcs_tree(root.resolve()), f"basetemp under a VCS tree: {root}"
     (root / "release.json").write_text(json.dumps(_release_doc() if doc is None else doc), encoding="utf-8")
@@ -815,6 +822,7 @@ def _release(prod: Path, *, release_id: str = "r1", doc=None, lock: bytes | None
     (world / "pyproject.toml").write_bytes((PACKAGE / "pyproject.toml").read_bytes())
     (world / ".python-version").write_text(pin or (PACKAGE / ".python-version").read_text(encoding="utf-8"),
                                            encoding="utf-8")
+    _fake_venv(world, _runtime_projection())
     if active:
         _junction(prod / "current", root)
     return root
@@ -848,17 +856,20 @@ def no_bytecode(monkeypatch):
 
 
 def _prove(code_root, marked, *, targets=(), **seams):
+    """The check as the release's own venv runs it, unless a seam names another prefix."""
+    seams.setdefault("prefix", Path(code_root).resolve() / _WORLD / ".venv")
     return provenance.require_release_source(
         [marked / "assessment" / "assessment.db", *targets], code_root=code_root,
         modules=seams.pop("modules", _modules_inside(Path(code_root).resolve())), **seams)
 
 
-def _fake_venv(base: Path, installed: dict, *, lock: bytes) -> Path:
-    """A venv-shaped prefix: `pyvenv.cfg`, one dist-info per entry, its lock beside it."""
+def _fake_venv(base: Path, installed: dict, *, lock: bytes | None = None) -> Path:
+    """A venv-shaped prefix: `pyvenv.cfg`, one dist-info per entry, `lock` (if any) beside it."""
     prefix = base / ".venv"
     prefix.mkdir(parents=True)
     (prefix / "pyvenv.cfg").write_text("home = x\n", encoding="utf-8")
-    (base / "uv.lock").write_bytes(lock)
+    if lock is not None:
+        (base / "uv.lock").write_bytes(lock)
     site = Path(sysconfig.get_paths(vars={"base": str(prefix), "platbase": str(prefix)})["purelib"])
     for name, version in installed.items():
         info = site / f"{name.replace('-', '_')}-{version}.dist-info"
@@ -868,8 +879,14 @@ def _fake_venv(base: Path, installed: dict, *, lock: bytes) -> Path:
 
 
 def _projection() -> dict:
+    """What a development sync installs: the default groups, `dev` included."""
     groups = provenance._default_groups(PACKAGE / "pyproject.toml")
     return provenance.lock_projection((PACKAGE / "uv.lock").read_text(encoding="utf-8"), groups=groups)
+
+
+def _runtime_projection() -> dict:
+    """What a release's `--no-dev` sync installs."""
+    return provenance.lock_projection((PACKAGE / "uv.lock").read_text(encoding="utf-8"), groups=())
 
 
 @pytest.mark.tier_b
@@ -925,9 +942,23 @@ def _bytecode_on(tmp_path, root, marked, monkeypatch):
     monkeypatch.setattr(sys, "dont_write_bytecode", False)
 
 
-def _plain_prefix(tmp_path, root, marked, monkeypatch):
-    (tmp_path / "plain").mkdir()
-    return {"prefix": tmp_path / "plain"}
+def _release_venv_without_cfg(tmp_path, root, marked, monkeypatch):
+    (root / _WORLD / ".venv" / "pyvenv.cfg").unlink()
+
+
+def _development_venv(tmp_path, root, marked, monkeypatch):
+    return {"prefix": Path(sys.prefix)}
+
+
+def _same_set_elsewhere(tmp_path, root, marked, monkeypatch):
+    """A venv beside an identical lock, holding exactly the release's set."""
+    return {"prefix": _fake_venv(tmp_path / "elsewhere", _runtime_projection(),
+                                 lock=(root / _WORLD / "uv.lock").read_bytes())}
+
+
+def _release_venv_missing(tmp_path, root, marked, monkeypatch):
+    shutil.rmtree(root / _WORLD / ".venv")
+    return {"prefix": Path(sys.prefix)}
 
 
 def _with_module(name, **attributes):
@@ -946,20 +977,20 @@ def _release_lock_missing(tmp_path, root, marked, monkeypatch):
     (root / "Gepetto" / "E3" / "assessment" / "uv.lock").unlink()
 
 
-def _release_lock_differs(tmp_path, root, marked, monkeypatch):
-    lock = root / "Gepetto" / "E3" / "assessment" / "uv.lock"
-    lock.write_bytes(lock.read_bytes() + b"\n# moved\n")
-
-
 def _python_pin(tmp_path, root, marked, monkeypatch):
     (root / "Gepetto" / "E3" / "assessment" / ".python-version").write_text("3.13\n", encoding="utf-8")
 
 
 def _installed(change):
+    """The release's own venv, rebuilt with `change` applied to its runtime set."""
     def perturb(tmp_path, root, marked, monkeypatch):
-        installed = change(dict(_projection()))
-        return {"prefix": _fake_venv(tmp_path / "world", installed, lock=(PACKAGE / "uv.lock").read_bytes())}
+        shutil.rmtree(root / _WORLD / ".venv")
+        _fake_venv(root / _WORLD, change(dict(_runtime_projection())))
     return perturb
+
+
+def _with_dev_group(found: dict) -> dict:
+    return found | {name: version for name, version in _projection().items() if name not in found}
 
 
 _REFUSALS = [
@@ -971,17 +1002,20 @@ _REFUSALS = [
     ("current-missing", _current_missing, "INACTIVE_RELEASE"),
     ("target-inside", _target_inside, "TARGET_IN_RELEASE"),
     ("bytecode-on", _bytecode_on, "UNSAFE_INTERPRETER"),
-    ("not-a-venv", _plain_prefix, "UNSAFE_INTERPRETER"),
+    ("development-venv", _development_venv, "UNSAFE_INTERPRETER"),
+    ("same-set-elsewhere", _same_set_elsewhere, "UNSAFE_INTERPRETER"),
+    ("release-venv-missing", _release_venv_missing, "UNSAFE_INTERPRETER"),
+    ("not-a-venv", _release_venv_without_cfg, "UNSAFE_INTERPRETER"),
     ("foreign-module", _with_module("Gepetto.foreign", __file__=str(PACKAGE / "contracts.py")), "FOREIGN_MODULE"),
     ("module-without-file", _with_module("Gepetto.injected"), "FOREIGN_MODULE"),
     ("package-path-outside", _package_path_outside, "FOREIGN_MODULE"),
     ("release-lock-missing", _release_lock_missing, "LOCK_UNREADABLE"),
-    ("lock-mismatch", _release_lock_differs, "LOCK_MISMATCH"),
     ("python-pin", _python_pin, "UNSAFE_INTERPRETER"),
-    ("installed-version", _installed(lambda found: found | {"pytest": "0.0.1"}), "INSTALLED_DRIFT"),
+    ("installed-version", _installed(lambda found: found | {"openai": "0.0.1"}), "INSTALLED_DRIFT"),
     ("installed-missing", _installed(lambda found: {k: v for k, v in found.items() if k != "openai"}),
      "INSTALLED_DRIFT"),
     ("installed-extraneous", _installed(lambda found: found | {"left-behind": "1.0"}), "INSTALLED_DRIFT"),
+    ("installed-dev-group", _installed(_with_dev_group), "INSTALLED_DRIFT"),
 ]
 
 
@@ -1002,8 +1036,80 @@ def test_each_unproven_productive_condition_is_refused_typed(tmp_path, marked, n
 def test_a_fake_environment_built_from_the_lock_conforms(tmp_path, marked, no_bytecode):
     """Non-vacuity of the drift rows above: the same fake venv, unchanged, is proven."""
     root = _release(tmp_path / "prod")
-    prefix = _fake_venv(tmp_path / "world", _projection(), lock=(PACKAGE / "uv.lock").read_bytes())
-    assert _prove(root, marked, prefix=prefix) is not None
+    shutil.rmtree(root / _WORLD / ".venv")
+    _fake_venv(root / _WORLD, _runtime_projection())
+    assert _prove(root, marked) is not None
+
+
+def test_an_identical_venv_elsewhere_is_refused_by_location_not_by_drift(tmp_path, marked, no_bytecode):
+    root = _release(tmp_path / "prod")
+    seams = _same_set_elsewhere(tmp_path, root, marked, None)
+    with pytest.raises(provenance.SourceOriginError) as refused:
+        _prove(root, marked, **seams)
+    assert refused.value.kind is provenance.SourceRefusal.UNSAFE_INTERPRETER
+    assert str(seams["prefix"].resolve()) in str(refused.value)
+    assert str((root / _WORLD / ".venv").resolve()) in str(refused.value)
+
+
+# A scratch release carrying the guard's own code and a real venv at its
+# assessment world, locked to no distribution, so an empty venv is its whole
+# runtime population. `-I -B` as the productive entry runs, from a neutral cwd.
+_EMPTY_LOCK = ('version = 1\nrevision = 3\nrequires-python = "==3.14.*"\n\n'
+               '[[package]]\nname = "release-world"\nversion = "0.0.0"\nsource = { virtual = "." }\n')
+_GUARD_PROBE = """\
+import json, sys
+from pathlib import Path
+from Gepetto.E3.assessment import provenance_snapshot
+source = provenance_snapshot.require_release_source([Path(sys.argv[1])])
+print(json.dumps({"root": str(source.root), "prefix": sys.prefix, "probe": __file__}))
+"""
+
+
+def _release_with_its_own_venv(prod: Path) -> tuple[Path, Path]:
+    root = prod / "releases" / "r1"
+    world = root / _WORLD
+    world.mkdir(parents=True)
+    assert not provenance._inside_vcs_tree(root.resolve()), f"basetemp under a VCS tree: {root}"
+    for package in (root / "Gepetto", root / "Gepetto" / "E3", world):
+        (package / "__init__.py").write_text("", encoding="utf-8")
+    for name in ("contracts.py", "provenance_snapshot.py"):
+        shutil.copyfile(PACKAGE / name, world / name)
+    (root / "Gepetto" / "probe.py").write_text(_GUARD_PROBE, encoding="utf-8")
+    (root / "release.json").write_text(json.dumps(_release_doc()), encoding="utf-8")
+    (world / "uv.lock").write_text(_EMPTY_LOCK, encoding="utf-8")
+    (world / ".python-version").write_text(platform.python_version() + "\n", encoding="utf-8")
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(world / ".venv")],
+                   check=True, capture_output=True, text=True)
+    _junction(prod / "current", root)
+    return root, world / ".venv" / "Scripts" / "python.exe"
+
+
+def _probe_answer(ran: subprocess.CompletedProcess) -> dict:
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    return json.loads(ran.stdout)
+
+
+def test_the_release_venv_proves_its_own_release_end_to_end(tmp_path, marked):
+    root, python = _release_with_its_own_venv(tmp_path / "prod")
+    target = marked / "assessment" / "assessment.db"
+    bootstrap = f"import runpy, sys; sys.path.insert(0, {str(root)!r}); runpy.run_module('Gepetto.probe', run_name='__main__')"
+    neutral = tmp_path / "cwd"
+    neutral.mkdir()
+    seen = _probe_answer(subprocess.run([str(python), "-I", "-B", "-c", bootstrap, str(target)],
+                                        cwd=neutral, capture_output=True, text=True))
+    assert Path(seen["root"]) == root.resolve()
+    assert Path(seen["prefix"]).resolve() == (root / _WORLD / ".venv").resolve()
+
+
+def test_a_bound_child_of_the_release_venv_keeps_its_origin(tmp_path, marked):
+    root, python = _release_with_its_own_venv(tmp_path / "prod")
+    neutral = tmp_path / "cwd"
+    neutral.mkdir()
+    argv = provenance.bound_child_argv(str(python), root, "Gepetto.probe", str(marked / "assessment" / "assessment.db"))
+    seen = _probe_answer(subprocess.run(argv, cwd=neutral, capture_output=True, text=True))
+    assert Path(seen["root"]) == root.resolve()
+    assert Path(seen["prefix"]).resolve() == (root / _WORLD / ".venv").resolve()
+    assert Path(seen["probe"]).resolve().is_relative_to(root.resolve())
 
 
 def test_the_lock_projection_is_what_uv_installed_here():

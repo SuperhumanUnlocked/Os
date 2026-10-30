@@ -107,8 +107,8 @@ a PL-approved operational step (the bridge below), never a side effect of a mate
 
 Exit 0 materialized and self-checked · 1 a step failed, named, and the partial
 release was removed (unsealed first) · 2 refused before anything was created.
-Measured (rehearsal, 2026-10-13): 62 s with a Caddy download, 45 s on a
-cache hit, 1267 files in the digest domain.
+Measured (rehearsal of a tip carrying the Assessment venv, 2026-10-30): 235 s with a
+Caddy download; 22,383 inventory lines, 691.6 MB.
 
 **Manifest v1** (`release.json`, closed key set, read by
 `Gepetto/persistence/state_root.py`): `schema_version`, `tag`, `commit` (40 hex),

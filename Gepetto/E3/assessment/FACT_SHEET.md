@@ -1546,23 +1546,23 @@ Self-judging: `assessed` (an `AssessedSubject(model_ids, endpoint=None)`) is a r
 
 **Development form.** A lane's assessment venv (the primary's, §12), `PYTHONPATH` = the lane root, any cwd. Targets outside a marked productive state root (a lane's own `var\data`, `tmp_path`, scratch scopes) run with no release check; this is the form every test and T0 loop uses.
 
-**Production form — binding procedure (transitional).** From an operator shell, not an MCP session. The interpreter is the primary worktree's assessment venv, and the release comes from `PYTHONPATH`:
+**Production form.** From an operator shell, not an MCP session. The interpreter is the active release's own Assessment venv, which the materializer syncs `--no-dev` into every release (`tools/release/README.md`, step 5b). The package code comes from the same release through `PYTHONPATH`:
 
 ```powershell
 $env:PYTHONPATH = 'D:\Gepetto_Prod\current'
 $env:GEPETTO_INSTANCE_DIR = 'D:\Gepetto_Prod\instance'
 $env:PYTHONDONTWRITEBYTECODE = '1'
 Set-Location $env:TEMP     # a neutral cwd: it precedes PYTHONPATH on the import path
-D:\Gepetto_Os\Gepetto\E3\assessment\.venv\Scripts\python.exe -m Gepetto.E3.assessment.assessment_db_cli <command> ...
+D:\Gepetto_Prod\current\Gepetto\E3\assessment\.venv\Scripts\python.exe -m Gepetto.E3.assessment.assessment_db_cli <command> ...
 ```
 
-`Gepetto` is not installed in that venv (§12), so `PYTHONPATH` is the only source of package code. No bytecode may be written (`PYTHONDONTWRITEBYTECODE=1` or `-B`). The venv must have been synced (`uv sync --locked --managed-python`) from a lock with the release lock's content. If the lane lock has moved ahead of the release, the command refuses with `LOCK_MISMATCH` until a release carries that lock.
+`Gepetto` is not installed in that venv (§12), so `PYTHONPATH` is the only source of package code. No bytecode may be written (`PYTHONDONTWRITEBYTECODE=1` or `-B`). Any other interpreter is refused with `UNSAFE_INTERPRETER`, the primary worktree's venv included, even one holding the same packages. A lane's lock moving ahead never affects a release, whose venv carries its own lock. Releases materialized before step 5b existed (v1.1.0 and earlier) carry no Assessment venv and keep their own sealed check.
 
 **The check.** `provenance_snapshot.require_release_source` (called as `assessment_db.require_release_source(source_targets(args))`) runs first in `assessment_db_cli.main`, right after argument parsing, before the migration on first use and before any other read or write, so it precedes the first productive write.
 
 A command is **productive** when any path it may open or write lies on a marked productive state root. The paths are `assessment_db_cli.source_targets`: `--db` (except for `judge-sanity` and `context-sweep`, which never open the store), `--scope`, `--out`, `--dest`, `--registry` and `--governance`. A path is on a marked root when `gepetto-productive-state-root.json` sits at or above it; an unreadable or malformed marker counts too. Productive classification is by destination, never by code origin. Any other command runs as in development.
 
-Check order: an active release (manifest v1, not a rehearsal, no `.git`, `current` resolves to it) → every target outside the release → no bytecode writes and a real venv → every loaded `Gepetto*` module and package path entry inside the release → the binding lock (the release's `E3/assessment/uv.lock`) content-equal to the venv's lock → the interpreter's Python = the release's `.python-version` → the installed `*.dist-info` set equal to the lock's projection.
+Check order: an active release (manifest v1, not a rehearsal, no `.git`, `current` resolves to it) → every target outside the release → no bytecode writes, `sys.prefix` (resolved) = the release's `Gepetto\E3\assessment\.venv` (resolved), and a real venv → every loaded `Gepetto*` module and package path entry inside the release → the binding lock (the release's `E3/assessment/uv.lock`) readable → the interpreter's Python = the release's `.python-version` → the installed `*.dist-info` set equal to the lock's runtime projection (no dependency group, as the release venv is synced).
 
 A proven run prints `productive: release <tag> (<commit>) at <root>` on stderr. A productive command that cannot prove its source exits 1 with `refused: <SourceRefusal>: ...`, and nothing is written:
 
@@ -1572,14 +1572,14 @@ A proven run prints `productive: release <tag> (<commit>) at <root>` on stderr. 
 | `INVALID_RELEASE` | the manifest is not v1, is a rehearsal, or a `.git` entry sits at or above the release |
 | `INACTIVE_RELEASE` | `<release>\..\..\current` is missing, broken or names another release |
 | `TARGET_IN_RELEASE` | a target path lies inside the release |
-| `UNSAFE_INTERPRETER` | bytecode writes are on, the interpreter is not a venv, or its Python does not match the release's `.python-version` |
+| `UNSAFE_INTERPRETER` | bytecode writes are on, the interpreter's environment is not the release's own Assessment venv (the message names both prefixes), that venv is not a venv, or its Python does not match the release's `.python-version` |
 | `FOREIGN_MODULE` | a loaded module of the package, or a package path entry, lies outside the release (submodules imported later resolve through those entries) |
-| `LOCK_UNREADABLE` | the release's assessment `uv.lock`, `pyproject.toml` or `.python-version` is unreadable, or the lock cannot be read exactly (see Limits) |
-| `LOCK_MISMATCH` | the venv's own lock (`<venv>\..\uv.lock`) differs in content from the release's assessment lock (line endings normalized; the release lock binds) |
-| `INSTALLED_DRIFT` | the installed `*.dist-info` set differs from the lock's projection for this interpreter and the default groups: a changed version (exact text), a missing or an extraneous distribution |
+| `LOCK_UNREADABLE` | the release's assessment `uv.lock` or `.python-version` is unreadable, or the lock cannot be read exactly (see Limits) |
+| `LOCK_MISMATCH` | no longer raised: the venv's own lock is the release's lock once the prefix is the release's (the type stays in the set) |
+| `INSTALLED_DRIFT` | the installed `*.dist-info` set differs from the lock's runtime projection for this interpreter: a changed version (exact text), a missing or an extraneous distribution, a `dev`-group package included |
 | `UNBOUND_CHILD` | a child would not run from the release (below) |
 
-The installed-set check reads metadata only. It never syncs, installs or starts uv. The release, marker and lock readings are deliberately local, because the package may not import the persistence layer for them. `tests/test_assessment_db.py` pins them to `persistence.state_root` (`release_identity`, `production_identity`, `productive_marker`), and pins the lock projection to uv's real result: the lane venv's installed set.
+The installed-set check reads metadata only. It never syncs, installs or starts uv. The release, marker and lock readings are deliberately local, because the package may not import the persistence layer for them. `tests/test_assessment_db.py` pins them to `persistence.state_root` (`release_identity`, `production_identity`, `productive_marker`), and pins the lock projection to uv's real result: the lane venv's installed set under its default groups (development keeps `dev`). It also runs the check end to end in a real venv at a scratch release's Assessment world, directly and as a bound child.
 
 **Children of a productive run.**
 
