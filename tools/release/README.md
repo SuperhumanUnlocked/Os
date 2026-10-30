@@ -86,13 +86,15 @@ pwsh -NoProfile -File tools\release\materialize.ps1 -Tag <tag> [-ProdRoot D:\Gep
 
 | Step | Does |
 |---|---|
+| preflight | among the refusals before anything is created: the tag's tree must carry `Gepetto/E3/assessment/{pyproject.toml,uv.lock,.python-version}` (read with `git ls-tree`, not from an extraction) |
 | 1 | refuse when `releases\<id>` exists, then create it |
 | 2 | `git archive --format=tar -o <tmp>\<tag>.tar refs/tags/<tag>` with `core.autocrlf=false`, `core.eol=lf` → `source_digest` |
 | 3 | `tar.exe -xf` into the release; `uv.lock` → `lock_digest` |
-| 4 | `uv sync --frozen --no-dev --python-preference only-managed` (root world only) |
+| 4 | `uv sync --frozen --no-dev --python-preference only-managed` (root world) |
 | 5 | `python -m compileall -q Gepetto` |
+| 5b | the same sync for the Assessment world, `--project Gepetto\E3\assessment` → `Gepetto\E3\assessment\.venv`; after step 5 so compileall never walks the nested venv; its files are tree content (step 7), not part of `venv_digest` |
 | 6 | Caddy from `caddy.lock`: cache hit when `zip_sha256` matches (a mismatching cache entry is discarded), else one download, verified, cached; `caddy.exe` verified against `exe_sha256` and placed at `Gepetto\EC\caddy\runtime\caddy.exe` |
-| 6b | the uv-managed interpreter exists under `uv python dir` and reports the `.python-version` pin |
+| 6b | for both venvs, root and Assessment: the uv-managed interpreter exists under `uv python dir` and reports the release's Python, which each world's own `.python-version` pins |
 | 7 | `release.files.sha256` → `tree_digest`; `venv_digest`; `release.json`; full self-check |
 | 8 | seal (below) and prove it: a new file and an append must fail |
 | 9 | install `<ProdRoot>\gepetto.cmd` when absent (kept otherwise; `-ForceForwarder` replaces it); print the activate command |
@@ -105,8 +107,8 @@ a PL-approved operational step (the bridge below), never a side effect of a mate
 
 Exit 0 materialized and self-checked · 1 a step failed, named, and the partial
 release was removed (unsealed first) · 2 refused before anything was created.
-Measured (rehearsal, 2026-10-13): 62 s with a Caddy download, 45 s on a
-cache hit, 1267 files in the digest domain.
+Measured (rehearsal of a tip carrying the Assessment venv, 2026-10-30): 235 s with a
+Caddy download; 22,383 inventory lines, 691.6 MB.
 
 **Manifest v1** (`release.json`, closed key set, read by
 `Gepetto/persistence/state_root.py`): `schema_version`, `tag`, `commit` (40 hex),

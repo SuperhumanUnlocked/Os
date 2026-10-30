@@ -2,7 +2,8 @@
 
 BL-162 AP-3 WO-3-B1/B2. Every case drives the real script under PowerShell 7
 against a scratch repository built in `tmp_path` (a copy of the script, a fixture
-`caddy.lock`, a dependency-free uv project, a lightweight tag) and a scratch
+`caddy.lock`, a dependency-free root uv project, an Assessment project pinning
+one wheel, a lightweight tag) and a scratch
 ProdRoot beside it. No case runs the script with the operator's `D:\\Gepetto_Prod`
 as its target: the default-ProdRoot refusal is proven on the shared guard at unit
 level, and its place ahead of any filesystem access by a source-order pin.
@@ -32,6 +33,7 @@ from pathlib import Path
 import pytest
 
 from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse fixture
+    ASSESSMENT,
     CADDY_VERSION,
     EXE_SHA,
     EXIT_FAILED,
@@ -45,12 +47,14 @@ from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse
     TAG,
     TOOLS,
     build_repo,
+    expected_assessment_venv_paths,
     expected_tree_listing,
     expected_venv_listing,
     materialize,
     operator_sid,
     unseal,
     unseal_scratch_releases,
+    venv_home,
 )
 from Gepetto.E3.devtools.tests.release_fixtures import NO_WINDOW as _NO_WINDOW
 from Gepetto.E3.devtools.tests.release_fixtures import UV as _UV
@@ -221,6 +225,33 @@ class TestHappyPath:
     def test_the_managed_interpreter_is_proven(self, released):
         version = released.manifest["python"]
         assert f"reports Python {version} (uv-managed, matches .python-version)" in released.result.stdout
+
+    # -- step 5b: Assessment environment -----------------------------------------
+
+    def test_the_assessment_venv_runs_its_lock_on_the_managed_base(self, released):
+        venv = released.release / ASSESSMENT / ".venv"
+        ran = subprocess.run(
+            [str(venv / "Scripts" / "python.exe"), "-I", "-c", "import yaml, sys; print(sys.prefix)"],
+            capture_output=True, text=True, creationflags=_NO_WINDOW,
+        )
+        assert ran.returncode == 0 and Path(ran.stdout.strip()) == venv, ran.stderr
+        managed = Path(subprocess.run([_UV, "python", "dir"], capture_output=True, text=True,
+                                      check=True).stdout.strip())
+        homes = [venv_home(path) for path in (venv, released.release / ".venv")]
+        assert homes[0] == homes[1] and homes[0].is_relative_to(managed)
+        version = released.manifest["python"]
+        assert "[5b] assessment environment: Gepetto\\E3\\assessment\\.venv" in released.result.stdout
+        assert (f"reports Python {version} (uv-managed, matches Gepetto\\E3\\assessment\\.python-version)"
+                in released.result.stdout)
+
+    def test_the_assessment_venv_is_listed_tree_content(self, released):
+        listing = (released.release / "release.files.sha256").read_text(encoding="utf-8")
+        listed = {line.split("  ", 1)[1] for line in listing.splitlines()}
+        nested = expected_assessment_venv_paths(released.release)
+        assert f"{ASSESSMENT}/.venv/pyvenv.cfg" in nested
+        assert [p for p in nested if "/site-packages/yaml/" in p], "the locked wheel is not installed"
+        assert set(nested) <= listed
+        assert released.manifest["tree_digest"] == "sha256:" + _sha(released.release / "release.files.sha256")
 
     # -- step 8: seal ------------------------------------------------------------
 
@@ -405,6 +436,16 @@ class TestRefusals:
         assert "caddy.lock missing" in result.stderr
         assert not (tmp_path / "prod").exists()
 
+    def test_a_tag_without_the_assessment_lock_is_refused_before_any_sync(self, tmp_path):
+        repo = build_repo(tmp_path)
+        (repo / ASSESSMENT / "uv.lock").unlink()
+        _commit(repo, "no assessment lock", tag="v-nolock")
+        result = materialize(repo, tmp_path / "temp", "-Tag", "v-nolock", "-ProdRoot", str(tmp_path / "prod"))
+        assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
+        assert f"tag 'v-nolock' carries no {ASSESSMENT}/uv.lock" in result.stderr
+        assert "[4]" not in result.stdout
+        assert not (tmp_path / "prod").exists()
+
     def test_an_uncommitted_materializer_is_refused(self, tmp_path):
         repo = build_repo(tmp_path)
         _write(repo / "tools" / "release" / "stray.txt", "not committed\n")
@@ -441,6 +482,7 @@ class TestAbortCleansUp:
     @pytest.mark.parametrize("step,path,content", [
         ("4 (uv sync)", "uv.lock", "this is [[[ not a lock\n"),
         ("5 (compileall)", "Gepetto/broken.py", "def broken(:\n"),
+        ("5b (assessment uv sync)", f"{ASSESSMENT}/uv.lock", "this is [[[ not a lock\n"),
     ])
     def test_a_failed_step_is_named_and_the_partial_release_removed(self, tmp_path, step, path, content):
         repo = build_repo(tmp_path)
@@ -491,4 +533,15 @@ class TestAbortCleansUp:
         assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
         assert "FAILED at step 6b (interpreter check)" in result.stderr
         assert "pins Python '3.14'" in result.stderr
+        assert not (prod / "releases" / TAG).exists()
+
+    def test_an_assessment_interpreter_that_is_not_its_pin_aborts(self, tmp_path):
+        """The nested world is held to the root's one interpreter, not only to its own pin."""
+        repo = build_repo(tmp_path, assessment_pin=b"3.14\n")
+        prod = tmp_path / "prod"
+        result = materialize(repo, tmp_path / "temp", "-Tag", TAG, "-ProdRoot", str(prod))
+        assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
+        assert "FAILED at step 6b (interpreter check)" in result.stderr
+        assert "pins Python '3.14' in Gepetto\\E3\\assessment\\.python-version" in result.stderr
+        assert "removed the partial release" in result.stderr
         assert not (prod / "releases" / TAG).exists()

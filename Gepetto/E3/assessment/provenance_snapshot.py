@@ -714,14 +714,15 @@ def require_release_source(
        non-rehearsal manifest v1, has no `.git` at or above it, and is the
        active release (`<root>/../../current` resolves to it);
     2. no target lies inside that release;
-    3. the interpreter writes no bytecode (`PYTHONDONTWRITEBYTECODE=1`) and is
-       a virtual environment;
+    3. the interpreter writes no bytecode (`PYTHONDONTWRITEBYTECODE=1`), runs
+       the release's own assessment venv (`<root>/Gepetto/E3/assessment/.venv`,
+       compared resolved) and that is a virtual environment;
     4. every loaded package module lies inside the release (`foreign_modules`);
-    5. the release's assessment `uv.lock` binds: the environment's own lock
-       (beside its venv) has the same content, line endings normalized;
+    5. the release's assessment `uv.lock` is readable;
     6. the Python matches the release's `.python-version`;
-    7. the installed distributions equal the lock's projection for this
-       interpreter (`lock_projection` vs `installed_distributions`).
+    7. the installed distributions equal the lock's runtime projection for
+       this interpreter (`lock_projection` with no dependency group: the
+       release venv is synced `--no-dev`), vs `installed_distributions`.
 
     `code_root`, `modules` and `prefix` are test seams; production passes
     nothing. Reads only; never syncs or installs.
@@ -751,18 +752,20 @@ def require_release_source(
     if not sys.dont_write_bytecode:
         raise SourceOriginError(SourceRefusal.UNSAFE_INTERPRETER,
                                 "bytecode writes are on: set PYTHONDONTWRITEBYTECODE=1")
+    # By location, not by content: a venv elsewhere with the same lock and the
+    # same installed set is still not the release's, and nothing pins it.
+    world = root / _RELEASE_WORLD
+    own_venv, running_venv = (world / ".venv").resolve(), environment.resolve()
+    if running_venv != own_venv:
+        raise SourceOriginError(SourceRefusal.UNSAFE_INTERPRETER,
+                                f"the interpreter runs {running_venv}, not the release's own venv {own_venv}")
     if not (environment / "pyvenv.cfg").is_file():
         raise SourceOriginError(SourceRefusal.UNSAFE_INTERPRETER, f"{environment} is not a virtual environment")
     foreign = foreign_modules(root, modules)
     if foreign:
         raise SourceOriginError(SourceRefusal.FOREIGN_MODULE,
                                 f"{len(foreign)} loaded module(s) outside {root}: {foreign[:5]}")
-    world = root / _RELEASE_WORLD
     binding = _lock_bytes(world / "uv.lock", kind=SourceRefusal.LOCK_UNREADABLE)
-    own = environment.parent / "uv.lock"
-    if _lock_bytes(own, kind=SourceRefusal.LOCK_MISMATCH) != binding:
-        raise SourceOriginError(SourceRefusal.LOCK_MISMATCH,
-                                f"{own} differs from {world / 'uv.lock'}: the release lock binds")
     try:
         pin = (world / ".python-version").read_text(encoding="utf-8").strip()
     except OSError as error:
@@ -772,7 +775,7 @@ def require_release_source(
     if not pin or running.split(".")[:len(pin.split("."))] != pin.split("."):
         raise SourceOriginError(SourceRefusal.UNSAFE_INTERPRETER,
                                 f"Python {running} does not match the release pin {pin!r}")
-    expected = lock_projection(binding.decode("utf-8"), groups=_default_groups(world / "pyproject.toml"))
+    expected = lock_projection(binding.decode("utf-8"), groups=())
     installed = installed_distributions(environment)
     drift = [f"{name}: locked {expected.get(name, '-')}, installed {installed.get(name, '-')}"
              for name in sorted(set(expected) | set(installed)) if expected.get(name) != installed.get(name)]

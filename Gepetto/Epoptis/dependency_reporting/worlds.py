@@ -57,7 +57,7 @@ import json
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
@@ -517,7 +517,9 @@ def classify_origin(origin_root: Path, world_root: Path) -> EnvironmentOrigin:
 
     * ``release.json`` that is manifest v1, no ``.git`` at or above, its
       ``lock_digest`` equal to the observed ``uv.lock``, and the world is the
-      root world → materialized release, projected ``--no-dev``.
+      root world → materialized release, projected ``--no-dev``. The same for
+      the nested Assessment world when the release inventory, matching
+      ``tree_digest``, lists its markers and they exist (``_nested_release_world``).
     * a ``.git`` entry and no ``release.json`` → development checkout, default
       groups (the shape every lane is synced with).
     * both markers, a manifest that is not v1, a ``lock_digest`` naming another
@@ -582,15 +584,64 @@ def classify_origin(origin_root: Path, world_root: Path) -> EnvironmentOrigin:
             f"the uv.lock under {root} ({observed_lock or 'absent'})"
         )
     if world != root:
-        return unknown(
-            f"{RELEASE_MANIFEST_NAME} evidences only the root world's environment ({RELEASE_SYNC_CONTRACT}); "
-            f"no release evidence states how an environment under {world} was made"
-        )
+        return _nested_release_world(root, world, data, evidence, unknown)
     return EnvironmentOrigin(
         ORIGIN_RELEASE,
         RELEASE_PROJECTION_FLAGS,
         f"release {data['tag']} (manifest v1, materializer {data['materializer_version'][:12]}): "
         f"synced by {RELEASE_SYNC_CONTRACT}",
+        evidence,
+    )
+
+
+# The one nested world a v1 release syncs (materialize.ps1 step 5b, same flags as
+# step 4), and the inventory entries that evidence it. They are read from the
+# inventory and checked for presence only: verifying the tree is the release
+# tools' job, and this reading grants nothing.
+_RELEASE_INVENTORY_NAME = "release.files.sha256"
+_ASSESSMENT_WORLD = ("Gepetto", "E3", "assessment")
+_ASSESSMENT_MARKERS = ("uv.lock", ".python-version", ".venv/pyvenv.cfg", ".venv/Scripts/python.exe")
+
+
+def _nested_release_world(root: Path, world: Path, data: dict[str, Any], evidence: dict[str, Any],
+                          unknown: Callable[[str], EnvironmentOrigin]) -> EnvironmentOrigin:
+    """A nested world under a valid release root: the Assessment world, when the
+    release's own inventory (bound by ``tree_digest``) lists its markers and they exist."""
+    if world != root.joinpath(*_ASSESSMENT_WORLD):
+        return unknown(
+            f"{RELEASE_MANIFEST_NAME} evidences only the root world's environment ({RELEASE_SYNC_CONTRACT}); "
+            f"no release evidence states how an environment under {world} was made"
+        )
+    inventory = root / _RELEASE_INVENTORY_NAME
+    try:
+        raw = inventory.read_bytes()
+        lines = raw.decode("utf-8").splitlines()
+    except (OSError, UnicodeDecodeError) as exc:
+        return unknown(f"the release inventory {inventory} is missing or unreadable ({type(exc).__name__}); "
+                       "nothing evidences the Assessment world")
+    observed = "sha256:" + hashlib.sha256(raw).hexdigest()
+    evidence["observed_tree_digest"] = observed
+    if observed != data["tree_digest"]:
+        return unknown(f"contradictory: the release inventory digest {observed} differs from "
+                       f"{RELEASE_MANIFEST_NAME} tree_digest {data['tree_digest']}")
+    listed = {line.split("  ", 1)[1] for line in lines if "  " in line}
+    markers = ["/".join((*_ASSESSMENT_WORLD, marker)) for marker in _ASSESSMENT_MARKERS]
+    unlisted = [marker for marker in markers if marker not in listed]
+    absent = [marker for marker in markers if not (root / marker).is_file()]
+    if unlisted and set(unlisted) <= set(absent):
+        return unknown(f"the Assessment venv is missing from this release: {unlisted} neither in "
+                       f"{_RELEASE_INVENTORY_NAME} nor present (a release materialized without the Assessment world)")
+    if unlisted:
+        return unknown(f"Assessment markers not listed in {_RELEASE_INVENTORY_NAME}: {unlisted}")
+    if absent:
+        return unknown(f"Assessment markers listed in {_RELEASE_INVENTORY_NAME} but missing on disk: {absent}")
+    evidence.update({"tree_digest": data["tree_digest"], "inventory_entries": len(listed),
+                     "assessment_markers": markers})
+    return EnvironmentOrigin(
+        ORIGIN_RELEASE,
+        RELEASE_PROJECTION_FLAGS,
+        f"release {data['tag']} (manifest v1, materializer {data['materializer_version'][:12]}): Assessment world "
+        f"synced --no-dev beside the root (materialize.ps1 step 5b), listed in its tree_digest-bound inventory",
         evidence,
     )
 

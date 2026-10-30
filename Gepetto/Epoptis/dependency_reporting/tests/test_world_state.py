@@ -595,6 +595,79 @@ class TestOriginClassification:
         assert left.kind == w.ORIGIN_RELEASE
 
 
+# A release as the materializer leaves it, restated here: manifest v1 whose
+# tree_digest is the sha256 of release.files.sha256 (sorted `<sha256>  <path>`
+# lines), the Assessment world's markers listed there and present on disk.
+_ASSESSMENT = "Gepetto/E3/assessment"
+_ASSESSMENT_MARKERS = ("uv.lock", ".python-version", ".venv/pyvenv.cfg", ".venv/Scripts/python.exe")
+_NESTED_REASONS = {
+    "legacy": "Assessment venv is missing from this release",
+    "unlisted": "not listed in release.files.sha256",
+    "absent": "but missing on disk",
+    "digest": "release inventory digest",
+    "no-inventory": "missing or unreadable",
+    "other-world": "only the root world",
+}
+
+
+def _release_with_assessment(base: Path, *, venv: bool = True, listed: bool = True, on_disk: bool = True,
+                             tree_digest: str | None = None) -> Path:
+    root = _world(base)
+    markers = [f"{_ASSESSMENT}/{marker}" for marker in _ASSESSMENT_MARKERS if venv or not marker.startswith(".venv/")]
+    if on_disk:
+        for marker in markers:
+            (root / marker).parent.mkdir(parents=True, exist_ok=True)
+            (root / marker).write_bytes(b"marker\n")
+    entries = {"uv.lock": _LOCK_TEXT.encode("utf-8")} | ({marker: b"marker\n" for marker in markers} if listed else {})
+    inventory = "".join(f"{hashlib.sha256(data).hexdigest()}  {path}\n" for path, data in sorted(entries.items()))
+    (root / "release.files.sha256").write_bytes(inventory.encode("utf-8"))
+    digest = "sha256:" + hashlib.sha256(inventory.encode("utf-8")).hexdigest()
+    (root / "release.json").write_text(json.dumps(_release_manifest(tree_digest=tree_digest or digest)),
+                                       encoding="utf-8")
+    return root
+
+
+class TestNestedReleaseWorld:
+    """The Assessment world under a release is release origin on its inventory alone."""
+
+    def test_the_assessment_world_of_a_release_is_release_origin_without_dev(self, tmp_path):
+        root = _release_with_assessment(tmp_path / "release")
+        origin = w.classify_origin(root, root / _ASSESSMENT)
+        assert origin.kind == w.ORIGIN_RELEASE
+        assert origin.projection_flags == ("--no-dev",)
+        assert origin.excluded_groups == ("dev",)
+        assert "Assessment world" in origin.reason
+        manifest = json.loads((root / "release.json").read_text(encoding="utf-8"))
+        assert origin.evidence["tree_digest"] == origin.evidence["observed_tree_digest"] == manifest["tree_digest"]
+        assert origin.evidence["inventory_entries"] == 1 + len(_ASSESSMENT_MARKERS)
+        assert origin.evidence["assessment_markers"] == [f"{_ASSESSMENT}/{m}" for m in _ASSESSMENT_MARKERS]
+
+    def test_the_root_world_of_the_same_release_is_unchanged(self, tmp_path):
+        root = _release_with_assessment(tmp_path / "release")
+        plain = _world(tmp_path / "plain", release=_release_manifest())
+        nested, flat = w.classify_origin(root, root), w.classify_origin(plain, plain)
+        assert (nested.kind, nested.projection_flags, nested.reason) == (flat.kind, flat.projection_flags, flat.reason)
+        assert set(nested.evidence) == set(flat.evidence)
+
+    @pytest.mark.parametrize(("case", "layout", "world"), [
+        ("legacy", {"venv": False}, _ASSESSMENT),
+        ("unlisted", {"listed": False}, _ASSESSMENT),
+        ("absent", {"on_disk": False}, _ASSESSMENT),
+        ("digest", {"tree_digest": "sha256:" + "9" * 64}, _ASSESSMENT),
+        ("no-inventory", {}, _ASSESSMENT),
+        ("other-world", {}, "Gepetto/EC/device_agents"),
+    ])
+    def test_every_unproven_nested_world_is_unknown_for_its_own_reason(self, tmp_path, case, layout, world):
+        root = _release_with_assessment(tmp_path / "release", **layout)
+        if case == "no-inventory":
+            (root / "release.files.sha256").unlink()
+        origin = w.classify_origin(root, root / world)
+        assert origin.kind == w.ORIGIN_UNKNOWN
+        assert origin.projection_flags == ()
+        hits = [name for name, phrase in _NESTED_REASONS.items() if phrase in origin.reason]
+        assert hits == [case], origin.reason
+
+
 class TestObservationFollowsOrigin:
     """The full observer on scratch layouts, uv answered offline."""
 

@@ -5,9 +5,10 @@
 .DESCRIPTION
     Turns one tag of the repository this script lives in into
     <ProdRoot>\releases\<tag>\ carrying the code of that tag, its root-world
-    environment, a file inventory and a strict manifest v1 (`release.json`,
-    read by Gepetto/persistence/state_root.py). Steps 1-9, manifest fields,
-    digests, seal and unseal: README.md ("materialize", "Seal and unseal").
+    and Assessment-world environments, a file inventory and a strict
+    manifest v1 (`release.json`, read by Gepetto/persistence/state_root.py).
+    Steps 1-9, manifest fields, digests, seal and unseal: README.md
+    ("materialize", "Seal and unseal").
 
     Every check that can refuse without touching the disk runs before step 1
     creates anything, and those refusals exit 2. Once releases\<id> exists, a
@@ -77,6 +78,9 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'release-common.ps1')
 
 $CADDY_LOCK_KEYS = 'exe_sha256,url,version,zip_sha256'
+# The Assessment world's own uv project; every release carries its venv.
+$ASSESSMENT_PROJECT = 'Gepetto\E3\assessment'
+$ASSESSMENT_FILES = @('pyproject.toml', 'uv.lock', '.python-version')
 # The seal's Deny mask. No SYNCHRONIZE and no READ_CONTROL: denying either
 # makes the tree unreadable. DeleteSubdirectoriesAndFiles is what stops a
 # delete granted through the parent's FILE_DELETE_CHILD.
@@ -92,6 +96,30 @@ $script:OperatorSid = $null
 
 function Invoke-Git([string[]]$Arguments) {
     return Invoke-Native "git $($Arguments[0])" $script:Git (@('-C', $script:RepoRoot) + $Arguments)
+}
+
+# --------------------------------------------------------------------------- #
+# Steps 4 and 5b: a world's environment
+# --------------------------------------------------------------------------- #
+
+function Invoke-WorldSync([string]$What, [string]$ProjectDir) {
+    <# `uv sync` of the release's own project, never an inherited environment.
+       Removed, not set to $null: PowerShell hands
+       [Environment]::SetEnvironmentVariable an empty string for $null, and uv
+       reads an empty UV_PROJECT as a flag that lacks its value. #>
+    $saved = @{}
+    foreach ($name in @('VIRTUAL_ENV', 'UV_PROJECT_ENVIRONMENT', 'UV_PROJECT', 'PYTHONPATH', 'PYTHONHOME')) {
+        $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+        Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+    }
+    try {
+        Invoke-Native $What $script:Uv @('sync', '--frozen', '--no-dev',
+            '--python-preference', 'only-managed', '--project', $ProjectDir) $ProjectDir | Out-Null
+    } finally {
+        foreach ($name in $saved.Keys) {
+            if ($null -ne $saved[$name]) { Set-Item -LiteralPath "Env:$name" -Value $saved[$name] }
+        }
+    }
 }
 
 # --------------------------------------------------------------------------- #
@@ -320,6 +348,13 @@ try {
         Stop-Refused "no tag '$Tag' in $($script:RepoRoot)"
     }
     if ($commit -cnotmatch $HEX40) { Stop-Refused "tag '$Tag' does not resolve to a commit: $commit" }
+    # Read from the tag, not from the extracted tree: a missing project file can
+    # still refuse before step 1 creates anything.
+    $assessmentPaths = @($ASSESSMENT_FILES | ForEach-Object { "$($ASSESSMENT_PROJECT.Replace('\', '/'))/$_" })
+    $present = @(Invoke-Git (@('ls-tree', '--name-only', $tagRef, '--') + $assessmentPaths))
+    foreach ($path in $assessmentPaths) {
+        if ($present -cnotcontains $path) { Stop-Refused "tag '$Tag' carries no ${path}; every release carries the Assessment venv" }
+    }
     $uvVersion = Get-UvVersion
 
     # -- step 1: refuse an existing release ------------------------------------
@@ -358,23 +393,7 @@ try {
 
     # -- step 4: environment -------------------------------------------------
     $script:CurrentStep = '4 (uv sync)'
-    # The release's own project, never an inherited environment. Removed, not
-    # set to $null: PowerShell hands [Environment]::SetEnvironmentVariable an
-    # empty string for $null, and uv reads an empty UV_PROJECT as a flag that
-    # lacks its value.
-    $saved = @{}
-    foreach ($name in @('VIRTUAL_ENV', 'UV_PROJECT_ENVIRONMENT', 'UV_PROJECT', 'PYTHONPATH', 'PYTHONHOME')) {
-        $saved[$name] = [Environment]::GetEnvironmentVariable($name)
-        Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
-    }
-    try {
-        Invoke-Native 'uv sync' $script:Uv @('sync', '--frozen', '--no-dev',
-            '--python-preference', 'only-managed', '--project', $releaseDir) $releaseDir | Out-Null
-    } finally {
-        foreach ($name in $saved.Keys) {
-            if ($null -ne $saved[$name]) { Set-Item -LiteralPath "Env:$name" -Value $saved[$name] }
-        }
-    }
+    Invoke-WorldSync 'uv sync' $releaseDir
     $python = Join-Path $releaseDir '.venv\Scripts\python.exe'
     if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw "uv sync produced no $python" }
     $pythonVersion = "$(Invoke-Native 'python version' $python @('-I', '-c', 'import platform; print(platform.python_version())') | Select-Object -First 1)".Trim()
@@ -385,6 +404,22 @@ try {
     Invoke-Native 'compileall' $python @('-I', '-m', 'compileall', '-q', 'Gepetto') $releaseDir | Out-Null
     Write-Host '[5] compiled Gepetto'
 
+    # -- step 5b: Assessment environment ---------------------------------------
+    # After step 5, never before: compileall walks Gepetto\ and would compile
+    # the nested venv's site-packages with the root interpreter. --no-dev as in
+    # step 4: a release carries no test tooling in either world.
+    $script:CurrentStep = '5b (assessment uv sync)'
+    $assessmentDir = Join-Path $releaseDir $ASSESSMENT_PROJECT
+    foreach ($required in $ASSESSMENT_FILES) {
+        if (-not (Test-Path -LiteralPath (Join-Path $assessmentDir $required) -PathType Leaf)) {
+            throw "the archive carries no $ASSESSMENT_PROJECT\$required"
+        }
+    }
+    Invoke-WorldSync 'uv sync (assessment)' $assessmentDir
+    $assessmentPython = Join-Path $assessmentDir '.venv\Scripts\python.exe'
+    if (-not (Test-Path -LiteralPath $assessmentPython -PathType Leaf)) { throw "uv sync produced no $assessmentPython" }
+    Write-Host "[5b] assessment environment: $ASSESSMENT_PROJECT\.venv"
+
     # -- step 6: Caddy ---------------------------------------------------------
     $script:CurrentStep = '6 (caddy)'
     Install-ReleaseCaddy $releaseDir $caddyLock $prodFull $workDir
@@ -393,6 +428,8 @@ try {
     $script:CurrentStep = '6b (interpreter check)'
     $baseInterpreter = Assert-ReleaseInterpreter $releaseDir $pythonVersion
     Write-Host "[6b] interpreter $baseInterpreter reports Python $pythonVersion (uv-managed, matches .python-version)"
+    $assessmentBase = Assert-ReleaseInterpreter $releaseDir $pythonVersion "$ASSESSMENT_PROJECT\.venv" "$ASSESSMENT_PROJECT\.python-version"
+    Write-Host "[6b] assessment interpreter $assessmentBase reports Python $pythonVersion (uv-managed, matches $ASSESSMENT_PROJECT\.python-version)"
 
     # -- step 7: inventory, digests, manifest, self-check ----------------------
     $script:CurrentStep = '7 (inventory and manifest)'

@@ -84,7 +84,7 @@ EXE_SHA = hashlib.sha256(FIXTURE_EXE).hexdigest()
 
 _PYPROJECT = """\
 [project]
-name = "release-fixture"
+name = "%s"
 version = "0.0.0"
 requires-python = ">=3.14,<3.15"
 dependencies = [%s]
@@ -93,16 +93,23 @@ dependencies = [%s]
 package = false
 """
 
+ASSESSMENT = "Gepetto/E3/assessment"
+# Wheel-only, dependency-free, and locked at one version in both worlds, so the
+# fixture's Assessment venv installs offline from the wheels either sync cached.
+ASSESSMENT_DEPENDENCIES = ("pyyaml",)
 
-def _pinned_lock(names: tuple[str, ...]) -> tuple[str, str]:
-    """The pyproject dependency list pinning `names` to this repository's own
-    uv.lock, and the uv.lock for it: the entries of their closure, copied.
+
+def _pinned_lock(names: tuple[str, ...], *, source: Path = REPO_ROOT / "uv.lock",
+                 project: str = "release-fixture") -> tuple[str, str]:
+    """The pyproject dependency list pinning `names` to the `source` lock of
+    this repository, and the uv.lock for the virtual `project`: the entries of
+    their closure, copied.
 
     `uv lock --offline` cannot write it (uv has no cached index pages here),
     but `uv sync --frozen` installs pinned wheels from uv's cache without the
     network -- the wheels this worktree's own sync put there. An optional
     extra would name a package outside the closure, so extras are dropped."""
-    text = (REPO_ROOT / "uv.lock").read_text(encoding="utf-8")
+    text = source.read_text(encoding="utf-8")
     blocks = {tomllib.loads(block)["name"]: block.split("\n[package.optional-dependencies]\n")[0].rstrip("\n")
               for block in text.split("\n[[package]]\n")[1:]}
     closure, pending = set(), list(names)
@@ -112,8 +119,8 @@ def _pinned_lock(names: tuple[str, ...]) -> tuple[str, str]:
             closure.add(name)
             pending += [dep["name"] for dep in tomllib.loads(blocks[name]).get("dependencies", [])]
     pins = {name: tomllib.loads(blocks[name])["version"] for name in sorted(names)}
-    blocks = {name: blocks[name] for name in closure} | {"release-fixture": (
-        'name = "release-fixture"\nversion = "0.0.0"\nsource = { virtual = "." }\ndependencies = [\n'
+    blocks = {name: blocks[name] for name in closure} | {project: (
+        f'name = "{project}"\nversion = "0.0.0"\nsource = {{ virtual = "." }}\ndependencies = [\n'
         + "".join(f'    {{ name = "{name}" }},\n' for name in pins)
         + "]\n\n[package.metadata]\nrequires-dist = [\n"
         + "".join(f'    {{ name = "{name}", specifier = "=={version}" }},\n' for name, version in pins.items())
@@ -211,7 +218,7 @@ def entry_files() -> dict[str, str | bytes]:
 def build_repo(
     base: Path, *, caddy_lock: bool = True, lock: dict | None = None,
     python_pin: bytes | None = None, extra: dict[str, str | bytes] | None = None,
-    dependencies: tuple[str, ...] = (),
+    dependencies: tuple[str, ...] = (), assessment_pin: bytes | None = None,
 ) -> Path:
     """A minimal repository the materializer can turn into a release.
 
@@ -220,7 +227,9 @@ def build_repo(
     template `gepetto.cmd`). `lock` overrides fields of the fixture caddy.lock;
     `python_pin` replaces the `.python-version` copied from this repository;
     `extra` adds files by repository-relative path; `dependencies` are real
-    packages its releases install, pinned as this repository locks them.
+    packages its releases install, pinned as this repository locks them. The
+    Assessment project pins `ASSESSMENT_DEPENDENCIES` as the Assessment lock
+    does; `assessment_pin` replaces the `.python-version` copied beside it.
     """
     repo = base / "repo"
     repo.mkdir(parents=True)
@@ -228,7 +237,14 @@ def build_repo(
     write(repo / ".gitattributes", (REPO_ROOT / ".gitattributes").read_bytes())
     write(repo / ".python-version", python_pin or (REPO_ROOT / ".python-version").read_bytes())
     pins, uv_lock = _pinned_lock(dependencies) if dependencies else ("", None)
-    write(repo / "pyproject.toml", _PYPROJECT % pins)
+    write(repo / "pyproject.toml", _PYPROJECT % ("release-fixture", pins))
+    assessment = repo / ASSESSMENT
+    assessment_pins, assessment_lock = _pinned_lock(
+        ASSESSMENT_DEPENDENCIES, source=REPO_ROOT / ASSESSMENT / "uv.lock", project="release-fixture-assessment")
+    write(assessment / "pyproject.toml", _PYPROJECT % ("release-fixture-assessment", assessment_pins))
+    write(assessment / "uv.lock", assessment_lock)
+    write(assessment / ".python-version",
+          assessment_pin or (REPO_ROOT / ASSESSMENT / ".python-version").read_bytes())
     write(repo / "Gepetto" / "__init__.py", "")
     write(repo / "Gepetto" / "core.py", "VALUE = 1\n")
     write(repo / "Gepetto" / "bin" / "run.cmd", "@echo off\nexit /b 0\n")
@@ -248,10 +264,11 @@ def build_repo(
     if uv_lock is not None:
         write(repo / "uv.lock", uv_lock)
     # --check: a copied lock must be exactly the one uv resolves for the pins.
-    subprocess.run(
-        [UV, "lock", "--offline", *(["--check"] if uv_lock else []), "--project", str(repo)], cwd=repo,
-        env=child_env(base), capture_output=True, text=True, check=True, creationflags=NO_WINDOW,
-    )
+    for project, copied in ((repo, uv_lock is not None), (assessment, True)):
+        subprocess.run(
+            [UV, "lock", "--offline", *(["--check"] if copied else []), "--project", str(project)], cwd=project,
+            env=child_env(base), capture_output=True, text=True, check=True, creationflags=NO_WINDOW,
+        )
     commit(repo, "fixture", tag=TAG)
     return repo
 
@@ -344,6 +361,21 @@ def expected_venv_listing(release: Path) -> str:
             if file.is_file() and "__pycache__" not in rel.split("/"):
                 paths.append(rel)
     return _listing(venv, paths)
+
+
+def expected_assessment_venv_paths(release: Path) -> list[str]:
+    """The Assessment venv's files as the tree listing must carry them: only the
+    root `.venv/` has its own digest, so a nested venv is tree content."""
+    venv = release / ASSESSMENT / ".venv"
+    return sorted(
+        rel for file in venv.rglob("*")
+        if file.is_file() and "__pycache__" not in (rel := file.relative_to(release).as_posix()).split("/")
+    )
+
+
+def venv_home(venv: Path) -> Path:
+    lines = (venv / "pyvenv.cfg").read_text(encoding="utf-8").splitlines()
+    return Path(next(line.split("=", 1)[1].strip() for line in lines if line.split("=", 1)[0].strip() == "home"))
 
 
 def digest_text(text: str) -> str:
