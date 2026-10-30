@@ -7,8 +7,8 @@
     <ProdRoot>\releases\<tag>\ carrying the code of that tag, its root-world
     and Assessment-world environments, a file inventory and a strict
     manifest v1 (`release.json`, read by Gepetto/persistence/state_root.py).
-    Steps 1-9, manifest fields,
-    digests, seal and unseal: README.md ("materialize", "Seal and unseal").
+    Steps 1-9, manifest fields, digests, seal and unseal: README.md
+    ("materialize", "Seal and unseal").
 
     Every check that can refuse without touching the disk runs before step 1
     creates anything, and those refusals exit 2. Once releases\<id> exists, a
@@ -96,6 +96,30 @@ $script:OperatorSid = $null
 
 function Invoke-Git([string[]]$Arguments) {
     return Invoke-Native "git $($Arguments[0])" $script:Git (@('-C', $script:RepoRoot) + $Arguments)
+}
+
+# --------------------------------------------------------------------------- #
+# Steps 4 and 5b: a world's environment
+# --------------------------------------------------------------------------- #
+
+function Invoke-WorldSync([string]$What, [string]$ProjectDir) {
+    <# `uv sync` of the release's own project, never an inherited environment.
+       Removed, not set to $null: PowerShell hands
+       [Environment]::SetEnvironmentVariable an empty string for $null, and uv
+       reads an empty UV_PROJECT as a flag that lacks its value. #>
+    $saved = @{}
+    foreach ($name in @('VIRTUAL_ENV', 'UV_PROJECT_ENVIRONMENT', 'UV_PROJECT', 'PYTHONPATH', 'PYTHONHOME')) {
+        $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+        Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+    }
+    try {
+        Invoke-Native $What $script:Uv @('sync', '--frozen', '--no-dev',
+            '--python-preference', 'only-managed', '--project', $ProjectDir) $ProjectDir | Out-Null
+    } finally {
+        foreach ($name in $saved.Keys) {
+            if ($null -ne $saved[$name]) { Set-Item -LiteralPath "Env:$name" -Value $saved[$name] }
+        }
+    }
 }
 
 # --------------------------------------------------------------------------- #
@@ -369,23 +393,7 @@ try {
 
     # -- step 4: environment -------------------------------------------------
     $script:CurrentStep = '4 (uv sync)'
-    # The release's own project, never an inherited environment. Removed, not
-    # set to $null: PowerShell hands [Environment]::SetEnvironmentVariable an
-    # empty string for $null, and uv reads an empty UV_PROJECT as a flag that
-    # lacks its value.
-    $saved = @{}
-    foreach ($name in @('VIRTUAL_ENV', 'UV_PROJECT_ENVIRONMENT', 'UV_PROJECT', 'PYTHONPATH', 'PYTHONHOME')) {
-        $saved[$name] = [Environment]::GetEnvironmentVariable($name)
-        Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
-    }
-    try {
-        Invoke-Native 'uv sync' $script:Uv @('sync', '--frozen', '--no-dev',
-            '--python-preference', 'only-managed', '--project', $releaseDir) $releaseDir | Out-Null
-    } finally {
-        foreach ($name in $saved.Keys) {
-            if ($null -ne $saved[$name]) { Set-Item -LiteralPath "Env:$name" -Value $saved[$name] }
-        }
-    }
+    Invoke-WorldSync 'uv sync' $releaseDir
     $python = Join-Path $releaseDir '.venv\Scripts\python.exe'
     if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw "uv sync produced no $python" }
     $pythonVersion = "$(Invoke-Native 'python version' $python @('-I', '-c', 'import platform; print(platform.python_version())') | Select-Object -First 1)".Trim()
@@ -407,19 +415,7 @@ try {
             throw "the archive carries no $ASSESSMENT_PROJECT\$required"
         }
     }
-    $saved = @{}
-    foreach ($name in @('VIRTUAL_ENV', 'UV_PROJECT_ENVIRONMENT', 'UV_PROJECT', 'PYTHONPATH', 'PYTHONHOME')) {
-        $saved[$name] = [Environment]::GetEnvironmentVariable($name)
-        Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
-    }
-    try {
-        Invoke-Native 'uv sync (assessment)' $script:Uv @('sync', '--frozen', '--no-dev',
-            '--python-preference', 'only-managed', '--project', $assessmentDir) $assessmentDir | Out-Null
-    } finally {
-        foreach ($name in $saved.Keys) {
-            if ($null -ne $saved[$name]) { Set-Item -LiteralPath "Env:$name" -Value $saved[$name] }
-        }
-    }
+    Invoke-WorldSync 'uv sync (assessment)' $assessmentDir
     $assessmentPython = Join-Path $assessmentDir '.venv\Scripts\python.exe'
     if (-not (Test-Path -LiteralPath $assessmentPython -PathType Leaf)) { throw "uv sync produced no $assessmentPython" }
     Write-Host "[5b] assessment environment: $ASSESSMENT_PROJECT\.venv"

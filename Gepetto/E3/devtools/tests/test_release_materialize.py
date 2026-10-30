@@ -54,6 +54,7 @@ from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse
     operator_sid,
     unseal,
     unseal_scratch_releases,
+    venv_home,
 )
 from Gepetto.E3.devtools.tests.release_fixtures import NO_WINDOW as _NO_WINDOW
 from Gepetto.E3.devtools.tests.release_fixtures import UV as _UV
@@ -87,11 +88,6 @@ class Materialized:
     @property
     def manifest(self) -> dict:
         return json.loads((self.release / "release.json").read_text(encoding="utf-8"))
-
-
-def _venv_home(venv: Path) -> Path:
-    lines = (venv / "pyvenv.cfg").read_text(encoding="utf-8").splitlines()
-    return Path(next(line.split("=", 1)[1].strip() for line in lines if line.split("=", 1)[0].strip() == "home"))
 
 
 @pytest.fixture(scope="module")
@@ -241,7 +237,7 @@ class TestHappyPath:
         assert ran.returncode == 0 and Path(ran.stdout.strip()) == venv, ran.stderr
         managed = Path(subprocess.run([_UV, "python", "dir"], capture_output=True, text=True,
                                       check=True).stdout.strip())
-        homes = [_venv_home(path) for path in (venv, released.release / ".venv")]
+        homes = [venv_home(path) for path in (venv, released.release / ".venv")]
         assert homes[0] == homes[1] and homes[0].is_relative_to(managed)
         version = released.manifest["python"]
         assert "[5b] assessment environment: Gepetto\\E3\\assessment\\.venv" in released.result.stdout

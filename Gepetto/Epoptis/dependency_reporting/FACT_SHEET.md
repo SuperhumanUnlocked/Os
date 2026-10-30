@@ -126,7 +126,7 @@ The environment check's expected set follows how the environment was MADE, as ev
 - another nested world: "evidences only the root world's environment". `uv-world-device-agents` is never provisioned by the materializer.
 - inventory absent or not UTF-8: "release inventory … is missing or unreadable".
 - inventory sha256 ≠ `tree_digest`: "contradictory: the release inventory digest … differs from release.json tree_digest".
-- markers neither listed nor present, the shape of a release materialized before step 5b (v1.1.0 and earlier): "the Assessment venv is missing from this release".
+- markers neither listed nor present, the shape of a release without the Assessment world (v1.1.0 and earlier): "the Assessment venv is missing from this release".
 - markers present but not listed: "Assessment markers not listed in release.files.sha256".
 - markers listed but absent: "Assessment markers listed in release.files.sha256 but missing on disk".
 

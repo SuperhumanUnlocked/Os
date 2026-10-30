@@ -754,17 +754,17 @@ def require_release_source(
                                 "bytecode writes are on: set PYTHONDONTWRITEBYTECODE=1")
     # By location, not by content: a venv elsewhere with the same lock and the
     # same installed set is still not the release's, and nothing pins it.
-    own_venv = (root / _RELEASE_WORLD / ".venv").resolve()
-    if environment.resolve() != own_venv:
+    world = root / _RELEASE_WORLD
+    own_venv, running_venv = (world / ".venv").resolve(), environment.resolve()
+    if running_venv != own_venv:
         raise SourceOriginError(SourceRefusal.UNSAFE_INTERPRETER,
-                                f"the interpreter runs {environment.resolve()}, not the release's own venv {own_venv}")
+                                f"the interpreter runs {running_venv}, not the release's own venv {own_venv}")
     if not (environment / "pyvenv.cfg").is_file():
         raise SourceOriginError(SourceRefusal.UNSAFE_INTERPRETER, f"{environment} is not a virtual environment")
     foreign = foreign_modules(root, modules)
     if foreign:
         raise SourceOriginError(SourceRefusal.FOREIGN_MODULE,
                                 f"{len(foreign)} loaded module(s) outside {root}: {foreign[:5]}")
-    world = root / _RELEASE_WORLD
     binding = _lock_bytes(world / "uv.lock", kind=SourceRefusal.LOCK_UNREADABLE)
     try:
         pin = (world / ".python-version").read_text(encoding="utf-8").strip()

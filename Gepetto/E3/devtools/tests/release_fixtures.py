@@ -373,5 +373,10 @@ def expected_assessment_venv_paths(release: Path) -> list[str]:
     )
 
 
+def venv_home(venv: Path) -> Path:
+    lines = (venv / "pyvenv.cfg").read_text(encoding="utf-8").splitlines()
+    return Path(next(line.split("=", 1)[1].strip() for line in lines if line.split("=", 1)[0].strip() == "home"))
+
+
 def digest_text(text: str) -> str:
     return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()

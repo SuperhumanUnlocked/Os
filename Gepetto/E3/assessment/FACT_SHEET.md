@@ -1556,7 +1556,7 @@ Set-Location $env:TEMP     # a neutral cwd: it precedes PYTHONPATH on the import
 D:\Gepetto_Prod\current\Gepetto\E3\assessment\.venv\Scripts\python.exe -m Gepetto.E3.assessment.assessment_db_cli <command> ...
 ```
 
-`Gepetto` is not installed in that venv (§12), so `PYTHONPATH` is the only source of package code. No bytecode may be written (`PYTHONDONTWRITEBYTECODE=1` or `-B`). Any other interpreter is refused with `UNSAFE_INTERPRETER`, the primary worktree's venv included, even one holding the same packages. A lane's lock moving ahead never affects a release, whose venv carries its own lock. Releases materialized before step 5b existed (v1.1.0 and earlier) carry no Assessment venv and keep their own sealed check.
+`Gepetto` is not installed in that venv (§12), so `PYTHONPATH` is the only source of package code. No bytecode may be written (`PYTHONDONTWRITEBYTECODE=1` or `-B`). Any other interpreter is refused with `UNSAFE_INTERPRETER`, the primary worktree's venv included, even one holding the same packages. A lane's lock moving ahead never affects a release, whose venv carries its own lock. Releases without an Assessment venv (v1.1.0 and earlier) run their own sealed check.
 
 **The check.** `provenance_snapshot.require_release_source` (called as `assessment_db.require_release_source(source_targets(args))`) runs first in `assessment_db_cli.main`, right after argument parsing, before the migration on first use and before any other read or write, so it precedes the first productive write.
 
@@ -1575,7 +1575,7 @@ A proven run prints `productive: release <tag> (<commit>) at <root>` on stderr. 
 | `UNSAFE_INTERPRETER` | bytecode writes are on, the interpreter's environment is not the release's own Assessment venv (the message names both prefixes), that venv is not a venv, or its Python does not match the release's `.python-version` |
 | `FOREIGN_MODULE` | a loaded module of the package, or a package path entry, lies outside the release (submodules imported later resolve through those entries) |
 | `LOCK_UNREADABLE` | the release's assessment `uv.lock` or `.python-version` is unreadable, or the lock cannot be read exactly (see Limits) |
-| `LOCK_MISMATCH` | no longer raised: the venv's own lock is the release's lock once the prefix is the release's (the type stays in the set) |
+| `LOCK_MISMATCH` | never raised: once the prefix is the release's own venv, its lock is the release's lock (the type stays in the set) |
 | `INSTALLED_DRIFT` | the installed `*.dist-info` set differs from the lock's runtime projection for this interpreter: a changed version (exact text), a missing or an extraneous distribution, a `dev`-group package included |
 | `UNBOUND_CHILD` | a child would not run from the release (below) |
 

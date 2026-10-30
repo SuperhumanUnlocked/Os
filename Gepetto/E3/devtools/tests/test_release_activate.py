@@ -63,6 +63,7 @@ from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse
     sha,
     unseal,
     unseal_scratch_releases,
+    venv_home,
     write,
 )
 from Gepetto.persistence import state_root as sr
@@ -616,11 +617,6 @@ _WORLD_PROBE = ("import json, platform, sys, yaml; print(json.dumps("
                 "{'prefix': sys.prefix, 'version': platform.python_version(), 'yaml': yaml.__file__}))")
 
 
-def _venv_home(venv: Path) -> Path:
-    lines = (venv / "pyvenv.cfg").read_text(encoding="utf-8").splitlines()
-    return Path(next(line.split("=", 1)[1].strip() for line in lines if line.split("=", 1)[0].strip() == "home"))
-
-
 def _assert_runs_its_assessment_world(prod: Prod, store: Path, rid: str) -> None:
     """The Assessment venv reached through `current` is the active release's
     own: its prefix, interpreter, locked package and lock bytes, not only the
@@ -640,7 +636,7 @@ def _assert_runs_its_assessment_world(prod: Prod, store: Path, rid: str) -> None
     # home is what lets that check stand for the Assessment venv too.
     managed = Path(subprocess.run([UV, "python", "dir"], capture_output=True, text=True, check=True,
                                   creationflags=NO_WINDOW).stdout.strip())
-    homes = [_venv_home(release / ASSESSMENT / ".venv"), _venv_home(release / ".venv")]
+    homes = [venv_home(release / ASSESSMENT / ".venv"), venv_home(release / ".venv")]
     assert homes[0] == homes[1] and homes[0].is_relative_to(managed)
     tag = json.loads((release / "release.json").read_text(encoding="utf-8"))["tag"]
     tagged = subprocess.run([GIT, "-C", str(store.parents[1] / "repo"), "cat-file", "blob", f"{tag}:{ASSESSMENT}/uv.lock"],
