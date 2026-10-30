@@ -1690,13 +1690,13 @@ worlds*; this section is the Assessment side.
 
 | Fact | Where |
 |---|---|
-| The world is `pyproject.toml`, `uv.lock`, `.python-version` (3.14.7) and `.venv` under `Gepetto/E3/assessment/` | `<gepetto.devinfraRoot>/gepetto_devinfra/quality/worlds.py` `WORLD_ROOTS`; `<gepetto.devinfraRoot>/gepetto_devinfra/devtools/dep_surface.py` `ASSESSMENT_WORLD` |
+| The world is `pyproject.toml`, `uv.lock`, `.python-version` (3.14.10) and `.venv` under `Gepetto/E3/assessment/` | `<gepetto.devinfraRoot>/gepetto_devinfra/quality/worlds.py` `WORLD_ROOTS`; `<gepetto.devinfraRoot>/gepetto_devinfra/devtools/dep_surface.py` `ASSESSMENT_WORLD` |
 | `Gepetto` is **not installed** here (`[tool.uv] package = false`); it comes from `PYTHONPATH` = lane root (production: the release, §8f) | `pyproject.toml`; `<gepetto.devinfraRoot>/gepetto_devinfra/quality/member_coverage.py` `provider_pythonpath` |
 | Every root runtime dependency is declared here verbatim (extras, specifier, marker), and shared packages resolve to one version in both locks | `Gepetto/E3/devtools/tests/test_dep_surface.py::TestWorldLockParity` (Family `cross.world_lock_parity`) |
 | One venv, in the **primary** worktree. Its interpreter is derived from the root one: `<X>\.venv\Scripts\python.exe` → `<X>\Gepetto\E3\assessment\.venv\Scripts\python.exe`. Lane 2 has no venv and binds the primary's by passing `-CanonicalPython` (the primary's root interpreter) | `<gepetto.devinfraRoot>/gepetto_devinfra/quality/worlds.py` `world_interpreter`; `tools/lane-exec.ps1` help |
 | No service runs from this world; every service launcher binds the root `.venv` | `Gepetto/setup.ps1` step 11; `Gepetto/bin/gepetto.cmd` |
 
-**Engine versions.** `inspect-ai` 0.3.277 and `inspect-evals` 0.23.0 (floors `>=0.3.277` / `>=0.23.0`), Python 3.14.7, locked and synced with uv (`required-version >=0.12.17`). Neither package is in the root lock. Every run's snapshot binds the installed versions (`provenance_snapshot`), and the catalog specs pin the `inspect_evals` version, so an upgrade refuses to run until the portfolio is re-frozen; no re-freeze tool exists in the repository.
+**Engine versions.** `inspect-ai` 0.3.277 and `inspect-evals` 0.23.0 (floors `>=0.3.277` / `>=0.23.0`), Python 3.14.10, locked and synced with uv (`required-version >=0.12.17`). Neither package is in the root lock. Every run's snapshot binds the installed versions (`provenance_snapshot`), and the catalog specs pin the `inspect_evals` version, so an upgrade refuses to run until the portfolio is re-frozen; no re-freeze tool exists in the repository.
 
 **Oracle interpreter.** The QUALIFICATION oracle (the sandbox driver `instruments/sandbox/driver.py`, §6) runs outside this world, in WSL, at the same `inspect_ai` as this world. Where it runs is configuration, read **once per run** by `oracle_runtime.resolve_oracle_runtime` (the `qualify` CLI resolves it before the Subject file is read; `run_method_v2` resolves it when not given one) and handed across the process wall in the worker payload:
 
