@@ -18,6 +18,7 @@ cases open a bare listening socket of their own.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -35,16 +36,19 @@ from pathlib import Path
 import pytest
 
 from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse fixture
+    ASSESSMENT,
     DEFAULT_PROD_ROOT,
     EXIT_FAILED,
     EXIT_OK,
     EXIT_REFUSED,
+    GIT,
     NO_WINDOW,
     PWSH,
     REPO_ROOT,
     SKIP_UNLESS_TOOLING,
     TAG,
     TOOLS,
+    UV,
     build_repo,
     child_env,
     commit,
@@ -608,6 +612,42 @@ def _assert_guarded_start_hint(out: str, entry: Path) -> None:
     assert bare == [], bare
 
 
+_WORLD_PROBE = ("import json, platform, sys, yaml; print(json.dumps("
+                "{'prefix': sys.prefix, 'version': platform.python_version(), 'yaml': yaml.__file__}))")
+
+
+def _venv_home(venv: Path) -> Path:
+    lines = (venv / "pyvenv.cfg").read_text(encoding="utf-8").splitlines()
+    return Path(next(line.split("=", 1)[1].strip() for line in lines if line.split("=", 1)[0].strip() == "home"))
+
+
+def _assert_runs_its_assessment_world(prod: Prod, store: Path, rid: str) -> None:
+    """The Assessment venv reached through `current` is the active release's
+    own: its prefix, interpreter, locked package and lock bytes, not only the
+    pointer. `store` sits beside the scratch repository that tagged it."""
+    release = (prod.root / "releases" / rid).resolve()
+    assert (prod.root / "current").resolve() == release
+    python = prod.root / "current" / ASSESSMENT / ".venv" / "Scripts" / "python.exe"
+    ran = subprocess.run([str(python), "-I", "-B", "-c", _WORLD_PROBE],
+                         capture_output=True, text=True, creationflags=NO_WINDOW)
+    assert ran.returncode == 0, ran.stderr
+    seen = json.loads(ran.stdout)
+    prefix = Path(seen["prefix"]).resolve()
+    assert prefix == release / ASSESSMENT / ".venv"
+    assert seen["version"] == (release / ASSESSMENT / ".python-version").read_text(encoding="utf-8").strip()
+    assert Path(seen["yaml"]).resolve().is_relative_to(prefix)
+    # The cut-over re-checks only the root interpreter; one shared, tree-listed
+    # home is what lets that check stand for the Assessment venv too.
+    managed = Path(subprocess.run([UV, "python", "dir"], capture_output=True, text=True, check=True,
+                                  creationflags=NO_WINDOW).stdout.strip())
+    homes = [_venv_home(release / ASSESSMENT / ".venv"), _venv_home(release / ".venv")]
+    assert homes[0] == homes[1] and homes[0].is_relative_to(managed)
+    tag = json.loads((release / "release.json").read_text(encoding="utf-8"))["tag"]
+    tagged = subprocess.run([GIT, "-C", str(store.parents[1] / "repo"), "cat-file", "blob", f"{tag}:{ASSESSMENT}/uv.lock"],
+                            capture_output=True, check=True, creationflags=NO_WINDOW).stdout
+    assert sha(release / ASSESSMENT / "uv.lock") == hashlib.sha256(tagged).hexdigest()
+
+
 def _work_dirs_gone(result: subprocess.CompletedProcess, temp: Path) -> None:
     assert not list(temp.glob("gepetto-release-prepare-*")), "a prepare work dir was left behind"
     for line in result.stdout.splitlines():
@@ -646,6 +686,13 @@ class TestActivationCycle:
         again = prod.activate("r2")
         assert again.returncode == EXIT_OK, again.stdout + again.stderr
         assert prod.junctions() == ("r2", "r1")
+
+    def test_every_leg_runs_the_active_releases_own_assessment_venv(self, prod, store):
+        for leg, rid in (("activate", "r1"), ("activate", "r2"), ("switch-back", "r1")):
+            result = prod.activate(rid) if leg == "activate" else prod.run(SWITCH_BACK)
+            assert result.returncode == EXIT_OK, result.stdout + result.stderr
+            assert f"[verify] release {rid} intact" in result.stdout
+            _assert_runs_its_assessment_world(prod, store, rid)
 
     def test_activate_prints_the_start_command_and_starts_nothing(self, prod):
         result = prod.activate("r1")
@@ -1382,6 +1429,25 @@ class TestCutoverRefusals:
         tamper(prod.root / "releases" / "r2")
         result = prod.activate("r2")
         _refused_untouched(prod, result, ("r1", None))
+        assert f"release r2 failed verification: {named}" in result.stderr
+
+    @pytest.mark.parametrize("tamper,named", [
+        (lambda venv: (venv / "pyvenv.cfg").write_bytes(b"home = C:\\elsewhere\n"),
+         f"{ASSESSMENT}/.venv/pyvenv.cfg: sha256 does not match release.files.sha256"),
+        (lambda venv: (venv / "Lib" / "site-packages" / "yaml" / "__init__.py").unlink(),
+         f"{ASSESSMENT}/.venv/Lib/site-packages/yaml/__init__.py: listed but missing"),
+        (lambda venv: (venv / "Lib" / "site-packages" / "planted.py").write_bytes(b""),
+         f"{ASSESSMENT}/.venv/Lib/site-packages/planted.py: in the release tree but not listed"),
+    ], ids=["changed", "missing", "unlisted"])
+    @pytest.mark.parametrize("tool", ["activate", "switch-back"])
+    def test_a_tampered_assessment_venv_is_refused_naming_the_path(self, prod, tool, tamper, named):
+        """The nested venv has no digest of its own: the tree listing is what guards it."""
+        prod.link("current", "r1")
+        if tool == "switch-back":
+            prod.link("previous", "r2")
+        tamper(prod.root / "releases" / "r2" / ASSESSMENT / ".venv")
+        result = prod.activate("r2") if tool == "activate" else prod.run(SWITCH_BACK)
+        _refused_untouched(prod, result, ("r1", "r2" if tool == "switch-back" else None))
         assert f"release r2 failed verification: {named}" in result.stderr
 
     def test_switch_back_without_a_previous_release_is_refused(self, prod):
