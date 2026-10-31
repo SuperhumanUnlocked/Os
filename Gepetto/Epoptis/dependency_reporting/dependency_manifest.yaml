@@ -432,10 +432,10 @@ dependencies:
       regex: '^v(\d+\.\d+\.\d+)'
     expected_sha:
       algorithm: sha256
-      value: "1708333f79e274c7697285afe6d592ab39314e0b131e9ec6bea08ad27df62ebf"
+      value: "0a1edc0b799512051c57071ce0e798d3f2cf67dc98171366f1d2b326072e3b06"
       artifact_kind: archive
-      artifact_name: "caddy_2.11.4_windows_amd64.zip"
-      provenance: "winget manifest CaddyServer.Caddy 2.11.4 (InstallerSha256); mirrored at Gepetto/EC/caddy/README.md"
+      artifact_name: "caddy_2.11.7_windows_amd64.zip"
+      provenance: "winget manifest CaddyServer.Caddy 2.11.7 (InstallerSha256); mirrored at Gepetto/EC/caddy/README.md"
       # The digest now governs the upstream archive winget verifies on install,
       # not a git-tracked blob. The extracted caddy.exe has no vendor-published
       # digest, so the installed executable is not pinned against vendor truth.
@@ -456,6 +456,16 @@ dependencies:
     # understated, which is the same class of error BL-150 corrected on the
     # tunnel-client row in the opposite direction.
     #
+    # 2.11.7 narrows that again (BL-180 WO-R, 2026-10-30): the release still
+    # publishes caddy_2.11.7_windows_amd64.zip.sig, but NO .pem certificate
+    # beside the archive (HTTP 404), so the direct archive signature names no
+    # verifiable identity. The archive is attested one indirection away only:
+    # caddy_2.11.7_checksums.txt.sig verifies against the key of its sigstore
+    # certificate caddy_2.11.7_checksums.txt.pem, whose identity is
+    # github.com/caddyserver/caddy/.github/workflows/release.yml@refs/tags/v2.11.7
+    # (OIDC issuer token.actions.githubusercontent.com); certificate chain and
+    # transparency-log inclusion were not checked.
+    #
     # Recorded because it exists and is stronger than what the acquisition path
     # uses. Nothing here consumes it, and NO CAPABILITY TO CONSUME IT IS
     # PLANNED — see the INTEGRITY EVIDENCE note above. The flag below stays
@@ -463,10 +473,10 @@ dependencies:
     # caddy.exe still has no vendor digest of any kind.
     vendor_attested_digests:
       - algorithm: sha512
-        value: "cd5ccfd86a4b40732cf715890d0dca5bf3f63adefec5a7914de85adf240c60ce7e5d2791631b88ef9758e46b23bb1730e020b9c5d696889740b284ffd4788e35"
+        value: "c308154504e53755958ffc62d8a2657ab17eefd6dd25c45dbb2c3d93d29519971f77ca652f7d0f2bcb7f980b9ba3822478865e29969d0272d7613550a43152b1"
         artifact_kind: archive
-        artifact_name: "caddy_2.11.4_windows_amd64.zip"
-        provenance: "caddyserver/caddy release asset caddy_2.11.4_checksums.txt (42 entries, sha512), itself signed by sidecar caddy_2.11.4_checksums.txt.sig with caddy_2.11.4_checksums.txt.pem; the pinned archive is additionally signed in its own right by caddy_2.11.4_windows_amd64.zip.sig with caddy_2.11.4_windows_amd64.zip.pem"
+        artifact_name: "caddy_2.11.7_windows_amd64.zip"
+        provenance: "caddyserver/caddy release asset caddy_2.11.7_checksums.txt (42 entries, sha512), itself signed by sidecar caddy_2.11.7_checksums.txt.sig with caddy_2.11.7_checksums.txt.pem; the archive also carries caddy_2.11.7_windows_amd64.zip.sig, but the release publishes no caddy_2.11.7_windows_amd64.zip.pem, so that direct signature has no certificate to verify against"
         covers_installed_executable: false
     # NOT vendor truth. winget's portable install index records a sha256 per
     # extracted file; the value below is that record, and today's on-disk hash
@@ -477,7 +487,7 @@ dependencies:
     # that exists at all.
     local_witness_digests:
       - algorithm: sha256
-        value: "5cb9ab71e5756ce72840b8234177a2f40c8b4ab47a806b8e841e2b784e9df62b"
+        value: "5f93a9bd555f3aac9d33af2756ba14b3519d8cca4ffd55256bdaeab444c9db2a"
         artifact_kind: executable
         artifact_name: "caddy.exe"
         witness_kind: installer-recorded
@@ -512,6 +522,19 @@ dependencies:
       portable package considered the directory modified once its own README.md
       had been replaced by the repo's — the concrete reason ownership is now
       directory-separated.
+      EX1 re-check 2026-10-30 (BL-180 WO-R): pin moved 2.11.4 -> 2.11.7
+      (published 2026-10-03, not pre-release). `winget show --id
+      CaddyServer.Caddy --exact --version 2.11.7` gives InstallerSha256
+      0a1edc0b…3b06, equal to the sha256 of the downloaded official asset and
+      to the GitHub asset digest; its sha512 equals the vendor checksums entry.
+      The extracted caddy.exe hashes to 5f93a9bd…db2a, and the winget portable
+      index of the host's own CaddyServer.Caddy 2.11.7 install records the same
+      value for its caddy.exe. tools/release/caddy.lock carries the same pair.
+      Watch caddy-2-11-5 (recorded 2026-08-24) is retired with this move: its
+      condition, a caddy release at or above 2.11.5, is met — v2.11.5 was never
+      published, v2.11.6 (2026-10-01) and v2.11.7 (2026-10-03) were — and
+      GHSA-6365-7ppr-5r92 (medium, published 2026-07-10) lists the affected
+      range as < v2.11.5, which the pinned 2.11.7 is outside of.
 
   - id: tunnel-client
     class: vendor-binary
@@ -891,18 +914,6 @@ dependencies:
 # ============================================================================
 
 watchlist:
-
-  - id: caddy-2-11-5
-    subject: caddy
-    kind: release-threshold
-    condition: "a caddy release at or above 2.11.5 exists"
-    rationale: >
-      GHSA-6365-7ppr-5r92 (published 2026-07-10) names v2.11.5 as its patched
-      version, and that release does not exist — so the installed 2.11.4 is
-      simultaneously the newest release available and inside the advisory's
-      affected range. The upstream comparison axis cannot express this: it
-      reads `equal`, and it is right to. This entry carries what `equal` cannot.
-    recorded: "2026-08-24"
 
   - id: tunnel-client-x-net-0-55-0
     subject: tunnel-client

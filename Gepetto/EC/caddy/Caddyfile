@@ -38,7 +38,7 @@
 # listening on a workstation that also browses the web. CVE-2026-27589 is the
 # precedent for why that combination matters — a page in the operator's browser
 # reaching the local admin API — and it is cited as precedent, not as a live
-# vulnerability: it was fixed in 2.11.1 and this deployment runs 2.11.4.
+# vulnerability: it was fixed in 2.11.1 and this deployment runs 2.11.7.
 # ------------------------------------------------------------------
 {
 	admin off
