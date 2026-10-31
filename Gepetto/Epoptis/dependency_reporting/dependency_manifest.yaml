@@ -858,6 +858,14 @@ dependencies:
       evaluation stack that left the root `assessment` group at BL-147 AP-1b,
       including the two `[tool.uv.sources]` git entries; that is a property of
       its pyproject and lock, not of this manifest.
+      EX1 re-check 2026-10-31 (BL-180 WO-A-2a): the lock moved nltk 3.10.3 ->
+      3.10.4 (wheel uploaded to PyPI 2026-10-21). Watch nltk-pathsec-fix-release
+      (recorded 2026-09-22) is retired with this move: its condition, an nltk
+      release later than 3.10.3, is met. GHSA-8mgp-746c-j5xp (CVE-2026-81726,
+      high) still names no first patched version, but its affected range is
+      <= 3.10.3, which the locked 3.10.4 is outside of, and the three upstream
+      fixes it waited for (nltk#3759 a167e94b, #3757 628ebd2f, #3813 574270e2)
+      are all ancestors of tag v3.10.4 (5c41fc04).
 
   # --------------------------------------------------------------------
   # pm-tooling
@@ -1034,29 +1042,6 @@ watchlist:
       maintained by hand; it is in the condition because the count alone would
       hide a swap like this one.
     recorded: "2026-08-23"
-
-  - id: nltk-pathsec-fix-release
-    subject: null
-    kind: release-threshold
-    condition: "an nltk release later than 3.10.3 exists"
-    rationale: >
-      GHSA-8mgp-746c-j5xp (CVE-2026-81726) is ACCEPTED under BL-161 D4, and this
-      row is what the acceptance rests on rather than a memory of it. The
-      advisory names NO patched version — 3.10.3 is simultaneously the newest
-      release on PyPI and the `last_affected` of an open range — so unlike
-      `caddy-2-11-5` there is no version to name and the threshold is "the next
-      release, whatever it is". That asymmetry is the reason this row exists:
-      the upstream comparison axis reads `equal` and is right to, and nothing in
-      it can say "equal to a release that is still affected".
-      Fixed upstream but unreleased: nltk#3759, #3757 and #3813 merged
-      2026-08-18 / 08-20 / 08-28, all after 3.10.3 shipped on 08-12.
-      Acceptance held on reachability, re-checkable rather than asserted: the six
-      affected model-artifact APIs (TransitionParser.train/parse,
-      AveragedPerceptron.save/load, PerceptronTagger.save_to_json,
-      save_maxent_params) have zero hits across the tree, and the only surface
-      that reaches nltk at all is IFEval tokenization through
-      instruction-following-eval — never a production service.
-    recorded: "2026-09-22"
 
   - id: ifbench-pypi-release
     subject: null

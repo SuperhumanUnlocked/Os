@@ -33,7 +33,7 @@ from Gepetto.E3.assessment.provenance_snapshot import (
     oracle_runtime_fact,
 )
 
-VALUE = {"interpreter": DEFAULT_ORACLE_PYTHON, "python_version": "3.12.3", "inspect_ai_version": "0.3.277"}
+VALUE = {"interpreter": DEFAULT_ORACLE_PYTHON, "python_version": "3.12.3", "inspect_ai_version": "0.3.286"}
 IMAGE = "python@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea"
 IMAGE_ID = "sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea"
 INSPECTED = f"{IMAGE_ID} [{IMAGE}]\n"
@@ -44,7 +44,7 @@ INSPECTED = f"{IMAGE_ID} [{IMAGE}]\n"
 @pytest.mark.tier_b
 def test_the_defaults_are_the_version_matched_venv_in_ubuntu():
     assert resolve_oracle_runtime({}) == OracleRuntime(
-        "/home/gepetto/.local/share/gepetto-assessment/bl158-inspect-0.3.277/bin/python", "Ubuntu-24.04")
+        "/home/gepetto/.local/share/gepetto-assessment/bl180-inspect-0.3.286/bin/python", "Ubuntu-24.04")
     assert resolve_oracle_runtime({oracle_runtime.ORACLE_PYTHON_VARIABLE: ""}).python == DEFAULT_ORACLE_PYTHON
 
 
@@ -201,9 +201,9 @@ def test_the_fact_enters_only_a_snapshot_that_is_given_one():
 
 def test_only_an_observed_foreign_inspect_is_a_mismatch():
     observed = {"value": VALUE, "source": "s", "declared": DEFAULT_ORACLE_PYTHON}
-    assert version_mismatch(observed, "0.3.277") is None
+    assert version_mismatch(observed, "0.3.286") is None
     assert version_mismatch(observed, "0.3.280") == (
-        "oracle inspect_ai 0.3.277 differs from the assessment world's 0.3.280")
+        "oracle inspect_ai 0.3.286 differs from the assessment world's 0.3.280")
     assert version_mismatch({"reason": "offline"}, "0.3.280") is None
     assert version_mismatch(None, "0.3.280") is None
 
@@ -221,7 +221,7 @@ def test_the_models_url_refuses_userinfo(endpoint):
 
 # --- readiness before a run that needs the oracle (BL-168 WO-4-B, F168-10) -------------
 
-READY = {"python_version": "3.12.3", "inspect_ai_version": "0.3.277"}
+READY = {"python_version": "3.12.3", "inspect_ai_version": "0.3.286"}
 NO_INSPECT = "ModuleNotFoundError: No module named 'inspect_ai'"
 
 
@@ -318,7 +318,7 @@ def test_the_readiness_program_really_imports_inspect_ai(monkeypatch, isolate, c
 
     assert version("inspect_ai") == oracle_runtime.EXPECTED_INSPECT_AI_VERSION
     with pytest.raises(OracleNotReady) as refused:
-        check_oracle_readiness(resolve_oracle_runtime({}), run=run)
+        check_oracle_readiness(resolve_oracle_runtime({}), run=run, image=IMAGE)
     assert list(refused.value.checks) == checks
 
 
