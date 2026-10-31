@@ -68,8 +68,8 @@ def container_running(name, runner=subprocess.run, timeout=CONTAINER_STATUS_TIME
     COMPATIBILITY PROBE — not a BL-143 reconciliation observer. It cannot say
     "I could not tell" (a timeout and a dead container are both False) and it
     carries no incarnation identity, so it cannot distinguish a container from
-    its replacement. Left untouched for the existing Router alive-guard and
-    bootstrap callers; new reconciliation work uses observe_container below."""
+    its replacement. Kept only for the boolean route, which the Router no longer
+    calls; reconciliation work uses observe_container below."""
     try:
         cp = runner(
             ["docker", "inspect", "--format", "{{.State.Running}}", name],
@@ -477,40 +477,6 @@ class DockerInspector:
         )
 
         return head, tail
-
-    # ------------------------------------------------------------------
-    # Remove (cleanup after inspection)
-    # ------------------------------------------------------------------
-
-    def remove(self, container_name: str, force: bool = True) -> bool:
-        """
-        Remove a container after post-mortem inspection.
-
-        Called by /report-failure after HARD fail:
-          inspect -> logs -> classify -> store -> remove.
-        NOT called when container is READY (it's a running service).
-
-        Returns True if removal succeeded or container didn't exist.
-        """
-        args = ["rm"]
-        if force:
-            args.append("-f")
-        args.append(container_name)
-
-        cp = self._run(args)
-
-        if cp.returncode == 0:
-            logger.info("Removed container: %s", container_name)
-            return True
-
-        stderr = ((cp.stderr or "") + (cp.stdout or "")).strip()
-        # "No such container" is fine — already gone
-        if "no such container" in stderr.lower() or "not found" in stderr.lower():
-            logger.info("Container already gone: %s", container_name)
-            return True
-
-        logger.warning("Failed to remove %s: %s", container_name, stderr[:200])
-        return False
 
     # ------------------------------------------------------------------
     # Preflight Identity (for Resolver Step 6b)

@@ -161,10 +161,29 @@ class HeavyClient extends GepettoApiClient {
   async ollamaStart() {
     const response = await this.request('POST', '/api/ollama/start');
     if (!response.ok) {
-      const data = await response.json().catch(() => ({}));
-      throw new Error(data.detail || 'Ollama start failed');
+      throw new Error(await this._ollamaActionErrorText(response, 'Ollama start failed'));
     }
     return await response.json();
+  }
+
+  /**
+   * Error text for a failed Ollama start/stop.
+   *
+   * The Router sends `detail` either as a string or as `{code, message}`
+   * (an Agent2 action it could not confirm, a desired-state persist failure);
+   * `new Error(<object>)` would show the operator "[object Object]".
+   *
+   * @param {Response} response - non-2xx response
+   * @param {string} fallback - message when the body carries no detail
+   * @returns {Promise<string>}
+   */
+  async _ollamaActionErrorText(response, fallback) {
+    const data = await response.json().catch(() => ({}));
+    const detail = data.detail;
+    if (detail && typeof detail === 'object') {
+      return detail.message || detail.code || String(detail);
+    }
+    return detail || fallback;
   }
 
   /**
@@ -174,8 +193,7 @@ class HeavyClient extends GepettoApiClient {
   async ollamaStop() {
     const response = await this.request('POST', '/api/ollama/stop');
     if (!response.ok) {
-      const data = await response.json().catch(() => ({}));
-      throw new Error(data.detail || 'Ollama stop failed');
+      throw new Error(await this._ollamaActionErrorText(response, 'Ollama stop failed'));
     }
     return await response.json();
   }

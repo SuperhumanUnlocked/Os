@@ -16,9 +16,10 @@ from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from ._agent_helpers import agent_get
 
-# Path template for the Device Agent's reconciliation observer. The legacy
-# boolean /runtime/container/{name}/running endpoint is NOT this and is not a
-# legal observer — see is_container_running in _health.py.
+# Path template for the Device Agent's reconciliation observer, and the only
+# presence path the Router calls: the Agent's boolean
+# /runtime/container/{name}/running answers False when its own inspect fails,
+# so it cannot tell "gone" from "could not tell" and no Router module uses it.
 OBSERVATION_PATH = "/runtime/workload/{name}/observation"
 
 

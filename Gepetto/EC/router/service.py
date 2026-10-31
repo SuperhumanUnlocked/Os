@@ -23,6 +23,11 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s [%(name)s]: %(message)s",
     datefmt="%H:%M:%S"
 )
+# The HTTP clients log every request at INFO, which buries the Router's own
+# lines; their warnings and errors stay visible. The Router's client is
+# httpx2, which logs under its own name, not "httpx".
+for _client_logger in ("httpx", "httpx2"):
+    logging.getLogger(_client_logger).setLevel(logging.WARNING)
 
 from .api import (
     clients_router,

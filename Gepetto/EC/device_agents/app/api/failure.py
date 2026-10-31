@@ -15,7 +15,7 @@ Status: "Active"
 Summary: >
   POST /report-failure endpoint. Receives failure reports from Router,
   inspects the container (docker inspect + logs), classifies the failure,
-  writes the Capability Store, and optionally removes the container.
+  and writes the Capability Store.
 DocID: "failure-api-2940-001"
 Visibility: "Visible"
 Calls:
@@ -36,8 +36,10 @@ Pipeline:
   4. Load run manifest (if available) → effective_params incl. hardcoded
   5. classify → signature + severity + match_fields
   6. Store upsert
-  7. HARD fail + not running → docker rm -f
-  8. Return result
+  7. Return result
+
+The container is never removed here: the report names it by the caller's
+word, and the profile's next start script removes its own predecessor anyway.
 
 Security: Endpoint should be restricted to internal network.
   TODO: Add IP filter middleware when Agent gets broader network exposure.
@@ -97,7 +99,9 @@ class ReportFailureResponse(BaseModel):
     signature: Optional[str] = Field(default=None, description="Classified failure signature")
     severity: Optional[str] = Field(default=None, description="HARD or SOFT")
     message: Optional[str] = Field(default=None, description="Human-readable summary")
-    container_removed: bool = Field(default=False, description="True if container was cleaned up")
+    container_removed: bool = Field(
+        default=False, description="Always False: a failure report never removes a container",
+    )
     store_updated: bool = Field(default=False, description="True if capability store was written")
 
 
@@ -183,7 +187,6 @@ async def report_failure(request: ReportFailureRequest) -> ReportFailureResponse
     This endpoint HAS side effects:
     - Reads docker state (inspect + logs)
     - Writes capability store
-    - May remove container (HARD fail cleanup)
 
     HTTP Strategy:
     - 200: Report processed (check fields for details)
@@ -301,18 +304,10 @@ async def report_failure(request: ReportFailureRequest) -> ReportFailureResponse
         except Exception as e:
             logger.error("Failed to write capability store: %s", e)
 
-    # --- 8. Cleanup: remove container after HARD fail (if not running) ---
-    container_removed = False
-    if classification.severity == "HARD" and not inspect_result.running:
-        container_removed = _inspector.remove(request.container_name)
-        if container_removed:
-            logger.info("Cleaned up container %s after HARD fail", request.container_name)
-
     return ReportFailureResponse(
         ok=True,
         signature=classification.signature,
         severity=classification.severity,
         message=classification.message,
-        container_removed=container_removed,
         store_updated=store_updated,
     )

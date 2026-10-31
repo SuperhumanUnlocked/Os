@@ -3230,6 +3230,8 @@
     "Gepetto/EC/device_agents/tests/test_build.py",
     "Gepetto/EC/device_agents/tests/test_build_provenance.py",
     "Gepetto/EC/device_agents/tests/test_bundle_verify.py",
+    "Gepetto/EC/device_agents/tests/test_capability_store.py",
+    "Gepetto/EC/device_agents/tests/test_classifier.py",
     "Gepetto/EC/device_agents/tests/test_deploy_ops.py",
     "Gepetto/EC/device_agents/tests/test_deploy_profiles.py",
     "Gepetto/EC/device_agents/tests/test_deploy_single_flight.py",
@@ -3242,6 +3244,7 @@
     "Gepetto/EC/device_agents/tests/test_platform_linux.py",
     "Gepetto/EC/device_agents/tests/test_profile_inventory.py",
     "Gepetto/EC/device_agents/tests/test_qualified_launch.py",
+    "Gepetto/EC/device_agents/tests/test_report_failure_route.py",
     "Gepetto/EC/device_agents/tests/test_runtime.py",
     "Gepetto/EC/device_agents/tests/test_runtime_observation.py",
     "Gepetto/EC/file_service/tests/test_bl077_ap6_list_cap.py",
@@ -4305,6 +4308,8 @@
     "Gepetto/EC/device_agents/tests/test_build.py",
     "Gepetto/EC/device_agents/tests/test_build_provenance.py",
     "Gepetto/EC/device_agents/tests/test_bundle_verify.py",
+    "Gepetto/EC/device_agents/tests/test_capability_store.py",
+    "Gepetto/EC/device_agents/tests/test_classifier.py",
     "Gepetto/EC/device_agents/tests/test_deploy_ops.py",
     "Gepetto/EC/device_agents/tests/test_deploy_profiles.py",
     "Gepetto/EC/device_agents/tests/test_deploy_single_flight.py",
@@ -4317,6 +4322,7 @@
     "Gepetto/EC/device_agents/tests/test_platform_linux.py",
     "Gepetto/EC/device_agents/tests/test_profile_inventory.py",
     "Gepetto/EC/device_agents/tests/test_qualified_launch.py",
+    "Gepetto/EC/device_agents/tests/test_report_failure_route.py",
     "Gepetto/EC/device_agents/tests/test_runtime.py",
     "Gepetto/EC/device_agents/tests/test_runtime_observation.py",
     "Gepetto/EC/mainhost_lifecycle/tests/test_models.py",
@@ -4353,6 +4359,8 @@
    ],
    "tests": [
     "Gepetto/EC/device_agents/tests/test_build.py",
+    "Gepetto/EC/device_agents/tests/test_capability_store.py",
+    "Gepetto/EC/device_agents/tests/test_classifier.py",
     "Gepetto/EC/device_agents/tests/test_deploy_ops.py",
     "Gepetto/EC/device_agents/tests/test_failure_params.py",
     "Gepetto/EC/device_agents/tests/test_info.py",
@@ -4362,6 +4370,7 @@
     "Gepetto/EC/device_agents/tests/test_platform_linux.py",
     "Gepetto/EC/device_agents/tests/test_profile_inventory.py",
     "Gepetto/EC/device_agents/tests/test_qualified_launch.py",
+    "Gepetto/EC/device_agents/tests/test_report_failure_route.py",
     "Gepetto/EC/device_agents/tests/test_runtime.py",
     "Gepetto/EC/device_agents/tests/test_runtime_observation.py",
     "Gepetto/EC/mainhost_lifecycle/tests/test_models.py",
@@ -4379,6 +4388,7 @@
    "tests": [
     "Gepetto/EC/device_agents/tests/test_failure_params.py",
     "Gepetto/EC/device_agents/tests/test_override_value_contract.py",
+    "Gepetto/EC/device_agents/tests/test_report_failure_route.py",
     "Gepetto/EC/device_agents/tests/test_runtime.py",
     "Gepetto/EC/router/tests/test_restart_matrix.py"
    ]
@@ -4389,7 +4399,8 @@
    ],
    "providers": [],
    "tests": [
-    "Gepetto/EC/device_agents/tests/test_failure_params.py"
+    "Gepetto/EC/device_agents/tests/test_failure_params.py",
+    "Gepetto/EC/device_agents/tests/test_report_failure_route.py"
    ]
   },
   "Gepetto/EC/device_agents/app/api/profiles.py": {
@@ -4436,6 +4447,8 @@
     "Gepetto/EC/device_agents/tests/_release_fixture.py"
    ],
    "tests": [
+    "Gepetto/EC/device_agents/tests/test_capability_store.py",
+    "Gepetto/EC/device_agents/tests/test_classifier.py",
     "Gepetto/EC/device_agents/tests/test_failure_params.py",
     "Gepetto/EC/device_agents/tests/test_info.py",
     "Gepetto/EC/device_agents/tests/test_nemotron_start_contract.py",
@@ -4463,17 +4476,22 @@
   "Gepetto/EC/device_agents/app/core/capability_store.py": {
    "production": [
     "Gepetto/EC/device_agents/app/api/failure.py",
-    "Gepetto/EC/device_agents/app/core/resolver.py"
+    "Gepetto/EC/device_agents/app/core/resolver.py",
+    "Gepetto/EC/device_agents/app/main.py"
    ],
    "providers": [],
-   "tests": []
+   "tests": [
+    "Gepetto/EC/device_agents/tests/test_capability_store.py"
+   ]
   },
   "Gepetto/EC/device_agents/app/core/classifier.py": {
    "production": [
     "Gepetto/EC/device_agents/app/api/failure.py"
    ],
    "providers": [],
-   "tests": []
+   "tests": [
+    "Gepetto/EC/device_agents/tests/test_classifier.py"
+   ]
   },
   "Gepetto/EC/device_agents/app/core/models.py": {
    "production": [
@@ -4490,6 +4508,7 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/EC/device_agents/tests/test_capability_store.py",
     "Gepetto/EC/device_agents/tests/test_nemotron_start_contract.py",
     "Gepetto/EC/device_agents/tests/test_override_value_contract.py",
     "Gepetto/EC/device_agents/tests/test_qualified_launch.py",
@@ -4516,6 +4535,7 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/EC/device_agents/tests/test_capability_store.py",
     "Gepetto/EC/device_agents/tests/test_nemotron_start_contract.py",
     "Gepetto/EC/device_agents/tests/test_override_value_contract.py",
     "Gepetto/EC/device_agents/tests/test_qualified_launch.py",
@@ -4555,6 +4575,7 @@
    "production": [],
    "providers": [],
    "tests": [
+    "Gepetto/EC/device_agents/tests/test_capability_store.py",
     "Gepetto/EC/device_agents/tests/test_info.py",
     "Gepetto/EC/device_agents/tests/test_override_value_contract.py",
     "Gepetto/EC/device_agents/tests/test_profile_inventory.py",
@@ -4574,7 +4595,9 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/EC/device_agents/tests/test_classifier.py",
     "Gepetto/EC/device_agents/tests/test_platform_linux.py",
+    "Gepetto/EC/device_agents/tests/test_report_failure_route.py",
     "Gepetto/EC/device_agents/tests/test_runtime.py",
     "Gepetto/EC/device_agents/tests/test_runtime_observation.py",
     "Gepetto/EC/router/tests/test_restart_matrix.py"
@@ -4590,7 +4613,9 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/EC/device_agents/tests/test_classifier.py",
     "Gepetto/EC/device_agents/tests/test_platform_linux.py",
+    "Gepetto/EC/device_agents/tests/test_report_failure_route.py",
     "Gepetto/EC/device_agents/tests/test_runtime.py",
     "Gepetto/EC/device_agents/tests/test_runtime_observation.py",
     "Gepetto/EC/router/tests/test_restart_matrix.py"
@@ -4605,7 +4630,9 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/EC/device_agents/tests/test_classifier.py",
     "Gepetto/EC/device_agents/tests/test_platform_linux.py",
+    "Gepetto/EC/device_agents/tests/test_report_failure_route.py",
     "Gepetto/EC/device_agents/tests/test_runtime.py",
     "Gepetto/EC/device_agents/tests/test_runtime_observation.py",
     "Gepetto/EC/router/tests/test_restart_matrix.py"
@@ -4795,6 +4822,7 @@
     "Gepetto/EC/device_agents/tests/test_activate_profiles.py",
     "Gepetto/EC/device_agents/tests/test_build.py",
     "Gepetto/EC/device_agents/tests/test_build_provenance.py",
+    "Gepetto/EC/device_agents/tests/test_capability_store.py",
     "Gepetto/EC/device_agents/tests/test_deploy_ops.py",
     "Gepetto/EC/device_agents/tests/test_deploy_profiles.py",
     "Gepetto/EC/device_agents/tests/test_deploy_single_flight.py",
@@ -4812,6 +4840,7 @@
     "Gepetto/EC/device_agents/tests/test_activate_profiles.py",
     "Gepetto/EC/device_agents/tests/test_build.py",
     "Gepetto/EC/device_agents/tests/test_build_provenance.py",
+    "Gepetto/EC/device_agents/tests/test_capability_store.py",
     "Gepetto/EC/device_agents/tests/test_deploy_ops.py",
     "Gepetto/EC/device_agents/tests/test_deploy_profiles.py",
     "Gepetto/EC/device_agents/tests/test_deploy_single_flight.py",
@@ -4860,6 +4889,16 @@
    "tests": []
   },
   "Gepetto/EC/device_agents/tests/test_bundle_verify.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/EC/device_agents/tests/test_capability_store.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/EC/device_agents/tests/test_classifier.py": {
    "production": [],
    "providers": [],
    "tests": []
@@ -4925,6 +4964,11 @@
    "tests": []
   },
   "Gepetto/EC/device_agents/tests/test_qualified_launch.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/EC/device_agents/tests/test_report_failure_route.py": {
    "production": [],
    "providers": [],
    "tests": []
@@ -6931,7 +6975,6 @@
   },
   "Gepetto/EC/router/core/_agent_helpers.py": {
    "production": [
-    "Gepetto/EC/router/core/_health.py",
     "Gepetto/EC/router/core/_inventory.py",
     "Gepetto/EC/router/core/_observation.py",
     "Gepetto/EC/router/core/runtime_manager.py"
@@ -6973,6 +7016,7 @@
   },
   "Gepetto/EC/router/core/_observation.py": {
    "production": [
+    "Gepetto/EC/router/core/_health.py",
     "Gepetto/EC/router/core/_reconciler.py",
     "Gepetto/EC/router/core/runtime_manager.py",
     "Gepetto/EC/router/service.py"
@@ -10044,6 +10088,8 @@
     "Gepetto/EC/device_agents/tests/test_build.py",
     "Gepetto/EC/device_agents/tests/test_build_provenance.py",
     "Gepetto/EC/device_agents/tests/test_bundle_verify.py",
+    "Gepetto/EC/device_agents/tests/test_capability_store.py",
+    "Gepetto/EC/device_agents/tests/test_classifier.py",
     "Gepetto/EC/device_agents/tests/test_deploy_ops.py",
     "Gepetto/EC/device_agents/tests/test_deploy_profiles.py",
     "Gepetto/EC/device_agents/tests/test_deploy_single_flight.py",
@@ -10056,6 +10102,7 @@
     "Gepetto/EC/device_agents/tests/test_platform_linux.py",
     "Gepetto/EC/device_agents/tests/test_profile_inventory.py",
     "Gepetto/EC/device_agents/tests/test_qualified_launch.py",
+    "Gepetto/EC/device_agents/tests/test_report_failure_route.py",
     "Gepetto/EC/device_agents/tests/test_runtime.py",
     "Gepetto/EC/device_agents/tests/test_runtime_observation.py",
     "Gepetto/EC/file_service/tests/test_bl077_ap6_list_cap.py",
@@ -11749,9 +11796,11 @@
      "Gepetto/EC/device_agents/app/api/resolve.py",
      "Gepetto/EC/device_agents/app/api/runtime.py",
      "Gepetto/EC/device_agents/app/main.py",
+     "Gepetto/EC/device_agents/tests/test_capability_store.py",
      "Gepetto/EC/device_agents/tests/test_info.py",
      "Gepetto/EC/device_agents/tests/test_override_value_contract.py",
      "Gepetto/EC/device_agents/tests/test_profile_inventory.py",
+     "Gepetto/EC/device_agents/tests/test_report_failure_route.py",
      "Gepetto/EC/device_agents/tests/test_runtime.py",
      "Gepetto/EC/device_agents/tests/test_runtime_observation.py",
      "Gepetto/EC/file_service/adapters/http_adapter.py",
@@ -11964,6 +12013,8 @@
      "Gepetto/EC/device_agents/tests/test_build.py",
      "Gepetto/EC/device_agents/tests/test_build_provenance.py",
      "Gepetto/EC/device_agents/tests/test_bundle_verify.py",
+     "Gepetto/EC/device_agents/tests/test_capability_store.py",
+     "Gepetto/EC/device_agents/tests/test_classifier.py",
      "Gepetto/EC/device_agents/tests/test_deploy_ops.py",
      "Gepetto/EC/device_agents/tests/test_deploy_profiles.py",
      "Gepetto/EC/device_agents/tests/test_deploy_single_flight.py",
@@ -11976,6 +12027,7 @@
      "Gepetto/EC/device_agents/tests/test_platform_linux.py",
      "Gepetto/EC/device_agents/tests/test_profile_inventory.py",
      "Gepetto/EC/device_agents/tests/test_qualified_launch.py",
+     "Gepetto/EC/device_agents/tests/test_report_failure_route.py",
      "Gepetto/EC/device_agents/tests/test_runtime.py",
      "Gepetto/EC/device_agents/tests/test_runtime_observation.py",
      "Gepetto/EC/file_service/tests/conftest.py",

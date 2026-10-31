@@ -41,6 +41,7 @@ from .api.profiles import router as profiles_router
 from .api.resolve import router as resolve_router
 from .api.runtime import router as runtime_router
 from .core.agent_info import gather_info
+from .core.capability_store import CapabilityStore
 from .core.models import HealthResponse, InfoResponse
 from .core.spec_loader import get_specs_path, list_available_specs
 from .loop_guard import assert_loop_safe
@@ -68,6 +69,10 @@ async def lifespan(app):
     logger.info(f"Specs directory: {get_specs_path()}")
     logger.info(f"Available specs: {specs}")
     assert_loop_safe(asyncio.get_running_loop())
+    # Before any request can read the store: a false HARD entry blocks a
+    # working profile at its next /resolve.
+    purged = CapabilityStore().purge_false_attention_entries()
+    logger.info("Capability store: %d false attention-backend entries purged", purged)
     # Driver and kernel change only with a reboot: read once, off the request
     # path, so the workload observation never waits for nvidia-smi.
     host_facts.start_reading()

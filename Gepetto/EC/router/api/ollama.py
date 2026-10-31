@@ -184,6 +184,31 @@ def _get_agent_url(request: Request) -> str:
     return url
 
 
+def _require_agent_success(resp: httpx2.Response) -> None:
+    """Refuse an Agent2 action reply that does not confirm the action.
+
+    Agent2 answers a failed systemctl action with HTTP 200 and
+    `success: false`, so a passing status code is not a confirmation.
+    """
+    try:
+        body = resp.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        raise HTTPException(
+            status_code=502, detail={"code": "AGENT_MALFORMED_RESPONSE"}
+        )
+    if body.get("success") is not True:
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "code": "AGENT_ACTION_FAILED",
+                "message": body.get("message")
+                or "Agent reported failure without message",
+            },
+        )
+
+
 @router.post("/start", response_model=OllamaDaemonStartResponse)
 async def start_ollama(request: Request):
     """Start Ollama daemon via Agent2 (systemctl start ollama).
@@ -216,6 +241,7 @@ async def start_ollama(request: Request):
         async with httpx2.AsyncClient(timeout=10.0) as client:
             resp = await client.post(f"{agent_url}/runtime/ollama/start")
             resp.raise_for_status()
+        _require_agent_success(resp)
         logger.info("Ollama daemon started via Agent2")
         return OllamaDaemonStartResponse(status="started")
     except httpx2.HTTPStatusError as e:
@@ -238,7 +264,7 @@ async def stop_ollama(request: Request):
 
     Proxies the stop to Agent2, then persists desired='stopped'.
     """
-    # Masking-proof ordering (STOP): Agent2 stop must succeed FIRST, THEN
+    # Masking-proof ordering (STOP): Agent2 must CONFIRM the stop first, THEN
     # persist desired='stopped'. A stop that never happened is never recorded.
     store = _get_desired_state_store()
     agent_url = _get_agent_url(request)
@@ -246,6 +272,7 @@ async def stop_ollama(request: Request):
         async with httpx2.AsyncClient(timeout=10.0) as client:
             resp = await client.post(f"{agent_url}/runtime/ollama/stop")
             resp.raise_for_status()
+        _require_agent_success(resp)
     except httpx2.HTTPStatusError as e:
         logger.warning("Agent2 Ollama stop failed: %s", e.response.status_code)
         raise HTTPException(

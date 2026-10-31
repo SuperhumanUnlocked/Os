@@ -132,14 +132,25 @@ def _attach(manager, profile_id="vllm-real", instance_id=ID_A):
     return manager
 
 
-def _patch_script(monkeypatch, *, returncode=0, raises=None, seen=None):
+def _patch_script(monkeypatch, *, returncode=0, raises=None, seen=None,
+                  result=None, timeouts=None):
     async def fake(agent_url, path, json_data, timeout=10.0):
         if seen is not None:
             seen.append(json_data)
+        if timeouts is not None:
+            timeouts.append(timeout)
         if raises is not None:
             raise raises
+        if result is not None:
+            return dict(result)
         return {"returncode": returncode, "stdout": "", "stderr": ""}
     monkeypatch.setattr(f"{_MANAGER}.agent_post", fake)
+
+
+def _raising_observer(exc):
+    async def observe(workload_name, *, timeout=10.0):
+        raise exc
+    return observe
 
 
 # ---------------------------------------------------------------------------
@@ -221,6 +232,24 @@ class TestStopTargetResolution:
         try:
             assert m.resolve_stop_target() is None
             assert seen == []          # resolution never observed anything
+        finally:
+            store.close()
+
+    async def test_a_status_read_logs_no_stop_target_line(self, tmp_path, caplog):
+        """The status poll asks `can_stop` every few seconds; "no target" is
+        the idle answer there. A real stop still says it."""
+        store = _store(tmp_path, [("vllm-real", "OFF", {})])
+        m = _manager(store)
+        try:
+            with caplog.at_level("DEBUG", logger=_MANAGER):
+                status = m.get_status()
+            assert status["can_stop"] is False
+            assert "No canonical stop target" not in caplog.text
+
+            caplog.clear()
+            with caplog.at_level("INFO", logger=_MANAGER):
+                await m.stop()
+            assert "No canonical stop target" in caplog.text
         finally:
             store.close()
 
@@ -401,6 +430,65 @@ class TestVerifiedStop:
             assert result["ok"] is True
             assert store.get_instance("vllm-real").runtime_status == "OFF"
         finally:
+            store.close()
+
+    @pytest.mark.parametrize(
+        "script_result,make_observer,expected",
+        [
+            pytest.param(
+                {"returncode": -1, "timed_out": True, "stdout": "", "stderr": ""},
+                lambda: _observer(PresenceState.ALIVE, PresenceState.ALIVE, instance_id=ID_A),
+                {"status": "RUNNING", "control": ControlState.UNRESOLVED,
+                 "reason": "still alive"},
+                id="timed-out-still-alive-is-uncertain",
+            ),
+            pytest.param(
+                {"returncode": -1, "timed_out": True, "stdout": "", "stderr": ""},
+                lambda: _raising_observer(httpx2.ReadTimeout("observation timed out")),
+                {"status": "RUNNING", "control": ControlState.UNRESOLVED,
+                 "reason": "observation timed out"},
+                id="timed-out-observation-error-is-uncertain",
+            ),
+            pytest.param(
+                {"returncode": -1, "timed_out": True, "stdout": "", "stderr": ""},
+                lambda: _observer(PresenceState.ALIVE, PresenceState.ABSENT, instance_id=ID_A),
+                {"status": "OFF", "control": ControlState.CONTROLLED, "reason": None},
+                id="timed-out-verified-absent-is-off",
+            ),
+            pytest.param(
+                {"returncode": 0, "stdout": "", "stderr": ""},
+                lambda: _observer(PresenceState.ALIVE, PresenceState.ABSENT, instance_id=ID_A),
+                {"status": "OFF", "control": ControlState.CONTROLLED, "reason": None},
+                id="field-absent-unchanged",
+            ),
+        ],
+    )
+    async def test_an_agent_script_timeout_is_settled_by_observation(
+        self, tmp_path, monkeypatch, script_result, make_observer, expected
+    ):
+        """The Agent giving up on the stop script proves nothing either way: OFF
+        is written only on a verified ABSENT, and anything else reaches the
+        Workbench as the stop DTO's reason."""
+        from Gepetto.EC.router.core.runtime_manager import AGENT_SCRIPT_TIMEOUT_SEC
+
+        timeouts: list[float] = []
+        _patch_script(monkeypatch, result=script_result, timeouts=timeouts)
+        store = _store(tmp_path, [("vllm-real", "RUNNING", {})])
+        m = _attach(_manager(store, observe=make_observer()))
+        heavy_module.set_runtime_manager(m)
+        try:
+            response = await heavy_module.stop_profile()
+
+            assert store.get_instance("vllm-real").runtime_status == expected["status"]
+            assert m.get_control_state() is expected["control"]
+            assert response.ok is True
+            if expected["reason"] is None:
+                assert response.reason is None
+            else:
+                assert expected["reason"] in response.reason
+            assert timeouts == [AGENT_SCRIPT_TIMEOUT_SEC]
+        finally:
+            heavy_module.set_runtime_manager(None)
             store.close()
 
     async def test_stop_script_receives_the_persisted_facts(

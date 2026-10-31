@@ -151,6 +151,18 @@ fails if a deploy state ever enters it.
 | `/api/ollama/stop` | POST | Stop Ollama daemon via Agent2 | `{"status": "stopped"}` |
 | `/api/ollama/status` | GET | Ollama daemon status via Agent2 | `{"active": true|false}` |
 
+**Start/stop confirm the action, not just the status code.** Agent2 answers a
+failed `systemctl` action with HTTP 200 and `success: false`, so after
+`raise_for_status` the Router reads the body (`api/ollama._require_agent_success`):
+not a JSON object → 502 `{"code": "AGENT_MALFORMED_RESPONSE"}`; `success` not
+`true` → 502 `{"code": "AGENT_ACTION_FAILED", "message": <the Agent's message>}`.
+An Agent HTTP error is 502, unreachable 503, timeout 504. Start persists
+desired `running` before calling Agent2 (a persist failure is 500
+`desired_state_persist_failed`, Agent2 not called). Stop persists desired
+`stopped` only after the success check, so a refused stop leaves the desired
+state untouched; a persist failure after a confirmed stop is 200 with
+`desired_state_warning`.
+
 ---
 
 ## State
@@ -236,6 +248,24 @@ anywhere in the chain keeps comparing plain strings.
 | `can_refresh` | not `RECONCILING` ∧ idle |
 
 `_settle_cancelled_stop` re-reads `ok:false` → `ok:true` + `reason` iff: this call cancelled a load ∧ no target remains ∧ `CONTROLLED` ∧ nothing attached ∧ `STOPPED`.
+
+**Script calls.** Start and stop scripts go through Agent
+`POST /runtime/exec-script` with `AGENT_SCRIPT_TIMEOUT_SEC = 150` s
+(`core/runtime_manager.py`), longer than the Agent's own 120 s script
+timeout, so the Agent's verdict arrives before the Router stops waiting. A
+killed script comes back as HTTP 200 `{returncode: -1, timed_out: true}`; its
+Docker effect may already have happened, so a timeout is never read as a
+failure:
+
+| Script | `timed_out: true` | non-zero `returncode` |
+|---|---|---|
+| start (`_start_phase`) | warning, no failure report, on to the health poll and its alive-guard | `ERROR`, Registry `ERROR`, `/report-failure` `SCRIPT_FAILED`, abort |
+| stop (`_run_stop_script`) | warning, then the typed observation as for any stop: OFF only on verified `ABSENT`, otherwise `UNRESOLVED` with a reason | same — the exit code is a hint, the observation is the verdict |
+
+**Logging.** `service.py` sets the `httpx` and `httpx2` loggers to WARNING,
+so per-request client lines stay out of the Router log. The status read behind
+`can_stop` resolves the stop target with `log_absence=False`; only a stop
+command logs `No canonical stop target: …`.
 
 **Contracts** (`dtos/ui/runtime.py`)
 
@@ -649,7 +679,7 @@ context; Registry Heavy port/path/health facts remain unchanged.
   ceiling (`context_ui_max` -> `ProfileConfig.max_seq_len`),
   `WarmupConfig` and `worker_capable` are required; `default_temperature`
   and `default_max_tokens` (`ge=1`) are optional
-- **Alive-Guard:** `_health.is_container_running` (`/runtime/container/{name}/running`) aborts a health poll early when the container exited. Boolean compatibility probe, NOT a reconciliation observer: no incarnation identity, so a workload recreated between two polls reads as one uninterrupted run. Kept and structurally confined — one caller inside `_health.py` (`health_poll`), and no other `core/` module may address the boolean endpoint in code
+- **Alive-Guard:** `_health.is_container_running` reads Agent `GET /runtime/workload/{name}/observation` through `_observation.observe_runtime` and aborts a health poll early only on proven absence: presence `ALIVE` → alive (keep waiting), `ABSENT` → exited (`CONTAINER_EXITED`), anything else — `INDETERMINATE`, HTTP error, timeout, malformed reply — → unknown (keep polling). NOT a reconciliation observer: it drops the incarnation identity, so a workload recreated between two polls reads as one uninterrupted run. Structurally confined — one caller inside `_health.py` (`health_poll`) — and no Router module addresses the Agent's boolean `/runtime/container/{name}/running` endpoint in code, because it answers `running: false` when its own inspect fails
 - **Physical Runtime Observation:** `core/_observation.observe_runtime(agent_url, workload_name)` → `RuntimeObservation` from Agent `GET /runtime/workload/{name}/observation`. Typed, device-neutral: `presence` · `instance_id` (present **iff** `ALIVE`, exact-comparison, differs after a recreate) · `artifact_id` (content-addressed identity of what the incarnation was created from, present **iff** `ALIVE`; survives a recreate, changes on a rebuild; **`None` from an agent older than 1.0.9**, and that omission leaves presence untouched — an older agent is not a broken one, whereas an `artifact_id` sent blank still demotes to `INDETERMINATE`) · `readiness` · `physical_evidence` · `host_facts` (`HostFacts{driver_version, kernel}`, each a `HostFact{value, source, unavailable_reason}`; an agent older than 1.0.12 sends none and both parse as unavailable) · `observed_at`. TOTAL — every failure (transport, timeout, HTTP, non-JSON, schema, wrong workload) yields `INDETERMINATE` with a diagnostic, never `ABSENT`, and no exception escapes. MIRRORED from the Device Agent (separate deployables); the two change in lockstep
 - **Context Truncation:** Drops oldest messages (keeps system + last) to fit `max_seq_len`
 - **Agent Resolve:** Agent2 must return a complete validated launch; only

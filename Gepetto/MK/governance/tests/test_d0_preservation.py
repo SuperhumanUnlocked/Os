@@ -168,7 +168,7 @@ def _dict_rows(db: Path, sql: str) -> list[dict[str, Any]]:
     with closing(connect_read(db)) as conn:
         cursor = conn.execute(sql)
         names = [d[0] for d in cursor.description]
-        return [dict(zip(names, row)) for row in cursor.fetchall()]
+        return [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
 
 
 def extract_seed(pristine: Pristine) -> dict[str, Any]:
@@ -716,7 +716,7 @@ def _assert_rows_equal(actual: list[dict], expected: list[dict], label: str) -> 
     assert [_row_key(r) for r in actual] == [_row_key(r) for r in expected], (
         f"{label}: row set differs"
     )
-    for got, want in zip(actual, expected):
+    for got, want in zip(actual, expected, strict=True):
         got_text = json.dumps(got, indent=2, sort_keys=True, ensure_ascii=False)
         want_text = json.dumps(want, indent=2, sort_keys=True, ensure_ascii=False)
         assert got_text == want_text, (

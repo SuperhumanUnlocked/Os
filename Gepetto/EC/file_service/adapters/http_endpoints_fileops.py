@@ -363,7 +363,7 @@ async def access_read_multi(
     )
     results = [
         routed_read_multi_entry_to_http(routed, p)
-        for p, routed in zip(req.paths, routed_list)
+        for p, routed in zip(req.paths, routed_list, strict=False)
     ]
 
     total_success = sum(1 for r in results if r["status"] == "success")

@@ -104,6 +104,7 @@ def test_exec_script_success(scripts_dir, monkeypatch):
         "returncode": 0,
         "stdout": "container started",
         "stderr": "",
+        "timed_out": False,
     }
 
 
@@ -163,22 +164,52 @@ def test_exec_script_nonzero_exit(scripts_dir, monkeypatch):
     resp = client.post("/runtime/exec-script", json={"script": "fail.sh"})
 
     assert resp.status_code == 200
-    assert resp.json() == {"returncode": 1, "stdout": "", "stderr": "error occurred"}
+    assert resp.json() == {
+        "returncode": 1, "stdout": "", "stderr": "error occurred", "timed_out": False,
+    }
+
+
+@pytest.mark.parametrize(
+    "timeout,expected",
+    [
+        pytest.param(
+            subprocess.TimeoutExpired(cmd="start.sh", timeout=120,
+                                      output=b"pulling image", stderr=b"still waiting"),
+            {"returncode": -1, "stdout": "pulling image", "stderr": "still waiting",
+             "timed_out": True},
+            id="captured-output-is-bytes",
+        ),
+        pytest.param(
+            subprocess.TimeoutExpired(cmd="start.sh", timeout=120),
+            {"returncode": -1, "stdout": "", "stderr": "", "timed_out": True},
+            id="nothing-captured",
+        ),
+    ],
+)
+def test_exec_script_timeout_is_a_typed_result(scripts_dir, monkeypatch, timeout, expected):
+    """The Agent killing the script at its own timeout is an answer, not an
+    agent error: the script may already have started the container, so the
+    caller has to observe rather than give up on a 500. TimeoutExpired carries
+    bytes even under text=True."""
+    _install(scripts_dir, "start.sh")
+    monkeypatch.setattr(runtime_api, "SCRIPT_RUNNER", _RecordingRunner(raises=timeout))
+
+    resp = client.post("/runtime/exec-script", json={"script": "start.sh"})
+
+    assert resp.status_code == 200
+    assert resp.json() == expected
 
 
 @pytest.mark.parametrize(
     "failure",
-    [
-        subprocess.TimeoutExpired(cmd="start.sh", timeout=120),
-        OSError("Exec format error"),
-    ],
-    ids=["timeout", "oserror"],
+    [OSError("Exec format error")],
+    ids=["oserror"],
 )
 def test_exec_script_runner_failure_is_not_swallowed(scripts_dir, monkeypatch, failure):
-    """The route has NO handler for a failing process launch, and that is the
-    shipped contract. Pinned in both readings: the exception propagates (nothing
-    quietly turns a launch failure into rc 0) and the caller meets a 500 on the
-    wire, which is a different fact from "the script ran and failed"."""
+    """A process that cannot be launched has no handler, and that is the
+    contract: the exception propagates (nothing quietly turns a launch failure
+    into rc 0) and the caller meets a 500 on the wire, which is a different
+    fact from "the script ran and failed"."""
     _install(scripts_dir, "start.sh")
     monkeypatch.setattr(runtime_api, "SCRIPT_RUNNER", _RecordingRunner(raises=failure))
 

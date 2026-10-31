@@ -211,12 +211,12 @@ A capability with no consumer import edge is **not probed at all** and carries `
 
 The manifest's second list. A `dependencies` row records what a thing IS; a
 `watchlist` entry records a condition somebody is waiting for that **no
-comparison axis can express**. Six entries.
+comparison axis can express**. Three entries.
 
 - **Required fields:** `id` (kebab-case, unique), `subject`, `kind`, `condition`, `rationale`, `recorded`. `subject` is either a `dependencies` row id or `null` — a watch about something that is not a row (a transitive package, an alternative we do not use) is legitimate and must say `null` rather than invent a row.
 - **`kind` is a closed vocabulary declared in `meta.watchlist_kinds`:** `release-threshold | component-threshold | transitive-retirement | maturity`. An undeclared kind refuses the manifest (check `11-watchlist`). The loader enforces **membership only** — it reads whatever the manifest declares and never names a kind itself — but the manifest is not the vocabulary's only home: `render.py` keeps a parallel label map, `_WATCH_KIND_LABEL`, that turns each value into the prose the rendered table shows. A kind added to the manifest alone therefore loads, validates and renders, with the raw value in the `kind` column, because the label lookup falls back to the value it was handed instead of failing. **Add a kind in both places, in one change.**
 - **An entry may not carry a verdict.** Check 11 rejects `status`, `verdict`, `met`, `satisfied`, `triggered`, `action`, `due`, `priority`, `severity` outright. The entry says what is being watched for; whether it happened is not this instrument's judgement to make, and a field for it could not be maintained honestly.
-- **Why a watch exists at all:** the upstream axis answers "is the installed version the newest published one". Several real conditions are invisible to that question — a newest release that is still inside an advisory's affected range (`caddy-2-11-5`, `nltk-pathsec-fix-release`), a version that moves while its embedded component does not (`tunnel-client-x-net-0-55-0`), a package nobody can retire by decision (`httpx-transitive-retirement`), a pin that can only be strengthened once upstream publishes at all (`ifbench-pypi-release`), or a maturity nobody may threshold yet (`httpxr-maturity`).
+- **Why a watch exists at all:** the upstream axis answers "is the installed version the newest published one". Several real conditions are invisible to that question — a newest release that is still inside an advisory's affected range (`release-threshold`), a version that moves while its embedded component does not (`component-threshold`), a package nobody can retire by decision (`httpx-transitive-retirement`), a pin that can only be strengthened once upstream publishes at all (`ifbench-pypi-release`), or a maturity nobody may threshold yet (`httpxr-maturity`).
 
 ---
 

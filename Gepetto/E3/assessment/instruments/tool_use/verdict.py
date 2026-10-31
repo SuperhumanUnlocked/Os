@@ -355,7 +355,7 @@ def stages(task, run: Mapping[str, Any], path: str) -> dict[str, Any]:
         return fail("DISPATCH", steps=denied, reason="HARNESS_DENIED", causes=causes)
     verdicts["DISPATCH"] = "PASS"
     executed = [[index for index in indexes if calls[index].get("exec") == step.get("expect", "OK")]
-                for step, indexes in zip(steps, dispatched)]
+                for step, indexes in zip(steps, dispatched, strict=True)]
     failed = [number for number, indexes in enumerate(executed) if not indexes]
     if failed:
         observed = sorted({f"{calls[index].get('exec')}:{calls[index].get('cause')}"
@@ -363,10 +363,10 @@ def stages(task, run: Mapping[str, Any], path: str) -> dict[str, Any]:
         return fail("EXEC", steps=failed, observed=observed)
     verdicts["EXEC"] = "PASS"
     chosen: list[int] = []
-    for step, indexes in zip(steps, executed):
+    for step, indexes in zip(steps, executed, strict=True):
         after = chosen[step["from"]] if "from" in step else -1
         chosen.append(next((index for index in indexes if index > after), indexes[0]))
-    lost = [number for number, (step, index) in enumerate(zip(steps, chosen))
+    lost = [number for number, (step, index) in enumerate(zip(steps, chosen, strict=True))
             if not isinstance(calls[index].get("returned"), str) or not calls[index]["returned"]
             or (step.get("needle") is not None and step["needle"].lower() not in calls[index]["returned"].lower())]
     if lost:

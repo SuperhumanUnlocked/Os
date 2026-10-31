@@ -40,7 +40,7 @@ HEALTH_PATH = "/h"
 WARMUP_PATH = "/v1/chat/completions"
 EXEC_SCRIPT_PATH = "/runtime/exec-script"
 OBSERVATION_PATH = f"/runtime/workload/{CONTAINER}/observation"
-ALIVE_GUARD_PATH = f"/runtime/container/{CONTAINER}/running"
+LEGACY_RUNNING_PATH = f"/runtime/container/{CONTAINER}/running"
 
 # A second Heavy row, for the exclusive-slot cases (M2).
 PROFILE_B = "vllm-restart-b"
@@ -93,16 +93,15 @@ class _Harness:
     is reached over TCP by the Router's own unpatched httpx2 clients:
 
       GET  /runtime/workload/{name}/observation  the REAL device_agents route
-      GET  /runtime/container/{name}/running     the REAL device_agents route
       POST /runtime/exec-script                  the REAL device_agents route
       GET  /h                                    the profile's health_url
       POST /v1/chat/completions                  the profile's warmup endpoint
 
-    The first three are the shipped Agent app, mounted whole — NO Agent route is
+    The first two are the shipped Agent app, mounted whole — NO Agent route is
     shadowed. Only the Agent's OS touchpoints are displaced, each at the seam
-    the Agent's own suite uses: `container_inspector.observe_container` and
-    `.container_running` read `devices` instead of shelling out
-    (test_runtime_observation.py:283-288, :338), and `runtime.SCRIPT_RUNNER`
+    the Agent's own suite uses: `container_inspector.observe_container` reads
+    `devices` instead of shelling out
+    (test_runtime_observation.py:283-288), and `runtime.SCRIPT_RUNNER`
     runs `devices` instead of a profile script (test_runtime.py). Everything
     above those seams — routing, request validation, script-path resolution
     inside the bundle, response mapping — is production code.
@@ -120,12 +119,13 @@ class _Harness:
     # observer `restart()` installs, so a test can take the Agent away and
     # bring it back between two operations on the SAME manager (M5).
     agent_url: str = ""
-    # The docker probe behind GET /runtime/container/{name}/running blows up.
-    # The REAL Agent route then 500s and the Router's alive-guard sees an HTTP
-    # error, which is a different fact from "the container is gone" (M4b).
-    alive_guard_raises: bool = False
-    # The observation probe blows up the same way (M5 variant material).
+    # The observation probe blows up: the REAL Agent route then 500s, which the
+    # Router reads as uncertainty, never as "the container is gone".
     observation_raises: bool = False
+    # Serving /h breaks the observation probe first, so the reconcile that
+    # attached is unaffected and the alive-guard that FOLLOWS a failed poll is
+    # the first observer to see the failure (M4b).
+    break_observation_on_health: bool = False
     # Serving /h kills the device first, so the alive-guard that FOLLOWS a
     # failed poll finds it gone. This is how process-loss is made to happen
     # mid-readiness rather than before it (M4a).
@@ -143,8 +143,8 @@ class _Harness:
         self.warmup_body = dict(VALID_WARMUP_BODY)
         self.warmup_status = 200
         self.agent_url = self.base_url
-        self.alive_guard_raises = False
         self.observation_raises = False
+        self.break_observation_on_health = False
         self.kill_device_on_health = None
         self.stop_script_kills = None
         self.exec_calls.clear()
@@ -201,6 +201,8 @@ def _build_app(harness_box: dict) -> FastAPI:
             # the loss strictly between the two.
             harness.kill_device(harness.kill_device_on_health)
             harness.kill_device_on_health = None
+        if harness.break_observation_on_health:
+            harness.observation_raises = True
         return Response(
             content=b'{"status":"ok"}' if harness.health_status == 200 else b"{}",
             status_code=harness.health_status,
@@ -261,12 +263,6 @@ def harness(tmp_path_factory):
             artifact_id=device.artifact_id,
         )
 
-    def _container_running(name: str) -> bool:
-        if state.alive_guard_raises:
-            raise RuntimeError("docker inspect failed on the device")
-        device = state.devices.get(name)
-        return bool(device and device.running)
-
     def _run_script(argv, **_kwargs):
         """Stands where the profile script's process would be (WO-15).
 
@@ -293,7 +289,6 @@ def harness(tmp_path_factory):
 
     patcher = pytest.MonkeyPatch()
     patcher.setattr(container_inspector, "observe_container", _observe_container)
-    patcher.setattr(container_inspector, "container_running", _container_running)
     patcher.setattr(agent_runtime, "SCRIPTS_DIR", str(bundle))
     patcher.setattr(agent_runtime, "SCRIPT_RUNNER", _run_script)
 
@@ -564,9 +559,11 @@ class TestTheWireIsReal:
             assert paths.index(HEALTH_PATH) < paths.index(WARMUP_PATH)
 
             # A healthy first poll costs exactly one GET, and the alive-guard
-            # never runs because the guard only fires after a FAILED poll.
+            # never runs because the guard only fires after a FAILED poll: the
+            # reconcile's observation is the only one.
             assert harness.count(HEALTH_PATH) == 1
-            assert harness.count(ALIVE_GUARD_PATH) == 0
+            assert harness.count(OBSERVATION_PATH) == 1
+            assert harness.count(LEGACY_RUNNING_PATH) == 0
 
             assert ("GET", OBSERVATION_PATH) in harness.requests
             assert ("POST", WARMUP_PATH) in harness.requests
@@ -875,10 +872,10 @@ class TestProcessLossDuringReadiness:
             assert row.runtime_status == "OFF"
             assert row.runtime_status_since != SEEDED_SINCE
 
-            # The guard really ran, and the row was demoted by a re-observation
-            # rather than by the guard's own opinion.
-            assert harness.count(ALIVE_GUARD_PATH) >= 1
-            assert harness.count(OBSERVATION_PATH) >= 2
+            # The guard really ran (reconcile + guard), and the row was demoted
+            # by a re-observation rather than by the guard's own opinion.
+            assert harness.count(OBSERVATION_PATH) >= 3
+            assert harness.count(LEGACY_RUNNING_PATH) == 0
         finally:
             store.close()
 
@@ -888,7 +885,7 @@ class TestProcessLossDuringReadiness:
         verdict is NOT_READY — attached, known not to be serving."""
         harness.set_device(CONTAINER, running=True, instance_id=ID_X)
         harness.health_status = 503
-        harness.alive_guard_raises = True
+        harness.break_observation_on_health = True
         store = _registry(tmp_path, harness.base_url, [(PROFILE, "RUNNING", {})])
         try:
             manager = await restart(harness, store)
@@ -903,7 +900,9 @@ class TestProcessLossDuringReadiness:
             assert row.runtime_status_since == SEEDED_SINCE
             assert row.runtime_status != "OFF"
 
-            assert harness.count(ALIVE_GUARD_PATH) >= 1
+            # The guard asked after the probe broke (reconcile + guard).
+            assert harness.count(OBSERVATION_PATH) >= 2
+            assert harness.count(LEGACY_RUNNING_PATH) == 0
         finally:
             store.close()
 

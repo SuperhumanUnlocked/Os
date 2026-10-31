@@ -541,16 +541,13 @@ dependencies:
     manager_ref: null
     unmanaged_reason: manual-vendor-drop
     acquisition_kind: github-release
-    # MACHINE-LOCAL CUSTODY (BL-168 AP-3). The drop lives under the tools root,
-    # outside every repository and every release (production: the ProdRoot's
-    # tools directory, beside releases/ and instance/). No clone, no
-    # materialize and no Gepetto/setup.ps1 creates or restores it; it is
-    # observed only on a run that names the root with --tools-root.
+    # MACHINE-LOCAL CUSTODY. The drop lives under the tools root, outside every
+    # repository and every release (production: the ProdRoot's tools
+    # directory, beside releases/ and instance/). No clone, no materialize and
+    # no Gepetto/setup.ps1 creates or restores it; it is observed only on a run
+    # that names the root with --tools-root.
     install_location: "%GEPETTO_TOOLS_ROOT%/OpenAITunnelclient"
-    # No declared constraint. The one that stood here cited a .gitignore entry
-    # for the drop's former in-repository location; that entry says nothing
-    # about where the drop is now, so it was custody evidence for an empty
-    # directory. No file in any repository declares a constraint on this
+    # No declared constraint: no file in any repository constrains this
     # binary, and an anchor written only so that something verifies would be
     # an artificial one.
     declared_constraints: []
@@ -559,119 +556,59 @@ dependencies:
       bin: "%GEPETTO_TOOLS_ROOT%/OpenAITunnelclient/tunnel-client.exe"
       args: ["--version"]
       regex: '^(\d+\.\d+\.\d+(?:\+[0-9a-f]+)?)'
-    # TARGET, NOT RUNNING (BL-180 WO-T/WO-T2, 2026-10-31; concept D7). This
-    # block and vendor_attested_digests below name v0.0.19, staged for the PL
-    # cutover after the release GO (PL ruling 2026-10-31 retargeted the wave
-    # from v0.0.18). The drop under the tools root still runs 0.0.14+0f870e50;
-    # local_witness_digests keeps witnessing THAT executable, and the
-    # observation reports installed 0.0.14 against upstream 0.0.19 as `behind`.
-    # The drift is deliberate and must read as drift: nothing in this row may
-    # grade the running binary green against the target.
     expected_sha:
       algorithm: sha256
       value: "1d0ecc3a54f2a51e27a635ac155f40fbb95df58c52cdeddf6c75532cc0bbeb25"
       artifact_kind: archive
       artifact_name: "tunnel-client-v0.0.19-windows-amd64.zip"
-      # The digest's origin is the vendor's own sums file, published as a
-      # release asset. It used to be cited as a copy inside the in-repository
-      # drop, which no longer exists anywhere a repository-relative path could
-      # reach, so --verify-anchors now reports this provenance `unanchored`
-      # (outside this repository) — the honest verdict, not a failure. Until
-      # 2026-10-31 the value pinned the v0.0.14 archive
-      # (784ab8da7b5a88f0109f1fd8aaf0a1c86067430b896dddf307ef7e3cc49fa1a5);
-      # the interim v0.0.18 target (8d0da1ce79532d44ccc5ed5d8bd36cdfffba37dfd287c602d69635c8bb5db2b2)
-      # was never installed and was superseded the same day.
+      # The digest's origin is the vendor's own sums file, a release asset
+      # outside this repository, so --verify-anchors reports this provenance
+      # `unanchored` — the honest verdict, not a failure.
       provenance: "github:openai/tunnel-client release v0.0.19 asset SHA256SUMS.txt"
-      # THE INSTALLED EXECUTABLE IS NOT PINNED, AND CANNOT BE.
-      # SHA256SUMS.txt digests archives only. EX1 re-checked this against the
-      # v0.0.14 asset set (2026-09-14, BL-150 AP-1) rather than carrying the
-      # v0.0.12 finding forward: the property holds, and the set did grow. It is
-      # now archives (*-all.tar.gz, *-all.zip, per-platform *.zip across
-      # darwin/linux/windows x amd64/arm64, and source *.tar.gz) plus
-      # non-archive metadata (SHA256SUMS.txt, *-licenses.txt, *.spdx.json,
-      # *-scan-manifest.json) and three files v0.0.12 did not publish:
-      # *-vulnerability-report.json, *.openvex.json and *-enterprise-evidence.json.
-      # No bare executable is published in v0.0.14 either, so there is still no
-      # upstream digest for tunnel-client.exe to record.
-      # Integrity of the extracted exe is therefore unverifiable against vendor
-      # truth by digest alone. Recorded under BL-121 F05.
-      # v0.0.18 and v0.0.19 still publish no bare executable, but the per-platform SPDX
-      # sidecar inventories the archive payload by sha256, tunnel-client.exe
-      # included — see vendor_attested_digests below.
+      # THE ARCHIVE DIGEST DOES NOT PIN THE EXECUTABLE. SHA256SUMS.txt digests
+      # archives only and no release publishes a bare executable, so the sums
+      # file has no entry for tunnel-client.exe. The per-platform SPDX sidecar
+      # inventories the archive payload by sha256, tunnel-client.exe included —
+      # see vendor_attested_digests below.
       covers_installed_executable: false
-    # No vendor_attested_digests key — but NOT because no attestation exists.
-    # v0.0.14 publishes a sigstore provenance bundle,
-    # tunnel-client-v0.0.14-provenance.sigstore.json, whose declared coverage is
-    # the regular release artifacts except the bundle itself, which includes the
-    # archive this row pins.
+    # The release also publishes a sigstore provenance bundle. It is generated
+    # AFTER SHA256SUMS.txt and is therefore absent from it, so a check that
+    # scans only the sums file wrongly concludes the vendor signs nothing.
     #
-    # It went unnoticed until BL-150 AP-X-1 A1 read the release evidence,
-    # because the bundle is generated AFTER SHA256SUMS.txt (the evidence file
-    # says so in as many words) and is therefore absent from the sums file every
-    # earlier check scanned. The comment that stood here until then said this
-    # vendor published no signature of any kind. That was a false negative about
-    # supply-chain posture, which is the opposite of the error this comment
-    # exists to prevent. Recorded so the next reader inherits the correction and
-    # not the claim.
-    #
-    # The key stays omitted because Gepetto cannot VERIFY such a bundle: no
-    # sigstore verification tooling is adopted, and the bundle is not held
-    # locally. Recording a digest this instrument cannot check would assert
-    # exactly the verification it has not performed.
-    #
-    # NO VERIFICATION CAPABILITY IS PLANNED. This comment previously said the
-    # capability was tracked by BL-151; BL-151 closed RELEASED on 2026-09-17
-    # with no successor carrying it, so that sentence had become a promise
-    # nobody owned — the reader inherited an expectation of coverage that was
-    # not coming. Corrected under BL-149 AP-3. This row's supply-chain position
-    # rests on expected_sha alone: the pinned ARCHIVE is checked against a
-    # vendor digest, the extracted executable is not, and the local witness
-    # below is drift evidence rather than verification. If that ever changes,
-    # it will be because a BL adopted the tooling, not because this comment
-    # anticipated one.
-    #
-    # v0.0.19 (BL-180 WO-T2, 2026-10-31; the same procedure first ran for
-    # v0.0.18 under WO-T): the key is present because the bundle WAS verified
-    # once, by the executor at staging time, with the vendor's documented
-    # command (GitHub CLI `gh attestation verify --bundle
-    # tunnel-client-v0.0.19-provenance.sigstore.json`, signer workflow
+    # This instrument has no sigstore tooling and verifies nothing at report
+    # time. The entry below rests on a one-time check at install staging with
+    # the vendor's documented command (GitHub CLI `gh attestation verify
+    # --bundle tunnel-client-v0.0.19-provenance.sigstore.json`, signer workflow
     # openai/tunnel-client/.github/workflows/release.yml, source ref
     # refs/tags/v0.0.19, source and signer digest
-    # 01d67bb4da0d8359b808b4761f8db171ab682cd7 — the commit the annotated tag
-    # v0.0.19 points to —, predicate SLSA provenance v1, github-hosted runner,
-    # one transparency-log entry) over the archive, its SPDX sidecar, its
-    # license report and SHA256SUMS.txt — all four passed, and a tampered copy
-    # failed. This instrument still verifies nothing at report time; the entry
-    # records what was checked, by whom and when. covers_installed_executable
-    # is false because the digest is the TARGET executable: the installed one
-    # is still 0.0.14 (see the D7 note above).
+    # 01d67bb4da0d8359b808b4761f8db171ab682cd7, predicate SLSA provenance v1,
+    # github-hosted runner, one transparency-log entry) over the archive, its
+    # SPDX sidecar, its license report and SHA256SUMS.txt: all four passed and
+    # a tampered copy failed. A digest recorded without that check would
+    # assert a verification nobody performed. covers_installed_executable is
+    # true because the installed executable hashes to this digest.
     vendor_attested_digests:
       - algorithm: sha256
         value: "7e93a39a567c87154a0aef2091b81100d78f9093c4603412cc2b55bed3dfe5ea"
         artifact_kind: executable
         artifact_name: "tunnel-client.exe"
         provenance: "github:openai/tunnel-client release v0.0.19 (published 2026-10-30, source digest 01d67bb4da0d8359b808b4761f8db171ab682cd7) asset tunnel-client-v0.0.19-windows-amd64.spdx.json (file inventory, SHA256), byte-identical to the sidecar embedded in tunnel-client-v0.0.19-windows-amd64.zip, listed in SHA256SUMS.txt and covered by tunnel-client-v0.0.19-provenance.sigstore.json"
-        covers_installed_executable: false
-    #
+        covers_installed_executable: true
     # This row's witness is WEAKER than caddy's in a way that matters: caddy's
     # was written by the installer at extraction time, this one was measured by
     # us afterwards. It therefore witnesses only "unchanged since we first
     # looked", not "unchanged since it was unpacked".
     local_witness_digests:
       - algorithm: sha256
-        value: "fcc85a69ec0ad82518e4f8964f60c45e31787957782a0fc9c1b0c44e82d61b9b"
+        value: "7e93a39a567c87154a0aef2091b81100d78f9093c4603412cc2b55bed3dfe5ea"
         artifact_kind: executable
         artifact_name: "tunnel-client.exe"
         witness_kind: locally-measured
         semantics: "drift/replacement witness; not supply-chain verification"
-        # Measured at the drop's former in-repository location. The value is
-        # kept, not re-measured: it is the drift witness for the moved drop
-        # too, and only hashing tunnel-client.exe under the tools root can show
-        # whether the moved file is still the measured one.
-        # Re-measured 2026-10-31 (BL-180 WO-T) under the production tools root:
-        # unchanged. This is the RUNNING executable's witness and stays 0.0.14
-        # until the PL cutover replaces the file.
-        provenance: "measured on this host 2026-09-14 (BL-150 AP-1) at the former in-repository drop; no vendor digest for any executable exists upstream to check it against"
+        # Equal to the vendor-attested digest above. The two stay separate
+        # entries because they answer different questions: the attested one
+        # says which bytes the vendor shipped, this one says which bytes run.
+        provenance: "measured on this host 2026-10-31 under the production tools root (running 0.0.19+01d67bb4)"
         covers_installed_executable: true
     latest_source: "github:openai/tunnel-client"
     version_scheme: semver
@@ -680,45 +617,37 @@ dependencies:
       - "The Go flag parser strips backslashes: --mcp.command must be given a forward-slash path. The requirement is documented inline in the drop's own start_tunnel.cmd — stated here rather than cited, because that file lives outside every repository and a citation into it could never be verified from one."
       - "Reads machine-local credentials from tunnel.env in the drop. Key names only are inventoried; values are never recorded in this manifest."
       - "Spawns the gepetto-access MCP adapter as a child process via start_chatgpt_mcp.cmd."
-      - "EMBEDDED COMPONENT, DORMANT: the build carries a bundled cloudflared (2026.7.2). Presence fact only — recorded because it is a second vendor's code inside this artifact, and because it is the component this row's watch condition is written against. It has zero consumers here: bundled cloudflared is supervised only when a Cloudflare Tunnel token is supplied, and none is. Per the sigma-Pivot rule no probe is wired for it and it gets no runtime_observations entry — a capability with no consumer is not observed."
+      - "EMBEDDED COMPONENT, DORMANT: the release archive bundles cloudflared.exe beside tunnel-client.exe (vendor SPDX inventory, sha256 581ea1df46a9d61ead0916b389bd6cca8a14d5a3090e656c8317aa41a617a6d4); the drop installs only tunnel-client.exe, whose Go build info names no cloudflared module. The inventory states no cloudflared version, and the release's cloudflared source asset carries only the Go pseudo-version v0.0.0-20261020083048-002a5ccaf75a, so no version is recorded here. Presence fact only — recorded because it is a second vendor's code inside this artifact. It has zero consumers here: bundled cloudflared is supervised only when a Cloudflare Tunnel token is supplied, and none is. Per the sigma-Pivot rule no probe is wired for it and it gets no runtime_observations entry — a capability with no consumer is not observed."
       - "LATENT PORT COLLISION: the vendor default for --health.listen-addr is 127.0.0.1:8080, which is exactly services.caddy.port. The two never collide today only because the drop's machine-local start_tunnel.cmd passes 127.0.0.1:8085 explicitly. The guard is therefore machine-local and outside version control; a drop restored from vendor defaults would contest Caddy's port."
       - "RETENTION REASON: the tunnel is a privacy choice, not a vendor constraint. ChatGPT accepts any remote MCP server over SSE or streamable HTTP, so a public HTTPS endpoint is an equally supported path; this client is retained because it needs no public DNS record, no inbound port and no authorization server to operate. Recorded so a later review re-examines the trade rather than inheriting 'there was no alternative'."
       - "EXPOSURE SCOPE is a deliberate PL ruling (2026-08-24), not an oversight: the governance grants behind this tunnel are adjustable at any time and the tunnel is started manually by the operator. This manifest observes the binary; it does not own the exposure policy."
-      - "Supply-chain evidence assessment for v0.0.14 (2026-09-15, revised when the three evidence assets became available locally and were checksum-verified against SHA256SUMS.txt). OpenVEX (openvex.dev/ns/v0.2.0, author OpenAI, 17 statements): every statement carries status under_investigation, which the release evidence labels openVexDisposition emitted-under-investigation; none is affected, not_affected or fixed. Thirteen of the 17 name a module present in this executable and are escalated by id to PL: GHSA-5cv4-jp36-h3mw, GHSA-hfvc-g4fc-pqhx, GO-2026-4440, GO-2026-4441, GO-2026-4918, GO-2026-5024, GO-2026-5025, GO-2026-5026, GO-2026-5027, GO-2026-5029, GO-2026-5030, GO-2026-5158, GO-2026-5942. The other four name modules this binary does not contain; they belong to the bundled cloudflared.exe, which this drop does not install. The vulnerability report was cross-checked against the same build-info module list for the exact artifact installed here (scan input windows-amd64/client, SBOM tunnel-client-v0.0.14-windows-amd64.spdx.json): 17 matches, the same 13 on embedded modules, the same ids, and every matched version identical to the build info, with the golang.org/x/net h1 digest identical to the one read from the installed file — the scan and this host describe the same bytes. Enterprise evidence corroborates identity on two axes: its sourceDigest equals the git sha this executable reports through --version, and it lists this row's pinned archive at the digest expected_sha already records. It also names a sigstore provenance bundle covering all regular release artifacts except the bundle itself, generated after SHA256SUMS.txt and therefore absent from it. No statement asserts this build is affected, and no vulnerability verdict is recorded on this row: under_investigation is the vendor's open question, not an answer this instrument may close."
+      - "SUPPLY-CHAIN POSITION: the archive is identified against the vendor's SHA256SUMS.txt (expected_sha); the installed executable against the vendor's per-platform SPDX file inventory (vendor_attested_digests) and the local witness. Embedded module versions are read from the executable's own Go build info (`go version -m`), never from the release-level SBOM, which also lists the modules of the bundled cloudflared.exe this drop does not install. The release's OpenVEX statements, vulnerability report and enterprise evidence are the vendor's assessment; no vulnerability verdict is recorded on this row, because grading or closing the vendor's statements is not this instrument's call."
     aliases: ["openai/tunnel-client", "Secure MCP Tunnel client"]
     source_annotation: >
-      E3 distribution-channel re-check 2026-08-16 (HTTP 200, GitHub REST):
-      repository openai/tunnel-client is public, Apache-2.0, Go, default branch
-      master. Distribution channels as published today are GitHub Release
-      archives (primary), plus OCI images at ghcr.io/openai/tunnel-client
-      introduced at v0.0.11 with SBOM and provenance metadata; a Homebrew
-      formula is generated but publication is not enabled. Channel observation
-      only — no acquisition or version change is implied.
-      EX1 staging 2026-10-31 (BL-180 WO-T, retargeted by WO-T2 per PL ruling
-      of the same day): v0.0.19 (published 2026-10-30, not pre-release,
-      annotated tag on commit 01d67bb4) is staged outside every repository for
-      the PL cutover after the release GO; the drop keeps running
-      0.0.14+0f870e50 until then, which is deliberate drift (D7). Asset family:
-      the full `tunnel-client` client flavour,
-      tunnel-client-v0.0.19-windows-amd64.zip. The installed executable's Go
-      build info names github.com/openai/tunnel-client/cmd/client, and the
-      vendor README describes tunnel-client-runtime and
-      tunnel-client-runtime-cloudflared as narrow runtime surfaces exposing
-      only `run`, so neither is a drop-in for this one. The new executable
-      reports 0.0.19+01d67bb4, Go go1.27.3 (was go1.27.0), same module path and
-      build settings; its embedded golang.org/x/net is v0.60.0 (was v0.43.0).
-      The `run` flag set grew from 61 to 73 with none removed, and the flags
-      the drop's start_tunnel.cmd passes are unchanged. Releases v0.0.15 to
-      v0.0.18 add only opt-in features (trace forwarding, local tracing,
-      request-id forwarding, AWS workload identity, loopback Harpoon
-      templates). v0.0.19 changes one default this drop is subject to:
-      `--mcp.stdio-failure-policy` (env MCP_STDIO_FAILURE_POLICY) defaults to
-      `restart`, so an unexpectedly exiting MCP adapter child is restarted
-      (backoff 100 ms doubling to 5 s, reset after 30 s stable) instead of
-      ending the tunnel-client; a forwarded console or OS signal still shuts
-      the client down. The drop has no external supervisor, so the default is
-      adopted and no launcher changes; `exit` remains available through the
-      environment variable, which older clients ignore.
+      Distribution: GitHub Release archives (primary) of the public Apache-2.0
+      Go repository openai/tunnel-client, plus OCI images at
+      ghcr.io/openai/tunnel-client with SBOM and provenance metadata; a
+      Homebrew formula is generated but not published.
+      Installed: v0.0.19 (annotated tag on commit 01d67bb4), the full
+      `tunnel-client` client flavour from
+      tunnel-client-v0.0.19-windows-amd64.zip, under the production tools root
+      outside every repository. The executable reports 0.0.19+01d67bb4; its Go
+      build info names go1.27.3, module path
+      github.com/openai/tunnel-client/cmd/client and golang.org/x/net v0.60.0.
+      tunnel-client-runtime and tunnel-client-runtime-cloudflared expose only
+      `run` and are not drop-ins for this flavour.
+      Must hold: every flag the drop's start_tunnel.cmd passes is accepted by
+      the installed version. `--mcp.stdio-failure-policy` (env
+      MCP_STDIO_FAILURE_POLICY) defaults to `restart`: an exiting MCP adapter
+      child is restarted (backoff 100 ms doubling to 5 s, reset after 30 s
+      stable) instead of ending the client, and a forwarded console or OS
+      signal still shuts it down. The drop has no external supervisor and
+      relies on that default; `exit` stays available through the environment
+      variable.
+      Verification: archive against the vendor's SHA256SUMS.txt, executable
+      against the vendor's SPDX inventory and the local witness (both
+      7e93a39a…e5ea). The Go build info covers the tunnel-client binary only;
+      the bundled cloudflared.exe is not installed and carries its own modules.
 
   # --------------------------------------------------------------------
   # uv-world (version_scheme "none"; NO package rows — see header)
@@ -987,29 +916,6 @@ dependencies:
 # ============================================================================
 
 watchlist:
-
-  - id: tunnel-client-x-net-0-55-0
-    subject: tunnel-client
-    kind: component-threshold
-    condition: "a tunnel-client release whose embedded golang.org/x/net is at or above v0.55.0"
-    rationale: >
-      The trigger is the COMPONENT, not the toolchain. Caddy is the proof that
-      the distinction is real: it ships golang.org/x/net v0.55.0 — patched for
-      CVE-2026-39821 — while built with go1.26.3, below the go1.26.6 stdlib
-      fix. Watching the Go version would therefore have flagged caddy and
-      cleared nothing. The toolchain version is a secondary note on the
-      reading, never the condition.
-      Measured embedded values, read from each binary's own Go build info:
-      tunnel-client 0.0.12 — x/net v0.43.0. tunnel-client 0.0.14 — x/net
-      v0.43.0, measured on this host 2026-09-15 from the installed
-      tunnel-client.exe (sha256 fcc85a69…d61b9b), built with go1.27.0 for
-      windows/amd64. The component did not move between the two releases.
-      One reading hazard, recorded because the SBOM invites it: the v0.0.14
-      windows-amd64 archive bundles a second binary, cloudflared.exe, whose
-      embedded x/net is v0.56.0, and the release-level SPDX document lists both
-      x/net versions under the release package. The condition above is about
-      the tunnel-client binary, which is the only one this drop installs.
-    recorded: "2026-08-24"
 
   - id: httpxr-maturity
     subject: null
