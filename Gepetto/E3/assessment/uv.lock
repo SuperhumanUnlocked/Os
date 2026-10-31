@@ -1144,7 +1144,7 @@ wheels = [
 
 [[package]]
 name = "inspect-evals"
-version = "0.23.0"
+version = "0.27.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "backoff" },
@@ -1162,9 +1162,9 @@ dependencies = [
     { name = "tiktoken" },
     { name = "toml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b4/65/a93652e09217d5d649e8747b83faca53710cee1852727410f32791d4ddff/inspect_evals-0.23.0.tar.gz", hash = "sha256:383e4cd19d0f75df43f4e07f103020669a5df61ec4f9716dd0e3db1ab862df7c", size = 38699513, upload-time = "2026-10-02T06:20:59.565Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/36/f8/24614ec5d72b629a5f59b4e259e2c2ab86e11a25d27dd3199dd641fc2d81/inspect_evals-0.27.0.tar.gz", hash = "sha256:9e471b7ca6e4b530c4332455c9bded355950d0267ee1c5a80db20b92b8e25766", size = 38927283, upload-time = "2026-10-30T04:07:57.811Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/69/1c/44b6a325ff9917ca57af122287ced47368c6b181c9c455da4e8c51cc356f/inspect_evals-0.23.0-py3-none-any.whl", hash = "sha256:a548e5049c0a5e5938e2e1525d99a025b3f69fa8e260f345c0f730b4da4af0b1", size = 21165717, upload-time = "2026-10-02T06:20:56.207Z" },
+    { url = "https://files.pythonhosted.org/packages/89/1f/1a444691164e08c1c47104948f92a7fa29bf79d88fd871abda6759a0f47f/inspect_evals-0.27.0-py3-none-any.whl", hash = "sha256:30fa01348219d48831a6c3ad1ca3bb78e6e6b3155bbde71c9f3fa7a84994e05e", size = 21406712, upload-time = "2026-10-30T04:07:54.068Z" },
 ]
 
 [package.optional-dependencies]
