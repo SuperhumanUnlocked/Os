@@ -82,6 +82,15 @@ EXEC_SCRIPT_TIMEOUT_SEC = 120
 SCRIPT_RUNNER = subprocess.run
 
 
+def _captured_text(output) -> str:
+    """Output carried by a TimeoutExpired: bytes even under text=True, or None."""
+    if output is None:
+        return ""
+    if isinstance(output, bytes):
+        return output.decode("utf-8", errors="replace")
+    return output
+
+
 def _validate_script_name(script: str) -> Path:
     """
     Validate script name contains no path separators (IC-10).
@@ -119,13 +128,22 @@ async def exec_script(request: ExecScriptRequest) -> ExecScriptResponse:
     logger.info(f"exec-script: {request.script} {request.argv}")
 
     # IC-4: subprocess in asyncio.to_thread, shell=False, args as array
-    result = await asyncio.to_thread(
-        SCRIPT_RUNNER,
-        [str(script_path)] + request.argv,
-        capture_output=True,
-        text=True,
-        timeout=EXEC_SCRIPT_TIMEOUT_SEC,
-    )
+    try:
+        result = await asyncio.to_thread(
+            SCRIPT_RUNNER,
+            [str(script_path)] + request.argv,
+            capture_output=True,
+            text=True,
+            timeout=EXEC_SCRIPT_TIMEOUT_SEC,
+        )
+    except subprocess.TimeoutExpired as e:
+        logger.warning("exec-script: %s killed after %ss", request.script, EXEC_SCRIPT_TIMEOUT_SEC)
+        return ExecScriptResponse(
+            returncode=-1,
+            stdout=_captured_text(e.stdout),
+            stderr=_captured_text(e.stderr),
+            timed_out=True,
+        )
 
     return ExecScriptResponse(
         returncode=result.returncode,

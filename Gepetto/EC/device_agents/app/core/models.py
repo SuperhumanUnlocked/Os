@@ -122,10 +122,16 @@ class ExecScriptRequest(BaseModel):
 
 
 class ExecScriptResponse(BaseModel):
-    """POST /runtime/exec-script response."""
+    """POST /runtime/exec-script response.
+
+    `timed_out` means the Agent killed the script at its own timeout. The
+    script's Docker effect may already have happened, so the caller observes
+    the workload instead of reading `returncode` (-1 then) as a failure.
+    """
     returncode: int
     stdout: str
     stderr: str
+    timed_out: bool = False
 
 
 class ContainerStatusResponse(BaseModel):
