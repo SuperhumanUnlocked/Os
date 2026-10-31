@@ -816,7 +816,7 @@ $CaddyBin        = Join-Path $BundleRoot $RuntimeConfig.paths.caddy_bin
 $CaddyRuntimeDir = Split-Path $CaddyBin
 # Version this repo is verified against (BL-132 AP-2). Bump deliberately, together
 # with Gepetto/EC/caddy/README.md and the Epoptis caddy row.
-$CaddyPinnedVersion = "2.11.4"
+$CaddyPinnedVersion = "2.11.7"
 if (Test-Path $CaddyBin) {
     Write-Host "  [OK] Caddy binary found." -ForegroundColor Green
     Write-Log "Caddy binary: $CaddyBin"

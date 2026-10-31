@@ -39,11 +39,11 @@ Caddyfile names a port. Lane ports separate MainHost listeners only, never the s
 
 ## Version Information
 
-- **Caddy Version:** v2.11.4
+- **Caddy Version:** v2.11.7
 - **Platform:** Windows amd64
 - **Acquisition:** winget, package `CaddyServer.Caddy` (portable zip)
-- **Upstream Artifact:** https://github.com/caddyserver/caddy/releases/download/v2.11.4/caddy_2.11.4_windows_amd64.zip
-- **Install Date:** 2026-08-21
+- **Upstream Artifact:** https://github.com/caddyserver/caddy/releases/download/v2.11.7/caddy_2.11.7_windows_amd64.zip
+- **Install Date:** 2026-10-30
 
 ### Directory ownership
 
@@ -66,7 +66,7 @@ contract and the single source of truth; `setup.ps1` derives its paths from it.
 ### Install / Upgrade
 
 ```powershell
-winget install --id CaddyServer.Caddy --exact --version 2.11.4 --location <BundleRoot>\EC\caddy\runtime
+winget install --id CaddyServer.Caddy --exact --version 2.11.7 --location <BundleRoot>\EC\caddy\runtime
 winget list    --id CaddyServer.Caddy --exact
 ```
 
@@ -87,13 +87,13 @@ neither `setup.ps1` nor winget ever touches a release.
 winget verifies the upstream archive hash on install:
 
 ```
-1708333f79e274c7697285afe6d592ab39314e0b131e9ec6bea08ad27df62ebf  caddy_2.11.4_windows_amd64.zip
+0a1edc0b799512051c57071ce0e798d3f2cf67dc98171366f1d2b326072e3b06  caddy_2.11.7_windows_amd64.zip
 ```
 
 Extracted binary (local observation, not vendor-published):
 
 ```
-5cb9ab71e5756ce72840b8234177a2f40c8b4ab47a806b8e841e2b784e9df62b  runtime\caddy.exe
+5f93a9bd555f3aac9d33af2756ba14b3519d8cca4ffd55256bdaeab444c9db2a  runtime\caddy.exe
 ```
 
 ```powershell

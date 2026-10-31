@@ -432,10 +432,10 @@ dependencies:
       regex: '^v(\d+\.\d+\.\d+)'
     expected_sha:
       algorithm: sha256
-      value: "1708333f79e274c7697285afe6d592ab39314e0b131e9ec6bea08ad27df62ebf"
+      value: "0a1edc0b799512051c57071ce0e798d3f2cf67dc98171366f1d2b326072e3b06"
       artifact_kind: archive
-      artifact_name: "caddy_2.11.4_windows_amd64.zip"
-      provenance: "winget manifest CaddyServer.Caddy 2.11.4 (InstallerSha256); mirrored at Gepetto/EC/caddy/README.md"
+      artifact_name: "caddy_2.11.7_windows_amd64.zip"
+      provenance: "winget manifest CaddyServer.Caddy 2.11.7 (InstallerSha256); mirrored at Gepetto/EC/caddy/README.md"
       # The digest now governs the upstream archive winget verifies on install,
       # not a git-tracked blob. The extracted caddy.exe has no vendor-published
       # digest, so the installed executable is not pinned against vendor truth.
@@ -456,6 +456,16 @@ dependencies:
     # understated, which is the same class of error BL-150 corrected on the
     # tunnel-client row in the opposite direction.
     #
+    # 2.11.7 narrows that again (BL-180 WO-R, 2026-10-30): the release still
+    # publishes caddy_2.11.7_windows_amd64.zip.sig, but NO .pem certificate
+    # beside the archive (HTTP 404), so the direct archive signature names no
+    # verifiable identity. The archive is attested one indirection away only:
+    # caddy_2.11.7_checksums.txt.sig verifies against the key of its sigstore
+    # certificate caddy_2.11.7_checksums.txt.pem, whose identity is
+    # github.com/caddyserver/caddy/.github/workflows/release.yml@refs/tags/v2.11.7
+    # (OIDC issuer token.actions.githubusercontent.com); certificate chain and
+    # transparency-log inclusion were not checked.
+    #
     # Recorded because it exists and is stronger than what the acquisition path
     # uses. Nothing here consumes it, and NO CAPABILITY TO CONSUME IT IS
     # PLANNED — see the INTEGRITY EVIDENCE note above. The flag below stays
@@ -463,10 +473,10 @@ dependencies:
     # caddy.exe still has no vendor digest of any kind.
     vendor_attested_digests:
       - algorithm: sha512
-        value: "cd5ccfd86a4b40732cf715890d0dca5bf3f63adefec5a7914de85adf240c60ce7e5d2791631b88ef9758e46b23bb1730e020b9c5d696889740b284ffd4788e35"
+        value: "c308154504e53755958ffc62d8a2657ab17eefd6dd25c45dbb2c3d93d29519971f77ca652f7d0f2bcb7f980b9ba3822478865e29969d0272d7613550a43152b1"
         artifact_kind: archive
-        artifact_name: "caddy_2.11.4_windows_amd64.zip"
-        provenance: "caddyserver/caddy release asset caddy_2.11.4_checksums.txt (42 entries, sha512), itself signed by sidecar caddy_2.11.4_checksums.txt.sig with caddy_2.11.4_checksums.txt.pem; the pinned archive is additionally signed in its own right by caddy_2.11.4_windows_amd64.zip.sig with caddy_2.11.4_windows_amd64.zip.pem"
+        artifact_name: "caddy_2.11.7_windows_amd64.zip"
+        provenance: "caddyserver/caddy release asset caddy_2.11.7_checksums.txt (42 entries, sha512), itself signed by sidecar caddy_2.11.7_checksums.txt.sig with caddy_2.11.7_checksums.txt.pem; the archive also carries caddy_2.11.7_windows_amd64.zip.sig, but the release publishes no caddy_2.11.7_windows_amd64.zip.pem, so that direct signature has no certificate to verify against"
         covers_installed_executable: false
     # NOT vendor truth. winget's portable install index records a sha256 per
     # extracted file; the value below is that record, and today's on-disk hash
@@ -477,7 +487,7 @@ dependencies:
     # that exists at all.
     local_witness_digests:
       - algorithm: sha256
-        value: "5cb9ab71e5756ce72840b8234177a2f40c8b4ab47a806b8e841e2b784e9df62b"
+        value: "5f93a9bd555f3aac9d33af2756ba14b3519d8cca4ffd55256bdaeab444c9db2a"
         artifact_kind: executable
         artifact_name: "caddy.exe"
         witness_kind: installer-recorded
@@ -512,6 +522,19 @@ dependencies:
       portable package considered the directory modified once its own README.md
       had been replaced by the repo's — the concrete reason ownership is now
       directory-separated.
+      EX1 re-check 2026-10-30 (BL-180 WO-R): pin moved 2.11.4 -> 2.11.7
+      (published 2026-10-03, not pre-release). `winget show --id
+      CaddyServer.Caddy --exact --version 2.11.7` gives InstallerSha256
+      0a1edc0b…3b06, equal to the sha256 of the downloaded official asset and
+      to the GitHub asset digest; its sha512 equals the vendor checksums entry.
+      The extracted caddy.exe hashes to 5f93a9bd…db2a, and the winget portable
+      index of the host's own CaddyServer.Caddy 2.11.7 install records the same
+      value for its caddy.exe. tools/release/caddy.lock carries the same pair.
+      Watch caddy-2-11-5 (recorded 2026-08-24) is retired with this move: its
+      condition, a caddy release at or above 2.11.5, is met — v2.11.5 was never
+      published, v2.11.6 (2026-10-01) and v2.11.7 (2026-10-03) were — and
+      GHSA-6365-7ppr-5r92 (medium, published 2026-07-10) lists the affected
+      range as < v2.11.5, which the pinned 2.11.7 is outside of.
 
   - id: tunnel-client
     class: vendor-binary
@@ -536,18 +559,29 @@ dependencies:
       bin: "%GEPETTO_TOOLS_ROOT%/OpenAITunnelclient/tunnel-client.exe"
       args: ["--version"]
       regex: '^(\d+\.\d+\.\d+(?:\+[0-9a-f]+)?)'
+    # TARGET, NOT RUNNING (BL-180 WO-T/WO-T2, 2026-10-31; concept D7). This
+    # block and vendor_attested_digests below name v0.0.19, staged for the PL
+    # cutover after the release GO (PL ruling 2026-10-31 retargeted the wave
+    # from v0.0.18). The drop under the tools root still runs 0.0.14+0f870e50;
+    # local_witness_digests keeps witnessing THAT executable, and the
+    # observation reports installed 0.0.14 against upstream 0.0.19 as `behind`.
+    # The drift is deliberate and must read as drift: nothing in this row may
+    # grade the running binary green against the target.
     expected_sha:
       algorithm: sha256
-      value: "784ab8da7b5a88f0109f1fd8aaf0a1c86067430b896dddf307ef7e3cc49fa1a5"
+      value: "1d0ecc3a54f2a51e27a635ac155f40fbb95df58c52cdeddf6c75532cc0bbeb25"
       artifact_kind: archive
-      artifact_name: "tunnel-client-v0.0.14-windows-amd64.zip"
+      artifact_name: "tunnel-client-v0.0.19-windows-amd64.zip"
       # The digest's origin is the vendor's own sums file, published as a
       # release asset. It used to be cited as a copy inside the in-repository
       # drop, which no longer exists anywhere a repository-relative path could
       # reach, so --verify-anchors now reports this provenance `unanchored`
-      # (outside this repository) — the honest verdict, not a failure. The
-      # value is unchanged: it pins the same v0.0.14 archive.
-      provenance: "github:openai/tunnel-client release v0.0.14 asset SHA256SUMS.txt"
+      # (outside this repository) — the honest verdict, not a failure. Until
+      # 2026-10-31 the value pinned the v0.0.14 archive
+      # (784ab8da7b5a88f0109f1fd8aaf0a1c86067430b896dddf307ef7e3cc49fa1a5);
+      # the interim v0.0.18 target (8d0da1ce79532d44ccc5ed5d8bd36cdfffba37dfd287c602d69635c8bb5db2b2)
+      # was never installed and was superseded the same day.
+      provenance: "github:openai/tunnel-client release v0.0.19 asset SHA256SUMS.txt"
       # THE INSTALLED EXECUTABLE IS NOT PINNED, AND CANNOT BE.
       # SHA256SUMS.txt digests archives only. EX1 re-checked this against the
       # v0.0.14 asset set (2026-09-14, BL-150 AP-1) rather than carrying the
@@ -561,6 +595,9 @@ dependencies:
       # upstream digest for tunnel-client.exe to record.
       # Integrity of the extracted exe is therefore unverifiable against vendor
       # truth by digest alone. Recorded under BL-121 F05.
+      # v0.0.18 and v0.0.19 still publish no bare executable, but the per-platform SPDX
+      # sidecar inventories the archive payload by sha256, tunnel-client.exe
+      # included — see vendor_attested_digests below.
       covers_installed_executable: false
     # No vendor_attested_digests key — but NOT because no attestation exists.
     # v0.0.14 publishes a sigstore provenance bundle,
@@ -593,6 +630,29 @@ dependencies:
     # it will be because a BL adopted the tooling, not because this comment
     # anticipated one.
     #
+    # v0.0.19 (BL-180 WO-T2, 2026-10-31; the same procedure first ran for
+    # v0.0.18 under WO-T): the key is present because the bundle WAS verified
+    # once, by the executor at staging time, with the vendor's documented
+    # command (GitHub CLI `gh attestation verify --bundle
+    # tunnel-client-v0.0.19-provenance.sigstore.json`, signer workflow
+    # openai/tunnel-client/.github/workflows/release.yml, source ref
+    # refs/tags/v0.0.19, source and signer digest
+    # 01d67bb4da0d8359b808b4761f8db171ab682cd7 — the commit the annotated tag
+    # v0.0.19 points to —, predicate SLSA provenance v1, github-hosted runner,
+    # one transparency-log entry) over the archive, its SPDX sidecar, its
+    # license report and SHA256SUMS.txt — all four passed, and a tampered copy
+    # failed. This instrument still verifies nothing at report time; the entry
+    # records what was checked, by whom and when. covers_installed_executable
+    # is false because the digest is the TARGET executable: the installed one
+    # is still 0.0.14 (see the D7 note above).
+    vendor_attested_digests:
+      - algorithm: sha256
+        value: "7e93a39a567c87154a0aef2091b81100d78f9093c4603412cc2b55bed3dfe5ea"
+        artifact_kind: executable
+        artifact_name: "tunnel-client.exe"
+        provenance: "github:openai/tunnel-client release v0.0.19 (published 2026-10-30, source digest 01d67bb4da0d8359b808b4761f8db171ab682cd7) asset tunnel-client-v0.0.19-windows-amd64.spdx.json (file inventory, SHA256), byte-identical to the sidecar embedded in tunnel-client-v0.0.19-windows-amd64.zip, listed in SHA256SUMS.txt and covered by tunnel-client-v0.0.19-provenance.sigstore.json"
+        covers_installed_executable: false
+    #
     # This row's witness is WEAKER than caddy's in a way that matters: caddy's
     # was written by the installer at extraction time, this one was measured by
     # us afterwards. It therefore witnesses only "unchanged since we first
@@ -608,6 +668,9 @@ dependencies:
         # kept, not re-measured: it is the drift witness for the moved drop
         # too, and only hashing tunnel-client.exe under the tools root can show
         # whether the moved file is still the measured one.
+        # Re-measured 2026-10-31 (BL-180 WO-T) under the production tools root:
+        # unchanged. This is the RUNNING executable's witness and stays 0.0.14
+        # until the PL cutover replaces the file.
         provenance: "measured on this host 2026-09-14 (BL-150 AP-1) at the former in-repository drop; no vendor digest for any executable exists upstream to check it against"
         covers_installed_executable: true
     latest_source: "github:openai/tunnel-client"
@@ -631,6 +694,31 @@ dependencies:
       introduced at v0.0.11 with SBOM and provenance metadata; a Homebrew
       formula is generated but publication is not enabled. Channel observation
       only — no acquisition or version change is implied.
+      EX1 staging 2026-10-31 (BL-180 WO-T, retargeted by WO-T2 per PL ruling
+      of the same day): v0.0.19 (published 2026-10-30, not pre-release,
+      annotated tag on commit 01d67bb4) is staged outside every repository for
+      the PL cutover after the release GO; the drop keeps running
+      0.0.14+0f870e50 until then, which is deliberate drift (D7). Asset family:
+      the full `tunnel-client` client flavour,
+      tunnel-client-v0.0.19-windows-amd64.zip. The installed executable's Go
+      build info names github.com/openai/tunnel-client/cmd/client, and the
+      vendor README describes tunnel-client-runtime and
+      tunnel-client-runtime-cloudflared as narrow runtime surfaces exposing
+      only `run`, so neither is a drop-in for this one. The new executable
+      reports 0.0.19+01d67bb4, Go go1.27.3 (was go1.27.0), same module path and
+      build settings; its embedded golang.org/x/net is v0.60.0 (was v0.43.0).
+      The `run` flag set grew from 61 to 73 with none removed, and the flags
+      the drop's start_tunnel.cmd passes are unchanged. Releases v0.0.15 to
+      v0.0.18 add only opt-in features (trace forwarding, local tracing,
+      request-id forwarding, AWS workload identity, loopback Harpoon
+      templates). v0.0.19 changes one default this drop is subject to:
+      `--mcp.stdio-failure-policy` (env MCP_STDIO_FAILURE_POLICY) defaults to
+      `restart`, so an unexpectedly exiting MCP adapter child is restarted
+      (backoff 100 ms doubling to 5 s, reset after 30 s stable) instead of
+      ending the tunnel-client; a forwarded console or OS signal still shuts
+      the client down. The drop has no external supervisor, so the default is
+      adopted and no launcher changes; `exit` remains available through the
+      environment variable, which older clients ignore.
 
   # --------------------------------------------------------------------
   # uv-world (version_scheme "none"; NO package rows — see header)
@@ -770,6 +858,14 @@ dependencies:
       evaluation stack that left the root `assessment` group at BL-147 AP-1b,
       including the two `[tool.uv.sources]` git entries; that is a property of
       its pyproject and lock, not of this manifest.
+      EX1 re-check 2026-10-31 (BL-180 WO-A-2a): the lock moved nltk 3.10.3 ->
+      3.10.4 (wheel uploaded to PyPI 2026-10-21). Watch nltk-pathsec-fix-release
+      (recorded 2026-09-22) is retired with this move: its condition, an nltk
+      release later than 3.10.3, is met. GHSA-8mgp-746c-j5xp (CVE-2026-81726,
+      high) still names no first patched version, but its affected range is
+      <= 3.10.3, which the locked 3.10.4 is outside of, and the three upstream
+      fixes it waited for (nltk#3759 a167e94b, #3757 628ebd2f, #3813 574270e2)
+      are all ancestors of tag v3.10.4 (5c41fc04).
 
   # --------------------------------------------------------------------
   # pm-tooling
@@ -892,18 +988,6 @@ dependencies:
 
 watchlist:
 
-  - id: caddy-2-11-5
-    subject: caddy
-    kind: release-threshold
-    condition: "a caddy release at or above 2.11.5 exists"
-    rationale: >
-      GHSA-6365-7ppr-5r92 (published 2026-07-10) names v2.11.5 as its patched
-      version, and that release does not exist — so the installed 2.11.4 is
-      simultaneously the newest release available and inside the advisory's
-      affected range. The upstream comparison axis cannot express this: it
-      reads `equal`, and it is right to. This entry carries what `equal` cannot.
-    recorded: "2026-08-24"
-
   - id: tunnel-client-x-net-0-55-0
     subject: tunnel-client
     kind: component-threshold
@@ -958,29 +1042,6 @@ watchlist:
       maintained by hand; it is in the condition because the count alone would
       hide a swap like this one.
     recorded: "2026-08-23"
-
-  - id: nltk-pathsec-fix-release
-    subject: null
-    kind: release-threshold
-    condition: "an nltk release later than 3.10.3 exists"
-    rationale: >
-      GHSA-8mgp-746c-j5xp (CVE-2026-81726) is ACCEPTED under BL-161 D4, and this
-      row is what the acceptance rests on rather than a memory of it. The
-      advisory names NO patched version — 3.10.3 is simultaneously the newest
-      release on PyPI and the `last_affected` of an open range — so unlike
-      `caddy-2-11-5` there is no version to name and the threshold is "the next
-      release, whatever it is". That asymmetry is the reason this row exists:
-      the upstream comparison axis reads `equal` and is right to, and nothing in
-      it can say "equal to a release that is still affected".
-      Fixed upstream but unreleased: nltk#3759, #3757 and #3813 merged
-      2026-08-18 / 08-20 / 08-28, all after 3.10.3 shipped on 08-12.
-      Acceptance held on reachability, re-checkable rather than asserted: the six
-      affected model-artifact APIs (TransitionParser.train/parse,
-      AveragedPerceptron.save/load, PerceptronTagger.save_to_json,
-      save_maxent_params) have zero hits across the tree, and the only surface
-      that reaches nltk at all is IFEval tokenization through
-      instruction-following-eval — never a production service.
-    recorded: "2026-09-22"
 
   - id: ifbench-pypi-release
     subject: null

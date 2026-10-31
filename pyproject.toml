@@ -15,7 +15,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "basedpyright==1.40.1",
+    "basedpyright==1.40.2",
     "complexipy==8.0.1",
     "deptry==0.25.1",
     "grimp==3.17",
@@ -30,7 +30,7 @@ dev = [
     # 0.0.80 -> 0.0.83, the only == pin that was behind. Pre-1.0, so master.md
     # requires the diagnostic baseline to be re-read on every bump -- measured and
     # reported by this WO, not assumed to have held.
-    "ty==0.0.83",
+    "ty==0.0.95",
 ]
 
 [tool.uv]

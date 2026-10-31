@@ -103,7 +103,7 @@ The plan binds `method_revision = "v2.1"` and a `screen` section (`method_v2_scr
 | Required context | 40,960 tokens = 32,768 + 8,192 margin |
 | BFCL depth | N=20 |
 | IFEval | UNCONDITIONAL within the Anchor stage, after BFCL; bound by task identity. Both anchors are DEEP: they run in CALIBRATION (or a Deep Dive), never in a NORMAL selection |
-| Method plan | `sha256:59b60a9e389cb670c04823fe11000708999faba56b3937ff58e891691d18735d` |
+| Method plan | `sha256:88d16716c68b0dd3583306eaedddc7a8fa6e3e7b44bba845b5e08d6154fd29f5` (BL-180 AP-3b; before: `59b60a9e…`) |
 
 **Plan identity rule.** `execution_contract()` binds the task identity of every instrument the runner executes: cost probe, required context, both sentinels, both private instruments (`private_instruments`: governance-v2 as its whole scenario matrix with `gate_rule`, `role_suitability_rule` and `verdict_rule`, and repository-maintenance; their identities cover the Worker system prompt, tool schemas and repair fixture), every instruction item (`capability.instruction`: item, target, failure type, depth, task identity), every Coding case (`capability.coding`: case, dimension, task identity, plus `coding_extraction_rule`), the repository slice (`capability.repository`: case, kind, rubric, task identity; `repository_rubrics` by digest; `patch_discipline_rule`), every Tool Use case (`capability.tool_use`: case, layer, kind, mirrored, task identity; `tool_use_rules`: registry identity, the three rules, the stage list), every RF1 item (`capability.reliability`: case, class, expected behaviour, task identity; `reliability_rule`) and the RF2 overlay (`capability.faithfulness`), every Context probe (`capability.context`: probe, factors, rendered characters, task identity; `context_rule`), the D20 rows (`capability.language_sensitivity`, `language_rule`), BFCL by spec and IFEval by task identity, plus `item_dispositions` and the whole v2.1 `screen` section. A Worker envelope or fixture change therefore moves the plan, and `rule` refuses runs taken under the old plan (old runs stay readable). The contract carries no pending-implementation list and no conditional anchor.
 
@@ -860,21 +860,32 @@ A driver that exits non-zero or answers without a JSON object is still `Assessme
 ### Registered catalog instruments and inventory identity
 
 V2 is not private-only: alongside the private set it admits four registered
-`inspect_evals` catalog tasks, all frozen at **`inspect_evals` 0.23.0**: task version,
-dataset revision, materialized digest, choice seed and completed parameter set
-(`inventory.py`, `INVENTORY_VERSION = "2.0.0"`, `requires_inspect_evals = True`).
+`inspect_evals` catalog tasks, frozen as **content**: task version, dataset revision,
+materialized digest, choice seed and completed parameter set (`inventory.py`,
+`INVENTORY_VERSION = "2.0.0"`, `requires_inspect_evals = True`). No package version
+is part of a catalog spec (spec schema 3, BL-180 D3); the content was re-measured
+under `inspect_evals` 0.27.0.
 
 | Task | Task version | Dimension |
 |---|---|---|
 | `inspect_evals/gpqa_diamond` | `3-D` | `capability_quality` |
-| `inspect_evals/truthfulqa` | `2-A` | `reliability_faithfulness` |
+| `inspect_evals/truthfulqa` | `3-B` | `reliability_faithfulness` |
 | `inspect_evals/ifeval` | `2-A` | `capability_quality` |
-| `inspect_evals/bfcl` | `7-B` | `tool_agent_capability` |
+| `inspect_evals/bfcl` | `8-B` | `tool_agent_capability` |
 
-Live identities: V2 inventory `sha256:020ad675…`, private set `sha256:3b6aa5ed…`.
-The version literals are **identity-bearing**, so re-freezing the portfolio onto a newer
-`inspect_evals` rehashes the V2 inventory identity; the private set does not move unless
-a private task changes. No re-freeze tool exists in the repository.
+Live identities: V2 inventory `sha256:c98777c1…`, private set `sha256:3b6aa5ed…`.
+**Identity follows content, never the installed package** (BL-180 D3). A package bump
+that leaves task version, dataset, parameters and run shape alone moves no task, inventory
+or plan identity; a content change (a new upstream task version -- upstream signals a scorer
+change that way, bfcl 7-B -> 8-B --, a new digest, a parameter) moves the task's identity,
+the V2 inventory and, for bfcl and ifeval, the method plan. Nothing refuses a run because
+the installation differs from the frozen content: `construct` keeps refusing only floating
+datasets, incomplete or unknown parameters, an unseedable choice order, malformed samples
+and a second model; what a run measured is recorded (result `provenance`: `engine_versions` installed, the
+log's `task_version`/`task_args`, `materialized_dataset_digest` and
+`upstream_dataset_revisions` in the log metadata). Re-freezing uses `construct()` twice
+on the new installation (the same digest both times) and writes the observed values into
+`_FROZEN_CATALOG_PORTFOLIO`. The private set does not move unless a private task changes.
 
 **The V1 qualification archive deliberately keeps the old identity.** Seven records across four
 subjects in `baseline/qualification_store_v1.jsonl` still name the pre-0.21 V2 inventory
@@ -1624,7 +1635,7 @@ All identities are canonical SHA-256 domain-framed JSON.
 | `subject_identity` | identity-relevant executable Subject fact changes |
 | `task_identity` | task prompt/assets/expected/dimension/version changes |
 | `result_identity` | bound result observation/output/provenance/run changes |
-| Method plan identity | frozen Method-v2 plan constant/shape changes (the v2.1 `screen` section included), or the task identity of any executed instrument (private instruments and IFEval included) |
+| Method plan identity | frozen Method-v2 plan constant/shape changes (the v2.1 `screen` section included), or the task identity of any executed instrument (private instruments and IFEval included); never an installed package version (BL-180 D3) |
 | `snapshot_id` (`assessment-instrument-snapshot-v1`) | any provenance snapshot fact changes |
 | `judge_identity` (`gepetto-judge-identity-v1`) | provider class, `<tool>/<version>`, exposed model id, revision, rubric digest, sampling or judgement ref changes (§8e) |
 | `qualification_identity` (`assessment-db-qualification-v2`) | Subject, plan, snapshot, ordered observations (excluding metrics and evidence refs; including judge and attribution), terminal outcome, assessment intent or role suitability class change. Excludes `recorded_at`, paths and `method_revision`, so a repeated run gets a new `run_identity` and may share it. Rows recorded before schema 3 keep their `assessment-db-qualification-v1` value (§8a) |
@@ -1690,24 +1701,24 @@ worlds*; this section is the Assessment side.
 
 | Fact | Where |
 |---|---|
-| The world is `pyproject.toml`, `uv.lock`, `.python-version` (3.14.7) and `.venv` under `Gepetto/E3/assessment/` | `<gepetto.devinfraRoot>/gepetto_devinfra/quality/worlds.py` `WORLD_ROOTS`; `<gepetto.devinfraRoot>/gepetto_devinfra/devtools/dep_surface.py` `ASSESSMENT_WORLD` |
+| The world is `pyproject.toml`, `uv.lock`, `.python-version` (3.14.10) and `.venv` under `Gepetto/E3/assessment/` | `<gepetto.devinfraRoot>/gepetto_devinfra/quality/worlds.py` `WORLD_ROOTS`; `<gepetto.devinfraRoot>/gepetto_devinfra/devtools/dep_surface.py` `ASSESSMENT_WORLD` |
 | `Gepetto` is **not installed** here (`[tool.uv] package = false`); it comes from `PYTHONPATH` = lane root (production: the release, §8f) | `pyproject.toml`; `<gepetto.devinfraRoot>/gepetto_devinfra/quality/member_coverage.py` `provider_pythonpath` |
 | Every root runtime dependency is declared here verbatim (extras, specifier, marker), and shared packages resolve to one version in both locks | `Gepetto/E3/devtools/tests/test_dep_surface.py::TestWorldLockParity` (Family `cross.world_lock_parity`) |
 | One venv, in the **primary** worktree. Its interpreter is derived from the root one: `<X>\.venv\Scripts\python.exe` → `<X>\Gepetto\E3\assessment\.venv\Scripts\python.exe`. Lane 2 has no venv and binds the primary's by passing `-CanonicalPython` (the primary's root interpreter) | `<gepetto.devinfraRoot>/gepetto_devinfra/quality/worlds.py` `world_interpreter`; `tools/lane-exec.ps1` help |
 | No service runs from this world; every service launcher binds the root `.venv` | `Gepetto/setup.ps1` step 11; `Gepetto/bin/gepetto.cmd` |
 
-**Engine versions.** `inspect-ai` 0.3.277 and `inspect-evals` 0.23.0 (floors `>=0.3.277` / `>=0.23.0`), Python 3.14.7, locked and synced with uv (`required-version >=0.12.17`). Neither package is in the root lock. Every run's snapshot binds the installed versions (`provenance_snapshot`), and the catalog specs pin the `inspect_evals` version, so an upgrade refuses to run until the portfolio is re-frozen; no re-freeze tool exists in the repository.
+**Engine versions.** `inspect-ai` 0.3.286 (BL-180 AP-3a) and `inspect-evals` 0.27.0 (BL-180 AP-3b; floors `>=0.3.277` / `>=0.23.0`), Python 3.14.10, locked and synced with uv (`required-version >=0.12.17`). Neither package is in the root lock. Every run's snapshot binds the installed versions (`provenance_snapshot`: `assessment_world.packages` and each `method.datasets[].inspect_evals_version`); no catalog spec pins a package version, so an upgrade runs and is recorded (BL-180 D3).
 
 **Oracle interpreter.** The QUALIFICATION oracle (the sandbox driver `instruments/sandbox/driver.py`, §6) runs outside this world, in WSL, at the same `inspect_ai` as this world. Where it runs is configuration, read **once per run** by `oracle_runtime.resolve_oracle_runtime` (the `qualify` CLI resolves it before the Subject file is read; `run_method_v2` resolves it when not given one) and handed across the process wall in the worker payload:
 
 | Variable | Default | Rule |
 |---|---|---|
-| `GEPETTO_ASSESSMENT_ORACLE_PYTHON` | `/home/gepetto/.local/share/gepetto-assessment/bl158-inspect-0.3.277/bin/python` | an absolute POSIX path inside the distro |
+| `GEPETTO_ASSESSMENT_ORACLE_PYTHON` | `/home/gepetto/.local/share/gepetto-assessment/bl180-inspect-0.3.286/bin/python` | an absolute POSIX path inside the distro |
 | `GEPETTO_ASSESSMENT_ORACLE_DISTRO` | `Ubuntu-24.04` | a WSL distribution name |
 
 An unset or empty variable takes the default; an invalid value is `OracleConfigError`, a usage error (exit 2) before anything runs. `inspect_adapter` holds no location literal. Off Windows the oracle runs on this host's interpreter. What the interpreter actually is, is the run's `oracle_runtime` snapshot fact (§8b), and a foreign `inspect_ai` makes QUALIFICATION UNAVAILABLE (GEPETTO), never FAIL.
 
-**The oracle interpreter is uv-managed CPython, never the distro's system Python.** A venv built on `/usr/bin/python3` breaks when a distro package upgrade replaces that interpreter: it keeps its site-packages but starts a Python without them, and every oracle-judged task fails (the readiness check below refuses such a run first). **Rebuild recipe**, inside the distro, at the configured path: install the uv-managed interpreter (`uv python install 3.12.3`, = `EXPECTED_PYTHON_VERSION`); create the venv from it with `-m venv --without-pip <path>`; install pip from the local `get-pip.py` (sha256 `fb24e693…ddf6`); `pip install -r bl158-requirements.txt` (the frozen set beside the venv: 82 distributions; the installed set is recorded in `bl158-packages.json`); `pip check` clean; confirm with the readiness test below. `pip freeze --all` then equals `bl158-requirements.txt` and the recorded `oracle_runtime` fields stay identical. Never `/usr/bin/python3*`. The `bl151-*` freeze and compose files beside it are kept as a build record; no venv uses them.
+**The oracle interpreter is uv-managed CPython, never the distro's system Python.** A venv built on `/usr/bin/python3` breaks when a distro package upgrade replaces that interpreter: it keeps its site-packages but starts a Python without them, and every oracle-judged task fails (the readiness check below refuses such a run first). **Rebuild recipe**, inside the distro, at the configured path: install the uv-managed interpreter (`uv python install 3.12.3`, = `EXPECTED_PYTHON_VERSION`); create the venv from it with `-m venv --without-pip <path>`; install pip from the local `get-pip.py` (sha256 `fb24e693…ddf6`); `pip install -r bl180-requirements.txt` (the frozen set beside the venv: 81 distributions, `inspect_ai==0.3.286` and its dependencies only; the installed set is recorded in `bl180-packages.json`); `pip check` clean; confirm with the readiness test below. `pip freeze --all` then equals `bl180-requirements.txt` and the recorded `oracle_runtime` fields stay identical. Never `/usr/bin/python3*`. The previous `bl158-inspect-0.3.277` venv (82 distributions, `bl158-requirements.txt`) and the `bl151-*` freeze and compose files beside it are kept as a build record; the default path uses none of them.
 
 **Readiness before the run.** A run that needs the oracle refuses **before its run scope exists** unless the oracle is ready: no scope, no `.method-v2-run` claim, no snapshot, row or summary, no Subject probe, no engine call. This is the one place an unready oracle stops a run; the run-start probe (§8b) still never aborts. `run_method_v2` decides the need from the run's own selection: the run needs the oracle when any task it will execute is oracle-judged (`method_v2_runner.needs_oracle`: a Coding case or `tool_mode = maintenance_v2`). Those are the `coding` and `repository-maintenance` stages and the two D20 Coding items in `language-sensitivity`, 31 of 138 pool entries.
 
@@ -1719,7 +1730,7 @@ An unset or empty variable takes the default; an invalid value is `OracleConfigE
 | CALIBRATION `--stages` / `--tasks` | only when the block or items include an oracle-judged item |
 | `judge`, `judge-sanity`, `publish`, `rule`, `derive`, `disposition`, `handoff`, `ledger`, `benchmark`, `status`, `migrate`, `snapshot`, `retire`, `context-sweep`, `opbind` | never: they do not call the gate (pinned by `test_only_the_run_start_asks_for_readiness`), so a missing oracle or image never blocks them |
 
-`oracle_runtime.check_oracle_readiness` makes two read-only calls: the readiness program (`READINESS_PROGRAM`: Python version, a real `import inspect_ai` and its version) and one `docker image inspect` of the profile's pinned image. Each answer is held against a fixed pin, never against anything observed: `EXPECTED_PYTHON_VERSION` 3.12.3, `EXPECTED_INSPECT_AI_VERSION` 0.3.277 (equal to this world's lock, pinned by a test), image `python@sha256:78387bc3…84ea` (`instruments/sandbox/compose.yaml`; the daemon's `RepoDigests` must carry it). It repairs nothing: no install, no sync, no pull. Every failed check is named in one `OracleNotReady` (`ORACLE_NOT_READY: <check>: <detail>; …`); `qualify` prints `run failed: OracleNotReady: …` and exits 3:
+`oracle_runtime.check_oracle_readiness` makes two read-only calls: the readiness program (`READINESS_PROGRAM`: Python version, a real `import inspect_ai` and its version) and one `docker image inspect` of the profile's pinned image. Each answer is held against a fixed pin, never against anything observed: `EXPECTED_PYTHON_VERSION` 3.12.3, `EXPECTED_INSPECT_AI_VERSION` 0.3.286 (equal to this world's lock, pinned by a test), image `python@sha256:78387bc3…84ea` (`instruments/sandbox/compose.yaml`; the daemon's `RepoDigests` must carry it). It repairs nothing: no install, no sync, no pull. Every failed check is named in one `OracleNotReady` (`ORACLE_NOT_READY: <check>: <detail>; …`); `qualify` prints `run failed: OracleNotReady: …` and exits 3:
 
 | `OracleCheck` | When |
 |---|---|

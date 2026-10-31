@@ -40,14 +40,14 @@ from typing import Any, Callable, Mapping
 ORACLE_PYTHON_VARIABLE = "GEPETTO_ASSESSMENT_ORACLE_PYTHON"
 ORACLE_DISTRO_VARIABLE = "GEPETTO_ASSESSMENT_ORACLE_DISTRO"
 #: Version-matched to the assessment world's Inspect (BL-151 D4, BL-158 WO-1-R).
-DEFAULT_ORACLE_PYTHON = "/home/gepetto/.local/share/gepetto-assessment/bl158-inspect-0.3.277/bin/python"
+DEFAULT_ORACLE_PYTHON = "/home/gepetto/.local/share/gepetto-assessment/bl180-inspect-0.3.286/bin/python"
 DEFAULT_ORACLE_DISTRO = "Ubuntu-24.04"
 #: What a ready oracle runs: fixed pins, independent of this interpreter and of
 #: what any probe observes. The venv is uv-managed CPython, never the distro's
 #: system Python, which a distro upgrade can replace. The image pin is the
 #: sandbox profile's (`instruments/sandbox/contract.profile_image`).
 EXPECTED_PYTHON_VERSION = "3.12.3"
-EXPECTED_INSPECT_AI_VERSION = "0.3.277"
+EXPECTED_INSPECT_AI_VERSION = "0.3.286"
 _PROBE_TIMEOUT_SECONDS = 30
 #: Prints what the interpreter is; deterministic for one installed environment.
 PROBE_PROGRAM = (
