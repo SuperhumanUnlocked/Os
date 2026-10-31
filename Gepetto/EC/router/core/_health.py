@@ -8,7 +8,7 @@ from typing import Callable, Literal, Optional
 
 import httpx2
 
-from ._agent_helpers import agent_get
+from ._observation import PresenceState, observe_runtime
 
 logger = logging.getLogger(__name__)
 
@@ -29,45 +29,33 @@ async def is_container_running(
     timeout: float = 10.0,
 ) -> bool | None:
     """
-    Check via Agent2 HTTP whether a Docker container is still running.
-
-    Used by Alive-Guard to detect early container exits during health polling,
-    and by S2 bootstrap stale-cleanup. Conservative: returns None on any error
-    (caller keeps polling / leaves state untouched). Bootstrap callers may pass
-    a shorter timeout to keep startup snappy.
+    Alive-Guard: is the workload still there while its health poll fails?
 
     Returns:
-        True  — container running (coldstart OK, keep waiting)
-        False — container exited or removed (crash, abort immediately)
-        None  — check failed (Agent2 error, keep polling)
+        True  — ALIVE (coldstart, keep waiting)
+        False — ABSENT, proven gone (abort immediately)
+        None  — INDETERMINATE (keep polling)
 
-    NOT a BL-143 reconciliation observer. Its three values line up exactly with
-    presence (True/False/None <-> ALIVE/ABSENT/INDETERMINATE), but it carries no
-    incarnation identity, so it cannot tell a container apart from its
-    replacement: a workload that crashed and was restarted between two polls
-    reads as one uninterrupted run. Reconcilers use
-    _observation.observe_runtime; this stays as-is for the alive-guard below
-    and the bootstrap/service callers, whose semantics must not shift.
+    Reads the typed observation rather than the Agent's boolean
+    /running probe, because that probe answers `running: false` when its own
+    inspect times out — an observation failure that would abort a healthy
+    coldstart as CONTAINER_EXITED. observe_runtime turns every failure
+    (transport, timeout, HTTP, malformed body) into INDETERMINATE, never ABSENT.
+
+    Not a reconciliation observer: it drops the incarnation identity, so a
+    workload recreated between two polls reads as one uninterrupted run.
+    Reconcilers use _observation.observe_runtime directly.
     """
-    try:
-        result = await agent_get(
-            agent_url,
-            f"/runtime/container/{container_name}/running",
-            timeout=timeout,
-        )
-        running = result.get("running")
-        if running is True:
-            return True
-        if running is False:
-            return False
-        logger.debug("Alive-Guard: unexpected response: %s", result)
-        return None
-    except httpx2.HTTPError as e:
-        logger.debug("Alive-Guard: Agent2 check failed (non-fatal): %s", e)
-        return None
-    except Exception as e:
-        logger.debug("Alive-Guard: unexpected error (non-fatal): %s", e)
-        return None
+    observation = await observe_runtime(agent_url, container_name, timeout=timeout)
+    if observation.presence is PresenceState.ALIVE:
+        return True
+    if observation.presence is PresenceState.ABSENT:
+        return False
+    logger.debug(
+        "Alive-Guard: presence indeterminate for %s: %s",
+        container_name, observation.physical_evidence.diagnostic,
+    )
+    return None
 
 
 async def health_poll(

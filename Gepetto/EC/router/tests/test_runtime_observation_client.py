@@ -385,39 +385,46 @@ def test_router_mirror_matches_the_agent_contract_shape():
     assert {s.value for s in ReadinessState} == {"READY", "NOT_READY", "INDETERMINATE"}
 
 
-# === M5: the legacy alive-guard keeps its exact semantics ===
+# === the alive-guard reads presence, and only ABSENT means "exited" ===
 
-@pytest.mark.parametrize(
-    "running,expected", [(True, True), (False, False), (None, None), ("yes", None)],
-    ids=["running", "exited", "missing-key", "unexpected-value"],
+_HTTP_500 = httpx2.HTTPStatusError(
+    "HTTP 500",
+    request=httpx2.Request("GET", f"{AGENT}/runtime/workload/{NAME}/observation"),
+    response=httpx2.Response(500),
 )
-@pytest.mark.asyncio
-async def test_alive_guard_boolean_semantics_unchanged(running, expected):
-    with patch(
-        "Gepetto.EC.router.core._health.agent_get",
-        AsyncMock(return_value={"name": NAME, "running": running}),
-    ):
-        assert await is_container_running(AGENT, NAME) is expected
-
-
-@pytest.mark.asyncio
-async def test_alive_guard_still_uses_the_boolean_endpoint():
-    """M7: the compatibility path must NOT be rewired onto the new observer."""
-    mock = AsyncMock(return_value={"name": NAME, "running": True})
-    with patch("Gepetto.EC.router.core._health.agent_get", mock):
-        await is_container_running(AGENT, NAME)
-
-    assert mock.await_args[0][1] == f"/runtime/container/{NAME}/running"
 
 
 @pytest.mark.parametrize(
-    "exc", [httpx2.ConnectError("refused"), httpx2.TimeoutException("t"), RuntimeError("x")],
-    ids=["connect", "timeout", "unforeseen"],
+    "agent,expected",
+    [
+        pytest.param(AsyncMock(return_value=_payload("ALIVE", ID_A)), True, id="alive"),
+        pytest.param(
+            AsyncMock(return_value=_payload("ABSENT", diagnostic="exited")), False,
+            id="absent",
+        ),
+        pytest.param(
+            AsyncMock(return_value=_payload(
+                "INDETERMINATE", diagnostic="docker inspect timed out")),
+            None, id="indeterminate",
+        ),
+        pytest.param(AsyncMock(side_effect=_HTTP_500), None, id="http-error"),
+        pytest.param(
+            AsyncMock(side_effect=httpx2.TimeoutException("read timed out")), None,
+            id="timeout",
+        ),
+        pytest.param(
+            AsyncMock(side_effect=httpx2.ConnectError("refused")), None, id="connect",
+        ),
+        pytest.param(AsyncMock(return_value=[]), None, id="malformed"),
+    ],
 )
 @pytest.mark.asyncio
-async def test_alive_guard_still_returns_none_on_error(exc):
-    with patch("Gepetto.EC.router.core._health.agent_get", AsyncMock(side_effect=exc)):
-        assert await is_container_running(AGENT, NAME) is None
+async def test_alive_guard_maps_presence(agent, expected):
+    with patch(_TARGET, agent):
+        assert await is_container_running(AGENT, NAME, timeout=4.0) is expected
+
+    assert agent.await_args[0][1] == f"/runtime/workload/{NAME}/observation"
+    assert agent.await_args.kwargs["timeout"] == 4.0
 
 
 # ===========================================================================
@@ -549,15 +556,14 @@ def _product_modules():
 
 
 class TestLegacyBooleanObserverIsConfined:
-    """`is_container_running` is kept, not removed: `health_poll`'s alive-guard
-    is a real contract and the Agent endpoint behind it stays.
+    """`is_container_running` is `health_poll`'s alive-guard and has no other
+    caller. It answers True/False/None with no incarnation identity, so it
+    cannot tell a container from its replacement — anything that needs to know
+    what is running must use `_observation.observe_runtime` instead.
 
-    What must not happen is a SECOND caller. The probe answers True/False/None
-    with no incarnation identity, so it cannot tell a container from its
-    replacement — which is exactly why it is not a legal BL-143 reconciliation
-    observer, and why anything that needs to know what is running must use
-    `_observation.observe_runtime` instead. Its own docstring says so; these
-    tests are what make that sentence enforceable.
+    The Agent's boolean /running endpoint has no Router client at all: it
+    answers `running: false` when its own inspect fails, which reads as
+    "exited" to anyone who trusts it.
     """
 
     def _references(self, path: Path, symbol: str) -> bool:
@@ -600,27 +606,29 @@ class TestLegacyBooleanObserverIsConfined:
             f"the alive-guard gained callers inside _health.py: {callers}"
         )
 
-    def test_no_other_core_module_addresses_the_boolean_endpoint(self):
+    def test_no_router_module_addresses_the_boolean_endpoint(self):
         offenders = sorted(
-            path.name for path in _CORE.glob("*.py")
-            if path.name != "_health.py" and _addresses_legacy_endpoint(path)
+            str(path.relative_to(_ROUTER_ROOT))
+            for path in _product_modules()
+            if _addresses_legacy_endpoint(path)
         )
         assert offenders == [], (
             f"{offenders} address {_LEGACY_PATH_FRAGMENT!r} in code; the "
-            "boolean endpoint has one client and it is the alive-guard."
+            "alive-guard reads the typed observation instead."
         )
 
-    def test_the_probe_is_still_there(self):
-        """Confined, not deleted — the non-vacuity half.
-
-        Also proves the detector above is not blind: it must find the ONE real
-        client. `_observation.py` names the same path in a comment, to say that
-        the boolean endpoint is explicitly not the reconciliation observer —
-        prose the confinement wants to keep, so the check reads string literals
-        in code rather than raw file text.
-        """
+    def test_the_detector_is_not_blind(self, tmp_path):
+        """The non-vacuity half: the detector must flag a module that builds
+        the path, and must not flag one that only names it in prose —
+        `_observation.py` does the latter on purpose."""
+        builder = tmp_path / "builder.py"
+        builder.write_text(
+            'def f(name):\n    return f"/runtime/container/{name}/running"\n',
+            encoding="utf-8",
+        )
+        assert _addresses_legacy_endpoint(builder)
+        assert not _addresses_legacy_endpoint(_CORE / "_observation.py")
         assert callable(is_container_running)
-        assert _addresses_legacy_endpoint(_CORE / "_health.py")
 
 
 # ===========================================================================

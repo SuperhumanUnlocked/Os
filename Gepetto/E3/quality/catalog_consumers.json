@@ -6931,7 +6931,6 @@
   },
   "Gepetto/EC/router/core/_agent_helpers.py": {
    "production": [
-    "Gepetto/EC/router/core/_health.py",
     "Gepetto/EC/router/core/_inventory.py",
     "Gepetto/EC/router/core/_observation.py",
     "Gepetto/EC/router/core/runtime_manager.py"
@@ -6973,6 +6972,7 @@
   },
   "Gepetto/EC/router/core/_observation.py": {
    "production": [
+    "Gepetto/EC/router/core/_health.py",
     "Gepetto/EC/router/core/_reconciler.py",
     "Gepetto/EC/router/core/runtime_manager.py",
     "Gepetto/EC/router/service.py"
