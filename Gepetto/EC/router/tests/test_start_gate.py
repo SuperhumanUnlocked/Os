@@ -40,13 +40,18 @@ class _Agent:
     """Records every exec-script call. The point of most tests here is that
     this list stays EMPTY: the start script is destructive."""
 
-    def __init__(self, *, returncode=0):
+    def __init__(self, *, returncode=0, result=None):
         self.scripts: list[dict] = []
-        self._returncode = returncode
+        self.timeouts: list[float] = []
+        self._result = (
+            result if result is not None
+            else {"returncode": returncode, "stdout": "", "stderr": ""}
+        )
 
     async def post(self, agent_url, path, json_data, timeout=10.0):
         self.scripts.append(json_data)
-        return {"returncode": self._returncode, "stdout": "", "stderr": ""}
+        self.timeouts.append(timeout)
+        return dict(self._result)
 
 
 def _observation(presence, *, name=CONTAINER, instance_id=None, diagnostic=None):
@@ -641,6 +646,73 @@ class TestHappyPath:
             assert result["ok"] is False
             assert m._state is HeavyState.ERROR
             assert store.get_instance(PROFILE).runtime_status == "ERROR"
+        finally:
+            store.close()
+
+    @pytest.mark.parametrize(
+        "script_result,health,expected",
+        [
+            pytest.param(
+                {"returncode": -1, "timed_out": True, "stdout": "", "stderr": ""},
+                "READY",
+                {"ok": True, "polled": True, "reported": [], "status": "RUNNING"},
+                id="timed-out-then-ready",
+            ),
+            pytest.param(
+                {"returncode": -1, "timed_out": True, "stdout": "", "stderr": ""},
+                "CONTAINER_EXITED",
+                {"ok": False, "polled": True,
+                 "reported": ["CONTAINER_EXITED_EARLY"], "status": "ERROR"},
+                id="timed-out-then-health-path-decides",
+            ),
+            pytest.param(
+                {"returncode": -1, "stdout": "", "stderr": "boom"},
+                "READY",
+                {"ok": False, "polled": False,
+                 "reported": ["SCRIPT_FAILED"], "status": "ERROR"},
+                id="field-absent-returncode-minus-one-fails",
+            ),
+            pytest.param(
+                {"returncode": -1, "timed_out": False, "stdout": "", "stderr": "boom"},
+                "READY",
+                {"ok": False, "polled": False,
+                 "reported": ["SCRIPT_FAILED"], "status": "ERROR"},
+                id="timed-out-false-fails",
+            ),
+        ],
+    )
+    async def test_an_agent_script_timeout_defers_to_the_health_poll(
+        self, tmp_path, monkeypatch, script_result, health, expected
+    ):
+        """The Agent giving up on the script is not the script failing: it may
+        still have started the runtime, so the health poll decides."""
+        from Gepetto.EC.router.core.runtime_manager import AGENT_SCRIPT_TIMEOUT_SEC
+
+        agent = _Agent(result=script_result)
+        _wire_launch(monkeypatch, agent, health=health)
+        polled: list[str] = []
+
+        async def counting_health(**kwargs):
+            polled.append(kwargs["container_name"])
+            return health, 1, 1
+
+        monkeypatch.setattr(f"{_MANAGER}.health_poll", counting_health)
+        reported: list[str] = []
+        monkeypatch.setattr(
+            f"{_MANAGER}.report_failure_to_agent",
+            lambda *args, **kwargs: reported.append(kwargs["reason"]),
+        )
+        store = _store(tmp_path)
+        m = _manager(store, observe=_observer(
+            PresenceState.ABSENT, PresenceState.ALIVE, instance_id=ID_A))
+        try:
+            result = await m.load_profile(PROFILE)
+
+            assert result["ok"] is expected["ok"]
+            assert bool(polled) is expected["polled"]
+            assert reported == expected["reported"]
+            assert store.get_instance(PROFILE).runtime_status == expected["status"]
+            assert agent.timeouts == [AGENT_SCRIPT_TIMEOUT_SEC]
         finally:
             store.close()
 

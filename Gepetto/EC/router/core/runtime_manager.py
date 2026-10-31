@@ -62,6 +62,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# How long the Router waits for /runtime/exec-script. The Agent runs the
+# script under its own 120 s timeout; waiting longer lets the Agent's own
+# verdict (a result, or its timeout) arrive instead of the Router abandoning
+# the request first and not knowing whether the script ran.
+AGENT_SCRIPT_TIMEOUT_SEC = 150.0
+
 
 class OperationInProgress(Exception):
     """The single operation slot is held by something else.
@@ -1028,7 +1034,7 @@ class RuntimeManager:
         """
         if self.is_operation_in_progress():
             return self._state in self._LOAD_IN_FLIGHT_STATES
-        return self.resolve_stop_target() is not None
+        return self.resolve_stop_target(log_absence=False) is not None
 
     def can_refresh(self) -> bool:
         """Refresh is offerable unless one is already running. RECONCILING
@@ -1747,14 +1753,22 @@ class RuntimeManager:
             self._agent_url,
             "/runtime/exec-script",
             {"script": script_name, "argv": argv},
-            timeout=60.0,
+            timeout=AGENT_SCRIPT_TIMEOUT_SEC,
         )
 
         if self._host_exiting:
             logger.info("Load abandoned after start script: Router host exiting")
             return self._ABORT
 
-        if agent_result.get("returncode", -1) != 0:
+        # A script the Agent stopped waiting for may still have started the
+        # runtime, so its timeout is not a failure: the health poll and the
+        # alive-guard decide what is actually there.
+        if agent_result.get("timed_out") is True:
+            logger.warning(
+                "Start script for %s hit the Agent's timeout; the health poll decides",
+                profile_id,
+            )
+        elif agent_result.get("returncode", -1) != 0:
             stderr = agent_result.get("stderr", "")[:200]
             self._set_error(f"Start script failed: {stderr}")
             self._registry_write_status(profile_id, "ERROR")
@@ -1998,7 +2012,7 @@ class RuntimeManager:
             }
         return outcome
 
-    def resolve_stop_target(self) -> Optional[ProfileConfig]:
+    def resolve_stop_target(self, *, log_absence: bool = True) -> Optional[ProfileConfig]:
         """The canonical managed Heavy target, from PERSISTED facts only.
 
         Never derived from observation: a stop must act on the runtime this
@@ -2013,6 +2027,10 @@ class RuntimeManager:
         Zero such rows means there is nothing to stop; more than one means the
         exclusive-slot assumption is already broken and guessing between them
         would be worse than refusing. Both answer None.
+
+        `log_absence=False` is for the status read behind `can_stop`, which
+        asks on every poll: "no target" is the normal idle answer there, not
+        news about a stop.
         """
         if self._active_profile is not None:
             return self._active_profile
@@ -2027,10 +2045,11 @@ class RuntimeManager:
             return None
 
         if len(candidates) != 1:
-            logger.info(
-                "No canonical stop target: %d Heavy row(s) persisted as %s",
-                len(candidates), sorted(_STOPPABLE_STATUSES),
-            )
+            if log_absence:
+                logger.info(
+                    "No canonical stop target: %d Heavy row(s) persisted as %s",
+                    len(candidates), sorted(_STOPPABLE_STATUSES),
+                )
             return None
 
         try:
@@ -2156,7 +2175,7 @@ class RuntimeManager:
                 self._agent_url,
                 "/runtime/exec-script",
                 {"script": target.stop_script, "argv": [target.container_name]},
-                timeout=30.0,
+                timeout=AGENT_SCRIPT_TIMEOUT_SEC,
             )
             if result.get("returncode", -1) != 0:
                 logger.warning(
