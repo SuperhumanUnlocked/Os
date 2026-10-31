@@ -140,8 +140,8 @@ class ContainerStatusResponse(BaseModel):
     COMPATIBILITY ONLY. A bool cannot express uncertainty and carries no
     incarnation identity, so this endpoint collapses "not there" and "could not
     tell" into the same False. It is NOT a legal BL-143 reconciliation observer;
-    reconcilers use RuntimeObservation. Retained unchanged for the existing
-    Router alive-guard and bootstrap callers.
+    reconcilers use RuntimeObservation. The Router no longer calls it; the
+    route stays unchanged for any other client of the Agent API.
     """
     name: str
     running: bool

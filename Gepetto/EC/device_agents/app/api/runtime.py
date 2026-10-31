@@ -157,11 +157,11 @@ async def container_running(name: str) -> ContainerStatusResponse:
     """
     Check if a Docker container is running via docker inspect.
 
-    COMPATIBILITY ENDPOINT — kept byte-identical for the existing Router
-    alive-guard and bootstrap callers. It is NOT a legal BL-143 reconciliation
-    observer: a bool cannot report uncertainty (a timed-out probe and a dead
-    workload both answer False) and carries no incarnation identity. Any
-    reconciler uses /runtime/workload/{name}/observation below.
+    COMPATIBILITY ENDPOINT — kept byte-identical although the Router no longer
+    calls it, so no other Agent API client breaks. It is NOT a legal BL-143
+    reconciliation observer: a bool cannot report uncertainty (a timed-out
+    probe and a dead workload both answer False) and carries no incarnation
+    identity. Any reconciler uses /runtime/workload/{name}/observation below.
     """
     # IC-4: offloaded to a thread; the docker touchpoint lives behind the seam.
     running = await asyncio.to_thread(container_inspector.container_running, name)
