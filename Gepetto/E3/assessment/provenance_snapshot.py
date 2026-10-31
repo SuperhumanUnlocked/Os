@@ -183,13 +183,15 @@ def _method_facts() -> dict[str, Any]:
     from .method_v2 import plan_identity
 
     inventory = v2_task_inventory()
+    # The installed catalog, observed (BL-180 D3): no spec carries a package version.
+    installed = importlib_metadata.version("inspect-evals")
     datasets = []
     for entry in catalog_portfolio_entries():
         spec = entry.task.inputs["catalog_spec"]
         datasets.append({
             "task_name": spec["task_name"],
             "task_version": spec["task_version"],
-            "inspect_evals_version": spec["inspect_evals_version"],
+            "inspect_evals_version": installed,
             "upstream_dataset_revision": spec["upstream_dataset_revision"],
             "materialized_dataset_digest": spec["materialized_dataset_digest"],
         })

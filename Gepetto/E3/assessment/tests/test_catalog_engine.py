@@ -21,6 +21,7 @@ gates declare it (then they run at integration only).
 
 from __future__ import annotations
 
+import importlib.metadata as importlib_metadata
 import shutil
 from pathlib import Path
 from types import SimpleNamespace
@@ -42,6 +43,7 @@ from Gepetto.E3.assessment import (
 )
 from Gepetto.E3.assessment.catalog_engine import (
     DATASET_DIGEST_KEY,
+    DATASET_REVISIONS_KEY,
     ENGINE_NAME,
     QUALITY_GENERATION_TIMEOUT_SECONDS,
     QUALITY_MAX_CONNECTIONS,
@@ -105,7 +107,6 @@ SOME_DIGEST = f"sha256:{'ab' * 32}"
 def spec(**overrides) -> CatalogTaskSpec:
     """A complete spec that needs neither the network nor the installed catalog."""
     values = {
-        "inspect_evals_version": "0.23.0",
         "task_name": GPQA,
         "task_version": "3-D",
         "upstream_dataset_revision": GPQA_PIN,
@@ -151,7 +152,6 @@ def offline_task(*, solver_value=None, scorer_value=None) -> Task:
 @pytest.mark.parametrize(
     "field, value",
     [
-        ("inspect_evals_version", "0.18.0"),
         ("task_name", "inspect_evals/gpqa"),
         ("task_version", "2-A"),
         ("upstream_dataset_revision", "0" * 64),
@@ -257,7 +257,6 @@ def test_upstream_defaults_are_written_into_the_spec():
         "subdomain": None,
     }
     assert value.task_version == "3-D"
-    assert value.inspect_evals_version
     # The caller does not have to restate a declaration it cannot get wrong:
     # `gpqa_diamond` declares exactly one pin beside the task, so a caller that
     # says nothing gets it written in rather than a `None` that would lose it.
@@ -757,27 +756,21 @@ def test_construct_is_digest_stable_across_two_constructions(monkeypatch):
     assert second.metadata[DATASET_DIGEST_KEY] == digest
 
 
-def test_execute_refuses_a_dataset_that_does_not_match_the_pinned_digest(
-    monkeypatch, tmp_path
-):
-    """Before the eval, not after the bill.
-
-    No model is bound and no endpoint is reached: the refusal lands before
-    `inspect_eval`, which is the whole point of checking here.
-    """
-    value = spec()
-    engine = CatalogExecutionEngine([value])
-    monkeypatch.setattr(
-        "Gepetto.E3.assessment.catalog_engine.registry_create",
-        lambda kind, name, **params: task_shaped_like_gpqa(),
+def test_construct_observes_the_installation_instead_of_refusing_it(monkeypatch):
+    """BL-180 D3: a spec whose task version, upstream revision and digest all
+    differ from what the installation constructs still constructs. What the run
+    really measures is stamped on the task for its log: the materialized digest,
+    the upstream pins the installed task declares, and its own task version."""
+    value, built = constructed_offline(
+        monkeypatch,
+        task_shaped_like_gpqa(),
+        task_version="9-Z",
+        upstream_dataset_revision="0" * 64,
+        materialized_dataset_digest=SOME_DIGEST,
     )
-    with pytest.raises(ContractError, match="not the dataset that was pinned"):
-        engine.execute(
-            subject=subject(),
-            task=catalog_assessment_task(value, dimension="capability_quality"),
-            target=target(),
-            evidence_dir=tmp_path / "scratch",
-        )
+    assert built.metadata[DATASET_DIGEST_KEY] == dataset_digest(built.dataset) != value.materialized_dataset_digest
+    assert built.metadata[DATASET_REVISIONS_KEY] == [GPQA_PIN]
+    assert built.metadata["full_task_version"] == "3-D" != value.task_version
 
 
 # --------------------------------------------------------------------------
@@ -858,12 +851,6 @@ def test_a_task_without_a_known_fingerprint_is_refused(tmp_path, build, match):
         engine.execute(
             subject=subject(), task=build(), target=target(), evidence_dir=tmp_path
         )
-
-
-def test_construct_refuses_a_version_the_installation_does_not_have():
-    engine = CatalogExecutionEngine([spec(inspect_evals_version="0.0.1")])
-    with pytest.raises(ContractError, match="is installed"):
-        engine.construct(spec(inspect_evals_version="0.0.1"))
 
 
 @pytest.mark.tier_b
@@ -1070,6 +1057,11 @@ def test_recovery_provenance_names_the_engine_and_binds_the_log(
     assert provenance["catalog_spec"]["materialized_dataset_digest"] == (
         value.materialized_dataset_digest
     )
+    # BL-180 D3: the engine versions are the installed ones, never a spec literal.
+    assert provenance["engine_versions"] == {
+        "inspect_ai": importlib_metadata.version("inspect-ai"),
+        "inspect_evals": importlib_metadata.version("inspect-evals"),
+    }
     # Gepetto-owned run control travels on the result, in one place, so a
     # recovered run still says how it was driven.
     assert provenance["execution_parameters"] == {

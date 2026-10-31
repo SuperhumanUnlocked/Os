@@ -257,7 +257,6 @@ def test_inventory_identity_moves_when_any_frozen_spec_field_moves(field, value)
     """
     frozen = _FROZEN_CATALOG_PORTFOLIO[0]
     base_spec = CatalogTaskSpec(
-        inspect_evals_version=frozen.inspect_evals_version,
         task_name=frozen.task_name,
         task_version=frozen.task_version,
         upstream_dataset_revision=frozen.upstream_dataset_revision,
@@ -294,7 +293,7 @@ def test_every_standardized_entry_is_pinned_to_a_measured_digest():
     """A catalog entry with no digest is a catalog entry nobody can rebuild."""
     for item in catalog_portfolio_entries():
         spec = item.task.inputs["catalog_spec"]
-        assert spec["schema_version"] == 2
+        assert spec["schema_version"] == 3
         assert spec["materialized_dataset_digest"].startswith("sha256:")
         assert len(spec["materialized_dataset_digest"]) == len("sha256:") + 64
         assert spec["limit"] == 10
@@ -356,21 +355,17 @@ def _constraint_task_identity():
     ).task_identity
 
 
-# Pinned identities: prompt text and catalog literals sit inside the identity, and a
-# persisted record binds to these values, so any move must be a deliberate edit here.
+# Pinned identities: private prompt text sits inside the identity, and a persisted
+# record binds to these values, so any move must be a deliberate edit here.
 @pytest.mark.tier_b
 @pytest.mark.parametrize(
     "actual, expected",
     [
         pytest.param(
-            lambda: (
-                v2_task_inventory().inventory_identity,
-                private_inventory().inventory_identity,
-            ),
-            (
-                "sha256:020ad67512b489c297bbac3fdfa342a4951409f6cd1b8dd84166c624ed2a11ec",
-                "sha256:3b6aa5ed9c1324cfdf471ca18319f2d0ee354239444ecfd7eea3d80d40e11f66",
-            ),
+            # The V2 inventory carries catalog content and is no longer hash-pinned
+            # (BL-180 D3, `test_method_v2_private.test_identity_follows_content_not_packages`).
+            lambda: private_inventory().inventory_identity,
+            "sha256:3b6aa5ed9c1324cfdf471ca18319f2d0ee354239444ecfd7eea3d80d40e11f66",
             id="the_inventory_identities_are_the_wo12_values",
         ),
         pytest.param(

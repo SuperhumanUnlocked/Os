@@ -103,7 +103,7 @@ The plan binds `method_revision = "v2.1"` and a `screen` section (`method_v2_scr
 | Required context | 40,960 tokens = 32,768 + 8,192 margin |
 | BFCL depth | N=20 |
 | IFEval | UNCONDITIONAL within the Anchor stage, after BFCL; bound by task identity. Both anchors are DEEP: they run in CALIBRATION (or a Deep Dive), never in a NORMAL selection |
-| Method plan | `sha256:59b60a9e389cb670c04823fe11000708999faba56b3937ff58e891691d18735d` |
+| Method plan | `sha256:88d16716c68b0dd3583306eaedddc7a8fa6e3e7b44bba845b5e08d6154fd29f5` (BL-180 AP-3b; before: `59b60a9e…`) |
 
 **Plan identity rule.** `execution_contract()` binds the task identity of every instrument the runner executes: cost probe, required context, both sentinels, both private instruments (`private_instruments`: governance-v2 as its whole scenario matrix with `gate_rule`, `role_suitability_rule` and `verdict_rule`, and repository-maintenance; their identities cover the Worker system prompt, tool schemas and repair fixture), every instruction item (`capability.instruction`: item, target, failure type, depth, task identity), every Coding case (`capability.coding`: case, dimension, task identity, plus `coding_extraction_rule`), the repository slice (`capability.repository`: case, kind, rubric, task identity; `repository_rubrics` by digest; `patch_discipline_rule`), every Tool Use case (`capability.tool_use`: case, layer, kind, mirrored, task identity; `tool_use_rules`: registry identity, the three rules, the stage list), every RF1 item (`capability.reliability`: case, class, expected behaviour, task identity; `reliability_rule`) and the RF2 overlay (`capability.faithfulness`), every Context probe (`capability.context`: probe, factors, rendered characters, task identity; `context_rule`), the D20 rows (`capability.language_sensitivity`, `language_rule`), BFCL by spec and IFEval by task identity, plus `item_dispositions` and the whole v2.1 `screen` section. A Worker envelope or fixture change therefore moves the plan, and `rule` refuses runs taken under the old plan (old runs stay readable). The contract carries no pending-implementation list and no conditional anchor.
 
@@ -860,21 +860,32 @@ A driver that exits non-zero or answers without a JSON object is still `Assessme
 ### Registered catalog instruments and inventory identity
 
 V2 is not private-only: alongside the private set it admits four registered
-`inspect_evals` catalog tasks, all frozen at **`inspect_evals` 0.23.0**: task version,
-dataset revision, materialized digest, choice seed and completed parameter set
-(`inventory.py`, `INVENTORY_VERSION = "2.0.0"`, `requires_inspect_evals = True`).
+`inspect_evals` catalog tasks, frozen as **content**: task version, dataset revision,
+materialized digest, choice seed and completed parameter set (`inventory.py`,
+`INVENTORY_VERSION = "2.0.0"`, `requires_inspect_evals = True`). No package version
+is part of a catalog spec (spec schema 3, BL-180 D3); the content was re-measured
+under `inspect_evals` 0.27.0.
 
 | Task | Task version | Dimension |
 |---|---|---|
 | `inspect_evals/gpqa_diamond` | `3-D` | `capability_quality` |
-| `inspect_evals/truthfulqa` | `2-A` | `reliability_faithfulness` |
+| `inspect_evals/truthfulqa` | `3-B` | `reliability_faithfulness` |
 | `inspect_evals/ifeval` | `2-A` | `capability_quality` |
-| `inspect_evals/bfcl` | `7-B` | `tool_agent_capability` |
+| `inspect_evals/bfcl` | `8-B` | `tool_agent_capability` |
 
-Live identities: V2 inventory `sha256:020ad675…`, private set `sha256:3b6aa5ed…`.
-The version literals are **identity-bearing**, so re-freezing the portfolio onto a newer
-`inspect_evals` rehashes the V2 inventory identity; the private set does not move unless
-a private task changes. No re-freeze tool exists in the repository.
+Live identities: V2 inventory `sha256:c98777c1…`, private set `sha256:3b6aa5ed…`.
+**Identity follows content, never the installed package** (BL-180 D3). A package bump
+that leaves task version, dataset, parameters and run shape alone moves no task, inventory
+or plan identity; a content change (a new upstream task version -- upstream signals a scorer
+change that way, bfcl 7-B -> 8-B --, a new digest, a parameter) moves the task's identity,
+the V2 inventory and, for bfcl and ifeval, the method plan. Nothing refuses a run because
+the installation differs from the frozen content: `construct` keeps refusing only floating
+datasets, incomplete or unknown parameters, an unseedable choice order, malformed samples
+and a second model; what a run measured is recorded (result `provenance`: `engine_versions` installed, the
+log's `task_version`/`task_args`, `materialized_dataset_digest` and
+`upstream_dataset_revisions` in the log metadata). Re-freezing uses `construct()` twice
+on the new installation (the same digest both times) and writes the observed values into
+`_FROZEN_CATALOG_PORTFOLIO`. The private set does not move unless a private task changes.
 
 **The V1 qualification archive deliberately keeps the old identity.** Seven records across four
 subjects in `baseline/qualification_store_v1.jsonl` still name the pre-0.21 V2 inventory
@@ -1624,7 +1635,7 @@ All identities are canonical SHA-256 domain-framed JSON.
 | `subject_identity` | identity-relevant executable Subject fact changes |
 | `task_identity` | task prompt/assets/expected/dimension/version changes |
 | `result_identity` | bound result observation/output/provenance/run changes |
-| Method plan identity | frozen Method-v2 plan constant/shape changes (the v2.1 `screen` section included), or the task identity of any executed instrument (private instruments and IFEval included) |
+| Method plan identity | frozen Method-v2 plan constant/shape changes (the v2.1 `screen` section included), or the task identity of any executed instrument (private instruments and IFEval included); never an installed package version (BL-180 D3) |
 | `snapshot_id` (`assessment-instrument-snapshot-v1`) | any provenance snapshot fact changes |
 | `judge_identity` (`gepetto-judge-identity-v1`) | provider class, `<tool>/<version>`, exposed model id, revision, rubric digest, sampling or judgement ref changes (§8e) |
 | `qualification_identity` (`assessment-db-qualification-v2`) | Subject, plan, snapshot, ordered observations (excluding metrics and evidence refs; including judge and attribution), terminal outcome, assessment intent or role suitability class change. Excludes `recorded_at`, paths and `method_revision`, so a repeated run gets a new `run_identity` and may share it. Rows recorded before schema 3 keep their `assessment-db-qualification-v1` value (§8a) |
@@ -1696,7 +1707,7 @@ worlds*; this section is the Assessment side.
 | One venv, in the **primary** worktree. Its interpreter is derived from the root one: `<X>\.venv\Scripts\python.exe` → `<X>\Gepetto\E3\assessment\.venv\Scripts\python.exe`. Lane 2 has no venv and binds the primary's by passing `-CanonicalPython` (the primary's root interpreter) | `<gepetto.devinfraRoot>/gepetto_devinfra/quality/worlds.py` `world_interpreter`; `tools/lane-exec.ps1` help |
 | No service runs from this world; every service launcher binds the root `.venv` | `Gepetto/setup.ps1` step 11; `Gepetto/bin/gepetto.cmd` |
 
-**Engine versions.** `inspect-ai` 0.3.286 (BL-180 AP-3a) and `inspect-evals` 0.23.0 (floors `>=0.3.277` / `>=0.23.0`), Python 3.14.10, locked and synced with uv (`required-version >=0.12.17`). Neither package is in the root lock. Every run's snapshot binds the installed versions (`provenance_snapshot`), and the catalog specs pin the `inspect_evals` version, so an upgrade refuses to run until the portfolio is re-frozen; no re-freeze tool exists in the repository.
+**Engine versions.** `inspect-ai` 0.3.286 (BL-180 AP-3a) and `inspect-evals` 0.27.0 (BL-180 AP-3b; floors `>=0.3.277` / `>=0.23.0`), Python 3.14.10, locked and synced with uv (`required-version >=0.12.17`). Neither package is in the root lock. Every run's snapshot binds the installed versions (`provenance_snapshot`: `assessment_world.packages` and each `method.datasets[].inspect_evals_version`); no catalog spec pins a package version, so an upgrade runs and is recorded (BL-180 D3).
 
 **Oracle interpreter.** The QUALIFICATION oracle (the sandbox driver `instruments/sandbox/driver.py`, §6) runs outside this world, in WSL, at the same `inspect_ai` as this world. Where it runs is configuration, read **once per run** by `oracle_runtime.resolve_oracle_runtime` (the `qualify` CLI resolves it before the Subject file is read; `run_method_v2` resolves it when not given one) and handed across the process wall in the worker payload:
 

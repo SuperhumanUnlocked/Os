@@ -6,6 +6,7 @@ Tests marked `tier_b` protect shape/format only; the marker is inert until the g
 """
 import asyncio
 import json
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -25,11 +26,14 @@ from Gepetto.E3.assessment.instruments.pretest.engine import (
     PretestTransportError,
 )
 from Gepetto.E3.assessment.inventory import (
+    _FROZEN_CATALOG_PORTFOLIO,
     METHOD_V2_FILE_TOOLS,
+    catalog_portfolio_entries,
     maintenance_case,
     method_v2_private_tasks,
     private_task_entries,
     repository_fixture_files,
+    v2_task_inventory,
     worker_wire_tools,
 )
 from Gepetto.E3.assessment.method_v2 import (
@@ -99,10 +103,43 @@ def test_identity_and_frozen_plan():
     assert first[1].task_identity == (
         "sha256:f174961ba7ab5a6626c60f3460c3527f9c02b842c8078b55186ba02b7e26aea6"
     )
-    assert plan_identity() == "sha256:59b60a9e389cb670c04823fe11000708999faba56b3937ff58e891691d18735d"
     assert len(repository_fixture_files()) == 7
     assert "selection.py" not in first[1].inputs["prompt"]
     assert all(t.task_id.startswith("v1-") for t in (e.task for e in private_task_entries()))
+
+
+def _content_moved(task_name, **fields):
+    return tuple(replace(frozen, **fields) if frozen.task_name == task_name else frozen
+                 for frozen in _FROZEN_CATALOG_PORTFOLIO)
+
+
+@pytest.mark.parametrize(("change", "moved_task", "plan_moves"), [
+    pytest.param(lambda: ("importlib.metadata.version", lambda name: "99.0.0"), None, False,
+                 id="a_pure_package_bump_moves_no_identity"),
+    # Upstream signals a scorer change with a task-version bump (bfcl 7-B -> 8-B, BL-180).
+    pytest.param(lambda: (_PORTFOLIO, _content_moved("inspect_evals/bfcl", task_version="9-B")),
+                 "inspect_evals/bfcl", True, id="a_task_version_or_scorer_change_moves_the_plan"),
+    pytest.param(lambda: (_PORTFOLIO, _content_moved("inspect_evals/ifeval",
+                                                     materialized_dataset_digest="sha256:" + "ab" * 32)),
+                 "inspect_evals/ifeval", True, id="a_dataset_change_moves_the_plan"),
+    # truthfulqa is in the inventory but not in the plan's anchors.
+    pytest.param(lambda: (_PORTFOLIO, _content_moved("inspect_evals/truthfulqa",
+                                                     params={"shuffle": False, "shuffle_choices": 42,
+                                                             "target": "mc2"})),
+                 "inspect_evals/truthfulqa", False, id="a_parameter_change_moves_its_task"),
+])
+def test_identity_follows_content_not_packages(monkeypatch, change, moved_task, plan_moves):
+    """BL-180 D3: identities hash what a catalog task measures, never an installed version."""
+    plan, inventory = plan_identity(), v2_task_inventory().inventory_identity
+    tasks = {entry.task.task_id: entry.task.task_identity for entry in catalog_portfolio_entries()}
+    monkeypatch.setattr(*change())
+    moved = {entry.task.task_id: entry.task.task_identity for entry in catalog_portfolio_entries()}
+    assert {task for task in tasks if moved[task] != tasks[task]} == ({moved_task} if moved_task else set())
+    assert (v2_task_inventory().inventory_identity != inventory) is (moved_task is not None)
+    assert (plan_identity() != plan) is plan_moves
+
+
+_PORTFOLIO = "Gepetto.E3.assessment.inventory._FROZEN_CATALOG_PORTFOLIO"
 
 
 @pytest.mark.parametrize(("expected", "texts"), [

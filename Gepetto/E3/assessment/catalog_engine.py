@@ -7,25 +7,30 @@ multi-sample, with upstream's own solver, scorer and metrics left untouched.
 
 Four properties make that safe to treat as evidence.
 
-*Pinned or refused.* A catalog task is only reproducible if every input that can
-move underneath it is nailed down: the `inspect-evals` distribution version, the
-upstream task version, the dataset, and the complete parameter set including the
-upstream defaults the caller did not override. `CatalogTaskSpec` holds all of
-them and hashes them into one fingerprint that travels into the `AssessmentTask`
-and back out in the result. Anything upstream declares as a floating asset is
-refused outright -- a floating dataset makes the declared revision a claim rather
-than a fact.
+*Identity is content, the instrument is observed* (BL-180 D3). `CatalogTaskSpec`
+holds what a task measures -- the upstream task version, the dataset, and the
+complete parameter set including the upstream defaults the caller did not
+override -- and hashes it into one fingerprint that travels into the
+`AssessmentTask` and back out in the result. The installed `inspect-evals`
+version is deliberately not in it: a package bump that leaves the content alone
+leaves the identity alone, and a content change moves it. Nothing here refuses a
+run because the installation differs from the spec; the run records what it
+found (installed versions, the constructed task version, the upstream dataset
+pins and the materialized digest) and the record is the truth. Anything upstream
+declares as a floating asset is still refused outright -- a floating dataset
+cannot be attributed to any revision at all.
 
 *Measured, not declared.* A declared dataset revision is the weaker half of that.
 It names an upstream file; it does not say what the construction came out as, and
 two of the four portfolio tasks permute their answer choices with an unseeded RNG
 at construction time, so the same revision yields a different dataset every run.
-So the spec pins three facts instead of one: what upstream declares
+So the spec carries three facts instead of one: what upstream declares
 (`upstream_dataset_revision`, informational), the seed that fixes the
-permutation (`choice_order_seed`), and a digest of the dataset the run actually
-materialized (`materialized_dataset_digest`, the identity). `construct` reaches
-that digest through a canonicalize-then-seeded-shuffle seam, and `execute`
-recomputes it and refuses a mismatch before the eval starts.
+permutation (`choice_order_seed`), and a digest of the dataset the content was
+frozen against (`materialized_dataset_digest`). `construct` reaches the digest
+the run actually materializes through a canonicalize-then-seeded-shuffle seam
+and stamps it, with the observed upstream pins, onto the task, so it reaches the
+durable log.
 
 *No second model.* Upstream tasks are written for a world where any scorer may
 reach for a grader model. Gepetto measures exactly one subject over exactly one
@@ -95,6 +100,9 @@ SPEC_FINGERPRINT_KEY = "spec_fingerprint"
 SPEC_DOMAIN = "assessment-catalog-task-spec-v1"
 DATASET_DOMAIN = "assessment-materialized-dataset-v1"
 DATASET_DIGEST_KEY = "materialized_dataset_digest"
+# The upstream dataset pins the installed task declares, observed at construction
+# and stamped beside the digest (BL-180 D3): the revision this run actually used.
+DATASET_REVISIONS_KEY = "upstream_dataset_revisions"
 
 _EXTENSION_GROUP = "inspect_ai"
 _MODEL_FACTORY = "get_model"
@@ -107,8 +115,10 @@ _SCHEMA_VERSION = 1
 # one `dataset_revision`; V2 pins the upstream declaration and the materialized
 # dataset as two different facts, plus the seed that produced the second. A V1
 # spec payload cannot be read forward -- the two new facts were never recorded --
-# so the version is what says so rather than a silent field mismatch.
-_SPEC_SCHEMA_VERSION = 2
+# so the version is what says so rather than a silent field mismatch. V3 (BL-180
+# D3) drops `inspect_evals_version`: the installed package is observed and
+# recorded, never part of what a spec pins.
+_SPEC_SCHEMA_VERSION = 3
 
 # An upstream dataset pin lives as a module constant beside the task, not in the
 # eval manifest, and upstream writes it in two widths: a `download_and_verify`
@@ -255,11 +265,15 @@ def _positive(value: Any, *, field: str) -> int:
 
 @dataclass(frozen=True, slots=True)
 class CatalogTaskSpec:
-    """Every input that can move underneath one registered catalog task.
+    """The content of one registered catalog task: what it measures and how.
+
+    No installed package version is part of it (BL-180 D3): the installation is
+    observed at run time and recorded beside the result, never pinned here.
 
     `params` is complete, not a diff: the upstream defaults the caller did not
-    override are written in, so an upstream release that changes a default
-    changes the fingerprint instead of silently changing the run.
+    override are written in, so re-freezing after an upstream release that changes
+    a default moves the fingerprint. A run on an installation whose defaults moved
+    since is not refused; its log records the complete arguments it ran with.
 
     The dataset is pinned by three fields rather than one, because V1's single
     `dataset_revision` conflated a declaration with a fact. What upstream says it
@@ -273,20 +287,20 @@ class CatalogTaskSpec:
     without a declared seed the digest would differ every run.
     """
 
-    inspect_evals_version: str
     task_name: str
     task_version: str
     # What upstream declares beside the task, when it declares anything:
-    # informational provenance, checked against the installation when present,
-    # never the reproducibility guarantee. `None` is honest for a task that
-    # declares no pin at all.
+    # informational provenance; the pins a run actually saw are observed and
+    # stamped beside its digest (`DATASET_REVISIONS_KEY`). `None` is honest for a
+    # task that declares no pin at all.
     upstream_dataset_revision: str | None
     # The permutation that produced the digest. `None` means, and is only valid
     # for, a dataset no sample of which carries choices -- enforced against the
     # real dataset in `materialize_dataset`, since a spec alone cannot know.
     choice_order_seed: int | None
-    # The identity. Mandatory and never `None`: a catalog run whose dataset is
-    # not digested is not reproducible evidence, whatever else is pinned.
+    # The dataset the content was frozen against. Mandatory and never `None`: a
+    # catalog task whose dataset is not digested is not attributable content. The
+    # digest a run materialized is observed and recorded, not compared here.
     materialized_dataset_digest: str
     params: Mapping[str, Any]
     limit: int
@@ -295,7 +309,6 @@ class CatalogTaskSpec:
     shuffle: bool
 
     def __post_init__(self) -> None:
-        _text(self.inspect_evals_version, field="spec.inspect_evals_version")
         _text(self.task_name, field="spec.task_name")
         if _QUALIFIED_TASK_NAME.fullmatch(self.task_name) is None:
             raise ContractError(
@@ -356,7 +369,6 @@ class CatalogTaskSpec:
         return {
             "choice_order_seed": self.choice_order_seed,
             "epochs": self.epochs,
-            "inspect_evals_version": self.inspect_evals_version,
             "limit": self.limit,
             "materialized_dataset_digest": self.materialized_dataset_digest,
             "params": _plain_data(self.params),
@@ -390,10 +402,11 @@ class CatalogTaskSpec:
 
         The caller states what it is choosing (overrides, run shape, the choice
         ordering seed, and the dataset digest it believes it is bound to);
-        everything else -- the distribution version, the upstream task version,
-        the remaining parameter defaults, and the upstream dataset declaration --
-        is read off the installation so the spec cannot claim a pin the installed
-        catalog does not actually have.
+        everything else -- the upstream task version, the remaining parameter
+        defaults, and the upstream dataset declaration -- is read off the
+        installation so a freshly frozen spec cannot claim content the installed
+        catalog does not actually have. This is the re-freeze tool; a run never
+        goes through it.
 
         `upstream_dataset_revision` is written in from the installation when the
         caller leaves it out, the same way parameter defaults are: a declaration
@@ -425,9 +438,6 @@ class CatalogTaskSpec:
             )
 
         return cls(
-            inspect_evals_version=importlib_metadata.version(
-                package.replace("_", "-")
-            ),
             task_name=task_name,
             task_version=str(getattr(eval_metadata, "version", "") or ""),
             upstream_dataset_revision=revision,
@@ -1203,7 +1213,6 @@ def catalog_assessment_task(
         assets={
             "catalog_package": spec.package,
             "choice_order_seed": spec.choice_order_seed,
-            "inspect_evals_version": spec.inspect_evals_version,
             "materialized_dataset_digest": spec.materialized_dataset_digest,
             "task_name": spec.task_name,
             "upstream_dataset_revision": spec.upstream_dataset_revision,
@@ -1393,21 +1402,10 @@ class CatalogExecutionEngine:
         # run did not do.
         _refuse_engine_owned_sampling(subject)
         spec = self._spec_for(task)
+        # The dataset this run measures is observed, not compared (BL-180 D3):
+        # `construct` stamped its materialized digest and the upstream pins onto
+        # the task, and they reach the durable log with the rest of its metadata.
         inspect_task = self.construct(spec)
-
-        # Before the eval, not after the bill. `construct` has canonicalized and
-        # seeded the dataset; recomputing the digest here asks the one question
-        # the spec cannot answer on its own -- whether this installation still
-        # materializes the dataset this spec was pinned to. An upstream dataset
-        # that moved underneath a pinned revision, a cache repopulated from a
-        # different snapshot, a choice-ordering change: all of them land here.
-        observed_digest = dataset_digest(inspect_task.dataset)
-        if observed_digest != spec.materialized_dataset_digest:
-            raise ContractError(
-                f"{spec.task_name} materialized to {observed_digest!r} but the "
-                f"spec pins {spec.materialized_dataset_digest!r}; the dataset "
-                "this run would measure is not the dataset that was pinned"
-            )
 
         evidence_dir = Path(evidence_dir)
         evidence_dir.mkdir(parents=True, exist_ok=True)
@@ -1526,34 +1524,20 @@ class CatalogExecutionEngine:
         Resolution goes through Inspect's own registry (`registry_create`), which
         is what activates the catalog's entry point, so a task reachable here is
         a task Inspect would have run. Construction materialises the dataset, so
-        everything cheap enough to check first -- the version, the parameter set
-        -- is checked before the call, and the model refusal immediately after,
-        while the eval still has not started.
+        everything cheap enough to check first -- floating assets, the parameter
+        set -- is checked before the call, and the model refusal immediately after,
+        while the eval still has not started. The installed version, the
+        constructed task version and the upstream dataset pins are observed, never
+        compared against the spec (BL-180 D3).
         """
         if not isinstance(spec, CatalogTaskSpec):
             raise ContractError("construct expects a CatalogTaskSpec")
-        installed = importlib_metadata.version(spec.package.replace("_", "-"))
-        if installed != spec.inspect_evals_version:
-            raise ContractError(
-                f"spec pins {spec.package} {spec.inspect_evals_version} but "
-                f"{installed} is installed"
-            )
         factory = _catalog_factory(spec.package, spec.bare_name)
         _refuse_unpinned_assets(
             spec.task_name, _upstream_eval_metadata(spec.bare_name)
         )
         _complete_params(factory, dict(_plain_data(spec.params)), task_name=spec.task_name)
         pins = _upstream_dataset_pins(factory)
-        if (
-            spec.upstream_dataset_revision is not None
-            and pins
-            and spec.upstream_dataset_revision not in pins
-        ):
-            raise ContractError(
-                f"spec records upstream dataset revision "
-                f"{spec.upstream_dataset_revision!r} but the installed "
-                f"{spec.task_name} declares {sorted(pins)!r}"
-            )
 
         try:
             task = registry_create(
@@ -1572,13 +1556,6 @@ class CatalogExecutionEngine:
                 f"{spec.task_name} resolved to {type(task).__name__}, not a Task"
             )
 
-        observed = _observed_task_version(task)
-        if observed != spec.task_version:
-            raise ContractError(
-                f"spec pins {spec.task_name} version {spec.task_version!r} but the "
-                f"installed task constructs as {observed!r}"
-            )
-
         # The materialization seam. It sits here, and not after the refusal,
         # deliberately: `refuse_if_model_used` stays `construct`'s last statement,
         # so the task that is refused is the task that is returned. It walks
@@ -1589,12 +1566,17 @@ class CatalogExecutionEngine:
         #
         # The digest is stamped onto the task rather than only returned, so it
         # reaches the durable log through `execute`'s metadata merge and a
-        # recovered result can still say which dataset it measured. `execute`
-        # recomputes it anyway: `construct` deliberately does NOT compare it
-        # against the spec, because that is how a spec's digest is discovered in
-        # the first place.
+        # recovered result can still say which dataset it measured; the upstream
+        # pins the installed task declares go beside it, the revision the run
+        # actually used. Neither is compared against the spec: that is how a
+        # spec's digest is discovered in the first place, and a run's dataset is
+        # its record, not a gate (BL-180 D3). The task's own version is already in
+        # its metadata (`full_task_version`) and the log's `task_version`.
         digest = materialize_dataset(task, choice_order_seed=spec.choice_order_seed)
-        task.metadata = dict(task.metadata or {}) | {DATASET_DIGEST_KEY: digest}
+        task.metadata = dict(task.metadata or {}) | {
+            DATASET_DIGEST_KEY: digest,
+            DATASET_REVISIONS_KEY: sorted(pins),
+        }
 
         refuse_if_model_used(task)
         return task
@@ -1680,8 +1662,9 @@ class CatalogExecutionEngine:
         provenance = {
             "engine": ENGINE_NAME,
             "engine_versions": {
+                # Both installed, as observed when the log is mapped (BL-180 D3).
                 "inspect_ai": importlib_metadata.version("inspect-ai"),
-                spec.package: spec.inspect_evals_version,
+                spec.package: importlib_metadata.version(spec.package.replace("_", "-")),
             },
             "spec_fingerprint": spec.fingerprint(),
             "log_identity": log_identity,
@@ -1735,25 +1718,6 @@ class CatalogExecutionEngine:
             completed_at=completed_at,
             provenance=provenance,
         )
-
-
-def _observed_task_version(task: Task) -> str:
-    """The version the constructed task actually carries.
-
-    Upstream records two versions: a full one in task metadata -- upstream's
-    `TaskVersion`, shaped `<comparability>-<interface>` -- and the comparability
-    half alone on `Task.version`. The full one is the stricter pin, so it wins
-    where the task publishes it.
-
-    The shape stands in for a sample value deliberately: task versions move
-    upstream, and the example that stood here had already stopped existing by
-    the time anyone read it (BL-161 F161-u).
-    """
-    metadata = task.metadata or {}
-    full = metadata.get("full_task_version") if isinstance(metadata, Mapping) else None
-    if isinstance(full, str) and full:
-        return full
-    return str(task.version)
 
 
 def _upstream_metrics(results: Any) -> dict[str, Any]:

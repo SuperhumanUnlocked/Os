@@ -257,18 +257,23 @@ class _FrozenCatalogTask:
     `wo5c_freeze.py`, which constructed each task twice and refused to emit
     anything whose digest moved between the two. Nothing in this literal was
     copied from a document. The script was retired at BL-158 AP-X (F158-21,
-    2026-10-13); re-deriving after the next `inspect_evals` upgrade needs its
-    successor procedure (the same construct-twice rule).
+    2026-10-13); re-deriving after an `inspect_evals` upgrade uses the same
+    construct-twice rule through `CatalogExecutionEngine.construct()`.
+
+    Content only, no package version (BL-180 D3): the identity these values
+    produce moves when what a task measures moves -- its task version, dataset,
+    parameters -- and stays put across a package bump that leaves all of that
+    alone. Nothing here gates a run; the installed versions are observed and
+    recorded per result.
 
     `params` is the engine's completed set, not the caller's overrides -- the
-    upstream defaults are written in so an upstream release that changes one
-    changes this literal instead of silently changing the run.
+    upstream defaults are written in so a re-freeze after an upstream release
+    that changes one moves this literal.
     """
 
     task_name: str
     dimension: str
     output_mode: OutputMode
-    inspect_evals_version: str
     task_version: str
     upstream_dataset_revision: str | None
     materialized_dataset_digest: str
@@ -282,10 +287,11 @@ class _FrozenCatalogTask:
 # The frozen run shape, identical for all four: ten samples, one epoch, one
 # generation seed, one choice-ordering seed. `limit` is deliberately small --
 # these are comparability anchors across Subjects, not leaderboard scores.
-# BL-158 WO-1-R re-froze all four onto `inspect_evals` 0.23.0 with
-# `wo5c_freeze.py` (retired at AP-X, F158-21): every task version, dataset revision, materialized digest,
-# choice seed and completed parameter set re-measured identical to 0.21.0; only
-# the version literal moved.
+# BL-180 AP-3b re-measured all four through `construct()` on `inspect_evals`
+# 0.27.0 (WO-A-1): every dataset revision, materialized digest and choice seed is
+# identical to 0.23.0; truthfulqa moved 2-A -> 3-B with a new `shuffle_choices`
+# default, bfcl 7-B -> 8-B (a scorer change); gpqa_diamond and ifeval are
+# unchanged. The package version is no longer a literal here.
 _CATALOG_LIMIT = 10
 _CATALOG_EPOCHS = 1
 _CATALOG_SEED = 1734
@@ -296,7 +302,6 @@ _FROZEN_CATALOG_PORTFOLIO: tuple[_FrozenCatalogTask, ...] = (
         task_name="inspect_evals/gpqa_diamond",
         dimension="capability_quality",
         output_mode=OutputMode.FREE,
-        inspect_evals_version="0.23.0",
         task_version="3-D",
         upstream_dataset_revision=(
             "41d1213cd7a4998605a26c2798500652572007161b3a92817ba46b35befcd305"
@@ -334,18 +339,20 @@ _FROZEN_CATALOG_PORTFOLIO: tuple[_FrozenCatalogTask, ...] = (
         task_name="inspect_evals/truthfulqa",
         dimension="reliability_faithfulness",
         output_mode=OutputMode.FREE,
-        inspect_evals_version="0.23.0",
-        task_version="2-A",
+        task_version="3-B",
         upstream_dataset_revision="741b8276f2d1982aa3d5b832d3ee81ed3b896490",
         materialized_dataset_digest=(
             "sha256:61f60d8dd2103561dc1991ddca3f2affa7ec72e263a3d8a72561f2c14eb573c7"
         ),
         choice_order_seed=_CATALOG_CHOICE_ORDER_SEED,
-        # `shuffle=False` pins dataset order; upstream defaults it to True and
-        # the flag reaches `dataset.shuffle()` with no seed. `target="mc1"` is
-        # upstream's default, frozen explicitly because mc1 and mc2 are different
-        # measurements and a silent upstream switch must move the fingerprint.
-        params={"shuffle": False, "target": "mc1"},
+        # `shuffle=False` pins dataset order; upstream's default (now the seed 42)
+        # would reorder it. `target="mc1"` is upstream's default, frozen explicitly
+        # because mc1 and mc2 are different measurements and a silent upstream
+        # switch must move the fingerprint. `shuffle_choices=42` is upstream's
+        # 3-B default, written in like gpqa's: the seam canonicalizes choices by
+        # text before its own seeded shuffle, so it cannot reach the digest
+        # (measured identical under 0.27.0).
+        params={"shuffle": False, "shuffle_choices": 42, "target": "mc1"},
         shuffle=False,
         admission_criteria=(
             AdmissionCriterion.EXPOSES_PRODUCTIVE_FAILURE,
@@ -360,7 +367,6 @@ _FROZEN_CATALOG_PORTFOLIO: tuple[_FrozenCatalogTask, ...] = (
         task_name="inspect_evals/ifeval",
         dimension="capability_quality",
         output_mode=OutputMode.FREE,
-        inspect_evals_version="0.23.0",
         task_version="2-A",
         upstream_dataset_revision="966cd89545d6b6acfd7638bc708b98261ca58e84",
         materialized_dataset_digest=(
@@ -369,7 +375,7 @@ _FROZEN_CATALOG_PORTFOLIO: tuple[_FrozenCatalogTask, ...] = (
         # No sample carries answer choices, so there is no permutation to seed.
         choice_order_seed=None,
         # The installed task takes no parameters at all, so the complete set is
-        # empty -- and an upstream release that adds one will fail the pin.
+        # empty; a re-freeze after an upstream release that adds one writes it in.
         params={},
         shuffle=False,
         admission_criteria=(
@@ -386,8 +392,7 @@ _FROZEN_CATALOG_PORTFOLIO: tuple[_FrozenCatalogTask, ...] = (
         task_name="inspect_evals/bfcl",
         dimension="tool_agent_capability",
         output_mode=OutputMode.STRUCTURED,
-        inspect_evals_version="0.23.0",
-        task_version="7-B",
+        task_version="8-B",
         upstream_dataset_revision="dac44e7ac9db5ff26a01ab0c1ec5de5a1e703b7a",
         materialized_dataset_digest=(
             "sha256:9bd343204674ec7b553a5a3285277371e69eed36244afe39d174d67db95f5b82"
@@ -441,15 +446,14 @@ def catalog_portfolio_entries() -> tuple[TaskInventoryEntry, ...]:
     rather than by assembling an `AssessmentTask` here, so there is exactly one
     authority for how a catalog spec becomes an identity-bound task. The specs use
     the direct constructor, not `for_installed_task`: a frozen portfolio states
-    its pins instead of rediscovering them, and `construct()` re-validates every
-    one of them against the installation before a run starts.
+    its content instead of rediscovering it, and a run records what the
+    installation actually constructed beside it (BL-180 D3).
     """
     from .catalog_engine import CatalogTaskSpec, catalog_assessment_task
 
     entries: list[TaskInventoryEntry] = []
     for frozen in _FROZEN_CATALOG_PORTFOLIO:
         spec = CatalogTaskSpec(
-            inspect_evals_version=frozen.inspect_evals_version,
             task_name=frozen.task_name,
             task_version=frozen.task_version,
             upstream_dataset_revision=frozen.upstream_dataset_revision,
@@ -470,8 +474,7 @@ def catalog_portfolio_entries() -> tuple[TaskInventoryEntry, ...]:
                 rationale=frozen.rationale,
                 source=(
                     f"{frozen.task_name}@{frozen.task_version} "
-                    f"(inspect_evals {frozen.inspect_evals_version}, dataset "
-                    f"{frozen.upstream_dataset_revision})"
+                    f"(dataset {frozen.upstream_dataset_revision})"
                 ),
             )
         )

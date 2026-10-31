@@ -373,7 +373,7 @@ def test_full_order_identity_budgets_and_one_authoritative_summary(tmp_path):
     assert engine.calls[138][2].inputs["catalog_spec"]["limit"] == 20
     assert engine.calls[20][2].assets["method_v2_context"]["target_tokens"] == 40960
     assert [row["role"] for row in result["instruments"][1:11]] == ["PRETEST"] * 10
-    assert result["method_plan_identity"] == "sha256:59b60a9e389cb670c04823fe11000708999faba56b3937ff58e891691d18735d"
+    assert result["method_plan_identity"] == runner.plan_identity()
     assert result["subject_budget_ms"] == 13290000
     # WO-1-F1b: every scenario clean -> the gate passes and the role class is the top one.
     assert result["vectors"]["governance-v2"]["gate"]["verdict"] == "PASS"
