@@ -52,6 +52,14 @@ STORE_VERSION = 1
 DEFAULT_MAX_LOG_BYTES = 8 * 1024   # 8 KB per entry evidence tail
 DEFAULT_MAX_ENTRIES = 100           # evict oldest beyond this
 
+# An entry with this signature and this bare needle was matched on vLLM's
+# INFO line "Using … attention backend …": a HARD block recorded for a
+# healthy start. Genuine entries carry a specific needle ("no valid attention
+# backend", kv-cache phrases) and are never touched.
+_FALSE_ATTENTION_SIGNATURE = "NO_ATTENTION_BACKEND"
+_FALSE_ATTENTION_PATTERN = "attention backend"
+PURGE_BACKUP_SUFFIX = ".bak-bl174"
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -203,6 +211,61 @@ class CapabilityStore:
     @staticmethod
     def _empty_store() -> Dict[str, Any]:
         return {"version": STORE_VERSION, "updated_at": _utc_now_iso(), "entries": []}
+
+    def purge_false_attention_entries(self) -> int:
+        """Remove HARD entries recorded on a false attention-backend match.
+
+        Reads the file itself rather than through load(): load() answers an
+        unreadable file with an EMPTY store, and saving that would erase every
+        genuine entry. An unreadable or unexpected file is therefore left
+        exactly as it is. The original bytes are kept once, beside the store,
+        before the first rewrite. Returns the number of entries removed.
+        """
+        path = self.store_path
+        if not path.exists():
+            return 0
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            logger.warning("Capability store unreadable, purge skipped: %s", e)
+            return 0
+        if (
+            not isinstance(data, dict)
+            or data.get("version") != STORE_VERSION
+            or not isinstance(data.get("entries"), list)
+        ):
+            logger.warning("Capability store has an unexpected shape, purge skipped")
+            return 0
+
+        entries = data["entries"]
+        kept = [e for e in entries if not self._is_false_attention_entry(e)]
+        removed = len(entries) - len(kept)
+        if removed == 0:
+            return 0
+
+        backup = path.with_name(path.name + PURGE_BACKUP_SUFFIX)
+        try:
+            if not backup.exists():
+                shutil.copy2(path, backup)
+            data["entries"] = kept
+            self.save(data)
+        except OSError as e:
+            logger.warning("Capability store purge could not be written: %s", e)
+            return 0
+        return removed
+
+    @staticmethod
+    def _is_false_attention_entry(entry: Any) -> bool:
+        if not isinstance(entry, dict):
+            return False
+        failure = entry.get("failure") or {}
+        evidence = entry.get("evidence") or {}
+        return (
+            isinstance(failure, dict)
+            and isinstance(evidence, dict)
+            and failure.get("signature") == _FALSE_ATTENTION_SIGNATURE
+            and evidence.get("matched_pattern") == _FALSE_ATTENTION_PATTERN
+        )
 
     def _backup_corrupt(self) -> None:
         """Move corrupt store to .corrupt.YYYYMMDDHHMMSS backup."""
