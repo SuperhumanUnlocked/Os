@@ -31,6 +31,7 @@ from Gepetto.E3.assessment.instruments.judge.outcome import (
     JUDGE_RUBRIC_INVALID,
     JUDGE_UNAVAILABLE,
     AssessedSubject,
+    JudgeError,
     JudgeEvidence,
     JudgeFault,
     JudgeResponse,
@@ -426,7 +427,7 @@ def test_the_endpoint_has_no_default_credential(canned_http, monkeypatch):
     outcome = endpoint.EndpointProvider(url, "judge-local", assessed=ASSESSED,
                                         credential_env="BL158_TEST_JUDGE_TOKEN").judge(RUBRIC, EVIDENCE)
     assert (outcome.code, outcome.detail, len(seen)) == (JUDGE_UNAVAILABLE, "CREDENTIAL_UNSET", 1)
-    with pytest.raises(Exception):
+    with pytest.raises(JudgeError, match="credential_env"):
         endpoint.EndpointProvider(url, "judge-local", assessed=ASSESSED, credential_env="NOT A NAME")
 
 

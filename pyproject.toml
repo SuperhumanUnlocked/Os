@@ -59,6 +59,8 @@ omit = [
 [tool.ruff]
 target-version = "py314"
 preview = false
+# Coding-case fixtures are model-visible data whose bytes form the case identity; a lint fix would move it.
+extend-exclude = ["Gepetto/E3/assessment/instruments/coding/cases"]
 
 [tool.ruff.lint]
 select = ["F", "E4", "E7", "E9", "I"]

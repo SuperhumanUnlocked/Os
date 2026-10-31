@@ -627,7 +627,7 @@ class MCPAdapter:
             self.client_id, "read_preview", params_list,
         )
         results = []
-        for p, params, routed in zip(paths, params_list, routed_list):
+        for p, params, routed in zip(paths, params_list, routed_list, strict=False):
             per_path = self._routed_read_to_mcp_response(
                 routed, "read_preview", params,
             )
@@ -654,7 +654,7 @@ class MCPAdapter:
         params_list = [ReadFileParams(path=p) for p in paths]
         routed_list = self.router.route_read_multi(self.client_id, "read", params_list)
         results = []
-        for p, params, routed in zip(paths, params_list, routed_list):
+        for p, params, routed in zip(paths, params_list, routed_list, strict=False):
             per_path = self._routed_read_to_mcp_response(routed, "read", params)
             per_path.setdefault("path", p)
             results.append(per_path)
@@ -937,7 +937,7 @@ def _validating(cap, name: str, impl: Callable[..., dict]) -> Callable[..., dict
     def handler(self, *args, **kwargs) -> dict:
         if len(args) > len(names):
             raise TypeError(f"{name}() takes {len(names)} positional arguments, got {len(args)}")
-        arguments = dict(zip(names, args))
+        arguments = dict(zip(names, args, strict=False))
         repeated = sorted(arguments.keys() & kwargs.keys())
         if repeated:
             raise TypeError(f"{name}() got multiple values for {repeated}")

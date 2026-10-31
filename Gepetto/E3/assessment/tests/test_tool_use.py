@@ -237,7 +237,7 @@ def test_every_oracle_is_the_registrys_own_value(task_id):
         assert spec["final"] == [answer]
         if task.assets["tool_use_item"]["layer"] == "INTEGRATION":
             assert verdict.final_check([answer], " ".join(c["returned"] for c in made))["verdict"] == "PASS"
-    for step, executed in zip(spec.get("steps") or (), made):
+    for step, executed in zip(spec.get("steps") or (), made, strict=False):
         if step.get("needle"):
             assert step["needle"].lower() in executed["returned"].lower()
         assert executed["exec"] == step.get("expect", "OK")

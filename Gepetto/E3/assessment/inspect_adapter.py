@@ -1,4 +1,4 @@
-"""Inspect AI execution behind Gepetto Assessment authority (the world locks 0.3.286, BL-180 AP-3a)."""
+"""Inspect AI execution behind Gepetto Assessment authority (the world locks 0.3.286)."""
 
 from __future__ import annotations
 

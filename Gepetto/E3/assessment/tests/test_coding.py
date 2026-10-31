@@ -486,7 +486,7 @@ def run(tmp_path, mode="NORMAL", behavior=None, engine_class=Engine):
 
 @pytest.mark.parametrize("mode", ["NORMAL", "CALIBRATION"])
 def test_no_coding_outcome_stops_the_run(tmp_path, mode):
-    behavior = {case: (1, outcome) for case, outcome in zip(POOL, ["fail", "timeout", "error"] * 8)}
+    behavior = {case: (1, outcome) for case, outcome in zip(POOL, ["fail", "timeout", "error"] * 8, strict=False)}
     result, engine = run(tmp_path, mode, behavior)
     normal = mode == "NORMAL"
     assert [c[0] for c in engine.calls if c[0] in POOL] == [c for c in POOL if c in STANDARD or not normal]

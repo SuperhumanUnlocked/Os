@@ -124,8 +124,8 @@ def render(ledger: dict[str, Any]) -> str:
     """A fixed-width text table: the rows, then the footer."""
     headers = [header for _key, header in COLUMNS]
     body = [[_cell(row[key]) for key, _header in COLUMNS] for row in ledger["rows"]]
-    widths = [max(len(item) for item in column) for column in zip(headers, *body)]
-    line = lambda cells: "  ".join(cell.ljust(width) for cell, width in zip(cells, widths)).rstrip()  # noqa: E731
+    widths = [max(len(item) for item in column) for column in zip(headers, *body, strict=True)]
+    line = lambda cells: "  ".join(cell.ljust(width) for cell, width in zip(cells, widths, strict=True)).rstrip()  # noqa: E731
     footer = ledger["footer"]
     totals = "  ".join(f"{key}={_cell(value['sum'])}" + (f" ({value['missing']} n/a)" if value["missing"] else "")
                        for key, value in footer["totals"].items())
