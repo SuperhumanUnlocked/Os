@@ -113,6 +113,10 @@ def _exited(exit_code=1, oom_killed=None):
             _exited(137, oom_killed=False), "Killed",
             (SIG_UNKNOWN_CRASH, SEV_SOFT), id="exit-137-without-flag",
         ),
+        pytest.param(
+            DockerInspectResult(container_name="vllm_test", exists=True, running=True),
+            G1, (SIG_UNKNOWN_CRASH, SEV_SOFT), id="still-running-is-never-hard",
+        ),
     ],
 )
 def test_classification(inspect, head, expected):

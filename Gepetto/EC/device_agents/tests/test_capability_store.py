@@ -162,6 +162,112 @@ def test_an_existing_backup_is_never_overwritten(tmp_path):
     assert _backup(path).read_bytes() == b"first original"
 
 
+# --- the failure memory itself: what a stored entry does to the next launch ---
+
+DIGEST = "sha256:" + "a" * 64
+KEY = {"profile": "vllm-d", "runtime_digest": DIGEST, "model": "nvidia/Test-NVFP4"}
+
+
+def _upsert(store, severity, signature="NO_ATTENTION_BACKEND", profile="vllm-d",
+            kv_cache_dtype="bfloat16"):
+    from Gepetto.EC.device_agents.app.core.capability_store import RuntimeIdentity
+    store.upsert_failure(
+        profile=profile, runtime=RuntimeIdentity(image="img", image_digest=DIGEST),
+        model="nvidia/Test-NVFP4",
+        effective_params={"kv_cache_dtype": kv_cache_dtype, "dtype": "bfloat16"},
+        signature=signature, severity=severity, message=f"{severity} failure",
+        evidence={}, match_fields=["kv_cache_dtype", "dtype"],
+    )
+
+
+def _hard_check(store, path):
+    _upsert(store, "HARD")
+    return store.check_before_launch(
+        **KEY, effective_params={"kv_cache_dtype": "bfloat16", "dtype": "bfloat16"},
+    ).blocked
+
+
+def _soft_after_hard(store, path):
+    _upsert(store, "HARD")
+    _upsert(store, "SOFT", signature="OOM_KILLED")
+    entries = store.load()["entries"]
+    return [(e["failure"]["signature"], e["failure"]["count"]) for e in entries]
+
+
+def _bounded(store, path):
+    store.max_entries = 2
+    for profile in ("p1", "p2", "p3"):
+        _upsert(store, "HARD", profile=profile)
+    return len(store.load()["entries"])
+
+
+def _dropdown(store, path):
+    _upsert(store, "HARD", kv_cache_dtype="fp8")
+    _upsert(store, "SOFT", signature="OOM_KILLED", kv_cache_dtype="auto")
+    return store.get_hard_blocked_values(**KEY, field="kv_cache_dtype")
+
+
+def _corrupt(store, path):
+    path.write_text("{not json", encoding="utf-8")
+    return store.load()["entries"]
+
+
+@pytest.mark.parametrize(
+    "scenario,expected",
+    [
+        pytest.param(_hard_check, True, id="hard-entry-blocks-the-launch"),
+        pytest.param(_soft_after_hard, [("NO_ATTENTION_BACKEND", 2)],
+                     id="soft-never-shadows-hard"),
+        pytest.param(_bounded, 2, id="store-is-bounded"),
+        pytest.param(_dropdown, {"fp8"}, id="dropdown-filters-hard-values-only"),
+        pytest.param(_corrupt, [], id="corrupt-file-starts-fresh"),
+    ],
+)
+def test_failure_memory(tmp_path, scenario, expected):
+    path = tmp_path / "capability_store.json"
+    store = CapabilityStore(store_path=path)
+    assert scenario(store, path) == expected
+
+
+def test_a_stored_hard_failure_blocks_resolve(tmp_path, tmp_path_factory, monkeypatch):
+    """The launch preflight is where a HARD entry takes effect: resolve refuses
+    the exact parameters that failed before, naming the signature."""
+    from Gepetto.EC.device_agents.app.core import resolver as resolver_module
+    from Gepetto.EC.device_agents.app.core.models import ResolveRequest
+
+    from ._release_fixture import bind_generated_specs
+
+    bind_generated_specs(tmp_path_factory, monkeypatch)
+    profile_id = "vllm-nemotron-nano30b"
+    monkeypatch.setattr(resolver_module.DockerInspector, "image_identity",
+                        lambda self, tag: None)
+    clean = resolver_module.resolve(ResolveRequest(profile_id=profile_id))
+    assert clean.validated is True
+    effective = clean.effective_launch.preview.effective
+    field = "max_context"
+    assert field in effective
+
+    path = tmp_path / "capability_store.json"
+    store = CapabilityStore(store_path=path)
+    from Gepetto.EC.device_agents.app.core.capability_store import RuntimeIdentity
+    store.upsert_failure(
+        profile=profile_id, runtime=RuntimeIdentity(image="img", image_digest=DIGEST),
+        model=resolver_module.load_spec(profile_id)["profile"]["model"],
+        effective_params=dict(effective), signature="NO_ATTENTION_BACKEND",
+        severity="HARD", message="no backend", evidence={}, match_fields=[field],
+    )
+    monkeypatch.setattr(resolver_module.DockerInspector, "image_identity",
+                        lambda self, tag: DIGEST)
+    monkeypatch.setattr(resolver_module, "CapabilityStore", lambda: store)
+
+    blocked = resolver_module.resolve(ResolveRequest(profile_id=profile_id))
+
+    assert blocked.validated is False
+    assert [(e.code, e.field) for e in blocked.errors] == [
+        ("KNOWN_FAILURE_RUNTIME", "NO_ATTENTION_BACKEND"),
+    ]
+
+
 def test_the_agent_purges_once_at_startup(tmp_path, monkeypatch, caplog):
     path = tmp_path / "capability_store.json"
     _write(path, [*FALSE, GENUINE])
