@@ -493,13 +493,13 @@ def test_the_tunnel_row_resolves_through_the_tools_root_and_nowhere_in_a_reposit
 def test_the_stale_gitignore_anchor_is_gone_and_nothing_artificial_replaced_it():
     row = _tunnel_row()
     assert row["declared_constraints"] == []
-    # BL-180 WO-T (D7): the digests name the staged 0.0.18 target; the local
+    # BL-180 WO-T2 (D7): the digests name the staged 0.0.19 target; the local
     # witness stays the running 0.0.14 executable until the PL cutover, so
     # target and running identity are never conflated into a green reading.
-    assert row["expected_sha"]["value"] == "8d0da1ce79532d44ccc5ed5d8bd36cdfffba37dfd287c602d69635c8bb5db2b2"
-    assert row["expected_sha"]["artifact_name"] == "tunnel-client-v0.0.18-windows-amd64.zip"
+    assert row["expected_sha"]["value"] == "1d0ecc3a54f2a51e27a635ac155f40fbb95df58c52cdeddf6c75532cc0bbeb25"
+    assert row["expected_sha"]["artifact_name"] == "tunnel-client-v0.0.19-windows-amd64.zip"
     assert [(d["value"], d["covers_installed_executable"]) for d in row["vendor_attested_digests"]] == [
-        ("9d0a22b7eb64fe7c5e34dfc97273ffcab6a07557855cf9e7f8869068402caf6b", False)
+        ("7e93a39a567c87154a0aef2091b81100d78f9093c4603412cc2b55bed3dfe5ea", False)
     ]
     assert [(d["value"], d["covers_installed_executable"]) for d in row["local_witness_digests"]] == [
         ("fcc85a69ec0ad82518e4f8964f60c45e31787957782a0fc9c1b0c44e82d61b9b", True)
