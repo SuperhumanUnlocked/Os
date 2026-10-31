@@ -42,7 +42,8 @@ Severity philosophy:
 from __future__ import annotations
 
 import logging
-from typing import List, Optional, Tuple
+import re
+from typing import FrozenSet, List, Optional, Tuple
 
 from pydantic import BaseModel, Field
 
@@ -91,25 +92,62 @@ class ClassificationResult(BaseModel):
 # Pattern Matching Helpers
 # ---------------------------------------------------------------------------
 
-def _contains_any(text: str, needles: List[str]) -> bool:
-    """Case-insensitive check if text contains any of the needles."""
-    lower = text.lower()
-    return any(n.lower() in lower for n in needles)
+# vLLM colours its process prefix ("ESC[0;36m(EngineCore_DP0 pid=188)ESC[0;0m"),
+# so a level after that prefix is only visible once the escapes are gone.
+_ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+
+# "LEVEL MM-DD HH:MM:SS" after an optional "(EngineCore… pid=N)" prefix.
+_LOG_LEVEL = re.compile(
+    r"^(?:\([^)]*\)\s*)?"
+    r"(DEBUG|INFO|WARNING|ERROR|CRITICAL)\s+\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\b"
+)
+
+# Lines at these levels report what the runtime CHOSE, never what failed:
+# vLLM logs "Using FLASHINFER attention backend ..." at INFO on every healthy
+# start, and a HARD verdict on such a line blocks a working profile.
+_INFORMATIONAL_LEVELS: FrozenSet[str] = frozenset({"DEBUG", "INFO"})
 
 
-def _find_evidence_line(logs: str, needles: List[str]) -> Optional[str]:
+def _strip_ansi(text: str) -> str:
+    return _ANSI_ESCAPE.sub("", text)
+
+
+def _log_level(line: str) -> Optional[str]:
+    """The line's log level, or None when the line carries none in the
+    recognised format (tracebacks, bare exception lines, foreign output)."""
+    match = _LOG_LEVEL.match(_strip_ansi(line).strip())
+    return match.group(1) if match else None
+
+
+def _first_matching_line(
+    logs: str, needles: List[str], skip_levels: FrozenSet[str] = frozenset()
+) -> Optional[Tuple[str, str]]:
     """
-    Find the first log line containing any needle (case-insensitive).
-    Returns the line truncated to 500 chars, or None.
-    Skips empty lines.
+    The first log line containing a needle (case-insensitive), as
+    (line truncated to 500 chars, needle), or None.
+
+    A line whose level is in `skip_levels` is never a match. A line with no
+    recognisable level is always considered: a bare `ValueError: ...` is
+    exactly how the genuine failure appears.
     """
     if not logs:
         return None
-    for line in logs.splitlines():
-        stripped = line.strip()
-        if stripped and _contains_any(stripped, needles):
-            return stripped[:500]
+    for raw in logs.splitlines():
+        line = _strip_ansi(raw).strip()
+        if not line:
+            continue
+        if skip_levels and _log_level(line) in skip_levels:
+            continue
+        lower = line.lower()
+        for needle in needles:
+            if needle.lower() in lower:
+                return line[:500], needle
     return None
+
+
+def _find_evidence_line(logs: str, needles: List[str]) -> Optional[str]:
+    match = _first_matching_line(logs, needles)
+    return match[0] if match else None
 
 
 # ---------------------------------------------------------------------------
@@ -118,7 +156,6 @@ def _find_evidence_line(logs: str, needles: List[str]) -> Optional[str]:
 
 _NEEDLES_ATTENTION = [
     "no valid attention backend",
-    "attention backend",
     "kv_cache_dtype not supported",
     "kv_cache_dtype is not supported",
     "not supported with fp8 checkpoints",
@@ -136,7 +173,6 @@ _NEEDLES_OOM = [
     "cuda out of memory",
     "out of memory",
     "cublas status alloc failed",
-    "oom",
 ]
 
 _NEEDLES_GENERIC_ERROR = [
@@ -155,28 +191,24 @@ _PROXY_ENGINE_CORE_FAILED = "engine core initialization failed"
 # ---------------------------------------------------------------------------
 
 def _search_head_tail(
-    head: str, tail: str, needles: List[str]
+    head: str,
+    tail: str,
+    needles: List[str],
+    skip_levels: FrozenSet[str] = frozenset(),
 ) -> Tuple[bool, Optional[str], Optional[str], Optional[str]]:
     """
-    Search head then tail for needles.
+    Search head then tail, line by line, for needles.
 
     Returns:
         (found, evidence_line, source, matched_needle)
         source: "head" | "tail" | None
-        matched_needle: the specific needle string that matched
+        matched_needle: the needle found on evidence_line
     """
     for source, text in [("head", head), ("tail", tail)]:
-        if _contains_any(text, needles):
-            line = _find_evidence_line(text, needles)
-            # Find which needle matched
-            matched = None
-            if text:
-                lower = text.lower()
-                for n in needles:
-                    if n.lower() in lower:
-                        matched = n
-                        break
-            return True, line, source, matched
+        match = _first_matching_line(text, needles, skip_levels)
+        if match:
+            line, needle = match
+            return True, line, source, needle
     return False, None, None, None
 
 
@@ -220,7 +252,9 @@ def classify_failure(
         )
 
     # --- 1. NO_ATTENTION_BACKEND (HARD) ---
-    found, msg, source, pattern = _search_head_tail(logs_head, logs_tail, _NEEDLES_ATTENTION)
+    found, msg, source, pattern = _search_head_tail(
+        logs_head, logs_tail, _NEEDLES_ATTENTION, _INFORMATIONAL_LEVELS,
+    )
     if found:
         return ClassificationResult(
             signature=SIG_NO_ATTENTION_BACKEND,
@@ -232,7 +266,9 @@ def classify_failure(
         )
 
     # --- 2. INVALID_FLAG_OR_VALUE (HARD) ---
-    found, msg, source, pattern = _search_head_tail(logs_head, logs_tail, _NEEDLES_INVALID_FLAG)
+    found, msg, source, pattern = _search_head_tail(
+        logs_head, logs_tail, _NEEDLES_INVALID_FLAG, _INFORMATIONAL_LEVELS,
+    )
     if found:
         return ClassificationResult(
             signature=SIG_INVALID_FLAG_OR_VALUE,
