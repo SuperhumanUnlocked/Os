@@ -1087,7 +1087,7 @@ Every command accepts `--db PATH` before or after the command (default: the cano
 
 ### `qualify --subject` file
 
-Operator inputs live outside the repository, by convention under `D:\Gepetto_State\assessment\inputs\<bl>\` (runs under `D:\Gepetto_State\assessment\runs\<bl>\`). New productive runs there are frozen until a PL GO (§8f). A value the pretest phase still has to decide reads `TO_BIND` in a candidate Subject file; such a file states `frozen_confirmation`/`calibration_completed` `false`, so `qualify` refuses it until it is bound. vLLM validates `thinking_token_budget` per request and refuses anything but a non-negative integer or `-1` (unlimited) with HTTP 400, so a literal placeholder is a request error, never a default. Thinking defaults set server-side belong in `effective_launch_parameters.default_chat_template_kwargs` (a structured launch parameter, §8c).
+Operator inputs live outside the repository, by convention under `D:\Gepetto_State\assessment\inputs\<bl>\` (runs under `D:\Gepetto_State\assessment\runs\<bl>\`). Productive runs are authorized under the PL GO of 2026-10-18, subject to release-source and operator controls (§8f). A value the pretest phase still has to decide reads `TO_BIND` in a candidate Subject file; such a file states `frozen_confirmation`/`calibration_completed` `false`, so `qualify` refuses it until it is bound. vLLM validates `thinking_token_budget` per request and refuses anything but a non-negative integer or `-1` (unlimited) with HTTP 400, so a literal placeholder is a request error, never a default. Thinking defaults set server-side belong in `effective_launch_parameters.default_chat_template_kwargs` (a structured launch parameter, §8c).
 
 One JSON object with closed keys. It holds no secrets: the endpoint API key comes only from the environment variable named by `--api-key-env`.
 
@@ -1361,7 +1361,7 @@ A runtime flag survives only as a lower snake_case key whose value is `true`, a 
 - **Development:** `[python, -m, Gepetto.EC.registry.cli, …]` with `PYTHONPATH` = repo root prepended, cwd = repo root, `PYTHONIOENCODING=utf-8`.
 - **Productive:** bound to the release (`bound_child_argv`: `python -I -B -X utf8` with the release root first on the import path, from a fresh empty temp cwd); a child whose package resolves elsewhere exits 97 (`UNBOUND_CHILD`), which the CLI reports as a `SourceOriginError`, exit 1 (§8f).
 
-**`--registry` and `--governance` have no default.** No caller reaches a productive database by omission. `--governance` is the MK `governance.db` EC checks the client foreign key against (EC CLI `--governance-db`; without it EC reads the governance DbSpec path). Tests use temp Registries prepared by EC's own migrations and a scratch governance DB built from MK's migrations and seeds (`provision_test_governance_db`); no live file is read or copied. A productive apply names both state databases explicitly; productive Assessment writes are frozen (§8f).
+**`--registry` and `--governance` have no default.** No caller reaches a productive database by omission. `--governance` is the MK `governance.db` EC checks the client foreign key against (EC CLI `--governance-db`; without it EC reads the governance DbSpec path). Tests use temp Registries prepared by EC's own migrations and a scratch governance DB built from MK's migrations and seeds (`provision_test_governance_db`); no live file is read or copied. A productive apply names both state databases explicitly; productive writes require release-source checks (§8f) and authorized operator action.
 
 **Placement file.** One JSON object, keys as in §8c (`client_id` required, `container` optional).
 
@@ -1553,7 +1553,7 @@ Self-judging: `assessed` (an `AssessedSubject(model_ids, endpoint=None)`) is a r
 
 ## 8f. Productive execution
 
-**Status: productive Assessment writes are FROZEN.** No Assessment command touches `D:\Gepetto_State` (store, run scopes, `--out` records, the productive Registry or governance through `handoff`) until a separate PL GO, given after v1.0.1 is active. v1.0.1 is the first release that carries the check below; v1.0.0 does not. The first productive use after the GO is one non-writing handoff (`handoff` without `--apply`).
+**Status: productive Assessment writes authorized by PL GO (2026-10-18).** Operations remain subject to the release-source guard, operator inputs, qualification/ruling checks and EC handoff controls below. Authorization does not permit unqualified activation.
 
 **Development form.** A lane's assessment venv (the primary's, §12), `PYTHONPATH` = the lane root, any cwd. Targets outside a marked productive state root (a lane's own `var\data`, `tmp_path`, scratch scopes) run with no release check; this is the form every test and T0 loop uses.
 
