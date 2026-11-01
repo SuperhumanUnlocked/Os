@@ -1754,7 +1754,8 @@ this world's interpreter for the batch: `<world python> -m pytest <member select
 works by hand from the lane root:
 `.\Gepetto\E3\assessment\.venv\Scripts\python.exe -m pytest Gepetto/E3/assessment/tests -q`
 with `PYTHONPATH` set to the lane root. That is the equivalent of the invocation, not a
-declared command.
+declared command. Tests marked `tier_b` (shape or format only, no consequential fault)
+run only in the T3 full run; T1/T2 plans deselect them. The hand run includes them.
 
 **What refuses a batch.** The batch's interpreter identity is measured, never assumed
 (`<gepetto.devinfraRoot>/gepetto_devinfra/quality/execution.py` `measure_world_identity`, `world_batch_context`). The batch is

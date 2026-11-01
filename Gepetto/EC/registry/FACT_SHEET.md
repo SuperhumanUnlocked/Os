@@ -725,8 +725,8 @@ states the physical fact, and the lifecycle layer owns which edges that requires
 
 **Guard tests:** `test_registry_write_surface_guard.py` (raw-writer allow-list,
 facade-caller pins, guarded-method existence, caller-path existence) ·
-`test_runtime_lifecycle_store.py` (facade semantics, `since` preservation,
-`test_already_running_is_a_noop_preserving_since`) · `test_store.py`
+`test_runtime_lifecycle_store.py` (delegation of status and `since`, public-method
+allow-list) · `test_store.py`
 (`test_since_marks_the_reacquisition_instant`, `test_already_running_is_a_noop_and_preserves_since`,
 `test_off_is_a_noop_and_preserves_since`, atomicity and intermediate invisibility).
 
@@ -1143,3 +1143,6 @@ Test path: `Gepetto/EC/registry/tests/`. Run from the lane root:
 .\.venv\Scripts\python.exe -m pytest Gepetto/EC/registry -v --basetemp=D:\Temp\pytest-manual
 ```
 Basetemp authority is master.md §3 (lane-private names); the value above is the lane-1 example.
+
+Tests marked `tier_b` (shape or format only, no consequential fault) run only in the T3
+full run; T1/T2 plans deselect them. A manual run like the one above includes them.

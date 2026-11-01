@@ -247,3 +247,6 @@ $env:PYTHONPATH = "<lane root>"
 
 curl http://127.0.0.1:8300/health    # production; Lane 1 :18300, Lane 2 :28300
 ```
+
+Tests marked `tier_b` (shape or format only, no consequential fault) run only in the T3
+full run; T1/T2 plans deselect them. A manual run like the one above includes them.
