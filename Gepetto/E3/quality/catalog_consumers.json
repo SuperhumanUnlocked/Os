@@ -11826,6 +11826,7 @@
      "Gepetto/E3/comms_harness/tests/test_run_battery.py",
      "Gepetto/E3/devtools/tests/product_fixtures.py",
      "Gepetto/E3/devtools/tests/release_fixtures.py",
+     "Gepetto/E3/devtools/tests/test_dep_surface.py",
      "Gepetto/E3/devtools/tests/test_eol_policy.py",
      "Gepetto/E3/devtools/tests/test_master_guard_hooks.py",
      "Gepetto/E3/devtools/tests/test_release_activate.py",

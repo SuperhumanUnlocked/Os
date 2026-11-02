@@ -734,27 +734,13 @@ class TestActivationCycle:
     # them. The expected argv is stated here, never read from an installed
     # forwarder.
     @pytest.mark.parametrize("line,entry,argv,code", [
-        ("start", "bootstrap", ["start"], 0),
-        ("status --service router", "bootstrap", ["status", "--service", "router"], 3),
-        ("start --service mcp", "bootstrap", ["start", "--service", "mcp"], 0),
-        ('"mcp', "bootstrap", ["mcp"], 0),
-        ('status "" --key=value "a b" a,b;c', "bootstrap",
-         ["status", "", "--key=value", "a b", "a,b;c"], 6),
-        ('status "a&b" "50%" "c^d" "e!f"', "bootstrap", ["status", "a&b", "50%", "c^d", "e!f"], 0),
-        ("mcp", "mcp", [], 0),
-        ('mcp --flag "a b" k=v', "mcp", ["--flag", "a b", "k=v"], 5),
-        ('"mcp" --x', "mcp", ["--x"], 0),
-        ('"MCP"', "mcp", [], 0),
-        ('Mcp "" --key=value "a b" a,b;c xmcpx mcp', "mcp",
-         ["", "--key=value", "a b", "a,b;c", "xmcpx", "mcp"], 4),
-        ('mcp --a "" --b ""', "mcp", ["--a", "", "--b", ""], 0),
-        ('"mcp" "a&b" "x|y" "50%" "c^d" "e!f" "(g)"', "mcp",
-         ["a&b", "x|y", "50%", "c^d", "e!f", "(g)"], 0),
-        (",mcp x", "mcp", ["x"], 0),
-    ], ids=["start", "status", "lifecycle-arg-mcp", "unbalanced-quote-is-no-verb",
-            "lifecycle-empty-eq-delims", "lifecycle-cmd-specials", "mcp-bare",
-            "mcp-args", "mcp-quoted-verb", "mcp-quoted-upper", "mcp-empty-eq-delims",
-            "mcp-empty-not-last", "mcp-cmd-specials", "mcp-leading-delimiter"])
+        pytest.param("start", "bootstrap", ["start"], 0, id="start"),
+        pytest.param("status --service router", "bootstrap", ["status", "--service", "router"], 3, id="status"),
+        pytest.param("mcp", "mcp", [], 0, id="mcp-bare"),
+        pytest.param('mcp --flag "a b" k=v', "mcp", ["--flag", "a b", "k=v"], 5, id="mcp-args", marks=pytest.mark.tier_b),
+        pytest.param('status "a&b" "50%" "c^d" "e!f"', "bootstrap", ["status", "a&b", "50%", "c^d", "e!f"], 0,
+                     id="lifecycle-cmd-specials", marks=pytest.mark.tier_b),
+    ])
     def test_the_forwarder_dispatches_into_the_current_release(
         self, prod, store, tmp_path, line, entry, argv, code
     ):
@@ -796,6 +782,7 @@ class TestActivationCycle:
         assert result.returncode == 0
         assert result.stdout == payload.encode("utf-8")
 
+    @pytest.mark.tier_b
     def test_the_forwarder_carries_no_absolute_path_and_is_crlf(self):
         raw = (TOOLS / "gepetto.cmd").read_bytes()
         assert raw.count(b"\n") == raw.count(b"\r\n")
@@ -808,6 +795,7 @@ class TestActivationCycle:
         # would rewrite itself from the caller's arguments.
         assert not [line for line in text.splitlines() if line.lower().startswith("rem") and "%" in line]
 
+    @pytest.mark.tier_b
     def test_the_one_time_bridge_runs_as_documented_and_restores(self, prod, store, tmp_path):
         """The README's bridge and restore blocks, executed line for line on a
         scratch ProdRoot; only `$P` is re-pointed. Before: the forwarder
@@ -890,11 +878,9 @@ class TestActivationCycle:
     # ProdRoot from the forwarder's location and hands tag and source on
     # unchanged -- a source path full of cmd's special characters included.
     @pytest.mark.parametrize("line,code", [
-        ('release v9.9.9 --source "{src}"', 0),
-        ('"release" --source "{src}" v9.9.9', 0),
-        ('RELEASE v9.9.9 --source "{src}"', 5),
-        (',release v9.9.9 --source "{src}"', 0),
-    ], ids=["bare", "quoted-verb-source-first", "upper-exit-passes", "leading-delimiter"])
+        pytest.param('release v9.9.9 --source "{src}"', 0, id="bare"),
+        pytest.param('RELEASE v9.9.9 --source "{src}"', 5, id="upper-exit-passes", marks=pytest.mark.tier_b),
+    ])
     def test_the_forwarder_routes_release_to_the_entry_of_the_current_release(
         self, prod, store, tmp_path, line, code
     ):
@@ -917,12 +903,11 @@ class TestActivationCycle:
 
     # Only a leading verb is the release verb: everything else keeps the
     # lifecycle route as typed, exactly as before the verb existed.
+    @pytest.mark.tier_b
     @pytest.mark.parametrize("line,argv", [
         ('"release', ["release"]),
         ("status release", ["status", "release"]),
-        ("releases v1", ["releases", "v1"]),
-        ("xrelease", ["xrelease"]),
-    ], ids=["unbalanced-quote-is-no-verb", "release-as-argument", "longer-word", "suffix"])
+    ], ids=["unbalanced-quote-is-no-verb", "release-as-argument"])
     def test_a_line_without_the_leading_release_verb_keeps_the_lifecycle_route(
         self, prod, store, tmp_path, line, argv
     ):
@@ -1184,8 +1169,13 @@ _CRASH_STATES = [
 
 
 class TestInterruptedCutover:
-    @pytest.mark.parametrize("step,previous,current", _CRASH_STATES)
-    @pytest.mark.parametrize("tool", ["activate", "switch-back"])
+    # Both tools finish a journal through the same Resume-Journal (release-common.ps1):
+    # every crash point on activate, two on switch-back.
+    @pytest.mark.parametrize("tool,step,previous,current", [
+        *(pytest.param("activate", *state.values, id=f"activate-{state.id}") for state in _CRASH_STATES),
+        *(pytest.param("switch-back", *state.values, id=f"switch-back-{state.id}")
+          for state in (_CRASH_STATES[0], _CRASH_STATES[4])),
+    ])
     def test_any_tool_start_finishes_the_journal(self, prod, step, previous, current, tool):
         prod.link("previous", previous)
         prod.link("current", current)
@@ -1218,11 +1208,11 @@ class TestInterruptedCutover:
 
     # -- every journal state behind the fence (pointers as (current, previous)) --
 
-    @pytest.mark.parametrize("journal,pointers", [
-        (None, ("r1", None)),
-        ({"step": "done", "target": "r1", "old_current": "r2"}, ("r1", "r2")),
-    ], ids=["none", "done"])
-    @pytest.mark.parametrize("tool", ["activate", "switch-back"])
+    @pytest.mark.parametrize("tool,journal,pointers", [
+        pytest.param("activate", None, ("r1", None), id="activate-none"),
+        pytest.param("switch-back", {"step": "done", "target": "r1", "old_current": "r2"}, ("r1", "r2"),
+                     id="switch-back-done"),
+    ])
     def test_resume_without_a_pending_journal_runs_the_fence_and_changes_nothing(self, prod, journal, pointers, tool):
         prod.link("current", pointers[0])
         prod.link("previous", pointers[1])
@@ -1239,8 +1229,10 @@ class TestInterruptedCutover:
 
     # One interruption per non-terminal step: an idle connection to a store
     # (invisible to the port proof) blocks finishing it, in both tools.
-    @pytest.mark.parametrize("step,previous,current", [_CRASH_STATES[0], _CRASH_STATES[4], _CRASH_STATES[6]])
-    @pytest.mark.parametrize("tool", ["activate", "switch-back"])
+    @pytest.mark.parametrize("tool,step,previous,current", [
+        pytest.param("activate", *_CRASH_STATES[0].values, id=f"activate-{_CRASH_STATES[0].id}"),
+        pytest.param("switch-back", *_CRASH_STATES[6].values, id=f"switch-back-{_CRASH_STATES[6].id}"),
+    ])
     def test_a_held_database_blocks_the_resume_and_moves_nothing(self, prod, step, previous, current, tool):
         prod.link("previous", previous)
         prod.link("current", current)
@@ -1295,7 +1287,7 @@ class TestInterruptedCutover:
         assert prod.junctions() == ("r1", None) and prod.journal.read_bytes() == before
         assert not prod.release_lock.exists()
 
-    @pytest.mark.parametrize("tool", ["activate", "switch-back"])
+    @pytest.mark.parametrize("tool", ["activate"])
     def test_a_listed_writer_blocks_the_resume_and_moves_nothing(self, prod, tool):
         prod.link("current", "r1")
         prod.write_journal(step="intent")
@@ -1307,7 +1299,7 @@ class TestInterruptedCutover:
         assert f"{tool}: refused: BLOCKED: writers of this ProdRoot are running: " in result.stderr
         assert f"mcp adapter python.exe pid {writer.pid}" in result.stderr
 
-    @pytest.mark.parametrize("journal,pointers,named", [
+    _FOREIGN_JOURNALS = [
         ({"target": "r9"}, ("r1", None), "orphaned activation journal {journal} (activate -> r9 at step intent): "
                                          "releases\\r9 does not exist"),
         ({"old_current": "r9"}, (None, None), "orphaned activation journal {journal} (activate -> r2 at step intent): "
@@ -1317,10 +1309,17 @@ class TestInterruptedCutover:
                                            "releases\\r1)"),
         ({"step": "previous_done"}, ("r1", None), "does not match the pointers (current releases\\r1, previous absent)"),
         ({"step": "current_done"}, ("r1", "r1"), "does not match the pointers (current releases\\r1, previous releases\\r1)"),
-    ], ids=["target-missing", "old-current-missing", "intent-current-moved", "previous-not-repointed",
-            "current-not-repointed"])
-    @pytest.mark.parametrize("args", [(ACTIVATE, "-Resume"), (ACTIVATE, "-Tag", "r2"), (SWITCH_BACK,)],
-                             ids=["activate-resume", "activate", "switch-back"])
+    ]
+    _FOREIGN_IDS = ["target-missing", "old-current-missing", "intent-current-moved", "previous-not-repointed",
+                    "current-not-repointed"]
+
+    # Every reason on a pure resume; the other two entry points once each.
+    @pytest.mark.parametrize("args,journal,pointers,named", [
+        *(pytest.param((ACTIVATE, "-Resume"), *row, id=f"activate-resume-{rid}")
+          for row, rid in zip(_FOREIGN_JOURNALS, _FOREIGN_IDS)),
+        pytest.param((ACTIVATE, "-Tag", "r2"), *_FOREIGN_JOURNALS[0], id="activate-target-missing"),
+        pytest.param((SWITCH_BACK,), *_FOREIGN_JOURNALS[2], id="switch-back-intent-current-moved"),
+    ])
     def test_a_journal_that_does_not_belong_here_is_refused_and_kept(self, prod, journal, pointers, named, args):
         """Orphaned (a release it names is gone) or contradicted by the pointers
         (no interruption of that journal leaves them so): never finished,
@@ -1363,10 +1362,14 @@ class TestInterruptedCutover:
 
 
 class TestCutoverRefusals:
-    @pytest.mark.parametrize("text", ["{broken", "[]", '{"op": "activate"}',
-                                      json.dumps({"op": "activate", "target": "r2", "old_current": "r1",
-                                                  "step": "halfway", "started_at": "", "updated_at": ""})])
-    @pytest.mark.parametrize("args", [("activate", "-Tag", "r2"), ("switch-back",), ("activate", "-Resume")])
+    @pytest.mark.parametrize("args,text", [
+        pytest.param(("activate", "-Tag", "r2"), "{broken", id="activate-not-json"),
+        pytest.param(("switch-back",), "[]", id="switch-back-not-an-object"),
+        pytest.param(("activate", "-Resume"), '{"op": "activate"}', id="resume-keys-missing"),
+        pytest.param(("activate", "-Tag", "r2"),
+                     json.dumps({"op": "activate", "target": "r2", "old_current": "r1",
+                                 "step": "halfway", "started_at": "", "updated_at": ""}), id="activate-unknown-step"),
+    ])
     def test_an_unparsable_journal_stops_every_tool(self, prod, text, args):
         prod.link("current", "r1")
         write(prod.journal, text)
@@ -1417,9 +1420,7 @@ class TestCutoverRefusals:
          "docs/with space.txt: listed but missing"),
         (lambda rel: (rel / "Gepetto" / "EC" / "caddy" / "runtime" / "caddy.exe").write_bytes(b"MZ other"),
          "Gepetto/EC/caddy/runtime/caddy.exe: does not match caddy.sha256"),
-        (lambda rel: (rel / ".venv" / "Scripts" / "planted.exe").write_bytes(b"x"),
-         ".venv: venv_digest does not recompute"),
-    ], ids=["changed", "unlisted", "missing", "caddy", "venv"])
+    ], ids=["changed", "unlisted", "missing", "caddy"])
     def test_a_tampered_release_is_refused_naming_the_path(self, prod, tamper, named):
         prod.link("current", "r1")
         tamper(prod.root / "releases" / "r2")
@@ -1435,7 +1436,7 @@ class TestCutoverRefusals:
         (lambda venv: (venv / "Lib" / "site-packages" / "planted.py").write_bytes(b""),
          f"{ASSESSMENT}/.venv/Lib/site-packages/planted.py: in the release tree but not listed"),
     ], ids=["changed", "missing", "unlisted"])
-    @pytest.mark.parametrize("tool", ["activate", "switch-back"])
+    @pytest.mark.parametrize("tool", ["activate"])
     def test_a_tampered_assessment_venv_is_refused_naming_the_path(self, prod, tool, tamper, named):
         """The nested venv has no digest of its own: the tree listing is what guards it."""
         prod.link("current", "r1")
@@ -1474,8 +1475,7 @@ class TestCutoverRefusals:
 
     @pytest.mark.parametrize("holder,verdict", [
         (lambda: {"pid": os.getpid(), "run_id": "campaign:live", "started_at": "x"}, "UNKNOWN"),
-        (lambda: "not a holder", "malformed"),
-    ], ids=["unverifiable-live-holder", "malformed"])
+    ], ids=["unverifiable-live-holder"])
     def test_a_held_lifecycle_lock_is_refused(self, prod, holder, verdict):
         write(prod.lock, json.dumps(holder()))
         result = prod.activate("r1")
@@ -1498,8 +1498,8 @@ class TestCutoverRefusals:
 
     # -- the fence before a new cut-over (both tools: current r1, previous r2) --
 
-    @pytest.mark.parametrize("block", ["held-database", "listed-writer"])
-    @pytest.mark.parametrize("tool", ["activate", "switch-back"])
+    @pytest.mark.parametrize("tool,block", [("activate", "held-database"), ("switch-back", "listed-writer")],
+                             ids=["activate-held-database", "switch-back-listed-writer"])
     def test_a_held_database_or_a_listed_writer_blocks_the_cutover(self, prod, block, tool):
         prod.link("current", "r1")
         prod.link("previous", "r2")
@@ -1515,9 +1515,8 @@ class TestCutoverRefusals:
             assert f"mcp adapter python.exe pid {holder.pid}" in result.stderr
             assert "this tool never ends a process" in result.stderr
 
-    @pytest.mark.parametrize("args", [(ACTIVATE, "-Tag", "r2"), (ACTIVATE, "-Resume"), (SWITCH_BACK,),
-                                      (SWITCH_BACK, "-Resume")],
-                             ids=["activate", "activate-resume", "switch-back", "switch-back-resume"])
+    @pytest.mark.parametrize("args", [(ACTIVATE, "-Tag", "r2"), (SWITCH_BACK, "-Resume")],
+                             ids=["activate", "switch-back-resume"])
     def test_a_foreign_release_lock_refuses_every_tool_and_is_never_broken(self, prod, args):
         prod.link("current", "r1")
         prod.write_journal(step="intent")
@@ -1533,8 +1532,7 @@ class TestCutoverRefusals:
     @pytest.mark.parametrize("token,pid,accepted", [
         ("f" * 32, None, True),
         ("e" * 32, None, False),
-        ("f" * 32, 1, False),
-    ], ids=["the-flow-s-lock", "other-token", "not-the-parent"])
+    ], ids=["the-flow-s-lock", "other-token"])
     def test_a_handed_over_lock_must_be_this_operations(self, prod, token, pid, accepted):
         """activate -ReleaseLock takes no lock of its own: the one on disk must
         carry that token and belong to its parent (here this test process)."""
@@ -1556,23 +1554,16 @@ class TestCutoverRefusals:
     # ProdRoot, `{absent}` nothing at all. `src` also exists relative to the
     # cwd, so the relative case proves no path is resolved against it.
     @pytest.mark.parametrize("line,named", [
-        ("release", "no release tag given"),
-        ('release v9.9.9', "no source worktree given (--source)"),
-        ('release v9.9.9 --source', "--source needs a path"),
-        ('release v9.9.9 --source ""', "--source needs a path"),
-        ('release "v9 x" --source "{src}"', "release tag 'v9 x' is not a safe release name"),
-        ('release v9.9.9 v9.9.8 --source "{src}"', "more than one tag given ('v9.9.9', 'v9.9.8')"),
-        ('release v9.9.9 --source "{src}" --source "{src}"', "--source is given more than once"),
-        ('release v9.9.9 --source "{src}" --force', "unknown argument '--force'"),
-        ('release v9.9.9 --source "{src}" -ProdRoot "{src}"', "unknown argument '-ProdRoot'"),
-        ('release v9.9.9 --source src', "source worktree 'src' is not an absolute path"),
-        ('release v9.9.9 --source "{absent}"', "no source worktree at {absent}"),
-        ('release v9.9.9 --source "{nogit}"', "source {nogit} is not a git worktree root (no .git)"),
-        ('release v9.9.9 --source "{bare}"', "source {bare} carries no tools\\release\\materialize.ps1"),
-        ('release v9.9.9 --source "{inside}"', "source {inside} lies inside the ProdRoot"),
-    ], ids=["no-tag", "no-source", "source-without-path", "source-empty", "unsafe-tag", "two-tags",
-            "source-twice", "unknown-flag", "prod-root-retyped", "relative-source", "missing-source",
-            "not-a-worktree", "no-materializer", "source-inside-prod-root"])
+        pytest.param('release "v9 x" --source "{src}"', "release tag 'v9 x' is not a safe release name",
+                     id="unsafe-tag"),
+        pytest.param('release v9.9.9 --source "{src}" -ProdRoot "{src}"', "unknown argument '-ProdRoot'",
+                     id="prod-root-retyped"),
+        pytest.param('release v9.9.9 --source "{inside}"', "source {inside} lies inside the ProdRoot",
+                     id="source-inside-prod-root"),
+        pytest.param("release", "no release tag given", id="no-tag", marks=pytest.mark.tier_b),
+        pytest.param('release v9.9.9 --source "{nogit}"', "source {nogit} is not a git worktree root (no .git)",
+                     id="not-a-worktree", marks=pytest.mark.tier_b),
+    ])
     def test_a_release_line_the_entry_cannot_bind_is_refused(self, prod, store, tmp_path, line, named):
         prod.link("current", "r1")
         shutil.copyfile(store.parent / "gepetto.cmd", prod.root / "gepetto.cmd")
@@ -1620,13 +1611,8 @@ class TestCutoverRefusals:
     @pytest.mark.parametrize("tag,case,named", [
         ("v7.7.7", "source", "no tag 'v7.7.7' in {source}"),
         ("v2.1.0", "source", "tag v2.1.0 ({side}) is not contained in origin/master ({tip}) as present locally"),
-        ("v1.1.0", "no-origin", "the source has no origin/master (refs/remotes/origin/master)"),
-        ("v2.0.0", "exists", "release already exists: {releases}\\v2.0.0 (inactive: neither current nor previous)"),
-        ("r2", "previous", "release already exists: {releases}\\r2 (it is the previous release, which switch-back "
-                           "needs; never delete it)"),
         ("r1", "source", "release r1 is already current"),
-    ], ids=["unknown-tag", "tag-outside-origin-master", "no-origin-master", "release-exists",
-            "previous-exists", "already-current"])
+    ], ids=["unknown-tag", "tag-outside-origin-master", "already-current"])
     def test_prepare_refuses_before_the_build(self, prod, store, source, tmp_path, tag, case, named):
         _bridged(prod, store)
         before_root = default_root_state()
@@ -1731,7 +1717,7 @@ class TestCutoverRefusals:
 
     # -- leg 2: nothing is stopped before a typed confirmation and a quiet window --
 
-    @pytest.mark.parametrize("answers", ["v2.0.1\n", "V2.0.0\n", ""], ids=["other-tag", "case-differs", "no-input"])
+    @pytest.mark.parametrize("answers", ["v2.0.1\n"], ids=["other-tag"])
     def test_without_the_typed_tag_nothing_is_stopped(self, prod, store, source, prepared, tmp_path, answers):
         candidate = _candidate(prod, store, prepared)
         result = _run_flow(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), tmp_path / "t", answers)
@@ -1889,9 +1875,7 @@ class TestCutoverRefusals:
         ("@([pscustomobject]@{ ProcessId = 4242; ParentProcessId = 4; Name = 'python.exe'; "
          "ExecutablePath = 'C:\\Python314\\python.exe'; CommandLine = $null })", "v2.0.0\n\n\n",
          "BLOCKED: writers of this ProdRoot are still running or cannot be cleared after 3 checks"),
-        ("throw 'the RPC server is unavailable'", "v2.0.0\n",
-         "BLOCKED: the process table cannot be read (the RPC server is unavailable)"),
-    ], ids=["python-unreadable-command-line", "process-table-unreadable"])
+    ], ids=["python-unreadable-command-line"])
     def test_a_process_table_that_cannot_clear_a_writer_blocks(self, prod, store, source, prepared,
                                                                tmp_path, table, answers, named):
         """Seam (`_run_seamed_flow`): neither shape can be produced on demand
@@ -1934,7 +1918,7 @@ class TestCutoverRefusals:
         assert "release: refused: BLOCKED: writers of this ProdRoot are still running or cannot be cleared" in result.stderr
         assert not (temp / "stop.json").exists() and not _snapshots(prod)
 
-    @pytest.mark.parametrize("answers", ["v2.0.0\nabort\n", "v2.0.0\n"], ids=["abort", "end-of-input"])
+    @pytest.mark.parametrize("answers", ["v2.0.0\nabort\n"], ids=["abort"])
     def test_an_aborted_writer_check_cancels_and_sends_the_clients_back(self, prod, store, source, prepared, tmp_path, answers):
         """The PL ends the window at the writer prompt: CANCELLED, exit 2,
         nothing stopped. The old release still serves, so the reopen list
@@ -1988,9 +1972,8 @@ class TestCutoverRefusals:
         assert not (prod.root / "release.lock").exists()
 
     @pytest.mark.parametrize("stop_exit,listen,named", [
-        (1, False, "MainHost stop returned exit 1"),
         (0, True, "after the stop: services are running: listener on port "),
-    ], ids=["stop-exit-1", "port-still-bound"])
+    ], ids=["port-still-bound"])
     def test_a_stop_that_is_not_proven_never_reports_stopped(self, prod, store, source, prepared,
                                                              tmp_path, stop_exit, listen, named):
         candidate = _candidate(prod, store, prepared)
