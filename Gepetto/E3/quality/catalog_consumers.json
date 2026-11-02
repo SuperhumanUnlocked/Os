@@ -3163,6 +3163,8 @@
     "Gepetto/EC/registry/tests/_reconcile_probe.py",
     "Gepetto/EC/registry/tests/conftest.py",
     "Gepetto/EC/router/tests/_inventory_seam.py",
+    "Gepetto/M2/flow/stores/tests/conftest.py",
+    "Gepetto/M2/flow/tests/conftest.py",
     "Gepetto/M2/tests/conftest.py"
    ],
    "tests": [
@@ -3355,9 +3357,6 @@
     "Gepetto/EC/workerbee/tests/test_tool_schema.py",
     "Gepetto/EC/workerbee/tests/test_turn_degeneration.py",
     "Gepetto/EC/workerbee/tests/test_worker_loop.py",
-    "Gepetto/M2/flow/stores/tests/test_pending_retention.py",
-    "Gepetto/M2/flow/stores/tests/test_sqlite_pending_store.py",
-    "Gepetto/M2/flow/stores/tests/test_sqlite_result_store.py",
     "Gepetto/M2/flow/tests/test_action_registry.py",
     "Gepetto/M2/flow/tests/test_bl084_ap3_move_flow.py",
     "Gepetto/M2/flow/tests/test_confirmation_hub.py",
@@ -4957,6 +4956,8 @@
    "providers": [
     "Gepetto/EC/bootstrap/tests/support.py",
     "Gepetto/EC/file_service/tests/conftest.py",
+    "Gepetto/M2/flow/stores/tests/conftest.py",
+    "Gepetto/M2/flow/tests/conftest.py",
     "Gepetto/M2/tests/conftest.py"
    ],
    "tests": [
@@ -5012,9 +5013,6 @@
     "Gepetto/EC/workerbee/tests/test_structural_truncation.py",
     "Gepetto/EC/workerbee/tests/test_tool_result_projection.py",
     "Gepetto/EC/workerbee/tests/test_tool_schema.py",
-    "Gepetto/M2/flow/stores/tests/test_pending_retention.py",
-    "Gepetto/M2/flow/stores/tests/test_sqlite_pending_store.py",
-    "Gepetto/M2/flow/stores/tests/test_sqlite_result_store.py",
     "Gepetto/M2/flow/tests/test_bl084_ap3_move_flow.py",
     "Gepetto/M2/flow/tests/test_confirmation_hub.py",
     "Gepetto/M2/flow/tests/test_operation_router_read.py",
@@ -5398,6 +5396,8 @@
    ],
    "providers": [
     "Gepetto/EC/file_service/tests/conftest.py",
+    "Gepetto/M2/flow/stores/tests/conftest.py",
+    "Gepetto/M2/flow/tests/conftest.py",
     "Gepetto/M2/tests/conftest.py"
    ],
    "tests": [
@@ -5417,11 +5417,7 @@
     "Gepetto/EC/file_service/tests/test_ops_sessions_wire.py",
     "Gepetto/EC/file_service/tests/test_persistence_bootstrap.py",
     "Gepetto/EC/file_service/tests/test_workspace_root_per_client.py",
-    "Gepetto/M2/flow/stores/tests/test_pending_retention.py",
-    "Gepetto/M2/flow/stores/tests/test_sqlite_pending_store.py",
-    "Gepetto/M2/flow/stores/tests/test_sqlite_result_store.py",
     "Gepetto/M2/flow/tests/test_bl084_ap3_move_flow.py",
-    "Gepetto/M2/flow/tests/test_confirmation_hub.py",
     "Gepetto/M2/identity/tests/test_session_request_store.py",
     "Gepetto/M2/policy/tests/test_capability_gate.py",
     "Gepetto/M2/policy/tests/test_granular_actions.py",
@@ -8558,6 +8554,11 @@
    "providers": [],
    "tests": []
   },
+  "Gepetto/M2/flow/stores/tests/conftest.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
   "Gepetto/M2/flow/stores/tests/test_pending_retention.py": {
    "production": [],
    "providers": [],
@@ -8585,6 +8586,11 @@
    ]
   },
   "Gepetto/M2/flow/tests/__init__.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/M2/flow/tests/conftest.py": {
    "production": [],
    "providers": [],
    "tests": []
@@ -9100,6 +9106,7 @@
    "providers": [
     "Gepetto/EC/file_service/test_support.py",
     "Gepetto/EC/file_service/tests/conftest.py",
+    "Gepetto/M2/flow/tests/conftest.py",
     "Gepetto/MK/governance/tests/conftest.py"
    ],
    "tests": [
@@ -9193,6 +9200,7 @@
    "providers": [
     "Gepetto/EC/file_service/test_support.py",
     "Gepetto/EC/file_service/tests/conftest.py",
+    "Gepetto/M2/flow/tests/conftest.py",
     "Gepetto/MK/governance/tests/conftest.py"
    ],
    "tests": [
@@ -9414,6 +9422,7 @@
    ],
    "providers": [
     "Gepetto/EC/file_service/tests/conftest.py",
+    "Gepetto/M2/flow/tests/conftest.py",
     "Gepetto/MK/governance/tests/conftest.py"
    ],
    "tests": [
@@ -9583,7 +9592,8 @@
     "Gepetto/MK/governance/topology_apply.py"
    ],
    "providers": [
-    "Gepetto/EC/file_service/test_support.py"
+    "Gepetto/EC/file_service/test_support.py",
+    "Gepetto/M2/flow/tests/conftest.py"
    ],
    "tests": [
     "Gepetto/E3/comms_harness/tests/test_run_battery.py",
@@ -9946,6 +9956,8 @@
     "Gepetto/EC/router/tests/_inventory_seam.py",
     "Gepetto/Epoptis/dependency_reporting/live_tests/conftest.py",
     "Gepetto/Epoptis/dependency_reporting/tests/host_observation_cache.py",
+    "Gepetto/M2/flow/stores/tests/conftest.py",
+    "Gepetto/M2/flow/tests/conftest.py",
     "Gepetto/M2/tests/conftest.py",
     "Gepetto/MK/governance/tests/conftest.py"
    ],
@@ -12116,17 +12128,22 @@
      "Gepetto/Epoptis/dependency_reporting/tests/test_probes.py",
      "Gepetto/Epoptis/dependency_reporting/tests/test_runtime_context.py",
      "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py",
+     "Gepetto/M2/flow/stores/tests/conftest.py",
      "Gepetto/M2/flow/stores/tests/test_pending_retention.py",
      "Gepetto/M2/flow/stores/tests/test_sqlite_pending_store.py",
      "Gepetto/M2/flow/stores/tests/test_sqlite_result_store.py",
+     "Gepetto/M2/flow/tests/conftest.py",
      "Gepetto/M2/flow/tests/test_action_registry.py",
      "Gepetto/M2/flow/tests/test_bl084_ap3_move_flow.py",
      "Gepetto/M2/flow/tests/test_confirmation_hub.py",
      "Gepetto/M2/flow/tests/test_operation_result.py",
+     "Gepetto/M2/flow/tests/test_operation_router_poll.py",
      "Gepetto/M2/flow/tests/test_operation_router_read.py",
      "Gepetto/M2/flow/tests/test_operation_router_skeleton.py",
      "Gepetto/M2/flow/tests/test_operation_router_write.py",
+     "Gepetto/M2/flow/tests/test_surface_projection.py",
      "Gepetto/M2/flow/tests/test_validation_outcome.py",
+     "Gepetto/M2/flow/tests/test_whole_read_multi_batch.py",
      "Gepetto/M2/flow/tests/test_wire_renderers.py",
      "Gepetto/M2/flow/tests/test_wire_result.py",
      "Gepetto/M2/identity/tests/test_session_manager.py",

@@ -16,12 +16,14 @@ EXPECTED_WRITE_ACTIONS = {
 }
 
 
+@pytest.mark.tier_b
 def test_registry_key_set() -> None:
     """REGISTRY contains exactly the 17 routable actions."""
     assert set(REGISTRY.keys()) == EXPECTED_READ_ACTIONS | EXPECTED_WRITE_ACTIONS
     assert len(REGISTRY) == 17
 
 
+@pytest.mark.tier_b
 def test_spec_name_matches_key() -> None:
     """ActionSpec.name equals its registry key (no name drift)."""
     for key, spec in REGISTRY.items():
@@ -50,12 +52,14 @@ def test_params_type_matches_category() -> None:
             assert not issubclass(spec.params_type, op.ReadParams)
 
 
+@pytest.mark.tier_b
 def test_write_and_append_share_params_type() -> None:
     """write and append both map to WriteContentParams (mode in action string)."""
     assert REGISTRY["write"].params_type is op.WriteContentParams
     assert REGISTRY["append"].params_type is op.WriteContentParams
 
 
+@pytest.mark.tier_b
 def test_action_spec_is_frozen() -> None:
     """ActionSpec is immutable (frozen dataclass)."""
     spec = REGISTRY["read"]

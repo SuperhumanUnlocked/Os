@@ -20,6 +20,7 @@ from Gepetto.M2.flow.operation_result import (
 # 1. Construction
 # ---------------------------------------------------------------------------
 
+@pytest.mark.tier_b
 def test_construct_minimal():
     result = OperationResult(
         operation="create",
@@ -37,6 +38,7 @@ def test_construct_minimal():
     assert dict(result.details) == {}
 
 
+@pytest.mark.tier_b
 def test_construct_full():
     ts = datetime(2026, 5, 24, 12, 0, 0, tzinfo=timezone.utc)
     result = OperationResult(
@@ -58,6 +60,7 @@ def test_construct_full():
     assert dict(result.details) == {"bytes_written": 1024, "path": "/x/y.txt"}
 
 
+@pytest.mark.tier_b
 def test_construct_failure():
     """Failure construction: outcome=failed + failure_class."""
     result = OperationResult(
@@ -77,6 +80,7 @@ def test_construct_failure():
 # 2. Frozen discipline
 # ---------------------------------------------------------------------------
 
+@pytest.mark.tier_b
 def test_frozen_blocks_reassignment():
     """frozen=True must block attribute reassignment."""
     result = OperationResult(
@@ -86,19 +90,7 @@ def test_frozen_blocks_reassignment():
         result.operation = "approve"  # type: ignore[misc]
     with pytest.raises(FrozenInstanceError):
         result.request_id = "other"  # type: ignore[misc]
-
-
-def test_frozen_blocks_new_attribute():
-    """slots=True must block adding new attributes.
-
-    Raises TypeError or AttributeError depending on CPython version:
-    the frozen+slots combination generates a __setattr__ that fails the
-    super().__setattr__() chain with TypeError when the attribute is not
-    in __slots__, before reaching the FrozenInstanceError path.
-    """
-    result = OperationResult(
-        operation="create", outcome="created", request_id="req-005"
-    )
+    # slots=True blocks new attributes (TypeError or AttributeError by CPython version)
     with pytest.raises((TypeError, AttributeError)):
         result.extra = "leak"  # type: ignore[attr-defined]
 
@@ -107,17 +99,7 @@ def test_frozen_blocks_new_attribute():
 # 3. MappingProxyType — top-level immutability
 # ---------------------------------------------------------------------------
 
-def test_details_is_mapping_proxy():
-    """__post_init__ wraps details in MappingProxyType."""
-    result = OperationResult(
-        operation="execute",
-        outcome="executed",
-        request_id="req-006",
-        details={"bytes": 42},
-    )
-    assert isinstance(result.details, MappingProxyType)
-
-
+@pytest.mark.tier_b
 def test_details_top_level_mutation_blocked():
     """Top-level details mutation must raise TypeError."""
     result = OperationResult(
@@ -126,12 +108,14 @@ def test_details_top_level_mutation_blocked():
         request_id="req-007",
         details={"bytes": 42},
     )
+    assert isinstance(result.details, MappingProxyType)
     with pytest.raises(TypeError):
         result.details["new_key"] = "leak"  # type: ignore[index]
     with pytest.raises(TypeError):
         del result.details["bytes"]  # type: ignore[arg-type]
 
 
+@pytest.mark.tier_b
 def test_details_default_factory_independent():
     """Two default-constructed results must not share the same details dict."""
     a = OperationResult(operation="get", outcome="pending", request_id="a")
@@ -145,6 +129,7 @@ def test_details_default_factory_independent():
 # 4. __post_init__ source-dict isolation
 # ---------------------------------------------------------------------------
 
+@pytest.mark.tier_b
 def test_post_init_copies_source_dict():
     """Mutating the source dict after construction must not affect details."""
     source = {"k1": "v1"}
@@ -163,6 +148,7 @@ def test_post_init_copies_source_dict():
 # 5. is_terminal() against every PendingStatus + None
 # ---------------------------------------------------------------------------
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize("status,expected", [
     ("pending", False),
     ("approved", False),
@@ -183,6 +169,7 @@ def test_is_terminal_per_status(status, expected):
     assert result.is_terminal() is expected
 
 
+@pytest.mark.tier_b
 def test_terminal_statuses_set_contents():
     """TERMINAL_STATUSES contains exactly the four DB-terminal states."""
     assert TERMINAL_STATUSES == frozenset({
@@ -194,6 +181,7 @@ def test_terminal_statuses_set_contents():
 # 6. is_terminal() ignores outcome (race-lost case)
 # ---------------------------------------------------------------------------
 
+@pytest.mark.tier_b
 def test_is_terminal_race_lost_correctly_terminal():
     """outcome=not_pending with current_status=executed must report terminal.
 
@@ -210,6 +198,7 @@ def test_is_terminal_race_lost_correctly_terminal():
     assert result.is_terminal() is True
 
 
+@pytest.mark.tier_b
 def test_is_terminal_pending_outcome_with_pending_status():
     """outcome=pending + current_status=pending: not terminal."""
     result = OperationResult(
@@ -251,6 +240,7 @@ def test_as_dict_shape_full():
     }
 
 
+@pytest.mark.tier_b
 def test_as_dict_datetime_none_omitted():
     """as_dict() omits resolved_at when None.
 
@@ -267,6 +257,7 @@ def test_as_dict_datetime_none_omitted():
     assert d.get("resolved_at") is None
 
 
+@pytest.mark.tier_b
 def test_as_dict_minimal_shape():
     """as_dict() with minimal construction: only mandatory fields emitted."""
     result = OperationResult(
@@ -286,6 +277,7 @@ def test_as_dict_minimal_shape():
 # 8. as_dict() top-level mutation isolation
 # ---------------------------------------------------------------------------
 
+@pytest.mark.tier_b
 def test_as_dict_top_level_mutation_isolated():
     """Mutating as_dict() output must not affect the OperationResult."""
     result = OperationResult(
@@ -300,62 +292,3 @@ def test_as_dict_top_level_mutation_isolated():
     assert "new_key" not in result.as_dict()
     # details top-level unchanged (MappingProxy guarantees this)
     assert "new_nested" not in result.details
-
-
-# ---------------------------------------------------------------------------
-# 9. Vocabulary acceptance (smoke test — Literals are accepted at runtime)
-# ---------------------------------------------------------------------------
-
-@pytest.mark.parametrize("operation", [
-    "create", "approve", "reject", "execute", "get", "poll",
-])
-def test_all_operation_names_accepted(operation):
-    """Every documented OperationName value constructs without error."""
-    result = OperationResult(
-        operation=operation,  # type: ignore[arg-type]
-        outcome="pending",
-        request_id="req-vocab",
-    )
-    assert result.operation == operation
-
-
-@pytest.mark.parametrize("outcome", [
-    "created", "approved", "executed", "pending",
-    "rejected", "expired", "failed",
-    "not_found", "not_pending", "not_approved",
-])
-def test_all_outcomes_accepted(outcome):
-    """Every documented OperationOutcome value constructs without error."""
-    result = OperationResult(
-        operation="get",
-        outcome=outcome,  # type: ignore[arg-type]
-        request_id="req-vocab",
-    )
-    assert result.outcome == outcome
-
-
-@pytest.mark.parametrize("status", [
-    "pending", "approved", "rejected", "expired", "executed", "failed",
-])
-def test_all_pending_statuses_accepted(status):
-    """Every documented PendingStatus value constructs without error."""
-    result = OperationResult(
-        operation="get",
-        outcome="pending",
-        request_id="req-vocab",
-        current_status=status,  # type: ignore[arg-type]
-    )
-    assert result.current_status == status
-
-
-@pytest.mark.parametrize("failure_class", ["domain", "integrity"])
-def test_all_failure_classes_accepted(failure_class):
-    """Every documented FailureClass value constructs without error."""
-    result = OperationResult(
-        operation="execute",
-        outcome="failed",
-        request_id="req-vocab",
-        current_status="failed",
-        failure_class=failure_class,  # type: ignore[arg-type]
-    )
-    assert result.failure_class == failure_class

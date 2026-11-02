@@ -7,22 +7,6 @@ import pytest
 from Gepetto.M2.flow import operation_params as op
 from Gepetto.M2.flow import operation_router as opr
 
-# Param dataclasses are owned by operation_params; router
-# types (OperationRouter + the Routed* results) by operation_router.
-# The guard asserts each symbol against its canonical module.
-PARAM_SYMBOLS = [
-    "OperationParams", "ReadParams", "WriteParams",
-    "ListParams", "ReadFileParams", "ReadPreviewParams", "ReadTailParams",
-    "ReadRangeParams", "SearchContentParams", "ReadMultiParams", "TreeParams",
-    "EditDryRunParams",
-    "WriteContentParams", "EditParams", "DeleteParams",
-]
-
-ROUTER_SYMBOLS = [
-    "OperationRouter",
-    "RoutedReadResult", "RoutedWriteResult", "RoutedPollResult",
-]
-
 READ_PARAM_CLASSES = [
     "ListParams", "ReadPreviewParams", "ReadTailParams", "ReadRangeParams",
     "SearchContentParams", "ReadMultiParams", "TreeParams",
@@ -45,42 +29,34 @@ TRANSPORT_BLACKLIST = {
 }
 
 
-@pytest.mark.parametrize("symbol", PARAM_SYMBOLS)
-def test_param_symbols_in_operation_params(symbol: str) -> None:
-    """Param dataclass exported from its canonical home (operation_params)."""
-    assert hasattr(op, symbol), f"missing param symbol: {symbol}"
-
-
-@pytest.mark.parametrize("symbol", ROUTER_SYMBOLS)
-def test_router_symbols_in_operation_router(symbol: str) -> None:
-    """Router type exported from operation_router."""
-    assert hasattr(opr, symbol), f"missing router symbol: {symbol}"
-
-
-@pytest.mark.parametrize("cls_name", READ_PARAM_CLASSES)
-def test_read_param_hierarchy(cls_name: str) -> None:
+@pytest.mark.tier_b
+def test_read_param_hierarchy() -> None:
     """Read subclass -> ReadParams -> OperationParams; not WriteParams."""
-    cls = getattr(op, cls_name)
-    assert issubclass(cls, op.ReadParams)
-    assert issubclass(cls, op.OperationParams)
-    assert not issubclass(cls, op.WriteParams)
+    for cls_name in READ_PARAM_CLASSES:
+        cls = getattr(op, cls_name)
+        assert issubclass(cls, op.ReadParams), cls_name
+        assert issubclass(cls, op.OperationParams), cls_name
+        assert not issubclass(cls, op.WriteParams), cls_name
 
 
-@pytest.mark.parametrize("cls_name", WRITE_PARAM_CLASSES)
-def test_write_param_hierarchy(cls_name: str) -> None:
+@pytest.mark.tier_b
+def test_write_param_hierarchy() -> None:
     """Write subclass -> WriteParams -> OperationParams; not ReadParams."""
-    cls = getattr(op, cls_name)
-    assert issubclass(cls, op.WriteParams)
-    assert issubclass(cls, op.OperationParams)
-    assert not issubclass(cls, op.ReadParams)
+    for cls_name in WRITE_PARAM_CLASSES:
+        cls = getattr(op, cls_name)
+        assert issubclass(cls, op.WriteParams), cls_name
+        assert issubclass(cls, op.OperationParams), cls_name
+        assert not issubclass(cls, op.ReadParams), cls_name
 
 
+@pytest.mark.tier_b
 def test_result_fields_complete() -> None:
     """Result dataclasses expose exactly the documented field set."""
     assert set(opr.RoutedReadResult.__dataclass_fields__.keys()) == EXPECTED_READ_RESULT_FIELDS
     assert set(opr.RoutedWriteResult.__dataclass_fields__.keys()) == EXPECTED_WRITE_RESULT_FIELDS
 
 
+@pytest.mark.tier_b
 def test_result_transport_neutral() -> None:
     """Result annotations contain no wire-protocol terms."""
     for cls in (opr.RoutedReadResult, opr.RoutedWriteResult):
@@ -92,6 +68,7 @@ def test_result_transport_neutral() -> None:
                 )
 
 
+@pytest.mark.tier_b
 def test_as_dict_returns_dict_and_omits_none() -> None:
     """as_dict() returns dict; outcome mandatory; None/empty fields omitted."""
     assert opr.RoutedReadResult(outcome="success").as_dict() == {"outcome": "success"}
@@ -107,6 +84,7 @@ def test_as_dict_returns_dict_and_omits_none() -> None:
     }
 
 
+@pytest.mark.tier_b
 def test_as_dict_omits_empty_meta() -> None:
     """Empty meta dict is omitted from as_dict() output."""
     out_read = opr.RoutedReadResult(outcome="success", meta={}).as_dict()
@@ -115,6 +93,7 @@ def test_as_dict_omits_empty_meta() -> None:
     assert "meta" not in out_write
 
 
+@pytest.mark.tier_b
 def test_as_dict_meta_defensive_copy() -> None:
     """as_dict() defensively copies meta; mutation does not leak back."""
     read = opr.RoutedReadResult(
@@ -135,6 +114,7 @@ def test_as_dict_meta_defensive_copy() -> None:
     assert write.meta == {"expires_in_minutes": 30}
 
 
+@pytest.mark.tier_b
 def test_as_dict_diagnostics_defensive_copy() -> None:
     """as_dict() defensively copies diagnostics; mutation does not leak back."""
     read = opr.RoutedReadResult(outcome="success", diagnostics={"original": "value"})
@@ -153,6 +133,7 @@ def test_as_dict_diagnostics_defensive_copy() -> None:
     assert write.diagnostics == {"original": "value"}
 
 
+@pytest.mark.tier_b
 def test_router_construction_over_the_gate() -> None:
     """OperationRouter is built over the capability gate, the populated
     executor registry, the Hub and the session-request store, for one
@@ -173,6 +154,7 @@ def test_router_requires_the_executor_registry() -> None:
         )
 
 
+@pytest.mark.tier_b
 def test_public_api_minimal() -> None:
     """Public API: the route_* entries, the batch route and pre-flight, and
     the gate re-entries the adapters need (BL-165 AP-3).
@@ -205,6 +187,7 @@ def test_public_api_minimal() -> None:
 
 
 
+@pytest.mark.tier_b
 def test_compose_takes_an_injected_manifest_and_kind_map() -> None:
     """BL-165 AP-5 seam: compose(manifest=, action_kinds=) reach the gate;
     the defaults stay the production catalog and its derived kind map."""

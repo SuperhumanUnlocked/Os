@@ -2,8 +2,8 @@
 
 **Component:** Gepetto.M2  
 **Fact Sheet Version:** v1.3.0
-**Describes Code Version:** `faab39ce`  
-**Last Updated:** 2026-10-17
+**Describes Code Version:** `86eef0fa`
+**Last Updated:** 2026-11-02
 **Maintainer:** Mirko Kubin  
 **Status:** Production-Ready
 
@@ -60,7 +60,7 @@ POST /execute {message, runtime, model_id, correlation_id, client_slot, ...}
 
 | Domain | Path | Purpose |
 |--------|------|---------|
-| Flow | `flow/` | OperationRouter (the four governed steps, `route_capability`), ExecutionRouter (routing decision + forwards), ConfirmationHub (S1 pending writes), pending and result stores, wire projection/rendering for the S1 adapters |
+| Flow | `flow/` | OperationRouter (the four governed steps, `route_capability`), ExecutionRouter (routing decision + forwards), ConfirmationHub (S1 pending writes and moves), pending and result stores, wire projection/rendering for the S1 adapters |
 | Identity | `identity/` | SessionManager, session stores (SQLite + in-memory), SessionRequestStore |
 | Policy | `policy/` | CapabilityGate + CapabilityProjection (the permission decision, see `policy/FACT_SHEET.md`), WorkerPolicy evaluation, GovernanceBundle assembly |
 | Boundary | `boundary/` | Reserved (no current components) |
@@ -73,8 +73,10 @@ POST /execute {message, runtime, model_id, correlation_id, client_slot, ...}
 | `caller_gate.py` | Fail-closed caller gate on the UI rails (effective origin + MK roster/binding); `access_db_path()` is M²'s one seam onto the access DB location |
 | `correlation_contract.py` | Correlation-id validation (canonical lowercase UUIDv4) |
 | `flow.ExecutionRouter` | S0-based routing decision (decide_route) + forwards (forward_to_s5, forward_to_s2, forward_to_s2_ollama) |
-| `flow.ConfirmationHub` | S1 pending write queue lifecycle (create / approve / reject / cleanup); approve/reject/get return typed `OperationResult` |
+| `flow.OperationRouter` | The four governed steps (precheck, containment, authorize, execute) for every read, write, move, poll and generic capability call; the capability gate is consulted on each, and a gate fault fails closed |
+| `flow.ConfirmationHub` | S1 pending write and move queue lifecycle (create / approve / reject / cleanup); approval re-authorizes the requester through the gate; approve/reject/get return typed `OperationResult` |
 | `flow.OperationResult` | Frozen dataclass for Hub call results (`outcome`, `current_status`, `failure_class`, `reason`, `resolved_by`, `resolved_at`, `details`); shared vocabulary between Hub and HTTP/MCP adapters |
+| `flow.ValidationOutcome` | Frozen result of the Hub's payload check before an approved request executes; `ok` false refuses the execution |
 | `policy.GovernanceBundle` | Assembles MK policy + RuntimeInstance fields into S5 `/run` request body |
 | `policy.WorkerPolicy` | Evaluates the safety limits and loop policy of `worker_policy.yaml` |
 | `policy.CapabilityGate` / `CapabilityProjection` | The capability decision (`precheck`/`authorize`) and, beside it, the per-channel projection `resolve_capabilities(client, channel)` from MK grants; the Worker bundle's `permissions.allowed_tools` is `internal_2`'s Worker projection, resolved per task |
@@ -185,7 +187,6 @@ configuration failure.
   - `registry_error` is the `RegistryStore` refusal code (`REGISTRY_MISSING` / `NOT_PRODUCTION_ROOT`), or `REGISTRY_UNAVAILABLE` for any other failure (e.g. a locked or damaged DB).
   - The body carries no path (the endpoint is unauthenticated); the log line does.
   - Per-request opens (`_get_fresh_store`) answer `None`; the warning carries the refusal message, which leads with its code.
-- **Only the Registry is marker-guarded:** the governance and access DBs M² opens (caller gate, capability projection, result capture) carry no productive-state guard (open: BL-170). Never run lane code with the production instance dir.
 - **MK policy YAML is parsed strictly:** a duplicate mapping key is a startup failure, not a last-wins merge — missing files degrade, malformed ones refuse
 - **`llm_endpoint` dynamic:** Resolved from Registry per-request via fresh `RegistryStore` (WAL snapshot freshness across processes); no running Heavy or a failed lookup → `None`, and S5 uses its default
 - **Multi-active Heavies:** Registry permits multiple RUNNING Heavies per device; `get_running_heavy_instance` returns deterministic first by `runtime_profile_id` (interim single-Heavy routing — per-client routing is a future architectural step)
@@ -202,7 +203,7 @@ Gepetto/M2/
 ├── correlation_contract.py     # correlation-id validation
 ├── flow/
 │   ├── execution_router.py     # decide_route + forward_to_s5/s2/s2_ollama + normalize_s2_response
-│   ├── confirmation_hub.py     # S1 pending write queue (create/approve/reject lifecycle)
+│   ├── confirmation_hub.py     # S1 pending write and move queue (create/approve/reject lifecycle)
 │   ├── operation_result.py     # Hub call-result dataclass (outcome / current_status / failure_class / reason / ...)
 │   ├── operation_router.py     # the four governed steps; route_capability / route_read / route_write / route_poll
 │   ├── action_registry.py      # action REGISTRY (imported by S1)

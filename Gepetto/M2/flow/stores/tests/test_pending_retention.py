@@ -21,7 +21,6 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from Gepetto.EC.file_service.test_support import apply_access_migrations
 from Gepetto.M2.flow.stores.pending_store import PendingWriteRequest
 from Gepetto.M2.flow.stores.sqlite_pending_store import (
     RETENTION_DAYS,
@@ -38,9 +37,8 @@ NOW = datetime(2026, 8, 24, 12, 0, 0, tzinfo=timezone.utc)
 
 
 @pytest.fixture
-def store(tmp_path) -> SQLitePendingStore:
-    db_file = tmp_path / "access.db"
-    apply_access_migrations(db_file)
+def store(tmp_path, access_db_template) -> SQLitePendingStore:
+    db_file = access_db_template(tmp_path / "access.db")
     return SQLitePendingStore(db_file)
 
 
@@ -132,23 +130,25 @@ class TestPendingIsNeverAgeDeleted:
 
 class TestTerminalRetention:
 
-    @pytest.mark.parametrize("status", TERMINAL_STATUSES)
-    def test_terminal_row_past_the_window_is_deleted(self, store, status):
-        _seed(store, "req_old", status, age_days=RETENTION_DAYS + 1)
+    @pytest.mark.tier_b
+    def test_terminal_row_past_the_window_is_deleted(self, store):
+        for status in TERMINAL_STATUSES:
+            _seed(store, f"req_old_{status}", status, age_days=RETENTION_DAYS + 1)
 
         deleted = store.purge_terminal_older_than(now_utc=NOW)
 
-        assert deleted == ["req_old"]
+        assert sorted(deleted) == sorted(f"req_old_{s}" for s in TERMINAL_STATUSES)
         assert _ids(store) == set()
 
-    @pytest.mark.parametrize("status", TERMINAL_STATUSES)
-    def test_terminal_row_inside_the_window_is_kept(self, store, status):
-        _seed(store, "req_fresh", status, age_days=RETENTION_DAYS - 1)
+    @pytest.mark.tier_b
+    def test_terminal_row_inside_the_window_is_kept(self, store):
+        for status in TERMINAL_STATUSES:
+            _seed(store, f"req_fresh_{status}", status, age_days=RETENTION_DAYS - 1)
 
         deleted = store.purge_terminal_older_than(now_utc=NOW)
 
         assert deleted == []
-        assert _ids(store) == {"req_fresh"}
+        assert _ids(store) == {f"req_fresh_{s}" for s in TERMINAL_STATUSES}
 
     def test_row_exactly_at_the_boundary_is_kept(self, store):
         """`< cutoff`, not `<=`: a row exactly RETENTION_DAYS old has not yet
@@ -158,6 +158,7 @@ class TestTerminalRetention:
         assert store.purge_terminal_older_than(now_utc=NOW) == []
         assert _ids(store) == {"req_boundary"}
 
+    @pytest.mark.tier_b
     def test_returns_the_deleted_ids(self, store):
         _seed(store, "req_a", "executed", age_days=10)
         _seed(store, "req_b", "rejected", age_days=10)
@@ -168,9 +169,11 @@ class TestTerminalRetention:
         assert set(deleted) == {"req_a", "req_b"}
         assert _ids(store) == {"req_c"}
 
+    @pytest.mark.tier_b
     def test_empty_table_is_a_noop(self, store):
         assert store.purge_terminal_older_than(now_utc=NOW) == []
 
+    @pytest.mark.tier_b
     def test_retention_days_is_overridable(self, store):
         _seed(store, "req_old", "executed", age_days=5)
 
@@ -183,6 +186,7 @@ class TestTerminalRetention:
 # =====================================================================
 
 
+@pytest.mark.tier_b
 class TestAgeClock:
 
     def test_age_is_measured_from_resolution_not_creation(self, store):
@@ -266,6 +270,7 @@ def _make_request(**overrides) -> PendingWriteRequest:
 
 class TestRetentionHook:
 
+    @pytest.mark.tier_b
     def test_list_active_runs_retention(self, store):
         """Zero-ops: no scheduler, no daemon. The sweep rides the store's
         existing lazy-maintenance point."""
@@ -298,6 +303,7 @@ class TestRetentionHook:
         assert record is not None, "expired-this-pass row must not be purged"
         assert record.status == "expired"
 
+    @pytest.mark.tier_b
     def test_a_second_list_active_then_removes_it(self, store):
         """...and once the window has elapsed on that new terminal timestamp,
         the ordinary sweep does take it."""

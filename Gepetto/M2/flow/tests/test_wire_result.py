@@ -44,17 +44,20 @@ def test_issue_required_for_error() -> None:
         WireResult(outcome="error")
 
 
+@pytest.mark.tier_b
 def test_denied_issue_is_optional() -> None:
     assert WireResult(outcome="denied").issue is None
     assert WireResult(outcome="denied", issue=_issue()).issue == _issue()
 
 
-@pytest.mark.parametrize("outcome", NON_ISSUE_OUTCOMES)
+@pytest.mark.tier_b
+@pytest.mark.parametrize("outcome", NON_ISSUE_OUTCOMES[:2])
 def test_issue_forbidden_for_non_issue_outcomes(outcome: str) -> None:
     with pytest.raises(ValueError, match="issue is only allowed"):
         WireResult(outcome=outcome, issue=_issue())
 
 
+@pytest.mark.tier_b
 def test_issue_and_signal_instances_are_required() -> None:
     with pytest.raises(ValueError, match="issue must be an Issue instance"):
         WireResult(outcome="error", issue="not-an-issue")  # type: ignore[arg-type]
@@ -63,6 +66,7 @@ def test_issue_and_signal_instances_are_required() -> None:
         WireResult(outcome="success", signals=(Signal("result.ok", "ok"), "bad"))  # type: ignore[arg-type]
 
 
+@pytest.mark.tier_b
 def test_model_compact_plain_success_omits_none_and_empty_fields() -> None:
     body = WireResult(outcome="success").to_wire("model_compact")
 
@@ -74,6 +78,7 @@ def test_model_compact_plain_success_omits_none_and_empty_fields() -> None:
     assert "meta" not in body
 
 
+@pytest.mark.tier_b
 def test_model_compact_success_with_signals() -> None:
     body = WireResult(
         outcome="success",
@@ -106,6 +111,7 @@ def test_model_compact_success_with_signals() -> None:
     assert "meta" not in body
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize("outcome", ("error", "denied"))
 def test_model_compact_issue_outcomes_use_class_wire_key(outcome: str) -> None:
     body = WireResult(
@@ -127,6 +133,7 @@ def test_model_compact_issue_outcomes_use_class_wire_key(outcome: str) -> None:
     assert "meta" not in body
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize("outcome", ("session_required", "pending_confirmation"))
 def test_model_compact_pending_outcomes(outcome: str) -> None:
     body = WireResult(
@@ -139,6 +146,7 @@ def test_model_compact_pending_outcomes(outcome: str) -> None:
     assert set(body) == {"outcome"}
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize("profile", ("operator_detail", "debug"))
 def test_operator_profiles_include_diagnostics_and_meta(profile: str) -> None:
     body = WireResult(

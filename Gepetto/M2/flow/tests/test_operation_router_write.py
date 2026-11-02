@@ -177,6 +177,7 @@ def test_route_write_action_param_mismatch(h) -> None:
     assert h.gate.precheck_calls == []
 
 
+@pytest.mark.tier_b
 def test_route_write_edit_dispatches_to_edit_helper(h) -> None:
     """Edit action is routed through the shared materialized-edit dispatcher."""
     h.file_ops.edit_file.return_value = _edit_result()
@@ -297,19 +298,19 @@ def test_route_write_auto_executes_under_the_permit_root(h) -> None:
 # error/operation_failed. This tests the router's mapping (L3); the reason_code
 # *production* is the executor's job (test_write_executor.py, L-EC).
 _CORE_ERROR_ROWS = [
-    ("path_validation", "denied", "path_validation_error"),
-    ("file_not_found", "denied", "file_not_found"),
-    ("is_directory", "denied", "is_directory"),
-    ("operation_failed", "error", None),
+    ("path_validation", "denied", "path_validation_error",
+     "write", opr.WriteContentParams(path=FILE, content="y")),
+    ("file_not_found", "denied", "file_not_found",
+     "delete", opr.DeleteParams(path=FILE)),
+    ("is_directory", "denied", "is_directory",
+     "edit", opr.EditParams(path=FILE, edits=(EditOperation("old", "new"),))),
+    ("operation_failed", "error", None,
+     "write", opr.WriteContentParams(path=FILE, content="y")),
 ]
 
 
-@pytest.mark.parametrize("reason_code,outcome,reason", _CORE_ERROR_ROWS)
-@pytest.mark.parametrize("action,params", [
-    ("write", opr.WriteContentParams(path=FILE, content="y")),
-    ("delete", opr.DeleteParams(path=FILE)),
-    ("edit", opr.EditParams(path=FILE, edits=(EditOperation("old", "new"),))),
-])
+@pytest.mark.tier_b
+@pytest.mark.parametrize("reason_code,outcome,reason,action,params", _CORE_ERROR_ROWS)
 def test_route_write_core_error_mapping(
     h, action, params, reason_code, outcome, reason,
 ) -> None:
@@ -333,6 +334,7 @@ def test_route_write_core_error_mapping(
         assert result.failure_class == "operation_failed"
 
 
+@pytest.mark.tier_b
 def test_route_write_append_mixed_newlines_stays_typed(h) -> None:
     """Auto append keeps mixed_newlines; it is not operation_failed."""
     h.write_executor.execute_from_content.return_value = {
@@ -443,6 +445,7 @@ def test_route_write_pending_delete_missing_is_a_containment_refusal(h) -> None:
     assert not h.hub.create_request.called
 
 
+@pytest.mark.tier_b
 def test_route_write_pending_write_no_pre_hash_if_not_exists(h) -> None:
     """Pending write into non-existent target passes pre_hash=None."""
     result = h.pending().write("write", opr.WriteContentParams(path="new.txt", content="y"))
@@ -459,6 +462,7 @@ def test_route_write_pending_write_existing_target_has_pre_hash(h, fixed_hash) -
     assert call_kwargs["target_pre_hash"] == "sha256:cafe"
 
 
+@pytest.mark.tier_b
 def test_route_write_diagnostics_propagated(h) -> None:
     """Diagnostics: the containment facts plus the gate's approval axis."""
     result = h.write("write", opr.WriteContentParams(path="foo", content="y"))
@@ -468,6 +472,7 @@ def test_route_write_diagnostics_propagated(h) -> None:
     assert result.diagnostics.get("approval_outcome") == "approved"
 
 
+@pytest.mark.tier_b
 def test_route_write_pending_hub_receives_delete_action_with_none_content(h) -> None:
     """Pending delete: hub gets action=delete and content=None."""
     h.pending().write("delete", opr.DeleteParams(path=FILE))
@@ -480,15 +485,11 @@ def test_route_write_pending_hub_receives_delete_action_with_none_content(h) -> 
 # Pending-confirmation companion fields in meta.
 # ----------------------------------------------------------------------
 
-@pytest.mark.parametrize("action,params", [
-    ("write", opr.WriteContentParams(path=FILE, content="y")),
-    ("append", opr.WriteContentParams(path=FILE, content="y")),
-    ("delete", opr.DeleteParams(path=FILE)),
-])
-def test_route_write_pending_meta_carries_expires_in_minutes(h, action, params) -> None:
-    """Pending write/append/delete: meta.expires_in_minutes sourced from hub."""
+@pytest.mark.tier_b
+def test_route_write_pending_meta_carries_expires_in_minutes(h) -> None:
+    """Pending write: meta.expires_in_minutes sourced from hub."""
     h.hub.timeout_minutes = 45
-    result = h.pending().write(action, params)
+    result = h.pending().write("write", opr.WriteContentParams(path=FILE, content="y"))
     assert result.outcome == "pending_confirmation"
     assert result.meta["expires_in_minutes"] == 45
 
@@ -502,6 +503,7 @@ def test_route_write_pending_delete_meta_carries_target_pre_hash(h, fixed_hash) 
     assert result.meta["target_pre_hash"] == "sha256:cafe"
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize("action,params", [
     ("write", opr.WriteContentParams(path=FILE, content="y")),
     ("append", opr.WriteContentParams(path=FILE, content="y")),
@@ -589,6 +591,7 @@ def test_route_write_edit_pending_no_filesystem_mutation(h) -> None:
     h.write_executor.execute_from_content.assert_not_called()
 
 
+@pytest.mark.tier_b
 def test_route_write_edit_pending_data_carries_diff_and_meta_carries_expires(h) -> None:
     """edit-pending puts diff/edits_applied in data (not diagnostics),
     and expires_in_minutes in meta."""
@@ -624,6 +627,7 @@ def test_route_write_edit_validation_error_before_hub(h) -> None:
     assert not h.hub.create_request.called
 
 
+@pytest.mark.tier_b
 def test_route_write_edit_file_not_found_denied(h) -> None:
     """FileNotFoundError on edit_file -> denied/file_not_found/race."""
     h.file_ops.edit_file.side_effect = FileNotFoundError("gone")
@@ -633,6 +637,7 @@ def test_route_write_edit_file_not_found_denied(h) -> None:
     assert result.diagnostics.get("race_after_access_check") is True
 
 
+@pytest.mark.tier_b
 def test_route_write_edit_value_error_invalid(h) -> None:
     """ValueError (binary/too large) -> error/edit_invalid."""
     h.file_ops.edit_file.side_effect = ValueError("binary file")

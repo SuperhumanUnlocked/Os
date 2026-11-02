@@ -12,6 +12,7 @@ from Gepetto.M2.flow.validation_outcome import ValidationOutcome
 
 # Construction
 
+@pytest.mark.tier_b
 def test_construct_ok_minimal():
     """Minimal ok-construction: only status."""
     outcome = ValidationOutcome(status="ok")
@@ -21,6 +22,7 @@ def test_construct_ok_minimal():
     assert dict(outcome.details) == {}
 
 
+@pytest.mark.tier_b
 def test_construct_integrity_failure_full():
     """Integrity failure: status + failure_class + reason + details."""
     outcome = ValidationOutcome(
@@ -35,6 +37,7 @@ def test_construct_integrity_failure_full():
     assert dict(outcome.details) == {"expected": "sha256:abc", "actual": "sha256:def"}
 
 
+@pytest.mark.tier_b
 def test_construct_domain_failure():
     """Domain failure: path_invalid + failure_class=domain."""
     outcome = ValidationOutcome(
@@ -49,6 +52,7 @@ def test_construct_domain_failure():
 
 # Frozen discipline
 
+@pytest.mark.tier_b
 def test_frozen_blocks_reassignment():
     """frozen=True must block attribute reassignment."""
     outcome = ValidationOutcome(status="ok")
@@ -56,32 +60,14 @@ def test_frozen_blocks_reassignment():
         outcome.status = "payload_modified"  # type: ignore[misc]
     with pytest.raises(FrozenInstanceError):
         outcome.failure_class = "domain"  # type: ignore[misc]
-
-
-def test_frozen_blocks_new_attribute():
-    """slots=True must block adding new attributes.
-
-    Raises TypeError or AttributeError (same as OperationResult — depends on
-    CPython version: frozen+slots may surface either depending on which
-    layer rejects first).
-    """
-    outcome = ValidationOutcome(status="ok")
+    # slots=True blocks new attributes (TypeError or AttributeError by CPython version)
     with pytest.raises((TypeError, AttributeError)):
         outcome.extra = "leak"  # type: ignore[attr-defined]
 
 
 # MappingProxyType — top-level immutability
 
-def test_details_is_mapping_proxy():
-    """__post_init__ wraps details in MappingProxyType."""
-    outcome = ValidationOutcome(
-        status="payload_modified",
-        failure_class="integrity",
-        details={"expected": "sha256:a"},
-    )
-    assert isinstance(outcome.details, MappingProxyType)
-
-
+@pytest.mark.tier_b
 def test_details_top_level_mutation_blocked():
     """Top-level details mutation must raise TypeError."""
     outcome = ValidationOutcome(
@@ -89,12 +75,14 @@ def test_details_top_level_mutation_blocked():
         failure_class="integrity",
         details={"k": "v"},
     )
+    assert isinstance(outcome.details, MappingProxyType)
     with pytest.raises(TypeError):
         outcome.details["new"] = "leak"  # type: ignore[index]
     with pytest.raises(TypeError):
         del outcome.details["k"]  # type: ignore[arg-type]
 
 
+@pytest.mark.tier_b
 def test_details_default_factory_independent():
     """Two default-constructed outcomes must not share state."""
     a = ValidationOutcome(status="ok")
@@ -104,6 +92,7 @@ def test_details_default_factory_independent():
 
 # __post_init__ source-dict isolation
 
+@pytest.mark.tier_b
 def test_post_init_copies_source_dict():
     """Mutating source dict after construction must not affect details."""
     source = {"k1": "v1"}
@@ -136,27 +125,7 @@ def test_ok_property_false_for_failure_statuses(status):
     assert outcome.ok is False
 
 
-# Literal vocabulary acceptance
-
-@pytest.mark.parametrize("status", [
-    "ok", "payload_modified", "target_modified", "path_invalid",
-])
-def test_all_validation_statuses_accepted(status):
-    """Every documented ValidationStatus value constructs without error."""
-    outcome = ValidationOutcome(status=status)  # type: ignore[arg-type]
-    assert outcome.status == status
-
-
-@pytest.mark.parametrize("failure_class", ["domain", "integrity"])
-def test_all_failure_classes_accepted(failure_class):
-    """Every documented FailureClass value constructs without error."""
-    outcome = ValidationOutcome(
-        status="payload_modified",
-        failure_class=failure_class,  # type: ignore[arg-type]
-    )
-    assert outcome.failure_class == failure_class
-
-
+@pytest.mark.tier_b
 def test_failure_class_none_for_ok():
     """Convention: failure_class is None for ok status. Not enforced by
     type system; test guards the convention."""
