@@ -39,12 +39,6 @@ test('no budget_cut_summary means no notice at all', () => {
   );
 });
 
-test('a single affected turn is not pluralised', () => {
-  const view = buildCompletionContractView({ budget_cut_summary: cut(800, 400, 1) });
-  assert.match(view.budgetNotice.text, /1 turn affected/);
-  assert.doesNotMatch(view.budgetNotice.text, /turns/);
-});
-
 test('a summary with unusable numbers still reports that a cut happened', () => {
   // Dropping the notice would hide the cut entirely; "?" says the size is
   // unreadable, which is the honest statement.

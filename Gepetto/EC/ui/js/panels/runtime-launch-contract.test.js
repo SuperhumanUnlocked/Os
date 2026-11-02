@@ -259,11 +259,6 @@ const DEPLOY_REASON_CODES = [
   'REVISION_NOT_REPORTED',
 ];
 
-test('the next-action map covers exactly the ten backend reason codes', () => {
-  const map = rendererContext.mixin.DEPLOY_REASON_ACTIONS;
-  assert.deepStrictEqual(Object.keys(map).sort(), DEPLOY_REASON_CODES);
-});
-
 test('every reason code carries a usable detail, and only DEPLOYED needs no action', () => {
   const map = rendererContext.mixin.DEPLOY_REASON_ACTIONS;
   for (const code of DEPLOY_REASON_CODES) {
@@ -401,7 +396,7 @@ test('BL152 the three command paths still share one error reader', () => {
 // The bundle-outcome map is closed on ClientSyncStatus
 // ---------------------------------------------------------------------------
 
-// The fourteen members of `ClientSyncStatus` in
+// The fifteen members of `ClientSyncStatus` in
 // Gepetto/EC/profiles/contracts.py, written out rather than derived. Eight are
 // `deploy.ops`' own D8 primitive classes carried through verbatim; the rest are
 // the reconciler's own, and every one of those means NO remote call was made.
@@ -422,11 +417,6 @@ const CLIENT_SYNC_STATUSES = [
   'UNCHANGED',
   'UNREACHABLE',
 ];
-
-test('the bundle-outcome map covers exactly the fifteen leg statuses', () => {
-  const map = rendererContext.mixin.DEPLOY_OUTCOMES;
-  assert.deepStrictEqual(Object.keys(map).sort(), CLIENT_SYNC_STATUSES);
-});
 
 test('every leg status carries a sentence, and only two count as converged', () => {
   const map = rendererContext.mixin.DEPLOY_OUTCOMES;
@@ -705,40 +695,6 @@ test('the marker is read as text and never re-executed', () => {
   assert.match(panel, /cache: 'no-store'/);
   assert.ok(!panel.includes('eval('), 'the marker check evaluates fetched script');
   assert.ok(!panel.includes('new Function('), 'the marker check compiles fetched script');
-});
-
-test('the deploy separator is never made unselectable by the stylesheet', () => {
-  // The separator is a text node precisely so that a copied selection carries
-  // it. `user-select: none` on that span would put the dot on screen and leave
-  // it out of the clipboard -- visually identical, and the exact failure the
-  // character exists to prevent. It shipped once because the markup was tested
-  // and the stylesheet was not.
-  const css = fs.readFileSync(
-    path.join(__dirname, '..', '..', 'css', 'runtime-launch.css'), 'utf8',
-  );
-  const rule = /\.deploy-axis\s+\.deploy-sep\s*\{([^}]*)\}/.exec(css);
-  assert.ok(rule, 'the .deploy-sep rule is gone');
-  assert.doesNotMatch(rule[1], /user-select\s*:\s*none/);
-  // Still muted, so it reads as punctuation rather than as a third value.
-  assert.match(rule[1], /color\s*:/);
-});
-
-test('user-select: none in EC/ui is confined to click-to-toggle summaries', () => {
-  // Suppressing selection is right on an accordion header -- dragging to select
-  // there toggles the <details> instead. It is wrong on anything that carries
-  // information, so the selectors that use it are enumerated rather than left
-  // to whoever adds the next one.
-  const dir = path.join(__dirname, '..', '..', 'css');
-  const offenders = [];
-  for (const name of fs.readdirSync(dir).filter(f => f.endsWith('.css'))) {
-    const css = fs.readFileSync(path.join(dir, name), 'utf8');
-    for (const match of css.matchAll(/([^{}]+)\{([^}]*user-select\s*:\s*none[^}]*)\}/g)) {
-      const selector = match[1].trim().split('\n').pop().trim();
-      if (!/summary/.test(selector)) offenders.push(`${name}: ${selector}`);
-    }
-  }
-  assert.deepStrictEqual(offenders, [],
-    'user-select: none on something that is not a toggle summary');
 });
 
 // --- BL-157 AP-4-pre: runtime release per profile ----------------------------

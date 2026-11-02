@@ -441,11 +441,10 @@ where there are two.
 **The stylesheet must not take it back.** `.deploy-sep` with
 `user-select: none` would put the dot on screen and leave it out of the
 clipboard — visually identical to working, and the exact failure the text node
-exists to prevent, invisible to a suite that tests only the markup. Two node
-tests therefore read the CSS directly: one asserts `.deploy-sep` never carries
-`user-select: none`, the other asserts that across all of `EC/ui` the property
-is confined to click-to-toggle `summary` elements, where suppressing selection
-is right because dragging to select would toggle the `<details>`.
+exists to prevent, invisible to a suite that tests only the markup. No test
+reads the CSS; this is a review rule: `user-select: none` belongs only on
+click-to-toggle `summary` elements, where suppressing selection is right
+because dragging to select would toggle the `<details>`.
 
 **Invariant:** anything that carries information stays selectable. Only a
 control affordance may refuse selection.
