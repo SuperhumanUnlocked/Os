@@ -6,6 +6,8 @@ from contextlib import closing
 from dataclasses import fields
 from pathlib import Path
 
+import pytest
+
 from Gepetto.MK.governance import topology_apply as ta
 from Gepetto.MK.governance import topology_plan as tp
 from Gepetto.MK.governance.authz_manifest import DEFAULT_MANIFEST_PATH, load_manifest
@@ -170,6 +172,7 @@ class TestPlanExecuteEquivalence:
 # (b) planner coverage -- plan touches every field apply writes
 # ---------------------------------------------------------------------------
 
+@pytest.mark.tier_b
 class TestPlannerCoverage:
     def test_provision_fields_are_exactly_the_planned_write_surface(self):
         # Regression guard: if apply starts writing a new clients field, this set
@@ -246,6 +249,7 @@ class TestPlannerCoverage:
 # (c) loader identity -- planner consumes apply's parsed objects, no re-parse
 # ---------------------------------------------------------------------------
 
+@pytest.mark.tier_b
 class TestLoaderIdentity:
     def test_planner_receives_the_exact_loaded_objects(self, tmp_path, monkeypatch):
         topo_path = _write_topology(tmp_path)

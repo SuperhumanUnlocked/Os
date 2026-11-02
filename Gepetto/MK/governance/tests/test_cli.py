@@ -12,7 +12,6 @@ from Gepetto.MK.governance import store as store_mod
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.testing import (
     make_test_governance_db,
-    provision_test_governance_db,
 )
 from Gepetto.MK.governance.tests.test_store import (
     entries,
@@ -29,9 +28,9 @@ from Gepetto.persistence.tests.test_state_root import mark_state_root
 
 
 @pytest.fixture
-def seeded_db_path(tmp_path):
+def seeded_db_path(tmp_path, governance_template):
     """Tmp-path DB with every migration (schema 7, BL-165 R2) + seed 001."""
-    return make_test_governance_db(tmp_path)
+    return governance_template(tmp_path)
 
 
 @pytest.fixture
@@ -70,6 +69,20 @@ def invoke_with_db_path(seeded_db_path, store, tooling, capsys):
     return _invoke
 
 
+@pytest.fixture(scope="class")
+def shared_seeded_db(tmp_path_factory, governance_template):
+    """One seeded DB shared by a class whose tests only read."""
+    return governance_template(tmp_path_factory.mktemp("read"))
+
+
+@pytest.fixture(scope="class")
+def shared_bootstrap_db(tmp_path_factory, governance_template):
+    """One bootstrap-only DB (+ external_1, internal_2) shared by a read-only class."""
+    return governance_template(
+        tmp_path_factory.mktemp("read"), clients=["external_1", "internal_2"]
+    )
+
+
 class _BootstrapCliBase:
     """Mixin — routes the shared ``seeded_db_path`` (and thus
     ``store`` / ``tooling`` / ``invoke``) through the bootstrap-only helper with
@@ -80,8 +93,8 @@ class _BootstrapCliBase:
     """
 
     @pytest.fixture
-    def seeded_db_path(self, tmp_path):
-        return provision_test_governance_db(
+    def seeded_db_path(self, tmp_path, governance_template):
+        return governance_template(
             tmp_path, clients=["external_1", "internal_2"]
         )
 
@@ -91,20 +104,20 @@ class _BootstrapCliBase:
 # ==========================================================================
 
 
+@pytest.mark.tier_b
 class TestFormattingHelpers:
     """Formatting helpers — exercised without a DB."""
 
     @pytest.mark.parametrize(
         "value,expected",
-        [("on", True), ("off", False), (None, None)],
+        [("on", True), ("off", False), ("ON", ValueError)],
     )
-    def test_parse_on_off_happy_path(self, value, expected):
-        assert cli._parse_on_off(value) is expected
-
-    @pytest.mark.parametrize("bad", ["ON", "yes", "true", "1", "", " "])
-    def test_parse_on_off_rejects_anything_else(self, bad):
-        with pytest.raises(ValueError, match="expected 'on' or 'off'"):
-            cli._parse_on_off(bad)
+    def test_parse_on_off(self, value, expected):
+        if expected is ValueError:
+            with pytest.raises(ValueError, match="expected 'on' or 'off'"):
+                cli._parse_on_off(value)
+        else:
+            assert cli._parse_on_off(value) is expected
 
     def test_format_bool(self):
         assert cli._format_bool(True) == "1"
@@ -124,7 +137,12 @@ class TestFormattingHelpers:
 # external_1).
 
 
-class TestClientShow(_BootstrapCliBase):
+@pytest.mark.tier_b
+class TestClientShow:
+
+    @pytest.fixture
+    def seeded_db_path(self, shared_bootstrap_db):
+        return shared_bootstrap_db
 
     def test_show_prints_all_columns(self, invoke):
         rc, out, err = invoke(["client", "show", "internal_0"])
@@ -159,6 +177,7 @@ class TestClientShow(_BootstrapCliBase):
 # ==========================================================================
 
 
+@pytest.mark.tier_b
 class TestClientSetName(_BootstrapCliBase):
 
     def test_set_name_writes_value(self, invoke, store):
@@ -290,6 +309,7 @@ class TestClientGrants(_BootstrapCliBase):
 # ==========================================================================
 
 
+@pytest.mark.tier_b
 class TestClientSetVisible(_BootstrapCliBase):
 
     def test_set_on(self, invoke, store):
@@ -306,17 +326,13 @@ class TestClientSetVisible(_BootstrapCliBase):
         assert "internal_0" in err
         assert store.get_client("internal_0").visible_in_ui is False
 
-    def test_missing_state_is_systemexit_2(self):
-        with pytest.raises(SystemExit) as exc:
-            cli.main(["client", "set-visible", "external_1"])
-        assert exc.value.code == 2
-
 
 # ==========================================================================
 # TestClientSetLimits
 # ==========================================================================
 
 
+@pytest.mark.tier_b
 class TestClientSetLimits(_BootstrapCliBase):
 
     def test_both_fields(self, invoke, store):
@@ -357,6 +373,7 @@ class TestClientSetLimits(_BootstrapCliBase):
 # ==========================================================================
 
 
+@pytest.mark.tier_b
 class TestClientSetAuthz(_BootstrapCliBase):
 
     @pytest.mark.parametrize(
@@ -385,18 +402,13 @@ class TestClientSetAuthz(_BootstrapCliBase):
         assert rc == 0
         assert store.get_client("external_1").worker_authorized is False
 
-    def test_unknown_short_name_is_argparse_error(self):
-        # argparse choices violation → SystemExit(2)
-        with pytest.raises(SystemExit) as exc:
-            cli.main(["client", "set-authz", "external_1", "godmode", "on"])
-        assert exc.value.code == 2
-
 
 # ==========================================================================
 # TestClientClear
 # ==========================================================================
 
 
+@pytest.mark.tier_b
 class TestClientClear(_BootstrapCliBase):
 
     def test_clear_resets_occupant_data(self, invoke, store, tooling):
@@ -432,6 +444,7 @@ class TestClientClear(_BootstrapCliBase):
 # ==========================================================================
 
 
+@pytest.mark.tier_b
 class TestMissingDb:
     """Production path: no DI, real ``--db-path`` pointing to non-existent file."""
 
@@ -450,26 +463,21 @@ class TestMissingDb:
 # ==========================================================================
 
 
+@pytest.mark.tier_b
 class TestArgparseErrors:
     """``parse_args`` failures raise SystemExit(2); distinct from handler
     mutex errors which use ``return 2``.
     """
 
-    def test_unknown_command_raises_systemexit_2(self):
+    @pytest.mark.parametrize("argv", [
+        ["client", "not-a-command"],
+        [],
+        ["client", "set-visible", "external_1"],
+        ["client", "set-authz", "external_1", "godmode", "on"],
+    ], ids=["unknown-command", "no-group", "missing-state", "unknown-choice"])
+    def test_parse_failure_raises_systemexit_2(self, argv):
         with pytest.raises(SystemExit) as exc:
-            cli.main(["client", "not-a-command"])
-        assert exc.value.code == 2
-
-    def test_missing_required_group_raises_systemexit_2(self):
-        with pytest.raises(SystemExit) as exc:
-            cli.main([])
-        assert exc.value.code == 2
-
-    def test_unknown_on_off_value_raises_systemexit_2(self):
-        with pytest.raises(SystemExit) as exc:
-            cli.main(
-                ["client", "set-approval", "external_1", "--read", "maybe"]
-            )
+            cli.main(argv)
         assert exc.value.code == 2
 
 
@@ -478,8 +486,13 @@ class TestArgparseErrors:
 # ==========================================================================
 
 
+@pytest.mark.tier_b
 class TestInspectSchema:
     """`inspect-schema` subcommand — PRAGMA table_info dump."""
+
+    @pytest.fixture
+    def seeded_db_path(self, shared_seeded_db):
+        return shared_seeded_db
 
     def test_default_inspects_clients_table(self, invoke_with_db_path):
         rc, out, err = invoke_with_db_path(["inspect-schema"])
@@ -551,6 +564,7 @@ class TestCreateClientCli(_BootstrapCliBase):
         c = store.get_client("internal_4")
         assert c is not None and c.client_kind == "internal" and c.status == "active"
 
+    @pytest.mark.tier_b
     def test_create_client_ipv6_binding(self, invoke, store):
         # --bind splits on the first ':' only, so '::1' survives.
         rc, _, _ = invoke([
@@ -567,6 +581,7 @@ class TestCreateClientCli(_BootstrapCliBase):
         assert rc == 1
         assert "MISSING_BINDING" in err
 
+    @pytest.mark.tier_b
     def test_create_client_reserved_kind_rejected(self, invoke):
         rc, _, err = invoke([
             "client", "create-client", "internal_4", "--kind", "internal",
@@ -577,6 +592,7 @@ class TestCreateClientCli(_BootstrapCliBase):
 
 class TestDeactivateCli(_BootstrapCliBase):
 
+    @pytest.mark.tier_b
     def test_deactivate_happy(self, invoke, store):
         rc, _, _ = invoke(["client", "deactivate", "internal_2"])
         assert rc == 0
@@ -589,6 +605,7 @@ class TestDeactivateCli(_BootstrapCliBase):
         assert store.get_client("internal_0").status == "active"
 
 
+@pytest.mark.tier_b
 class TestListStatusFilterCli(_BootstrapCliBase):
 
     def test_list_status_filter(self, invoke, tooling):

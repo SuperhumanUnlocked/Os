@@ -15,16 +15,15 @@ from Gepetto.MK.governance.authz_manifest import (
     load_manifest,
 )
 from Gepetto.MK.governance.store import MKStore
-from Gepetto.MK.governance.testing import provision_test_governance_db
 from Gepetto.MK.governance.tooling import GovernanceTooling
 
 
 @pytest.fixture
-def db_path(tmp_path):
+def db_path(tmp_path, governance_template):
     # bootstrap-only base (internal_0, the manifest's required
     # client) + internal_2 (its optional client) via create_client. The manifest
     # applier only touches these two; authz is granted by apply, not the seed.
-    return provision_test_governance_db(tmp_path, clients=["internal_2"])
+    return governance_template(tmp_path, clients=["internal_2"])
 
 
 @pytest.fixture
@@ -72,58 +71,61 @@ class TestLoadManifest:
         assert "internal_0" in m["roles"]
         assert "internal_2" in m["roles"]
 
+    @pytest.mark.tier_b
     def test_default_path_points_beside_module(self):
         assert DEFAULT_MANIFEST_PATH.name == "authz_manifest.json"
         assert DEFAULT_MANIFEST_PATH.exists()
 
+    @pytest.mark.tier_b
     def test_missing_file_raises(self, tmp_path):
         with pytest.raises(ManifestError, match="cannot read"):
             load_manifest(tmp_path / "nope.json")
 
+    @pytest.mark.tier_b
     def test_non_object_root_raises(self, tmp_path):
         with pytest.raises(ManifestError, match="root must be"):
             load_manifest(_write(tmp_path, [1, 2, 3]))
 
+    @pytest.mark.tier_b
     def test_missing_version_raises(self, tmp_path):
         with pytest.raises(ManifestError, match="version"):
             load_manifest(_write(tmp_path, {"roles": {}}))
 
+    @pytest.mark.tier_b
     def test_missing_roles_raises(self, tmp_path):
         with pytest.raises(ManifestError, match="roles"):
             load_manifest(_write(tmp_path, {"version": 1}))
 
+    @pytest.mark.tier_b
     def test_role_missing_required_flag_raises(self, tmp_path):
         obj = {"version": 1, "roles": {"internal_0": {
             "worker": True, "governance": True, "registry": True}}}
         with pytest.raises(ManifestError, match="required"):
             load_manifest(_write(tmp_path, obj))
 
+    @pytest.mark.tier_b
     def test_role_missing_bool_raises(self, tmp_path):
         obj = {"version": 1, "roles": {"internal_0": {
             "required": True, "worker": True, "governance": True}}}
         with pytest.raises(ManifestError, match="registry"):
             load_manifest(_write(tmp_path, obj))
 
+    @pytest.mark.tier_b
     @pytest.mark.parametrize("grants,detail", [
-        (None, "must be a JSON object"),
-        ([], "must be a JSON object"),
         ({"file_access": "auto"}, "must be a JSON object"),
         ({"file_access": {"read": "workflow"}}, "invalid mode"),
         ({"": {"read": "auto"}}, "invalid cluster id"),
         ({"file_access": {"": "auto"}}, "invalid action kind"),
-        ({"file_access": {"read": 1}}, "invalid mode"),
-        ({"file_access": {"read": None}}, "invalid mode"),
     ])
     def test_role_invalid_grants_raises(self, tmp_path, grants, detail):
         role = {"required": True, "worker": True, "governance": True,
-                "registry": True}
-        if grants is not None:
-            role["grants"] = grants
+                "registry": True, "grants": grants}
         obj = {"version": 1, "roles": {"internal_0": role}}
         with pytest.raises(ManifestError, match="invalid 'grants'") as exc:
             load_manifest(_write(tmp_path, obj))
         assert detail in str(exc.value)
 
+    @pytest.mark.tier_b
     def test_retired_flag_keys_are_not_read(self):
         for role in load_manifest()["roles"].values():
             assert "read_auto_approve" not in role

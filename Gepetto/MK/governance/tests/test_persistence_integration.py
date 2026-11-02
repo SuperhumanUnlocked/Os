@@ -68,16 +68,19 @@ class TestGovernanceDbSpec:
         assert spec.db_path == tmp_path / "state" / "governance" / "governance.db"
         assert spec.db_path.parent == state_root.store_dir("governance")
 
+    @pytest.mark.tier_b
     def test_governance_has_seeds_dir(self):
         """Governance must have seeds (unlike registry in Slice 0)."""
         spec = _DEFAULT_DB_REGISTRY["governance"]
         assert spec.seeds_dir is not None
 
+    @pytest.mark.tier_b
     def test_governance_source_dirs_exist_on_disk(self):
         spec = _DEFAULT_DB_REGISTRY["governance"]
         assert spec.migrations_dir.is_dir()
         assert spec.seeds_dir.is_dir()
 
+    @pytest.mark.tier_b
     def test_status_accepts_db_governance_choice(self, tmp_path, capsys):
         """`status --db governance` goes through argparse cleanly."""
         spec = DbSpec(
@@ -168,10 +171,16 @@ class TestBl062Schema:
             (client_id, client_kind, client_kind),
         )
 
+    @pytest.mark.tier_b
     def test_client_kind_check_accepts_matching_prefix(self, migrated_db):
         with closing(sqlite3.connect(str(migrated_db.db_path))) as conn:
             self._insert_client(conn, "internal_9", "internal")
             self._insert_client(conn, "external_9", "external")
+            rows = conn.execute(
+                "SELECT client_id, client_kind FROM clients "
+                "WHERE client_id IN ('internal_9', 'external_9') ORDER BY client_id"
+            ).fetchall()
+        assert rows == [("external_9", "external"), ("internal_9", "internal")]
 
     def test_client_kind_check_rejects_prefix_mismatch(self, migrated_db):
         """Row-CHECK pins client_kind to the client_id prefix."""
@@ -195,6 +204,7 @@ class TestBl062Schema:
                     "'now', 'now')"
                 )
 
+    @pytest.mark.tier_b
     def test_client_bindings_table_exists(self, migrated_db):
         with closing(sqlite3.connect(str(migrated_db.db_path))) as conn:
             row = conn.execute(
@@ -203,6 +213,7 @@ class TestBl062Schema:
             ).fetchone()
             assert row is not None
 
+    @pytest.mark.tier_b
     def test_binding_kind_check_allows_active_modes(self, migrated_db):
         with closing(sqlite3.connect(str(migrated_db.db_path))) as conn:
             self._insert_client(conn, "internal_9", "internal")
@@ -216,6 +227,9 @@ class TestBl062Schema:
                     "VALUES ('internal_9', ?, ?)",
                     (kind, value),
                 )
+            kinds = {r[0] for r in conn.execute(
+                "SELECT binding_kind FROM client_bindings WHERE client_id = 'internal_9'")}
+        assert kinds == {"ip_allowlist", "process_anchor"}
 
     @pytest.mark.parametrize("reserved", ["signed_token", "hmac", "bogus"])
     def test_binding_kind_check_rejects_reserved(self, migrated_db, reserved):
@@ -248,6 +262,7 @@ class TestGovernanceSeed:
     roster was retired; the active roster is reconstructed via create_client on
     the apply-topology path, not from this seed."""
 
+    @pytest.mark.tier_b
     def test_seed_creates_only_internal_0(self, seeded_db):
         """Exactly one row — the internal_0 bootstrap singleton."""
         with closing(sqlite3.connect(str(seeded_db.db_path))) as conn:
@@ -269,6 +284,7 @@ class TestGovernanceSeed:
             ).fetchone()
         assert row == (1, 1, 0)
 
+    @pytest.mark.tier_b
     def test_seed_internal_0_display_name_is_gepetto_ui(self, seeded_db):
         """Bootstrap-Admin identity is seeded directly (Charter v0.7 §3.3)."""
         with closing(sqlite3.connect(str(seeded_db.db_path))) as conn:
@@ -277,6 +293,7 @@ class TestGovernanceSeed:
             ).fetchone()[0]
         assert name == "Gepetto_UI"
 
+    @pytest.mark.tier_b
     def test_seed_internal_0_hidden_from_ui(self, seeded_db):
         """visible_in_ui=0 is pinned explicitly in the seed, not defaulted."""
         with closing(sqlite3.connect(str(seeded_db.db_path))) as conn:
@@ -285,6 +302,7 @@ class TestGovernanceSeed:
             ).fetchone()[0]
         assert v == 0
 
+    @pytest.mark.tier_b
     def test_seed_internal_0_is_internal_type(self, seeded_db):
         with closing(sqlite3.connect(str(seeded_db.db_path))) as conn:
             row = conn.execute(
@@ -293,6 +311,7 @@ class TestGovernanceSeed:
             ).fetchone()
         assert row == ("internal", "internal")
 
+    @pytest.mark.tier_b
     def test_seed_row_marked_updated_by_seed(self, seeded_db):
         with closing(sqlite3.connect(str(seeded_db.db_path))) as conn:
             vals = {

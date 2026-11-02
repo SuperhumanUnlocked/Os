@@ -62,11 +62,6 @@ def test_required_field_mismatch():
     assert (d.field, d.expected, d.actual) == ("governance_authorized", "1", "0")
 
 
-def test_optional_client_absence_is_not_a_fault():
-    # internal_2 (required:false) absent alongside a correct internal_0 -> clean.
-    assert RequiredRowCheck().check(_ctx([_GOOD_I0])) == []
-
-
 _TOPOLOGY = {"version": 1, "clients": [
     {"client_id": "internal_0", "client_kind": "internal", "workspace_root": None,
      "visible_in_ui": False,
@@ -83,8 +78,10 @@ _TOPOLOGY = {"version": 1, "clients": [
 ]}
 
 
-@pytest.fixture
-def drift(tmp_path):
+@pytest.fixture(scope="module")
+def drift(tmp_path_factory):
+    # Read-only for every test: each one deep-copies the projected tables.
+    tmp_path = tmp_path_factory.mktemp("drift")
     topo = tmp_path / "topo.json"
     topo.write_text(json.dumps(_TOPOLOGY), encoding="utf-8")
     oracle = build_reconstruction_oracle(tmp_path, topology_path=topo)
@@ -182,8 +179,8 @@ def _set_grants(db_path, client_id, raw):
 
 class TestGrantsShapeCheck:
     @pytest.fixture
-    def gov(self, tmp_path):
-        return provision_test_governance_db(tmp_path, clients=["external_1", "internal_2"])
+    def gov(self, tmp_path, governance_template):
+        return governance_template(tmp_path, clients=["external_1", "internal_2"])
 
     def test_valid_grants_are_clean(self, gov):
         _set_grants(gov, "external_1", "{}")

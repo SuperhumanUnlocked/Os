@@ -10,7 +10,6 @@ import pytest
 from Gepetto.MK.governance import cli as gov_cli
 from Gepetto.MK.governance.authz_manifest import SlotState
 from Gepetto.MK.governance.store import MKStore
-from Gepetto.MK.governance.testing import provision_test_governance_db
 from Gepetto.MK.governance.tooling import GovernanceTooling
 from Gepetto.MK.governance.topology_apply import (
     TEMPLATE_ONLY_MARKER,
@@ -102,12 +101,12 @@ _EXTERNAL_1 = {
 
 
 @pytest.fixture
-def db_path(tmp_path):
+def db_path(tmp_path, governance_template):
     # bootstrap-only base + internal_2 / external_1 via
     # create_client so apply-topology takes the *replace* path on them (not
     # create); internal_4 stays absent for the create-missing test. Dummy
     # bindings are wiped by replace_active_client_bindings (delete+insert).
-    return provision_test_governance_db(
+    return governance_template(
         tmp_path, clients=["internal_2", "external_1"]
     )
 
@@ -125,6 +124,7 @@ class TestApplyStep:
         }
         assert _wsroot(db_path, "internal_2") == "D:\\Lab"
 
+    @pytest.mark.tier_b
     def test_external_ip_allowlist_replaced_kind_agnostic(self, db_path, tmp_path):
         """Existing external client keeps its transitional ip_allowlist binding."""
         f = _write(tmp_path / "topo.json", _topology([_EXTERNAL_1]))
@@ -171,6 +171,7 @@ class TestApplyStep:
         assert _authz(db_path, "internal_0") == (0, 1, 1)
         assert _authz(db_path, "internal_2") == (1, 0, 0)
 
+    @pytest.mark.tier_b
     def test_present_client_path_sets_declared_visibility(self, db_path, tmp_path):
         # external_1 exists in the fixture (created visible=1). A topology
         # declaring visible_in_ui=false flips it via the replace path (BL-079 AP-2).
@@ -181,12 +182,14 @@ class TestApplyStep:
         assert "external_1" in report.visibility_set
         assert _visible(db_path, "external_1") == 0
 
+    @pytest.mark.tier_b
     def test_present_client_path_sets_declared_display_name(self, db_path, tmp_path):
         named = dict(_EXTERNAL_1, display_name="Claude")
         f = _write(tmp_path / "topo.json", _topology([named]))
         load_and_apply_topology(db_path=db_path, topology_path=f)
         assert _dname(db_path, "external_1") == "Claude"
 
+    @pytest.mark.tier_b
     def test_null_display_name_left_untouched(self, db_path, tmp_path):
         # external_1 exists (display_name NULL). A topology entry without
         # display_name must not write -- the column default / prior value stands.
@@ -194,22 +197,26 @@ class TestApplyStep:
         load_and_apply_topology(db_path=db_path, topology_path=f)
         assert _dname(db_path, "external_1") is None
 
+    @pytest.mark.tier_b
     def test_present_client_path_sets_declared_description(self, db_path, tmp_path):
         named = dict(_EXTERNAL_1, description="Claude via MCP")
         f = _write(tmp_path / "topo.json", _topology([named]))
         load_and_apply_topology(db_path=db_path, topology_path=f)
         assert _desc(db_path, "external_1") == "Claude via MCP"
 
+    @pytest.mark.tier_b
     def test_null_description_left_untouched(self, db_path, tmp_path):
         f = _write(tmp_path / "topo.json", _topology([_EXTERNAL_1]))
         load_and_apply_topology(db_path=db_path, topology_path=f)
         assert _desc(db_path, "external_1") is None
 
+    @pytest.mark.tier_b
     def test_internal_2_present_assertion(self, db_path, tmp_path):
         f = _write(tmp_path / "topo.json", _topology([_INTERNAL_2]))
         report = load_and_apply_topology(db_path=db_path, topology_path=f)
         assert report.internal_2_present is True
 
+    @pytest.mark.tier_b
     def test_template_only_signal_propagates(self, db_path, tmp_path):
         report = load_and_apply_topology(
             db_path=db_path, topology_path=tmp_path / "absent.json"
@@ -238,6 +245,7 @@ class TestIdempotency:
 
 
 class TestApplyTopologyCli:
+    @pytest.mark.tier_b
     def test_apply_command_exit_zero_and_output(self, db_path, tmp_path, capsys):
         f = _write(tmp_path / "topo.json", _topology([_INTERNAL_2]))
         rc = gov_cli.main([
@@ -250,6 +258,7 @@ class TestApplyTopologyCli:
         assert "replaced: internal_2" in out
         assert TEMPLATE_ONLY_MARKER not in out  # live file present
 
+    @pytest.mark.tier_b
     def test_check_shows_marker_on_missing_live(self, tmp_path, capsys):
         """--check is read-only and surfaces the template-only marker."""
         rc = gov_cli.main([
@@ -263,6 +272,7 @@ class TestApplyTopologyCli:
         assert TEMPLATE_ONLY_MARKER in out
         assert "internal_0" in out  # bootstrap template roster
 
+    @pytest.mark.tier_b
     def test_apply_marker_on_missing_live(self, db_path, tmp_path, capsys):
         rc = gov_cli.main([
             "--db-path", str(db_path),

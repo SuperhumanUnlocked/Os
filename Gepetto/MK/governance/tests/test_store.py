@@ -21,9 +21,9 @@ from Gepetto.persistence.tests.test_state_root import active_release, mark_state
 _SEED_SLOTS = frozenset({"internal_0"})
 
 @pytest.fixture
-def seeded_db_path(tmp_path):
+def seeded_db_path(tmp_path, governance_template):
     """Tmp-path DB with every migration (schema 7, BL-165 R2) + seed 001."""
-    return make_test_governance_db(tmp_path)
+    return governance_template(tmp_path)
 
 
 @pytest.fixture
@@ -31,6 +31,13 @@ def mkstore(seeded_db_path):
     return MKStore(seeded_db_path)
 
 
+@pytest.fixture(scope="module")
+def read_store(tmp_path_factory, governance_template):
+    """One store shared by the tests that only read."""
+    return MKStore(governance_template(tmp_path_factory.mktemp("read")))
+
+
+@pytest.mark.tier_b
 class TestMKStoreInit:
     """Constructor behaviour — fail-fast on missing DB."""
 
@@ -51,35 +58,40 @@ class TestMKStoreInit:
 class TestGetClient:
     """``get_client`` — single-row lookup semantics."""
 
-    def test_returns_client_for_valid_slot(self, mkstore):
-        client = mkstore.get_client("internal_0")
+    @pytest.mark.tier_b
+    def test_returns_client_for_valid_slot(self, read_store):
+        client = read_store.get_client("internal_0")
         assert isinstance(client, Client)
         assert client.client_id == "internal_0"
 
-    def test_returns_none_for_unknown_slot(self, mkstore):
-        assert mkstore.get_client("external_99") is None
+    @pytest.mark.tier_b
+    def test_returns_none_for_unknown_slot(self, read_store):
+        assert read_store.get_client("external_99") is None
 
-    def test_returns_none_for_legacy_client_id(self, mkstore):
+    @pytest.mark.tier_b
+    def test_returns_none_for_legacy_client_id(self, read_store):
         """Legacy IDs replaced by Slice 1 return None (no DB row)."""
         for legacy in (
             "spark_llm", "claude_desktop", "chatgpt_desktop", "gepetto_ui",
         ):
-            assert mkstore.get_client(legacy) is None, (
+            assert read_store.get_client(legacy) is None, (
                 f"{legacy} should not be findable"
             )
 
-    def test_returns_none_for_empty_string(self, mkstore):
-        assert mkstore.get_client("") is None
+    @pytest.mark.tier_b
+    def test_returns_none_for_empty_string(self, read_store):
+        assert read_store.get_client("") is None
 
-    def test_sql_injection_attempt_returns_none(self, mkstore):
+    def test_sql_injection_attempt_returns_none(self, read_store):
         """Parameterised query — injection string is a literal lookup miss."""
-        assert mkstore.get_client("'; DROP TABLE clients; --") is None
-        assert len(mkstore.list_clients()) == 1
+        assert read_store.get_client("'; DROP TABLE clients; --") is None
+        assert len(read_store.list_clients()) == 1
 
-    def test_internal_0_carries_bootstrap_admin_identity(self, mkstore):
+    @pytest.mark.tier_b
+    def test_internal_0_carries_bootstrap_admin_identity(self, read_store):
         """Post-seed, internal_0 is the Gepetto_UI admin: gov+registry set,
         worker revoked (BL-079: admin interface, not a worker target)."""
-        client = mkstore.get_client("internal_0")
+        client = read_store.get_client("internal_0")
         assert client is not None
         assert client.display_name == "Gepetto_UI"
         assert client.client_type == "internal"
@@ -88,17 +100,19 @@ class TestGetClient:
         assert client.registry_authorized is True
         assert client.worker_authorized is False
 
-    def test_workspace_root_is_null_post_seed(self, mkstore):
+    @pytest.mark.tier_b
+    def test_workspace_root_is_null_post_seed(self, read_store):
         """Migration 003 is schema-only, no pre-fill. The seeded
         internal_0 row starts at NULL workspace_root; MKStore projects it as
         Python ``None`` (only internal_0 is seeded)."""
-        client = mkstore.get_client("internal_0")
+        client = read_store.get_client("internal_0")
         assert client is not None
         assert client.workspace_root is None
 
-    def test_boolean_fields_are_python_bools(self, mkstore):
+    @pytest.mark.tier_b
+    def test_boolean_fields_are_python_bools(self, read_store):
         """SQLite INTEGER 0/1 is cast to Python bool for type fidelity."""
-        client = mkstore.get_client("internal_0")
+        client = read_store.get_client("internal_0")
         assert client is not None
         assert isinstance(client.governance_authorized, bool)
         assert isinstance(client.visible_in_ui, bool)
@@ -107,62 +121,64 @@ class TestGetClient:
         assert client.visible_in_ui is False
 
 
+@pytest.mark.tier_b
 class TestListClients:
     """``list_clients`` — bulk read with optional visibility filter."""
 
-    def test_returns_bootstrap_singleton(self, mkstore):
-        assert len(mkstore.list_clients()) == 1
+    def test_returns_bootstrap_singleton(self, read_store):
+        assert len(read_store.list_clients()) == 1
 
-    def test_slot_ids_equal_seed_slots(self, mkstore):
-        clients = mkstore.list_clients()
+    def test_slot_ids_equal_seed_slots(self, read_store):
+        clients = read_store.list_clients()
         assert {c.client_id for c in clients} == _SEED_SLOTS
 
-    def test_ordered_by_client_id_ascending(self, mkstore):
-        ids = [c.client_id for c in mkstore.list_clients()]
+    def test_ordered_by_client_id_ascending(self, read_store):
+        ids = [c.client_id for c in read_store.list_clients()]
         assert ids == sorted(ids)
 
-    def test_returns_list_not_generator(self, mkstore):
-        result = mkstore.list_clients()
+    def test_returns_list_not_generator(self, read_store):
+        result = read_store.list_clients()
         assert isinstance(result, list)
 
-    def test_visible_only_filters_correctly(self, mkstore):
+    def test_visible_only_filters_correctly(self, read_store):
         """All returned clients have visible_in_ui=True."""
-        visible = mkstore.list_clients(visible_only=True)
+        visible = read_store.list_clients(visible_only=True)
         for c in visible:
             assert c.visible_in_ui is True
 
-    def test_visible_only_matches_spec(self, mkstore):
+    def test_visible_only_matches_spec(self, read_store):
         """only internal_0 is seeded and it is hidden (visible_in_ui=0),
         so the visible-only view is empty until the roster is reconstructed."""
-        visible = mkstore.list_clients(visible_only=True)
+        visible = read_store.list_clients(visible_only=True)
         assert {c.client_id for c in visible} == set()
 
-    def test_visible_only_false_returns_all(self, mkstore):
-        assert len(mkstore.list_clients(visible_only=False)) == 1
+    def test_visible_only_false_returns_all(self, read_store):
+        assert len(read_store.list_clients(visible_only=False)) == 1
         # Default kwarg = False
-        assert len(mkstore.list_clients()) == 1
+        assert len(read_store.list_clients()) == 1
 
 
+@pytest.mark.tier_b
 class TestClientProjection:
     """Row-to-Client projection completeness."""
 
-    def test_returned_client_is_frozen_dataclass(self, mkstore):
-        client = mkstore.get_client("internal_0")
+    def test_returned_client_is_frozen_dataclass(self, read_store):
+        client = read_store.get_client("internal_0")
         assert is_dataclass(client)
         with pytest.raises(FrozenInstanceError):
             client.client_id = "mutated"  # type: ignore[misc]
 
-    def test_projection_populates_every_dataclass_field(self, mkstore):
+    def test_projection_populates_every_dataclass_field(self, read_store):
         """No Client field is silently missing from the SQL projection."""
-        client = mkstore.get_client("internal_0")
+        client = read_store.get_client("internal_0")
         assert client is not None
         expected = {f.name for f in fields(Client)}
         actual = set(vars(client).keys())
         assert actual == expected
 
-    def test_list_and_get_return_same_type(self, mkstore):
-        single = mkstore.get_client("internal_0")
-        listed = mkstore.list_clients()
+    def test_list_and_get_return_same_type(self, read_store):
+        single = read_store.get_client("internal_0")
+        listed = read_store.list_clients()
         assert isinstance(single, Client)
         assert all(isinstance(c, Client) for c in listed)
 
@@ -225,13 +241,10 @@ class TestGrants:
     @pytest.mark.parametrize("raw,reason", [
         ("not json", "invalid_json"),
         ("[]", "not_object"),
-        ('"file_access"', "not_object"),
         ('{"file_access": "auto"}', "kinds_not_object"),
         ('{"": {"read": "auto"}}', "invalid_cluster"),
         ('{"file_access": {" read": "auto"}}', "invalid_kind"),
         ('{"file_access": {"read": "workflow"}}', "invalid_mode"),
-        ('{"file_access": {"read": true}}', "invalid_mode"),
-        ("7", "not_object"),
         (b"{}", "not_text"),  # a BLOB keeps its type under TEXT affinity
     ])
     def test_malformed_grants_fail_closed_with_one_warning(

@@ -9099,7 +9099,8 @@
    ],
    "providers": [
     "Gepetto/EC/file_service/test_support.py",
-    "Gepetto/EC/file_service/tests/conftest.py"
+    "Gepetto/EC/file_service/tests/conftest.py",
+    "Gepetto/MK/governance/tests/conftest.py"
    ],
    "tests": [
     "Gepetto/E3/assessment/tests/test_ec_handoff.py",
@@ -9191,7 +9192,8 @@
    ],
    "providers": [
     "Gepetto/EC/file_service/test_support.py",
-    "Gepetto/EC/file_service/tests/conftest.py"
+    "Gepetto/EC/file_service/tests/conftest.py",
+    "Gepetto/MK/governance/tests/conftest.py"
    ],
    "tests": [
     "Gepetto/E3/assessment/tests/test_ec_handoff.py",
@@ -9411,7 +9413,8 @@
     "Gepetto/EC/file_service/adapters/http_adapter.py"
    ],
    "providers": [
-    "Gepetto/EC/file_service/tests/conftest.py"
+    "Gepetto/EC/file_service/tests/conftest.py",
+    "Gepetto/MK/governance/tests/conftest.py"
    ],
    "tests": [
     "Gepetto/E3/assessment/tests/test_ec_handoff.py",
@@ -9442,18 +9445,13 @@
     "Gepetto/M2/policy/tests/test_granular_actions.py",
     "Gepetto/M2/tests/test_bl063_ap5_caller_gate.py",
     "Gepetto/M2/tests/test_execution_router.py",
-    "Gepetto/MK/governance/tests/test_authz_manifest.py",
     "Gepetto/MK/governance/tests/test_baseline_export.py",
-    "Gepetto/MK/governance/tests/test_capture_delta_apply.py",
     "Gepetto/MK/governance/tests/test_cli.py",
     "Gepetto/MK/governance/tests/test_consistency_checks.py",
     "Gepetto/MK/governance/tests/test_d0_preservation.py",
     "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
-    "Gepetto/MK/governance/tests/test_replace_bindings.py",
     "Gepetto/MK/governance/tests/test_store.py",
     "Gepetto/MK/governance/tests/test_testing.py",
-    "Gepetto/MK/governance/tests/test_tooling.py",
-    "Gepetto/MK/governance/tests/test_topology_apply.py",
     "Gepetto/persistence/tests/test_boot_semantic_emission.py",
     "Gepetto/persistence/tests/test_preflight.py",
     "Gepetto/persistence/tests/test_semantic_export_gate.py"
@@ -9468,6 +9466,11 @@
     "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
     "Gepetto/MK/governance/tests/test_tooling.py"
    ]
+  },
+  "Gepetto/MK/governance/tests/conftest.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
   },
   "Gepetto/MK/governance/tests/test_authz_manifest.py": {
    "production": [],
@@ -9943,7 +9946,8 @@
     "Gepetto/EC/router/tests/_inventory_seam.py",
     "Gepetto/Epoptis/dependency_reporting/live_tests/conftest.py",
     "Gepetto/Epoptis/dependency_reporting/tests/host_observation_cache.py",
-    "Gepetto/M2/tests/conftest.py"
+    "Gepetto/M2/tests/conftest.py",
+    "Gepetto/MK/governance/tests/conftest.py"
    ],
    "tests": [
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
@@ -10524,7 +10528,8 @@
     "Gepetto/EC/file_service/tests/conftest.py",
     "Gepetto/EC/registry/test_support.py",
     "Gepetto/EC/registry/tests/_reconcile_probe.py",
-    "Gepetto/EC/registry/tests/conftest.py"
+    "Gepetto/EC/registry/tests/conftest.py",
+    "Gepetto/MK/governance/tests/conftest.py"
    ],
    "tests": [
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
@@ -10736,7 +10741,8 @@
     "Gepetto/persistence/cli.py"
    ],
    "providers": [
-    "Gepetto/EC/file_service/test_support.py"
+    "Gepetto/EC/file_service/test_support.py",
+    "Gepetto/MK/governance/tests/conftest.py"
    ],
    "tests": [
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
@@ -12146,6 +12152,7 @@
      "Gepetto/M2/tests/test_profiles_api.py",
      "Gepetto/M2/tests/test_service_config.py",
      "Gepetto/M2/tests/test_worker_discovery.py",
+     "Gepetto/MK/governance/tests/conftest.py",
      "Gepetto/MK/governance/tests/test_authz_manifest.py",
      "Gepetto/MK/governance/tests/test_capture_delta_apply.py",
      "Gepetto/MK/governance/tests/test_cli.py",
@@ -12156,9 +12163,11 @@
      "Gepetto/MK/governance/tests/test_persistence_integration.py",
      "Gepetto/MK/governance/tests/test_replace_bindings.py",
      "Gepetto/MK/governance/tests/test_store.py",
+     "Gepetto/MK/governance/tests/test_testing.py",
      "Gepetto/MK/governance/tests/test_tooling.py",
      "Gepetto/MK/governance/tests/test_topology_apply.py",
      "Gepetto/MK/governance/tests/test_topology_local.py",
+     "Gepetto/MK/governance/tests/test_topology_plan.py",
      "Gepetto/config/tests/test_connectivity.py",
      "Gepetto/config/tests/test_contract.py",
      "Gepetto/config/tests/test_loader.py",
