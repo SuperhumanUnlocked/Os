@@ -28,17 +28,6 @@ from Gepetto.EC.registry.test_support import apply_registry_migrations
 _SIDECARS = ("-wal", "-shm", "-journal")
 
 
-def pytest_configure(config):
-    # T1/T2 plans deselect `tier_b` (`-m "not tier_b"`); only the T3 full run
-    # and a manual run without `-m` execute these tests. Registered here rather
-    # than in a conftest.py, for the reason the module docstring gives.
-    config.addinivalue_line(
-        "markers",
-        "tier_b: shape/format-only evidence (no consequential fault); meant for "
-        "integration (T3) only",
-    )
-
-
 @pytest.fixture(scope="module")
 def _registry_template(tmp_path_factory):
     """One migrated Registry per test module; `store` copies its bytes.
