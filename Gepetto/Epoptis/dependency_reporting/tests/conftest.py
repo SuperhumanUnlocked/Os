@@ -9,6 +9,7 @@ breaks exactly one check, so a failure names its own cause.
 from __future__ import annotations
 
 import copy
+import inspect
 from pathlib import Path
 from typing import Any
 
@@ -17,16 +18,25 @@ import yaml
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    """Register the ``live`` marker locally.
-
-    Declared here rather than in the repo-root pytest.ini so the marker travels
-    with the package that uses it: anyone running this package's tests gets it,
-    and the offline suite stays selectable with ``-m "not live"`` without the
-    root configuration having to know about it.
-    """
+    # T1/T2 plans deselect `tier_b` (`-m "not tier_b"`); only the T3 full run
+    # and a manual run without `-m` execute these tests.
     config.addinivalue_line(
-        "markers", "live: touches the real host (network, installed tools); excluded from the offline suite"
+        "markers",
+        "tier_b: shape/format-only evidence (no consequential fault); meant for "
+        "integration (T3) only",
     )
+
+
+@pytest.fixture
+def run_rule(request):
+    """Run one row of a rule table: the row is a function whose parameters are fixture names."""
+
+    def _run(rule):
+        names = inspect.signature(rule).parameters
+        return rule(**{name: request.getfixturevalue(name) for name in names})
+
+    return _run
+
 
 GOOD_META: dict[str, Any] = {
     "manifest_version": 1,

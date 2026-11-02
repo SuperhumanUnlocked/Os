@@ -2,7 +2,8 @@
 
 **Component:** Gepetto.Epoptis.test_justification
 **Fact Sheet Version:** v0.3.0 (pilot, part 3: history)
-**Last Updated:** 2026-10-24
+**Describes Code Version:** `a0626061`
+**Last Updated:** 2026-11-02
 **Maintainer:** Mirko Kubin
 **Status:** Pilot
 
@@ -285,3 +286,5 @@ A plan containing a `full_pytest` batch selects the whole root world, minus any 
 ```
 
 The tests live in the Epoptis test tree that the gate catalog already runs. A new folder there would hold unowned tests.
+
+Tests marked `tier_b` run only at T3; T1/T2 plans deselect them.

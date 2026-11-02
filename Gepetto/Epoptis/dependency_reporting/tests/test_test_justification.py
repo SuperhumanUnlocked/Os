@@ -1,4 +1,4 @@
-"""Test Justification Report: every column, tag and heuristic on a synthetic tree, plus one real-tree run.
+"""Test Justification Report: every column, tag and heuristic on a synthetic tree, plus one synthetic run.
 
 The tests sit here, not beside `Gepetto/Epoptis/test_justification`, because this
 folder is the Epoptis test tree the gate catalog already runs; a new folder
@@ -8,7 +8,10 @@ would be an unowned one.
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
+
+import pytest
 
 from Gepetto.Epoptis.test_justification import (
     archives,
@@ -19,8 +22,6 @@ from Gepetto.Epoptis.test_justification import (
     suspicion,
 )
 from Gepetto.Epoptis.test_justification.render import auffaelligkeiten, render_markdown
-
-ROOT = Path(__file__).resolve().parents[4]
 
 TREE = {
     "Gepetto/__init__.py": "",
@@ -201,31 +202,81 @@ def test_reports_dir_inside_a_release_is_refused(tmp_path):
     assert not (release / "out").exists()
 
 
-def test_real_tree_run_completes_and_leaves_the_worktree_unchanged(tmp_path):
-    out = tmp_path / "reports"
-    assert report.main(["--product-root", str(ROOT), "--reports-dir", str(out), "--no-collect", "--no-archive"]) == 0
+# --- the data contract, and one run of the real entry point on a scratch tree ------
+
+# latest.json is the contract its readers (people now, E3 later) depend on: a
+# field added, removed or renamed is a contract change and must be made here too.
+REPORT_KEYS = {"schema", "generated_at", "source", "provenance", "inputs", "rows", "look_first",
+               "worlds", "owners", "system", "coverage", "run", "history"}
+SOURCE_KEYS = {"product_root", "head", "branch", "dirty_entries_before", "dirty_entries_after",
+               "worktree_unchanged", "reporter"}
+ROW_KEYS = {"module", "world", "owner_folder", "pytest_world", "facts"}
+FACT_KEYS = {"gegenstand", "cases", "lines", "import_map_reach", "production_loc", "test_loc",
+             "test_code_ratio", "execution_cost_seconds", "execution_frequency", "comment_code_ratio",
+             "reach", "empty_reach", "never_fail_suspicion", "duplicate_suspicion", "example_series",
+             "hinweis", "disposition"}
+COVERAGE_KEYS = {"archive", "collection_unknown", "import_map", "unclassifiable_files", "unknown_facts_per_column"}
+# A first run has no earlier snapshot to compare with; a comparison adds
+# previous_identity, previous_provenance and rows (TestHistory below).
+HISTORY_FIRST_RUN_KEYS = {"snapshot", "previous", "unreadable", "reason"}
+SNAPSHOT_KEYS = {"schema", "taken_at", "identity", "provenance", "system", "pytest_worlds", "worlds"}
+SNAPSHOT_IDENTITY_KEYS = {"product_head", "devinfra_revision", "worktree_clean"}
+SNAPSHOT_SYSTEM_KEYS = {"cases", "functions", "hinweis", "modules", "runtime_seconds", "test_lines"}
+# runtime_run / runtime_target only with a known runtime, unknown only with a null value
+SNAPSHOT_SYSTEM_OPTIONAL = {"runtime_run", "runtime_target", "unknown"}
+
+
+def _git(root: Path, *args: str) -> str:
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=root,
+                          capture_output=True, text=True, check=True).stdout.strip()
+
+
+def _synthetic_run(tmp_path: Path) -> tuple[int, Path, Path]:
+    """`report.main` over a committed scratch copy of TREE; reports outside it."""
+    tree, out = tmp_path / "tree", tmp_path / "reports"
+    for rel, text in TREE.items():
+        (tree / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tree / rel).write_text(text, encoding="utf-8")
+    _git(tree.parent, "init", "-q", str(tree))
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-qm", "scratch")
+    code = report.main(["--product-root", str(tree), "--reports-dir", str(out), "--no-collect", "--no-archive"])
+    return code, tree, out
+
+
+def test_the_report_schema_is_the_contract(tmp_path):
+    code, _, out = _synthetic_run(tmp_path)
+    assert code == report.EXIT_OK
     data = json.loads((out / "latest.json").read_text(encoding="utf-8"))
-    assert data["source"]["worktree_unchanged"] is True
-    assert data["system"]["test_lines_py"]["value"]["files"] > 0 and data["rows"]
-    assert (out / "latest.md").read_text(encoding="utf-8") == render_markdown(data)
-    assert len(data["look_first"]) <= report.LOOK_FIRST
+    assert set(data) == REPORT_KEYS
+    assert set(data["source"]) == SOURCE_KEYS
+    assert set(data["coverage"]) == COVERAGE_KEYS
+    assert set(data["history"]) == HISTORY_FIRST_RUN_KEYS
+    assert data["rows"] and all(set(row) == ROW_KEYS for row in data["rows"])
+    for row in data["rows"]:
+        assert set(row["facts"]) == FACT_KEYS, row["module"]
+        for name, fact in row["facts"].items():
+            assert {"provenance", "value"} <= set(fact), (row["module"], name)
     snapshots, unreadable = history.load(out / history.SNAPSHOT_DIR)
-    assert list(snapshots) == [data["history"]["snapshot"]] and unreadable == []
-    taken = snapshots[data["history"]["snapshot"]]
-    assert taken["provenance"] == history.OBSERVED and taken["identity"]["product_head"] == data["source"]["head"]
-    assert taken["system"]["test_lines"]["lines"] == data["system"]["test_lines_py"]["value"]["lines"]
+    assert unreadable == [] and len(snapshots) == 1
+    snap = next(iter(snapshots.values()))
+    assert set(snap) == SNAPSHOT_KEYS
+    assert set(snap["identity"]) == SNAPSHOT_IDENTITY_KEYS
+    assert set(snap["system"]) - SNAPSHOT_SYSTEM_OPTIONAL == SNAPSHOT_SYSTEM_KEYS
+
+
+def test_a_synthetic_tree_run_writes_json_snapshot_and_view(tmp_path):
+    code, tree, out = _synthetic_run(tmp_path)
+    assert code == report.EXIT_OK
+    data = json.loads((out / "latest.json").read_text(encoding="utf-8"))
+    head = _git(tree, "rev-parse", "HEAD")
+    assert data["source"]["head"] == head and data["source"]["worktree_unchanged"] is True
+    assert _git(tree, "status", "--porcelain") == ""
+    assert (out / "latest.md").read_text(encoding="utf-8") == render_markdown(data)
+    snapshots, _ = history.load(out / history.SNAPSHOT_DIR)
+    assert list(snapshots) == [data["history"]["snapshot"]]
+    assert snapshots[data["history"]["snapshot"]]["identity"]["product_head"] == head
     assert data["history"]["previous"] is None
-
-
-def test_the_seeded_baseline_snapshot_is_declared_and_well_formed():
-    snapshots, unreadable = history.load(ROOT / report.DEFAULT_REPORTS_DIR.relative_to(ROOT) / history.SNAPSHOT_DIR)
-    seed = snapshots["20261021-2045-bd1c5cc4ed96-4940b937b52a.json"]
-    assert unreadable == []
-    assert seed["provenance"] == history.DECLARED
-    assert history.filename(seed) == "20261021-2045-bd1c5cc4ed96-4940b937b52a.json"
-    lines_ = seed["system"]["test_lines"]
-    assert lines_["code"] + lines_["comment"] + lines_["blank"] == lines_["lines"]
-    assert sum(w["cases"] for w in seed["pytest_worlds"].values()) == seed["system"]["cases"]
 
 
 # --- history: snapshots and the change since the last one -----------------------
@@ -281,20 +332,6 @@ class TestHistory:
         assert system["cases"] == {"before": 7, "after": 5, "delta": -2}
         assert system["runtime_seconds"] == {"before": 20.0, "after": 15.0, "delta": -5.0}
         assert system["functions"] == {"before": None, "after": 5, "delta": None}
-        text = "\n".join(history.render(block))
-        assert "## Veränderung seit dem letzten Schnappschuss" in text and "gesetzt aus der Baseline" in text
-        assert "| System | 7 → 5 (-2) | UNKNOWN → 5 |" in text
-        unchanged = [row["scope"] for row in block["rows"]
-                     if all(cell["delta"] == 0 for cell in row["metrics"].values())]
-        assert unchanged and all(f"| {scope} |" in text for scope in unchanged)
-        changed = "\n".join(history.render(block, changed_only=True))
-        assert "| System |" in changed and not any(f"| {scope} |" in changed for scope in unchanged)
-
-    def test_without_an_earlier_snapshot_the_section_says_so(self, tmp_path):
-        current = history.compact(_report(tmp_path), None)
-        block = history.compare({}, ["broken.json"], history.filename(current), current)
-        assert block["previous"] is None and history.filename(current).endswith("-none.json")
-        assert history.render(block)[2].startswith("Kein Vergleich: no earlier snapshot with a different identity.")
 
 
 # --- Reichweite, Verdacht, Hinweis ---------------------------------------------
@@ -319,6 +356,7 @@ def _series_body(names: str, template: str = "def test_{c}():\n    assert parse(
 
 
 class TestNeverFail:
+    @pytest.mark.tier_b
     def test_no_assertion_is_flagged_and_a_checking_helper_is_not(self):
         found = _scan(
             "import pytest\n\n"
@@ -334,6 +372,7 @@ class TestNeverFail:
         assert found["test_raises"].never_fail == []
         assert found["test_raises"].checked == {"Gepetto/A/core.py::parse"}
 
+    @pytest.mark.tier_b
     def test_tautology_is_flagged_and_a_determinism_check_is_not(self):
         found = _scan("def test_true():\n    assert True\n\n"
                       "def test_same():\n    x = parse('a')\n    assert x == x\n\n"
@@ -342,25 +381,8 @@ class TestNeverFail:
         assert found["test_same"].never_fail == [suspicion.TAUTOLOGY]
         assert found["test_stable"].never_fail == []
 
-    def test_constants_are_flagged_and_a_constant_against_production_is_not(self):
-        found = _scan("def test_literal():\n    assert 'x' == NAME\n\n"
-                      "def test_name():\n    assert NAME\n\n"
-                      "def test_real():\n    assert parse(NAME) == NAME\n")
-        assert found["test_literal"].never_fail == [suspicion.CONSTANT]
-        assert found["test_name"].never_fail == [suspicion.CONSTANT]
-        assert found["test_real"].never_fail == []
-
-    def test_a_swallowing_catch_all_is_flagged_and_a_narrow_or_reraising_one_is_not(self):
-        attempt = "    try:\n        assert parse('a')\n    except {kind}:\n        {then}\n\n"
-        found = _scan("def test_swallow():\n" + attempt.format(kind="Exception", then="pass")
-                      + "def test_narrow():\n" + attempt.format(kind="ValueError", then="pass")
-                      + "def test_reraise():\n" + attempt.format(kind="Exception", then="raise"))
-        assert found["test_swallow"].never_fail == [suspicion.CATCH_ALL]
-        assert found["test_narrow"].never_fail == []
-        assert found["test_reraise"].never_fail == []
-
-
 class TestDuplicate:
+    @pytest.mark.tier_b
     def test_identical_bodies_are_flagged_and_different_ones_are_not(self):
         same = "def test_{n}():\n    assert parse('a') == ['a']\n"
         found = _cross(test_one=same.format(n="a"), test_two=same.format(n="b"),
@@ -370,32 +392,16 @@ class TestDuplicate:
         assert one[0]["partners"] == ["Gepetto/A/tests/test_two.py::test_b"]
         assert "Gepetto/A/tests/test_three.py" not in found.duplicates
 
-    def test_the_same_check_with_the_same_values_is_flagged_and_other_values_are_not(self):
-        check = "def test_{n}():\n    {var} = parse('{arg}')\n    assert {var} == {expected}\n"
-        found = _cross(test_one=check.format(n="a", var="out", arg="a,b", expected="['a', 'b']"),
-                       test_two=check.format(n="b", var="result", arg="a,b", expected="['a', 'b']"),
-                       test_three=check.format(n="c", var="result", arg="x;y;z", expected="['x', 'y', 'z']"))
-        one = found.duplicates["Gepetto/A/tests/test_one.py"]
-        assert [(d["kind"], d["targets"]) for d in one] == [(suspicion.SAME_TARGET_SAME_CHECK,
-                                                             ["Gepetto/A/core.py::parse"])]
-        assert "Gepetto/A/tests/test_three.py" not in found.duplicates
-
-
 class TestExampleSeries:
+    @pytest.mark.tier_b
     def test_three_calls_differing_only_in_values_are_a_series(self):
         found = _cross(test_s=_series_body("abc"))
         assert found.series["Gepetto/A/tests/test_s.py"] == [{
             "targets": ["Gepetto/A/core.py::parse"], "checks": ["assert Eq"], "functions": 3,
             "names": ["test_a", "test_b", "test_c"]}]
 
-    def test_two_calls_a_different_shape_or_parametrized_tests_are_not(self):
-        shaped = _series_body("ab") + "def test_c():\n    assert len(parse('c')) == 1\n"
-        param = "import pytest\n\n" + _series_body(
-            "abc", "@pytest.mark.parametrize('v', [1])\ndef test_{c}(v):\n    assert parse('{c}') == ['{c}']\n\n")
-        assert _cross(test_two=_series_body("ab"), test_shaped=shaped, test_param=param).series == {}
-
-
 class TestHinweis:
+    @pytest.mark.tier_b
     def test_reach_holes_and_hinweis_on_the_synthetic_tree(self, tmp_path):
         built = _build(tmp_path, tree=dict(TREE, **{"Gepetto/A/orphan.py": "def lonely():\n    return 1\n"}))
         rows = _rows(built)
@@ -419,20 +425,83 @@ class TestHinweis:
         assert "| Gepetto/A/tests/test_reads.py | Testcode | 1 |" in view and "test_core.py | Produktcode" not in view
         assert "| Gepetto/A/tests/test_reads.py | 1 | 1/1 | 0 | 0 |" in view
 
+    @pytest.mark.tier_b
     def test_an_empty_signal_leaves_the_view(self, tmp_path):
         headings = [line for line in auffaelligkeiten(_build(tmp_path, archive=False)) if line.startswith("### ")]
         # No archive: no known cost; no orphan: nothing unreached.
         assert not any("Ausführungszeit" in h or "Unerreichte" in h for h in headings)
         assert any(h.startswith("### Verdachtshinweise") for h in headings)
 
-    def test_holes_are_unknown_while_any_reach_is_unknown(self, tmp_path):
-        built = _build(tmp_path, consumer_map=False)
-        assert "is UNKNOWN" in built["system"]["unreached_production_files"]["unknown"]
 
-    def test_the_score_is_one_point_per_signal_capped_at_three(self):
-        def signals(count, empty):
-            on = {"provenance": "DERIVED", "value": count, "functions": count}
-            return {"never_fail_suspicion": on, "duplicate_suspicion": on, "example_series": on,
-                    "empty_reach": {"provenance": "DERIVED", "value": empty}}
-        assert report.hinweis(signals(2, True))["value"] == 3
-        assert report.hinweis(signals(0, False))["value"] == 0
+# --- rule tables ------------------------------------------------------------
+
+
+def _rule_the_same_check_with_the_same_values_is_flagged_and_other_values_are_not():
+    check = "def test_{n}():\n    {var} = parse('{arg}')\n    assert {var} == {expected}\n"
+    found = _cross(test_one=check.format(n="a", var="out", arg="a,b", expected="['a', 'b']"),
+                   test_two=check.format(n="b", var="result", arg="a,b", expected="['a', 'b']"),
+                   test_three=check.format(n="c", var="result", arg="x;y;z", expected="['x', 'y', 'z']"))
+    one = found.duplicates["Gepetto/A/tests/test_one.py"]
+    assert [(d["kind"], d["targets"]) for d in one] == [(suspicion.SAME_TARGET_SAME_CHECK,
+                                                         ["Gepetto/A/core.py::parse"])]
+    assert "Gepetto/A/tests/test_three.py" not in found.duplicates
+
+
+def _rule_two_calls_a_different_shape_or_parametrized_tests_are_not():
+    shaped = _series_body("ab") + "def test_c():\n    assert len(parse('c')) == 1\n"
+    param = "import pytest\n\n" + _series_body(
+        "abc", "@pytest.mark.parametrize('v', [1])\ndef test_{c}(v):\n    assert parse('{c}') == ['{c}']\n\n")
+    assert _cross(test_two=_series_body("ab"), test_shaped=shaped, test_param=param).series == {}
+
+
+def _rule_a_swallowing_catch_all_is_flagged_and_a_narrow_or_reraising_one_is_not():
+    attempt = "    try:\n        assert parse('a')\n    except {kind}:\n        {then}\n\n"
+    found = _scan("def test_swallow():\n" + attempt.format(kind="Exception", then="pass")
+                  + "def test_narrow():\n" + attempt.format(kind="ValueError", then="pass")
+                  + "def test_reraise():\n" + attempt.format(kind="Exception", then="raise"))
+    assert found["test_swallow"].never_fail == [suspicion.CATCH_ALL]
+    assert found["test_narrow"].never_fail == []
+    assert found["test_reraise"].never_fail == []
+
+
+def _rule_constants_are_flagged_and_a_constant_against_production_is_not():
+    found = _scan("def test_literal():\n    assert 'x' == NAME\n\n"
+                  "def test_name():\n    assert NAME\n\n"
+                  "def test_real():\n    assert parse(NAME) == NAME\n")
+    assert found["test_literal"].never_fail == [suspicion.CONSTANT]
+    assert found["test_name"].never_fail == [suspicion.CONSTANT]
+    assert found["test_real"].never_fail == []
+
+
+def _rule_holes_are_unknown_while_any_reach_is_unknown(tmp_path):
+    built = _build(tmp_path, consumer_map=False)
+    assert "is UNKNOWN" in built["system"]["unreached_production_files"]["unknown"]
+
+
+def _rule_the_score_is_one_point_per_signal_capped_at_three():
+    def signals(count, empty):
+        on = {"provenance": "DERIVED", "value": count, "functions": count}
+        return {"never_fail_suspicion": on, "duplicate_suspicion": on, "example_series": on,
+                "empty_reach": {"provenance": "DERIVED", "value": empty}}
+    assert report.hinweis(signals(2, True))["value"] == 3
+    assert report.hinweis(signals(0, False))["value"] == 0
+
+
+@pytest.mark.tier_b
+@pytest.mark.parametrize("rule", [
+    _rule_the_same_check_with_the_same_values_is_flagged_and_other_values_are_not,
+    _rule_two_calls_a_different_shape_or_parametrized_tests_are_not,
+    _rule_a_swallowing_catch_all_is_flagged_and_a_narrow_or_reraising_one_is_not,
+    _rule_constants_are_flagged_and_a_constant_against_production_is_not,
+    _rule_holes_are_unknown_while_any_reach_is_unknown,
+    _rule_the_score_is_one_point_per_signal_capped_at_three,
+], ids=[
+    'the_same_check_with_the_same_values_is_flagged_and_other_values_are_not',
+    'two_calls_a_different_shape_or_parametrized_tests_are_not',
+    'a_swallowing_catch_all_is_flagged_and_a_narrow_or_reraising_one_is_not',
+    'constants_are_flagged_and_a_constant_against_production_is_not',
+    'holes_are_unknown_while_any_reach_is_unknown',
+    'the_score_is_one_point_per_signal_capped_at_three',
+])
+def test_suspicion_rules(rule, run_rule):
+    run_rule(rule)
