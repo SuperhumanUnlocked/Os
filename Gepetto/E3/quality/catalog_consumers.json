@@ -151,7 +151,6 @@
     "Gepetto/E3/assessment/tests/test_opbind.py",
     "Gepetto/E3/assessment/tests/test_oracle_runtime.py",
     "Gepetto/E3/assessment/tests/test_pretest.py",
-    "Gepetto/E3/assessment/tests/test_proof_register.py",
     "Gepetto/E3/assessment/tests/test_qualify.py",
     "Gepetto/E3/assessment/tests/test_reasoning.py",
     "Gepetto/E3/assessment/tests/test_records.py",
@@ -309,7 +308,6 @@
     "Gepetto/E3/assessment/tests/test_opbind.py",
     "Gepetto/E3/assessment/tests/test_oracle_runtime.py",
     "Gepetto/E3/assessment/tests/test_pretest.py",
-    "Gepetto/E3/assessment/tests/test_proof_register.py",
     "Gepetto/E3/assessment/tests/test_qualify.py",
     "Gepetto/E3/assessment/tests/test_reasoning.py",
     "Gepetto/E3/assessment/tests/test_records.py",
@@ -2512,14 +2510,6 @@
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
    ]
   },
-  "Gepetto/E3/assessment/proof_register.py": {
-   "production": [],
-   "providers": [],
-   "tests": [
-    "Gepetto/E3/assessment/tests/test_proof_register.py",
-    "Gepetto/E3/assessment/tests/test_world_isolation.py"
-   ]
-  },
   "Gepetto/E3/assessment/provenance_snapshot.py": {
    "production": [
     "Gepetto/E3/assessment/assessment_db.py",
@@ -2834,11 +2824,6 @@
    "tests": []
   },
   "Gepetto/E3/assessment/tests/test_pretest.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/E3/assessment/tests/test_proof_register.py": {
    "production": [],
    "providers": [],
    "tests": []
@@ -3186,7 +3171,6 @@
     "Gepetto/E3/assessment/tests/test_governance.py",
     "Gepetto/E3/assessment/tests/test_method_v2_private.py",
     "Gepetto/E3/assessment/tests/test_method_v2_runner.py",
-    "Gepetto/E3/assessment/tests/test_proof_register.py",
     "Gepetto/E3/assessment/tests/test_registry_write_boundary.py",
     "Gepetto/E3/comms_harness/tests/test_comms_harness.py",
     "Gepetto/EC/bootstrap/tests/test_campaign.py",
@@ -3847,7 +3831,6 @@
     "Gepetto/EC/contracts/tests/fixtures/run_tests_executor.py"
    ],
    "tests": [
-    "Gepetto/E3/assessment/tests/test_proof_register.py",
     "Gepetto/E3/comms_harness/tests/test_comms_harness.py",
     "Gepetto/EC/contracts/tests/test_adapter_parity.py",
     "Gepetto/EC/contracts/tests/test_capability_manifest.py",
@@ -4073,18 +4056,6 @@
     "Gepetto/EC/file_service/tests/test_workspace_root_per_client.py"
    ]
   },
-  "Gepetto/EC/contracts/proof_records.py": {
-   "production": [],
-   "providers": [],
-   "tests": [
-    "Gepetto/E3/assessment/tests/test_proof_register.py"
-   ]
-  },
-  "Gepetto/EC/contracts/proof_register_root.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
   "Gepetto/EC/contracts/tests/__init__.py": {
    "production": [],
    "providers": [],
@@ -4247,11 +4218,6 @@
     "Gepetto/M2/flow/tests/test_operation_router_read.py",
     "Gepetto/M2/flow/tests/test_wire_renderers.py"
    ]
-  },
-  "Gepetto/EC/contracts/transport_register.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
   },
   "Gepetto/EC/device_agents/__init__.py": {
    "production": [
@@ -10002,7 +9968,6 @@
     "Gepetto/E3/assessment/tests/test_opbind.py",
     "Gepetto/E3/assessment/tests/test_oracle_runtime.py",
     "Gepetto/E3/assessment/tests/test_pretest.py",
-    "Gepetto/E3/assessment/tests/test_proof_register.py",
     "Gepetto/E3/assessment/tests/test_qualify.py",
     "Gepetto/E3/assessment/tests/test_reasoning.py",
     "Gepetto/E3/assessment/tests/test_records.py",
@@ -11496,7 +11461,6 @@
     "Gepetto/E3/assessment/opbind.py",
     "Gepetto/E3/assessment/operational.py",
     "Gepetto/E3/assessment/oracle_runtime.py",
-    "Gepetto/E3/assessment/proof_register.py",
     "Gepetto/E3/assessment/provenance_snapshot.py",
     "Gepetto/E3/assessment/records.py",
     "Gepetto/E3/assessment/retention.py",
@@ -11530,7 +11494,6 @@
     "Gepetto/E3/assessment/tests/test_opbind.py",
     "Gepetto/E3/assessment/tests/test_oracle_runtime.py",
     "Gepetto/E3/assessment/tests/test_pretest.py",
-    "Gepetto/E3/assessment/tests/test_proof_register.py",
     "Gepetto/E3/assessment/tests/test_qualify.py",
     "Gepetto/E3/assessment/tests/test_reasoning.py",
     "Gepetto/E3/assessment/tests/test_records.py",
@@ -11554,7 +11517,6 @@
     "Gepetto/EC/contracts/facet_model.py",
     "Gepetto/EC/contracts/governance_diagnostics.py",
     "Gepetto/EC/contracts/governance_vocab.py",
-    "Gepetto/EC/contracts/proof_records.py",
     "Gepetto/EC/contracts/tool_catalog.py",
     "Gepetto/EC/contracts/tool_failure_contract.py",
     "Gepetto/EC/device_agents/__init__.py",

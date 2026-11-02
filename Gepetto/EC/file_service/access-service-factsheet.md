@@ -68,7 +68,7 @@
 
 **Error status (`http_common.refusal_http_status`, one table `REFUSAL_HTTP_STATUS` for file and generic capability routes):** `stale_base` / `mixed_newlines` 409, `invalid_range` / `edit_invalid` / `edit_validation_failed` 422, `s1_unavailable` / `hub_unavailable` / `hash_unavailable` 503, `unsupported_action` 400, anything else 500 (an unmapped failure is internal, never a silent 200). A request-model violation (e.g. `access_edit` with an empty `edits` list) is FastAPI 422 `{detail}`.
 
-**Channel differences** are declared, row by row, in `Gepetto/EC/contracts/transport_register.py` (R1–R34, each `CLOSED` / `INHERENT` / `DEBT` with its pinning test).
+**Channel differences** (HTTP vs MCP vs Worker, rows R1–R34) are pinned as today's behaviour by `Gepetto/EC/contracts/tests/test_transport_pins.py` against the real adapters, one test per row.
 
 **Header:** `X-Access-Client-Id: <client_id>` OR `X-Client-Id: <client_id>` (fallback)
 

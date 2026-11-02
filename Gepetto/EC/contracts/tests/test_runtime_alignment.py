@@ -99,24 +99,11 @@ FILE_OPS_FOR_SITE = {
 }
 
 
-def _catalog_schema(tool: str, param: str) -> dict:
-    spec = tool_catalog._CATALOG[tool]
-    return {**spec["parameters"], **spec.get("mcp_extra_params", {})}[param]
-
-
-CATALOG_DEFAULTS = [
-    (tool, param)
-    for tool, spec in tool_catalog._CATALOG.items()
-    for param, schema in {**spec["parameters"], **spec.get("mcp_extra_params", {})}.items()
-    if "default" in schema
-]
-
-# One row per real site that carries a declared default. `catalog` is the
-# declared schema value the projections emit; MCP handler defaults are dead on
-# the MCP path (the synthetic signature shadows them) but live for direct calls.
+# One row per real runtime site that carries a declared default. MCP handler
+# defaults are dead on the MCP path (the synthetic signature shadows them) but
+# live for direct calls.
 DEFAULT_LAYER_SITES = (
-    [("catalog", tool, param) for tool, param in CATALOG_DEFAULTS]
-    + [("mcp_handler", tool, param) for tool, param in DEFAULT_SITES]
+    [("mcp_handler", tool, param) for tool, param in DEFAULT_SITES]
     + [("http_model", tool, param) for tool, param in DEFAULT_SITES]
     + [("m2_params", tool, param) for tool, param in DEFAULT_SITES
        if param in M2_PARAMS_FOR_TOOL[tool][1]]
@@ -125,8 +112,6 @@ DEFAULT_LAYER_SITES = (
 
 
 def _layer_default(layer: str, tool: str, param: str):
-    if layer == "catalog":
-        return _catalog_schema(tool, param)["default"]
     if layer == "mcp_handler":
         handler = getattr(mcp_adapter.MCPAdapter, MCP_HANDLER_FOR_TOOL[tool])
         return _handler_defaults(handler)[param]
