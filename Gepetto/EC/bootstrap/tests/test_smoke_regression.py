@@ -50,6 +50,7 @@ WRAPPERS = [
 # --------------------------------------------------------------------------- #
 
 class TestWrapperExportsBundleRoot:
+    @pytest.mark.tier_b
     def test_the_two_roots_really_are_different_directories(self):
         """The premise the defect rested on. If this ever collapses, so does
         the distinction the wrappers now encode."""
@@ -82,11 +83,13 @@ class TestWrapperExportsBundleRoot:
         exported = wrapper.parent.parent.parent / "Gepetto"
         assert (exported / MARKER).is_file()
 
+    @pytest.mark.tier_b
     @pytest.mark.parametrize("wrapper", WRAPPERS)
     def test_the_internal_repo_variable_does_not_leak_to_the_child(self, wrapper: Path):
         text = wrapper.read_text(encoding="utf-8")
         assert 'set "GEPETTO_REPO="' in text
 
+    @pytest.mark.tier_b
     @pytest.mark.parametrize("wrapper", WRAPPERS)
     def test_wrapper_is_pure_crlf(self, wrapper: Path):
         """A batch file with mixed endings is a latent parsing hazard.
@@ -103,12 +106,14 @@ class TestWrapperExportsBundleRoot:
 # --------------------------------------------------------------------------- #
 
 class TestLogsDirIsNeverRelative:
+    @pytest.mark.tier_b
     def test_config_supplied_path_is_absolute(self):
         from Gepetto.EC.bootstrap.tests.support import make_config
 
         result = cli._logs_dir(make_config(), "")
         assert result.is_absolute()
 
+    @pytest.mark.tier_b
     def test_the_failed_config_fallback_is_absolute(self, tmp_path, monkeypatch):
         """The exact smoke state: config `None`, bundle_root ``.
 
@@ -122,6 +127,7 @@ class TestLogsDirIsNeverRelative:
         assert result == tmp_path.resolve() / "Gepetto" / "log"
         assert BUNDLE_ROOT not in result.parents
 
+    @pytest.mark.tier_b
     def test_the_fallback_does_not_move_with_the_cwd(self, tmp_path, monkeypatch):
         """Measured from two different working directories, including the one
         the operator was actually in."""
@@ -132,12 +138,14 @@ class TestLogsDirIsNeverRelative:
         from_system32 = cli._logs_dir(None, "")
         assert from_tmp == from_system32 == cli.crash_log_dir()
 
+    @pytest.mark.tier_b
     def test_a_relative_bundle_root_is_still_resolved(self):
         assert cli._logs_dir(None, "Gepetto").is_absolute()
 
     def test_a_relative_bundle_root_never_puts_the_fallback_in_the_checkout(self):
         assert BUNDLE_ROOT not in cli._logs_dir(None, "Gepetto").parents
 
+    @pytest.mark.tier_b
     def test_without_localappdata_the_temp_dir_stands_in(self, monkeypatch):
         import tempfile
 
@@ -145,6 +153,7 @@ class TestLogsDirIsNeverRelative:
         assert cli.crash_log_dir() == (
             Path(tempfile.gettempdir()) / "Gepetto" / "log").resolve()
 
+    @pytest.mark.tier_b
     def test_a_config_failure_names_the_fallback_path(self, tmp_path, monkeypatch):
         """GM-3: the operator reads where the record went (it is not var/log).
         The stop itself is unchanged -- preflight still fails on the error."""
@@ -169,6 +178,7 @@ class TestLogsDirIsNeverRelative:
 # --------------------------------------------------------------------------- #
 
 class TestUncreatableLockIsHonest:
+    @pytest.mark.tier_b
     def test_a_lock_whose_directory_cannot_be_created_says_so(self, tmp_path):
         """The real condition, made deterministic.
 
@@ -189,6 +199,7 @@ class TestUncreatableLockIsHonest:
         assert str(lock.path) in outcome.detail
         assert not lock.path.exists()
 
+    @pytest.mark.tier_b
     @pytest.mark.skipif(os.name != "nt", reason="the smoke condition is a Windows ACL")
     def test_the_operators_actual_path_is_reported_honestly(self, monkeypatch):
         """The literal smoke condition: a lock under `System32\\var\\log`.
@@ -247,6 +258,7 @@ class TestUncreatableLockIsHonest:
         assert "live" in outcome.detail
         assert "could not be created" not in outcome.detail
 
+    @pytest.mark.tier_b
     def test_a_stale_lock_is_still_cleared_and_claimed(self, tmp_path):
         path = tmp_path / "bootstrap-campaign.lock"
         stale = CampaignLock(path, pid=4321, is_live=lambda pid: True)
@@ -263,6 +275,7 @@ class TestUncreatableLockIsHonest:
 # link 6 -- C4: the report must name the lock file
 # --------------------------------------------------------------------------- #
 
+@pytest.mark.tier_b
 class TestLockFailureNamesThePath:
     def lock_report(self, detail: str, path: str) -> CampaignReport:
         return CampaignReport(
@@ -273,24 +286,11 @@ class TestLockFailureNamesThePath:
             lock_path=path,
         )
 
-    def test_the_rendered_report_shows_the_lock_file(self):
-        """The PM finding from the smoke: the operator could not act on the
-        report without reading source."""
-        text = render(self.lock_report("campaign lock is held", r"D:\x\var\log\l.lock"))
-        assert r"D:\x\var\log\l.lock" in text
-        assert "lock file:" in text
-
-    def test_the_path_survives_into_the_machine_readable_form(self):
-        assert self.lock_report("held", r"D:\x\l.lock").to_dict()["lock_path"] == r"D:\x\l.lock"
-
-    def test_a_report_without_a_lock_path_renders_without_the_line(self):
-        text = render(self.lock_report("campaign lock is held", ""))
-        assert "lock file:" not in text
-
-    def test_the_runtime_lock_path_is_what_gets_reported(self, tmp_path):
-        """End to end through the seam apply() uses: the path the campaign
-        would really have claimed is the path an operator would really be told.
-        """
+    def test_the_lock_path_reaches_the_report(self, tmp_path):
+        """The PM finding from the smoke: the operator could not act on the report
+        without reading source. End to end through the seam apply() uses: the
+        path the campaign would really have claimed is the path an operator is
+        told, in the rendered and the machine-readable form; no path, no line."""
         runtime = Runtime(
             logs_dir=tmp_path,
             spawner=None,
@@ -300,4 +300,8 @@ class TestLockFailureNamesThePath:
         )
         outcome = runtime.lock.acquire("run:probe")
         assert outcome.path == str(runtime.lock.path)
-        assert str(tmp_path) in render(self.lock_report(outcome.detail, outcome.path))
+        claimed = self.lock_report(outcome.detail, outcome.path)
+        text = render(claimed)
+        assert "lock file:" in text and str(runtime.lock.path) in text
+        assert claimed.to_dict()["lock_path"] == outcome.path
+        assert "lock file:" not in render(self.lock_report("campaign lock is held", ""))

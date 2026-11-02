@@ -172,6 +172,7 @@ def python_uvicorn(app: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.tier_b
 class TestFactResolution:
     def test_every_managed_service_resolves_port_and_signature(self):
         context = make_context()

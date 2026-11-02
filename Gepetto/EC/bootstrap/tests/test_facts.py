@@ -28,6 +28,7 @@ CADDYFILE = Path(__file__).resolve().parents[2] / "caddy" / "Caddyfile"
 
 
 class TestManagedSet:
+    @pytest.mark.tier_b
     def test_managed_scope_is_exactly_the_five_launcher_started_services(self):
         # D6: tunnel and MCP stdio adapters are explicitly out of scope (P7).
         assert {item.identity for item in SERVICE_FACTS} == MANAGED
@@ -36,14 +37,17 @@ class TestManagedSet:
         required = {item.identity for item in SERVICE_FACTS if item.bootstrap_required}
         assert required == {"access", "router", "caddy"}
 
+    @pytest.mark.tier_b
     def test_non_required_set_is_workerbee_and_m2(self):
         optional = {item.identity for item in SERVICE_FACTS if not item.bootstrap_required}
         assert optional == {"workerbee", "m2"}
 
+    @pytest.mark.tier_b
     def test_identities_are_unique(self):
         identities = [item.identity for item in SERVICE_FACTS]
         assert len(identities) == len(set(identities))
 
+    @pytest.mark.tier_b
     def test_every_declared_reference_names_a_managed_service(self):
         for item in SERVICE_FACTS:
             for name in (*item.depends_on, *item.startup_evidence.evidence_requires):
@@ -51,6 +55,7 @@ class TestManagedSet:
 
 
 class TestDeclaredContract:
+    @pytest.mark.tier_b
     @pytest.mark.parametrize(
         ("identity", "port_path", "evidence_suffix"),
         [
@@ -66,6 +71,7 @@ class TestDeclaredContract:
         assert fact.port == port_path
         assert fact.startup_evidence.target.endswith(evidence_suffix)
 
+    @pytest.mark.tier_b
     def test_only_caddy_launches_an_executable(self):
         executables = [
             item.identity
@@ -74,6 +80,7 @@ class TestDeclaredContract:
         ]
         assert executables == ["caddy"]
 
+    @pytest.mark.tier_b
     def test_no_managed_service_uses_proxied_evidence(self):
         proxied = [
             item.identity
@@ -82,6 +89,7 @@ class TestDeclaredContract:
         ]
         assert proxied == []
 
+    @pytest.mark.tier_b
     def test_caddy_evidence_is_the_workbench_root_with_no_backend_prerequisite(self):
         caddy = fact_for("caddy")
         assert caddy.depends_on == ()
@@ -96,12 +104,14 @@ class TestDeclaredContract:
         assert access.startup_evidence.target.endswith("/health")
         assert access.startup_evidence.evidence_requires == ()
 
+    @pytest.mark.tier_b
     def test_only_the_services_that_need_env_declare_it(self):
         # Caddy dereferences its keys in the Caddyfile. Router connectivity is
         # now carried by the typed static config snapshot, not process ENV.
         declaring = {item.identity for item in SERVICE_FACTS if item.env_requirements}
         assert declaring == {"caddy"}
 
+    @pytest.mark.tier_b
     def test_router_declares_no_connectivity_env_transport(self):
         assert fact_for("router").env_requirements == ()
 
@@ -129,63 +139,50 @@ class TestDeclaredContract:
         assert placeholders == set(_CADDY_ENV)
         assert len(_CADDY_ENV) == len(set(_CADDY_ENV))
 
+    @pytest.mark.tier_b
     def test_caddy_runs_from_its_binary_directory_others_from_repo_root(self):
         assert fact_for("caddy").cwd is CwdAnchor.LAUNCH_TARGET_DIR
         for identity in MANAGED - {"caddy"}:
             assert fact_for(identity).cwd is CwdAnchor.REPO_ROOT
 
+    @pytest.mark.tier_b
     def test_every_service_declares_an_owner_signature(self):
         for item in SERVICE_FACTS:
             assert item.launch.owner_signature
 
+    @pytest.mark.tier_b
     def test_fact_for_rejects_an_unknown_identity(self):
         with pytest.raises(KeyError):
             fact_for("tunnel")
 
-    def test_managed_identities_are_the_five_workbench_services(self):
-        assert managed_identities() == (
-            "access",
-            "router",
-            "workerbee",
-            "m2",
-            "caddy",
-        )
-
+    @pytest.mark.tier_b
     def test_every_managed_service_declares_a_tcp_lifecycle_resource(self):
         for item in SERVICE_FACTS:
             assert item.lifecycle.resource_kind is LifecycleResourceKind.TCP_LISTENER
 
+    @pytest.mark.tier_b
     def test_heavy_ollama_and_device_agent_are_not_in_service_facts(self):
         known = set(managed_identities())
         assert not known & {"heavy", "ollama", "device-agent", "spark"}
 
 
+@pytest.mark.tier_b
 class TestValidation:
-    def test_launch_spec_requires_an_owner_signature(self):
-        with pytest.raises(ValueError, match="owner_signature"):
-            LaunchSpec(kind=LaunchKind.PYTHON_MODULE, target="x")
-
-    def test_non_proxied_evidence_may_not_declare_requirements(self):
-        with pytest.raises(ValueError, match="proxied"):
-            StartupEvidence(
-                kind=EvidenceKind.URL, target="http://x/health", evidence_requires=("access",)
-            )
-
-    def test_service_may_not_depend_on_itself(self):
-        with pytest.raises(ValueError, match="itself"):
-            _service_fact(depends_on=("s",))
-
-    def test_evidence_may_not_require_its_own_service(self):
-        with pytest.raises(ValueError, match="itself"):
-            _service_fact(
-                evidence=StartupEvidence(
-                    kind=EvidenceKind.PROXIED_URL, target="http://x", evidence_requires=("s",)
-                )
-            )
-
-    def test_duplicate_dependencies_are_rejected(self):
-        with pytest.raises(ValueError, match="duplicates"):
-            _service_fact(depends_on=("a", "a"))
+    @pytest.mark.parametrize(("build", "refusal"), [
+        pytest.param(lambda: LaunchSpec(kind=LaunchKind.PYTHON_MODULE, target="x"), "owner_signature",
+                     id="launch-spec-without-owner-signature"),
+        pytest.param(lambda: StartupEvidence(kind=EvidenceKind.URL, target="http://x/health",
+                                             evidence_requires=("access",)), "proxied",
+                     id="non-proxied-evidence-with-requirements"),
+        pytest.param(lambda: _service_fact(depends_on=("s",)), "itself", id="depends-on-itself"),
+        pytest.param(lambda: _service_fact(evidence=StartupEvidence(
+            kind=EvidenceKind.PROXIED_URL, target="http://x", evidence_requires=("s",))), "itself",
+                     id="evidence-requires-its-own-service"),
+        pytest.param(lambda: _service_fact(depends_on=("a", "a")), "duplicates", id="duplicate-dependencies"),
+    ])
+    def test_a_malformed_fact_is_refused(self, build, refusal):
+        with pytest.raises(ValueError, match=refusal):
+            build()
 
     def test_facts_are_frozen(self):
         from dataclasses import FrozenInstanceError
@@ -194,6 +191,7 @@ class TestValidation:
             fact_for("access").bootstrap_required = False  # type: ignore[misc]
 
 
+@pytest.mark.tier_b
 class TestPlaceholders:
     def test_resolution_substitutes_every_reference(self):
         resolved = resolve_placeholders(

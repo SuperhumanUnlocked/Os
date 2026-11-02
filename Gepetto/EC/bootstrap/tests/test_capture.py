@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from Gepetto.EC.bootstrap.capture import CaptureStore, TransitionRecord
 
 
+@pytest.mark.tier_b
 class TestRetention:
     def test_begin_truncates_the_previous_transition(self, tmp_path):
         # Retention is current/last only: this IS the policy, not a side effect.
@@ -33,6 +36,7 @@ class TestRetention:
         assert "kept" in store.log_path("access").read_text(encoding="utf-8")
 
 
+@pytest.mark.tier_b
 class TestTail:
     def test_the_tail_is_the_last_lines_in_order(self, tmp_path):
         store = CaptureStore(tmp_path)
@@ -59,6 +63,7 @@ class TestTail:
         assert store.tail("access")
 
 
+@pytest.mark.tier_b
 class TestNotes:
     def test_bootstrap_lines_are_prefixed_so_they_are_never_mistaken_for_service_output(
         self, tmp_path
@@ -88,9 +93,10 @@ class TestNotes:
         # never a gate.
         store = CaptureStore(tmp_path / "file-not-a-dir")
         (tmp_path / "file-not-a-dir").write_text("x", encoding="utf-8")
-        store.note("access", "should not raise")
+        assert store.note("access", "should not raise") is None
 
 
+@pytest.mark.tier_b
 class TestCampaignRecord:
     def test_the_record_is_written_as_readable_json(self, tmp_path):
         store = CaptureStore(tmp_path)
@@ -104,6 +110,7 @@ class TestCampaignRecord:
         assert CaptureStore(tmp_path).write_campaign({"a": 1}) is None
 
 
+@pytest.mark.tier_b
 class TestTransitionRecord:
     def test_argv_identity_joins_the_command(self):
         record = TransitionRecord(

@@ -33,6 +33,7 @@ def report(verdict, cause=CampaignCause.NONE, **overrides):
     return CampaignReport(**payload)
 
 
+@pytest.mark.tier_b
 class TestClassifiedCauseInvariant:
     def test_failed_requires_a_cause(self):
         with pytest.raises(ValueError, match="classified cause"):
@@ -52,39 +53,28 @@ class TestClassifiedCauseInvariant:
 
 
 class TestExitCode:
-    def test_ready_exits_zero(self):
-        assert report(CampaignVerdict.READY).exit_code == 0
+    # AC9: a degraded-but-usable system is still a success -- failing here would
+    # recreate the behaviour the monitor abort was removed for -- but it is not
+    # READY, and the ruled CLI contract gives it its own code so an operator can
+    # tell the two apart without parsing the report.
+    @pytest.mark.parametrize(("verdict", "cause", "code"), [
+        pytest.param(CampaignVerdict.READY, CampaignCause.NONE, 0, id="ready"),
+        pytest.param(CampaignVerdict.DEGRADED_USABLE, CampaignCause.NONE, 3, id="degraded-usable"),
+        pytest.param(CampaignVerdict.FAILED, CampaignCause.BLOCKED, 1, id="failed"),
+    ])
+    def test_a_terminal_exits_with_its_ruled_code(self, verdict, cause, code):
+        assert report(verdict, cause).exit_code == code
 
-    def test_degraded_usable_exits_three(self):
-        # AC9: a degraded-but-usable system is still a success -- failing here
-        # would recreate the behaviour the monitor abort was removed for -- but
-        # it is not READY, and the ruled CLI contract gives it its own code so an
-        # operator can tell the two apart without parsing the report.
-        assert report(CampaignVerdict.DEGRADED_USABLE).exit_code == 3
-
-    def test_degraded_usable_is_not_a_failure(self):
-        assert report(CampaignVerdict.DEGRADED_USABLE).exit_code != (
-            report(CampaignVerdict.FAILED, CampaignCause.BLOCKED).exit_code
-        )
-
-    def test_failed_exits_one(self):
-        assert report(CampaignVerdict.FAILED, CampaignCause.BLOCKED).exit_code == 1
-
-    def test_every_terminal_verdict_has_a_code(self):
-        """No terminal may fall through to somebody's default."""
+    def test_every_terminal_has_a_code_and_two_is_never_one(self):
+        """No terminal may fall through to somebody's default; `2` means the
+        entry could not be used, which a report disproves."""
         terminals = {v for v in CampaignVerdict if v is not CampaignVerdict.PROCEED}
         for verdict in terminals:
             cause = CampaignCause.BLOCKED if verdict is CampaignVerdict.FAILED else CampaignCause.NONE
             assert report(verdict, cause).exit_code in (0, 1, 3)
 
-    def test_two_is_never_a_campaign_answer(self):
-        """`2` means the entry could not be used, which a report disproves."""
-        terminals = {v for v in CampaignVerdict if v is not CampaignVerdict.PROCEED}
-        for verdict in terminals:
-            cause = CampaignCause.BLOCKED if verdict is CampaignVerdict.FAILED else CampaignCause.NONE
-            assert report(verdict, cause).exit_code != 2
 
-
+@pytest.mark.tier_b
 class TestRendering:
     def test_ready_headline(self):
         assert "READY" in render(report(CampaignVerdict.READY))
@@ -170,6 +160,7 @@ class TestRendering:
         assert "D:/log/campaign.json" in text
 
 
+@pytest.mark.tier_b
 class TestLivingServices:
     def test_a_failed_campaign_names_what_it_left_running(self):
         # D2's declared behaviour change: no teardown, so the report must say
@@ -238,6 +229,7 @@ class TestLivingServices:
         assert "Still running" not in render(report(CampaignVerdict.READY))
 
 
+@pytest.mark.tier_b
 class TestSerialisation:
     def test_the_payload_carries_the_terminal_without_a_vacuum_statement(self):
         payload = report(

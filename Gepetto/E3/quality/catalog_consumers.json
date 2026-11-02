@@ -3683,6 +3683,11 @@
     "Gepetto/EC/mainhost_lifecycle/tests/test_operations.py"
    ]
   },
+  "Gepetto/EC/bootstrap/tests/conftest.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
   "Gepetto/EC/bootstrap/tests/support.py": {
    "production": [],
    "providers": [],
@@ -11914,6 +11919,7 @@
      "Gepetto/E3/devtools/tests/test_release_materialize.py",
      "Gepetto/EC/bootstrap/tests/test_campaign.py",
      "Gepetto/EC/bootstrap/tests/test_campaign_reconcile.py",
+     "Gepetto/EC/bootstrap/tests/test_capture.py",
      "Gepetto/EC/bootstrap/tests/test_config_snapshot.py",
      "Gepetto/EC/bootstrap/tests/test_convergence_regression.py",
      "Gepetto/EC/bootstrap/tests/test_entry_wrappers.py",

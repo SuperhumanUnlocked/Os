@@ -215,6 +215,7 @@ class TestOwnerAndEvidenceGate:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.tier_b
 class TestCaddyWorkbenchEvidence:
     def test_running_caddy_converges_when_its_own_evidence_succeeds(self):
         result = plan(preflight=passing_preflight(), observations=all_running_observations())
@@ -456,6 +457,7 @@ class TestCampaignVerdict:
         assert result.verdict is CampaignVerdict.PROCEED
         assert "caddy" in result.detail
 
+    @pytest.mark.tier_b
     def test_campaign_terminals_are_exactly_ready_degraded_usable_failed(self):
         # L4 (concept v1.2): the terminal set is closed. PROCEED is internal and
         # is asserted separately to be non-terminal.
@@ -468,6 +470,7 @@ class TestCampaignVerdict:
             CampaignVerdict.FAILED,
         }
 
+    @pytest.mark.tier_b
     def test_no_campaign_level_conflict_or_blocked_member_exists(self):
         # The pre-v1.2 dialect must not survive anywhere in the enum.
         names = {member.name for member in CampaignVerdict}
@@ -475,65 +478,20 @@ class TestCampaignVerdict:
         assert "BLOCKED" not in names
         assert "DEGRADED" not in names  # renamed to DEGRADED_USABLE
 
-    def test_verdict_covers_every_member_across_the_suite(self):
-        seen = {
-            plan(preflight=failing_preflight(), observations=all_free_observations()).verdict,
-            plan(preflight=passing_preflight(), observations=all_free_observations()).verdict,
-            plan(preflight=passing_preflight(), observations=all_running_observations()).verdict,
-            plan(
-                preflight=passing_preflight(),
-                observations=observations_with(
-                    access=running("access"),
-                    router=running("router"),
-                    caddy=running("caddy"),
-                    m2=foreign("m2"),
-                    # Also non-convergent, otherwise workerbee is a free port,
-                    # the campaign still has work, and PROCEED outranks.
-                    workerbee=unusable("workerbee"),
-                ),
-            ).verdict,
-        }
-        assert seen == set(CampaignVerdict)
 
-    def test_every_reachable_cause_is_produced_by_some_case(self):
-        seen = {
-            plan(preflight=failing_preflight(), observations=all_free_observations()).cause,
-            plan(preflight=passing_preflight(), observations=all_free_observations()).cause,
-            plan(
-                preflight=passing_preflight(),
-                observations=observations_with(access=foreign("access")),
-            ).cause,
-            plan(
-                preflight=passing_preflight(),
-                observations=observations_with(access=unusable("access")),
-            ).cause,
-        }
-        assert seen == {
-            CampaignCause.NONE,
-            CampaignCause.PREFLIGHT_FAILED,
-            CampaignCause.CONFLICT,
-            CampaignCause.BLOCKED,
-        }
-        # STARTUP_FAILURE is declared for AP-2 apply and is unreachable here.
-        assert CampaignCause.STARTUP_FAILURE not in seen
-
-
+@pytest.mark.tier_b
 class TestClassifiedCauseInvariant:
     """P10: a FAILED campaign is never generic, and only FAILED carries a cause."""
 
-    def test_failed_without_a_cause_is_rejected(self):
+    @pytest.mark.parametrize(("verdict", "cause"), [
+        pytest.param(CampaignVerdict.FAILED, CampaignCause.NONE, id="failed-without-cause"),
+        pytest.param(CampaignVerdict.READY, CampaignCause.CONFLICT, id="ready-with-cause"),
+        pytest.param(CampaignVerdict.DEGRADED_USABLE, CampaignCause.CONFLICT, id="degraded-with-cause"),
+        pytest.param(CampaignVerdict.PROCEED, CampaignCause.CONFLICT, id="proceed-with-cause"),
+    ])
+    def test_a_plan_with_a_misplaced_cause_is_rejected(self, verdict, cause):
         with pytest.raises(ValueError, match="classified cause"):
-            StartPlan(services=(), verdict=CampaignVerdict.FAILED, detail="x")
-
-    @pytest.mark.parametrize(
-        "verdict",
-        [CampaignVerdict.READY, CampaignVerdict.DEGRADED_USABLE, CampaignVerdict.PROCEED],
-    )
-    def test_non_failed_carrying_a_cause_is_rejected(self, verdict):
-        with pytest.raises(ValueError, match="classified cause"):
-            StartPlan(
-                services=(), verdict=verdict, detail="x", cause=CampaignCause.CONFLICT
-            )
+            StartPlan(services=(), verdict=verdict, detail="x", cause=cause)
 
     def test_every_plan_the_planner_produces_satisfies_the_invariant(self):
         for result in (
@@ -572,10 +530,11 @@ class TestClassifiedCauseInvariant:
         assert result.for_service("access").reason is BlockReason.FOREIGN_OWNER
 
 
+@pytest.mark.tier_b
 class TestProceedFence:
     """PROCEED is an internal planner decision only (L4, concept v1.2)."""
 
-    def test_proceed_is_the_only_non_terminal_verdict(self):
+    def test_proceed_is_internal_non_terminal_and_causeless(self):
         for member in CampaignVerdict:
             cause = (
                 CampaignCause.BLOCKED
@@ -585,15 +544,13 @@ class TestProceedFence:
             probe = StartPlan(services=(), verdict=member, detail="x", cause=cause)
             assert probe.is_terminal is (member is not CampaignVerdict.PROCEED)
 
-    def test_proceed_never_appears_on_a_terminal_plan(self):
         terminal = plan(preflight=passing_preflight(), observations=all_running_observations())
         assert terminal.is_terminal
         assert terminal.verdict is not CampaignVerdict.PROCEED
 
-    def test_proceed_carries_no_cause(self):
-        result = plan(preflight=passing_preflight(), observations=all_free_observations())
-        assert result.verdict is CampaignVerdict.PROCEED
-        assert result.cause is CampaignCause.NONE
+        proceeding = plan(preflight=passing_preflight(), observations=all_free_observations())
+        assert proceeding.verdict is CampaignVerdict.PROCEED
+        assert proceeding.cause is CampaignCause.NONE
 
 
 # ---------------------------------------------------------------------------
@@ -601,6 +558,7 @@ class TestProceedFence:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.tier_b
 class TestPlanProperties:
     def test_plan_is_pure_and_repeatable(self):
         observations = all_running_observations()

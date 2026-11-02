@@ -235,6 +235,7 @@ class TestStepOrder:
             assert f"'{name}'" not in source
 
 
+@pytest.mark.tier_b
 class TestEnvExport:
     def test_export_writes_every_key_and_returns_what_it_wrote(self):
         environ = {}
@@ -470,6 +471,7 @@ class TestEvidenceWaits:
         assert caddy.outcome == OUTCOME_READY
 
 
+@pytest.mark.tier_b
 class TestCapture:
     def test_a_forced_startup_failure_captures_argv_cause_and_output(self, tmp_path):
         report = apply(
@@ -610,6 +612,7 @@ class TestCampaignOutcomeMapping:
         assert cause is CampaignCause.NONE
         assert "workerbee" in detail and "m2" in detail
 
+    @pytest.mark.tier_b
     def test_the_terminal_set_is_closed(self, tmp_path):
         # L4: exactly READY | DEGRADED_USABLE | FAILED. PROCEED never appears.
         seen = set()
@@ -631,6 +634,7 @@ class TestCampaignOutcomeMapping:
                 assert report.cause is not CampaignCause.NONE
 
 
+@pytest.mark.tier_b
 class TestFactsSliceIsRespected:
     def test_a_custom_slice_drives_the_campaign(self, tmp_path):
         only_access = tuple(item for item in SERVICE_FACTS if item.identity == "access")
@@ -652,6 +656,7 @@ class TestFactsSliceIsRespected:
         assert cause is CampaignCause.NONE
 
 
+@pytest.mark.tier_b
 class TestPlanReasonsSurvive:
     @pytest.mark.parametrize(
         ("action", "outcome"),

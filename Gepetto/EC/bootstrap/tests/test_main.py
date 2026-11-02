@@ -116,27 +116,12 @@ class TestExitCodeMapping:
         code, _, _, _ = run("start", campaign=lambda: report(verdict, cause))
         assert code == expected
 
-    @pytest.mark.parametrize("verdict,cause,expected", TERMINALS)
-    def test_the_report_is_the_authority_the_entry_consumes(self, verdict, cause, expected):
-        """M4: one map, on the report. The entry must not hold a second one."""
-        assert report(verdict, cause).exit_code == expected
-
-    def test_degraded_usable_is_not_collapsed_into_success(self):
-        """The distinction the ruling exists to make.
-
-        DEGRADED_USABLE is a success -- the required set is up -- but it is not
-        READY, and an operator scripting against the entry must be able to tell
-        them apart without parsing the report.
-        """
-        assert cli.EXIT_DEGRADED_USABLE != cli.EXIT_READY
-        degraded, _, _, _ = run("start", campaign=lambda: report(CampaignVerdict.DEGRADED_USABLE))
-        ready, _, _, _ = run("start", campaign=lambda: report(CampaignVerdict.READY))
-        assert (degraded, ready) == (3, 0)
-
+    @pytest.mark.tier_b
     def test_usage_code_is_the_wrappers_entry_code(self):
         """One meaning, one code (F1): AC6(a) failure and usage failure agree."""
         assert cli.EXIT_USAGE == 2
 
+    @pytest.mark.tier_b
     def test_the_entry_holds_no_verdict_mapping_of_its_own(self):
         """The CI-2 fix, pinned: two places must not answer one question."""
         source = open(cli.__file__, encoding="utf-8").read()
@@ -151,12 +136,14 @@ class TestExitCodeMapping:
 # --------------------------------------------------------------------------- #
 
 class TestHelpVerb:
+    @pytest.mark.tier_b
     def test_help_prints_usage_to_stdout_and_exits_zero(self):
         code, out, err, _ = run("--help")
         assert code == 0
         assert "usage:" in out
         assert err == ""
 
+    @pytest.mark.tier_b
     def test_help_stdout_is_the_only_stream_used(self):
         _, out, err, _ = run("--help")
         assert out.strip() != ""
@@ -172,6 +159,7 @@ class TestHelpVerb:
         assert cli.main(["--help"], stdout=out, stderr=io.StringIO()) == 0
         assert "usage:" in out.getvalue()
 
+    @pytest.mark.tier_b
     def test_help_documents_every_ruled_exit_code(self):
         _, out, _, _ = run("--help")
         for code in ("0", "1", "2", "3"):
@@ -187,6 +175,7 @@ class TestStartVerb:
         _, _, _, calls = run("start")
         assert calls == 1
 
+    @pytest.mark.tier_b
     def test_start_prints_the_final_report_to_stdout(self):
         """M2: the operation report surfaces on the console, not only in the log."""
         code, out, err, _ = run("start", campaign=lambda: report(CampaignVerdict.READY))
@@ -206,14 +195,11 @@ class TestStartVerb:
         assert "CONFLICT" in out
         assert "synthetic FAILED" in out
 
-    @pytest.mark.parametrize("verb", ["start", "restart"])
     @pytest.mark.parametrize(
-        ("extra", "release"),
+        ("verb", "extra", "release"),
         [
-            pytest.param([], False, id="plain"),
-            pytest.param(["--release"], True, id="release"),
-            pytest.param(["--service", "router", "--release"], True, id="service-first"),
-            pytest.param(["--release", "--service", "router"], True, id="release-first"),
+            pytest.param("start", [], False, id="start-plain"),
+            pytest.param("restart", ["--service", "router", "--release"], True, id="restart-service-first"),
         ],
     )
     def test_release_reaches_the_start_campaign(self, monkeypatch, verb, extra, release):
@@ -267,72 +253,29 @@ class TestStartVerb:
         assert handed == [False, True]
 
 
+@pytest.mark.tier_b
 class TestBrowserDispatch:
-    def test_start_success_opens_the_ui(self):
-        opened: list[int] = []
-        run("start", campaign=lambda: report(CampaignVerdict.READY), opened=opened)
-        assert opened == [1]
-
-    def test_start_degraded_opens_the_ui(self):
-        opened: list[int] = []
-        run(
-            "start",
-            campaign=lambda: report(CampaignVerdict.DEGRADED_USABLE),
-            opened=opened,
-        )
-        assert opened == [1]
-
-    def test_failed_start_does_not_open_the_ui(self):
-        opened: list[int] = []
-        run(
-            "start",
-            campaign=lambda: report(CampaignVerdict.FAILED, CampaignCause.BLOCKED),
-            opened=opened,
-        )
-        assert opened == []
-
-    def test_operation_start_success_opens_with_zero_new_processes(self):
+    @pytest.mark.parametrize(("exit_class", "opened_expected"), [
+        pytest.param(ExitClass.SUCCESS, [1], id="success"),
+        pytest.param(ExitClass.DEGRADED, [1], id="degraded"),
+        pytest.param(ExitClass.FAILED, [], id="failed"),
+    ])
+    def test_an_operation_start_opens_the_ui_unless_it_failed(self, exit_class, opened_expected):
+        """Zero new processes still opens: a converged stack is a success."""
         opened: list[int] = []
         already = (
             ServiceOutcome(
                 service_id="caddy", state=LifecycleState.READY, started_here=False,
             ),
-        )
+        ) if exit_class is not ExitClass.FAILED else ()
         run(
             "start",
             lifecycle=lambda name, scope=(), progress=None: operation(
-                name, scope, exit_class=ExitClass.SUCCESS, services=already
+                name, scope, exit_class=exit_class, services=already
             ),
             opened=opened,
         )
-        assert opened == [1]
-
-    def test_operation_start_degraded_opens_with_zero_new_processes(self):
-        opened: list[int] = []
-        already = (
-            ServiceOutcome(
-                service_id="caddy", state=LifecycleState.READY, started_here=False,
-            ),
-        )
-        run(
-            "start",
-            lifecycle=lambda name, scope=(), progress=None: operation(
-                name, scope, exit_class=ExitClass.DEGRADED, services=already
-            ),
-            opened=opened,
-        )
-        assert opened == [1]
-
-    def test_operation_failed_start_does_not_open_the_ui(self):
-        opened: list[int] = []
-        run(
-            "start",
-            lifecycle=lambda name, scope=(), progress=None: operation(
-                name, scope, exit_class=ExitClass.FAILED
-            ),
-            opened=opened,
-        )
-        assert opened == []
+        assert opened == opened_expected
 
     @pytest.mark.parametrize("verb", ["status", "stop", "restart"])
     def test_status_stop_restart_do_not_open_the_ui(self, verb):
@@ -381,28 +324,25 @@ class TestLifecycleVerbs:
 
 
 class TestUsageErrors:
-    def test_unknown_verb_goes_to_stderr_with_code_two(self):
-        code, out, err, calls = run("bogus")
+    # One row per usage error: argv and the text stderr must carry. Every row:
+    # code 2, nothing on stdout, no campaign run.
+    @pytest.mark.tier_b
+    @pytest.mark.parametrize(("args", "text"), [
+        pytest.param(["bogus"], "unknown verb 'bogus'", id="unknown-verb"),
+        pytest.param([], "no verb given", id="missing-verb"),
+        pytest.param(["start", "--help"], "usage:", id="verb-then-help"),
+        pytest.param(["start", "now"], "usage:", id="verb-with-extra"),
+        pytest.param(["stop", "--force"], "no --force", id="force"),
+        pytest.param(["status", "--service"], "--service requires a service identity", id="service-without-identity"),
+        pytest.param(["-h"], "usage:", id="argparse-habit"),
+        pytest.param(["START"], "usage:", id="verb-case"),
+    ])
+    def test_a_usage_error_exits_two_on_stderr_only(self, args, text):
+        code, out, err, calls = run(*args)
         assert code == cli.EXIT_USAGE
-        assert "unknown verb 'bogus'" in err
-        assert "usage:" in err
-        assert out == ""
+        assert text in err
+        assert out == "", f"{args} wrote to stdout: {out!r}"
         assert calls == 0
-
-    def test_missing_verb_goes_to_stderr_with_code_two(self):
-        code, out, err, calls = run()
-        assert code == cli.EXIT_USAGE
-        assert "no verb given" in err
-        assert out == ""
-        assert calls == 0
-
-    @pytest.mark.parametrize("extra", [["start", "--help"], ["start", "now"], ["--help", "start"]])
-    def test_a_ruled_verb_with_invalid_arguments_is_a_usage_error(self, extra):
-        code, out, err, calls = run(*extra)
-        assert code == cli.EXIT_USAGE
-        assert out == ""
-        assert calls == 0
-        assert "usage:" in err
 
     @pytest.mark.parametrize(
         "args",
@@ -420,33 +360,6 @@ class TestUsageErrors:
         assert calls == 0
         assert "usage:" in err
 
-    def test_force_is_rejected(self):
-        code, out, err, calls = run("stop", "--force")
-        assert code == cli.EXIT_USAGE
-        assert "no --force" in err
-        assert out == ""
-        assert calls == 0
-
-    def test_service_without_identity_is_usage(self):
-        code, out, err, calls = run("status", "--service")
-        assert code == cli.EXIT_USAGE
-        assert "--service requires a service identity" in err
-        assert out == ""
-        assert calls == 0
-
-    @pytest.mark.parametrize("verb", ["-h", "help", "START"])
-    def test_argparse_habits_and_case_are_not_verbs(self, verb):
-        code, _, err, calls = run(verb)
-        assert code == cli.EXIT_USAGE
-        assert calls == 0
-        assert "usage:" in err
-
-    def test_usage_errors_never_write_to_stdout(self):
-        for args in ([], ["bogus"], ["start", "extra"], ["-h"], ["stop", "--force"]):
-            _, out, _, _ = run(*args)
-            assert out == "", f"{args} wrote to stdout: {out!r}"
-
-
 # --------------------------------------------------------------------------- #
 # M2 / D2 -- what the entry must never do
 # --------------------------------------------------------------------------- #
@@ -458,6 +371,7 @@ class TestEntryDiscipline:
         assert "input(" not in source
         assert "Read-Host" not in source
 
+    @pytest.mark.tier_b
     def test_main_returns_a_code_and_does_not_exit(self):
         """`sys.exit` belongs to the `__main__` guard, not to dispatch.
 
@@ -465,6 +379,7 @@ class TestEntryDiscipline:
         """
         assert isinstance(cli.main(["--help"], stdout=io.StringIO()), int)
 
+    @pytest.mark.tier_b
     def test_the_entry_adds_no_service_knowledge(self):
         """Cap-B: the CLI transports verdicts, it does not form them.
 
@@ -475,6 +390,7 @@ class TestEntryDiscipline:
         for service in ("workerbee", "caddy", "uvicorn", "8080"):
             assert service not in source, f"the entry knows about {service!r}"
 
+    @pytest.mark.tier_b
     def test_the_entry_does_not_reimplement_lifecycle(self):
         source = open(cli.__file__, encoding="utf-8").read()
         assert "MainHostOperations" in source

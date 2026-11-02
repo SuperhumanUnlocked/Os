@@ -204,8 +204,8 @@ def _plant(root: Path, body: str) -> None:
         target.write_text(body, encoding="utf-8")
 
 
-@pytest.fixture
-def shadowed(tmp_path: Path):
+@pytest.fixture(scope="class")
+def shadowed(tmp_path_factory):
     """(release root, foreign cwd), both holding stub entry modules.
 
     The release carries both real wrappers and a copy of the local venv
@@ -214,7 +214,8 @@ def shadowed(tmp_path: Path):
     the root: `cmd /c` strips the outer quotes of a line that also carries a
     quoted argument, and the spaced-path cases live in `TestShellMatrix`.
     """
-    release = tmp_path / "release"
+    base = tmp_path_factory.mktemp("shadowed")
+    release = base / "release"
     (release / "Gepetto" / "bin").mkdir(parents=True)
     (release / "pyproject.toml").write_text("[project]\nname='release'\n")
     for wrapper in (OPERATOR_WRAPPER, MCP_WRAPPER):
@@ -224,7 +225,7 @@ def shadowed(tmp_path: Path):
     shutil.copyfile(_LOCAL_INTERPRETER, scripts / "python.exe")
     shutil.copyfile(_LOCAL_INTERPRETER.parents[1] / "pyvenv.cfg", release / ".venv" / "pyvenv.cfg")
     _plant(release, _RELEASE_STUB)
-    cwd = tmp_path / "foreign"
+    cwd = base / "foreign"
     cwd.mkdir()
     _plant(cwd, _SHADOW_STUB)
     return release, cwd
@@ -234,6 +235,7 @@ def shadowed(tmp_path: Path):
 # D1 / M4 -- the wrappers ARE the single tracked place
 # --------------------------------------------------------------------------- #
 
+@pytest.mark.tier_b
 class TestSingleTrackedPlace:
     def test_both_wrappers_exist_at_the_stable_address(self):
         assert OPERATOR_WRAPPER.is_file()
@@ -304,32 +306,37 @@ class TestSingleTrackedPlace:
 # AC6(a) -- the only decision the wrapper owns
 # --------------------------------------------------------------------------- #
 
+# One row per AC6(a) failure branch: what the sandbox lacks, and the text the
+# refusal must carry (`{name}` is the wrapper's name).
+_ENTRY_CHECK_BRANCHES = [
+    pytest.param(False, None, ("{name}: cannot resolve the Gepetto repository root", "pyproject.toml", "{target}"),
+                 id="missing-root-marker"),
+    pytest.param(True, None, ("{name}: the Gepetto interpreter is missing", INTERPRETER_FRAGMENT),
+                 id="missing-interpreter"),
+    # `if exist` answers yes for a directory; "executable" means a file.
+    pytest.param(True, "directory", ("is a directory, not an executable",), id="interpreter-is-a-directory"),
+]
+
+
 class TestEntryCheckFailureModes:
+    @pytest.mark.parametrize("root_marker,interpreter,expected", _ENTRY_CHECK_BRANCHES)
     @pytest.mark.parametrize("wrapper,name", WRAPPERS)
-    def test_missing_root_marker_is_explicit_and_nonzero(self, sandbox, wrapper, name):
-        target = sandbox(wrapper, root_marker=False, interpreter=None)
+    def test_an_entry_check_failure_is_explicit_quiet_and_mechanical(
+        self, sandbox, wrapper, name, root_marker, interpreter, expected
+    ):
+        """One launch per branch. The refusal names what was looked for and where
+        (explicit); it never writes to stdout -- a hard requirement for the MCP
+        entry (F3), simply correct for the operator entry; and AC6(a) stays
+        mechanical (F2): no lifecycle, no config policy in its text."""
+        target = sandbox(wrapper, root_marker=root_marker, interpreter=interpreter)
         result = via_cmd(target)
         assert result.returncode == ENTRY_CHECK_EXIT
-        assert f"{name}: cannot resolve the Gepetto repository root" in result.stderr
-        # An explicit message names what was looked for and where it looked.
-        assert "pyproject.toml" in result.stderr
-        assert str(target) in result.stderr
-
-    @pytest.mark.parametrize("wrapper,name", WRAPPERS)
-    def test_missing_interpreter_is_explicit_and_nonzero(self, sandbox, wrapper, name):
-        target = sandbox(wrapper, root_marker=True, interpreter=None)
-        result = via_cmd(target)
-        assert result.returncode == ENTRY_CHECK_EXIT
-        assert f"{name}: the Gepetto interpreter is missing" in result.stderr
-        assert INTERPRETER_FRAGMENT in result.stderr
-
-    @pytest.mark.parametrize("wrapper,name", WRAPPERS)
-    def test_interpreter_that_is_a_directory_is_rejected(self, sandbox, wrapper, name):
-        """`if exist` answers yes for a directory; "executable" means a file."""
-        target = sandbox(wrapper, root_marker=True, interpreter="directory")
-        result = via_cmd(target)
-        assert result.returncode == ENTRY_CHECK_EXIT
-        assert "is a directory, not an executable" in result.stderr
+        for text in expected:
+            assert text.format(name=name, target=target) in result.stderr
+        assert result.stdout == "", f"wrote to stdout on an AC6(a) failure: {result.stdout!r}"
+        stderr = result.stderr.lower()
+        for forbidden in ("port", "service", "campaign", "already running", "config value"):
+            assert forbidden not in stderr
 
     @pytest.mark.parametrize("wrapper,name", WRAPPERS)
     @pytest.mark.parametrize("interpreter", ["file", "directory"])
@@ -401,36 +408,12 @@ class TestEntryCheckFailureModes:
         assert code not in (0, ENTRY_CHECK_EXIT), "the fake interpreter must be reached and must fail"
         assert elapsed < 10
 
-    @pytest.mark.parametrize("wrapper,_name", WRAPPERS)
-    def test_entry_check_failure_never_writes_to_stdout(self, sandbox, wrapper, _name):
-        """Holds for both wrappers, not just the MCP one.
-
-        stdout purity is a hard requirement for the MCP entry (F3) and simply
-        correct behaviour for the operator entry: a diagnostic is not output.
-        """
-        for interpreter, marker in (("directory", True), (None, True), (None, False)):
-            target = sandbox(wrapper, root_marker=marker, interpreter=interpreter)
-            result = via_cmd(target)
-            assert result.stdout == "", f"wrote to stdout on an AC6(a) failure: {result.stdout!r}"
-
-    @pytest.mark.parametrize("wrapper,name", WRAPPERS)
-    def test_the_check_owns_nothing_beyond_the_entry(self, sandbox, wrapper, name):
-        """AC6(a) is mechanical only (F2): no lifecycle, no config policy.
-
-        A wrapper that started deciding config would have to mention config to
-        do it. The failure text stays inside "where is the root, where is the
-        interpreter".
-        """
-        target = sandbox(wrapper, root_marker=True, interpreter=None)
-        stderr = via_cmd(target).stderr.lower()
-        for forbidden in ("port", "service", "campaign", "already running", "config value"):
-            assert forbidden not in stderr
-
 
 # --------------------------------------------------------------------------- #
 # F3 -- the MCP wrapper's stdout belongs to the protocol
 # --------------------------------------------------------------------------- #
 
+@pytest.mark.tier_b
 class TestMcpStdioDiscipline:
     @requires_local_interpreter
     def test_no_banner_or_echo_on_the_success_path(self):
@@ -493,6 +476,7 @@ class TestMcpStdioDiscipline:
 # M2/M3 -- same behaviour from every shell and every CWD
 # --------------------------------------------------------------------------- #
 
+@pytest.mark.tier_b
 class TestShellMatrix:
     @pytest.mark.parametrize("invoke", SHELLS)
     @pytest.mark.parametrize("wrapper,name", WRAPPERS)
@@ -646,6 +630,7 @@ class TestOperatorWrapperReachesTheInterpreter:
     # and returning. `start` is deliberately absent -- it runs a real campaign,
     # and the differential proof does not need one to show that argv, streams
     # and exit code cross the wrapper untouched.
+    @pytest.mark.tier_b
     @pytest.mark.parametrize(
         "argv",
         [
