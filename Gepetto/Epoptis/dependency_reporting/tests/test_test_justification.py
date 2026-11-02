@@ -18,7 +18,7 @@ from Gepetto.Epoptis.test_justification import (
     report,
     suspicion,
 )
-from Gepetto.Epoptis.test_justification.render import render_markdown, why
+from Gepetto.Epoptis.test_justification.render import auffaelligkeiten, render_markdown
 
 ROOT = Path(__file__).resolve().parents[4]
 
@@ -284,6 +284,11 @@ class TestHistory:
         text = "\n".join(history.render(block))
         assert "## Veränderung seit dem letzten Schnappschuss" in text and "gesetzt aus der Baseline" in text
         assert "| System | 7 → 5 (-2) | UNKNOWN → 5 |" in text
+        unchanged = [row["scope"] for row in block["rows"]
+                     if all(cell["delta"] == 0 for cell in row["metrics"].values())]
+        assert unchanged and all(f"| {scope} |" in text for scope in unchanged)
+        changed = "\n".join(history.render(block, changed_only=True))
+        assert "| System |" in changed and not any(f"| {scope} |" in changed for scope in unchanged)
 
     def test_without_an_earlier_snapshot_the_section_says_so(self, tmp_path):
         current = history.compact(_report(tmp_path), None)
@@ -409,8 +414,16 @@ class TestHinweis:
         assert holes["value"] == 1 and holes["files"] == [{"file": "Gepetto/A/orphan.py", "code": 2}]
         assert built["worlds"]["A"]["hinweis_2_3_modules"]["value"] == 2
         assert [x["hinweis"] for x in built["look_first"]] == [2, 2, 2, 1]
-        assert why(reads) == ["1 von 1 Testfunktionen kann kaum scheitern (1 die nur feste Werte vergleichen)",
-                              "erreicht keinen Produktionscode; prüft eher Werkzeuge, Kataloge oder Texte"]
+        view = "\n".join(auffaelligkeiten(built))
+        assert "| `Gepetto/A/orphan.py` | 2 | A |" in view
+        assert "| Gepetto/A/tests/test_reads.py | Testcode | 1 |" in view and "test_core.py | Produktcode" not in view
+        assert "| Gepetto/A/tests/test_reads.py | 1 | 1/1 | 0 | 0 |" in view
+
+    def test_an_empty_signal_leaves_the_view(self, tmp_path):
+        headings = [line for line in auffaelligkeiten(_build(tmp_path, archive=False)) if line.startswith("### ")]
+        # No archive: no known cost; no orphan: nothing unreached.
+        assert not any("Ausführungszeit" in h or "Unerreichte" in h for h in headings)
+        assert any(h.startswith("### Verdachtshinweise") for h in headings)
 
     def test_holes_are_unknown_while_any_reach_is_unknown(self, tmp_path):
         built = _build(tmp_path, consumer_map=False)

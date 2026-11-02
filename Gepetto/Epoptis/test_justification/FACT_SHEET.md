@@ -56,7 +56,23 @@ Each file is written atomically (temp file in the same directory, then rename).
 
 Top-level blocks: `source` (root, HEAD, branch, dirty entries before/after, `worktree_unchanged`), `provenance` (tag legend), `inputs` (tracked file count, import map path, per-world collection argv/exit/seconds/nodes), `rows` (one per tracked test module), `look_first` (the top 20 by Hinweis), `worlds` and `owners` (summaries), `system`, `coverage` (UNKNOWN counts per column, unclassifiable files, collection and archive state), optional `cohort`, `run.duration_seconds`.
 
-`latest.md` sections: System, **Veränderung seit dem letzten Schnappschuss**, **Wo zuerst hinschauen** (top 20 with the reasons in plain words), Hinweis und Reichweite je Welt, Welten, Owner-Ordner, Module, Unerreichte Produktionsdateien, UNKNOWN, Cohort.
+### `latest.md` layout
+
+The md shows only what stands out; the full per-module, per-world and per-owner tables and `look_first` are in `latest.json` alone, and the md header says so. Sections, in order:
+
+1. Header and **System** table (with the archive line).
+2. **Auffälligkeiten**: one short table per signal; a signal with no row is left out, and a cut table ends with "… und N weitere".
+   - Unerreichte Produktionsdateien: every file, with its code lines and owner folder.
+   - Gegenstand ≠ Produktcode: modules whose subject is anything but `Produktcode` (UNKNOWN included), by cases.
+   - Top modules by cases.
+   - Top modules by execution seconds, only modules with a known cost.
+   - Comment/code above `COMMENT_RATIO_FACTOR` × the system ratio: test modules, and production per owner folder (`latest.json` has no per-file production lines).
+   - Verdachtshinweise: modules with any never-fail, duplicate or example-series hint, one column each, by cases.
+   - Test/Code per world: the highest and lowest `WORLD_ENDS`, worlds with at least `WORLD_MIN_CASES` cases.
+3. **Veränderung seit dem letzten Schnappschuss**: the System row and only the scopes with a change (a Δ other than 0, or a value known on one side only).
+4. **UNKNOWN** summary, then **Cohort** when `--cohort` was given.
+
+Sizes and thresholds are named constants at the top of `render.py`: `TOP_N` (10 rows per table), `WORLD_ENDS` (5), `WORLD_MIN_CASES` (20), `COMMENT_RATIO_FACTOR` (2). Ties sort by path.
 
 Every fact is `{"provenance": TAG, "value": ...}`. `value: null` always carries `unknown: <reason>`; the one exception is `disposition`, which is empty by design until a human records one.
 
@@ -78,7 +94,7 @@ A report keeps its own before/after, so the change is read off the tool rather t
   - System runtime is the newest archived T3 span with its `runtime_run`, which may be a run on an older tree. A run that timed fewer batches than its plan has (aborted, partial) gives `null` with that reason, because its span is not a T3's; `coverage.archive.timing_run` carries `timed_batches` and `planned_batches`.
 - **Provenance.** `OBSERVED` when a report run wrote it; `DECLARED` when it was seeded from a committed baseline document (`seeded_from` names it). The comparison says which.
 - **Previous** = the newest snapshot (by file name, which starts with the UTC time) whose identity differs from this run's. A re-run at the same identity measures nothing new, so it is skipped. If there is none, the section says so.
-- **`latest.md` section "Veränderung seit dem letzten Schnappschuss"**: per scope, before → after (Δ) for cases, test functions, test lines `.py`, modules with Hinweis 1 or 2, and runtime. `latest.json` carries the same as `history`.
+- **`latest.md` section "Veränderung seit dem letzten Schnappschuss"**: per scope, before → after (Δ) for cases, test functions, test lines `.py`, modules with Hinweis 1 or 2, and runtime; the md lists the System row and the changed scopes only. `latest.json` carries every scope as `history`.
 - **Seed.** `20261021-2045-bd1c5cc4ed96-4940b937b52a.json` is the BL-163 baseline (product `bd1c5cc4`, DevInfra `4940b937`), DECLARED from Baseline block B and the WO-2-C report: system and pytest-world totals only; functions and Hinweis did not exist then and are `null`.
 - **Written last.** The snapshot is written only after the unchanged-worktree check passed, so it always describes what was observed.
 
@@ -206,7 +222,7 @@ hinweis = min(3, [never_fail_suspicion > 0] + [duplicate_suspicion > 0] + [examp
 
 Each signal is worth one point, the total is capped at 3, and nothing else enters. If any of the four inputs is UNKNOWN, the Hinweis is UNKNOWN with the reasons, which always happens for node tests. `weight` = never-fail functions + duplicate functions + functions in series. It only orders ties.
 
-- **Wo zuerst hinschauen** (`look_first`, `latest.md`): the 20 modules (`LOOK_FIRST`) with Hinweis > 0, ordered by Hinweis descending, then weight descending, then path. Each comes with its reasons in plain words.
+- **`look_first`** (`latest.json`): the 20 modules (`LOOK_FIRST`) with Hinweis > 0, ordered by Hinweis descending, then weight descending, then path.
 - **Aggregates per world, owner folder and system:**
   - Hinweis distribution `{0,1,2,3,UNKNOWN}`;
   - `hinweis_2_3_modules`;

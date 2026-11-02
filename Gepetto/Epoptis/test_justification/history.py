@@ -223,7 +223,13 @@ def _cell(cell: dict | None) -> str:
     return f"{_n(cell['before'])} → {_n(cell['after'])}" + ("" if delta is None else f" ({sign}{_n(delta)})")
 
 
-def render(block: dict) -> list[str]:
+def _changed(row: dict) -> bool:
+    """A Δ other than 0, or a value that is known on one side only."""
+    return any(cell["delta"] != 0 for cell in row["metrics"].values())
+
+
+def render(block: dict, changed_only: bool = False) -> list[str]:
+    """The comparison table; `changed_only` keeps the System row and the rows with a change."""
     out = ["## Veränderung seit dem letzten Schnappschuss", ""]
     if block["previous"] is None:
         out += [f"Kein Vergleich: {block['reason']}. Dieser Lauf ist Schnappschuss `{block['snapshot']}`.", ""]
@@ -232,10 +238,13 @@ def render(block: dict) -> list[str]:
     seeded = " (gesetzt aus der Baseline, nicht gemessen)" if block.get("previous_provenance") == DECLARED else ""
     out += [f"Vorher `{block['previous']}` · Provenienz {block.get('previous_provenance')}{seeded} · "
             f"Produkt `{ident['product_head'][:12]}`, DevInfra `{(ident['devinfra_revision'] or UNKNOWN)[:12]}`. "
-            f"Nachher `{block['snapshot']}`. Zelle: vorher → nachher (Δ); leer = in keinem der beiden gezählt.", "",
+            f"Nachher `{block['snapshot']}`. Zelle: vorher → nachher (Δ); leer = in keinem der beiden gezählt."
+            + (" Nur Bereiche mit einer Änderung; System immer." if changed_only else ""), "",
             "| Bereich | Fälle | Testfunktionen | Testzeilen .py | Module mit Hinweis 1+2 | Laufzeit s |",
             "|---|---|---|---|---|---|"]
     for row in block["rows"]:
+        if changed_only and row["scope"] != "System" and not _changed(row):
+            continue
         m = row["metrics"]
         out.append(f"| {row['scope']} | " + " | ".join(_cell(m.get(k)) for k in METRICS) + " |")
     if block["unreadable"]:
