@@ -1,0 +1,220 @@
+{
+ "identity": {
+  "devinfra_revision": "b407a5c2d6cb6df2854b1c495e764b9c0c5e74ef",
+  "product_head": "24a9c3101ecbed731a22c9d4ae545d36ef31509b",
+  "worktree_clean": true
+ },
+ "provenance": "OBSERVED",
+ "pytest_worlds": {
+  "assessment": {
+   "cases": 1999
+  },
+  "root": {
+   "cases": 8082
+  }
+ },
+ "schema": "gepetto-test-justification-snapshot-v1",
+ "system": {
+  "cases": 10081,
+  "functions": 6287,
+  "hinweis": {
+   "0": 288,
+   "1": 35,
+   "2": 10,
+   "UNKNOWN": 4
+  },
+  "modules": 337,
+  "runtime_run": "run:fad8e4bf62714dc7b87a20ad53c17961",
+  "runtime_seconds": 707.72,
+  "runtime_target": "d671d444a41c6340a4ad9e3d772a71e448317dba",
+  "test_lines": {
+   "blank": 22898,
+   "code": 94117,
+   "comment": 17662,
+   "files": 413,
+   "lines": 134677
+  }
+ },
+ "taken_at": "2026-11-02T18:13:09+00:00",
+ "worlds": {
+  "E3": {
+   "cases": 2294,
+   "functions": 1056,
+   "hinweis": {
+    "0": 39,
+    "1": 8
+   },
+   "modules": 47,
+   "runtime_seconds": null,
+   "test_lines": {
+    "blank": 4099,
+    "code": 19261,
+    "comment": 2330,
+    "files": 82,
+    "lines": 25690
+   },
+   "unknown": {
+    "runtime_seconds": "run run:fad8e4bf62714dc7b87a20ad53c17961 times 6 of 47 modules here"
+   }
+  },
+  "EC": {
+   "cases": 5665,
+   "functions": 3674,
+   "hinweis": {
+    "0": 165,
+    "1": 22,
+    "2": 1,
+    "UNKNOWN": 4
+   },
+   "modules": 192,
+   "runtime_seconds": null,
+   "test_lines": {
+    "blank": 12873,
+    "code": 52871,
+    "comment": 11354,
+    "files": 216,
+    "lines": 77098
+   },
+   "unknown": {
+    "runtime_seconds": "run run:fad8e4bf62714dc7b87a20ad53c17961 times 80 of 192 modules here"
+   }
+  },
+  "Epoptis": {
+   "cases": 173,
+   "functions": 81,
+   "hinweis": {
+    "0": 2,
+    "2": 8
+   },
+   "modules": 10,
+   "runtime_seconds": null,
+   "test_lines": {
+    "blank": 719,
+    "code": 2309,
+    "comment": 488,
+    "files": 13,
+    "lines": 3516
+   },
+   "unknown": {
+    "runtime_seconds": "run run:fad8e4bf62714dc7b87a20ad53c17961 times 1 of 10 modules here"
+   }
+  },
+  "Gepetto": {
+   "cases": 0,
+   "functions": null,
+   "hinweis": {},
+   "modules": 0,
+   "runtime_seconds": null,
+   "test_lines": {
+    "blank": 0,
+    "code": 0,
+    "comment": 0,
+    "files": 0,
+    "lines": 0
+   },
+   "unknown": {
+    "functions": "no Python test module",
+    "runtime_seconds": "run run:fad8e4bf62714dc7b87a20ad53c17961 times 0 of 0 modules here"
+   }
+  },
+  "M2": {
+   "cases": 721,
+   "functions": 576,
+   "hinweis": {
+    "0": 38,
+    "1": 2
+   },
+   "modules": 40,
+   "runtime_seconds": null,
+   "test_lines": {
+    "blank": 2413,
+    "code": 8232,
+    "comment": 1543,
+    "files": 48,
+    "lines": 12188
+   },
+   "unknown": {
+    "runtime_seconds": "run run:fad8e4bf62714dc7b87a20ad53c17961 times 37 of 40 modules here"
+   }
+  },
+  "MK": {
+   "cases": 451,
+   "functions": 380,
+   "hinweis": {
+    "0": 17,
+    "1": 2
+   },
+   "modules": 19,
+   "runtime_seconds": null,
+   "test_lines": {
+    "blank": 1066,
+    "code": 4539,
+    "comment": 781,
+    "files": 21,
+    "lines": 6386
+   },
+   "unknown": {
+    "runtime_seconds": "run run:fad8e4bf62714dc7b87a20ad53c17961 times 2 of 19 modules here"
+   }
+  },
+  "config": {
+   "cases": 129,
+   "functions": 89,
+   "hinweis": {
+    "0": 4,
+    "1": 1,
+    "2": 1
+   },
+   "modules": 6,
+   "runtime_seconds": null,
+   "test_lines": {
+    "blank": 236,
+    "code": 864,
+    "comment": 60,
+    "files": 7,
+    "lines": 1160
+   },
+   "unknown": {
+    "runtime_seconds": "run run:fad8e4bf62714dc7b87a20ad53c17961 times 0 of 6 modules here"
+   }
+  },
+  "persistence": {
+   "cases": 619,
+   "functions": 429,
+   "hinweis": {
+    "0": 22
+   },
+   "modules": 22,
+   "runtime_seconds": null,
+   "test_lines": {
+    "blank": 1440,
+    "code": 5705,
+    "comment": 1032,
+    "files": 24,
+    "lines": 8177
+   },
+   "unknown": {
+    "runtime_seconds": "run run:fad8e4bf62714dc7b87a20ad53c17961 times 1 of 22 modules here"
+   }
+  },
+  "tests": {
+   "cases": 29,
+   "functions": 2,
+   "hinweis": {
+    "0": 1
+   },
+   "modules": 1,
+   "runtime_seconds": null,
+   "test_lines": {
+    "blank": 52,
+    "code": 336,
+    "comment": 74,
+    "files": 2,
+    "lines": 462
+   },
+   "unknown": {
+    "runtime_seconds": "run run:fad8e4bf62714dc7b87a20ad53c17961 times 0 of 1 modules here"
+   }
+  }
+ }
+}
