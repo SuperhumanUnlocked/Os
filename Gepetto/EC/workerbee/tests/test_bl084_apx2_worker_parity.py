@@ -8,7 +8,7 @@ told it to "rebuild the call against the file's current content", which names no
 argument. Both halves are asserted here, plus the tools-block text that tells it
 where the value comes from in the first place.
 
-Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they run only at T3 or in a manual run.
 """
 
 from __future__ import annotations

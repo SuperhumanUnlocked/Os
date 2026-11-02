@@ -4,8 +4,8 @@ Tests for Dynamic LLM Endpoint (M2 side).
 S5 RunRequest model tests are in EC/workerbee/tests/test_run_request_endpoint.py
 (AD-3.8: M2 must not import EC.workerbee).
 
-Tests marked `tier_b` protect shape/format only; the marker is inert until the
-gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they
+run only at T3 or in a manual run.
 """
 
 from unittest.mock import MagicMock, patch

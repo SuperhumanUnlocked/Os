@@ -4,8 +4,8 @@ Tests for Phase 3.1 — Unified Profiles API (Registry-backed, no YAML overlay).
 Profiles built from Registry columns with semantic capabilities; Ollama rows
 filtered out (served live by caller, not via DB).
 
-Tests marked `tier_b` protect shape/format only; the marker is inert until the
-gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they
+run only at T3 or in a manual run.
 """
 
 from unittest.mock import MagicMock

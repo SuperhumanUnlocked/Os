@@ -520,7 +520,8 @@ class TestLiveRuntimeIsReAcquiredAcrossRestart:
             # not re-acquired, so the lifecycle writer is a documented no-op on
             # an already-RUNNING row and preserves the timestamp
             # (`RegistryStore._reconcile_along`, same-status branch, pinned by
-            # test_runtime_lifecycle_store.py::test_already_running_is_a_noop_preserving_since).
+            # test_store.py::TestAliveAttachReconciliation::
+            # test_already_running_is_a_noop_and_preserves_since).
             # See the WO-11 report: this contradicts M2 as literally written,
             # and the product invariant wins.
             assert after.runtime_status_since == before.runtime_status_since

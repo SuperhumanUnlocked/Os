@@ -2,8 +2,8 @@
 
 Every test works on a `tmp_path` database. The module fixture proves the
 canonical store was not touched while the module ran. Tests marked `tier_b`
-protect shape/format only; the marker is inert until the gates declare it (then
-they run at integration only).
+protect shape/format only; T1/T2 plans deselect them, so they run only at T3
+or in a manual run.
 """
 import ast
 import json

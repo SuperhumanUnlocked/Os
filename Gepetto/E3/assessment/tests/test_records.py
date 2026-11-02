@@ -3,7 +3,7 @@
 BL-157 AP-2 retired `QualificationRecord`, its tiers, test depth and operator
 input with the V1 store; their tests went with them.
 
-Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they run only at T3 or in a manual run.
 """
 
 from __future__ import annotations

@@ -6,7 +6,7 @@ tool calls instead of a model; the oracle is the real driver on the local
 stand-in sandbox of `test_coding` (repo-owned reference and wrong solutions
 only). The Judge is a replay; no CLI and no model is called. The live section
 is a WSL smoke per new case: reference accepted, wrong rejected.
-Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they run only at T3 or in a manual run.
 """
 import json
 import shutil

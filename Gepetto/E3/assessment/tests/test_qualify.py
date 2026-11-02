@@ -2,8 +2,8 @@
 
 The real `run_method_v2` runs with the fake engine of `test_method_v2_runner`.
 The Subject server probe is offline, and every store is a `tmp_path` database.
-Tests marked `tier_b` protect shape/format only; the marker is inert until the
-gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they
+run only at T3 or in a manual run.
 """
 import json
 import sqlite3

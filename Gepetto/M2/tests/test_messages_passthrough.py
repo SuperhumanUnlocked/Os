@@ -1,5 +1,5 @@
-"""Tests marked `tier_b` protect shape/format only; the marker is inert until the
-gates declare it (then they run at integration only)."""
+"""Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they
+run only at T3 or in a manual run."""
 
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch

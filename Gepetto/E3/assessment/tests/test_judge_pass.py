@@ -6,7 +6,7 @@ cases in the live-observed Claude Code / Codex shapes, and the two recordings
 of the authorized live `judge-sanity` calls (`fixtures/judge/live/`). No CLI is
 started, no model is called.
 
-Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they run only at T3 or in a manual run.
 """
 import json
 import sqlite3

@@ -4,7 +4,7 @@ No WSL, no Docker, no model: the driver runs against a fake Inspect sandbox
 class and the launcher against a fake `run`. The live parity run of the
 migrated case is `test_method_v2_private.py::test_isolated_oracle_matrix`.
 
-Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they run only at T3 or in a manual run.
 """
 import asyncio
 import copy

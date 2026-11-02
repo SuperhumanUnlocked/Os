@@ -4,8 +4,8 @@ No model and no Judge is called. RF1 rows run through the runner's own `_call`
 with a one-reply engine; RF2 reads fixture tool logs (the Tool Use reference
 runs of `test_method_v2_runner`) and fixture replies against hidden results;
 the judge pass is the replay of `test_judge` on real fake-engine scopes.
-Tests marked `tier_b` protect shape/format only; the marker is inert until the
-gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they
+run only at T3 or in a manual run.
 """
 import copy
 import itertools

@@ -1,6 +1,6 @@
 """BL-158 WO-5-C1: method revision v2.1 -- dispositions, NORMAL selections, budgets, projection.
 
-Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they run only at T3 or in a manual run.
 """
 from collections import Counter
 from fractions import Fraction

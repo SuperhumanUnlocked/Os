@@ -1,7 +1,7 @@
 """Everything about a sweep that can be proven without a GPU — which is where a
 bug would later cost one.
 
-Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they run only at T3 or in a manual run.
 """
 
 from __future__ import annotations

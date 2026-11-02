@@ -2,7 +2,7 @@
 
 Offline: the tasks, the plan binding, the shared oracle and the paired vector;
 a full run uses the fake engine of `test_method_v2_runner` (no model, no network).
-Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they run only at T3 or in a manual run.
 """
 import pytest
 

@@ -6,7 +6,7 @@ engines; RF2 reads fixture replies; the sweep runs through the real
 a band worker that answers or stalls instead of an endpoint; OP1 is derived
 from fake-engine runs and their published store rows.
 
-Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they run only at T3 or in a manual run.
 """
 import copy
 import hashlib

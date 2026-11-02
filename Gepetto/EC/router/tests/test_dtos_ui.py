@@ -2,8 +2,8 @@
 presence, type stability, sub-DTO composition, or json_schema_extra examples
 fails the test rather than silently breaking the UI contract.
 
-Tests marked `tier_b` protect shape/format only; the marker is inert until the
-gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they
+run only at T3 or in a manual run.
 """
 
 from typing import Optional, get_type_hints

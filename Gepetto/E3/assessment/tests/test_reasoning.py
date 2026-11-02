@@ -3,7 +3,7 @@
 Offline: a fake engine answers each case and the Judge is the replay of
 `test_judge` (no CLI is started, no model is called).
 
-Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they run only at T3 or in a manual run.
 """
 import json
 
