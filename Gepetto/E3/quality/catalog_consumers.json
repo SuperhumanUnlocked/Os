@@ -2610,11 +2610,6 @@
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
    ]
   },
-  "Gepetto/E3/assessment/tests/conftest.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
   "Gepetto/E3/assessment/tests/test_assessment_db.py": {
    "production": [],
    "providers": [],
@@ -4789,11 +4784,6 @@
    "tests": [
     "Gepetto/EC/device_agents/tests/test_deploy_single_flight.py"
    ]
-  },
-  "Gepetto/EC/device_agents/tests/conftest.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
   },
   "Gepetto/EC/device_agents/tests/device_sim/stub_agent.py": {
    "production": [],
@@ -7118,11 +7108,6 @@
     "Gepetto/EC/router/tests/test_stop_resolution.py"
    ]
   },
-  "Gepetto/EC/router/tests/conftest.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
   "Gepetto/EC/router/tests/test_api_clients.py": {
    "production": [],
    "providers": [],
@@ -7411,11 +7396,6 @@
     "Gepetto/EC/workerbee/tests/test_bl077_ap5_assistant_contract.py",
     "Gepetto/EC/workerbee/tests/test_bl130_ap1_completion_contract.py"
    ]
-  },
-  "Gepetto/EC/workerbee/tests/conftest.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
   },
   "Gepetto/EC/workerbee/tests/integration/__init__.py": {
    "production": [],
@@ -11349,7 +11329,6 @@
     "Gepetto/E3/assessment/retention.py",
     "Gepetto/E3/assessment/scoring.py",
     "Gepetto/E3/assessment/subject_probe.py",
-    "Gepetto/E3/assessment/tests/conftest.py",
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
     "Gepetto/E3/assessment/tests/test_benchmark.py",
     "Gepetto/E3/assessment/tests/test_catalog_engine.py",

@@ -14,17 +14,6 @@ from Gepetto.MK.governance.testing import (
 )
 from Gepetto.persistence import state_root
 
-
-def pytest_configure(config):
-    # T1/T2 plans deselect `tier_b` (`-m "not tier_b"`); only the T3 full run
-    # and a manual run without `-m` execute these tests.
-    config.addinivalue_line(
-        "markers",
-        "tier_b: shape/format-only evidence (no consequential fault); meant for "
-        "integration (T3) only",
-    )
-
-
 # the anchor an external MCP client presents (ACCESS_ADAPTER_ANCHOR),
 # matched against its seeded process_anchor binding.
 _EXTERNAL_1_ANCHOR = "test-anchor-external-1"

@@ -66,7 +66,7 @@ Several of these modules also exercise code outside this directory (file service
 
 ## Tier rule
 
-Tests marked `tier_b` (input-variant and lookup tables, mostly) run only in the T3 full run; T1/T2 plans deselect them (`-m "not tier_b"`). The marker is registered in `tests/conftest.py`. A manual run like the one above includes them. A pinned module must keep at least one test without the marker, or it collects nothing at T1/T2.
+Tests marked `tier_b` (input-variant and lookup tables, mostly) run only in the T3 full run; T1/T2 plans deselect them (`-m "not tier_b"`). The marker is registered in the root `pytest.ini`. A manual run like the one above includes them. A pinned module must keep at least one test without the marker, or it collects nothing at T1/T2.
 
 ---
 

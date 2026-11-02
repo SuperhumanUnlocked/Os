@@ -98,10 +98,10 @@ is whatever the executing instance's governance answered (above).
 | `mcp` | `content` | **gated** — Gepetto-controlled contract data | `capture.content_projection` |
 | `mcp` | `repo_projection` | the server's canonical projection (`schema_fingerprint` input) | `mcp_adapter.tools_list_projection` |
 | `mcp` | `wire` | the REAL `tools/list`, as FastMCP serializes it | `capture.wire_projection` |
-| `catalog` | `worker_descriptions` | 14 tool-level worker strings | `tool_catalog._CATALOG` |
-| `catalog` | `mcp_docstrings` | 15 MCP docstrings | `tool_catalog._CATALOG` |
-| `catalog` | `param_descriptions` | **34**, incl. `mcp_extra_params` | `tool_catalog._CATALOG` |
-| `catalog` | `remediation_strings` | 27 model-facing strings | `tool_failure_contract._REMEDIATION` |
+| `catalog` | `worker_descriptions` | 16 tool-level worker strings | `tool_catalog._CATALOG` |
+| `catalog` | `mcp_docstrings` | 17 MCP docstrings | `tool_catalog._CATALOG` |
+| `catalog` | `param_descriptions` | **44**, incl. `mcp_extra_params` | `tool_catalog._CATALOG` |
+| `catalog` | `remediation_strings` | 41 model-facing strings | `tool_failure_contract._REMEDIATION` |
 
 The two prose worker segments reach S5 through the bootstrap key M2 fills from
 `worker_instructions.yaml`: `system_prompt` → `bootstrap.system_prompt`,
@@ -227,10 +227,10 @@ computable. The diff reports `mcp_wire_bytes` and
 `framework_only_growth` — true when the wire grew and the content did not.
 **Framework-only growth is never a content regression and never a breach.**
 
-**H2 — parameter descriptions are the 34-item sweep.** Including
-`mcp_extra_params`: 34 strings / 1 375 B. The parameters-only sweep (32 / 1 301 B)
-is a different population and is not comparable to the §2.5 baseline. Any other
-count is a finding, not a diff input.
+**H2 — parameter descriptions are the 44-item sweep** (`diff.PARAM_DESCRIPTIONS_REQUIRED_COUNT`),
+including `mcp_extra_params`. The parameters-only sweep (36,
+`diff.PARAM_DESCRIPTIONS_SWEEP_COUNT`) is a different population and is not
+comparable to the §2.5 baseline. Any other count is a finding, not a diff input.
 
 `diff` exits `1` — a verdict, not a crash — when a channel payload grew, so a
 caller can gate on the byte ceiling without parsing the JSON.
