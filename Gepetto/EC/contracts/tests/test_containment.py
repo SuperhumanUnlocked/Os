@@ -180,6 +180,7 @@ def test_move_shape_and_first_failing_endpoint_wins() -> None:
     assert ev.reason is ContainmentReason.WORKSPACE_BOUNDARY_VIOLATION
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize("roles", [
     (),
     (EndpointRole.SOURCE,),

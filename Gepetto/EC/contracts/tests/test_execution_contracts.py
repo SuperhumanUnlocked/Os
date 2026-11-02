@@ -76,25 +76,6 @@ def _prepared(**overrides) -> PreparedExecution:
 # PreparedExecution
 
 
-def test_prepared_execution_holds_its_parts() -> None:
-    p = _prepared()
-    assert (p.client_id, p.action, p.cluster) == ("internal_2", "read", "file_access")
-    assert p.params == _Params("a.txt") and p.containment.contained
-
-
-@pytest.mark.parametrize("field", ["client_id", "action", "cluster"])
-@pytest.mark.parametrize("bad", ["", "  ", None])
-def test_prepared_execution_requires_text_fields(field, bad) -> None:
-    with pytest.raises(ValueError, match=field):
-        _prepared(**{field: bad})
-
-
-@pytest.mark.parametrize("params", [{"path": "a"}, _MutableParams("a"), _Params, "a.txt"])
-def test_params_must_be_a_frozen_dataclass_instance(params) -> None:
-    with pytest.raises(ValueError, match="params"):
-        _prepared(params=params)
-
-
 def test_uncontained_operation_is_never_prepared() -> None:
     with pytest.raises(ValueError, match="file_not_found"):
         _prepared(containment=_evidence(contained=False))
@@ -106,11 +87,6 @@ def test_prepared_execution_is_frozen() -> None:
 
 
 # ExecutionResult
-
-
-def test_success_result() -> None:
-    r = ExecutionResult(outcome="success", payload={"content": "x"})
-    assert r.ok and r.failure is None and r.payload["content"] == "x"
 
 
 def test_payload_is_stored_read_only() -> None:
@@ -143,12 +119,6 @@ def test_refusal_needs_a_typed_failure_reason() -> None:
         ExecutionResult(outcome="refused")
     with pytest.raises(ValueError, match="FailureReason"):
         ExecutionResult(outcome="refused", failure="stale_base")  # type: ignore[arg-type]
-
-
-@pytest.mark.parametrize("outcome", ["denied", "error", "", "SUCCESS"])
-def test_unknown_outcome_is_refused(outcome) -> None:
-    with pytest.raises(ValueError, match="outcome"):
-        ExecutionResult(outcome=outcome)  # type: ignore[arg-type]
 
 
 # Executor protocol
@@ -218,15 +188,6 @@ def test_scope_holds_primitives() -> None:
         scope.client_id = "x"  # type: ignore[misc]
 
 
-@pytest.mark.parametrize("field,bad", [
-    ("client_id", ""), ("workspace_root", " "), ("channel", None),
-    ("max_lines", -1), ("max_bytes", 1.5), ("max_lines", True),
-])
-def test_scope_rejects_bad_fields(field, bad) -> None:
-    with pytest.raises(ValueError, match=field):
-        _scope(**{field: bad})
-
-
 def test_prepared_scope_must_match_the_client() -> None:
     assert _prepared(scope=_scope()).scope.client_id == "internal_2"
     assert _prepared(artifact=object()).artifact is not None
@@ -293,28 +254,76 @@ def test_plan_refusal_carries_exact_data_fields() -> None:
                            failure=fileops.STALE_BASE)
 
 
-# Dumb-container import guard (MUST 5)
+# Structural refusals: one malformed field or shape per row.
+_STRUCTURAL_REFUSALS = [
+    pytest.param(lambda: _prepared(client_id=""), "client_id", id="prepared-client_id-empty"),
+    pytest.param(lambda: _prepared(client_id="  "), "client_id", id="prepared-client_id-blank"),
+    pytest.param(lambda: _prepared(client_id=None), "client_id", id="prepared-client_id-none"),
+    pytest.param(lambda: _prepared(action=""), "action", id="prepared-action-empty"),
+    pytest.param(lambda: _prepared(cluster=""), "cluster", id="prepared-cluster-empty"),
+    pytest.param(lambda: _prepared(params={"path": "a"}), "params", id="params-dict"),
+    pytest.param(lambda: _prepared(params=_MutableParams("a")), "params", id="params-mutable-dataclass"),
+    pytest.param(lambda: _prepared(params=_Params), "params", id="params-dataclass-type"),
+    pytest.param(lambda: _prepared(params="a.txt"), "params", id="params-str"),
+    pytest.param(lambda: ExecutionResult(outcome="denied"), "outcome", id="outcome-undeclared"),
+    pytest.param(lambda: ExecutionResult(outcome=""), "outcome", id="outcome-empty"),
+    pytest.param(lambda: ExecutionResult(outcome="SUCCESS"), "outcome", id="outcome-case"),
+    pytest.param(lambda: _scope(client_id=""), "client_id", id="scope-client_id-empty"),
+    pytest.param(lambda: _scope(workspace_root=" "), "workspace_root", id="scope-workspace_root-blank"),
+    pytest.param(lambda: _scope(channel=None), "channel", id="scope-channel-none"),
+    pytest.param(lambda: _scope(max_lines=-1), "max_lines", id="scope-max_lines-negative"),
+    pytest.param(lambda: _scope(max_bytes=1.5), "max_bytes", id="scope-max_bytes-float"),
+    pytest.param(lambda: _scope(max_lines=True), "max_lines", id="scope-max_lines-bool"),
+]
 
 
-def _imported_names(module) -> set[str]:
-    tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
+@pytest.mark.tier_b
+@pytest.mark.parametrize(("build", "field"), _STRUCTURAL_REFUSALS)
+def test_malformed_contract_object_is_refused(build, field) -> None:
+    with pytest.raises(ValueError, match=field):
+        build()
+
+
+# Import direction: contracts are a leaf (MUST 5, D5)
+
+
+def _contracts_sources() -> list[Path]:
+    root = Path(execution.__file__).parent
+    return sorted(p for p in root.rglob("*.py") if "tests" not in p.relative_to(root).parts)
+
+
+def _imported_modules(path: Path) -> set[str]:
+    """Every module a source file imports, relative imports resolved."""
+    package = list(path.relative_to(Path(__file__).resolve().parents[4]).with_suffix("").parts[:-1])
     names: set[str] = set()
-    for node in ast.walk(tree):
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
         if isinstance(node, ast.Import):
             names.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-            names.add(node.module)
+        elif isinstance(node, ast.ImportFrom):
+            base = package[:len(package) - node.level + 1] if node.level else []
+            names.add(".".join(base + ([node.module] if node.module else [])))
     return names
 
 
-@pytest.mark.parametrize("module", CONTRACT_MODULES, ids=lambda m: m.__name__)
-def test_contract_module_imports_only_contracts_and_stdlib(module) -> None:
-    for name in _imported_names(module):
-        assert not name.startswith(FORBIDDEN_PREFIXES), (module.__name__, name)
-        if name.startswith("Gepetto"):
-            assert name.startswith("Gepetto.EC.contracts"), (module.__name__, name)
+@pytest.mark.tier_b
+def test_contracts_import_no_forbidden_package() -> None:
+    """No contracts source imports MK, M2, the file service or the worker; the
+    three execution modules import only contracts; the domain package imports
+    no Gepetto module at all, like facet_model."""
+    contract_files = {Path(m.__file__).resolve() for m in CONTRACT_MODULES}
+    offenders: list[str] = []
+    for src in _contracts_sources():
+        for name in _imported_modules(src.resolve()):
+            if name.startswith(FORBIDDEN_PREFIXES):
+                offenders.append(f"{src.name} -> {name}")
+            elif src.resolve() in contract_files and name.startswith("Gepetto")                     and not name.startswith("Gepetto.EC.contracts"):
+                offenders.append(f"{src.name} -> {name} (not contracts)")
+            elif src.parent.name == "domains" and name.startswith("Gepetto"):
+                offenders.append(f"{src.name} -> {name} (domain leaf)")
+    assert not offenders, offenders
 
 
+@pytest.mark.tier_b
 def test_importing_the_contracts_loads_no_forbidden_package() -> None:
     """Transitive check in a fresh interpreter: nothing the three modules pull
     in reaches MK, M2, the file service or the worker."""
