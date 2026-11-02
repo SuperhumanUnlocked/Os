@@ -10992,6 +10992,11 @@
     "Gepetto/persistence/tests/test_state_admission.py"
    ]
   },
+  "Gepetto/persistence/tests/conftest.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
   "Gepetto/persistence/tests/test_adopt.py": {
    "production": [],
    "providers": [],
@@ -12166,6 +12171,8 @@
      "Gepetto/persistence/tests/test_restore.py",
      "Gepetto/persistence/tests/test_runner.py",
      "Gepetto/persistence/tests/test_seed.py",
+     "Gepetto/persistence/tests/test_seed_validation.py",
+     "Gepetto/persistence/tests/test_semantic_export_gate.py",
      "Gepetto/persistence/tests/test_snapshot.py",
      "Gepetto/persistence/tests/test_sqlite_floor_and_wal.py",
      "Gepetto/persistence/tests/test_state_admission.py",

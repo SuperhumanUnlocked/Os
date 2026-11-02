@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import shutil
 from argparse import Namespace
 from pathlib import Path
 
@@ -53,9 +54,24 @@ def policy():
     return load_resilience_policy().policy
 
 
+@pytest.fixture(scope="module")
+def governance_template(tmp_path_factory) -> Path:
+    """One governance DB per module through the real MK migration + seed chain;
+    tests take a byte copy. Safe because the build leaves a single file: the last
+    WAL connection folded and removed its sidecars (asserted)."""
+    db = make_test_governance_db(tmp_path_factory.mktemp("governance-template"))
+    assert not db.with_name(db.name + "-wal").exists() and not db.with_name(db.name + "-shm").exists()
+    return db
+
+
+def _governance_copy(template: Path, directory: Path) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    return Path(shutil.copyfile(template, directory / template.name))
+
+
 @pytest.fixture
-def gov_db(tmp_path):
-    db = make_test_governance_db(tmp_path)
+def gov_db(tmp_path, governance_template):
+    db = _governance_copy(governance_template, tmp_path)
     stamp_identity(db, db_role="governance", schema_owner="MK")
     return db
 
@@ -71,37 +87,33 @@ def _classify(gov_db, policy, **kw):
 # Emission mapping (§3 table)
 # --------------------------------------------------------------------------
 
+# Finding -> emitted class. Every semantic class boots CONDITIONAL and never
+# restores (TestPolicyAndPlan), so a row here decides the label, not the boot.
+_EMISSIONS = [
+    pytest.param(lambda: [_FakeCheck([_fault(ExportGateFault.CROSS_DB_ORPHAN_REFERENCE)])],
+                 "cross_db_fk_inconsistency", id="orphan"),
+    *(pytest.param(lambda code=code: [_FakeCheck([_fault(code)])], "data_drift", id=f"governance-{code.value}")
+      for code in (ExportGateFault.REQUIRED_ROW_MISSING, ExportGateFault.REQUIRED_FIELD_MISMATCH,
+                   ExportGateFault.ROSTER_MEMBER_UNEXPECTED, ExportGateFault.ROSTER_MEMBER_MISSING,
+                   ExportGateFault.FIELD_DRIFT)),
+    pytest.param(lambda: [_FakeCheck([_fault(ExportGateFault.SEMANTIC_VALIDATION_UNAVAILABLE)])],
+                 "semantic_validation_unavailable", id="unavailable-is-not-data-drift"),
+    pytest.param(lambda: [_RaisingCheck()], "semantic_validation_unavailable", id="raising-check"),
+    pytest.param(lambda: [_FakeCheck([_fault(ExportGateFault.FIELD_DRIFT)]), _RaisingCheck()],
+                 "semantic_validation_unavailable", id="unavailable-takes-precedence"),
+    pytest.param(lambda: [_FakeCheck([])], None, id="clean"),
+]
+
+
 class TestMapping:
-    def test_orphan_maps_to_cross_db_fk(self):
-        cls, _ = _run_semantic([_FakeCheck([_fault(ExportGateFault.CROSS_DB_ORPHAN_REFERENCE)])], None)
-        assert cls == "cross_db_fk_inconsistency"
-
-    @pytest.mark.parametrize("code", [
-        ExportGateFault.REQUIRED_ROW_MISSING,
-        ExportGateFault.REQUIRED_FIELD_MISMATCH,
-        ExportGateFault.ROSTER_MEMBER_UNEXPECTED,
-        ExportGateFault.ROSTER_MEMBER_MISSING,
-        ExportGateFault.FIELD_DRIFT,
-    ])
-    def test_governance_findings_map_to_data_drift(self, code):
-        cls, _ = _run_semantic([_FakeCheck([_fault(code)])], None)
-        assert cls == "data_drift"
-
-    def test_unavailable_is_not_data_drift(self):
-        cls, _ = _run_semantic([_FakeCheck([_fault(ExportGateFault.SEMANTIC_VALIDATION_UNAVAILABLE)])], None)
-        assert cls == "semantic_validation_unavailable"
-
-    def test_raising_check_is_unavailable(self):
-        cls, _ = _run_semantic([_RaisingCheck()], None)
-        assert cls == "semantic_validation_unavailable"
-
-    def test_precedence_unavailable_over_findings(self):
-        cls, _ = _run_semantic([
-            _FakeCheck([_fault(ExportGateFault.FIELD_DRIFT)]), _RaisingCheck()], None)
-        assert cls == "semantic_validation_unavailable"
-
-    def test_clean_returns_none(self):
-        assert _run_semantic([_FakeCheck([])], None) is None
+    @pytest.mark.tier_b
+    @pytest.mark.parametrize(("checks", "emitted"), _EMISSIONS)
+    def test_a_finding_maps_to_its_class(self, checks, emitted):
+        result = _run_semantic(checks(), None)
+        if emitted is None:
+            assert result is None
+        else:
+            assert result[0] == emitted
 
 
 # --------------------------------------------------------------------------
@@ -123,14 +135,6 @@ class TestClassifyEmission:
         assert result.category is IntegrityCategory.INTEGRITY_FAULT
         assert result.failure_class == "data_drift"
 
-    def test_orphan_emits_cross_db_fk(self, gov_db, policy):
-        result = _classify(gov_db, policy, semantic_checks=[
-            _FakeCheck([_fault(ExportGateFault.CROSS_DB_ORPHAN_REFERENCE)])])
-        assert result.failure_class == "cross_db_fk_inconsistency"
-
-    def test_raising_check_emits_unavailable(self, gov_db, policy):
-        result = _classify(gov_db, policy, semantic_checks=[_RaisingCheck()])
-        assert result.failure_class == "semantic_validation_unavailable"
 
 
 # --------------------------------------------------------------------------

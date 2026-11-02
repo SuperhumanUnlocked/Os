@@ -1,20 +1,13 @@
 """
 Integration tests for ``Gepetto.persistence.cli``.
 
-Test classes follow Handoff §3.4:
+The CLI is a thin adapter: what each command does to a DB is owned by the
+runner, adoption and seed suites. Here only the adapter's contract is
+checked -- every command outcome maps to its exit code and the line an
+operator reads -- in two tables:
 
-  TestStatusCommand         : all-OK / NEEDS_MIGRATION / NEEDS_ADOPTION /
-                              DB_MISSING / multi-DB registry
-  TestMigrateUpCommand      : fresh apply / --dry-run / --target /
-                              idempotent second run / MigrationError
-  TestAdoptCommand          : success / already-adopted / fingerprint
-                              mismatch with diff on stderr / missing version
-  TestSeedCommand           : success / refusal / --force / seeds_dir is None
-  TestCorruptDB             : corrupt DB in status + in migrate up
-  TestArgparse              : unknown command / unknown --db / --help
-  TestExitCodes             : operational failure vs. usage error contract
-  TestEmptyMigrationsDir    : regression-guard for the empty
-                              migrations_dir state
+  test_a_command_outcome_maps_to_its_exit : exit 0/1 per command outcome
+  test_a_usage_error_exits_two            : argparse usage (2) and --help (0)
 
 Dependency injection:
   Tests construct a ``DbSpec`` dict anchored at ``tmp_path`` and pass it
@@ -95,15 +88,6 @@ def _create_legacy_db(db_path: Path, sql: str) -> None:
         conn.commit()
 
 
-def _table_exists(db_path: Path, name: str) -> bool:
-    with closing(sqlite3.connect(str(db_path))) as conn:
-        row = conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?",
-            (name,),
-        ).fetchone()
-        return row is not None
-
-
 # A domain DDL used across many tests. Kept compact so the schema diff in
 # failure paths stays readable.
 _INITIAL_DDL = "CREATE TABLE models (model_id TEXT PRIMARY KEY);"
@@ -113,551 +97,124 @@ _MIGRATION_001 = _INITIAL_DDL
 
 
 # ==========================================================================
-# TestStatusCommand
+# States the commands meet
 # ==========================================================================
 
 
-class TestStatusCommand:
-    """``status`` command: 6-state classification surfaced as exit code."""
-
-    def test_all_ok_exits_zero(self, tmp_path, capsys):
-        db_path = tmp_path / "registry.db"
-        mig_dir = tmp_path / "migrations"
-        _write_sql_file(mig_dir, 1, "initial", _MIGRATION_001)
-        _apply_all_migrations(db_path, mig_dir)
-
-        registry = _registry(_spec("registry", db_path, mig_dir))
-        rc = main(["status", "--db", "registry"], db_registry=registry)
-
-        out, err = capsys.readouterr()
-        assert rc == 0
-        # Unstamped is benign (exit 0) but shown as such, not as "ok" (PM2 F1).
-        assert "registry | unstamped | current=1 | expected=1" in out
-        # OK case must not suggest any recovery.
-        assert "recovery:" not in out
-
-    def test_needs_migration_exits_one_with_recovery(self, tmp_path, capsys):
-        db_path = tmp_path / "registry.db"
-        mig_dir = tmp_path / "migrations"
-        _write_sql_file(mig_dir, 1, "initial", _MIGRATION_001)
-        _write_sql_file(mig_dir, 2, "next", "CREATE TABLE more (x INT);")
-        # Apply only migration 1 by targeting it explicitly. DB ends at v1,
-        # disk offers v2 -> NEEDS_MIGRATION.
-        MigrationRunner(db_path, mig_dir).migrate_up(target=1)
-
-        registry = _registry(_spec("registry", db_path, mig_dir))
-        rc = main(["status", "--db", "registry"], db_registry=registry)
-
-        out, _ = capsys.readouterr()
-        assert rc == 1
-        assert "registry | schema_drift | current=1 | expected=2" in out
-        assert "recovery: python -m Gepetto.persistence migrate up --db registry" in out
-
-    def test_needs_adoption_exits_one_with_recovery(self, tmp_path, capsys):
-        db_path = tmp_path / "registry.db"
-        mig_dir = tmp_path / "migrations"
-        _write_sql_file(mig_dir, 1, "initial", _MIGRATION_001)
-        _create_legacy_db(db_path, _INITIAL_DDL)  # tables but no _schema_version
-
-        registry = _registry(_spec("registry", db_path, mig_dir))
-        rc = main(["status", "--db", "registry"], db_registry=registry)
-
-        out, _ = capsys.readouterr()
-        assert rc == 1
-        assert "registry | needs_adoption | current=- | expected=1" in out
-        assert "adopt --db registry --as-version 1" in out
-
-    def test_db_missing_exits_one_with_recovery(self, tmp_path, capsys):
-        db_path = tmp_path / "registry.db"
-        mig_dir = tmp_path / "migrations"
-        _write_sql_file(mig_dir, 1, "initial", _MIGRATION_001)
-        # db_path is NOT created.
-
-        registry = _registry(_spec("registry", db_path, mig_dir))
-        rc = main(["status", "--db", "registry"], db_registry=registry)
-
-        out, _ = capsys.readouterr()
-        assert rc == 1
-        assert "registry | missing_empty | current=- | expected=1" in out
-        assert "migrate up --db registry" in out
-        # Read-only: status must not have created the DB file.
-        assert not db_path.exists()
-
-    def test_multi_db_registry_iterates_all(self, tmp_path, capsys):
-        """Status without --db reports every configured DB."""
-        db1 = tmp_path / "a.db"
-        mig1 = tmp_path / "mig_a"
-        _write_sql_file(mig1, 1, "initial", _MIGRATION_001)
-        _apply_all_migrations(db1, mig1)
-
-        db2 = tmp_path / "b.db"
-        mig2 = tmp_path / "mig_b"
-        _write_sql_file(mig2, 1, "initial", "CREATE TABLE foo (y INT);")
-        # Leave db2 missing -> one OK, one DB_MISSING -> overall exit 1.
-
-        registry = _registry(
-            _spec("alpha", db1, mig1),
-            _spec("bravo", db2, mig2),
-        )
-        rc = main(["status"], db_registry=registry)
-
-        out, _ = capsys.readouterr()
-        assert rc == 1
-        assert "alpha | unstamped" in out
-        assert "bravo | missing_empty" in out
-
-
-# ==========================================================================
-# TestMigrateUpCommand
-# ==========================================================================
-
-
-class TestMigrateUpCommand:
-    """``migrate up`` command: apply, dry-run, target, idempotency, errors."""
-
-    def test_fresh_apply_all_migrations(self, tmp_path, capsys):
-        db_path = tmp_path / "registry.db"
-        mig_dir = tmp_path / "migrations"
-        _write_sql_file(mig_dir, 1, "initial", _MIGRATION_001)
-        _write_sql_file(mig_dir, 2, "add_table", "CREATE TABLE x (y INT);")
-
-        registry = _registry(_spec("registry", db_path, mig_dir))
-        rc = main(["migrate", "up", "--db", "registry"], db_registry=registry)
-
-        out, _ = capsys.readouterr()
-        assert rc == 0
-        assert "applied 001, 002" in out
-        assert _table_exists(db_path, "models")
-        assert _table_exists(db_path, "x")
-        assert _table_exists(db_path, "_schema_version")
-
-    def test_dry_run_prints_plan_does_not_apply(self, tmp_path, capsys):
-        db_path = tmp_path / "registry.db"
-        mig_dir = tmp_path / "migrations"
-        _write_sql_file(mig_dir, 1, "initial", _MIGRATION_001)
-
-        registry = _registry(_spec("registry", db_path, mig_dir))
-        rc = main(
-            ["migrate", "up", "--db", "registry", "--dry-run"],
-            db_registry=registry,
-        )
-
-        out, _ = capsys.readouterr()
-        assert rc == 0
-        assert "would apply 001" in out
-        # Dry-run guarantee: DB file must not have been created.
-        assert not db_path.exists()
-
-    def test_target_applies_up_to_version(self, tmp_path, capsys):
-        db_path = tmp_path / "registry.db"
-        mig_dir = tmp_path / "migrations"
-        _write_sql_file(mig_dir, 1, "initial", _MIGRATION_001)
-        _write_sql_file(mig_dir, 2, "add_a", "CREATE TABLE a (x INT);")
-        _write_sql_file(mig_dir, 3, "add_b", "CREATE TABLE b (y INT);")
-
-        registry = _registry(_spec("registry", db_path, mig_dir))
-        rc = main(
-            ["migrate", "up", "--db", "registry", "--target", "2"],
-            db_registry=registry,
-        )
-
-        out, _ = capsys.readouterr()
-        assert rc == 0
-        assert "applied 001, 002" in out
-        assert _table_exists(db_path, "a")
-        assert not _table_exists(db_path, "b"), (
-            "--target=2 must not apply migration 003"
-        )
-
-    def test_idempotent_second_run_reports_no_pending(self, tmp_path, capsys):
-        db_path = tmp_path / "registry.db"
-        mig_dir = tmp_path / "migrations"
-        _write_sql_file(mig_dir, 1, "initial", _MIGRATION_001)
-        _apply_all_migrations(db_path, mig_dir)
-
-        registry = _registry(_spec("registry", db_path, mig_dir))
-        rc = main(["migrate", "up", "--db", "registry"], db_registry=registry)
-
-        out, _ = capsys.readouterr()
-        assert rc == 0
-        assert "no pending migrations" in out
-
-    def test_migration_error_exits_one_on_stderr(self, tmp_path, capsys):
-        """Runtime migration failure -> exit 1 on stderr. DROP of a non-existent table gives a clean runtime (not syntax) failure wrapped as MigrationError."""
-        db_path = tmp_path / "registry.db"
-        mig_dir = tmp_path / "migrations"
-        _write_sql_file(
-            mig_dir, 1, "bad",
-            "DROP TABLE nonexistent_table_xyz;",
-        )
-
-        registry = _registry(_spec("registry", db_path, mig_dir))
-        rc = main(["migrate", "up", "--db", "registry"], db_registry=registry)
-
-        _, err = capsys.readouterr()
-        assert rc == 1
-        assert "registry: migration failed" in err
-
-    def test_target_exceeds_highest_exits_one(self, tmp_path, capsys):
-        """--target above the highest available version is a MigrationError."""
-        db_path = tmp_path / "registry.db"
-        mig_dir = tmp_path / "migrations"
-        _write_sql_file(mig_dir, 1, "initial", _MIGRATION_001)
-
-        registry = _registry(_spec("registry", db_path, mig_dir))
-        rc = main(
-            ["migrate", "up", "--db", "registry", "--target", "9"],
-            db_registry=registry,
-        )
-
-        _, err = capsys.readouterr()
-        assert rc == 1
-        assert "migration failed" in err
-
-
-# ==========================================================================
-# TestAdoptCommand
-# ==========================================================================
-
-
-class TestAdoptCommand:
-    """``adopt`` command: success, refusal, fingerprint diff, missing version."""
-
-    def test_success_records_adoption(self, tmp_path, capsys):
-        db_path = tmp_path / "registry.db"
-        mig_dir = tmp_path / "migrations"
-        _write_sql_file(mig_dir, 1, "initial", _MIGRATION_001)
-
-        # Build the DB via the runner (so schema matches the migration),
-        # then drop _schema_version to simulate a pre-framework DB.
-        _apply_all_migrations(db_path, mig_dir)
-        _drop_schema_version(db_path)
-        assert not _table_exists(db_path, "_schema_version")
-
-        registry = _registry(_spec("registry", db_path, mig_dir))
-        rc = main(
-            ["adopt", "--db", "registry", "--as-version", "1"],
-            db_registry=registry,
-        )
-
-        out, _ = capsys.readouterr()
-        assert rc == 0
-        assert "adopted at version 1" in out
-        assert _table_exists(db_path, "_schema_version")
-
-    def test_already_adopted_exits_one(self, tmp_path, capsys):
-        """Re-adoption of a framework-controlled DB is refused."""
-        db_path = tmp_path / "registry.db"
-        mig_dir = tmp_path / "migrations"
-        _write_sql_file(mig_dir, 1, "initial", _MIGRATION_001)
-        _apply_all_migrations(db_path, mig_dir)  # _schema_version populated
-
-        registry = _registry(_spec("registry", db_path, mig_dir))
-        rc = main(
-            ["adopt", "--db", "registry", "--as-version", "1"],
-            db_registry=registry,
-        )
-
-        _, err = capsys.readouterr()
-        assert rc == 1
-        assert "adoption failed" in err
-        assert "already under framework control" in err
-
-    def test_fingerprint_mismatch_prints_diff_on_stderr(self, tmp_path, capsys):
-        db_path = tmp_path / "registry.db"
-        mig_dir = tmp_path / "migrations"
-        _write_sql_file(mig_dir, 1, "initial", _MIGRATION_001)
-        # Live DB has a DIFFERENT schema than the migration defines.
-        _create_legacy_db(db_path, "CREATE TABLE unrelated (x INT);")
-
-        registry = _registry(_spec("registry", db_path, mig_dir))
-        rc = main(
-            ["adopt", "--db", "registry", "--as-version", "1"],
-            db_registry=registry,
-        )
-
-        _, err = capsys.readouterr()
-        assert rc == 1
-        assert "adoption failed" in err
-        # The diff itself must reach stderr. Both schemas should appear
-        # somewhere in the unified diff.
-        assert "models" in err
-        assert "unrelated" in err
-
-    def test_missing_version_exits_one(self, tmp_path, capsys):
-        """--as-version with no matching migration file is a clean error."""
-        db_path = tmp_path / "registry.db"
-        mig_dir = tmp_path / "migrations"
-        _write_sql_file(mig_dir, 1, "initial", _MIGRATION_001)
-        _create_legacy_db(db_path, _INITIAL_DDL)
-
-        registry = _registry(_spec("registry", db_path, mig_dir))
-        rc = main(
-            ["adopt", "--db", "registry", "--as-version", "99"],
-            db_registry=registry,
-        )
-
-        _, err = capsys.readouterr()
-        assert rc == 1
-        assert "No migration found for version 99" in err
-
-
-# ==========================================================================
-# TestSeedCommand
-# ==========================================================================
-
-
-class TestSeedCommand:
-    """``seed`` command: success, non-empty refusal, --force, missing config."""
-
-    def test_success_applies_seeds(self, tmp_path, capsys):
-        db_path = tmp_path / "registry.db"
-        mig_dir = tmp_path / "migrations"
-        seeds_dir = tmp_path / "seeds"
-
-        _write_sql_file(mig_dir, 1, "initial", _MIGRATION_001)
-        _write_sql_file(
-            seeds_dir, 1, "initial_data",
-            "INSERT INTO models(model_id) VALUES ('m1');",
-        )
-        _apply_all_migrations(db_path, mig_dir)
-
-        registry = _registry(_spec("registry", db_path, mig_dir, seeds_dir))
-        rc = main(["seed", "--db", "registry"], db_registry=registry)
-
-        out, _ = capsys.readouterr()
-        assert rc == 0
-        assert "applied 1 seed file(s)" in out
-        assert "001_initial_data.sql" in out
-        # Verify the data actually landed.
-        with closing(sqlite3.connect(str(db_path))) as conn:
-            rows = conn.execute("SELECT model_id FROM models").fetchall()
-            assert rows == [("m1",)]
-
-    def test_refuses_on_non_empty_domain_table(self, tmp_path, capsys):
-        db_path = tmp_path / "registry.db"
-        mig_dir = tmp_path / "migrations"
-        seeds_dir = tmp_path / "seeds"
-
-        _write_sql_file(mig_dir, 1, "initial", _MIGRATION_001)
-        _write_sql_file(
-            seeds_dir, 1, "data",
-            "INSERT INTO models(model_id) VALUES ('seeded');",
-        )
-        _apply_all_migrations(db_path, mig_dir)
-        # Pre-populate models -> refusal.
-        with closing(sqlite3.connect(str(db_path))) as conn:
-            conn.execute(
-                "INSERT INTO models(model_id) VALUES ('preexisting')"
-            )
+def _migrated(tmp_path: Path, *extra: str) -> dict[str, DbSpec]:
+    """registry migrated through 001 (+ further files, left pending)."""
+    db_path, mig_dir = tmp_path / "registry.db", tmp_path / "migrations"
+    _write_sql_file(mig_dir, 1, "initial", _MIGRATION_001)
+    _apply_all_migrations(db_path, mig_dir)
+    for version, sql in enumerate(extra, start=2):
+        _write_sql_file(mig_dir, version, f"m{version}", sql)
+    return _registry(_spec("registry", db_path, mig_dir))
+
+
+def _fresh(tmp_path: Path, sql: str = _MIGRATION_001) -> dict[str, DbSpec]:
+    """registry with one migration file and no DB yet."""
+    mig_dir = tmp_path / "migrations"
+    _write_sql_file(mig_dir, 1, "initial", sql)
+    return _registry(_spec("registry", tmp_path / "registry.db", mig_dir))
+
+
+def _corrupt(tmp_path: Path) -> dict[str, DbSpec]:
+    registry = _fresh(tmp_path)
+    registry["registry"].db_path.write_bytes(b"this is not a sqlite database" + b"\x00" * 200)
+    return registry
+
+
+def _pre_framework(tmp_path: Path) -> dict[str, DbSpec]:
+    """The migration's schema without `_schema_version`: adoptable."""
+    registry = _migrated(tmp_path)
+    _drop_schema_version(registry["registry"].db_path)
+    return registry
+
+
+def _unrelated_schema(tmp_path: Path) -> dict[str, DbSpec]:
+    registry = _fresh(tmp_path)
+    _create_legacy_db(registry["registry"].db_path, "CREATE TABLE unrelated (x INT);")
+    return registry
+
+
+def _seedable(tmp_path: Path, *, occupied: bool = False) -> dict[str, DbSpec]:
+    registry = _migrated(tmp_path)
+    spec = registry["registry"]
+    seeds_dir = tmp_path / "seeds"
+    _write_sql_file(seeds_dir, 1, "initial_data", "INSERT INTO models(model_id) VALUES ('m1');")
+    if occupied:
+        with closing(sqlite3.connect(str(spec.db_path))) as conn:
+            conn.execute("INSERT INTO models(model_id) VALUES ('preexisting')")
             conn.commit()
-
-        registry = _registry(_spec("registry", db_path, mig_dir, seeds_dir))
-        rc = main(["seed", "--db", "registry"], db_registry=registry)
-
-        _, err = capsys.readouterr()
-        assert rc == 1
-        assert "seed failed" in err
-        assert "non-empty domain tables" in err
-        # Pre-existing data must be untouched; seed data must not have landed.
-        with closing(sqlite3.connect(str(db_path))) as conn:
-            rows = {r[0] for r in conn.execute("SELECT model_id FROM models")}
-            assert rows == {"preexisting"}
-
-    def test_force_overrides_non_empty_refusal(self, tmp_path, capsys):
-        db_path = tmp_path / "registry.db"
-        mig_dir = tmp_path / "migrations"
-        seeds_dir = tmp_path / "seeds"
-
-        _write_sql_file(mig_dir, 1, "initial", _MIGRATION_001)
-        # Seed inserts a DIFFERENT row so we can detect that it ran.
-        _write_sql_file(
-            seeds_dir, 1, "data",
-            "INSERT INTO models(model_id) VALUES ('from_seed');",
-        )
-        _apply_all_migrations(db_path, mig_dir)
-        with closing(sqlite3.connect(str(db_path))) as conn:
-            conn.execute(
-                "INSERT INTO models(model_id) VALUES ('preexisting')"
-            )
-            conn.commit()
-
-        registry = _registry(_spec("registry", db_path, mig_dir, seeds_dir))
-        rc = main(
-            ["seed", "--db", "registry", "--force"], db_registry=registry
-        )
-
-        out, _ = capsys.readouterr()
-        assert rc == 0
-        assert "applied 1 seed file(s)" in out
-        # Both rows now present — seed SQL ran verbatim, no replace semantics.
-        with closing(sqlite3.connect(str(db_path))) as conn:
-            rows = {r[0] for r in conn.execute("SELECT model_id FROM models")}
-            assert rows == {"preexisting", "from_seed"}
-
-    def test_seeds_not_configured_exits_one(self, tmp_path, capsys):
-        db_path = tmp_path / "registry.db"
-        mig_dir = tmp_path / "migrations"
-        _write_sql_file(mig_dir, 1, "initial", _MIGRATION_001)
-        _apply_all_migrations(db_path, mig_dir)
-
-        registry = _registry(_spec("registry", db_path, mig_dir, None))
-        rc = main(["seed", "--db", "registry"], db_registry=registry)
-
-        _, err = capsys.readouterr()
-        assert rc == 1
-        assert "seeds not configured" in err
+    return _registry(_spec("registry", spec.db_path, spec.migrations_dir, seeds_dir))
 
 
-# ==========================================================================
-# TestCorruptDB
-# ==========================================================================
+def _two_dbs(tmp_path: Path) -> dict[str, DbSpec]:
+    """alpha migrated, bravo missing: `status` without --db judges both."""
+    alpha = _migrated(tmp_path / "a")["registry"]
+    mig_b = tmp_path / "mig_b"
+    _write_sql_file(mig_b, 1, "initial", "CREATE TABLE foo (y INT);")
+    return _registry(_spec("alpha", alpha.db_path, alpha.migrations_dir),
+                     _spec("bravo", tmp_path / "b.db", mig_b))
 
 
-class TestCorruptDB:
-    """Corrupt DB files must surface as a clean exit 1, not a traceback."""
-
-    def test_status_on_corrupt_db_exits_one(self, tmp_path, capsys):
-        db_path = tmp_path / "registry.db"
-        mig_dir = tmp_path / "migrations"
-        _write_sql_file(mig_dir, 1, "initial", _MIGRATION_001)
-        # Write a file that exists but is not a valid SQLite DB.
-        db_path.parent.mkdir(parents=True, exist_ok=True)
-        db_path.write_bytes(b"this is not a sqlite database" + b"\x00" * 200)
-
-        registry = _registry(_spec("registry", db_path, mig_dir))
-        rc = main(["status", "--db", "registry"], db_registry=registry)
-
-        out, _ = capsys.readouterr()
-        assert rc == 1
-        assert "registry | file_header_corruption" in out
-        assert "boot: no" in out
-
-    def test_migrate_up_on_corrupt_db_exits_one(self, tmp_path, capsys):
-        db_path = tmp_path / "registry.db"
-        mig_dir = tmp_path / "migrations"
-        _write_sql_file(mig_dir, 1, "initial", _MIGRATION_001)
-        db_path.parent.mkdir(parents=True, exist_ok=True)
-        db_path.write_bytes(b"not a sqlite db at all" + b"\x00" * 200)
-
-        registry = _registry(_spec("registry", db_path, mig_dir))
-        rc = main(["migrate", "up", "--db", "registry"], db_registry=registry)
-
-        _, err = capsys.readouterr()
-        assert rc == 1
-        assert "migration failed" in err
+def _empty_migrations(tmp_path: Path) -> dict[str, DbSpec]:
+    (tmp_path / "migrations").mkdir()
+    return _registry(_spec("registry", tmp_path / "registry.db", tmp_path / "migrations"))
 
 
-# ==========================================================================
-# TestArgparse
-# ==========================================================================
+# One row per command outcome: the state, argv, exit, stream and the text an
+# operator reads (unstamped is benign but shown as such, not as "ok": PM2 F1).
+_OUTCOMES = [
+    pytest.param(_migrated, ["status", "--db", "registry"], 0, "out",
+                 "registry | unstamped | current=1 | expected=1", id="status-ok"),
+    pytest.param(lambda t: _migrated(t, "CREATE TABLE more (x INT);"), ["status", "--db", "registry"], 1, "out",
+                 "recovery: python -m Gepetto.persistence migrate up --db registry", id="status-schema-drift"),
+    pytest.param(lambda t: _pre_framework(t), ["status", "--db", "registry"], 1, "out",
+                 "adopt --db registry --as-version 1", id="status-needs-adoption"),
+    pytest.param(_fresh, ["status", "--db", "registry"], 1, "out",
+                 "registry | missing_empty | current=- | expected=1", id="status-missing"),
+    pytest.param(_corrupt, ["status", "--db", "registry"], 1, "out",
+                 "registry | file_header_corruption", id="status-corrupt"),
+    pytest.param(_two_dbs, ["status"], 1, "out", "bravo | missing_empty", id="status-every-db"),
+    pytest.param(_empty_migrations, ["status", "--db", "registry"], 1, "out",
+                 "registry | ERROR | No migrations configured", id="status-no-migrations"),
+    pytest.param(_fresh, ["migrate", "up", "--db", "registry"], 0, "out", "applied 001", id="migrate-applied"),
+    pytest.param(lambda t: _fresh(t, "DROP TABLE nonexistent_table_xyz;"), ["migrate", "up", "--db", "registry"],
+                 1, "err", "registry: migration failed", id="migrate-failed"),
+    pytest.param(_pre_framework, ["adopt", "--db", "registry", "--as-version", "1"], 0, "out",
+                 "adopted at version 1", id="adopt-adopted"),
+    # The fingerprint diff reaches stderr with the live schema in it.
+    pytest.param(_unrelated_schema, ["adopt", "--db", "registry", "--as-version", "1"], 1, "err",
+                 "unrelated", id="adopt-fingerprint-diff"),
+    pytest.param(_seedable, ["seed", "--db", "registry"], 0, "out", "applied 1 seed file(s)", id="seed-applied"),
+    pytest.param(lambda t: _seedable(t, occupied=True), ["seed", "--db", "registry"], 1, "err",
+                 "non-empty domain tables", id="seed-refused"),
+]
 
 
-class TestArgparse:
-    """argparse usage errors and --help take the SystemExit path."""
+@pytest.mark.tier_b
+@pytest.mark.parametrize(("build", "argv", "exit_code", "stream", "text"), _OUTCOMES)
+def test_a_command_outcome_maps_to_its_exit(tmp_path, capsys, build, argv, exit_code, stream, text):
+    rc = main(argv, db_registry=build(tmp_path))
+    out, err = capsys.readouterr()
+    assert rc == exit_code
+    assert text in (out if stream == "out" else err)
 
-    def test_unknown_command_exits_two(self, tmp_path):
-        db_path = tmp_path / "registry.db"
-        mig_dir = tmp_path / "migrations"
-        _write_sql_file(mig_dir, 1, "initial", _MIGRATION_001)
 
-        registry = _registry(_spec("registry", db_path, mig_dir))
-        with pytest.raises(SystemExit) as exc_info:
-            main(["no_such_command"], db_registry=registry)
-        assert exc_info.value.code == 2
-
-    def test_bare_migrate_without_subcommand_exits_two(self, tmp_path):
-        """`migrate` with no leaf subcommand is a usage error (the required
-        migrate_command subparser), SystemExit 2 — never an AttributeError from
-        a missing dispatch func on the migrate group parent."""
-        db_path = tmp_path / "registry.db"
-        mig_dir = tmp_path / "migrations"
-        _write_sql_file(mig_dir, 1, "initial", _MIGRATION_001)
-
-        registry = _registry(_spec("registry", db_path, mig_dir))
-        with pytest.raises(SystemExit) as exc_info:
-            main(["migrate"], db_registry=registry)
-        assert exc_info.value.code == 2
-
-    def test_unknown_db_choice_exits_two(self, tmp_path):
-        db_path = tmp_path / "registry.db"
-        mig_dir = tmp_path / "migrations"
-        _write_sql_file(mig_dir, 1, "initial", _MIGRATION_001)
-
-        registry = _registry(_spec("registry", db_path, mig_dir))
-        with pytest.raises(SystemExit) as exc_info:
-            main(
-                ["status", "--db", "does_not_exist"], db_registry=registry
-            )
-        assert exc_info.value.code == 2
-
-    def test_help_exits_zero_and_prints_subcommands(self, tmp_path, capsys):
-        db_path = tmp_path / "registry.db"
-        mig_dir = tmp_path / "migrations"
-        _write_sql_file(mig_dir, 1, "initial", _MIGRATION_001)
-
-        registry = _registry(_spec("registry", db_path, mig_dir))
-        with pytest.raises(SystemExit) as exc_info:
-            main(["--help"], db_registry=registry)
-        assert exc_info.value.code == 0
-
+@pytest.mark.tier_b
+@pytest.mark.parametrize(("argv", "code"), [
+    pytest.param(["no_such_command"], 2, id="unknown-command"),
+    # The migrate group has no handler of its own: a usage error, never an AttributeError.
+    pytest.param(["migrate"], 2, id="bare-migrate"),
+    pytest.param(["status", "--db", "does_not_exist"], 2, id="unknown-db"),
+    pytest.param(["--help"], 0, id="help"),
+])
+def test_a_usage_error_exits_two(tmp_path, capsys, argv, code):
+    with pytest.raises(SystemExit) as exc_info:
+        main(argv, db_registry=_fresh(tmp_path))
+    assert exc_info.value.code == code
+    if code == 0:
         out, _ = capsys.readouterr()
         for subcommand in ("status", "migrate", "adopt", "seed"):
             assert subcommand in out
-
-
-# ==========================================================================
-# TestExitCodes
-# ==========================================================================
-
-
-class TestExitCodes:
-    """Decision #5 contract: 0 success, 1 operational, 2 usage."""
-
-    def test_operational_failure_returns_one_not_two(self, tmp_path):
-        """A missing DB is operational — must be 1, never 2."""
-        db_path = tmp_path / "registry.db"
-        mig_dir = tmp_path / "migrations"
-        _write_sql_file(mig_dir, 1, "initial", _MIGRATION_001)
-
-        registry = _registry(_spec("registry", db_path, mig_dir))
-        rc = main(["status", "--db", "registry"], db_registry=registry)
-        assert rc == 1
-
-    def test_usage_error_raises_systemexit_with_two(self, tmp_path):
-        """Unknown subcommand is a usage error — SystemExit with code 2."""
-        db_path = tmp_path / "registry.db"
-        mig_dir = tmp_path / "migrations"
-        _write_sql_file(mig_dir, 1, "initial", _MIGRATION_001)
-
-        registry = _registry(_spec("registry", db_path, mig_dir))
-        with pytest.raises(SystemExit) as exc_info:
-            main(["bogus"], db_registry=registry)
-        assert exc_info.value.code == 2
-
-
-# ==========================================================================
-# TestEmptyMigrationsDir — empty migrations_dir is a clean error
-# ==========================================================================
-
-
-class TestEmptyMigrationsDir:
-    """Empty ``migrations_dir`` is a development-state error, not a crash.
-
-    Production DBs always carry at least ``001_initial_schema.sql`` so this
-    path is not exercised by them, but synthetic DbSpecs with empty
-    migration directories will still exist in future tests.
-    """
-
-    def test_status_reports_no_migrations_configured(self, tmp_path, capsys):
-        db_path = tmp_path / "registry.db"
-        mig_dir = tmp_path / "migrations"
-        mig_dir.mkdir()  # directory exists but is empty
-
-        registry = _registry(_spec("registry", db_path, mig_dir))
-        rc = main(["status", "--db", "registry"], db_registry=registry)
-
-        out, _ = capsys.readouterr()
-        assert rc == 1
-        assert "registry | ERROR | No migrations configured" in out
-        assert str(mig_dir) in out

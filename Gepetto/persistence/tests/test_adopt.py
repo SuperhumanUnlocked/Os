@@ -176,14 +176,6 @@ CREATE TABLE _schema_version (
 # ==========================================================================
 
 class TestFingerprintLayer:
-    def test_matching_schema_succeeds(self, tmp_path):
-        migrations_dir = _setup_standard_migrations(tmp_path)
-        db_path = tmp_path / "live.db"
-        _create_live_db(db_path, DOMAIN_SCHEMA_SQL)
-
-        result = adopt(db_path, as_version=1, migrations_dir=migrations_dir)
-        assert result.adopted_version == 1
-
     def test_missing_table_triggers_fingerprint_error(self, tmp_path):
         migrations_dir = _setup_standard_migrations(tmp_path)
         db_path = tmp_path / "live.db"

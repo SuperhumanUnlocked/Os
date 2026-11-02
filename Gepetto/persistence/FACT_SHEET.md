@@ -2,8 +2,8 @@
 
 **Component:** Gepetto.Persistence
 **Fact Sheet Version:** v1.5.0
-**Describes Code Version:** `9dbfc405`
-**Last Updated:** 2026-10-17
+**Describes Code Version:** `a57b7eca`
+**Last Updated:** 2026-11-02
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -278,12 +278,14 @@ Two helpers, distinct intent. Both autocommit (`isolation_level=None`), `timeout
 
 | Helper | Foreign keys | Journal mode | Used for |
 |--------|--------------|--------------|----------|
-| `connect_read(db_path)` | OFF (intentional — diagnostic paths must open non-FK-clean DBs) | left unchanged | All read paths in production modules |
+| `connect_read(db_path)` | OFF (intentional — diagnostic paths must open non-FK-clean DBs) | left unchanged | All read paths in production modules, except the `recovery.py` holder probe below |
 | `connect_write(db_path)` | ON | sets `journal_mode=WAL` (persistent per file) | All write paths in production modules |
 
 **`connect_read` is a diagnostic open, not a read-only one.** It is a plain writable `sqlite3.connect`: a missing file is created empty, a WAL DB gains `-shm` (and `-wal`), and the last connection to close folds the `-wal` into the main file and deletes both sidecars. Logical content is unchanged; file bytes and sidecars are not. Read a byte copy when that matters (as `restore` does for the live version).
 
 `checkpoint_wal` / `remove_wal_sidecars` are the two operations a file-copy backup path needs against a WAL DB.
+
+One raw opener remains in the package: on POSIX, `recovery.py`'s held-database probe opens `sqlite3.connect(..., timeout=0)` and runs `BEGIN EXCLUSIVE` / `ROLLBACK` to tell whether another process holds the file (Windows asks for an exclusive file handle instead). It is classified in `tests/test_raw_sqlite_openers.py`.
 
 Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect` calls — they simulate foreign DB states (pre-framework schemas, legacy `_schema_meta` rows) and must not be insulated by the helpers under test.
 
@@ -344,5 +346,7 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 cd <lane root>
 .\.venv\Scripts\python.exe -m pytest Gepetto\persistence\tests -v
 ```
+
+Tests marked `tier_b` (shape or format only, no consequential fault) run only in the T3 full run; T1/T2 plans deselect them. A manual run like the one above includes them.
 
 Use the venv interpreter directly; `uv run --locked` silently resyncs the venv (master §6.3).

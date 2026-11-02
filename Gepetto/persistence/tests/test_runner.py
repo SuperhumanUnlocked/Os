@@ -85,20 +85,6 @@ class TestDiscovery:
         runner = _runner(tmp_path)
         assert runner.discover_migrations() == []
 
-    def test_missing_dir_raises(self, tmp_path):
-        runner = MigrationRunner(
-            tmp_path / "db.sqlite", tmp_path / "does_not_exist"
-        )
-        with pytest.raises(MigrationError, match="not found"):
-            runner.discover_migrations()
-
-    def test_path_is_file_not_directory_raises(self, tmp_path):
-        f = tmp_path / "not_a_dir"
-        f.write_text("", encoding="utf-8")
-        runner = MigrationRunner(tmp_path / "db.sqlite", f)
-        with pytest.raises(MigrationError, match="not a directory"):
-            runner.discover_migrations()
-
     def test_non_sql_files_ignored(self, tmp_path):
         runner = _runner(tmp_path)
         _mk_migration(runner.migrations_dir, "001_valid.sql", VALID_MIGRATION_SQL)
@@ -107,31 +93,28 @@ class TestDiscovery:
         result = runner.discover_migrations()
         assert [m.version for m in result] == [1]
 
-    @pytest.mark.parametrize("bad_name", [
-        "1_foo.sql",         # only 1 digit
-        "0001_foo.sql",      # 4 digits
-        "001foo.sql",        # missing underscore
-        "001_.sql",          # empty description
-        "001_foo-bar.sql",   # hyphen in description
-        "abc_foo.sql",       # non-numeric prefix
+    @pytest.mark.parametrize(("files", "location", "refusal"), [
+        pytest.param({"1_foo.sql": VALID_MIGRATION_SQL}, None, "Malformed migration filename", id="one-digit"),
+        pytest.param({"001foo.sql": VALID_MIGRATION_SQL}, None, "Malformed migration filename", id="no-underscore"),
+        pytest.param({"001_foo-bar.sql": VALID_MIGRATION_SQL}, None, "Malformed migration filename",
+                     id="hyphen-in-description"),
+        pytest.param({"000_start.sql": VALID_MIGRATION_SQL}, None, "must be >= 1", id="version-zero"),
+        pytest.param({"001_a.sql": VALID_MIGRATION_SQL, "001_b.sql": VALID_MIGRATION_2_SQL}, None,
+                     "Duplicate migration version 1", id="duplicate-version"),
+        pytest.param({}, "missing", "not found", id="missing-dir"),
+        pytest.param({}, "file", "not a directory", id="path-is-a-file"),
     ])
-    def test_malformed_filenames_raise(self, tmp_path, bad_name):
-        runner = _runner(tmp_path)
-        _mk_migration(runner.migrations_dir, bad_name, VALID_MIGRATION_SQL)
-        with pytest.raises(MigrationError, match="Malformed migration filename"):
-            runner.discover_migrations()
-
-    def test_version_zero_rejected(self, tmp_path):
-        runner = _runner(tmp_path)
-        _mk_migration(runner.migrations_dir, "000_start.sql", VALID_MIGRATION_SQL)
-        with pytest.raises(MigrationError, match="must be >= 1"):
-            runner.discover_migrations()
-
-    def test_duplicate_version_rejected(self, tmp_path):
-        runner = _runner(tmp_path)
-        _mk_migration(runner.migrations_dir, "001_a.sql", VALID_MIGRATION_SQL)
-        _mk_migration(runner.migrations_dir, "001_b.sql", VALID_MIGRATION_2_SQL)
-        with pytest.raises(MigrationError, match="Duplicate migration version 1"):
+    def test_discovery_refuses_a_bad_migration_set(self, tmp_path, files, location, refusal):
+        if location == "missing":
+            runner = MigrationRunner(tmp_path / "db.sqlite", tmp_path / "does_not_exist")
+        elif location == "file":
+            (tmp_path / "not_a_dir").write_text("", encoding="utf-8")
+            runner = MigrationRunner(tmp_path / "db.sqlite", tmp_path / "not_a_dir")
+        else:
+            runner = _runner(tmp_path)
+            for name, sql in files.items():
+                _mk_migration(runner.migrations_dir, name, sql)
+        with pytest.raises(MigrationError, match=refusal):
             runner.discover_migrations()
 
     def test_returns_sorted_ascending(self, tmp_path):
@@ -412,62 +395,34 @@ class TestRollback:
 # Validation (Change A: forbidden transaction control + CREATE TRIGGER)
 # ==========================================================================
 
+# A migration file runs in one transaction the runner owns: transaction control
+# and triggers (whose bodies carry BEGIN/END) are refused, case-insensitively and
+# behind leading comments. `None` = accepted.
+_MIGRATION_SQL = [
+    pytest.param("BEGIN;\nCREATE TABLE foo (x INTEGER);\n", "forbidden transaction control", id="begin"),
+    pytest.param("COMMIT;\nCREATE TABLE foo (x INTEGER);\n", "forbidden transaction control", id="commit"),
+    pytest.param("SAVEPOINT sp1;\nCREATE TABLE foo (x INTEGER);\n", "forbidden transaction control", id="savepoint"),
+    pytest.param("begin;\nCREATE TABLE foo (x INT);\n", "forbidden transaction control", id="lower-case"),
+    pytest.param("-- important comment\n/* block comment */\nBEGIN;\n", "forbidden transaction control",
+                 id="behind-leading-comments"),
+    pytest.param("CREATE TRIGGER log_insert AFTER INSERT ON foo BEGIN INSERT INTO log VALUES (NEW.id); END;",
+                 "CREATE TRIGGER", id="trigger"),
+    pytest.param("CREATE TEMP TRIGGER t AFTER INSERT ON foo BEGIN SELECT 1; END;", "CREATE TRIGGER",
+                 id="temp-trigger"),
+    pytest.param("CREATE TABLE foo (x INTEGER);\nCREATE INDEX idx_foo_x ON foo(x);\n"
+                 "CREATE VIEW v AS SELECT x FROM foo;\nINSERT INTO foo VALUES (1);\n", None, id="plain-ddl-accepted"),
+]
+
+
 class TestValidation:
-    @pytest.mark.parametrize("forbidden", [
-        "BEGIN;",
-        "BEGIN TRANSACTION;",
-        "COMMIT;",
-        "ROLLBACK;",
-        "SAVEPOINT sp1;",
-        "RELEASE sp1;",
-        "END;",
-    ])
-    def test_forbidden_tx_control_rejected(self, forbidden):
-        sql = f"{forbidden}\nCREATE TABLE foo (x INTEGER);\n"
-        with pytest.raises(MigrationError, match="forbidden transaction control"):
-            _validate_sql(_split_sql(sql))
-
-    def test_create_trigger_rejected(self):
-        sql = (
-            "CREATE TRIGGER log_insert AFTER INSERT ON foo "
-            "BEGIN INSERT INTO log VALUES (NEW.id); END;"
-        )
-        with pytest.raises(MigrationError, match="CREATE TRIGGER"):
-            _validate_sql(_split_sql(sql))
-
-    @pytest.mark.parametrize("keyword", ["TEMP", "TEMPORARY"])
-    def test_create_temp_trigger_rejected(self, keyword):
-        sql = (
-            f"CREATE {keyword} TRIGGER t AFTER INSERT ON foo "
-            f"BEGIN SELECT 1; END;"
-        )
-        with pytest.raises(MigrationError, match="CREATE TRIGGER"):
-            _validate_sql(_split_sql(sql))
-
-    def test_case_insensitive_rejection(self):
-        sql = "begin;\nCREATE TABLE foo (x INT);\n"
-        with pytest.raises(MigrationError, match="forbidden transaction control"):
-            _validate_sql(_split_sql(sql))
-
-    def test_forbidden_keyword_after_leading_comment(self):
-        """Leading comments must not hide a forbidden keyword from validation."""
-        sql = (
-            "-- important comment\n"
-            "/* block comment */\n"
-            "BEGIN;\n"
-        )
-        with pytest.raises(MigrationError, match="forbidden transaction control"):
-            _validate_sql(_split_sql(sql))
-
-    def test_plain_ddl_accepted(self):
-        sql = (
-            "CREATE TABLE foo (x INTEGER);\n"
-            "CREATE INDEX idx_foo_x ON foo(x);\n"
-            "CREATE VIEW v AS SELECT x FROM foo;\n"
-            "INSERT INTO foo VALUES (1);\n"
-        )
-        # Must not raise.
-        _validate_sql(_split_sql(sql))
+    @pytest.mark.tier_b
+    @pytest.mark.parametrize(("sql", "refusal"), _MIGRATION_SQL)
+    def test_migration_sql_is_judged(self, sql, refusal):
+        if refusal is None:
+            assert _validate_sql(_split_sql(sql)) is None
+        else:
+            with pytest.raises(MigrationError, match=refusal):
+                _validate_sql(_split_sql(sql))
 
     def test_runner_integration_rejects_forbidden(self, tmp_path):
         """migrate_up surfaces the validation error as MigrationError."""
@@ -484,55 +439,27 @@ class TestValidation:
 # _split_sql behavior
 # ==========================================================================
 
+# Statements as `_split_sql` cuts them: comments ride with the next statement, a
+# semicolon inside a string literal is not a terminator.
+_SPLITS = [
+    pytest.param("-- a line comment\nCREATE TABLE foo (x INT);\n", 1, "CREATE TABLE foo", id="line-comment"),
+    pytest.param("/* a block\n   comment spanning\n   three lines */\nCREATE TABLE foo (x INT);\n", 1,
+                 "CREATE TABLE foo", id="block-comment"),
+    pytest.param("CREATE TABLE foo (\n    id INTEGER PRIMARY KEY,\n    value REAL DEFAULT 0.0\n);\n", 1,
+                 "REAL DEFAULT 0.0", id="multiline-statement"),
+    pytest.param("INSERT INTO foo VALUES ('hello; world; again');\n", 1, "hello; world; again",
+                 id="semicolon-in-string"),
+    pytest.param("   \n\n   ", 0, None, id="blank-script"),
+    pytest.param("CREATE TABLE a (x INT);\nCREATE TABLE b (y INT);\nINSERT INTO a VALUES (1);\n", 3, None,
+                 id="three-statements"),
+]
+
+
 class TestSplitSQL:
-    def test_line_comments_absorbed_into_next_statement(self):
-        sql = (
-            "-- a line comment\n"
-            "CREATE TABLE foo (x INT);\n"
-        )
+    @pytest.mark.tier_b
+    @pytest.mark.parametrize(("sql", "count", "fragment"), _SPLITS)
+    def test_a_script_splits_into_its_statements(self, sql, count, fragment):
         stmts = _split_sql(sql)
-        assert len(stmts) == 1
-        assert "CREATE TABLE foo" in stmts[0]
-
-    def test_block_comments_handled(self):
-        sql = (
-            "/* a block\n"
-            "   comment spanning\n"
-            "   three lines */\n"
-            "CREATE TABLE foo (x INT);\n"
-        )
-        stmts = _split_sql(sql)
-        assert len(stmts) == 1
-        assert "CREATE TABLE foo" in stmts[0]
-
-    def test_multiline_create_table(self):
-        sql = (
-            "CREATE TABLE foo (\n"
-            "    id INTEGER PRIMARY KEY,\n"
-            "    name TEXT NOT NULL,\n"
-            "    value REAL DEFAULT 0.0\n"
-            ");\n"
-        )
-        stmts = _split_sql(sql)
-        assert len(stmts) == 1
-        assert "CREATE TABLE foo" in stmts[0]
-        assert "REAL DEFAULT 0.0" in stmts[0]
-
-    def test_semicolon_inside_string_literal_is_not_a_terminator(self):
-        sql = "INSERT INTO foo VALUES ('hello; world; again');\n"
-        stmts = _split_sql(sql)
-        assert len(stmts) == 1
-        assert "hello; world; again" in stmts[0]
-
-    def test_empty_script_returns_empty_list(self):
-        assert _split_sql("") == []
-        assert _split_sql("   \n\n   ") == []
-
-    def test_multiple_statements_split_correctly(self):
-        sql = (
-            "CREATE TABLE a (x INT);\n"
-            "CREATE TABLE b (y INT);\n"
-            "INSERT INTO a VALUES (1);\n"
-        )
-        stmts = _split_sql(sql)
-        assert len(stmts) == 3
+        assert len(stmts) == count
+        if fragment is not None:
+            assert fragment in stmts[0]

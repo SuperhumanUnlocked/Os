@@ -16,6 +16,8 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+import pytest
+
 from Gepetto.persistence.seed_validation import (
     ExportGateFault,
     GateFault,
@@ -114,13 +116,18 @@ def test_first_export_no_prior_seed_passes(tmp_path):
     assert faults == ()
 
 
-def test_integrity_fault_is_not_forceable():
-    # Built directly: a corrupt file is fiddly to fabricate, but the
-    # forceability contract is the security-relevant property to pin.
-    assert (
-        GateFault(ExportGateFault.INTEGRITY_CHECK_FAILED, "x").forceable
-        is False
-    )
+# Only a min-row shrink may be overridden with --force-min-row-shrink; an integrity
+# fault or any semantic finding never (the security-relevant property).
+@pytest.mark.parametrize(("code", "forceable"), [
+    (ExportGateFault.MIN_ROW_SHRINK, True),
+    (ExportGateFault.INTEGRITY_CHECK_FAILED, False),
+    (ExportGateFault.CROSS_DB_ORPHAN_REFERENCE, False),
+    (ExportGateFault.REQUIRED_ROW_MISSING, False),
+    (ExportGateFault.REQUIRED_FIELD_MISMATCH, False),
+    (ExportGateFault.SEMANTIC_VALIDATION_UNAVAILABLE, False),
+])
+def test_only_a_min_row_shrink_is_forceable(code, forceable):
+    assert GateFault(code, "x").forceable is forceable
 
 
 def test_semantic_subcodes_are_in_the_gate_and_non_forceable():

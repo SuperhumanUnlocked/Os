@@ -80,53 +80,59 @@ def db(tmp_path):
 # Parser
 
 
+def _raw() -> dict:
+    return {
+        "db_role": "registry",
+        "schema_owner": "EC",
+        "tables": [
+            {
+                "table": "widgets",
+                "table_class": "durable-curated",
+                "columns": [
+                    {"column": "id", "column_class": "seedable-public"},
+                ],
+            }
+        ],
+    }
+
+
+def _without_role(raw):
+    del raw["db_role"]
+
+
+def _tables_as_mapping(raw):
+    raw["tables"] = {}
+
+
+def _duplicate_table(raw):
+    raw["tables"].append(raw["tables"][0])
+
+
+def _duplicate_column(raw):
+    raw["tables"][0]["columns"].append({"column": "id", "column_class": "seedable-local"})
+
+
 class TestParser:
-    def _raw(self):
-        return {
-            "db_role": "registry",
-            "schema_owner": "EC",
-            "tables": [
-                {
-                    "table": "widgets",
-                    "table_class": "durable-curated",
-                    "columns": [
-                        {"column": "id", "column_class": "seedable-public"},
-                    ],
-                }
-            ],
-        }
-
-    def test_valid_roundtrip(self):
-        m = parse_manifest(self._raw())
-        assert m.db_role == "registry"
-        assert m.tables[0].table == "widgets"
-        assert m.tables[0].columns[0].column_class == "seedable-public"
-
-    def test_missing_db_role(self):
-        raw = self._raw()
-        del raw["db_role"]
-        with pytest.raises(ManifestParseError):
-            parse_manifest(raw)
-
-    def test_tables_must_be_list(self):
-        raw = self._raw()
-        raw["tables"] = {}
-        with pytest.raises(ManifestParseError):
-            parse_manifest(raw)
-
-    def test_duplicate_table(self):
-        raw = self._raw()
-        raw["tables"].append(raw["tables"][0])
-        with pytest.raises(ManifestParseError):
-            parse_manifest(raw)
-
-    def test_duplicate_column(self):
-        raw = self._raw()
-        raw["tables"][0]["columns"].append(
-            {"column": "id", "column_class": "seedable-local"}
-        )
-        with pytest.raises(ManifestParseError):
-            parse_manifest(raw)
+    @pytest.mark.tier_b
+    @pytest.mark.parametrize(("damage", "refused"), [
+        pytest.param(None, False, id="valid-roundtrip"),
+        pytest.param(_without_role, True, id="missing-db_role"),
+        pytest.param(_tables_as_mapping, True, id="tables-not-a-list"),
+        pytest.param(_duplicate_table, True, id="duplicate-table"),
+        pytest.param(_duplicate_column, True, id="duplicate-column"),
+    ])
+    def test_a_raw_manifest_is_parsed_or_refused(self, damage, refused):
+        raw = _raw()
+        if damage is not None:
+            damage(raw)
+        if refused:
+            with pytest.raises(ManifestParseError):
+                parse_manifest(raw)
+        else:
+            m = parse_manifest(raw)
+            assert m.db_role == "registry"
+            assert m.tables[0].table == "widgets"
+            assert m.tables[0].columns[0].column_class == "seedable-public"
 
 
 # Introspection
@@ -161,33 +167,6 @@ class TestIdentity:
         assert exc.value.code is ClassificationFault.IDENTITY_MISMATCH
 
 
-class TestVocabulary:
-    def test_unknown_table_class(self, db):
-        m = _full_manifest()
-        bad = TableClassification(
-            table="widgets", table_class="bogus-class",
-            columns=m.tables[0].columns,
-        )
-        m = DbClassificationManifest(m.db_role, m.schema_owner, (bad, m.tables[1]))
-        with pytest.raises(ClassificationError) as exc:
-            validate_manifest(db, m, POLICY)
-        assert exc.value.code is ClassificationFault.UNKNOWN_TABLE_CLASS
-
-    def test_unknown_column_class(self, db):
-        m = _full_manifest()
-        bad = TableClassification(
-            table="widgets", table_class="durable-curated",
-            columns=(
-                ColumnClassification("id", "seedable-public"),
-                ColumnClassification("name", "bogus-col-class"),
-            ),
-        )
-        m = DbClassificationManifest(m.db_role, m.schema_owner, (bad, m.tables[1]))
-        with pytest.raises(ClassificationError) as exc:
-            validate_manifest(db, m, POLICY)
-        assert exc.value.code is ClassificationFault.UNKNOWN_COLUMN_CLASS
-
-
 class TestCoverage:
     def test_unclassified_table(self, db):
         m = _full_manifest()
@@ -211,35 +190,49 @@ class TestCoverage:
         assert exc.value.code is ClassificationFault.UNCLASSIFIED_COLUMN
 
 
-class TestStaleness:
-    def test_stale_manifest_table(self, db):
-        m = _full_manifest()
-        ghost = TableClassification(
-            table="ghosts", table_class="durable-curated",
-            columns=(ColumnClassification("x", "seedable-public"),),
-        )
-        m = DbClassificationManifest(m.db_role, m.schema_owner,
-                                     m.tables + (ghost,))
-        with pytest.raises(ClassificationError) as exc:
-            validate_manifest(db, m, POLICY)
-        assert exc.value.code is ClassificationFault.STALE_MANIFEST_TABLE
-
-    def test_stale_manifest_column(self, db):
-        m = _full_manifest()
-        widgets = TableClassification(
-            table="widgets", table_class="durable-curated",
-            columns=m.tables[0].columns + (
-                ColumnClassification("ghost_col", "seedable-public"),
-            ),
-        )
-        m = DbClassificationManifest(m.db_role, m.schema_owner,
-                                     (widgets, m.tables[1]))
-        with pytest.raises(ClassificationError) as exc:
-            validate_manifest(db, m, POLICY)
-        assert exc.value.code is ClassificationFault.STALE_MANIFEST_COLUMN
+def _widgets(table_class: str = "durable-curated", *extra: ColumnClassification,
+             name_class: str = "seedable-public") -> TableClassification:
+    return TableClassification(
+        table="widgets", table_class=table_class,
+        columns=(ColumnClassification("id", "seedable-public"),
+                 ColumnClassification("name", name_class), *extra),
+    )
 
 
-class TestPositive:
-    def test_full_valid_manifest_passes(self, db):
-        # No raise: stamped DB, real vocab, full coverage, no stale entries.
-        validate_manifest(db, _full_manifest(), POLICY)
+def _with_widgets(widgets: TableClassification) -> DbClassificationManifest:
+    m = _full_manifest()
+    return DbClassificationManifest(m.db_role, m.schema_owner, (widgets, m.tables[1]))
+
+
+def _with_ghost_table() -> DbClassificationManifest:
+    m = _full_manifest()
+    ghost = TableClassification(
+        table="ghosts", table_class="durable-curated",
+        columns=(ColumnClassification("x", "seedable-public"),),
+    )
+    return DbClassificationManifest(m.db_role, m.schema_owner, m.tables + (ghost,))
+
+
+class TestVocabularyAndStaleness:
+    """The real MK vocabulary, and no manifest entry the schema no longer has.
+    `None` = the full manifest validates."""
+
+    @pytest.mark.tier_b
+    @pytest.mark.parametrize(("manifest", "fault"), [
+        pytest.param(lambda: _with_widgets(_widgets("bogus-class")),
+                     ClassificationFault.UNKNOWN_TABLE_CLASS, id="unknown-table-class"),
+        pytest.param(lambda: _with_widgets(_widgets(name_class="bogus-col-class")),
+                     ClassificationFault.UNKNOWN_COLUMN_CLASS, id="unknown-column-class"),
+        pytest.param(_with_ghost_table, ClassificationFault.STALE_MANIFEST_TABLE, id="stale-table"),
+        pytest.param(lambda: _with_widgets(_widgets("durable-curated",
+                                                    ColumnClassification("ghost_col", "seedable-public"))),
+                     ClassificationFault.STALE_MANIFEST_COLUMN, id="stale-column"),
+        pytest.param(_full_manifest, None, id="full-valid-manifest"),
+    ])
+    def test_a_manifest_is_validated_against_vocabulary_and_schema(self, db, manifest, fault):
+        if fault is None:
+            assert validate_manifest(db, manifest(), POLICY) is None
+        else:
+            with pytest.raises(ClassificationError) as exc:
+                validate_manifest(db, manifest(), POLICY)
+            assert exc.value.code is fault

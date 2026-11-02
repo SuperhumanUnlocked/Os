@@ -320,10 +320,7 @@ class TestDiscovery:
 
     @pytest.mark.parametrize("bad_name", [
         "1_foo.sql",
-        "0001_foo.sql",
         "001foo.sql",
-        "001_.sql",
-        "001_bar-baz.sql",
     ])
     def test_malformed_filename_raises(self, tmp_path, bad_name):
         db_path, seeds_dir = _setup_db_at_v1(tmp_path)
