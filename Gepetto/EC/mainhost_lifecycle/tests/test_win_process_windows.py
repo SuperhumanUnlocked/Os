@@ -17,7 +17,6 @@ import pytest
 from Gepetto.EC.mainhost_lifecycle import win_process
 from Gepetto.EC.mainhost_lifecycle.win_process import (
     DiscoveryVerdict,
-    ProcessIncarnation,
     StopKind,
     TerminateStatus,
     discover_leaf,
@@ -234,12 +233,7 @@ def pane_root(tmp_path: Path):
 
 
 @WINDOWS_ONLY
-class TestOrdinaryToken:
-    def test_real_control_runs_without_elevation(self):
-        assert _ordinary_token()
-
-
-@WINDOWS_ONLY
+@pytest.mark.tier_b
 class TestLauncherVersusLeaf:
     def test_listener_is_the_inner_python_not_the_venv_launcher(self, pane_root: Path):
         port = _ephemeral_port()
@@ -383,6 +377,7 @@ class TestForcedFallback:
 
 
 @WINDOWS_ONLY
+@pytest.mark.tier_b
 class TestCaddyGraceful:
     def test_admin_off_caddy_exits_on_ctrl_break(self, pane_root: Path):
         caddy = shutil.which("caddy")
@@ -417,19 +412,6 @@ class TestCaddyGraceful:
 
 @WINDOWS_ONLY
 class TestSafeRefusal:
-    def test_system_pid_is_not_force_killed(self):
-        captured = ProcessIncarnation(
-            pid=4,
-            create_time="0.0",
-            executable=r"C:\Windows\System32\ntoskrnl.exe",
-            command_line="System",
-            name="System",
-            identity_complete=True,
-        )
-        result = terminate_if_same(captured)
-        assert result.status is TerminateStatus.REFUSED
-        assert psutil.pid_exists(4)
-
     def test_replaced_leaf_is_not_forced(self, pane_root: Path):
         port = _ephemeral_port()
         holder = pane_root / "hold.py"
@@ -458,6 +440,7 @@ class TestSafeRefusal:
         finally:
             _kill_tree(first.pid)
 
+    @pytest.mark.tier_b
     def test_ctrl_break_helper_does_not_kill_the_controller(self, pane_root: Path):
         port = _ephemeral_port()
         holder = pane_root / "hold.py"

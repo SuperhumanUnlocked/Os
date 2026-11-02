@@ -3157,7 +3157,6 @@
     "Gepetto/EC/device_agents/tests/_release_fixture.py",
     "Gepetto/EC/device_agents/tests/_single_flight_holder.py",
     "Gepetto/EC/file_service/tests/conftest.py",
-    "Gepetto/EC/mainhost_lifecycle/tests/smoke_windows.py",
     "Gepetto/EC/profiles/tests/_fixtures.py",
     "Gepetto/EC/profiles/tests/support.py",
     "Gepetto/EC/registry/tests/_reconcile_probe.py",
@@ -3274,7 +3273,6 @@
     "Gepetto/EC/mainhost_lifecycle/tests/test_inventory.py",
     "Gepetto/EC/mainhost_lifecycle/tests/test_models.py",
     "Gepetto/EC/mainhost_lifecycle/tests/test_operations.py",
-    "Gepetto/EC/mainhost_lifecycle/tests/test_smoke_windows.py",
     "Gepetto/EC/mainhost_lifecycle/tests/test_win_process.py",
     "Gepetto/EC/mainhost_lifecycle/tests/test_win_process_windows.py",
     "Gepetto/EC/profiles/tests/test_cli.py",
@@ -3405,8 +3403,7 @@
     "Gepetto/EC/mainhost_lifecycle/win_process.py"
    ],
    "providers": [
-    "Gepetto/EC/bootstrap/tests/support.py",
-    "Gepetto/EC/mainhost_lifecycle/tests/smoke_windows.py"
+    "Gepetto/EC/bootstrap/tests/support.py"
    ],
    "tests": [
     "Gepetto/EC/bootstrap/tests/test_campaign.py",
@@ -3431,7 +3428,6 @@
     "Gepetto/EC/mainhost_lifecycle/tests/test_controller.py",
     "Gepetto/EC/mainhost_lifecycle/tests/test_guard.py",
     "Gepetto/EC/mainhost_lifecycle/tests/test_inventory.py",
-    "Gepetto/EC/mainhost_lifecycle/tests/test_models.py",
     "Gepetto/EC/mainhost_lifecycle/tests/test_operations.py",
     "Gepetto/EC/mainhost_lifecycle/tests/test_win_process.py",
     "Gepetto/EC/profiles/tests/test_provisioning.py"
@@ -3441,9 +3437,7 @@
    "production": [
     "Gepetto/EC/mainhost_lifecycle/operations.py"
    ],
-   "providers": [
-    "Gepetto/EC/mainhost_lifecycle/tests/smoke_windows.py"
-   ],
+   "providers": [],
    "tests": [
     "Gepetto/EC/bootstrap/tests/test_convergence_regression.py",
     "Gepetto/EC/bootstrap/tests/test_entry_wrappers.py",
@@ -3514,7 +3508,6 @@
     "Gepetto/EC/mainhost_lifecycle/tests/test_controller.py",
     "Gepetto/EC/mainhost_lifecycle/tests/test_guard.py",
     "Gepetto/EC/mainhost_lifecycle/tests/test_inventory.py",
-    "Gepetto/EC/mainhost_lifecycle/tests/test_models.py",
     "Gepetto/EC/mainhost_lifecycle/tests/test_operations.py",
     "Gepetto/EC/mainhost_lifecycle/tests/test_win_process.py"
    ]
@@ -5682,7 +5675,6 @@
     "Gepetto/EC/mainhost_lifecycle/tests/test_inventory.py",
     "Gepetto/EC/mainhost_lifecycle/tests/test_models.py",
     "Gepetto/EC/mainhost_lifecycle/tests/test_operations.py",
-    "Gepetto/EC/mainhost_lifecycle/tests/test_smoke_windows.py",
     "Gepetto/EC/mainhost_lifecycle/tests/test_win_process.py",
     "Gepetto/EC/mainhost_lifecycle/tests/test_win_process_windows.py"
    ]
@@ -5755,16 +5747,12 @@
   "Gepetto/EC/mainhost_lifecycle/tests/__init__.py": {
    "production": [],
    "providers": [],
-   "tests": [
-    "Gepetto/EC/mainhost_lifecycle/tests/test_smoke_windows.py"
-   ]
+   "tests": []
   },
-  "Gepetto/EC/mainhost_lifecycle/tests/smoke_windows.py": {
+  "Gepetto/EC/mainhost_lifecycle/tests/conftest.py": {
    "production": [],
    "providers": [],
-   "tests": [
-    "Gepetto/EC/mainhost_lifecycle/tests/test_smoke_windows.py"
-   ]
+   "tests": []
   },
   "Gepetto/EC/mainhost_lifecycle/tests/test_controller.py": {
    "production": [],
@@ -5787,11 +5775,6 @@
    "tests": []
   },
   "Gepetto/EC/mainhost_lifecycle/tests/test_operations.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/EC/mainhost_lifecycle/tests/test_smoke_windows.py": {
    "production": [],
    "providers": [],
    "tests": []
@@ -8079,7 +8062,6 @@
     "Gepetto/EC/file_service/tests/test_ops_authz.py",
     "Gepetto/EC/file_service/tests/test_persistence_bootstrap.py",
     "Gepetto/EC/file_service/tests/test_workspace_root_per_client.py",
-    "Gepetto/EC/mainhost_lifecycle/tests/test_controller.py",
     "Gepetto/EC/workerbee/tests/integration/test_e2e.py",
     "Gepetto/EC/workerbee/tests/test_bl077_ap3_profile_contract.py",
     "Gepetto/M2/flow/stores/tests/test_pending_retention.py",
@@ -8852,7 +8834,6 @@
     "Gepetto/EC/bootstrap/tests/test_ports.py",
     "Gepetto/EC/contracts/tests/test_module_admission.py",
     "Gepetto/EC/file_service/tests/test_bl084_ap3_move_channels.py",
-    "Gepetto/EC/mainhost_lifecycle/tests/test_controller.py",
     "Gepetto/EC/workerbee/tests/integration/test_e2e.py",
     "Gepetto/M2/tests/test_ap10_m2_routing.py",
     "Gepetto/M2/tests/test_bl063_ap3_correlation_contract.py",
@@ -9856,7 +9837,6 @@
     "Gepetto/EC/device_agents/tests/_single_flight_holder.py",
     "Gepetto/EC/file_service/test_support.py",
     "Gepetto/EC/file_service/tests/conftest.py",
-    "Gepetto/EC/mainhost_lifecycle/tests/smoke_windows.py",
     "Gepetto/EC/profiles/tests/_fixtures.py",
     "Gepetto/EC/profiles/tests/support.py",
     "Gepetto/EC/registry/test_support.py",
@@ -10012,7 +9992,6 @@
     "Gepetto/EC/mainhost_lifecycle/tests/test_inventory.py",
     "Gepetto/EC/mainhost_lifecycle/tests/test_models.py",
     "Gepetto/EC/mainhost_lifecycle/tests/test_operations.py",
-    "Gepetto/EC/mainhost_lifecycle/tests/test_smoke_windows.py",
     "Gepetto/EC/mainhost_lifecycle/tests/test_win_process.py",
     "Gepetto/EC/mainhost_lifecycle/tests/test_win_process_windows.py",
     "Gepetto/EC/profiles/tests/test_cli.py",
@@ -11773,7 +11752,6 @@
      "Gepetto/EC/bootstrap/tests/test_lock.py",
      "Gepetto/EC/contracts/tests/test_module_admission.py",
      "Gepetto/EC/mainhost_lifecycle/guard.py",
-     "Gepetto/EC/mainhost_lifecycle/tests/smoke_windows.py",
      "Gepetto/EC/mainhost_lifecycle/tests/test_win_process_windows.py",
      "Gepetto/EC/mainhost_lifecycle/win_process.py"
     ],
@@ -11927,7 +11905,8 @@
      "Gepetto/EC/mainhost_lifecycle/tests/test_guard.py",
      "Gepetto/EC/mainhost_lifecycle/tests/test_inventory.py",
      "Gepetto/EC/mainhost_lifecycle/tests/test_models.py",
-     "Gepetto/EC/mainhost_lifecycle/tests/test_smoke_windows.py",
+     "Gepetto/EC/mainhost_lifecycle/tests/test_operations.py",
+     "Gepetto/EC/mainhost_lifecycle/tests/test_win_process.py",
      "Gepetto/EC/mainhost_lifecycle/tests/test_win_process_windows.py",
      "Gepetto/EC/profiles/tests/_fixtures.py",
      "Gepetto/EC/profiles/tests/test_cli.py",

@@ -4,6 +4,8 @@ import ast
 import inspect
 from pathlib import Path
 
+import pytest
+
 from Gepetto.EC.bootstrap.facts import (
     CwdAnchor,
     EvidenceKind,
@@ -253,7 +255,7 @@ class TestRefusal:
 class TestResourceAndPane:
     def test_absent_without_reuse_is_not_success(self):
         hooks = _hooks({}, (), reuse=False, live=set())
-        result = stop_leaf(PORT, SIG, hooks=hooks)
+        result = stop_leaf(PORT, SIG, resource_timeout=0, hooks=hooks)
         assert not result.ok
         assert result.kind is StopKind.FAILED
         assert result.resource is not None
@@ -267,7 +269,9 @@ class TestResourceAndPane:
 
     def test_reuse_gates_success_after_leaf_exit(self):
         hooks = _hooks(_owned_tree(), (30,), reuse=False, break_status=BreakStatus.FAILED)
-        result = stop_leaf(PORT, SIG, graceful_timeout=0, force_timeout=0, hooks=hooks)
+        result = stop_leaf(
+            PORT, SIG, graceful_timeout=0, force_timeout=0, resource_timeout=0, hooks=hooks
+        )
         assert not result.ok
         assert result.kind is StopKind.FAILED
         assert result.resource is not None
@@ -346,6 +350,7 @@ class TestHelperShape:
         assert "CTRL_C_EVENT" not in helper
         assert "CTRL_BREAK_EVENT" in helper
 
+    @pytest.mark.tier_b
     def test_send_ctrl_break_is_a_subprocess_not_in_process(self):
         source = inspect.getsource(send_ctrl_break)
         assert "subprocess.run" in source
@@ -373,6 +378,7 @@ class TestHelperShape:
         assert "GenerateConsoleCtrlEvent" not in module_fn_sources
         assert "TerminateProcess" in called or "terminate_if_same" in source
 
+    @pytest.mark.tier_b
     def test_controller_is_not_wired_to_productive_stop(self):
         from Gepetto.EC.mainhost_lifecycle import controller
 
