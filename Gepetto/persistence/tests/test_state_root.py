@@ -66,16 +66,19 @@ def _scratch_bundle(tmp_path: Path, data_dir: str) -> Path:
 
 
 class TestResolution:
+    @pytest.mark.tier_b
     def test_a_relative_data_dir_resolves_under_the_bundle_root(self, tmp_path):
         bundle = _scratch_bundle(tmp_path, "var/data")
         assert sr.resolve_state_root(bundle_root=bundle) == bundle / "var" / "data"
 
+    @pytest.mark.tier_b
     def test_an_absolute_data_dir_is_taken_as_given(self, tmp_path):
         """The productive shape: a root outside every worktree, used verbatim."""
         external = tmp_path / "productive" / "state"
         bundle = _scratch_bundle(tmp_path, external.as_posix())
         assert sr.resolve_state_root(bundle_root=bundle) == external
 
+    @pytest.mark.tier_b
     def test_the_root_need_not_exist_to_resolve(self, tmp_path):
         """Resolution is a path computation, not a probe — first boot resolves
         the root it is about to create."""
@@ -96,6 +99,7 @@ class TestResolution:
             sr.resolve_state_root(bundle_root=tmp_path / "no-bundle-here")
 
 
+@pytest.mark.tier_b
 class TestMemoization:
     def test_the_config_is_read_once_per_key(self, tmp_path, monkeypatch):
         """`RegistryStore()` is constructed at 11 sites; re-reading runtime.json
@@ -145,6 +149,7 @@ class TestMemoization:
         assert sr.resolve_state_root(bundle_root=scratch) == scratch_root
 
 
+@pytest.mark.tier_b
 class TestDerivedLayout:
     def test_every_path_hangs_off_the_one_root(self, tmp_path):
         bundle = _scratch_bundle(tmp_path, "var/data")
@@ -255,6 +260,7 @@ class TestDerivedLayout:
         assert tooling._backup_dir(store) == sr.registry_backups_dir()
 
 
+@pytest.mark.tier_b
 class TestSingleDerivation:
     """BL-050 AP-3's whole point: one answer, not two that happen to match."""
 
@@ -616,6 +622,7 @@ class TestManifestStructure:
                 sr.release_identity(root=root)
 
 
+@pytest.mark.tier_b
 class TestDevCheckoutAuthority:
     """F162-25: "may this root write into its source tree?" -- its own question,
     answered yes only for a provable development checkout."""
@@ -784,6 +791,7 @@ class TestProductionPredicate:
         assert sr.is_production_root(root=root, bundle_root=inside) is False
 
 
+@pytest.mark.tier_b
 class TestNoGitOnTheProductionPath:
     """BL-162 AP-2: the git-based predicate is gone, and with it every git
     subprocess in this package."""
@@ -811,6 +819,7 @@ class TestNoGitOnTheProductionPath:
         assert "subprocess" not in imported
 
 
+@pytest.mark.tier_b
 class TestStorePathOracle:
     """BL-162 AC4: no production module outside `db_registry.py` constructs a
     path to the governance, access or assessment store or to `pending_payloads`.

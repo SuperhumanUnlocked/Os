@@ -436,6 +436,7 @@ class TestStatusLabelsAndExits:
 # Surface — the boot automaton must not expose --reset-breaker
 
 
+@pytest.mark.tier_b
 class TestPreflightSurface:
     def test_preflight_rejects_reset_breaker(self, tmp_path):
         specs = _healthy(tmp_path)

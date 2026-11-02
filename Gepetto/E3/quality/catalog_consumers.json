@@ -3675,11 +3675,6 @@
     "Gepetto/EC/mainhost_lifecycle/tests/test_operations.py"
    ]
   },
-  "Gepetto/EC/bootstrap/tests/conftest.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
   "Gepetto/EC/bootstrap/tests/support.py": {
    "production": [],
    "providers": [],
@@ -4059,11 +4054,6 @@
    "tests": [
     "Gepetto/EC/contracts/tests/test_module_admission.py"
    ]
-  },
-  "Gepetto/EC/contracts/tests/conftest.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
   },
   "Gepetto/EC/contracts/tests/fixtures/__init__.py": {
    "production": [],
@@ -5745,11 +5735,6 @@
    ]
   },
   "Gepetto/EC/mainhost_lifecycle/tests/__init__.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "Gepetto/EC/mainhost_lifecycle/tests/conftest.py": {
    "production": [],
    "providers": [],
    "tests": []
@@ -10897,11 +10882,6 @@
     "Gepetto/persistence/tests/test_state_admission.py"
    ]
   },
-  "Gepetto/persistence/tests/conftest.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
   "Gepetto/persistence/tests/test_adopt.py": {
    "production": [],
    "providers": [],
@@ -11837,8 +11817,10 @@
      "Gepetto/EC/contracts/tests/test_execution_contracts.py",
      "Gepetto/EC/contracts/tests/test_executor_registry.py",
      "Gepetto/EC/contracts/tests/test_facet_model.py",
+     "Gepetto/EC/contracts/tests/test_governance_diagnostics.py",
      "Gepetto/EC/contracts/tests/test_module_admission.py",
      "Gepetto/EC/contracts/tests/test_runtime_alignment.py",
+     "Gepetto/EC/contracts/tests/test_tool_catalog.py",
      "Gepetto/EC/contracts/tests/test_tool_failure_contract.py",
      "Gepetto/EC/contracts/tests/test_transport_pins.py",
      "Gepetto/EC/device_agents/tests/test_activate_profiles.py",
@@ -12069,8 +12051,10 @@
      "Gepetto/persistence/tests/test_bootstrap.py",
      "Gepetto/persistence/tests/test_classification.py",
      "Gepetto/persistence/tests/test_cli.py",
+     "Gepetto/persistence/tests/test_db_registry_guard.py",
      "Gepetto/persistence/tests/test_identity.py",
      "Gepetto/persistence/tests/test_preflight.py",
+     "Gepetto/persistence/tests/test_raw_sqlite_openers.py",
      "Gepetto/persistence/tests/test_recovery.py",
      "Gepetto/persistence/tests/test_resilience_policy.py",
      "Gepetto/persistence/tests/test_restore.py",
@@ -12080,6 +12064,7 @@
      "Gepetto/persistence/tests/test_semantic_export_gate.py",
      "Gepetto/persistence/tests/test_snapshot.py",
      "Gepetto/persistence/tests/test_sqlite_floor_and_wal.py",
+     "Gepetto/persistence/tests/test_startup_integrity.py",
      "Gepetto/persistence/tests/test_state_admission.py",
      "Gepetto/persistence/tests/test_state_root.py",
      "Gepetto/tests/test_dto_discipline.py"

@@ -1,4 +1,4 @@
-"""M2/flow store test configuration: the `tier_b` marker and the access.db template."""
+"""M2/flow store test configuration: the access.db template."""
 
 import shutil
 from pathlib import Path
@@ -6,16 +6,6 @@ from pathlib import Path
 import pytest
 
 from Gepetto.EC.file_service.test_support import apply_access_migrations
-
-
-def pytest_configure(config):
-    # T1/T2 plans deselect `tier_b` (`-m "not tier_b"`); only the T3 full run
-    # and a manual run without `-m` execute these tests.
-    config.addinivalue_line(
-        "markers",
-        "tier_b: shape/format-only evidence (no consequential fault); meant for "
-        "integration (T3) only",
-    )
 
 
 @pytest.fixture(scope="module")

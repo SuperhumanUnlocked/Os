@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
+import pytest
+
 from Gepetto.EC.contracts.governance_diagnostics import (
     AUDIT_DIAGNOSTIC_KEYS,
     GovernanceWrapper,
@@ -54,6 +56,7 @@ class TestFieldSetMembership:
         assert "edit_details" not in GovernanceWrapper.field_names()
 
 
+@pytest.mark.tier_b
 class TestDtoSerialisation:
     """from_decision / to_diagnostics round-trip and client_id conditional."""
 
@@ -147,6 +150,7 @@ class TestResolvedPathNotLeaked:
         assert "resolved_path" in debug_body
 
 
+@pytest.mark.tier_b
 class TestTruthAnchorInjection:
     """The REAL S1 injection builder emits exactly the wrapper keys.
 
@@ -186,6 +190,7 @@ def _ad(**overrides):
     return SimpleNamespace(**base)
 
 
+@pytest.mark.tier_b
 class TestBl086ValueEnums:
     """The three values are typed enums at the DTO boundary; the single
     `.value` chokepoint (`to_diagnostics`) re-emits the exact wire literals."""

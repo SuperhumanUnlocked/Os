@@ -166,6 +166,7 @@ class TestDBEmpty:
 # ==========================================================================
 
 class TestRecoveryCommand:
+    @pytest.mark.tier_b
     def test_db_missing_recovery_has_exact_form(self, tmp_path):
         db_path = tmp_path / "missing.db"
         result = check(db_path, expected_version=1, db_name="governance")
@@ -174,6 +175,7 @@ class TestRecoveryCommand:
             "python -m Gepetto.persistence migrate up --db governance"
         )
 
+    @pytest.mark.tier_b
     def test_recovery_uses_db_name_not_db_path(self, tmp_path):
         """Recovery command must reference the symbolic db_name only."""
         db_path = tmp_path / "some" / "nested" / "specific_path.db"
@@ -242,6 +244,7 @@ class TestCorruptDB:
 # ==========================================================================
 
 class TestResultContract:
+    @pytest.mark.tier_b
     def test_result_is_frozen(self, tmp_path):
         db_path = tmp_path / "missing.db"
         result = check(db_path, expected_version=1, db_name="registry")
@@ -254,6 +257,7 @@ class TestResultContract:
 # ==========================================================================
 
 class TestStateEnum:
+    @pytest.mark.tier_b
     def test_state_completeness(self):
         """All 6 states plus OK are present."""
         expected = {

@@ -17,6 +17,8 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+import pytest
+
 from Gepetto.persistence.identity import stamp_identity
 from Gepetto.persistence.resilience_policy import load_resilience_policy
 from Gepetto.persistence.startup_integrity import IntegrityCategory, classify
@@ -60,6 +62,7 @@ def _classify(db: Path, *, expected: int = 1, role: str = "registry", owner: str
     )
 
 
+@pytest.mark.tier_b
 def test_stamped_migrated_is_ok(tmp_path):
     r = _classify(_db(tmp_path, version=1, stamped=True), expected=1)
     assert r.category is IntegrityCategory.OK
@@ -67,6 +70,7 @@ def test_stamped_migrated_is_ok(tmp_path):
     assert r.setup_state is None
 
 
+@pytest.mark.tier_b
 def test_unstamped_is_ok_with_benign_setup_note(tmp_path):
     r = _classify(_db(tmp_path, version=1, stamped=False), expected=1)
     assert r.category is IntegrityCategory.OK
@@ -81,6 +85,7 @@ def test_divergent_identity_is_non_authoritative(tmp_path):
     assert r.rule.boot.value == "no"
 
 
+@pytest.mark.tier_b
 def test_code_ahead_is_schema_drift_conditional(tmp_path):
     r = _classify(_db(tmp_path, version=1, stamped=True), expected=2)
     assert r.category is IntegrityCategory.INTEGRITY_FAULT
@@ -89,6 +94,7 @@ def test_code_ahead_is_schema_drift_conditional(tmp_path):
     assert r.raw_state == "needs_migration"  # raw state preserved for the operator
 
 
+@pytest.mark.tier_b
 def test_pre_framework_db_is_operator_setup(tmp_path):
     r = _classify(_db(tmp_path, framework=False), expected=1)
     assert r.category is IntegrityCategory.OPERATOR_SETUP
@@ -96,12 +102,14 @@ def test_pre_framework_db_is_operator_setup(tmp_path):
     assert r.failure_class is None  # not pressed into the integrity vocabulary
 
 
+@pytest.mark.tier_b
 def test_missing_db_is_missing_empty(tmp_path):
     r = _classify(tmp_path / "nope.db", expected=1)
     assert r.failure_class == "missing_empty"
     assert r.raw_state == "db_missing"
 
 
+@pytest.mark.tier_b
 def test_zero_byte_db_is_missing_empty(tmp_path):
     p = tmp_path / "empty.db"
     p.write_bytes(b"")
@@ -119,6 +127,7 @@ def test_non_sqlite_bytes_is_corruption_with_forensics(tmp_path):
     assert r.detail  # exact SQLite error preserved (binary damage vs OS lock)
 
 
+@pytest.mark.tier_b
 def test_every_emitted_class_resolves_to_a_policy_rule(tmp_path):
     # Total lookup: each structural class AP-5 emits has a rule (no default-ok).
     for fc in (

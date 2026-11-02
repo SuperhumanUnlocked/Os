@@ -1,4 +1,4 @@
-"""M2/flow test configuration: the `tier_b` marker and the access / governance DB templates."""
+"""M2/flow test configuration: the access / governance DB templates."""
 
 import shutil
 import sqlite3
@@ -14,16 +14,6 @@ from Gepetto.MK.governance.tooling import GovernanceTooling
 # Stands in for the per-test workspace while the governance template is built;
 # every copy has it replaced by that test's own workspace.
 _PLACEHOLDER_ROOT = Path("C:/placeholder-workspace")
-
-
-def pytest_configure(config):
-    # T1/T2 plans deselect `tier_b` (`-m "not tier_b"`); only the T3 full run
-    # and a manual run without `-m` execute these tests.
-    config.addinivalue_line(
-        "markers",
-        "tier_b: shape/format-only evidence (no consequential fault); meant for "
-        "integration (T3) only",
-    )
 
 
 def _no_sidecars(db: Path) -> Path:

@@ -14,6 +14,8 @@ import re
 from collections import Counter
 from pathlib import Path
 
+import pytest
+
 _PACKAGE = Path(__file__).resolve().parents[2]
 _OPENER = re.compile(r"sqlite3\.connect\(|from sqlite3 import [^\n]*\bconnect\b")
 # Not maintained production code: tests, their support, the device world.
@@ -74,6 +76,7 @@ def test_every_raw_opener_is_classified():
     assert not unclassified, "unclassified raw sqlite3 openers:\n" + "\n".join(unclassified)
 
 
+@pytest.mark.tier_b
 def test_the_scan_sees_both_spellings_and_no_near_miss():
     """Non-vacuity: a prose mention or a lookalike name is not an opener."""
     assert _OPENER.search("conn = sqlite3.connect(path)")

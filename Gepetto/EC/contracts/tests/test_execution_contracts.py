@@ -181,6 +181,7 @@ def _scope(**overrides) -> ExecutionScope:
     return ExecutionScope(**base)
 
 
+@pytest.mark.tier_b
 def test_scope_holds_primitives() -> None:
     scope = _scope(max_lines=10, max_bytes=20)
     assert (scope.max_lines, scope.max_bytes, scope.channel) == (10, 20, "http")

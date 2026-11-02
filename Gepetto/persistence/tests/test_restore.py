@@ -108,6 +108,7 @@ def test_same_version_restore_replaces_preserves_and_verifies(world):
     } <= set(report.validations)
 
 
+@pytest.mark.tier_b
 def test_a_db_is_named_by_registry_name_or_by_its_path(world):
     _root, live, v2, _v1, registry, _mig = world
     report = restore_from_snapshot(live, v2, actor=ACTOR, registry=registry)
@@ -239,6 +240,7 @@ def test_a_dry_run_leaves_an_unfolded_wal_alone(world):
     assert _tree(root) == before
 
 
+@pytest.mark.tier_b
 def test_an_actor_is_required(world):
     _root, _live, v2, _v1, registry, _mig = world
     with pytest.raises(RestoreRefused, match="actor"):

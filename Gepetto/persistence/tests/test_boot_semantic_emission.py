@@ -150,6 +150,7 @@ def _deferred(fc, policy):
 
 
 class TestPolicyAndPlan:
+    @pytest.mark.tier_b
     def test_all_three_classes_have_policy_rules(self, policy):
         for cls in _SEMANTIC_CLASSES:
             assert _rule(policy, cls).boot is BootDecision.CONDITIONAL

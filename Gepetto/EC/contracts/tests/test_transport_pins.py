@@ -56,6 +56,11 @@ from Gepetto.M2.policy.capability_gate import CapabilityGate
 from Gepetto.M2.policy.worker_policy import evaluate_limits
 from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
 
+# Every row pins today's channel behaviour as an observation (R4-R28, F165-07);
+# the channels' own suites hold the properties, so this module runs at T3.
+pytestmark = pytest.mark.tier_b
+
+
 HTTP_CLIENT = "internal_0"
 MCP_CLIENT = "external_1"
 WORKER_CLIENT = "internal_2"  # the Worker's fixed identity (register R7)

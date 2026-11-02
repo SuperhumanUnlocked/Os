@@ -48,6 +48,15 @@ def test_check_session_active(session_manager):
     assert retrieved_id == session_id
 
 
+def test_check_session_refuses_a_session_from_another_root_revision(session_manager):
+    """A session granted for one workspace root does not carry over to the next."""
+    session_manager.create_session("claude_desktop", root_revision=1)
+
+    assert session_manager.check_session("claude_desktop", current_revision=2) is None
+    # The stale session is terminated, not merely skipped.
+    assert session_manager.check_session("claude_desktop", current_revision=1) is None
+
+
 @pytest.mark.tier_b
 def test_check_session_missing(session_manager):
     """Check session for non-existent client returns None"""

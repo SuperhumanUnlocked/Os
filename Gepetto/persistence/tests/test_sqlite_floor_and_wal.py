@@ -82,6 +82,7 @@ class TestFloorGuard:
         assert exc.value.found_info == too_old
         assert exc.value.required_info == SQLITE_MIN_VERSION
 
+    @pytest.mark.tier_b
     def test_error_is_a_runtime_error(self, too_old):
         """The M2 stores documented RuntimeError before delegating here; that
         promise must survive the move."""
@@ -139,6 +140,7 @@ class TestGuardCoversEveryOpen:
 
 class TestSingleFloorDefinition:
 
+    @pytest.mark.tier_b
     def test_m2_stores_delegate_to_the_framework_floor(self, too_old):
         """Both stores must fail through the shared guard, not a local copy."""
         from Gepetto.M2.flow.stores.sqlite_pending_store import SQLitePendingStore
@@ -148,6 +150,7 @@ class TestSingleFloorDefinition:
             with pytest.raises(SQLiteVersionError, match=store_cls.__name__):
                 store_cls("unused.db")
 
+    @pytest.mark.tier_b
     def test_no_module_restates_the_floor_value(self):
         """One definition, sourced from one place: no second ``_MIN_SQLITE``
         may reappear in the M2 stores."""
@@ -188,6 +191,7 @@ class TestWalEstablishment:
         connect_write(db_path).close()
         assert _journal_mode(db_path) == "wal"
 
+    @pytest.mark.tier_b
     def test_already_wal_is_a_noop(self, db_path):
         connect_write(db_path).close()
         connect_write(db_path).close()
@@ -218,6 +222,7 @@ class TestWalEstablishment:
         MigrationRunner(db_path, migrations).migrate_up()
         assert _journal_mode(db_path) == "wal"
 
+    @pytest.mark.tier_b
     def test_memory_db_does_not_raise(self):
         """``:memory:`` answers `memory`, not `wal`, and must not error."""
         with connect_write(":memory:") as conn:
@@ -295,6 +300,7 @@ class TestCheckpointAndSidecars:
             db_path.touch()
         assert checkpoint_wal(db_path) is True
 
+    @pytest.mark.tier_b
     def test_remove_wal_sidecars_clears_both(self, db_path):
         writer = connect_write(db_path)
         writer.execute("CREATE TABLE t (id INTEGER PRIMARY KEY)")
@@ -314,6 +320,7 @@ class TestCheckpointAndSidecars:
         assert not db_path.with_name(db_path.name + "-shm").exists()
         assert db_path.exists()
 
+    @pytest.mark.tier_b
     def test_remove_wal_sidecars_is_safe_when_absent(self, tmp_path):
         assert remove_wal_sidecars(tmp_path / "absent.db") is None
         assert list(tmp_path.iterdir()) == []

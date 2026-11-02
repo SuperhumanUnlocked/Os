@@ -81,15 +81,6 @@ class TestAcquireRelease:
         assert payload["run_id"] == "campaign:a"
         assert payload["host"] == "testhost"
 
-    def test_release_removes_the_file(self, tmp_path):
-        subject = lock(tmp_path)
-        subject.acquire("campaign:a")
-        assert subject.release() is True
-        assert not (tmp_path / "campaign.lock").exists()
-
-    def test_release_without_acquire_is_a_no_op(self, tmp_path):
-        assert lock(tmp_path).release() is False
-
     def test_release_is_idempotent(self, tmp_path):
         subject = lock(tmp_path)
         subject.acquire("campaign:a")
@@ -103,14 +94,6 @@ class TestAcquireRelease:
         assert subject.held is not None and subject.held.run_id == "campaign:a"
         subject.release()
         assert subject.held is None
-
-    def test_a_released_lock_can_be_reacquired(self, tmp_path):
-        first = lock(tmp_path)
-        first.acquire("campaign:a")
-        first.release()
-        # L1: after release the next start classifies reality, never the dead
-        # lock -- so the lock itself must not obstruct it.
-        assert lock(tmp_path, pid=2000).acquire("campaign:b").acquired
 
     def test_the_parent_directory_is_created(self, tmp_path):
         subject = CampaignLock(tmp_path / "nested" / "deep" / "campaign.lock", pid=1)

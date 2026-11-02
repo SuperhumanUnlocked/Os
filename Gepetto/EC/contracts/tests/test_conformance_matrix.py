@@ -147,6 +147,7 @@ APPLICABLE = [c for c in MATRIX if c.applicable]
 HOLES = [c for c in MATRIX if not c.applicable]
 
 
+@pytest.mark.tier_b
 def test_matrix_covers_every_tool_and_projection() -> None:
     assert len(CAT) == 17
     assert set(facet_model.PROJECTIONS) == {MCP, WORKER}
@@ -160,12 +161,14 @@ def test_matrix_is_non_trivial() -> None:
     assert len({c.facet for c in MATRIX}) >= 7
 
 
+@pytest.mark.tier_b
 def test_every_hole_is_justified_by_declared_topology() -> None:
     """The AP-7 acceptance: zero unjustified holes."""
     for cell in HOLES:
         assert cell.hole_reason in (HOLE_TOOL_OFF_CHANNEL, HOLE_MCP_ONLY_PARAM), cell
 
 
+@pytest.mark.tier_b
 def test_holes_are_exactly_the_declared_topology_consequences() -> None:
     """Restated independently: the only holes are the MCP-only meta tool
     (access_poll) and the two mcp_extra_params, all on the worker side."""
@@ -184,6 +187,7 @@ def test_holes_are_exactly_the_declared_topology_consequences() -> None:
     }
 
 
+@pytest.mark.tier_b
 def test_no_hole_is_explained_by_a_facet() -> None:
     """A hole must never be 'this facet is special'. Every facet that has a
     hole must ALSO be applicable somewhere -- otherwise the hole is really an
@@ -230,6 +234,7 @@ ENFORCED_CELLS = [
 ]
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize("cell", DECLARATIVE_CELLS, ids=_cell_id)
 def test_declarative_facet_reaches_the_projection(cell: Cell) -> None:
     """C=P: the declared value appears on the projection."""
@@ -244,6 +249,7 @@ def test_declarative_facet_reaches_the_projection(cell: Cell) -> None:
     assert prop[keyword] == value, cell
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize("cell", ENFORCED_CELLS, ids=_cell_id)
 def test_enforced_facet_reaches_the_projection(cell: Cell) -> None:
     """The C=P half of C=P=R; the =R half is proven below."""
@@ -330,6 +336,7 @@ VARIATION_CASES = [
 ]
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize("tool,param,keyword,varied", VARIATION_CASES)
 def test_varying_the_canonical_value_moves_both_projections(
     monkeypatch, tool, param, keyword, varied
@@ -345,6 +352,7 @@ def test_varying_the_canonical_value_moves_both_projections(
     assert mcp_prop[keyword] == varied, f"MCP did not follow {tool}.{param}.{keyword}"
 
 
+@pytest.mark.tier_b
 def test_variation_is_reverted_between_tests() -> None:
     """monkeypatch restores the catalog -- guards the tests above from
     leaking a mutated declaration into the rest of the suite."""
@@ -422,6 +430,7 @@ def _synthetic_worker_property(schema: dict) -> dict:
 @pytest.mark.parametrize(
     "facet,schema,expected", SYNTHETIC_CASES, ids=[c[0] for c in SYNTHETIC_CASES]
 )
+@pytest.mark.tier_b
 def test_synthetic_schema_emits_the_facet_on_mcp(facet, schema, expected) -> None:
     required = "default" not in schema
     prop = _synthetic_mcp_property(schema, required=required)
@@ -433,6 +442,7 @@ def test_synthetic_schema_emits_the_facet_on_mcp(facet, schema, expected) -> Non
 @pytest.mark.parametrize(
     "facet,schema,expected", SYNTHETIC_CASES, ids=[c[0] for c in SYNTHETIC_CASES]
 )
+@pytest.mark.tier_b
 def test_synthetic_schema_emits_the_facet_on_worker(facet, schema, expected) -> None:
     prop = _synthetic_worker_property(schema)
     for keyword, value in expected.items():
@@ -442,6 +452,7 @@ def test_synthetic_schema_emits_the_facet_on_worker(facet, schema, expected) -> 
         ), f"{facet}: worker emitted {prop[keyword]!r}"
 
 
+@pytest.mark.tier_b
 def test_synthetic_one_sided_string_bound_emits_only_the_declared_side() -> None:
     """QUERY_LEN's shape: a lower bound with no ceiling must not grow one."""
     prop = _synthetic_mcp_property({"type": "string", "description": "d", "minLength": 1})
@@ -449,6 +460,7 @@ def test_synthetic_one_sided_string_bound_emits_only_the_declared_side() -> None
     assert "maxLength" not in prop
 
 
+@pytest.mark.tier_b
 def test_synthetic_covers_every_facet_with_a_representation() -> None:
     """No represented facet escapes the synthetic sweep."""
     covered = {c[0] for c in SYNTHETIC_CASES} | {"required"}
@@ -457,6 +469,7 @@ def test_synthetic_covers_every_facet_with_a_representation() -> None:
         assert represented <= covered, f"{projection}: uncovered {represented - covered}"
 
 
+@pytest.mark.tier_b
 def test_synthetic_unknown_facet_is_fail_closed() -> None:
     """Extends the AP-1 guard: a synthetic schema with an unmodelled keyword
     cannot be projected -- it raises at validation."""
@@ -481,6 +494,7 @@ OMITTED = [
 ]
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize("facet_name", OMITTED)
 def test_omitted_facet_is_declared_nowhere_and_emitted_nowhere(facet_name) -> None:
     facet = facet_model.facet(facet_name)

@@ -93,6 +93,7 @@ class TestSnapshotPrimitive:
         with pytest.raises(SnapshotError):
             snapshot_database(junk, tmp_path / "s", tag="t")
 
+    @pytest.mark.tier_b
     def test_retention_keeps_last_n(self, tmp_path):
         db = tmp_path / "reg.db"
         _make_db(db)
@@ -101,6 +102,7 @@ class TestSnapshotPrimitive:
             snapshot_database(db, dest, tag="t", schema_version=i, keep=3)
         assert len(list(dest.glob("reg.*.snapshot.db"))) == 3
 
+    @pytest.mark.tier_b
     def test_retention_ignores_foreign_files(self, tmp_path):
         db = tmp_path / "reg.db"
         _make_db(db)
@@ -111,6 +113,7 @@ class TestSnapshotPrimitive:
         snapshot_database(db, dest, tag="t", schema_version=1, keep=1)
         assert foreign.exists()
 
+    @pytest.mark.tier_b
     def test_retention_is_per_tag(self, tmp_path):
         # Pruning one tag must never evict another tag's snapshots: the auto
         # rolling floor must not consume manual / pre_migration restore points.
@@ -182,6 +185,7 @@ class TestRunnerHook:
 # ==========================================================================
 
 
+@pytest.mark.tier_b
 class TestCliSnapshot:
     def test_fresh_db_no_snapshot_then_existing_db_snapshot(self, tmp_path):
         db = tmp_path / "db.db"
@@ -357,6 +361,7 @@ class TestProduceValidatedSnapshot:
         assert snap.name.endswith(".auto.snapshot.db")
         assert len(_snaps(spec, "auto")) == 1
 
+    @pytest.mark.tier_b
     def test_tag_is_honored(self, tmp_path):
         spec = _ready_db(tmp_path, "governance", "governance", "MK")
         assert self._produce(spec, tag="manual") is not None
@@ -412,6 +417,7 @@ class TestProduceAutoSnapshot:
         assert snap is not None and snap.name.endswith(".auto.snapshot.db")
         assert len(_snaps(spec, "auto")) == 1
 
+    @pytest.mark.tier_b
     def test_burst_is_coalesced_to_one(self, tmp_path):
         spec = _ready_db(tmp_path, "registry", "registry", "EC")
         first = produce_auto_snapshot(reason="add_instance", **self._kw(spec))
@@ -428,6 +434,7 @@ class TestProduceAutoSnapshot:
         assert _snaps(spec, "auto") == []
 
 
+@pytest.mark.tier_b
 class TestNewestSnapshotAge:
     """``newest_snapshot_age`` (B3-3 coalesce basis): embedded-timestamp age of
     the newest snapshot of a given tag, tag-scoped, None when absent.

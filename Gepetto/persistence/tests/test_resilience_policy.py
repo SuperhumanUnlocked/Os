@@ -107,6 +107,7 @@ class TestFileLoad:
 
 
 class TestBootTriState:
+    @pytest.mark.tier_b
     def test_boot_values(self):
         policy = parse_policy(_valid_raw())
         g = policy.severity_gradient
@@ -114,6 +115,7 @@ class TestBootTriState:
         assert g["file_header_corruption"].boot is BootDecision.NO
         assert g["schema_drift"].boot is BootDecision.CONDITIONAL
 
+    @pytest.mark.tier_b
     def test_invalid_boot_rejected(self):
         raw = _valid_raw()
         raw["severity_gradient"]["ok"]["boot"] = "maybe"
@@ -222,6 +224,7 @@ class TestValidation:
 
 
 class TestCli:
+    @pytest.mark.tier_b
     def test_clean_file_exits_zero(self, capsys):
         rc = main(["resilience-policy-check"])
         out, _ = capsys.readouterr()

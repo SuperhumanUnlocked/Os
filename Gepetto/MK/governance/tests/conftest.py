@@ -1,4 +1,4 @@
-"""MK/governance test configuration: the `tier_b` marker and the governance DB templates."""
+"""MK/governance test configuration: the governance DB templates."""
 
 import shutil
 
@@ -9,16 +9,6 @@ from Gepetto.MK.governance.testing import (
     provision_test_governance_db,
 )
 from Gepetto.persistence.db_registry import db_file_name
-
-
-def pytest_configure(config):
-    # T1/T2 plans deselect `tier_b` (`-m "not tier_b"`); only the T3 full run
-    # and a manual run without `-m` execute these tests.
-    config.addinivalue_line(
-        "markers",
-        "tier_b: shape/format-only evidence (no consequential fault); meant for "
-        "integration (T3) only",
-    )
 
 
 @pytest.fixture(scope="module")
