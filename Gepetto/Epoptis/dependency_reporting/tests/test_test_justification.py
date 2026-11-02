@@ -195,10 +195,12 @@ def test_classifier_counts_docstrings_as_comment():
 
 
 def test_reports_dir_inside_a_release_is_refused(tmp_path):
-    release = tmp_path / "release"
+    # The release lies outside the product root, so the worktree check cannot be what refuses.
+    product, release = tmp_path / "product", tmp_path / "release"
+    product.mkdir()
     release.mkdir()
     (release / "release.json").write_text("{}", encoding="utf-8")
-    assert report.main(["--product-root", str(tmp_path), "--reports-dir", str(release / "out")]) == report.EXIT_OUTPUT_REFUSED
+    assert report.main(["--product-root", str(product), "--reports-dir", str(release / "out")]) == report.EXIT_OUTPUT_REFUSED
     assert not (release / "out").exists()
 
 
@@ -214,8 +216,10 @@ ROW_KEYS = {"module", "world", "owner_folder", "pytest_world", "facts"}
 FACT_KEYS = {"gegenstand", "cases", "lines", "import_map_reach", "production_loc", "test_loc",
              "test_code_ratio", "execution_cost_seconds", "execution_frequency", "comment_code_ratio",
              "reach", "empty_reach", "never_fail_suspicion", "duplicate_suspicion", "example_series",
-             "hinweis", "disposition"}
-COVERAGE_KEYS = {"archive", "collection_unknown", "import_map", "unclassifiable_files", "unknown_facts_per_column"}
+             "hinweis", "disposition", "severity", "likelihood", "real_catch"}
+COVERAGE_KEYS = {"archive", "collection_unknown", "import_map", "unclassifiable_files", "unknown_facts_per_column",
+                 "disposition"}
+DISPOSITION_COVERAGE_KEYS = {"file", "unknown", "modules", "unmatched"}
 # A first run has no earlier snapshot to compare with; a comparison adds
 # previous_identity, previous_provenance and rows (TestHistory below).
 HISTORY_FIRST_RUN_KEYS = {"snapshot", "previous", "unreadable", "reason"}
@@ -231,10 +235,21 @@ def _git(root: Path, *args: str) -> str:
                           capture_output=True, text=True, check=True).stdout.strip()
 
 
+# One module filled, one left out (test_reads.py), one path that is no test module here.
+DISPOSITION = {
+    "schema": report.DISPOSITION_SCHEMA,
+    "modules": {
+        "Gepetto/A/tests/test_core.py": {"severity": "H", "likelihood": "M",
+                                         "real_catch": [{"fault": "core.VALUE changed", "test": "test_value"}]},
+        "Gepetto/Z/tests/test_gone.py": {"severity": "L", "likelihood": "L", "real_catch": []},
+    },
+}
+
+
 def _synthetic_run(tmp_path: Path) -> tuple[int, Path, Path]:
-    """`report.main` over a committed scratch copy of TREE; reports outside it."""
+    """`report.main` over a committed scratch copy of TREE plus a disposition file; reports outside it."""
     tree, out = tmp_path / "tree", tmp_path / "reports"
-    for rel, text in TREE.items():
+    for rel, text in {**TREE, report.DISPOSITION_FILE: json.dumps(DISPOSITION)}.items():
         (tree / rel).parent.mkdir(parents=True, exist_ok=True)
         (tree / rel).write_text(text, encoding="utf-8")
     _git(tree.parent, "init", "-q", str(tree))
@@ -251,6 +266,7 @@ def test_the_report_schema_is_the_contract(tmp_path):
     assert set(data) == REPORT_KEYS
     assert set(data["source"]) == SOURCE_KEYS
     assert set(data["coverage"]) == COVERAGE_KEYS
+    assert set(data["coverage"]["disposition"]) == DISPOSITION_COVERAGE_KEYS
     assert set(data["history"]) == HISTORY_FIRST_RUN_KEYS
     assert data["rows"] and all(set(row) == ROW_KEYS for row in data["rows"])
     for row in data["rows"]:
@@ -277,6 +293,16 @@ def test_a_synthetic_tree_run_writes_json_snapshot_and_view(tmp_path):
     assert list(snapshots) == [data["history"]["snapshot"]]
     assert snapshots[data["history"]["snapshot"]]["identity"]["product_head"] == head
     assert data["history"]["previous"] is None
+    facts = {r["module"]: r["facts"] for r in data["rows"]}
+    filled = facts["Gepetto/A/tests/test_core.py"]
+    assert {k: filled[k]["value"] for k in ("severity", "likelihood")} == {"severity": "H", "likelihood": "M"}
+    assert filled["real_catch"]["value"] == [{"fault": "core.VALUE changed", "test": "test_value"}]
+    assert all(filled[k]["provenance"] == report.DISPOSITION for k in ("severity", "likelihood", "real_catch"))
+    absent = facts["Gepetto/A/tests/test_reads.py"]
+    assert all(absent[k]["value"] is None and absent[k]["unknown"] == report.NO_DISPOSITION
+               for k in ("severity", "likelihood", "real_catch"))
+    assert data["coverage"]["disposition"]["unmatched"] == [
+        {"module": "Gepetto/Z/tests/test_gone.py", "unknown": "not a test module of this tree"}]
 
 
 # --- history: snapshots and the change since the last one -----------------------

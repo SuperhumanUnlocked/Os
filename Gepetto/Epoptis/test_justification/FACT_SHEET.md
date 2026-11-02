@@ -2,7 +2,7 @@
 
 **Component:** Gepetto.Epoptis.test_justification
 **Fact Sheet Version:** v0.3.0 (pilot, part 3: history)
-**Describes Code Version:** `a0626061`
+**Describes Code Version:** `f1c8cc6f`
 **Last Updated:** 2026-11-02
 **Maintainer:** Mirko Kubin
 **Status:** Pilot
@@ -55,7 +55,7 @@ Each file is written atomically (temp file in the same directory, then rename).
 | `latest.md` | Lossy view; carries absolute `generated_at`; replaced per run, not versioned |
 | `snapshots/<YYYYMMDD-HHMM>-<product-sha12>-<devinfra-rev12>.json` | One new file per run, **versioned**; schema `gepetto-test-justification-snapshot-v1` (`history.py`) |
 
-Top-level blocks: `source` (root, HEAD, branch, dirty entries before/after, `worktree_unchanged`), `provenance` (tag legend), `inputs` (tracked file count, import map path, per-world collection argv/exit/seconds/nodes), `rows` (one per tracked test module), `look_first` (the top 20 by Hinweis), `worlds` and `owners` (summaries), `system`, `coverage` (UNKNOWN counts per column, unclassifiable files, collection and archive state), optional `cohort`, `run.duration_seconds`.
+Top-level blocks: `source` (root, HEAD, branch, dirty entries before/after, `worktree_unchanged`), `provenance` (tag legend), `inputs` (tracked file count, import map path, per-world collection argv/exit/seconds/nodes), `rows` (one per tracked test module), `look_first` (the top 20 by Hinweis), `worlds` and `owners` (summaries), `system`, `coverage` (UNKNOWN counts per column, unclassifiable files, collection and archive state, and `disposition`: the file read, its `unknown` reason when unreadable, its module count and the `unmatched` paths it names that are no test module of the tree), optional `cohort`, `run.duration_seconds`.
 
 ### `latest.md` layout
 
@@ -66,6 +66,7 @@ The md shows only what stands out; the full per-module, per-world and per-owner 
    - Unerreichte Produktionsdateien: every file, with its code lines and owner folder.
    - Gegenstand ≠ Produktcode: modules whose subject is anything but `Produktcode` (UNKNOWN included), by cases.
    - Top modules by cases.
+   - Both tables also carry the disposition columns `S` (severity), `L` (likelihood) and `Real catch` (`✓ n` = n named faults shown detected); `·` = not recorded. They are columns only: no table ranks or selects by them.
    - Top modules by execution seconds, only modules with a known cost.
    - Comment/code above `COMMENT_RATIO_FACTOR` × the system ratio: test modules, and production per owner folder (`latest.json` has no per-file production lines).
    - Verdachtshinweise: modules with any never-fail, duplicate or example-series hint, one column each, by cases.
@@ -77,12 +78,14 @@ Sizes and thresholds are named constants at the top of `render.py`: `TOP_N` (10 
 
 Every fact is `{"provenance": TAG, "value": ...}`. `value: null` always carries `unknown: <reason>`; the one exception is `disposition`, which is empty by design until a human records one.
 
+**Disposition file.** `Gepetto/Epoptis/test_justification/disposition.json` (versioned, human-maintained, read from the observed tree), schema `gepetto-test-justification-disposition-v1`: `modules` maps a test module path to `severity` and `likelihood` (`H`, `M`, `L` or null) and `real_catch` (a list of `{fault, test}`: a named fault the module has been shown to detect, i.e. a production mutation and the test that went red; empty allowed). The reporter computes none of it. A module the file does not name gets null with `unknown: no disposition`; a missing or unreadable file gives every module null with that reason; an invalid value is null with its reason; a path that is no test module of the tree is listed in `coverage.disposition.unmatched`.
+
 | Tag | Meaning |
 |---|---|
 | OBSERVED | Measured now: product bytes, collection, run archive |
 | DERIVED | Computed from other facts |
 | DECLARED | Read from a committed declaration: `Gepetto/E3/quality/catalog_consumers.json` |
-| DISPOSITION | Human ruling; empty in this part |
+| DISPOSITION | Human ruling: `disposition` (empty), and `severity`, `likelihood`, `real_catch` from the disposition file |
 
 ## History (part 3)
 
@@ -128,6 +131,8 @@ A report keeps its own before/after, so the change is read off the tool rather t
 | Verdacht | `example_series` (+ `series`, `functions`) | DERIVED | series in the module |
 | Hinweis | `hinweis` (+ `signals`, `weight`) | DERIVED | 0-3, see below |
 | — | `disposition` | DISPOSITION | empty |
+| Risiko | `severity`, `likelihood` | DISPOSITION | H/M/L from the disposition file; null + reason otherwise |
+| Risiko | `real_catch` | DISPOSITION | named faults shown detected, from the disposition file; null + reason when the module is not named |
 
 World, owner and system blocks sum **files**, not rows. Test code includes helpers and conftests; production code is every other tracked `Gepetto/**.py`. They carry: modules, the Gegenstand distribution, cases, test lines `.py` and other, production lines, two test/code ratios (all lines, code lines), comment/code for tests and for production, cost and frequency. System cost is the newest archived T3 span (first batch start to last batch end); a world's cost is the sum of its modules' costs and is UNKNOWN unless every module is timed (`partial_seconds` says how much is known).
 

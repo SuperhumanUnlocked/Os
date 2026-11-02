@@ -27,7 +27,7 @@ import pytest
 
 from Gepetto.Epoptis.dependency_reporting import worlds as w
 
-from .fingerprint import REPO_ROOT
+REPO_ROOT = Path(__file__).resolve().parents[4]
 
 # --------------------------------------------------------------------------
 # the non-interference guard

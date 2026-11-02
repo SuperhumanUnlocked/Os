@@ -43,6 +43,27 @@ def _lines(f: dict) -> str:
     return UNKNOWN if v is None else f"{v['lines']:,} ({v['code']:,}/{v['comment']:,}/{v['blank']:,})"
 
 
+# A disposition fact nobody has recorded yet; recorded values print as they are.
+NOT_RECORDED = "·"
+
+
+def _risk(f: dict) -> str:
+    return NOT_RECORDED if f.get("value") is None else f["value"]
+
+
+def _catch(f: dict) -> str:
+    """✓ with the number of named faults the module has been shown to detect."""
+    return f"✓ {len(f['value'])}" if f.get("value") else NOT_RECORDED
+
+
+def _disposition_cells(r: dict) -> str:
+    facts = r["facts"]
+    return f"{_risk(facts['severity'])} | {_risk(facts['likelihood'])} | {_catch(facts['real_catch'])}"
+
+
+DISPOSITION_HEADER = ["S", "L", "Real catch"]
+
+
 def _num(f: dict | None) -> float:
     """Sort key of a fact: its value, UNKNOWN last."""
     value = None if f is None else f.get("value")
@@ -85,16 +106,18 @@ def _subjects(rows: list[dict]) -> list[str]:
     odd = [r for r in rows if r["facts"]["gegenstand"].get("value") != PRODUCT_SUBJECT]
     shown, hidden = _top(odd, _by_cases_key)
     return _table(f"Gegenstand ≠ {PRODUCT_SUBJECT}", "Module, deren Gegenstand nicht Produktcode ist, nach Fällen.",
-                  ["Modul", "Gegenstand", "Fälle"],
-                  [f"| {r['module']} | {_v(r['facts']['gegenstand'])} | {_v(r['facts']['cases'])} |" for r in shown],
+                  ["Modul", "Gegenstand", "Fälle", *DISPOSITION_HEADER],
+                  [f"| {r['module']} | {_v(r['facts']['gegenstand'])} | {_v(r['facts']['cases'])} | "
+                   f"{_disposition_cells(r)} |" for r in shown],
                   hidden)
 
 
 def _by_cases(rows: list[dict]) -> list[str]:
     shown, _ = _top(rows, _by_cases_key)
-    return _table(f"Top {TOP_N} Module nach Fällen", "", ["Modul", "Fälle", "Zeilen (Code/Komm./Leer)", "Kosten s"],
+    return _table(f"Top {TOP_N} Module nach Fällen", "",
+                  ["Modul", "Fälle", "Zeilen (Code/Komm./Leer)", "Kosten s", *DISPOSITION_HEADER],
                   [f"| {r['module']} | {_v(r['facts']['cases'])} | {_lines(r['facts']['lines'])} | "
-                   f"{_v(r['facts']['execution_cost_seconds'])} |" for r in shown])
+                   f"{_v(r['facts']['execution_cost_seconds'])} | {_disposition_cells(r)} |" for r in shown])
 
 
 def _by_cost(rows: list[dict]) -> list[str]:
@@ -184,7 +207,8 @@ def render_markdown(report: dict) -> str:
         "Lossy view of `latest.json`, which alone holds the complete record: every module, world and owner "
         "table, every UNKNOWN reason and subject target. "
         "Facts only: no verdicts. Provenance: OBSERVED measured now · DERIVED computed · "
-        "DECLARED import map · DISPOSITION human (empty).",
+        "DECLARED import map · DISPOSITION human, from `disposition.json` (S severity, L likelihood, "
+        "Real catch = named faults shown detected; · not recorded).",
         "",
         "## System",
         "",

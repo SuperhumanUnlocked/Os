@@ -7864,21 +7864,13 @@
     "Gepetto/Epoptis/dependency_reporting/tests/test_adapters.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_declarations.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_host_observation_cache.py",
-    "Gepetto/Epoptis/dependency_reporting/tests/test_liveness_and_output.py",
-    "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py"
+    "Gepetto/Epoptis/dependency_reporting/tests/test_liveness_and_output.py"
    ]
   },
   "Gepetto/Epoptis/dependency_reporting/tests/conftest.py": {
    "production": [],
    "providers": [],
    "tests": []
-  },
-  "Gepetto/Epoptis/dependency_reporting/tests/fingerprint.py": {
-   "production": [],
-   "providers": [],
-   "tests": [
-    "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py"
-   ]
   },
   "Gepetto/Epoptis/dependency_reporting/tests/host_observation_cache.py": {
    "production": [],
