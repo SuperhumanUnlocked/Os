@@ -37,6 +37,7 @@ def test_merge_plus_explicit_override_passes_and_explicit_wins() -> None:
     assert result == yaml.safe_load(text)
 
 
+@pytest.mark.tier_b
 def test_plain_merge_passes() -> None:
     """Guards the `flatten_mapping` call: without it this raises on the `<<` tag."""
     text = "base: &b\n  x: 1\nchild:\n  <<: *b\n  y: 2\n"
@@ -56,6 +57,7 @@ def test_duplicate_is_detected_at_every_nesting_depth() -> None:
         assert yaml.safe_load(text) is not None, f"{label}: safe_load stays silent"
 
 
+@pytest.mark.tier_b
 def test_error_is_in_the_yamlerror_family() -> None:
     """Sites translating `yaml.YAMLError` keep working with no new `except`."""
     assert issubclass(ConstructorError, yaml.YAMLError)
@@ -64,6 +66,7 @@ def test_error_is_in_the_yamlerror_family() -> None:
         strict_safe_load("a: 1\na: 2\n")
 
 
+@pytest.mark.tier_b
 def test_error_names_both_lines() -> None:
     """An operator has to find two places, so the message carries both."""
     with pytest.raises(ConstructorError) as excinfo:
@@ -74,6 +77,7 @@ def test_error_names_both_lines() -> None:
     assert "line 4" in message
 
 
+@pytest.mark.tier_b
 def test_accepts_both_stream_forms() -> None:
     """Call sites pass a `str` (via `read_text`) or an open text file."""
     text = "a: 1\nb: 2\n"

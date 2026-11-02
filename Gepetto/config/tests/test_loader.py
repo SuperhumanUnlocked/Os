@@ -99,6 +99,7 @@ class TestBundleRootResolution:
             resolve_bundle_root(start_path=tmp_path)
 
 
+@pytest.mark.tier_b
 class TestDeepMerge:
     def test_simple_override(self):
         base = {"a": 1, "b": 2}
@@ -127,6 +128,7 @@ class TestDeepMerge:
         assert base["nested"]["val"] == 1
 
 
+@pytest.mark.tier_b
 class TestNestedHelpers:
     def test_set_nested(self):
         d = {"services": {"access": {"port": 8100}}}
@@ -222,6 +224,7 @@ class TestPathNormalization:
         assert logs_path.is_absolute()
         assert str(bundle_root.resolve()) in str(logs_path)
 
+    @pytest.mark.tier_b
     def test_backslashes_normalized(self, bundle_root, clean_env):
         local = {"paths": {"logs_dir": "var\\log\\custom"}}
         local_path = bundle_root / "config" / "runtime.local.json"
@@ -231,12 +234,14 @@ class TestPathNormalization:
         assert logs_path.is_absolute()
         assert "custom" in str(logs_path)
 
+    @pytest.mark.tier_b
     def test_bundle_root_preserved(self, bundle_root, clean_env):
         config = load_config(bundle_root=bundle_root, normalize_paths=True)
         assert config.bundle_root == bundle_root.resolve()
 
 
 class TestPrintResolvedConfig:
+    @pytest.mark.tier_b
     def test_print_returns_string(self, bundle_root, clean_env, capsys):
         config = load_config(bundle_root=bundle_root)
         output = print_resolved_config(config)
@@ -296,6 +301,7 @@ class TestControlSurfaceLoopback:
         ("service", "env_var"),
         [("router", "GEPETTO_ROUTER_HOST"), ("caddy", "GEPETTO_CADDY_HOST")],
     )
+    @pytest.mark.tier_b
     def test_rejection_names_path_value_reason_and_hint(
         self, bundle_root, clean_env, service, env_var
     ):
@@ -311,9 +317,21 @@ class TestControlSurfaceLoopback:
         assert "runtime.local.json" in issue.message
         assert env_var in issue.message
 
-    @pytest.mark.parametrize("service", ["router", "caddy"])
-    @pytest.mark.parametrize("source", ["base", "local", "env"])
-    @pytest.mark.parametrize("host", ["0.0.0.0", "localhost", "::1", "127.0.0.2"])
+    # The rule is the merged model's: each source proves no layer bypasses it,
+    # and the three other spellings prove the literal is exact.
+    @pytest.mark.parametrize(
+        ("service", "source", "host"),
+        [
+            *(
+                pytest.param(service, source, "0.0.0.0", id=f"{service}-{source}")
+                for service in ("router", "caddy")
+                for source in ("base", "local", "env")
+            ),
+            pytest.param("router", "base", "localhost", id="router-base-localhost"),
+            pytest.param("router", "base", "::1", id="router-base-ipv6-loopback"),
+            pytest.param("router", "base", "127.0.0.2", id="router-base-127.0.0.2"),
+        ],
+    )
     def test_every_source_is_rejected(self, bundle_root, clean_env, service, source, host):
         runtime_path = bundle_root / "config" / "runtime.json"
         if source == "base":
@@ -455,6 +473,7 @@ class TestLogsDirDefault:
         assert config.paths.logs_dir == state_root.logs_dir(bundle_root=bundle_root)
         assert not (state / "log").exists()             # a default, never a mkdir
 
+    @pytest.mark.tier_b
     def test_an_explicit_logs_dir_still_wins(self, bundle_root, clean_env, tmp_path_factory):
         state = tmp_path_factory.mktemp("state")
         logs = tmp_path_factory.mktemp("logs")

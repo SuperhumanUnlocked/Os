@@ -48,6 +48,7 @@ def test_check_session_active(session_manager):
     assert retrieved_id == session_id
 
 
+@pytest.mark.tier_b
 def test_check_session_missing(session_manager):
     """Check session for non-existent client returns None"""
     result = session_manager.check_session("unknown_client", current_revision=1)
@@ -90,6 +91,7 @@ def test_refresh_session(session_manager):
     assert session_after.expires_at > initial_expires
 
 
+@pytest.mark.tier_b
 def test_refresh_session_missing(session_manager):
     """Refresh non-existent session returns False"""
     result = session_manager.refresh_session("unknown_client")
@@ -109,6 +111,7 @@ def test_terminate_session(session_manager):
     assert retrieved is None
 
 
+@pytest.mark.tier_b
 def test_terminate_session_missing(session_manager):
     """Terminate non-existent session returns False"""
     result = session_manager.terminate_session("unknown_client")
@@ -116,6 +119,7 @@ def test_terminate_session_missing(session_manager):
     assert result is False
 
 
+@pytest.mark.tier_b
 def test_list_active_sessions(session_manager):
     """List active sessions returns all active sessions"""
     session_manager.create_session("claude_desktop", root_revision=1)
@@ -130,6 +134,7 @@ def test_list_active_sessions(session_manager):
     assert "chatgpt_desktop" in client_ids
 
 
+@pytest.mark.tier_b
 def test_cleanup_expired_sessions():
     """Cleanup removes expired sessions"""
     store = InMemorySessionStore()

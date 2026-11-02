@@ -280,3 +280,12 @@ Gepetto/config/
 cd <lane root>
 .\.venv\Scripts\python.exe -m pytest Gepetto\config\tests -v
 ```
+
+The tests are Family evidence in the DevInfra catalog: the whole folder is the
+oracle of `config.runtime_configuration_contract`; `test_loader.py::TestLoadConfig`
+and `::TestServiceEnvOverrides` are oracles of `cross.runtime_config_surface`;
+`test_env_architecture.py::test_every_direct_production_env_read_is_registered`
+is the oracle of `config.direct_env_registration`.
+
+Tests marked `tier_b` (shape or format only, no consequential fault) run only in the T3
+full run; T1/T2 plans deselect them.

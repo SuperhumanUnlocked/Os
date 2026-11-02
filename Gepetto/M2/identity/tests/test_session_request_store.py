@@ -1,9 +1,9 @@
+import hashlib
 import os
+import shutil
 import sqlite3
 import sys
-import tempfile
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import pytest
 
@@ -24,21 +24,30 @@ from Gepetto.persistence.tests.test_state_root import (
 )
 
 
+@pytest.fixture(scope="module")
+def _access_template(tmp_path_factory):
+    """One migrated access.db per module; `store` copies its bytes.
+
+    The stores no longer create schema in _init_db(), so the template carries
+    the access migrations. A byte copy is the same database only when nothing
+    lives beside the file.
+    """
+    db = tmp_path_factory.mktemp("access-template") / "access.db"
+    apply_access_migrations(db)
+    leftovers = [s for s in ("-wal", "-shm", "-journal") if db.with_name(db.name + s).exists()]
+    assert not leftovers, f"access.db left {leftovers} beside the template"
+    digest = hashlib.sha256(db.read_bytes()).hexdigest()
+    yield db
+    assert hashlib.sha256(db.read_bytes()).hexdigest() == digest, (
+        "a test changed the shared access.db template"
+    )
+
+
 @pytest.fixture
-def store():
-    with tempfile.NamedTemporaryFile(delete=False, suffix='.db') as tmp:
-        db_path = Path(tmp.name)
-    
-    # stores no longer create schema in _init_db().
-    # Tests must apply the access migrations against the tmp DB
-    # before constructing the store.
-    apply_access_migrations(db_path)
-    
-    store = SQLiteSessionRequestStore(db_path)
-    yield store
-    
-    if db_path.exists():
-        db_path.unlink()
+def store(tmp_path, _access_template):
+    db_path = tmp_path / "access.db"
+    shutil.copyfile(_access_template, db_path)
+    return SQLiteSessionRequestStore(db_path)
 
 
 def test_upsert_creates_new_request(store):
@@ -81,6 +90,7 @@ def test_upsert_updates_existing_request(store):
     assert len(pending) == 1
 
 
+@pytest.mark.tier_b
 def test_upsert_defaults(store):
     req = store.upsert(
         client_id="test_client",
@@ -91,6 +101,7 @@ def test_upsert_defaults(store):
     assert req.reason == "MCP read operation"
 
 
+@pytest.mark.tier_b
 def test_count_pending_requests(store):
     assert store.count() == 0
     
@@ -104,6 +115,7 @@ def test_count_pending_requests(store):
     assert store.count() == 1
 
 
+@pytest.mark.tier_b
 def test_clear_removes_all(store):
     store.upsert("client1", "192.168.1.1")
     store.upsert("client2", "192.168.1.2")
@@ -220,6 +232,7 @@ def test_get_latest_denial_returns_executed_at(store):
     assert store.get_latest_denial("other_client") is None
 
 
+@pytest.mark.tier_b
 def test_list_pending_returns_all(store):
     """list_pending() returns all pending requests"""
     store.upsert("client1", "192.168.1.1")
@@ -232,6 +245,7 @@ def test_list_pending_returns_all(store):
     assert {req.client_id for req in pending} == {"client1", "client2", "client3"}
 
 
+@pytest.mark.tier_b
 def test_get_returns_specific_request(store):
     """get() returns specific pending request"""
     store.upsert("client1", "192.168.1.1")

@@ -270,3 +270,9 @@ Basetemp authority is master.md §3 (lane-private names); the value above is the
 
 Tests marked `tier_b` (shape or format only, no consequential fault) run only in the T3
 full run; T1/T2 plans deselect them. A manual run like the one above includes them.
+
+Policy and identity tests are Family evidence in the DevInfra catalog:
+`policy/tests/test_capability_gate.py` (`m2.capability_gate`),
+`policy/tests/test_granular_actions.py` (`m2.worker_policy_actions`; WIRING of
+`m2.action_vocabulary`), and `identity/tests/test_session_manager.py` +
+`identity/tests/test_session_request_store.py` (`m2.sessions`).

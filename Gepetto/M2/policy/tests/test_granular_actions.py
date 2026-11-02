@@ -3,7 +3,11 @@ four steps (gate.precheck -> prepare -> gate.authorize -> execute, BL-165
 AP-3). Regression: existence/type checks (prepare) run BEFORE the session
 gate (authorize), so non-existent paths never create a session request."""
 
+import hashlib
+import shutil
+import sqlite3
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -30,19 +34,29 @@ def temp_workspace():
         yield workspace
 
 
-@pytest.fixture
-def access_service(temp_workspace):
-    config_dir = temp_workspace / "config"
-    config_dir.mkdir()
+_SIDECARS = ("-wal", "-shm", "-journal")
 
-    # No service.yaml: AccessService has no file-backed config (BL-132 AP-2A).
-    # config_dir still anchors the ephemeral data dir holding access.db.
 
+def _digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _assert_no_sidecars(*dbs: Path) -> None:
+    """A byte copy is the same database only when nothing lives beside the file."""
+    for db in dbs:
+        leftovers = [s for s in _SIDECARS if db.with_name(db.name + s).exists()]
+        assert not leftovers, f"{db.name} left {leftovers} beside the template"
+
+
+@pytest.fixture(scope="module")
+def _templates(tmp_path_factory):
+    """One provisioned governance DB and one migrated access.db per module."""
+    root = tmp_path_factory.mktemp("granular-templates")
     # clients.yaml replaced by ephemeral governance.db.
     # Legacy-ID test_external -> external_1 (kanonisch, external semantics).
     governance_db = provision_test_governance_db(
-        temp_workspace,
-        default_workspace_root=temp_workspace,
+        root,
+        default_workspace_root=root,
         activate=[
             SlotActivation(
                 slot="external_1",
@@ -51,11 +65,35 @@ def access_service(temp_workspace):
             ),
         ],
     )
-    
-    # stores no longer self-create schema; apply migrations to access.db first (materialise data/ so the runner has a parent dir).
+    access = root / "access.db"
+    apply_access_migrations(access)
+    _assert_no_sidecars(governance_db, access)
+    digests = {governance_db: _digest(governance_db), access: _digest(access)}
+    yield governance_db, access, str(root)
+    for path, digest in digests.items():
+        assert _digest(path) == digest, f"a test changed the shared template {path.name}"
+
+
+@pytest.fixture
+def access_service(temp_workspace, _templates):
+    template_gov, template_access, template_root = _templates
+    config_dir = temp_workspace / "config"
+    config_dir.mkdir()
+
+    # No service.yaml: AccessService has no file-backed config (BL-132 AP-2A).
+    # config_dir still anchors the ephemeral data dir holding access.db.
+    governance_db = temp_workspace / template_gov.name
+    shutil.copyfile(template_gov, governance_db)
+    with closing(sqlite3.connect(governance_db)) as conn:
+        conn.execute(
+            "UPDATE clients SET workspace_root = ? WHERE workspace_root = ?",
+            (str(temp_workspace), template_root),
+        )
+        conn.commit()
+
     data_dir = temp_workspace / "data"
     data_dir.mkdir(exist_ok=True)
-    apply_access_migrations(data_dir / "access.db")
+    shutil.copyfile(template_access, data_dir / "access.db")
 
     service = AccessService(config_dir, mk_db_path=governance_db, data_dir=data_dir)
     yield service

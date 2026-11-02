@@ -4,7 +4,9 @@ Nothing here touches a live DB."""
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import shutil
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -45,12 +47,32 @@ A = "internal_2"      # occupied, rooted
 B = "external_1"      # occupied, rooted (a second requester)
 
 
-@pytest.fixture
-def env(tmp_path):
-    ws = tmp_path / "ws"
+_SIDECARS = ("-wal", "-shm", "-journal")
+
+
+def _digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _assert_no_sidecars(*dbs: Path) -> None:
+    """A byte copy is the same database only when nothing lives beside the file."""
+    for db in dbs:
+        leftovers = [s for s in _SIDECARS if db.with_name(db.name + s).exists()]
+        assert not leftovers, f"{db.name} left {leftovers} beside the template"
+
+
+@pytest.fixture(scope="module")
+def _templates(tmp_path_factory):
+    """One provisioned governance DB and one migrated access.db per module.
+
+    `env` byte-copies both and re-roots the template workspace onto its own, so
+    no test pays the provisioning and no test sees another's writes.
+    """
+    root = tmp_path_factory.mktemp("gate-templates")
+    ws = root / "ws"
     ws.mkdir()
     gov = provision_test_governance_db(
-        tmp_path, clients=["internal_3"],            # internal_3: reserved slot
+        root, clients=["internal_3"],                # internal_3: reserved slot
         default_workspace_root=ws,
         activate=[
             SlotActivation(slot=A, display_name="Spark"),
@@ -59,15 +81,34 @@ def env(tmp_path):
                            workspace_root=None),
         ],
     )
-    t = GovernanceTooling(gov)
     # external_2: occupied but without a root (the activation default would
     # give it one; NULL is only reachable by direct SQL).
     with closing(sqlite3.connect(gov)) as conn:
         conn.execute("UPDATE clients SET workspace_root = NULL WHERE client_id = 'external_2'")
         conn.commit()
+    access = root / "access.db"
+    apply_access_migrations(access)
+    _assert_no_sidecars(gov, access)
+    return gov, access, str(ws), {gov: _digest(gov), access: _digest(access)}
+
+
+@pytest.fixture
+def env(tmp_path, _templates):
+    template_gov, template_access, template_ws, digests = _templates
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    gov = tmp_path / template_gov.name
+    shutil.copyfile(template_gov, gov)
+    with closing(sqlite3.connect(gov)) as conn:
+        conn.execute(
+            "UPDATE clients SET workspace_root = ? WHERE workspace_root = ?",
+            (str(ws), template_ws),
+        )
+        conn.commit()
+    t = GovernanceTooling(gov)
     (tmp_path / "data").mkdir()
     access = tmp_path / "data" / "access.db"
-    apply_access_migrations(access)
+    shutil.copyfile(template_access, access)
     sessions = SQLiteSessionStore(access)
     requests = SQLiteSessionRequestStore(access)
     hub = ConfirmationHub(db_file=access, payload_dir=tmp_path / "payloads", write_executor=None)
@@ -75,8 +116,10 @@ def env(tmp_path):
         MKStore(gov), sessions, hub.store, descriptors_from_manifest(MANIFEST),
         session_request_store=requests,
     )
-    return dict(gate=gate, tooling=t, gov=gov, ws=ws, sessions=sessions,
-                requests=requests, hub=hub, tmp=tmp_path)
+    yield dict(gate=gate, tooling=t, gov=gov, ws=ws, sessions=sessions,
+               requests=requests, hub=hub, tmp=tmp_path)
+    for path, digest in digests.items():
+        assert _digest(path) == digest, f"a test changed the shared template {path.name}"
 
 
 def _pre(env, client=A, action="read", **kw) -> Precheck:
@@ -94,6 +137,7 @@ def _set(env, client, kind, mode):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.tier_b
 def test_gate_reason_tokens_are_exact():
     assert {r.value for r in GateReason} == {
         "move_requires_two_path_authorization", "unknown_action",
@@ -105,6 +149,7 @@ def test_gate_reason_tokens_are_exact():
     }
 
 
+@pytest.mark.tier_b
 def test_gate_module_imports_no_mk_or_ec_at_runtime():
     import ast
 
@@ -153,11 +198,9 @@ def test_cluster_not_granted_per_kind(env):
     assert isinstance(env["gate"].precheck(A, "write", channel="http"), Precheck)
 
 
-@pytest.mark.parametrize("action,kind", [
-    ("read", "read"), ("list", "read"), ("edit_dry_run", "read"),
-    ("read_multi", "read"), ("write", "write"), ("edit", "write"),
-    ("edit_range", "write"), ("delete", "write"),
-])
+# One read and one write action: the map itself is derived from the registry
+# categories (test_file_access_kind_map_is_derived_from_action_categories).
+@pytest.mark.parametrize("action,kind", [("read", "read"), ("write", "write")])
 def test_kind_is_the_routed_actions_category(env, action, kind):
     pre = _pre(env, action=action)
     assert (pre.cluster, pre.kind) == ("file_access", kind)
@@ -322,6 +365,7 @@ def test_authorize_rejects_foreign_targets(env):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.tier_b
 def test_descriptors_mirror_the_manifest():
     descs = descriptors_from_manifest(MANIFEST)
     assert set(descs) == set(MANIFEST)
@@ -414,6 +458,7 @@ def test_file_access_kind_map_is_derived_from_action_categories():
     assert projection.action_kinds("tests") == {}
 
 
+@pytest.mark.tier_b
 def test_channel_ids_are_the_catalog_channels():
     """M2 restates the catalog's Worker channel id (no EC import in M2 policy)."""
     assert WORKER_CHANNEL == tool_catalog.WORKER
@@ -428,6 +473,7 @@ def test_full_grant_projects_the_whole_channel(env):
     assert _ids(env, B, "mcp") == _MCP_MAX
 
 
+@pytest.mark.tier_b
 def test_projection_is_in_catalog_order(env):
     ordered = [d.capability_id for d in env["gate"].resolve_capabilities(A, "mcp")]
     assert ordered == [name for name in MANIFEST if name in _MCP_MAX]
@@ -486,12 +532,9 @@ def test_undeclared_grants_widen_nothing(env):
     assert _ids(env, A, "mcp") <= {"access_poll"}
 
 
-@pytest.mark.parametrize("grants", [
-    {"read": "auto", "write": "confirmation"},
-    {"read": "session"},
-    {"write": "auto"},
-    {},
-])
+# The mixed grant; read-only, write-only and empty grants each have their own
+# projection test above.
+@pytest.mark.parametrize("grants", [{"read": "auto", "write": "confirmation"}])
 def test_client_projection_is_a_subset_of_the_channel_maximum(env, grants):
     """PL R1 (H2 subset): whatever a client is granted, its projection stays
     inside the maximal declared channel projection the budget pin measures.
@@ -503,6 +546,7 @@ def test_client_projection_is_a_subset_of_the_channel_maximum(env, grants):
     assert _ids(env, A, "mcp") <= _MCP_MAX
 
 
+@pytest.mark.tier_b
 def test_the_kind_map_is_a_seam(env):
     """D4 v1.2: a cluster whose actions are not M2 file actions supplies its own
     `{action: kind}`; projection and kinds follow it without a gate change
@@ -523,6 +567,7 @@ def test_the_kind_map_is_a_seam(env):
 
 
 
+@pytest.mark.tier_b
 def test_compose_passes_an_injected_kind_map_through(env):
     """BL-165 AP-5 seam: compose_capability_gate(action_kinds=) decides and
     projects a non-file cluster from a test manifest; the default derives

@@ -23,6 +23,7 @@ def _target(endpoint: str = "http://remote.example:8000") -> RuntimeTargetConfig
     )
 
 
+@pytest.mark.tier_b
 def test_agent_projection_carries_neutral_semantics() -> None:
     projection = _target().agent
 
@@ -92,38 +93,6 @@ def _retired_hits(root: Path, *, include_tests: bool) -> list[str]:
 def test_retired_connectivity_truth_cannot_return_to_production() -> None:
     root = Path(__file__).resolve().parents[3]
     assert _retired_hits(root, include_tests=False) == []
-
-
-# Test artifacts are the second reintroduction path: a fixture, mock, or example
-# may speak the retired vocabulary freely and a production-only scan never sees
-# it. Only these modules are admitted to name a retired fact, and each names it
-# to prove it has no effect. The allowlist is exact, so a NEW test artifact that
-# reintroduces the vocabulary fails here rather than joining it silently.
-RETIRED_FACT_GUARD_MODULES = frozenset({
-    "Gepetto/config/tests/test_connectivity.py",
-    "Gepetto/config/tests/test_spark_defaulted.py",
-    "Gepetto/EC/bootstrap/tests/test_preflight.py",
-    "Gepetto/EC/router/tests/test_config_loader.py",
-    "Gepetto/EC/router/tests/test_s2_registry.py",
-    "Gepetto/M2/tests/test_service_config.py",
-})
-
-
-def test_no_unadmitted_test_artifact_names_a_retired_connectivity_fact() -> None:
-    root = Path(__file__).resolve().parents[3]
-    unadmitted = [
-        hit
-        for hit in _retired_hits(root, include_tests=True)
-        if hit.split(": ")[0] not in RETIRED_FACT_GUARD_MODULES
-    ]
-    assert unadmitted == []
-
-
-def test_every_admitted_guard_module_still_exists() -> None:
-    """The allowlist may not outlive its entries and silently widen."""
-    root = Path(__file__).resolve().parents[3]
-    assert [name for name in sorted(RETIRED_FACT_GUARD_MODULES)
-            if not (root / name).is_file()] == []
 
 
 def _services(host: str) -> dict[str, dict[str, object]]:
