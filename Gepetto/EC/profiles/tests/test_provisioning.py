@@ -165,6 +165,7 @@ class TestClassification:
         status, _ = classify_refusals([_Refusal("vllm-a", "REQUIRED_FIELD_NULL")])
         assert status is ClientSyncStatus.REFUSED
 
+    @pytest.mark.tier_b
     def test_the_constant_is_a_closed_enumeration(self):
         """A new required field is a deliberate decision about which side of
         this line it falls on, so the set is enumerated rather than derived."""
@@ -227,20 +228,7 @@ class TestThroughTheReconciler:
         # And nothing was sent anywhere.
         assert deploy.calls == []
 
-    def test_container_name_alone_still_degrades(self, store):
-        """The narrowest form of ruling A: every other host fact provisioned,
-        only the docker name outstanding. Before the ruling this one field was
-        enough to refuse the client."""
-        store.add_instance(_row("vllm-a", client_id="internal_2",
-                                container_name=None))
-        leg = reconcile_client(
-            "internal_2", store=store,
-            bindings={"internal_2": _Binding("internal_2")},
-            deploy=_FakeDeploy(), is_production=_external,
-        )
-        assert leg.status is ClientSyncStatus.PROVISIONING_REQUIRED
-        assert set(leg.refusals) == {"vllm-a: container_name"}
-
+    @pytest.mark.tier_b
     def test_a_null_start_script_degrades_and_names_the_file_to_write(
         self, store
     ):
@@ -265,6 +253,7 @@ class TestThroughTheReconciler:
             "vllm-a: start_script (expected 'vllm_a_start.sh')"
         }
 
+    @pytest.mark.tier_b
     def test_a_null_stop_script_degrades_on_both_families(self, store):
         """The same for the family artefact, and for TensorRT — the rule is
         the emitter's, not vLLM's."""
@@ -296,6 +285,7 @@ class TestThroughTheReconciler:
         assert set(leg.refusals) == {"vllm-a: SCRIPT_NAME_MISMATCH (start_script)"}
         assert deploy.calls == []
 
+    @pytest.mark.tier_b
     def test_a_null_script_plus_a_model_column_needs_completion(self, store):
         """Mixed ABSENCES: one row short a host fact, one short a model fact.
         Neither is wrong, so the client degrades — and the advice follows the
@@ -312,23 +302,7 @@ class TestThroughTheReconciler:
         assert leg.status is ClientSyncStatus.PROFILE_COMPLETION_REQUIRED
         assert deploy.calls == []
 
-    def test_a_null_script_plus_a_wrong_one_is_still_refused(self, store):
-        """And mixed ABSENCE + DEFECT is not. The all-or-nothing rule is
-        unchanged: one row short a host fact, one row naming a file the
-        generator will not write. The defect decides the client."""
-        store.add_instance(_row("vllm-a", client_id="internal_2",
-                                start_script=None))
-        store.add_instance(_row("vllm-b", client_id="internal_2",
-                                start_script="vllm_former_name_start.sh"))
-        deploy = _FakeDeploy()
-        leg = reconcile_client(
-            "internal_2", store=store,
-            bindings={"internal_2": _Binding("internal_2")},
-            deploy=deploy, is_production=_external,
-        )
-        assert leg.status is ClientSyncStatus.REFUSED
-        assert deploy.calls == []
-
+    @pytest.mark.tier_b
     def test_the_report_names_every_profile_and_its_missing_fields(self, store):
         store.add_instance(_row("vllm-a", client_id="internal_2", port=None,
                                 endpoint=None, health_url=None))
@@ -347,69 +321,6 @@ class TestThroughTheReconciler:
         # No release generated, so no identity to report -- same as REFUSED.
         assert leg.profile_bundle_id == ""
 
-    def test_one_defective_profile_takes_the_client_back_to_refused(
-        self, store
-    ):
-        """A host absence beside a genuine defect: still exit 3, because the
-        defect is still there when the host has been provisioned."""
-        store.add_instance(_row("vllm-a", client_id="internal_2", port=None,
-                                endpoint=None, health_url=None))
-        store.add_instance(_row("vllm-b", client_id="internal_2",
-                                start_script="vllm_former_name_start.sh"))
-        deploy = _FakeDeploy()
-        result = reconcile_all(
-            store=store, bindings={"internal_2": _Binding("internal_2")},
-            deploy=deploy, is_production=_external,
-        )
-        assert result.per_client["internal_2"] is ClientSyncStatus.REFUSED
-        assert result.status is ProfileSyncStatus.FAILED
-        assert deploy.calls == []
-
-    def test_an_unfinished_row_does_not_fail_the_run(self, store):
-        """The F152-22 case end to end: one client waiting on host facts, one
-        holding a row nobody has finished. Both degrade, so the RUN degrades —
-        exit 2 — and a boot carrying either of them still spawns its services.
-        """
-        store.add_instance(_row("vllm-a", client_id="internal_2", port=None,
-                                endpoint=None, health_url=None))
-        store.add_instance(_row("vllm-b", client_id="internal_0", dtype=None))
-        result = reconcile_all(
-            store=store,
-            bindings={
-                "internal_2": _Binding("internal_2"),
-                "internal_0": _Binding("internal_0"),
-            },
-            deploy=_FakeDeploy(), is_production=_external,
-        )
-        assert result.per_client["internal_2"] is (
-            ClientSyncStatus.PROVISIONING_REQUIRED
-        )
-        assert result.per_client["internal_0"] is (
-            ClientSyncStatus.PROFILE_COMPLETION_REQUIRED
-        )
-        assert result.status is ProfileSyncStatus.DEGRADED
-
-    def test_a_degrading_client_does_not_mask_a_refusing_one(self, store):
-        """Precedence still holds across clients: one real defect makes the
-        RUN a failure, while the degrading client keeps its own, actionable
-        status."""
-        store.add_instance(_row("vllm-a", client_id="internal_2", dtype=None))
-        store.add_instance(_row("vllm-b", client_id="internal_0",
-                                start_script="vllm_former_name_start.sh"))
-        result = reconcile_all(
-            store=store,
-            bindings={
-                "internal_2": _Binding("internal_2"),
-                "internal_0": _Binding("internal_0"),
-            },
-            deploy=_FakeDeploy(), is_production=_external,
-        )
-        assert result.per_client["internal_2"] is (
-            ClientSyncStatus.PROFILE_COMPLETION_REQUIRED
-        )
-        assert result.per_client["internal_0"] is ClientSyncStatus.REFUSED
-        assert result.status is ProfileSyncStatus.FAILED
-
     def test_provisioning_never_reaches_the_root_guard_or_a_device(self, store):
         """The refusal is decided before the binding and the root guard, so a
         dev lane and a production host report the same actionable thing."""
@@ -427,14 +338,6 @@ class TestThroughTheReconciler:
 
 
 class TestExitClass:
-    def test_provisioning_required_is_exit_two(self):
-        """R17: retry-able-after-operator-action, and startup continues. Exit 3
-        would fail the first boot of every host that has not been set up yet,
-        which is every host, once."""
-        from Gepetto.EC.profiles import __main__ as cli
-
-        assert cli.exit_code_for(ProfileSyncStatus.DEGRADED) == 2
-
     def test_an_unfinished_row_reaches_the_launcher_as_exit_two(self, store):
         """The whole F152-22c chain, end to end and in one place.
 

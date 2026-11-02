@@ -17,14 +17,44 @@ three suites. Loaded by the modules that want it via `pytest_plugins`.
 """
 from __future__ import annotations
 
+import hashlib
+import shutil
+
 import pytest
 
 from Gepetto.EC.registry.store import RegistryStore
 from Gepetto.EC.registry.test_support import apply_registry_migrations
 
+_SIDECARS = ("-wal", "-shm", "-journal")
+
+
+def pytest_configure(config):
+    # T1/T2 plans deselect `tier_b` (`-m "not tier_b"`); only the T3 full run
+    # and a manual run without `-m` execute these tests. Registered here rather
+    # than in a conftest.py, for the reason the module docstring gives.
+    config.addinivalue_line(
+        "markers",
+        "tier_b: shape/format-only evidence (no consequential fault); meant for "
+        "integration (T3) only",
+    )
+
+
+@pytest.fixture(scope="module")
+def _registry_template(tmp_path_factory):
+    """One migrated Registry per test module; `store` copies its bytes.
+
+    A byte copy is only the same database when nothing lives beside the file,
+    so a sidecar left by the migrations refuses the template outright.
+    """
+    db = tmp_path_factory.mktemp("registry-template") / "registry.db"
+    apply_registry_migrations(db)
+    leftovers = [s for s in _SIDECARS if db.with_name(db.name + s).exists()]
+    assert not leftovers, f"migrations left {leftovers} beside the template"
+    return db, hashlib.sha256(db.read_bytes()).hexdigest()
+
 
 @pytest.fixture
-def store(tmp_path, monkeypatch):
+def store(tmp_path, monkeypatch, _registry_template):
     """An open Registry on `tmp_path`, answering as the AUTHORITATIVE one.
 
     The redirect is not a convenience: since BL-152 AP-3B `reconcile_all`
@@ -44,11 +74,15 @@ def store(tmp_path, monkeypatch):
     now says so, and `test_reconcile_authority.py` covers the case where it is
     NOT true by declining the redirect.
     """
+    template, digest = _registry_template
     db = tmp_path / "registry.db"
-    apply_registry_migrations(db)
+    shutil.copyfile(template, db)
     resolved = db.resolve()
     monkeypatch.setattr(
         "Gepetto.EC.registry.store.registry_db_path", lambda **_: resolved
     )
     with RegistryStore(db) as opened:
         yield opened
+    assert hashlib.sha256(template.read_bytes()).hexdigest() == digest, (
+        "a test changed the shared Registry template"
+    )
