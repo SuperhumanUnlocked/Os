@@ -12,6 +12,12 @@
 // Storage is ChatPanel's contract (chat-panel.js): `gepetto.chat.unified` =
 // {messages, timestamp} capped at 200 (quota fallback: last 50) and
 // `gepetto.chat.pending` = {[slot]: {correlation_id, ts}}, other slots kept.
+//
+// Arrivals (F185-16): storage keeps plain text only, but a view renders a
+// settled result from the FULL result object (worker bubble, budget notice,
+// partial output, telemetry). Each settled result is therefore also queued,
+// in memory only, as an arrival the view renders once and acknowledges. A
+// reload has no arrivals and renders the stored text, exactly as today.
 
 import { toChatEntries } from './chat-result.js';
 
@@ -26,6 +32,7 @@ export const CHAT_PENDING_MAX_AGE_MS = 5 * 60 * 1000;
 const HISTORY_MAX_MESSAGES = 50;
 const HISTORY_MAX_CHARS = 100000;
 const NOTICE_LIMIT = 50;
+export const CHAT_ARRIVALS_LIMIT = 20;
 
 /**
  * @param {object} options
@@ -42,13 +49,20 @@ const NOTICE_LIMIT = 50;
  *   getSnapshot(): object,
  *   subscribe(listener: (snapshot: object) => void): () => void,
  *   beginSend(command: {message: string, modelId: string, runtime: string, maxTokens?: number}): Promise<string>,
- *   reconcileResult(input: {correlationId: string, result: object, kind?: string, rehydrated?: boolean}): string,
+ *   reconcileResult(input: {correlationId: string, result: object, kind?: string,
+ *                           rehydrated?: boolean, createdAt?: number}): string,
  *   resumePending(): Promise<string>,
+ *   acknowledgeArrival(correlationId: string): void,
  *   clearChat(): void,
  *   dispose(): void,
  * }}
- *   Snapshot: {slotId, messages, pending, status, reason, notices, error}.
+ *   Snapshot: {slotId, messages, pending, status, reason, notices, error, arrivals}.
  *   status: idle | sending | awaiting | blocked | retry_recoverable | unknown.
+ *   arrivals: [{correlationId, createdAt, source: 'live'|'recovered', result, entries}],
+ *   oldest first, at most CHAT_ARRIVALS_LIMIT, never persisted. createdAt is
+ *   epoch ms: the server's created_at when the recovery read carried one, else
+ *   the local settle time. acknowledgeArrival removes one without emitting (it
+ *   is the consumer's own bookkeeping, called from inside its listener).
  */
 export function createChatSession({
   m2Client, storage, slotId, makeCid,
@@ -61,6 +75,7 @@ export function createChatSession({
   let reason = null;
   let error = null;
   let notices = [];
+  let arrivals = [];
   let resumeFailures = 0;
   let resuming = null;
 
@@ -152,6 +167,7 @@ export function createChatSession({
       reason,
       notices: notices.slice(),
       error,
+      arrivals: arrivals.map((a) => Object.assign({}, a, { entries: a.entries.slice() })),
     };
   }
 
@@ -239,7 +255,17 @@ export function createChatSession({
     );
   }
 
-  function reconcileResult({ correlationId, result, kind = null, rehydrated = false }) {
+  function _arrive(correlationId, result, entries, source, createdAt) {
+    arrivals = arrivals
+      .concat([{ correlationId: String(correlationId), createdAt, source, result, entries }])
+      .slice(-CHAT_ARRIVALS_LIMIT);
+  }
+
+  function acknowledgeArrival(correlationId) {
+    arrivals = arrivals.filter((a) => a.correlationId !== String(correlationId));
+  }
+
+  function reconcileResult({ correlationId, result, kind = null, rehydrated = false, createdAt = null }) {
     const r = result && typeof result === 'object' ? result : {};
     const key = r.correlation_id || correlationId;
     if (key && messages.some((m) => m.correlation_id === key)) {
@@ -249,7 +275,8 @@ export function createChatSession({
       return 'duplicate';
     }
     let persisted = false;
-    toEntries(r, { correlationId: key, kind, rehydrated }).forEach((entry) => {
+    const entries = toEntries(r, { correlationId: key, kind, rehydrated });
+    entries.forEach((entry) => {
       if (entry.type === 'message') {
         messages.push(_sanitize(entry.message));
         persisted = true;
@@ -258,10 +285,21 @@ export function createChatSession({
       }
     });
     if (persisted) _saveMessages();
+    _arrive(key || correlationId, r, entries, rehydrated ? 'recovered' : 'live',
+      typeof createdAt === 'number' && Number.isFinite(createdAt) ? createdAt : now());
     _clearPending(correlationId, key);
     _set('idle');
     _emit();
     return persisted ? 'completed' : 'error_result';
+  }
+
+  // chat-view.js _parseCreatedAtMs: the store writes an aware UTC offset; a
+  // naive form is read as UTC. Absent/unparseable -> null (caller uses now).
+  function _parseCreatedAtMs(iso) {
+    if (!iso || typeof iso !== 'string') return null;
+    const hasTz = /[zZ]$|[+-]\d{2}:?\d{2}$/.test(iso);
+    const ms = Date.parse(hasTz ? iso : iso + 'Z');
+    return Number.isNaN(ms) ? null : ms;
   }
 
   function _resolveUnknown(resolution, text) {
@@ -304,7 +342,10 @@ export function createChatSession({
     }
     if (state === 'completed') {
       const result = (dto.result && typeof dto.result === 'object') ? dto.result : {};
-      return reconcileResult({ correlationId: cid, result, kind: result.kind, rehydrated: true });
+      return reconcileResult({
+        correlationId: cid, result, kind: result.kind, rehydrated: true,
+        createdAt: _parseCreatedAtMs(dto.created_at),
+      });
     }
     if (state === 'expired') return _resolveUnknown('expired', '⏱️ Result expired (1h TTL)');
     return _resolveUnknown('unknown', '⚠️ Result unavailable or expired');
@@ -335,6 +376,7 @@ export function createChatSession({
     beginSend,
     reconcileResult,
     resumePending,
+    acknowledgeArrival,
     clearChat,
     dispose,
   };

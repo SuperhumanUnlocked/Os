@@ -3088,3 +3088,436 @@ test('bootstrap: dispose releases navigation, chat session and store once (idemp
   createOsApp(withDispose.options).dispose();
   assert.deepEqual([store2.disposed, store2.stopped], [1, 0], 'dispose preferred over stopPolling');
 });
+
+// --- final Chat view owner + session arrivals (ESM views/chat/*, import()) ---
+
+const chatViewModules = Promise.all([
+  import(require('node:url').pathToFileURL(path.join(__dirname, '..', 'views', 'chat', 'chat-view.js')).href),
+  import(require('node:url').pathToFileURL(path.join(__dirname, '..', 'views', 'chat', 'chat-session.js')).href),
+  import(require('node:url').pathToFileURL(path.join(__dirname, '..', 'app', 'navigation.js')).href),
+]).then(([view, session, nav]) => ({ ...view, ...session, ...nav }));
+
+// A tree DOM double: real parent/child links, listeners and ownerDocument, so
+// the view's own element references are what the assertions read. innerHTML
+// stays an opaque string (no parser), as in the suite's other sinks.
+function cvNode(doc, tag) {
+  const classes = new Set();
+  const listeners = new Map();
+  return {
+    tagName: tag, ownerDocument: doc, id: '', className: '', textContent: '', innerHTML: '',
+    value: '', disabled: false, placeholder: '', title: '', selected: false, style: {},
+    attributes: {}, children: [], parentNode: null, scrollTop: 0, scrollHeight: 0, focused: 0,
+    classList: {
+      toggle(name, on) { if (on) classes.add(name); else classes.delete(name); },
+      contains(name) { return classes.has(name); },
+    },
+    get firstChild() { return this.children[0] || null; },
+    get lastChild() { return this.children[this.children.length - 1] || null; },
+    appendChild(child) {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = this;
+      this.children.push(child);
+      this.scrollHeight = this.children.length * 100;
+      return child;
+    },
+    removeChild(child) {
+      const at = this.children.indexOf(child);
+      if (at === -1) throw new Error('removeChild: not a child');
+      this.children.splice(at, 1);
+      child.parentNode = null;
+      return child;
+    },
+    setAttribute(key, value) { this.attributes[key] = String(value); },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) { if (listeners.has(type)) listeners.get(type).delete(fn); },
+    listenerCount(type) { return listeners.has(type) ? listeners.get(type).size : 0; },
+    dispatch(type, event = {}) { Array.from(listeners.get(type) || []).forEach((fn) => fn(event)); },
+    focus() { this.focused += 1; },
+  };
+}
+
+function cvDom() {
+  const doc = {
+    createElement(tag) { return cvNode(doc, tag); },
+    createTextNode(text) { const n = cvNode(doc, '#text'); n.textContent = text; return n; },
+  };
+  return { doc, root: cvNode(doc, 'main') };
+}
+
+function cvFind(node, pred, out = []) {
+  if (pred(node)) out.push(node);
+  node.children.forEach((child) => cvFind(child, pred, out));
+  return out;
+}
+
+// Manual clock + interval registry: nothing fires unless the test ticks it.
+function cvTimers() {
+  let t = 1000000;
+  let next = 1;
+  const timers = new Map();
+  const copied = [];
+  return {
+    timers, copied,
+    platform: {
+      setInterval(fn, ms) { const id = next++; timers.set(id, { fn, ms }); return id; },
+      clearInterval(id) { timers.delete(id); },
+      now: () => t,
+      clipboardWrite(text) { copied.push(text); return Promise.resolve(); },
+    },
+    periods() { return Array.from(timers.values()).map((x) => x.ms).sort((a, b) => a - b); },
+    tick(ms) { t += ms; Array.from(timers.values()).filter((x) => x.ms === ms).forEach((x) => x.fn()); },
+  };
+}
+
+function cvStore(state = 'READY') {
+  const listeners = new Set();
+  let snap = {
+    heavy: { state, activeRuntime: 'vllm', activeProfileId: 'vllm-a', healthChecks: null, lastError: null },
+    ollama: { active: false, models: [] },
+    profiles: [{ profile_id: 'vllm-a', client_id: 'internal_2', model_id: 'model-a', worker_capable: true }],
+  };
+  return {
+    listeners, subscribes: 0, pokes: 0,
+    getSnapshot: () => snap,
+    subscribe(fn) { this.subscribes += 1; listeners.add(fn); return () => listeners.delete(fn); },
+    pokePoll() { this.pokes += 1; },
+    getSelectedProfile: () => null,
+    set(next) {
+      snap = { ...snap, heavy: { ...snap.heavy, state: next } };
+      Array.from(listeners).forEach((fn) => fn(snap));
+    },
+  };
+}
+
+const cvFlush = () => new Promise((resolve) => setImmediate(resolve));
+
+async function chatViewFixture({ storeState = 'READY', storage } = {}) {
+  const mods = await chatViewModules;
+  const dom = cvDom();
+  const timers = cvTimers();
+  const m2 = {
+    executes: [], reads: [], readResult: { status: 'pending' },
+    execute(message, modelId, options) {
+      const d = chatDeferred();
+      m2.executes.push({ message, modelId, options, d });
+      return d.promise;
+    },
+    getExecuteResult(cid) { m2.reads.push(cid); return Promise.resolve(m2.readResult); },
+  };
+  const store_ = storage || bootStorage();
+  let n = 0;
+  const session = mods.createChatSession({
+    m2Client: m2, storage: store_, slotId: 'internal_2', makeCid: () => `cv-${++n}`, now: timers.platform.now,
+  });
+  const store = cvStore(storeState);
+  const contractCalls = [];
+  const completionContract = (result) => {
+    contractCalls.push(result);
+    return {
+      budgetNotice: result.budget_cut_summary ? { text: 'Output budget reduced: 4096 &rarr; 1024 max tokens' } : null,
+      partialOutput: result.partial_content
+        ? { marker: 'INCOMPLETE OUTPUT — not an answer', kindLabel: 'cut mid-answer', escapedText: '&lt;frag&gt;' }
+        : null,
+    };
+  };
+  const navigations = [];
+  const view = mods.createChatView({
+    chatSession: session, runtimeStore: store, completionContract,
+    navigate: (id) => { navigations.push(id); }, config: {}, platform: timers.platform,
+  });
+  const byId = (id) => cvFind(dom.root, (x) => x.id === id)[0] || null;
+  const bubbles = () => cvFind(dom.root, (x) => /^message /.test(x.className));
+  return { ...mods, dom, timers, m2, storage: store_, session, store, view, contractCalls, navigations, byId, bubbles };
+}
+
+test('chat session: live and recovered results queue one in-memory arrival each; ack removes it', async () => {
+  const f = await chatViewFixture();
+  const emitted = [];
+  f.session.subscribe((snap) => emitted.push(snap.status));
+  f.session.beginSend({ message: 'hi', modelId: 'model-a', runtime: 'vllm' });
+  const result = { content: 'hello back', timing: { latency_ms: 1500 } };
+  f.m2.executes[0].d.resolve(result);
+  await cvFlush();
+  const [live] = f.session.getSnapshot().arrivals;
+  assert.equal(f.session.getSnapshot().arrivals.length, 1);
+  assert.deepEqual([live.correlationId, live.source, live.createdAt], ['cv-1', 'live', 1000000]);
+  assert.equal(live.result, result, 'the full result object, not a copy of the text');
+  assert.equal(live.entries[0].type, 'message');
+  // Storage is untouched by arrivals: same keys, plain text only.
+  const stored = JSON.parse(f.storage.getItem('gepetto.chat.unified'));
+  assert.deepEqual(Object.keys(stored).sort(), ['messages', 'timestamp']);
+  assert.deepEqual(stored.messages.at(-1), { role: 'assistant', content: 'hello back', correlation_id: 'cv-1', kind: 'chat' });
+  assert.ok(!JSON.stringify(stored).includes('latency_ms'));
+  const before = emitted.length;
+  f.session.acknowledgeArrival('cv-1');
+  assert.deepEqual(f.session.getSnapshot().arrivals, []);
+  assert.equal(emitted.length, before, 'ack is the consumer\'s bookkeeping: no emit');
+
+  const storage = bootStorage({ 'gepetto.chat.pending': JSON.stringify({ internal_2: { correlation_id: 'old-1', ts: 999000 } }) });
+  const r = await chatViewFixture({ storage });
+  r.m2.readResult = { status: 'completed', created_at: '2026-11-03T10:00:00+00:00', result: { termination: 'completed', final_answer: 'done' } };
+  assert.equal(await r.session.resumePending(), 'completed');
+  const [recovered] = r.session.getSnapshot().arrivals;
+  assert.deepEqual([recovered.correlationId, recovered.source, recovered.createdAt],
+    ['old-1', 'recovered', Date.parse('2026-11-03T10:00:00+00:00')]);
+  assert.equal(recovered.entries[0].render, 'worker');
+
+  // Error results arrive too (system entries only); duplicates do not.
+  r.session.reconcileResult({ correlationId: 'e-1', result: { error: 'Boom', detail: 'x' } });
+  assert.deepEqual(r.session.getSnapshot().arrivals.at(-1).entries, [{ type: 'system', text: '❌ Boom: x' }]);
+  const count = r.session.getSnapshot().arrivals.length;
+  r.session.reconcileResult({ correlationId: 'old-1', result: { final_answer: 'again' } });
+  assert.equal(r.session.getSnapshot().arrivals.length, count, 'a duplicate settles nothing new');
+});
+
+test('chat session: arrivals are capped at 20, oldest dropped', async () => {
+  const f = await chatViewFixture();
+  for (let i = 1; i <= 25; i += 1) f.session.reconcileResult({ correlationId: `c-${i}`, result: { content: `m${i}` } });
+  const arrivals = f.session.getSnapshot().arrivals;
+  assert.equal(f.CHAT_ARRIVALS_LIMIT, 20);
+  assert.equal(arrivals.length, 20);
+  assert.deepEqual([arrivals[0].correlationId, arrivals.at(-1).correlationId], ['c-6', 'c-25']);
+  assert.equal(f.session.getSnapshot().messages.length, 25, 'history is not capped by arrivals');
+});
+
+test('chat view: mount builds today\'s markup once; New Chat is a listener, not an inline onclick', async () => {
+  const f = await chatViewFixture();
+  f.view.mount(f.dom.root);
+  f.view.mount(f.dom.root);
+  assert.equal(f.dom.root.children.length, 1, 'mounted once');
+  const ids = cvFind(f.dom.root, (x) => x.id).map((x) => x.id);
+  assert.deepEqual(ids, ['chat-panel', 'chat-view-container', 'chat-view', 'chat-status-bar', 'chat-status-lamp',
+    'chat-runtime-badge', 'chat-status-text', 'chat-new-chat', 'chat-system-messages', 'chat-messages',
+    'chat-input', 'chat-max-tokens', 'chat-send']);
+  assert.equal(f.byId('chat-status-bar').className, 'status-bar status-bar-with-action');
+  assert.equal(f.byId('chat-status-text').textContent, 'No runtime active. Start in RuntimeLaunch.');
+  assert.equal(f.byId('chat-new-chat').textContent, 'New Chat');
+  assert.equal(f.byId('chat-new-chat').attributes.onclick, undefined);
+  assert.equal(f.byId('chat-input').placeholder, 'Start a runtime first...');
+  assert.deepEqual([f.byId('chat-input').disabled, f.byId('chat-send').disabled], [true, true]);
+  assert.deepEqual(f.byId('chat-input').attributes, { rows: '3', 'aria-label': 'Chat message input' });
+  assert.deepEqual(f.byId('chat-max-tokens').children.map((o) => [o.value, o.textContent]),
+    [['', 'Profile default'], ['2048', '2k'], ['4096', '4k'], ['8192', '8k'], ['16384', '16k']]);
+  assert.equal(cvFind(f.dom.root, (x) => x.className === 'empty-state')[0].children[0].textContent,
+    'Start a runtime in RuntimeLaunch to begin chatting');
+  assert.equal(f.store.subscribes, 0, 'mount subscribes to nothing');
+  assert.equal(f.timers.timers.size, 0);
+});
+
+test('chat view: activate paints from both owners; re-activate keeps the draft with one subscription', async () => {
+  const f = await chatViewFixture();
+  const { createNavigationController } = f;
+  const nav = createNavigationController({ views: [{ id: 'chat', view: f.view, root: f.dom.root }, { id: 'other', view: { activate() {} } }] });
+  await nav.navigate('chat');
+  assert.equal(f.byId('chat-status-text').textContent, 'Ready: vllm-a');
+  assert.equal(f.byId('chat-input').disabled, false);
+  assert.equal(f.byId('chat-max-tokens').style.display, '', 'worker-capable profile shows the budget selector');
+  assert.equal(f.store.pokes, 1, 'one poke per activation, as today');
+  f.byId('chat-input').value = 'half-typed';
+  f.byId('chat-messages').scrollTop = 42;
+  await nav.navigate('other');
+  assert.equal(f.store.listeners.size, 0, 'store unsubscribed on deactivate');
+  f.store.set('STOPPED');
+  assert.equal(f.byId('chat-status-text').textContent, 'Ready: vllm-a', 'inactive view does not repaint');
+  f.byId('chat-messages').scrollTop = 0;
+  f.store.set('READY');
+  await nav.navigate('chat');
+  f.view.activate({ isCurrent: () => true });   // idempotent
+  assert.equal(f.byId('chat-input').value, 'half-typed');
+  assert.equal(f.byId('chat-messages').scrollTop, 42, 'scroll restored');
+  assert.equal(f.store.listeners.size, 1);
+  assert.equal(f.store.subscribes, 2, 'one subscribe per activation');
+  assert.equal(f.dom.root.children.length, 1, 'never re-mounted');
+});
+
+test('chat view: a late activation (isCurrent false) subscribes to nothing and paints nothing', async () => {
+  const f = await chatViewFixture();
+  f.view.mount(f.dom.root);
+  f.view.activate({ isCurrent: () => false });
+  assert.equal(f.store.subscribes, 0);
+  assert.equal(f.store.pokes, 0);
+  assert.equal(f.byId('chat-status-text').textContent, 'No runtime active. Start in RuntimeLaunch.');
+  assert.equal(f.byId('chat-input').disabled, true);
+  f.session.reconcileResult({ correlationId: 'x-1', result: { content: 'late' } });
+  assert.equal(f.bubbles().length, 0);
+  assert.equal(f.session.getSnapshot().arrivals.length, 1, 'not acknowledged by a view that is not current');
+  f.view.deactivate();   // safe without a finished activation
+  assert.equal(f.timers.timers.size, 0);
+});
+
+test('chat view: send goes to the session once; Enter sends, Shift+Enter does not; composer gated', async () => {
+  const f = await chatViewFixture({ storeState: 'STARTING' });
+  f.view.mount(f.dom.root);
+  f.view.activate({ isCurrent: () => true });
+  const input = f.byId('chat-input');
+  assert.deepEqual([input.disabled, f.byId('chat-send').disabled], [true, true], 'not READY');
+  assert.equal(f.byId('chat-status-text').classList.contains('clickable'), true);
+  f.byId('chat-status-text').dispatch('click');
+  assert.deepEqual(f.navigations, ['runtime-launch']);
+  input.value = 'too early';
+  await f.byId('chat-send').dispatch('click');
+  assert.equal(f.m2.executes.length, 0);
+  assert.ok(cvFind(f.dom.root, (x) => x.className === 'system-message-content')
+    .some((x) => x.textContent === '⚠️ No runtime ready. Start one in RuntimeLaunch.'));
+
+  f.store.set('READY');
+  assert.equal(input.disabled, false);
+  input.value = 'line';
+  let prevented = 0;
+  input.dispatch('keydown', { key: 'Enter', shiftKey: true, preventDefault() { prevented += 1; } });
+  assert.equal(f.m2.executes.length, 0);
+  input.dispatch('keydown', { key: 'Enter', shiftKey: false, preventDefault() { prevented += 1; } });
+  input.dispatch('keydown', { key: 'Enter', shiftKey: false, preventDefault() { prevented += 1; } });
+  await cvFlush();
+  assert.equal(prevented, 2);
+  assert.equal(f.m2.executes.length, 1, 'exactly one execute');
+  assert.deepEqual([f.m2.executes[0].message, f.m2.executes[0].modelId, f.m2.executes[0].options.runtime,
+    f.m2.executes[0].options.maxTokens], ['line', 'model-a', 'vllm', null]);
+  assert.equal(input.value, '', 'draft consumed by the accepted send');
+  assert.deepEqual([input.disabled, f.byId('chat-send').disabled], [true, true], 'pending gates the composer');
+  assert.ok(f.byId('chat-loading-message'), 'worker spinner');
+  f.m2.executes[0].d.resolve({ content: 'ok', timing: { latency_ms: 2500 } });
+  await cvFlush();
+  assert.equal(input.disabled, false);
+  assert.equal(input.focused, 1, 'focus returns once the send settles');
+  assert.equal(f.byId('chat-loading-message'), null);
+  const reply = f.bubbles().at(-1);
+  assert.equal(reply.className, 'message assistant');
+  assert.match(reply.innerHTML, /<div class="message-content">ok<\/div>/);
+  assert.match(reply.children[0].innerHTML, /⏱️ 2\.5s/);
+  assert.deepEqual(f.session.getSnapshot().arrivals, [], 'rendered arrival acknowledged');
+});
+
+test('chat view: a worker arrival renders the injected notice and partial output, once', async () => {
+  const f = await chatViewFixture();
+  f.view.mount(f.dom.root);
+  f.view.activate({ isCurrent: () => true });
+  f.byId('chat-input').value = 'do it';
+  await f.byId('chat-send').dispatch('click');
+  const result = {
+    termination: 'finish_length', final_answer: null, error: 'cut',
+    budget_cut_summary: { requested_max_tokens: 4096, effective_max_tokens: 1024 },
+    partial_content: '<frag>', diagnostics: { total_turns: 2, total_tool_calls: 1, tool_call_log: [{ tool_name: 'read', arguments: {} }] },
+  };
+  f.m2.executes[0].d.resolve(result);
+  await cvFlush();
+  const workers = f.bubbles().filter((b) => b.className === 'message assistant worker-result');
+  assert.equal(workers.length, 1);
+  const html = workers[0].innerHTML;
+  assert.match(html, /🐝 Gepetto Worker/);
+  assert.match(html, /<div class="worker-error">⚠️ Output budget reduced: 4096 &rarr; 1024 max tokens<\/div>/);
+  assert.match(html, /📄 INCOMPLETE OUTPUT — not an answer · cut mid-answer/);
+  assert.match(html, /&lt;frag&gt;/);
+  assert.match(html, /Worker could not complete the task/);
+  assert.match(html, /Tool Calls \(1\)/);
+  assert.deepEqual(f.contractCalls, [result], 'completionContract called once with the full result');
+  assert.equal(f.session.getSnapshot().messages.at(-1).content, '(no answer)');
+  // Another session emit renders nothing again.
+  f.session.beginSend({ message: '' });
+  assert.equal(f.bubbles().filter((b) => /worker-result/.test(b.className)).length, 1);
+  // Copy writes through the platform port and resets on the 1.5 s timer.
+  const copy = workers[0].children[0].children[0];
+  copy.dispatch('click');
+  await cvFlush();
+  assert.deepEqual([f.timers.copied, copy.textContent], [['cut'], 'Copied!']);
+  f.timers.tick(1500);
+  assert.equal(copy.textContent, 'Copy');
+});
+
+test('chat view: an arrival that settles while inactive renders on the next activate; reload is plain', async () => {
+  const f = await chatViewFixture();
+  f.view.mount(f.dom.root);
+  f.view.activate({ isCurrent: () => true });
+  f.byId('chat-input').value = 'slow job';
+  await f.byId('chat-send').dispatch('click');
+  f.view.deactivate();
+  f.m2.executes[0].d.resolve({ termination: 'completed', final_answer: 'finished', budget_cut_summary: {} });
+  await cvFlush();
+  assert.equal(f.bubbles().filter((b) => /worker-result/.test(b.className)).length, 0, 'nothing painted while inactive');
+  assert.equal(f.session.getSnapshot().arrivals.length, 1, 'kept for the view');
+  f.view.activate({ isCurrent: () => true });
+  const worker = f.bubbles().filter((b) => /worker-result/.test(b.className));
+  assert.equal(worker.length, 1);
+  assert.match(worker[0].innerHTML, /Output budget reduced/);
+  assert.equal(f.byId('chat-loading-message'), null);
+  assert.deepEqual(f.session.getSnapshot().arrivals, []);
+
+  const reload = await chatViewFixture({ storage: f.storage });
+  reload.view.mount(reload.dom.root);
+  reload.view.activate({ isCurrent: () => true });
+  assert.deepEqual(reload.bubbles().map((b) => b.className), ['message user', 'message assistant worker-result']);
+  assert.doesNotMatch(reload.bubbles()[1].innerHTML, /Gepetto Worker/, 'reload renders stored text only');
+  assert.equal(reload.contractCalls.length, 0);
+});
+
+test('chat view: New Chat clears the thread through the session and keeps the pending send', async () => {
+  const f = await chatViewFixture();
+  f.view.mount(f.dom.root);
+  f.view.activate({ isCurrent: () => true });
+  f.byId('chat-input').value = 'keep going';
+  await f.byId('chat-send').dispatch('click');
+  f.byId('chat-new-chat').dispatch('click');
+  assert.deepEqual(f.session.getSnapshot().messages, []);
+  assert.equal(f.session.getSnapshot().pending.correlation_id, 'cv-1');
+  assert.ok(f.byId('chat-loading-message'), 'indicator survives the repaint');
+  assert.equal(f.bubbles().filter((b) => b.id !== 'chat-loading-message').length, 0);
+  f.m2.executes[0].d.resolve({ content: 'late answer' });
+  await cvFlush();
+  assert.deepEqual(f.bubbles().map((b) => b.className), ['message assistant']);
+  assert.equal(f.session.getSnapshot().pending, null);
+});
+
+test('chat view: the resume driver reads every 2 s while pending and stops when it clears', async () => {
+  const storage = bootStorage({ 'gepetto.chat.pending': JSON.stringify({ internal_2: { correlation_id: 'p-1', ts: 990000 } }) });
+  const f = await chatViewFixture({ storage });
+  f.view.mount(f.dom.root);
+  f.view.activate({ isCurrent: () => true });
+  await cvFlush();
+  assert.deepEqual(f.m2.reads, ['p-1'], 'one immediate read on activate');
+  assert.deepEqual(f.timers.periods(), [1000, 2000], 'elapsed counter + resume driver');
+  assert.equal(f.byId('worker-elapsed').textContent, '[0s]');
+  f.timers.tick(1000);
+  assert.equal(f.byId('worker-elapsed').textContent, '[11s]', 'counts from the pending createdAt');
+  assert.equal(f.byId('chat-input').disabled, true);
+  f.timers.tick(2000);
+  await cvFlush();
+  assert.deepEqual(f.m2.reads, ['p-1', 'p-1']);
+  f.view.deactivate();
+  assert.equal(f.timers.timers.size, 0, 'deactivate stops both');
+  f.view.activate({ isCurrent: () => true });
+  await cvFlush();
+  assert.deepEqual(f.timers.periods(), [1000, 2000]);
+  f.m2.readResult = { status: 'completed', result: { content: 'recovered answer' } };
+  f.timers.tick(2000);
+  await cvFlush();
+  assert.equal(f.session.getSnapshot().pending, null);
+  assert.equal(f.timers.timers.size, 0, 'driver and counter stop once pending clears');
+  assert.match(f.bubbles().at(-1).innerHTML, /recovered answer/);
+  assert.equal(f.byId('chat-input').disabled, false);
+  assert.equal(f.m2.executes.length, 0, 'the view never executes');
+});
+
+test('chat view: dispose stops every timer and releases DOM, store and session', async () => {
+  const storage = bootStorage({ 'gepetto.chat.pending': JSON.stringify({ internal_2: { correlation_id: 'p-2', ts: 999000 } }) });
+  const f = await chatViewFixture({ storage });
+  f.view.mount(f.dom.root);
+  f.view.activate({ isCurrent: () => true });
+  await cvFlush();
+  f.session.reconcileResult({ correlationId: 'other', result: { content: 'x' } });
+  f.bubbles().find((b) => b.id !== 'chat-loading-message').children[0].children[0].dispatch('click');
+  await cvFlush();
+  assert.ok(f.timers.timers.size >= 3, 'driver, counter and copy reset armed');
+  const send = f.byId('chat-send');
+  f.view.dispose();
+  f.view.dispose();
+  assert.equal(f.timers.timers.size, 0);
+  assert.equal(f.store.listeners.size, 0);
+  assert.equal(f.dom.root.children.length, 0);
+  assert.equal(send.listenerCount('click'), 0);
+  f.session.clearChat();
+  f.view.activate({ isCurrent: () => true });
+  assert.equal(f.store.subscribes, 1, 'a disposed view never re-subscribes');
+});
