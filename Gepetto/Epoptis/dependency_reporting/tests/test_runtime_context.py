@@ -321,6 +321,20 @@ def test_consumer_rules(rule, run_rule):
     run_rule(rule)
 
 
+def test_excluded_directories_and_the_reporter_are_not_consumers(tmp_path):
+    """The evidence count in ``latest.json`` covers the system, not caches, vendored trees or this tool."""
+    _write(tmp_path, "app/store.py", "import sqlite3\n")
+    _write(tmp_path, ".venv/Lib/site-packages/vendored.py", "import sqlite3\n")
+    _write(tmp_path, "node_modules/pkg/build.py", "import sqlite3\n")
+    _write(tmp_path, "Gepetto/var/scratch.py", "import sqlite3\n")
+    _write(tmp_path, "Gepetto/Epoptis/dependency_reporting/probe.py", "import sqlite3\n")
+
+    evidence = caps.scan_evidence(tmp_path, (SQLITE,))["sqlite"]
+
+    assert evidence.consumer_files == ["app/store.py"]
+    assert evidence.to_dict()["consumer_count"] == 1
+
+
 def _rule_a_world_without_an_interpreter_is_unknown_with_a_reason_not_borrowed(tmp_path):
     """The substitution this AP removes: no world inherits another's numbers."""
     _write(tmp_path, "a/s.py", "import sqlite3\nassert sqlite3.sqlite_version_info >= (3, 35, 0)\n")

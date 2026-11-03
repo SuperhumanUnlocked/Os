@@ -16,6 +16,8 @@ from Gepetto.Epoptis.dependency_reporting.constraints import (
     DeclaredConstraint,
     evaluate_declared,
 )
+from Gepetto.Epoptis.dependency_reporting.consumers import OBSERVED, UNKNOWN
+from Gepetto.Epoptis.dependency_reporting.consumers import scan as scan_consumers
 from Gepetto.Epoptis.dependency_reporting.observe import (
     compare_upstream,
     evaluate_integrity,
@@ -108,6 +110,49 @@ def _rule_integrity_sha_mismatch_reports_a_conflict(tmp_path):
 def test_row_verdicts(rule, run_rule):
     """Per-row verdict facts: behind with distance, a violated pin, UNKNOWN on a missing side, a digest conflict."""
     run_rule(rule)
+
+
+def test_consumer_facts_count_repository_call_sites_and_flag_the_paths(tmp_path):
+    """The five consumer fields of a row: edges, their count and the three path flags.
+
+    Mentions under an excluded directory, inside the reporter itself or in an
+    unscanned suffix are not edges; a row named nowhere stays ``unknown``.
+    """
+    files = {
+        "Gepetto/setup.ps1": "frobctl --version\n",
+        "Gepetto/EC/device_agents/deploy/ops.py": "import zzfrob\n",
+        "Gepetto/EC/file_service/adapters/mcp_adapter.py": "PLONK = 'plonkd'\n",
+        "tools/notes.md": "ZZFROB is used here.\n",
+        ".venv/Lib/zzfrob.py": "zzfrob\n",
+        "Gepetto/Epoptis/dependency_reporting/manifest.json": '{"id": "zzfrob"}\n',
+        "tools/notes.txt": "zzfrob\n",
+    }
+    for rel, text in files.items():
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    rows = (
+        {"id": "zzfrob", "aliases": ["frobctl"]},
+        {"id": "plonkd"},
+        {"id": "quuxnever"},
+    )
+
+    facts = scan_consumers(rows, tmp_path)
+
+    frob = facts["zzfrob"]
+    assert frob.consumer_edges == [
+        "Gepetto/EC/device_agents/deploy/ops.py",
+        "Gepetto/setup.ps1",
+        "tools/notes.md",
+    ]
+    assert frob.consumer_count == 3
+    assert (frob.on_boot_path, frob.on_deploy_path, frob.on_pm_access_path) == (OBSERVED, OBSERVED, UNKNOWN)
+    plonk = facts["plonkd"]
+    assert plonk.consumer_count == 1
+    assert (plonk.on_boot_path, plonk.on_deploy_path, plonk.on_pm_access_path) == (UNKNOWN, UNKNOWN, OBSERVED)
+    never = facts["quuxnever"]
+    assert (never.consumer_count, never.consumer_edges) == (0, [])
+    assert (never.on_boot_path, never.on_deploy_path, never.on_pm_access_path) == (UNKNOWN, UNKNOWN, UNKNOWN)
 
 
 def _rule_os_build_never_reports_behind():

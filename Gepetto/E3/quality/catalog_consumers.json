@@ -7720,7 +7720,9 @@
     "Gepetto/Epoptis/dependency_reporting/report.py"
    ],
    "providers": [],
-   "tests": []
+   "tests": [
+    "Gepetto/Epoptis/dependency_reporting/tests/test_observation.py"
+   ]
   },
   "Gepetto/Epoptis/dependency_reporting/declarations.py": {
    "production": [
