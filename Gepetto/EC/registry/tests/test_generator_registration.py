@@ -152,6 +152,7 @@ class TestThePackageOwnsRegistration:
         something about that emitter, which is what a test of it is for.
         """
         offenders = []
+        emitters = sorted(_emitter_modules())
         for path in sorted(ROOT.glob("Gepetto/**/*.py")):
             relative = path.relative_to(ROOT).as_posix()
             if relative.startswith("Gepetto/EC/registry/"):
@@ -159,7 +160,7 @@ class TestThePackageOwnsRegistration:
             if "/tests/" in relative or Path(relative).name.startswith("test_"):
                 continue
             source = path.read_text(encoding="utf-8")
-            for emitter in sorted(_emitter_modules()):
+            for emitter in emitters:
                 if f"{PACKAGE}.{emitter}" in source:
                     offenders.append(f"{relative} -> {emitter}")
 

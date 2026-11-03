@@ -11902,6 +11902,7 @@
      "Gepetto/EC/registry/tests/test_store.py",
      "Gepetto/EC/registry/tests/test_tooling_backup.py",
      "Gepetto/EC/registry/tests/test_tooling_client_fk.py",
+     "Gepetto/EC/registry/tests/test_tooling_reconcile_hook.py",
      "Gepetto/EC/registry/tests/test_tooling_snapshot_hook.py",
      "Gepetto/EC/router/tests/test_api_clients.py",
      "Gepetto/EC/router/tests/test_api_heavy_chat_null_content.py",

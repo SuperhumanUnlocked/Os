@@ -1146,3 +1146,7 @@ Basetemp authority is master.md §3 (lane-private names); the value above is the
 
 Tests marked `tier_b` (shape or format only, no consequential fault) run only in the T3
 full run; T1/T2 plans deselect them. A manual run like the one above includes them.
+
+The source-scan guards (`test_generator_registration.py`, `test_registry_write_surface_guard.py`,
+`test_import_guard.py`) read the working tree as it is on disk, including local untracked `.venv`
+trees under `Gepetto/`; their run time grows with those trees.
