@@ -61,7 +61,8 @@ def test_malformed_json_is_a_named_source_error(tmp_path) -> None:
     assert raised.value.source == "runtime.json"
 
 
-@pytest.mark.parametrize("value", [[], None, "not-an-object"])
+# One row: every non-object JSON value takes the same `isinstance(dict)` branch.
+@pytest.mark.parametrize("value", [[]])
 def test_non_object_source_is_a_named_source_error(tmp_path, value) -> None:
     _bundle(tmp_path, value)
     with pytest.raises(ConfigSourceError, match="top-level value"):

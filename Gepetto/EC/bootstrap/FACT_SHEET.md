@@ -2,8 +2,8 @@
 
 **Component:** Gepetto.EC.Bootstrap
 **Fact Sheet Version:** v1.4.0
-**Describes Code Version:** `9dbfc405` (package `__version__` = `0.1.0-dev`)
-**Last Updated:** 2026-10-17
+**Describes Code Version:** `639b6272` (package `__version__` = `0.1.0-dev`)
+**Last Updated:** 2026-11-02
 **Maintainer:** Mirko Kubin
 **Status:** Active
 
@@ -552,6 +552,8 @@ with no GLOBAL reason. That containment is why this module is cheap to change â€
 and why a stray edit outside the prefix is expensive. `Gepetto/bin/**` is
 **not** catalogued: any wrapper edit is `UNMAPPED_CHANGED_PATH` â†’ GLOBAL
 (accepted, because wrapper edits are rare).
+
+Tests marked `tier_b` (shape or format only, no consequential fault) run only in the T3 full run; T1/T2 plans deselect them.
 
 ### Real-observation contract tests
 

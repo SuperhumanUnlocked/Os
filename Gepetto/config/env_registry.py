@@ -83,32 +83,3 @@ DIRECT_ENV_REGISTRY: dict[tuple[str, str], EnvReason] = {
     ("Gepetto/Epoptis/dependency_reporting/probes.py", "ProgramFiles"): EnvReason.HOST_INTEGRATION,
     ("Gepetto/Epoptis/dependency_reporting/probes.py", "SystemRoot"): EnvReason.HOST_INTEGRATION,
 }
-
-
-# Product proof records (Amendment v0.3) for the properties this registry is
-# the data of; the shape `EC/contracts/proof_records.py` loads. A pure literal:
-# the root proof-register validator reads it as data instead of importing it,
-# so this module gains no new consumer.
-PROOFS = (
-    {"proof_id": "config.env.direct_reads_registered",
-     "property": "Every direct runtime-environment read in production code is registered here with its reason, and "
-                 "a dynamic read happens only in canonical source assembly.",
-     "owner": "Gepetto.Config", "world": "root", "proposed_roles": ("ORACLE",),
-     "evidence_associations": (
-         "Gepetto/config/tests/test_env_architecture.py::test_every_direct_production_env_read_is_registered",)},
-    {"proof_id": "config.precedence",
-     "property": "Environment beats local beats default for every service key, the exported ENV keys land in config, "
-                 "and an unreachable config layer is a named failure; consumers read through the resolver.",
-     "owner": "Gepetto.Config", "world": "root", "proposed_roles": ("ORACLE", "WIRING", "NON_VACUITY"),
-     "evidence_associations": (
-         "Gepetto/config/tests/test_loader.py::TestLoadConfig",
-         "Gepetto/config/tests/test_loader.py::TestServiceEnvOverrides",
-         "Gepetto/M2/tests/test_service_config.py::TestEnvOverride",
-         "Gepetto/EC/router/tests/test_config_loader.py::test_router_bind_host_comes_from_gepetto_config",
-         "Gepetto/EC/router/tests/test_config_loader.py::test_unreachable_config_layer_is_a_named_failure")},
-    {"proof_id": "config.connectivity.guard_modules_live",
-     "property": "Every admitted connectivity guard module still exists.",
-     "owner": "Gepetto.Config", "world": "root", "proposed_roles": ("NON_VACUITY",),
-     "evidence_associations": (
-         "Gepetto/config/tests/test_connectivity.py::test_every_admitted_guard_module_still_exists",)},
-)

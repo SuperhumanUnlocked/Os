@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import pytest
 
-from Gepetto.EC.bootstrap.facts import managed_identities
 from Gepetto.EC.mainhost_lifecycle.controller import (
     derive_lifecycle_state,
     standalone_status,
@@ -18,6 +17,7 @@ from Gepetto.EC.mainhost_lifecycle.models import (
 )
 
 
+@pytest.mark.tier_b
 class TestPresenceContract:
     def test_presence_values_are_the_bl143_physical_set(self):
         assert {item.value for item in PresenceState} == {
@@ -45,42 +45,54 @@ class TestPresenceContract:
 
 
 class TestIdentityInvariant:
-    def test_alive_requires_an_incarnation_identity(self):
-        obs = new_observation("access", PresenceState.ALIVE, instance_id="pid:1")
-        assert obs.presence is PresenceState.ALIVE
-        assert obs.instance_id == "pid:1"
-
-    def test_alive_without_identity_is_demoted_to_indeterminate(self):
-        obs = new_observation("access", PresenceState.ALIVE, instance_id=None)
-        assert obs.presence is PresenceState.INDETERMINATE
-        assert obs.instance_id is None
-        assert obs.evidence.diagnostic
-
-    def test_blank_identity_is_not_a_weaker_alive(self):
-        obs = new_observation("router", PresenceState.ALIVE, instance_id="   ")
-        assert obs.presence is PresenceState.INDETERMINATE
-        assert obs.instance_id is None
-
-    def test_absent_never_carries_an_identity(self):
-        obs = new_observation(
-            "m2", PresenceState.ABSENT, instance_id="stale", diagnostic="gone"
-        )
-        assert obs.presence is PresenceState.ABSENT
-        assert obs.instance_id is None
-
-    def test_indeterminate_never_carries_an_identity(self):
-        obs = new_observation(
-            "caddy",
-            PresenceState.INDETERMINATE,
-            instance_id="maybe",
-            diagnostic="denied",
-        )
-        assert obs.presence is PresenceState.INDETERMINATE
-        assert obs.instance_id is None
-
-    def test_indeterminate_is_never_silent(self):
-        obs = new_observation("workerbee", PresenceState.INDETERMINATE)
-        assert obs.evidence.diagnostic
+    # One rule: an incarnation identity exists exactly when presence is ALIVE,
+    # and an observation that cannot be ALIVE always says why.
+    @pytest.mark.parametrize(
+        ("service", "presence", "instance_id", "diagnostic", "kept_presence", "kept_instance"),
+        [
+            pytest.param(
+                "access", PresenceState.ALIVE, "pid:1", None,
+                PresenceState.ALIVE, "pid:1",
+                id="alive-requires-an-incarnation-identity",
+            ),
+            pytest.param(
+                "access", PresenceState.ALIVE, None, None,
+                PresenceState.INDETERMINATE, None,
+                id="alive-without-identity-is-demoted-to-indeterminate",
+            ),
+            pytest.param(
+                "router", PresenceState.ALIVE, "   ", None,
+                PresenceState.INDETERMINATE, None,
+                id="blank-identity-is-not-a-weaker-alive",
+            ),
+            pytest.param(
+                "m2", PresenceState.ABSENT, "stale", "gone",
+                PresenceState.ABSENT, None,
+                id="absent-never-carries-an-identity",
+            ),
+            pytest.param(
+                "caddy", PresenceState.INDETERMINATE, "maybe", "denied",
+                PresenceState.INDETERMINATE, None,
+                id="indeterminate-never-carries-an-identity",
+            ),
+            pytest.param(
+                "workerbee", PresenceState.INDETERMINATE, None, None,
+                PresenceState.INDETERMINATE, None,
+                id="indeterminate-is-never-silent",
+            ),
+        ],
+    )
+    def test_identity_exists_exactly_when_alive(
+        self, service, presence, instance_id, diagnostic, kept_presence, kept_instance
+    ):
+        kwargs = {"instance_id": instance_id}
+        if diagnostic is not None:
+            kwargs["diagnostic"] = diagnostic
+        obs = new_observation(service, presence, **kwargs)
+        assert obs.presence is kept_presence
+        assert obs.instance_id == kept_instance
+        if kept_presence is PresenceState.INDETERMINATE:
+            assert obs.evidence.diagnostic
 
 
 class TestBl143Parity:
@@ -107,49 +119,50 @@ class TestStatusProjection:
         assert OPERATION_LOCAL_STATES == {"STARTING", "STOPPING", "FAILED"}
         assert not STATUS_STATES & OPERATION_LOCAL_STATES
 
-    @pytest.mark.parametrize("identity", managed_identities())
-    def test_alive_expected_projects_ready(self, identity):
-        obs = new_observation(
-            identity,
-            PresenceState.ALIVE,
-            ownership=OwnershipState.EXPECTED,
-            instance_id=f"{identity}:1",
-        )
-        assert standalone_status(obs) is StatusState.READY
-
-    @pytest.mark.parametrize("identity", managed_identities())
-    def test_alive_foreign_projects_conflict_not_presence(self, identity):
-        obs = new_observation(
-            identity,
-            PresenceState.ALIVE,
-            ownership=OwnershipState.FOREIGN,
-            instance_id=f"{identity}:1",
-        )
-        assert obs.presence is PresenceState.ALIVE
-        assert standalone_status(obs) is StatusState.CONFLICT
-        assert "CONFLICT" not in {item.value for item in PresenceState}
-
-    @pytest.mark.parametrize("identity", managed_identities())
-    def test_absent_projects_stopped(self, identity):
-        obs = new_observation(identity, PresenceState.ABSENT)
-        assert standalone_status(obs) is StatusState.STOPPED
-
-    @pytest.mark.parametrize("identity", managed_identities())
-    def test_indeterminate_projects_unknown(self, identity):
-        obs = new_observation(
-            identity, PresenceState.INDETERMINATE, diagnostic="unreadable"
-        )
-        assert standalone_status(obs) is StatusState.UNKNOWN
-
-    @pytest.mark.parametrize("identity", managed_identities())
-    def test_alive_unverified_projects_unknown(self, identity):
-        obs = new_observation(
-            identity,
-            PresenceState.ALIVE,
-            ownership=OwnershipState.UNVERIFIED,
-            instance_id=f"{identity}:1",
-        )
-        assert standalone_status(obs) is StatusState.UNKNOWN
+    # The projection does not branch on the service: one identity carries each
+    # row.
+    @pytest.mark.parametrize(
+        ("presence", "ownership", "instance_id", "status"),
+        [
+            pytest.param(
+                PresenceState.ALIVE, OwnershipState.EXPECTED, "access:1",
+                StatusState.READY, id="alive-expected-projects-ready",
+            ),
+            pytest.param(
+                PresenceState.ALIVE, OwnershipState.FOREIGN, "access:1",
+                StatusState.CONFLICT, id="alive-foreign-projects-conflict-not-presence",
+            ),
+            pytest.param(
+                PresenceState.ABSENT, None, None,
+                StatusState.STOPPED, id="absent-projects-stopped",
+            ),
+            pytest.param(
+                PresenceState.INDETERMINATE, None, None,
+                StatusState.UNKNOWN, id="indeterminate-projects-unknown",
+            ),
+            pytest.param(
+                PresenceState.ALIVE, OwnershipState.UNVERIFIED, "access:1",
+                StatusState.UNKNOWN, id="alive-unverified-projects-unknown",
+            ),
+        ],
+    )
+    def test_observation_projects_a_standalone_status(
+        self, presence, ownership, instance_id, status
+    ):
+        kwargs = {}
+        if ownership is not None:
+            kwargs["ownership"] = ownership
+        if instance_id is not None:
+            kwargs["instance_id"] = instance_id
+        if presence is PresenceState.INDETERMINATE:
+            kwargs["diagnostic"] = "unreadable"
+        obs = new_observation("access", presence, **kwargs)
+        assert obs.presence is presence
+        projected = standalone_status(obs)
+        assert projected is status
+        assert projected.value in STATUS_STATES
+        assert projected.value not in OPERATION_LOCAL_STATES
+        assert projected.value not in {item.value for item in PresenceState}
 
     def test_unsatisfied_evidence_on_expected_alive_is_blocked(self):
         obs = new_observation(
@@ -160,50 +173,38 @@ class TestStatusProjection:
         )
         assert standalone_status(obs, evidence_satisfied=False) is StatusState.BLOCKED
 
-    def test_standalone_status_never_returns_operation_local_states(self):
-        cases = (
-            new_observation(
-                "access",
-                PresenceState.ALIVE,
-                ownership=OwnershipState.EXPECTED,
-                instance_id="a:1",
+    # Operation-local phases exist only when an operation names them; they never
+    # become a standalone status, and nothing else is accepted as a phase.
+    @pytest.mark.parametrize(
+        ("phase", "presence", "status"),
+        [
+            pytest.param(
+                LifecycleState.STARTING, PresenceState.ABSENT, StatusState.STOPPED,
+                id="starting-exists-only-as-an-operation-local-phase",
             ),
-            new_observation("access", PresenceState.ABSENT),
-            new_observation(
-                "access", PresenceState.INDETERMINATE, diagnostic="denied"
+            pytest.param(
+                LifecycleState.STOPPING, PresenceState.ALIVE, StatusState.READY,
+                id="stopping-exists-only-as-an-operation-local-phase",
             ),
-            new_observation(
-                "access",
-                PresenceState.ALIVE,
-                ownership=OwnershipState.FOREIGN,
-                instance_id="a:1",
+            pytest.param(
+                LifecycleState.FAILED, PresenceState.ALIVE, StatusState.READY,
+                id="failed-is-not-a-standalone-status-value",
             ),
-        )
-        for obs in cases:
-            assert standalone_status(obs).value in STATUS_STATES
-            assert standalone_status(obs).value not in OPERATION_LOCAL_STATES
-
-    def test_starting_exists_only_as_an_operation_local_phase(self):
-        obs = new_observation("access", PresenceState.ABSENT)
-        phase = derive_lifecycle_state(
-            obs, operation_phase=LifecycleState.STARTING
-        )
-        assert phase is LifecycleState.STARTING
-        assert standalone_status(obs) is StatusState.STOPPED
-
-    def test_stopping_exists_only_as_an_operation_local_phase(self):
-        obs = new_observation(
-            "router",
-            PresenceState.ALIVE,
-            ownership=OwnershipState.EXPECTED,
-            instance_id="r:1",
-        )
-        phase = derive_lifecycle_state(
-            obs, operation_phase=LifecycleState.STOPPING
-        )
-        assert phase is LifecycleState.STOPPING
-        assert standalone_status(obs) is StatusState.READY
-
-    def test_failed_is_not_a_standalone_status_value(self):
-        assert LifecycleState.FAILED.value not in STATUS_STATES
-        assert LifecycleState.FAILED.value in OPERATION_LOCAL_STATES
+            pytest.param(
+                LifecycleState.READY, PresenceState.ALIVE, StatusState.READY,
+                id="a-standalone-state-is-refused-as-a-phase",
+            ),
+        ],
+    )
+    def test_operation_local_phases_stay_operation_local(self, phase, presence, status):
+        kwargs = {}
+        if presence is PresenceState.ALIVE:
+            kwargs = {"ownership": OwnershipState.EXPECTED, "instance_id": "r:1"}
+        obs = new_observation("router", presence, **kwargs)
+        if phase.value in OPERATION_LOCAL_STATES:
+            assert phase.value not in STATUS_STATES
+            assert derive_lifecycle_state(obs, operation_phase=phase) is phase
+        else:
+            with pytest.raises(ValueError, match="not operation-local"):
+                derive_lifecycle_state(obs, operation_phase=phase)
+        assert standalone_status(obs) is status

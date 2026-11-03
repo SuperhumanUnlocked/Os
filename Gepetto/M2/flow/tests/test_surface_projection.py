@@ -7,6 +7,8 @@ edit_details — per-edit dry-run correction feedback) is functional and must
 survive default suppression. `meta` is a separate, always-functional field.
 """
 
+import pytest
+
 from Gepetto.M2.flow.surface_projection import (
     _AUDIT_DIAGNOSTIC_KEYS,
     filter_diagnostics,
@@ -30,6 +32,7 @@ _ALL_DIAGNOSTICS = {
 class TestFilterDiagnostics:
     """The SSOT audit/functional split."""
 
+    @pytest.mark.tier_b
     def test_audit_set_is_the_six_plus_race(self):
         assert _AUDIT_DIAGNOSTIC_KEYS == {
             "resolved_path", "client_workspace_root", "requested_path_kind",
@@ -42,19 +45,23 @@ class TestFilterDiagnostics:
         # Functional key survives.
         assert out == {"edit_details": [{"index": 0, "error": "not_found"}]}
 
+    @pytest.mark.tier_b
     def test_include_audit_keeps_everything(self):
         out = filter_diagnostics(_ALL_DIAGNOSTICS, include_audit=True)
         assert out == _ALL_DIAGNOSTICS
 
+    @pytest.mark.tier_b
     def test_none_and_empty_yield_empty(self):
         assert filter_diagnostics(None, include_audit=False) == {}
         assert filter_diagnostics({}, include_audit=True) == {}
 
+    @pytest.mark.tier_b
     def test_returns_copy_not_alias(self):
         out = filter_diagnostics(_ALL_DIAGNOSTICS, include_audit=True)
         assert out is not _ALL_DIAGNOSTICS
 
 
+@pytest.mark.tier_b
 class TestProjectStatusBodyGating:
     """project_status_body: audit dropped by default, functional + meta kept."""
 
@@ -85,6 +92,7 @@ class TestProjectStatusBodyGating:
         assert body["edit_details"] == [{"index": 0, "error": "not_found"}]
 
 
+@pytest.mark.tier_b
 class TestProjectPollBodyGating:
     """project_poll_body mirrors the status-body gating."""
 

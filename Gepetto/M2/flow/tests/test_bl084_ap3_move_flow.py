@@ -32,7 +32,6 @@ from Gepetto.M2.flow.stores.pending_store import (
 from Gepetto.M2.flow.stores.sqlite_pending_store import SQLitePendingStore
 from Gepetto.MK.governance.testing import (
     SlotActivation,
-    provision_test_governance_db,
 )
 from Gepetto.MK.governance.tooling import GovernanceTooling
 from Gepetto.persistence.runner import MigrationRunner
@@ -55,7 +54,7 @@ CONFIRM_CLIENT = "internal_3"
 
 
 @pytest.fixture
-def governed(tmp_path):
+def governed(tmp_path, access_db_template, governance_template):
     """Router + AccessService over a real governance db and a real access.db,
     composed exactly as the adapters compose it (BL-165: the capability gate
     over the service's stores, bound to the Hub).
@@ -69,11 +68,11 @@ def governed(tmp_path):
     (workspace / "data").mkdir()
     config_dir = workspace / "config"
     config_dir.mkdir()
-    apply_access_migrations(workspace / "data" / "access.db")
+    access_db_template(workspace / "data" / "access.db")
 
-    governance_db = provision_test_governance_db(
+    governance_db = governance_template(
         tmp_path,
-        default_workspace_root=workspace,
+        workspace,
         activate=[
             SlotActivation(
                 slot=AUTO_CLIENT,
@@ -118,6 +117,7 @@ def _approve(governed, request_id: str, approver: str = AUTO_CLIENT):
 
 
 class TestRouterIntercept:
+    @pytest.mark.tier_b
     def test_move_params_carry_no_path_at_all(self):
         """The reason the intercept has to exist. Not a detail of the current
         implementation: a two-endpoint operation has no single path, and a
@@ -145,6 +145,7 @@ class TestRouterIntercept:
         result = _move(governed["router"], AUTO_CLIENT, "a.txt", "b.txt")
         assert result.outcome == "success"
 
+    @pytest.mark.tier_b
     def test_a_single_path_write_still_uses_the_cast(self, governed, monkeypatch):
         """The guard above must not pass by the intercept swallowing everything:
         the other write shapes still take the path that reads `params.path`."""
@@ -220,6 +221,7 @@ class TestDryRunAndAuto:
         assert (ws / "b.txt").read_text() == "payload"
         assert not (ws / "a.txt").exists()
 
+    @pytest.mark.tier_b
     def test_auto_overwrite_reports_the_replacement(self, governed):
         ws = governed["workspace"]
         (ws / "a.txt").write_text("new")
@@ -228,6 +230,7 @@ class TestDryRunAndAuto:
         assert result.data["replaced"] is True
         assert (ws / "b.txt").read_text() == "new"
 
+    @pytest.mark.tier_b
     def test_the_success_body_is_exactly_the_canonical_four_keys(self, governed):
         """The executor's dict is not the wire contract. Naming the keys is
         what stopped an internal field becoming one by accident on the edit
@@ -236,6 +239,7 @@ class TestDryRunAndAuto:
         result = _move(governed["router"], AUTO_CLIENT, "a.txt", "b.txt")
         assert set(result.data) == {"source", "destination", "replaced", "case_only"}
 
+    @pytest.mark.tier_b
     def test_a_typed_refusal_reaches_the_caller_unflattened(self, governed):
         """Move's refusals each carry their own remediation and issue code, so
         they travel as themselves -- never collapsed into operation_failed."""
@@ -246,12 +250,14 @@ class TestDryRunAndAuto:
         assert result.outcome == "denied"
         assert result.reason == "source_is_destination"
 
+    @pytest.mark.tier_b
     def test_a_refusal_names_the_endpoint_that_caused_it(self, governed):
         (governed["workspace"] / "a.txt").write_text("x")
         result = _move(governed["router"], AUTO_CLIENT, "a.txt", "../escape.txt")
         assert result.outcome == "denied"
         assert result.diagnostics["endpoint"] == "destination"
 
+    @pytest.mark.tier_b
     def test_diagnostics_carry_the_source_in_the_one_path_slot(self, governed):
         """The governance wrapper has one path field and six fixed keys. The
         source goes there; the destination is deliberately not added as a
@@ -284,6 +290,7 @@ class TestPendingMove:
         _move(governed["router"], CONFIRM_CLIENT, "a.txt", "b.txt")
         assert (ws / "a.txt").exists() and not (ws / "b.txt").exists()
 
+    @pytest.mark.tier_b
     def test_the_requester_is_told_what_is_awaiting_approval(self, governed):
         """`replaced` is intent here, not outcome: nothing has been replaced,
         and the operator may still refuse."""
@@ -300,6 +307,7 @@ class TestPendingMove:
             "case_only": False,
         }
 
+    @pytest.mark.tier_b
     def test_the_stored_row_carries_both_endpoints(self, governed):
         ws = governed["workspace"]
         (ws / "a.txt").write_text("payload")
@@ -313,6 +321,7 @@ class TestPendingMove:
         assert record.move.overwrite is False
         assert record.move.destination_was_present is False
 
+    @pytest.mark.tier_b
     def test_the_source_is_always_fingerprinted_and_the_destination_only_if_present(
         self, governed
     ):
@@ -330,6 +339,7 @@ class TestPendingMove:
         record = governed["hub"].store.get(present.request_id)
         assert record.move.destination.size == 2
 
+    @pytest.mark.tier_b
     def test_a_move_stages_no_payload_and_no_content_hash(self, governed):
         """A Move moves bytes it never reads: nothing to stage, nothing to
         hash, and target_pre_hash stays NULL by design."""
@@ -350,6 +360,7 @@ class TestPendingMove:
         assert (ws / "b.txt").read_text() == "payload"
         assert not (ws / "a.txt").exists()
 
+    @pytest.mark.tier_b
     def test_the_approval_audit_records_what_the_move_did(self, governed):
         """A Move writes no bytes, so the byte count says nothing about it."""
         ws = governed["workspace"]
@@ -488,9 +499,8 @@ class TestApprovalAfterDrift:
 
 class TestPendingStoreMoveColumns:
     @pytest.fixture
-    def store(self, tmp_path):
-        db = tmp_path / "access.db"
-        apply_access_migrations(db)
+    def store(self, tmp_path, access_db_template):
+        db = access_db_template(tmp_path / "access.db")
         return SQLitePendingStore(db)
 
     @staticmethod
@@ -527,6 +537,7 @@ class TestPendingStoreMoveColumns:
             ),
         )
 
+    @pytest.mark.tier_b
     def test_a_move_round_trips_whole(self, store):
         store.create(self._request(move=self._move(destination_present=True)))
         record = store.get("req_move")
@@ -538,18 +549,21 @@ class TestPendingStoreMoveColumns:
         store.create(self._request(move=self._move()))
         assert store.get("req_move").move.source.dev == "17729686738252587219"
 
+    @pytest.mark.tier_b
     def test_a_single_path_row_has_no_move_at_all(self, store):
         store.create(self._request(request_id="req_write"))
         record = store.get("req_write")
         assert record.move is None
         assert record.preview_truncated is None
 
+    @pytest.mark.tier_b
     def test_preview_truncation_is_stored_not_inferred(self, store):
         store.create(self._request(request_id="req_cut", preview_truncated=True))
         assert store.get("req_cut").preview_truncated is True
         store.create(self._request(request_id="req_whole", preview_truncated=False))
         assert store.get("req_whole").preview_truncated is False
 
+    @pytest.mark.tier_b
     def test_an_absent_destination_is_recorded_as_absent(self, store):
         store.create(self._request(move=self._move()))
         record = store.get("req_move")
@@ -638,6 +652,7 @@ class TestMigration006:
         apply_access_migrations(db)
         assert self.COLUMNS <= self._columns(db)
 
+    @pytest.mark.tier_b
     def test_it_is_the_head_migration(self, tmp_path):
         db = tmp_path / "head.db"
         runner = MigrationRunner(db, MIGRATIONS_DIR)
@@ -695,6 +710,7 @@ class TestMigration006:
         assert store.approve("req_legacy", resolved_by="internal_0").value == "success"
         assert store.get("req_legacy").status == "approved"
 
+    @pytest.mark.tier_b
     def test_the_migration_declares_no_backfill(self):
         """A default or an UPDATE would give a non-Move row a Move-shaped
         value, and `destination_path` is the discriminator the store reads."""
@@ -715,6 +731,7 @@ class TestMigration006:
 # ============================================================================
 
 
+@pytest.mark.tier_b
 @WINDOWS_ONLY
 class TestPendingProjection:
     def test_a_move_row_projects_both_endpoints(self, governed):

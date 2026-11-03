@@ -47,6 +47,7 @@ class TestVocabularyStaysInStepWithTheDeployPort:
         state that is hardest to reproduce. Caught here instead."""
         assert ClientSyncStatus(deploy_class)
 
+    @pytest.mark.tier_b
     def test_the_reconcilers_own_classes_are_not_deploy_classes(self):
         """These are decided BEFORE the port is entered at all — the
         reconciler has not called it and will not. If one of them ever came
@@ -69,6 +70,7 @@ class TestVocabularyStaysInStepWithTheDeployPort:
         }
         assert not {s.value for s in local} & set(_DEPLOY_CLASSES)
 
+    @pytest.mark.tier_b
     def test_the_two_sets_together_are_the_whole_enum(self):
         """No third category can appear unnoticed: every member is either a
         deploy class carried through, or one decided by the reconciler."""
@@ -84,6 +86,7 @@ class TestVocabularyStaysInStepWithTheDeployPort:
         assert {s.value for s in ClientSyncStatus} == accounted
 
 
+@pytest.mark.tier_b
 class TestAggregateAndLegVocabulariesStayApart:
     def test_degraded_is_not_a_leg_result(self):
         """D8 in one assertion: "DEGRADED is an AP-3 aggregate, never a leg
@@ -108,38 +111,15 @@ class TestAggregateAndLegVocabulariesStayApart:
 
 
 class TestConverged:
-    @pytest.mark.parametrize(
-        "status, converged",
-        [
-            (ClientSyncStatus.ACTIVATED, True),
-            (ClientSyncStatus.UNCHANGED, True),
-            # Not converged and not a failure: there is no device to be in any
-            # state. The aggregate counts it as acceptable; that is a different
-            # question, answered elsewhere.
-            (ClientSyncStatus.UNBOUND, False),
-            (ClientSyncStatus.REFUSED, False),
-            (ClientSyncStatus.PROVISIONING_REQUIRED, False),
-            # Degrading, and still not converged: nothing was generated, so
-            # the device holds whatever it held before.
-            (ClientSyncStatus.PROFILE_COMPLETION_REQUIRED, False),
-            (ClientSyncStatus.NOT_PRODUCTION_ROOT, False),
-            (ClientSyncStatus.UNREACHABLE, False),
-            (ClientSyncStatus.DEPLOYMENT_BUSY, False),
-            (ClientSyncStatus.ACTIVATION_UNVERIFIED, False),
-            (ClientSyncStatus.INVALID_RELEASE_ROLLED_BACK, False),
-            (ClientSyncStatus.ROLLBACK_FAILED, False),
-            (ClientSyncStatus.FAILED, False),
-        ],
-    )
-    def test_only_a_device_in_the_declared_state_counts(self, status, converged):
-        assert status.converged is converged
-
-    def test_an_unverified_activation_is_never_converged(self):
-        """Treating it as success is how an unverified activation becomes an
-        unnoticed one."""
-        assert ClientSyncStatus.ACTIVATION_UNVERIFIED.converged is False
+    def test_only_a_device_in_the_declared_state_counts(self):
+        """Converged means the device holds the declared state, nothing else.
+        One set over every member: an unverified activation, an unbound client
+        and every refusal stay outside it."""
+        converged = {status for status in ClientSyncStatus if status.converged}
+        assert converged == {ClientSyncStatus.ACTIVATED, ClientSyncStatus.UNCHANGED}
 
 
+@pytest.mark.tier_b
 class TestClientSyncResult:
     def test_a_leg_that_never_reached_a_device_reports_no_phase(self):
         leg = ClientSyncResult("internal_2", ClientSyncStatus.UNBOUND)
@@ -168,6 +148,7 @@ class TestClientSyncResult:
 
 
 class TestProfileSyncResult:
+    @pytest.mark.tier_b
     def test_per_client_cannot_be_edited_after_the_reconciler_returned_it(self):
         result = ProfileSyncResult(
             ProfileSyncStatus.DEGRADED,
@@ -176,6 +157,7 @@ class TestProfileSyncResult:
         with pytest.raises(TypeError):
             result.per_client["internal_0"] = ClientSyncStatus.ACTIVATED
 
+    @pytest.mark.tier_b
     def test_the_clients_detail_is_optional_and_empty_by_default(self):
         """The write path builds a result without running a reconciliation --
         a raising hook has legs to report statuses for but no evidence behind
@@ -194,6 +176,7 @@ class TestProfileSyncResult:
         assert ProfileSyncResult(ProfileSyncStatus.ACTIVATION_UNVERIFIED).ok is False
         assert ProfileSyncResult(ProfileSyncStatus.REGISTRY_COMMITTED_PROFILE_SYNC_FAILED).ok is False
 
+    @pytest.mark.tier_b
     def test_a_status_is_comparable_against_its_wire_value(self):
         """`str`-valued so a log line, a JSON report and a literal comparison
         all agree without a caller remembering to take `.value`."""

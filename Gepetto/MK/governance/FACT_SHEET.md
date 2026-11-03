@@ -2,8 +2,8 @@
 
 **Component:** Gepetto.MK.Governance
 **Fact Sheet Version:** v1.3.0
-**Describes Code Version:** `5d4dd90e`
-**Last Updated:** 2026-10-17
+**Describes Code Version:** `931aa501`
+**Last Updated:** 2026-11-02
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -191,6 +191,12 @@ Seed: `seeds/001_all_slots.sql` inserts only `internal_0` (Client Roster above).
 
 `testing.make_test_governance_db(tmp_path, activate=[...], default_workspace_root=...)` builds an ephemeral schema-7 `governance.db` for fixture use (the real `migrations/` directory). Consumes the canonical `MigrationRunner` + `apply_seeds`; no parallel migration logic. Slot activation runs through the real `GovernanceTooling` setters.
 
+Further `testing` exports:
+
+- `provision_test_governance_db(tmp_path, clients=[...], activate=[...])` — the same chain from a bootstrap-only base (`internal_0`); every other slot is created through `GovernanceTooling.create_client` with one kind-consistent dummy binding.
+- `scratch_governance_beside(anchor, clients=...)` — a scratch governance DB in `<anchor's directory>/governance/`, built once per directory, for code that would otherwise resolve the live governance `DbSpec`.
+- `seed_unbound_client_for_resolver_test(db_path, client_id)` — leaves a client active with zero bindings (the state the public writers forbid), for resolver `MISSING_BINDING` tests only.
+
 `SlotActivation` dataclass packs the activation kwargs:
 
 ```python
@@ -223,7 +229,8 @@ db = make_test_governance_db(
 - `Gepetto/EC/router/` — Router consumers use `MKStore` for read paths
 - `Gepetto/M2/` — M² Governance Service composes MK reads/writes; the capability gate (`M2/policy/capability_gate.py`, see `M2/policy/FACT_SHEET.md`) decides every governed call from `Client.grants`; `M2/caller_gate.py`
 - `Gepetto/EC/registry/`, `Gepetto/EC/workerbee/preflight.py`, `Gepetto/persistence/`, `Gepetto/config/loader.py`, `Gepetto/E3/assessment/`, `Gepetto/E3/comms_harness/` — reads and checks against the store
-- Test fixtures across the repo use `testing.make_test_governance_db`
+- `Gepetto/E3/assessment/inspect_adapter.py` — production module importing `testing`
+- Test fixtures across the repo use the `testing` exports
 
 ---
 
@@ -232,7 +239,6 @@ db = make_test_governance_db(
 - **`workspace_root IS NULL`** means "no boundary assigned"; the M² capability gate's precheck denies every call of such a client `no_workspace_assigned` (`M2/policy/capability_gate.py`). NULL is the safe default, not "unrestricted".
 - **`clear_slot` resets `workspace_root` to NULL** — re-populated slots do not inherit prior occupant's filesystem root.
 - **`internal_0` is locked against `clear_slot`, `deactivate_client` and `set_visible`** — the privileged identity must not end up in a half-empty or hidden state. Use individual setters for targeted changes.
-- **The productive governance store is not marker-guarded (open: BL-170).** `GovernanceTooling`, `MKStore`, the governance CLI and `apply-topology` check only that the file exists, never the productive-state-root marker: development code resolving the productive state root writes `D:\Gepetto_State\governance\governance.db`. Two checks exist, neither of them a general MK write-surface guard: the persistence CLI (`python -m Gepetto.persistence …`, every command except `release-identity` and `resilience-policy-check`) refuses a store under a marked root when the executing code is not the active production release; the assessment CLI's source-origin check (`provenance_snapshot.require_release_source`, `E3/assessment/FACT_SHEET.md` §8f) covers a governance DB it is explicitly given (`handoff --governance`).
 - **The manifest comes with the code, the topology with the instance.** A release applies its own `authz_manifest.json` to the instance's `client_topology.local.json`.
 
 ---
@@ -243,3 +249,5 @@ db = make_test_governance_db(
 cd <lane root>
 .\.venv\Scripts\python.exe -m pytest Gepetto\MK\governance\tests -v
 ```
+
+Tests marked `tier_b` run only at T3; T1/T2 plans deselect them.

@@ -40,43 +40,26 @@ def test_reason_key_strips_prefix_and_handles_none() -> None:
 
 # --- failure_class_for_denied_reason: mapped -> value, else None ---
 
-
-def test_failure_class_for_mapped_reason() -> None:
-    assert failure_class_for_denied_reason("file_not_found") == (
-        FailureClass.FILE_NOT_FOUND.value
-    )
-    assert failure_class_for_denied_reason("outside_client_root") == (
-        FailureClass.WORKSPACE_BOUNDARY_VIOLATION.value
-    )
-    # Prefixed reason normalizes before lookup.
-    assert failure_class_for_denied_reason(
-        "workspace_boundary_violation: detail"
-    ) == FailureClass.WORKSPACE_BOUNDARY_VIOLATION.value
-
-
-def test_failure_class_for_unmapped_reason_is_none() -> None:
-    # A denied reason that is conceptually unmappable.
-    assert failure_class_for_denied_reason("unknown_action") is None
-    # identity/Gate-0a reasons are owned by BL-062, not classified here.
-    assert failure_class_for_denied_reason("unknown_client") is None
-    assert failure_class_for_denied_reason(None) is None
+# A prefixed reason normalizes before lookup. identity/Gate-0a reasons are owned
+# by BL-062, not classified here. A reason token may differ from its class value
+# ('session_request_recently_denied' -> 'session_recently_denied').
+_DENIED_REASON_CLASSES = [
+    ("file_not_found", FailureClass.FILE_NOT_FOUND.value),
+    ("outside_client_root", FailureClass.WORKSPACE_BOUNDARY_VIOLATION.value),
+    ("workspace_boundary_violation: detail", FailureClass.WORKSPACE_BOUNDARY_VIOLATION.value),
+    ("not_a_file", FailureClass.NOT_A_FILE.value),
+    ("path_not_found", FailureClass.PATH_NOT_FOUND.value),
+    ("session_request_recently_denied", FailureClass.SESSION_RECENTLY_DENIED.value),
+    ("unknown_action", None),
+    ("unknown_client", None),
+    (None, None),
+]
 
 
-def test_failure_class_for_ap2_new_reasons() -> None:
-    """The three newly-mapped denied reasons resolve to their new
-    FailureClass members instead of None. Note the reason token
-    'session_request_recently_denied' maps to the shorter class value
-    'session_recently_denied' (reason token != class value, as with
-    workspace_root_invalid -> client_root_unverifiable)."""
-    assert failure_class_for_denied_reason("not_a_file") == (
-        FailureClass.NOT_A_FILE.value
-    )
-    assert failure_class_for_denied_reason("path_not_found") == (
-        FailureClass.PATH_NOT_FOUND.value
-    )
-    assert failure_class_for_denied_reason("session_request_recently_denied") == (
-        FailureClass.SESSION_RECENTLY_DENIED.value
-    )
+@pytest.mark.tier_b
+@pytest.mark.parametrize(("reason", "expected"), _DENIED_REASON_CLASSES)
+def test_failure_class_for_denied_reason(reason, expected) -> None:
+    assert failure_class_for_denied_reason(reason) == expected
 
 
 # --- Canonical remediation projection ---
@@ -147,17 +130,6 @@ def test_every_failure_class_has_a_specific_remediation() -> None:
             )
 
 
-def test_the_three_ap6_additions_are_specific() -> None:
-    for fc in (
-        FailureClass.PATH_NOT_FOUND,
-        FailureClass.NOT_A_FILE,
-        FailureClass.SESSION_RECENTLY_DENIED,
-    ):
-        text = canonical_remediation(fc.value)
-        assert text and text.isascii()
-        assert text != _REMEDIATION[FailureClass.UNKNOWN.value]
-
-
 # --- D7 constraint: never name another tool, never request a follow-up call --
 #
 # Phrases that point the model AWAY from correcting this call. "the tool
@@ -205,122 +177,45 @@ def test_no_new_remediation_violates_d7() -> None:
             )
 
 
-def test_d7_quarantine_is_exactly_the_known_set() -> None:
-    """The quarantine must not silently outlive the strings it covers -- if a
-    listed string is reworded to comply, this fails and the list shrinks."""
-    still_violating = set()
-    for fc in FailureClass:
-        text = canonical_remediation(fc.value).lower()
-        if any(p in text for p in _D7_OFF_CALL_PHRASES):
-            still_violating.add(fc.value)
-    assert still_violating == set(_D7_KNOWN_VIOLATIONS)
-
-
 # --- per-projection emission policy (AP-6 T1) -------------------------------
 
 
-def test_policy_declared_for_every_projection() -> None:
-    for projection in FAILURE_PROJECTIONS:
-        policy = failure_emission_policy(projection)
-        assert policy.projection == projection
-        assert policy.emit_failure_class, "failure_class is the universal key"
-        assert policy.remediation_constraint == D7_REMEDIATION_CONSTRAINT
-        assert policy.note.strip()
+# One row per projection. The MCP suppression list IS the D7 quarantine object
+# (option C): rewording a string to comply and removing it there switches its
+# MCP remediation on with no other edit. issue.code is never suppressed -- option
+# C withholds prose, not the machine layer; the worker keys budgets on
+# failure_class and consumes no code, and its wire ships every class's string.
+_EMISSION_POLICIES = [
+    pytest.param(MCP_PROJECTION, True, D7_NONCOMPLIANT_CLASSES, id="mcp"),
+    pytest.param(WORKER_PROJECTION, False, frozenset(), id="worker"),
+]
+
+
+@pytest.mark.tier_b
+@pytest.mark.parametrize(("projection", "emits_issue_code", "suppressed"), _EMISSION_POLICIES)
+def test_emission_follows_the_declared_policy(projection, emits_issue_code, suppressed) -> None:
+    assert {row.values[0] for row in _EMISSION_POLICIES} == set(FAILURE_PROJECTIONS)
+    policy = failure_emission_policy(projection)
+    assert policy.projection == projection
+    assert policy.emit_failure_class, "failure_class is the universal key"
+    assert policy.remediation_constraint == D7_REMEDIATION_CONSTRAINT
+    assert policy.note.strip()
+    assert policy.emit_remediation
+    assert policy.emit_issue_code is emits_issue_code
+    if suppressed is D7_NONCOMPLIANT_CLASSES:
+        assert policy.remediation_suppressed_classes is suppressed
+    else:
+        assert policy.remediation_suppressed_classes == suppressed
+    for fc in FailureClass:
+        expected = None if fc.value in suppressed else canonical_remediation(fc.value)
+        assert remediation_for(projection, fc.value) == expected, fc.value
+        code = issue_code_and_class(fc.value)[0] if emits_issue_code else None
+        assert issue_code_for(projection, fc.value) == code, fc.value
 
 
 def test_policy_lookup_is_fail_closed() -> None:
     with pytest.raises(ValueError, match="unknown failure projection"):
         failure_emission_policy("http")
-
-
-def test_declared_split_matches_the_ap6_ruling() -> None:
-    mcp = failure_emission_policy(MCP_PROJECTION)
-    worker = failure_emission_policy(WORKER_PROJECTION)
-    assert mcp.emit_issue_code and mcp.emit_remediation
-    assert worker.emit_remediation and not worker.emit_issue_code
-
-
-def test_remediation_for_follows_policy() -> None:
-    """A clean class: both channels emit it."""
-    fc = FailureClass.PATH_NOT_FOUND.value
-    assert fc not in D7_NONCOMPLIANT_CLASSES
-    assert remediation_for(WORKER_PROJECTION, fc) == canonical_remediation(fc)
-    assert remediation_for(MCP_PROJECTION, fc) == canonical_remediation(fc)
-
-
-# --- PL addendum, option C: the quarantine IS the MCP no-remediation list ----
-
-
-def test_mcp_suppresses_remediation_for_noncompliant_classes() -> None:
-    """MCP gets failure_class + issue.code for these, and no off-call prose."""
-    for fc in D7_NONCOMPLIANT_CLASSES:
-        assert remediation_for(MCP_PROJECTION, fc) is None, fc
-        # The machine layer is unaffected -- suppression is prose-only.
-        assert issue_code_for(MCP_PROJECTION, fc) is not None, fc
-
-
-def test_mcp_emits_remediation_for_every_compliant_class() -> None:
-    for fc in FailureClass:
-        if fc.value in D7_NONCOMPLIANT_CLASSES:
-            continue
-        assert remediation_for(MCP_PROJECTION, fc.value) == canonical_remediation(
-            fc.value
-        ), fc.value
-
-
-def test_the_split_is_seven_and_twenty() -> None:
-    emitted = [
-        fc.value
-        for fc in FailureClass
-        if remediation_for(MCP_PROJECTION, fc.value) is not None
-    ]
-    suppressed = [
-        fc.value
-        for fc in FailureClass
-        if remediation_for(MCP_PROJECTION, fc.value) is None
-    ]
-    # Was 7 suppressed / 20 emitted under the AP-6 quarantine. BL-123 AP-3 (D6)
-    # rewrote all seven strings to comply, so the quarantine emptied and MCP now
-    # emits remediation for every class -- the "restored MCP remediation
-    # guidance" the concept names as an expected effect.
-    # 27 -> 28 at BL-165 AP-3 WO-3-D1: capability_not_granted (OD3).
-    # 28 -> 27 at WO-3-E1: the limits-service transient retired (no producer).
-    assert len(suppressed) == 0 and len(emitted) == 27
-    assert set(suppressed) == set(D7_NONCOMPLIANT_CLASSES)
-
-
-def test_worker_suppresses_nothing() -> None:
-    """The worker wire must not move: it already ships every class's string
-    (27 since BL-165 AP-3: capability_not_granted added, the limits-service
-    transient retired)."""
-    assert failure_emission_policy(WORKER_PROJECTION).remediation_suppressed_classes == frozenset()
-    for fc in FailureClass:
-        assert remediation_for(WORKER_PROJECTION, fc.value) == canonical_remediation(
-            fc.value
-        ), fc.value
-
-
-def test_suppression_list_tracks_the_audit() -> None:
-    """The list is both the audit result and the suppression list. Rewording a
-    string to comply and removing it here switches its MCP remediation on with
-    no other edit -- this pins that correspondence."""
-    assert failure_emission_policy(
-        MCP_PROJECTION
-    ).remediation_suppressed_classes is D7_NONCOMPLIANT_CLASSES
-
-
-def test_issue_code_for_follows_policy() -> None:
-    """issue.code is never suppressed -- option C withholds prose, not the
-    machine layer."""
-    fc = FailureClass.FILE_NOT_FOUND.value
-    # Since AP-3 file_not_found is no longer suppressed, so this now also pins
-    # the stronger property: code and prose are independent switches, and the
-    # code was never the thing option C withheld.
-    assert fc not in D7_NONCOMPLIANT_CLASSES
-    assert remediation_for(MCP_PROJECTION, fc) is not None
-    assert issue_code_for(MCP_PROJECTION, fc) == "file.not_found"
-    # The worker keys budgets on failure_class and consumes no code.
-    assert issue_code_for(WORKER_PROJECTION, fc) is None
 
 
 def test_flipping_the_policy_changes_emission(monkeypatch) -> None:

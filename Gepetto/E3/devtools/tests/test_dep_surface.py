@@ -3,6 +3,7 @@
 import tomllib
 from pathlib import Path
 
+import pytest
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
@@ -72,6 +73,7 @@ class TestWorldLockParity:
             f"identical extras, specifier and marker: {mismatched}"
         )
 
+    @pytest.mark.tier_b
     def test_a_divergent_version_is_caught(self):
         """The red half: one moved version is a named divergence."""
         root, world = _load(ROOT_LOCK), _load(ASSESSMENT_LOCK)
@@ -81,6 +83,7 @@ class TestWorldLockParity:
         target["version"] = "0.0.0"
         assert "pydantic" in parity_divergence(root, world)
 
+    @pytest.mark.tier_b
     def test_the_mx_edge_survives_the_guard_exemption(self, tmp_path):
         """BL-147 AP-X WO-X-B (MUST d). An Assessment-lock edit that moves a package
         the root also depends on no longer needs the Maintenance token, and this

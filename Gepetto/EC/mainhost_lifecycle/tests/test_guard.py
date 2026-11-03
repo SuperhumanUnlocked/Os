@@ -271,6 +271,7 @@ class TestUnknownLockOwner:
         )
 
 
+@pytest.mark.tier_b
 class TestWindowsMarker:
     def test_this_process_has_a_marker_on_windows(self):
         import os

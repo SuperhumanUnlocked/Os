@@ -4,8 +4,8 @@ No model and no Judge is called. RF1 rows run through the runner's own `_call`
 with a one-reply engine; RF2 reads fixture tool logs (the Tool Use reference
 runs of `test_method_v2_runner`) and fixture replies against hidden results;
 the judge pass is the replay of `test_judge` on real fake-engine scopes.
-Tests marked `tier_b` protect shape/format only; the marker is inert until the
-gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they
+run only at T3 or in a manual run.
 """
 import copy
 import itertools
@@ -31,6 +31,10 @@ from Gepetto.E3.assessment.instruments.reliability.vector import reliability_vec
 from Gepetto.E3.assessment.instruments.tool_use.items import tool_use_tasks
 from Gepetto.E3.assessment.method_v2_overlays import overlay_disagreements, refresh_overlays
 from Gepetto.E3.assessment.method_v2_summary import SUMMARY_NAME, atomic_json, read_summary
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
+)
 from Gepetto.E3.assessment.tests.test_judge import Replay
 from Gepetto.E3.assessment.tests.test_judge_pass import (  # noqa: F401
     claude_case,

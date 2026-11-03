@@ -4,7 +4,7 @@ EC is asked, never imitated: every accepted payload goes through the live
 `plan_intake` and `check_generatable`, and every EC-side mismatch is shown to be
 refused by EC itself before anything is written.
 
-Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they run only at T3 or in a manual run.
 """
 import json
 from pathlib import Path

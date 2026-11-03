@@ -157,7 +157,7 @@ class TestOutcomes:
         # The per-client line carries the exact operator action.
         assert "vllm-gptoss120b: port" in joined
 
-    def test_a_lane_boot_tolerates_the_d1_refusal_end_to_end(self, tmp_path):
+    def test_a_lane_boot_tolerates_the_d1_refusal_end_to_end(self, tmp_path, monkeypatch):
         """BL-168 AC2 / MUST 2: the campaign's real reconcile seam -- a real
         `python -m Gepetto.EC.profiles reconcile --all --json` process from this
         dev checkout -- is refused by D1 before it reads anything, exits 2, and
@@ -165,9 +165,19 @@ class TestOutcomes:
         outcome a lane or rehearsal boot had before the gate moved first."""
         import sys
 
+        # A scratch instance: the child resolves its state root here, never from
+        # the ambient configuration, so its safety does not rest on D1 alone.
+        state = tmp_path / "state"
+        instance = tmp_path / "instance"
+        instance.mkdir()
+        (instance / "runtime.local.json").write_text(
+            '{"paths": {"data_dir": "%s"}}' % state.as_posix(), encoding="utf-8")
+        monkeypatch.setenv("GEPETTO_INSTANCE_DIR", str(instance))
+
         code, lines = default_profile_reconcile(sys.executable, timeout=120)()
         assert code == 2, lines
         assert "NOT_PRODUCTION_ROOT" in "\n".join(lines)
+        assert not state.exists(), "the refused reconcile created state"
 
         runtime, spawner = _ordered_runtime(
             tmp_path, [], reconcile_code=code, reconcile_lines=lines,
@@ -214,6 +224,7 @@ class TestOutcomes:
         assert failed.cause is not preflight.cause
 
 
+@pytest.mark.tier_b
 class TestRendering:
     def test_the_warning_block_reaches_the_operator(self, tmp_path):
         lines = _JsonDoc.lines(clients=[{
@@ -231,6 +242,7 @@ class TestRendering:
         assert "internal_2 NOT_PRODUCTION_ROOT" in text
 
 
+@pytest.mark.tier_b
 class TestSummaryParsing:
     """M4: the campaign reads the document for a sentence, never for a decision.
 
@@ -239,45 +251,28 @@ class TestSummaryParsing:
     than raising.
     """
 
-    def test_the_aggregate_message_is_the_summary(self):
-        lines = _JsonDoc.lines(message="DEGRADED: internal_2=UNREACHABLE")
-        # The status prefix is stripped: every caller already states the class
-        # it is reporting, and `profile reconcile DEGRADED: DEGRADED: ...`
-        # reads as two verdicts on one run.
-        assert _reconcile_summary(lines) == "internal_2=UNREACHABLE"
-
-    def test_a_message_that_does_not_repeat_the_status_is_left_alone(self):
-        lines = _JsonDoc.lines(message="internal_2 offline since 09:14")
-        assert _reconcile_summary(lines) == "internal_2 offline since 09:14"
-
-    def test_a_document_without_a_message_falls_back_to_the_status(self):
-        lines = tuple(json.dumps({"status": "DEGRADED"}).splitlines())
-        assert _reconcile_summary(lines) == "DEGRADED"
-
-    @pytest.mark.parametrize(
-        "lines",
-        [
-            ("not json at all",),
-            ("{", '"status": "DEGRADED"'),          # truncated document
-            ("[1, 2, 3]",),                          # valid json, wrong shape
-        ],
-    )
-    def test_an_unparseable_document_degrades_to_its_last_line(self, lines):
-        assert _reconcile_summary(lines) == lines[-1].strip()
-
-    def test_no_output_at_all_is_an_empty_summary_not_a_crash(self):
-        assert _reconcile_summary(()) == ""
-        assert _reconcile_details(()) == ()
-
-    def test_details_are_empty_when_the_document_has_no_clients(self):
-        assert _reconcile_details(("not json",)) == ()
-        assert _reconcile_details(tuple(json.dumps({"status": "OK"}).splitlines())) == ()
-
-    def test_a_client_entry_missing_a_field_is_skipped_not_fatal(self):
-        lines = tuple(json.dumps({
+    # (reconcile output, its summary, its client details); None = not checked.
+    # The status prefix is stripped: every caller already states the class it
+    # reports, and `profile reconcile DEGRADED: DEGRADED: ...` reads as two verdicts.
+    @pytest.mark.parametrize(("lines", "summary", "details"), [
+        pytest.param(_JsonDoc.lines(message="DEGRADED: internal_2=UNREACHABLE"), "internal_2=UNREACHABLE", None,
+                     id="aggregate-message"),
+        pytest.param(_JsonDoc.lines(message="internal_2 offline since 09:14"), "internal_2 offline since 09:14", None,
+                     id="message-without-status"),
+        pytest.param(tuple(json.dumps({"status": "DEGRADED"}).splitlines()), "DEGRADED", (),
+                     id="no-message-no-clients"),
+        pytest.param(("{", '"status": "DEGRADED"'), '"status": "DEGRADED"', (), id="truncated-document"),
+        pytest.param(("[1, 2, 3]",), "[1, 2, 3]", None, id="valid-json-wrong-shape"),
+        pytest.param((), "", (), id="no-output"),
+        pytest.param(tuple(json.dumps({
             "clients": [{"client_id": "a", "status": "UNCHANGED"}, {"nonsense": 1}],
-        }).splitlines())
-        assert _reconcile_details(lines) == ("a UNCHANGED",)
+        }).splitlines()), None, ("a UNCHANGED",), id="client-missing-a-field"),
+    ])
+    def test_the_document_degrades_to_something_readable(self, lines, summary, details):
+        if summary is not None:
+            assert _reconcile_summary(lines) == summary
+        if details is not None:
+            assert _reconcile_details(lines) == details
 
 
 class TestIsolation:

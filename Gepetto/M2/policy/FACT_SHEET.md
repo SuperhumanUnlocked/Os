@@ -136,5 +136,13 @@ cd <lane root>
 
 - **Gate units:** `M2/policy/tests/test_capability_gate.py`, covering each status and reason, TOCTOU and projection.
 - **Second shape + removal order:** `EC/contracts/tests/test_module_admission.py`.
-- **Channel differences:** `EC/contracts/transport_register.py` + `test_transport_pins.py`.
+- **Channel differences:** `EC/contracts/tests/test_transport_pins.py`.
 - **Preservation of effective authorization:** `MK/governance/tests/test_d0_preservation.py`.
+
+The two policy test modules are Family evidence in the DevInfra catalog:
+`tests/test_capability_gate.py` is the oracle of `m2.capability_gate`;
+`tests/test_granular_actions.py` is the oracle of `m2.worker_policy_actions` and a
+WIRING member of `m2.action_vocabulary`.
+
+Tests marked `tier_b` (shape or format only, no consequential fault) run only in the T3
+full run; T1/T2 plans deselect them.

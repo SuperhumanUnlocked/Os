@@ -61,11 +61,13 @@ GATE_REASONS = {
 # Closed set
 
 
+@pytest.mark.tier_b
 def test_reason_values_are_exactly_the_ten_tokens() -> None:
     assert {r.value for r in ContainmentReason} == TEN_TOKENS
     assert len(ContainmentReason) == 10
 
 
+@pytest.mark.tier_b
 def test_reason_values_are_the_wire_text() -> None:
     for reason in ContainmentReason:
         assert reason == reason.value  # str enum: compares equal to its wire token
@@ -180,6 +182,7 @@ def test_move_shape_and_first_failing_endpoint_wins() -> None:
     assert ev.reason is ContainmentReason.WORKSPACE_BOUNDARY_VIOLATION
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize("roles", [
     (),
     (EndpointRole.SOURCE,),

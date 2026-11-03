@@ -5,7 +5,7 @@ exactly where the Test Center runs them (`pytest_assessment`). `Gepetto` itself
 arrives through PYTHONPATH -- it is installed in neither world -- so the one
 thing that may resolve outside this venv is the lane's own source tree.
 
-Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they run only at T3 or in a manual run.
 """
 
 from __future__ import annotations

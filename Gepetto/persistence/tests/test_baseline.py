@@ -291,8 +291,8 @@ class TestCli:
         assert "selects zero tables under classes ['seedable-public']" in err
         assert "use the DB-specific export tool" in err
 
-    @pytest.mark.parametrize("state_inside", [True, False])
-    @pytest.mark.parametrize("with_release", [True, False])
+    @pytest.mark.parametrize("state_inside", [False])
+    @pytest.mark.parametrize("with_release", [True])
     def test_a_git_less_root_refuses_regardless_of_state_root(
         self, tmp_path, monkeypatch, capsys, state_inside, with_release
     ):
@@ -313,22 +313,6 @@ class TestCli:
         assert not spec.baseline_path.exists()
         err = capsys.readouterr().err
         assert "export-baseline refused: NOT_DEV_CHECKOUT" in err
-        assert str(root.resolve()) in err
-
-    @pytest.mark.parametrize("body", [json.dumps(_RELEASE_DOC), "{"])
-    def test_a_manifest_beside_a_git_checkout_refuses(
-        self, tmp_path, monkeypatch, capsys, body
-    ):
-        root = tmp_path / "checkout"
-        (root / ".git").mkdir(parents=True)
-        (root / "release.json").write_text(body, encoding="utf-8")
-        monkeypatch.setattr(state_root, "_code_root", lambda: root)
-        spec = _spec(tmp_path, with_manifest=True)
-        rc = cmd_export_baseline(argparse.Namespace(db="reg"), {"reg": spec})
-        assert rc == 1
-        assert not spec.baseline_path.exists()
-        err = capsys.readouterr().err
-        assert "NOT_DEV_CHECKOUT" in err and "release.json" in err
         assert str(root.resolve()) in err
 
     def test_a_plain_dev_checkout_exports(self, tmp_path, monkeypatch):

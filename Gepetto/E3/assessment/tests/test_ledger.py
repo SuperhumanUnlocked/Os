@@ -3,7 +3,7 @@
 Runs are real `run_method_v2` output with the fake engine of `test_method_v2_runner`;
 PRETEST rows come from the real engine on the offline fake runtime of
 `test_method_v2_private`. Every store is a `tmp_path` database.
-Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they run only at T3 or in a manual run.
 """
 import json
 import sqlite3
@@ -20,6 +20,10 @@ from Gepetto.E3.assessment.contracts import AssessmentResult, AssessmentSubject
 from Gepetto.E3.assessment.instruments.pretest.checks import pretest_tasks
 from Gepetto.E3.assessment.instruments.pretest.engine import PretestExecutionEngine
 from Gepetto.E3.assessment.scoring import evaluate_task
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
+)
 from Gepetto.E3.assessment.tests.test_assessment_db import (  # noqa: F401
     canonical_store_untouched,
 )

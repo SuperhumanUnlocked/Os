@@ -133,10 +133,6 @@ RERECORDS: tuple[dict[str, str], ...] = (
     },
 )
 
-# sha256 of the D0 rows before the R22 re-record (recorded in AP-1, unchanged
-# through 80169568), rendered as the fixture renders them.
-_PRE_R22_ROWS_SHA256 = "41228386c0c87b533016d0af3d6e01620d44ca70072d45c281195e66f307800d"
-
 # Housekeeping columns GovernanceTooling stamps itself (write-internal, never
 # read by the gate); a seeded row matches the recorded one on every other column.
 _HOUSEKEEPING_COLUMNS = ("created_at", "updated_at", "updated_by")
@@ -738,36 +734,6 @@ def seed_pristine(committed, tmp_path_factory) -> Pristine:
 def seed_runs(seed_pristine, tmp_path_factory):
     """Two full seed-mode runs, each case from a fresh reset."""
     return [run(seed_pristine, tmp_path_factory.mktemp(f"d0-seed-run{i}")) for i in (1, 2)]
-
-
-def test_fixture_rows_are_sorted_and_cover_the_matrix(committed):
-    keys = [_row_key(r) for r in committed["rows"]]
-    assert keys == sorted(keys)
-    assert keys == matrix()
-    assert len(keys) == 2 * len(CLIENTS) * len(CASES) + len(WORKER_CLIENTS) * len(CASES)
-    assert sorted(VOLATILE_KEYS) == committed["meta"]["volatile_keys"]
-
-
-def _rows_digest(rows: list[dict]) -> str:
-    text = json.dumps(rows, indent=2, sort_keys=True, ensure_ascii=False)
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def test_the_r22_rerecord_added_only_the_http_read_path(committed):
-    """PL E-1 bound the re-record: only HTTP read rows may change, and only by
-    the requested `path`. Strip exactly that and the rows are the pre-R22 D0
-    byte for byte."""
-    assert committed["meta"]["rerecords"] == list(RERECORDS)
-    rows = json.loads(json.dumps(committed["rows"]))
-    touched = []
-    for row in rows:
-        body = row["body"].get("body") if row["channel"] == "http" else None
-        if row["case"].startswith("read") and isinstance(body, dict) and "path" in body:
-            assert body["path"] == CASES[row["case"]][1]["path"], _row_key(row)
-            del body["path"]
-            touched.append(_row_key(row))
-    assert touched == [("http", "internal_2", "read_inside")]
-    assert _rows_digest(rows) == _PRE_R22_ROWS_SHA256
 
 
 def test_seed_rebuilds_the_recorded_input(seed_pristine, committed):

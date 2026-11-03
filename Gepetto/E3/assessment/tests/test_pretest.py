@@ -2,7 +2,7 @@
 
 The runtime is the offline fake of `test_method_v2_private` (no socket, no model).
 A confirmation repeat is proven by a runtime whose answers are scripted per call.
-Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they run only at T3 or in a manual run.
 """
 import ast
 from fractions import Fraction
@@ -15,6 +15,10 @@ from Gepetto.E3.assessment.execution import AssessmentExecutionError, Assessment
 from Gepetto.E3.assessment.instruments.pretest.checks import pretest_tasks
 from Gepetto.E3.assessment.instruments.pretest.engine import PretestExecutionEngine, PretestTransportError
 from Gepetto.E3.assessment.scoring import attribute_observation, evaluate_task
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
+)
 from Gepetto.E3.assessment.tests.test_method_v2_private import (
     ENDPOINT,
     FakeRuntime,

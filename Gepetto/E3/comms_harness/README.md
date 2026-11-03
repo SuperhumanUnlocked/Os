@@ -42,14 +42,18 @@ ships. So every segment is produced by calling the code the running system
 calls — the policy loaders, `format_openai_tools`, `register_tools`,
 `tools_list_projection`. No model-facing text is re-authored here.
 
+The harness protects the request side only — the tools list, the worker
+tools block and the prompts. The result path `envelope_to_result →
+llm_tool_content` is proven by the WorkerBee oracle (`EC/workerbee` tests).
+
 One literal is unavoidable: the workspace-root line is an inline f-string in
-`worker_loop.py:155`, with no function to call. `capture._WORKSPACE_ROOT_TEMPLATE`
+`worker_loop.py:414`, with no function to call. `capture._WORKSPACE_ROOT_TEMPLATE`
 mirrors it, and `test_workspace_root_line_mirrors_worker_loop` pins the copy to
 that source line — a drift fails the gate instead of quietly mis-measuring.
 
 **When you change worker assembly**, treat every stored measurement as void and
-re-capture. Specifically: the message construction in `worker_loop.py:137-162`,
-the bootstrap mapping in `execution_router.py:183-187`, the projection in
+re-capture. Specifically: the message construction in `worker_loop.py:397-421`,
+the bootstrap mapping in `execution_router.py:198-202`, the projection in
 `tool_schema.format_openai_tools`, or the MCP registration in
 `mcp_adapter.register_tools`.
 
@@ -87,17 +91,17 @@ is whatever the executing instance's governance answered (above).
 
 | Channel | Segment | What it is | Live source |
 |---|---|---|---|
-| `worker` | `system_prompt` | `messages[0].content` | `worker_loop.py:148-150` |
-| `worker` | `tools_block` | the `tools=` argument | `worker_loop.py:137-138` |
-| `worker` | `workspace_root_line` | prefix of `messages[1]` | `worker_loop.py:152-156` |
-| `worker` | `codebase_overview` | prefix of `messages[1]` | `worker_loop.py:158-162` |
+| `worker` | `system_prompt` | `messages[0].content` | `worker_loop.py:407-409` |
+| `worker` | `tools_block` | the `tools=` argument | `worker_loop.py:397` |
+| `worker` | `workspace_root_line` | prefix of `messages[1]` | `worker_loop.py:411-415` |
+| `worker` | `codebase_overview` | prefix of `messages[1]` | `worker_loop.py:417-421` |
 | `mcp` | `content` | **gated** — Gepetto-controlled contract data | `capture.content_projection` |
 | `mcp` | `repo_projection` | the server's canonical projection (`schema_fingerprint` input) | `mcp_adapter.tools_list_projection` |
 | `mcp` | `wire` | the REAL `tools/list`, as FastMCP serializes it | `capture.wire_projection` |
-| `catalog` | `worker_descriptions` | 14 tool-level worker strings | `tool_catalog._CATALOG` |
-| `catalog` | `mcp_docstrings` | 15 MCP docstrings | `tool_catalog._CATALOG` |
-| `catalog` | `param_descriptions` | **34**, incl. `mcp_extra_params` | `tool_catalog._CATALOG` |
-| `catalog` | `remediation_strings` | 27 model-facing strings | `tool_failure_contract._REMEDIATION` |
+| `catalog` | `worker_descriptions` | 16 tool-level worker strings | `tool_catalog._CATALOG` |
+| `catalog` | `mcp_docstrings` | 17 MCP docstrings | `tool_catalog._CATALOG` |
+| `catalog` | `param_descriptions` | **44**, incl. `mcp_extra_params` | `tool_catalog._CATALOG` |
+| `catalog` | `remediation_strings` | 41 model-facing strings | `tool_failure_contract._REMEDIATION` |
 
 The two prose worker segments reach S5 through the bootstrap key M2 fills from
 `worker_instructions.yaml`: `system_prompt` → `bootstrap.system_prompt`,
@@ -146,18 +150,20 @@ len(json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True).en
 len(s.encode("utf-8"))
 ```
 
-The **method** is the contract, not the figures. `measure` re-derives three
-baseline anchors on every run:
+The **method** is the contract, not the figures. `measure` re-derives four
+baseline anchors on every run (`measure.BASELINE_ANCHORS`):
 
 | Anchor | Bytes | Gated? |
 |---|---|---|
-| `mcp.content` | 6 766 | **yes** |
-| `mcp.repo_projection` | 7 201 | no |
-| `mcp.wire` | 9 110 | no |
-| `worker.tools_block` | 6 784 | yes |
+| `mcp.content` | 8 357 | **yes** |
+| `mcp.repo_projection` | 8 850 | no |
+| `mcp.wire` | 11 083 | no |
+| `worker.tools_block` | 8 427 | yes |
 
-The frozen section 2.5 ceiling is a separate table and does **not** move with
-these: `mcp.content` ≤ 6 806, `worker.tools_block` ≤ 7 038.
+The ceilings are a separate table (`measure.SECTION_2_5_CEILING`) and do **not**
+move with these: `mcp.content` ≤ 8 506 (6 806 + 850 × 2), `worker.tools_block`
+≤ 8 738 (7 038 + 850 × 2) — base plus the per-tool allowance for each granted
+tool.
 
 A mismatch exits `2` and prints what moved. **Never adjust the method to
 reproduce an anchor** — a mismatch means the payload changed (a finding) or the
@@ -177,39 +183,28 @@ SDK-bundled FastMCP 1 to standalone FastMCP 3:
 
 | | Bytes | Status |
 |---|---|---|
-| **content** — name, description, inputSchema minus framework keys | 6 766 | **gated**, ceiling 6 806 |
-| **structure** — what the framework adds | 2 344 | observed |
-| **real wire** — what `tools/list` actually returns | 9 110 | observed |
+| **content** — name, description, inputSchema minus framework keys | 8 357 | **gated**, ceiling 8 506 |
+| **structure** — what the framework adds | 2 726 | observed |
+| **real wire** — what `tools/list` actually returns | 11 083 | observed |
 
 `measure` emits the structure per field in `mcp_framework_structure`; each
 figure is the marginal cost of removing exactly that field from the wire:
 
 | Field | Bytes | Note |
 |---|---|---|
-| `annotations` | 1 059 | sparse — FastMCP omits unset hints entirely |
-| `_meta` | 480 | `{"fastmcp":{"tags":[]}}` × 15, an empty tag list per tool |
-| `additionalProperties` | 435 | `"additionalProperties":false,` × 15 |
-| `title` | 370 | framework-emitted display title per tool, accepted on the wire by D14 |
+| `annotations` | 1 269 | sparse — FastMCP omits unset hints entirely |
+| `_meta` | 544 | `{"fastmcp":{"tags":[]}}` × 17, an empty tag list per tool |
+| `additionalProperties` | 493 | `"additionalProperties":false,` × 17 |
+| `title` | 420 | framework-emitted display title per tool, accepted on the wire by D14 |
 | `unattributed` | **0** | the tripwire — nonzero means FastMCP emits a field this table does not name |
 
-What that migration cost: content `6 806 → 6 766` (**−40**, no model-facing
-text moved), structure `1 749 → 1 974` (**+225**), wire `8 555 → 8 740`
-(**+185**). The apparent ceiling breach was entirely structural, which is why
-the ceiling now gates content and only content.
-
-FastMCP 3 → 4 moved the same way and confirmed the split was worth having:
-content `6 766` and `repo_projection` `7 201` did not move at all, while
-structure `1 974 → 2 344` and wire `8 740 → 9 110` both gained the same
-**+370** — fifteen top-level `title` keys the framework now emits. Attributed,
-not gated.
-
 **The D7 null-omission dock is closed by the framework, not by BL-123.**
-FastMCP serializes `annotations` with `exclude_none`, so the 15 all-null
+FastMCP serializes `annotations` with `exclude_none`, so the all-null
 `annotations.title` keys — and every unset hint — are absent from the wire.
 The pre-AP-6 harness model materialized them anyway and measured an object no
 server ever sent. This still holds under FastMCP 4: `annotations` carries no
 `title`. Do not confuse it with the tool's own top-level `title`, a different
-field that FastMCP 4 does emit on all 15 — that one is the +370 B row above.
+field that FastMCP 4 does emit on every tool — that one is the `title` row above.
 
 ---
 
@@ -219,7 +214,7 @@ Both are hard errors — `diff` refuses a mis-shaped measurement rather than
 comparing it. Exit `2`.
 
 **H1 — the MCP verdict is always the content figure.** The channel is gated on
-`mcp.content` (6 766 B), and the diff carries it at the top level as
+`mcp.content` (8 357 B), and the diff carries it at the top level as
 `mcp_content_bytes` so no consumer can read the MCP verdict off a view that
 includes framework structure. Missing *or* malformed (`bytes: null`) is the
 same refusal: a diff must never read an unmeasured figure as "no change".
@@ -232,10 +227,10 @@ computable. The diff reports `mcp_wire_bytes` and
 `framework_only_growth` — true when the wire grew and the content did not.
 **Framework-only growth is never a content regression and never a breach.**
 
-**H2 — parameter descriptions are the 34-item sweep.** Including
-`mcp_extra_params`: 34 strings / 1 375 B. The parameters-only sweep (32 / 1 301 B)
-is a different population and is not comparable to the §2.5 baseline. Any other
-count is a finding, not a diff input.
+**H2 — parameter descriptions are the 44-item sweep** (`diff.PARAM_DESCRIPTIONS_REQUIRED_COUNT`),
+including `mcp_extra_params`. The parameters-only sweep (36,
+`diff.PARAM_DESCRIPTIONS_SWEEP_COUNT`) is a different population and is not
+comparable to the §2.5 baseline. Any other count is a finding, not a diff input.
 
 `diff` exits `1` — a verdict, not a crash — when a channel payload grew, so a
 caller can gate on the byte ceiling without parsing the JSON.
@@ -266,7 +261,7 @@ string and a bytes-per-token ratio means something.
 .\.venv\Scripts\python.exe -m pytest Gepetto\E3 -q --basetemp=D:\Temp\pytest-scoped-lane-1
 ```
 
-T1 guards: the three serialization anchors reproduce exactly end-to-end, both
+T1 guards: the four serialization anchors reproduce exactly end-to-end, both
 hazard rules are enforced, capture is complete (four static worker segments plus
 the MCP wire), the workspace-root literal still mirrors `worker_loop.py`, and
 `tokenize` imports without the optional libraries.

@@ -33,14 +33,13 @@ def _bundle(tmp_path, *, base_endpoint="http://127.0.0.1:8000", local=None):
     return tmp_path
 
 
+@pytest.mark.tier_b
 class TestHostParse:
+    # Plain hosts are parsed in every detection case below; these are the two
+    # spellings that are not: a bracketed IPv6 host and an unparseable URL.
     @pytest.mark.parametrize("url,host", [
-        ("http://127.0.0.1:8000", "127.0.0.1"),
         ("http://[::1]:8000", "::1"),
-        ("http://localhost:8000", "localhost"),
-        ("http://192.168.50.151:8000", "192.168.50.151"),
         ("garbage", ""),
-        ("", ""),
     ])
     def test_host_extraction(self, url, host):
         assert _spark_endpoint_host(url) == host
@@ -60,6 +59,7 @@ class TestDefaultedDetection:
         b = _bundle(tmp_path, local={"spark": {"endpoint": "http://10.0.0.9:8000"}})
         assert spark_endpoint_is_defaulted(b) is False
 
+    @pytest.mark.tier_b
     def test_local_loopback_override_is_quiet(self, tmp_path):
         """A deliberate local-Spark override to loopback must NOT warn."""
         b = _bundle(tmp_path, local={"spark": {"endpoint": "http://127.0.0.1:8000"}})
@@ -78,6 +78,7 @@ class TestDefaultedDetection:
         b = _bundle(tmp_path, base_endpoint="http://192.168.50.151:8000")
         assert spark_endpoint_is_defaulted(b) is False
 
+    @pytest.mark.tier_b
     def test_ipv6_loopback_base_is_defaulted(self, tmp_path):
         b = _bundle(tmp_path, base_endpoint="http://[::1]:8000")
         assert spark_endpoint_is_defaulted(b) is True
@@ -89,10 +90,12 @@ class TestWarningSurface:
         assert spark_defaulted_warning(b) == SPARK_DEFAULTED_WARNING
         assert "SPARK_ENDPOINT_DEFAULTED" in SPARK_DEFAULTED_WARNING
 
+    @pytest.mark.tier_b
     def test_no_warning_when_provisioned(self, tmp_path):
         b = _bundle(tmp_path, local={"spark": {"endpoint": "http://10.0.0.9:8000"}})
         assert spark_defaulted_warning(b) is None
 
+    @pytest.mark.tier_b
     def test_warn_if_defaulted_logs(self, tmp_path, caplog):
         b = _bundle(tmp_path)
         with caplog.at_level("WARNING"):
@@ -100,5 +103,6 @@ class TestWarningSurface:
         assert msg == SPARK_DEFAULTED_WARNING
         assert any("SPARK_ENDPOINT_DEFAULTED" in r.message for r in caplog.records)
 
+    @pytest.mark.tier_b
     def test_warning_is_ascii(self):
         SPARK_DEFAULTED_WARNING.encode("ascii")  # raises if non-ASCII

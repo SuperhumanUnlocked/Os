@@ -240,6 +240,7 @@ def test_route_read_session_required(make_router) -> None:
     file_ops.read_preview.assert_not_called()
 
 
+@pytest.mark.tier_b
 def test_route_read_session_required_empty_meta_when_decision_meta_empty(make_router) -> None:
     """Decision without meta -> RoutedReadResult.meta is an empty dict, not None."""
     router, gate, _ = make_router()
@@ -255,6 +256,7 @@ def test_route_read_session_required_empty_meta_when_decision_meta_empty(make_ro
     assert result.meta == {}
 
 
+@pytest.mark.tier_b
 def test_route_read_session_required_meta_is_a_copy(make_router) -> None:
     """Mutating the routed meta must not leak back into the gate's decision."""
     router, gate, _ = make_router()
@@ -312,6 +314,7 @@ def test_route_read_unknown_action_denied_without_gate(make_router) -> None:
     file_ops.list_directory.assert_not_called()
 
 
+@pytest.mark.tier_b
 def test_route_read_read_multi_returns_deferred_error(make_router) -> None:
     """read_multi -> structured error result with unsupported_action / read_multi_deferred."""
     router, gate, _ = make_router()
@@ -350,6 +353,7 @@ def test_route_read_unexpected_pending_mapped_to_error(make_router) -> None:
     file_ops.list_directory.assert_not_called()
 
 
+@pytest.mark.tier_b
 def test_route_read_path_validation_error_denied(make_router) -> None:
     """PathValidationError from file_ops -> denied/path_validation_error + race marker."""
     router, _, _ = make_router(file_ops_raises=PathValidationError("escape"))
@@ -362,6 +366,7 @@ def test_route_read_path_validation_error_denied(make_router) -> None:
     assert result.diagnostics.get("race_after_access_check") is True
 
 
+@pytest.mark.tier_b
 def test_route_read_file_not_found_denied(make_router) -> None:
     """FileNotFoundError from file_ops -> denied/file_not_found + race marker."""
     router, _, _ = make_router(file_ops_raises=FileNotFoundError("gone"))
@@ -384,6 +389,7 @@ def test_route_read_generic_exception_error(make_router) -> None:
     assert result.failure_class == "operation_failed"
 
 
+@pytest.mark.tier_b
 def test_route_read_fileopresult_normalized_to_dict(make_router) -> None:
     """Object with to_dict() -> data is the dict result of to_dict()."""
     class FakeFileOpResult:
@@ -400,6 +406,7 @@ def test_route_read_fileopresult_normalized_to_dict(make_router) -> None:
     assert result.data == {"content": "abc", "lines_returned": 1, "path": FILE}
 
 
+@pytest.mark.tier_b
 def test_route_read_diagnostics_propagated(make_router) -> None:
     """Containment facts (resolved path, the precheck's client root, the
     requested path kind) flow into diagnostics."""
@@ -429,6 +436,7 @@ def test_route_read_unsupported_return_type_caught(make_router) -> None:
 # the SHAPED diff payload (BL-084 AP-2 -- limits now cap that diff).
 # ----------------------------------------------------------------------
 
+@pytest.mark.tier_b
 def test_route_read_edit_dry_run_success(make_router) -> None:
     """edit_dry_run dispatches to file_ops.edit_file and returns the SHAPED result.
 
@@ -470,6 +478,7 @@ def test_route_read_edit_dry_run_success(make_router) -> None:
     assert call_args[0][1] == [EditOperation("old", "new")]
 
 
+@pytest.mark.tier_b
 def test_route_read_edit_dry_run_validation_error(make_router) -> None:
     """EditValidationError surfaces as error/edit_validation_failed with details."""
     router, _, file_ops = make_router()
@@ -489,6 +498,7 @@ def test_route_read_edit_dry_run_validation_error(make_router) -> None:
     assert result.diagnostics.get("edit_details") == details
 
 
+@pytest.mark.tier_b
 def test_route_read_edit_dry_run_file_not_found_denied(make_router) -> None:
     """FileNotFoundError -> denied/file_not_found/race (defense in depth)."""
     router, _, file_ops = make_router()
@@ -506,6 +516,7 @@ def test_route_read_edit_dry_run_file_not_found_denied(make_router) -> None:
     assert result.diagnostics.get("race_after_access_check") is True
 
 
+@pytest.mark.tier_b
 def test_route_read_edit_dry_run_value_error_invalid(make_router) -> None:
     """ValueError (binary/too large/empty) -> error/edit_invalid."""
     router, _, file_ops = make_router()
@@ -599,6 +610,7 @@ def test_route_read_denied_ap2_reasons_produce_structured_issue(
     assert wire.meta.get("reason") is None
 
 
+@pytest.mark.tier_b
 def test_route_read_not_a_directory_denied(make_router) -> None:
     """NotADirectoryError from file_ops -> denied/not_a_directory + failure_class."""
     router, _, _ = make_router(file_ops_raises=NotADirectoryError("not a dir"))
@@ -611,6 +623,7 @@ def test_route_read_not_a_directory_denied(make_router) -> None:
     assert result.diagnostics.get("race_after_access_check") is True
 
 
+@pytest.mark.tier_b
 def test_route_read_is_directory_denied(make_router) -> None:
     """IsADirectoryError from file_ops -> denied/is_directory + failure_class."""
     router, _, _ = make_router(file_ops_raises=IsADirectoryError("is a dir"))
@@ -687,6 +700,7 @@ def test_route_capability_takes_the_file_route_for_a_file_action(make_router) ->
     assert gate.precheck_calls[0] == ("c1", "read_preview", "mcp")
 
 
+@pytest.mark.tier_b
 def test_route_capability_types_list_arguments_as_tuples(make_router) -> None:
     """The frozen file params carry tuples; an adapter mapping carries lists."""
     router, _gate, file_ops = make_router(file_ops_return={"tree": []})

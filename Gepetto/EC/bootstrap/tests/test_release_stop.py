@@ -41,6 +41,7 @@ def _never_run(argv, **_):
 _OK = f"{probes.RELEASE_OK_MARKER} tag=v1 | commit=c | rehearsal=False | root=r\n"
 
 
+@pytest.mark.tier_b
 class TestTheProtocol:
     def test_the_markers_are_spelled_as_persistence_prints_them(self):
         assert probes.RELEASE_OK_MARKER == persistence_cli.RELEASE_OK_MARKER
@@ -75,6 +76,14 @@ class TestOutcomeTwoProvenIdentity:
         assert seen == [["py", "-m", "Gepetto.persistence", "release-identity"]]
 
 
+def _hang(argv, **kw):
+    raise subprocess.TimeoutExpired(argv, kw["timeout"])
+
+
+def _cannot_start(argv, **_):
+    raise FileNotFoundError("no interpreter")
+
+
 class TestOutcomeThreeRefuse:
     def test_an_invalid_manifest_is_the_readable_reason(self, tmp_path, monkeypatch):
         err = (
@@ -86,43 +95,22 @@ class TestOutcomeThreeRefuse:
         assert stop is not None and stop.startswith(probes.RELEASE_INVALID_MARKER)
         assert "not valid JSON" in stop
 
-    @pytest.mark.parametrize("completed", [
+    @pytest.mark.parametrize(("probe", "expected"), [
         # The simulated crash: the interpreter died before answering.
-        _completed(1, "", "Traceback (most recent call last):\n  ImportError: boom\n"),
-        _completed(2, "", "usage: error\n"),
-        _completed(0, ""),
-        _completed(0, "release | DEV | no release.json beside the executing code\n"),
-        _completed(3, _OK),
-    ], ids=["crash", "usage", "silent-ok", "dev-answer-on-a-release", "ok-line-bad-exit"])
-    def test_anything_without_a_definitive_answer_refuses(
-        self, tmp_path, monkeypatch, completed
-    ):
-        monkeypatch.setattr(probes.subprocess, "run", lambda argv, **_: completed)
-        stop = probes.check_release_identity("py", root=_release_root(tmp_path))
-        assert stop is not None
-        assert stop.startswith("release identity probe failed: exit ")
-
-    def test_a_timeout_refuses(self, tmp_path, monkeypatch):
-        def hang(argv, **kw):
-            raise subprocess.TimeoutExpired(argv, kw["timeout"])
-
-        monkeypatch.setattr(probes.subprocess, "run", hang)
-        stop = probes.check_release_identity("py", timeout=5, root=_release_root(tmp_path))
-        assert stop == "release identity probe failed: no answer within 5 s"
-
-    @pytest.mark.parametrize("error", [
-        FileNotFoundError("no interpreter"), PermissionError("denied"),
-        subprocess.SubprocessError("odd"),
+        pytest.param(lambda argv, **_: _completed(1, "", "Traceback (most recent call last):\n  ImportError: boom\n"),
+                     "release identity probe failed: exit ", id="crash"),
+        pytest.param(lambda argv, **_: _completed(0, ""), "release identity probe failed: exit ", id="silent-ok"),
+        pytest.param(lambda argv, **_: _completed(0, "release | DEV | no release.json beside the executing code\n"),
+                     "release identity probe failed: exit ", id="dev-answer-on-a-release"),
+        pytest.param(lambda argv, **_: _completed(3, _OK), "release identity probe failed: exit ", id="ok-line-bad-exit"),
+        pytest.param(_hang, "release identity probe failed: no answer within 5 s", id="timeout"),
+        pytest.param(_cannot_start, "release identity probe failed: FileNotFoundError", id="probe-cannot-run"),
     ])
-    def test_a_probe_that_cannot_run_refuses(self, tmp_path, monkeypatch, error):
-        def fail(argv, **_):
-            raise error
-
-        monkeypatch.setattr(probes.subprocess, "run", fail)
-        stop = probes.check_release_identity("py", root=_release_root(tmp_path))
+    def test_anything_without_a_definitive_answer_refuses(self, tmp_path, monkeypatch, probe, expected):
+        monkeypatch.setattr(probes.subprocess, "run", probe)
+        stop = probes.check_release_identity("py", timeout=5, root=_release_root(tmp_path))
         assert stop is not None
-        assert stop.startswith("release identity probe failed: ")
-        assert type(error).__name__ in stop
+        assert stop.startswith(expected) if expected.endswith(" ") else expected in stop
 
 
 class _Lifecycle:

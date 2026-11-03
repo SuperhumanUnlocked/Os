@@ -93,6 +93,7 @@ class TestSnapshotPrimitive:
         with pytest.raises(SnapshotError):
             snapshot_database(junk, tmp_path / "s", tag="t")
 
+    @pytest.mark.tier_b
     def test_retention_keeps_last_n(self, tmp_path):
         db = tmp_path / "reg.db"
         _make_db(db)
@@ -101,6 +102,7 @@ class TestSnapshotPrimitive:
             snapshot_database(db, dest, tag="t", schema_version=i, keep=3)
         assert len(list(dest.glob("reg.*.snapshot.db"))) == 3
 
+    @pytest.mark.tier_b
     def test_retention_ignores_foreign_files(self, tmp_path):
         db = tmp_path / "reg.db"
         _make_db(db)
@@ -111,6 +113,7 @@ class TestSnapshotPrimitive:
         snapshot_database(db, dest, tag="t", schema_version=1, keep=1)
         assert foreign.exists()
 
+    @pytest.mark.tier_b
     def test_retention_is_per_tag(self, tmp_path):
         # Pruning one tag must never evict another tag's snapshots: the auto
         # rolling floor must not consume manual / pre_migration restore points.
@@ -182,6 +185,7 @@ class TestRunnerHook:
 # ==========================================================================
 
 
+@pytest.mark.tier_b
 class TestCliSnapshot:
     def test_fresh_db_no_snapshot_then_existing_db_snapshot(self, tmp_path):
         db = tmp_path / "db.db"
@@ -297,30 +301,25 @@ class TestCliSnapshotCommand:
         conn.close()
         assert rows == [("w", "red")]
 
-    def test_refuses_corrupt_db(self, tmp_path):
-        spec = _ready_db(tmp_path, "registry", "registry", "EC")
-        spec.db_path.write_bytes(b"not a database")
-        rc = cmd_snapshot(argparse.Namespace(db="registry"), {"registry": spec})
-        assert rc == 1
-        assert _manual_snaps(spec) == []
-
-    def test_refuses_schema_drift(self, tmp_path):
+    def test_refuses_a_non_ok_db(self, tmp_path):
+        """Corrupt, schema-drifted or missing: exit 1 and no snapshot. The
+        per-state refusal is the producer's (TestProduceValidatedSnapshot);
+        this proves the command maps it."""
+        for case in ("corrupt", "drift", "missing"):
+            (tmp_path / case).mkdir()
+        corrupt = _ready_db(tmp_path / "corrupt", "registry", "registry", "EC")
+        corrupt.db_path.write_bytes(b"not a database")
         # DB at v1, migrations dir defines v2 -> expected=2 -> schema_drift.
-        spec = _ready_db(tmp_path, "registry", "registry", "EC", target=1)
-        rc = cmd_snapshot(argparse.Namespace(db="registry"), {"registry": spec})
-        assert rc == 1
-        assert _manual_snaps(spec) == []
-
-    def test_refuses_missing_db(self, tmp_path):
-        mig = _migrations(tmp_path)
-        spec = DbSpec(
-            name="registry", db_path=tmp_path / "registry.db",
-            migrations_dir=mig, seeds_dir=None,
+        drifted = _ready_db(tmp_path / "drift", "registry", "registry", "EC", target=1)
+        missing = DbSpec(
+            name="registry", db_path=tmp_path / "missing" / "registry.db",
+            migrations_dir=_migrations(tmp_path / "missing"), seeds_dir=None,
             db_role="registry", schema_owner="EC",
         )
-        rc = cmd_snapshot(argparse.Namespace(db="registry"), {"registry": spec})
-        assert rc == 1
-        assert _manual_snaps(spec) == []
+        for spec in (corrupt, drifted, missing):
+            rc = cmd_snapshot(argparse.Namespace(db="registry"), {"registry": spec})
+            assert rc == 1, spec.db_path
+            assert _manual_snaps(spec) == [], spec.db_path
 
 
 # ==========================================================================
@@ -362,6 +361,7 @@ class TestProduceValidatedSnapshot:
         assert snap.name.endswith(".auto.snapshot.db")
         assert len(_snaps(spec, "auto")) == 1
 
+    @pytest.mark.tier_b
     def test_tag_is_honored(self, tmp_path):
         spec = _ready_db(tmp_path, "governance", "governance", "MK")
         assert self._produce(spec, tag="manual") is not None
@@ -388,13 +388,6 @@ class TestProduceValidatedSnapshot:
         )
         assert self._produce(spec, tag="auto") is None
 
-    def test_cli_consumes_the_same_producer(self, tmp_path):
-        # The manual CLI path is now a thin consumer of the producer: a healthy
-        # DB still yields exactly one manual-tagged snapshot (behavior-preserved).
-        spec = _ready_db(tmp_path, "registry", "registry", "EC")
-        rc = cmd_snapshot(argparse.Namespace(db="registry"), {"registry": spec})
-        assert rc == 0
-        assert len(_snaps(spec, "manual")) == 1
 
 
 # ==========================================================================
@@ -424,6 +417,7 @@ class TestProduceAutoSnapshot:
         assert snap is not None and snap.name.endswith(".auto.snapshot.db")
         assert len(_snaps(spec, "auto")) == 1
 
+    @pytest.mark.tier_b
     def test_burst_is_coalesced_to_one(self, tmp_path):
         spec = _ready_db(tmp_path, "registry", "registry", "EC")
         first = produce_auto_snapshot(reason="add_instance", **self._kw(spec))
@@ -440,6 +434,7 @@ class TestProduceAutoSnapshot:
         assert _snaps(spec, "auto") == []
 
 
+@pytest.mark.tier_b
 class TestNewestSnapshotAge:
     """``newest_snapshot_age`` (B3-3 coalesce basis): embedded-timestamp age of
     the newest snapshot of a given tag, tag-scoped, None when absent.

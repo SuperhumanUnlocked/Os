@@ -15,8 +15,8 @@ marker; a marked node there would be attested by a gate that deselects it. The
 live run that produced the fixture is an operator probe, and the fixture plus the
 recorded identities on it are what that run leaves behind.
 
-Tests marked `tier_b` protect shape/format only; the marker is inert until the
-gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they
+run only at T3 or in a manual run.
 """
 
 from __future__ import annotations

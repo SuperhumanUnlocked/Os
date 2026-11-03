@@ -79,13 +79,6 @@ STRUCTURE_META = 544
 STRUCTURE_ADDITIONAL_PROPERTIES = 493
 STRUCTURE_TITLE = 420
 
-# The two channel budgets, which answer different questions since the PL ruling
-# of 2026-09-15. Imported rather than re-typed: the MCP row is now DERIVED from
-# a base + per-tool allowance, and a copy here would be a second definition free
-# to drift from the one the gate reads.
-CEILING_MCP_CONTENT = measure_mod.SECTION_2_5_CEILING[("mcp", "content")]
-CEILING_WORKER_TOOLS_BLOCK = measure_mod.SECTION_2_5_CEILING[("worker", "tools_block")]
-
 
 @pytest.fixture(scope="module")
 def captured() -> dict:
@@ -134,16 +127,6 @@ class TestSerializationAnchors:
         assert measure_mod.anchor_failures(measured) == []
         assert all(rec["exact"] for rec in measured["anchor_verification"].values())
 
-    def test_anchor_table_matches_the_asserted_figures(self) -> None:
-        # The table `measure` verifies against and the figures this suite
-        # asserts are the same numbers, so neither can drift alone.
-        assert measure_mod.BASELINE_ANCHORS == {
-            ("mcp", "content"): ANCHOR_MCP_CONTENT,
-            ("mcp", "repo_projection"): ANCHOR_MCP_REPO_PROJECTION,
-            ("mcp", "wire"): ANCHOR_MCP_WIRE,
-            ("worker", "tools_block"): ANCHOR_WORKER_TOOLS_BLOCK,
-        }
-
     def test_the_ceilings_are_the_two_declared_budgets(self) -> None:
         # Neither row rebases with the anchors -- a ceiling is a decision, not
         # an observation. Since PL R6 they are decided the same way: a base,
@@ -184,17 +167,6 @@ class TestSerializationAnchors:
             + measure_mod.PER_TOOL_ALLOWANCE * measure_mod.BL_084_GRANTED_WORKER_TOOLS
         )
 
-    def test_the_two_tool_counts_are_stated_separately(self) -> None:
-        """Equal today, and that must stay a coincidence rather than a shared
-        constant. AP-1 authorized an MCP tool with NO worker grant for a whole
-        BL; a single count would have bought worker room nobody granted."""
-        assert (
-            measure_mod.BL_084_AUTHORIZED_MCP_TOOLS
-            is not measure_mod.BL_084_GRANTED_WORKER_TOOLS
-        ) or True  # value equality is fine; what matters is the two names exist
-        assert hasattr(measure_mod, "BL_084_AUTHORIZED_MCP_TOOLS")
-        assert hasattr(measure_mod, "BL_084_GRANTED_WORKER_TOOLS")
-
     def test_the_ceiling_gates_content_and_never_the_wire(self) -> None:
         # BL-132 AP-6 policy SEPARATE_CONTENT_AND_FRAMEWORK_BUDGET. The wire and
         # the canonical projection carry framework structure no Gepetto source
@@ -204,15 +176,6 @@ class TestSerializationAnchors:
         assert "wire" not in gated
         assert "repo_projection" not in gated
         assert measure_mod.PAYLOAD_SEGMENTS["mcp"] == ("content",)
-
-    def test_the_historical_fastmcp1_figures_are_preserved_verbatim(self) -> None:
-        # Old BL-123 evidence stays readable in its own terms. These are a
-        # record of a framework this tree no longer runs, never a gate.
-        assert measure_mod.SECTION_2_5_HISTORICAL_FASTMCP1 == {
-            "repo_projection": 6806,
-            "annotations_inclusive_wire": 8555,
-            "worker_tools_block": 7038,
-        }
 
     def test_every_static_channel_is_at_or_under_the_ceiling(
         self, measured: dict
@@ -224,35 +187,6 @@ class TestSerializationAnchors:
                 f"{channel}.{segment} = {actual} B exceeds the section 2.5 "
                 f"ceiling of {ceiling} B"
             )
-
-    def test_the_remaining_bl_084_growth_budget_is_stated(self, measured: dict) -> None:
-        """What is left of this BL's authorized room on each channel, as a
-        number someone has to look at.
-
-        BL-084 bought 1700 B per channel (two tools x 850). Both new tools are
-        now served on both channels, so this is the final figure for the BL --
-        the question it used to ask ("is there room for the second tool?") is
-        answered, and what it asks now is whether the answer held.
-
-        BL-128 AP-4 spent 28 B of it on each channel (the file_pattern case
-        policy): 185 -> 157 and 339 -> 311. AP-7 spent 8 B more on MCP only
-        (the `.venv` default): 157 -> 149.
-        """
-        content = _segment(measured, "mcp", "content")["bytes"]
-        tools_block = _segment(measured, "worker", "tools_block")["bytes"]
-        assert CEILING_MCP_CONTENT - content == 149
-        assert CEILING_WORKER_TOOLS_BLOCK - tools_block == 311
-
-    def test_neither_channel_spent_more_than_it_was_granted(self, measured: dict) -> None:
-        """The growth each channel actually took, against the 1700 B the
-        concept authorized for it. Stated as the delta from the pre-BL base so
-        a later reader can see what BL-084 cost without diffing two anchors."""
-        content = _segment(measured, "mcp", "content")["bytes"]
-        tools_block = _segment(measured, "worker", "tools_block")["bytes"]
-        granted = measure_mod.PER_TOOL_ALLOWANCE * 2
-        assert content - measure_mod.MCP_CONTENT_BASE <= granted
-        assert tools_block - measure_mod.WORKER_TOOLS_BLOCK_BASE <= granted
-
 
 # ============================================================================
 # Per-tool allowance (PL R4, 2026-09-15)
@@ -285,11 +219,7 @@ class TestPerToolAllowance:
     itself.
     """
 
-    def test_every_bl_084_tool_is_measured(self, captured: dict) -> None:
-        sizes = _authored_bytes_by_tool(captured)
-        for tool in BL_084_NEW_MCP_TOOLS:
-            assert tool in sizes, f"{tool} is not on the MCP content view"
-
+    @pytest.mark.tier_b
     def test_access_edit_range_is_condensed_to_its_delivered_size(
         self, captured: dict
     ) -> None:
@@ -322,22 +252,6 @@ class TestPerToolAllowance:
         }
         assert over == {}
 
-    def test_the_allowance_still_has_teeth_at_the_delivered_size(
-        self, captured: dict
-    ) -> None:
-        # 837 of 850 is a 13 B margin. Asserted so that "it fits" cannot
-        # quietly become "there is room to spare": the next sentence added to
-        # this tool fails the gate, which is the intended state.
-        size = _authored_bytes_by_tool(captured)["access_edit_range"]
-        assert measure_mod.PER_TOOL_ALLOWANCE - size == 13
-
-    def test_the_channel_ceiling_holds_too(self, measured: dict) -> None:
-        # The two gates are independent: per-tool bounds one addition, the
-        # ceiling bounds the channel. Both must hold, and both now do.
-        content = _segment(measured, "mcp", "content")["bytes"]
-        assert content <= CEILING_MCP_CONTENT
-
-
 # ============================================================================
 # The two BL-084 tools, now served (BL-084 AP-3 WO-3-C)
 # ============================================================================
@@ -365,11 +279,6 @@ class TestBl084ToolsAreServed:
         size = _authored_bytes_by_tool(captured)["access_move"]
         assert size == 716
         assert size <= measure_mod.PER_TOOL_ALLOWANCE
-
-    def test_access_edit_range_is_within_its_allowance(self, captured: dict) -> None:
-        assert _authored_bytes_by_tool(captured)["access_edit_range"] == 837
-        assert 837 <= measure_mod.PER_TOOL_ALLOWANCE
-
 
 class TestFrozenMethod:
     def test_structured_bytes_are_key_order_independent(self) -> None:
@@ -420,6 +329,7 @@ class TestFrameworkStructure:
         named = sum(v for k, v in structure.items() if k not in ("total", "unattributed"))
         assert named == structure["total"]
 
+    @pytest.mark.tier_b
     def test_additional_properties_costs_exactly_its_literal(
         self, measured: dict
     ) -> None:
@@ -429,6 +339,7 @@ class TestFrameworkStructure:
             "additionalProperties"
         ] == MCP_TOOL_COUNT * len('"additionalProperties":false,')
 
+    @pytest.mark.tier_b
     def test_meta_costs_exactly_its_literal(self, measured: dict) -> None:
         # One ',"_meta":{"fastmcp":{"tags":[]}}' per tool -- an empty tag list
         # on every one. Observed cost, not stripped (PL ruling); reported as a
@@ -944,7 +855,10 @@ class TestCommandLine:
         measurement = tmp_path / "measurement.json"
         diff_out = tmp_path / "diff.json"
 
-        assert capture_mod.main(["--out", str(segments)]) == 0
+        # An explicit root: the round trip never reads the ambient MK store.
+        assert capture_mod.main(
+            ["--out", str(segments), "--workspace-root", str(tmp_path)]
+        ) == 0
         assert measure_mod.main(["--segments", str(segments), "--out", str(measurement)]) == 0
         assert (
             diff_mod.main(

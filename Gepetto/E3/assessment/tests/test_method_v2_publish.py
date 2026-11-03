@@ -2,7 +2,7 @@
 
 Every scope here is real `run_method_v2` output produced with the fake engine
 of `test_method_v2_runner`, and every store is a `tmp_path` database.
-Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they run only at T3 or in a manual run.
 """
 import json
 import sqlite3
@@ -18,6 +18,10 @@ from Gepetto.E3.assessment.contracts import ContractError
 from Gepetto.E3.assessment.instruments.judge.identity import JudgeSubject
 from Gepetto.E3.assessment.instruments.judge.outcome import JudgeResponse
 from Gepetto.E3.assessment.instruments.judge.record import judge_json
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
+)
 from Gepetto.E3.assessment.tests.test_assessment_db import (
     canonical_store_untouched,  # noqa: F401
 )

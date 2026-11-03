@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.testing import (
     SlotActivation,
@@ -19,6 +21,7 @@ def _read_workspace_root(db_path: Path, slot: str) -> str | None:
     return client.workspace_root
 
 
+@pytest.mark.tier_b
 class TestDefaultWorkspaceRoot:
     """default_workspace_root resolution heuristic (beta)."""
 
@@ -121,6 +124,7 @@ class TestDefaultWorkspaceRoot:
         assert _read_workspace_root(db, "internal_0") == str(ws)
 
 
+@pytest.mark.tier_b
 class TestProvisionBootstrapOnly:
     """Shared helper: bootstrap-only base + create_client roster.
 

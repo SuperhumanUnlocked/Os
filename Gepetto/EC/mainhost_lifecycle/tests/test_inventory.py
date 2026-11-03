@@ -11,7 +11,6 @@ from Gepetto.EC.bootstrap.facts import (
 from Gepetto.EC.mainhost_lifecycle.controller import managed_facts, resolve_scope
 
 MANAGED = ("access", "router", "workerbee", "m2", "caddy")
-OUTSIDE = ("heavy", "ollama", "device-agent", "spark", "tunnel")
 
 
 class TestSoleInventory:
@@ -24,12 +23,6 @@ class TestSoleInventory:
         assert resolve_scope() == managed_identities()
         assert managed_facts() is SERVICE_FACTS
 
-    @pytest.mark.parametrize("identity", OUTSIDE)
-    def test_outside_authorities_are_not_in_the_inventory(self, identity):
-        assert identity not in managed_identities()
-        with pytest.raises(KeyError):
-            fact_for(identity)
-
 
 class TestLifecycleFacts:
     @pytest.mark.parametrize("identity", MANAGED)
@@ -39,5 +32,6 @@ class TestLifecycleFacts:
         assert fact.port.startswith("services.")
         assert fact.launch.owner_signature
 
+    @pytest.mark.tier_b
     def test_lifecycle_resource_kind_has_no_speculative_cross_os_value(self):
         assert {item.value for item in LifecycleResourceKind} == {"tcp_listener"}

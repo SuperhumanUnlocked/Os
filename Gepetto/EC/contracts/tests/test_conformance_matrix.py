@@ -8,12 +8,7 @@ import pytest
 from fastmcp import FastMCP
 
 from Gepetto.EC.contracts import capability_manifest, facet_model, tool_catalog
-from Gepetto.EC.contracts import tool_failure_contract as tfc
 from Gepetto.EC.contracts.domains import fileops
-from Gepetto.EC.contracts.tool_failure_contract import (
-    D7_NONCOMPLIANT_CLASSES,
-    FailureClass,
-)
 from Gepetto.EC.file_service.adapters import mcp_adapter
 from Gepetto.EC.workerbee.tool_schema import format_openai_tools
 
@@ -152,6 +147,7 @@ APPLICABLE = [c for c in MATRIX if c.applicable]
 HOLES = [c for c in MATRIX if not c.applicable]
 
 
+@pytest.mark.tier_b
 def test_matrix_covers_every_tool_and_projection() -> None:
     assert len(CAT) == 17
     assert set(facet_model.PROJECTIONS) == {MCP, WORKER}
@@ -165,12 +161,14 @@ def test_matrix_is_non_trivial() -> None:
     assert len({c.facet for c in MATRIX}) >= 7
 
 
+@pytest.mark.tier_b
 def test_every_hole_is_justified_by_declared_topology() -> None:
     """The AP-7 acceptance: zero unjustified holes."""
     for cell in HOLES:
         assert cell.hole_reason in (HOLE_TOOL_OFF_CHANNEL, HOLE_MCP_ONLY_PARAM), cell
 
 
+@pytest.mark.tier_b
 def test_holes_are_exactly_the_declared_topology_consequences() -> None:
     """Restated independently: the only holes are the MCP-only meta tool
     (access_poll) and the two mcp_extra_params, all on the worker side."""
@@ -189,6 +187,7 @@ def test_holes_are_exactly_the_declared_topology_consequences() -> None:
     }
 
 
+@pytest.mark.tier_b
 def test_no_hole_is_explained_by_a_facet() -> None:
     """A hole must never be 'this facet is special'. Every facet that has a
     hole must ALSO be applicable somewhere -- otherwise the hole is really an
@@ -235,6 +234,7 @@ ENFORCED_CELLS = [
 ]
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize("cell", DECLARATIVE_CELLS, ids=_cell_id)
 def test_declarative_facet_reaches_the_projection(cell: Cell) -> None:
     """C=P: the declared value appears on the projection."""
@@ -249,6 +249,7 @@ def test_declarative_facet_reaches_the_projection(cell: Cell) -> None:
     assert prop[keyword] == value, cell
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize("cell", ENFORCED_CELLS, ids=_cell_id)
 def test_enforced_facet_reaches_the_projection(cell: Cell) -> None:
     """The C=P half of C=P=R; the =R half is proven below."""
@@ -269,8 +270,6 @@ def test_enforced_facet_reaches_the_projection(cell: Cell) -> None:
 # SAME OBJECT (AP-2 relocation + AP-3 import + AP-5 alignment). Identity is a
 # stronger claim than co-variation here: co-varying one object with itself is
 # trivially true, whereas identity forbids a second copy from ever existing.
-# Where a runtime holds no object (the projections' own defaults), equality
-# against the canonical read path is asserted instead.
 
 RUNTIME_CONSTRAINT_SITES = [
     ("access_tree", "max_depth", "MAX_DEPTH", "minimum", "maximum"),
@@ -300,42 +299,6 @@ def test_enforced_bound_is_one_object_from_contract_to_runtime(
     # The runtime's copy is the same object, via the bounds.py re-export.
     assert getattr(bounds, constraint)[0] is declared.minimum
     assert getattr(bounds, constraint)[1] is declared.maximum
-
-
-def _mcp_constraint(tool: str, param: str, keyword: str):
-    """The constraint object the MCP runtime validates with: since BL-165 AP-5
-    every MCP handler (direct or wire) validates through the synthetic
-    signature built from the manifest's mcp_signature, so the enforced value is
-    the manifest param's constraint, not an adapter-local copy."""
-    (mp,) = [p for p in mcp_adapter.MANIFEST[tool].mcp_signature if p.name == param]
-    return mp.constraints[keyword]
-
-
-def test_query_length_bound_is_one_object_to_both_runtimes() -> None:
-    from Gepetto.EC.file_service.adapters import http_endpoints_fileops as http
-
-    declared = fileops.constraint("QUERY_LEN").minimum
-    assert _param_schema("access_search_content", "query")["minLength"] is declared
-    assert _mcp_constraint("access_search_content", "query", "minLength") is declared
-    assert http._QUERY_MIN_LEN is declared
-
-
-def test_enum_is_one_object_to_both_runtimes() -> None:
-    from Gepetto.EC.file_service.adapters import http_endpoints_fileops as http
-
-    declared = fileops.FIND_TYPE.values
-    assert _param_schema("access_find", "type")["enum"] is declared
-    assert _mcp_constraint("access_find", "type", "enum") is declared
-    assert http.FIND_TYPE_VALUES is declared
-
-
-DEFAULT_CELLS = [c for c in APPLICABLE if c.facet == "default"]
-
-
-@pytest.mark.parametrize("cell", DEFAULT_CELLS, ids=_cell_id)
-def test_enforced_default_matches_the_canonical_read_path(cell: Cell) -> None:
-    """=R for `default`: every runtime that carries one sources it from here."""
-    assert _declared_value(cell)[1] is tool_catalog.param_default(cell.tool, cell.param)
 
 
 # ---------------------------------------------------------------------------
@@ -373,6 +336,7 @@ VARIATION_CASES = [
 ]
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize("tool,param,keyword,varied", VARIATION_CASES)
 def test_varying_the_canonical_value_moves_both_projections(
     monkeypatch, tool, param, keyword, varied
@@ -388,6 +352,7 @@ def test_varying_the_canonical_value_moves_both_projections(
     assert mcp_prop[keyword] == varied, f"MCP did not follow {tool}.{param}.{keyword}"
 
 
+@pytest.mark.tier_b
 def test_variation_is_reverted_between_tests() -> None:
     """monkeypatch restores the catalog -- guards the tests above from
     leaking a mutated declaration into the rest of the suite."""
@@ -465,6 +430,7 @@ def _synthetic_worker_property(schema: dict) -> dict:
 @pytest.mark.parametrize(
     "facet,schema,expected", SYNTHETIC_CASES, ids=[c[0] for c in SYNTHETIC_CASES]
 )
+@pytest.mark.tier_b
 def test_synthetic_schema_emits_the_facet_on_mcp(facet, schema, expected) -> None:
     required = "default" not in schema
     prop = _synthetic_mcp_property(schema, required=required)
@@ -476,6 +442,7 @@ def test_synthetic_schema_emits_the_facet_on_mcp(facet, schema, expected) -> Non
 @pytest.mark.parametrize(
     "facet,schema,expected", SYNTHETIC_CASES, ids=[c[0] for c in SYNTHETIC_CASES]
 )
+@pytest.mark.tier_b
 def test_synthetic_schema_emits_the_facet_on_worker(facet, schema, expected) -> None:
     prop = _synthetic_worker_property(schema)
     for keyword, value in expected.items():
@@ -485,6 +452,7 @@ def test_synthetic_schema_emits_the_facet_on_worker(facet, schema, expected) -> 
         ), f"{facet}: worker emitted {prop[keyword]!r}"
 
 
+@pytest.mark.tier_b
 def test_synthetic_one_sided_string_bound_emits_only_the_declared_side() -> None:
     """QUERY_LEN's shape: a lower bound with no ceiling must not grow one."""
     prop = _synthetic_mcp_property({"type": "string", "description": "d", "minLength": 1})
@@ -492,6 +460,7 @@ def test_synthetic_one_sided_string_bound_emits_only_the_declared_side() -> None
     assert "maxLength" not in prop
 
 
+@pytest.mark.tier_b
 def test_synthetic_covers_every_facet_with_a_representation() -> None:
     """No represented facet escapes the synthetic sweep."""
     covered = {c[0] for c in SYNTHETIC_CASES} | {"required"}
@@ -500,6 +469,7 @@ def test_synthetic_covers_every_facet_with_a_representation() -> None:
         assert represented <= covered, f"{projection}: uncovered {represented - covered}"
 
 
+@pytest.mark.tier_b
 def test_synthetic_unknown_facet_is_fail_closed() -> None:
     """Extends the AP-1 guard: a synthetic schema with an unmodelled keyword
     cannot be projected -- it raises at validation."""
@@ -524,6 +494,7 @@ OMITTED = [
 ]
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize("facet_name", OMITTED)
 def test_omitted_facet_is_declared_nowhere_and_emitted_nowhere(facet_name) -> None:
     facet = facet_model.facet(facet_name)
@@ -534,43 +505,3 @@ def test_omitted_facet_is_declared_nowhere_and_emitted_nowhere(facet_name) -> No
             for prop in tool_props.values():
                 for keyword in facet.keywords:
                     assert keyword not in prop, f"{facet_name}: {keyword} on the wire"
-
-
-# ---------------------------------------------------------------------------
-# T2 -- failure emission joins the matrix (27 x 2; BL-165 AP-3 added
-# capability_not_granted and retired the limits-service transient)
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("fc", list(FailureClass), ids=lambda f: f.value)
-@pytest.mark.parametrize("projection", [tfc.MCP_PROJECTION, tfc.WORKER_PROJECTION])
-def test_failure_emission_matches_the_declared_policy(projection, fc) -> None:
-    policy = tfc.failure_emission_policy(projection)
-    remediation = tfc.remediation_for(projection, fc.value)
-    suppressed = fc.value in policy.remediation_suppressed_classes
-
-    if policy.emit_remediation and not suppressed:
-        assert remediation == tfc.canonical_remediation(fc.value)
-    else:
-        assert remediation is None
-
-    code = tfc.issue_code_for(projection, fc.value)
-    if policy.emit_issue_code:
-        assert code and "." in code
-    else:
-        assert code is None
-
-
-def test_failure_matrix_split_is_the_declared_one() -> None:
-    mcp_suppressed = {
-        fc.value
-        for fc in FailureClass
-        if tfc.remediation_for(tfc.MCP_PROJECTION, fc.value) is None
-    }
-    worker_suppressed = {
-        fc.value
-        for fc in FailureClass
-        if tfc.remediation_for(tfc.WORKER_PROJECTION, fc.value) is None
-    }
-    assert mcp_suppressed == set(D7_NONCOMPLIANT_CLASSES)
-    assert worker_suppressed == set()

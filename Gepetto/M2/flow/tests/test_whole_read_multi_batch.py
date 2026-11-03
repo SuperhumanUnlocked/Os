@@ -3,6 +3,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 from Gepetto.EC.file_service import bounds
 from Gepetto.EC.file_service.file_ops import ClientLimits
 from Gepetto.M2.flow.operation_router import OperationRouter
@@ -48,6 +50,7 @@ def _wire_stat(router, sizes):
 # OperationRouter.preflight_whole_read_multi
 
 
+@pytest.mark.tier_b
 def test_within_ceiling_fits_and_sums_sizes():
     router = _router(ClientLimits(max_lines=0, max_bytes=0))
     _wire_stat(router, {"a.txt": 100, "b.txt": 200})
@@ -79,6 +82,7 @@ def test_per_file_cap_bounds_the_count():
     assert pre["requested_bytes_total"] == 10
 
 
+@pytest.mark.tier_b
 def test_missing_file_counts_zero():
     router = _router(ClientLimits(max_lines=0, max_bytes=0))
     _wire_stat(router, {"gone.txt": None})
@@ -88,6 +92,7 @@ def test_missing_file_counts_zero():
     assert pre["requested_bytes_total"] == 0
 
 
+@pytest.mark.tier_b
 def test_identity_denial_sizes_against_the_default_cap():
     """An unknown/unoccupied client is not a batch rejection: the pre-flight
     sizes against the default per-file cap, the per-file reads deny."""
@@ -101,6 +106,7 @@ def test_identity_denial_sizes_against_the_default_cap():
     assert pre["files"][0]["counted_bytes"] == min(100, bounds.DEFAULT_BYTE_CEILING)
 
 
+@pytest.mark.tier_b
 def test_no_allow_full_file_gate():
     """Whole-read has no permission gate, only the byte ceiling; the verdict
     carries no 'allowed' key."""
@@ -124,6 +130,7 @@ def _verdict(fits=True):
     }
 
 
+@pytest.mark.tier_b
 def test_body_none_when_batch_proceeds():
     assert batch_preflight_body(_verdict(fits=True)) is None
 

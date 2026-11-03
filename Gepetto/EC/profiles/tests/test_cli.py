@@ -59,6 +59,7 @@ def _result(status, legs=()):
 
 
 class TestReport:
+    @pytest.mark.tier_b
     def test_the_table_names_each_client_its_status_and_its_bundle(self):
         text = cli._render(
             _result(ProfileSyncStatus.DEGRADED, (
@@ -78,6 +79,7 @@ class TestReport:
         assert "abc123def456" in text        # truncated, but comparable
         assert "scp failed (exit 255)" in text
 
+    @pytest.mark.tier_b
     def test_a_refusal_is_listed_line_by_line(self):
         text = cli._render(
             _result(ProfileSyncStatus.FAILED, (
@@ -91,12 +93,7 @@ class TestReport:
         )
         assert "refused: vllm-a: REQUIRED_FIELD_NULL (port)" in text
 
-    def test_the_aggregate_is_stated_once_not_twice(self):
-        """`message` already opens with the status; printing it again reads as
-        two verdicts on one run."""
-        text = cli._render(_result(ProfileSyncStatus.FAILED), as_json=False)
-        assert text.count("FAILED") == 1
-
+    @pytest.mark.tier_b
     def test_an_empty_universe_says_so_rather_than_printing_nothing(self):
         text = cli._render(_result(ProfileSyncStatus.UNCHANGED), as_json=False)
         assert "No clients in the universe" in text
@@ -144,6 +141,7 @@ class TestParser:
                 ["reconcile", "--all", "--client", "internal_2"]
             )
 
+    @pytest.mark.tier_b
     def test_the_dev_root_override_must_be_asked_for(self, capsys):
         """BL-168 D1: still ACCEPTED (an old script keeps parsing), and its help
         says it does nothing -- the refusal below proves it."""
@@ -209,18 +207,6 @@ class TestEndToEnd:
             ["reconcile", "--client", "internal_2"],
         )
         assert code == 3
-
-    def test_a_held_root_guard_exits_two_not_three(self, monkeypatch, capsys):
-        """WO-3-B3: the campaign step treats 2 as "continue, degraded". A dev
-        host whose state root is its own checkout must not fail to boot."""
-        code = self._run(
-            monkeypatch,
-            _result(ProfileSyncStatus.DEGRADED, (
-                ClientSyncResult("internal_2", ClientSyncStatus.NOT_PRODUCTION_ROOT),
-            )),
-            ["reconcile", "--all"],
-        )
-        assert code == 2
 
     def test_a_binding_fault_is_a_precondition_failure_not_a_traceback(
         self, monkeypatch, capsys

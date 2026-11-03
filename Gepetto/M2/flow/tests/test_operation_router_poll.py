@@ -13,6 +13,8 @@ import time
 from typing import Any
 from unittest.mock import MagicMock
 
+import pytest
+
 from Gepetto.M2.flow import operation_router as opr
 from Gepetto.M2.flow.operation_result import OperationResult
 from Gepetto.M2.policy.capability_gate import (
@@ -118,6 +120,7 @@ def _make_router(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.tier_b
 def test_route_poll_session_pending_returns_session_required() -> None:
     """Session anchor, store status=pending -> outcome=session_required.
 
@@ -142,6 +145,7 @@ def test_route_poll_session_pending_returns_session_required() -> None:
     session_requests.check_request_status.assert_called_once_with("c1")
 
 
+@pytest.mark.tier_b
 def test_route_poll_session_active_returns_approved_with_repeat_flag() -> None:
     """Session anchor, store status=approved -> outcome=approved,
     meta.repeat_original_call=True.
@@ -164,6 +168,7 @@ def test_route_poll_session_active_returns_approved_with_repeat_flag() -> None:
     assert result.meta["approved_at"] == "2026-05-26T12:05:00"
 
 
+@pytest.mark.tier_b
 def test_route_poll_session_denied_returns_denied() -> None:
     """Session anchor, store status=denied -> outcome=denied."""
     router, _, _ = _make_router(
@@ -175,6 +180,7 @@ def test_route_poll_session_denied_returns_denied() -> None:
     assert result.outcome == "denied"
 
 
+@pytest.mark.tier_b
 def test_route_poll_session_denied_carries_reason_and_failure_class() -> None:
     """A denied read-session poll is no longer groundless -- it carries a
     non-empty reason and the operator_rejected failure_class (the operator's
@@ -248,6 +254,7 @@ def test_route_poll_session_store_exception_returns_s1_unavailable() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.tier_b
 def test_route_poll_hub_pending_returns_pending_confirmation() -> None:
     """Hub anchor, OperationResult.current_status=pending ->
     outcome=pending_confirmation.
@@ -271,6 +278,7 @@ def test_route_poll_hub_pending_returns_pending_confirmation() -> None:
     assert result.data is None
 
 
+@pytest.mark.tier_b
 def test_route_poll_hub_executed_returns_success_with_data() -> None:
     """Hub anchor, current_status=executed -> outcome=success,
     data carries the terminal OperationResult as a plain dict.
@@ -296,6 +304,7 @@ def test_route_poll_hub_executed_returns_success_with_data() -> None:
     assert result.data["request_id"] == "req-exec"
 
 
+@pytest.mark.tier_b
 def test_route_poll_hub_mixed_newlines_stays_specific() -> None:
     """A failed hub row with domain + mixed_newlines polls as that token."""
     router, _, _ = _make_router(
@@ -318,6 +327,7 @@ def test_route_poll_hub_mixed_newlines_stays_specific() -> None:
     assert result.failure_class not in ("domain", "operation_failed")
 
 
+@pytest.mark.tier_b
 def test_route_poll_hub_domain_sentence_stays_domain() -> None:
     """A coarse domain failure whose reason is a sentence is not retokenized."""
     router, _, _ = _make_router(
@@ -339,6 +349,7 @@ def test_route_poll_hub_domain_sentence_stays_domain() -> None:
     assert result.reason == "disk full"
 
 
+@pytest.mark.tier_b
 def test_route_poll_hub_rejected_returns_rejected_with_reason() -> None:
     """Hub anchor, current_status=rejected -> outcome=rejected,
     reason propagated verbatim from the Hub.
@@ -360,6 +371,7 @@ def test_route_poll_hub_rejected_returns_rejected_with_reason() -> None:
     assert result.reason == "manually_rejected"
 
 
+@pytest.mark.tier_b
 def test_route_poll_hub_expired_returns_expired() -> None:
     """Hub anchor, current_status=expired -> outcome=expired.
 

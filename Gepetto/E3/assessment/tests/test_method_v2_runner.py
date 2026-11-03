@@ -1,6 +1,6 @@
 """Model-free bounded controller, persisted handoff and cancellation evidence.
 
-Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they run only at T3 or in a manual run.
 """
 import json
 import time
@@ -18,6 +18,10 @@ from Gepetto.E3.assessment.execution import (
     UnboundWorkerError,
 )
 from Gepetto.E3.assessment.method_v2_screen import SELECTIONS
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
+)
 from Gepetto.E3.assessment.tests.test_metrics import result as metrics_result, subject, task as metrics_task
 
 #: What the faked oracle probe reports: the configured default, at the world's Inspect.

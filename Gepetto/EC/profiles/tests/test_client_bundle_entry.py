@@ -204,6 +204,7 @@ class TestTheBindingFileIsATypedOutcome:
         assert port.calls == []
 
 
+@pytest.mark.tier_b
 class TestTheOutcomeShape:
 
     def test_exactly_one_of_sync_and_refusal(self):

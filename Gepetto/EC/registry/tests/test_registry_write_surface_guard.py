@@ -42,6 +42,7 @@ Method: static AST scan. No DB fixtures.
 from __future__ import annotations
 
 import ast
+import functools
 from pathlib import Path
 
 from Gepetto.EC.registry.store import RAW_WRITE_METHODS
@@ -101,6 +102,17 @@ _SEED_EXPORT_IMPORT_MARKERS = ("persistence.baseline", "export_baseline")
 
 
 # Helpers
+
+
+@functools.lru_cache(maxsize=None)
+def _parse_source(source: str, filename: str) -> ast.Module:
+    return ast.parse(source, filename=filename)
+
+
+def _parsed(py_file: Path) -> ast.Module:
+    """One parse per file for the whole module; keyed on the source, so a
+    rewritten file is parsed again. Callers only walk the tree, never edit it."""
+    return _parse_source(py_file.read_text(encoding="utf-8"), str(py_file))
 
 
 def _is_test_file(p: Path) -> bool:
@@ -226,7 +238,7 @@ def _classify_write_calls(py_file: Path) -> tuple[list[tuple[str, int]], list[st
     assumed benign. A guard that silently ignored what it could not classify
     would weaken every time the code got harder to read.
     """
-    tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+    tree = _parsed(py_file)
     names, attrs = _store_bindings(tree)
     facades = _facade_bindings(tree)
 
@@ -302,7 +314,7 @@ def _facade_bindings(tree: ast.AST) -> set[str]:
 
 def _imported_modules(py_file: Path) -> set[str]:
     """Return imported module / symbol paths (dotted) for py_file."""
-    tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+    tree = _parsed(py_file)
     mods: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -500,7 +512,7 @@ _SANCTIONED_FACADE_CALLERS: dict[str, set[Path]] = {
 
 def _facade_calls(py_file: Path, names: set[str]) -> list[tuple[str, int]]:
     """Return (method, lineno) for each ``<expr>.<name>(...)`` call."""
-    tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+    tree = _parsed(py_file)
     return [
         (node.func.attr, node.lineno)
         for node in ast.walk(tree)

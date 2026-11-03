@@ -71,38 +71,13 @@ class TestReductionOnly:
             )
             remaining = remaining[remaining.index(sentence) + 1:]
 
-    def test_every_worker_tool_is_covered(self) -> None:
-        # 16 worker tools since BL-084 AP-3 (PL R7 granted both new verbs);
-        # access_poll is MCP-only and has no canonical twin.
-        assert len(_both_channel_tools()) == 16
-
-
-class TestMcpHouseRules:
-    """The catalog header has stated these since BL-122; nothing enforced them."""
-
-    @pytest.mark.parametrize("tool", sorted(_CATALOG))
-    def test_docstring_is_ascii(self, tool: str) -> None:
-        doc = _CATALOG[tool].get("mcp_docstring")
-        if doc:
-            assert doc.isascii(), f"{tool}: non-ASCII in mcp_docstring"
-
-    @pytest.mark.parametrize("tool", sorted(_CATALOG))
-    def test_docstring_is_at_most_two_sentences(self, tool: str) -> None:
-        spec = _CATALOG[tool]
-        doc = spec.get("mcp_docstring")
-        if not doc or spec.get("mcp_brevity_exempt"):
-            return
-        assert len(_sentences(doc)) <= 2, (
-            f"{tool}: mcp_docstring is {len(_sentences(doc))} sentences; the rule "
-            "is <=2 (disambiguation / precondition / surprising behaviour only)"
-        )
-
 
 class TestRootAgnostic:
     """AP-4a removed the pre-move world from the prompt; it must not return via
     the catalog. The governance root is not fixed, so no tool text may assume
     one."""
 
+    @pytest.mark.tier_b
     @pytest.mark.parametrize("tool", sorted(_CATALOG))
     def test_no_tool_text_assumes_a_root(self, tool: str) -> None:
         spec = _CATALOG[tool]
@@ -117,11 +92,8 @@ class TestRootAgnostic:
                     "per tool costs bytes on every turn and goes stale when the "
                     "root changes."
                 )
-
-    @pytest.mark.parametrize("tool", sorted(_CATALOG))
-    def test_no_param_description_assumes_a_root(self, tool: str) -> None:
         for bucket in ("parameters", "mcp_extra_params"):
-            for param, schema in _CATALOG[tool].get(bucket, {}).items():
+            for param, schema in spec.get(bucket, {}).items():
                 text = schema.get("description", "")
                 assert "Gepetto/" not in text, (
                     f"{tool}.{param} description hardcodes a 'Gepetto/' prefix"

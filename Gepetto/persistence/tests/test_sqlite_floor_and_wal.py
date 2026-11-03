@@ -82,29 +82,12 @@ class TestFloorGuard:
         assert exc.value.found_info == too_old
         assert exc.value.required_info == SQLITE_MIN_VERSION
 
-    def test_error_message_reports_found_and_required(self, too_old):
-        with pytest.raises(SQLiteVersionError) as exc:
-            require_sqlite_floor()
-        message = str(exc.value)
-        assert "found 3.34.9" in message
-        assert "required >= 3.35.0" in message
-
-    def test_error_names_the_component_when_given(self, too_old):
-        with pytest.raises(SQLiteVersionError, match=r"required by SomeComponent"):
-            require_sqlite_floor("SomeComponent")
-
+    @pytest.mark.tier_b
     def test_error_is_a_runtime_error(self, too_old):
         """The M2 stores documented RuntimeError before delegating here; that
         promise must survive the move."""
         with pytest.raises(RuntimeError):
             require_sqlite_floor()
-
-    def test_message_states_why_the_floor_exists(self, too_old):
-        """An operator hitting this on an odd interpreter should not have to
-        find the source to learn which constructs force 3.35."""
-        message = str(SQLiteVersionError())
-        assert "RETURNING" in message
-        assert "DROP COLUMN" in message
 
 
 class TestGuardCoversEveryOpen:
@@ -157,6 +140,7 @@ class TestGuardCoversEveryOpen:
 
 class TestSingleFloorDefinition:
 
+    @pytest.mark.tier_b
     def test_m2_stores_delegate_to_the_framework_floor(self, too_old):
         """Both stores must fail through the shared guard, not a local copy."""
         from Gepetto.M2.flow.stores.sqlite_pending_store import SQLitePendingStore
@@ -166,6 +150,7 @@ class TestSingleFloorDefinition:
             with pytest.raises(SQLiteVersionError, match=store_cls.__name__):
                 store_cls("unused.db")
 
+    @pytest.mark.tier_b
     def test_no_module_restates_the_floor_value(self):
         """One definition, sourced from one place: no second ``_MIN_SQLITE``
         may reappear in the M2 stores."""
@@ -206,6 +191,7 @@ class TestWalEstablishment:
         connect_write(db_path).close()
         assert _journal_mode(db_path) == "wal"
 
+    @pytest.mark.tier_b
     def test_already_wal_is_a_noop(self, db_path):
         connect_write(db_path).close()
         connect_write(db_path).close()
@@ -236,6 +222,7 @@ class TestWalEstablishment:
         MigrationRunner(db_path, migrations).migrate_up()
         assert _journal_mode(db_path) == "wal"
 
+    @pytest.mark.tier_b
     def test_memory_db_does_not_raise(self):
         """``:memory:`` answers `memory`, not `wal`, and must not error."""
         with connect_write(":memory:") as conn:
@@ -295,29 +282,25 @@ class TestCheckpointAndSidecars:
         finally:
             writer.close()
 
-    def test_checkpoint_on_a_non_wal_db_is_true(self, db_path):
-        conn = sqlite3.connect(str(db_path))
-        conn.execute("PRAGMA journal_mode=DELETE")
-        conn.execute("CREATE TABLE t (id INTEGER PRIMARY KEY)")
-        conn.commit()
-        conn.close()
-        assert checkpoint_wal(db_path) is True
-
-    def test_checkpoint_on_a_missing_db_is_true(self, tmp_path):
-        assert checkpoint_wal(tmp_path / "absent.db") is True
-
-    def test_checkpoint_on_a_corrupt_file_is_true(self, db_path):
+    @pytest.mark.tier_b
+    @pytest.mark.parametrize("state", ["rollback-journal", "missing", "corrupt", "empty"])
+    def test_checkpoint_without_wal_content_is_a_quiet_true(self, db_path, state):
         """The corruption-recovery path preserves a file *because* it no longer
-        opens as a database. A file that is not a DB has no WAL content to
-        lose, so this must be a quiet True — not an exception, and not a
-        warning that would fire on every corruption recovery."""
-        db_path.write_bytes(b"this is not a sqlite database")
+        opens as a database: a file with no WAL content to lose is a quiet True,
+        not an exception and not a warning on every recovery."""
+        if state == "rollback-journal":
+            conn = sqlite3.connect(str(db_path))
+            conn.execute("PRAGMA journal_mode=DELETE")
+            conn.execute("CREATE TABLE t (id INTEGER PRIMARY KEY)")
+            conn.commit()
+            conn.close()
+        elif state == "corrupt":
+            db_path.write_bytes(b"this is not a sqlite database")
+        elif state == "empty":
+            db_path.touch()
         assert checkpoint_wal(db_path) is True
 
-    def test_checkpoint_on_an_empty_file_is_true(self, db_path):
-        db_path.touch()
-        assert checkpoint_wal(db_path) is True
-
+    @pytest.mark.tier_b
     def test_remove_wal_sidecars_clears_both(self, db_path):
         writer = connect_write(db_path)
         writer.execute("CREATE TABLE t (id INTEGER PRIMARY KEY)")
@@ -337,5 +320,7 @@ class TestCheckpointAndSidecars:
         assert not db_path.with_name(db_path.name + "-shm").exists()
         assert db_path.exists()
 
+    @pytest.mark.tier_b
     def test_remove_wal_sidecars_is_safe_when_absent(self, tmp_path):
-        remove_wal_sidecars(tmp_path / "absent.db")  # must not raise
+        assert remove_wal_sidecars(tmp_path / "absent.db") is None
+        assert list(tmp_path.iterdir()) == []

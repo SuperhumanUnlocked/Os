@@ -384,6 +384,7 @@ class TestInternalFailureBoundary:
         assert "Traceback (most recent call last)" not in text
         assert "File \"" not in text
 
+    @pytest.mark.tier_b
     def test_the_full_traceback_goes_to_the_log(self, tmp_path):
         def explode():
             raise RuntimeError("boom")
@@ -395,6 +396,7 @@ class TestInternalFailureBoundary:
         log = (tmp_path / "bootstrap" / "campaign.log").read_text()
         assert "Traceback (most recent call last)" in log
 
+    @pytest.mark.tier_b
     def test_internal_failure_survives_a_runtime_it_cannot_use(self):
         """The reduced form, for a failure that happened before a runtime existed."""
         report = internal_failure(ValueError("no config"), stage="start")
@@ -403,6 +405,7 @@ class TestInternalFailureBoundary:
         assert "ValueError: no config" in report.detail
 
 
+@pytest.mark.tier_b
 class TestOperatorEntryNeverShowsATraceback:
     def test_a_failing_campaign_prints_a_report_and_exits_one(self):
         import io

@@ -107,6 +107,7 @@ class TestFileLoad:
 
 
 class TestBootTriState:
+    @pytest.mark.tier_b
     def test_boot_values(self):
         policy = parse_policy(_valid_raw())
         g = policy.severity_gradient
@@ -114,6 +115,7 @@ class TestBootTriState:
         assert g["file_header_corruption"].boot is BootDecision.NO
         assert g["schema_drift"].boot is BootDecision.CONDITIONAL
 
+    @pytest.mark.tier_b
     def test_invalid_boot_rejected(self):
         raw = _valid_raw()
         raw["severity_gradient"]["ok"]["boot"] = "maybe"
@@ -124,40 +126,47 @@ class TestBootTriState:
 # Fallback: each fault path + shared validation
 
 
+def _missing_file(tmp_path):
+    return tmp_path / "nope.yaml"
+
+
+def _unreadable(tmp_path):
+    return tmp_path  # a directory: exists, cannot be read as text
+
+
+def _invalid_yaml(tmp_path):
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("resilience_policy: : ::\n  - [", encoding="utf-8")
+    return bad
+
+
+def _no_top_level_key(tmp_path):
+    p = tmp_path / "p.yaml"
+    p.write_text(yaml.safe_dump({"something_else": {}}), encoding="utf-8")
+    return p
+
+
+def _missing_required_class(tmp_path):
+    raw = _valid_raw()
+    del raw["severity_gradient"]["data_drift"]
+    return _write_policy(tmp_path / "p.yaml", raw)
+
+
 class TestFallback:
-    def test_missing_file(self, tmp_path):
-        result = load_resilience_policy(tmp_path / "nope.yaml")
+    """Any load fault engages the fail-closed fallback, never a raise."""
+
+    @pytest.mark.parametrize(("source", "fault"), [
+        pytest.param(_missing_file, PolicyLoadFault.MISSING_FILE, id="missing-file"),
+        pytest.param(_unreadable, PolicyLoadFault.UNREADABLE, id="unreadable-path"),
+        pytest.param(_invalid_yaml, PolicyLoadFault.INVALID_YAML, id="invalid-yaml"),
+        pytest.param(_no_top_level_key, PolicyLoadFault.VALIDATION_ERROR, id="missing-top-level-key"),
+        pytest.param(_missing_required_class, PolicyLoadFault.VALIDATION_ERROR, id="missing-required-class"),
+    ])
+    def test_a_load_fault_engages_the_fail_closed_fallback(self, tmp_path, source, fault):
+        result = load_resilience_policy(source(tmp_path))
         assert result.source == "fallback"
-        assert result.faults == (PolicyLoadFault.MISSING_FILE,)
+        assert result.faults == (fault,)
         assert result.policy is DEFAULT_FAIL_CLOSED_POLICY
-
-    def test_unreadable_path(self, tmp_path):
-        # A directory exists but cannot be read as text -> UNREADABLE.
-        result = load_resilience_policy(tmp_path)
-        assert result.source == "fallback"
-        assert result.faults == (PolicyLoadFault.UNREADABLE,)
-
-    def test_invalid_yaml(self, tmp_path):
-        bad = tmp_path / "bad.yaml"
-        bad.write_text("resilience_policy: : ::\n  - [", encoding="utf-8")
-        result = load_resilience_policy(bad)
-        assert result.source == "fallback"
-        assert result.faults == (PolicyLoadFault.INVALID_YAML,)
-
-    def test_missing_top_level_key(self, tmp_path):
-        p = tmp_path / "p.yaml"
-        p.write_text(yaml.safe_dump({"something_else": {}}), encoding="utf-8")
-        result = load_resilience_policy(p)
-        assert result.source == "fallback"
-        assert result.faults == (PolicyLoadFault.VALIDATION_ERROR,)
-
-    def test_missing_required_class(self, tmp_path):
-        raw = _valid_raw()
-        del raw["severity_gradient"]["data_drift"]
-        p = _write_policy(tmp_path / "p.yaml", raw)
-        result = load_resilience_policy(p)
-        assert result.source == "fallback"
-        assert result.faults == (PolicyLoadFault.VALIDATION_ERROR,)
 
 
 class TestFallbackPolicyShape:
@@ -185,22 +194,28 @@ class TestFallbackPolicyShape:
 # Validation rejects malformed circuit breaker / vocabulary
 
 
+def _bool_as_int(raw):
+    raw["circuit_breaker"]["max_attempts"] = True
+
+
+def _no_circuit_breaker(raw):
+    del raw["circuit_breaker"]
+
+
+def _numeric_vocabulary(raw):
+    raw["classification_vocabulary"]["table_classes"] = [1, 2]
+
+
 class TestValidation:
-    def test_bool_rejected_as_int(self):
+    @pytest.mark.tier_b
+    @pytest.mark.parametrize("damage", [
+        pytest.param(_bool_as_int, id="bool-as-int"),
+        pytest.param(_no_circuit_breaker, id="missing-circuit-breaker"),
+        pytest.param(_numeric_vocabulary, id="vocabulary-not-strings"),
+    ])
+    def test_a_malformed_policy_is_rejected(self, damage):
         raw = _valid_raw()
-        raw["circuit_breaker"]["max_attempts"] = True
-        with pytest.raises(PolicyValidationError):
-            parse_policy(raw)
-
-    def test_missing_circuit_breaker(self):
-        raw = _valid_raw()
-        del raw["circuit_breaker"]
-        with pytest.raises(PolicyValidationError):
-            parse_policy(raw)
-
-    def test_vocabulary_must_be_strings(self):
-        raw = _valid_raw()
-        raw["classification_vocabulary"]["table_classes"] = [1, 2]
+        damage(raw)
         with pytest.raises(PolicyValidationError):
             parse_policy(raw)
 
@@ -209,6 +224,7 @@ class TestValidation:
 
 
 class TestCli:
+    @pytest.mark.tier_b
     def test_clean_file_exits_zero(self, capsys):
         rc = main(["resilience-policy-check"])
         out, _ = capsys.readouterr()

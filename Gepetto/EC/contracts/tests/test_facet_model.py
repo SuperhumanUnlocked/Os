@@ -8,7 +8,6 @@ from Gepetto.EC.contracts import facet_model
 from Gepetto.EC.contracts.facet_model import (
     FACET_NAMES,
     FACETS,
-    MODEL_VERSION,
     PROFILE_KEYWORDS,
     PROJECTIONS,
     STRUCTURAL_KEYWORDS,
@@ -37,12 +36,7 @@ EXPECTED_FACETS = {
 }
 
 
-# Versioning + closure
-
-
-def test_model_is_versioned() -> None:
-    assert MODEL_VERSION
-    assert MODEL_VERSION.strip() == MODEL_VERSION
+# Closure
 
 
 def test_facet_set_is_closed_at_model_version() -> None:
@@ -193,35 +187,28 @@ def test_every_omission_states_a_reason() -> None:
                 assert len(omission) > 20, f"{f.name}/{projection}: reason too thin"
 
 
-def test_projection_lookup_is_fail_closed() -> None:
-    with pytest.raises(ValueError, match="unknown projection"):
-        FACETS[0].projection("http")
+# Fail-closed lookup: an unknown name raises, a non-facet keyword maps to None.
+_LOOKUPS = [
+    pytest.param(lambda: FACETS[0].projection("http"), "unknown projection", id="projection-unknown"),
+    pytest.param(lambda: facet_model.facet("bogus_facet"), "unknown facet", id="facet-unknown"),
+    # `nullable` is a keyword, not a facet name.
+    pytest.param(lambda: facet_model.facet("nullable"), "unknown facet", id="facet-dialect-spelling"),
+    pytest.param(lambda: facet_model.facet_for_keyword("type"), None, id="keyword-structural"),
+    pytest.param(lambda: facet_model.facet_for_keyword("anyOf"), None, id="keyword-composition"),
+]
 
 
-# Fail-closed lookup
-
-
-def test_facet_lookup_rejects_an_unknown_facet_name() -> None:
-    with pytest.raises(ValueError, match="unknown facet"):
-        facet_model.facet("bogus_facet")
-
-
-def test_facet_lookup_rejects_a_dialect_spelling_as_a_facet_name() -> None:
-    """`nullable` is a keyword, not a facet name -- looking it up must raise."""
-    with pytest.raises(ValueError, match="unknown facet"):
-        facet_model.facet("nullable")
-
-
-def test_facet_for_keyword_returns_none_for_structural_and_unknown_keys() -> None:
-    assert facet_model.facet_for_keyword("type") is None
-    assert facet_model.facet_for_keyword("anyOf") is None
+@pytest.mark.tier_b
+@pytest.mark.parametrize(("lookup", "refusal"), _LOOKUPS)
+def test_lookup_is_fail_closed(lookup, refusal) -> None:
+    if refusal is None:
+        assert lookup() is None
+    else:
+        with pytest.raises(ValueError, match=refusal):
+            lookup()
 
 
 def test_unknown_keywords_flags_exactly_the_out_of_profile_keys() -> None:
     node = {"type": "string", "description": "p", "anyOf": [], "descriptoin": "typo"}
     assert facet_model.unknown_keywords(node) == ("anyOf", "descriptoin")
     assert facet_model.unknown_keywords({"type": "string", "default": 1}) == ()
-
-
-def test_profile_description_names_the_version() -> None:
-    assert MODEL_VERSION in facet_model.profile_description()

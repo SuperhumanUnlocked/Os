@@ -4,16 +4,15 @@ Unit tests for ``Gepetto.persistence.bootstrap``.
 Test classes map onto the 6-state classification plus
 the invariants added during the review round:
 
-  TestDBMissing          : state 1 (missing file, read-only guarantee)
-  TestDBEmpty            : state 2 (empty DB, incl. Patch A: sqlite_% filter)
-  TestNeedsAdoption      : state 3 (tables but no _schema_version)
-  TestVersionComparison  : states 4/5/6 + empty-_schema_version edge case
-                            (Patch B: NEEDS_MIGRATION, not NEEDS_ADOPTION)
+  test_check_classifies_the_db_state : every state, `ok`, versions and
+                            recovery tell (Patch B: empty _schema_version with
+                            expected > 0 is NEEDS_MIGRATION)
+  TestDBEmpty            : Patch A, sqlite_% tables filtered
   TestRecoveryCommand    : recovery_command uses db_name, not db_path
   TestReadOnlyGuarantee  : no filesystem creation, no schema mutation
   TestCorruptDB          : sqlite3.DatabaseError propagates (not swallowed)
-  TestResultContract     : BootstrapResult frozen + ok field consistency
-  TestStateEnum          : StrEnum semantics
+  TestResultContract     : BootstrapResult frozen
+  TestStateEnum          : the closed state set
 """
 from __future__ import annotations
 
@@ -87,36 +86,50 @@ def _table_names(db_path: Path) -> set[str]:
 # State 1 — DB file missing
 # ==========================================================================
 
-class TestDBMissing:
-    def test_missing_db_returns_db_missing_state(self, tmp_path):
-        db_path = tmp_path / "does_not_exist.db"
-        assert not db_path.exists()
+_SETUPS = {
+    "missing": lambda db: None,
+    "empty": _make_empty_db,
+    "tables_no_ver": _make_db_with_tables,
+    "empty_schema_version": lambda db: _make_db_with_tables(db, with_schema_version=True),
+    "at_v1": lambda db: _make_db_at_version(db, [1]),
+    "at_v2": lambda db: _make_db_at_version(db, [1, 2]),
+    "at_v5": lambda db: _make_db_at_version(db, [1, 2, 3, 4, 5]),
+}
 
-        result = check(db_path, expected_version=1, db_name="registry")
+# One row per state: the DB as built, the expected version, the state, `ok`
+# (True iff OK), the current version, and the recovery command's tell (None =
+# no mechanical recovery). Patch B: an empty `_schema_version` with expected > 0
+# is NEEDS_MIGRATION, not NEEDS_ADOPTION.
+_STATES = [
+    ("missing", 1, BootstrapState.DB_MISSING, False, None, "migrate up --db registry"),
+    ("empty", 1, BootstrapState.DB_EMPTY, False, None, "migrate up --db registry"),
+    ("tables_no_ver", 3, BootstrapState.NEEDS_ADOPTION, False, None, "adopt --db registry --as-version 3"),
+    ("at_v2", 2, BootstrapState.OK, True, 2, None),
+    ("at_v1", 3, BootstrapState.NEEDS_MIGRATION, False, 1, "migrate up --db registry"),
+    ("at_v5", 3, BootstrapState.CODE_TOO_OLD, False, 5, None),
+    ("empty_schema_version", 0, BootstrapState.OK, True, 0, None),
+    ("empty_schema_version", 1, BootstrapState.NEEDS_MIGRATION, False, 0, "migrate up --db registry"),
+]
 
-        assert result.state is BootstrapState.DB_MISSING
-        assert result.ok is False
-        assert result.current_version is None
-        assert result.expected_version == 1
-        # Read-only filesystem guarantee
-        assert not db_path.exists(), "check() must not create the DB file"
 
+@pytest.mark.parametrize(("setup", "expected_version", "state", "ok", "current", "recovery"), _STATES)
+def test_check_classifies_the_db_state(tmp_path, setup, expected_version, state, ok, current, recovery):
+    db_path = tmp_path / f"{setup}.db"
+    _SETUPS[setup](db_path)
 
-# ==========================================================================
-# State 2 — DB empty (incl. Patch A: sqlite_ internal tables filtered)
-# ==========================================================================
+    result = check(db_path, expected_version=expected_version, db_name="registry")
+
+    assert result.state is state
+    assert result.ok is ok
+    assert result.current_version == current
+    assert result.expected_version == expected_version
+    if recovery is None:
+        assert result.recovery_command is None
+    else:
+        assert recovery in result.recovery_command
+
 
 class TestDBEmpty:
-    def test_empty_db_returns_db_empty(self, tmp_path):
-        db_path = tmp_path / "empty.db"
-        _make_empty_db(db_path)
-
-        result = check(db_path, expected_version=1, db_name="registry")
-
-        assert result.state is BootstrapState.DB_EMPTY
-        assert result.ok is False
-        assert result.current_version is None
-
     def test_db_with_only_sqlite_sequence_returns_db_empty(self, tmp_path):
         """Patch A: sqlite_sequence (AUTOINCREMENT artifact) must not count
         as a user table."""
@@ -149,101 +162,11 @@ class TestDBEmpty:
 
 
 # ==========================================================================
-# State 3 — Tables exist but _schema_version missing
-# ==========================================================================
-
-class TestNeedsAdoption:
-    def test_tables_without_schema_version_returns_needs_adoption(self, tmp_path):
-        db_path = tmp_path / "legacy.db"
-        _make_db_with_tables(db_path)
-
-        result = check(db_path, expected_version=1, db_name="registry")
-
-        assert result.state is BootstrapState.NEEDS_ADOPTION
-        assert result.ok is False
-        assert result.current_version is None
-
-    def test_needs_adoption_recovery_includes_as_version(self, tmp_path):
-        db_path = tmp_path / "legacy.db"
-        _make_db_with_tables(db_path)
-
-        result = check(db_path, expected_version=3, db_name="registry")
-
-        assert "adopt --db registry" in result.recovery_command
-        assert "--as-version 3" in result.recovery_command
-
-
-# ==========================================================================
-# States 4-6 — Version comparison + Patch B (empty _schema_version edge)
-# ==========================================================================
-
-class TestVersionComparison:
-    def test_version_equal_expected_returns_ok(self, tmp_path):
-        db_path = tmp_path / "at_v2.db"
-        _make_db_at_version(db_path, [1, 2])
-
-        result = check(db_path, expected_version=2, db_name="registry")
-
-        assert result.state is BootstrapState.OK
-        assert result.ok is True
-        assert result.current_version == 2
-        assert result.recovery_command is None
-
-    def test_version_below_expected_returns_needs_migration(self, tmp_path):
-        db_path = tmp_path / "at_v1.db"
-        _make_db_at_version(db_path, [1])
-
-        result = check(db_path, expected_version=3, db_name="registry")
-
-        assert result.state is BootstrapState.NEEDS_MIGRATION
-        assert result.ok is False
-        assert result.current_version == 1
-        assert result.expected_version == 3
-        assert "migrate up --db registry" in result.recovery_command
-
-    def test_version_above_expected_returns_code_too_old(self, tmp_path):
-        db_path = tmp_path / "at_v5.db"
-        _make_db_at_version(db_path, [1, 2, 3, 4, 5])
-
-        result = check(db_path, expected_version=3, db_name="registry")
-
-        assert result.state is BootstrapState.CODE_TOO_OLD
-        assert result.ok is False
-        assert result.current_version == 5
-        assert result.recovery_command is None, (
-            "CODE_TOO_OLD has no mechanical recovery — must be None"
-        )
-
-    def test_empty_schema_version_with_expected_zero_returns_ok(self, tmp_path):
-        """Edge: MAX(version) on empty table is NULL -> 0. expected=0 -> OK."""
-        db_path = tmp_path / "fresh.db"
-        _make_db_with_tables(db_path, with_schema_version=True)
-
-        result = check(db_path, expected_version=0, db_name="registry")
-
-        assert result.state is BootstrapState.OK
-        assert result.current_version == 0
-
-    def test_empty_schema_version_with_expected_positive_returns_needs_migration(
-        self, tmp_path
-    ):
-        """Patch B: empty _schema_version + expected>0 -> NEEDS_MIGRATION
-        (not NEEDS_ADOPTION — the table exists, just has no rows)."""
-        db_path = tmp_path / "fresh_but_empty.db"
-        _make_db_with_tables(db_path, with_schema_version=True)
-
-        result = check(db_path, expected_version=1, db_name="registry")
-
-        assert result.state is BootstrapState.NEEDS_MIGRATION
-        assert result.current_version == 0
-        assert result.expected_version == 1
-
-
-# ==========================================================================
 # Recovery command formatting
 # ==========================================================================
 
 class TestRecoveryCommand:
+    @pytest.mark.tier_b
     def test_db_missing_recovery_has_exact_form(self, tmp_path):
         db_path = tmp_path / "missing.db"
         result = check(db_path, expected_version=1, db_name="governance")
@@ -252,6 +175,7 @@ class TestRecoveryCommand:
             "python -m Gepetto.persistence migrate up --db governance"
         )
 
+    @pytest.mark.tier_b
     def test_recovery_uses_db_name_not_db_path(self, tmp_path):
         """Recovery command must reference the symbolic db_name only."""
         db_path = tmp_path / "some" / "nested" / "specific_path.db"
@@ -320,6 +244,7 @@ class TestCorruptDB:
 # ==========================================================================
 
 class TestResultContract:
+    @pytest.mark.tier_b
     def test_result_is_frozen(self, tmp_path):
         db_path = tmp_path / "missing.db"
         result = check(db_path, expected_version=1, db_name="registry")
@@ -327,65 +252,12 @@ class TestResultContract:
         with pytest.raises((FrozenInstanceError, AttributeError)):
             result.ok = True  # type: ignore[misc]
 
-    @pytest.mark.parametrize("setup,expected_state,expected_ok", [
-        ("missing",          BootstrapState.DB_MISSING,     False),
-        ("empty",            BootstrapState.DB_EMPTY,       False),
-        ("tables_no_ver",    BootstrapState.NEEDS_ADOPTION, False),
-        ("at_v1",            BootstrapState.NEEDS_MIGRATION, False),
-        ("at_v3",            BootstrapState.OK,             True),
-        ("at_v5",            BootstrapState.CODE_TOO_OLD,   False),
-    ])
-    def test_ok_field_matches_state_across_all_outcomes(
-        self, tmp_path, setup, expected_state, expected_ok
-    ):
-        db_path = tmp_path / f"{setup}.db"
-        if setup == "missing":
-            pass  # leave file missing
-        elif setup == "empty":
-            _make_empty_db(db_path)
-        elif setup == "tables_no_ver":
-            _make_db_with_tables(db_path)
-        elif setup == "at_v1":
-            _make_db_at_version(db_path, [1])
-        elif setup == "at_v3":
-            _make_db_at_version(db_path, [1, 2, 3])
-        elif setup == "at_v5":
-            _make_db_at_version(db_path, [1, 2, 3, 4, 5])
-
-        result = check(db_path, expected_version=3, db_name="registry")
-
-        assert result.state is expected_state
-        assert result.ok is expected_ok
-        # Consistency invariant: ok is True iff state == OK.
-        assert result.ok == (result.state is BootstrapState.OK)
-
-    def test_expected_version_is_preserved(self, tmp_path):
-        db_path = tmp_path / "missing.db"
-        result = check(db_path, expected_version=42, db_name="registry")
-        assert result.expected_version == 42
-
-    def test_db_name_is_preserved(self, tmp_path):
-        db_path = tmp_path / "missing.db"
-        result = check(db_path, expected_version=1, db_name="custom_name")
-        assert result.db_name == "custom_name"
-
-
 # ==========================================================================
 # BootstrapState enum semantics
 # ==========================================================================
 
 class TestStateEnum:
-    def test_state_is_str_enum(self):
-        """StrEnum members are simultaneously enum values and strings."""
-        assert BootstrapState.OK == "ok"
-        assert isinstance(BootstrapState.DB_MISSING, str)
-        # Identity via `is` must still work for enum members.
-        assert BootstrapState.OK is BootstrapState.OK
-
-    def test_state_values_unique(self):
-        values = [s.value for s in BootstrapState]
-        assert len(values) == len(set(values))
-
+    @pytest.mark.tier_b
     def test_state_completeness(self):
         """All 6 states plus OK are present."""
         expected = {

@@ -25,7 +25,6 @@ from unittest.mock import Mock
 import pytest
 
 from Gepetto.EC.file_service.file_ops import FileOperations
-from Gepetto.EC.file_service.test_support import apply_access_migrations
 from Gepetto.EC.file_service.write_executor import (
     TARGET_GONE_REASON_PREFIX,
     WriteExecutor,
@@ -83,7 +82,7 @@ def _bind(hub, root=CLIENT_ROOT, denial=None):
 
 
 @pytest.fixture
-def temp_dir(tmp_path):
+def temp_dir(tmp_path, access_db_template):
     data_dir = tmp_path / "data"
     payload_dir = data_dir / "pending_payloads"
     workspace_root = tmp_path / "workspace"
@@ -97,7 +96,7 @@ def temp_dir(tmp_path):
     # Apply the access.db migrations (001_initial + 002_pending_writes +
     # 003_pending_client_root) so the pending_writes table — including the
     # client_root_at_request column — exists before any store call.
-    apply_access_migrations(db_file)
+    access_db_template(db_file)
 
     return {
         "db_file": db_file,
@@ -126,6 +125,7 @@ def confirmation_hub(temp_dir, mock_write_executor):
 
 # Test 1: create_request → store row + payload file created
 
+@pytest.mark.tier_b
 def test_create_request_creates_row_and_payload(confirmation_hub, temp_dir):
     """create_request inserts a pending row and writes the payload file."""
 
@@ -136,9 +136,9 @@ def test_create_request_creates_row_and_payload(confirmation_hub, temp_dir):
         content="Hello World",
         target_pre_hash=None,
         # Supplied, not derived: since BL-084 AP-2 the Hub stores the preview
-        # the Router projected and computes none of its own, so a test that
-        # wants one on the record has to pass one -- exactly as the Router does.
-        preview="Hello World",
+        # the Router projected and computes none of its own -- it must not
+        # re-slice, re-cap or otherwise improve on what it is handed.
+        preview="--- a/test.txt\n+++ b/test.txt\n-old\n+new\n",
         client_root_at_request=CLIENT_ROOT,
     )
 
@@ -153,7 +153,7 @@ def test_create_request_creates_row_and_payload(confirmation_hub, temp_dir):
     assert record.action == "write"
     assert record.path == "test.txt"
     assert record.payload_bytes == len("Hello World".encode('utf-8'))
-    assert record.preview == "Hello World"
+    assert record.preview == "--- a/test.txt\n+++ b/test.txt\n-old\n+new\n"
     assert record.payload_hash is not None
     assert record.payload_hash.startswith("sha256:")
 
@@ -199,6 +199,7 @@ def test_approve_request_success_executes_and_cleans(confirmation_hub, temp_dir,
     assert not payload_file.exists()
 
 
+@pytest.mark.tier_b
 def test_approve_request_propagates_approved_by_to_result(
     confirmation_hub, temp_dir, mock_write_executor
 ):
@@ -311,6 +312,7 @@ def test_approve_request_target_hash_mismatch_rejects_and_cleans(
     assert not payload_file.exists()
 
 
+@pytest.mark.tier_b
 def test_approve_mixed_newlines_stores_domain_and_token(
     confirmation_hub, temp_dir, mock_write_executor
 ):
@@ -380,6 +382,7 @@ def test_reject_request_updates_state_and_cleans(confirmation_hub, temp_dir):
     assert not payload_file.exists()
 
 
+@pytest.mark.tier_b
 def test_reject_request_defaults_reason_when_omitted(confirmation_hub):
     """A reject with no supplied reason falls back to OPERATOR_REJECT_REASON.
 
@@ -405,6 +408,7 @@ def test_reject_request_defaults_reason_when_omitted(confirmation_hub):
     assert rj["reason"] == OPERATOR_REJECT_REASON
 
 
+@pytest.mark.tier_b
 def test_reject_request_propagates_rejected_by(
     confirmation_hub, temp_dir
 ):
@@ -476,7 +480,10 @@ def test_cleanup_expired_marks_and_cleans(confirmation_hub, temp_dir):
 
 # content=None (delete) infrastructure
 
-def test_create_request_content_none_no_payload_file(confirmation_hub, temp_dir):
+@pytest.mark.tier_b
+def test_create_request_without_content_or_preview_stores_none(confirmation_hub, temp_dir):
+    """No content (delete) writes no payload file; no preview supplied stores
+    none -- no silent fallback to slicing content."""
     request_id = confirmation_hub.create_request(
         client_id="test_client",
         action="delete",
@@ -497,50 +504,6 @@ def test_create_request_content_none_no_payload_file(confirmation_hub, temp_dir)
     assert record.action == "delete"
     assert record.target_pre_hash == "sha256:abc123"
 
-
-def test_create_request_with_content_still_works(confirmation_hub, temp_dir):
-    """create_request with content still creates a payload file (regression guard)."""
-    request_id = confirmation_hub.create_request(
-        client_id="test_client",
-        action="write",
-        path="test.txt",
-        content="Hello World",
-        preview="Hello World",
-        client_root_at_request=CLIENT_ROOT,
-    )
-
-    payload_files = list(temp_dir["payload_dir"].iterdir())
-    assert len(payload_files) == 1
-
-    record = confirmation_hub.store.get(request_id)
-    assert record.payload_hash is not None
-    assert record.preview == "Hello World"
-    assert record.payload_bytes == len("Hello World".encode('utf-8'))
-
-
-def test_create_request_stores_the_supplied_preview_verbatim(confirmation_hub):
-    """The Hub is storage, not text policy (BL-084 AP-2).
-
-    It must not re-slice, re-cap or otherwise improve on what it is handed:
-    the projection already happened once, at the Router, against the client's
-    byte budget. A Hub that adjusted it would be the second cut this AP exists
-    to remove.
-    """
-    request_id = confirmation_hub.create_request(
-        client_id="test_client",
-        action="edit",
-        path="test.txt",
-        content="the whole post-edit file, which is NOT the preview",
-        preview="--- a/test.txt\n+++ b/test.txt\n-old\n+new\n",
-        client_root_at_request=CLIENT_ROOT,
-    )
-    record = confirmation_hub.store.get(request_id)
-    assert record.preview == "--- a/test.txt\n+++ b/test.txt\n-old\n+new\n"
-
-
-def test_create_request_without_a_preview_stores_none(confirmation_hub):
-    """No silent fallback to slicing content: a caller that supplies no
-    preview gets none, rather than a second rule quietly filling it in."""
     request_id = confirmation_hub.create_request(
         client_id="test_client",
         action="write",
@@ -579,6 +542,7 @@ def test_approve_request_content_none_skips_payload_hash(confirmation_hub, temp_
 
 # get_pending_requests() — shape, pending filter, client_id filter
 
+@pytest.mark.tier_b
 def test_get_pending_requests_shape_and_pending_filter(confirmation_hub):
     confirmation_hub.create_request(
         client_id="claude_desktop",
@@ -616,6 +580,7 @@ def test_get_pending_requests_shape_and_pending_filter(confirmation_hub):
     assert pending_after[0]["request_id"] != request_id
 
 
+@pytest.mark.tier_b
 def test_get_pending_requests_client_id_filter(confirmation_hub):
     confirmation_hub.create_request(
         client_id="claude_desktop",
@@ -649,8 +614,11 @@ def test_get_pending_requests_client_id_filter(confirmation_hub):
 # Verifies that terminal records reconstruct reason + failure_class from
 # result_json into the returned OperationResult.
 
-def test_get_request_rejected_reconstructs_reason(confirmation_hub):
-    request_id = confirmation_hub.create_request(
+@pytest.mark.tier_b
+def test_get_request_reconstructs_the_record(confirmation_hub, temp_dir):
+    """get_request rebuilds outcome, reason, failure_class and resolver from the
+    stored record: rejected and failed are terminal, pending has no outcome."""
+    rejected_id = confirmation_hub.create_request(
         client_id="external_1",
         action="write",
         path="reject_test.txt",
@@ -658,11 +626,9 @@ def test_get_request_rejected_reconstructs_reason(confirmation_hub):
         client_root_at_request=CLIENT_ROOT,
     )
     confirmation_hub.reject_request(
-        request_id, reason="operator declined", rejected_by="admin"
+        rejected_id, reason="operator declined", rejected_by="admin"
     )
-
-    result = confirmation_hub.get_request(request_id)
-
+    result = confirmation_hub.get_request(rejected_id)
     assert result.outcome == "rejected"
     assert result.current_status == "rejected"
     assert result.reason == "operator declined"
@@ -671,10 +637,7 @@ def test_get_request_rejected_reconstructs_reason(confirmation_hub):
     # failure_class stays None for rejected; it only applies to failed.
     assert result.failure_class is None
 
-
-def test_get_request_failed_reconstructs_failure_class(confirmation_hub, temp_dir):
-    """get_request on a failed record surfaces failure_class + reason from result_json."""
-    request_id = confirmation_hub.create_request(
+    failed_id = confirmation_hub.create_request(
         client_id="external_1",
         action="write",
         path="fail_test.txt",
@@ -682,40 +645,26 @@ def test_get_request_failed_reconstructs_failure_class(confirmation_hub, temp_di
         client_root_at_request=CLIENT_ROOT,
     )
     # Force a failed terminal state via payload tampering.
-    payload_file = temp_dir["payload_dir"] / f"{request_id}.txt"
+    payload_file = temp_dir["payload_dir"] / f"{failed_id}.txt"
     payload_file.write_text("Tampered Content", encoding='utf-8')
-    approve_result = confirmation_hub.approve_request(request_id)
+    approve_result = confirmation_hub.approve_request(failed_id)
     assert approve_result.outcome == "failed"
     assert approve_result.failure_class == "integrity"
-
-    # Now read it back via get_request — the Read-Path must reconstruct
-    # both failure_class and reason from result_json.
-    result = confirmation_hub.get_request(request_id)
-
+    result = confirmation_hub.get_request(failed_id)
     assert result.outcome == "failed"
     assert result.current_status == "failed"
     assert result.failure_class == "integrity"
     assert result.reason is not None
     assert "hash mismatch" in result.reason.lower()
 
-
-def test_get_request_pending_has_no_outcome(confirmation_hub):
-    """get_request on a pending record returns outcome=None (terminal-only on Read-Path).
-
-    Outcome is set only for terminal records.
-    Pending and approved records leave outcome=None because the operation
-    has not yet produced an outcome.
-    """
-    request_id = confirmation_hub.create_request(
+    pending_id = confirmation_hub.create_request(
         client_id="external_1",
         action="write",
         path="pending_test.txt",
         content="Some content",
         client_root_at_request=CLIENT_ROOT,
     )
-
-    result = confirmation_hub.get_request(request_id)
-
+    result = confirmation_hub.get_request(pending_id)
     assert result.outcome is None
     assert result.current_status == "pending"
     assert result.reason is None
@@ -724,6 +673,7 @@ def test_get_request_pending_has_no_outcome(confirmation_hub):
     assert result.resolved_at is None
 
 
+@pytest.mark.tier_b
 def test_get_request_tolerates_malformed_result_json(confirmation_hub, monkeypatch):
     """Read-Path helper returns (None, None) on malformed result_json instead of raising.
 
@@ -1251,36 +1201,28 @@ def test_get_request_projects_stale_approved_without_writing(temp_dir):
     assert hub.store.get(request_id).status == "approved"
 
 
-def test_get_request_fresh_approved_not_projected(temp_dir):
-    """An 'approved' row within grace keeps outcome=None (not projected)."""
+@pytest.mark.tier_b
+def test_get_request_does_not_project_a_fresh_or_ungraced_approved_row(
+    temp_dir, confirmation_hub
+):
+    """An 'approved' row within grace, or on a Hub without an injected grace
+    (the Hub carries no default of its own), keeps outcome=None."""
     hub = _hub_with_grace(temp_dir, grace_seconds=300)
     request_id = hub.create_request(
         client_id="external_1", action="write", path="fresh.txt",
         content="content", client_root_at_request=CLIENT_ROOT,
     )
     _strand_approved(hub, request_id, seconds_ago=10)  # within the 300 s grace
-
     result = hub.get_request(request_id)
     assert result.outcome is None
     assert result.current_status == "approved"
 
-
-def test_get_request_projection_disabled_without_injected_grace(
-    confirmation_hub, mock_write_executor
-):
-    """No grace injected (default fixture) => stale 'approved' is NOT projected.
-
-    The Hub carries no stale-approved default of its own; without an injected
-    grace the read path keeps its plain outcome=None behavior for 'approved'.
-    """
-    # confirmation_hub fixture builds without a grace value -> None.
     assert confirmation_hub._stale_approved_grace_seconds is None
     request_id = confirmation_hub.create_request(
         client_id="external_1", action="write", path="nograce.txt",
         content="content", client_root_at_request=CLIENT_ROOT,
     )
     _strand_approved(confirmation_hub, request_id, seconds_ago=100000)
-
     result = confirmation_hub.get_request(request_id)
     assert result.outcome is None
     assert result.current_status == "approved"

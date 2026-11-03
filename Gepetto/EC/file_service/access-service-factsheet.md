@@ -68,7 +68,7 @@
 
 **Error status (`http_common.refusal_http_status`, one table `REFUSAL_HTTP_STATUS` for file and generic capability routes):** `stale_base` / `mixed_newlines` 409, `invalid_range` / `edit_invalid` / `edit_validation_failed` 422, `s1_unavailable` / `hub_unavailable` / `hash_unavailable` 503, `unsupported_action` 400, anything else 500 (an unmapped failure is internal, never a silent 200). A request-model violation (e.g. `access_edit` with an empty `edits` list) is FastAPI 422 `{detail}`.
 
-**Channel differences** are declared, row by row, in `Gepetto/EC/contracts/transport_register.py` (R1–R34, each `CLOSED` / `INHERENT` / `DEBT` with its pinning test).
+**Channel differences** (HTTP vs MCP vs Worker, rows R1–R34) are pinned as today's behaviour by `Gepetto/EC/contracts/tests/test_transport_pins.py` against the real adapters, one test per row.
 
 **Header:** `X-Access-Client-Id: <client_id>` OR `X-Client-Id: <client_id>` (fallback)
 
@@ -165,10 +165,11 @@ Events are listed in the order the cuts occurred. The wire carries facts only �
 - The walk is level order: every entry at one depth is recorded before any deeper one; entries within a directory are alphabetical. `entry_count` counts every recorded node, nested ones included.
 - Root entries are depth 0. A directory at depth `max_depth` is not opened (no `children` key). Depth probe: one non-recursive listing of such a boundary directory, stopping at the first eligible child (a file or a non-excluded directory). An eligible child → one `depth_limit` event for the result; an empty, excluded-only or unreadable boundary → no event. The walk stops at the entry cap, so boundaries it never reaches are not probed.
 - Default exclusions: `DEFAULT_EXCLUDED_DIRS` = `__pycache__`, `.git`, `node_modules`, `venv`, `.venv` (exact names, not patterns). An excluded directory is neither listed, counted, nor evidence of a cut. An explicit `exclude_patterns` replaces the default entirely (`[]` = exclude nothing).
+- A symlinked or junction directory is listed but never opened (no `children` key): its target may lie outside the client root.
 
 ### Search
 
-- Directories in `DEFAULT_EXCLUDED_DIRS` are not walked.
+- Directories in `DEFAULT_EXCLUDED_DIRS` are not walked, nor are symlinked or junction directories.
 - `files_skipped` counts files the search could not cover: larger than 1 MiB, unstat-able, binary (NUL byte in the first 1024 bytes), or unreadable at open. It is coverage information, not a cut, and records no event: `files_skipped > 0` means coverage of those files is unknown, never that the result is complete for them. `files_searched` counts only files whose content was actually scanned, so `files_searched + files_skipped` = the files considered after `file_pattern` and exclusion filtering (up to the point a cut stopped the walk).
 - `total_matches` is the exact total only when the search finished within `max_results` (`total_matches_known: true`); on a cut it is `null` with `total_matches_known: false` — the service never walks past the cap to count.
 
@@ -176,7 +177,7 @@ Events are listed in the order the cuts occurred. The wire carries facts only �
 
 - `result_limit` needs an N+1 match: the walk continues past N until it finds one more match, which is not returned. `scanned_entries` counts the entries actually scanned, the proof entry included, so it can exceed what the returned matches alone would need.
 - The depth limit is fixed (`bounds.MAX_DEPTH[1]` = 10), not a parameter. The scan ceiling is `MAX_SCANNED_ENTRIES` (1000, env `GEPETTO_FIND_MAX_SCANNED_ENTRIES`).
-- Symlinked directories are never followed. Directories in `DEFAULT_EXCLUDED_DIRS` are neither matched nor traversed.
+- Symlinks and junctions are never followed. Directories in `DEFAULT_EXCLUDED_DIRS` are neither matched nor traversed.
 
 ### Read range past EOF
 
@@ -361,7 +362,7 @@ curl.exe -s http://127.0.0.1:8100/health | python -m json.tool
 curl.exe -s -H "X-Access-Client-Id: internal_0" http://127.0.0.1:8100/ops/clients | python -m json.tool
 curl.exe -s -X POST -H "Content-Type: application/json" -H "X-Access-Client-Id: internal_0" -d '{"path": "Gepetto"}' http://127.0.0.1:8100/access_list | python -m json.tool
 ```
-Plan-bound gates and basetemp authority: master.md §6.
+Plan-bound gates and basetemp authority: master.md §6. Tests marked `tier_b` (shape or format only, no consequential fault) run only in the T3 full run; T1/T2 plans deselect them. A manual run like the one above includes them.
 
 ---
 

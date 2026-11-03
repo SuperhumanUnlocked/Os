@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 from Gepetto.EC.contracts.tool_catalog import (
     is_mcp_brevity_exempt,
     mcp_docstring,
@@ -50,6 +52,7 @@ class TestWorkerProjection:
             assert defn["governance_fields"] == ["client_id"], name
 
 
+@pytest.mark.tier_b
 class TestMcpText:
     def test_every_mcp_tool_has_ascii_docstring(self):
         for name in mcp_tool_names():

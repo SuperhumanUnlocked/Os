@@ -3,6 +3,8 @@ from __future__ import annotations
 import inspect
 from pathlib import Path
 
+import pytest
+
 from Gepetto.EC.bootstrap.capture import TransitionRecord
 from Gepetto.EC.bootstrap.facts import SERVICE_FACTS, fact_for, managed_identities
 from Gepetto.EC.bootstrap.observations import CampaignObservations
@@ -164,6 +166,7 @@ class TestOneOperationApi:
         assert start.calls == []
         assert stop.calls == []
 
+    @pytest.mark.tier_b
     def test_default_start_seam_is_bootstrap_run_campaign(self):
         assert "run_campaign" in inspect.getsource(_default_start_campaign)
 
@@ -223,13 +226,6 @@ class TestStatusReadonly:
         assert result.services[0].state is LifecycleState.BLOCKED
         assert result.exit_class is ExitClass.DEGRADED
         assert result.exit_code == 3
-
-    def test_status_does_not_call_start_preflight_surfaces(self):
-        source = Path(operations_mod.__file__).read_text(encoding="utf-8")
-        assert "run_preflight" not in source
-        assert "collect_persistence" not in source
-        assert "observe_environment" not in source
-        assert "export_env" not in source
 
 
 class TestStop:
@@ -471,14 +467,19 @@ class TestStartReusesCampaign:
         assert result.exit_class is ExitClass.FAILED
         assert result.cause == "CONFLICT"
 
+    @pytest.mark.tier_b
     def test_operations_do_not_fork_the_start_pipeline(self):
+        # Neither STATUS nor any verb reaches the START preflight surfaces.
         source = Path(operations_mod.__file__).read_text(encoding="utf-8")
         assert "WindowsTerminalSpawner" not in source
         assert "export_env" not in source
         assert "run_preflight" not in source
         assert "default_persistence" not in source
+        assert "collect_persistence" not in source
+        assert "observe_environment" not in source
 
 
+@pytest.mark.tier_b
 class TestHeavyUnchanged:
     def test_operations_do_not_import_or_stop_heavy(self):
         source = Path(operations_mod.__file__).read_text(encoding="utf-8")
@@ -493,6 +494,7 @@ class TestHeavyUnchanged:
         assert HEAVY_UNCHANGED in result.warnings
 
 
+@pytest.mark.tier_b
 class TestOperationReport:
     def test_render_includes_verb_state_evidence_and_heavy_statement(self, tmp_path):
         from Gepetto.EC.mainhost_lifecycle.models import PresenceState

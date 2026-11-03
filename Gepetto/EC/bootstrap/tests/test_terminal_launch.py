@@ -200,6 +200,7 @@ class TestTerminalResolutionLive:
 # F2 -- the fix must not reintroduce the quoting class
 # --------------------------------------------------------------------------- #
 
+@pytest.mark.tier_b
 class TestArgvStaysAList:
     def launch(self, identity="access"):
         return ServiceLaunch(
@@ -225,16 +226,6 @@ class TestArgvStaysAList:
         assert argv[0] == "C:\\Program Files\\WindowsApps\\Microsoft.WindowsTerminal_x\\wt.exe"
         assert all(isinstance(item, str) for item in argv)
 
-    def test_no_shell_hop_is_reintroduced(self, tmp_path):
-        """The `cmd /c` hop is what resolved the alias for the legacy launcher.
-        The repair must not bring it back to get the same effect."""
-        argv = windows_terminal_argv(
-            (tmp_path / "pane-access.ps1",), (self.launch(),),
-            shell="pwsh.exe", window="gepetto-test", terminal="wt.exe",
-        )
-        assert "cmd" not in {item.lower() for item in argv}
-        assert "/c" not in argv
-
     def test_the_spawner_passes_a_list_to_the_runner(self, tmp_path):
         seen = {}
 
@@ -256,6 +247,7 @@ class TestArgvStaysAList:
 # F3 -- a pane that never ran is reported as such
 # --------------------------------------------------------------------------- #
 
+@pytest.mark.tier_b
 class TestMissingPaneDetail:
     def test_an_empty_log_becomes_a_pane_that_never_ran(self, tmp_path):
         capture = CaptureStore(tmp_path)

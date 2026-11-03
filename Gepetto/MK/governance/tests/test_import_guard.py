@@ -178,6 +178,7 @@ class TestRouterDoesNotImportGovernanceTooling:
         )
 
 
+@pytest.mark.tier_b
 class TestGuardSelfCheck:
     """Verify the AST scanner correctly identifies forbidden patterns.
 
@@ -187,92 +188,28 @@ class TestGuardSelfCheck:
     temp files and confirm each is caught.
     """
 
-    def test_detects_from_import_attribute(self, tmp_path):
-        """``from <module> import GovernanceTooling`` is caught."""
+    @pytest.mark.parametrize("source,expected", [
+        # each violation is reported individually, not coalesced
+        ("from Gepetto.MK.governance.tooling import GovernanceTooling\n"
+         "from Gepetto.MK.governance.tooling import _AUTHZ_FLAGS\n", 2),
+        # the module object exposes the same surface as the class
+        ("import Gepetto.MK.governance.tooling\n"
+         "from Gepetto.MK.governance import tooling\n", 2),
+        # read-only MKStore / models and unrelated imports are permitted
+        ("import os\n"
+         "from pathlib import Path\n"
+         "from Gepetto.persistence._db import connect_read\n"
+         "from Gepetto.MK.governance.store import MKStore\n"
+         "from Gepetto.MK.governance.models import Client\n"
+         "x = 1\n", 0),
+        # a syntax error is surfaced, not silently treated as clean
+        ("def oops(\n", SyntaxError),
+    ], ids=["from-import", "module-import", "allowed", "syntax-error"])
+    def test_scanner_finds_each_forbidden_shape(self, tmp_path, source, expected):
         f = tmp_path / "victim.py"
-        f.write_text(
-            "from Gepetto.MK.governance.tooling import GovernanceTooling\n",
-            encoding="utf-8",
-        )
-        offenders = _find_forbidden_imports(f)
-        assert len(offenders) == 1
-        assert "GovernanceTooling" in offenders[0]
-
-    def test_detects_bare_module_import(self, tmp_path):
-        """``import Gepetto.MK.governance.tooling`` is caught."""
-        f = tmp_path / "victim.py"
-        f.write_text(
-            "import Gepetto.MK.governance.tooling\n", encoding="utf-8"
-        )
-        offenders = _find_forbidden_imports(f)
-        assert len(offenders) == 1
-        assert "tooling" in offenders[0]
-
-    def test_detects_submodule_via_parent_package(self, tmp_path):
-        """``from Gepetto.MK.governance import tooling`` is caught.
-
-        This shape exposes the same forbidden surface — the imported
-        ``tooling`` name is a module object, from which
-        ``GovernanceTooling`` is reachable.
-        """
-        f = tmp_path / "victim.py"
-        f.write_text(
-            "from Gepetto.MK.governance import tooling\n",
-            encoding="utf-8",
-        )
-        offenders = _find_forbidden_imports(f)
-        assert len(offenders) == 1
-        assert "tooling" in offenders[0]
-
-    def test_allows_mkstore_import(self, tmp_path):
-        """Read-only access via MKStore is permitted everywhere."""
-        f = tmp_path / "ok.py"
-        f.write_text(
-            "from Gepetto.MK.governance.store import MKStore\n",
-            encoding="utf-8",
-        )
-        assert _find_forbidden_imports(f) == []
-
-    def test_allows_models_import(self, tmp_path):
-        """``Client`` dataclass is read-only data, freely importable."""
-        f = tmp_path / "ok.py"
-        f.write_text(
-            "from Gepetto.MK.governance.models import Client\n",
-            encoding="utf-8",
-        )
-        assert _find_forbidden_imports(f) == []
-
-    def test_allows_unrelated_imports(self, tmp_path):
-        """Stdlib and unrelated project imports are unaffected."""
-        f = tmp_path / "ok.py"
-        f.write_text(
-            "import os\n"
-            "from pathlib import Path\n"
-            "from Gepetto.persistence._db import connect_read\n",
-            encoding="utf-8",
-        )
-        assert _find_forbidden_imports(f) == []
-
-    def test_detects_multiple_offenders_in_one_file(self, tmp_path):
-        """Each violation is reported individually, not coalesced."""
-        f = tmp_path / "victim.py"
-        f.write_text(
-            "from Gepetto.MK.governance.tooling import GovernanceTooling\n"
-            "from Gepetto.MK.governance.tooling import _AUTHZ_FLAGS\n",
-            encoding="utf-8",
-        )
-        offenders = _find_forbidden_imports(f)
-        assert len(offenders) == 2
-
-    def test_clean_file_returns_empty_list(self, tmp_path):
-        """A file with no forbidden imports returns an empty list."""
-        f = tmp_path / "clean.py"
-        f.write_text("x = 1\n", encoding="utf-8")
-        assert _find_forbidden_imports(f) == []
-
-    def test_syntax_error_re_raises(self, tmp_path):
-        """Syntax errors are surfaced, not silently treated as clean."""
-        f = tmp_path / "broken.py"
-        f.write_text("def oops(\n", encoding="utf-8")  # incomplete
-        with pytest.raises(SyntaxError, match="Cannot parse"):
-            _find_forbidden_imports(f)
+        f.write_text(source, encoding="utf-8")
+        if expected is SyntaxError:
+            with pytest.raises(SyntaxError, match="Cannot parse"):
+                _find_forbidden_imports(f)
+        else:
+            assert len(_find_forbidden_imports(f)) == expected

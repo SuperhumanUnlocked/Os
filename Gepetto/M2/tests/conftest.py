@@ -14,13 +14,6 @@ def pytest_configure(config):
         "real_worker_projection: resolve the Worker's tools from MK grants "
         "(the test supplies the governance store)",
     )
-    # Inert until the gate machinery declares it: today no lifecycle deselects
-    # `tier_b`, so these tests still run at every level.
-    config.addinivalue_line(
-        "markers",
-        "tier_b: shape/format-only evidence (no consequential fault); meant for "
-        "integration (T3) only",
-    )
 
 
 @pytest.fixture(autouse=True)

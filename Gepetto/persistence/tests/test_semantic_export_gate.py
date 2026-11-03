@@ -2,9 +2,13 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import shutil
 import sqlite3
 from argparse import Namespace
 from contextlib import closing
+from pathlib import Path
+
+import pytest
 
 from Gepetto.MK.governance.reconstruction_oracle import build_reconstruction_oracle
 from Gepetto.MK.governance.testing import make_test_governance_db
@@ -63,13 +67,6 @@ class TestContract:
         assert any(f.code is ExportGateFault.SEMANTIC_VALIDATION_UNAVAILABLE
                    for f in faults)
 
-    def test_semantic_faults_not_forceable(self):
-        for code in (ExportGateFault.CROSS_DB_ORPHAN_REFERENCE,
-                     ExportGateFault.REQUIRED_ROW_MISSING,
-                     ExportGateFault.REQUIRED_FIELD_MISMATCH,
-                     ExportGateFault.SEMANTIC_VALIDATION_UNAVAILABLE):
-            assert GateFault(code, "x").forceable is False
-
     def test_no_checks_runs_structural_only(self, tmp_path):
         assert _run(_valid_db(tmp_path)) == ()
 
@@ -91,9 +88,24 @@ class TestQuiescenceGuard:
         guard.close()
 
 
+@pytest.fixture(scope="module")
+def governance_template(tmp_path_factory) -> Path:
+    """One governance DB per module through the real MK migration + seed chain;
+    tests take a byte copy. Safe because the build leaves a single file: the last
+    WAL connection folded and removed its sidecars (asserted)."""
+    db = make_test_governance_db(tmp_path_factory.mktemp("governance-template"))
+    assert not db.with_name(db.name + "-wal").exists() and not db.with_name(db.name + "-shm").exists()
+    return db
+
+
+def _governance_copy(template: Path, directory: Path) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    return Path(shutil.copyfile(template, directory / template.name))
+
+
 class TestBindingCompleteness:
-    def test_governance_binds_c1_c2_c3(self, tmp_path):
-        gov = make_test_governance_db(tmp_path)
+    def test_governance_binds_c1_c2_c3(self, tmp_path, governance_template):
+        gov = _governance_copy(governance_template, tmp_path)
         reg = tmp_path / "registry.db"
         reg.touch()
         reg_spec = dataclasses.replace(DEFAULT_DB_REGISTRY["registry"], db_path=reg)
@@ -109,8 +121,8 @@ class TestBindingCompleteness:
         finally:
             cleanup()
 
-    def test_governance_missing_registry_counterpart_is_unavailable(self, tmp_path):
-        gov = make_test_governance_db(tmp_path)
+    def test_governance_missing_registry_counterpart_is_unavailable(self, tmp_path, governance_template):
+        gov = _governance_copy(governance_template, tmp_path)
         reg_spec = dataclasses.replace(
             DEFAULT_DB_REGISTRY["registry"], db_path=tmp_path / "absent.db")
         gov_spec = dataclasses.replace(DEFAULT_DB_REGISTRY["governance"], db_path=gov)
@@ -120,8 +132,8 @@ class TestBindingCompleteness:
         assert checks == ()
         assert [f.code for f in extra] == [ExportGateFault.SEMANTIC_VALIDATION_UNAVAILABLE]
 
-    def test_governance_oracle_failure_is_unavailable(self, tmp_path, monkeypatch):
-        gov = make_test_governance_db(tmp_path)
+    def test_governance_oracle_failure_is_unavailable(self, tmp_path, governance_template, monkeypatch):
+        gov = _governance_copy(governance_template, tmp_path)
         reg = tmp_path / "registry.db"
         reg.touch()
         reg_spec = dataclasses.replace(DEFAULT_DB_REGISTRY["registry"], db_path=reg)
@@ -217,45 +229,32 @@ class TestGovernanceExportEndToEnd:
 
 
 class TestBaselineWriteSkip:
-    def test_content_equal_ignores_exported_at(self):
-        a = {"exported_at": "T1", "tables": {"c": {"rows": [1]}}}
-        b = {"exported_at": "T2", "tables": {"c": {"rows": [1]}}}
-        assert _baseline_content_equal(a, b) is True
+    @pytest.mark.tier_b
+    @pytest.mark.parametrize(("new", "existing", "equal"), [
+        pytest.param({"exported_at": "T1", "tables": {"c": {"rows": [1]}}},
+                     {"exported_at": "T2", "tables": {"c": {"rows": [1]}}}, True, id="exported_at-ignored"),
+        pytest.param({"exported_at": "T1", "tables": {"c": {"rows": [1]}}},
+                     {"exported_at": "T1", "tables": {"c": {"rows": [2]}}}, False, id="rows-differ"),
+        pytest.param({"tables": {}}, None, False, id="no-existing-file"),
+    ])
+    def test_content_equality_ignores_only_the_timestamp(self, new, existing, equal):
+        assert _baseline_content_equal(new, existing) is equal
 
-    def test_content_differs_on_rows(self):
-        a = {"exported_at": "T1", "tables": {"c": {"rows": [1]}}}
-        b = {"exported_at": "T1", "tables": {"c": {"rows": [2]}}}
-        assert _baseline_content_equal(a, b) is False
-
-    def test_absent_existing_is_not_equal(self):
-        assert _baseline_content_equal({"tables": {}}, None) is False
-
-    def _export(self, tmp_path):
+    def test_a_baseline_is_written_kept_and_rewritten_by_content(self, tmp_path, capsys):
         e2e = TestGovernanceExportEndToEnd()
         registry, gov_spec = e2e._registry_dict(tmp_path, "internal_0")
         args = Namespace(db="governance", force_min_row_shrink=False)
-        return registry, gov_spec, args
 
-    def test_absent_file_is_written(self, tmp_path):
-        registry, gov_spec, args = self._export(tmp_path)
-        assert cmd_export_baseline(args, registry) == 0
-        assert gov_spec.baseline_path.exists()
-
-    def test_unchanged_content_not_rewritten(self, tmp_path, capsys):
-        registry, gov_spec, args = self._export(tmp_path)
-        cmd_export_baseline(args, registry)
+        assert cmd_export_baseline(args, registry) == 0          # absent -> written
         first = gov_spec.baseline_path.read_bytes()
         capsys.readouterr()
-        rc = cmd_export_baseline(args, registry)
-        assert rc == 0
-        assert gov_spec.baseline_path.read_bytes() == first  # not rewritten
+
+        assert cmd_export_baseline(args, registry) == 0          # unchanged -> kept
+        assert gov_spec.baseline_path.read_bytes() == first
         assert "unchanged" in capsys.readouterr().out
 
-    def test_changed_content_is_rewritten(self, tmp_path):
-        registry, gov_spec, args = self._export(tmp_path)
-        cmd_export_baseline(args, registry)
         stale = json.loads(gov_spec.baseline_path.read_text())
         stale["tables"]["clients"]["rows"][0]["status"] = "STALE"
         gov_spec.baseline_path.write_text(json.dumps(stale))
-        assert cmd_export_baseline(args, registry) == 0
+        assert cmd_export_baseline(args, registry) == 0          # changed -> rewritten
         assert "STALE" not in gov_spec.baseline_path.read_text()

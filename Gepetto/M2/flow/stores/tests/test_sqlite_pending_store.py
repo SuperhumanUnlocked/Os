@@ -13,15 +13,13 @@ These tests pin the two store-contract facts the write-path relies on:
 
 import pytest
 
-from Gepetto.EC.file_service.test_support import apply_access_migrations
 from Gepetto.M2.flow.stores.pending_store import PendingWriteRequest
 from Gepetto.M2.flow.stores.sqlite_pending_store import SQLitePendingStore
 
 
-def _make_store(tmp_path):
+def _make_store(tmp_path, access_db_template):
     """Build a SQLitePendingStore over a freshly-migrated access.db."""
-    db_file = tmp_path / "access.db"
-    apply_access_migrations(db_file)
+    db_file = access_db_template(tmp_path / "access.db")
     return SQLitePendingStore(db_file)
 
 
@@ -44,9 +42,10 @@ def _make_request(**overrides):
     return PendingWriteRequest(**defaults)
 
 
-def test_create_round_trips_client_root_at_request(tmp_path):
+@pytest.mark.tier_b
+def test_create_round_trips_client_root_at_request(tmp_path, access_db_template):
     """create() persists client_root_at_request; get() reads it back verbatim."""
-    store = _make_store(tmp_path)
+    store = _make_store(tmp_path, access_db_template)
     store.create(_make_request(client_root_at_request="/clients/external_1"))
 
     record = store.get("req_test000001")
@@ -55,13 +54,13 @@ def test_create_round_trips_client_root_at_request(tmp_path):
 
 
 @pytest.mark.parametrize("bad_root", ["", None])
-def test_create_rejects_missing_client_root_at_request(tmp_path, bad_root):
+def test_create_rejects_missing_client_root_at_request(tmp_path, access_db_template, bad_root):
     """create() rejects an empty/NULL snapshot with ValueError.
 
     Guards the invariant that a created row always carries the snapshot.
     The guard runs before the INSERT, so no partial row is written.
     """
-    store = _make_store(tmp_path)
+    store = _make_store(tmp_path, access_db_template)
     with pytest.raises(ValueError):
         store.create(_make_request(client_root_at_request=bad_root))
 

@@ -5,7 +5,6 @@ import pytest
 from Gepetto.MK.governance.bl062_ap2.capture_delta import apply_delta
 from Gepetto.MK.governance.identity import BindingKind, BindingSpec
 from Gepetto.MK.governance.store import MKStore
-from Gepetto.MK.governance.testing import provision_test_governance_db
 from Gepetto.MK.governance.tooling import GovernanceTooling
 
 
@@ -21,11 +20,11 @@ def _values(store, cid):
 
 
 @pytest.fixture
-def db(tmp_path):
+def db(tmp_path, governance_template):
     # bootstrap-only base + internal_2 / external_1 via
     # create_client so apply_delta's replace_active_client_bindings route has
     # existing clients to rebind (delete+insert supersedes the dummy binding).
-    return provision_test_governance_db(
+    return governance_template(
         tmp_path, clients=["internal_2", "external_1"]
     )
 
@@ -44,6 +43,7 @@ def test_apply_delta_writes_bindings_and_workspace_root(db):
     assert store.get_client("internal_2").workspace_root == "D:\\Lab"
 
 
+@pytest.mark.tier_b
 def test_apply_delta_carries_external_ip_allowlist(db):
     """The transitional case: an EXTERNAL client bound by ip_allowlist. This is
     exactly what the kind-check bug would have rejected on this route
@@ -72,6 +72,7 @@ def test_apply_delta_is_delete_plus_insert(db):
     assert _values(MKStore(db), "internal_2") == {"127.0.0.1"}
 
 
+@pytest.mark.tier_b
 def test_apply_delta_idempotent(db):
     delta = {
         "workspace_root": {"internal_2": "D:\\Lab"},

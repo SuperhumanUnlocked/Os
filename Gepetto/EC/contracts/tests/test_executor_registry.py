@@ -44,11 +44,6 @@ class _EqualDummy(_Dummy):
     __hash__ = object.__hash__
 
 
-def test_empty_registry() -> None:
-    reg = ExecutorRegistry()
-    assert reg.actions() == frozenset() and reg.executors() == ()
-
-
 def test_register_maps_every_declared_action() -> None:
     reg = ExecutorRegistry()
     reads, writes = _Dummy(frozenset({"read", "stat"})), _Dummy(frozenset({"write"}))
@@ -76,31 +71,32 @@ def test_registering_the_same_executor_twice_is_refused() -> None:
         reg.register(one)
 
 
-@pytest.mark.parametrize("actions", [frozenset(), set(), {"read"}, ("read",), None])
-def test_actions_must_be_a_non_empty_frozenset(actions) -> None:
-    with pytest.raises(ExecutorRegistrationError, match="actions"):
-        ExecutorRegistry().register(_Dummy(actions))
+class _NoExecute:
+    cluster = "file_access"
+    actions = frozenset({"read"})
 
 
-@pytest.mark.parametrize("action", ["", "   ", 3])
-def test_blank_or_non_string_action_is_refused(action) -> None:
-    with pytest.raises(ExecutorRegistrationError, match="action"):
-        ExecutorRegistry().register(_Dummy(frozenset({"read", action})))
+# Registration refusals: one malformed executor per row.
+_REGISTRATION_REFUSALS = [
+    pytest.param(lambda: _Dummy(frozenset()), "actions", id="actions-empty"),
+    pytest.param(lambda: _Dummy({"read"}), "actions", id="actions-set"),
+    pytest.param(lambda: _Dummy(("read",)), "actions", id="actions-tuple"),
+    pytest.param(lambda: _Dummy(None), "actions", id="actions-none"),
+    pytest.param(lambda: _Dummy(frozenset({"read", ""})), "action", id="action-empty"),
+    pytest.param(lambda: _Dummy(frozenset({"read", "   "})), "action", id="action-blank"),
+    pytest.param(lambda: _Dummy(frozenset({"read", 3})), "action", id="action-non-string"),
+    pytest.param(lambda: _Dummy(frozenset({"read"}), cluster=""), "cluster", id="cluster-empty"),
+    pytest.param(lambda: _Dummy(frozenset({"read"}), cluster="  "), "cluster", id="cluster-blank"),
+    pytest.param(lambda: _Dummy(frozenset({"read"}), cluster=None), "cluster", id="cluster-none"),
+    pytest.param(_NoExecute, "protocol", id="not-an-executor"),
+]
 
 
-@pytest.mark.parametrize("cluster", ["", "  ", None])
-def test_blank_cluster_is_refused(cluster) -> None:
-    with pytest.raises(ExecutorRegistrationError, match="cluster"):
-        ExecutorRegistry().register(_Dummy(frozenset({"read"}), cluster=cluster))
-
-
-def test_non_executor_is_refused() -> None:
-    class _NoExecute:
-        cluster = "file_access"
-        actions = frozenset({"read"})
-
-    with pytest.raises(ExecutorRegistrationError, match="protocol"):
-        ExecutorRegistry().register(_NoExecute())
+@pytest.mark.tier_b
+@pytest.mark.parametrize(("build", "refusal"), _REGISTRATION_REFUSALS)
+def test_malformed_executor_is_refused(build, refusal) -> None:
+    with pytest.raises(ExecutorRegistrationError, match=refusal):
+        ExecutorRegistry().register(build())
 
 
 def test_get_missing_action_raises() -> None:

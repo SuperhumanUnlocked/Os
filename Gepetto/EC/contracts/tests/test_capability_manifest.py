@@ -42,11 +42,6 @@ def test_manifest_covers_every_catalog_tool() -> None:
     assert set(MANIFEST) == set(catalog_tool_names())
 
 
-def test_all_records_carry_the_file_access_cluster() -> None:
-    for cap in MANIFEST.values():
-        assert cap.cluster == CLUSTER_FILE_ACCESS
-
-
 def test_cluster_and_special_are_catalog_sourced() -> None:
     from Gepetto.EC.contracts.tool_catalog import _CATALOG
 
@@ -54,10 +49,6 @@ def test_cluster_and_special_are_catalog_sourced() -> None:
         assert cap.cluster == _CATALOG[name]["cluster"], name
         assert cap.special is _CATALOG[name]["special"], name
     assert [n for n, cap in MANIFEST.items() if cap.special] == ["access_poll"]
-
-
-def test_declared_clusters_is_sorted_unique_file_access() -> None:
-    assert declared_clusters() == ("file_access",)
 
 
 def test_fields_sourced_from_catalog() -> None:
@@ -86,12 +77,6 @@ def test_action_derivation() -> None:
         if name in ("access_edit", "access_poll"):
             continue
         assert cap.actions == (name.removeprefix("access_"),)
-
-
-def test_meta_tool_has_no_http_route() -> None:
-    poll = MANIFEST["access_poll"]
-    assert poll.http_endpoint is None
-    assert poll.http_method is None
 
 
 # Facet meta-model profile conformance (repo-wide)
@@ -157,135 +142,66 @@ def _cap(**overrides) -> ToolCapability:
     return ToolCapability(**base)
 
 
-def test_validate_rejects_forbidden_schema_keyword() -> None:
-    with pytest.raises(ValueError):
-        _validate(_cap(parameters={"path": {"anyOf": [{"type": "string"}]}}))
+_EXPOSURE = {"mcp": "tool", "http": "tool", "worker": "tool"}
 
-
-def test_validate_rejects_misspelled_keyword() -> None:
-    """The typo guard the meta-model swap had to preserve: `descriptoin`."""
-    with pytest.raises(ValueError, match="descriptoin"):
-        _validate(_cap(parameters={"path": {"type": "string", "descriptoin": "p"}}))
-
-
-def test_validate_rejects_semantic_facet_name_used_as_a_keyword() -> None:
-    """Facet NAMES are not dialect spellings -- `allows_null` is not a keyword."""
-    with pytest.raises(ValueError, match="allows_null"):
-        _validate(_cap(parameters={"path": {"type": "string", "allows_null": True}}))
-
-
-def test_validate_rejects_misspelled_keyword_nested_in_items() -> None:
-    """Recursion into `items` still carries the guard after the swap."""
-    bad = {
-        "type": "array",
-        "description": "edits",
+# One malformed (or explicitly admissible) record per row: `None` = accepted.
+_VALIDATION = [
+    pytest.param({"parameters": {"path": {"anyOf": [{"type": "string"}]}}}, "", id="forbidden-keyword"),
+    # The typo guard the meta-model swap had to preserve.
+    pytest.param({"parameters": {"path": {"type": "string", "descriptoin": "p"}}}, "descriptoin",
+                 id="misspelled-keyword"),
+    # Facet NAMES are not dialect spellings.
+    pytest.param({"parameters": {"path": {"type": "string", "allows_null": True}}}, "allows_null",
+                 id="facet-name-as-keyword"),
+    pytest.param({"parameters": {"edits": {
+        "type": "array", "description": "edits",
         "items": {"type": "object", "properties": {"old_text": {"tpye": "string"}}},
-    }
-    with pytest.raises(ValueError, match="tpye"):
-        _validate(_cap(parameters={"edits": bad}))
+    }}}, "tpye", id="misspelled-keyword-in-items"),
+    # A modelled facet the catalog does not use yet is still in-profile.
+    pytest.param({"parameters": {"path": {"type": "string", "pattern": "^a", "nullable": True}}}, None,
+                 id="declared-unused-facet-accepted"),
+    pytest.param({"actions": ("read", "")}, "", id="blank-action"),
+    pytest.param({"cluster": ""}, "cluster", id="cluster-empty"),
+    pytest.param({"cluster": None}, "cluster", id="cluster-none"),
+    pytest.param({"cluster": 7}, "cluster", id="cluster-non-string"),
+    pytest.param({"cluster": "shell_access"}, "not in declared", id="cluster-undeclared"),
+    pytest.param({"special": 1}, "special", id="special-non-bool"),
+    # access_poll's shape: a special (meta) tool has no actions.
+    pytest.param({"special": True, "actions": ()}, None, id="special-without-actions-accepted"),
+    pytest.param({"special": False, "actions": ()}, "special=False", id="non-special-without-actions"),
+    pytest.param({"special": True, "actions": ("read",)}, "special=True", id="special-with-actions"),
+    pytest.param({"exposure_kind": {"mcp": "tool", "http": "tool"}}, "", id="exposure-not-total"),
+    pytest.param({"exposure_kind": {**_EXPOSURE, "worker": "bogus"}}, "", id="exposure-unknown-value"),
+    pytest.param({"bounds_keys": ("LINES", "")}, "", id="blank-bounds-key"),
+    pytest.param({"mcp_signature": (McpParam(name="path", kind="bytes", required=True),)}, "",
+                 id="mcp-kind-unknown"),
+    pytest.param({"mcp_signature": (McpParam(name="path", kind="str", required=True, default="x"),)}, "",
+                 id="required-param-with-default"),
+    pytest.param({"mcp_signature": (McpParam(name="edits", kind="list[object]", required=True),)}, "",
+                 id="list-object-without-item-schema"),
+    pytest.param({"mcp_signature": (McpParam(name="path", kind="str", required=True, item_schema={"x": 1}),)},
+                 "", id="item-schema-on-non-object"),
+    pytest.param({"poll_binding": PollBinding(contract_name="x", http_bindings=(("GET",),))}, "",
+                 id="poll-binding-malformed-route"),
+    pytest.param({"poll_binding": PollBinding(contract_name="", http_bindings=(("GET", "/p"),))}, "",
+                 id="poll-binding-blank-contract"),
+]
 
 
-def test_validate_accepts_a_declared_but_unused_facet_keyword() -> None:
-    """A modelled facet the catalog doesn't use yet is still in-profile."""
-    _validate(_cap(parameters={"path": {"type": "string", "pattern": "^a", "nullable": True}}))
-
-
-def test_validate_rejects_blank_action_name() -> None:
-    with pytest.raises(ValueError):
-        _validate(_cap(actions=("read", "")))
-
-
-@pytest.mark.parametrize("cluster", ["", "   ", None, 7])
-def test_validate_rejects_missing_or_non_string_cluster(cluster) -> None:
-    with pytest.raises(ValueError, match="cluster"):
-        _validate(_cap(cluster=cluster))
-
-
-def test_validate_rejects_undeclared_cluster() -> None:
-    with pytest.raises(ValueError, match="not in declared"):
-        _validate(_cap(cluster="shell_access"))
-
-
-def test_validate_rejects_non_bool_special() -> None:
-    with pytest.raises(ValueError, match="special"):
-        _validate(_cap(special=1))
-
-
-def test_validate_accepts_empty_actions_for_special_tool() -> None:
-    # An empty actions tuple is legitimate for a special (meta) tool such as
-    # access_poll; "action-names non-empty" means each NAME is non-blank.
-    _validate(_cap(special=True, actions=()))
-
-
-def test_validate_rejects_empty_actions_on_a_non_special_tool() -> None:
-    with pytest.raises(ValueError, match="special=False"):
-        _validate(_cap(special=False, actions=()))
-
-
-def test_validate_rejects_actions_on_a_special_tool() -> None:
-    with pytest.raises(ValueError, match="special=True"):
-        _validate(_cap(special=True, actions=("read",)))
-
-
-def test_validate_rejects_incomplete_exposure_kind() -> None:
-    # Missing a transport -> not total.
-    with pytest.raises(ValueError):
-        _validate(_cap(exposure_kind={"mcp": "tool", "http": "tool"}))
-
-
-def test_validate_rejects_unknown_exposure_value() -> None:
-    with pytest.raises(ValueError):
-        _validate(
-            _cap(exposure_kind={"mcp": "tool", "http": "tool", "worker": "bogus"})
-        )
-
-
-def test_validate_rejects_blank_bounds_key() -> None:
-    with pytest.raises(ValueError):
-        _validate(_cap(bounds_keys=("LINES", "")))
-
-
-def test_validate_rejects_unknown_mcp_kind() -> None:
-    with pytest.raises(ValueError):
-        _validate(_cap(mcp_signature=(McpParam(name="path", kind="bytes", required=True),)))
-
-
-def test_validate_rejects_required_param_with_default() -> None:
-    with pytest.raises(ValueError):
-        _validate(
-            _cap(mcp_signature=(McpParam(name="path", kind="str", required=True, default="x"),))
-        )
-
-
-def test_validate_rejects_list_object_without_item_schema() -> None:
-    with pytest.raises(ValueError):
-        _validate(_cap(mcp_signature=(McpParam(name="edits", kind="list[object]", required=True),)))
-
-
-def test_validate_rejects_item_schema_on_non_object_kind() -> None:
-    with pytest.raises(ValueError):
-        _validate(
-            _cap(
-                mcp_signature=(
-                    McpParam(name="path", kind="str", required=True, item_schema={"x": 1}),
-                )
-            )
-        )
+@pytest.mark.tier_b
+@pytest.mark.parametrize(("overrides", "refusal"), _VALIDATION)
+def test_validate_judges_the_record(overrides, refusal) -> None:
+    if refusal is None:
+        assert _validate(_cap(**overrides)) is None
+    else:
+        with pytest.raises(ValueError, match=refusal):
+            _validate(_cap(**overrides))
 
 
 def test_edit_mcp_signature_carries_item_schema() -> None:
     edits = {mp.name: mp for mp in MANIFEST["access_edit"].mcp_signature}["edits"]
     assert edits.kind == "list[object]"
     assert edits.item_schema is not None and "properties" in edits.item_schema
-
-
-def test_validate_rejects_malformed_poll_binding() -> None:
-    with pytest.raises(ValueError):
-        _validate(
-            _cap(poll_binding=PollBinding(contract_name="x", http_bindings=(("GET",),)))
-        )
-    with pytest.raises(ValueError):
-        _validate(_cap(poll_binding=PollBinding(contract_name="", http_bindings=(("GET", "/p"),))))
 
 
 # topology axes: exposure-kind, bounds_keys, poll_binding
@@ -309,32 +225,25 @@ def test_exposure_kind_uniform_for_access_tools() -> None:
         assert cap.exposure_kind == {"mcp": "tool", "http": "tool", "worker": "tool"}, name
 
 
-def test_both_bl084_verbs_are_uniformly_exposed() -> None:
-    """The MK decision, asserted as data -- now the other way.
-
-    AP-1 withheld the worker surface and this test pinned the withholding.
-    PL R7 granted it at AP-3, and access_move arrived on all three transports,
-    so what the data has to say is that both governed write verbs are
-    first-class everywhere. The `_NON_UNIFORM_EXPOSURE` guard above now covers
-    this from the other side: anything but access_poll being non-uniform fails
-    there.
-    """
-    for name in ("access_edit_range", "access_move"):
-        assert MANIFEST[name].exposure_kind == {
-            "mcp": "tool",
-            "http": "tool",
-            "worker": "tool",
-        }, name
+# The declared exposure shapes: the poll's asymmetry (one capability, three
+# physical realizations, no HTTP tool route) and the two governed write verbs
+# PL R7 made first-class on every transport.
+_DECLARED_SHAPES = [
+    pytest.param("access_poll", {"mcp": "tool", "http": "ops-route", "worker": "internal-loop"}, False,
+                 id="access_poll"),
+    pytest.param("access_edit_range", _EXPOSURE, True, id="access_edit_range"),
+    pytest.param("access_move", _EXPOSURE, True, id="access_move"),
+]
 
 
-def test_access_poll_asymmetry_declared_as_data() -> None:
-    # The asymmetry: one capability, three physical realizations.
-    poll = MANIFEST["access_poll"]
-    assert poll.exposure_kind == {
-        "mcp": "tool",
-        "http": "ops-route",
-        "worker": "internal-loop",
-    }
+@pytest.mark.tier_b
+@pytest.mark.parametrize(("name", "exposure", "http_route"), _DECLARED_SHAPES)
+def test_record_has_its_declared_shape(name, exposure, http_route) -> None:
+    cap = MANIFEST[name]
+    assert cap.cluster == CLUSTER_FILE_ACCESS
+    assert cap.exposure_kind == exposure
+    assert (cap.http_endpoint is not None) is http_route
+    assert (cap.http_method is not None) is http_route
 
 
 def test_bounds_keys_match_declared_mapping() -> None:

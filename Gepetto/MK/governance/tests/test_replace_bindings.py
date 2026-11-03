@@ -4,17 +4,16 @@ import pytest
 
 from Gepetto.MK.governance.identity import BindingKind, BindingSpec
 from Gepetto.MK.governance.store import MKStore
-from Gepetto.MK.governance.testing import provision_test_governance_db
 from Gepetto.MK.governance.tooling import GovernanceTooling, TopologyError
 
 
 @pytest.fixture
-def seeded_db_path(tmp_path):
+def seeded_db_path(tmp_path, governance_template):
     # bootstrap-only base + create_client, NOT the 7-slot seed.
     # This suite only needs internal_0 (seeded base) plus internal_2 / external_1
     # as active clients to drive replace_active_client_bindings against — no seed
     # shape assumed, so it proves seed-independence.
-    return provision_test_governance_db(
+    return governance_template(
         tmp_path, clients=["internal_2", "external_1"]
     )
 
@@ -38,19 +37,19 @@ def _values(store: MKStore, client_id: str) -> set[str]:
 
 
 class TestReplaceBindings:
-    def test_inserts_bindings_on_client_with_none(self, tooling, store):
-        tooling.replace_active_client_bindings(
-            "internal_2", [_ip("127.0.0.1"), _ip("192.168.50.197")],
-            actor="op",
-        )
-        assert _values(store, "internal_2") == {"127.0.0.1", "192.168.50.197"}
-
-    def test_all_inserted_are_active(self, tooling, store):
-        tooling.replace_active_client_bindings(
-            "internal_2", [_ip("10.0.0.1")], actor="op"
-        )
-        bindings = store.list_bindings("internal_2")
-        assert bindings and all(b.status == "active" for b in bindings)
+    # external clients keep transitional ip_allowlist bindings: there is no
+    # client_kind<->binding_kind check here (the resolver owns that transition).
+    @pytest.mark.tier_b
+    @pytest.mark.parametrize("client_id,specs", [
+        ("internal_2", [_ip("127.0.0.1"), _ip("192.168.50.197")]),
+        ("external_1", [_ip("::1")]),
+        ("external_1", [BindingSpec(BindingKind.PROCESS_ANCHOR, "anchor-abc")]),
+    ], ids=["internal-ips", "external-ip", "external-anchor"])
+    def test_accepted_bindings_are_stored_active(self, tooling, store, client_id, specs):
+        tooling.replace_active_client_bindings(client_id, specs, actor="op")
+        bindings = store.list_bindings(client_id)
+        assert {b.binding_value for b in bindings} == {s.binding_value for s in specs}
+        assert all(b.status == "active" for b in bindings)
 
     def test_replace_is_delete_plus_insert(self, tooling, store):
         tooling.replace_active_client_bindings(
@@ -62,6 +61,7 @@ class TestReplaceBindings:
         )
         assert _values(store, "internal_2") == {"10.0.0.9"}
 
+    @pytest.mark.tier_b
     def test_idempotent_no_drift(self, tooling, store):
         specs = [_ip("10.0.0.1"), _ip("10.0.0.2")]
         tooling.replace_active_client_bindings("internal_2", specs, actor="op")
@@ -74,6 +74,7 @@ class TestReplaceBindings:
                 "internal_9", [_ip("127.0.0.1")], actor="op"
             )
 
+    @pytest.mark.tier_b
     def test_malformed_client_id_rejected(self, tooling):
         with pytest.raises(TopologyError, match="invalid client_id format"):
             tooling.replace_active_client_bindings(
@@ -99,28 +100,12 @@ class TestReplaceBindings:
                 "internal_2", [_ip("192.168.50.197/24")], actor="op"
             )
 
+    @pytest.mark.tier_b
     def test_empty_actor_rejected(self, tooling):
         with pytest.raises(ValueError, match="actor"):
             tooling.replace_active_client_bindings(
                 "internal_2", [_ip("127.0.0.1")], actor="  "
             )
-
-    def test_external_ip_allowlist_accepted(self, tooling, store):
-        """No client_kind<->binding_kind check: external clients keep their
-        transitional ip_allowlist bindings (lossless carry; the resolver owns
-        the anchor transition)."""
-        tooling.replace_active_client_bindings(
-            "external_1", [_ip("::1")], actor="op"
-        )
-        assert _values(store, "external_1") == {"::1"}
-
-    def test_process_anchor_accepted(self, tooling, store):
-        tooling.replace_active_client_bindings(
-            "external_1",
-            [BindingSpec(BindingKind.PROCESS_ANCHOR, "anchor-abc")],
-            actor="op",
-        )
-        assert _values(store, "external_1") == {"anchor-abc"}
 
 
 class TestInternal0LoopbackGuard:
@@ -166,6 +151,7 @@ class TestSnapshotHook:
         )
         assert fired == ["replace_active_client_bindings"]
 
+    @pytest.mark.tier_b
     def test_hook_not_fired_on_rejection(self, seeded_db_path):
         fired: list[str] = []
         t = GovernanceTooling(

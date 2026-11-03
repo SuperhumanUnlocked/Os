@@ -36,6 +36,11 @@ SUSPICION_COLUMNS = ("never_fail_suspicion", "duplicate_suspicion", "example_ser
 HINWEIS_MAX = 3
 LOOK_FIRST = 20
 STALE_MAP = "module changed since HEAD and absent from the import map, which may not list it yet"
+# Human-maintained risk facts per test module, read as data and never computed here.
+DISPOSITION_FILE = "Gepetto/Epoptis/test_justification/disposition.json"
+DISPOSITION_SCHEMA = "gepetto-test-justification-disposition-v1"
+RISK_LEVELS = ("H", "M", "L")
+NO_DISPOSITION = "no disposition"
 
 EXIT_OK, EXIT_USAGE, EXIT_INVARIANT, EXIT_OUTPUT_REFUSED = 0, 2, 3, 4
 
@@ -58,7 +63,8 @@ class Inputs:
     """Everything the report reads, gathered once so the build itself is pure."""
 
     def __init__(self, root: Path, tracked: list[str], read, collections: dict[str, observe.Collection] | None,
-                 consumer_map: bytes | None, archive: archives.Archive | None, dirty: frozenset[str] = frozenset()):
+                 consumer_map: bytes | None, archive: archives.Archive | None, dirty: frozenset[str] = frozenset(),
+                 disposition: bytes | None = None):
         self.root = root
         self.dirty = dirty
         self.tracked = tracked
@@ -66,6 +72,63 @@ class Inputs:
         self.collections = collections
         self.consumer_map = consumer_map
         self.archive = archive
+        self.disposition = disposition
+
+
+def _risk(entry: dict, key: str) -> dict:
+    value = entry.get(key)
+    if value is None:
+        return fact(DISPOSITION, None, f"no {key} recorded")
+    if value not in RISK_LEVELS:
+        return fact(DISPOSITION, None, f"{key} {value!r} is not one of {'/'.join(RISK_LEVELS)}")
+    return fact(DISPOSITION, value)
+
+
+def _real_catch(entry: dict) -> dict:
+    value = entry.get("real_catch", [])
+    if not isinstance(value, list) or not all(
+            isinstance(c, dict) and set(c) == {"fault", "test"} and all(isinstance(v, str) and v for v in c.values())
+            for c in value):
+        return fact(DISPOSITION, None, "real_catch is not a list of {fault, test}")
+    return fact(DISPOSITION, [dict(c) for c in value])
+
+
+def dispositions(raw: bytes | None, modules: list[str]) -> tuple[dict[str, dict], dict]:
+    """Per module: severity, likelihood and real_catch as recorded by a human.
+
+    A module the file does not name carries null with "no disposition"; a path
+    the file names that is no test module here is listed in the coverage block,
+    never dropped.
+    """
+    unreadable = None
+    entries: dict = {}
+    if raw is None:
+        unreadable = f"{DISPOSITION_FILE} absent"
+    else:
+        try:
+            data = json.loads(raw.decode("utf-8"))
+            if not isinstance(data, dict) or data.get("schema") != DISPOSITION_SCHEMA \
+                    or not isinstance(data.get("modules"), dict) \
+                    or not all(isinstance(e, dict) for e in data["modules"].values()):
+                raise ValueError(f"not schema {DISPOSITION_SCHEMA}")
+            entries = data["modules"]
+        except (UnicodeDecodeError, ValueError) as error:
+            unreadable = f"{DISPOSITION_FILE} not readable: {error}"
+    per_module = {}
+    for module in modules:
+        if unreadable or module not in entries:
+            reason = unreadable or NO_DISPOSITION
+            per_module[module] = {key: fact(DISPOSITION, None, reason)
+                                  for key in ("severity", "likelihood", "real_catch")}
+        else:
+            entry = entries[module]
+            per_module[module] = {"severity": _risk(entry, "severity"), "likelihood": _risk(entry, "likelihood"),
+                                  "real_catch": _real_catch(entry)}
+    known = set(modules)
+    unmatched = [{"module": path, "unknown": "not a test module of this tree"}
+                 for path in sorted(entries) if path not in known]
+    return per_module, {"file": DISPOSITION_FILE, "unknown": unreadable, "modules": len(entries),
+                        "unmatched": unmatched}
 
 
 def _module_universe(inputs: Inputs, tests: set[str]) -> dict[str, str]:
@@ -198,8 +261,10 @@ def build(inputs: Inputs) -> dict:
             },
         })
     _suspicion_facts(rows, scans, suspicion.cross_module(scans))
+    risk, disposition_block = dispositions(inputs.disposition, [r["module"] for r in rows])
     for row in rows:
         row["facts"]["disposition"] = fact(DISPOSITION, None)
+        row["facts"].update(risk[row["module"]])
     reached = {p for r in rows for p in r["facts"]["reach"].get("files", ())}
     reach_unknown = [r["module"] for r in rows if r["facts"]["reach"]["value"] is None]
 
@@ -224,6 +289,7 @@ def build(inputs: Inputs) -> dict:
             "collection_unknown": collection_unknown,
             "import_map": map_unknown or "read",
             "archive": _archive_block(archive),
+            "disposition": disposition_block,
         },
     }
 
@@ -454,11 +520,12 @@ def generate(product_root: Path, *, root_python: Path | None = None, collect: bo
     if collect:
         collections = {w.name: observe.collect(root, w, collect_timeout) for w in observe.product_worlds(root, root_python)}
     consumer_map = (root / observe.CONSUMER_MAP).read_bytes() if (root / observe.CONSUMER_MAP).is_file() else None
+    disposition = (root / DISPOSITION_FILE).read_bytes() if (root / DISPOSITION_FILE).is_file() else None
     archive = None
     if read_archive:
         archive = archives.read_archive(archive_path or observe.git_common_dir(root) / "gepetto-run-archive")
     body = build(Inputs(root, tracked, read, collections, consumer_map, archive,
-                        observe.dirty_paths(before["porcelain"])))
+                        observe.dirty_paths(before["porcelain"]), disposition))
     after = observe.worktree_state(root)
     report = {
         "schema": SCHEMA,

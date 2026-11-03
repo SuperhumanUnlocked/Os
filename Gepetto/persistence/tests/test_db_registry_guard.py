@@ -13,6 +13,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
+
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _GEPETTO = _REPO_ROOT / "Gepetto"
 
@@ -90,6 +92,7 @@ def _seam_symbols_from_cli(path: Path, tree: ast.AST) -> set[str]:
     return found
 
 
+@pytest.mark.tier_b
 def test_no_production_code_imports_the_cli() -> None:
     """Production (non-test) code must not import the CLI; only __main__ may."""
     offenders: list[str] = []
@@ -113,6 +116,7 @@ def test_no_production_code_imports_the_cli() -> None:
     )
 
 
+@pytest.mark.tier_b
 def test_no_test_imports_registry_seam_from_cli() -> None:
     """Tests must import the registry seam from db_registry, not from cli."""
     offenders: list[str] = []

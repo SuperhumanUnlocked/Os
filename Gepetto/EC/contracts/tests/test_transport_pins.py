@@ -1,8 +1,8 @@
-"""Row pins of the transport-difference register (BL-165 AP-6, AC5).
+"""Row pins of today's channel differences (HTTP vs MCP vs Worker).
 
-Each test here is the ``test_ref`` of one register row (or of the F165-07
-status fix) and is named after it. A pin records today's behaviour of a row;
-it does not decide the row's status -- the register does.
+Each test pins one difference row (R4..R28) or the F165-07 status fix and is
+named after it. A pin records today's behaviour of a row; it does not decide
+whether the difference should stay.
 
 The channels are the real adapters over one temporary workspace:
 ``internal_0`` on HTTP (read and write auto), ``external_1`` on MCP (read
@@ -55,6 +55,11 @@ from Gepetto.M2.flow.routed_results import RoutedCapabilityResult, RoutedWriteRe
 from Gepetto.M2.policy.capability_gate import CapabilityGate
 from Gepetto.M2.policy.worker_policy import evaluate_limits
 from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
+
+# Every row pins today's channel behaviour as an observation (R4-R28, F165-07);
+# the channels' own suites hold the properties, so this module runs at T3.
+pytestmark = pytest.mark.tier_b
+
 
 HTTP_CLIENT = "internal_0"
 MCP_CLIENT = "external_1"

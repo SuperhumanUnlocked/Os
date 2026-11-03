@@ -7,7 +7,7 @@ solutions only, never a Subject's reply. The live section is a bounded WSL
 harness smoke over the oracle shape the pool uses (hidden program), not a
 claim over every case.
 
-Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they run only at T3 or in a manual run.
 """
 import asyncio
 import json
@@ -37,6 +37,10 @@ from Gepetto.E3.assessment.instruments.repository.items import slice_tasks
 from Gepetto.E3.assessment.method_v2_screen import SELECTIONS
 from Gepetto.E3.assessment.records import EvaluationStatus
 from Gepetto.E3.assessment.scoring import attribute_observation, evaluate_task
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
+)
 from Gepetto.E3.assessment.tests.test_method_v2_runner import (  # noqa: F401
     ORACLE_FACT,
     Clock,

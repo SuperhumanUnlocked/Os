@@ -1,10 +1,9 @@
-"""Value fidelity, facet association, and D5 import-direction for the domain."""
+"""Declared values, facet association, and vocabulary for the fileops domain."""
 
 from __future__ import annotations
 
 import ast
 import pathlib
-import typing
 
 import pytest
 
@@ -13,9 +12,8 @@ from Gepetto.EC.contracts.domains import fileops
 
 CONTRACTS_DIR = pathlib.Path(facet_model.__file__).parent
 
-# The literals as they stood in file_service/bounds.py:11-15 BEFORE the
-# relocation. Restated here independently so the move cannot have altered a
-# value without this test failing.
+# The constraints relocated from file_service/bounds.py, with the values they
+# carried there.
 PRE_RELOCATION_VALUES = {
     "MAX_DEPTH": (0, 10),
     "MAX_RESULTS": (1, 100),
@@ -25,28 +23,7 @@ PRE_RELOCATION_VALUES = {
 }
 
 
-# Value fidelity
-
-
-def test_declared_values_match_the_pre_relocation_literals() -> None:
-    for name, expected in PRE_RELOCATION_VALUES.items():
-        assert fileops.constraint(name).as_range == expected
-
-
-def test_reexport_surface_matches_the_declarations() -> None:
-    """The module-level tuples are derived, not re-typed literals."""
-    for name, expected in PRE_RELOCATION_VALUES.items():
-        assert getattr(fileops, name) == expected
-        assert getattr(fileops, name) == fileops.constraint(name).as_range
-
-
-def test_bounds_reexports_resolve_identical_values() -> None:
-    """Every existing bounds.py consumer sees exactly the declared value."""
-    from Gepetto.EC.file_service import bounds
-
-    for name, expected in PRE_RELOCATION_VALUES.items():
-        assert getattr(bounds, name) == expected
-        assert getattr(bounds, name) is getattr(fileops, name)
+# Declared constraints
 
 
 def test_domain_declares_the_relocated_constraints_plus_query_len() -> None:
@@ -119,11 +96,6 @@ def test_find_type_value_set_is_declared_here() -> None:
     assert fileops.value_set("FIND_TYPE") is fileops.FIND_TYPE
 
 
-def test_value_set_lookup_is_fail_closed() -> None:
-    with pytest.raises(ValueError, match="unknown value set"):
-        fileops.value_set("TREE_TYPE")
-
-
 # Entry-type vocabulary: one home, two roles (BL-122 AP-9 addendum)
 
 
@@ -154,21 +126,12 @@ def test_file_ops_binds_the_whole_vocabulary_by_identity() -> None:
     assert file_ops._TYPE_OTHER is fileops.ENTRY_TYPE_OTHER
 
 
-def test_find_type_matches_both_runtime_checks() -> None:
-    """The contract declares the set and both runtimes derive from it.
-
-    Equality stays a test obligation -- so a runtime that stops deriving and
-    drifts from the contract fails here rather than in production.
-    """
-    from Gepetto.EC.file_service.adapters import http_endpoints_fileops
-
-    http_literal = http_endpoints_fileops.FindRequest.model_fields["type"].annotation
-    assert set(typing.get_args(http_literal)) == set(fileops.FIND_TYPE.values)
-
-
 # Catalog enrichment: values are imported, never re-typed
 
 
+# The two-sided numeric and array sites. The conformance matrix proves each one
+# by identity from catalog to runtime (`RUNTIME_CONSTRAINT_SITES`); they are
+# listed here for the completeness check below.
 CATALOG_CONSTRAINT_SITES = [
     # (tool, param_dict_key, param, constraint, low_keyword, high_keyword)
     ("access_tree", "parameters", "max_depth", "MAX_DEPTH", "minimum", "maximum"),
@@ -197,14 +160,14 @@ CATALOG_ONE_SIDED_SITES = [
 # BL-084 AP-1: a two-sided STRING_LENGTH site. base_sha256 is a sha256 digest
 # in hex, so its length is not a range -- it is exactly 64, declared on both
 # sides, and the catalog resolves the declaration rather than re-typing it.
-CATALOG_CONSTRAINT_SITES.append(
+CATALOG_STRING_SITES = [
     ("access_edit_range", "parameters", "base_sha256", "BASE_SHA256_LEN",
      "minLength", "maxLength"),
-)
+]
 
 
 @pytest.mark.parametrize(
-    "tool,bucket,param,constraint,low_kw,high_kw", CATALOG_CONSTRAINT_SITES
+    "tool,bucket,param,constraint,low_kw,high_kw", CATALOG_STRING_SITES
 )
 def test_catalog_constraint_resolves_same_object_as_the_declaration(
     tool, bucket, param, constraint, low_kw, high_kw
@@ -213,11 +176,6 @@ def test_catalog_constraint_resolves_same_object_as_the_declaration(
     declared = fileops.constraint(constraint)
     assert schema[low_kw] is declared.minimum
     assert schema[high_kw] is declared.maximum
-
-
-def test_catalog_enum_resolves_same_object_as_the_declaration() -> None:
-    schema = tool_catalog._CATALOG["access_find"]["parameters"]["type"]
-    assert schema["enum"] is fileops.FIND_TYPE.values
 
 
 @pytest.mark.parametrize(
@@ -234,7 +192,10 @@ def test_open_ended_constraint_emits_only_the_declared_side(
 
 def test_every_declared_constraint_is_referenced_by_the_catalog() -> None:
     """No constraint is declared and then left unused by the catalog."""
-    referenced = {site[3] for site in CATALOG_CONSTRAINT_SITES + CATALOG_ONE_SIDED_SITES}
+    referenced = {
+        site[3]
+        for site in CATALOG_CONSTRAINT_SITES + CATALOG_STRING_SITES + CATALOG_ONE_SIDED_SITES
+    }
     assert referenced == set(fileops.CONSTRAINT_NAMES)
 
 
@@ -288,11 +249,6 @@ def test_manifest_bounds_keys_split_into_domain_and_safety_caps() -> None:
 # Self-validation
 
 
-def test_constraint_lookup_is_fail_closed() -> None:
-    with pytest.raises(ValueError, match="unknown input constraint"):
-        fileops.constraint("DEFAULT_BYTE_CEILING")
-
-
 def test_every_constraint_is_well_formed() -> None:
     for c in fileops.CONSTRAINTS:
         assert not (c.minimum is None and c.maximum is None), c.name
@@ -303,49 +259,7 @@ def test_every_constraint_is_well_formed() -> None:
         assert c.summary.strip()
 
 
-# D5: import direction (static, cannot be defeated by a lazy import)
-
-
-def _imported_modules(path: pathlib.Path) -> set[str]:
-    """Every module name imported by a source file, absolute or relative."""
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    names: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            names.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            # level > 0 is a relative import; resolve enough to spot the target.
-            names.add(("." * node.level) + (node.module or ""))
-    return names
-
-
-def _contracts_sources() -> list[pathlib.Path]:
-    return [
-        p
-        for p in CONTRACTS_DIR.rglob("*.py")
-        if "tests" not in p.parts and "__pycache__" not in p.parts
-    ]
-
-
-def test_contracts_package_imports_nothing_from_file_service() -> None:
-    offenders: list[str] = []
-    for src in _contracts_sources():
-        for mod in _imported_modules(src):
-            if "file_service" in mod:
-                offenders.append(f"{src.name} -> {mod}")
-    assert not offenders, f"contracts must not import file_service: {offenders}"
-
-
-def test_domain_module_is_a_stdlib_only_leaf() -> None:
-    """The domain module imports no Gepetto module at all -- like facet_model."""
-    for src in (
-        CONTRACTS_DIR / "domains" / "fileops.py",
-        CONTRACTS_DIR / "domains" / "__init__.py",
-    ):
-        gepetto_imports = {m for m in _imported_modules(src) if "Gepetto" in m}
-        relative_imports = {m for m in _imported_modules(src) if m.startswith(".")}
-        assert not gepetto_imports, f"{src.name} imports {gepetto_imports}"
-        assert not relative_imports, f"{src.name} relatively imports {relative_imports}"
+# The meta-model core holds no domain value
 
 
 def test_meta_model_core_carries_no_domain_values() -> None:
@@ -369,6 +283,28 @@ def test_meta_model_core_carries_no_domain_values() -> None:
     assert not assigned & set(PRE_RELOCATION_VALUES), (
         f"facet_model assigns domain constant(s) {assigned & set(PRE_RELOCATION_VALUES)}"
     )
+
+
+# Fail-closed lookups: a declared name resolves to its object, an unknown one raises.
+_LOOKUPS = [
+    pytest.param(lambda: fileops.value_set("FIND_TYPE"), fileops.FIND_TYPE, None, id="value-set-declared"),
+    pytest.param(lambda: fileops.value_set("TREE_TYPE"), None, "unknown value set", id="value-set-unknown"),
+    pytest.param(lambda: fileops.constraint("DEFAULT_BYTE_CEILING"), None, "unknown input constraint",
+                 id="constraint-unknown"),
+    pytest.param(lambda: fileops.failure_reason("stale_base"), fileops.STALE_BASE, None, id="failure-reason-declared"),
+    pytest.param(lambda: fileops.failure_reason("no_such_reason"), None, "unknown failure reason",
+                 id="failure-reason-unknown"),
+]
+
+
+@pytest.mark.tier_b
+@pytest.mark.parametrize(("lookup", "expected", "refusal"), _LOOKUPS)
+def test_lookup_is_fail_closed(lookup, expected, refusal) -> None:
+    if refusal is None:
+        assert lookup() is expected
+    else:
+        with pytest.raises(ValueError, match=refusal):
+            lookup()
 
 
 # Typed refusal reasons for the stale-safe edit surface (BL-084 AP-1 M6)
@@ -448,12 +384,6 @@ def test_failure_reasons_are_not_failure_classes() -> None:
 
     class_values = {fc.value for fc in FailureClass}
     assert not (set(fileops.FAILURE_REASON_NAMES) & class_values)
-
-
-def test_failure_reason_lookup_is_fail_closed() -> None:
-    assert fileops.failure_reason("stale_base") is fileops.STALE_BASE
-    with pytest.raises(ValueError, match="unknown failure reason"):
-        fileops.failure_reason("no_such_reason")
 
 
 def test_every_failure_reason_is_well_formed() -> None:

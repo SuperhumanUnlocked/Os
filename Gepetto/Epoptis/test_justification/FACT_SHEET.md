@@ -2,7 +2,8 @@
 
 **Component:** Gepetto.Epoptis.test_justification
 **Fact Sheet Version:** v0.3.0 (pilot, part 3: history)
-**Last Updated:** 2026-10-24
+**Describes Code Version:** `f1c8cc6f`
+**Last Updated:** 2026-11-02
 **Maintainer:** Mirko Kubin
 **Status:** Pilot
 
@@ -54,18 +55,37 @@ Each file is written atomically (temp file in the same directory, then rename).
 | `latest.md` | Lossy view; carries absolute `generated_at`; replaced per run, not versioned |
 | `snapshots/<YYYYMMDD-HHMM>-<product-sha12>-<devinfra-rev12>.json` | One new file per run, **versioned**; schema `gepetto-test-justification-snapshot-v1` (`history.py`) |
 
-Top-level blocks: `source` (root, HEAD, branch, dirty entries before/after, `worktree_unchanged`), `provenance` (tag legend), `inputs` (tracked file count, import map path, per-world collection argv/exit/seconds/nodes), `rows` (one per tracked test module), `look_first` (the top 20 by Hinweis), `worlds` and `owners` (summaries), `system`, `coverage` (UNKNOWN counts per column, unclassifiable files, collection and archive state), optional `cohort`, `run.duration_seconds`.
+Top-level blocks: `source` (root, HEAD, branch, dirty entries before/after, `worktree_unchanged`), `provenance` (tag legend), `inputs` (tracked file count, import map path, per-world collection argv/exit/seconds/nodes), `rows` (one per tracked test module), `look_first` (the top 20 by Hinweis), `worlds` and `owners` (summaries), `system`, `coverage` (UNKNOWN counts per column, unclassifiable files, collection and archive state, and `disposition`: the file read, its `unknown` reason when unreadable, its module count and the `unmatched` paths it names that are no test module of the tree), optional `cohort`, `run.duration_seconds`.
 
-`latest.md` sections: System, **Veränderung seit dem letzten Schnappschuss**, **Wo zuerst hinschauen** (top 20 with the reasons in plain words), Hinweis und Reichweite je Welt, Welten, Owner-Ordner, Module, Unerreichte Produktionsdateien, UNKNOWN, Cohort.
+### `latest.md` layout
+
+The md shows only what stands out; the full per-module, per-world and per-owner tables and `look_first` are in `latest.json` alone, and the md header says so. Sections, in order:
+
+1. Header and **System** table (with the archive line).
+2. **Auffälligkeiten**: one short table per signal; a signal with no row is left out, and a cut table ends with "… und N weitere".
+   - Unerreichte Produktionsdateien: every file, with its code lines and owner folder.
+   - Gegenstand ≠ Produktcode: modules whose subject is anything but `Produktcode` (UNKNOWN included), by cases.
+   - Top modules by cases.
+   - Both tables also carry the disposition columns `S` (severity), `L` (likelihood) and `Real catch` (`✓ n` = n named faults shown detected); `·` = not recorded. They are columns only: no table ranks or selects by them.
+   - Top modules by execution seconds, only modules with a known cost.
+   - Comment/code above `COMMENT_RATIO_FACTOR` × the system ratio: test modules, and production per owner folder (`latest.json` has no per-file production lines).
+   - Verdachtshinweise: modules with any never-fail, duplicate or example-series hint, one column each, by cases.
+   - Test/Code per world: the highest and lowest `WORLD_ENDS`, worlds with at least `WORLD_MIN_CASES` cases.
+3. **Veränderung seit dem letzten Schnappschuss**: the System row and only the scopes with a change (a Δ other than 0, or a value known on one side only).
+4. **UNKNOWN** summary, then **Cohort** when `--cohort` was given.
+
+Sizes and thresholds are named constants at the top of `render.py`: `TOP_N` (10 rows per table), `WORLD_ENDS` (5), `WORLD_MIN_CASES` (20), `COMMENT_RATIO_FACTOR` (2). Ties sort by path.
 
 Every fact is `{"provenance": TAG, "value": ...}`. `value: null` always carries `unknown: <reason>`; the one exception is `disposition`, which is empty by design until a human records one.
+
+**Disposition file.** `Gepetto/Epoptis/test_justification/disposition.json` (versioned, human-maintained, read from the observed tree), schema `gepetto-test-justification-disposition-v1`: `modules` maps a test module path to `severity` and `likelihood` (`H`, `M`, `L` or null) and `real_catch` (a list of `{fault, test}`: a named fault the module has been shown to detect, i.e. a production mutation and the test that went red; empty allowed). The reporter computes none of it. A module the file does not name gets null with `unknown: no disposition`; a missing or unreadable file gives every module null with that reason; an invalid value is null with its reason; a path that is no test module of the tree is listed in `coverage.disposition.unmatched`.
 
 | Tag | Meaning |
 |---|---|
 | OBSERVED | Measured now: product bytes, collection, run archive |
 | DERIVED | Computed from other facts |
 | DECLARED | Read from a committed declaration: `Gepetto/E3/quality/catalog_consumers.json` |
-| DISPOSITION | Human ruling; empty in this part |
+| DISPOSITION | Human ruling: `disposition` (empty), and `severity`, `likelihood`, `real_catch` from the disposition file |
 
 ## History (part 3)
 
@@ -78,7 +98,7 @@ A report keeps its own before/after, so the change is read off the tool rather t
   - System runtime is the newest archived T3 span with its `runtime_run`, which may be a run on an older tree. A run that timed fewer batches than its plan has (aborted, partial) gives `null` with that reason, because its span is not a T3's; `coverage.archive.timing_run` carries `timed_batches` and `planned_batches`.
 - **Provenance.** `OBSERVED` when a report run wrote it; `DECLARED` when it was seeded from a committed baseline document (`seeded_from` names it). The comparison says which.
 - **Previous** = the newest snapshot (by file name, which starts with the UTC time) whose identity differs from this run's. A re-run at the same identity measures nothing new, so it is skipped. If there is none, the section says so.
-- **`latest.md` section "Veränderung seit dem letzten Schnappschuss"**: per scope, before → after (Δ) for cases, test functions, test lines `.py`, modules with Hinweis 1 or 2, and runtime. `latest.json` carries the same as `history`.
+- **`latest.md` section "Veränderung seit dem letzten Schnappschuss"**: per scope, before → after (Δ) for cases, test functions, test lines `.py`, modules with Hinweis 1 or 2, and runtime; the md lists the System row and the changed scopes only. `latest.json` carries every scope as `history`.
 - **Seed.** `20261021-2045-bd1c5cc4ed96-4940b937b52a.json` is the BL-163 baseline (product `bd1c5cc4`, DevInfra `4940b937`), DECLARED from Baseline block B and the WO-2-C report: system and pytest-world totals only; functions and Hinweis did not exist then and are `null`.
 - **Written last.** The snapshot is written only after the unchanged-worktree check passed, so it always describes what was observed.
 
@@ -111,6 +131,8 @@ A report keeps its own before/after, so the change is read off the tool rather t
 | Verdacht | `example_series` (+ `series`, `functions`) | DERIVED | series in the module |
 | Hinweis | `hinweis` (+ `signals`, `weight`) | DERIVED | 0-3, see below |
 | — | `disposition` | DISPOSITION | empty |
+| Risiko | `severity`, `likelihood` | DISPOSITION | H/M/L from the disposition file; null + reason otherwise |
+| Risiko | `real_catch` | DISPOSITION | named faults shown detected, from the disposition file; null + reason when the module is not named |
 
 World, owner and system blocks sum **files**, not rows. Test code includes helpers and conftests; production code is every other tracked `Gepetto/**.py`. They carry: modules, the Gegenstand distribution, cases, test lines `.py` and other, production lines, two test/code ratios (all lines, code lines), comment/code for tests and for production, cost and frequency. System cost is the newest archived T3 span (first batch start to last batch end); a world's cost is the sum of its modules' costs and is UNKNOWN unless every module is timed (`partial_seconds` says how much is known).
 
@@ -206,7 +228,7 @@ hinweis = min(3, [never_fail_suspicion > 0] + [duplicate_suspicion > 0] + [examp
 
 Each signal is worth one point, the total is capped at 3, and nothing else enters. If any of the four inputs is UNKNOWN, the Hinweis is UNKNOWN with the reasons, which always happens for node tests. `weight` = never-fail functions + duplicate functions + functions in series. It only orders ties.
 
-- **Wo zuerst hinschauen** (`look_first`, `latest.md`): the 20 modules (`LOOK_FIRST`) with Hinweis > 0, ordered by Hinweis descending, then weight descending, then path. Each comes with its reasons in plain words.
+- **`look_first`** (`latest.json`): the 20 modules (`LOOK_FIRST`) with Hinweis > 0, ordered by Hinweis descending, then weight descending, then path.
 - **Aggregates per world, owner folder and system:**
   - Hinweis distribution `{0,1,2,3,UNKNOWN}`;
   - `hinweis_2_3_modules`;
@@ -217,6 +239,16 @@ Each signal is worth one point, the total is capped at 3, and nothing else enter
 ---
 
 ## Writing new tests
+
+A new or expanded test is admitted only when it justifies all of:
+
+- **Harm:** Severity (what slips through: critical, high, low) × Likelihood (high, medium, low, with evidence such as churn of the guarded path).
+- **Plausibility:** the fault is one a real change can introduce.
+- **Effectiveness:** independent evidence that the test detects that fault.
+- **Uniqueness:** no existing test or engine guard already catches it.
+- **Economy (Cost):** seconds per run × runs per week, plus maintenance.
+
+Harm is weighed against cost: critical × high runs at every gate; critical × low runs at T3 only or is rebuilt cheaper; low × low is not written. Without a justification the default is reject. A test proves product behaviour; a test whose subject is a test name, node id, count or catalog entry is not admitted.
 
 Three or more cases of the same rule are written as one table-driven test (`@pytest.mark.parametrize`), each row with its own expectation, never as a series of near-identical functions. Every new test carries its criticality tier: A (critical state, all gates) unmarked; B (effective, no consequential fault) `tier_b`, T3 only; C (pure form) is not written. A merge never folds an A test into a B keeper.
 
@@ -259,3 +291,5 @@ A plan containing a `full_pytest` batch selects the whole root world, minus any 
 ```
 
 The tests live in the Epoptis test tree that the gate catalog already runs. A new folder there would hold unowned tests.
+
+Tests marked `tier_b` run only at T3; T1/T2 plans deselect them.

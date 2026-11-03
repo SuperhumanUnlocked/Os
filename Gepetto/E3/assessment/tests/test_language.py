@@ -2,7 +2,7 @@
 
 Offline: the tasks, the plan binding, the shared oracle and the paired vector;
 a full run uses the fake engine of `test_method_v2_runner` (no model, no network).
-Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they run only at T3 or in a manual run.
 """
 import pytest
 
@@ -17,6 +17,10 @@ from Gepetto.E3.assessment.instruments.language.vector import (
 )
 from Gepetto.E3.assessment.instruments.reasoning.items import reasoning_tasks
 from Gepetto.E3.assessment.scoring import evaluate_task
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
+)
 from Gepetto.E3.assessment.tests.test_method_v2_runner import run
 from Gepetto.E3.assessment.tests.test_metrics import subject
 

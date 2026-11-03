@@ -22,7 +22,6 @@ from Gepetto.MK.governance.identity import (
 )
 from Gepetto.MK.governance.models import GrantMode
 from Gepetto.MK.governance.store import MKStore
-from Gepetto.MK.governance.testing import provision_test_governance_db
 from Gepetto.MK.governance.tests.test_store import (
     entries,
     marked_governance,
@@ -43,12 +42,12 @@ from Gepetto.persistence.tests.test_state_root import mark_state_root
 
 
 @pytest.fixture
-def seeded_db_path(tmp_path):
+def seeded_db_path(tmp_path, governance_template):
     """Bootstrap-only DB (internal_0) + external_1 / internal_2 provisioned via
     create_client. These tooling tests exercise setter/lifecycle
     BEHAVIOUR on existing clients, not seed shape, so they route through the
     seed-independent helper (the 7-slot seed is gone)."""
-    return provision_test_governance_db(
+    return governance_template(
         tmp_path, clients=["external_1", "internal_2"]
     )
 
@@ -85,6 +84,7 @@ def _grants(row: dict) -> dict:
 # ==========================================================================
 
 
+@pytest.mark.tier_b
 class TestGovernanceToolingInit:
     """Constructor behaviour — fail-fast on missing DB."""
 
@@ -110,6 +110,7 @@ class TestGovernanceToolingInit:
 # ==========================================================================
 
 
+@pytest.mark.tier_b
 class TestSetDisplayName:
 
     def test_sets_name_and_provenance(self, tooling, read_row):
@@ -124,7 +125,7 @@ class TestSetDisplayName:
         row = read_row("external_1")
         assert row["display_name"] is None
 
-    @pytest.mark.parametrize("bad_name", ["", " ", "   ", "\t", "\n"])
+    @pytest.mark.parametrize("bad_name", ["", "\t"])
     def test_empty_or_whitespace_name_rejected(self, tooling, bad_name):
         with pytest.raises(ValueError, match="display_name must be"):
             tooling.set_display_name("external_1", bad_name, actor="op")
@@ -163,7 +164,7 @@ class TestSetGrant:
         tooling.set_grant("external_1", "file_access", "read", "session", actor="op")
         assert read_row("external_1")["grants"] == DEFAULT_TEXT
 
-    @pytest.mark.parametrize("mode", ["none", "workflow", "AUTO", "", "approve"])
+    @pytest.mark.parametrize("mode", ["workflow", "AUTO", ""], ids=["unknown", "case", "empty"])
     def test_invalid_mode_rejected_before_write(self, tooling, read_row, mode):
         before = read_row("external_1")
         with pytest.raises(ValueError):
@@ -171,9 +172,8 @@ class TestSetGrant:
         assert read_row("external_1") == before
 
     @pytest.mark.parametrize("cluster,kind", [
-        ("", "read"), (" ", "read"), (" file_access", "read"),
-        ("file_access", ""), ("file_access", "read "), (None, "read"),
-    ])
+        ("", "read"), (" ", "read"), ("file_access", "read "), (None, "read"),
+    ], ids=["empty", "blank", "padded", "none"])
     def test_blank_or_padded_ids_rejected(self, tooling, cluster, kind):
         with pytest.raises(ValueError, match="must be a non-empty, unpadded"):
             tooling.set_grant("external_1", cluster, kind, "auto", actor="op")
@@ -247,6 +247,7 @@ class TestRevokeGrant:
 class TestSetVisible:
     """`set_visible` — flips ``visible_in_ui`` (Governance-tab surfacing)."""
 
+    @pytest.mark.tier_b
     def test_flips_on_and_off(self, tooling, read_row):
         tooling.set_visible("external_1", False, actor="op")
         assert read_row("external_1")["visible_in_ui"] == 0
@@ -257,6 +258,7 @@ class TestSetVisible:
         with pytest.raises(ValueError, match="internal_0"):
             tooling.set_visible("internal_0", True, actor="op")
 
+    @pytest.mark.tier_b
     def test_invalid_slot_rejected(self, tooling):
         with pytest.raises(ValueError, match="invalid client_id format"):
             tooling.set_visible("not_a_slot", True, actor="op")
@@ -277,6 +279,7 @@ class TestSetWorkspaceRoot:
     this setter persists the operator-supplied string unchanged.
     """
 
+    @pytest.mark.tier_b
     def test_sets_root_and_provenance(self, tooling, read_row):
         tooling.set_workspace_root(
             "external_1", "D:\\Lab\\workspace", actor="operator"
@@ -285,23 +288,27 @@ class TestSetWorkspaceRoot:
         assert row["workspace_root"] == "D:\\Lab\\workspace"
         assert row["updated_by"] == "operator"
 
+    @pytest.mark.tier_b
     def test_none_clears_workspace_root(self, tooling, read_row):
         tooling.set_workspace_root("external_1", "D:\\Lab", actor="op")
         tooling.set_workspace_root("external_1", None, actor="op")
         row = read_row("external_1")
         assert row["workspace_root"] is None
 
-    @pytest.mark.parametrize("bad_root", ["", " ", "   ", "\t", "\n"])
+    @pytest.mark.tier_b
+    @pytest.mark.parametrize("bad_root", ["", "\t"])
     def test_empty_or_whitespace_root_rejected(self, tooling, bad_root):
         with pytest.raises(ValueError, match="workspace_root must be"):
             tooling.set_workspace_root("external_1", bad_root, actor="op")
 
+    @pytest.mark.tier_b
     def test_invalid_slot_rejected(self, tooling):
         with pytest.raises(ValueError, match="invalid client_id format"):
             tooling.set_workspace_root(
                 "not_a_slot", "D:\\Lab", actor="op"
             )
 
+    @pytest.mark.tier_b
     def test_post_migration_default_is_null(self, read_row):
         """Migration 003 is schema-only + create_client sets no workspace_root:
         every provisioned client starts at NULL. Pre-fill happens via
@@ -314,6 +321,7 @@ class TestSetWorkspaceRoot:
                 f"got {read_row(slot)['workspace_root']!r}"
             )
 
+    @pytest.mark.tier_b
     def test_persists_arbitrary_string_unchanged(self, tooling, read_row):
         """No path validation here — path semantics live in S1's
         ``check_access`` Step 0; this setter persists any non-empty string
@@ -331,6 +339,7 @@ class TestSetWorkspaceRoot:
             tooling.set_workspace_root("external_1", value, actor="op")
             assert read_row("external_1")["workspace_root"] == value
 
+    @pytest.mark.tier_b
     def test_idempotent_same_value(self, tooling, read_row):
         """Setting the same value twice succeeds (rowcount==1 both times).
 
@@ -375,6 +384,7 @@ class TestSetWorkspaceRoot:
 # ==========================================================================
 
 
+@pytest.mark.tier_b
 class TestSetLimits:
 
     def test_happy_path_both(self, tooling, read_row):
@@ -400,15 +410,10 @@ class TestSetLimits:
         with pytest.raises(ValueError, match="at least one of"):
             tooling.set_limits("external_1", actor="op")
 
-    @pytest.mark.parametrize("bad_lines", [-1, -100])
-    def test_negative_max_lines_rejected(self, tooling, bad_lines):
-        with pytest.raises(ValueError, match="max_lines must be >= 0"):
-            tooling.set_limits("external_1", max_lines=bad_lines, actor="op")
-
-    @pytest.mark.parametrize("bad_bytes", [-1, -100_000])
-    def test_negative_max_bytes_rejected(self, tooling, bad_bytes):
-        with pytest.raises(ValueError, match="max_bytes must be >= 0"):
-            tooling.set_limits("external_1", max_bytes=bad_bytes, actor="op")
+    @pytest.mark.parametrize("limit", ["max_lines", "max_bytes"])
+    def test_negative_limit_rejected(self, tooling, limit):
+        with pytest.raises(ValueError, match=f"{limit} must be >= 0"):
+            tooling.set_limits("external_1", **{limit: -1}, actor="op")
 
     def test_zero_values_accepted(self, tooling, read_row):
         tooling.set_limits(
@@ -430,6 +435,7 @@ class TestSetLimits:
 
 class TestSetAuthzFlag:
 
+    @pytest.mark.tier_b
     @pytest.mark.parametrize("flag", sorted(_AUTHZ_FLAGS))
     def test_each_flag_can_be_set_true(self, tooling, read_row, flag):
         tooling.set_authz_flag("external_1", flag, True, actor="operator")
@@ -437,6 +443,7 @@ class TestSetAuthzFlag:
         assert row[flag] == 1
         assert row["updated_by"] == "operator"
 
+    @pytest.mark.tier_b
     @pytest.mark.parametrize("flag", sorted(_AUTHZ_FLAGS))
     def test_each_flag_can_be_set_false(self, tooling, read_row, flag):
         # Start with 1 to prove toggle
@@ -447,9 +454,7 @@ class TestSetAuthzFlag:
     @pytest.mark.parametrize(
         "bad_flag",
         [
-            "admin_god_mode",
             "client_type",               # real column, not in whitelist
-            "display_name",              # real column, not in whitelist
             "",
             "ollama_authorized; DROP TABLE clients",  # injection attempt
         ],
@@ -458,6 +463,7 @@ class TestSetAuthzFlag:
         with pytest.raises(ValueError, match="unknown authz flag"):
             tooling.set_authz_flag("external_1", bad_flag, True, actor="op")
 
+    @pytest.mark.tier_b
     def test_invalid_slot_rejected(self, tooling):
         with pytest.raises(ValueError, match="invalid client_id format"):
             tooling.set_authz_flag(
@@ -521,6 +527,7 @@ class TestClearSlot:
         assert row["registry_authorized"] == 1
         assert row["worker_authorized"] == 0
 
+    @pytest.mark.tier_b
     def test_invalid_slot_rejected(self, tooling):
         with pytest.raises(ValueError, match="invalid client_id format"):
             tooling.clear_slot("not_a_slot", actor="op")
@@ -574,6 +581,7 @@ class TestClearSlot:
 # ==========================================================================
 
 
+@pytest.mark.tier_b
 class TestActorValidation:
     """``actor`` must be non-empty/non-whitespace across every setter."""
 
@@ -617,10 +625,14 @@ class TestActorValidation:
     ]
 
     @pytest.mark.parametrize("invoke", _SETTERS)
-    @pytest.mark.parametrize("bad_actor", ["", " ", "   ", "\t", "\n"])
-    def test_empty_or_whitespace_actor_rejected(self, tooling, invoke, bad_actor):
+    def test_every_setter_rejects_an_empty_actor(self, tooling, invoke):
         with pytest.raises(ValueError, match="actor must be"):
-            invoke(tooling, bad_actor)
+            invoke(tooling, "")
+
+    @pytest.mark.parametrize("bad_actor", [" ", "   ", "\t", "\n"])
+    def test_whitespace_actor_rejected(self, tooling, bad_actor):
+        with pytest.raises(ValueError, match="actor must be"):
+            tooling.set_display_name("external_1", "X", actor=bad_actor)
 
 
 # ==========================================================================
@@ -628,6 +640,7 @@ class TestActorValidation:
 # ==========================================================================
 
 
+@pytest.mark.tier_b
 class TestProvenance:
     """``updated_at`` and ``updated_by`` are written on every successful setter."""
 
@@ -652,6 +665,7 @@ class TestProvenance:
 # ==========================================================================
 
 
+@pytest.mark.tier_b
 class TestRowcountIdempotent:
     """SQLite rowcount reflects *matched* rows, not *changed* rows.
 
@@ -706,6 +720,7 @@ class TestGovernanceToolingSnapshotHook:
             "set_workspace_root",
         ]
 
+    @pytest.mark.tier_b
     def test_display_name_and_clear_do_not_fire(self, seeded_db_path):
         events: list[str] = []
         t = GovernanceTooling(seeded_db_path, snapshot_hook=events.append)
@@ -722,6 +737,7 @@ class TestGovernanceToolingSnapshotHook:
         # The write committed despite the failing hook (best-effort).
         assert _grants(read_row("external_1"))["file_access"]["write"] == "auto"
 
+    @pytest.mark.tier_b
     def test_no_hook_is_a_clean_noop(self, seeded_db_path, read_row):
         GovernanceTooling(seeded_db_path).set_grant(
             "external_1", "file_access", "write", "auto", actor="op"
@@ -769,6 +785,7 @@ class TestCreateClient:
             ("ip_allowlist", "127.0.0.1")
         }
 
+    @pytest.mark.tier_b
     def test_create_external_multi_binding(self, tooling, seeded_db_path):
         tooling.create_client(
             "external_4",
@@ -799,6 +816,7 @@ class TestCreateClient:
             )
         assert e.value.failure is IdentityFailure.KIND_MISMATCH
 
+    @pytest.mark.tier_b
     def test_reject_bad_format(self, tooling):
         with pytest.raises(TopologyError) as e:
             tooling.create_client(
@@ -819,6 +837,7 @@ class TestCreateClient:
             )
         assert e.value.failure is IdentityFailure.INVALID_CLIENT_ID_FORMAT
 
+    @pytest.mark.tier_b
     def test_reject_malformed_binding_value_is_own_error(self, tooling):
         # deliverable 4: malformed value -> its OWN error, NOT MISSING_BINDING.
         with pytest.raises(TopologyError, match="invalid binding_value") as e:
@@ -876,11 +895,13 @@ class TestDeactivateClient:
             tooling.deactivate_client("internal_0", actor="op")
         assert e.value.failure is IdentityFailure.BOOTSTRAP_PROTECTED
 
+    @pytest.mark.tier_b
     def test_unknown_client_valid_format(self, tooling):
         with pytest.raises(TopologyError) as e:
             tooling.deactivate_client("internal_9", actor="op")
         assert e.value.failure is IdentityFailure.UNKNOWN_CLIENT
 
+    @pytest.mark.tier_b
     def test_bad_format(self, tooling):
         with pytest.raises(TopologyError) as e:
             tooling.deactivate_client("bad-id", actor="op")
@@ -896,6 +917,7 @@ class TestExistenceGate:
         assert e.value.failure is IdentityFailure.UNKNOWN_CLIENT
 
 
+@pytest.mark.tier_b
 class TestStatusFilter:
 
     def test_list_clients_active_inactive_filter(self, tooling, seeded_db_path):

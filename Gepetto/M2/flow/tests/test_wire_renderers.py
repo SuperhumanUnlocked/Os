@@ -65,6 +65,7 @@ def test_read_issue_mapping_is_lossless(
 
 
 
+@pytest.mark.tier_b
 def test_read_denied_reason_without_failure_class_stays_issue_less() -> None:
     routed = RoutedReadResult(outcome="denied", reason="unknown_action")
 
@@ -74,6 +75,7 @@ def test_read_denied_reason_without_failure_class_stays_issue_less() -> None:
     assert wire.issue is None
     assert wire.meta == {"reason": "unknown_action"}
 
+@pytest.mark.tier_b
 def test_read_success_mapping_preserves_data_diagnostics_and_meta() -> None:
     routed = RoutedReadResult(
         outcome="success",
@@ -93,6 +95,7 @@ def test_read_success_mapping_preserves_data_diagnostics_and_meta() -> None:
     assert wire.meta == routed.meta
 
 
+@pytest.mark.tier_b
 def test_read_session_required_preserves_reason_diagnostics_and_meta() -> None:
     routed = RoutedReadResult(
         outcome="session_required",
@@ -141,6 +144,7 @@ def test_poll_error_mapping_is_lossless(
     assert wire.issue.message == _expected_message(failure_class, reason)
 
 
+@pytest.mark.tier_b
 def test_poll_groundless_denied_maps_without_issue() -> None:
     routed = RoutedPollResult(outcome="denied")
 
@@ -153,6 +157,7 @@ def test_poll_groundless_denied_maps_without_issue() -> None:
     assert wire.to_wire("model_compact") == {"outcome": "denied"}
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize(
     ("routed", "expected_meta"),
     (
@@ -193,6 +198,7 @@ def test_poll_terminal_non_issue_outcomes_preserve_meta_and_reason(
     assert wire.meta == expected_meta
 
 
+@pytest.mark.tier_b
 def test_poll_rejected_produces_issue_from_reason() -> None:
     """Hub-rejected poll: reason "operator_rejected" projects to code
     approval.rejected + coarse class approval; the raw failure_class
@@ -212,6 +218,7 @@ def test_poll_rejected_produces_issue_from_reason() -> None:
     assert wire.meta == {}
 
 
+@pytest.mark.tier_b
 def test_read_session_pending_approval_emits_signal() -> None:
     """session-pending-approval reason routes to the Signals axis (a
     continuation signal, not a failure); outcome stays session_required,
@@ -237,6 +244,7 @@ def test_read_session_pending_approval_emits_signal() -> None:
     assert set(signal.to_wire()) == {"code", "message", "continuation"}
 
 
+@pytest.mark.tier_b
 def test_poll_success_preserves_data() -> None:
     routed = RoutedPollResult(
         outcome="success",
@@ -257,6 +265,7 @@ def test_poll_success_preserves_data() -> None:
     assert wire.meta == {}
 
 
+@pytest.mark.tier_b
 def test_model_compact_key_sets_for_mapped_results() -> None:
     success = read_to_wire(
         RoutedReadResult(
@@ -289,6 +298,7 @@ def test_model_compact_key_sets_for_mapped_results() -> None:
     assert "meta" not in success
 
 
+@pytest.mark.tier_b
 def test_operator_detail_key_sets_for_mapped_results() -> None:
     body = read_to_wire(
         RoutedReadResult(
@@ -310,6 +320,7 @@ def test_error_without_failure_class_or_reason_still_stresses_invariant() -> Non
 
 
 
+@pytest.mark.tier_b
 def test_read_success_mapping_carries_reduction_unchanged() -> None:
     """BL-128 AP-2: M2 routes the EC reduction facts as opaque data -- no
     re-key, no copy into another axis, no interpretation."""

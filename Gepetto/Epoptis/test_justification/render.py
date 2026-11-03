@@ -6,6 +6,18 @@ from . import history
 
 UNKNOWN = "UNKNOWN"
 
+# Auffälligkeiten: sizes and thresholds of the md view (latest.json is never cut).
+# Most rows one signal table shows; the rest are counted in a closing line.
+TOP_N = 10
+# Rows taken from each end of the per-world Test/Code ranking.
+WORLD_ENDS = 5
+# A world enters the Test/Code ranking only with at least this many cases.
+WORLD_MIN_CASES = 20
+# A comment/code ratio stands out above this multiple of the system ratio of its kind.
+COMMENT_RATIO_FACTOR = 2
+# The subject a module is expected to have; every other one is listed.
+PRODUCT_SUBJECT = "Produktcode"
+
 
 def _v(f: dict | None, key: str | None = None) -> str:
     if f is None or f.get("value") is None:
@@ -31,63 +43,155 @@ def _lines(f: dict) -> str:
     return UNKNOWN if v is None else f"{v['lines']:,} ({v['code']:,}/{v['comment']:,}/{v['blank']:,})"
 
 
-def _group_table(title: str, groups: dict[str, dict]) -> list[str]:
-    out = [f"## {title}", "",
-           "| | Module | Fälle | Testzeilen .py (Code/Komm./Leer) | Prod.-Zeilen | Test/Code | Komm./Code Test | Kosten s | Frequenz |",
-           "|---|---|---|---|---|---|---|---|---|"]
-    for name, g in groups.items():
-        out.append(f"| {name} | {_v(g['modules'])} | {_v(g['cases'])} | {_lines(g['test_lines_py'])} | "
-                   f"{_v(g['production_lines'], 'lines')} | {_v(g['test_code_ratio'])} | "
-                   f"{_v(g['comment_code_ratio_tests'])} | {_v(g['execution_cost_seconds'])} | {_freq(g['execution_frequency'])} |")
+# A disposition fact nobody has recorded yet; recorded values print as they are.
+NOT_RECORDED = "·"
+
+
+def _risk(f: dict) -> str:
+    return NOT_RECORDED if f.get("value") is None else f["value"]
+
+
+def _catch(f: dict) -> str:
+    """✓ with the number of named faults the module has been shown to detect."""
+    return f"✓ {len(f['value'])}" if f.get("value") else NOT_RECORDED
+
+
+def _disposition_cells(r: dict) -> str:
+    facts = r["facts"]
+    return f"{_risk(facts['severity'])} | {_risk(facts['likelihood'])} | {_catch(facts['real_catch'])}"
+
+
+DISPOSITION_HEADER = ["S", "L", "Real catch"]
+
+
+def _num(f: dict | None) -> float:
+    """Sort key of a fact: its value, UNKNOWN last."""
+    value = None if f is None else f.get("value")
+    return -1.0 if value is None else float(value)
+
+
+def _table(title: str, intro: str, header: list[str], rows: list[str], hidden: int = 0) -> list[str]:
+    """One signal: omitted entirely when it has no row."""
+    if not rows:
+        return []
+    out = [f"### {title}", ""]
+    if intro:
+        out += [intro, ""]
+    out += ["| " + " | ".join(header) + " |", "|" + "---|" * len(header), *rows]
+    if hidden:
+        out += ["", f"… und {hidden} weitere (`latest.json`)."]
     return out + [""]
 
 
-def _short(node: str) -> str:
-    """`Gepetto/A/tests/test_x.py::f` -> `test_x.py`, the part a reader recognises."""
-    return node.split("::")[0].rsplit("/", 1)[-1]
+def _top(items: list, key, limit: int = TOP_N) -> tuple[list, int]:
+    ranked = sorted(items, key=key)
+    return ranked[:limit], max(0, len(ranked) - limit)
 
 
-def _target_name(target: str) -> str:
-    path, _, name = target.partition("::")
-    return f"{name} ({path.rsplit('/', 1)[-1]})"
+def _by_cases_key(r: dict) -> tuple:
+    return -_num(r["facts"]["cases"]), r["module"]
 
 
-def _n(count: int, one: str, many: str) -> str:
-    return f"{count} {one if count == 1 else many}"
+def _unreached(report: dict) -> list[str]:
+    holes = report["system"]["unreached_production_files"]
+    if holes["value"] is None:
+        return ["### Unerreichte Produktionsdateien", "", f"UNKNOWN: {holes['unknown']}", ""]
+    rows = [f"| `{f['file']}` | {f['code']:,} | {name} |"
+            for name, g in report["owners"].items() for f in g["unreached_production_files"].get("files") or []]
+    return _table("Unerreichte Produktionsdateien", "Produktionsdateien mit Code, die kein Testmodul erreicht "
+                  "(Dateiebene, nicht Zeilen).", ["Datei", "Code-Zeilen", "Owner-Ordner"], rows)
 
 
-def why(facts: dict, module: str = "") -> list[str]:
-    """The Hinweis signals of one module, in words a non-programmer can follow."""
+def _subjects(rows: list[dict]) -> list[str]:
+    odd = [r for r in rows if r["facts"]["gegenstand"].get("value") != PRODUCT_SUBJECT]
+    shown, hidden = _top(odd, _by_cases_key)
+    return _table(f"Gegenstand ≠ {PRODUCT_SUBJECT}", "Module, deren Gegenstand nicht Produktcode ist, nach Fällen.",
+                  ["Modul", "Gegenstand", "Fälle", *DISPOSITION_HEADER],
+                  [f"| {r['module']} | {_v(r['facts']['gegenstand'])} | {_v(r['facts']['cases'])} | "
+                   f"{_disposition_cells(r)} |" for r in shown],
+                  hidden)
+
+
+def _by_cases(rows: list[dict]) -> list[str]:
+    shown, _ = _top(rows, _by_cases_key)
+    return _table(f"Top {TOP_N} Module nach Fällen", "",
+                  ["Modul", "Fälle", "Zeilen (Code/Komm./Leer)", "Kosten s", *DISPOSITION_HEADER],
+                  [f"| {r['module']} | {_v(r['facts']['cases'])} | {_lines(r['facts']['lines'])} | "
+                   f"{_v(r['facts']['execution_cost_seconds'])} | {_disposition_cells(r)} |" for r in shown])
+
+
+def _by_cost(rows: list[dict]) -> list[str]:
+    known = [r for r in rows if r["facts"]["execution_cost_seconds"].get("value") is not None]
+    shown, _ = _top(known, lambda r: (-_num(r["facts"]["execution_cost_seconds"]), r["module"]))
+    return _table(f"Top {TOP_N} Module nach Ausführungszeit",
+                  f"Nur Module mit bekannten Kosten ({len(known)} von {len(rows)}).", ["Modul", "Kosten s", "Fälle"],
+                  [f"| {r['module']} | {_v(r['facts']['execution_cost_seconds'])} | {_v(r['facts']['cases'])} |"
+                   for r in shown])
+
+
+def _comment_ratios(report: dict) -> list[str]:
     out = []
-    nf = facts["never_fail_suspicion"]
-    if nf.get("value"):
-        reasons = [r for f in nf["functions"] for r in f["reasons"]]
-        parts = [f"{reasons.count(code)} {text}" for code, text in (
-            ("NO_ASSERTION", "ohne jede Prüfung"), ("TAUTOLOGY", "mit einer Prüfung, die immer stimmt"),
-            ("CONSTANT", "die nur feste Werte vergleichen"), ("CATCH_ALL", "die jeden Fehler abfangen"))
-            if reasons.count(code)]
-        verb = "kann" if nf["value"] == 1 else "können"
-        out.append(f"{nf['value']} von {nf['of_functions']} Testfunktionen {verb} kaum scheitern ({', '.join(parts)})")
-    dup = facts["duplicate_suspicion"]
-    if dup.get("value"):
-        same = sum(1 for d in dup["functions"] if d["kind"] == "IDENTICAL_BODY")
-        own = _short(module)
-        partners = sorted({"derselben Datei" if _short(p) == own and p.startswith(module + "::") else _short(p)
-                           for d in dup["functions"] for p in d["partners"]})
-        verb = "prüft" if dup["value"] == 1 else "prüfen"
-        text = f"{_n(dup['value'], 'Testfunktion', 'Testfunktionen')} {verb} dasselbe wie ein anderer Test"
-        if same:
-            text += f" ({same} davon wortgleich)"
-        out.append(text + f", z. B. in {', '.join(partners[:3])}")
-    series = facts["example_series"]
-    if series.get("value"):
-        top = series["series"][0]
-        out.append(f"Beispielreihe: {top['functions']} Testfunktionen rufen {_target_name(top['targets'][0])} "
-                   f"gleich auf, nur mit anderen Werten" + (f" (+{_n(series['value'] - 1, 'weitere Reihe', 'weitere Reihen')})"
-                                                           if series["value"] > 1 else ""))
-    if facts["empty_reach"].get("value"):
-        out.append("erreicht keinen Produktionscode; prüft eher Werkzeuge, Kataloge oder Texte")
+    system = report["system"]
+    if system["comment_code_ratio_tests"].get("value") is not None:
+        limit = COMMENT_RATIO_FACTOR * system["comment_code_ratio_tests"]["value"]
+        high = [r for r in report["rows"] if _num(r["facts"]["comment_code_ratio"]) > limit]
+        shown, hidden = _top(high, lambda r: (-_num(r["facts"]["comment_code_ratio"]), r["module"]))
+        out += _table(f"Komm./Code Tests über {COMMENT_RATIO_FACTOR} × Systemwert "
+                      f"({_v(system['comment_code_ratio_tests'])})", "",
+                      ["Modul", "Komm./Code", "Zeilen (Code/Komm./Leer)"],
+                      [f"| {r['module']} | {_v(r['facts']['comment_code_ratio'])} | {_lines(r['facts']['lines'])} |"
+                       for r in shown], hidden)
+    if system["comment_code_ratio_production"].get("value") is not None:
+        limit = COMMENT_RATIO_FACTOR * system["comment_code_ratio_production"]["value"]
+        high = [(n, g) for n, g in report["owners"].items() if _num(g["comment_code_ratio_production"]) > limit]
+        shown, hidden = _top(high, lambda item: (-_num(item[1]["comment_code_ratio_production"]), item[0]))
+        out += _table(f"Komm./Code Produktion über {COMMENT_RATIO_FACTOR} × Systemwert "
+                      f"({_v(system['comment_code_ratio_production'])})",
+                      "Je Owner-Ordner; `latest.json` führt Produktionszeilen nicht je Datei.",
+                      ["Owner-Ordner", "Komm./Code", "Prod.-Zeilen (Code/Komm./Leer)"],
+                      [f"| {n} | {_v(g['comment_code_ratio_production'])} | {_lines(g['production_lines'])} |"
+                       for n, g in shown], hidden)
     return out
+
+
+def _share(f: dict) -> str:
+    """`value/of_functions` for a function-level hint, `0` when it found nothing."""
+    if not f.get("value") or f.get("of_functions") is None:
+        return _v(f)
+    return f"{f['value']}/{f['of_functions']}"
+
+
+def _suspicions(rows: list[dict]) -> list[str]:
+    hinted = [r for r in rows if any(r["facts"][k].get("value") for k in
+                                     ("never_fail_suspicion", "duplicate_suspicion", "example_series"))]
+    shown, hidden = _top(hinted, _by_cases_key)
+    return _table("Verdachtshinweise", "Module mit mindestens einem Hinweis, nach Fällen. Kaum scheiternd und "
+                  "Doppelt: Funktionen von allen; Reihen: Anzahl Beispielreihen. Ein Hinweis zeigt nur, wo ein "
+                  "Mensch zuerst nachsehen kann; er sagt nicht, dass ein Test falsch ist.",
+                  ["Modul", "Fälle", "Kaum scheiternd", "Doppelt", "Reihen"],
+                  [f"| {r['module']} | {_v(r['facts']['cases'])} | {_share(r['facts']['never_fail_suspicion'])} | "
+                   f"{_share(r['facts']['duplicate_suspicion'])} | {_v(r['facts']['example_series'])} |"
+                   for r in shown], hidden)
+
+
+def _world_ratios(report: dict) -> list[str]:
+    worlds = [(n, g) for n, g in report["worlds"].items()
+              if _num(g["cases"]) >= WORLD_MIN_CASES and g["test_code_ratio"].get("value") is not None]
+    ranked = sorted(worlds, key=lambda item: (-_num(item[1]["test_code_ratio"]), item[0]))
+    rows = [f"| {n} | {_v(g['test_code_ratio'])} | {_v(g['cases'])} | {_v(g['test_lines_py'], 'lines')} | "
+            f"{_v(g['production_lines'], 'lines')} |" for n, g in ranked]
+    if len(rows) > 2 * WORLD_ENDS:
+        rows = rows[:WORLD_ENDS] + ["| … | | | | |"] + rows[-WORLD_ENDS:]
+    return _table(f"Test/Code je Welt (höchste und niedrigste {WORLD_ENDS})",
+                  f"Welten mit mindestens {WORLD_MIN_CASES} Fällen.",
+                  ["Welt", "Test/Code", "Fälle", "Testzeilen .py", "Prod.-Zeilen"], rows)
+
+
+def auffaelligkeiten(report: dict) -> list[str]:
+    """Only what stands out, one short table per signal; an empty signal is left out."""
+    rows = report["rows"]
+    return ["## Auffälligkeiten", "", *_unreached(report), *_subjects(rows), *_by_cases(rows), *_by_cost(rows),
+            *_comment_ratios(report), *_suspicions(rows), *_world_ratios(report)]
 
 
 def render_markdown(report: dict) -> str:
@@ -100,9 +204,11 @@ def render_markdown(report: dict) -> str:
         f"Generated {report['generated_at']} · product `{src['head'][:12]}` on `{src['branch']}` · "
         f"worktree unchanged: {src['worktree_unchanged']} · run {report['run']['duration_seconds']} s",
         "",
-        "Lossy view of `latest.json` (the complete record, with every UNKNOWN reason and subject target). "
+        "Lossy view of `latest.json`, which alone holds the complete record: every module, world and owner "
+        "table, every UNKNOWN reason and subject target. "
         "Facts only: no verdicts. Provenance: OBSERVED measured now · DERIVED computed · "
-        "DECLARED import map · DISPOSITION human (empty).",
+        "DECLARED import map · DISPOSITION human, from `disposition.json` (S severity, L likelihood, "
+        "Real catch = named faults shown detected; · not recorded).",
         "",
         "## System",
         "",
@@ -125,55 +231,11 @@ def render_markdown(report: dict) -> str:
         f"{archive.get('timing_unknown') or ''}",
         "",
     ]
+    out += auffaelligkeiten(report)
     if "history" in report:
-        out += history.render(report["history"])
-    rows = {r["module"]: r for r in report["rows"]}
-    out += ["## Wo zuerst hinschauen", "",
-            "Die Module mit dem höchsten Hinweis (0 bis 3). Ein Hinweis zeigt nur, wo ein Mensch zuerst "
-            "nachsehen kann; er sagt nicht, dass ein Test falsch oder überflüssig ist. Je ein Punkt für: "
-            "Tests, die kaum scheitern können · Tests, die dasselbe prüfen wie andere · eine Beispielreihe · "
-            "kein erreichter Produktionscode (höchstens 3).", "",
-            "| # | Modul | Hinweis | Warum |", "|---|---|---|---|"]
-    for i, item in enumerate(report["look_first"], 1):
-        out.append(f"| {i} | {item['module']} | {item['hinweis']} | "
-                   f"{' · '.join(why(rows[item['module']]['facts'], item['module']))} |")
-    out += ["", "## Hinweis und Reichweite je Welt", "",
-            "| Welt | Module | Hinweis 0/1/2/3/UNKNOWN | Module mit Hinweis 2-3 | Kaum scheiternde Funktionen | "
-            "Doppelt-Verdacht Funktionen | Beispielreihen | Ohne Reichweite | Unerreichte Produktionsdateien |",
-            "|---|---|---|---|---|---|---|---|---|"]
-    for name, g in [*report["worlds"].items(), ("System", report["system"])]:
-        h = g["hinweis"]["value"]
-        holes = g["unreached_production_files"]
-        out.append(f"| {name} | {_v(g['modules'])} | {'/'.join(str(h.get(k, 0)) for k in ('0', '1', '2', '3', 'UNKNOWN'))} | "
-                   f"{_v(g['hinweis_2_3_modules'])} | {_v(g['never_fail_suspicion'])} | "
-                   f"{_v(g['duplicate_suspicion'])} | {_v(g['example_series'])} | {_v(g['empty_reach_modules'])} | "
-                   f"{_v(holes)}" + ("" if holes["value"] is None else f" von {holes['of_files']}") + " |")
-    out.append("")
-    out += _group_table("Welten", report["worlds"])
-    out += _group_table("Owner-Ordner", report["owners"])
-    out += ["## Module", "",
-            "| Modul | Gegenstand | Fälle | Zeilen (Code/Komm./Leer) | Prod. erreicht | Test/Code | Komm./Code | Kosten s | "
-            "Frequenz | Reichweite Dateien | Kaum scheiternd | Doppelt | Reihen | Hinweis |",
-            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
-    for r in report["rows"]:
-        f = r["facts"]
-        out.append(f"| {r['module']} | {_v(f['gegenstand'])} | {_v(f['cases'])} | {_lines(f['lines'])} | "
-                   f"{_v(f['production_loc'])} | {_v(f['test_code_ratio'])} | {_v(f['comment_code_ratio'])} | "
-                   f"{_v(f['execution_cost_seconds'])} | {_freq(f['execution_frequency'])} | {_v(f['reach'])} | "
-                   f"{_v(f['never_fail_suspicion'])} | {_v(f['duplicate_suspicion'])} | {_v(f['example_series'])} | "
-                   f"{_v(f['hinweis'])} |")
-    out += ["", "## Unerreichte Produktionsdateien", "",
-            "Produktionsdateien mit Code, die kein Testmodul erreicht (Dateiebene, nicht Zeilen).", ""]
-    holes = report["system"]["unreached_production_files"]
-    if holes["value"] is None:
-        out.append(f"UNKNOWN: {holes['unknown']}")
-    else:
-        for name, g in report["owners"].items():
-            files = g["unreached_production_files"].get("files") or []
-            if files:
-                out.append(f"- **{name}** ({len(files)}): " + ", ".join(f"`{f['file']}` ({f['code']})" for f in files))
+        out += history.render(report["history"], changed_only=True)
     cov = report["coverage"]
-    out += ["", "## UNKNOWN", "",
+    out += ["## UNKNOWN", "",
             f"- Facts UNKNOWN per column: {cov['unknown_facts_per_column']}",
             f"- Collection: {cov['collection_unknown'] or 'complete'}",
             f"- Import map: {cov['import_map']}",

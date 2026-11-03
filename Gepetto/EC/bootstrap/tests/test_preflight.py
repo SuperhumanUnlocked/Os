@@ -52,6 +52,7 @@ def check(result, name):
     return next(item for item in result.checks if item.name == name)
 
 
+@pytest.mark.tier_b
 class TestHappyPath:
     def test_complete_environment_passes(self):
         result = preflight()
@@ -140,6 +141,7 @@ class TestPersistenceDryRunConsumption:
         assert "not executed" in check(result, "persistence_dry_run").detail
 
 
+@pytest.mark.tier_b
 class TestEnvMappingL3:
     def test_required_keys_come_from_the_declared_facts(self):
         declared: set[str] = set()
@@ -174,6 +176,7 @@ class TestFactResolvability:
         assert check(preflight(), "facts_resolvable").status is CheckStatus.PASSED
 
 
+@pytest.mark.tier_b
 class TestSparkWarning:
     def test_spark_warning_is_recorded_without_failing_the_campaign(self):
         result = preflight(spark_warning="SPARK_ENDPOINT_DEFAULTED: running on 127.0.0.1")
@@ -262,6 +265,7 @@ class TestEnvironmentPresenceLive:
             assert handle.read(2) == b"MZ", "reported present, not a PE image"
 
 
+@pytest.mark.tier_b
 class TestM2HealthEvidence:
     """BL-168 AP-2b-2: the campaign's startup evidence for M2 reads M2's
     `/health` over real HTTP. M2's two answers, as its FACT_SHEET states them:
@@ -304,17 +308,15 @@ class TestM2HealthEvidence:
             server.shutdown()
             server.server_close()
 
-    @pytest.mark.parametrize("count", [0, 3])
-    def test_a_healthy_m2_is_ready_whatever_its_worker_count(self, count):
-        ok, detail = self._probe(200, {"status": "healthy", "worker_eligible_count": count})
-        assert ok is True, detail
-
-    @pytest.mark.parametrize(
-        "code", ["REGISTRY_MISSING", "NOT_PRODUCTION_ROOT", "REGISTRY_UNAVAILABLE"])
-    def test_an_m2_without_its_registry_is_not_ready(self, code):
-        ok, detail = self._probe(503, {
-            "status": "unhealthy", "worker_eligible_count": None,
-            "registry_error": code,
-        })
-        assert ok is False
-        assert detail.endswith("/health -> HTTP 503")
+    @pytest.mark.parametrize(("status", "body", "ready"), [
+        pytest.param(200, {"status": "healthy", "worker_eligible_count": 0}, True, id="healthy-no-workers"),
+        pytest.param(200, {"status": "healthy", "worker_eligible_count": 3}, True, id="healthy-workers"),
+        *(pytest.param(503, {"status": "unhealthy", "worker_eligible_count": None, "registry_error": code},
+                       False, id=f"registry-{code}")
+          for code in ("REGISTRY_MISSING", "NOT_PRODUCTION_ROOT", "REGISTRY_UNAVAILABLE")),
+    ])
+    def test_m2_health_decides_readiness(self, status, body, ready):
+        ok, detail = self._probe(status, body)
+        assert ok is ready, detail
+        if not ready:
+            assert detail.endswith("/health -> HTTP 503")

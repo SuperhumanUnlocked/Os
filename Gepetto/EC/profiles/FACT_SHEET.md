@@ -357,6 +357,18 @@ WIRING members (outside the prefix, as a WIRING member must be), declared in
 - `EC/router/tests/test_client_deploy.py::TestTypedOutcomes` — the Router route
   carries the reconciler's verdict verbatim.
 
+Tests of this package are in turn WIRING members of three other Families:
+
+- `ec_registry.instance_lifecycle_authority`: `tests/test_cli.py`,
+  `tests/test_provisioning.py`, `tests/test_reconcile.py` and
+  `tests/test_reconcile_authority.py::TestReconcileAllIsBoundToTheAuthorityRule`;
+- `ec_device_agents.target_launch_contract`: `tests/test_cli.py`,
+  `tests/test_contracts.py::TestVocabularyStaysInStepWithTheDeployPort` and
+  `tests/test_reconcile.py::TestAggregation`;
+- `persistence.managed_database_lifecycle`: `tests/test_reconcile.py::TestRootGuard`.
+
+`tier_b` tests run only at T3.
+
 ---
 
 ## Not here

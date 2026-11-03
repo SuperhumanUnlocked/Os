@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -103,6 +104,38 @@ class _AnyActiveClient:
 
     def get_client(self, client_id: str):
         return self._Client()
+
+
+@pytest.fixture(scope="module")
+def registry_template(tmp_path_factory):
+    """The head schema, migrated once for this module and copied per test."""
+    template = tmp_path_factory.mktemp("registry-template") / "registry.db"
+    apply_registry_migrations(template)
+    pristine = template.read_bytes()
+    yield template
+    assert template.read_bytes() == pristine, "a test wrote to the shared registry template"
+
+
+@pytest.fixture(autouse=True)
+def _migrate_from_template(registry_template, monkeypatch):
+    """Every `apply_registry_migrations` in this module copies the template.
+
+    A path that already holds a database still goes through the real runner,
+    which keeps the helper's idempotent contract for a second call.
+    """
+    migrate = apply_registry_migrations
+
+    def copy_or_migrate(db_path):
+        db_path = Path(db_path)
+        if db_path.exists():
+            migrate(db_path)
+            return
+        sidecars = sorted(p.name for p in registry_template.parent.iterdir() if p != registry_template)
+        assert not sidecars, f"registry template has sidecars: {sidecars}"
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(registry_template, db_path)
+
+    monkeypatch.setattr(f"{__name__}.apply_registry_migrations", copy_or_migrate)
 
 
 @pytest.fixture(autouse=True)

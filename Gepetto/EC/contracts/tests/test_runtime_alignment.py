@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import dataclasses
 import inspect
 import pathlib
 import typing
@@ -66,38 +67,14 @@ MCP_HANDLER_FOR_TOOL = {
 }
 
 
-@pytest.mark.parametrize("tool,param", DEFAULT_SITES)
-def test_mcp_handler_default_is_the_declared_object(tool, param) -> None:
-    """Dead on the MCP path (the synthetic signature shadows them), live for
-    direct calls -- sourced either way, so they cannot disagree."""
-    handler = getattr(mcp_adapter.MCPAdapter, MCP_HANDLER_FOR_TOOL[tool])
-    defaults = _handler_defaults(handler)
-    if param not in defaults:  # exclude_patterns is handled as None-sentinel
-        pytest.skip(f"{tool}.{param} is not a handler signature default")
-    assert defaults[param] is tool_catalog.param_default(tool, param)
-
-
 HTTP_MODEL_FOR_TOOL = {
-    "access_read_preview": ("ReadRequest", {"lines"}),
-    "access_read_tail": ("ReadRequest", {"lines"}),
-    "access_read_multi": ("ReadMultiRequest", {"lines", "full"}),
-    "access_search_content": (
-        "SearchContentRequest",
-        {"path", "file_pattern", "max_results", "context_lines"},
-    ),
-    "access_find": ("FindRequest", {"path", "pattern", "type", "max_results"}),
-    "access_tree": ("TreeRequest", {"path", "max_depth"}),
+    "access_read_preview": "ReadRequest",
+    "access_read_tail": "ReadRequest",
+    "access_read_multi": "ReadMultiRequest",
+    "access_search_content": "SearchContentRequest",
+    "access_find": "FindRequest",
+    "access_tree": "TreeRequest",
 }
-
-
-@pytest.mark.parametrize("tool,param", DEFAULT_SITES)
-def test_http_model_default_is_the_declared_object(tool, param) -> None:
-    model_name, params = HTTP_MODEL_FOR_TOOL[tool]
-    if param not in params:
-        pytest.skip(f"{tool}.{param} has no field on {model_name}")
-    model = getattr(http_models, model_name)
-    assert model.model_fields[param].default is tool_catalog.param_default(tool, param)
-
 
 M2_PARAMS_FOR_TOOL = {
     "access_read_preview": ("ReadPreviewParams", {"lines"}),
@@ -111,40 +88,46 @@ M2_PARAMS_FOR_TOOL = {
     "access_tree": ("TreeParams", {"max_depth"}),
 }
 
-
-@pytest.mark.parametrize("tool,param", DEFAULT_SITES)
-def test_m2_param_default_is_the_declared_object(tool, param) -> None:
-    cls_name, params = M2_PARAMS_FOR_TOOL[tool]
-    if param not in params:
-        pytest.skip(f"{tool}.{param} has no field on {cls_name}")
-    import dataclasses
-
-    fields = {f.name: f for f in dataclasses.fields(getattr(operation_params, cls_name))}
-    assert fields[param].default is tool_catalog.param_default(tool, param)
-
-
-def test_file_ops_defaults_are_the_declared_objects() -> None:
-    search = _handler_defaults(file_ops.FileOperations.search_content)
-    for param in ("file_pattern", "max_results", "context_lines"):
-        assert search[param] is tool_catalog.param_default(
-            "access_search_content", param
-        )
-    find = _handler_defaults(file_ops.FileOperations.find)
-    assert find["pattern"] is tool_catalog.param_default("access_find", "pattern")
-    assert find["type_filter"] is tool_catalog.param_default("access_find", "type")
-    assert find["max_results"] is tool_catalog.param_default("access_find", "max_results")
+# (tool, param) -> (FileOperations method, argument name).
+FILE_OPS_FOR_SITE = {
+    ("access_search_content", "file_pattern"): ("search_content", "file_pattern"),
+    ("access_search_content", "max_results"): ("search_content", "max_results"),
+    ("access_search_content", "context_lines"): ("search_content", "context_lines"),
+    ("access_find", "pattern"): ("find", "pattern"),
+    ("access_find", "type"): ("find", "type_filter"),
+    ("access_find", "max_results"): ("find", "max_results"),
+}
 
 
-def test_m2_tree_default_now_matches_the_canonical_value() -> None:
-    """Regression pin: TreeParams.max_depth was a local 5 against a canonical
-    3 -- a divergence this AP collapsed."""
-    import dataclasses
+# One row per real runtime site that carries a declared default. MCP handler
+# defaults are dead on the MCP path (the synthetic signature shadows them) but
+# live for direct calls.
+DEFAULT_LAYER_SITES = (
+    [("mcp_handler", tool, param) for tool, param in DEFAULT_SITES]
+    + [("http_model", tool, param) for tool, param in DEFAULT_SITES]
+    + [("m2_params", tool, param) for tool, param in DEFAULT_SITES
+       if param in M2_PARAMS_FOR_TOOL[tool][1]]
+    + [("file_ops", tool, param) for tool, param in FILE_OPS_FOR_SITE]
+)
 
-    fields = {f.name: f for f in dataclasses.fields(operation_params.TreeParams)}
-    assert fields["max_depth"].default == 3
-    assert fields["max_depth"].default is tool_catalog.param_default(
-        "access_tree", "max_depth"
-    )
+
+def _layer_default(layer: str, tool: str, param: str):
+    if layer == "mcp_handler":
+        handler = getattr(mcp_adapter.MCPAdapter, MCP_HANDLER_FOR_TOOL[tool])
+        return _handler_defaults(handler)[param]
+    if layer == "http_model":
+        return getattr(http_models, HTTP_MODEL_FOR_TOOL[tool]).model_fields[param].default
+    if layer == "m2_params":
+        cls = getattr(operation_params, M2_PARAMS_FOR_TOOL[tool][0])
+        return {f.name: f for f in dataclasses.fields(cls)}[param].default
+    method, argument = FILE_OPS_FOR_SITE[(tool, param)]
+    return _handler_defaults(getattr(file_ops.FileOperations, method))[argument]
+
+
+@pytest.mark.tier_b
+@pytest.mark.parametrize(("layer", "tool", "param"), DEFAULT_LAYER_SITES)
+def test_layer_default_is_the_declared_object(layer, tool, param) -> None:
+    assert _layer_default(layer, tool, param) is tool_catalog.param_default(tool, param)
 
 
 # --- enum + query length: one declaration, both transports ------------------

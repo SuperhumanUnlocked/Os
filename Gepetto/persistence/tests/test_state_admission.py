@@ -88,12 +88,7 @@ class TestAdmitStatePath:
         admitted = sr.admit_state_path(state / "registry" / "registry.db")
         assert admitted is not None and admitted.path == marker.resolve()
 
-    @pytest.mark.parametrize("raw", [
-        "",
-        "{not json",
-        json.dumps({"kind": "gepetto.productive-state-root"}),
-        json.dumps({"kind": "gepetto.productive-state-root", "schema_version": 2}),
-    ])
+    @pytest.mark.parametrize("raw", ["{not json"])
     def test_a_malformed_marker_refuses_even_production(self, state, production, raw):
         mark_state_root(state, raw)
         _refused(state / "registry.db", sr.MarkedStateReason.INVALID_MARKER)

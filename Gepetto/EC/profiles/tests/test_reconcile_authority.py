@@ -138,6 +138,7 @@ class TestReconcileAllIsBoundToTheAuthorityRule:
         assert result.status is ProfileSyncStatus.DEGRADED
         assert cli.exit_code_for(result.status) == cli.EXIT_DEGRADED
 
+    @pytest.mark.tier_b
     def test_the_reason_is_stated_even_with_no_clients_to_report(
         self, store, monkeypatch
     ):

@@ -108,6 +108,7 @@ def test_same_version_restore_replaces_preserves_and_verifies(world):
     } <= set(report.validations)
 
 
+@pytest.mark.tier_b
 def test_a_db_is_named_by_registry_name_or_by_its_path(world):
     _root, live, v2, _v1, registry, _mig = world
     report = restore_from_snapshot(live, v2, actor=ACTOR, registry=registry)
@@ -239,6 +240,7 @@ def test_a_dry_run_leaves_an_unfolded_wal_alone(world):
     assert _tree(root) == before
 
 
+@pytest.mark.tier_b
 def test_an_actor_is_required(world):
     _root, _live, v2, _v1, registry, _mig = world
     with pytest.raises(RestoreRefused, match="actor"):
@@ -248,8 +250,24 @@ def test_an_actor_is_required(world):
 # --- CLI ---------------------------------------------------------------------
 
 
-def test_cli_restore_succeeds_and_reports(world, capsys):
-    _root, live, _v2, v1, registry, _mig = world
+def test_cli_restore_wires_dry_run_refusal_and_downgrade(world, capsys):
+    """One CLI case over the library's outcomes: the flags reach
+    `restore_from_snapshot` and its result maps to exit and report."""
+    root, live, v2, v1, registry, _mig = world
+    before = _tree(root)
+
+    rc = main(["restore", "--db", "x", "--snapshot", str(v2), "--dry-run"], db_registry=registry)
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "x | restore DRY-RUN | v2 -> v2" in out and "ok: snapshot integrity_check ok" in out
+    assert "actor=operator:" in out
+    assert _tree(root) == before
+
+    rc = main(["restore", "--db", "x", "--snapshot", str(v1)], db_registry=registry)
+    assert rc == 1
+    assert "restore REFUSED" in capsys.readouterr().err
+    assert _tree(root) == before
+
     rc = main(["restore", "--db", "x", "--snapshot", str(v1), "--allow-downgrade",
                "--actor", ACTOR], db_registry=registry)
     out = capsys.readouterr().out
@@ -257,23 +275,3 @@ def test_cli_restore_succeeds_and_reports(world, capsys):
     assert "x | restore restored | v2 -> v1 (downgrade)" in out
     assert "pre-restore snapshot:" in out and "verified: integrity ok, schema v1" in out
     assert _version(live) == 1
-
-
-def test_cli_refuses_a_downgrade_without_the_flag(world, capsys):
-    root, _live, _v2, v1, registry, _mig = world
-    before = _tree(root)
-    rc = main(["restore", "--db", "x", "--snapshot", str(v1)], db_registry=registry)
-    assert rc == 1
-    assert "restore REFUSED" in capsys.readouterr().err
-    assert _tree(root) == before
-
-
-def test_cli_dry_run_prints_the_plan_and_writes_nothing(world, capsys):
-    root, _live, v2, _v1, registry, _mig = world
-    before = _tree(root)
-    rc = main(["restore", "--db", "x", "--snapshot", str(v2), "--dry-run"], db_registry=registry)
-    out = capsys.readouterr().out
-    assert rc == 0
-    assert "x | restore DRY-RUN | v2 -> v2" in out and "ok: snapshot integrity_check ok" in out
-    assert "actor=operator:" in out
-    assert _tree(root) == before

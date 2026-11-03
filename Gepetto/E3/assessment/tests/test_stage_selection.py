@@ -2,7 +2,7 @@
 
 Runs are real `run_method_v2` output with the fake engine of `test_method_v2_runner`
 (replay only, no Subject); every store is a `tmp_path` database.
-Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they run only at T3 or in a manual run.
 """
 import json
 
@@ -30,6 +30,10 @@ from Gepetto.E3.assessment.method_v2_selection import (
     select_tasks,
 )
 from Gepetto.E3.assessment.provenance_snapshot import RUN_CONDITIONS
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
+)
 from Gepetto.E3.assessment.tests.test_assessment_db import (  # noqa: F401
     canonical_store_untouched,
 )

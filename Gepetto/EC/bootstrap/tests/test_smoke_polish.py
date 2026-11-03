@@ -144,6 +144,7 @@ class TestTerminalPlanIsAnsweredBeforeTheLock:
 # M2 -- browser parity
 # --------------------------------------------------------------------------- #
 
+@pytest.mark.tier_b
 class TestBrowserParity:
     @pytest.mark.parametrize(
         "verdict", [CampaignVerdict.READY, CampaignVerdict.DEGRADED_USABLE]
@@ -293,6 +294,7 @@ class TestBrowserParity:
 # M3 -- progress visibility and phase timing
 # --------------------------------------------------------------------------- #
 
+@pytest.mark.tier_b
 class TestProgressVisibility:
     def test_a_progress_recorder_is_silent_without_a_sink(self, tmp_path):
         """Every existing caller and every test stays quiet by default."""
@@ -406,6 +408,7 @@ class TestProgressVisibility:
 # The observe phase must not pay for answers nobody reads
 # --------------------------------------------------------------------------- #
 
+@pytest.mark.tier_b
 class TestObserveCost:
     """Measured cause: `observing ports` was 10.06s fresh against 0.68s
     converged. Not the TIME_WAIT reuse-proofs -- zero of those ran -- but five

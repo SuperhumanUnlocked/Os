@@ -92,75 +92,84 @@ class TestScope:
         assert tuple(item.identity for item in facts) == ("access", "caddy")
 
 
+_UNCHECKED = object()
+
+
+def _port(kind: str, signature: str) -> PortObservation | None:
+    return {
+        "unobserved": None,
+        "free": _free(),
+        "time_wait": _time_wait(),
+        "expected": _listener("access", signature, pid=51),
+        "foreign": _listener("access", "C:\\other\\python.exe -m not.us", pid=9),
+    }[kind]
+
+
 class TestProjection:
-    @pytest.mark.parametrize("identity", MANAGED)
-    def test_unobserved_port_is_indeterminate_never_absent(self, identity):
-        fact = fact_for(identity)
-        obs = project_observation(
-            fact, None, "sig", observed_at=STAMP, instance_id="x"
-        )
-        assert obs.presence is PresenceState.INDETERMINATE
-        assert obs.ownership is OwnershipState.UNVERIFIED
-        assert obs.instance_id is None
-        assert standalone_status(obs) is StatusState.UNKNOWN
-
-    @pytest.mark.parametrize("identity", MANAGED)
-    def test_free_port_is_absent(self, identity):
-        fact = fact_for(identity)
-        obs = project_observation(fact, _free(), "sig", observed_at=STAMP)
-        assert obs.presence is PresenceState.ABSENT
-        assert standalone_status(obs) is StatusState.STOPPED
-
-    def test_time_wait_without_listener_is_absent_not_alive(self):
+    # The projection does not branch on the service: one identity carries each
+    # row. Per-service facts are covered by test_inventory and by
+    # test_project_scope_covers_every_requested_identity below.
+    @pytest.mark.parametrize(
+        ("port", "instance_id", "presence", "ownership", "kept_instance", "status"),
+        [
+            pytest.param(
+                "unobserved", "x",
+                PresenceState.INDETERMINATE, OwnershipState.UNVERIFIED, None,
+                StatusState.UNKNOWN,
+                id="unobserved-port-is-indeterminate-never-absent",
+            ),
+            pytest.param(
+                "free", None,
+                PresenceState.ABSENT, _UNCHECKED, _UNCHECKED,
+                StatusState.STOPPED,
+                id="free-port-is-absent",
+            ),
+            pytest.param(
+                "time_wait", None,
+                PresenceState.ABSENT, _UNCHECKED, _UNCHECKED,
+                StatusState.STOPPED,
+                id="time-wait-without-listener-is-absent-not-alive",
+            ),
+            pytest.param(
+                "expected", "access:51",
+                PresenceState.ALIVE, OwnershipState.EXPECTED, "access:51",
+                StatusState.READY,
+                id="expected-listener-is-alive-expected",
+            ),
+            pytest.param(
+                "foreign", "access:9",
+                PresenceState.ALIVE, OwnershipState.FOREIGN, _UNCHECKED,
+                StatusState.CONFLICT,
+                id="foreign-listener-is-alive-foreign-and-conflict",
+            ),
+            pytest.param(
+                "expected", None,
+                PresenceState.INDETERMINATE, _UNCHECKED, _UNCHECKED,
+                StatusState.UNKNOWN,
+                id="expected-listener-without-identity-is-demoted",
+            ),
+        ],
+    )
+    def test_observation_projects_presence_ownership_and_status(
+        self, port, instance_id, presence, ownership, kept_instance, status
+    ):
         fact = fact_for("access")
-        obs = project_observation(fact, _time_wait(), "sig", observed_at=STAMP)
-        assert obs.presence is PresenceState.ABSENT
-        assert obs.evidence.facts.get("time_wait") == "3"
-        assert standalone_status(obs) is StatusState.STOPPED
-
-    @pytest.mark.parametrize("identity", MANAGED)
-    def test_expected_listener_is_alive_expected(self, identity):
-        fact = fact_for(identity)
-        context = make_context()
-        signature = owner_signature(fact, context)
+        signature = owner_signature(fact, make_context())
         obs = project_observation(
             fact,
-            _listener(identity, signature, pid=51),
+            _port(port, signature),
             signature,
-            instance_id=f"{identity}:51",
+            instance_id=instance_id,
             observed_at=STAMP,
         )
-        assert obs.presence is PresenceState.ALIVE
-        assert obs.ownership is OwnershipState.EXPECTED
-        assert obs.instance_id == f"{identity}:51"
-        assert standalone_status(obs) is StatusState.READY
-
-    @pytest.mark.parametrize("identity", MANAGED)
-    def test_foreign_listener_is_alive_foreign_and_conflict(self, identity):
-        fact = fact_for(identity)
-        obs = project_observation(
-            fact,
-            _listener(identity, "C:\\other\\python.exe -m not.us", pid=9),
-            "expected-signature",
-            instance_id=f"{identity}:9",
-            observed_at=STAMP,
-        )
-        assert obs.presence is PresenceState.ALIVE
-        assert obs.ownership is OwnershipState.FOREIGN
-        assert standalone_status(obs) is StatusState.CONFLICT
-
-    def test_expected_listener_without_identity_is_demoted(self):
-        fact = fact_for("m2")
-        signature = "-m Gepetto.M2.service"
-        obs = project_observation(
-            fact,
-            _listener("m2", signature),
-            signature,
-            instance_id=None,
-            observed_at=STAMP,
-        )
-        assert obs.presence is PresenceState.INDETERMINATE
-        assert standalone_status(obs) is StatusState.UNKNOWN
+        assert obs.presence is presence
+        if ownership is not _UNCHECKED:
+            assert obs.ownership is ownership
+        if kept_instance is not _UNCHECKED:
+            assert obs.instance_id == kept_instance
+        if port == "time_wait":
+            assert obs.evidence.facts.get("time_wait") == "3"
+        assert standalone_status(obs) is status
 
     def test_project_scope_covers_every_requested_identity(self):
         context = make_context()

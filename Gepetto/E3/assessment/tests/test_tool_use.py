@@ -7,7 +7,7 @@ through `InspectExecutionEngine` against a local scripted OpenAI-compatible
 stub: the real provider parser, the real File Service behind
 `DisposableRepository`, the Worker's `llm_tool_content` projection.
 
-Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they run only at T3 or in a manual run.
 """
 import copy
 import itertools
@@ -35,6 +35,10 @@ from Gepetto.E3.assessment.inventory import (
     method_v2_envelope,
     worker_request_messages,
     worker_wire_tools,
+)
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
 )
 from Gepetto.E3.assessment.tests.test_method_v2_runner import (  # noqa: F401
     Clock,

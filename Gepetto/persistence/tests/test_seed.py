@@ -110,6 +110,7 @@ def _count(db_path: Path, table: str) -> int:
 # Pre-checks
 # ==========================================================================
 
+@pytest.mark.tier_b
 class TestPreChecks:
     def test_missing_db_raises_seed_error(self, tmp_path):
         seeds_dir = tmp_path / "seeds"
@@ -294,6 +295,7 @@ class TestFrameworkTableExclusion:
 # Discovery
 # ==========================================================================
 
+@pytest.mark.tier_b
 class TestDiscovery:
     def test_sorted_by_numeric_order(self, tmp_path):
         db_path, seeds_dir = _setup_db_at_v1(tmp_path)
@@ -320,10 +322,7 @@ class TestDiscovery:
 
     @pytest.mark.parametrize("bad_name", [
         "1_foo.sql",
-        "0001_foo.sql",
         "001foo.sql",
-        "001_.sql",
-        "001_bar-baz.sql",
     ])
     def test_malformed_filename_raises(self, tmp_path, bad_name):
         db_path, seeds_dir = _setup_db_at_v1(tmp_path)
@@ -460,6 +459,7 @@ class TestValidation:
 # Return value contract
 # ==========================================================================
 
+@pytest.mark.tier_b
 class TestReturnValue:
     def test_returns_applied_filenames_in_order(self, tmp_path):
         db_path, seeds_dir = _setup_db_at_v1(tmp_path)

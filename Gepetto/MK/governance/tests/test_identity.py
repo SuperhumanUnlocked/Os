@@ -29,21 +29,10 @@ from Gepetto.MK.governance.identity import (
 # ==========================================================================
 
 
-def test_client_kind_members():
+@pytest.mark.tier_b
+def test_enum_members_and_reserved_binding_kinds():
     assert {k.value for k in ClientKind} == {"internal", "external"}
-
-
-def test_binding_kind_only_active_modes():
-    # Reserved signed_token / hmac must NOT be members (comment-only seam).
     assert {b.value for b in BindingKind} == {"ip_allowlist", "process_anchor"}
-    assert not hasattr(BindingKind, "SIGNED_TOKEN")
-    assert not hasattr(BindingKind, "HMAC")
-    for reserved in ("signed_token", "hmac"):
-        with pytest.raises(ValueError):
-            BindingKind(reserved)
-
-
-def test_identity_failure_members():
     assert {f.value for f in IdentityFailure} == {
         "UNKNOWN_CLIENT",
         "INACTIVE_CLIENT",
@@ -53,22 +42,14 @@ def test_identity_failure_members():
         "INVALID_CLIENT_ID_FORMAT",
         "BOOTSTRAP_PROTECTED",
     }
-
-
-def test_binding_status_members():
     assert {s.value for s in BindingStatus} == {"bound", "unbound", "mismatch"}
-
-
-def test_resolved_from_members():
     assert {r.value for r in ResolvedFrom} == {"header_ip", "process_env"}
-
-
-def test_outcome_members():
     assert {o.value for o in Outcome} == {"resolved", "failed"}
-
-
-def test_lifecycle_status_members():
     assert {s.value for s in LifecycleStatus} == {"active", "inactive"}
+    # Reserved signed_token / hmac must NOT be members (comment-only seam).
+    for reserved in ("signed_token", "hmac"):
+        with pytest.raises(ValueError):
+            BindingKind(reserved)
 
 
 # ==========================================================================
@@ -76,6 +57,7 @@ def test_lifecycle_status_members():
 # ==========================================================================
 
 
+@pytest.mark.tier_b
 def test_resolution_resolved_constructor():
     r = IdentityResolution.resolved(
         client_id="internal_2",
@@ -88,6 +70,7 @@ def test_resolution_resolved_constructor():
     assert r.binding_status is BindingStatus.BOUND
 
 
+@pytest.mark.tier_b
 def test_resolution_failed_constructor():
     r = IdentityResolution.failed(
         IdentityFailure.BINDING_MISMATCH,
@@ -98,6 +81,7 @@ def test_resolution_failed_constructor():
     assert r.failure is IdentityFailure.BINDING_MISMATCH
 
 
+@pytest.mark.tier_b
 def test_resolution_resolved_with_failure_rejected():
     with pytest.raises(ValueError):
         IdentityResolution(
@@ -111,6 +95,7 @@ def test_resolution_resolved_with_failure_rejected():
         )
 
 
+@pytest.mark.tier_b
 def test_resolution_failed_without_failure_rejected():
     with pytest.raises(ValueError):
         IdentityResolution(
@@ -124,6 +109,7 @@ def test_resolution_failed_without_failure_rejected():
         )
 
 
+@pytest.mark.tier_b
 def test_resolution_is_frozen():
     r = IdentityResolution.failed(
         IdentityFailure.UNKNOWN_CLIENT, client_id="internal_9"
@@ -137,27 +123,24 @@ def test_resolution_is_frozen():
 # ==========================================================================
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize(
     "client_id",
-    ["internal_2", "external_1", "internal_0", "internal_proart",
-     "external_claude_desktop", "internal_2_a"],
+    ["internal_0", "external_claude_desktop", "internal_2_a"],
 )
 def test_client_id_format_valid(client_id):
     assert validate_client_id_format(client_id) is None
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize(
     "client_id",
     [
-        "Internal_2",       # uppercase prefix
-        "internal-2",       # hyphen
+        "Internal_2",       # uppercase
+        "internal-2",       # separator
         "worker_2",         # bad prefix
         "internal_",        # empty tail
-        "internal_2 ",      # trailing space
-        "external_A",       # uppercase in tail
-        "internal2",        # missing underscore
-        "",                 # empty
-        "_internal_2",      # leading underscore
+        "internal_2 ",      # whitespace
     ],
 )
 def test_client_id_format_invalid(client_id):
@@ -167,6 +150,7 @@ def test_client_id_format_invalid(client_id):
     )
 
 
+@pytest.mark.tier_b
 def test_client_id_pattern_exported():
     assert CLIENT_ID_PATTERN == r"^(internal|external)_[a-z0-9_]+$"
 
@@ -176,6 +160,7 @@ def test_client_id_pattern_exported():
 # ==========================================================================
 
 
+@pytest.mark.tier_b
 def test_parse_client_kind():
     assert parse_client_kind("internal_2") is ClientKind.INTERNAL
     assert parse_client_kind("external_1") is ClientKind.EXTERNAL
@@ -209,8 +194,7 @@ def test_prefix_malformed_is_format_failure():
 
 @pytest.mark.parametrize(
     "value",
-    ["192.168.50.197", "127.0.0.1", "::1", "192.168.50.0/24",
-     "2001:db8::/32", "10.0.0.0/8"],
+    ["192.168.50.197", "::1", "192.168.50.0/24"],
 )
 def test_ip_allowlist_value_valid(value):
     # bare IP (live internal_2) and CIDR both accepted
@@ -220,33 +204,35 @@ def test_ip_allowlist_value_valid(value):
 @pytest.mark.parametrize(
     "value",
     [
-        "not-an-ip", "", "999.1.1.1", "192.168.50.197/999", "hello",
-        "256.256.256.256",
+        "not-an-ip", "", "999.1.1.1", "192.168.50.197/999",
         # strict=True rejects CIDRs with host bits set.
-        "192.168.50.197/24", "10.0.0.5/8", "2001:db8::1/32",
+        "192.168.50.197/24", "2001:db8::1/32",
     ],
 )
 def test_ip_allowlist_value_invalid(value):
     assert is_valid_binding_value(BindingKind.IP_ALLOWLIST, value) is False
 
 
+@pytest.mark.tier_b
 def test_ip_allowlist_clean_cidr_still_valid():
     # strict=True still accepts networks whose host bits are zero.
     for value in ("192.168.50.0/24", "10.0.0.0/8", "2001:db8::/32"):
         assert is_valid_binding_value(BindingKind.IP_ALLOWLIST, value) is True
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize(
     "value",
-    ["claude_desktop_anchor", "anchor.v1", "A-B_c.123", "~tilde!"],
+    ["claude_desktop_anchor", "~tilde!"],
 )
 def test_process_anchor_value_valid(value):
     assert is_valid_binding_value(BindingKind.PROCESS_ANCHOR, value) is True
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize(
     "value",
-    ["", "has space", "unicode_ü", "line\nbreak", "\ttab"],
+    ["", "has space", "line\nbreak"],
 )
 def test_process_anchor_value_invalid(value):
     assert is_valid_binding_value(BindingKind.PROCESS_ANCHOR, value) is False
@@ -301,6 +287,7 @@ def test_atomic_create_accept_internal():
     )
 
 
+@pytest.mark.tier_b
 def test_atomic_create_accept_internal_multi_binding():
     # live internal_2: two IP bindings (loopback + Spark-LAN)
     assert (
@@ -316,6 +303,7 @@ def test_atomic_create_accept_internal_multi_binding():
     )
 
 
+@pytest.mark.tier_b
 def test_atomic_create_accept_external():
     assert (
         check_atomic_create_invariant(

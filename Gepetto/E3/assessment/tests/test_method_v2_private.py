@@ -2,7 +2,7 @@
 
 The sandbox matrix is model-free and requires the explicitly provisioned WSL
 Inspect runtime on Windows. Failure to reach it is an error, never a host fallback.
-Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they run only at T3 or in a manual run.
 """
 import asyncio
 import json

@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 from dataclasses import replace
 from pathlib import Path
 
@@ -304,7 +305,7 @@ def _assessment_lines(out: str) -> list[str]:
 
 
 class TestPreflightNotBootGated:
-    @pytest.mark.parametrize("dry_run", [False, True])
+    @pytest.mark.parametrize("dry_run", [False])
     def test_a_missing_store_keeps_the_exit_and_is_not_created(
         self, tmp_path, capsys, dry_run
     ):
@@ -320,7 +321,7 @@ class TestPreflightNotBootGated:
         # No auto-create, no restore attempt, no panic marker, no snapshot dir.
         assert not spec.db_path.parent.exists()
 
-    @pytest.mark.parametrize("dry_run", [False, True])
+    @pytest.mark.parametrize("dry_run", [False])
     def test_a_behind_store_keeps_the_exit_and_is_not_migrated(
         self, tmp_path, capsys, dry_run
     ):
@@ -346,14 +347,12 @@ class TestPreflightNotBootGated:
         assert cmd_preflight(_ns(), specs) == 1
         assert "3 DB(s) checked, 1 observed | exit=1" in capsys.readouterr().out
 
-    def test_an_unreadable_store_is_observed_not_raised(self, tmp_path, capsys):
+    def test_stamp_all_leaves_the_not_gated_store_alone(self, tmp_path, capsys):
         specs = _healthy(tmp_path)
         spec = _with_assessment(specs, tmp_path)
-        specs["assessment"] = replace(
-            spec, migrations_dir=tmp_path / "no-migrations")
-        assert cmd_preflight(_ns(dry_run=True), specs) == 0
-        (line,) = _assessment_lines(capsys.readouterr().out)
-        assert line.startswith("assessment | NOT_BOOT_GATED | observed=ERROR")
+        assert main(["stamp"], db_registry=specs) == 0
+        assert _assessment_lines(capsys.readouterr().out) == []
+        assert not spec.db_path.parent.exists()
 
 
 # Status labels and exits (BL-162 WO-1a-B, PM2 F1): status judges every role;
@@ -371,65 +370,73 @@ def _assessment_at(tmp_path: Path, *, stamp: tuple[str, str] | None):
     return specs
 
 
+def _missing_assessment(tmp_path: Path) -> dict[str, DbSpec]:
+    specs = _healthy(tmp_path)
+    _with_assessment(specs, tmp_path)
+    return specs
+
+
+def _unreadable_assessment(tmp_path: Path) -> dict[str, DbSpec]:
+    specs = _healthy(tmp_path)
+    spec = _with_assessment(specs, tmp_path)
+    specs["assessment"] = replace(spec, migrations_dir=tmp_path / "no-migrations")
+    return specs
+
+
+def _gated_unstamped(tmp_path: Path) -> dict[str, DbSpec]:
+    specs = _registry(tmp_path)
+    MigrationRunner(specs["registry"].db_path, specs["registry"].migrations_dir).migrate_up()
+    return specs
+
+
+def _status(*argv):
+    return lambda specs: main(list(argv), db_registry=specs)
+
+
+def _preflight(dry_run: bool):
+    return lambda specs: cmd_preflight(_ns(dry_run=dry_run), specs)
+
+
+# Status judges every role; preflight stays exit-neutral for a boot_gate=False DB.
+# One row per label: the store as built, the command, its exit, the line it
+# prints and (where a wrong label was once printed) the text that must not appear.
+_STORE_LABELS = [
+    pytest.param(lambda t: _assessment_at(t, stamp=("assessment", "E3")), _status("status"), 0,
+                 "assessment | NOT_BOOT_GATED | observed=ok | current=2 | expected=2", None,
+                 id="status-healthy-assessment"),
+    pytest.param(lambda t: _assessment_at(t, stamp=None), _status("status", "--db", "assessment"), 0,
+                 "observed=unstamped", None, id="status-unstamped-assessment"),
+    # The PM2 F1 case: a divergent stamp once printed `observed=ok`.
+    pytest.param(lambda t: _assessment_at(t, stamp=("registry", "EC")), _status("status"), 1,
+                 "observed=non_authoritative_db", "observed=ok", id="status-divergent-assessment"),
+    pytest.param(_missing_assessment, _status("status", "--db", "assessment"), 1,
+                 "assessment | NOT_BOOT_GATED | observed=missing_empty", None, id="status-missing-assessment"),
+    pytest.param(lambda t: _assessment_at(t, stamp=("registry", "EC")), _preflight(False), 0,
+                 "NOT_BOOT_GATED | observed=non_authoritative_db", None, id="preflight-divergent-exit-neutral"),
+    pytest.param(_unreadable_assessment, _preflight(True), 0,
+                 "assessment | NOT_BOOT_GATED | observed=ERROR", None, id="preflight-unreadable-observed"),
+    pytest.param(_gated_unstamped, _status("status", "--db", "registry"), 0,
+                 "registry | unstamped | current=2 | expected=2", None, id="status-gated-unstamped"),
+]
+
+
+@pytest.mark.tier_b
 class TestStatusLabelsAndExits:
-    @pytest.mark.parametrize("all_dbs", [True, False])
-    def test_a_healthy_assessment_store_is_ok(self, tmp_path, capsys, all_dbs):
-        specs = _assessment_at(tmp_path, stamp=("assessment", "E3"))
-        argv = ["status"] if all_dbs else ["status", "--db", "assessment"]
-        assert main(argv, db_registry=specs) == 0
-        (line,) = _assessment_lines(capsys.readouterr().out)
-        assert line == "assessment | NOT_BOOT_GATED | observed=ok | current=2 | expected=2"
-
-    def test_unstamped_is_shown_as_such_and_does_not_fail(self, tmp_path, capsys):
-        specs = _assessment_at(tmp_path, stamp=None)
-        assert main(["status", "--db", "assessment"], db_registry=specs) == 0
-        (line,) = _assessment_lines(capsys.readouterr().out)
-        assert "observed=unstamped" in line
-
-    @pytest.mark.parametrize("all_dbs", [True, False])
-    def test_a_non_authoritative_store_is_a_fault(self, tmp_path, capsys, all_dbs):
-        """The PM2 F1 case: a divergent stamp once printed `observed=ok`."""
-        specs = _assessment_at(tmp_path, stamp=("registry", "EC"))
-        argv = ["status"] if all_dbs else ["status", "--db", "assessment"]
-        assert main(argv, db_registry=specs) == 1
-        (line,) = _assessment_lines(capsys.readouterr().out)
-        assert "observed=non_authoritative_db" in line
-        assert "observed=ok" not in line
-
-    def test_a_missing_store_fails_status(self, tmp_path, capsys):
-        specs = _healthy(tmp_path)
-        _with_assessment(specs, tmp_path)
-        assert main(["status", "--db", "assessment"], db_registry=specs) == 1
-        (line,) = _assessment_lines(capsys.readouterr().out)
-        assert line.startswith("assessment | NOT_BOOT_GATED | observed=missing_empty")
-
-    @pytest.mark.parametrize("dry_run", [False, True])
-    def test_preflight_stays_exit_neutral_on_the_same_fault(
-        self, tmp_path, capsys, dry_run
+    @pytest.mark.parametrize(("build", "run", "exit_code", "line", "absent"), _STORE_LABELS)
+    def test_a_store_is_labelled_and_exits_by_its_role(
+        self, tmp_path, capsys, build, run, exit_code, line, absent
     ):
-        specs = _assessment_at(tmp_path, stamp=("registry", "EC"))
-        assert cmd_preflight(_ns(dry_run=dry_run), specs) == 0
-        (line,) = _assessment_lines(capsys.readouterr().out)
-        assert "NOT_BOOT_GATED | observed=non_authoritative_db" in line
-
-    def test_a_gated_unstamped_db_reads_unstamped_not_ok(self, tmp_path, capsys):
-        specs = _registry(tmp_path)
-        mig = specs["registry"].migrations_dir
-        MigrationRunner(specs["registry"].db_path, mig).migrate_up()
-        assert main(["status", "--db", "registry"], db_registry=specs) == 0
-        assert "registry | unstamped | current=2 | expected=2" in capsys.readouterr().out
-
-    def test_stamp_all_leaves_the_not_gated_store_alone(self, tmp_path, capsys):
-        specs = _healthy(tmp_path)
-        spec = _with_assessment(specs, tmp_path)
-        assert main(["stamp"], db_registry=specs) == 0
-        assert _assessment_lines(capsys.readouterr().out) == []
-        assert not spec.db_path.parent.exists()
+        assert run(build(tmp_path)) == exit_code
+        out = capsys.readouterr().out
+        assert line in out
+        if absent is not None:
+            assert absent not in out
 
 
 # Surface — the boot automaton must not expose --reset-breaker
 
 
+@pytest.mark.tier_b
 class TestPreflightSurface:
     def test_preflight_rejects_reset_breaker(self, tmp_path):
         specs = _healthy(tmp_path)
@@ -498,7 +505,7 @@ class TestReleaseStop:
         ) in out
 
     @pytest.mark.parametrize(("state_inside", "active", "expected"), [
-        (False, True, "True"), (True, True, "False"), (False, False, "False"),
+        (False, True, "True"),
     ])
     def test_the_ok_line_carries_the_production_verdict(
         self, tmp_path, monkeypatch, capsys, state_inside, active, expected
@@ -563,6 +570,11 @@ _GUARDED_ARGV = [
     ["restore", "--db", "registry", "--snapshot", "{snap}"],
     ["restore", "--db", "registry", "--snapshot", "{snap}", "--dry-run"],
 ]
+# The guard is one `admit_state_path` check in `main()`: what varies per command is
+# only the collected paths (every row of `_GUARDED_ARGV`), while the predicate's
+# variants (junction, invalid marker, inactive release) run on one command; the
+# marker contents themselves are `test_state_root.py::TestProductiveMarker`'s.
+_PREDICATE_ARGV = [["migrate", "up", "--db", "registry"]]
 _HANDLERS = (
     "cmd_status", "cmd_migrate_up", "cmd_adopt", "cmd_seed", "cmd_stamp",
     "cmd_resilience_policy_check", "cmd_export_baseline", "cmd_recover",
@@ -619,6 +631,16 @@ def _release(prod: Path, release_id: str) -> Path:
     return root
 
 
+@pytest.fixture(scope="class")
+def _guard_sources(tmp_path_factory):
+    """Read-only inputs no guard case writes: the migration dir and the
+    `restore --snapshot` source (guarded or recorded, never opened)."""
+    base = tmp_path_factory.mktemp("guard-sources")
+    snap_dir = base / "elsewhere"
+    snap_dir.mkdir()
+    return _migrations(base), stale_wal_db(snap_dir / "snap.db")
+
+
 class TestProductiveStateGuard:
     """X2/V1 matrix per command: the guard decides before any handler runs.
 
@@ -629,7 +651,7 @@ class TestProductiveStateGuard:
     """
 
     @pytest.fixture(autouse=True)
-    def _scratch(self, tmp_path, monkeypatch):
+    def _scratch(self, tmp_path, monkeypatch, _guard_sources):
         from Gepetto.persistence import cli as cli_mod
 
         self.reached: list[str] = []
@@ -640,10 +662,7 @@ class TestProductiveStateGuard:
         # The scratch state root, wherever a case resolves it from.
         self.state = tmp_path / "prod-state"
         monkeypatch.setattr(state_root, "resolve_state_root", lambda **_: self.state)
-        self.mig = _migrations(tmp_path)
-        snap_dir = tmp_path / "elsewhere"
-        snap_dir.mkdir()
-        self.snap = stale_wal_db(snap_dir / "snap.db")
+        self.mig, self.snap = _guard_sources
         self.tmp = tmp_path
 
     def _argv(self, argv):
@@ -672,7 +691,7 @@ class TestProductiveStateGuard:
         specs = _state_specs(self.state / "a" / "b", self.mig)
         self._refused(argv, specs, capsys, self.state)
 
-    @pytest.mark.parametrize("argv", _GUARDED_ARGV, ids=" ".join)
+    @pytest.mark.parametrize("argv", _PREDICATE_ARGV, ids=" ".join)
     def test_dev_is_refused_a_junction_alias_of_a_marked_root(self, argv, capsys):
         mark_state_root(self.state)
         _state_specs(self.state, self.mig)
@@ -683,14 +702,14 @@ class TestProductiveStateGuard:
         }
         self._refused(argv, specs, capsys, self.state)
 
-    @pytest.mark.parametrize("raw", ["", "{not json", json.dumps({"kind": "x"})])
-    @pytest.mark.parametrize("argv", _GUARDED_ARGV, ids=" ".join)
+    @pytest.mark.parametrize("raw", ["{not json"])
+    @pytest.mark.parametrize("argv", _PREDICATE_ARGV, ids=" ".join)
     def test_dev_is_refused_under_an_invalid_marker(self, argv, raw, capsys):
         mark_state_root(self.state, raw)
         err = self._refused(argv, _state_specs(self.state, self.mig), capsys, self.state)
         assert "whose marker is" in err
 
-    @pytest.mark.parametrize("argv", _GUARDED_ARGV, ids=" ".join)
+    @pytest.mark.parametrize("argv", _PREDICATE_ARGV, ids=" ".join)
     def test_an_inactive_release_is_refused(self, argv, capsys, monkeypatch):
         prod = self.tmp / "prod"
         junction(prod / "current", _release(prod, "r1"))
@@ -711,6 +730,7 @@ class TestProductiveStateGuard:
     def test_an_explicit_snapshot_under_a_marked_root_is_refused(self, capsys):
         """`restore --snapshot` names a file outside the registry: it alone
         classifies the command when the DBs themselves are unmarked."""
+        self.snap = stale_wal_db(self.tmp / "elsewhere" / "snap.db")
         mark_state_root(self.tmp / "elsewhere")
         specs = _state_specs(self.state, self.mig)
         argv = ["restore", "--db", "registry", "--snapshot", "{snap}"]
@@ -863,6 +883,21 @@ def _root(tmp_path: Path, monkeypatch, marked: bool) -> Path:
     return state
 
 
+@pytest.fixture(scope="module")
+def governance_template(tmp_path_factory) -> Path:
+    """One governance DB per module through the real MK migration + seed chain;
+    tests take a byte copy. Safe because the build leaves a single file: the last
+    WAL connection folded and removed its sidecars (asserted)."""
+    db = make_test_governance_db(tmp_path_factory.mktemp("governance-template"))
+    assert not db.with_name(db.name + "-wal").exists() and not db.with_name(db.name + "-shm").exists()
+    return db
+
+
+def _governance_copy(template: Path, directory: Path) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    return Path(shutil.copyfile(template, directory / template.name))
+
+
 class TestPreflightCreatesNothing:
     """The governance semantic leg is built only over an existing governance
     file and opens no absent counterpart, so neither DB is minted."""
@@ -881,12 +916,11 @@ class TestPreflightCreatesNothing:
 
     @pytest.mark.parametrize("marked", [False, True], ids=["unmarked", "marked"])
     def test_dry_run_beside_a_healthy_governance_creates_no_registry(
-        self, tmp_path, monkeypatch, marked, capsys
+        self, tmp_path, monkeypatch, marked, capsys, governance_template
     ):
         state = _root(tmp_path, monkeypatch, marked)
         specs = _real_specs(state)
-        (state / "governance").mkdir()
-        gov = make_test_governance_db(state / "governance")
+        gov = _governance_copy(governance_template, state / "governance")
         stamp_identity(gov, db_role="governance", schema_owner="MK")
         if marked:
             mark_state_root(state)

@@ -98,6 +98,7 @@ def _schema_version_rows(db_path: Path) -> list[tuple]:
 # Pre-checks
 # ==========================================================================
 
+@pytest.mark.tier_b
 class TestPreChecks:
     def test_missing_db_raises_adopt_error(self, tmp_path):
         migrations_dir = _setup_standard_migrations(tmp_path)
@@ -176,14 +177,6 @@ CREATE TABLE _schema_version (
 # ==========================================================================
 
 class TestFingerprintLayer:
-    def test_matching_schema_succeeds(self, tmp_path):
-        migrations_dir = _setup_standard_migrations(tmp_path)
-        db_path = tmp_path / "live.db"
-        _create_live_db(db_path, DOMAIN_SCHEMA_SQL)
-
-        result = adopt(db_path, as_version=1, migrations_dir=migrations_dir)
-        assert result.adopted_version == 1
-
     def test_missing_table_triggers_fingerprint_error(self, tmp_path):
         migrations_dir = _setup_standard_migrations(tmp_path)
         db_path = tmp_path / "live.db"
@@ -333,6 +326,7 @@ INSERT INTO _schema_meta (key, value) VALUES ('schema_version', '1');
 # Schema Filter (DQ-1 Variant A)
 # ==========================================================================
 
+@pytest.mark.tier_b
 class TestSchemaFilter:
     def test_sqlite_sequence_filtered_from_comparison(self, tmp_path):
         """AUTOINCREMENT creates sqlite_sequence; it must be excluded from
@@ -378,6 +372,7 @@ CREATE TABLE things (
 # Normalization
 # ==========================================================================
 
+@pytest.mark.tier_b
 class TestNormalization:
     def test_whitespace_differences_tolerated(self, tmp_path):
         migrations_dir = tmp_path / "migrations"

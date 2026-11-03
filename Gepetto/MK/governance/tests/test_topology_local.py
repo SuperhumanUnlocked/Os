@@ -38,6 +38,7 @@ def _write(path: Path, obj) -> Path:
     return path
 
 
+@pytest.mark.tier_b
 class TestShippedTemplate:
     def test_template_exists_and_tracked_path(self):
         assert TEMPLATE_TOPOLOGY_PATH.name == "client_topology.local.template.json"
@@ -69,6 +70,7 @@ class TestShippedTemplate:
         assert [c.client_id for c in topo.clients] == ["internal_0"]
 
 
+@pytest.mark.tier_b
 class TestLoadSemantics:
     def test_missing_live_is_non_fatal(self, tmp_path):
         topo = load_client_topology(tmp_path / "nope.json")
@@ -111,6 +113,7 @@ class TestLoadSemantics:
 # Structural validation: shape + types only
 
 
+@pytest.mark.tier_b
 class TestStructuralValidation:
     def test_non_object_root_raises(self, tmp_path):
         with pytest.raises(TopologyFileError, match="root must be"):
@@ -214,6 +217,7 @@ class TestInstanceDir:
             resolve_topology_path()
 
 
+@pytest.mark.tier_b
 class TestVisibilityField:
     """visible_in_ui parsing (BL-079 AP-2)."""
 
@@ -249,6 +253,7 @@ class TestVisibilityField:
         assert i0.visible_in_ui is False
 
 
+@pytest.mark.tier_b
 class TestDisplayNameField:
     """display_name parsing (BL-079 AP-3)."""
 
@@ -281,6 +286,7 @@ class TestDisplayNameField:
             self._one(tmp_path, display_name=123)
 
 
+@pytest.mark.tier_b
 class TestDescriptionField:
     """description parsing (BL-079 AP-5x)."""
 

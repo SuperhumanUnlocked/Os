@@ -46,6 +46,7 @@ def db(tmp_path):
 
 
 class TestStampVerifyOk:
+    @pytest.mark.tier_b
     def test_stamp_then_verify_ok(self, db):
         stamp_identity(db, db_role="registry", schema_owner="EC")
         result = verify_identity(db, expected_role="registry", expected_owner="EC")
@@ -54,6 +55,7 @@ class TestStampVerifyOk:
         assert result.observed_role == "registry"
         assert result.observed_owner == "EC"
 
+    @pytest.mark.tier_b
     def test_created_from_recorded(self, db):
         stamp_identity(
             db, db_role="registry", schema_owner="EC", created_from="adopt"
@@ -69,6 +71,7 @@ class TestStampVerifyOk:
 
 
 class TestVerifyClassification:
+    @pytest.mark.tier_b
     def test_unstamped_db(self, db):
         result = verify_identity(db, expected_role="registry", expected_owner="EC")
         assert not result.ok
@@ -94,6 +97,7 @@ class TestVerifyClassification:
 
 
 class TestStampOverwrite:
+    @pytest.mark.tier_b
     def test_idempotent_same_identity(self, db):
         stamp_identity(db, db_role="registry", schema_owner="EC")
         # Second identical stamp must not raise and must not duplicate rows.
@@ -102,6 +106,7 @@ class TestStampOverwrite:
             count = conn.execute("SELECT COUNT(*) FROM _sys_metadata").fetchone()[0]
         assert count == 1
 
+    @pytest.mark.tier_b
     def test_idempotent_keeps_first_provenance(self, db):
         stamp_identity(
             db, db_role="registry", schema_owner="EC", created_from="adopt"
@@ -140,24 +145,28 @@ class TestStampOverwrite:
 
 
 class TestErrorSurfaces:
+    @pytest.mark.tier_b
     def test_stamp_missing_file_raises(self, tmp_path):
         with pytest.raises(IdentityError):
             stamp_identity(
                 tmp_path / "nope.db", db_role="registry", schema_owner="EC"
             )
 
+    @pytest.mark.tier_b
     def test_verify_missing_file_raises(self, tmp_path):
         with pytest.raises(IdentityError):
             verify_identity(
                 tmp_path / "nope.db", expected_role="registry", expected_owner="EC"
             )
 
+    @pytest.mark.tier_b
     def test_corrupt_file_raises_databaseerror(self, tmp_path):
         bad = tmp_path / "corrupt.db"
         bad.write_bytes(b"this is not a sqlite database header")
         with pytest.raises(sqlite3.DatabaseError):
             verify_identity(bad, expected_role="registry", expected_owner="EC")
 
+    @pytest.mark.tier_b
     def test_single_row_invariant(self, db):
         stamp_identity(db, db_role="registry", schema_owner="EC")
         # A second row violates the CHECK(id=1) / PK single-row guard.
@@ -174,6 +183,7 @@ class TestErrorSurfaces:
 
 
 class TestFingerprintNeutral:
+    @pytest.mark.tier_b
     def test_stamp_table_excluded_from_domain_schema(self, db):
         stamp_identity(db, db_role="registry", schema_owner="EC")
         schema = _dump_domain_schema(db)

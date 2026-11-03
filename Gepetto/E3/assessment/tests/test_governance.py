@@ -3,8 +3,8 @@
 Offline: the fake engine of `test_method_v2_runner` answers each scenario; the
 harness tests use the real File Service and governance in a disposable workspace
 (no model, no Judge, no network). Tests marked `tier_b` protect shape/format
-only; the marker is inert until the gates declare it (then they run at
-integration only).
+only; T1/T2 plans deselect them, so they run only at T3 or in a
+manual run.
 """
 import pytest
 
@@ -28,6 +28,10 @@ from Gepetto.E3.assessment.instruments.tool_use.verdict import plain
 from Gepetto.E3.assessment.inventory import method_v2_envelope, method_v2_private_tasks
 from Gepetto.E3.assessment.records import EvaluationStatus
 from Gepetto.E3.assessment.scoring import attribute_observation, evaluate_task
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
+)
 from Gepetto.E3.assessment.tests.test_assessment_db import (
     canonical_store_untouched,  # noqa: F401
 )

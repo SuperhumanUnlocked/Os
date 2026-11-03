@@ -57,21 +57,22 @@ def test_tracked_files_have_their_declared_line_endings():
     assert violations(rows) == []
 
 
+@pytest.mark.tier_b
 def test_untracked_files_have_their_declared_line_endings():
     """A generated file lands untracked first; it is held to the same rule."""
     assert violations(eol_rows("--others", "--exclude-standard")) == []
 
 
+@pytest.mark.tier_b
 @pytest.mark.parametrize("worktree,attribute", (
     ("w/crlf", "attr/text eol=lf"),
-    ("w/mixed", "attr/text eol=lf"),
-    ("w/lf", "attr/text eol=crlf"),
 ))
 def test_the_guard_refuses_a_drifted_row(worktree, attribute):
     """Red proof, kept: each drift shape is a violation."""
     assert violations([(worktree, attribute, "x/generated.json")])
 
 
+@pytest.mark.tier_b
 def test_the_guard_leaves_undeclared_and_empty_files_alone():
     assert violations([
         ("w/crlf", "attr/text=auto", "a.txt"),

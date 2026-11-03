@@ -245,7 +245,7 @@ independent child hydration must agree with that fingerprint before use.
 - **`GEPETTO_UI_ROOT` and `GEPETTO_INSTANCE_DIR` must be absolute** — a relative value raises `ConfigSourceError` ("override must be an absolute path") at load time.
 - **Router and Caddy bind loopback only** — `services.router.host` and `services.caddy.host` must be exactly `127.0.0.1` (the Router control surface is unauthenticated); any other value, from `runtime.local.json` or `GEPETTO_ROUTER_HOST`/`GEPETTO_CADDY_HOST`, is a `ConfigValidationError`. Access, M2 and WorkerBee hosts are not restricted by config.
 - **Neutral projection** — admitted consumers use `RuntimeTargetConfig.project()` with semantic target, capability, and `mainhost` network context. Agent uses the supplier endpoint directly; Ollama and Registry Heavy retain their authoritative scheme/port/path while only the routable address is projected.
-- **Retired facts** — `spark.host`, `spark.agent_port`, `spark.timeout_ms`, and `GEPETTO_SPARK_HOST` are rejected/absent rather than reinterpreted or defaulted. `test_connectivity.py` guards both the production surface and tracked test artifacts (fixtures/mocks/examples), which is the reintroduction path a production-only scan misses.
+- **Retired facts** — `spark.host`, `spark.agent_port`, `spark.timeout_ms`, and `GEPETTO_SPARK_HOST` are rejected/absent rather than reinterpreted or defaulted. `test_connectivity.py` guards the production surface only; it no longer scans test files.
 - **No `{}` domains** — an absent top-level domain is a named failure. Path normalization does not default `paths` to an empty section.
 - **A duplicate YAML key is refused, not resolved** — `strict_safe_load` is the reader for governance data precisely because `yaml.safe_load` drops the first of two occurrences without a word, and nothing downstream can then tell a value that was overridden from one that was never declared. It carries no error policy of its own, so each caller's existing `YAMLError` handling decides the consequence.
 
@@ -280,3 +280,12 @@ Gepetto/config/
 cd <lane root>
 .\.venv\Scripts\python.exe -m pytest Gepetto\config\tests -v
 ```
+
+The tests are Family evidence in the DevInfra catalog: the whole folder is the
+oracle of `config.runtime_configuration_contract`; `test_loader.py::TestLoadConfig`
+and `::TestServiceEnvOverrides` are oracles of `cross.runtime_config_surface`;
+`test_env_architecture.py::test_every_direct_production_env_read_is_registered`
+is the oracle of `config.direct_env_registration`.
+
+Tests marked `tier_b` (shape or format only, no consequential fault) run only in the T3
+full run; T1/T2 plans deselect them.

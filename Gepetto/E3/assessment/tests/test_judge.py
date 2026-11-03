@@ -4,7 +4,7 @@ Replay only: recorded stdout/stderr/exit drive the agent CLIs through a fake
 `run`, and a loopback HTTP server answers the endpoint provider with canned
 bodies. No CLI is started and no model is called.
 
-Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they run only at T3 or in a manual run.
 """
 import hashlib
 import itertools

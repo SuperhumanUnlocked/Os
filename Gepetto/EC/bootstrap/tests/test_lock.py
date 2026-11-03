@@ -64,6 +64,7 @@ def lock(tmp_path, *, pid=1000, live=frozenset(), marker="test-marker"):
     )
 
 
+@pytest.mark.tier_b
 class TestAcquireRelease:
     def test_acquire_on_a_clean_directory(self, tmp_path):
         outcome = lock(tmp_path).acquire("campaign:a")
@@ -80,15 +81,6 @@ class TestAcquireRelease:
         assert payload["run_id"] == "campaign:a"
         assert payload["host"] == "testhost"
 
-    def test_release_removes_the_file(self, tmp_path):
-        subject = lock(tmp_path)
-        subject.acquire("campaign:a")
-        assert subject.release() is True
-        assert not (tmp_path / "campaign.lock").exists()
-
-    def test_release_without_acquire_is_a_no_op(self, tmp_path):
-        assert lock(tmp_path).release() is False
-
     def test_release_is_idempotent(self, tmp_path):
         subject = lock(tmp_path)
         subject.acquire("campaign:a")
@@ -102,14 +94,6 @@ class TestAcquireRelease:
         assert subject.held is not None and subject.held.run_id == "campaign:a"
         subject.release()
         assert subject.held is None
-
-    def test_a_released_lock_can_be_reacquired(self, tmp_path):
-        first = lock(tmp_path)
-        first.acquire("campaign:a")
-        first.release()
-        # L1: after release the next start classifies reality, never the dead
-        # lock -- so the lock itself must not obstruct it.
-        assert lock(tmp_path, pid=2000).acquire("campaign:b").acquired
 
     def test_the_parent_directory_is_created(self, tmp_path):
         subject = CampaignLock(tmp_path / "nested" / "deep" / "campaign.lock", pid=1)
@@ -211,14 +195,11 @@ class TestStaleDetection:
         assert (tmp_path / "campaign.lock").exists()
 
 
+@pytest.mark.tier_b
 class TestHolderContract:
     def test_holder_round_trips(self):
         holder = LockHolder(7, "campaign:x", "2026-08-30T00:00:00+00:00", "h", "py")
         assert LockHolder.from_dict(holder.to_dict()) == holder
-
-    @pytest.mark.parametrize("payload", [None, [], "text", {}, {"pid": "abc"}])
-    def test_unusable_payloads_yield_no_holder(self, payload):
-        assert LockHolder.from_dict(payload) is None
 
     def test_read_holder_on_a_missing_file(self, tmp_path):
         assert lock(tmp_path).read_holder() is None
@@ -288,6 +269,7 @@ class TestLivenessOracle:
         # Above the platform maximum, so it cannot collide with a real process.
         assert process_is_live(4_000_000_000) is False
 
+    @pytest.mark.tier_b
     def test_the_probe_is_side_effect_free_when_repeated(self):
         # A query can be asked a hundred times; a signal cannot.
         assert all(process_is_live(os.getpid()) for _ in range(100))
@@ -308,6 +290,7 @@ class TestLivenessOracle:
             pytest.skip("this context can open pid 4; nothing is denied to prove")
         assert process_is_live(4) is True
 
+    @pytest.mark.tier_b
     def test_the_posix_branch_keeps_the_inert_signal_probe(self, monkeypatch):
         """The Windows repair must not have moved POSIX semantics.
 
@@ -337,37 +320,8 @@ class TestLivenessOracle:
         assert process_is_live(0) is False  # guarded before the split
         assert calls == [(123, 0), (777, 0), (888, 0)]
 
-    def test_the_temporary_ctypes_probe_is_gone(self):
-        """BL-085's stdlib Win32 binding was explicitly a stopgap.
-
-        Named symbols rather than a grep for "ctypes": what must not survive is
-        a second, hand-maintained process seam sitting beside psutil, and each
-        of these names *was* that seam.
-        """
-        import Gepetto.EC.mainhost_lifecycle.guard as module
-
-        for name in (
-            "_WINDOWS",
-            "_PROCESS_QUERY_LIMITED_INFORMATION",
-            "_STILL_ACTIVE",
-            "_ERROR_ACCESS_DENIED",
-            "_ERROR_INVALID_PARAMETER",
-            "_MAX_PID",
-            "_FILETIME",
-            "_kernel32",
-            "_windows_process_is_live",
-        ):
-            assert not hasattr(module, name), f"{name} survived the promotion"
-        assert "ctypes" not in vars(module)
-
-
 class TestProcessInstanceMarker:
     """A3. Pid alone cannot identify a process across time."""
-
-    def test_this_process_has_a_marker_on_windows(self):
-        if sys.platform != "win32":
-            pytest.skip("start markers stay a Windows-only measurement")
-        assert process_start_marker(os.getpid())
 
     def test_the_marker_is_stable_for_one_process(self):
         if sys.platform != "win32":

@@ -664,12 +664,10 @@ test('BL152 a DEPLOYED profile shows its state and Start stays offered', () => {
   assert.equal(f.start().disabled, false);
 });
 
+// One row per refusing deploy state: Start is refused on the state, and the
+// per-code action is the map's (runtime-launch-contract.test.js).
 for (const [state, code, action] of [
   ['UNVERIFIED', 'AGENT_UNREACHABLE', /device/i],
-  ['UNVERIFIED', 'AGENT_TOO_OLD', /update the device agent/i],
-  ['UNVERIFIED', 'CLIENT_UNBOUND', /bind the client/i],
-  ['UNVERIFIED', 'REVISION_NOT_REPORTED', /redeploy/i],
-  ['UNVERIFIED', 'AGENT_INVENTORY_INCOMPLETE', /inspect the device specs/i],
   ['NOT_DEPLOYED', 'PROFILE_ABSENT_ON_DEVICE', /redeploy/i],
   ['STALE', 'REVISION_MISMATCH', /redeploy/i],
 ]) {
@@ -919,13 +917,11 @@ test('BL152 a second press while the first runs cannot reach the route', async (
   assert.equal(f.calls.length, 1, 'the route was entered more than once');
 });
 
+// One row per outcome class; every leg status's own sentence and converged
+// flag are pinned in runtime-launch-contract.test.js.
 for (const [status, legStatus, level, expected] of [
   ['SYNCED', 'ACTIVATED', 'info', /Bundle activated/],
-  ['UNCHANGED', 'UNCHANGED', 'info', /already held this bundle/],
   ['DEGRADED', 'UNBOUND', 'warning', /no deployment binding/],
-  ['DEGRADED', 'NOT_STATE_ROOT_REGISTRY', 'warning', /not the Registry of the active state root/],
-  ['DEGRADED', 'DEPLOY_IN_PROGRESS', 'warning', /Another deploy already holds this device/],
-  ['DEGRADED', 'UNREACHABLE', 'warning', /did not answer/],
   ['ACTIVATION_UNVERIFIED', 'ACTIVATION_UNVERIFIED', 'warning', /could not be confirmed/],
   ['FAILED', 'ROLLBACK_FAILED', 'warning', /rollback failed/],
 ]) {
@@ -1086,8 +1082,10 @@ test('BL152 exactly the three redeploy reasons are classified as needed', () => 
   ]);
 });
 
+// One row: the needed set itself is pinned by 'exactly the three redeploy
+// reasons are classified as needed' above.
 for (const code of [
-  'PROFILE_ABSENT_ON_DEVICE', 'REVISION_MISMATCH', 'REVISION_NOT_REPORTED',
+  'PROFILE_ABSENT_ON_DEVICE',
 ]) {
   test(`BL152 ${code} marks the bundle control as needed`, () => {
     const f = signalFixture(withReason('NOT_DEPLOYED', code));
@@ -1841,40 +1839,6 @@ test('BL152 AP7 both paint paths agree about whether redeploy is offerable', () 
     assert.equal(paintedDisabled, !offerable, `first paint: ${JSON.stringify(rows)}`);
     assert.equal(liveDisabled, !offerable, `live repaint: ${JSON.stringify(rows)}`);
   }
-});
-
-// --- the deploy axis is two values, including in the clipboard --------------
-
-test('BL152 AP7 the deploy state and its reason are separated by a character', () => {
-  const f = operatorFixture();
-  f.launch.profiles = [{
-    profile_id: 'vllm-a', client_id: 'internal_2', runtime: 'vllm',
-    deploy_state: 'NOT_DEPLOYED',
-    deploy_reason: { code: 'PROFILE_ABSENT_ON_DEVICE' },
-  }];
-  const markup = f.launch.deployAxisMarkup('internal_2', 'vllm');
-  assert.match(markup, /class="deploy-sep"/);
-  // The separator is a TEXT NODE. Strip every tag — what is left is what an
-  // operator's clipboard gets, and the two values must arrive as two.
-  const copied = markup.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
-  assert.match(copied, /NOT_DEPLOYED \u00b7 PROFILE_ABSENT_ON_DEVICE/);
-  assert.doesNotMatch(copied, /NOT_DEPLOYED PROFILE_ABSENT_ON_DEVICE/);
-});
-
-test('BL152 AP7 the named field is separated too, and the action still stands apart', () => {
-  const f = operatorFixture();
-  f.launch.profiles = [{
-    profile_id: 'vllm-a', client_id: 'internal_2', runtime: 'vllm',
-    deploy_state: 'NOT_GENERATABLE',
-    deploy_reason: {
-      code: 'REGISTRY_ROW_NOT_GENERATABLE', source_code: 'REQUIRED_FIELD_NULL',
-      field: 'dtype',
-    },
-  }];
-  const markup = f.launch.deployAxisMarkup('internal_2', 'vllm');
-  const copied = markup.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
-  assert.match(copied, /NOT_GENERATABLE \u00b7 REGISTRY_ROW_NOT_GENERATABLE \u00b7 dtype/);
-  assert.match(markup, /class="deploy-action"/);
 });
 
 // --- the Active profile line ------------------------------------------------

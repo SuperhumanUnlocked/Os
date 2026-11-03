@@ -6,7 +6,7 @@ cases in the live-observed Claude Code / Codex shapes, and the two recordings
 of the authorized live `judge-sanity` calls (`fixtures/judge/live/`). No CLI is
 started, no model is called.
 
-Tests marked `tier_b` protect shape/format only; the marker is inert until the gates declare it (then they run at integration only).
+Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they run only at T3 or in a manual run.
 """
 import json
 import sqlite3
@@ -29,6 +29,10 @@ from Gepetto.E3.assessment.instruments.judge.scope_pass import (
     judge_scope,
 )
 from Gepetto.E3.assessment.instruments.judge.selection import parse_judge_spec
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
+)
 from Gepetto.E3.assessment.tests.test_assessment_db import (  # noqa: F401
     canonical_store_untouched,
 )

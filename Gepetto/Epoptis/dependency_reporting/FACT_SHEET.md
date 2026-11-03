@@ -2,8 +2,8 @@
 
 **Component:** Gepetto.Epoptis.dependency_reporting
 **Fact Sheet Version:** v1.5.0
-**Describes Code Version:** `5d4dd90e`
-**Last Updated:** 2026-10-17
+**Describes Code Version:** `a0626061`
+**Last Updated:** 2026-11-02
 **Maintainer:** Mirko Kubin
 **Status:** Production-Ready
 
@@ -234,7 +234,7 @@ comparison axis can express**. Three entries.
 - **A device-world lock refresh without a local sync reports `environment: violates`, and that is the honest reading.** The device `.venv` on the build host is not the deployment; a dependency wave that refreshes `Gepetto/EC/device_agents/uv.lock` and verifies it with `uv lock --check` alone leaves that venv behind its own lock, while the target syncs from the bundle during activation. The verdict then comes out `violates` with `missing: []`, `extraneous: []` and one mismatch per moved package — expected count equal to installed count, every version pair `expected` newer than `installed`. Read the mismatch shape before treating a `violates` here as drift: `missing`/`extraneous` non-empty is a different and worse finding. The same cause also shows on the upstream axis — a direct declaration whose installed version is stale reads `behind` even though the lock is current.
 - **The tunnel drop is machine-local custody.** `tunnel-client` resolves through `%GEPETTO_TOOLS_ROOT%/OpenAITunnelclient` (production `D:\Gepetto_Prod\tools\OpenAITunnelclient`), outside every repository and release; no clone, materialize or `setup.ps1` restores it. Without `--tools-root` the row is `source-unavailable` by design. It carries no declared constraint: an in-repository anchor would verify while saying nothing about the drop. Its digest provenance is the vendor's release `SHA256SUMS.txt`, which `--verify-anchors` reports `unanchored` (external). The manifest's archive digest and executable witness are recorded facts; only hashing the executable under the tools root shows whether the file there is still the witnessed one.
 - **In a release only the root and Assessment worlds have an evidenced environment.** The materializer syncs both (steps 4 and 5b). `uv-world-device-agents` under a release, and `uv-world-assessment` under a release without the inventory evidence (above), read `environment: unknown` with their reason, not `violates`.
-- **A dev lane needs its `.git`.** A scratch fixture without `.git` or `release.json` is an unknown origin; the live drift fixture creates an empty `.git` directory for that reason.
+- **A dev lane needs its `.git`.** A scratch fixture without `.git` or `release.json` is an unknown origin; a synthetic fixture creates an empty `.git` directory for that reason.
 - **Bootstrap limit.** Environment observation holds only while the reporter's own runtime prerequisites remain executable. A failed start is a failed observation, never proof of conformity.
 - **The reporter cannot observe itself.** Its runtime dependencies live in the observed `uv-world-root`; a defect in them appears as a crash, not as a row.
 - **`uv tree --preview-features json-output` is an experimental interface.** A schema change degrades the environment check to `unknown`/`parse-failed`, never to an empty expected set. A uv upgrade is the triggering event.
@@ -264,9 +264,11 @@ comparison axis can express**. Three entries.
 ## Test/Smoke
 
 ```powershell
-cd D:\Gepetto_Os
+cd <lane root>
 .\.venv\Scripts\python.exe -m pytest Gepetto\Epoptis\dependency_reporting\tests
 .\Gepetto\Epoptis\dependency_reporting\Invoke-DependencyReport.ps1 --print-md
 ```
 
-The `live` nodes sit in `dependency_reporting/live_tests/` and run in no gate. Non-interference is proven by a fixture whose pin and environment interpreter deliberately differ: a full observation run leaves all 19 fingerprinted surfaces (`tests/fingerprint.py`) byte-identical.
+Every test runs offline on fixtures; none observes the real host's worlds or the network. Non-interference is proven by the uv argv guard (`tests/test_world_state.py`), which refuses every reconciling verb and every flag that can change the observed state, and cannot be bypassed by `run_uv`.
+
+Tests marked `tier_b` run only at T3; T1/T2 plans deselect them.
