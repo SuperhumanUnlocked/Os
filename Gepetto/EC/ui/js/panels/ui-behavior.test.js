@@ -2405,3 +2405,204 @@ test('BL157 M2Client sends no max_tokens for Profile default and the value for a
   assert.equal('max_tokens' in bodies[0], false);
   assert.equal(bodies[1].max_tokens, 16384);
 });
+
+// --- navigation/lifecycle owner (ESM app/navigation.js, loaded via import()) --
+
+const navigationModule = import(require('node:url').pathToFileURL(
+  path.join(__dirname, '..', 'app', 'navigation.js')).href);
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+// Fake port view. `hold()` makes the NEXT activate wait until released, so a
+// test can finish a navigate() after a later one has superseded it.
+function fakeView(name, log) {
+  const pending = [];
+  const view = {
+    mounts: [], activations: [], deactivations: 0, disposals: 0, lateCurrent: [],
+    mount(root, ctx) { view.mounts.push({ root, ctx }); log.push(`${name}.mount`); },
+    activate(ctx) {
+      view.activations.push(ctx);
+      log.push(`${name}.activate`);
+      const gate = pending.shift();
+      if (!gate) return undefined;
+      return gate.promise.then(() => { view.lateCurrent.push(ctx.isCurrent()); });
+    },
+    deactivate() { view.deactivations += 1; log.push(`${name}.deactivate`); },
+    dispose() { view.disposals += 1; log.push(`${name}.dispose`); },
+    hold() { const d = deferred(); pending.push(d); return d; },
+  };
+  return view;
+}
+
+function memoryStorage(initial) {
+  const data = new Map(Object.entries(initial || {}));
+  return {
+    writes: [],
+    getItem(key) { return data.has(key) ? data.get(key) : null; },
+    setItem(key, value) { this.writes.push([key, value]); data.set(key, String(value)); },
+  };
+}
+
+async function navFixture(options) {
+  const { createNavigationController } = await navigationModule;
+  const log = [];
+  const views = { a: fakeView('a', log), b: fakeView('b', log), c: fakeView('c', log) };
+  const storage = memoryStorage(options && options.stored);
+  const nav = createNavigationController({
+    views: Object.keys(views).map((id) => ({ id, view: views[id], root: { rootOf: id } })),
+    storage,
+    initialId: options && options.initialId,
+  });
+  return { nav, views, storage, log };
+}
+
+test('navigation: repeating the active view is a no-op (one mount, one activate, no event)', async () => {
+  const { nav, views } = await navFixture();
+  const events = [];
+  nav.subscribe((e) => events.push(e));
+  await nav.navigate('a');
+  await nav.navigate('a');
+  await nav.navigate('a');
+  assert.equal(views.a.mounts.length, 1);
+  assert.deepEqual(views.a.mounts[0].root, { rootOf: 'a' });
+  assert.equal(views.a.activations.length, 1);
+  assert.equal(views.a.deactivations, 0);
+  assert.equal(events.length, 1);
+});
+
+test('navigation: rapid A->B->C deactivates each once, C ends active, B late activate sees isCurrent false', async () => {
+  const { nav, views, log } = await navFixture();
+  await nav.navigate('a');
+  const gateB = views.b.hold();
+  const toB = nav.navigate('b');
+  const toC = nav.navigate('c');
+  await toC;
+  assert.equal(nav.getActiveId(), 'c');
+  gateB.resolve();
+  await toB;
+  assert.deepEqual(views.b.lateCurrent, [false], 'superseded activation must see isCurrent() false');
+  assert.equal(views.a.deactivations, 1);
+  assert.equal(views.b.deactivations, 1);
+  assert.equal(views.c.deactivations, 0);
+  assert.equal(views.c.activations[0].isCurrent(), true);
+  assert.deepEqual(log, ['a.mount', 'a.activate', 'a.deactivate', 'b.mount', 'b.activate',
+    'b.deactivate', 'c.mount', 'c.activate']);
+});
+
+test('navigation: A activate completing after navigate(B) sees isCurrent false; B stays active', async () => {
+  const { nav, views } = await navFixture();
+  const gateA = views.a.hold();
+  const toA = nav.navigate('a');
+  await nav.navigate('b');
+  gateA.resolve();
+  await toA;
+  assert.deepEqual(views.a.lateCurrent, [false]);
+  assert.equal(nav.getActiveId(), 'b');
+  assert.equal(views.b.activations[0].isCurrent(), true);
+  assert.equal(views.a.deactivations, 1, 'closed once by the switch, not again on late resolve');
+  // Returning to A starts a fresh activation; the old ctx stays stale.
+  await nav.navigate('a');
+  assert.equal(views.a.activations.length, 2);
+  assert.equal(views.a.activations[0].isCurrent(), false);
+  assert.equal(views.a.activations[1].isCurrent(), true);
+  assert.equal(views.a.mounts.length, 1, 'mount stays once per view');
+});
+
+test('navigation: a view superseded during async mount is never activated', async () => {
+  const { createNavigationController } = await navigationModule;
+  const gate = deferred();
+  const log = [];
+  const slow = fakeView('slow', log);
+  slow.mount = () => { log.push('slow.mount'); return gate.promise; };
+  const other = fakeView('other', log);
+  const nav = createNavigationController({ views: [{ id: 'slow', view: slow }, { id: 'other', view: other }] });
+  const toSlow = nav.navigate('slow');
+  await nav.navigate('other');
+  gate.resolve();
+  await toSlow;
+  assert.equal(slow.activations.length, 0);
+  assert.equal(slow.deactivations, 0, 'nothing to close for an activation that never started');
+  assert.equal(nav.getActiveId(), 'other');
+});
+
+test('navigation: storage key written on navigate and used for the initial target', async () => {
+  const { nav, storage } = await navFixture({ initialId: 'b' });
+  assert.equal(nav.initialTarget(), 'b');
+  await nav.navigate('c');
+  await nav.navigate('c');
+  assert.deepEqual(storage.writes, [['gepetto.ui.activePanel', 'c']]);
+  assert.equal(nav.initialTarget(), 'c');
+  const stale = await navFixture({ stored: { 'gepetto.ui.activePanel': 'gone' }, initialId: 'a' });
+  assert.equal(stale.nav.initialTarget(), 'a', 'an unregistered stored id falls back');
+  const { createNavigationController } = await navigationModule;
+  const throwing = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } };
+  const nav2 = createNavigationController({ views: [{ id: 'x', view: { activate() {} } }], storage: throwing, initialId: 'x' });
+  assert.equal(nav2.initialTarget(), 'x');
+  await nav2.navigate('x');
+  assert.equal(nav2.getActiveId(), 'x', 'storage failure is never fatal');
+});
+
+test('navigation: subscribe delivers switch events until unsubscribed', async () => {
+  const { nav } = await navFixture();
+  const events = [];
+  const unsubscribe = nav.subscribe((e) => events.push(e));
+  await nav.navigate('a');
+  await nav.navigate('b');
+  unsubscribe();
+  await nav.navigate('c');
+  assert.deepEqual(events, [{ activeId: 'a', previousId: null }, { activeId: 'b', previousId: 'a' }]);
+});
+
+test('navigation: a rejected activate rejects navigate but the controller stays consistent', async () => {
+  const { nav, views } = await navFixture();
+  const gateA = views.a.hold();
+  const toA = nav.navigate('a');
+  gateA.reject(new Error('read failed'));
+  await assert.rejects(toA, /read failed/);
+  assert.equal(nav.getActiveId(), 'a');
+  await nav.navigate('b');
+  assert.equal(views.a.deactivations, 1, 'the failed activation is still closed once');
+  assert.equal(nav.getActiveId(), 'b');
+  await assert.rejects(nav.navigate('nope'), /not registered/);
+  assert.equal(nav.getActiveId(), 'b');
+});
+
+test('navigation: factories build the view lazily, once', async () => {
+  const { createNavigationController } = await navigationModule;
+  const log = [];
+  let built = 0;
+  const nav = createNavigationController();
+  nav.register('lazy', () => { built += 1; return fakeView('lazy', log); }, 'root-L');
+  nav.register('plain', fakeView('plain', log));
+  assert.equal(built, 0);
+  await nav.navigate('lazy');
+  await nav.navigate('plain');
+  await nav.navigate('lazy');
+  assert.equal(built, 1);
+  assert.deepEqual(log, ['lazy.mount', 'lazy.activate', 'lazy.deactivate', 'plain.mount',
+    'plain.activate', 'plain.deactivate', 'lazy.activate']);
+});
+
+test('navigation: dispose deactivates current, disposes mounted views, clears listeners', async () => {
+  const { nav, views } = await navFixture();
+  const events = [];
+  nav.subscribe((e) => events.push(e));
+  await nav.navigate('a');
+  await nav.navigate('b');
+  const ctxB = views.b.activations[0];
+  nav.dispose();
+  nav.dispose();
+  assert.equal(views.b.deactivations, 1);
+  assert.equal(views.a.deactivations, 1);
+  assert.equal(views.a.disposals, 1);
+  assert.equal(views.b.disposals, 1);
+  assert.equal(views.c.disposals, 0, 'never-mounted view is not disposed');
+  assert.equal(ctxB.isCurrent(), false);
+  await assert.rejects(nav.navigate('c'), /disposed/);
+  assert.equal(events.length, 2);
+});
