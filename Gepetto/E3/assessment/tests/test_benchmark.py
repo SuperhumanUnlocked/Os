@@ -19,6 +19,10 @@ from Gepetto.E3.assessment import method_v2_runner as runner
 from Gepetto.E3.assessment import retention
 from Gepetto.E3.assessment.contracts import AssessmentSubject, ContractError
 from Gepetto.E3.assessment.method_v2_screen import SELECTIONS
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
+)
 from Gepetto.E3.assessment.tests.test_assessment_db import (  # noqa: F401
     canonical_store_untouched,
 )

@@ -14,6 +14,10 @@ from Gepetto.E3.assessment import assessment_db as db
 from Gepetto.E3.assessment import assessment_db_cli as cli
 from Gepetto.E3.assessment import method_v2_publish as publish
 from Gepetto.E3.assessment import method_v2_runner as runner
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
+)
 from Gepetto.E3.assessment.tests.test_assessment_db import (  # noqa: F401
     canonical_store_untouched,
 )

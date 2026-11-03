@@ -20,6 +20,10 @@ from Gepetto.E3.assessment.contracts import AssessmentResult, AssessmentSubject
 from Gepetto.E3.assessment.instruments.pretest.checks import pretest_tasks
 from Gepetto.E3.assessment.instruments.pretest.engine import PretestExecutionEngine
 from Gepetto.E3.assessment.scoring import evaluate_task
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
+)
 from Gepetto.E3.assessment.tests.test_assessment_db import (  # noqa: F401
     canonical_store_untouched,
 )

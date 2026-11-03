@@ -31,6 +31,10 @@ from Gepetto.E3.assessment.instruments.reliability.vector import reliability_vec
 from Gepetto.E3.assessment.instruments.tool_use.items import tool_use_tasks
 from Gepetto.E3.assessment.method_v2_overlays import overlay_disagreements, refresh_overlays
 from Gepetto.E3.assessment.method_v2_summary import SUMMARY_NAME, atomic_json, read_summary
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
+)
 from Gepetto.E3.assessment.tests.test_judge import Replay
 from Gepetto.E3.assessment.tests.test_judge_pass import (  # noqa: F401
     claude_case,

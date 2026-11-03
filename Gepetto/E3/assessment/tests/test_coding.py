@@ -37,6 +37,10 @@ from Gepetto.E3.assessment.instruments.repository.items import slice_tasks
 from Gepetto.E3.assessment.method_v2_screen import SELECTIONS
 from Gepetto.E3.assessment.records import EvaluationStatus
 from Gepetto.E3.assessment.scoring import attribute_observation, evaluate_task
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
+)
 from Gepetto.E3.assessment.tests.test_method_v2_runner import (  # noqa: F401
     ORACLE_FACT,
     Clock,

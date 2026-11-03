@@ -17,6 +17,10 @@ from Gepetto.E3.assessment.instruments.language.vector import (
 )
 from Gepetto.E3.assessment.instruments.reasoning.items import reasoning_tasks
 from Gepetto.E3.assessment.scoring import evaluate_task
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
+)
 from Gepetto.E3.assessment.tests.test_method_v2_runner import run
 from Gepetto.E3.assessment.tests.test_metrics import subject
 

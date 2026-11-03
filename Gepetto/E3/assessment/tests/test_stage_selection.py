@@ -30,6 +30,10 @@ from Gepetto.E3.assessment.method_v2_selection import (
     select_tasks,
 )
 from Gepetto.E3.assessment.provenance_snapshot import RUN_CONDITIONS
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
+)
 from Gepetto.E3.assessment.tests.test_assessment_db import (  # noqa: F401
     canonical_store_untouched,
 )

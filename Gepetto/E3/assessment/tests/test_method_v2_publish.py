@@ -18,6 +18,10 @@ from Gepetto.E3.assessment.contracts import ContractError
 from Gepetto.E3.assessment.instruments.judge.identity import JudgeSubject
 from Gepetto.E3.assessment.instruments.judge.outcome import JudgeResponse
 from Gepetto.E3.assessment.instruments.judge.record import judge_json
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
+)
 from Gepetto.E3.assessment.tests.test_assessment_db import (
     canonical_store_untouched,  # noqa: F401
 )

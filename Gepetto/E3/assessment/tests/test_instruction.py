@@ -26,6 +26,10 @@ from Gepetto.E3.assessment.records import EvaluationStatus, FailureOrigin
 from Gepetto.E3.assessment.scoring import evaluate_task
 
 # `offline_subject_probe` (autouse): no Subject server and no WSL oracle probe in these runs.
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
+)
 from Gepetto.E3.assessment.tests.test_method_v2_runner import (  # noqa: F401
     Clock,
     Engine,

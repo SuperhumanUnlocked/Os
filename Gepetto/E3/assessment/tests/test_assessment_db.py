@@ -25,6 +25,10 @@ from Gepetto.E3.assessment import assessment_db_cli as cli
 from Gepetto.E3.assessment import provenance_snapshot as provenance
 from Gepetto.E3.assessment.contracts import ContractError, canonical_json
 from Gepetto.E3.assessment.records import AdoptionRuling
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
+)
 from Gepetto.E3.assessment.tests.test_metrics import subject
 from Gepetto.persistence import state_root
 from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY

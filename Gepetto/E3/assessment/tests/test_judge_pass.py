@@ -29,6 +29,10 @@ from Gepetto.E3.assessment.instruments.judge.scope_pass import (
     judge_scope,
 )
 from Gepetto.E3.assessment.instruments.judge.selection import parse_judge_spec
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
+)
 from Gepetto.E3.assessment.tests.test_assessment_db import (  # noqa: F401
     canonical_store_untouched,
 )

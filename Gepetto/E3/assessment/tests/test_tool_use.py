@@ -36,6 +36,10 @@ from Gepetto.E3.assessment.inventory import (
     worker_request_messages,
     worker_wire_tools,
 )
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
+)
 from Gepetto.E3.assessment.tests.test_method_v2_runner import (  # noqa: F401
     Clock,
     Engine,

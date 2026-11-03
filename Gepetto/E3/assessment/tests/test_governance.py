@@ -28,6 +28,10 @@ from Gepetto.E3.assessment.instruments.tool_use.verdict import plain
 from Gepetto.E3.assessment.inventory import method_v2_envelope, method_v2_private_tasks
 from Gepetto.E3.assessment.records import EvaluationStatus
 from Gepetto.E3.assessment.scoring import attribute_observation, evaluate_task
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
+)
 from Gepetto.E3.assessment.tests.test_assessment_db import (
     canonical_store_untouched,  # noqa: F401
 )

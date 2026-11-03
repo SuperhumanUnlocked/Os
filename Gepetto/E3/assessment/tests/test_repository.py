@@ -36,6 +36,10 @@ from Gepetto.E3.assessment.instruments.sandbox.contract import (
 from Gepetto.E3.assessment.inventory import method_v2_envelope, method_v2_private_tasks
 from Gepetto.E3.assessment.method_v2_summary import read_summary
 from Gepetto.E3.assessment.scoring import attribute_observation, evaluate_task
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
+)
 from Gepetto.E3.assessment.tests.test_coding import local_run_case, run_program
 from Gepetto.E3.assessment.tests.test_judge import Replay
 from Gepetto.E3.assessment.tests.test_judge_pass import (  # noqa: F401

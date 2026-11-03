@@ -121,6 +121,7 @@
     "Gepetto/E3/assessment/instruments/repository/cases/repository-summary-extension/repository/tests/checks.py",
     "Gepetto/E3/assessment/instruments/repository/cases/repository-validation-refactor/repository/tests/checks.py",
     "Gepetto/E3/assessment/instruments/repository_maintenance/repository/tests/checks.py",
+    "Gepetto/E3/assessment/tests/_contract_cache.py",
     "Gepetto/E3/devtools/tests/conftest.py"
    ],
    "tests": [
@@ -278,7 +279,8 @@
     "Gepetto/E3/assessment/instruments/repository/cases/repository-protected-tests/repository/tests/checks.py",
     "Gepetto/E3/assessment/instruments/repository/cases/repository-summary-extension/repository/tests/checks.py",
     "Gepetto/E3/assessment/instruments/repository/cases/repository-validation-refactor/repository/tests/checks.py",
-    "Gepetto/E3/assessment/instruments/repository_maintenance/repository/tests/checks.py"
+    "Gepetto/E3/assessment/instruments/repository_maintenance/repository/tests/checks.py",
+    "Gepetto/E3/assessment/tests/_contract_cache.py"
    ],
    "tests": [
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
@@ -2318,7 +2320,9 @@
     "Gepetto/E3/assessment/operational.py",
     "Gepetto/E3/assessment/provenance_snapshot.py"
    ],
-   "providers": [],
+   "providers": [
+    "Gepetto/E3/assessment/tests/_contract_cache.py"
+   ],
    "tests": [
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
     "Gepetto/E3/assessment/tests/test_coding.py",
@@ -2373,7 +2377,9 @@
     "Gepetto/E3/assessment/benchmark.py",
     "Gepetto/E3/assessment/derivation.py"
    ],
-   "providers": [],
+   "providers": [
+    "Gepetto/E3/assessment/tests/_contract_cache.py"
+   ],
    "tests": [
     "Gepetto/E3/assessment/tests/test_benchmark.py",
     "Gepetto/E3/assessment/tests/test_coding.py",
@@ -2608,6 +2614,31 @@
     "Gepetto/E3/assessment/tests/test_method_v2_runner.py",
     "Gepetto/E3/assessment/tests/test_subject_probe.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/tests/_contract_cache.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_assessment_db.py",
+    "Gepetto/E3/assessment/tests/test_benchmark.py",
+    "Gepetto/E3/assessment/tests/test_coding.py",
+    "Gepetto/E3/assessment/tests/test_ec_handoff.py",
+    "Gepetto/E3/assessment/tests/test_governance.py",
+    "Gepetto/E3/assessment/tests/test_instruction.py",
+    "Gepetto/E3/assessment/tests/test_judge_pass.py",
+    "Gepetto/E3/assessment/tests/test_language.py",
+    "Gepetto/E3/assessment/tests/test_ledger.py",
+    "Gepetto/E3/assessment/tests/test_method_v2_publish.py",
+    "Gepetto/E3/assessment/tests/test_method_v2_runner.py",
+    "Gepetto/E3/assessment/tests/test_pretest.py",
+    "Gepetto/E3/assessment/tests/test_qualify.py",
+    "Gepetto/E3/assessment/tests/test_reasoning.py",
+    "Gepetto/E3/assessment/tests/test_reliability.py",
+    "Gepetto/E3/assessment/tests/test_repository.py",
+    "Gepetto/E3/assessment/tests/test_stage_selection.py",
+    "Gepetto/E3/assessment/tests/test_subject_probe.py",
+    "Gepetto/E3/assessment/tests/test_tool_use.py"
    ]
   },
   "Gepetto/E3/assessment/tests/test_assessment_db.py": {
@@ -9797,6 +9828,7 @@
     "Gepetto/E3/assessment/instruments/repository/cases/repository-summary-extension/repository/tests/checks.py",
     "Gepetto/E3/assessment/instruments/repository/cases/repository-validation-refactor/repository/tests/checks.py",
     "Gepetto/E3/assessment/instruments/repository_maintenance/repository/tests/checks.py",
+    "Gepetto/E3/assessment/tests/_contract_cache.py",
     "Gepetto/E3/devtools/tests/conftest.py",
     "Gepetto/EC/bootstrap/tests/support.py",
     "Gepetto/EC/contracts/tests/fixtures/run_tests_executor.py",
@@ -11072,6 +11104,7 @@
      "Gepetto/config/models.py"
     ],
     "pytest": [
+     "Gepetto/E3/assessment/tests/_contract_cache.py",
      "Gepetto/E3/assessment/tests/test_assessment_db.py",
      "Gepetto/E3/assessment/tests/test_benchmark.py",
      "Gepetto/E3/assessment/tests/test_catalog_engine.py",
@@ -11331,6 +11364,7 @@
     "Gepetto/E3/assessment/retention.py",
     "Gepetto/E3/assessment/scoring.py",
     "Gepetto/E3/assessment/subject_probe.py",
+    "Gepetto/E3/assessment/tests/_contract_cache.py",
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
     "Gepetto/E3/assessment/tests/test_benchmark.py",
     "Gepetto/E3/assessment/tests/test_catalog_engine.py",

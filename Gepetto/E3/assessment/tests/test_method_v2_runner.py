@@ -18,6 +18,10 @@ from Gepetto.E3.assessment.execution import (
     UnboundWorkerError,
 )
 from Gepetto.E3.assessment.method_v2_screen import SELECTIONS
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
+)
 from Gepetto.E3.assessment.tests.test_metrics import result as metrics_result, subject, task as metrics_task
 
 #: What the faked oracle probe reports: the configured default, at the world's Inspect.

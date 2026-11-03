@@ -15,6 +15,10 @@ from Gepetto.E3.assessment.execution import AssessmentExecutionError, Assessment
 from Gepetto.E3.assessment.instruments.pretest.checks import pretest_tasks
 from Gepetto.E3.assessment.instruments.pretest.engine import PretestExecutionEngine, PretestTransportError
 from Gepetto.E3.assessment.scoring import attribute_observation, evaluate_task
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
+)
 from Gepetto.E3.assessment.tests.test_method_v2_private import (
     ENDPOINT,
     FakeRuntime,

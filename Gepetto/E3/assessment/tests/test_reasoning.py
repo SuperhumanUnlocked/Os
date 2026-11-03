@@ -24,6 +24,10 @@ from Gepetto.E3.assessment.instruments.reasoning.vector import (
 from Gepetto.E3.assessment.method_v2_summary import read_summary
 from Gepetto.E3.assessment.records import EvaluationStatus, FailureOrigin
 from Gepetto.E3.assessment.scoring import evaluate_task
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
+)
 from Gepetto.E3.assessment.tests.test_assessment_db import (  # noqa: F401
     canonical_store_untouched,
 )

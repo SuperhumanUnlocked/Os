@@ -21,6 +21,10 @@ from Gepetto.E3.assessment import ec_handoff, provenance_snapshot
 from Gepetto.E3.assessment import method_v2_summary as projection
 from Gepetto.E3.assessment.ec_handoff import HandoffAction, HandoffError, HandoffFailure
 from Gepetto.E3.assessment.method_v2 import plan_identity
+from Gepetto.E3.assessment.tests._contract_cache import (  # noqa: F401
+    cached_method_contract,
+    frozen_method_contract,
+)
 from Gepetto.E3.assessment.tests.test_assessment_db import (
     _junction,
     _migrations_up_to,
