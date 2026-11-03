@@ -268,3 +268,307 @@ test('session outcomes: success only on the explicit boolean', async () => {
   assert.strictEqual(classifySessionAction('approve', { status: 'denied', reason: 'x' }), 'unconfirmed');
   assert.strictEqual(classifySessionAction('approve', null), 'unconfirmed');
 });
+
+// --- final Governance view owner (ESM views/governance/governance-view.js) ---
+// Real modules: governance-view + pending-contract + action-outcomes (imported
+// by the view) + navigation; PendingReconcile is the classic script, injected.
+
+const governanceView = importUi('views/governance/governance-view.js');
+const navigationCtl = importUi('app/navigation.js');
+
+function govNode(doc, tag) {
+  const listeners = new Map();
+  return {
+    tagName: String(tag).toUpperCase(), ownerDocument: doc, id: '', className: '', textContent: '',
+    innerHTML: '', title: '', hidden: false, dataset: {}, style: {}, children: [], parentNode: null,
+    get firstChild() { return this.children[0] || null; },
+    appendChild(child) {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = this;
+      this.children.push(child);
+      return child;
+    },
+    removeChild(child) {
+      const at = this.children.indexOf(child);
+      if (at === -1) throw new Error('removeChild: not a child');
+      this.children.splice(at, 1);
+      child.parentNode = null;
+      return child;
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) { if (listeners.has(type)) listeners.get(type).delete(fn); },
+    listenerCount() { let n = 0; listeners.forEach((s) => { n += s.size; }); return n; },
+    dispatch(type, event) { return Array.from(listeners.get(type) || []).map((fn) => fn(event)); },
+  };
+}
+
+function govFind(node, pred, out = []) {
+  if (pred(node)) out.push(node);
+  node.children.forEach((c) => govFind(c, pred, out));
+  return out;
+}
+
+function govTimers() {
+  let next = 1;
+  const intervals = new Map();
+  const timeouts = new Map();
+  return {
+    intervals, timeouts,
+    platform: {
+      setInterval(fn, ms) { const id = next++; intervals.set(id, { fn, ms }); return id; },
+      clearInterval(id) { intervals.delete(id); },
+      setTimeout(fn, ms) { const id = next++; timeouts.set(id, { fn, ms }); return id; },
+      clearTimeout(id) { timeouts.delete(id); },
+      now: () => Date.parse('2026-11-03T10:05:00Z'),
+      confirm: () => false,
+      accessStatus: () => 'online',
+    },
+    periods() { return Array.from(intervals.values()).map((t) => t.ms).sort((a, b) => a - b); },
+    tick(ms) { Array.from(intervals.values()).filter((t) => t.ms === ms).forEach((t) => t.fn()); },
+  };
+}
+
+function govRow(id, extra) {
+  return Object.assign({ request_id: id, client_id: 'external_1', path: `p/${id}.txt`, action: 'write',
+    status: 'pending', created_at: '2026-11-03T10:00:00Z' }, extra || {});
+}
+
+function govClient() {
+  const c = {
+    limits: [], writeRows: [], listBody: null, listError: null, listGate: null,
+    sessionRows: [], sessionError: null, actions: [], answer: null,
+    listPending(limit) {
+      c.limits.push(limit);
+      if (c.listError) return Promise.reject(c.listError);
+      const body = c.listBody || { status: 'success', count: c.writeRows.length, pending_requests: c.writeRows.slice() };
+      return c.listGate ? c.listGate.then(() => body) : Promise.resolve(body);
+    },
+    getSessionRequests() {
+      return c.sessionError ? Promise.reject(c.sessionError) : Promise.resolve({ requests: c.sessionRows.slice() });
+    },
+    _reply(entry) { c.actions.push(entry); return typeof c.answer === 'function' ? c.answer() : Promise.resolve(c.answer); },
+    approvePending(id) { return c._reply(['approve', id]); },
+    rejectPending(id) { return c._reply(['reject', id]); },
+    approveSessionRequest(body) { return c._reply(['session-approve', body.target_client_id]); },
+    denySessionRequest(body) { return c._reply(['session-deny', body.target_client_id]); },
+    getSessionsList() { return Promise.resolve({ sessions: [] }); },
+    getClientSettings() { return Promise.resolve({ clients: [], grant_vocabulary: { clusters: {}, modes: [] } }); },
+  };
+  return c;
+}
+
+const govSettle = async () => { for (let i = 0; i < 6; i += 1) await new Promise((r) => setImmediate(r)); };
+
+async function govFixture() {
+  const { createGovernanceView } = await governanceView;
+  const doc = { visibilityState: 'visible', createElement: (tag) => govNode(doc, tag) };
+  doc.body = govNode(doc, 'body');
+  const root = govNode(doc, 'main');
+  const timers = govTimers();
+  const client = govClient();
+  const view = createGovernanceView({
+    accessClient: client, routerClient: {}, runtimeStore: {}, pendingReconcile: require('./reconcile-pending.js'),
+    navigate: () => {}, config: {}, platform: timers.platform,
+  });
+  const byId = (id) => govFind(root, (n) => n.id === id)[0] || null;
+  const cards = () => govFind(root, (n) => n.className === 'request-card');
+  const card = (key) => cards().find((n) => n.dataset.key === key) || null;
+  const click = (key, cls) => byId('governance-pending-list').dispatch('click', {
+    target: { classList: { contains: (c) => c === cls }, closest: () => card(key), dataset: {} },
+  });
+  const toasts = () => doc.body.children.filter((n) => n.id === 'toast').map((n) => n.textContent);
+  return { view, root, doc, timers, client, byId, cards, card, click, toasts };
+}
+
+async function govActive(f) {
+  f.view.mount(f.root);
+  f.view.activate({ isCurrent: () => true });
+  await govSettle();
+}
+
+test('governance view: reads request 100; a full 100-row page shows "100+" and keeps a held card', async () => {
+  const f = await govFixture();
+  f.client.writeRows = [govRow('req_held'), govRow('req_x')];
+  await govActive(f);
+  assert.deepStrictEqual(f.client.limits, [100], 'PENDING_WRITE_LIMIT, not 200');
+  assert.strictEqual(f.byId('governance-pending-count').textContent, '2');
+  assert.strictEqual(f.byId('governance-pending-state').hidden, true);
+  assert.deepStrictEqual(f.view.getPendingSummary(), { completeness: 'complete', text: '2' });
+
+  f.client.writeRows = Array.from({ length: 100 }, (_, i) => govRow(`req_${i}`));
+  f.timers.tick(2000);
+  await govSettle();
+  assert.strictEqual(f.byId('governance-pending-count').textContent, '100+');
+  assert.strictEqual(f.byId('governance-pending-state').hidden, false);
+  assert.match(f.byId('governance-pending-state').textContent, /first 100 .* more may exist/);
+  assert.ok(f.card('write:req_held'), 'a capped page does not prove absence');
+  assert.ok(f.card('write:req_x'), 'held too');
+  assert.strictEqual(f.cards().length, 102);
+  assert.deepStrictEqual(f.view.getPendingSummary(), { completeness: 'possibly_truncated', text: '100+' });
+});
+
+test('governance view: an unreadable list is an explicit unknown state, removes nothing, never "No pending requests"', async () => {
+  const f = await govFixture();
+  f.client.writeRows = [govRow('req_a')];
+  await govActive(f);
+  assert.ok(f.card('write:req_a'));
+
+  f.client.listBody = { status: 'success', count: 5, pending_requests: [] };   // count mismatch
+  f.timers.tick(2000);
+  await govSettle();
+  assert.strictEqual(f.byId('governance-pending-count').textContent, '?');
+  assert.match(f.byId('governance-pending-state').textContent, /could not be read/);
+  assert.ok(f.card('write:req_a'), 'unknown list removes nothing');
+
+  f.client.listBody = null;
+  f.client.listError = new Error('down');
+  f.client.sessionError = new Error('down');
+  f.timers.tick(2000);
+  await govSettle();
+  assert.ok(f.card('write:req_a'), 'both sources down: held');
+  assert.strictEqual(f.byId('governance-pending-count').textContent, '?');
+
+  const empty = await govFixture();
+  empty.client.listError = new Error('down');
+  await govActive(empty);
+  const texts = govFind(empty.root, (n) => /empty-text/.test(n.className)).map((n) => n.textContent);
+  assert.ok(!texts.includes('No pending requests'), 'an unreadable list is not an empty one');
+  assert.match(texts.join(), /could not be fully read/);
+  assert.strictEqual(empty.byId('governance-pending-count').textContent, '?');
+});
+
+test('governance view: approve -> executed marks the card; only the authoritative re-read removes it', async () => {
+  const f = await govFixture();
+  f.client.writeRows = [govRow('req_1'), govRow('req_2')];
+  await govActive(f);
+  f.client.answer = { operation: 'approve', outcome: 'executed', current_status: 'executed' };
+  // Hold the re-read: the action's own answer must not remove the card.
+  let reread;
+  f.client.listGate = new Promise((r) => { reread = r; });
+  await f.click('write:req_1', 'approve-btn')[0];
+  await govSettle();
+  assert.deepStrictEqual(f.client.actions, [['approve', 'req_1']]);
+  assert.ok(f.card('write:req_1'), 'HTTP success alone never removes');
+  assert.match(f.card('write:req_1').innerHTML, /Approved — waiting/);
+  // The re-read still lists the row (lagging list): kept, still marked.
+  f.client.listGate = null;
+  reread();
+  await govSettle();
+  assert.ok(f.card('write:req_1'));
+  assert.match(f.card('write:req_1').innerHTML, /outcome-success.*Approved — waiting for the pending list to confirm/s);
+  assert.deepStrictEqual(f.toasts(), ['Request approved ✓']);
+  f.client.writeRows = [govRow('req_2')];
+  f.timers.tick(2000);
+  await govSettle();
+  assert.strictEqual(f.card('write:req_1'), null, 'complete list without the row removes it');
+  assert.ok(f.card('write:req_2'));
+});
+
+test('governance view: approve answered 202 created/pending is marked in progress and kept', async () => {
+  const f = await govFixture();
+  f.client.writeRows = [govRow('req_1')];
+  await govActive(f);
+  f.client.answer = { operation: 'approve', outcome: 'created' };
+  await f.click('write:req_1', 'approve-btn')[0];
+  await govSettle();
+  assert.ok(f.card('write:req_1'));
+  assert.match(f.card('write:req_1').innerHTML, /outcome-pending.*Approval accepted, not finished yet \(created\)/s);
+  assert.deepStrictEqual(f.toasts(), [], 'no success claim');
+});
+
+test('governance view: approve answered outcome "rejected" (gate refusal, HTTP 200) is unconfirmed with its reason', async () => {
+  const f = await govFixture();
+  f.client.writeRows = [govRow('req_1')];
+  await govActive(f);
+  f.client.answer = { operation: 'reject', outcome: 'rejected', reason: 'capability gate denied write', current_status: 'rejected' };
+  await f.click('write:req_1', 'approve-btn')[0];
+  await govSettle();
+  const html = f.card('write:req_1').innerHTML;
+  assert.match(html, /outcome-unconfirmed.*Approval not confirmed: refused by the server — capability gate denied write/s);
+  assert.doesNotMatch(html, /Approved/);
+  assert.deepStrictEqual(f.toasts(), ['Approval not confirmed: refused by the server — capability gate denied write']);
+});
+
+test('governance view: a 404 error body is unconfirmed, worded from HTTP status, card kept', async () => {
+  const f = await govFixture();
+  f.client.writeRows = [govRow('req_1')];
+  await govActive(f);
+  f.client.answer = () => Promise.reject(Object.assign(new Error('Request not found'), {
+    name: 'PendingOperationError', status: 404, body: { status: 'error', error: 'NotFound', message: 'Request not found' },
+  }));
+  await f.click('write:req_1', 'reject-btn')[0];
+  await govSettle();
+  assert.ok(f.card('write:req_1'));
+  assert.match(f.card('write:req_1').innerHTML, /Rejection not confirmed: not found \(HTTP 404\) — Request not found/);
+
+  f.client.answer = () => Promise.reject(Object.assign(new Error('Already resolved'), {
+    status: 409, body: { operation: 'approve', outcome: 'not_pending', resolved_by: 'external_2' },
+  }));
+  await f.click('write:req_1', 'approve-btn')[0];
+  await govSettle();
+  assert.match(f.card('write:req_1').innerHTML, /outcome-conflict.*Not applied: already resolved by external_2/s);
+});
+
+test('governance view: session deny answered denied:false is never success', async () => {
+  const f = await govFixture();
+  f.client.sessionRows = [{ client_id: 'external_1', requested_at: '2026-11-03T10:01:00Z', status: 'pending', scopes: ['fs'] }];
+  await govActive(f);
+  assert.ok(f.card('session:external_1'));
+  f.client.answer = { status: 'ok', denied: false };
+  await f.click('session:external_1', 'reject-btn')[0];
+  await govSettle();
+  assert.deepStrictEqual(f.client.actions, [['session-deny', 'external_1']]);
+  assert.ok(f.card('session:external_1'));
+  assert.match(f.card('session:external_1').innerHTML, /Rejection not confirmed: nothing was denied/);
+  assert.ok(!f.toasts().includes('Request rejected'));
+});
+
+test('governance view: quick A -> B -> A leaves exactly one timer set; late work paints nothing', async () => {
+  const f = await govFixture();
+  const { createNavigationController } = await navigationCtl;
+  const nav = createNavigationController({ views: [
+    { id: 'gov', view: f.view, root: f.root }, { id: 'other', view: { activate() {} } },
+  ] });
+  let open;
+  f.client.listGate = new Promise((r) => { open = r; });
+  f.client.writeRows = [govRow('req_late')];
+  const first = nav.navigate('gov');          // activation 1 parks on the read
+  await nav.navigate('other');
+  assert.deepStrictEqual(f.timers.periods(), [], 'deactivate stopped activation 1 timers');
+  const second = nav.navigate('gov');
+  assert.deepStrictEqual(f.timers.periods(), [2000, 30000], 'one pending + one sessions timer');
+  open();
+  await Promise.all([first, second]);
+  await govSettle();
+  assert.deepStrictEqual(f.timers.periods(), [2000, 30000]);
+  assert.ok(f.card('write:req_late'), 'the current activation painted');
+
+  const late = await govFixture();
+  late.view.mount(late.root);
+  await late.view.activate({ isCurrent: () => false });
+  assert.deepStrictEqual(late.timers.periods(), []);
+  assert.deepStrictEqual(late.client.limits, [], 'late activation reads nothing');
+});
+
+test('governance view: dispose stops every timer and releases DOM, overlays and listeners', async () => {
+  const f = await govFixture();
+  f.client.writeRows = [govRow('req_1')];
+  await govActive(f);
+  f.client.answer = { operation: 'approve', outcome: 'executed' };
+  await f.click('write:req_1', 'approve-btn')[0];
+  await govSettle();
+  assert.ok(f.timers.timeouts.size >= 1, 'toast timeout armed');
+  const list = f.byId('governance-pending-list');
+  f.view.dispose();
+  f.view.dispose();
+  assert.deepStrictEqual(f.timers.periods(), []);
+  assert.strictEqual(f.timers.timeouts.size, 0);
+  assert.strictEqual(f.root.children.length, 0);
+  assert.strictEqual(f.doc.body.children.length, 0, 'toast removed');
+  assert.strictEqual(list.listenerCount(), 0);
+  await f.view.activate({ isCurrent: () => true });
+  assert.deepStrictEqual(f.timers.periods(), [], 'a disposed view never restarts');
+});
