@@ -2918,3 +2918,173 @@ test('chat session: subscribers get snapshots; dispose drops listeners but never
   assert.deepEqual(seen, ['sending']);
   assert.equal(session.getSnapshot().messages.at(-1).content, 'after dispose');
 });
+
+// --- ESM composition root (app/bootstrap.js, loaded via import()) -----------
+
+const bootstrapModule = import(require('node:url').pathToFileURL(
+  path.join(__dirname, '..', 'app', 'bootstrap.js')).href);
+
+function bootStorage(initial) {
+  const data = new Map(Object.entries(initial || {}));
+  return {
+    getItem(key) { return data.has(key) ? data.get(key) : null; },
+    setItem(key, value) { data.set(key, String(value)); },
+    removeItem(key) { data.delete(key); },
+  };
+}
+
+function bootFixture(overrides) {
+  const calls = { m2Client: 0, accessClient: 0, store: 0, views: {} };
+  const seen = { views: [], storeCtx: null };
+  const m2 = {
+    executes: [],
+    execute(message, modelId, options) { m2.executes.push(options.correlationId); return new Promise(() => {}); },
+    getExecuteResult() { return Promise.resolve({ status: 'unknown' }); },
+  };
+  const store = { stops: 0, stopPolling() { store.stops += 1; } };
+  const view = (id, extra) => ({
+    id,
+    create(ctx) {
+      calls.views[id] = (calls.views[id] || 0) + 1;
+      const built = Object.assign({
+        mounts: [], activations: 0, disposals: 0,
+        mount(root) { this.mounts.push(root); },
+        activate() { this.activations += 1; },
+        deactivate() {},
+        dispose() { this.disposals += 1; },
+      }, extra || {});
+      seen.views.push({ id, ctx, view: built });
+      return built;
+    },
+  });
+  const options = Object.assign({
+    root: { rootNode: true },
+    config: { flavour: 'test' },
+    storage: bootStorage(),
+    clientFactories: {
+      m2Client: () => { calls.m2Client += 1; return m2; },
+      accessClient: () => { calls.accessClient += 1; return { kind: 'access' }; },
+    },
+    storeFactories: {
+      runtimeStatusStore: (ctx) => { calls.store += 1; seen.storeCtx = ctx; return store; },
+    },
+    viewFactories: [view('chat'), view('governance')],
+    makeCid: (() => { let n = 0; return () => `boot-${++n}`; })(),
+    slotId: 'internal_2',
+  }, overrides || {});
+  return { options, calls, seen, m2, store, view };
+}
+
+test('bootstrap: every service and the one store are created exactly once and shared', async () => {
+  const { createOsApp } = await bootstrapModule;
+  const f = bootFixture();
+  const app = createOsApp(f.options);
+  await app.mount();
+  await app.navigation.navigate('governance');
+  await app.navigation.navigate('chat');
+  assert.deepEqual([f.calls.m2Client, f.calls.accessClient, f.calls.store], [1, 1, 1]);
+  assert.deepEqual(f.calls.views, { chat: 1, governance: 1 }, 'views built lazily, once');
+  assert.equal(app.runtimeStore, f.store);
+  assert.equal(f.seen.storeCtx.services, app.services, 'the store receives the shared services');
+  assert.equal(app.services.m2Client, f.m2);
+  for (const { ctx } of f.seen.views) {
+    assert.equal(ctx.runtimeStore, f.store, 'same store object reaches every view');
+    assert.equal(ctx.services, app.services);
+    assert.equal(ctx.chatSession, app.chatSession, 'same chat session reaches every view');
+    assert.equal(ctx.config, f.options.config);
+  }
+  assert.ok(Object.isFrozen(app.services));
+  // The chat session executes through the shared m2Client port.
+  app.chatSession.beginSend({ message: 'hi', modelId: 'm', runtime: 'vllm' });
+  assert.deepEqual(f.m2.executes, ['boot-1']);
+  assert.equal(globalThis.serviceHub, undefined, 'no window globals');
+  assert.equal(globalThis.runtimeStatusStore, undefined);
+});
+
+test('bootstrap: mount navigates to the restored view, else the first; no views = no-op', async () => {
+  const { createOsApp } = await bootstrapModule;
+  const restored = bootFixture({ storage: bootStorage({ 'gepetto.ui.activePanel': 'governance' }) });
+  const app = createOsApp(restored.options);
+  await app.mount();
+  assert.equal(app.navigation.getActiveId(), 'governance');
+  assert.deepEqual(restored.seen.views[0].view.mounts, [{ rootNode: true }], 'root passed through to mount');
+
+  const fresh = bootFixture();
+  const app2 = createOsApp(fresh.options);
+  await app2.mount();
+  assert.equal(app2.navigation.getActiveId(), 'chat');
+
+  const chosen = bootFixture({ initialViewId: 'governance' });
+  const app3 = createOsApp(chosen.options);
+  await app3.mount();
+  assert.equal(app3.navigation.getActiveId(), 'governance');
+
+  const empty = bootFixture({ viewFactories: [] });
+  const app4 = createOsApp(empty.options);
+  await app4.mount();
+  assert.equal(app4.navigation.getActiveId(), null);
+});
+
+test('bootstrap: a missing required factory throws a named error at creation', async () => {
+  const { createOsApp } = await bootstrapModule;
+  const cases = [
+    [{ clientFactories: { accessClient: () => ({}) } }, /clientFactories\.m2Client/],
+    [{ storeFactories: {} }, /storeFactories\.runtimeStatusStore/],
+    [{ storage: undefined }, /storage/],
+    [{ makeCid: undefined }, /makeCid/],
+    [{ slotId: '' }, /slotId/],
+    [{ clientFactories: { m2Client: () => ({}), broken: 42 } }, /clientFactories\.broken/],
+    [{ viewFactories: [{ id: 'x' }] }, /viewFactories entry/],
+  ];
+  for (const [override, pattern] of cases) {
+    const f = bootFixture(override);
+    assert.throws(() => createOsApp(f.options), (err) => err.name === 'OsAppConfigError' && pattern.test(err.message));
+    assert.equal(f.calls.store, 0, 'nothing is constructed before validation passes');
+  }
+});
+
+test('bootstrap: a boot error rejects mount with the original error after onBootError', async () => {
+  const { createOsApp } = await bootstrapModule;
+  const boom = new Error('activate failed');
+  const reported = [];
+  const f = bootFixture({ onBootError: (err) => reported.push(err) });
+  f.options.viewFactories = [f.view('chat', { activate() { throw boom; } })];
+  const app = createOsApp(f.options);
+  await assert.rejects(app.mount(), (err) => err === boom);
+  assert.deepEqual(reported, [boom]);
+
+  const silent = bootFixture();
+  silent.options.viewFactories = [silent.view('chat', { activate() { return Promise.reject(boom); } })];
+  await assert.rejects(createOsApp(silent.options).mount(), (err) => err === boom, 'no swallowing without a hook');
+
+  const unknown = bootFixture({ initialViewId: 'nope' });
+  const reported2 = [];
+  unknown.options.onBootError = (err) => reported2.push(err.name);
+  await assert.rejects(createOsApp(unknown.options).mount(), /initial view not registered/);
+  assert.deepEqual(reported2, ['OsAppConfigError']);
+});
+
+test('bootstrap: dispose releases navigation, chat session and store once (idempotent)', async () => {
+  const { createOsApp } = await bootstrapModule;
+  const f = bootFixture();
+  const app = createOsApp(f.options);
+  await app.mount();
+  await app.navigation.navigate('governance');
+  const seenStatus = [];
+  app.chatSession.subscribe((snap) => seenStatus.push(snap.status));
+  app.dispose();
+  app.dispose();
+  assert.equal(f.store.stops, 1, 'store stopped once');
+  assert.deepEqual(f.seen.views.map(({ id, view }) => [id, view.disposals]), [['chat', 1], ['governance', 1]],
+    'mounted views disposed once');
+  await assert.rejects(app.navigation.navigate('chat'), /disposed/);
+  await assert.rejects(app.mount(), /disposed/);
+  app.chatSession.clearChat();
+  assert.deepEqual(seenStatus, [], 'chat session listeners released');
+
+  const withDispose = bootFixture();
+  const store2 = { disposed: 0, stopped: 0, dispose() { this.disposed += 1; }, stopPolling() { this.stopped += 1; } };
+  withDispose.options.storeFactories = { runtimeStatusStore: () => store2 };
+  createOsApp(withDispose.options).dispose();
+  assert.deepEqual([store2.disposed, store2.stopped], [1, 0], 'dispose preferred over stopPolling');
+});
