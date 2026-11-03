@@ -2606,3 +2606,315 @@ test('navigation: dispose deactivates current, disposes mounted views, clears li
   await assert.rejects(nav.navigate('c'), /disposed/);
   assert.equal(events.length, 2);
 });
+
+// --- Chat session owner + result rule (ESM views/chat/*, loaded via import()) --
+
+const chatModules = Promise.all([
+  import(require('node:url').pathToFileURL(path.join(__dirname, '..', 'views', 'chat', 'chat-session.js')).href),
+  import(require('node:url').pathToFileURL(path.join(__dirname, '..', 'views', 'chat', 'chat-result.js')).href),
+]).then(([session, result]) => ({ ...session, ...result }));
+
+function chatDeferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+// Plain storage double recording every write into the shared call log, so a
+// test can assert the pending write happened before execute was called.
+function chatStorage(log, initial) {
+  const data = new Map(Object.entries(initial || {}));
+  return {
+    data,
+    quotaFailures: 0,
+    getItem(key) { return data.has(key) ? data.get(key) : null; },
+    setItem(key, value) {
+      if (key === 'gepetto.chat.unified' && this.quotaFailures > 0) {
+        this.quotaFailures -= 1;
+        const e = new Error('quota');
+        e.name = 'QuotaExceededError';
+        throw e;
+      }
+      log.push(`set:${key}`);
+      data.set(key, String(value));
+    },
+    removeItem(key) { log.push(`remove:${key}`); data.delete(key); },
+  };
+}
+
+function chatPort(log) {
+  const port = {
+    executes: [], reads: [], executeGates: [], readQueue: [],
+    execute(message, modelId, options) {
+      log.push(`execute:${options.correlationId}`);
+      const gate = chatDeferred();
+      port.executes.push({ message, modelId, options, gate });
+      return gate.promise;
+    },
+    getExecuteResult(cid, slot) {
+      log.push(`read:${cid}`);
+      port.reads.push({ cid, slot });
+      const next = port.readQueue.shift();
+      if (next instanceof Error) return Promise.reject(next);
+      return Promise.resolve(next);
+    },
+  };
+  return port;
+}
+
+async function chatFixture(options) {
+  const mods = await chatModules;
+  const opts = options || {};
+  const log = [];
+  const storage = chatStorage(log, opts.stored);
+  const port = chatPort(log);
+  let n = 0;
+  const cids = opts.cids ? opts.cids.slice() : null;
+  const clock = { t: opts.now || 1000000 };
+  const session = mods.createChatSession({
+    m2Client: port, storage, slotId: opts.slotId || 'internal_2',
+    makeCid: () => (cids ? cids.shift() : `cid-${++n}`),
+    canSend: opts.canSend || (() => true),
+    now: () => clock.t,
+  });
+  const pendingMap = () => JSON.parse(storage.getItem('gepetto.chat.pending') || '{}');
+  const stored = () => JSON.parse(storage.getItem('gepetto.chat.unified') || 'null');
+  return { mods, log, storage, port, session, pendingMap, stored, clock };
+}
+
+const SEND = { message: 'hello', modelId: 'model-a', runtime: 'vllm' };
+
+test('chat-result: routing table mirrors the live view rules', async () => {
+  const { toChatEntries } = await chatModules;
+  const worker = toChatEntries({ termination: 'final_answer', final_answer: 'done' }, { correlationId: 'c1' });
+  assert.deepEqual(worker.map((e) => [e.type, e.render]), [['message', 'worker']]);
+  assert.deepEqual(worker[0].message, { role: 'assistant', content: 'done', correlation_id: 'c1', kind: 'worker' });
+  assert.equal(toChatEntries({ termination: 'error', final_answer: null })[0].message.content, '(no answer)');
+  assert.equal(toChatEntries({ termination: 'x', final_answer: 'a' }, { kind: 'worker_alt' })[0].message.kind, 'worker_alt');
+
+  assert.deepEqual(toChatEntries({ error: 'Boom', detail: 'disk' }), [{ type: 'system', text: '❌ Boom: disk' }]);
+  assert.deepEqual(toChatEntries({ error: 'Boom' }), [{ type: 'system', text: '❌ Boom: Unknown error' }]);
+  assert.deepEqual(toChatEntries({ error: 'Boom', detail: 'disk' }, { rehydrated: true }),
+    [{ type: 'system', text: '❌ Boom: Unknown error' }]);
+  assert.equal(toChatEntries({ termination: 'error', error: 'x', final_answer: '' })[0].render, 'worker',
+    'termination wins over error');
+
+  const chat = toChatEntries({ content: 'hi', context_trimmed: true, messages_dropped: 3 }, { correlationId: 'c2' });
+  assert.deepEqual(chat.map((e) => e.type), ['system', 'message']);
+  assert.equal(chat[0].text, '⚠️ Context trimmed — 3 messages dropped');
+  assert.deepEqual(chat[1].message, { role: 'assistant', content: 'hi', correlation_id: 'c2', kind: 'chat' });
+  assert.equal(toChatEntries({ context_trimmed: true, messages_dropped: 1 })[0].text,
+    '⚠️ Context trimmed — 1 message dropped');
+  assert.equal(toChatEntries({ final_answer: 'fa' })[0].message.content, 'fa');
+  assert.equal(toChatEntries({})[0].message.content, '(empty response)');
+  assert.equal(toChatEntries(null)[0].message.content, '(empty response)');
+  assert.equal('correlation_id' in toChatEntries({ content: 'x' })[0].message, false);
+});
+
+test('chat session: pending is persisted BEFORE the single execute call', async () => {
+  const { session, port, log, pendingMap } = await chatFixture();
+  const sending = session.beginSend(SEND);
+  assert.equal(port.executes.length, 1, 'execute called synchronously, exactly once');
+  const pendingAt = log.indexOf('set:gepetto.chat.pending');
+  const executeAt = log.indexOf('execute:cid-1');
+  assert.ok(pendingAt >= 0 && pendingAt < executeAt, `pending before execute: ${log.join(',')}`);
+  assert.deepEqual(pendingMap().internal_2.correlation_id, 'cid-1');
+  const call = port.executes[0];
+  assert.equal(call.message, 'hello');
+  assert.equal(call.modelId, 'model-a');
+  assert.deepEqual(call.options, { runtime: 'vllm', maxTokens: undefined, correlationId: 'cid-1',
+    clientSlot: 'internal_2', messages: [{ role: 'user', content: 'hello' }] });
+  assert.equal(session.getSnapshot().status, 'sending');
+  call.gate.resolve({ content: 'answer' });
+  assert.equal(await sending, 'completed');
+  assert.deepEqual(session.getSnapshot().messages, [
+    { role: 'user', content: 'hello' },
+    { role: 'assistant', content: 'answer', correlation_id: 'cid-1', kind: 'chat' },
+  ]);
+  assert.deepEqual(pendingMap(), {}, 'pending cleared after the message is persisted');
+});
+
+test('chat session: blocked sends never execute (pending slot, not ready, empty, reused cid)', async () => {
+  const notReady = await chatFixture({ canSend: () => false });
+  assert.equal(await notReady.session.beginSend(SEND), 'blocked');
+  assert.equal(notReady.session.getSnapshot().reason, 'not_ready');
+  assert.equal(notReady.port.executes.length, 0);
+
+  const busy = await chatFixture();
+  busy.session.beginSend(SEND);
+  assert.equal(await busy.session.beginSend(SEND), 'blocked');
+  assert.equal(busy.session.getSnapshot().reason, 'pending');
+  assert.equal(await busy.session.beginSend({ ...SEND, message: '  ' }), 'blocked');
+  assert.equal(busy.port.executes.length, 1);
+
+  const reused = await chatFixture({ cids: ['same', 'same'] });
+  const first = reused.session.beginSend(SEND);
+  reused.port.executes[0].gate.resolve({ content: 'a' });
+  await first;
+  assert.equal(await reused.session.beginSend(SEND), 'blocked');
+  assert.equal(reused.session.getSnapshot().reason, 'duplicate_cid');
+  assert.equal(reused.port.executes.length, 1, 'one execute per correlation id, ever');
+});
+
+test('chat session: repeated reconcile of a known CID appends nothing (dedupe)', async () => {
+  const { session, port } = await chatFixture();
+  const sending = session.beginSend(SEND);
+  port.executes[0].gate.resolve({ termination: 'final_answer', final_answer: 'w' });
+  await sending;
+  assert.equal(session.reconcileResult({ correlationId: 'cid-1', result: { termination: 'x', final_answer: 'w' } }), 'duplicate');
+  assert.equal(session.reconcileResult({ correlationId: 'other', result: { correlation_id: 'cid-1', content: 'w' } }), 'duplicate');
+  assert.equal(session.getSnapshot().messages.length, 2);
+  assert.equal(session.getSnapshot().messages[1].kind, 'worker');
+});
+
+test('chat session: a rejected execute keeps pending (retry_recoverable); an error result is not persisted', async () => {
+  const rejected = await chatFixture();
+  const sending = rejected.session.beginSend(SEND);
+  const e = new Error('M2 service unavailable');
+  e.status = 503;
+  rejected.port.executes[0].gate.reject(e);
+  assert.equal(await sending, 'retry_recoverable');
+  const snap = rejected.session.getSnapshot();
+  assert.equal(snap.status, 'retry_recoverable');
+  assert.equal(snap.pending.correlation_id, 'cid-1');
+  assert.deepEqual(snap.error, { message: 'M2 service unavailable', status: 503 });
+  assert.equal(snap.notices.at(-1), '⚠️ M2 service unavailable. Check that services are running.');
+  assert.equal(rejected.pendingMap().internal_2.correlation_id, 'cid-1');
+
+  const errored = await chatFixture();
+  const s2 = errored.session.beginSend(SEND);
+  errored.port.executes[0].gate.resolve({ error: 'RouteFailed', detail: 'no worker' });
+  assert.equal(await s2, 'error_result');
+  const snap2 = errored.session.getSnapshot();
+  assert.deepEqual(snap2.messages, [{ role: 'user', content: 'hello' }], 'only the user line is stored');
+  assert.equal(snap2.notices.at(-1), '❌ RouteFailed: no worker');
+  assert.equal(snap2.pending, null);
+  assert.deepEqual(errored.stored().messages, [{ role: 'user', content: 'hello' }]);
+});
+
+test('chat session: New Chat keeps pending and the late result still attaches', async () => {
+  const { session, port, pendingMap, stored } = await chatFixture();
+  const sending = session.beginSend(SEND);
+  session.clearChat();
+  assert.deepEqual(session.getSnapshot().messages, []);
+  assert.equal(pendingMap().internal_2.correlation_id, 'cid-1', 'New Chat never cancels');
+  port.executes[0].gate.resolve({ content: 'late' });
+  assert.equal(await sending, 'completed');
+  assert.deepEqual(session.getSnapshot().messages,
+    [{ role: 'assistant', content: 'late', correlation_id: 'cid-1', kind: 'chat' }]);
+  assert.deepEqual(stored().messages, session.getSnapshot().messages);
+  assert.deepEqual(pendingMap(), {});
+});
+
+test('chat session: resumePending reads only, never re-executes (completed/pending/expired/unknown)', async () => {
+  const pendingFor = (cid, ts) => ({ 'gepetto.chat.pending': JSON.stringify({ internal_2: { correlation_id: cid, ts } }) });
+
+  const done = await chatFixture({ stored: pendingFor('c-done', 999000) });
+  assert.equal(done.session.getSnapshot().status, 'awaiting');
+  done.port.readQueue.push({ status: 'completed', result: { termination: 'final_answer', final_answer: 'ok', kind: 'worker' } });
+  assert.equal(await done.session.resumePending(), 'completed');
+  assert.deepEqual(done.port.reads, [{ cid: 'c-done', slot: 'internal_2' }]);
+  assert.deepEqual(done.session.getSnapshot().messages,
+    [{ role: 'assistant', content: 'ok', correlation_id: 'c-done', kind: 'worker' }]);
+  assert.deepEqual(done.pendingMap(), {});
+
+  const still = await chatFixture({ stored: pendingFor('c-wait', 999000) });
+  still.port.readQueue.push({ status: 'pending', result: null, created_at: '2026-11-03T10:00:00+00:00' });
+  assert.equal(await still.session.resumePending(), 'pending');
+  assert.equal(still.pendingMap().internal_2.correlation_id, 'c-wait');
+  assert.equal(still.session.getSnapshot().status, 'awaiting');
+
+  for (const status of ['expired', 'unknown', 'surprise']) {
+    const gone = await chatFixture({ stored: pendingFor('c-gone', 999000) });
+    gone.port.readQueue.push({ status, result: null });
+    const out = await gone.session.resumePending();
+    assert.equal(out, status === 'expired' ? 'expired' : 'unknown');
+    const snap = gone.session.getSnapshot();
+    assert.equal(snap.status, 'unknown');
+    assert.equal(snap.pending, null);
+    assert.deepEqual(snap.messages, [], 'no fabricated message');
+  }
+
+  const zombie = await chatFixture({ stored: pendingFor('c-old', 1), now: 1 + 5 * 60 * 1000 + 1 });
+  assert.equal(await zombie.session.resumePending(), 'expired');
+  assert.deepEqual(zombie.port.reads, [], 'a zombie entry resolves without a read');
+
+  const flaky = await chatFixture({ stored: pendingFor('c-flaky', 999000) });
+  flaky.port.readQueue.push(new Error('net'), new Error('net'));
+  assert.equal(await flaky.session.resumePending(), 'retry');
+  assert.equal(flaky.pendingMap().internal_2.correlation_id, 'c-flaky');
+  assert.equal(await flaky.session.resumePending(), 'unknown');
+  assert.deepEqual(flaky.pendingMap(), {});
+
+  for (const f of [done, still, zombie, flaky]) assert.equal(f.port.executes.length, 0, 'never re-executes');
+});
+
+test('chat session: only this slot’s pending entry is touched', async () => {
+  const other = { external_1: { correlation_id: 'foreign', ts: 5 } };
+  const f = await chatFixture({ stored: { 'gepetto.chat.pending': JSON.stringify(other) } });
+  assert.equal(f.session.getSnapshot().pending, null);
+  const sending = f.session.beginSend(SEND);
+  assert.deepEqual(Object.keys(f.pendingMap()).sort(), ['external_1', 'internal_2']);
+  f.port.executes[0].gate.resolve({ content: 'a' });
+  await sending;
+  assert.deepEqual(f.pendingMap(), other);
+});
+
+test('chat session: storage keeps ChatPanel’s {messages,timestamp} envelope, 200 cap and quota fallback 50', async () => {
+  const legacy = {
+    messages: [
+      { role: 'user', content: 'q' },
+      { role: 'assistant', content: 'a', correlation_id: 'old', kind: 'worker', telemetry: 'drop me' },
+      { role: 'assistant', content: '' },
+      null,
+    ],
+    timestamp: 123,
+  };
+  const loaded = await chatFixture({ stored: { 'gepetto.chat.unified': JSON.stringify(legacy) } });
+  assert.deepEqual(loaded.session.getSnapshot().messages, [
+    { role: 'user', content: 'q' },
+    { role: 'assistant', content: 'a', correlation_id: 'old', kind: 'worker' },
+  ]);
+  assert.equal(loaded.session.reconcileResult({ correlationId: 'old', result: { content: 'a' } }), 'duplicate',
+    'stored correlation ids still dedupe');
+
+  const many = Array.from({ length: 230 }, (_, i) => ({ role: 'user', content: `m${i}` }));
+  const capped = await chatFixture({ stored: { 'gepetto.chat.unified': JSON.stringify({ messages: many, timestamp: 1 }) } });
+  assert.equal(capped.session.getSnapshot().messages.length, 200);
+  assert.equal(capped.session.getSnapshot().messages[0].content, 'm30');
+  capped.session.clearChat();
+  const s = capped.session.beginSend(SEND);
+  capped.port.executes[0].gate.resolve({ content: 'x' });
+  await s;
+  const env = capped.stored();
+  assert.deepEqual(Object.keys(env).sort(), ['messages', 'timestamp']);
+  assert.equal(typeof env.timestamp, 'number');
+
+  const big = Array.from({ length: 120 }, (_, i) => ({ role: 'user', content: `b${i}` }));
+  const quota = await chatFixture({ stored: { 'gepetto.chat.unified': JSON.stringify({ messages: big, timestamp: 1 }) } });
+  quota.storage.quotaFailures = 1;
+  const q = quota.session.beginSend(SEND);
+  assert.equal(quota.stored().messages.length, 50, 'quota fallback keeps the last 50');
+  assert.equal(quota.stored().messages.at(-1).content, 'hello');
+  quota.port.executes[0].gate.resolve({ content: 'y' });
+  await q;
+
+  const corrupt = await chatFixture({ stored: { 'gepetto.chat.unified': '{not json' } });
+  assert.deepEqual(corrupt.session.getSnapshot().messages, []);
+  assert.equal(corrupt.storage.getItem('gepetto.chat.unified'), null, 'corrupt history removed as ChatPanel does');
+});
+
+test('chat session: subscribers get snapshots; dispose drops listeners but never cancels', async () => {
+  const { session, port } = await chatFixture();
+  const seen = [];
+  const unsubscribe = session.subscribe((snap) => seen.push(snap.status));
+  const sending = session.beginSend(SEND);
+  unsubscribe();
+  session.subscribe((snap) => seen.push(`2:${snap.status}`));
+  session.dispose();
+  port.executes[0].gate.resolve({ content: 'after dispose' });
+  assert.equal(await sending, 'completed');
+  assert.deepEqual(seen, ['sending']);
+  assert.equal(session.getSnapshot().messages.at(-1).content, 'after dispose');
+});
