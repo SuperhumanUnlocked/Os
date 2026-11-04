@@ -270,7 +270,9 @@ export class AccessClient extends GepettoApiClient {
     const response = await this.request('POST', '/ops/sessions/requests/approve', body);
     if (!response.ok) {
       const data = await response.json();
-      throw new Error(data.error || data.message || `HTTP ${response.status}`);
+      const error = new Error(data.error || data.message || `HTTP ${response.status}`);
+      error.status = response.status;   // F185-18: the refusal wording reads it
+      throw error;
     }
     return await response.json();
   }
@@ -284,7 +286,9 @@ export class AccessClient extends GepettoApiClient {
     const response = await this.request('POST', '/ops/sessions/requests/deny', body);
     if (!response.ok) {
       const data = await response.json();
-      throw new Error(data.error || data.message || `HTTP ${response.status}`);
+      const error = new Error(data.error || data.message || `HTTP ${response.status}`);
+      error.status = response.status;   // F185-18: the refusal wording reads it
+      throw error;
     }
     return await response.json();
   }

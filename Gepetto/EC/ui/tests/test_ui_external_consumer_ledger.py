@@ -17,12 +17,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 UI_PREFIX = "Gepetto/EC/ui/"
-UI_REFERENCE = r'GEPETTO_UI_ROOT|EC[/\\]ui|runtime-launch-renderer.js|runtime_specs.v0.json|/ "ui"'
+# BL-185 AP-4c-2: the served entry and the served Runtime view are named too;
+# the retired renderer stays in the scan until its file is removed (AP-9).
+UI_REFERENCE = (r'GEPETTO_UI_ROOT|EC[/\\]ui|runtime-launch-renderer.js|runtime-view.js|app/entry.js'
+                r'|runtime_specs.v0.json|/ "ui"')
 DISPOSITIONS = {"WIRING", "ORACLE", "KEEP", "NOT_MATERIAL"}
 
 # Terminal external ledger. No directory member or consumer-root trigger is added.
 CONSUMERS = {
-    "Gepetto/EC/router/tests/test_runtime_launch_contract.py": ("WIRING", "Reads current UI transport/status/markup sources; exact file retained beside runtime and behavior Node oracles."),
+    "Gepetto/EC/router/tests/test_runtime_launch_contract.py": ("WIRING", "Reads the served UI transport/status/markup sources (BL-185 AP-4c-2: index.html, app/factories.js, views/runtime + views/chat, services, gating); exact file retained beside runtime and behavior Node oracles."),
     "Gepetto/EC/caddy/Caddyfile": ("KEEP", "Opaque static file server, no UI semantic transformation; exact trigger of ec_ui.runtime (BL-160 F160-02) because the runtime Node suite reads its cache-revalidation header."),
     "Gepetto/EC/bootstrap/facts.py": ("KEEP", "Passes configured absolute UI root through Caddy environment; UI byte changes do not change bootstrap facts."),
     "Gepetto/config/env_registry.py": ("KEEP", "Declares absolute-only UI-root override; does not read UI files."),

@@ -36,46 +36,14 @@
     <div id="service-content"></div>
   </div>
 
-  <!-- Scripts (STRICT order) -->
-  
-  <!-- 1. Config (MUST be first) -->
-  <script src="config.js"></script>
-  
-  <!-- 2. Base Services -->
-  <script src="js/services/api-client.js"></script>
-  <script src="js/services/router-client.js"></script>
-  <script src="js/services/heavy-client.js"></script>
-  <script src="js/services/runtime-client.js"></script>
-  <script src="js/services/m2-client.js"></script>
-  <script src="js/services/access-client.js"></script>
-  <script src="js/services/service-registry.js"></script>
-  <!-- BL-073: single backend-fed runtime-status snapshot store (after the -->
-  <!-- clients it consumes, before the hub + main bootstrap that wire it). -->
-  <script src="js/services/runtime-status-store.js"></script>
+  <!-- Scripts -->
 
-  <!-- 3. Service Hub -->
-  <script src="js/service-hub.js"></script>
-  
-  <!-- 4. Views (before Panels that use them) -->
-  <script src="js/panels/chat-view-renderer.js"></script>
-  <!-- Pure completion-contract render model MUST load before chat-view-worker.js (defines window.CompletionContractView) -->
-  <script src="js/panels/completion-contract-view.js"></script>
-  <script src="js/panels/chat-view-worker.js"></script>
-  <script src="js/panels/chat-view.js"></script>
-  
-  <!-- 5. Panels -->
-  <script src="js/panels/chat-panel.js"></script>
-  <!-- Pure reconcile helper MUST load before governance-panel.js (defines window.PendingReconcile) -->
-  <script src="js/panels/reconcile-pending.js"></script>
-  <script src="js/panels/governance-panel.js"></script>
-  <!-- Pure gating helper MUST load before the renderer and the panel
-       (defines window.RuntimeControlGating; single source for can_* gating) -->
-  <script src="js/panels/runtime-control-gating.js"></script>
-  <script src="js/panels/runtime-launch-renderer.js"></script>
-  <script src="js/panels/runtime-launch-overrides.js"></script>
-  <script src="js/panels/runtime-launch-panel.js"></script>
-  
-  <!-- 6. Bootstrap (MUST be last) -->
-  <script src="js/main.js"></script>
+  <!-- 1. Config: a classic script that defines window.GEPETTO_CONFIG and the
+       uiBuild marker. It MUST come first; js/app/entry.js reads it once. -->
+  <script src="config.js"></script>
+
+  <!-- 2. The application: ONE ES module graph (BL-185 AP-4c-2). Its imports
+       are the dependency order; module scripts run after parsing. -->
+  <script type="module" src="js/app/entry.js"></script>
 </body>
 </html>

@@ -3665,3 +3665,275 @@ test('AP-4c-1 smoke: service-registry reads config only from its argument', asyn
     assert.deepEqual(urls, ['/r/api/health', '/a/health']);
   });
 });
+
+// --- BL-185 AP-4c-2: factories + entry, the served ESM graph -----------------
+// The real modules, booted into the suite's tree DOM double (cvNode) with a
+// fake host: its timers are recorded, never fired; its fetch answers by route.
+const apUrl = (rel) => require('node:url').pathToFileURL(path.join(__dirname, '..', rel)).href;
+const factoriesModule = import(apUrl('app/factories.js'));
+const entryModule = import(apUrl('app/entry.js'));
+const BOOT_CONFIG = Object.freeze({
+  clientId: 'internal_0',
+  uiBuild: 'build-1',
+  services: { router: { primary: { baseUrl: '/router' } }, access: { baseUrl: '/access' }, m2: { baseUrl: '/m2' } },
+});
+const settle = async () => { for (let i = 0; i < 25; i += 1) await cvFlush(); };
+
+function entryHost({ config = BOOT_CONFIG, storage } = {}) {
+  const { doc } = cvDom();
+  const body = cvNode(doc, 'body');
+  const tabs = cvNode(doc, 'div');
+  tabs.id = 'service-tabs';
+  const content = cvNode(doc, 'div');
+  content.id = 'service-content';
+  body.appendChild(tabs);
+  body.appendChild(content);
+  const docListeners = new Map();
+  Object.assign(doc, {
+    body,
+    visibilityState: 'visible',
+    getElementById: (id) => cvFind(body, (n) => n.id === id)[0] || null,
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) { if (docListeners.has(type)) docListeners.get(type).delete(fn); },
+  });
+  let nextId = 1;
+  const host = {
+    document: doc,
+    GEPETTO_CONFIG: config,
+    localStorage: storage || bootStorage(),
+    console: { log() {}, warn() {}, error() {} },
+    navigator: {},
+    confirm: () => false,
+    intervals: new Map(),
+    cleared: [],
+    fetched: [],
+    tabs,
+    content,
+    docListeners,
+    configBody: 'window.GEPETTO_CONFIG = { uiBuild: "build-1" };',
+    routes: {
+      '/access/health': [200, { status: 'healthy' }],
+      '/access/ops/clients': [200, { clients: [{ client_id: 'internal_2', display_name: 'Spark' }] }],
+      '/router/api/profiles': [200, []],
+      '/router/api/profiles/token': [200, { token: '' }],
+      '/router/api/heavy/status': [200, { state: 'STOPPED' }],
+      '/router/api/ollama/status': [200, { active: false }],
+    },
+    setInterval(fn, ms) { const id = nextId++; host.intervals.set(id, { fn, ms }); return id; },
+    clearInterval(id) { host.cleared.push(id); host.intervals.delete(id); },
+    setTimeout() { return nextId++; },
+    clearTimeout() {},
+    async fetch(url, init = {}) {
+      const u = String(url);
+      host.fetched.push([init.method || 'GET', u]);
+      if (u.startsWith('config.js')) return { ok: true, status: 200, text: async () => host.configBody };
+      const route = Object.keys(host.routes).find((prefix) => u === prefix || u.startsWith(`${prefix}?`));
+      const [status, json] = route ? host.routes[route] : [200, {}];
+      return { ok: status >= 200 && status < 300, status, headers: { get: () => null }, json: async () => json };
+    },
+    setVisible(visible) {
+      doc.visibilityState = visible ? 'visible' : 'hidden';
+      Array.from(docListeners.get('visibilitychange') || []).forEach((fn) => fn());
+    },
+  };
+  return host;
+}
+
+test('AP-4c-2 factories: one instance per client, one store, built over those same clients', async () => {
+  const { createOsApp } = await bootstrapModule;
+  const f = await factoriesModule;
+  const { RuntimeStatusStore } = await import(apUrl('services/runtime-status-store.js'));
+  const host = entryHost();
+  const counts = {};
+  const clientFactories = Object.fromEntries(Object.entries(f.createClientFactories()).map(([name, make]) => [
+    name, (ctx) => { counts[name] = (counts[name] || 0) + 1; return make(ctx); },
+  ]));
+  const real = f.createStoreFactories({ storage: host.localStorage, isVisible: () => true, timers: host });
+  let storeBuilds = 0;
+  const app = createOsApp({
+    root: host.content, config: BOOT_CONFIG, storage: host.localStorage, clientFactories,
+    storeFactories: { runtimeStatusStore: (ctx) => { storeBuilds += 1; return real.runtimeStatusStore(ctx); } },
+    makeCid: () => 'cid', slotId: f.CHAT_SLOT_ID,
+  });
+  assert.deepEqual(counts, { m2Client: 1, routerClient: 1, heavyClient: 1, runtimeClient: 1, accessClient: 1 });
+  assert.equal(storeBuilds, 1);
+  assert.ok(app.runtimeStore instanceof RuntimeStatusStore);
+  assert.equal(app.runtimeStore._runtimeClient, app.services.runtimeClient, 'the store built a client of its own');
+  assert.equal(app.runtimeStore._heavyClient, app.services.heavyClient, 'the store built a client of its own');
+  assert.equal(app.runtimeStore._accessClient, app.services.accessClient, 'the store built a client of its own');
+  assert.equal(app.runtimeStore._storage, host.localStorage);
+  assert.equal(app.runtimeStore._timers, host);
+  for (const client of Object.values(app.services)) assert.equal(client.clientId, 'internal_0', 'one shared config');
+  assert.deepEqual([app.services.accessClient.baseUrl, app.services.m2Client.baseUrl, app.services.heavyClient.baseUrl],
+    ['/access', '/m2', '/router']);
+  app.dispose();
+});
+
+test('AP-4c-2 entry: boot renders the shell, mounts Chat and starts the one store exactly once; dispose stops it', async () => {
+  const { bootWorkbench } = await entryModule;
+  const f = await factoriesModule;
+  const host = entryHost();
+  await withFetch((url, init) => host.fetch(url, init), async () => {
+    const booted = bootWorkbench({ host });
+    assert.ok(booted, 'boot returned the app');
+    const { app } = booted;
+    const calls = { hydrate: 0, startPolling: 0 };
+    for (const name of Object.keys(calls)) {
+      const original = app.runtimeStore[name].bind(app.runtimeStore);
+      app.runtimeStore[name] = (...args) => { calls[name] += 1; return original(...args); };
+    }
+    await booted.ready;
+    await settle();
+
+    assert.deepEqual(host.tabs.children.map((t) => t.attributes['data-panel-id']), ['chat', 'governance', 'runtime-launch']);
+    assert.deepEqual(host.tabs.children.map((t) => t.textContent), ['I2 Chat — Spark', 'Governance', 'RuntimeLaunch']);
+    const wrappers = host.content.children.filter((c) => c.className === 'panel-wrapper');
+    assert.deepEqual(wrappers.map((w) => w.style.display), ['', 'none', 'none'], 'only the active view shows');
+    assert.ok(host.tabs.children[0].classList.contains('active'));
+    assert.ok(wrappers[0].children.length > 0, 'the Chat view mounted into its wrapper');
+    assert.equal(wrappers[1].children.length + wrappers[2].children.length, 0, 'nothing else mounted');
+
+    assert.deepEqual(calls, { hydrate: 1, startPolling: 1 });
+    const loops = Array.from(host.intervals.entries()).filter(([, t]) => t.ms === f.STORE_POLL_MS);
+    assert.equal(loops.length, 1, 'one 2 s status loop');
+    assert.equal(app.runtimeStore._pollTimer, loops[0][0]);
+    assert.equal(f.startRuntimeStore(app.runtimeStore).started, false, 'a second start is refused');
+    await settle();
+    assert.deepEqual(calls, { hydrate: 1, startPolling: 1 });
+
+    booted.dispose();
+    assert.ok(host.cleared.includes(loops[0][0]), 'the loop was cleared');
+    assert.equal(app.runtimeStore._pollTimer, null);
+    await settle();
+  });
+});
+
+test('AP-4c-2 canSend follows the store snapshot READY predicate', async () => {
+  const f = await factoriesModule;
+  assert.equal(f.isChatReady(null), false);
+  assert.equal(f.isChatReady({ heavy: { state: 'READY' }, ollama: { active: false } }), true);
+  assert.equal(f.isChatReady({ heavy: { state: 'STARTING' }, ollama: { active: true } }), false, 'an active Heavy lane decides');
+  assert.equal(f.isChatReady({ heavy: { state: 'STOPPED' }, ollama: { active: true } }), true);
+  assert.equal(f.isChatReady({ heavy: { state: 'UNKNOWN' }, ollama: { active: false } }), false);
+
+  const { bootWorkbench } = await entryModule;
+  const host = entryHost();
+  await withFetch((url, init) => host.fetch(url, init), async () => {
+    const booted = bootWorkbench({ host });
+    await booted.ready;
+    await settle();
+    const { app } = booted;
+    const command = { message: 'hi', modelId: 'model-a', runtime: 'vllm' };
+    assert.equal(await app.chatSession.beginSend(command), 'blocked');
+    assert.equal(app.chatSession.getSnapshot().reason, 'not_ready');
+    assert.equal(host.fetched.filter(([m, u]) => m === 'POST' && u === '/m2/execute').length, 0);
+    app.runtimeStore._heavy = { ...app.runtimeStore._heavy, state: 'READY' };
+    host.routes['/m2/execute'] = [200, { content: 'ok' }];
+    assert.notEqual(await app.chatSession.beginSend(command), 'blocked');
+    assert.equal(host.fetched.filter(([m, u]) => m === 'POST' && u === '/m2/execute').length, 1);
+    booted.dispose();
+    await settle();
+  });
+});
+
+test('AP-4c-2 entry: a missing config or a refused factory shows a visible boot-failure line', async () => {
+  const { bootWorkbench, BOOT_FAILED_TEXT } = await entryModule;
+  const none = entryHost({ config: null });
+  assert.equal(bootWorkbench({ host: none }), null);
+  const line = none.content.children.find((c) => c.className === 'boot-error feedback-error');
+  assert.ok(line, 'no failure line');
+  assert.equal(line.attributes.role, 'alert');
+  assert.ok(line.textContent.startsWith(`${BOOT_FAILED_TEXT}: config.js not loaded.`), line.textContent);
+  assert.equal(none.tabs.children.length, 0, 'no shell without a config');
+
+  const broken = entryHost({ config: { clientId: 'x', uiBuild: 'b' } });   // no services: AccessClient refuses
+  await withFetch((url, init) => broken.fetch(url, init), async () => {
+    assert.equal(bootWorkbench({ host: broken }), null);
+  });
+  const refused = broken.content.children.find((c) => c.className === 'boot-error feedback-error');
+  assert.ok(refused, 'the factory refusal is not on the page');
+  assert.match(refused.textContent, /could not start: .*access/);
+});
+
+test('AP-4c-2 entry: the build marker is read as text, latched, silent on failure, and shown page-wide', async () => {
+  const { createBuildMarkerCheck, bootWorkbench, BUILD_STALE_TEXT } = await entryModule;
+  let body = 'uiBuild: "b1"';
+  let fetches = 0;
+  let stale = 0;
+  const check = createBuildMarkerCheck({
+    running: 'b1',
+    fetchText: async () => { fetches += 1; if (body instanceof Error) throw body; return body; },
+    onStale: () => { stale += 1; },
+  });
+  assert.equal(await check(), false);
+  body = new Error('offline');
+  assert.equal(await check(), false, 'a failed fetch says nothing');
+  body = 'no marker here';
+  assert.equal(await check(), false, 'an older config.js says nothing');
+  body = "uiBuild: 'b2'";
+  assert.equal(await check(), true);
+  assert.equal(stale, 1);
+  const before = fetches;
+  body = 'uiBuild: "b1"';
+  assert.equal(await check(), true, 'latched');
+  assert.equal(fetches, before, 'no re-check once stale');
+  assert.equal(await createBuildMarkerCheck({ running: '', fetchText: async () => 'uiBuild: "x"', onStale() {} })(), false);
+
+  const host = entryHost();
+  const notices = () => host.content.children.filter((c) => c.className === 'rtl-build-notice');
+  await withFetch((url, init) => host.fetch(url, init), async () => {
+    const booted = bootWorkbench({ host });
+    await booted.ready;
+    await settle();
+    host.setVisible(true);
+    await settle();
+    assert.equal(notices().length, 0, 'the same build: nothing');
+    assert.ok(host.fetched.some(([, u]) => u.startsWith('config.js?_=')), 'config.js was not re-fetched');
+    host.configBody = 'window.GEPETTO_CONFIG = { uiBuild: "build-2" };';
+    host.setVisible(false);
+    await settle();
+    assert.equal(notices().length, 0, 'a hidden tab does not check');
+    host.setVisible(true);
+    await settle();
+    assert.deepEqual(notices().map((n) => n.textContent), [BUILD_STALE_TEXT]);
+    host.setVisible(true);
+    await settle();
+    assert.equal(notices().length, 1, 'shown once');
+    booted.dispose();
+    assert.equal((host.docListeners.get('visibilitychange') || new Set()).size, 0, 'dispose unregisters');
+    await settle();
+  });
+});
+
+test('AP-4c-2 session approve/deny errors carry the HTTP status (F185-18)', async () => {
+  const { AccessClient } = await import(apUrl('services/access-client.js'));
+  const client = new AccessClient({ config: BOOT_CONFIG });
+  await withFetch(async (url) => ({
+    ok: false, status: String(url).endsWith('/approve') ? 403 : 404,
+    json: async () => ({ status: 'denied', error: 'nope' }),
+  }), async () => {
+    await assert.rejects(client.approveSessionRequest({ target_client_id: 'c' }),
+      (e) => e.status === 403 && e.message === 'nope');
+    await assert.rejects(client.denySessionRequest({ target_client_id: 'c' }),
+      (e) => e.status === 404 && e.message === 'nope');
+  });
+});
+
+test('AP-4c-2 index.html boots one module after config.js; the legacy entry is gone', () => {
+  const ui = path.join(__dirname, '..', '..');
+  const html = fs.readFileSync(path.join(ui, 'index.html'), 'utf8');
+  assert.deepEqual(html.match(/<script[^>]*>/g), ['<script src="config.js">', '<script type="module" src="js/app/entry.js">']);
+  assert.ok(!/\son[a-z]+\s*=/i.test(html), 'an inline handler');
+  for (const id of ['router-status', 'router-text', 'access-status', 'pending-badge', 'service-tabs', 'service-content']) {
+    assert.ok(html.includes(`id="${id}"`), id);
+  }
+  for (const css of ['css/base.css', 'css/chat.css', 'css/runtime-launch.css', 'css/governance.css']) {
+    assert.ok(html.includes(`href="${css}"`), css);
+  }
+  for (const gone of ['js/main.js', 'js/service-hub.js']) {
+    assert.ok(!fs.existsSync(path.join(ui, gone)), `${gone} is still there`);
+  }
+});
