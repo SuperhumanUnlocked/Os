@@ -731,3 +731,413 @@ test('BL157 every heavy start-list option names its release; Ollama options stay
   const ollama = mixin.profileOptionsHtml([{ id: 'q', display: 'qwen2.5:32b', runtime_release: 'x' }], 'q', 'ollama');
   assert.ok(ollama.includes('>qwen2.5:32b<'), ollama);
 });
+
+// ---------------------------------------------------------------------------
+// BL-185 AP-4b-runtime-1: the final-path Runtime view (part 1 of 2), REAL
+// modules via import(): views/runtime/runtime-view.js + app/navigation.js, the
+// real runtime-control-gating.js as the gating port, fake DOM / ports / timers.
+// ---------------------------------------------------------------------------
+
+const { pathToFileURL: rtFileUrl } = require('node:url');
+const rtViewModule = import(rtFileUrl(path.join(__dirname, '..', 'views', 'runtime', 'runtime-view.js')).href);
+const rtNavModule = import(rtFileUrl(path.join(__dirname, '..', 'app', 'navigation.js')).href);
+const rtViewSource = fs.readFileSync(path.join(__dirname, '..', 'views', 'runtime', 'runtime-view.js'), 'utf8');
+
+const rtGatingContext = { window: {} };
+vm.runInNewContext(
+  fs.readFileSync(path.join(__dirname, 'runtime-control-gating.js'), 'utf8'),
+  rtGatingContext,
+  { filename: 'runtime-control-gating.js' },
+);
+const rtGating = rtGatingContext.window.RuntimeControlGating;
+
+class RtNode {
+  constructor(doc, tag, text) {
+    this.ownerDocument = doc;
+    this.nodeType = tag === '#text' ? 3 : 1;
+    this.tagName = tag === '#text' ? '#text' : tag.toUpperCase();
+    this.data = text || '';
+    this.childNodes = [];
+    this.parentNode = null;
+    this.className = '';
+    this.dataset = {};
+    this.attributes = new Map();
+    this.listeners = [];
+    this.style = {};
+    this.id = '';
+    this.value = '';
+    this.disabled = false;
+    this.title = '';
+  }
+  get firstChild() { return this.childNodes[0] || null; }
+  get nextSibling() {
+    if (!this.parentNode) return null;
+    const list = this.parentNode.childNodes;
+    return list[list.indexOf(this) + 1] || null;
+  }
+  appendChild(c) { return this.insertBefore(c, null); }
+  insertBefore(c, ref) {
+    if (c.parentNode) c.parentNode.removeChild(c);
+    c.parentNode = this;
+    const i = ref ? this.childNodes.indexOf(ref) : -1;
+    if (i < 0) this.childNodes.push(c); else this.childNodes.splice(i, 0, c);
+    return c;
+  }
+  removeChild(c) {
+    const i = this.childNodes.indexOf(c);
+    if (i >= 0) this.childNodes.splice(i, 1);
+    c.parentNode = null;
+    return c;
+  }
+  get textContent() {
+    return this.nodeType === 3 ? this.data : this.childNodes.map(c => c.textContent).join('');
+  }
+  set textContent(v) {
+    this.childNodes.slice().forEach(c => this.removeChild(c));
+    if (this.nodeType === 3) { this.data = String(v); return; }
+    if (v !== '' && v !== null && v !== undefined) this.appendChild(new RtNode(this.ownerDocument, '#text', String(v)));
+  }
+  get classList() {
+    const self = this;
+    const list = () => self.className.split(/\s+/).filter(Boolean);
+    return {
+      contains: (c) => list().includes(c),
+      add: (c) => { if (!list().includes(c)) self.className = [...list(), c].join(' '); },
+      remove: (c) => { self.className = list().filter(x => x !== c).join(' '); },
+      toggle: (c, on) => {
+        const has = list().includes(c);
+        const want = on === undefined ? !has : Boolean(on);
+        if (want && !has) self.className = [...list(), c].join(' ');
+        if (!want && has) self.className = list().filter(x => x !== c).join(' ');
+        return want;
+      },
+    };
+  }
+  setAttribute(k, v) { this.attributes.set(k, String(v)); }
+  getAttribute(k) { return this.attributes.has(k) ? this.attributes.get(k) : null; }
+  addEventListener(type, fn, capture = false) { this.listeners.push({ type, fn, capture: Boolean(capture) }); }
+  removeEventListener(type, fn, capture = false) {
+    this.listeners = this.listeners.filter(l => !(l.type === type && l.fn === fn && l.capture === Boolean(capture)));
+  }
+}
+
+function rtDocument() {
+  const doc = { createElement: (t) => new RtNode(doc, t), createTextNode: (t) => new RtNode(doc, '#text', t) };
+  doc.body = new RtNode(doc, 'body');
+  return doc;
+}
+
+function rtFire(node, type, bubbles) {
+  const path = [];
+  for (let n = node.parentNode; n; n = n.parentNode) path.unshift(n);
+  const ev = { type, target: node };
+  for (const n of path) n.listeners.filter(l => l.type === type && l.capture).forEach(l => l.fn(ev));
+  node.listeners.filter(l => l.type === type).forEach(l => l.fn(ev));
+  if (bubbles) {
+    for (const n of path.slice().reverse()) n.listeners.filter(l => l.type === type && !l.capture).forEach(l => l.fn(ev));
+  }
+}
+
+function* rtWalk(node) {
+  yield node;
+  for (const c of node.childNodes) yield* rtWalk(c);
+}
+const rtById = (root, id) => [...rtWalk(root)].find(n => n.id === id) || null;
+const rtByClass = (root, cls) => [...rtWalk(root)].filter(n => n.classList && n.nodeType === 1 && n.classList.contains(cls));
+const rtOptionValues = (select) => select.childNodes.map(o => o.value);
+
+const RT_ALLOWED = [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85];
+const rtOk = () => ({
+  status: 'ok', validated: true, warnings: [],
+  ui_schema: { constraints: { kv_cache_budget: { allowed: RT_ALLOWED } } },
+});
+
+function rtStoreFake() {
+  const listeners = new Set();
+  const s = {
+    calls: [], subscribeCount: 0, pokes: 0,
+    profiles: [
+      { profile_id: 'vllm-a', client_id: 'internal_2', runtime: 'vllm', model_display_name: 'Alpha',
+        kv_cache_budget_ui_max: 0.85, deploy_state: 'DEPLOYED' },
+      { profile_id: 'vllm-b', client_id: 'internal_2', runtime: 'vllm', model_display_name: 'Beta',
+        kv_cache_budget_ui_max: 0.75, deploy_state: 'DEPLOYED' },
+    ],
+    runtime: {}, eff: {}, quality: 'OK',
+    heavy: { controlState: 'CONTROLLED', readiness: 'INDETERMINATE', canStart: true, canStop: true, canRefresh: true },
+    ollama: { active: false, models: [] },
+    prefs: new Map(),
+    activeSubscriptions: () => listeners.size,
+    emit: () => { for (const fn of [...listeners]) fn({}); },
+  };
+  const rec = (name) => (...args) => { s.calls.push([name, ...args]); };
+  Object.assign(s, {
+    subscribe(fn) { s.subscribeCount += 1; listeners.add(fn); return () => listeners.delete(fn); },
+    getProfiles: () => s.profiles.map(x => ({ ...x })),
+    ensureProfiles: async () => {},
+    getRuntimeState: (slot, rt) => ({
+      state: 'OFF', profile: null, healthChecks: null, last_error: null,
+      ...((s.runtime[slot] || {})[rt] || {}),
+    }),
+    getEffectiveRuntime: (slot) => s.eff[slot] || 'vllm',
+    setManualRuntime(slot, rt) { s.calls.push(['setManualRuntime', slot, rt]); s.eff[slot] = rt; s.emit(); },
+    isSelectorLocked: () => false,
+    getActiveHeavy: () => ({ ...s.heavy }),
+    getOllama: () => ({ active: s.ollama.active, models: s.ollama.models.slice() }),
+    getStatusQuality: () => s.quality,
+    getSelectedProfile: (slot, rt) => s.prefs.get(`${slot}.${rt}`) || null,
+    setSelectedProfile(slot, rt, id) { s.calls.push(['setSelectedProfile', slot, rt, id]); s.prefs.set(`${slot}.${rt}`, id); },
+    getOverrides: () => null,
+    setOverrides: (slot, rt, o) => s.calls.push(['setOverrides', slot, rt, { ...o }]),
+    getLastSuccess: () => null,
+    setLastSuccess: rec('setLastSuccess'),
+    getAccordionOpen: () => true,
+    setAccordionOpen: rec('setAccordionOpen'),
+    getParamGroupOpen: () => null,
+    setParamGroupOpen: rec('setParamGroupOpen'),
+    getPreference: () => null,
+    isRunning: () => false,
+    pokePoll() { s.pokes += 1; },
+  });
+  return s;
+}
+
+function rtTimers() {
+  const pending = new Map();
+  let next = 1;
+  const intervals = [];
+  return {
+    setTimeout: (fn, ms) => { const id = next++; pending.set(id, { fn, ms }); return id; },
+    clearTimeout: (id) => { pending.delete(id); },
+    setInterval: (fn, ms) => { intervals.push(ms); return next++; },
+    now: () => 1000,
+    pending: () => [...pending.values()].map(t => t.ms),
+    intervals,
+    flush(ms) {
+      for (const [id, t] of [...pending]) if (ms === undefined || t.ms === ms) { pending.delete(id); t.fn(); }
+    },
+  };
+}
+
+const rtSettle = async () => { for (let i = 0; i < 8; i++) await new Promise(r => setImmediate(r)); };
+
+async function rtFixture() {
+  const { createRuntimeView } = await rtViewModule;
+  const store = rtStoreFake();
+  const timers = rtTimers();
+  const heavy = {
+    requests: [], commands: [],
+    resolvePreview(profileId, overrides) {
+      return new Promise((resolve, reject) => heavy.requests.push({ profileId, overrides: { ...overrides }, resolve, reject }));
+    },
+    load: (...a) => { heavy.commands.push(['load', ...a]); },
+    stop: (...a) => { heavy.commands.push(['stop', ...a]); },
+  };
+  const access = {
+    calls: 0, gate: null,
+    async getClientSettings() {
+      access.calls += 1;
+      if (access.gate) await access.gate;
+      return { clients: [
+        { client_id: 'internal_2', display_name: 'Spark', is_bound: true, visible_in_ui: true },
+        { client_id: 'external_1', display_name: 'Claude', is_bound: true, visible_in_ui: true },
+      ] };
+    },
+  };
+  const params = [{ id: 'kv_cache_budget', label: 'KV Cache Budget', tooltip: { what: 'w', tradeoff: 't', when: 'n' } }];
+  const specs = { version: 'test', runtimes: [
+    { id: 'vllm', groups: [{ label: 'Launch', params }] },
+    { id: 'tensorrt', groups: [{ label: 'Launch', params }] },
+    { id: 'ollama', info_text: 'Zero tuning.', groups: [] },
+  ] };
+  const runtimeClient = { calls: [], deployClientBundle: (...a) => runtimeClient.calls.push(a) };
+  const view = createRuntimeView({
+    runtimeStore: store, heavyClient: heavy, accessClient: access, runtimeClient,
+    controlGating: rtGating, loadSpecs: async () => specs, navigate: () => {}, config: {},
+    platform: timers,
+  });
+  const doc = rtDocument();
+  const root = doc.createElement('section');
+  doc.body.appendChild(root);
+  const f = { view, store, timers, heavy, access, runtimeClient, doc, root };
+  f.byId = (id) => rtById(root, id);
+  f.activate = async (isCurrent = () => true) => { view.mount(root); await view.activate({ isCurrent }); await rtSettle(); };
+  f.change = (id, value) => { const n = f.byId(id); n.value = value; rtFire(n, 'change', true); };
+  return f;
+}
+
+test('runtime view: the store snapshot drives lamp, state, title, active profile and control axis', async () => {
+  const f = await rtFixture();
+  await f.activate();
+  assert.ok(f.byId('rtl-accordion-internal_2'), 'internal slot rendered');
+  assert.strictEqual(f.byId('rtl-accordion-external_1'), null, 'external clients host no runtime');
+  assert.strictEqual(f.byId('rtl-title-internal_2').textContent, 'I2 Spark');
+  assert.strictEqual(rtByClass(f.root, 'state-text')[0].textContent, 'Offline');
+  assert.match(rtByClass(f.root, 'runtime-lamp')[0].className, /lamp-off/);
+
+  f.store.runtime.internal_2 = { vllm: { state: 'READY', profile: 'vllm-a' } };
+  f.store.heavy = { ...f.store.heavy, controlState: 'UNRESOLVED', readiness: 'READY',
+    instanceId: 'abcdefghijklmnop', controlDiagnostic: 'two containers' };
+  f.store.emit();
+  assert.match(rtByClass(f.root, 'runtime-lamp')[0].className, /lamp-ready/);
+  assert.strictEqual(rtByClass(f.root, 'state-text')[0].textContent, 'Ready');
+  assert.strictEqual(f.byId('rtl-title-internal_2').textContent, 'I2 Spark · vLLM');
+  assert.strictEqual(rtByClass(f.root, 'profile-value')[0].textContent, 'Alpha');
+  const axis = f.byId('control-axis-internal_2-vllm');
+  assert.strictEqual(rtByClass(axis, 'control-state')[0].textContent, 'UNRESOLVED');
+  assert.strictEqual(rtByClass(axis, 'control-instance')[0].textContent, 'instance: abcdefghijkl…');
+  assert.strictEqual(rtByClass(axis, 'control-diagnostic')[0].textContent, 'two containers');
+  assert.match(rtByClass(f.root, 'rtl-card-notice')[0].textContent, /Heavy scope is unresolved/);
+  assert.match(rtByClass(f.root, 'runtime-buttons')[0].title, /could not be resolved/, 'gating port explains');
+  assert.ok(f.store.calls.some(c => c[0] === 'setLastSuccess' && c[3].profileId === 'vllm-a' && c[3].timestamp === 1000));
+});
+
+test('runtime view: a selection goes through the store API and nothing writes storage', async () => {
+  const before = JSON.stringify([...values]);
+  const f = await rtFixture();
+  await f.activate();
+  f.change('profile-select-internal_2-vllm', 'vllm-b');
+  assert.deepStrictEqual(f.store.calls.filter(c => c[0] === 'setSelectedProfile'),
+    [['setSelectedProfile', 'internal_2', 'vllm', 'vllm-b']]);
+  assert.deepStrictEqual(f.heavy.requests.map(r => r.profileId), ['vllm-a', 'vllm-b']);
+  f.change('runtime-select-internal_2', 'ollama');
+  assert.ok(f.store.calls.some(c => c[0] === 'setManualRuntime' && c[2] === 'ollama'));
+  assert.ok(f.byId('profile-select-internal_2-ollama'), 'runtime body swapped');
+  assert.strictEqual(JSON.stringify([...values]), before, 'no localStorage write');
+  const code = rtViewSource.replace(/\/\/.*$/gm, '');
+  for (const banned of ['fetch(', 'localStorage', 'sessionStorage', 'window.', 'document.', 'setInterval(']) {
+    assert.ok(!code.includes(banned), `runtime view code uses ${banned}`);
+  }
+});
+
+test('runtime view: a stale preview is dropped and the current one is applied (F185-04)', async () => {
+  const f = await rtFixture();
+  await f.activate();
+  const [first] = f.heavy.requests;
+  assert.strictEqual(first.profileId, 'vllm-a');
+  f.change('profile-select-internal_2-vllm', 'vllm-b');
+  const second = f.heavy.requests[1];
+  first.resolve(rtOk());                  // the answer for the PREVIOUS selection
+  await rtSettle();
+  const kv = () => f.byId('internal_2-vllm-kv_cache_budget');
+  assert.strictEqual(kv().disabled, true, 'stale preview opened nothing');
+  assert.deepStrictEqual(rtOptionValues(kv()), ['']);
+  second.resolve(rtOk());
+  await rtSettle();
+  assert.strictEqual(kv().disabled, false, 'current preview applied');
+  assert.deepStrictEqual(rtOptionValues(kv()), ['0.75', '0.65', '0.55', ''], 'vllm-b ceiling');
+
+  // An answer arriving after the activation ended is dropped too.
+  f.change('profile-select-internal_2-vllm', 'vllm-a');
+  const third = f.heavy.requests[2];
+  f.view.deactivate();
+  third.resolve({ ...rtOk(), warnings: [{ code: 'CLAMPED', field: 'x', from: 1, to: 2 }] });
+  await rtSettle();
+  assert.strictEqual(f.byId('warnings-internal_2-vllm'), null);
+});
+
+test('runtime view: KV changes persist via the store and debounce into ONE preview', async () => {
+  const f = await rtFixture();
+  await f.activate();
+  f.heavy.requests[0].resolve(rtOk());
+  await rtSettle();
+  for (const v of ['0.75', '0.65', '0.65']) f.change('internal_2-vllm-kv_cache_budget', v);
+  assert.strictEqual(f.store.calls.filter(c => c[0] === 'setOverrides').length, 3);
+  assert.deepStrictEqual(f.store.calls.filter(c => c[0] === 'setOverrides').pop(),
+    ['setOverrides', 'internal_2', 'vllm', { kv_cache_budget: 0.65 }]);
+  assert.deepStrictEqual(f.timers.pending(), [300], 'one debounce pending');
+  assert.strictEqual(f.heavy.requests.length, 1);
+  f.timers.flush(300);
+  assert.strictEqual(f.heavy.requests.length, 2, 'exactly one preview after the debounce');
+  assert.deepStrictEqual(f.heavy.requests[1].overrides, { kv_cache_budget: 0.65 });
+});
+
+test('runtime view: quick A -> B -> A keeps exactly one subscription and no interval', async () => {
+  const f = await rtFixture();
+  const { createNavigationController } = await rtNavModule;
+  const nav = createNavigationController({ views: [
+    { id: 'rt', view: f.view, root: f.root }, { id: 'other', view: { activate() {} } },
+  ] });
+  let open;
+  f.access.gate = new Promise((r) => { open = r; });
+  const first = nav.navigate('rt');         // activation 1 parks on the slot read
+  await nav.navigate('other');
+  assert.strictEqual(f.store.activeSubscriptions(), 0, 'deactivate unsubscribed');
+  const second = nav.navigate('rt');
+  assert.strictEqual(f.store.activeSubscriptions(), 1);
+  open();
+  await Promise.all([first, second]);
+  await rtSettle();
+  assert.strictEqual(f.store.activeSubscriptions(), 1);
+  assert.strictEqual(f.store.subscribeCount, 2, 'one per activation, the first released');
+  assert.deepStrictEqual(f.timers.intervals, [], 'no view interval');
+  assert.strictEqual(rtByClass(f.root, 'runtime-card').length, 1, 'one render, by the current activation');
+  assert.strictEqual(f.heavy.requests.length, 1, 'one initial preview');
+
+  const late = await rtFixture();
+  late.view.mount(late.root);
+  await late.view.activate({ isCurrent: () => false });
+  assert.strictEqual(late.store.subscribeCount, 0);
+  assert.strictEqual(late.access.calls, 0, 'late activation reads nothing');
+});
+
+test('runtime view: form state survives deactivate; pending timeouts do not', async () => {
+  const f = await rtFixture();
+  await f.activate();
+  f.heavy.requests[0].resolve(rtOk());
+  await rtSettle();
+  f.change('internal_2-vllm-kv_cache_budget', '0.65');
+  assert.deepStrictEqual(f.timers.pending(), [300]);
+  f.view.deactivate();
+  assert.deepStrictEqual(f.timers.pending(), [], 'debounce cleared');
+  assert.strictEqual(f.store.activeSubscriptions(), 0);
+  await f.view.activate({ isCurrent: () => true });
+  await rtSettle();
+  const kv = f.byId('internal_2-vllm-kv_cache_budget');
+  const chosen = kv.childNodes.find(o => o.selected);
+  assert.strictEqual(chosen.value, '0.65', 'KV choice survived');
+  assert.strictEqual(f.byId('profile-select-internal_2-vllm').value, 'vllm-a');
+  assert.strictEqual(f.store.activeSubscriptions(), 1);
+});
+
+test('runtime view: part-2 controls render disabled with a marker and no handlers', async () => {
+  const f = await rtFixture();
+  const { RUNTIME_PART2_TEXT, RUNTIME_PART2_DEPLOY_TEXT } = await rtViewModule;
+  await f.activate();
+  for (const id of ['btn-start-internal_2-vllm', 'btn-stop-internal_2-vllm',
+    'btn-refresh-internal_2-vllm', 'btn-redeploy-internal_2']) {
+    const btn = f.byId(id);
+    assert.ok(btn, id);
+    assert.strictEqual(btn.disabled, true, `${id} disabled although can_* is true`);
+    assert.strictEqual(btn.listeners.length, 0, `${id} has no handler`);
+    rtFire(btn, 'click', true);
+  }
+  assert.strictEqual(f.byId('btn-start-internal_2-vllm').textContent, 'Start');
+  assert.match(rtByClass(f.root, 'runtime-buttons')[0].textContent, new RegExp(RUNTIME_PART2_TEXT));
+  assert.strictEqual(f.byId('deploy-axis-internal_2-vllm').textContent, RUNTIME_PART2_DEPLOY_TEXT);
+  f.store.emit();
+  assert.strictEqual(f.byId('btn-start-internal_2-vllm').disabled, true, 'repaint keeps it disabled');
+  assert.deepStrictEqual(f.heavy.commands, []);
+  assert.deepStrictEqual(f.runtimeClient.calls, []);
+});
+
+test('runtime view: dispose releases subscription, timeouts, DOM, overlays and listeners', async () => {
+  const f = await rtFixture();
+  await f.activate();
+  f.heavy.requests[0].resolve({ status: 'degraded', errors: [{ message: 'agent down' }] });
+  await rtSettle();
+  assert.match(rtByClass(f.root, 'runtime-feedback')[0].textContent, /agent down/);
+  assert.deepStrictEqual(f.timers.pending(), [8000]);
+  const info = rtByClass(f.root, 'param-info')[0];
+  rtFire(info, 'mouseenter', false);
+  assert.ok(rtById(f.doc.body, 'active-tooltip'), 'tooltip overlay shown');
+  const container = f.byId('runtime-launch-container');
+  f.view.dispose();
+  assert.strictEqual(f.store.activeSubscriptions(), 0);
+  assert.deepStrictEqual(f.timers.pending(), []);
+  assert.strictEqual(container.parentNode, null);
+  assert.strictEqual(container.listeners.length, 0);
+  assert.strictEqual(rtById(f.doc.body, 'active-tooltip'), null);
+  f.view.dispose();
+  await f.view.activate({ isCurrent: () => true });
+  assert.strictEqual(f.store.subscribeCount, 1, 'never restarts');
+});
