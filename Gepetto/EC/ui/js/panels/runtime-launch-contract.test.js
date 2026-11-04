@@ -1099,25 +1099,23 @@ test('runtime view: form state survives deactivate; pending timeouts do not', as
   assert.strictEqual(f.store.activeSubscriptions(), 1);
 });
 
-test('runtime view: part-2 controls render disabled with a marker and no handlers', async () => {
+test('runtime view: controls follow the gating port and no part-1 stub or marker remains', async () => {
+  // Replaces the part-1 stub oracle (WO-AP-4b-runtime-2 M3: no stub/marker remains).
   const f = await rtFixture();
-  const { RUNTIME_PART2_TEXT, RUNTIME_PART2_DEPLOY_TEXT } = await rtViewModule;
   await f.activate();
   for (const id of ['btn-start-internal_2-vllm', 'btn-stop-internal_2-vllm',
     'btn-refresh-internal_2-vllm', 'btn-redeploy-internal_2']) {
     const btn = f.byId(id);
     assert.ok(btn, id);
-    assert.strictEqual(btn.disabled, true, `${id} disabled although can_* is true`);
-    assert.strictEqual(btn.listeners.length, 0, `${id} has no handler`);
-    rtFire(btn, 'click', true);
+    assert.strictEqual(btn.disabled, false, `${id} offered: can_* true, nothing in flight`);
   }
-  assert.strictEqual(f.byId('btn-start-internal_2-vllm').textContent, 'Start');
-  assert.match(rtByClass(f.root, 'runtime-buttons')[0].textContent, new RegExp(RUNTIME_PART2_TEXT));
-  assert.strictEqual(f.byId('deploy-axis-internal_2-vllm').textContent, RUNTIME_PART2_DEPLOY_TEXT);
+  assert.strictEqual(rtByClass(f.root, 'rtl-part2-marker').length, 0);
+  assert.ok(!/part 2/i.test(f.root.textContent));
+  assert.match(f.byId('deploy-axis-internal_2-vllm').textContent, /^DEPLOYED/);
+  f.store.heavy = { ...f.store.heavy, canStart: false };
   f.store.emit();
-  assert.strictEqual(f.byId('btn-start-internal_2-vllm').disabled, true, 'repaint keeps it disabled');
-  assert.deepStrictEqual(f.heavy.commands, []);
-  assert.deepStrictEqual(f.runtimeClient.calls, []);
+  assert.strictEqual(f.byId('btn-start-internal_2-vllm').disabled, true, 'repaint follows the gate');
+  assert.strictEqual(f.byId('btn-stop-internal_2-vllm').disabled, false);
 });
 
 test('runtime view: dispose releases subscription, timeouts, DOM, overlays and listeners', async () => {
@@ -1140,4 +1138,327 @@ test('runtime view: dispose releases subscription, timeouts, DOM, overlays and l
   f.view.dispose();
   await f.view.activate({ isCurrent: () => true });
   assert.strictEqual(f.store.subscribeCount, 1, 'never restarts');
+});
+
+// ---------------------------------------------------------------------------
+// BL-185 AP-4b-runtime-2: commands, deploy axis, notices (REAL modules via import()).
+// ---------------------------------------------------------------------------
+
+function rtDeferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+async function rt2Fixture({ confirm = () => true, ensureProfiles = null } = {}) {
+  const { createRuntimeView } = await rtViewModule;
+  const store = rtStoreFake();
+  store.reloads = 0;
+  store.reloadAnswer = true;
+  store.reloadProfiles = async () => { store.reloads += 1; return store.reloadAnswer; };
+  store.change = null;
+  store.getProfileChange = () => store.change;
+  store.isProfileReloadFailing = () => false;
+  if (ensureProfiles) store.ensureProfiles = ensureProfiles;
+  const timers = rtTimers();
+  const visibility = { fns: new Set(), registrations: 0 };
+  timers.onVisibilityChange = (fn) => {
+    visibility.registrations += 1;
+    visibility.fns.add(fn);
+    return () => visibility.fns.delete(fn);
+  };
+  const confirms = [];
+  timers.confirm = (text) => { confirms.push(text); return confirm(text); };
+  const calls = [];
+  const pending = {};
+  const transport = (name) => (...args) => {
+    calls.push([name, ...args]);
+    pending[name] = rtDeferred();
+    return pending[name].promise;
+  };
+  const heavy = {
+    requests: [],
+    resolvePreview(profileId, overrides) {
+      return new Promise((resolve, reject) => heavy.requests.push({ profileId, overrides: { ...overrides }, resolve, reject }));
+    },
+    load: transport('load'), stop: transport('stop'), refresh: transport('refresh'),
+    ollamaStart: transport('ollamaStart'), ollamaStop: transport('ollamaStop'),
+  };
+  const runtimeClient = { deployClientBundle: transport('deployClientBundle') };
+  const access = {
+    calls: 0,
+    async getClientSettings() {
+      access.calls += 1;
+      return { clients: [{ client_id: 'internal_2', display_name: 'Spark', is_bound: true, visible_in_ui: true }] };
+    },
+  };
+  const params = [{ id: 'kv_cache_budget', label: 'KV Cache Budget' }];
+  const specs = { version: 'test', runtimes: [
+    { id: 'vllm', groups: [{ label: 'Launch', params }] },
+    { id: 'tensorrt', groups: [{ label: 'Launch', params }] },
+    { id: 'ollama', groups: [] },
+  ] };
+  const view = createRuntimeView({
+    runtimeStore: store, heavyClient: heavy, accessClient: access, runtimeClient,
+    controlGating: rtGating, loadSpecs: async () => specs, platform: timers,
+  });
+  const doc = rtDocument();
+  const root = doc.createElement('section');
+  doc.body.appendChild(root);
+  const f = { view, store, timers, heavy, access, runtimeClient, doc, root, calls, pending, confirms, visibility };
+  f.byId = (id) => rtById(root, id);
+  f.activate = async (isCurrent = () => true) => { view.mount(root); await view.activate({ isCurrent }); await rtSettle(); };
+  f.click = (id) => rtFire(f.byId(id), 'click', true);
+  f.feedback = () => rtByClass(root, 'runtime-feedback')[0] || null;
+  f.validate = async () => { heavy.requests.forEach(r => r.resolve(rtOk())); await rtSettle(); };
+  return f;
+}
+
+test('runtime view: Start calls heavyClient.load once, disables while in flight, re-enables on settle', async () => {
+  const f = await rt2Fixture();
+  await f.activate();
+  await f.validate();
+  const pokes = f.store.pokes;
+  f.click('btn-start-internal_2-vllm');
+  f.click('btn-start-internal_2-vllm');                 // second press while in flight
+  assert.deepStrictEqual(f.calls, [['load', 'vllm-a', null]], 'exactly one call');
+  const start = f.byId('btn-start-internal_2-vllm');
+  assert.strictEqual(start.disabled, true);
+  assert.strictEqual(start.textContent, '…');
+  assert.strictEqual(f.byId('btn-redeploy-internal_2').disabled, true, 'any in-flight control refuses redeploy');
+  f.pending.load.resolve({ status: 'accepted', profile_id: 'vllm-a' });
+  await rtSettle();
+  assert.strictEqual(start.disabled, false, 're-enabled on settle');
+  assert.strictEqual(start.textContent, 'Start');
+  assert.strictEqual(f.feedback().textContent, 'Loading vllm-a...');
+  assert.strictEqual(f.feedback().dataset.outcome, 'in_progress');
+  assert.strictEqual(f.store.pokes, pokes + 1);
+});
+
+test('runtime view: an HTTP-ok body that does not say what happened is never success', async () => {
+  const f = await rt2Fixture();
+  await f.activate();
+  await f.validate();
+  f.click('btn-start-internal_2-vllm');
+  f.pending.load.resolve({});
+  await rtSettle();
+  assert.strictEqual(f.feedback().dataset.outcome, 'unconfirmed');
+  assert.match(f.feedback().textContent, /^Start not confirmed/);
+  f.click('btn-stop-internal_2-vllm');
+  f.pending.stop.resolve({ ok: true, reason: 'UNVERIFIED: container still listed' });
+  await rtSettle();
+  assert.strictEqual(f.feedback().dataset.outcome, 'unconfirmed');
+  assert.strictEqual(f.feedback().textContent, 'Stop: UNVERIFIED: container still listed');
+  f.click('btn-stop-internal_2-vllm');
+  f.pending.stop.resolve({ ok: false });
+  await rtSettle();
+  assert.strictEqual(f.feedback().textContent, 'Stop not confirmed: the Router did not report ok.');
+  f.click('btn-stop-internal_2-vllm');
+  f.pending.stop.resolve({ ok: true, was_running: true });
+  await rtSettle();
+  assert.strictEqual(f.feedback().textContent, 'Stopping...');
+});
+
+test('runtime view: the gate is asked before any call; an unvalidated preview sends no Start', async () => {
+  const f = await rt2Fixture();
+  await f.activate();
+  f.click('btn-start-internal_2-vllm');                 // preview still pending
+  assert.deepStrictEqual(f.calls, []);
+  assert.strictEqual(f.feedback().textContent, 'Validating launch parameters… try Start again in a moment.');
+  await f.validate();
+  f.store.heavy = { ...f.store.heavy, canStart: false, canRefresh: false };
+  f.click('btn-start-internal_2-vllm');                 // stale DOM: the handler asks the gate
+  f.click('btn-refresh-internal_2-vllm');
+  assert.deepStrictEqual(f.calls, [], 'refused controls send nothing');
+  assert.strictEqual(f.feedback().dataset.outcome, 'refused');
+  f.store.quality = 'UNKNOWN_STATUS_STALE';
+  f.click('btn-stop-internal_2-vllm');
+  assert.deepStrictEqual(f.calls, [], 'stale snapshot refuses everything');
+});
+
+test('runtime view: failures carry status and reason; a 409 is a refusal with its detail', async () => {
+  const f = await rt2Fixture();
+  await f.activate();
+  await f.validate();
+  f.click('btn-start-internal_2-vllm');
+  f.pending.load.reject(Object.assign(new Error('Load failed'), { status: 409, detail: 'the scope is unresolved' }));
+  await rtSettle();
+  assert.strictEqual(f.feedback().dataset.outcome, 'refused');
+  assert.strictEqual(f.feedback().textContent, 'Start refused: the scope is unresolved');
+  assert.match(f.feedback().className, /feedback-warning/);
+  f.click('btn-stop-internal_2-vllm');
+  f.pending.stop.reject(Object.assign(new Error('boom'), { status: 500 }));
+  await rtSettle();
+  assert.strictEqual(f.feedback().dataset.outcome, 'failure');
+  assert.strictEqual(f.feedback().textContent, 'Stop failed: boom');
+  assert.strictEqual(f.feedback().title, 'HTTP 500');
+  assert.strictEqual(f.byId('btn-stop-internal_2-vllm').disabled, false, 're-enabled after a failure');
+});
+
+test('runtime view: Refresh reads the control/readiness pair and reports a failed listing reload', async () => {
+  const f = await rt2Fixture();
+  await f.activate();
+  await f.validate();
+  f.store.reloadAnswer = false;
+  f.click('btn-refresh-internal_2-vllm');
+  assert.deepStrictEqual(f.calls, [['refresh']]);
+  f.pending.refresh.resolve({ control_state: 'CONTROLLED', readiness: 'INDETERMINATE' });
+  await rtSettle();
+  assert.strictEqual(f.store.reloads, 1, 'one listing reload');
+  assert.strictEqual(f.feedback().dataset.outcome, 'success');
+  assert.match(f.feedback().textContent, /^Refreshed: The scope is resolved and idle/);
+  assert.match(f.feedback().textContent, /could not be reloaded/);
+  assert.match(f.feedback().className, /feedback-warning/, 'a stale listing escalates to warning');
+  assert.strictEqual(f.feedback().title, 'CONTROLLED / readiness INDETERMINATE');
+});
+
+test('runtime view: Ollama start/stop go to heavyClient once each with typed outcomes', async () => {
+  const f = await rt2Fixture();
+  await f.activate();
+  rtFire(Object.assign(f.byId('runtime-select-internal_2'), { value: 'ollama' }), 'change', true);
+  f.click('btn-start-internal_2-ollama');
+  f.click('btn-start-internal_2-ollama');
+  assert.deepStrictEqual(f.calls, [['ollamaStart']]);
+  f.pending.ollamaStart.resolve({ status: 'started' });
+  await rtSettle();
+  assert.strictEqual(f.feedback().textContent, 'Ollama daemon starting...');
+  f.click('btn-stop-internal_2-ollama');
+  f.pending.ollamaStop.resolve({});
+  await rtSettle();
+  assert.deepStrictEqual(f.calls, [['ollamaStart'], ['ollamaStop']]);
+  assert.strictEqual(f.feedback().dataset.outcome, 'unconfirmed');
+});
+
+test('runtime view: Redeploy asks platform.confirm, then calls runtimeClient once and reloads the listing', async () => {
+  const declined = await rt2Fixture({ confirm: () => false });
+  await declined.activate();
+  declined.click('btn-redeploy-internal_2');
+  assert.strictEqual(declined.confirms.length, 1);
+  assert.match(declined.confirms[0], /^Redeploy the WHOLE profile bundle of internal_2/);
+  assert.deepStrictEqual(declined.calls, [], 'declined → no call');
+
+  const f = await rt2Fixture();
+  await f.activate();
+  f.click('btn-redeploy-internal_2');
+  f.click('btn-redeploy-internal_2');
+  assert.deepStrictEqual(f.calls, [['deployClientBundle', 'internal_2']]);
+  assert.strictEqual(f.byId('btn-redeploy-internal_2').disabled, true);
+  assert.strictEqual(f.byId('btn-start-internal_2-vllm').textContent, 'Start');
+  f.pending.deployClientBundle.resolve({ ok: true, status: 'SYNCED',
+    clients: [{ client_id: 'internal_2', status: 'ACTIVATED' }] });
+  await rtSettle();
+  assert.strictEqual(f.store.reloads, 1);
+  assert.strictEqual(f.feedback().dataset.outcome, 'success');
+  assert.strictEqual(f.feedback().textContent, 'Redeploy converged — Bundle activated on the device.');
+  assert.strictEqual(f.feedback().title, 'ACTIVATED / SYNCED');
+  assert.strictEqual(f.byId('btn-redeploy-internal_2').disabled, false);
+
+  f.click('btn-redeploy-internal_2');
+  f.pending.deployClientBundle.resolve({ ok: true, status: 'SYNCED',
+    clients: [{ client_id: 'internal_2', status: 'ACTIVATION_UNVERIFIED' }] });
+  await rtSettle();
+  assert.strictEqual(f.feedback().dataset.outcome, 'unconfirmed');
+  assert.match(f.feedback().textContent, /^Redeploy not confirmed — /, 'ok:true is not success');
+  f.click('btn-redeploy-internal_2');
+  f.pending.deployClientBundle.reject(Object.assign(new Error('x'), { status: 404, unsupported: true }));
+  await rtSettle();
+  assert.strictEqual(f.feedback().dataset.outcome, 'refused');
+  assert.match(f.feedback().textContent, /does not offer redeploy yet/);
+});
+
+test('runtime view: deploy axis, bundle signal and sticky profile-change notices', async () => {
+  const f = await rt2Fixture();
+  f.store.profiles[0].deploy_state = 'NOT_GENERATABLE';
+  f.store.profiles[0].deploy_reason = { code: 'REGISTRY_ROW_NOT_GENERATABLE', field: 'container_image' };
+  await f.activate();
+  const axis = f.byId('deploy-axis-internal_2-vllm');
+  assert.strictEqual(axis.textContent,
+    'NOT_GENERATABLE · REGISTRY_ROW_NOT_GENERATABLE · container_image→ Complete the Registry row: container_image');
+  const redeploy = f.byId('btn-redeploy-internal_2');
+  assert.strictEqual(redeploy.disabled, true, 'a blocked bundle is refused');
+  assert.match(redeploy.title, /will be REFUSED until this row is completed: vllm-a \(container_image\)/);
+  assert.strictEqual(f.byId('btn-start-internal_2-vllm').disabled, true, 'deploy refusal refuses Start');
+
+  f.store.change = { seq: 1, adopted: [{ client_id: 'internal_2', name: 'vllm-c' }], removed: [], deployChanged: [] };
+  f.store.emit();
+  f.store.emit();                                        // same seq: said once
+  const notices = rtByClass(f.root, 'runtime-notice');
+  assert.strictEqual(notices.length, 1);
+  assert.strictEqual(notices[0].textContent, 'The profile list changed — adopted: vllm-c.');
+  assert.deepStrictEqual(f.timers.pending().filter(ms => ms === 8000), [], 'a sticky notice has no timeout');
+});
+
+test('runtime view: feedback timeouts are cleared on deactivate; commands settle without painting', async () => {
+  const f = await rt2Fixture();
+  await f.activate();
+  await f.validate();
+  f.click('btn-stop-internal_2-vllm');
+  f.pending.stop.resolve({ ok: true });
+  await rtSettle();
+  assert.deepStrictEqual(f.timers.pending(), [8000]);
+  f.click('btn-stop-internal_2-vllm');                  // in flight across the switch
+  f.view.deactivate();
+  assert.deepStrictEqual(f.timers.pending(), [], 'feedback timeout cleared');
+  f.pending.stop.resolve({ ok: true });
+  await rtSettle();
+  assert.deepStrictEqual(f.timers.pending(), [], 'a late answer paints nothing');
+  await f.view.activate({ isCurrent: () => true });
+  await rtSettle();
+  assert.strictEqual(f.byId('btn-stop-internal_2-vllm').disabled, false, 'latch released');
+  assert.strictEqual(f.store.activeSubscriptions(), 1);
+  assert.deepStrictEqual(f.timers.intervals, []);
+});
+
+test('runtime view: a visible page re-polls status only while the view is current', async () => {
+  const f = await rt2Fixture();
+  await f.activate();
+  assert.strictEqual(f.visibility.fns.size, 1);
+  const [fn] = [...f.visibility.fns];
+  const pokes = f.store.pokes;
+  fn(true);
+  assert.strictEqual(f.store.pokes, pokes + 1);
+  fn(false);
+  assert.strictEqual(f.store.pokes, pokes + 1, 'hidden does nothing');
+  f.view.deactivate();
+  assert.strictEqual(f.visibility.fns.size, 0, 'unregistered on deactivate');
+  fn(true);
+  assert.strictEqual(f.store.pokes, pokes + 1, 'a stale callback does nothing');
+  assert.deepStrictEqual(f.calls, [], 'never an automatic Heavy refresh');
+  const late = await rt2Fixture();
+  late.view.mount(late.root);
+  await late.view.activate({ isCurrent: () => false });
+  assert.strictEqual(late.visibility.registrations, 0);
+});
+
+test('runtime view: a rejected ensureProfiles() is a visible error line until a reload succeeds', async () => {
+  const f = await rt2Fixture({ ensureProfiles: async () => { throw new Error('HTTP 500'); } });
+  await f.activate();
+  const line = rtByClass(f.root, 'rtl-load-error')[0];
+  assert.ok(line, 'error line shown');
+  assert.strictEqual(line.textContent, 'The profile list could not be loaded: HTTP 500. Press Refresh to try again.');
+  assert.strictEqual(line.getAttribute('role'), 'alert');
+  assert.ok(f.byId('rtl-accordion-internal_2'), 'the view still renders');
+  await f.validate();
+  f.click('btn-refresh-internal_2-vllm');
+  f.pending.refresh.resolve({ control_state: 'CONTROLLED', readiness: 'INDETERMINATE' });
+  await rtSettle();
+  assert.strictEqual(rtByClass(f.root, 'rtl-load-error').length, 0, 'cleared by a successful reload');
+});
+
+test('runtime view: closed maps equal the served renderer; the Panel-API reads the store', async () => {
+  const m = await rtViewModule;
+  const served = rendererContext.mixin;
+  for (const name of ['DEPLOY_REASON_ACTIONS', 'DEPLOY_OUTCOMES', 'CONTROL_READINESS_TEXT']) {
+    assert.strictEqual(JSON.stringify(m[name]), JSON.stringify(served[name]), `${name} drifted`);
+  }
+  const f = await rt2Fixture();
+  await f.activate();
+  assert.strictEqual(f.view.isReady('internal_2'), false);
+  f.store.runtime.internal_2 = { vllm: { state: 'READY', profile: 'vllm-a' } };
+  f.store.profiles[0].model_id = 'org/alpha';
+  f.store.emit();
+  assert.strictEqual(f.view.getActiveRuntime('internal_2'), 'vllm');
+  assert.strictEqual(f.view.getActiveModelId('internal_2'), 'org/alpha');
+  assert.strictEqual(f.view.isReady('internal_2'), true);
 });

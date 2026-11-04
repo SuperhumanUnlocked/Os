@@ -1,11 +1,10 @@
 // No fetch, no storage, no window/document globals. Final-path Runtime view (D2 port).
 //
-// PART 1 OF 2 (BL-185 AP-4b-runtime-1). This file carries the shell, the slot
-// list, the store projection, profile/runtime selection, the overrides form
-// and the launch preview. Start/Stop/Refresh/Redeploy, the Ollama daemon
-// controls, the deploy axis and the feedback/sticky notices of commands are
-// PART 2: they render as today's controls, DISABLED, with a visible part-2
-// marker and no handlers.
+// BL-185 AP-4b-runtime (parts 1+2). The shell, slot list, store projection,
+// profile/runtime selection, overrides form, launch preview, the four commands
+// (Start/Stop/Refresh/Redeploy, Ollama start/stop), the deploy axis, card
+// notices, feedback and the sticky profile-change notices. The build-marker
+// check stays with AP-4c (it reads config.js, which this view must not fetch).
 //
 // WHY a new owner instead of the served panel (panels/runtime-launch-*.js):
 //   - the panel reaches window.serviceHub / window.RuntimeControlGating /
@@ -20,7 +19,12 @@
 //     delegated to the view root, so every rendered control is live;
 //   - its async activate() keeps going after deactivate(); here every await
 //     re-checks isCurrent(), and the single store subscription is taken
-//     synchronously on the current activation (F185-03).
+//     synchronously on the current activation (F185-03);
+//   - a command's outcome is read from its response BODY and typed
+//     (success / in_progress / refused / failure / unconfirmed, D4): an HTTP
+//     2xx whose body does not say what the command did is "not confirmed",
+//     never success. Gating is asked before every call, so a refused control
+//     sends nothing even when the click reaches the handler.
 // The store stays the poll owner (runtime-status-store.js:594-600) and the
 // sole owner of the `gepetto.rtl.*` keys (:8-10); this view owns no interval
 // and no key, and persists only through the store's preference API.
@@ -36,9 +40,161 @@ export const RUNTIME_FEEDBACK_MS = 8000;
 export const RUNTIME_OVERRIDE_DEBOUNCE_MS = 300;
 // runtime-launch-renderer.js:483.
 const REDEPLOY_BASE_TITLE = "Ship this client's whole profile bundle to its device";
-// The visible part-2 marker (WO-AP-4b-runtime-1 M2).
-export const RUNTIME_PART2_TEXT = 'Commands arrive in part 2 — not wired in this view.';
-export const RUNTIME_PART2_DEPLOY_TEXT = 'Deploy state arrives in part 2.';
+// runtime-launch-panel.js:945-950 (the only confirmed action today).
+export const REDEPLOY_CONFIRM_TEXT = (slot) => `Redeploy the WHOLE profile bundle of ${slot} to its device?\n\n`
+  + 'Every profile this client owns is regenerated and shipped as one '
+  + 'bundle, replacing what the device holds. This is not a single-profile '
+  + 'deploy and there is no per-profile option.';
+// runtime-launch-panel.js:1024-1027.
+export const LISTING_RELOAD_FAILED_TEXT = 'The profile list could not be reloaded, so the deploy states below '
+  + 'may be out of date. Press Refresh to try again.';
+// New wording (F185-20e ratified: a rejected ensureProfiles() is said, not swallowed).
+export const PROFILES_LOAD_FAILED_TEXT = 'The profile list could not be loaded';
+
+// Outcome kinds of one command (D4). The feedback line carries it as data-outcome.
+export const OUTCOME = Object.freeze({
+  SUCCESS: 'success', IN_PROGRESS: 'in_progress', REFUSED: 'refused',
+  FAILURE: 'failure', UNCONFIRMED: 'unconfirmed',
+});
+
+// runtime-launch-renderer.js:40-98, verbatim (closed set = DeployReason).
+export const DEPLOY_REASON_ACTIONS = {
+  REGISTRY_ROW_NOT_GENERATABLE: {
+    text: 'Complete the Registry row',
+    detail: 'The row cannot produce a device Spec.',
+    naming: 'field',
+    bundle: 'blocked',
+  },
+  PROFILE_NOT_PROJECTABLE: {
+    text: 'Complete the Registry row',
+    detail: 'The Router cannot project this row.',
+    naming: 'field',
+    bundle: 'blocked',
+  },
+  CLIENT_UNBOUND: {
+    text: 'Bind the client to a device',
+    detail: 'This profile names no client, so no device owes it anything.',
+    bundle: 'unhelped',
+  },
+  AGENT_UNREACHABLE: {
+    text: 'Check the device and its agent',
+    detail: 'The device did not answer in time. Transient — try Refresh.',
+    bundle: 'unhelped',
+  },
+  AGENT_TOO_OLD: {
+    text: 'Update the Device Agent',
+    detail: 'This agent predates 1.0.10 and serves no profile inventory.',
+    bundle: 'unhelped',
+  },
+  REVISION_NOT_REPORTED: {
+    text: 'Redeploy the client bundle',
+    detail: 'The device holds this profile but cannot say which version.',
+    bundle: 'needed',
+  },
+  AGENT_INVENTORY_INCOMPLETE: {
+    text: 'Inspect the device Specs',
+    detail: 'The device could not account for everything it holds, '
+      + 'so its silence about this profile means nothing.',
+    bundle: 'unhelped',
+  },
+  PROFILE_ABSENT_ON_DEVICE: {
+    text: 'Redeploy the client bundle',
+    detail: 'The device answered completely and does not have this profile.',
+    bundle: 'needed',
+  },
+  REVISION_MISMATCH: {
+    text: 'Redeploy the client bundle',
+    detail: 'The device holds a different version than the Registry describes.',
+    bundle: 'needed',
+  },
+  REVISION_MATCHES: {
+    text: '',
+    detail: 'The device holds exactly the version the Registry describes.',
+    bundle: 'settled',
+  },
+};
+
+// runtime-launch-renderer.js:114-163, verbatim (closed set = ClientSyncStatus).
+export const DEPLOY_OUTCOMES = {
+  ACTIVATED: { converged: true, text: 'Bundle activated on the device.' },
+  UNCHANGED: { converged: true, text: 'The device already held this bundle. Nothing was shipped.' },
+  ACTIVATION_UNVERIFIED: {
+    converged: false,
+    text: 'The bundle was sent but activation could not be confirmed. Check the device before retrying.',
+  },
+  UNBOUND: { converged: false, text: 'This client has no deployment binding, so no device owes it anything.' },
+  REFUSED: { converged: false, text: 'The release did not generate. Complete the Registry rows it names.' },
+  PROVISIONING_REQUIRED: { converged: false, text: 'The release needs host provisioning before it can be built.' },
+  PROFILE_COMPLETION_REQUIRED: {
+    converged: false,
+    text: 'A Registry row is not finished. Complete the columns it names; '
+      + 'nothing was shipped and the device keeps what it has.',
+  },
+  NOT_PRODUCTION_ROOT: {
+    converged: false,
+    text: 'Refused: this host does not run from a production release root.',
+  },
+  NOT_STATE_ROOT_REGISTRY: {
+    converged: false,
+    text: 'Refused: these rows are not the Registry of the active state root.',
+  },
+  DEPLOY_IN_PROGRESS: { converged: false, text: 'Another deploy already holds this device. Try again when it finishes.' },
+  UNREACHABLE: { converged: false, text: 'The device did not answer. Check the device and its agent.' },
+  DEPLOYMENT_BUSY: { converged: false, text: 'The device is busy with another deployment.' },
+  INVALID_RELEASE_ROLLED_BACK: {
+    converged: false,
+    text: 'The release was invalid and the device was rolled back to the previous one.',
+  },
+  ROLLBACK_FAILED: {
+    converged: false,
+    text: 'The release was invalid AND the rollback failed. The device needs an operator.',
+  },
+  FAILED: { converged: false, text: 'The deploy failed. The detail below is the reconciler’s own.' },
+};
+
+// runtime-launch-renderer.js:192-239, verbatim (ControlState × ReadinessState).
+export const CONTROL_READINESS_TEXT = {
+  'RECONCILING/READY': {
+    fault: false,
+    text: 'Startup reconciliation is still running; a runtime is already serving.',
+  },
+  'RECONCILING/NOT_READY': {
+    fault: false,
+    text: 'Startup reconciliation is still running; nothing is serving yet.',
+  },
+  'RECONCILING/INDETERMINATE': {
+    fault: false,
+    text: 'Startup reconciliation is still running; readiness is not established yet.',
+  },
+  'CONTROLLED/READY': {
+    fault: false,
+    text: 'The scope is resolved and the runtime is serving.',
+  },
+  'CONTROLLED/NOT_READY': {
+    fault: false,
+    text: 'The scope is resolved; the runtime is attached but not serving yet.',
+  },
+  'CONTROLLED/INDETERMINATE': {
+    fault: false,
+    text: 'The scope is resolved and idle — nothing is running, so there is '
+      + 'nothing to be ready. Normal for a stopped slot.',
+  },
+  'UNRESOLVED/READY': {
+    fault: true,
+    text: 'A runtime is serving, but the scope could not be resolved — the '
+      + 'Router cannot vouch for what else is on the device. Refresh to re-observe.',
+  },
+  'UNRESOLVED/NOT_READY': {
+    fault: true,
+    text: 'The scope could not be resolved and nothing is serving. Refresh to '
+      + 're-observe; Start stays refused until it resolves.',
+  },
+  'UNRESOLVED/INDETERMINATE': {
+    fault: true,
+    text: 'The scope could not be resolved and readiness is unknown. Refresh to '
+      + 're-observe; Start stays refused until it resolves.',
+  },
+};
 
 const ATTRIBUTED_RUNNING = ['READY', 'STARTING', 'CHECKING', 'WARMING'];
 
@@ -49,7 +205,7 @@ function _hostPlatform() {
     clearTimeout: (id) => host.clearTimeout(id),
     now: () => Date.now(),
     confirm: (text) => (typeof host.confirm === 'function' ? host.confirm(text) : false),
-    // Part 1 reads no build marker (AP-4c), so nothing subscribes to it here.
+    // No document global here: AP-4c passes the real visibility source.
     onVisibilityChange: () => () => {},
   };
 }
@@ -189,18 +345,264 @@ export function profileOptions(profiles, selectedProfile, runtimeId) {
   });
 }
 
+/** runtime-launch-renderer.js:268-279. */
+export function controlReadinessText(control, readiness) {
+  const c = control ? String(control) : 'UNKNOWN';
+  const r = readiness ? String(readiness) : 'UNKNOWN';
+  const raw = `${c} / readiness ${r}`;
+  const entry = Object.prototype.hasOwnProperty.call(CONTROL_READINESS_TEXT, `${c}/${r}`)
+    ? CONTROL_READINESS_TEXT[`${c}/${r}`] : null;
+  if (!entry) return { fault: false, raw, text: `Control state not recognised by this UI: ${raw}.`, known: false };
+  return { fault: entry.fault, raw, text: entry.text, known: true };
+}
+
+/**
+ * What the client-bundle control should say about one client
+ * (runtime-launch-renderer.js:556-678). PURE over the profile lane.
+ * @returns {{state: 'blocked'|'needed'|'neutral'|'unknown', count: number,
+ *            blockers: Array<{profile_id: string, field: string}>, hint: string}}
+ */
+export function classifyBundleSignal(profiles, slot) {
+  const mine = (profiles || []).filter(x => x && x.client_id === slot);
+  const needed = [];
+  const blockers = [];
+  let settled = 0;
+  const unreadable = [];
+  for (const dto of mine) {
+    if (!dto || !('deploy_state' in dto)) continue;
+    if (dto.deploy_state === null || dto.deploy_state === undefined) continue;
+    const code = dto.deploy_reason && dto.deploy_reason.code ? String(dto.deploy_reason.code) : '';
+    const entry = Object.prototype.hasOwnProperty.call(DEPLOY_REASON_ACTIONS, code)
+      ? DEPLOY_REASON_ACTIONS[code] : null;
+    if (!entry) {
+      unreadable.push({ profile_id: dto.profile_id, code: code || '(no reason)' });
+      continue;
+    }
+    if (entry.bundle === 'blocked') {
+      blockers.push({ profile_id: dto.profile_id, field: (dto.deploy_reason && dto.deploy_reason.field) || '' });
+    } else if (entry.bundle === 'needed') {
+      needed.push(dto.profile_id);
+    } else if (entry.bundle === 'settled') {
+      settled += 1;
+    } else {
+      unreadable.push({ profile_id: dto.profile_id, code });
+    }
+  }
+  if (blockers.length) {
+    const named = blockers.map(b => (b.field ? `${b.profile_id} (${b.field})` : b.profile_id)).join(', ');
+    return {
+      state: 'blocked', count: blockers.length, blockers,
+      hint: `A redeploy will be REFUSED until ${
+        blockers.length === 1 ? 'this row is' : 'these rows are'
+      } completed: ${named}. The bundle ships all or nothing, so nothing `
+        + 'reaches the device until then; what the device already runs is '
+        + 'unaffected.',
+    };
+  }
+  if (needed.length) {
+    return {
+      state: 'needed', count: needed.length, blockers: [],
+      hint: `${needed.length} profile${needed.length === 1 ? '' : 's'} need`
+        + `${needed.length === 1 ? 's' : ''} a redeploy: ${needed.join(', ')}.`,
+    };
+  }
+  if (unreadable.length) {
+    const named = unreadable.map(item => `${item.profile_id} (${item.code})`).join(', ');
+    return {
+      state: 'unknown', count: unreadable.length, blockers: [],
+      hint: `${unreadable.length} profile${unreadable.length === 1 ? '' : 's'} `
+        + `could not be checked against the device: ${named}. The workbench `
+        + 'cannot tell whether a redeploy is needed.',
+    };
+  }
+  if (settled === 0) {
+    return {
+      state: 'unknown', count: 0, blockers: [],
+      hint: mine.length === 0
+        ? 'This client owns no profiles the workbench can read, so there is '
+          + 'nothing to compare against the device.'
+        : 'This Router does not report deploy state, so the workbench cannot '
+          + 'tell whether the device is current.',
+    };
+  }
+  return {
+    state: 'neutral', count: settled, blockers: [],
+    hint: `The device already holds every profile of this client (${settled}`
+      + `${settled === 1 ? ' row' : ' rows'}), so a redeploy would ship `
+      + 'nothing. Use Refresh to re-read the device.',
+  };
+}
+
+/** runtime-launch-panel.js:332-335. */
+function _deployValue(state) {
+  if (state === null || state === undefined) return 'no deploy axis';
+  return String(state);
+}
+
+/** runtime-launch-panel.js:265-329. PURE. */
+export function profileChangeMessages(change, slots) {
+  const cards = (slots || []).map(s => s.slot_id).filter(Boolean);
+  if (!change || cards.length === 0) return [];
+  if (change.reloadFailed) {
+    return cards.map(slot => ({
+      slot, level: 'warning',
+      text: 'The profile rows changed, but ' + LISTING_RELOAD_FAILED_TEXT
+        .charAt(0).toLowerCase() + LISTING_RELOAD_FAILED_TEXT.slice(1),
+    }));
+  }
+  const known = new Set(cards);
+  const clauses = new Map();
+  const foreign = [];
+  const push = (clientId, clause) => {
+    if (known.has(clientId)) {
+      if (!clauses.has(clientId)) clauses.set(clientId, []);
+      clauses.get(clientId).push(clause);
+    } else {
+      foreign.push(clientId ? `${clause} (${clientId})` : clause);
+    }
+  };
+  const names = list => list.map(item => item.name).join(', ');
+  const group = (list, verb) => {
+    const byClient = new Map();
+    for (const item of list || []) {
+      if (!byClient.has(item.client_id)) byClient.set(item.client_id, []);
+      byClient.get(item.client_id).push(item);
+    }
+    for (const [clientId, items] of byClient) push(clientId, `${verb}: ${names(items)}`);
+  };
+  group(change.adopted, 'adopted');
+  group(change.removed, 'no longer listed');
+  const byClientDeploy = new Map();
+  for (const item of change.deployChanged || []) {
+    if (!byClientDeploy.has(item.client_id)) byClientDeploy.set(item.client_id, []);
+    byClientDeploy.get(item.client_id).push(item);
+  }
+  for (const [clientId, items] of byClientDeploy) {
+    push(clientId, 'deploy state changed: ' + items
+      .map(i => `${i.name} ${_deployValue(i.from)} → ${_deployValue(i.to)}`).join(', '));
+  }
+  const out = [];
+  for (const slot of cards) {
+    const parts = clauses.get(slot) || [];
+    if (slot === cards[0] && foreign.length) parts.push(...foreign);
+    if (!parts.length) continue;
+    out.push({ slot, level: 'info', text: `The profile list changed — ${parts.join('; ')}.` });
+  }
+  return out;
+}
+
+/** runtime-launch-panel.js:687-709. */
+export function commandFailureText(verb, error) {
+  const detail = error && error.detail ? error.detail : null;
+  if (error && error.status === 409) {
+    const refusal = error.refusal || null;
+    if (refusal && refusal.deploy_state) {
+      const parts = [`${refusal.deploy_state}/${refusal.deploy_reason || '?'}`];
+      if (refusal.field) parts.push(`${refusal.source_code || 'field'}: ${refusal.field}`);
+      const codes = parts.join(' — ');
+      return detail ? `${verb} refused [${codes}]: ${detail}` : `${verb} refused [${codes}]`;
+    }
+    return detail ? `${verb} refused: ${detail}` : `${verb} refused (409)`;
+  }
+  return `${verb} failed: ${detail || (error && error.message) || 'unknown error'}`;
+}
+
+/** A thrown command error as a typed outcome: 409 is a refusal with a reason. */
+function _errorOutcome(verb, error) {
+  const status = error && error.status;
+  return status === 409
+    ? { kind: OUTCOME.REFUSED, level: 'warning', text: commandFailureText(verb, error), title: 'HTTP 409' }
+    : { kind: OUTCOME.FAILURE, level: 'error', text: commandFailureText(verb, error),
+      title: status ? `HTTP ${status}` : '' };
+}
+
+function _leg(clientId, response) {
+  const legs = response && Array.isArray(response.clients) ? response.clients : [];
+  return legs.find(item => item && item.client_id === clientId) || legs[0] || null;
+}
+
+/**
+ * One completed bundle reconcile as a typed outcome (runtime-launch-panel.js
+ * :890-927, :1004-1010). converged + ok → success; ACTIVATION_UNVERIFIED or an
+ * unrecognised leg status → unconfirmed; any other leg → failure.
+ */
+export function redeployOutcome(clientId, response) {
+  const leg = _leg(clientId, response);
+  const legStatus = leg && leg.status ? String(leg.status) : '';
+  const known = Object.prototype.hasOwnProperty.call(DEPLOY_OUTCOMES, legStatus)
+    ? DEPLOY_OUTCOMES[legStatus] : null;
+  const converged = Boolean(response && response.ok === true && known && known.converged);
+  let kind = OUTCOME.FAILURE;
+  if (converged) kind = OUTCOME.SUCCESS;
+  else if (!known || legStatus === 'ACTIVATION_UNVERIFIED') kind = OUTCOME.UNCONFIRMED;
+  // The head follows the typed kind, not `ok`: today `ok: true` alone wrote
+  // "Redeploy converged" in front of an unconfirmed activation (panel :898).
+  const head = kind === OUTCOME.SUCCESS ? 'Redeploy converged'
+    : kind === OUTCOME.UNCONFIRMED ? 'Redeploy not confirmed' : 'Redeploy did not converge';
+  const parts = [head, known ? known.text : `Unrecognised outcome: ${legStatus || '(none)'}.`];
+  if (leg && Array.isArray(leg.refusals) && leg.refusals.length) parts.push(`Refusals: ${leg.refusals.join('; ')}`);
+  if (leg && leg.detail) parts.push(String(leg.detail));
+  else if (response && response.message) parts.push(String(response.message));
+  const aggregate = response && response.status ? String(response.status) : '?';
+  return {
+    kind, level: converged ? 'info' : 'warning', text: parts.join(' — '),
+    title: `${legStatus || '?'} / ${aggregate}`,
+  };
+}
+
+/** A redeploy that never produced an outcome (runtime-launch-panel.js:1046-1067). */
+export function redeployErrorOutcome(error) {
+  const status = error && error.status;
+  const title = status ? `HTTP ${status}` : '';
+  if (error && error.unsupported) {
+    return { kind: OUTCOME.REFUSED, level: 'info', title,
+      text: 'This Router does not offer redeploy yet — it predates the '
+        + 'client-bundle deploy route. Restart the Router to use this control.' };
+  }
+  if (status === 409) {
+    return { kind: OUTCOME.REFUSED, level: 'error', title,
+      text: 'Redeploy refused: another operation is in progress. Wait for it to finish and try again.' };
+  }
+  if (status === 503) {
+    const refusal = error.refusal || null;
+    if (refusal && refusal.error === 'binding_error') {
+      return { kind: OUTCOME.REFUSED, level: 'error', title,
+        text: 'Redeploy refused: the deployment binding file could not be read '
+          + `— ${error.detail || 'no detail given'}. Fix deployment_targets.yaml.` };
+    }
+    return { kind: OUTCOME.FAILURE, level: 'error', title,
+      text: `Redeploy unavailable: ${error.detail || 'the Router is not ready'}.` };
+  }
+  return { kind: OUTCOME.FAILURE, level: 'error', title,
+    text: `Redeploy failed: ${(error && (error.detail || error.message)) || 'unknown error'}` };
+}
+
+/** runtime-launch-panel.js:1037-1043: a failed listing reload escalates, never lowers. */
+export function withListingReload(outcome, reloaded) {
+  if (reloaded) return outcome;
+  return Object.assign({}, outcome, {
+    level: outcome.level === 'error' ? 'error' : 'warning',
+    text: `${outcome.text} — ${LISTING_RELOAD_FAILED_TEXT}`,
+  });
+}
+
 // --------------------------------------------------------------------------
 
 /**
- * Create the final-path Runtime view (part 1 of 2).
+ * Create the final-path Runtime view.
  *
  * @param {object} options
  * @param {object} options.runtimeStore  RuntimeStatusStore: subscribe (non-emitting), the
  *   projection getters and the preference API (the ONLY persistence path).
- * @param {{resolvePreview(profileId: string, overrides: object): Promise<object>}} options.heavyClient
- *   preview transport (runtime-launch-overrides.js:222). Part 2 adds load/stop/refresh/ollama*.
+ * @param {{resolvePreview(profileId: string, overrides: object): Promise<object>,
+ *          load?(profileId: string, overrides: object|null): Promise<object>,
+ *          stop?(): Promise<object>, refresh?(): Promise<object>,
+ *          ollamaStart?(): Promise<object>, ollamaStop?(): Promise<object>}} options.heavyClient
+ *   preview (required) and command transport (runtime-launch-panel.js:747, :778, :821, :1076,
+ *   :1091). A command method that is missing answers as a failure outcome, never a call.
  * @param {{getClientSettings(): Promise<{clients?: object[]}>}} options.accessClient  slot list.
- * @param {object} [options.runtimeClient]  Redeploy transport, consumed in part 2.
+ * @param {{deployClientBundle?(clientId: string): Promise<object>}} [options.runtimeClient]
+ *   Redeploy transport (runtime-launch-panel.js:972).
  * @param {{decide(heavy: object, opts: object): object, explain(heavy: object, opts: object): string}} options.controlGating
  *   runtime-control-gating.js (a classic script, so injected).
  * @param {() => Promise<object>} options.loadSpecs  returns runtime_specs.v0.json (no fetch here).
@@ -208,9 +610,15 @@ export function profileOptions(profiles, selectedProfile, runtimeId) {
  * @param {object} [options.config]
  * @param {{setTimeout?: Function, clearTimeout?: Function, now?: () => number,
  *          confirm?: (text: string) => boolean,
- *          onVisibilityChange?: (fn: () => void) => () => void}} [options.platform]
+ *          onVisibilityChange?: (fn: (visible?: boolean) => void) => () => void}} [options.platform]
+ *   onVisibilityChange(fn) returns an unsubscribe; while this view is active and current,
+ *   a "became visible" call re-polls the status snapshot (store.pokePoll()).
  * @returns {{mount(root: any): void, activate(ctx: {isCurrent: () => boolean}): Promise<void>,
- *            deactivate(): void, dispose(): void}}  D2 view port.
+ *            deactivate(): void, dispose(): void,
+ *            getActiveRuntime(slotId: string): (string|null), getActiveModelId(slotId: string): (string|null),
+ *            isReady(slotId: string): boolean}}
+ *   D2 view port, plus the read-only Panel-API the served ChatView reads today
+ *   (runtime-launch-panel.js:2005-2052), for AP-4c.
  */
 export function createRuntimeView({
   runtimeStore, heavyClient, accessClient, runtimeClient, controlGating, loadSpecs,
@@ -263,6 +671,13 @@ export function createRuntimeView({
   const reconcileDismissed = {};
   const previewSeq = {};      // `${slot}-${rt}` -> monotone request number
   let lastStatusQuality = null;
+  // Controls with a request in flight (panel :79-84): 'start'|'stop'|'refresh'|'redeploy'.
+  // A transport latch only; gating turns it into a refusal, settle clears it.
+  const busy = new Set();
+  let lastProfileChangeSeq = 0;      // panel :90-92
+  let profileLoadError = null;       // F185-20e: a rejected ensureProfiles(), said
+  let loadErrorEl = null;
+  let offVisibility = null;
   // Per-render element refs, keyed by slot. Rebuilt by renderContent().
   let refs = new Map();
 
@@ -557,37 +972,143 @@ export function createRuntimeView({
     if (next && r.params) r.params.appendChild(next);
   }
 
-  // --- feedback (runtime-launch-panel.js:1118-1156, non-sticky only) ----------
+  // --- feedback (runtime-launch-panel.js:1101-1192) -------------------------
 
-  function showFeedback(slot, rt, type, message, title = '') {
+  /**
+   * One inline line on a slot's card. `sticky` (F152-26) makes it a notice that
+   * stays while the imbalance it reports persists; `outcome` is the command's
+   * typed outcome kind, carried as data-outcome.
+   */
+  function showFeedback(slot, rt, type, message, title = '', { sticky = false, outcome = '' } = {}) {
     const r = refs.get(slot);
     if (!r || !r.accordion) return;
     if (!r.accordion.open) {
       r.accordion.open = true;
       store.setAccordionOpen(slot, true);
     }
-    if (r.feedback) _detach(r.feedback);
-    const fb = h('div', { class: `runtime-feedback feedback-${type}`, text: message });
+    const field = sticky ? 'notice2' : 'feedback';
+    if (r[field]) _detach(r[field]);
+    const fb = h('div', {
+      class: `${sticky ? 'runtime-notice' : 'runtime-feedback'} feedback-${type}`, text: message,
+    });
     if (title) fb.title = title;
-    r.feedback = fb;
+    if (outcome) fb.dataset.outcome = outcome;
+    if (sticky) fb.dataset.shownAt = String(p.now());
+    r[field] = fb;
     if (r.profileSelector && r.profileSelector.parentNode) {
       r.profileSelector.parentNode.insertBefore(fb, r.profileSelector.nextSibling);
     } else if (r.body) {
       r.body.insertBefore(fb, r.body.firstChild);
     }
+    if (sticky) return;
     _later(() => { _detach(fb); if (r.feedback === fb) r.feedback = null; }, RUNTIME_FEEDBACK_MS);
+  }
+
+  function _say(slot, rt, o) {
+    showFeedback(slot, rt, o.level, o.text, o.title || '', { outcome: o.kind });
+  }
+
+  function _profileImbalance(slot) {                         // :1163-1169
+    if (typeof store.isProfileReloadFailing === 'function' && store.isProfileReloadFailing()) return true;
+    return classifyBundleSignal(profiles, slot).state !== 'neutral';
+  }
+
+  function _updateStickyNotices() {                          // :1177-1192
+    for (const { slot_id: slot } of clientSlots) {
+      const r = refs.get(slot);
+      const notice = r && r.notice2;
+      if (!notice) continue;
+      const shownAt = Number(notice.dataset.shownAt) || 0;
+      if (p.now() - shownAt < RUNTIME_FEEDBACK_MS) continue;
+      if (_profileImbalance(slot)) continue;
+      _detach(notice);
+      r.notice2 = null;
+    }
+  }
+
+  function _announceProfileChange() {                        // :228-247 (build marker: AP-4c)
+    if (typeof store.getProfileChange !== 'function') return;
+    const change = store.getProfileChange();
+    if (!change || change.seq === lastProfileChangeSeq) return;
+    lastProfileChangeSeq = change.seq;
+    for (const item of profileChangeMessages(change, clientSlots)) {
+      showFeedback(item.slot, store.getEffectiveRuntime(item.slot), item.level, item.text, '', { sticky: true });
+    }
+  }
+
+  function _renderLoadError() {
+    if (!rootEl) return;
+    if (loadErrorEl) { _detach(loadErrorEl); loadErrorEl = null; }
+    if (!profileLoadError) return;
+    const line = h('div', {
+      class: 'rtl-load-error feedback-error', attrs: { role: 'alert' },
+      text: `${PROFILES_LOAD_FAILED_TEXT}: ${profileLoadError}. Press Refresh to try again.`,
+    });
+    rootEl.insertBefore(line, rootEl.firstChild);
+    loadErrorEl = line;
   }
 
   // --- rendering (runtime-launch-renderer.js:281-979) ------------------------
 
   function _gateOpts(slot, rt) {
-    // Part 1: nothing is in flight and the bundle signal is part 2; the
-    // controls are disabled regardless. The deploy refusal is a pure DTO fact.
+    // The same four facts both served paint paths pass (renderer :846-856,
+    // panel :1674-1702): stale, in flight, deploy refusal, bundle signal.
     return {
       stale: store.getStatusQuality() === 'UNKNOWN_STATUS_STALE',
-      busy: new Set(),
+      busy,
       deployRefused: _isDeployRefused(slot, rt),
+      bundle: classifyBundleSignal(profiles, slot),
     };
+  }
+
+  function _gate(slot, rt) {
+    return controlGating.decide(store.getActiveHeavy(), _gateOpts(slot, rt));
+  }
+
+  function _redeployClass(slot) {                            // renderer :493-498
+    return classifyBundleSignal(profiles, slot).state === 'needed'
+      ? 'btn-redeploy btn-redeploy-needed' : 'btn-redeploy';
+  }
+
+  function _redeployTitle(slot) {                            // renderer :501-506
+    const signal = classifyBundleSignal(profiles, slot);
+    return signal.hint ? `${REDEPLOY_BASE_TITLE}. ${signal.hint}` : REDEPLOY_BASE_TITLE;
+  }
+
+  /** The deploy axis of the SELECTED profile (renderer :695-763), as nodes. */
+  function _fillDeployAxis(host, slot, rt) {
+    _clear(host);
+    if (rt === 'ollama') return;
+    const dto = _selectedDto(slot, rt);
+    if (!dto || !('deploy_state' in dto)) return;          // an older Router
+    const state = dto.deploy_state;
+    if (state === null || state === undefined) return;     // no deploy axis
+    const reason = dto.deploy_reason || null;
+    const code = reason && reason.code ? String(reason.code) : '';
+    const known = Object.prototype.hasOwnProperty.call(DEPLOY_REASON_ACTIONS, code)
+      ? DEPLOY_REASON_ACTIONS[code] : null;
+    const cssState = String(state).toLowerCase().replace(/_/g, '-');
+    const parts = [h('span', { class: `deploy-state deploy-state-${cssState}`, text: String(state) })];
+    if (code) {
+      parts.push(h('span', {
+        class: 'deploy-reason', text: code,
+        title: known ? known.detail : `Unrecognised reason code: ${code}`,
+      }));
+    }
+    const named = known && known.naming && reason ? reason[known.naming] : null;
+    if (named) parts.push(h('span', { class: 'deploy-field', text: String(named) }));
+    parts.forEach((node, i) => {
+      if (i > 0) {                                           // DEPLOY_PART_SEPARATOR :244
+        host.appendChild(doc.createTextNode(' '));
+        host.appendChild(h('span', { class: 'deploy-sep', text: '·' }));
+        host.appendChild(doc.createTextNode(' '));
+      }
+      host.appendChild(node);
+    });
+    const text = known ? known.text : `Report reason code ${code}`;
+    if (text) {
+      host.appendChild(h('div', { class: 'deploy-action', text: `→ ${text}${named ? `: ${named}` : ''}` }));
+    }
   }
 
   function _isDeployRefused(slot, rt) {                      // panel :1221-1228
@@ -599,19 +1120,20 @@ export function createRuntimeView({
     return s !== 'DEPLOYED';
   }
 
-  function _renderButtons(slot, rt) {                        // renderer :830-875 (part-2 stub)
+  function _renderButtons(slot, rt, r) {                     // renderer :830-875
     const heavy = store.getActiveHeavy();
     const opts = _gateOpts(slot, rt);
     const gate = controlGating.decide(heavy, opts);
     const why = controlGating.explain(heavy, opts);
     const btn = (id, cls, decision, extra = {}) => h('button',
-      Object.assign({ id, class: cls, disabled: true, text: decision.label }, extra));
-    return h('div', { class: 'runtime-buttons', title: why, dataset: { part: '2' } },
-      btn(`btn-start-${slot}-${rt}`, 'btn-start', gate.start),
-      btn(`btn-stop-${slot}-${rt}`, 'btn-stop', gate.stop),
-      btn(`btn-refresh-${slot}-${rt}`, 'btn-refresh', gate.refresh),
-      btn(`btn-redeploy-${slot}`, 'btn-redeploy', gate.redeploy, { title: REDEPLOY_BASE_TITLE }),
-      h('span', { class: 'rtl-part2-marker', text: RUNTIME_PART2_TEXT }));
+      Object.assign({ id, class: cls, disabled: decision.disabled, text: decision.label }, extra));
+    r.startBtn = btn(`btn-start-${slot}-${rt}`, 'btn-start', gate.start);
+    r.stopBtn = btn(`btn-stop-${slot}-${rt}`, 'btn-stop', gate.stop);
+    r.refreshBtn = btn(`btn-refresh-${slot}-${rt}`, 'btn-refresh', gate.refresh);
+    r.redeployBtn = btn(`btn-redeploy-${slot}`, _redeployClass(slot), gate.redeploy,
+      { title: _redeployTitle(slot) });
+    return h('div', { class: 'runtime-buttons', title: why },
+      r.startBtn, r.stopBtn, r.refreshBtn, r.redeployBtn);
   }
 
   function _renderRuntimeSelector(slot) {                    // renderer :356-372
@@ -731,11 +1253,15 @@ export function createRuntimeView({
     r.warnings = _warningsNode(slot, rt);
     if (r.warnings) r.params.appendChild(r.warnings);
     r.controlAxis = isOllama ? null : _renderControlAxis(slot, rt);
+    r.deployAxis = null;
+    if (!isOllama) {
+      r.deployAxis = h('div', { class: 'deploy-axis', id: `deploy-axis-${slot}-${rt}` });
+      _fillDeployAxis(r.deployAxis, slot, rt);
+    }
 
     return h('div', { class: 'runtime-body', dataset: { runtime: rt } },
       dropdown.node,
-      isOllama ? null : h('div', { class: 'deploy-axis', id: `deploy-axis-${slot}-${rt}`, dataset: { part: '2' } },
-        h('span', { class: 'rtl-part2-marker', text: RUNTIME_PART2_DEPLOY_TEXT })),
+      r.deployAxis,
       h('div', { class: 'runtime-profile' }, 'Active Profile: ', r.profileValue),
       h('div', { class: 'runtime-state-display' }, r.stateText),
       r.controlAxis,
@@ -750,7 +1276,7 @@ export function createRuntimeView({
     const rt = store.getEffectiveRuntime(slot);
     const state = store.getRuntimeState(slot, rt);
     const r = { slot, rt };
-    r.buttons = _renderButtons(slot, rt);
+    r.buttons = _renderButtons(slot, rt, r);
     const sel = _renderRuntimeSelector(slot);
     r.runtimeSelect = sel.select;
     r.body = h('div', { class: 'runtime-card-body' }, sel.node, _renderRuntimeBody(slot, rt, r));
@@ -779,11 +1305,15 @@ export function createRuntimeView({
       rootEl.appendChild(h('div', { class: 'runtime-launch-content' },
         h('p', { class: 'empty-text', text: 'No bound clients' })));
       rendered = true;
+      loadErrorEl = null;
+      _renderLoadError();
       return;
     }
     rootEl.appendChild(h('div', { class: 'runtime-launch-content' },
       h('div', { class: 'runtime-cards' }, clientSlots.map(_renderClientAccordion))));
     rendered = true;
+    loadErrorEl = null;
+    _renderLoadError();
   }
 
   // --- projection (runtime-launch-panel.js:1342-1898) -----------------------
@@ -885,7 +1415,7 @@ export function createRuntimeView({
     }
   }
 
-  function _updateButtonStates() {                           // :1661-1737 (controls stay disabled)
+  function _updateButtonStates() {                           // :1661-1737
     for (const { slot_id: slot } of clientSlots) {
       const r = refs.get(slot);
       if (!r) continue;
@@ -895,13 +1425,16 @@ export function createRuntimeView({
       const opts = _gateOpts(slot, rt);
       const gate = controlGating.decide(heavy, opts);
       r.buttons.title = controlGating.explain(heavy, opts);
-      const labels = [['start', gate.start], ['stop', gate.stop], ['refresh', gate.refresh]];
-      for (const [name, decision] of labels) {
-        const node = _buttonNode(r, `btn-${name}-${slot}-${rt}`);
-        if (node) { node.disabled = true; node.textContent = decision.label; }
+      // Reconciled from truth each repaint — this is what clears the '…'.
+      for (const [node, decision] of [[r.startBtn, gate.start], [r.stopBtn, gate.stop],
+        [r.refreshBtn, gate.refresh]]) {
+        node.disabled = decision.disabled;
+        node.textContent = decision.label;
       }
-      const redeploy = _buttonNode(r, `btn-redeploy-${slot}`);
-      if (redeploy) { redeploy.disabled = true; redeploy.textContent = gate.redeploy.label; }
+      r.redeployBtn.disabled = gate.redeploy.disabled;
+      r.redeployBtn.textContent = gate.redeploy.label;
+      r.redeployBtn.className = _redeployClass(slot);
+      r.redeployBtn.title = _redeployTitle(slot);
       if (r.profileSelect) {
         const state = store.getRuntimeState(slot, rt).state;
         r.profileSelect.disabled = rt === 'ollama' ? false : !['OFF', 'STOPPED', 'ERROR'].includes(state);
@@ -910,9 +1443,11 @@ export function createRuntimeView({
     _updateControlAxisDisplay();
   }
 
-  function _buttonNode(r, id) {
-    for (const child of r.buttons.childNodes || []) if (child.id === id) return child;
-    return null;
+  function _updateDeployAxis() {                             // panel :1231-1238
+    for (const { slot_id: slot } of clientSlots) {
+      const r = refs.get(slot);
+      if (r && r.deployAxis) _fillDeployAxis(r.deployAxis, slot, r.rt);
+    }
   }
 
   function _updateControlAxisDisplay() {                     // :1746-1803
@@ -1085,24 +1620,220 @@ export function createRuntimeView({
     if (wasStale && quality !== 'UNKNOWN_STATUS_STALE') _renewResolvePreviews();
   }
 
-  function updateUI() {                                      // :1342-1356 (part-1 subset)
+  function updateUI() {                                      // :1342-1356 (build notice: AP-4c)
     if (!rendered || !_active()) return;
     _updateLamps();
     _updateStateDisplay();
     _updateProfileDropdowns();
+    _updateDeployAxis();
     _updateButtonStates();
     _updateAccordionTitles();
     _updateCardNotices();
     _updateOllamaDropdown();
+    _updateStickyNotices();
     _renewPreviewsOnRecovery();
   }
 
-  function _onSnapshot(token) {                              // :201-212 (no announcer: part 2)
+  function _onSnapshot(token) {                              // :201-212
     if (!_live(token) || !rendered) return;
     profiles = mapProfiles(store.getProfiles());
     _syncSelectionsFromSnapshot();
     _persistLastSuccessFromSnapshot();
     updateUI();
+    _announceProfileChange();
+  }
+
+  // --- commands (runtime-launch-panel.js:647-1099) ---------------------------
+
+  function _begin(name) {                                    // :669-677
+    busy.add(name);
+    if (_active() && rendered) _updateButtonStates();      // disabled + '…' while in flight
+  }
+
+  function _end(name) {
+    busy.delete(name);
+    if (_active() && rendered) _updateButtonStates();      // re-enabled on settle
+  }
+
+  /**
+   * Run one command: gate first, then exactly one call, typed outcome, settle.
+   * `call` returns a promise; `read(body)` turns the body into an outcome;
+   * `verb` words a thrown error.
+   */
+  async function _command(slot, rt, name, verb, call, read, after) {
+    const token = isCurrent;
+    if (!_live(token)) return;
+    if (busy.has(name)) return;                             // one call per click
+    const decision = _gate(slot, rt)[name];
+    if (decision.disabled) {                                // gating before any call
+      _say(slot, rt, { kind: OUTCOME.REFUSED, level: 'warning',
+        text: `${verb} is not available: ${controlGating.explain(store.getActiveHeavy(), _gateOpts(slot, rt))}` });
+      return;
+    }
+    if (typeof call !== 'function') {
+      _say(slot, rt, { kind: OUTCOME.FAILURE, level: 'error', text: `${verb} failed: this view has no transport for it.` });
+      return;
+    }
+    _begin(name);
+    let outcome;
+    try {
+      outcome = read(await call());
+    } catch (e) {
+      outcome = _errorOutcome(verb, e);
+    } finally {
+      busy.delete(name);
+    }
+    if (typeof after === 'function') outcome = await after(outcome);
+    store.pokePoll();                                       // :763, :801, :871
+    if (!disposed && _live(token)) {
+      if (rendered) _updateButtonStates();
+      _say(slot, rt, outcome);
+    }
+  }
+
+  function handleStart(slot, rt) {                           // :711-765
+    if (rt === 'ollama') {
+      return _command(slot, rt, 'start', 'Start',
+        heavyClient.ollamaStart && (() => heavyClient.ollamaStart()),
+        (body) => (body && body.status === 'started'
+          ? { kind: OUTCOME.IN_PROGRESS, level: 'info', text: 'Ollama daemon starting...' }
+          : { kind: OUTCOME.UNCONFIRMED, level: 'warning',
+            text: `Ollama start not confirmed: the Router answered ${(body && body.status) || 'no status'}.` }));
+    }
+    const profileId = selectedProfiles[slot] && selectedProfiles[slot][rt];
+    const state = overrideState[slot] && overrideState[slot][rt];
+    if (!profileId) {
+      _say(slot, rt, { kind: OUTCOME.FAILURE, level: 'error', text: 'No profile selected' });
+      return Promise.resolve();
+    }
+    if (!state || !state.lastResolved || state.lastResolved.status !== 'ok'
+        || state.lastResolved.validated !== true) {
+      // No Start goes out without a validated preview; ask for one (:728-741).
+      _renewResolvePreviews();
+      _say(slot, rt, { kind: OUTCOME.IN_PROGRESS, level: 'info',
+        text: 'Validating launch parameters… try Start again in a moment.' });
+      return Promise.resolve();
+    }
+    const overrides = getApiOverrides(slot, rt);
+    const hasOverrides = Object.keys(overrides).length > 0;
+    return _command(slot, rt, 'start', 'Start',
+      heavyClient.load && (() => heavyClient.load(profileId, hasOverrides ? overrides : null)),
+      (body) => (body && body.status === 'accepted'
+        ? { kind: OUTCOME.IN_PROGRESS, level: 'info', text: `Loading ${profileId}...` }
+        : { kind: OUTCOME.UNCONFIRMED, level: 'warning',
+          text: `Start not confirmed: the Router answered ${(body && body.status) || 'no status'} for ${profileId}.` }));
+  }
+
+  function handleStop(slot, rt) {                            // :767-803, :1086-1099
+    if (rt === 'ollama') {
+      return _command(slot, rt, 'stop', 'Stop',
+        heavyClient.ollamaStop && (() => heavyClient.ollamaStop()),
+        (body) => (body && body.status === 'stopped'
+          ? { kind: OUTCOME.IN_PROGRESS, level: 'info', text: 'Ollama daemon stopping...' }
+          : { kind: OUTCOME.UNCONFIRMED, level: 'warning',
+            text: `Ollama stop not confirmed: the Router answered ${(body && body.status) || 'no status'}.` }));
+    }
+    return _command(slot, rt, 'stop', 'Stop',
+      heavyClient.stop && (() => heavyClient.stop()),
+      (body) => {
+        // `ok: true` does NOT mean "gone"; `reason` is an UNVERIFIED stop.
+        if (body && body.ok === true && !body.reason) {
+          return { kind: OUTCOME.IN_PROGRESS, level: 'info', text: 'Stopping...' };
+        }
+        if (body && body.reason) {
+          return { kind: OUTCOME.UNCONFIRMED, level: 'warning', text: `Stop: ${body.reason}` };
+        }
+        return { kind: OUTCOME.UNCONFIRMED, level: 'warning',
+          text: 'Stop not confirmed: the Router did not report ok.' };
+      });
+  }
+
+  function handleRefresh(slot, rt) {                         // :813-876
+    if (rt === 'ollama') return Promise.resolve();
+    return _command(slot, rt, 'refresh', 'Refresh',
+      heavyClient.refresh && (() => heavyClient.refresh()),
+      (body) => {
+        const said = controlReadinessText(body && body.control_state, body && body.readiness);
+        return {
+          kind: said.known ? OUTCOME.SUCCESS : OUTCOME.UNCONFIRMED,
+          level: said.fault || !said.known ? 'warning' : 'info',
+          text: `Refreshed: ${said.text}`, title: said.raw, refreshed: true,
+        };
+      },
+      async (outcome) => {
+        if (!outcome.refreshed) return outcome;
+        _renewResolvePreviews();
+        return withListingReload(outcome, await _reloadProfiles());
+      });
+  }
+
+  async function _reloadProfiles() {
+    if (typeof store.reloadProfiles !== 'function') return true;
+    let ok = false;
+    try { ok = await store.reloadProfiles(); } catch (e) { ok = false; }
+    if (ok) {
+      profileLoadError = null;
+      if (rendered && _active()) _renderLoadError();
+    }
+    return ok;
+  }
+
+  async function handleRedeploy(slot) {                      // :941-993
+    const rt = store.getEffectiveRuntime(slot);
+    const token = isCurrent;
+    if (!_live(token)) return;
+    if (busy.size > 0) return;
+    if (_gate(slot, rt).redeploy.disabled) {
+      _say(slot, rt, { kind: OUTCOME.REFUSED, level: 'warning',
+        text: `Redeploy is not offered: ${classifyBundleSignal(profiles, slot).hint}` });
+      return;
+    }
+    if (!runtimeClient || typeof runtimeClient.deployClientBundle !== 'function') {
+      _say(slot, rt, { kind: OUTCOME.FAILURE, level: 'error', text: 'Redeploy failed: this view has no transport for it.' });
+      return;
+    }
+    if (!p.confirm(REDEPLOY_CONFIRM_TEXT(slot))) return;
+    if (!_live(token)) return;
+    _begin('redeploy');
+    let outcome;
+    try {
+      outcome = redeployOutcome(slot, await runtimeClient.deployClientBundle(slot));
+    } catch (e) {
+      outcome = redeployErrorOutcome(e);
+    } finally {
+      busy.delete('redeploy');
+    }
+    // ANY completed outcome reloads the listing exactly once (:983-991).
+    outcome = withListingReload(outcome, await _reloadProfiles());
+    if (!disposed && _live(token)) {
+      _say(slot, rt, outcome);
+      updateUI();
+    }
+  }
+
+  // --- Panel-API (runtime-launch-panel.js:2005-2052), read-only ---------------
+
+  function getActiveRuntime(slotId) {
+    if (!slotId) return null;
+    for (const rt of RUNTIME_OPTIONS) {
+      if (store.getRuntimeState(slotId, rt).state === 'READY') return rt;
+    }
+    return null;
+  }
+
+  function getActiveModelId(slotId) {
+    const rt = getActiveRuntime(slotId);
+    if (!rt) return null;
+    const sel = selectedProfiles[slotId] || {};
+    if (rt === 'ollama') return sel.ollama || store.getSelectedProfile(slotId, 'ollama') || null;
+    const profileId = sel[rt] || store.getSelectedProfile(slotId, rt) || store.getRuntimeState(slotId, rt).profile;
+    if (!profileId) return null;
+    const dto = profiles.find(x => x.profile_id === profileId);
+    return (dto && dto.model_id) || profileId;
+  }
+
+  function isReady(slotId) {
+    return getActiveRuntime(slotId) !== null;
   }
 
   // --- operator input (delegated; panel :524-566, overrides :131-166) --------
@@ -1164,6 +1895,20 @@ export function createRuntimeView({
 
   function _onClick(event) {
     const t = event.target;
+    if (!_active()) return;
+    for (const [slot, r] of refs) {                          // panel :570-617
+      const which = t === r.startBtn ? 'start' : t === r.stopBtn ? 'stop'
+        : t === r.refreshBtn ? 'refresh' : t === r.redeployBtn ? 'redeploy' : null;
+      if (!which) continue;
+      if (typeof event.preventDefault === 'function') event.preventDefault();
+      if (typeof event.stopPropagation === 'function') event.stopPropagation();
+      // No reliance on `disabled`: the handler asks the gate itself.
+      if (which === 'start') handleStart(slot, r.rt);
+      else if (which === 'stop') handleStop(slot, r.rt);
+      else if (which === 'refresh') handleRefresh(slot, r.rt);
+      else handleRedeploy(slot);
+      return;
+    }
     if (!t || !t.classList || !t.classList.contains('rtl-notice-dismiss')) return;
     const slot = t.dataset && t.dataset.slot;
     const r = slot && refs.get(slot);
@@ -1224,6 +1969,11 @@ export function createRuntimeView({
     // ONE subscription, taken now on the current activation. subscribe() does
     // not emit (D6); snapshots before the first render are ignored.
     unsubscribe = store.subscribe(() => _onSnapshot(token));
+    // Back in the foreground → re-poll the status snapshot, only while current.
+    // Not heavyClient.refresh(): that is operator-triggered only (panel :805-812).
+    offVisibility = p.onVisibilityChange((visible) => {
+      if (visible !== false && _live(token)) store.pokePoll();
+    });
 
     const slots = await _loadClientSlots();
     if (!_live(token)) return;
@@ -1234,8 +1984,10 @@ export function createRuntimeView({
     specs = loaded;
     try {
       await store.ensureProfiles();
+      profileLoadError = null;
     } catch (e) {
-      // keep whatever lane the store holds
+      // Keep whatever lane the store holds, and say so (F185-20e).
+      profileLoadError = (e && e.message) || 'unknown error';
     }
     if (!_live(token)) return;
     profiles = mapProfiles(store.getProfiles());
@@ -1258,6 +2010,8 @@ export function createRuntimeView({
     isCurrent = null;
     if (unsubscribe) unsubscribe();
     unsubscribe = null;
+    if (typeof offVisibility === 'function') offVisibility();
+    offVisibility = null;
     debounce.forEach((id) => _cancel(id));
     debounce.clear();
     timeouts.forEach((id) => p.clearTimeout(id));
@@ -1278,6 +2032,6 @@ export function createRuntimeView({
     refs = new Map();
   }
 
-  void runtimeClient; void navigate; void config;
-  return { mount, activate, deactivate, dispose };
+  void navigate; void config;   // accepted for the bootstrap ctx; no consumer here
+  return { mount, activate, deactivate, dispose, getActiveRuntime, getActiveModelId, isReady };
 }
