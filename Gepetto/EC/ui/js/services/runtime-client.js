@@ -8,10 +8,18 @@
 // per-client status through this client. HeavyClient remains the lifecycle/
 // control path (load/stop, ollama daemon, resolve-preview).
 // Version: 0.2.0
+// ESM (BL-185 AP-4c-1): the former window.GEPETTO_CONFIG read is `options.config`.
 
-class RuntimeClient extends GepettoApiClient {
-  constructor() {
-    const cfg = window.GEPETTO_CONFIG || {};
+import { GepettoApiClient } from './api-client.js';
+
+export class RuntimeClient extends GepettoApiClient {
+  /**
+   * @param {{config?: object}} [options] - `config` is what was
+   *   `window.GEPETTO_CONFIG`. Absent (or no field) = today's defaults:
+   *   clientId "gepetto_ui", baseUrl "/router" (services.router.primary.baseUrl).
+   */
+  constructor(options = {}) {
+    const cfg = (options && options.config) || {};
     const clientId = cfg.clientId || "gepetto_ui";
     const baseUrl = cfg.services?.router?.primary?.baseUrl || "/router";
 

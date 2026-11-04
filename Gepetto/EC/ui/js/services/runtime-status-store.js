@@ -12,6 +12,15 @@
 // - Race guard: a monotone _pollGeneration; an out-of-order (stale) response can
 //   never overwrite a snapshot produced by a newer request.
 
+// - ESM (BL-185 AP-4c-1). Former globals are constructor options, documented
+//   on the constructor: `config` (window.GEPETTO_CONFIG, for the default
+//   clients), `storage` (localStorage), `isVisible` (document.visibilityState),
+//   `timers` (the host timers, still the default).
+
+import { RuntimeClient } from './runtime-client.js';
+import { HeavyClient } from './heavy-client.js';
+import { AccessClient } from './access-client.js';
+
 // File-unique constants (script-tag globals share one scope — do NOT reuse the
 // panel's `RUNTIME_OPTIONS` identifier, that would be a redeclaration error).
 const RSS_RUNTIMES = ['vllm', 'tensorrt', 'ollama'];
@@ -136,17 +145,31 @@ const RSS_DEFAULT_RUNTIME_STATE = Object.freeze({
 });
 
 
-class RuntimeStatusStore {
+export class RuntimeStatusStore {
   /**
    * @param {object} [opts]
    * @param {RuntimeClient} [opts.runtimeClient] - typed profile + heavy + client status
    * @param {HeavyClient}   [opts.heavyClient]   - ollama daemon lane (status/models)
    * @param {AccessClient}  [opts.accessClient]  - slot discovery (getClientSettings)
+   * @param {object}  [opts.config]  - what was `window.GEPETTO_CONFIG`; handed only
+   *   to the clients built here when one is not passed (their own defaults apply).
+   * @param {Storage} [opts.storage] - what was the global `localStorage` behind
+   *   `gepetto.rtl.*`. Absent = no storage: the existing "storage disabled"
+   *   path (reads give null, writes are dropped, never fatal).
+   * @param {() => boolean} [opts.isVisible] - what was
+   *   `document.visibilityState === 'visible'` in the poll loop. Absent = always
+   *   visible (a host with no document is never a hidden tab).
+   * @param {object} [opts.timers] - `{setInterval, clearInterval, setTimeout,
+   *   clearTimeout}`. Default the host's standard timers (`globalThis`), looked up
+   *   at call time as before.
    */
   constructor(opts = {}) {
-    this._runtimeClient = opts.runtimeClient || new RuntimeClient();
-    this._heavyClient = opts.heavyClient || new HeavyClient();
-    this._accessClient = opts.accessClient || new AccessClient();
+    this._runtimeClient = opts.runtimeClient || new RuntimeClient({ config: opts.config });
+    this._heavyClient = opts.heavyClient || new HeavyClient({ config: opts.config });
+    this._accessClient = opts.accessClient || new AccessClient({ config: opts.config });
+    this._storage = opts.storage || null;
+    this._isVisible = typeof opts.isVisible === 'function' ? opts.isVisible : () => true;
+    this._timers = opts.timers || globalThis;
 
     // Slot list: [{ slot_id, display_name }]. Discovered at hydrate().
     this._slots = [];
@@ -316,7 +339,7 @@ class RuntimeStatusStore {
 
   _lsGet(key) {
     try {
-      return localStorage.getItem(RSS_LS_PREFIX + key);
+      return this._storage.getItem(RSS_LS_PREFIX + key);
     } catch (e) {
       return null;
     }
@@ -324,7 +347,7 @@ class RuntimeStatusStore {
 
   _lsSet(key, value) {
     try {
-      localStorage.setItem(RSS_LS_PREFIX + key, value);
+      this._storage.setItem(RSS_LS_PREFIX + key, value);
     } catch (e) {
       // storage full / disabled — preferences are best-effort, never fatal.
     }
@@ -332,7 +355,7 @@ class RuntimeStatusStore {
 
   _lsRemove(key) {
     try {
-      localStorage.removeItem(RSS_LS_PREFIX + key);
+      this._storage.removeItem(RSS_LS_PREFIX + key);
     } catch (e) { /* best-effort */ }
   }
 
@@ -593,14 +616,16 @@ class RuntimeStatusStore {
   /** Start the 2s poll loop (heavy/status + ollama/status only). Idempotent. */
   startPolling(ms = 2000) {
     this.stopPolling();
+    const { setInterval } = this._timers;
     this._pollTimer = setInterval(() => {
-      if (document.visibilityState === 'visible') this._poll();
+      if (this._isVisible()) this._poll();
     }, ms);
     this._poll();
   }
 
   stopPolling() {
     if (this._pollTimer) {
+      const { clearInterval } = this._timers;
       clearInterval(this._pollTimer);
       this._pollTimer = null;
     }
@@ -1064,6 +1089,7 @@ class RuntimeStatusStore {
    * {ok:false} on rejection, {ok:false,timedOut:true} on timeout.
    */
   async _safe(promiseFactory, ms) {
+    const { setTimeout, clearTimeout } = this._timers;
     let timer = null;
     const timeout = new Promise(resolve => {
       timer = setTimeout(() => resolve({ ok: false, timedOut: true }), ms);
@@ -1091,6 +1117,3 @@ class RuntimeStatusStore {
     return true;
   }
 }
-
-// Global (no ES modules / no build — loaded via ordered <script> tags).
-window.RuntimeStatusStore = RuntimeStatusStore;

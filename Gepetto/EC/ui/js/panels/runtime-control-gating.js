@@ -28,9 +28,11 @@
 // would read "Start unavailable" with no way to learn which profile caused it.
 // `can_start` keeps its meaning exactly; this composes with it.
 
+// ESM (BL-185 AP-4c-1): named export `RuntimeControlGating`; no global.
+
 const RCG_BUSY_LABEL = '…';   // '…' — request in flight
 
-const RuntimeControlGating = {
+export const RuntimeControlGating = {
   /**
    * Decide the three controls from backend truth.
    *
@@ -169,6 +171,3 @@ const RuntimeControlGating = {
     }
   },
 };
-
-// Global (no ES modules / no build — loaded via ordered <script> tags).
-window.RuntimeControlGating = RuntimeControlGating;

@@ -14,9 +14,12 @@ global.localStorage = {
 };
 global.window = {};
 
-const storePath = path.join(__dirname, '..', 'services', 'runtime-status-store.js');
-vm.runInThisContext(fs.readFileSync(storePath, 'utf8'), { filename: storePath });
-const RuntimeStatusStore = window.RuntimeStatusStore;
+// BL-185 AP-4c-1: the store is native ESM. This suite's store keeps reading the
+// `values` map above through the storage option the global localStorage filled.
+const { RuntimeStatusStore: EsmRuntimeStatusStore } = require('../services/runtime-status-store.js');
+const RuntimeStatusStore = class extends EsmRuntimeStatusStore {
+  constructor(opts = {}) { super({ storage: global.localStorage, ...opts }); }
+};
 
 function statusStoreWithOneSlot() {
   const store = makeStore();
@@ -303,16 +306,11 @@ test('the action is keyed on the reason, so one state can demand opposite action
 // The client keeps a dict `detail` instead of discarding it
 // ---------------------------------------------------------------------------
 
-const heavyContext = { window: {}, console, fetch: () => {} };
-for (const name of ['api-client.js', 'heavy-client.js']) {
-  const file = path.join(__dirname, '..', 'services', name);
-  vm.runInNewContext(
-    `${fs.readFileSync(file, 'utf8')}\nthis.HeavyClient = typeof HeavyClient === 'function' ? HeavyClient : this.HeavyClient;`
-    + `\nthis.GepettoApiClient = typeof GepettoApiClient === 'function' ? GepettoApiClient : this.GepettoApiClient;`,
-    heavyContext,
-    { filename: file },
-  );
-}
+// BL-185 AP-4c-1: both are native ESM; the suite reads them off one object as before.
+const heavyContext = {
+  HeavyClient: require('../services/heavy-client.js').HeavyClient,
+  GepettoApiClient: require('../services/api-client.js').GepettoApiClient,
+};
 
 function heavyClient() {
   return new heavyContext.HeavyClient();
@@ -743,13 +741,8 @@ const rtViewModule = import(rtFileUrl(path.join(__dirname, '..', 'views', 'runti
 const rtNavModule = import(rtFileUrl(path.join(__dirname, '..', 'app', 'navigation.js')).href);
 const rtViewSource = fs.readFileSync(path.join(__dirname, '..', 'views', 'runtime', 'runtime-view.js'), 'utf8');
 
-const rtGatingContext = { window: {} };
-vm.runInNewContext(
-  fs.readFileSync(path.join(__dirname, 'runtime-control-gating.js'), 'utf8'),
-  rtGatingContext,
-  { filename: 'runtime-control-gating.js' },
-);
-const rtGating = rtGatingContext.window.RuntimeControlGating;
+// AP-4c-1: the gating module is native ESM; the same object, imported.
+const rtGating = require('./runtime-control-gating.js').RuntimeControlGating;
 
 class RtNode {
   constructor(doc, tag, text) {
@@ -1461,4 +1454,178 @@ test('runtime view: closed maps equal the served renderer; the Panel-API reads t
   assert.strictEqual(f.view.getActiveRuntime('internal_2'), 'vllm');
   assert.strictEqual(f.view.getActiveModelId('internal_2'), 'org/alpha');
   assert.strictEqual(f.view.isReady('internal_2'), true);
+});
+
+// --- BL-185 AP-4c-1: import smoke, one per converted module ------------------
+// Each module is imported as native ESM and used while every browser global it
+// once read is POISONED: a module that still read window.GEPETTO_CONFIG,
+// localStorage or document would pick the poison up, and the assertion names it.
+const smokePath = require('node:path');
+const { pathToFileURL: smokeUrl } = require('node:url');
+const smokeImport = rel => import(smokeUrl(smokePath.join(__dirname, rel)).href);
+const SMOKE_POISON_CONFIG = Object.freeze({
+  clientId: 'POISON',
+  services: {
+    router: { baseUrl: '/POISON', primary: { baseUrl: '/POISON' } },
+    access: { baseUrl: '/POISON' },
+    m2: { baseUrl: '/POISON' },
+  },
+});
+async function withPoisonedGlobals(fn) {
+  const poison = {
+    window: { GEPETTO_CONFIG: SMOKE_POISON_CONFIG },
+    document: { visibilityState: 'hidden' },
+    localStorage: {
+      getItem: () => 'POISON',
+      setItem() { throw new Error('the global localStorage was written'); },
+      removeItem() { throw new Error('the global localStorage was written'); },
+    },
+  };
+  const saved = Object.keys(poison).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+  for (const [name, value] of Object.entries(poison)) {
+    Object.defineProperty(globalThis, name, { value, writable: true, configurable: true });
+  }
+  try {
+    return await fn();
+  } finally {
+    for (const [name, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
+  }
+}
+function assertNoGlobal(name) {
+  assert.ok(!(name in globalThis), `${name} became a global`);
+  assert.ok(!(globalThis.window && name in globalThis.window), `${name} was put on window`);
+}
+async function withFetch(stub, fn) {
+  const saved = globalThis.fetch;
+  globalThis.fetch = stub;
+  try { return await fn(); } finally { globalThis.fetch = saved; }
+}
+
+test('AP-4c-1 smoke: api-client exports GepettoApiClient and requests without a window', async () => {
+  const mod = await smokeImport('../services/api-client.js');
+  assert.deepStrictEqual(Object.keys(mod), ['GepettoApiClient']);
+  assertNoGlobal('GepettoApiClient');
+  await withPoisonedGlobals(async () => {
+    const client = new mod.GepettoApiClient('/base', 'slot-a');
+    const seen = [];
+    await withFetch(async (url, init) => {
+      seen.push([url, init.method, init.headers['X-Client-Id'], init.body]);
+      return { ok: true };
+    }, () => client.request('POST', '/x', { a: 1 }));
+    assert.deepStrictEqual(seen, [['/base/x', 'POST', 'slot-a', '{"a":1}']]);
+  });
+});
+
+test('AP-4c-1 smoke: router-client takes config as an option and keeps its defaults', async () => {
+  const mod = await smokeImport('../services/router-client.js');
+  const { GepettoApiClient } = await smokeImport('../services/api-client.js');
+  assert.deepStrictEqual(Object.keys(mod), ['RouterClient']);
+  assertNoGlobal('RouterClient');
+  await withPoisonedGlobals(() => {
+    const plain = new mod.RouterClient();
+    assert.ok(plain instanceof GepettoApiClient, 'extends the imported base');
+    assert.deepStrictEqual([plain.baseUrl, plain.clientId], ['/router', 'gepetto_ui'], 'window.GEPETTO_CONFIG was read');
+    const set = new mod.RouterClient({ config: { clientId: 'c', services: { router: { primary: { baseUrl: '/r' } } } } });
+    assert.deepStrictEqual([set.baseUrl, set.clientId], ['/r', 'c']);
+    assert.deepStrictEqual(set.getRouterInfo(), { name: 'Router', contract: 'vnext' });
+  });
+});
+
+test('AP-4c-1 smoke: heavy-client takes config as an option and keeps its defaults', async () => {
+  const mod = await smokeImport('../services/heavy-client.js');
+  const { GepettoApiClient } = await smokeImport('../services/api-client.js');
+  assert.deepStrictEqual(Object.keys(mod), ['HeavyClient']);
+  assertNoGlobal('HeavyClient');
+  await withPoisonedGlobals(async () => {
+    const plain = new mod.HeavyClient();
+    assert.ok(plain instanceof GepettoApiClient, 'extends the imported base');
+    assert.deepStrictEqual([plain.baseUrl, plain.clientId], ['/router', 'gepetto_ui'], 'window.GEPETTO_CONFIG was read');
+    const set = new mod.HeavyClient({ config: { clientId: 'c', services: { router: { primary: { baseUrl: '/r' } } } } });
+    assert.deepStrictEqual([set.baseUrl, set.clientId], ['/r', 'c']);
+    const urls = [];
+    const status = await withFetch(async (url) => {
+      urls.push(url);
+      return { ok: true, json: async () => ({ state: 'OFF' }) };
+    }, () => set.getStatus());
+    assert.deepStrictEqual([urls, status], [['/r/api/heavy/status'], { state: 'OFF' }]);
+  });
+});
+
+test('AP-4c-1 smoke: runtime-client takes config as an option and keeps its defaults', async () => {
+  const mod = await smokeImport('../services/runtime-client.js');
+  const { GepettoApiClient } = await smokeImport('../services/api-client.js');
+  assert.deepStrictEqual(Object.keys(mod), ['RuntimeClient']);
+  assertNoGlobal('RuntimeClient');
+  await withPoisonedGlobals(async () => {
+    const plain = new mod.RuntimeClient();
+    assert.ok(plain instanceof GepettoApiClient, 'extends the imported base');
+    assert.deepStrictEqual([plain.baseUrl, plain.clientId], ['/router', 'gepetto_ui'], 'window.GEPETTO_CONFIG was read');
+    const set = new mod.RuntimeClient({ config: { clientId: 'c', services: { router: { primary: { baseUrl: '/r' } } } } });
+    assert.deepStrictEqual([set.baseUrl, set.clientId], ['/r', 'c']);
+    const urls = [];
+    await withFetch(async (url) => {
+      urls.push(url);
+      return { ok: true, json: async () => ({ token: 't' }) };
+    }, () => set.getProfilesToken());
+    assert.deepStrictEqual(urls, ['/r/api/profiles/token']);
+  });
+});
+
+test('AP-4c-1 smoke: runtime-status-store takes storage, visibility and timers as options', async () => {
+  const mod = await smokeImport('../services/runtime-status-store.js');
+  assert.deepStrictEqual(Object.keys(mod), ['RuntimeStatusStore']);
+  assertNoGlobal('RuntimeStatusStore');
+  await withPoisonedGlobals(() => {
+    const clients = { runtimeClient: {}, heavyClient: {}, accessClient: {} };
+    const bare = new mod.RuntimeStatusStore(clients);
+    assert.strictEqual(bare._lsGet('k'), null, 'the global localStorage was read');
+    bare._lsSet('k', 'v');   // no storage: dropped, never the global, never fatal
+    assert.strictEqual(bare._isVisible(), true, 'the global document was read');
+
+    const kept = new Map([['gepetto.rtl.k', 'v']]);
+    const storage = {
+      getItem: key => (kept.has(key) ? kept.get(key) : null),
+      setItem: (key, value) => kept.set(key, value),
+      removeItem: key => kept.delete(key),
+    };
+    const armed = [];
+    const cleared = [];
+    let visible = false;
+    const store = new mod.RuntimeStatusStore({
+      ...clients, storage, isVisible: () => visible,
+      timers: {
+        setInterval: (fn, ms) => { armed.push([fn, ms]); return 7; },
+        clearInterval: id => cleared.push(id),
+        setTimeout, clearTimeout,
+      },
+    });
+    assert.strictEqual(store._lsGet('k'), 'v');
+    store._lsSet('w', 'x');
+    assert.strictEqual(kept.get('gepetto.rtl.w'), 'x');
+    let polls = 0;
+    store._poll = () => { polls += 1; };
+    store.startPolling(2000);
+    assert.deepStrictEqual([armed.length, armed[0][1], polls], [1, 2000, 1], 'one interval, one baseline poll');
+    armed[0][0]();
+    assert.strictEqual(polls, 1, 'a hidden host was polled');
+    visible = true;
+    armed[0][0]();
+    assert.strictEqual(polls, 2);
+    store.stopPolling();
+    assert.deepStrictEqual(cleared, [7]);
+  });
+});
+
+test('AP-4c-1 smoke: runtime-control-gating exports RuntimeControlGating and decides without a window', async () => {
+  const mod = await smokeImport('./runtime-control-gating.js');
+  assert.deepStrictEqual(Object.keys(mod), ['RuntimeControlGating']);
+  assertNoGlobal('RuntimeControlGating');
+  await withPoisonedGlobals(() => {
+    const gate = mod.RuntimeControlGating.decide({ canStart: true, canStop: false, canRefresh: true }, {});
+    assert.deepStrictEqual([gate.start.disabled, gate.stop.disabled, gate.refresh.disabled], [false, true, false]);
+    assert.match(mod.RuntimeControlGating.explain({}, { stale: true }), /stale/);
+  });
 });

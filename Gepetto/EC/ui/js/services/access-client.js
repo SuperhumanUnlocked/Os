@@ -1,10 +1,14 @@
+// ESM (BL-185 AP-4c-1): the former window.GEPETTO_CONFIG reads are
+// `options.config`, REQUIRED as before (no default; absent = TypeError).
+import { GepettoApiClient } from './api-client.js';
+
 /**
  * Structured error for the per-client workspace_root apply path.
  * Carries the HTTP status, the backend reason code (`error`), and the
  * human-readable backend message so callers can render the message
  * inline and classify the error.
  */
-class WorkspaceRootError extends Error {
+export class WorkspaceRootError extends Error {
   constructor({ status, error, message, body }) {
     super(message || error || `HTTP ${status}`);
     this.name = 'WorkspaceRootError';
@@ -23,7 +27,7 @@ class WorkspaceRootError extends Error {
  *     `resolved_by`, `resolved_at`, `failure_class`, ...)
  *   - 400/403/404/500: legacy `{ status, error, message }` shape
  */
-class PendingOperationError extends Error {
+export class PendingOperationError extends Error {
   constructor({ status, message, body }) {
     super(message || `HTTP ${status}`);
     this.name = 'PendingOperationError';
@@ -32,10 +36,19 @@ class PendingOperationError extends Error {
   }
 }
 
-class AccessClient extends GepettoApiClient {
-  constructor() {
-    const baseUrl = ServiceRegistry.getAccessBaseUrl();
-    const clientId = window.GEPETTO_CONFIG.clientId;
+export class AccessClient extends GepettoApiClient {
+  /**
+   * @param {{config: object}} options - `config` is what was
+   *   `window.GEPETTO_CONFIG`; required, exactly as before (a missing one
+   *   throws the same TypeError). The base URL is
+   *   `config.services.access.baseUrl`, the expression
+   *   `ServiceRegistry.getAccessBaseUrl()` evaluated; it is read here
+   *   directly because service-registry imports this file (no cycle).
+   */
+  constructor(options = {}) {
+    const config = options && options.config;
+    const baseUrl = config.services.access.baseUrl;
+    const clientId = config.clientId;
     super(baseUrl, clientId);
   }
 

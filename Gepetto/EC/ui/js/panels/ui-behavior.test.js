@@ -7,6 +7,38 @@ const path = require('node:path');
 const vm = require('node:vm');
 const PendingReconcile = require('./reconcile-pending.js');
 
+// BL-185 AP-4c-1: the shared modules are native ESM. Node loads them with a
+// synchronous require() of ESM; the legacy panels under test still run as
+// classic scripts in a VM context, so `fixture()` hands them the ESM exports
+// under the names their script tags used to define.
+const { RuntimeStatusStore: EsmRuntimeStatusStore } = require('../services/runtime-status-store.js');
+const { RuntimeControlGating: EsmRuntimeControlGating } = require('./runtime-control-gating.js');
+const { M2Client: EsmM2Client } = require('../services/m2-client.js');
+
+// The store as its classic script used to see its host: the context's
+// localStorage, document visibility and timers, each looked up at call time.
+function contextBoundStore(context) {
+  return class extends EsmRuntimeStatusStore {
+    constructor(opts = {}) {
+      super({
+        storage: {
+          getItem: key => context.localStorage.getItem(key),
+          setItem: (key, value) => context.localStorage.setItem(key, value),
+          removeItem: key => context.localStorage.removeItem(key),
+        },
+        isVisible: () => context.document.visibilityState === 'visible',
+        timers: {
+          setInterval: (fn, ms) => context.setInterval(fn, ms),
+          clearInterval: id => context.clearInterval(id),
+          setTimeout: (fn, ms) => context.setTimeout(fn, ms),
+          clearTimeout: id => context.clearTimeout(id),
+        },
+        ...opts,
+      });
+    }
+  };
+}
+
 function output() {
   const classes = new Set();
   return {
@@ -93,8 +125,10 @@ function fixture() {
     // bundle deploy at a device.
     confirm: () => false,
   });
+  // The two ESM modules this fixture used to run as scripts (AP-4c-1).
+  context.window.RuntimeStatusStore = context.RuntimeStatusStore = contextBoundStore(context);
+  context.window.RuntimeControlGating = context.RuntimeControlGating = EsmRuntimeControlGating;
   for (const name of [
-    '../services/runtime-status-store.js', 'runtime-control-gating.js',
     'runtime-launch-renderer.js', 'runtime-launch-overrides.js', 'runtime-launch-panel.js',
     'chat-view-renderer.js', 'chat-view-worker.js', 'chat-view.js', 'governance-panel.js',
   ]) {
@@ -2392,11 +2426,9 @@ test('BL157 only a visible explicit choice states max_tokens', () => {
 });
 
 test('BL157 M2Client sends no max_tokens for Profile default and the value for a choice', async () => {
-  const context = vm.createContext({ window: {} });
-  vm.runInContext('class GepettoApiClient { constructor() {} }', context);
-  const filename = path.join(__dirname, '..', 'services', 'm2-client.js');
-  vm.runInContext(fs.readFileSync(filename, 'utf8') + '\nthis.M2Client = M2Client;', context, { filename });
-  const client = vm.runInContext('new M2Client()', context);
+  // AP-4c-1: the real ESM class; `request` is stubbed below, so the base
+  // client never reaches fetch (it used to be a no-op stand-in here).
+  const client = new EsmM2Client();
   const bodies = [];
   client.request = async (method, route, body) => { bodies.push(body); return { status: 200, data: {} }; };
   client._generateCorrelationId = () => 'corr';
@@ -3520,4 +3552,116 @@ test('chat view: dispose stops every timer and releases DOM, store and session',
   f.session.clearChat();
   f.view.activate({ isCurrent: () => true });
   assert.equal(f.store.subscribes, 1, 'a disposed view never re-subscribes');
+});
+
+// --- BL-185 AP-4c-1: import smoke, one per converted module ------------------
+// Each module is imported as native ESM and used while every browser global it
+// once read is POISONED: a module that still read window.GEPETTO_CONFIG,
+// localStorage or document would pick the poison up, and the assertion names it.
+const smokePath = require('node:path');
+const { pathToFileURL: smokeUrl } = require('node:url');
+const smokeImport = rel => import(smokeUrl(smokePath.join(__dirname, rel)).href);
+const SMOKE_POISON_CONFIG = Object.freeze({
+  clientId: 'POISON',
+  services: {
+    router: { baseUrl: '/POISON', primary: { baseUrl: '/POISON' } },
+    access: { baseUrl: '/POISON' },
+    m2: { baseUrl: '/POISON' },
+  },
+});
+async function withPoisonedGlobals(fn) {
+  const poison = {
+    window: { GEPETTO_CONFIG: SMOKE_POISON_CONFIG },
+    document: { visibilityState: 'hidden' },
+    localStorage: {
+      getItem: () => 'POISON',
+      setItem() { throw new Error('the global localStorage was written'); },
+      removeItem() { throw new Error('the global localStorage was written'); },
+    },
+  };
+  const saved = Object.keys(poison).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+  for (const [name, value] of Object.entries(poison)) {
+    Object.defineProperty(globalThis, name, { value, writable: true, configurable: true });
+  }
+  try {
+    return await fn();
+  } finally {
+    for (const [name, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
+  }
+}
+function assertNoGlobal(name) {
+  assert.ok(!(name in globalThis), `${name} became a global`);
+  assert.ok(!(globalThis.window && name in globalThis.window), `${name} was put on window`);
+}
+async function withFetch(stub, fn) {
+  const saved = globalThis.fetch;
+  globalThis.fetch = stub;
+  try { return await fn(); } finally { globalThis.fetch = saved; }
+}
+
+test('AP-4c-1 smoke: access-client exports its client and errors and requires config as before', async () => {
+  const mod = await smokeImport('../services/access-client.js');
+  const { GepettoApiClient } = await smokeImport('../services/api-client.js');
+  assert.deepEqual(Object.keys(mod), ['AccessClient', 'PendingOperationError', 'WorkspaceRootError']);
+  for (const name of Object.keys(mod)) assertNoGlobal(name);
+  await withPoisonedGlobals(async () => {
+    assert.throws(() => new mod.AccessClient(), TypeError, 'no config still throws, and the window one is not read');
+    const client = new mod.AccessClient({ config: { clientId: 'c', services: { access: { baseUrl: '/a' } } } });
+    assert.ok(client instanceof GepettoApiClient, 'extends the imported base');
+    assert.deepEqual([client.baseUrl, client.clientId], ['/a', 'c']);
+    const urls = [];
+    await withFetch(async (url) => {
+      urls.push(url);
+      return { ok: true, json: async () => ({ status: 'success', pending_requests: [] }) };
+    }, () => client.listPending(5));
+    assert.deepEqual(urls, ['/a/ops/pending?limit=5']);
+    const workspace = new mod.WorkspaceRootError({ status: 400, error: 'workspace_root_not_found', message: 'm' });
+    assert.deepEqual([workspace.name, workspace.status, workspace.error, workspace.message],
+      ['WorkspaceRootError', 400, 'workspace_root_not_found', 'm']);
+    const pending = new mod.PendingOperationError({ status: 409, body: { outcome: 'x' } });
+    assert.deepEqual([pending.name, pending.message, pending.body], ['PendingOperationError', 'HTTP 409', { outcome: 'x' }]);
+  });
+});
+
+test('AP-4c-1 smoke: m2-client takes config as an option and keeps its defaults', async () => {
+  const mod = await smokeImport('../services/m2-client.js');
+  const { GepettoApiClient } = await smokeImport('../services/api-client.js');
+  assert.deepEqual(Object.keys(mod), ['M2Client']);
+  assertNoGlobal('M2Client');
+  await withPoisonedGlobals(() => {
+    const plain = new mod.M2Client();
+    assert.ok(plain instanceof GepettoApiClient, 'extends the imported base');
+    assert.deepEqual([plain.baseUrl, plain.clientId], ['/m2', 'gepetto_ui'], 'window.GEPETTO_CONFIG was read');
+    const set = new mod.M2Client({ config: { clientId: 'c', services: { m2: { baseUrl: '/m' } } } });
+    assert.deepEqual([set.baseUrl, set.clientId], ['/m', 'c']);
+    assert.match(set._generateCorrelationId(), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  });
+});
+
+test('AP-4c-1 smoke: service-registry reads config only from its argument', async () => {
+  const mod = await smokeImport('../services/service-registry.js');
+  assert.deepEqual(Object.keys(mod), ['ServiceRegistry']);
+  assertNoGlobal('ServiceRegistry');
+  await withPoisonedGlobals(async () => {
+    const config = {
+      clientId: 'c',
+      services: { router: { baseUrl: '/rb', primary: { baseUrl: '/r' } }, access: { baseUrl: '/a' } },
+    };
+    assert.equal(mod.ServiceRegistry.getRouterBaseUrl({ config }), '/rb');
+    assert.equal(mod.ServiceRegistry.getAccessBaseUrl({ config }), '/a');
+    assert.throws(() => mod.ServiceRegistry.getRouterBaseUrl(), TypeError, 'the window config was read');
+    assert.throws(() => mod.ServiceRegistry.getAccessBaseUrl(), TypeError, 'the window config was read');
+    const urls = [];
+    await withFetch(async (url) => {
+      urls.push(url);
+      return { ok: true, json: async () => ({ status: 'healthy' }) };
+    }, async () => {
+      assert.deepEqual(await mod.ServiceRegistry.routerHealth({ config }), { status: 'healthy' });
+      assert.deepEqual(await mod.ServiceRegistry.accessHealth({ config }), { status: 'healthy' });
+    });
+    assert.deepEqual(urls, ['/r/api/health', '/a/health']);
+  });
 });

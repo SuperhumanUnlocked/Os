@@ -12,10 +12,19 @@
 //   - Profile discovery lives in RuntimeClient.getProfiles
 //     (GET /router/api/profiles, typed RuntimeProfileDTO[]).
 //   - model_id (HuggingFace ID) is the canonical public identifier.
+//   - ESM (BL-185 AP-4c-1): the former window.GEPETTO_CONFIG read is
+//     `options.config`; `crypto` / `console` stay the host's standard ones.
 
-class M2Client extends GepettoApiClient {
-  constructor() {
-    const cfg = window.GEPETTO_CONFIG || {};
+import { GepettoApiClient } from './api-client.js';
+
+export class M2Client extends GepettoApiClient {
+  /**
+   * @param {{config?: object}} [options] - `config` is what was
+   *   `window.GEPETTO_CONFIG`. Absent (or no field) = today's defaults:
+   *   clientId "gepetto_ui", baseUrl "/m2" (services.m2.baseUrl).
+   */
+  constructor(options = {}) {
+    const cfg = (options && options.config) || {};
     const clientId = cfg.clientId || "gepetto_ui";
     const baseUrl = cfg.services?.m2?.baseUrl || "/m2";
 

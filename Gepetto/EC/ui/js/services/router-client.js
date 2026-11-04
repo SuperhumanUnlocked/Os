@@ -1,9 +1,17 @@
 // Router client — single router, no fallback
+// ESM (BL-185 AP-4c-1): the former window.GEPETTO_CONFIG read is `options.config`.
 
-class RouterClient extends GepettoApiClient {
-  constructor() {
+import { GepettoApiClient } from './api-client.js';
+
+export class RouterClient extends GepettoApiClient {
+  /**
+   * @param {{config?: object}} [options] - `config` is what was
+   *   `window.GEPETTO_CONFIG`. Absent (or no field) = today's defaults:
+   *   clientId "gepetto_ui", baseUrl "/router".
+   */
+  constructor(options = {}) {
     // Robust defaults - no dependency on config structure
-    const cfg = window.GEPETTO_CONFIG || {};
+    const cfg = (options && options.config) || {};
     const clientId = cfg.clientId || "gepetto_ui";
     const baseUrl = cfg.services?.router?.primary?.baseUrl || "/router";
     
