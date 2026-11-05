@@ -9,9 +9,16 @@
 // (status-summary.js, BL-185 AP-5a). Governance gates its pending reads on the
 // Access status (governance-view.js `refreshPending`); it reads the summary's
 // live `accessStatus` through the shared view platform, never a global.
+//
+// Os V1 shell (BL-185 AP-5b): the view buttons live in the rail
+// (#service-tabs), the views in the workspace (#service-content). shell.js
+// collapses the rail and opens the System / Actions popovers; it reads only
+// the status summary, and "Open Governance" goes through the navigation
+// controller, as a rail click does.
 
 import { createOsApp } from './bootstrap.js';
 import { createStatusSummary } from './status-summary.js';
+import { createShell } from './shell.js';
 import {
   CHAT_SLOT_ID, VIEW_IDS, createClientFactories, createStoreFactories, createHostPlatform,
   createLoadSpecs, createViewFactories, isChatReady, startRuntimeStore,
@@ -27,6 +34,14 @@ const STATIC_TITLES = { governance: 'Governance', 'runtime-launch': 'RuntimeLaun
 
 function chatTitle(displayName) {
   return `${toSlotPrefix(CHAT_SLOT_ID)} Chat — ${displayName || CHAT_SLOT_ID}`;
+}
+
+// A rail button keeps its label as text AND as its accessible name and tooltip,
+// so the collapsed (icon-only) rail names every view (design §2).
+function _labelTab(tab, title) {
+  tab.textContent = title;
+  tab.setAttribute('aria-label', title);
+  tab.title = title;
 }
 
 /**
@@ -116,7 +131,7 @@ function hostStorage(host) {
  * Boot the workbench into `host.document`.
  *
  * @param {{host?: object}} [options]  the window object (default globalThis)
- * @returns {null|{app: object, ready: Promise<void>, statusSummary: object,
+ * @returns {null|{app: object, ready: Promise<void>, statusSummary: object, shell: object,
  *          checkBuildMarker: () => Promise<boolean>, dispose(): void}}  null when boot failed before the app existed (the
  *          failure line is on the page)
  */
@@ -164,7 +179,7 @@ export function bootWorkbench({ host = globalThis } = {}) {
     tab.className = 'service-tab';
     tab.setAttribute('type', 'button');
     tab.setAttribute('data-panel-id', id);
-    tab.textContent = id === 'chat' ? chatTitle(null) : STATIC_TITLES[id];
+    _labelTab(tab, id === 'chat' ? chatTitle(null) : STATIC_TITLES[id]);
     tab.addEventListener('click', () => {
       if (!app) return;
       app.navigation.navigate(id).catch((err) => {
@@ -208,7 +223,7 @@ export function bootWorkbench({ host = globalThis } = {}) {
   // The Chat tab names its slot's display name ((retired AP-9a) chat-panel.js:71-84), best effort.
   app.services.accessClient.getClientSettings().then((data) => {
     const me = ((data && data.clients) || []).find((c) => c.client_id === CHAT_SLOT_ID);
-    if (me && me.display_name) tabButtons.chat.textContent = chatTitle(me.display_name);
+    if (me && me.display_name) _labelTab(tabButtons.chat, chatTitle(me.display_name));
   }, () => { /* the fallback title stays */ });
 
   // The store: hydrate + poll, started exactly once; stopped on dispose.
@@ -217,20 +232,28 @@ export function bootWorkbench({ host = globalThis } = {}) {
   // The header status owner, once, after the store started: dots, Access
   // health (30 s) and the pending badge (10 s). It mounts into the existing
   // header; without one it still reads, so Governance gets the Access status.
+  // The badge sits inside the Actions trigger (AP-5b), so it gets no click of
+  // its own: the Actions popover's "Open Governance" is the route.
   statusSummary = createStatusSummary({
     runtimeStore: app.runtimeStore,
     accessClient: app.services.accessClient,
     platform,
     config,
-    onOpenPending: () => {
-      app.navigation.navigate('governance').catch((err) => {
-        if (host.console && typeof host.console.error === 'function') {
-          host.console.error('[Gepetto UI] could not open governance:', err);
-        }
-      });
-    },
   });
   statusSummary.mount(typeof doc.querySelector === 'function' ? doc.querySelector('header.global-header') : null);
+
+  // The Os shell, once, over that same summary: rail + System / Actions.
+  const shell = createShell({
+    doc,
+    storage,
+    statusSummary,
+    navigate: (id) => app.navigation.navigate(id).catch((err) => {
+      if (host.console && typeof host.console.error === 'function') {
+        host.console.error(`[Gepetto UI] could not open ${id}:`, err);
+      }
+    }),
+  });
+  shell.mount();
 
   // Build marker: on the tab becoming visible and on each new profile change.
   const checkBuildMarker = createBuildMarkerCheck({
@@ -262,6 +285,7 @@ export function bootWorkbench({ host = globalThis } = {}) {
     if (disposed) return;
     disposed = true;
     storeRun.stop();
+    shell.dispose();
     statusSummary.dispose();
     offVisibility();
     offStore();
@@ -269,7 +293,7 @@ export function bootWorkbench({ host = globalThis } = {}) {
     app.dispose();
   }
 
-  return { app, ready, statusSummary, checkBuildMarker, dispose };
+  return { app, ready, statusSummary, shell, checkBuildMarker, dispose };
 }
 
 // A real page boots itself; a test that imports this module does not.

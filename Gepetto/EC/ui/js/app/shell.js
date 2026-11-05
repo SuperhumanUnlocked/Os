@@ -1,0 +1,295 @@
+// Os V1 shell (BL-185 AP-5b): the collapsible rail and the header's System and
+// Actions popovers. No fetch, no timers, no globals.
+//
+// It owns presentation only. Status comes from the app-owned status summary
+// (status-summary.js): ONE getSnapshot() at mount and ONE subscribe(), never a
+// read of its own (design §6.3: no second poller or authority). Navigation
+// stays with the controller: "Open Governance" calls the `navigate` port, and
+// the rail's view buttons are entry.js's tabs, whose click already navigates.
+// The rail preference lives in its own key, apart from the Chat and Runtime
+// keys. The popovers are non-modal: no backdrop, no focus trap; Escape or a
+// click outside closes them and focus returns to the trigger that opened them.
+
+/** The rail preference key (`gepetto.ui.shell.*`, design §9 FREEDOM). */
+export const SHELL_RAIL_KEY = 'gepetto.ui.shell.rail';
+export const RAIL_OPEN = 'open';
+export const RAIL_COLLAPSED = 'collapsed';
+
+/** The shell's element ids (index.html). */
+export const SHELL_IDS = Object.freeze({
+  shell: 'os-shell',
+  railToggle: 'rail-toggle',
+  systemTrigger: 'system-trigger',
+  systemLabel: 'system-label',
+  systemPopover: 'system-popover',
+  routerRow: 'system-router',
+  routerState: 'router-state',
+  routerReason: 'router-reason',
+  accessRow: 'system-access',
+  accessState: 'access-state',
+  accessReason: 'access-reason',
+  runtimeRow: 'system-runtime',
+  runtimeState: 'runtime-state',
+  runtimeReason: 'runtime-reason',
+  actionsTrigger: 'actions-trigger',
+  actionsPopover: 'actions-popover',
+  actionsSummary: 'actions-summary',
+  openGovernance: 'actions-open-governance',
+});
+
+const STATE_LABEL = {
+  healthy: 'Healthy', stale: 'Stale', offline: 'Offline', unknown: 'Unknown', degraded: 'Degraded',
+};
+
+/**
+ * The Router row from the summary's router dot. routerDotFromSnapshot
+ * (status-summary.js:55-60) answers offline ONLY for an UNKNOWN_STATUS_STALE
+ * snapshot, so offline here is "stale": the last read is not current.
+ *
+ * @param {{state: string, reason: string}|null} dot
+ * @returns {{status: 'healthy'|'stale'|'unknown', label: string, reason: string}}
+ */
+export function routerRow(dot) {
+  const state = dot && dot.state;
+  if (state === 'online') return { status: 'healthy', label: STATE_LABEL.healthy, reason: '' };
+  if (state === 'offline') return { status: 'stale', label: STATE_LABEL.stale, reason: (dot && dot.reason) || '' };
+  return { status: 'unknown', label: STATE_LABEL.unknown, reason: (dot && dot.reason) || 'not read yet' };
+}
+
+/**
+ * The Access row from the summary's Access dot (validated health body,
+ * F185-28). Loading (no answer yet) is unknown, never green.
+ *
+ * @param {{state: string, reason: string}|null} dot
+ * @returns {{status: 'healthy'|'offline'|'unknown', label: string, reason: string}}
+ */
+export function accessRow(dot) {
+  const state = dot && dot.state;
+  if (state === 'online') return { status: 'healthy', label: STATE_LABEL.healthy, reason: '' };
+  if (state === 'offline') return { status: 'offline', label: STATE_LABEL.offline, reason: (dot && dot.reason) || '' };
+  return { status: 'unknown', label: STATE_LABEL.unknown, reason: (dot && dot.reason) || 'not read yet' };
+}
+
+/**
+ * The runtime line, as information, not health (design §6.2: a stopped client
+ * is not an infrastructure failure). While the Router is not proven current,
+ * nothing is claimed about the runtime.
+ *
+ * @param {{state: string, reason: string}|null} runtime  summary runtime state
+ * @param {{state: string}|null} router                   summary router dot
+ * @returns {{status: 'info'|'unknown', label: string, reason: string}}
+ */
+export function runtimeRow(runtime, router) {
+  if (!router || router.state !== 'online' || !runtime) {
+    return { status: 'unknown', label: STATE_LABEL.unknown, reason: 'the Router status is not current' };
+  }
+  if (runtime.state === 'online') return { status: 'info', label: 'Active', reason: runtime.reason || '' };
+  if (runtime.state === 'loading') return { status: 'info', label: 'Changing', reason: runtime.reason || '' };
+  return { status: 'info', label: 'Stopped', reason: runtime.reason || '' };
+}
+
+/**
+ * The System trigger. "OK" only when the Router AND Access are both proven
+ * healthy; a source that is down or stale degrades it; otherwise it is
+ * unknown. Unknown is never OK (design §2, §6.2).
+ *
+ * @param {{router?: object, access?: object}|null} snapshot  statusSummary.getSnapshot()
+ * @returns {{status: 'ok'|'degraded'|'unknown', label: string}}
+ */
+export function systemAggregate(snapshot) {
+  const router = routerRow(snapshot && snapshot.router);
+  const access = accessRow(snapshot && snapshot.access);
+  if (router.status === 'healthy' && access.status === 'healthy') return { status: 'ok', label: 'System OK' };
+  if (router.status === 'stale' || access.status === 'offline') return { status: 'degraded', label: 'System degraded' };
+  return { status: 'unknown', label: 'System unknown' };
+}
+
+/**
+ * The Actions popover line from the summary's pending state, whose text IS
+ * the shared formatter's (pending-contract.js formatPendingBadge) and whose
+ * `hidden` IS isPendingBadgeHidden. No item is invented.
+ *
+ * @param {{completeness: string, text: string, hidden: boolean}|null} pending
+ * @returns {string}
+ */
+export function actionsSummaryText(pending) {
+  if (!pending || pending.completeness === 'unknown') {
+    return 'Pending requests could not be read (?). Governance shows what is known.';
+  }
+  if (pending.hidden) return 'No pending requests.';
+  if (pending.completeness === 'possibly_truncated') return `At least ${pending.text} pending requests (N+).`;
+  return `${pending.text} pending ${pending.text === '1' ? 'request' : 'requests'}.`;
+}
+
+function _inside(node, target) {
+  for (let n = target; n; n = n.parentNode) if (n === node) return true;
+  return false;
+}
+
+/**
+ * Create the shell owner.
+ *
+ * @param {object} options
+ * @param {{getElementById: (id: string) => any, addEventListener?: Function,
+ *          removeEventListener?: Function}} options.doc  the page document
+ * @param {{getItem: Function, setItem: Function}} options.storage  the host storage
+ * @param {{getSnapshot: () => object, subscribe: (fn: Function) => () => void}} options.statusSummary
+ * @param {(id: string) => any} options.navigate  the navigation controller's navigate
+ * @returns {{mount(): void, dispose(): void, toggleRail(): void, isRailCollapsed(): boolean,
+ *            currentPopover(): ('system'|'actions'|null)}}
+ *   mount() is a no-op for a page without the shell markup (the views still run).
+ */
+export function createShell({ doc, storage, statusSummary, navigate } = {}) {
+  if (!statusSummary || typeof statusSummary.getSnapshot !== 'function' || typeof statusSummary.subscribe !== 'function') {
+    throw new Error('createShell: statusSummary.getSnapshot/subscribe is required');
+  }
+  const byId = (id) => (doc && typeof doc.getElementById === 'function' ? doc.getElementById(id) : null);
+  const el = {};
+  const listeners = [];
+  let offSummary = () => {};
+  let mounted = false;
+  let disposed = false;
+  let collapsed = false;
+  let open = null;            // 'system' | 'actions' | null
+
+  function _on(node, type, fn) {
+    if (!node || typeof node.addEventListener !== 'function') return;
+    node.addEventListener(type, fn);
+    listeners.push([node, type, fn]);
+  }
+
+  function _setText(node, text) { if (node) node.textContent = text; }
+  function _setAttr(node, key, value) { if (node && typeof node.setAttribute === 'function') node.setAttribute(key, value); }
+
+  // --- rail ----------------------------------------------------------------
+
+  function _readRail() {
+    try {
+      return storage && storage.getItem(SHELL_RAIL_KEY) === RAIL_COLLAPSED;
+    } catch (e) {
+      return false;                                   // unreadable: open
+    }
+  }
+
+  function _paintRail() {
+    _setAttr(el.shell, 'data-rail', collapsed ? RAIL_COLLAPSED : RAIL_OPEN);
+    _setAttr(el.railToggle, 'aria-expanded', collapsed ? 'false' : 'true');
+    const name = collapsed ? 'Expand navigation' : 'Collapse navigation';
+    _setAttr(el.railToggle, 'aria-label', name);
+    if (el.railToggle) el.railToggle.title = name;
+  }
+
+  function toggleRail() {
+    collapsed = !collapsed;
+    try { if (storage) storage.setItem(SHELL_RAIL_KEY, collapsed ? RAIL_COLLAPSED : RAIL_OPEN); } catch (e) { /* best effort */ }
+    _paintRail();
+  }
+
+  // --- popovers --------------------------------------------------------------
+
+  const POPOVERS = {
+    system: () => [el.systemTrigger, el.systemPopover],
+    actions: () => [el.actionsTrigger, el.actionsPopover],
+  };
+
+  function _paintPopovers() {
+    for (const [name, pair] of Object.entries(POPOVERS)) {
+      const [trigger, popover] = pair();
+      _setAttr(trigger, 'aria-expanded', open === name ? 'true' : 'false');
+      if (popover) popover.hidden = open !== name;
+    }
+  }
+
+  function openPopover(name) {
+    if (!POPOVERS[name]) return;
+    open = name;
+    _paintPopovers();
+  }
+
+  function closePopover({ returnFocus = true } = {}) {
+    if (!open) return;
+    const [trigger] = POPOVERS[open]();
+    open = null;
+    _paintPopovers();
+    if (returnFocus && trigger && typeof trigger.focus === 'function') trigger.focus();
+  }
+
+  function _toggle(name) {
+    if (open === name) closePopover();
+    else openPopover(name);
+  }
+
+  // --- paint from the status summary ----------------------------------------
+
+  function _paintRow(row, stateNode, reasonNode, model) {
+    _setAttr(row, 'data-status', model.status);
+    _setText(stateNode, model.label);
+    _setText(reasonNode, model.reason);
+  }
+
+  function _paint(snapshot) {
+    const agg = systemAggregate(snapshot);
+    _setAttr(el.systemTrigger, 'data-status', agg.status);
+    _setText(el.systemLabel, agg.label);
+    _setAttr(el.systemTrigger, 'aria-label', `${agg.label}. Show system details`);
+    _paintRow(el.routerRow, el.routerState, el.routerReason, routerRow(snapshot && snapshot.router));
+    _paintRow(el.accessRow, el.accessState, el.accessReason, accessRow(snapshot && snapshot.access));
+    _paintRow(el.runtimeRow, el.runtimeState, el.runtimeReason,
+      runtimeRow(snapshot && snapshot.runtime, snapshot && snapshot.router));
+    const pending = snapshot && snapshot.pending;
+    _setText(el.actionsSummary, actionsSummaryText(pending));
+    const count = pending && !pending.hidden ? `, ${pending.text} pending` : '';
+    _setAttr(el.actionsTrigger, 'aria-label', `Actions${count}. Show actions`);
+  }
+
+  // --- lifecycle ---------------------------------------------------------------
+
+  function mount() {
+    if (mounted || disposed) return;
+    mounted = true;
+    for (const [key, id] of Object.entries(SHELL_IDS)) el[key] = byId(id);
+    if (!el.shell) return;                            // no shell markup: views still run
+
+    collapsed = _readRail();
+    _paintRail();
+    _paintPopovers();
+    _on(el.railToggle, 'click', toggleRail);
+    _on(el.systemTrigger, 'click', () => _toggle('system'));
+    _on(el.actionsTrigger, 'click', () => _toggle('actions'));
+    _on(el.openGovernance, 'click', () => {
+      closePopover({ returnFocus: false });
+      if (typeof navigate === 'function') {
+        Promise.resolve(navigate('governance')).catch(() => { /* navigation reports its own failure */ });
+      }
+    });
+    _on(doc, 'keydown', (event) => {
+      if (event && event.key === 'Escape' && open) closePopover();
+    });
+    _on(doc, 'click', (event) => {
+      if (!open) return;
+      const [trigger, popover] = POPOVERS[open]();
+      const target = event && event.target;
+      if (_inside(popover, target) || _inside(trigger, target)) return;
+      closePopover({ returnFocus: false });           // a click elsewhere moved focus there
+    });
+
+    _paint(statusSummary.getSnapshot());
+    offSummary = statusSummary.subscribe((snapshot) => { if (!disposed) _paint(snapshot); });
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    offSummary();
+    listeners.forEach(([node, type, fn]) => node.removeEventListener(type, fn));
+    listeners.length = 0;
+  }
+
+  return {
+    mount,
+    dispose,
+    toggleRail,
+    isRailCollapsed: () => collapsed,
+    currentPopover: () => open,
+  };
+}

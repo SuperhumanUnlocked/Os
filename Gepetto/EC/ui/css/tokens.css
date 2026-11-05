@@ -1,0 +1,89 @@
+/* Os V1 design tokens: "B / Schiefergrau, Technical Premium" (BL-185 AP-5b).
+ *
+ * Source: BL-185_Os_V1_Design_Proposal.md v0.2 §6 / §6.1 / §6.2.
+ *   MUST    the five selected B references (backdrop, surface, raised, accent, text);
+ *   TARGET  every other value (proposed colours, type scale, spacing, radii, motion).
+ * Contrast (WCAG 2.x, sRGB), checked for the surfaces this shell paints:
+ *   normal text needs 4.5:1, UI indicators and the focus ring need 3:1. The raw
+ *   accent is ~3.06:1 on the raised panel: it fills selections and large
+ *   indicators and is never small text (§6). Ratios are in the AP-5b report.
+ * No online font: the stacks below name only installed/system faces (§6.1).
+ */
+:root {
+  /* --- colour: the five selected B references (MUST) --- */
+  --os-color-backdrop: #1F2935;      /* Dunkles Anthrazit-Blaugrau */
+  --os-color-surface: #2B3746;       /* Dunkles Schiefergrau: header, rail */
+  --os-color-raised: #3E4E63;        /* Mittleres Stahlblaugrau: cards, popovers */
+  --os-color-accent: #5A9BFF;        /* Helles Azurblau: selection, primary fill */
+  --os-color-text: #F1F5F9;          /* Eisweiß: primary content text */
+
+  /* --- colour: proposed (TARGET) --- */
+  --os-color-text-secondary: #C2CEDD;
+  --os-color-text-muted: #B7C3D0;    /* muted AND unknown: never green */
+  --os-color-link: #C3DDFF;
+  --os-color-success: #8FE5C2;
+  --os-color-warning: #F4C96B;
+  --os-color-error: #FFB7B7;
+  --os-color-focus: #86BCFF;
+  --os-color-on-accent: #10202C;     /* text on a filled accent */
+
+  /* Thin, subtle separators and hover planes, derived from the text colour. */
+  --os-color-border: rgba(241, 245, 249, 0.12);
+  --os-color-border-strong: rgba(241, 245, 249, 0.22);
+  --os-color-hover: rgba(241, 245, 249, 0.06);
+  --os-color-accent-soft: rgba(90, 155, 255, 0.16);
+
+  /* --- status vocabulary: label + shape + colour (§6.2) --- */
+  --os-status-healthy: var(--os-color-success);
+  --os-status-degraded: var(--os-color-warning);
+  --os-status-stale: var(--os-color-warning);
+  --os-status-offline: var(--os-color-error);
+  --os-status-unknown: var(--os-color-text-muted);
+  --os-status-info: var(--os-color-text-secondary);
+
+  /* --- typography (§6.1) --- */
+  --os-font-ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --os-font-mono: "Cascadia Code", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --os-font-size: 14px;
+  --os-line-height: 21px;
+  --os-font-size-meta: 13px;
+  --os-font-size-card-title: 16px;
+  --os-font-size-heading: 20px;
+  --os-font-weight-semibold: 600;
+
+  /* --- spacing: 4 px rhythm (§6.1) --- */
+  --os-space-1: 4px;
+  --os-space-2: 8px;
+  --os-space-3: 12px;
+  --os-space-4: 16px;
+  --os-space-6: 24px;
+  --os-space-8: 32px;
+
+  /* --- geometry (§2, §6.1) --- */
+  --os-header-height: 60px;
+  --os-logo-size: 36px;
+  --os-rail-open: 224px;
+  --os-rail-collapsed: 64px;
+  --os-control-height: 36px;
+  --os-radius-control: 8px;
+  --os-radius-card: 12px;
+  --os-radius-overlay: 14px;
+  --os-popover-width: 400px;         /* Action Center ~360-400 px (§6.2) */
+  --os-shadow-overlay: 0 12px 32px rgba(10, 16, 24, 0.45);
+
+  /* --- focus (§6) --- */
+  --os-focus-ring: 2px solid var(--os-color-focus);
+  --os-focus-offset: 2px;
+
+  /* --- motion (§6.2) --- */
+  --os-motion-rail: 200ms;           /* 180-220 ms */
+  --os-motion-popover: 180ms;        /* 160-200 ms */
+  --os-ease-out: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --os-motion-rail: 0ms;
+    --os-motion-popover: 0ms;
+  }
+}

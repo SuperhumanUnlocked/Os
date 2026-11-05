@@ -2000,3 +2000,325 @@ test('AP-9b-1 chat truncation: the session is the one owner (201 -> 200 stored, 
     assert.doesNotMatch(viewSrc, marker, `chat-view.js carries a truncation copy (${marker})`);
   }
 });
+
+// --- BL-185 AP-5b: Os V1 shell (rail, System / Actions popovers, tokens) -----
+// The real shell module over the suite's tree DOM double. The status summary
+// is either a counting fake (one snapshot + one subscribe) or, in the boot
+// test, the real one created by entry.js.
+
+const shellModule = import(apUrl('app/shell.js'));
+
+function shellPage() {
+  const { doc } = cvDom();
+  const body = cvNode(doc, 'body');
+  const docListeners = new Map();
+  Object.assign(doc, {
+    body,
+    visibilityState: 'visible',
+    getElementById: (id) => cvFind(body, (n) => n.id === id)[0] || null,
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) { if (docListeners.has(type)) docListeners.get(type).delete(fn); },
+    fire(type, event) { Array.from(docListeners.get(type) || []).forEach((fn) => fn(event)); },
+  });
+  const node = (parent, id, tag = 'div') => {
+    const n = cvNode(doc, tag);
+    n.id = id;
+    parent.appendChild(n);
+    return n;
+  };
+  const shell = node(body, 'os-shell');
+  const header = cvNode(doc, 'header');
+  header.className = 'global-header os-header';
+  header.querySelector = (sel) => cvFind(header, (n) => `#${n.id}` === sel)[0] || null;
+  shell.appendChild(header);
+  const systemTrigger = node(header, 'system-trigger', 'button');
+  node(systemTrigger, 'system-label', 'span');
+  const actionsTrigger = node(header, 'actions-trigger', 'button');
+  const badge = node(actionsTrigger, 'pending-badge', 'span');
+  badge.className = 'pending-badge';
+  const systemPopover = node(header, 'system-popover', 'section');
+  systemPopover.hidden = true;
+  for (const [row, dot, state, reason] of [
+    ['system-router', 'router-status', 'router-state', 'router-reason'],
+    ['system-access', 'access-status', 'access-state', 'access-reason'],
+    ['system-runtime', null, 'runtime-state', 'runtime-reason'],
+  ]) {
+    const r = node(systemPopover, row);
+    if (dot) node(r, dot, 'span').className = 'status-dot loading';
+    node(r, state, 'span');
+    node(r, reason, 'span');
+  }
+  const actionsPopover = node(header, 'actions-popover', 'section');
+  actionsPopover.hidden = true;
+  node(actionsPopover, 'actions-summary', 'p');
+  node(actionsPopover, 'actions-open-governance', 'button');
+  const rail = node(shell, 'os-rail', 'nav');
+  node(rail, 'rail-toggle', 'button');
+  node(rail, 'service-tabs');
+  const content = node(shell, 'service-content', 'main');
+  const byId = (id) => doc.getElementById(id);
+  return { doc, body, header, content, byId, docListeners };
+}
+
+function shellSummaryFake(snapshot) {
+  const s = {
+    snapshot, subscribes: 0, reads: 0, listeners: new Set(),
+    getSnapshot() { s.reads += 1; return s.snapshot; },
+    subscribe(fn) { s.subscribes += 1; s.listeners.add(fn); return () => s.listeners.delete(fn); },
+    emit(next) { s.snapshot = next; Array.from(s.listeners).forEach((fn) => fn(next)); },
+  };
+  return s;
+}
+
+const SH_OK = Object.freeze({
+  router: { state: 'online', reason: '' },
+  runtime: { state: 'offline', reason: 'no runtime is active' },
+  access: { state: 'online', reason: '' },
+  pending: { completeness: 'complete', text: '0', hidden: true },
+});
+
+test('AP-5b shell: System is OK only when Router AND Access are proven healthy; unknown is never green', async () => {
+  const { systemAggregate, routerRow, accessRow, runtimeRow } = await shellModule;
+  const snap = (router, access) => ({ router, access });
+  const on = { state: 'online', reason: '' };
+  const load = { state: 'loading', reason: 'waiting for the first health read' };
+  const off = { state: 'offline', reason: 'unexpected health body' };
+  const stale = { state: 'offline', reason: 'runtime status could not be read through the Router' };
+  assert.deepEqual(systemAggregate(snap(on, on)), { status: 'ok', label: 'System OK' });
+  assert.equal(systemAggregate(snap(on, load)).status, 'unknown', 'Access unknown: not OK');
+  assert.equal(systemAggregate(snap(load, on)).status, 'unknown', 'Router unknown: not OK');
+  assert.equal(systemAggregate(snap(load, load)).status, 'unknown');
+  assert.equal(systemAggregate(snap(on, off)).status, 'degraded');
+  assert.equal(systemAggregate(snap(stale, on)).status, 'degraded');
+  assert.equal(systemAggregate(null).status, 'unknown');
+  assert.equal(systemAggregate({}).status, 'unknown');
+
+  assert.deepEqual(routerRow(on), { status: 'healthy', label: 'Healthy', reason: '' });
+  assert.deepEqual(routerRow(stale), { status: 'stale', label: 'Stale', reason: stale.reason },
+    'the summary says offline only for a stale snapshot');
+  assert.equal(routerRow(load).status, 'unknown');
+  assert.deepEqual(accessRow(off), { status: 'offline', label: 'Offline', reason: 'unexpected health body' });
+  assert.equal(accessRow(load).status, 'unknown');
+  assert.equal(accessRow(undefined).status, 'unknown');
+  for (const row of [routerRow(load), accessRow(load), routerRow(null)]) {
+    assert.notEqual(row.status, 'healthy', 'unknown is never green');
+  }
+
+  const stopped = runtimeRow({ state: 'offline', reason: 'no runtime is active' }, on);
+  assert.deepEqual(stopped, { status: 'info', label: 'Stopped', reason: 'no runtime is active' },
+    'a stopped runtime is information, not a failure');
+  assert.equal(runtimeRow({ state: 'online', reason: 'Heavy READY' }, on).label, 'Active');
+  assert.equal(runtimeRow({ state: 'loading', reason: 'Heavy STARTING' }, on).label, 'Changing');
+  assert.equal(runtimeRow({ state: 'online', reason: 'Heavy READY' }, stale).status, 'unknown',
+    'nothing is claimed about the runtime while the Router is not current');
+});
+
+test('AP-5b shell: one snapshot + one subscribe; it repaints on change; the Actions text is the formatter\'s', async () => {
+  const { createShell, actionsSummaryText } = await shellModule;
+  const { formatPendingBadge, isPendingBadgeHidden } = await pendingContractModule;
+  const page = shellPage();
+  const summary = shellSummaryFake({ ...SH_OK, access: { state: 'loading', reason: 'waiting for the first health read' } });
+  const shell = createShell({ doc: page.doc, storage: bootStorage(), statusSummary: summary, navigate: () => {} });
+  shell.mount();
+  shell.mount();
+  assert.deepEqual([summary.reads, summary.subscribes], [1, 1], 'ONE read and ONE subscription, no poll of its own');
+  assert.equal(page.byId('system-trigger').attributes['data-status'], 'unknown');
+  assert.equal(page.byId('system-label').textContent, 'System unknown');
+  assert.equal(page.byId('system-access').attributes['data-status'], 'unknown');
+  assert.equal(page.byId('system-runtime').attributes['data-status'], 'info');
+  assert.equal(page.byId('runtime-state').textContent, 'Stopped');
+
+  summary.emit(SH_OK);
+  assert.equal(page.byId('system-trigger').attributes['data-status'], 'ok');
+  assert.equal(page.byId('system-label').textContent, 'System OK');
+  assert.equal(page.byId('actions-summary').textContent, 'No pending requests.');
+
+  const cases = [
+    [{ completeness: 'complete', writeCount: 3, sessionOk: true, sessionCount: 0 }, '3 pending requests.'],
+    [{ completeness: 'complete', writeCount: 1, sessionOk: true, sessionCount: 0 }, '1 pending request.'],
+    [{ completeness: 'possibly_truncated', writeCount: 100, sessionOk: true, sessionCount: 2 }, 'At least 102+ pending requests (N+).'],
+    [{ completeness: 'complete', writeCount: 2, sessionOk: false, sessionCount: null }, 'At least 2+ pending requests (N+).'],
+    [{ completeness: 'unknown', writeCount: null, sessionOk: true, sessionCount: 1 }, 'Pending requests could not be read (?). Governance shows what is known.'],
+  ];
+  for (const [s, line] of cases) {
+    const completeness = s.completeness === 'complete' && !s.sessionOk ? 'possibly_truncated' : s.completeness;
+    const pending = { completeness, text: formatPendingBadge(s), hidden: isPendingBadgeHidden(s) };
+    summary.emit({ ...SH_OK, pending });
+    assert.equal(page.byId('actions-summary').textContent, line, JSON.stringify(s));
+    assert.equal(actionsSummaryText(pending), line);
+  }
+  assert.match(page.byId('actions-trigger').attributes['aria-label'], /^Actions, \? pending/);
+
+  shell.dispose();
+  summary.emit({ ...SH_OK, access: { state: 'offline', reason: 'x' } });
+  assert.equal(page.byId('system-trigger').attributes['data-status'], 'ok', 'dispose unsubscribed');
+  assert.equal(summary.listeners.size, 0);
+});
+
+test('AP-5b shell: the rail toggle persists in its own key and restores; a bad value opens', async () => {
+  const { createShell, SHELL_RAIL_KEY } = await shellModule;
+  assert.equal(SHELL_RAIL_KEY, 'gepetto.ui.shell.rail');
+  for (const other of ['gepetto.chat.unified', 'gepetto.chat.pending', 'gepetto.ui.activePanel']) {
+    assert.notEqual(SHELL_RAIL_KEY, other);
+  }
+  assert.ok(!SHELL_RAIL_KEY.startsWith('gepetto.rtl.'));
+  const storage = bootStorage();
+  const page = shellPage();
+  const shell = createShell({ doc: page.doc, storage, statusSummary: shellSummaryFake(SH_OK) });
+  shell.mount();
+  const toggle = page.byId('rail-toggle');
+  assert.equal(page.byId('os-shell').attributes['data-rail'], 'open');
+  assert.deepEqual([toggle.attributes['aria-expanded'], toggle.attributes['aria-label']], ['true', 'Collapse navigation']);
+  toggle.dispatch('click');
+  assert.equal(page.byId('os-shell').attributes['data-rail'], 'collapsed');
+  assert.deepEqual([toggle.attributes['aria-expanded'], toggle.attributes['aria-label']], ['false', 'Expand navigation']);
+  assert.equal(storage.getItem(SHELL_RAIL_KEY), 'collapsed');
+  shell.dispose();
+
+  const again = shellPage();
+  const restored = createShell({ doc: again.doc, storage, statusSummary: shellSummaryFake(SH_OK) });
+  restored.mount();
+  assert.equal(again.byId('os-shell').attributes['data-rail'], 'collapsed', 'restored after reload');
+  again.byId('rail-toggle').dispatch('click');
+  assert.equal(storage.getItem(SHELL_RAIL_KEY), 'open');
+
+  for (const bad of [bootStorage({ [SHELL_RAIL_KEY]: '{corrupt' }),
+    { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } }]) {
+    const p = shellPage();
+    const s = createShell({ doc: p.doc, storage: bad, statusSummary: shellSummaryFake(SH_OK) });
+    s.mount();
+    assert.equal(p.byId('os-shell').attributes['data-rail'], 'open', 'unreadable preference: open');
+    p.byId('rail-toggle').dispatch('click');
+    assert.equal(p.byId('os-shell').attributes['data-rail'], 'collapsed', 'a refused write still toggles');
+  }
+});
+
+test('AP-5b shell: popovers open one at a time; Escape and an outside click close; focus returns to the trigger', async () => {
+  const { createShell } = await shellModule;
+  const page = shellPage();
+  const shell = createShell({ doc: page.doc, storage: bootStorage(), statusSummary: shellSummaryFake(SH_OK) });
+  shell.mount();
+  const sys = page.byId('system-trigger');
+  const act = page.byId('actions-trigger');
+  const sysPop = page.byId('system-popover');
+  const actPop = page.byId('actions-popover');
+  assert.deepEqual([sysPop.hidden, actPop.hidden, sys.attributes['aria-expanded']], [true, true, 'false']);
+
+  sys.dispatch('click');
+  page.doc.fire('click', { target: sys });            // the same click bubbling to the document
+  assert.deepEqual([sysPop.hidden, actPop.hidden, sys.attributes['aria-expanded']], [false, true, 'true']);
+  assert.equal(shell.currentPopover(), 'system');
+  act.dispatch('click');
+  assert.deepEqual([sysPop.hidden, actPop.hidden], [true, false], 'one popover at a time');
+
+  page.doc.fire('click', { target: page.byId('actions-summary') });
+  assert.equal(actPop.hidden, false, 'a click inside keeps it open');
+  const focusBefore = act.focused;
+  page.doc.fire('keydown', { key: 'Escape' });
+  assert.equal(actPop.hidden, true, 'Escape closes');
+  assert.equal(act.focused, focusBefore + 1, 'focus returns to the trigger');
+  assert.equal(act.attributes['aria-expanded'], 'false');
+
+  sys.dispatch('click');
+  const sysFocus = sys.focused;
+  page.doc.fire('click', { target: page.byId('service-content') });
+  assert.equal(sysPop.hidden, true, 'an outside click closes');
+  assert.equal(sys.focused, sysFocus, 'an outside click leaves focus where the user clicked');
+  page.doc.fire('keydown', { key: 'Escape' });
+  assert.equal(sys.focused, sysFocus, 'Escape with nothing open does nothing');
+
+  sys.dispatch('click');
+  sys.dispatch('click');
+  assert.equal(sysPop.hidden, true, 'the trigger toggles');
+  shell.dispose();
+  assert.equal(page.docListeners.get('keydown').size + page.docListeners.get('click').size, 0, 'dispose unregisters');
+});
+
+test('AP-5b shell boot: the real summary feeds the popovers; rail and "Open Governance" navigate once each', async () => {
+  const { bootWorkbench } = await entryModule;
+  const host = entryHost();
+  const page = shellPage();
+  host.document.body.appendChild(page.byId('os-shell'));
+  // The page's own rail and workspace replace entryHost's loose ones.
+  host.document.body.removeChild(host.tabs);
+  host.document.body.removeChild(host.content);
+  host.document.querySelector = (sel) => (sel === 'header.global-header' ? page.header : null);
+  host.routes['/access/health'] = [200, {}];          // a 200 that is not the Access body
+  host.routes['/access/ops/pending'] = [200, ssWrites(0)];
+  host.routes['/access/ops/sessions/requests'] = [200, ssSessions(0)];
+  await withFetch((url, init) => host.fetch(url, init), async () => {
+    const booted = bootWorkbench({ host });
+    await booted.ready;
+    await settle();
+    const by = (id) => host.document.getElementById(id);
+    assert.equal(by('router-status').className, 'status-dot online', 'the summary paints the popover dots');
+    assert.equal(by('access-status').className, 'status-dot offline');
+    assert.equal(by('system-trigger').attributes['data-status'], 'degraded', 'Access not proven: never OK');
+    assert.equal(by('access-reason').textContent, 'unexpected health body: not the Access service');
+    assert.equal(by('runtime-state').textContent, 'Stopped');
+    assert.equal(by('actions-summary').textContent, 'No pending requests.');
+    const every = (ms) => Array.from(host.intervals.values()).filter((t) => t.ms === ms);
+    assert.deepEqual([every(30000).length, every(10000).length], [1, 1], 'no poll was added');
+
+    host.routes['/access/health'] = [200, { status: 'healthy', service: 'Gepetto Access Service' }];
+    every(30000)[0].fn();
+    await settle();
+    assert.equal(by('system-trigger').attributes['data-status'], 'ok');
+    assert.equal(by('system-label').textContent, 'System OK');
+
+    const tabs = by('service-tabs').children;
+    assert.deepEqual(tabs.map((t) => t.attributes['data-panel-id']), ['chat', 'governance', 'runtime-launch']);
+    assert.deepEqual(tabs.map((t) => t.attributes['aria-label']), tabs.map((t) => t.textContent),
+      'each rail item keeps an accessible name');
+    assert.equal(by('service-content').children.filter((c) => c.className === 'panel-wrapper').length, 3);
+
+    const calls = [];
+    const real = booted.app.navigation.navigate.bind(booted.app.navigation);
+    booted.app.navigation.navigate = (id) => { calls.push(id); return real(id); };
+    tabs[2].dispatch('click');
+    await settle();
+    assert.deepEqual(calls, ['runtime-launch'], 'a rail click navigates once, through the controller');
+    by('actions-trigger').dispatch('click');
+    by('actions-open-governance').dispatch('click');
+    await settle();
+    assert.deepEqual(calls, ['runtime-launch', 'governance'], '"Open Governance" navigates once');
+    assert.equal(by('actions-popover').hidden, true, 'and closes the popover');
+    assert.equal(by('pending-badge').listenerCount('click'), 0, 'the badge has no click of its own');
+
+    booted.dispose();
+    assert.equal((host.docListeners.get('keydown') || new Set()).size, 0, 'dispose unregisters the shell');
+    await settle();
+  });
+});
+
+test('AP-5b shell CSS: the five B references, no online font, rail 224/64, full-width grid, reduced motion', () => {
+  const ui = path.join(__dirname, '..', '..');
+  const tokens = fs.readFileSync(path.join(ui, 'css', 'tokens.css'), 'utf8');
+  const shellCss = fs.readFileSync(path.join(ui, 'css', 'shell.css'), 'utf8');
+  const html = fs.readFileSync(path.join(ui, 'index.html'), 'utf8');
+  for (const [name, value] of [['backdrop', '#1F2935'], ['surface', '#2B3746'], ['raised', '#3E4E63'],
+    ['accent', '#5A9BFF'], ['text', '#F1F5F9']]) {
+    assert.match(tokens, new RegExp(`--os-color-${name}: ${value};`), name);
+  }
+  assert.match(tokens, /--os-rail-open: 224px;/);
+  assert.match(tokens, /--os-rail-collapsed: 64px;/);
+  assert.match(tokens, /--os-header-height: 60px;/);
+  assert.match(tokens, /--os-focus-ring: 2px solid var\(--os-color-focus\);/);
+  assert.ok(!/@import|@font-face|url\(\s*["']?https?:/i.test(tokens + shellCss), 'no online font or remote asset');
+  assert.ok(!/fonts\.googleapis|https?:\/\//i.test(html.replace(/http:\/\/www\.w3\.org[^"']*/g, '')), 'no remote stylesheet');
+  assert.match(shellCss, /grid-template-columns: var\(--os-rail-width\) minmax\(0, 1fr\);/);
+  const workspaceRule = shellCss.slice(shellCss.indexOf('.os-workspace,'), shellCss.indexOf('}', shellCss.indexOf('.os-workspace,')));
+  assert.ok(workspaceRule.includes('grid-area: main;') && !/max-width/.test(workspaceRule), 'no workspace width cap');
+  const baseCss = fs.readFileSync(path.join(ui, 'css', 'base.css'), 'utf8');
+  assert.ok(!/\.container\s*\{/.test(baseCss), 'the classic 900 px .container is gone');
+  const rm = shellCss.slice(shellCss.lastIndexOf('@media (prefers-reduced-motion: reduce)'));
+  assert.match(rm, /\.os-shell \{ transition: none; \}/);
+  assert.match(rm, /\.os-popover \{ animation: none; \}/);
+  assert.match(tokens, /@media \(prefers-reduced-motion: reduce\)[\s\S]*--os-motion-rail: 0ms;/);
+  assert.ok(html.indexOf('href="css/tokens.css"') < html.indexOf('href="css/base.css"'), 'tokens load first');
+  assert.ok(html.indexOf('<header') < html.indexOf('<nav') && html.indexOf('<nav') < html.indexOf('<main'),
+    'Tab order: header, rail, workspace');
+});

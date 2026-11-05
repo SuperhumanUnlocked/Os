@@ -3,37 +3,80 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Gepetto Workbench</title>
+  <title>Os — Gepetto Workbench</title>
   <link rel="icon" type="image/x-icon" href="Gepetto.ico">
-  
+
+  <!-- Tokens first: every later sheet may read them (BL-185 AP-5b). -->
+  <link rel="stylesheet" href="css/tokens.css">
   <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/shell.css">
   <link rel="stylesheet" href="css/chat.css">
   <link rel="stylesheet" href="css/runtime-launch.css">
   <link rel="stylesheet" href="css/governance.css">
 </head>
 <body>
-  <div class="container">
-    <!-- Global Header -->
-    <header class="global-header">
-      <div class="header-left">
-        <h1>🐝 Gepetto Workbench</h1>
+  <!-- Os V1 shell: header, collapsible rail, width-filling workspace (three
+       regions, no right dashboard). app/shell.js drives the rail and the two
+       popovers from the status summary; app/entry.js fills the rail with one
+       button per view and the workspace with one wrapper per view. -->
+  <div class="os-shell" id="os-shell" data-rail="open">
+    <header class="global-header os-header">
+      <div class="os-brand">
+        <span class="os-logo-slot" aria-hidden="true"></span>
+        <span class="os-name">Os</span>
       </div>
-      <div class="header-right">
-        <div class="status-item">
-          <span class="status-dot loading" id="router-status"></span>
-          <span id="router-text">Router</span>
-        </div>
-        <div class="status-item">
-          <span class="status-dot loading" id="access-status"></span>
-          <span>Access</span>
-        </div>
-        <div class="pending-badge" id="pending-badge" style="display:none">0</div>
+      <div class="os-header-actions">
+        <button type="button" class="os-trigger" id="system-trigger" data-status="unknown"
+                aria-haspopup="dialog" aria-controls="system-popover" aria-expanded="false">
+          <span class="os-status-icon" aria-hidden="true"></span>
+          <span class="os-trigger-label" id="system-label">System unknown</span>
+        </button>
+        <button type="button" class="os-trigger" id="actions-trigger"
+                aria-haspopup="dialog" aria-controls="actions-popover" aria-expanded="false">
+          <span class="os-trigger-label">Actions</span>
+          <span class="pending-badge" id="pending-badge" style="display:none">0</span>
+        </button>
       </div>
+
+      <!-- System detail: the status summary paints the two dots; shell.js the
+           labels and reasons. Non-modal: no backdrop, no focus trap. -->
+      <section class="os-popover" id="system-popover" role="dialog" aria-label="System" hidden>
+        <h2 class="os-popover-title">System</h2>
+        <div class="os-source-row" id="system-router" data-status="unknown">
+          <span class="status-dot loading" id="router-status" aria-hidden="true"></span>
+          <span class="os-source-name" id="router-text">Router</span>
+          <span class="os-source-state" id="router-state">Unknown</span>
+          <span class="os-source-reason" id="router-reason"></span>
+        </div>
+        <div class="os-source-row" id="system-access" data-status="unknown">
+          <span class="status-dot loading" id="access-status" aria-hidden="true"></span>
+          <span class="os-source-name">Access</span>
+          <span class="os-source-state" id="access-state">Unknown</span>
+          <span class="os-source-reason" id="access-reason"></span>
+        </div>
+        <div class="os-source-row" id="system-runtime" data-status="unknown">
+          <span class="os-status-icon" aria-hidden="true"></span>
+          <span class="os-source-name">Runtime</span>
+          <span class="os-source-state" id="runtime-state">Unknown</span>
+          <span class="os-source-reason" id="runtime-reason"></span>
+        </div>
+      </section>
+
+      <!-- Actions: the pending summary only; Governance is the full workflow. -->
+      <section class="os-popover" id="actions-popover" role="dialog" aria-label="Actions" hidden>
+        <h2 class="os-popover-title">Actions</h2>
+        <p class="os-popover-text" id="actions-summary">Pending requests could not be read (?).</p>
+        <button type="button" class="os-button-primary" id="actions-open-governance">Open Governance</button>
+      </section>
     </header>
-    
-    <!-- View shell: app/entry.js adds one tab and one wrapper per view -->
-    <div id="service-tabs"></div>
-    <div id="service-content"></div>
+
+    <nav class="os-rail" id="os-rail" aria-label="Views">
+      <button type="button" class="os-rail-toggle" id="rail-toggle"
+              aria-controls="os-rail" aria-expanded="true" aria-label="Collapse navigation">Navigation</button>
+      <div id="service-tabs"></div>
+    </nav>
+
+    <main class="os-workspace" id="service-content"></main>
   </div>
 
   <!-- Scripts -->
