@@ -5,12 +5,13 @@
 // shell (tabs and one wrapper per view), the boot-failure line and the
 // build-marker check. Every other module receives what it needs through ports.
 //
-// Not wired here (AP-5): the header's health dots and pending badge, and their
-// timers. Governance gates its pending reads on the published Access status
-// (governance-view.js `refreshPending`), so this entry asks Access once at
-// boot, as main.js's first health check did, with no repeat.
+// The header's dots and pending badge belong to the app-owned status summary
+// (status-summary.js, BL-185 AP-5a). Governance gates its pending reads on the
+// Access status (governance-view.js `refreshPending`); it reads the summary's
+// live `accessStatus` through the shared view platform, never a global.
 
 import { createOsApp } from './bootstrap.js';
+import { createStatusSummary } from './status-summary.js';
 import {
   CHAT_SLOT_ID, VIEW_IDS, createClientFactories, createStoreFactories, createHostPlatform,
   createLoadSpecs, createViewFactories, isChatReady, startRuntimeStore,
@@ -115,8 +116,8 @@ function hostStorage(host) {
  * Boot the workbench into `host.document`.
  *
  * @param {{host?: object}} [options]  the window object (default globalThis)
- * @returns {null|{app: object, ready: Promise<void>, checkBuildMarker: () => Promise<boolean>,
- *          dispose(): void}}  null when boot failed before the app existed (the
+ * @returns {null|{app: object, ready: Promise<void>, statusSummary: object,
+ *          checkBuildMarker: () => Promise<boolean>, dispose(): void}}  null when boot failed before the app existed (the
  *          failure line is on the page)
  */
 export function bootWorkbench({ host = globalThis } = {}) {
@@ -141,8 +142,11 @@ export function bootWorkbench({ host = globalThis } = {}) {
   }
 
   const storage = hostStorage(host);
-  let accessState = null;
-  const platform = createHostPlatform(host, { accessStatus: () => accessState });
+  // Live: the status summary owns the Access health read (created below).
+  let statusSummary = null;
+  const platform = createHostPlatform(host, {
+    accessStatus: () => (statusSummary ? statusSummary.accessStatus.get() : null),
+  });
 
   // The shell: one tab and one wrapper per view; only the active one shows.
   const roots = {};
@@ -201,11 +205,6 @@ export function bootWorkbench({ host = globalThis } = {}) {
 
   const offShell = app.navigation.subscribe(({ activeId }) => paintShell(activeId));
 
-  // Access status, asked once (main.js updateHealthStatus, first call only).
-  app.services.accessClient.health().then(
-    () => { accessState = 'online'; },
-    () => { accessState = 'offline'; },
-  );
   // The Chat tab names its slot's display name (chat-panel.js:71-84), best effort.
   app.services.accessClient.getClientSettings().then((data) => {
     const me = ((data && data.clients) || []).find((c) => c.client_id === CHAT_SLOT_ID);
@@ -214,6 +213,24 @@ export function bootWorkbench({ host = globalThis } = {}) {
 
   // The store: hydrate + poll, started exactly once; stopped on dispose.
   const storeRun = startRuntimeStore(app.runtimeStore);
+
+  // The header status owner, once, after the store started: dots, Access
+  // health (30 s) and the pending badge (10 s). It mounts into the existing
+  // header; without one it still reads, so Governance gets the Access status.
+  statusSummary = createStatusSummary({
+    runtimeStore: app.runtimeStore,
+    accessClient: app.services.accessClient,
+    platform,
+    config,
+    onOpenPending: () => {
+      app.navigation.navigate('governance').catch((err) => {
+        if (host.console && typeof host.console.error === 'function') {
+          host.console.error('[Gepetto UI] could not open governance:', err);
+        }
+      });
+    },
+  });
+  statusSummary.mount(typeof doc.querySelector === 'function' ? doc.querySelector('header.global-header') : null);
 
   // Build marker: on the tab becoming visible and on each new profile change.
   const checkBuildMarker = createBuildMarkerCheck({
@@ -245,13 +262,14 @@ export function bootWorkbench({ host = globalThis } = {}) {
     if (disposed) return;
     disposed = true;
     storeRun.stop();
+    statusSummary.dispose();
     offVisibility();
     offStore();
     offShell();
     app.dispose();
   }
 
-  return { app, ready, checkBuildMarker, dispose };
+  return { app, ready, statusSummary, checkBuildMarker, dispose };
 }
 
 // A real page boots itself; a test that imports this module does not.

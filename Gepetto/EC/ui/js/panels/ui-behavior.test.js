@@ -3937,3 +3937,296 @@ test('AP-4c-2 index.html boots one module after config.js; the legacy entry is g
     assert.ok(!fs.existsSync(path.join(ui, gone)), `${gone} is still there`);
   }
 });
+
+// --- BL-185 AP-5a: app-owned status summary ---------------------------------
+// The real module over a fake store, Access client, manual timers and the
+// suite's tree DOM double; nothing fires unless the test ticks it.
+const statusSummaryModule = import(apUrl('app/status-summary.js'));
+
+function ssHeader(doc = cvDom().doc) {
+  const header = cvNode(doc, 'header');
+  const right = cvNode(doc, 'div');
+  header.appendChild(right);
+  const add = (id, className) => {
+    const n = cvNode(doc, 'span');
+    n.id = id;
+    n.className = className;
+    right.appendChild(n);
+    return n;
+  };
+  const router = add('router-status', 'status-dot loading');
+  const access = add('access-status', 'status-dot loading');
+  const badge = add('pending-badge', 'pending-badge');
+  badge.textContent = '0';
+  badge.style.display = 'none';
+  header.querySelector = (sel) => cvFind(header, (n) => `#${n.id}` === sel)[0] || null;
+  return { header, router, access, badge };
+}
+
+function ssStore(snapshot) {
+  const listeners = new Set();
+  let snap = snapshot;
+  return {
+    listeners,
+    getSnapshot: () => snap,
+    subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    set(next) { snap = { ...snap, ...next }; Array.from(listeners).forEach((fn) => fn(snap)); },
+  };
+}
+
+const ssWrites = (n, count = n) => ({
+  status: 'success', count, pending_requests: Array.from({ length: n }, (_, i) => ({ request_id: `w${i}` })),
+});
+const ssSessions = (n) => ({ requests: Array.from({ length: n }, (_, i) => ({ request_id: `s${i}` })) });
+
+function ssAccess() {
+  const a = {
+    healthCalls: 0, lists: [], sessionCalls: 0,
+    healthResult: () => Promise.resolve({ status: 'healthy' }),
+    writeResult: () => Promise.resolve(ssWrites(0)),
+    sessionResult: () => Promise.resolve(ssSessions(0)),
+    health() { a.healthCalls += 1; return a.healthResult(); },
+    listPending(limit) { a.lists.push(limit); return a.writeResult(); },
+    getSessionRequests() { a.sessionCalls += 1; return a.sessionResult(); },
+  };
+  return a;
+}
+
+function ssPlatform() {
+  const t = cvTimers();
+  let visible = true;
+  const vis = new Set();
+  t.platform.isVisible = () => visible;
+  t.platform.onVisibilityChange = (fn) => { vis.add(fn); return () => vis.delete(fn); };
+  t.vis = vis;
+  t.setVisible = (v) => { visible = v; Array.from(vis).forEach((fn) => fn(v)); };
+  return t;
+}
+
+const SS_LIVE_READY = Object.freeze({ statusQuality: 'LIVE', heavy: { state: 'READY' }, ollama: { active: false } });
+
+async function ssFixture({ snapshot = SS_LIVE_READY, onOpenPending } = {}) {
+  const mod = await statusSummaryModule;
+  const h = ssHeader();
+  const store = ssStore(snapshot);
+  const access = ssAccess();
+  const timers = ssPlatform();
+  const summary = mod.createStatusSummary({
+    runtimeStore: store, accessClient: access, platform: timers.platform, config: {}, onOpenPending,
+  });
+  return { mod, ...h, accessDot: h.access, store, access, timers, summary };
+}
+
+test('AP-5a dots follow the one store snapshot: Router from statusQuality, runtime from the READY predicate', async () => {
+  const f = await ssFixture({ snapshot: { statusQuality: 'INIT', heavy: { state: 'STOPPED' }, ollama: { active: false } } });
+  f.summary.mount(f.header);
+  await settle();
+  assert.equal(f.store.listeners.size, 1, 'one store subscription');
+  assert.equal(f.router.className, 'status-dot loading');
+  assert.equal(f.header.attributes['data-runtime-state'], 'loading');
+
+  f.store.set({ statusQuality: 'LIVE', heavy: { state: 'READY' } });
+  assert.equal(f.router.className, 'status-dot online');
+  assert.equal(f.router.attributes['data-state'], 'online');
+  assert.deepEqual(f.summary.getSnapshot().runtime, { state: 'online', reason: 'Heavy READY' });
+  assert.equal(f.header.attributes['data-runtime-state'], 'online');
+
+  f.store.set({ heavy: { state: 'STARTING' } });
+  assert.deepEqual(f.summary.getSnapshot().runtime, { state: 'loading', reason: 'Heavy STARTING' });
+  f.store.set({ heavy: { state: 'STOPPED' }, ollama: { active: true } });
+  assert.deepEqual(f.summary.getSnapshot().runtime, { state: 'online', reason: 'Ollama active' });
+  f.store.set({ ollama: { active: false } });
+  assert.deepEqual(f.summary.getSnapshot().runtime, { state: 'offline', reason: 'no runtime is active' });
+
+  f.store.set({ statusQuality: 'UNKNOWN_STATUS_STALE', heavy: { state: 'READY' } });
+  assert.equal(f.router.className, 'status-dot offline');
+  assert.match(f.router.attributes['data-reason'], /Router/);
+  assert.match(f.router.title, /^Router: offline — /);
+  assert.equal(f.summary.getSnapshot().runtime.state, 'offline', 'a stale snapshot is never a READY runtime');
+  f.summary.dispose();
+});
+
+test('AP-5a Access dot: first read at mount, online only on a successful read, errors give offline + reason', async () => {
+  const f = await ssFixture();
+  assert.equal(f.summary.accessStatus.get(), null, 'nothing known before mount');
+  const events = [];
+  f.summary.accessStatus.subscribe((v) => events.push(v));
+  f.summary.mount(f.header);
+  await settle();
+  assert.equal(f.access.healthCalls, 1);
+  assert.equal(f.accessDot.className, 'status-dot online');
+  assert.equal(f.summary.accessStatus.get(), 'online');
+
+  f.access.healthResult = () => Promise.reject(new Error('Access service health check failed'));
+  f.timers.tick(30000);
+  await settle();
+  assert.equal(f.accessDot.className, 'status-dot offline');
+  assert.equal(f.accessDot.attributes['data-reason'], 'Access service health check failed');
+  assert.match(f.accessDot.title, /Access: offline — Access service health check failed/);
+  assert.equal(f.summary.accessStatus.get(), 'offline');
+
+  f.access.healthResult = () => Promise.resolve({ status: 'unhealthy' });
+  f.timers.tick(30000);
+  await settle();
+  assert.equal(f.accessDot.attributes['data-reason'], 'Access reports unhealthy');
+  assert.deepEqual(events, ['online', 'offline'], 'one event per change');
+  f.summary.dispose();
+
+  const g = await ssFixture();
+  g.access.healthResult = () => new Promise(() => {});
+  g.summary.mount(g.header);
+  await settle();
+  assert.equal(g.summary.accessStatus.get(), null, 'an unanswered read is not online');
+  assert.equal(g.accessDot.className, 'status-dot loading');
+  g.summary.dispose();
+});
+
+test('AP-5a cadences: Access every 30 s, badge every 10 s, one interval each, single-flight', async () => {
+  const f = await ssFixture();
+  f.summary.mount(f.header);
+  f.summary.mount(f.header);
+  await settle();
+  assert.deepEqual(f.timers.periods(), [f.mod.PENDING_BADGE_POLL_MS, f.mod.ACCESS_HEALTH_POLL_MS]);
+  assert.deepEqual([f.mod.PENDING_BADGE_POLL_MS, f.mod.ACCESS_HEALTH_POLL_MS], [10000, 30000]);
+  assert.deepEqual([f.access.healthCalls, f.access.lists.length, f.access.sessionCalls], [1, 1, 1], 'both read at mount');
+  f.timers.tick(10000);
+  await settle();
+  assert.deepEqual([f.access.healthCalls, f.access.lists.length, f.access.sessionCalls], [1, 2, 2]);
+  f.timers.tick(30000);
+  await settle();
+  assert.deepEqual([f.access.healthCalls, f.access.lists.length], [2, 2]);
+
+  f.access.writeResult = () => new Promise(() => {});
+  f.timers.tick(10000);
+  f.timers.tick(10000);
+  await settle();
+  assert.equal(f.access.lists.length, 3, 'no second badge read while one is in flight');
+  f.summary.dispose();
+});
+
+test('AP-5a badge: classified write list + sessions; count, N+ or ?, hidden only when both are complete and zero', async () => {
+  const { pendingBadgeFrom } = await statusSummaryModule;
+  const f = await ssFixture();
+  f.access.writeResult = () => new Promise(() => {});
+  f.summary.mount(f.header);
+  await settle();
+  assert.deepEqual([f.badge.textContent, f.badge.style.display], ['?', 'inline'], 'before any read: unknown, never 0');
+
+  f.summary.dispose();
+
+  const read = async (write, session) => {
+    const g = await ssFixture();
+    g.access.writeResult = write;
+    g.access.sessionResult = session;
+    g.summary.mount(g.header);
+    await settle();
+    const out = [g.badge.textContent, g.badge.style.display, g.badge.attributes['data-completeness']];
+    assert.deepEqual(g.access.lists, [100], 'the write list is read at PENDING_WRITE_LIMIT');
+    g.summary.dispose();
+    return out;
+  };
+  const ok = (v) => () => Promise.resolve(v);
+  const fail = () => Promise.reject(new Error('HTTP 503'));
+  assert.equal((await read(ok(ssWrites(0)), ok(ssSessions(0))))[1], 'none', 'zero and complete: hidden');
+  assert.deepEqual(await read(ok(ssWrites(99)), ok(ssSessions(0))), ['99', 'inline', 'complete']);
+  assert.deepEqual(await read(ok(ssWrites(100)), ok(ssSessions(0))), ['100+', 'inline', 'possibly_truncated']);
+  assert.deepEqual(await read(ok(ssWrites(100)), ok(ssSessions(2))), ['102+', 'inline', 'possibly_truncated']);
+  assert.deepEqual(await read(ok(ssWrites(0)), ok(ssSessions(2))), ['2', 'inline', 'complete'], 'sessions only');
+  assert.deepEqual(await read(fail, ok(ssSessions(2))), ['?', 'inline', 'unknown'], 'write list unreadable');
+  assert.deepEqual(await read(ok(ssWrites(3)), fail), ['3+', 'inline', 'possibly_truncated'], 'sessions unreadable');
+  assert.deepEqual(await read(ok(ssWrites(0)), fail), ['0+', 'inline', 'possibly_truncated'], 'never a bare 0');
+  assert.deepEqual(await read(ok(ssWrites(0, 5)), ok(ssSessions(0))), ['?', 'inline', 'unknown'], 'count mismatch');
+  assert.deepEqual(await read(fail, fail), ['?', 'inline', 'unknown']);
+  assert.deepEqual(pendingBadgeFrom(null, false, 0), { completeness: 'unknown', text: '?', hidden: false });
+});
+
+test('AP-5a hidden tab: ticks skip every read but keep the cadence; visible reads at once', async () => {
+  const f = await ssFixture();
+  f.summary.mount(f.header);
+  await settle();
+  f.timers.setVisible(false);
+  f.timers.tick(10000);
+  f.timers.tick(30000);
+  await settle();
+  assert.deepEqual([f.access.healthCalls, f.access.lists.length, f.access.sessionCalls], [1, 1, 1], 'no reads while hidden');
+  assert.deepEqual(f.timers.periods(), [10000, 30000], 'the cadence stays');
+  f.timers.setVisible(true);
+  await settle();
+  assert.deepEqual([f.access.healthCalls, f.access.lists.length, f.access.sessionCalls], [2, 2, 2], 'visible: immediate read');
+  f.summary.dispose();
+
+  const g = await ssFixture();
+  g.timers.setVisible(false);
+  g.summary.mount(g.header);
+  await settle();
+  assert.deepEqual([g.access.healthCalls, g.access.lists.length], [0, 0], 'a hidden mount reads nothing');
+  g.summary.dispose();
+});
+
+test('AP-5a dispose stops both timers, the store and visibility subscriptions, and ignores late answers', async () => {
+  const opened = [];
+  const f = await ssFixture({ onOpenPending: () => opened.push('governance') });
+  f.summary.mount(f.header);
+  await settle();
+  f.badge.dispatch('click');
+  assert.deepEqual(opened, ['governance'], 'the badge opens Governance');
+  assert.equal(f.badge.style.cursor, 'pointer');
+
+  let answer;
+  f.access.healthResult = () => new Promise((resolve, reject) => { answer = reject; });
+  f.timers.tick(30000);
+  const seen = [];
+  f.summary.subscribe((s) => seen.push(s));
+  f.summary.dispose();
+  f.summary.dispose();
+  assert.equal(f.timers.timers.size, 0, 'both intervals cleared');
+  assert.equal(f.store.listeners.size, 0);
+  assert.equal(f.timers.vis.size, 0);
+  assert.equal(f.badge.listenerCount('click'), 0);
+  answer(new Error('late'));
+  f.store.set({ statusQuality: 'UNKNOWN_STATUS_STALE' });
+  await settle();
+  assert.equal(f.accessDot.className, 'status-dot online', 'a late answer paints nothing');
+  assert.equal(f.router.className, 'status-dot online');
+  assert.deepEqual(seen, []);
+});
+
+test('AP-5a entry: one summary mounted into the header; Governance reads its live Access status', async () => {
+  const { bootWorkbench } = await entryModule;
+  const host = entryHost();
+  const h = ssHeader(host.document);
+  host.document.body.appendChild(h.header);
+  host.document.querySelector = (sel) => (sel === 'header.global-header' ? h.header : null);
+  host.routes['/access/health'] = [503, {}];
+  host.routes['/access/ops/pending'] = [200, ssWrites(0)];
+  host.routes['/access/ops/sessions/requests'] = [200, ssSessions(1)];
+  const count = (u) => host.fetched.filter(([, x]) => x === u).length;
+  await withFetch((url, init) => host.fetch(url, init), async () => {
+    const booted = bootWorkbench({ host });
+    await booted.ready;
+    await settle();
+    assert.ok(booted.statusSummary, 'the summary is exposed');
+    assert.equal(count('/access/health'), 1, 'one read at mount, no separate boot probe');
+    const every = (ms) => Array.from(host.intervals.values()).filter((t) => t.ms === ms);
+    assert.equal(every(30000).length, 1, 'one Access cadence');
+    assert.equal(every(10000).length, 1, 'one badge cadence');
+    assert.equal(h.router.className, 'status-dot online', 'heavy/status answered through the Router');
+    assert.equal(h.access.className, 'status-dot offline');
+    assert.deepEqual([h.badge.textContent, h.badge.style.display], ['1', 'inline']);
+    assert.equal(count('/access/ops/pending?limit=100'), 1, 'the badge reads at the server cap');
+
+    host.routes['/access/health'] = [200, { status: 'healthy' }];
+    every(30000)[0].fn();
+    await settle();
+    assert.equal(h.access.className, 'status-dot online');
+    const before = count('/access/ops/pending?limit=100');
+    await booted.app.navigation.navigate('governance');
+    await settle();
+    assert.ok(count('/access/ops/pending?limit=100') > before, 'Governance saw Access online and read its list');
+
+    h.badge.dispatch('click');
+    booted.dispose();
+    assert.equal(every(30000).length + every(10000).length, 0, 'dispose stopped both summary timers');
+    await settle();
+  });
+});
