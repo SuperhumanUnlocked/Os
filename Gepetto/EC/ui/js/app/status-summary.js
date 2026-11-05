@@ -8,17 +8,22 @@
 // replaces that with ONE app-level owner:
 //   - Router and Runtime come from the ONE RuntimeStatusStore snapshot, read
 //     with the same predicates the views use (no second Router/Heavy poll);
-//   - Access comes from a health read at mount and every 30 s;
+//   - Access comes from a health read at mount and every 30 s; it is online
+//     ONLY on a validated Access body (accessDotFromHealth, F185-28);
 //   - the badge reads the write list at PENDING_WRITE_LIMIT plus the session
 //     requests every 10 s, through classifyWritePendingList, and states what
-//     Governance states: a count, `N+` or `?`, never a fabricated 0;
+//     Governance states, through the one shared wording
+//     (pending-contract.js formatPendingBadge / isPendingBadgeHidden, F185-26 d):
+//     a count, `N+` or `?`, never a fabricated 0;
 //   - `accessStatus` is a subscribable port; entry.js threads `get` into the
 //     shared view platform, so Governance needs no global.
 // A hidden tab skips every read but keeps both cadences; becoming visible
 // reads at once. The module touches the DOM only through the `root` passed
 // to mount(), and time only through `platform`.
 
-import { PENDING_WRITE_LIMIT, classifyWritePendingList } from '../shared/pending-contract.js';
+import {
+  PENDING_WRITE_LIMIT, classifyWritePendingList, formatPendingBadge, isPendingBadgeHidden,
+} from '../shared/pending-contract.js';
 import { isChatReady } from './factories.js';
 
 export const ACCESS_HEALTH_POLL_MS = 30000;   // main.js:136
@@ -28,6 +33,11 @@ export const PENDING_BADGE_POLL_MS = 10000;   // main.js:137
 export const ROUTER_DOT_ID = 'router-status';
 export const ACCESS_DOT_ID = 'access-status';
 export const PENDING_BADGE_ID = 'pending-badge';
+
+// The Access /health body as EC/file_service/adapters/http_adapter.py:172-196
+// serves it: always 200 {status: 'healthy', service: ACCESS_SERVICE_NAME,
+// version, http_enabled, ip_allowlist_count[, workspace_root]}.
+export const ACCESS_SERVICE_NAME = 'Gepetto Access Service';
 
 const QUALITY_INIT = 'INIT';
 const QUALITY_STALE = 'UNKNOWN_STATUS_STALE';
@@ -69,8 +79,32 @@ export function runtimeDotFromSnapshot(snapshot) {
 }
 
 /**
- * The badge from both pending sources, worded as Governance words its count
- * (governance-view.js `_summaryText`), so the badge and the list agree.
+ * Access dot from a successful (2xx) /health body (F185-28). Online ONLY when
+ * the body is the Access handler's own: `status === 'healthy'` and
+ * `service === ACCESS_SERVICE_NAME`. Any other 200 (`{}`, a proxy page, another
+ * service) is offline with a reason, never green. A failed request is handled
+ * by the caller (offline with the error).
+ *
+ * @param {*} body parsed /health response body
+ * @returns {{state: 'online'|'offline', reason: string}}
+ */
+export function accessDotFromHealth(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { state: 'offline', reason: 'unexpected health body' };
+  }
+  if (body.service !== ACCESS_SERVICE_NAME) {
+    return { state: 'offline', reason: 'unexpected health body: not the Access service' };
+  }
+  if (body.status !== 'healthy') {
+    return { state: 'offline', reason: `Access reports ${body.status === undefined ? 'no status' : String(body.status)}` };
+  }
+  return { state: 'online', reason: '' };
+}
+
+/**
+ * The badge from both pending sources. Text and visibility are the shared
+ * rule (pending-contract.js formatPendingBadge / isPendingBadgeHidden), the
+ * same wording Governance paints, so the badge and the list agree.
  *
  * @param {object|null} writeCls classifyWritePendingList(...) result, or null when that read failed
  * @param {boolean} sessionOk    the session-requests read succeeded
@@ -78,18 +112,17 @@ export function runtimeDotFromSnapshot(snapshot) {
  * @returns {{completeness: 'complete'|'possibly_truncated'|'unknown', text: string, hidden: boolean}}
  */
 export function pendingBadgeFrom(writeCls, sessionOk, sessionCount) {
-  const sessions = sessionOk ? sessionCount : 0;
-  if (!writeCls || writeCls.completeness === 'unknown') {
-    return { completeness: 'unknown', text: '?', hidden: false };
-  }
-  if (writeCls.completeness === 'possibly_truncated') {
-    return { completeness: 'possibly_truncated', text: `${writeCls.minimumCount + sessions}+`, hidden: false };
-  }
-  if (!sessionOk) {
-    return { completeness: 'possibly_truncated', text: `${writeCls.minimumCount}+`, hidden: false };
-  }
-  const total = writeCls.minimumCount + sessions;
-  return { completeness: 'complete', text: String(total), hidden: total === 0 };
+  const summary = {
+    completeness: writeCls ? writeCls.completeness : 'unknown',
+    writeCount: writeCls ? writeCls.minimumCount : null,
+    sessionOk,
+    sessionCount: sessionOk ? sessionCount : 0,
+  };
+  // The badge's completeness is the weaker of the two sources: an unreadable
+  // session list makes a complete write list "at least this many".
+  const completeness = summary.completeness === 'complete' && !sessionOk
+    ? 'possibly_truncated' : summary.completeness;
+  return { completeness, text: formatPendingBadge(summary), hidden: isPendingBadgeHidden(summary) };
 }
 
 function _required(name, value, methods) {
@@ -224,10 +257,7 @@ export function createStatusSummary({ runtimeStore, accessClient, platform, conf
     accessInFlight = true;
     let next;
     try {
-      const body = await accessClient.health();
-      next = body && body.status === 'unhealthy'
-        ? { state: 'offline', reason: 'Access reports unhealthy' }
-        : { state: 'online', reason: '' };
+      next = accessDotFromHealth(await accessClient.health());
     } catch (e) {
       next = { state: 'offline', reason: (e && e.message) || String(e) };
     } finally {

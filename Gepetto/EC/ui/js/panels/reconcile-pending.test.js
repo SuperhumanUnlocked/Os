@@ -1035,3 +1035,31 @@ test('governance refresh serializes overlapping triggers and commits the queued 
   await govSettle();
   assert.strictEqual(f.client.limits.length, 3, 'nothing is left in flight or queued');
 });
+
+// --- BL-185 AP-9b-1: Governance's count is the shared wording -----------------
+
+test('AP-9b-1 governance count is the shared formatPendingBadge, a complete empty list included ("0", shown)', async () => {
+  const { formatPendingBadge, isPendingBadgeHidden } = await pendingContract;
+  const f = await govFixture();
+  await govActive(f);
+  assert.strictEqual(f.byId('governance-pending-count').textContent, '0', 'Governance shows the zero');
+  assert.deepStrictEqual(f.view.getPendingSummary(), { completeness: 'complete', text: '0' });
+  const zero = { completeness: 'complete', writeCount: 0, sessionOk: true, sessionCount: 0 };
+  assert.strictEqual(formatPendingBadge(zero), '0');
+  assert.strictEqual(isPendingBadgeHidden(zero), true, 'only the header hides it');
+
+  const cases = [
+    [() => { f.client.writeRows = [govRow('a')]; f.client.sessionRows = [{ target_client_id: 'c1', status: 'pending' }]; }, 'complete', 1, true, 1],
+    [() => { f.client.sessionError = new Error('down'); }, 'complete', 1, false, null],
+    [() => { f.client.sessionError = null; f.client.writeRows = Array.from({ length: 100 }, (_, i) => govRow(`r${i}`)); }, 'possibly_truncated', 100, true, 1],
+    [() => { f.client.listError = new Error('down'); }, 'unknown', null, true, 1],
+  ];
+  for (const [arrange, completeness, writeCount, sessionOk, sessionCount] of cases) {
+    arrange();
+    f.timers.tick(2000);
+    await govSettle();
+    const want = formatPendingBadge({ completeness, writeCount, sessionOk, sessionCount });
+    assert.strictEqual(f.byId('governance-pending-count').textContent, want, `${completeness}/${sessionOk}`);
+    assert.strictEqual(f.view.getPendingSummary().text, want);
+  }
+});

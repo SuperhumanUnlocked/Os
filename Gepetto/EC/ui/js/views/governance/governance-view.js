@@ -8,7 +8,9 @@
 // quick tab switch can leave two sets running (F185-03). This view keeps the
 // panel's markup and behaviour and changes only the truth rules:
 //   - every write list goes through classifyWritePendingList; a capped page
-//     shows "N+", an unreadable one an explicit unknown state, never 0;
+//     shows "N+", an unreadable one an explicit unknown state, never 0; the
+//     count wording is the shared formatPendingBadge (F185-26 d), the same
+//     the header badge paints;
 //   - PendingReconcile receives authoritativeKindsFor(...), so a card leaves
 //     only on authoritative absence or a server-terminal status;
 //   - an action's result is its typed outcome (action-outcomes.js): the card
@@ -21,7 +23,7 @@
 // confirm and the Access status come in as ports too.
 
 import {
-  PENDING_WRITE_LIMIT, classifyWritePendingList, authoritativeKindsFor,
+  PENDING_WRITE_LIMIT, classifyWritePendingList, authoritativeKindsFor, formatPendingBadge,
 } from '../../shared/pending-contract.js';
 import { classifyWriteAction, classifySessionAction } from './action-outcomes.js';
 
@@ -401,29 +403,31 @@ export function createGovernanceView({
 
   function _summaryText() {
     if (!summary) return { completeness: 'loading', count: '', line: '' };
-    const sessions = summary.sessionCount || 0;
     if (summary.completeness === 'unknown') {
       return {
         completeness: 'unknown',
-        count: '?',
+        count: formatPendingBadge(summary),
         line: 'Pending write requests could not be read — this list may be incomplete.',
       };
     }
+    // The count is the shared wording (pending-contract.js formatPendingBadge);
+    // Governance always shows it, a complete empty list included ('0').
+    const count = formatPendingBadge(summary);
     if (summary.completeness === 'possibly_truncated') {
       return {
         completeness: 'possibly_truncated',
-        count: `${summary.writeCount + sessions}+`,
+        count,
         line: `Showing the first ${PENDING_WRITE_LIMIT} pending write requests — more may exist.`,
       };
     }
     if (!summary.sessionOk) {
       return {
         completeness: 'possibly_truncated',
-        count: `${summary.writeCount}+`,
+        count,
         line: 'Session requests could not be read — this list may be incomplete.',
       };
     }
-    return { completeness: 'complete', count: String(summary.writeCount + sessions), line: '' };
+    return { completeness: 'complete', count, line: '' };
   }
 
   function getPendingSummary() {

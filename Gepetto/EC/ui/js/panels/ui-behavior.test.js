@@ -1307,7 +1307,7 @@ function entryHost({ config = BOOT_CONFIG, storage } = {}) {
     docListeners,
     configBody: 'window.GEPETTO_CONFIG = { uiBuild: "build-1" };',
     routes: {
-      '/access/health': [200, { status: 'healthy' }],
+      '/access/health': [200, { status: 'healthy', service: 'Gepetto Access Service' }],
       '/access/ops/clients': [200, { clients: [{ client_id: 'internal_2', display_name: 'Spark' }] }],
       '/router/api/profiles': [200, []],
       '/router/api/profiles/token': [200, { token: '' }],
@@ -1574,7 +1574,7 @@ const ssSessions = (n) => ({ requests: Array.from({ length: n }, (_, i) => ({ re
 function ssAccess() {
   const a = {
     healthCalls: 0, lists: [], sessionCalls: 0,
-    healthResult: () => Promise.resolve({ status: 'healthy' }),
+    healthResult: () => Promise.resolve({ status: 'healthy', service: 'Gepetto Access Service' }),
     writeResult: () => Promise.resolve(ssWrites(0)),
     sessionResult: () => Promise.resolve(ssSessions(0)),
     health() { a.healthCalls += 1; return a.healthResult(); },
@@ -1657,7 +1657,7 @@ test('AP-5a Access dot: first read at mount, online only on a successful read, e
   assert.match(f.accessDot.title, /Access: offline — Access service health check failed/);
   assert.equal(f.summary.accessStatus.get(), 'offline');
 
-  f.access.healthResult = () => Promise.resolve({ status: 'unhealthy' });
+  f.access.healthResult = () => Promise.resolve({ status: 'unhealthy', service: 'Gepetto Access Service' });
   f.timers.tick(30000);
   await settle();
   assert.equal(f.accessDot.attributes['data-reason'], 'Access reports unhealthy');
@@ -1807,7 +1807,7 @@ test('AP-5a entry: one summary mounted into the header; Governance reads its liv
     assert.deepEqual([h.badge.textContent, h.badge.style.display], ['1', 'inline']);
     assert.equal(count('/access/ops/pending?limit=100'), 1, 'the badge reads at the server cap');
 
-    host.routes['/access/health'] = [200, { status: 'healthy' }];
+    host.routes['/access/health'] = [200, { status: 'healthy', service: 'Gepetto Access Service' }];
     every(30000)[0].fn();
     await settle();
     assert.equal(h.access.className, 'status-dot online');
@@ -1896,4 +1896,107 @@ test('BL143 health counter survives backend-store-chat projection and repaint', 
   status('CHECKING', { health_checks: null });
   assert.match(text(), /Health check/);
   assert.doesNotMatch(text(), /undefined|null|3\/5/);
+});
+
+// --- BL-185 AP-9b-1: shared badge wording, validated Access health, one truncation owner ---
+
+const pendingContractModule = import(apUrl('shared/pending-contract.js'));
+
+test('AP-9b-1 formatPendingBadge / isPendingBadgeHidden: one wording for N, N+ and ?; hidden only when both are complete and zero', async () => {
+  const { formatPendingBadge, isPendingBadgeHidden } = await pendingContractModule;
+  const { pendingBadgeFrom } = await statusSummaryModule;
+  const s = (completeness, writeCount, sessionOk, sessionCount) => ({ completeness, writeCount, sessionOk, sessionCount });
+  const rows = [
+    [null, '?', false],
+    [s('unknown', null, true, 2), '?', false],
+    [s('unknown', null, false, null), '?', false],
+    [s('complete', 99, true, 0), '99', false],
+    [s('complete', 0, true, 2), '2', false],
+    [s('complete', 0, true, 0), '0', true],
+    [s('possibly_truncated', 100, true, 0), '100+', false],
+    [s('possibly_truncated', 100, true, 2), '102+', false],
+    [s('complete', 3, false, null), '3+', false],
+    [s('complete', 0, false, null), '0+', false],
+  ];
+  for (const [summary, text, hidden] of rows) {
+    assert.equal(formatPendingBadge(summary), text, JSON.stringify(summary));
+    assert.equal(isPendingBadgeHidden(summary), hidden, JSON.stringify(summary));
+    assert.notEqual(formatPendingBadge(summary), '', 'never an empty string: visibility is the second export');
+  }
+  // The header badge is the shared rule: text AND hidden from the two exports.
+  const cls = (completeness, minimumCount) => ({ rows: [], completeness, minimumCount });
+  const header = [
+    [[cls('complete', 0), true, 0], { completeness: 'complete', text: '0', hidden: true }],
+    [[cls('complete', 99), true, 0], { completeness: 'complete', text: '99', hidden: false }],
+    [[cls('possibly_truncated', 100), true, 2], { completeness: 'possibly_truncated', text: '102+', hidden: false }],
+    [[cls('complete', 0), false, 0], { completeness: 'possibly_truncated', text: '0+', hidden: false }],
+    [[cls('unknown', null), true, 2], { completeness: 'unknown', text: '?', hidden: false }],
+  ];
+  for (const [args, want] of header) assert.deepEqual(pendingBadgeFrom(...args), want, JSON.stringify(args));
+});
+
+test('AP-9b-1 Access dot: online only on the Access health body; a 200 with {} is offline with a reason', async () => {
+  const { accessDotFromHealth, ACCESS_SERVICE_NAME } = await statusSummaryModule;
+  assert.equal(ACCESS_SERVICE_NAME, 'Gepetto Access Service', 'EC/file_service/adapters/http_adapter.py:182');
+  // The served body (http_adapter.py:180-194), workspace_root only for a worker-self caller.
+  const served = { status: 'healthy', service: ACCESS_SERVICE_NAME, version: '1.0.0', http_enabled: true, ip_allowlist_count: 2 };
+  assert.deepEqual(accessDotFromHealth(served), { state: 'online', reason: '' });
+  assert.deepEqual(accessDotFromHealth({ ...served, workspace_root: 'D:/ws' }), { state: 'online', reason: '' });
+  const offline = [
+    [{}, 'unexpected health body: not the Access service'],
+    [null, 'unexpected health body'],
+    ['<html>', 'unexpected health body'],
+    [[served], 'unexpected health body'],
+    [{ status: 'healthy' }, 'unexpected health body: not the Access service'],
+    [{ status: 'healthy', service: 'Gepetto Router' }, 'unexpected health body: not the Access service'],
+    [{ status: 'degraded', service: ACCESS_SERVICE_NAME }, 'Access reports degraded'],
+    [{ service: ACCESS_SERVICE_NAME }, 'Access reports no status'],
+  ];
+  for (const [body, reason] of offline) {
+    assert.deepEqual(accessDotFromHealth(body), { state: 'offline', reason }, JSON.stringify(body));
+  }
+
+  const f = await ssFixture();
+  f.access.healthResult = () => Promise.resolve({});
+  f.summary.mount(f.header);
+  await settle();
+  assert.equal(f.accessDot.className, 'status-dot offline', 'a 200 {} is NOT online');
+  assert.equal(f.accessDot.attributes['data-reason'], 'unexpected health body: not the Access service');
+  assert.equal(f.summary.accessStatus.get(), 'offline');
+  f.access.healthResult = () => Promise.resolve(served);
+  f.timers.tick(30000);
+  await settle();
+  assert.equal(f.accessDot.className, 'status-dot online', 'the served body is');
+  f.summary.dispose();
+});
+
+test('AP-9b-1 chat truncation: the session is the one owner (201 -> 200 stored, quota -> last 50); the view holds no cap', async () => {
+  const { CHAT_MAX_MESSAGES, CHAT_QUOTA_FALLBACK } = await chatModules;
+  assert.deepEqual([CHAT_MAX_MESSAGES, CHAT_QUOTA_FALLBACK], [200, 50]);
+  const full = Array.from({ length: 200 }, (_, i) => ({ role: 'user', content: `m${i}` }));
+  const cap = await chatFixture({ stored: { 'gepetto.chat.unified': JSON.stringify({ messages: full, timestamp: 1 }) } });
+  const sent = cap.session.beginSend(SEND);             // message 201
+  assert.equal(cap.stored().messages.length, 200, '201 messages -> 200 stored');
+  assert.equal(cap.stored().messages[0].content, 'm1', 'the oldest is dropped');
+  assert.equal(cap.stored().messages.at(-1).content, 'hello');
+  assert.deepEqual(cap.session.getSnapshot().messages, cap.stored().messages, 'the snapshot is what storage holds');
+  cap.port.executes[0].gate.resolve({ content: 'x' });
+  await sent;
+
+  const big = Array.from({ length: 120 }, (_, i) => ({ role: 'user', content: `b${i}` }));
+  const quota = await chatFixture({ stored: { 'gepetto.chat.unified': JSON.stringify({ messages: big, timestamp: 1 }) } });
+  quota.storage.quotaFailures = 1;
+  const q = quota.session.beginSend(SEND);
+  assert.equal(quota.stored().messages.length, 50, 'quota error -> last 50');
+  assert.equal(quota.stored().messages[0].content, 'b71');
+  assert.equal(quota.stored().messages.at(-1).content, 'hello');
+  assert.deepEqual(quota.session.getSnapshot().messages, quota.stored().messages);
+  quota.port.executes[0].gate.resolve({ content: 'y' });
+  await q;
+
+  // F185-13: the view renders what the session holds; it owns no cap of its own.
+  const viewSrc = fs.readFileSync(path.join(__dirname, '..', 'views', 'chat', 'chat-view.js'), 'utf8');
+  for (const marker of [/slice\(\s*-/, /CHAT_MAX_MESSAGES/, /CHAT_QUOTA_FALLBACK/, /QuotaExceededError/, /\btruncateHistory\b/]) {
+    assert.doesNotMatch(viewSrc, marker, `chat-view.js carries a truncation copy (${marker})`);
+  }
 });

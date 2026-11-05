@@ -63,3 +63,41 @@ export function authoritativeKindsFor(writeClassification, sessionFetchOk) {
   if (sessionFetchOk === true) kinds.push('session');
   return kinds;
 }
+
+/**
+ * The one pending-count wording (AP-1/5a rule; F185-26 d). The header badge
+ * and the Governance count both read it, so they cannot drift. Pure.
+ *
+ * @param {{completeness: 'complete'|'possibly_truncated'|'unknown',
+ *          writeCount: number|null, sessionOk: boolean,
+ *          sessionCount: number|null}|null} summary
+ *   completeness/writeCount from classifyWritePendingList (writeCount is its
+ *   minimumCount); sessionOk/sessionCount from the session-requests read.
+ *   null or 'unknown' -> the write list could not be read.
+ * @returns {string} 'N' when both sources are complete; 'N+' when the write
+ *   list is a full page or the session read failed (never a bare 0); '?' when
+ *   the write list is unknown. Never '': visibility is isPendingBadgeHidden.
+ */
+export function formatPendingBadge(summary) {
+  if (!summary || summary.completeness === 'unknown') return '?';
+  const writes = summary.writeCount || 0;
+  const sessions = summary.sessionOk ? (summary.sessionCount || 0) : 0;
+  if (summary.completeness === 'possibly_truncated') return `${writes + sessions}+`;
+  if (!summary.sessionOk) return `${writes}+`;
+  return String(writes + sessions);
+}
+
+/**
+ * Whether a badge for this summary is hidden: true iff both sources are
+ * complete (write list complete AND session read ok) and the total is zero.
+ * Pure; same input shape as formatPendingBadge.
+ *
+ * @param {object|null} summary see formatPendingBadge
+ * @returns {boolean}
+ */
+export function isPendingBadgeHidden(summary) {
+  return Boolean(summary)
+    && summary.completeness === 'complete'
+    && summary.sessionOk === true
+    && (summary.writeCount || 0) + (summary.sessionCount || 0) === 0;
+}
