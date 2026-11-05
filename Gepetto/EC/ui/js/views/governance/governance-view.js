@@ -1,12 +1,13 @@
 // No fetch, no storage, no window/document globals. Final-path Governance view (D2 port).
 //
-// WHY: the served panel (panels/governance-panel.js) trusts HTTP success. It
-// asks for 200 rows from an endpoint that caps at 100 and treats the capped
-// list as complete (F185-01), drops a card the moment approve/reject answers
-// 2xx whatever the typed outcome says (F185-02), shows a gate refusal or a
-// 404 as "unknown" (F185-08/09), and starts its timers after an await, so a
-// quick tab switch can leave two sets running (F185-03). This view keeps the
-// panel's markup and behaviour and changes only the truth rules:
+// WHY: the classic panel this view replaced ((retired AP-9a)
+// (retired AP-9a) panels/governance-panel.js) trusted HTTP success. It asked for 200 rows from
+// an endpoint that caps at 100 and treated the capped list as complete
+// (F185-01), dropped a card the moment approve/reject answered 2xx whatever
+// the typed outcome said (F185-02), showed a gate refusal or a 404 as
+// "unknown" (F185-08/09), and started its timers after an await, so a quick
+// tab switch could leave two sets running (F185-03). This view kept the
+// panel's markup and behaviour and changed only the truth rules:
 //   - every write list goes through classifyWritePendingList; a capped page
 //     shows "N+", an unreadable one an explicit unknown state, never 0; the
 //     count wording is the shared formatPendingBadge (F185-26 d), the same
@@ -19,22 +20,27 @@
 //     success.
 // Timers start synchronously on a current activation and every await
 // re-checks isCurrent() before touching DOM, state or timers. PendingReconcile
-// is a classic script, so it is injected as a port. Clients, timers, clock,
-// confirm and the Access status come in as ports too.
+// (the panels/reconcile-pending.js ES module) comes in as a port, passed by
+// app/factories.js; clients, timers, clock, confirm and the Access status come
+// in as ports too.
+//
+// Provenance: `<file>:<lines>` cites below, and bare `:<lines>` cites under a
+// section header, name the classic files retired in AP-9a (251d37ed). They are
+// history for the line map, not code this page loads.
 
 import {
   PENDING_WRITE_LIMIT, classifyWritePendingList, authoritativeKindsFor, formatPendingBadge,
 } from '../../shared/pending-contract.js';
 import { classifyWriteAction, classifySessionAction } from './action-outcomes.js';
 
-// governance-panel.js:87-96.
+// (retired AP-9a) governance-panel.js:87-96.
 export const GOVERNANCE_PENDING_POLL_MS = 2000;
 export const GOVERNANCE_SESSIONS_POLL_MS = 30000;
-// governance-panel.js:1135, :924.
+// (retired AP-9a) governance-panel.js:1135, :924.
 const TOAST_MS = 3000;
 const GRANT_FEEDBACK_MS = 8000;
 
-// governance-panel.js:677-682.
+// (retired AP-9a) governance-panel.js:677-682.
 export const GRANT_MODE_LABELS = {
   '': 'Not granted',
   auto: 'Auto',
@@ -42,7 +48,7 @@ export const GRANT_MODE_LABELS = {
   confirmation: 'Confirmation',
 };
 
-// governance-panel.js:690-695.
+// (retired AP-9a) governance-panel.js:690-695.
 export function grantModeHelp(ttl) {
   const session = ttl
     ? `Session = an operator-approved session (valid ${ttl})`
@@ -50,7 +56,7 @@ export function grantModeHelp(ttl) {
   return `Auto = direct execution | ${session} | Confirmation = each request is approved. Changes apply to new operations only.`;
 }
 
-// governance-panel.js:1085-1089 escapes &, <, > (textContent -> innerHTML);
+// (retired AP-9a) governance-panel.js:1085-1089 escapes &, <, > (textContent -> innerHTML);
 // the quote is escaped too because these strings also fill attributes.
 function escapeHtml(text) {
   return String(text === null || text === undefined ? '' : text)
@@ -66,14 +72,17 @@ function _hostPlatform() {
     clearTimeout: (id) => host.clearTimeout(id),
     now: () => Date.now(),
     confirm: (text) => (typeof host.confirm === 'function' ? host.confirm(text) : false),
-    // main.js:154-156 publishes it; AP-5 owns health.
+    // Fallback only. (retired AP-4c-2) main.js:154-156 published
+    // window.lastAccessStatus; nothing sets it now. The app passes
+    // platform.accessStatus (app/factories.js createHostPlatform), fed by the
+    // status summary (app/entry.js), so this default reads undefined.
     accessStatus: () => host.lastAccessStatus,
   };
 }
 
 /**
  * Normalize write and session requests into unified card items
- * (governance-panel.js:219-268).
+ * ((retired AP-9a) governance-panel.js:219-268).
  */
 function normalizePendingRequests(writeRequests, sessionRequests) {
   const unified = [];
@@ -172,7 +181,7 @@ function _outcomeMarker(action, outcome) {
  * @param {object} [options.routerClient]   accepted for the shared view ctx; Governance makes no Router call
  * @param {object} [options.runtimeStore]   accepted for the shared view ctx; Governance reads no runtime status
  * @param {{reconcile: Function, signature: Function, cardKey: Function}} options.pendingReconcile
- *   panels/reconcile-pending.js (classic script, injected)
+ *   the panels/reconcile-pending.js ES module (app/factories.js passes it)
  * @param {(id: string) => any} [options.navigate]
  * @param {object} [options.config]
  * @param {{setInterval?: Function, clearInterval?: Function, setTimeout?: Function,
@@ -211,7 +220,7 @@ export function createGovernanceView({
   let pendingTimer = null;
   let sessionsTimer = null;
 
-  // Pending state (governance-panel.js:16-27): retained cards survive deactivate.
+  // Pending state ((retired AP-9a) governance-panel.js:16-27): retained cards survive deactivate.
   let cards = new Map();
   const markers = new Map();        // card key -> {kind, text}
   let lastRenderKey = null;
@@ -254,7 +263,7 @@ export function createGovernanceView({
   }
 
   function formatTime(isoString) {
-    // governance-panel.js:1091-1102 (clock from the platform).
+    // (retired AP-9a) governance-panel.js:1091-1102 (clock from the platform).
     if (!isoString) return '-';
     const date = new Date(isoString);
     const diffMins = Math.floor((p.now() - date.getTime()) / 60000);
@@ -265,7 +274,7 @@ export function createGovernanceView({
   }
 
   function formatDate(dateStr) {
-    // governance-panel.js:1104-1113.
+    // (retired AP-9a) governance-panel.js:1104-1113.
     if (!dateStr) return '-';
     const date = new Date(dateStr);
     if (isNaN(date.getTime())) return dateStr;
@@ -273,7 +282,7 @@ export function createGovernanceView({
   }
 
   function showToast(message, type = 'success') {
-    // governance-panel.js:1125-1136.
+    // (retired AP-9a) governance-panel.js:1125-1136.
     overlays.forEach((node) => { if (node.id === 'toast') { _detach(node); overlays.delete(node); } });
     const toast = _el('div', { id: 'toast', className: `toast toast-${type}`, text: message });
     doc.body.appendChild(toast);
@@ -281,7 +290,7 @@ export function createGovernanceView({
     _later(() => { _detach(toast); overlays.delete(toast); }, TOAST_MS);
   }
 
-  // --- mount (governance-panel.js:146-191) ------------------------------------
+  // --- mount ((retired AP-9a) governance-panel.js:146-191) ------------------------------------
 
   function _section(title, containerId, loadingText, withRefresh) {
     const section = _el('div', { className: 'governance-section' });
@@ -330,7 +339,7 @@ export function createGovernanceView({
     el.content.appendChild(clients.section);
     el.root.appendChild(el.content);
 
-    // governance-panel.js:150-156.
+    // (retired AP-9a) governance-panel.js:150-156.
     el.offline = _el('div', { className: 'governance-content' });
     el.offline.appendChild(_el('p', {
       className: 'governance-error', text: 'Access Service is offline. Governance panel unavailable.',
@@ -339,7 +348,7 @@ export function createGovernanceView({
     el.root.appendChild(el.offline);
     root.appendChild(el.root);
 
-    // governance-panel.js:59-83, :194-197: view-owned listeners.
+    // (retired AP-9a) governance-panel.js:59-83, :194-197: view-owned listeners.
     _on(el.refresh, 'click', () => { refreshPending(); });
     _on(el.pendingList, 'click', handlePendingClick);
     _on(el.sessions, 'click', handleSessionsClick);
@@ -348,7 +357,7 @@ export function createGovernanceView({
     _on(el.clients, 'keydown', handleClientsKeydown);
   }
 
-  // --- pending: read + reconcile (governance-panel.js:270-353) ---------------
+  // --- pending: read + reconcile ((retired AP-9a) governance-panel.js:270-353) ---------------
 
   async function refreshPending() {
     if (!_active()) return;
@@ -399,7 +408,7 @@ export function createGovernanceView({
     _render();
   }
 
-  // --- pending: render (governance-panel.js:355-467) ---------------------------
+  // --- pending: render ((retired AP-9a) governance-panel.js:355-467) ---------------------------
 
   function _summaryText() {
     if (!summary) return { completeness: 'loading', count: '', line: '' };
@@ -536,7 +545,7 @@ export function createGovernanceView({
     _cardNodes().forEach((n) => { if (!seen.has(n.dataset.key)) list.removeChild(n); });
   }
 
-  // --- pending: actions (governance-panel.js:469-595) ----------------------------
+  // --- pending: actions ((retired AP-9a) governance-panel.js:469-595) ----------------------------
 
   function handlePendingClick(e) {
     if (!_active()) return;
@@ -601,7 +610,7 @@ export function createGovernanceView({
   }
 
   function handlePreview(key) {
-    // governance-panel.js:539-548: the staged projection, no fetch.
+    // (retired AP-9a) governance-panel.js:539-548: the staged projection, no fetch.
     const item = cards.get(key);
     if (!item) return;
     showPreviewModal(item.preview, item.id, item.summary, item.preview_truncated);
@@ -617,7 +626,7 @@ export function createGovernanceView({
   }
 
   function showPreviewModal(content, requestId, targetPath, truncated) {
-    // governance-panel.js:550-595.
+    // (retired AP-9a) governance-panel.js:550-595.
     const { modal, close } = _modal('preview-modal');
     modal.innerHTML = `
       <div class="preview-modal-content">
@@ -647,7 +656,7 @@ export function createGovernanceView({
     doc.body.appendChild(modal);
   }
 
-  // --- active sessions (governance-panel.js:599-667) -----------------------------
+  // --- active sessions ((retired AP-9a) governance-panel.js:599-667) -----------------------------
 
   async function refreshSessions() {
     const token = isCurrent;
@@ -714,7 +723,7 @@ export function createGovernanceView({
     }
   }
 
-  // --- client capability grants (governance-panel.js:697-925) ----------------------
+  // --- client capability grants ((retired AP-9a) governance-panel.js:697-925) ----------------------
 
   async function refreshClientSettings() {
     const token = isCurrent;
@@ -831,7 +840,7 @@ export function createGovernanceView({
   }
 
   function toggleGrantHelp(toggle) {
-    // governance-panel.js:846-855; the explanation is found in its own group
+    // (retired AP-9a) governance-panel.js:846-855; the explanation is found in its own group
     // (no document-wide id lookup).
     const group = toggle.closest('details');
     const help = group ? group.querySelector('.grant-help') : null;
@@ -890,7 +899,7 @@ export function createGovernanceView({
     _later(() => feedback.remove(), GRANT_FEEDBACK_MS);
   }
 
-  // --- per-client workspace root (governance-panel.js:929-1081) ---------------------
+  // --- per-client workspace root ((retired AP-9a) governance-panel.js:929-1081) ---------------------
 
   function showWorkspaceRootChangeModal(slotId, currentRoot) {
     const { modal, close } = _modal('ws-root-modal');
@@ -1025,7 +1034,7 @@ export function createGovernanceView({
     return lines.join('');
   }
 
-  // --- D2 port (governance-panel.js:45-144) ---------------------------------------
+  // --- D2 port ((retired AP-9a) governance-panel.js:45-144) ---------------------------------------
 
   async function activate(ctx = {}) {
     const token = typeof ctx.isCurrent === 'function' ? ctx.isCurrent : () => true;

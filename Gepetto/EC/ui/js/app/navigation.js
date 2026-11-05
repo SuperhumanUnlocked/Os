@@ -9,7 +9,9 @@
 // before touching listeners or paint, because a later navigate() can
 // supersede it while it is still pending.
 
-// Same key and string value as ServiceHub.switchToPanel (boot restore).
+// Same key and string value as the retired ServiceHub.switchToPanel
+// ((retired AP-4c-2) service-hub.js), so a choice stored by the old page
+// still restores.
 export const ACTIVE_VIEW_STORAGE_KEY = 'gepetto.ui.activePanel';
 
 /**

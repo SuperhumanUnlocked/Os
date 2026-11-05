@@ -1,5 +1,6 @@
 // Design:
-// - ONE snapshot store, registered at the ServiceHub. Backend + registry stay
+// - ONE snapshot store, built once by app/factories.js and handed to every
+//   consumer through ports. Backend + registry stay
 //   authoritative; this store is a projection that the UI reads instead of each
 //   panel polling and caching its own copy.
 // - Snapshot: profiles[], per-slot/per-runtime runtime state, the Heavy lane

@@ -1,8 +1,8 @@
 // App-owned status summary (BL-185 AP-5a): the header's dots and pending badge.
 //
-// WHY: one status truth, no view-owned polls. Before the ESM cutover, main.js
+// WHY: one status truth, no view-owned polls. Before the ESM cutover, (retired AP-4c-2) main.js
 // ran its own 30 s Router + Access health timer and a 10 s badge timer, and it
-// published `window.lastAccessStatus` for Governance (main.js:136-156 at
+// published `window.lastAccessStatus` for Governance ((retired AP-4c-2) main.js:136-156 at
 // 0fa86482). The badge added raw list lengths at a 200 limit the server caps
 // at 100 (F185-18), so a truncated page read as an exact count. This module
 // replaces that with ONE app-level owner:
@@ -26,8 +26,8 @@ import {
 } from '../shared/pending-contract.js';
 import { isChatReady } from './factories.js';
 
-export const ACCESS_HEALTH_POLL_MS = 30000;   // main.js:136
-export const PENDING_BADGE_POLL_MS = 10000;   // main.js:137
+export const ACCESS_HEALTH_POLL_MS = 30000;   // (retired AP-4c-2) main.js:136
+export const PENDING_BADGE_POLL_MS = 10000;   // (retired AP-4c-2) main.js:137
 
 // index.html header ids; base.css colours `.status-dot.{online,offline,loading}`.
 export const ROUTER_DOT_ID = 'router-status';
@@ -61,7 +61,7 @@ export function routerDotFromSnapshot(snapshot) {
 
 /**
  * Runtime state from the store snapshot: online when the Chat lamp would say
- * READY (factories.js `isChatReady`, i.e. chat-view.js `_deriveStatus`).
+ * READY (factories.js `isChatReady`, i.e. views/chat/chat-view.js `_deriveStatus`).
  *
  * @param {object|null} snapshot RuntimeStatusStore#getSnapshot()
  * @returns {{state: 'online'|'offline'|'loading', reason: string}}
@@ -150,7 +150,7 @@ function _byId(root, id) {
  * @param {{setInterval: Function, clearInterval: Function, isVisible?: () => boolean,
  *          onVisibilityChange?: (fn: (visible: boolean) => void) => () => void}} options.platform
  * @param {object} [options.config] the shared config (read nothing today; the cadences are fixed)
- * @param {() => void} [options.onOpenPending] called when the badge is clicked (main.js:146-152)
+ * @param {() => void} [options.onOpenPending] called when the badge is clicked ((retired AP-4c-2) main.js:146-152)
  * @returns {{mount(root: object|null): void,
  *            getSnapshot(): {router: object, runtime: object, access: object, pending: object},
  *            subscribe(listener: (snapshot: object) => void): () => void,

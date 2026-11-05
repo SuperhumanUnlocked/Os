@@ -21,16 +21,16 @@ import { createChatView } from '../views/chat/chat-view.js';
 import { createGovernanceView } from '../views/governance/governance-view.js';
 import { createRuntimeView } from '../views/runtime/runtime-view.js';
 
-/** The Chat view's client slot (panels/chat-panel.js:30). */
+/** The Chat view's client slot ((retired AP-9a) panels/chat-panel.js:30). */
 export const CHAT_SLOT_ID = 'internal_2';
-/** The store's boot read and its loop (main.js:178-180). */
+/** The store's boot read and its loop ((retired AP-4c-2) main.js:178-180). */
 export const STORE_HYDRATE_TIMEOUT_MS = 4000;
 export const STORE_POLL_MS = 2000;
-/** Fetched as data, relative to the page, cache-busted (runtime-launch-panel.js:476-486). */
+/** Fetched as data, relative to the page, cache-busted ((retired AP-9a) runtime-launch-panel.js:476-486). */
 export const RUNTIME_SPECS_PATH = 'config/runtime_specs.v0.json';
 
-/** View ids, in tab order. The ids are the served panel ids, so the stored
- * `gepetto.ui.activePanel` value from the old page still restores. */
+/** View ids, in tab order. The ids are the retired classic panel ids, so the
+ * stored `gepetto.ui.activePanel` value from the old page still restores. */
 export const VIEW_IDS = Object.freeze(['chat', 'governance', 'runtime-launch']);
 
 /**
@@ -181,7 +181,7 @@ export function createViewFactories({ platform, loadSpecs, roots }) {
 
 /**
  * Start the one store exactly once: hydrate without blocking first paint, and
- * start the poll loop whatever hydrate answered (main.js:178-180). A second
+ * start the poll loop whatever hydrate answered ((retired AP-4c-2) main.js:178-180). A second
  * call for the same store is a no-op. `stop()` stops the loop and prevents a
  * late hydrate from starting it after the app is gone.
  *

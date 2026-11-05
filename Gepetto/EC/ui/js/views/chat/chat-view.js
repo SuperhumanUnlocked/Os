@@ -1,38 +1,43 @@
 // No fetch, no storage, no window/document globals. Final-path Chat view (D2 port).
 //
-// WHY: the served Chat (panels/chat-view.js + chat-view-renderer.js +
-// chat-view-worker.js) owns its own send, rehydrate poll and storage, and
-// reaches window.serviceHub and the Runtime panel for status. Here the view is
+// WHY: the classic Chat ((retired AP-9a) panels/chat-view.js +
+// (retired AP-9a) chat-view-renderer.js + chat-view-worker.js) owned its own send, rehydrate
+// poll and storage, and reached window.serviceHub and the Runtime panel for
+// status. Here the view is
 // only a projection. The app-owned ChatSession (chat-session.js) owns the
 // command, the result and storage; RuntimeStatusStore owns runtime status.
 // The view builds its DOM once at mount, subscribes only while active, renders
 // the session's arrivals (full result objects) once and acknowledges them, and
 // drives resumePending() on today's 2 s cadence while a send is pending and
 // not in flight. Leaving Chat stops the view's timers and subscriptions, never
-// an operation. Markup, ids, classes and strings are transcribed from the
-// served files (line map in the AP-4b-chat report). `platform` injects timers,
+// an operation. Markup, ids, classes and strings are transcribed from those
+// classic files (line map in the AP-4b-chat report). `platform` injects timers,
 // clock and clipboard, so nothing below reads a host global directly.
+//
+// Provenance: every `<file>:<lines>` cite below names a classic file retired in
+// AP-9a (251d37ed); a bare `(retired AP-9a) panels/chat-view.js` there is the classic
+// (retired AP-9a) panels/chat-view.js, not this file.
 
-// chat-view.js:37 CV_REHYDRATE_POLL_MS.
+// (retired AP-9a) panels/chat-view.js:37 CV_REHYDRATE_POLL_MS.
 export const CHAT_RESUME_POLL_MS = 2000;
-// chat-view-worker.js:193-197 worker elapsed counter.
+// (retired AP-9a) chat-view-worker.js:193-197 worker elapsed counter.
 const ELAPSED_TICK_MS = 1000;
-// chat-view-renderer.js:287 "Copied!" reset.
+// (retired AP-9a) chat-view-renderer.js:287 "Copied!" reset.
 const COPY_RESET_MS = 1500;
-// chat-view-renderer.js:326-330 system messages FIFO.
+// (retired AP-9a) chat-view-renderer.js:326-330 system messages FIFO.
 const SYSTEM_MESSAGE_LIMIT = 5;
 
-// chat-view-renderer.js:84-89.
+// (retired AP-9a) chat-view-renderer.js:84-89.
 const LAMPS = {
   STOPPED: '⚪', OFF: '⚪',
   STARTING: '\u{1F7E1}', CHECKING: '\u{1F7E1}', WARMING: '\u{1F7E1}', STOPPING: '\u{1F7E1}',
   READY: '\u{1F7E2}',
   ERROR: '\u{1F534}',
 };
-// chat-view-renderer.js:100.
+// (retired AP-9a) chat-view-renderer.js:100.
 const LOADING_STATES = ['STARTING', 'CHECKING', 'WARMING'];
 
-// chat-view-renderer.js:39-45.
+// (retired AP-9a) chat-view-renderer.js:39-45.
 const MAX_TOKEN_OPTIONS = [
   ['', 'Profile default'], ['2048', '2k'], ['4096', '4k'], ['8192', '8k'], ['16384', '16k'],
 ];
@@ -49,14 +54,14 @@ function _hostPlatform() {
   };
 }
 
-// The served escapeHtml (chat-view.js:758-762) is textContent -> innerHTML,
+// The served escapeHtml ((retired AP-9a) panels/chat-view.js:758-762) is textContent -> innerHTML,
 // which escapes exactly &, < and >.
 function escapeHtml(text) {
   return String(text === null || text === undefined ? '' : text)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-// chat-view.js:723-751.
+// (retired AP-9a) panels/chat-view.js:723-751.
 function extractThinkBlock(content) {
   let match = content.match(/<think>([\s\S]*?)<\/think>/);
   if (match) {
@@ -72,7 +77,7 @@ function extractThinkBlock(content) {
   return { think: null, rest: content };
 }
 
-// chat-view.js:690-716.
+// (retired AP-9a) panels/chat-view.js:690-716.
 function formatTelemetry(data) {
   let timeStr = '—';
   if (data.timing?.latency_ms) {
@@ -92,7 +97,7 @@ function formatTelemetry(data) {
   return { time: timeStr, tokens: tokenStr, model: modelId };
 }
 
-// chat-view-worker.js:205-217.
+// (retired AP-9a) chat-view-worker.js:205-217.
 function formatWorkerTelemetry(result) {
   return {
     time: result.diagnostics?.total_wall_clock_ms
@@ -105,7 +110,7 @@ function formatWorkerTelemetry(result) {
   };
 }
 
-// chat-view-worker.js:224-237.
+// (retired AP-9a) chat-view-worker.js:224-237.
 function truncateToolArgs(args) {
   if (typeof args === 'string') return args.length > 80 ? args.substring(0, 77) + '…' : args;
   if (typeof args === 'object') {
@@ -178,7 +183,7 @@ export function createChatView({
   let resumeTimer = null;
   let savedScroll = null;
 
-  // Status (chat-view.js:68-73).
+  // Status ((retired AP-9a) panels/chat-view.js:68-73).
   let lastStatus = null;
   let activeProfiles = [];
   let multipleProfilesActive = false;
@@ -216,7 +221,7 @@ export function createChatView({
   }
 
   function _emptyState() {
-    // chat-view-renderer.js:29-31 / :194-198.
+    // (retired AP-9a) chat-view-renderer.js:29-31 / :194-198.
     const node = _el('div', { className: 'empty-state' });
     node.appendChild(_el('p', { text: 'Start a runtime in RuntimeLaunch to begin chatting' }));
     return node;
@@ -228,7 +233,7 @@ export function createChatView({
   }
 
   function _copyButton(text) {
-    // chat-view-renderer.js:268, :281-290; chat-view-worker.js:144, :150-159.
+    // (retired AP-9a) chat-view-renderer.js:268, :281-290; chat-view-worker.js:144, :150-159.
     const btn = _el('button', { className: 'copy-btn', text: 'Copy' });
     btn.setAttribute('data-copy-target', 'true');
     btn.addEventListener('click', () => {
@@ -246,7 +251,7 @@ export function createChatView({
     return btn;
   }
 
-  // --- mount (chat-panel.js:101-109 wrapper + chat-view-renderer.js:12-51) ----
+  // --- mount ((retired AP-9a) chat-panel.js:101-109 wrapper + chat-view-renderer.js:12-51) ----
 
   function mount(root) {
     if (mounted || disposed) return;
@@ -311,21 +316,21 @@ export function createChatView({
     root.appendChild(panel);
     el.panel = panel;
 
-    // chat-view.js:104-114 handlers; renderer.js:21 inline onclick -> listener.
+    // panels/chat-view.js:104-114 handlers; (retired AP-9a) renderer.js:21 inline onclick -> listener.
     _on(el.send, 'click', () => { handleSend(); });
     _on(el.input, 'keydown', handleKeydown);
     _on(el.statusText, 'click', handleStatusClick);
     _on(el.newChat, 'click', () => chatSession.clearChat());
   }
 
-  // --- status (chat-view.js:355-437, chat-view-renderer.js:60-179) ----------
+  // --- status (panels/chat-view.js:355-437, (retired AP-9a) chat-view-renderer.js:60-179) ----------
 
   function _storeSnapshot() {
     return runtimeStore.getSnapshot() || {};
   }
 
   function _deriveStatus(snap) {
-    // chat-view.js:387-413.
+    // (retired AP-9a) panels/chat-view.js:387-413.
     const heavy = snap.heavy;
     const heavyActive = heavy && heavy.state && !['STOPPED', 'OFF', 'UNKNOWN'].includes(heavy.state);
     if (heavyActive) {
@@ -342,7 +347,7 @@ export function createChatView({
   }
 
   function _activeProfileDto() {
-    // chat-view.js:466-474, profiles from the store snapshot only.
+    // (retired AP-9a) panels/chat-view.js:466-474, profiles from the store snapshot only.
     if (lastStatus?.active_runtime === 'ollama') return null;
     const profileId = lastStatus?.active_profile_id;
     if (!profileId) return null;
@@ -352,7 +357,7 @@ export function createChatView({
   }
 
   function _workerReady() {
-    // chat-view.js:482-489.
+    // (retired AP-9a) panels/chat-view.js:482-489.
     const dto = _activeProfileDto();
     return Boolean(dto && dto.worker_capable);
   }
@@ -377,7 +382,7 @@ export function createChatView({
   }
 
   function _statusChange(oldStatus, newStatus) {
-    // chat-view.js:420-437.
+    // (retired AP-9a) panels/chat-view.js:420-437.
     if (!oldStatus || oldStatus.state === newStatus.state) return;
     const messages = {
       STARTING: '\u{1F504} Loading profile...',
@@ -393,7 +398,7 @@ export function createChatView({
   }
 
   function renderStatus() {
-    // chat-view-renderer.js:60-179; Ollama label from the store, not the Runtime panel.
+    // (retired AP-9a) chat-view-renderer.js:60-179; Ollama label from the store, not the Runtime panel.
     const state = lastStatus?.state || 'OFF';
     const isOllama = lastStatus?.active_runtime === 'ollama';
     let activeProfile;
@@ -430,7 +435,7 @@ export function createChatView({
     el.statusText.textContent = statusText;
     el.statusText.classList.toggle('clickable', isClickable);
 
-    // Gate: READY && no pending send for this slot (M6; renderer.js:142-153).
+    // Gate: READY && no pending send for this slot (M6; (retired AP-9a) renderer.js:142-153).
     const isReady = state === 'READY';
     const canSend = isReady && !chatSession.getSnapshot().pending;
     el.input.disabled = !canSend;
@@ -457,7 +462,7 @@ export function createChatView({
     }
   }
 
-  // --- system messages (chat-view-renderer.js:302-360) -----------------------
+  // --- system messages ((retired AP-9a) chat-view-renderer.js:302-360) -----------------------
 
   function _systemChildren() {
     return Array.from(el.system.children).filter((n) => n.className === 'system-message');
@@ -513,7 +518,7 @@ export function createChatView({
   // --- bubbles ---------------------------------------------------------------
 
   function _appendBubble(role, content, options = {}) {
-    // chat-view-renderer.js:214-295 (non-loading branch).
+    // (retired AP-9a) chat-view-renderer.js:214-295 (non-loading branch).
     _removeEmptyState();
     const div = _el('div', {
       className: `message ${role}${options.kind === 'worker' ? ' worker-result' : ''}`,
@@ -559,7 +564,7 @@ export function createChatView({
   }
 
   function _appendWorkerBubble(result) {
-    // chat-view-worker.js:32-163.
+    // (retired AP-9a) chat-view-worker.js:32-163.
     _removeEmptyState();
     const div = _el('div', { className: 'message assistant worker-result' });
     const tel = formatWorkerTelemetry(result);
@@ -659,8 +664,8 @@ export function createChatView({
   }
 
   function _renderMessage(msg, arrivalsByCid) {
-    // Live/recovered arrival: the full result (chat-view.js:594-600, :320-326);
-    // else the stored text as a plain bubble (chat-view-renderer.js:202-205).
+    // Live/recovered arrival: the full result ((retired AP-9a) panels/chat-view.js:594-600, :320-326);
+    // else the stored text as a plain bubble ((retired AP-9a) chat-view-renderer.js:202-205).
     const arrival = msg.role === 'assistant' && msg.correlation_id
       ? arrivalsByCid.get(msg.correlation_id) : null;
     const entry = arrival ? arrival.entries.find((e) => e.type === 'message') : null;
@@ -693,7 +698,7 @@ export function createChatView({
     (snap.arrivals || []).forEach((a) => chatSession.acknowledgeArrival(a.correlationId));
   }
 
-  // --- loading indicator (chat-view-renderer.js:226-233, chat-view-worker.js:170-198)
+  // --- loading indicator ((retired AP-9a) chat-view-renderer.js:226-233, chat-view-worker.js:170-198)
 
   function _stopElapsed() {
     if (loading && loading.timer) {
@@ -733,9 +738,9 @@ export function createChatView({
     if (pending) {
       const same = loading && loading.cid === pending.correlation_id;
       if (snap.status === 'sending') kind = same ? loading.kind : (_workerReady() ? 'worker' : 'thinking');
-      else if (snap.status === 'retry_recoverable') kind = null;   // chat-view.js:604-607
+      else if (snap.status === 'retry_recoverable') kind = null;   // (retired AP-9a) panels/chat-view.js:604-607
       else if (same) kind = loading.kind;
-      else if (snap.status === 'awaiting') kind = 'worker';        // chat-view.js:283-289
+      else if (snap.status === 'awaiting') kind = 'worker';        // (retired AP-9a) panels/chat-view.js:283-289
     }
     if (!kind) {
       _removeLoading();
@@ -758,7 +763,7 @@ export function createChatView({
     }
   }
 
-  // --- resume driver (chat-view.js:131, :214-298) ------------------------------
+  // --- resume driver ((retired AP-9a) panels/chat-view.js:131, :214-298) ------------------------------
 
   function _stopDriver() {
     if (resumeTimer) {
@@ -786,13 +791,13 @@ export function createChatView({
     _renderThread(snap);
     _syncLoading(snap);
     _syncDriver(snap);
-    // chat-view.js:614-618: focus the composer once a live send settles.
+    // (retired AP-9a) panels/chat-view.js:614-618: focus the composer once a live send settles.
     if (lastSessionStatus === 'sending' && snap.status !== 'sending') el.input.focus();
     lastSessionStatus = snap.status;
     renderStatus();
   }
 
-  // --- handlers (chat-view.js:441-619) ----------------------------------------
+  // --- handlers ((retired AP-9a) panels/chat-view.js:441-619) ----------------------------------------
 
   function handleStatusClick() {
     if (el.statusText.classList.contains('clickable') && typeof navigate === 'function') {
@@ -808,7 +813,7 @@ export function createChatView({
   }
 
   function _selectedMaxTokens() {
-    // chat-view.js:649-654.
+    // (retired AP-9a) panels/chat-view.js:649-654.
     const node = el.maxTokens;
     if (node.style.display === 'none' || !node.value) return null;
     const value = parseInt(node.value, 10);
@@ -874,7 +879,7 @@ export function createChatView({
     // The store does not emit on subscribe (D6): paint both owners once now.
     _onStoreStatus();
     _onSession(chatSession.getSnapshot());
-    // chat-view.js:148 poke and :131 immediate recovery read, as today.
+    // (retired AP-9a) panels/chat-view.js:148 poke and :131 immediate recovery read, as today.
     if (typeof runtimeStore.pokePoll === 'function') runtimeStore.pokePoll();
     const snap = chatSession.getSnapshot();
     if (snap.pending && snap.status !== 'sending') chatSession.resumePending();

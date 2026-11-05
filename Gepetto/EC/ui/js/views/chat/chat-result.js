@@ -2,16 +2,17 @@
 //
 // The single home of the result -> chat-entry rule: how an /execute response or
 // a rehydrated captured result becomes the persisted assistant message and the
-// ephemeral system lines. chat-view.js (handleSend / handleChatResponse /
-// _renderRehydratedResult) and chat-view-worker.js (handleWorkerResult) still
-// carry an inline copy until AP-4b retires it; behaviour here mirrors them
-// exactly. The worker bubble's budget notice and partial-output block are NOT
-// built here: they stay CompletionContractView's render model, which the view
-// applies to the entry's `result`.
+// ephemeral system lines. The classic inline copies ((retired AP-9a)
+// panels/chat-view.js handleSend / handleChatResponse / _renderRehydratedResult
+// and chat-view-worker.js handleWorkerResult) are gone; behaviour here mirrors
+// what they did, exactly. The worker bubble's budget notice and partial-output
+// block are NOT built here: they stay CompletionContractView's render model,
+// which the view applies to the entry's `result`.
 
 function _message(content, correlationId, kind) {
-  // Persisted shape, identical to ChatPanel.addMessage: role + content, plus the
-  // optional rehydrate dedupe key and reload-stable render class.
+  // Persisted shape, identical to the retired ChatPanel.addMessage: role +
+  // content, plus the optional rehydrate dedupe key and reload-stable render
+  // class.
   const msg = { role: 'assistant', content: String(content) };
   if (correlationId) msg.correlation_id = String(correlationId);
   if (kind) msg.kind = String(kind);

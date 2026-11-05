@@ -9,7 +9,7 @@
 // its result is reconciled whenever it settles. Reload recovery goes through
 // getExecuteResult only; a correlation id is executed at most once, ever.
 //
-// Storage is ChatPanel's contract (chat-panel.js): `gepetto.chat.unified` =
+// Storage is the retired ChatPanel's contract ((retired AP-9a) chat-panel.js): `gepetto.chat.unified` =
 // {messages, timestamp} capped at 200 (quota fallback: last 50) and
 // `gepetto.chat.pending` = {[slot]: {correlation_id, ts}}, other slots kept.
 //
@@ -25,10 +25,10 @@ export const CHAT_STORAGE_KEY = 'gepetto.chat.unified';
 export const CHAT_PENDING_KEY = 'gepetto.chat.pending';
 export const CHAT_MAX_MESSAGES = 200;
 export const CHAT_QUOTA_FALLBACK = 50;
-// chat-view.js CV_REHYDRATE_MAX_MS: a pending entry older than this is a
+// (retired AP-9a) panels/chat-view.js CV_REHYDRATE_MAX_MS: a pending entry older than this is a
 // zombie and resolves as expired without asking the server.
 export const CHAT_PENDING_MAX_AGE_MS = 5 * 60 * 1000;
-// chat-view.js truncateHistory: history sent with /execute.
+// (retired AP-9a) panels/chat-view.js truncateHistory: history sent with /execute.
 const HISTORY_MAX_MESSAGES = 50;
 const HISTORY_MAX_CHARS = 100000;
 const NOTICE_LIMIT = 50;
@@ -79,7 +79,7 @@ export function createChatSession({
   let resumeFailures = 0;
   let resuming = null;
 
-  // --- storage (ChatPanel contract) ----------------------------------------
+  // --- storage (the retired ChatPanel contract) ----------------------------
 
   function _sanitize(m) {
     const out = { role: String(m.role), content: String(m.content) };
@@ -293,7 +293,7 @@ export function createChatSession({
     return persisted ? 'completed' : 'error_result';
   }
 
-  // chat-view.js _parseCreatedAtMs: the store writes an aware UTC offset; a
+  // (retired AP-9a) panels/chat-view.js _parseCreatedAtMs: the store writes an aware UTC offset; a
   // naive form is read as UTC. Absent/unparseable -> null (caller uses now).
   function _parseCreatedAtMs(iso) {
     if (!iso || typeof iso !== 'string') return null;

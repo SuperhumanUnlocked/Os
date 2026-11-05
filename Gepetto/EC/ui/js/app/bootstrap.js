@@ -6,7 +6,8 @@
 // factories are plain composition, not a DI/plugin framework: each is called
 // exactly once, here, and a missing required one is a boot-time error rather
 // than a silent fallback. Health/badge timers and store polling are not
-// started here (AP-5 owns them); `root` is only passed through to views.
+// started here (app/entry.js starts them); `root` is only passed through to
+// views.
 
 import { createNavigationController } from './navigation.js';
 import { createChatSession } from '../views/chat/chat-session.js';

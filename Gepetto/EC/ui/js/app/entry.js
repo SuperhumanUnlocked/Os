@@ -19,7 +19,7 @@ import {
 import { toSlotPrefix } from '../views/runtime/runtime-view.js';
 
 export const BOOT_FAILED_TEXT = 'The workbench could not start';
-// runtime-launch-panel.js BUILD_STALE_TEXT, verbatim.
+// (retired AP-9a) runtime-launch-panel.js BUILD_STALE_TEXT, verbatim.
 export const BUILD_STALE_TEXT = 'The workbench was updated on the server — this page is still '
   + 'running the previous version. Reload the page.';
 
@@ -51,7 +51,7 @@ export function renderBootError(container, err) {
 }
 
 /**
- * The stale-page check (runtime-launch-panel.js:1240-1340, F185-21): config.js
+ * The stale-page check ((retired AP-9a) runtime-launch-panel.js:1240-1340, F185-21): config.js
  * re-fetched uncached and read as TEXT (never re-executed); silent on every
  * failure; latched once stale.
  *
@@ -205,7 +205,7 @@ export function bootWorkbench({ host = globalThis } = {}) {
 
   const offShell = app.navigation.subscribe(({ activeId }) => paintShell(activeId));
 
-  // The Chat tab names its slot's display name (chat-panel.js:71-84), best effort.
+  // The Chat tab names its slot's display name ((retired AP-9a) chat-panel.js:71-84), best effort.
   app.services.accessClient.getClientSettings().then((data) => {
     const me = ((data && data.clients) || []).find((c) => c.client_id === CHAT_SLOT_ID);
     if (me && me.display_name) tabButtons.chat.textContent = chatTitle(me.display_name);

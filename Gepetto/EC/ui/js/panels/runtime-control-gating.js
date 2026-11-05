@@ -1,8 +1,8 @@
 // Why this file exists.
 //
 // Command availability used to be a state-name ladder, written TWICE — once in
-// runtime-launch-panel.js `updateButtonStates()` for the live repaint, once in
-// runtime-launch-renderer.js `renderButtons()` for the initial paint — and the
+// (retired AP-9a) runtime-launch-panel.js `updateButtonStates()` for the live repaint, once in
+// (retired AP-9a) runtime-launch-renderer.js `renderButtons()` for the initial paint — and the
 // two copies had already diverged. Both re-derived control truth from lifecycle
 // state names, and from UI-invented ones the backend never emits, which is a
 // second answer to a question the Router already answers.

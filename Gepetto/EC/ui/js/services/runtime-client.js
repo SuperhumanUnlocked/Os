@@ -48,8 +48,8 @@ export class RuntimeClient extends GepettoApiClient {
    *     ({code, source_code, field} or null).
    *
    *   BOTH DEPLOY FIELDS ARE OPTIONAL TO THIS CLIENT. A Router older than
-   *   AP-4a sends neither key, and the panel must behave as it did before the
-   *   axis existed — see `runtime-launch-renderer.js::deployAxisMarkup`. The
+   *   AP-4a sends neither key, and the Runtime view must behave as it did before
+   *   the axis existed — see `views/runtime/runtime-view.js` `_fillDeployAxis`. The
    *   UI is served as static files from the worktree while the Router is a
    *   long-running process, so "the backend already has it" is never safe to
    *   assume here.
