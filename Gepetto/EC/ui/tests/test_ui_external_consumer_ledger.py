@@ -17,9 +17,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 UI_PREFIX = "Gepetto/EC/ui/"
-# BL-185 AP-4c-2: the served entry and the served Runtime view are named too;
-# the retired renderer stays in the scan until its file is removed (AP-9).
-UI_REFERENCE = (r'GEPETTO_UI_ROOT|EC[/\\]ui|runtime-launch-renderer.js|runtime-view.js|app/entry.js'
+# BL-185 AP-4c-2: the served entry and the served Runtime view are named too.
+# AP-9a: the retired renderer left the scan with its file; its served
+# equivalent, runtime-view.js, was already named (candidate set unchanged, 25).
+UI_REFERENCE = (r'GEPETTO_UI_ROOT|EC[/\\]ui|runtime-view.js|app/entry.js'
                 r'|runtime_specs.v0.json|/ "ui"')
 DISPOSITIONS = {"WIRING", "ORACLE", "KEEP", "NOT_MATERIAL"}
 

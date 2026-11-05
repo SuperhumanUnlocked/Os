@@ -1437,7 +1437,11 @@ export function createRuntimeView({
       r.redeployBtn.title = _redeployTitle(slot);
       if (r.profileSelect) {
         const state = store.getRuntimeState(slot, rt).state;
-        r.profileSelect.disabled = rt === 'ollama' ? false : !['OFF', 'STOPPED', 'ERROR'].includes(state);
+        // F185-31: an empty listing (only the placeholder) stays disabled whatever
+        // the runtime state; the OFF/STOPPED/ERROR re-enable needs a real option.
+        const hasRealOption = Array.from(r.profileSelect.childNodes).some(o => Boolean(o.value));
+        r.profileSelect.disabled = rt === 'ollama' ? false
+          : !hasRealOption || !['OFF', 'STOPPED', 'ERROR'].includes(state);
       }
     }
     _updateControlAxisDisplay();

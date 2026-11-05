@@ -3,7 +3,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
-const vm = require('node:vm');
 const path = require('node:path');
 
 const values = new Map();
@@ -28,26 +27,11 @@ function statusStoreWithOneSlot() {
   return store;
 }
 
-const overridesPath = path.join(__dirname, 'runtime-launch-overrides.js');
-const overridesContext = {
-  console, document: {}, setTimeout, clearTimeout,
-};
-vm.runInNewContext(
-  `${fs.readFileSync(overridesPath, 'utf8')}\nthis.mixin = RuntimeLaunchOverrides;`,
-  overridesContext,
-  { filename: overridesPath },
-);
-
-const rendererPath = path.join(__dirname, 'runtime-launch-renderer.js');
-const rendererContext = {
-  console,
-  RUNTIME_OPTIONS: ['vllm', 'tensorrt', 'ollama'],
-};
-vm.runInNewContext(
-  `${fs.readFileSync(rendererPath, 'utf8')}\nthis.mixin = RuntimeLaunchRenderer;`,
-  rendererContext,
-  { filename: rendererPath },
-);
+// BL-185 AP-9a: the renderer/overrides mixins these oracles were written
+// against are retired. Their closed maps and pure helpers live on as same-name
+// exports of the final Runtime view, which is what the oracles now read.
+const finalView = import(require('node:url').pathToFileURL(
+  path.join(__dirname, '..', 'views', 'runtime', 'runtime-view.js')).href);
 
 function makeStore() {
   return new RuntimeStatusStore({ runtimeClient: {}, heavyClient: {}, accessClient: {} });
@@ -96,18 +80,16 @@ test('writers persist only finite kv_cache_budget and profile-only history', () 
   });
 });
 
-test('API override projection cannot transport retired keys', () => {
-  const host = {
-    overrideState: { internal_2: { vllm: {
-      kv_cache_budget: 0.8,
-      max_context: 32768,
-      kv_cache_dtype: 'auto',
-      worker_context: 8192,
-    } } },
-  };
-  const projected = overridesContext.mixin.getApiOverrides.call(
-    host, 'internal_2', 'vllm',
-  );
+test('API override projection cannot transport retired keys', async () => {
+  const f = await rtFixture();
+  f.store.getOverrides = () => ({
+    kv_cache_budget: 0.8,
+    max_context: 32768,
+    kv_cache_dtype: 'auto',
+    worker_context: 8192,
+  });
+  await f.activate();
+  const projected = f.heavy.requests[0].overrides;
   assert.deepStrictEqual({ ...projected }, { kv_cache_budget: 0.8 });
 });
 
@@ -145,42 +127,31 @@ test('active Heavy evidence with an unknown profile enters genuine recovery', ()
   );
 });
 
-test('selector choices start at Registry ceiling and descend by 0.1 to Agent minimum', () => {
-  const choices = overridesContext.mixin.buildKvCacheBudgetChoices(
+test('selector choices start at Registry ceiling and descend by 0.1 to Agent minimum', async () => {
+  const choices = (await finalView).buildKvCacheBudgetChoices(
     0.85, [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85],
   );
   assert.deepStrictEqual(Array.from(choices), [0.85, 0.75, 0.65, 0.55]);
   assert.ok(choices.every(value => value <= 0.85));
 });
 
-test('rendered KV control is a discrete optional selector with ceiling first', () => {
-  const host = {
-    profiles: [{
-      profile_id: 'vllm-a', client_id: 'internal_2', runtime: 'vllm',
-      kv_cache_budget_ui_max: 0.85,
-    }],
-    selectedProfiles: { internal_2: { vllm: 'vllm-a' } },
-    overrideState: { internal_2: { vllm: {
-      kv_cache_budget: null,
-      lastResolved: {
-        status: 'ok',
-        validated: true,
-        ui_schema: { constraints: { kv_cache_budget: {
-          allowed: [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85],
-        } } },
-      },
+test('rendered KV control is a discrete optional selector with ceiling first', async () => {
+  const f = await rtFixture();          // vllm-a: kv_cache_budget_ui_max 0.85
+  await f.activate();
+  f.heavy.requests[0].resolve({
+    status: 'ok',
+    validated: true,
+    ui_schema: { constraints: { kv_cache_budget: {
+      allowed: [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85],
     } } },
-    escapeHtml: value => String(value),
-  };
-  Object.assign(host, rendererContext.mixin, overridesContext.mixin);
-  const html = host.renderParam('internal_2', 'vllm', {
-    id: 'kv_cache_budget', label: 'KV Cache Budget',
   });
-  assert.match(html, /<select/);
-  assert.doesNotMatch(html, /type="number"/);
-  const values = [...html.matchAll(/<option value="([^"]*)"/g)].map(match => match[1]);
-  assert.deepStrictEqual(values, ['0.85', '0.75', '0.65', '0.55', '']);
-  assert.match(html, /Device Spec default/);
+  await rtSettle();
+  const kv = f.byId('internal_2-vllm-kv_cache_budget');
+  assert.strictEqual(kv.tagName, 'SELECT');
+  assert.ok(!rtByClass(f.root, 'param-input').some(n => n.tagName === 'INPUT' && n.type === 'number'),
+    'no free number input');
+  assert.deepStrictEqual(rtOptionValues(kv), ['0.85', '0.75', '0.65', '0.55', '']);
+  assert.match(kv.childNodes[kv.childNodes.length - 1].textContent, /Device Spec default/);
 });
 
 test('the exact AP-X-2 failed-resolve status renders ERROR, never unknown-running', () => {
@@ -262,8 +233,8 @@ const DEPLOY_REASON_CODES = [
   'REVISION_NOT_REPORTED',
 ];
 
-test('every reason code carries a usable detail, and only DEPLOYED needs no action', () => {
-  const map = rendererContext.mixin.DEPLOY_REASON_ACTIONS;
+test('every reason code carries a usable detail, and only DEPLOYED needs no action', async () => {
+  const map = (await finalView).DEPLOY_REASON_ACTIONS;
   for (const code of DEPLOY_REASON_CODES) {
     assert.ok(map[code].detail.trim(), `${code} has no detail`);
     if (code === 'REVISION_MATCHES') {
@@ -276,11 +247,11 @@ test('every reason code carries a usable detail, and only DEPLOYED needs no acti
   }
 });
 
-test('the action is keyed on the reason, so one state can demand opposite actions', () => {
+test('the action is keyed on the reason, so one state can demand opposite actions', async () => {
   // The property the concept asks for. All five of these are UNVERIFIED;
   // a state-keyed map would give them one sentence and leave an operator
   // waiting on a device that will never answer.
-  const map = rendererContext.mixin.DEPLOY_REASON_ACTIONS;
+  const map = (await finalView).DEPLOY_REASON_ACTIONS;
   const unverified = [
     'CLIENT_UNBOUND', 'AGENT_UNREACHABLE', 'AGENT_TOO_OLD',
     'REVISION_NOT_REPORTED', 'AGENT_INVENTORY_INCOMPLETE',
@@ -416,8 +387,8 @@ const CLIENT_SYNC_STATUSES = [
   'UNREACHABLE',
 ];
 
-test('every leg status carries a sentence, and only two count as converged', () => {
-  const map = rendererContext.mixin.DEPLOY_OUTCOMES;
+test('every leg status carries a sentence, and only two count as converged', async () => {
+  const map = (await finalView).DEPLOY_OUTCOMES;
   for (const status of CLIENT_SYNC_STATUSES) {
     assert.ok(map[status].text.trim(), `${status} has no sentence`);
     assert.strictEqual(typeof map[status].converged, 'boolean', status);
@@ -426,19 +397,19 @@ test('every leg status carries a sentence, and only two count as converged', () 
   assert.deepStrictEqual(converged.sort(), ['ACTIVATED', 'UNCHANGED']);
 });
 
-test('an unconfirmed activation is never reported as success or as failure', () => {
+test('an unconfirmed activation is never reported as success or as failure', async () => {
   // R25: `ACTIVATION_UNVERIFIED` says a mutation MAY have happened and could
   // not be confirmed. Counting it as converged would hide a half-deployed
   // device; counting it as a plain failure would invite a retry over a device
   // whose actual state nobody has established.
-  const entry = rendererContext.mixin.DEPLOY_OUTCOMES.ACTIVATION_UNVERIFIED;
+  const entry = (await finalView).DEPLOY_OUTCOMES.ACTIVATION_UNVERIFIED;
   assert.strictEqual(entry.converged, false);
   assert.match(entry.text, /could not be confirmed/i);
   assert.match(entry.text, /check the device/i);
 });
 
-test('the two rollback outcomes are told apart, because one needs a human', () => {
-  const map = rendererContext.mixin.DEPLOY_OUTCOMES;
+test('the two rollback outcomes are told apart, because one needs a human', async () => {
+  const map = (await finalView).DEPLOY_OUTCOMES;
   assert.match(map.INVALID_RELEASE_ROLLED_BACK.text, /rolled back to the previous/i);
   assert.match(map.ROLLBACK_FAILED.text, /needs an operator/i);
   assert.notStrictEqual(
@@ -481,8 +452,8 @@ test('the redeploy transport lives on RuntimeClient and adds no fourth error rea
 const CONTROL_STATES = ['CONTROLLED', 'RECONCILING', 'UNRESOLVED'];
 const READINESS_STATES = ['INDETERMINATE', 'NOT_READY', 'READY'];
 
-test('the control/readiness map covers exactly the nine pairs', () => {
-  const map = rendererContext.mixin.CONTROL_READINESS_TEXT;
+test('the control/readiness map covers exactly the nine pairs', async () => {
+  const map = (await finalView).CONTROL_READINESS_TEXT;
   const expected = [];
   for (const control of CONTROL_STATES) {
     for (const readiness of READINESS_STATES) expected.push(`${control}/${readiness}`);
@@ -490,8 +461,8 @@ test('the control/readiness map covers exactly the nine pairs', () => {
   assert.deepStrictEqual(Object.keys(map).sort(), expected.sort());
 });
 
-test('every pair carries a sentence and a fault verdict', () => {
-  const map = rendererContext.mixin.CONTROL_READINESS_TEXT;
+test('every pair carries a sentence and a fault verdict', async () => {
+  const map = (await finalView).CONTROL_READINESS_TEXT;
   for (const key of Object.keys(map)) {
     assert.ok(map[key].text.trim(), `${key} has no sentence`);
     assert.strictEqual(typeof map[key].fault, 'boolean', key);
@@ -501,41 +472,41 @@ test('every pair carries a sentence and a fault verdict', () => {
   }
 });
 
-test('exactly the UNRESOLVED pairs are faults', () => {
+test('exactly the UNRESOLVED pairs are faults', async () => {
   // The axis that decides the feedback level is CONTROL, not readiness: a scope
   // the Router cannot vouch for is a fault under every readiness, and a
   // resolved one under none. `control === 'CONTROLLED'` — the old test — got
   // RECONCILING wrong in the other direction, reporting an ordinary startup as
   // a warning.
-  const map = rendererContext.mixin.CONTROL_READINESS_TEXT;
+  const map = (await finalView).CONTROL_READINESS_TEXT;
   const faults = Object.keys(map).filter(key => map[key].fault).sort();
   assert.deepStrictEqual(faults, [
     'UNRESOLVED/INDETERMINATE', 'UNRESOLVED/NOT_READY', 'UNRESOLVED/READY',
   ]);
 });
 
-test('a settled idle slot does not read as a fault', () => {
+test('a settled idle slot does not read as a fault', async () => {
   // THE ENTRY THIS MAP EXISTS FOR (WO-7-A §9). `CONTROLLED / INDETERMINATE` is
   // what a stopped slot legitimately reports — the scope is known and there is
   // nothing running to be ready — and rendered as two raw enums it was being
   // read as a failure by the one person who has to act on it.
-  const entry = rendererContext.mixin.CONTROL_READINESS_TEXT['CONTROLLED/INDETERMINATE'];
+  const entry = (await finalView).CONTROL_READINESS_TEXT['CONTROLLED/INDETERMINATE'];
   assert.strictEqual(entry.fault, false);
   assert.match(entry.text, /idle/i);
   assert.match(entry.text, /normal/i);
   assert.doesNotMatch(entry.text, /INDETERMINATE/);
 });
 
-test('controlReadinessText keeps the raw values beside the prose', () => {
-  const said = rendererContext.mixin.controlReadinessText('CONTROLLED', 'INDETERMINATE');
+test('controlReadinessText keeps the raw values beside the prose', async () => {
+  const said = (await finalView).controlReadinessText('CONTROLLED', 'INDETERMINATE');
   assert.strictEqual(said.fault, false);
   // The sentence is for deciding; the raw pair is for quoting. Both survive.
   assert.strictEqual(said.raw, 'CONTROLLED / readiness INDETERMINATE');
   assert.doesNotMatch(said.text, /CONTROLLED/);
 });
 
-test('an unrecognised pair fails loud and claims no fault of its own', () => {
-  const mixin = rendererContext.mixin;
+test('an unrecognised pair fails loud and claims no fault of its own', async () => {
+  const mixin = await finalView;
   for (const [control, readiness] of [
     ['UNKNOWN', 'UNKNOWN'],          // the store, before the first poll answers
     ['SOMETHING_NEW', 'READY'],      // a ControlState this UI has never seen
@@ -555,12 +526,12 @@ test('an unrecognised pair fails loud and claims no fault of its own', () => {
 // The fifteenth leg status
 // ---------------------------------------------------------------------------
 
-test('PROFILE_COMPLETION_REQUIRED says the row is unfinished and nothing shipped', () => {
+test('PROFILE_COMPLETION_REQUIRED says the row is unfinished and nothing shipped', async () => {
   // The refusal that used to exit 3 and stop a whole MainHost boot is
   // degrading now, and the sentence has to carry the half that stops an
   // operator reading it as an outage: the guard held, so the device is
   // untouched and keeps serving whatever it already had.
-  const entry = rendererContext.mixin.DEPLOY_OUTCOMES.PROFILE_COMPLETION_REQUIRED;
+  const entry = (await finalView).DEPLOY_OUTCOMES.PROFILE_COMPLETION_REQUIRED;
   assert.strictEqual(entry.converged, false);
   assert.match(entry.text, /registry row/i);
   assert.match(entry.text, /complete the columns/i);
@@ -568,7 +539,7 @@ test('PROFILE_COMPLETION_REQUIRED says the row is unfinished and nothing shipped
   assert.match(entry.text, /keeps what it has/i);
   // Distinct from its neighbour: one says provision the HOST, the other says
   // finish the ROW, and they send the operator to different places.
-  const provisioning = rendererContext.mixin.DEPLOY_OUTCOMES.PROVISIONING_REQUIRED;
+  const provisioning = (await finalView).DEPLOY_OUTCOMES.PROVISIONING_REQUIRED;
   assert.notStrictEqual(entry.text, provisioning.text);
   assert.match(provisioning.text, /provisioning/i);
 });
@@ -577,11 +548,11 @@ test('PROFILE_COMPLETION_REQUIRED says the row is unfinished and nothing shipped
 // The Active profile line
 // ---------------------------------------------------------------------------
 
-test('the active profile line is display name and full container image', () => {
+test('the active profile line is display name and full container image', async () => {
   // F152-28, PL ruling: `Qwen3.6-27B-NVFP4 (nvidia) \u00b7 nvidia/vllm:26.07-py3`.
   // The operator reads it to see whether a newer container exists, so the FULL
   // reference is shown, and the runtime word is not repeated.
-  const mixin = rendererContext.mixin;
+  const mixin = await finalView;
   const dto = {
     model_display_name: 'Qwen3.6-27B-NVFP4 (nvidia)', runtime: 'vllm',
     runtime_version: '0.27.1+93523f72.dev', container_image: 'nvidia/vllm:26.07-py3',
@@ -594,8 +565,8 @@ test('the active profile line is display name and full container image', () => {
     'A \u00b7 registry.local:5000/vllm:v1');
 });
 
-test('the runtime build moves to the tooltip', () => {
-  const mixin = rendererContext.mixin;
+test('the runtime build moves to the tooltip', async () => {
+  const mixin = await finalView;
   assert.strictEqual(mixin.activeProfileTitle({ runtime_version: '0.27.1+93523f72.dev' }),
     'Runtime build: 0.27.1+93523f72.dev');
   for (const dto of [null, undefined, {}, { runtime_version: null }, { runtime_version: '  ' }]) {
@@ -603,12 +574,12 @@ test('the runtime build moves to the tooltip', () => {
   }
 });
 
-test('a never-completed row never renders a bare null or undefined', () => {
+test('a never-completed row never renders a bare null or undefined', async () => {
   // The shape WO-7-A made reachable: `container_image`, `runtime_version` and
   // `kv_cache_budget_ui_max` are all nullable now, and a staged row carries
   // nulls in every one of them. The line drops the segment; it never prints
   // the word.
-  const mixin = rendererContext.mixin;
+  const mixin = await finalView;
   const staged = mixin.activeProfileLabel('vllm-staged', {
     model_display_name: null, runtime: 'vllm',
     runtime_version: null, container_image: null,
@@ -686,8 +657,9 @@ test('config.js carries a build marker and says how it must be maintained', () =
 test('the marker is read as text and never re-executed', () => {
   // Re-running a newer config.js would swap the live configuration underneath
   // a page already using it — repairing the symptom by causing the disease.
+  // BL-185 AP-9a: the served marker check lives in app/entry.js.
   const panel = fs.readFileSync(
-    path.join(__dirname, 'runtime-launch-panel.js'), 'utf8',
+    path.join(__dirname, '..', 'app', 'entry.js'), 'utf8',
   );
   assert.match(panel, /uiBuild/);
   assert.match(panel, /cache: 'no-store'/);
@@ -697,8 +669,8 @@ test('the marker is read as text and never re-executed', () => {
 
 // --- BL-157 AP-4-pre: runtime release per profile ----------------------------
 
-test('BL157 the active profile line shows the derived release; the image moves to the tooltip', () => {
-  const mixin = rendererContext.mixin;
+test('BL157 the active profile line shows the derived release; the image moves to the tooltip', async () => {
+  const mixin = await finalView;
   const tagged = {
     model_display_name: 'gpt-oss-120b', container_image: 'nvcr.io/nvidia/vllm:26.07-py3',
     runtime_version: '26.07', runtime_release: 'vLLM 26.07-py3',
@@ -715,19 +687,18 @@ test('BL157 the active profile line shows the derived release; the image moves t
     'Llama-4-Scout-17B-16E-Instruct-NVFP4 (nvidia) \u00b7 release unknown (nvcr.io/nvidia/vllm@sha256:555555555555)');
 });
 
-test('BL157 every heavy start-list option names its release; Ollama options stay as they were', () => {
-  const mixin = rendererContext.mixin;
-  mixin.escapeHtml = String;
-  const html = mixin.profileOptionsHtml([
+test('BL157 every heavy start-list option names its release; Ollama options stay as they were', async () => {
+  const mixin = await finalView;
+  const labels = mixin.profileOptions([
     { id: 'a', profile_id: 'a', model_display_name: 'A (nvidia)', runtime_release: 'vLLM 26.09-py3' },
     { id: 'b', profile_id: 'b', model_display_name: 'B', runtime_release: 'release unknown' },
     { id: 'c', profile_id: 'c', model_display_name: 'C' },
-  ], 'a', 'vllm');
-  assert.ok(html.includes('>A (nvidia) \u00b7 vLLM 26.09-py3<'), html);
-  assert.ok(html.includes('>B \u00b7 release unknown<'), html);
-  assert.ok(html.includes('>C<'), 'an older Router without the key: no release is invented');
-  const ollama = mixin.profileOptionsHtml([{ id: 'q', display: 'qwen2.5:32b', runtime_release: 'x' }], 'q', 'ollama');
-  assert.ok(ollama.includes('>qwen2.5:32b<'), ollama);
+  ], 'a', 'vllm').map(o => o.label);
+  assert.ok(labels.includes('A (nvidia) \u00b7 vLLM 26.09-py3'), labels.join('|'));
+  assert.ok(labels.includes('B \u00b7 release unknown'), labels.join('|'));
+  assert.ok(labels.includes('C'), 'an older Router without the key: no release is invented');
+  const ollama = mixin.profileOptions([{ id: 'q', display: 'qwen2.5:32b', runtime_release: 'x' }], 'q', 'ollama').map(o => o.label);
+  assert.ok(ollama.includes('qwen2.5:32b'), ollama.join('|'));
 });
 
 // ---------------------------------------------------------------------------
@@ -1439,11 +1410,12 @@ test('runtime view: a rejected ensureProfiles() is a visible error line until a 
   assert.strictEqual(rtByClass(f.root, 'rtl-load-error').length, 0, 'cleared by a successful reload');
 });
 
-test('runtime view: closed maps equal the served renderer; the Panel-API reads the store', async () => {
+test('runtime view: closed maps are the pinned exports; the Panel-API reads the store', async () => {
   const m = await rtViewModule;
-  const served = rendererContext.mixin;
+  // BL-185 AP-9a: the served renderer these maps were proven equal to is
+  // retired; the oracles above now read these exact objects.
   for (const name of ['DEPLOY_REASON_ACTIONS', 'DEPLOY_OUTCOMES', 'CONTROL_READINESS_TEXT']) {
-    assert.strictEqual(JSON.stringify(m[name]), JSON.stringify(served[name]), `${name} drifted`);
+    assert.strictEqual(m[name], (await finalView)[name], `${name} is the export the oracles pin`);
   }
   const f = await rt2Fixture();
   await f.activate();
@@ -1628,4 +1600,847 @@ test('AP-4c-1 smoke: runtime-control-gating exports RuntimeControlGating and dec
     assert.deepStrictEqual([gate.start.disabled, gate.stop.disabled, gate.refresh.disabled], [false, true, false]);
     assert.match(mod.RuntimeControlGating.explain({}, { stale: true }), /stale/);
   });
+});
+
+// ---------------------------------------------------------------------------
+// BL-185 AP-9a (F185-29 ruling A): G4/G5 oracles that used to drive the retired
+// RuntimeLaunchPanel, re-homed onto the gating module and the final Runtime
+// view. Same names, same properties; only fixture access changed.
+// ---------------------------------------------------------------------------
+
+function rtTitled(node) {
+  for (let n = node; n; n = n.parentNode) if (n.title) return n.title;
+  return '';
+}
+
+test('control permissions fail closed for stale, missing and non-boolean flags; busy is per control', async () => {
+  const gating = rtGating;
+  for (const flags of [{}, { canStart: 'true', canStop: 1, canRefresh: null }]) {
+    // The three controls the backend publishes a `can_*` flag for. Named
+    // rather than iterated over the whole verdict since BL-152 AP-4 WO-4c:
+    // `redeploy` is deliberately NOT one of them (there is no `can_redeploy`,
+    // and borrowing one would refuse a bundle redeploy exactly when a runtime
+    // is attached), so it is asserted on its own rule below.
+    for (const name of ['start', 'stop', 'refresh']) {
+      assert.strictEqual(gating.decide(flags)[name].disabled, true, name);
+    }
+  }
+  // The bundle control fails closed on the two facts that DO bear on it: a
+  // snapshot nobody can vouch for, and any control already holding the
+  // Router's single operation slot.
+  assert.strictEqual(gating.decide({}).redeploy.disabled, false);
+  assert.strictEqual(gating.decide({}, { stale: true }).redeploy.disabled, true);
+  assert.strictEqual(
+    gating.decide({}, { busy: new Set(['start']) }).redeploy.disabled, true,
+  );
+  // The same verdicts on the final view's buttons.
+  const f = await rt2Fixture();
+  await f.activate();
+  await f.validate();
+  const btn = (name) => f.byId(`btn-${name}-internal_2-vllm`);
+  f.store.quality = 'UNKNOWN_STATUS_STALE';
+  f.store.emit();
+  for (const name of ['start', 'stop', 'refresh']) assert.strictEqual(btn(name).disabled, true, name);
+  assert.match(rtTitled(btn('start')), /Status is stale/);
+  f.store.quality = 'OK';
+  f.store.emit();
+  f.click('btn-stop-internal_2-vllm');
+  assert.strictEqual(btn('stop').disabled, true);
+  assert.strictEqual(btn('refresh').disabled, false);
+  f.pending.stop.resolve({ status: 'accepted' });
+  await rtSettle();
+  assert.strictEqual(btn('stop').disabled, false);
+});
+
+test('BL143 in-flight load only latches Start while backend-permitted Stop remains available', async () => {
+  const f = await rt2Fixture();
+  await f.activate();
+  await f.validate();
+  const pokes = f.store.pokes;
+  f.click('btn-start-internal_2-vllm');
+  assert.deepStrictEqual(f.calls, [['load', 'vllm-a', null]]);
+  assert.strictEqual(f.byId('btn-stop-internal_2-vllm').disabled, false);
+  assert.strictEqual(f.byId('btn-start-internal_2-vllm').textContent, '…');
+  f.pending.load.resolve({});
+  await rtSettle();
+  assert.strictEqual(f.byId('btn-start-internal_2-vllm').disabled, false, 'nothing left in flight');
+  assert.strictEqual(f.store.pokes, pokes + 1);
+});
+
+test('F152-27 a row the device holds no Spec for is not previewed there', async () => {
+  for (const state of ['NOT_GENERATABLE', 'NOT_DEPLOYED']) {
+    const f = await rt2Fixture();
+    f.store.profiles[0].deploy_state = state;
+    await f.activate();
+    assert.deepStrictEqual(f.heavy.requests.filter(r => r.profileId === 'vllm-a'), [],
+      `the device was asked for a Spec it cannot hold (${state})`);
+    assert.ok(!rtByClass(f.root, 'runtime-feedback').some(n => /not found/i.test(n.textContent)),
+      'a "Profile not found" style message was shown');
+  }
+
+  // A row whose Spec is on the device (even a stale one) is still previewed.
+  const f = await rt2Fixture();
+  f.store.profiles[0].deploy_state = 'STALE';
+  await f.activate();
+  assert.deepStrictEqual(f.heavy.requests.map(r => r.profileId), ['vllm-a']);
+});
+
+// ---------------------------------------------------------------------------
+// BL-185 AP-9a addendum 2 (F185-30 ruling): the remaining classic-panel
+// oracles, re-pinned on the final Runtime view, its exports and the real
+// RuntimeStatusStore. Sourced from the originals (D:\Temp\bl185-ap9a\orig\
+// ui-behavior.test.js); same names, same properties, same expected values --
+// only the access path changes.
+// ---------------------------------------------------------------------------
+
+const rtFactoriesModule = import(rtFileUrl(path.join(__dirname, '..', 'app', 'factories.js')).href);
+const rtLast = (root, cls) => rtByClass(root, cls).pop() || null;
+
+function withReason(state, code, extra = {}) {
+  return { deploy_state: state, deploy_reason: Object.assign({ code }, extra) };
+}
+
+// --- the control axis -------------------------------------------------------
+
+test('re-acquired runtime remains RUNNING rather than READY and projects the control axis', async () => {
+  const m = await rtViewModule;
+  const { isChatReady } = await rtFactoriesModule;
+  assert.strictEqual(m.smartStateText({ state: 'RUNNING' }), 'Running (re-acquired)');
+  assert.strictEqual(isChatReady({ heavy: { state: 'RUNNING' }, ollama: { active: false } }), false,
+    'physical re-acquisition is not chat readiness');
+  const f = await rt2Fixture();
+  f.store.heavy = { ...f.store.heavy, state: 'RUNNING', readiness: 'UNKNOWN', instanceId: '1234567890123456' };
+  await f.activate();
+  const axis = f.byId('control-axis-internal_2-vllm');
+  assert.strictEqual(rtByClass(axis, 'control-state')[0].textContent, 'CONTROLLED');
+  assert.strictEqual(rtByClass(axis, 'control-readiness')[0].textContent, 'readiness: UNKNOWN');
+  const instance = rtByClass(axis, 'control-instance')[0];
+  assert.strictEqual(instance.title, '1234567890123456');
+  assert.strictEqual(instance.textContent, 'instance: 123456789012…');
+});
+
+test('control-axis live repaint creates unresolved diagnostics and removes stale reasons on recovery', async () => {
+  const f = await rt2Fixture();
+  await f.activate();
+  const axis = () => f.byId('control-axis-internal_2-vllm');
+  const one = (cls) => rtByClass(axis(), cls)[0] || null;
+  f.store.heavy = { ...f.store.heavy, controlState: 'UNRESOLVED', readiness: 'NOT_READY',
+    controlDiagnostic: 'Agent unreachable', instanceId: 'abcdefghijklmnop' };
+  f.store.emit();
+  assert.strictEqual(one('control-state').textContent, 'UNRESOLVED');
+  assert.strictEqual(one('control-readiness').textContent, 'readiness: NOT_READY');
+  assert.strictEqual(one('control-instance').title, 'abcdefghijklmnop');
+  assert.strictEqual(one('control-instance').hidden, false);
+  assert.strictEqual(one('control-diagnostic').textContent, 'Agent unreachable');
+  f.store.heavy = { ...f.store.heavy, controlState: 'CONTROLLED', instanceId: null, controlDiagnostic: null };
+  f.store.emit();
+  assert.strictEqual(one('control-state').textContent, 'CONTROLLED');
+  assert.strictEqual(one('control-instance').hidden, true);
+  assert.strictEqual(one('control-diagnostic'), null);
+});
+
+// --- deploy truth on the selected profile -----------------------------------
+
+async function deployFixture(profile, heavy = {}) {
+  const f = await rt2Fixture();
+  const row = { profile_id: 'vllm-a', client_id: 'internal_2', runtime: 'vllm', model_id: 'model-a',
+    model_display_name: 'Alpha', kv_cache_budget_ui_max: 0.85 };
+  f.store.profiles = [Object.assign(row, profile)];
+  f.store.heavy = { controlState: 'CONTROLLED', readiness: 'NOT_READY',
+    canStart: true, canStop: false, canRefresh: true, ...heavy };
+  await f.activate();
+  f.axis = () => f.byId('deploy-axis-internal_2-vllm').textContent;
+  f.start = () => f.byId('btn-start-internal_2-vllm');
+  return f;
+}
+
+test('BL152 an older Router with no deploy_state key changes nothing at all', async () => {
+  const f = await deployFixture({});          // no deploy_state key at all
+  assert.strictEqual(f.axis(), '', 'an old DTO rendered a deploy badge');
+  assert.strictEqual(f.start().disabled, false, 'can_start alone must decide');
+  // And the refusal is genuinely absent rather than accidentally false: the
+  // same fixture with can_start false is still refused, by can_start.
+  f.store.heavy = { ...f.store.heavy, canStart: false };
+  f.store.emit();
+  assert.strictEqual(f.start().disabled, true);
+});
+
+test('BL152 an explicit null deploy_state is no deploy axis and no refusal', async () => {
+  const f = await deployFixture({ deploy_state: null, deploy_reason: null });
+  assert.strictEqual(f.axis(), '');
+  assert.strictEqual(f.start().disabled, false);
+});
+
+test('BL152 an unrecognised reason code renders the code, never nothing', async () => {
+  const f = await deployFixture({ deploy_state: 'UNVERIFIED', deploy_reason: { code: 'SOMETHING_NEW' } });
+  assert.match(f.axis(), /SOMETHING_NEW/);
+  assert.match(f.axis(), /UNVERIFIED/);
+  assert.strictEqual(f.start().disabled, true);
+});
+
+test('BL152 Stop and Refresh stay available while Start is deploy-refused', async () => {
+  const f = await deployFixture(withReason('NOT_DEPLOYED', 'PROFILE_ABSENT_ON_DEVICE'),
+    { canStop: true, canRefresh: true });
+  assert.strictEqual(f.start().disabled, true);
+  assert.strictEqual(f.byId('btn-stop-internal_2-vllm').disabled, false);
+  assert.strictEqual(f.byId('btn-refresh-internal_2-vllm').disabled, false);
+});
+
+// --- the bundle signal --------------------------------------------------------
+
+async function signalFixture(...profiles) {
+  const f = await rt2Fixture();
+  f.store.profiles = profiles.map((p, index) => Object.assign({
+    profile_id: `vllm-${index}`, client_id: 'internal_2',
+    runtime: 'vllm', model_id: 'model-a',
+  }, p));
+  f.store.heavy = { controlState: 'CONTROLLED', readiness: 'NOT_READY',
+    canStart: true, canStop: false, canRefresh: true };
+  await f.activate();
+  const m = await rtViewModule;
+  f.button = () => f.byId('btn-redeploy-internal_2');
+  f.signal = () => m.classifyBundleSignal(m.mapProfiles(f.store.getProfiles()), 'internal_2');
+  return f;
+}
+
+test('BL152 every reason code carries a bundle classification', async () => {
+  const map = (await rtViewModule).DEPLOY_REASON_ACTIONS;
+  const allowed = new Set(['needed', 'blocked', 'unhelped', 'settled']);
+  for (const [code, entry] of Object.entries(map)) {
+    assert.ok(entry.bundle, `${code} has no bundle classification`);
+    assert.ok(allowed.has(entry.bundle), `${code}: ${entry.bundle}`);
+  }
+  for (const [code, entry] of Object.entries(map)) {
+    if (entry.bundle === 'needed') assert.match(entry.text, /redeploy/i, code);
+    if (entry.bundle === 'blocked') assert.match(entry.text, /registry row/i, code);
+  }
+});
+
+test('BL152 exactly the three redeploy reasons are classified as needed', async () => {
+  const map = (await rtViewModule).DEPLOY_REASON_ACTIONS;
+  const needed = Object.keys(map).filter(code => map[code].bundle === 'needed');
+  assert.deepStrictEqual(needed.sort(), [
+    'PROFILE_ABSENT_ON_DEVICE', 'REVISION_MISMATCH', 'REVISION_NOT_REPORTED',
+  ]);
+  const blocked = Object.keys(map).filter(code => map[code].bundle === 'blocked');
+  assert.deepStrictEqual(blocked.sort(), [
+    'PROFILE_NOT_PROJECTABLE', 'REGISTRY_ROW_NOT_GENERATABLE',
+  ]);
+});
+
+for (const code of [
+  'PROFILE_ABSENT_ON_DEVICE',
+]) {
+  test(`BL152 ${code} marks the bundle control as needed`, async () => {
+    const f = await signalFixture(withReason('NOT_DEPLOYED', code));
+    assert.strictEqual(f.signal().state, 'needed');
+    assert.match(f.button().className, /btn-redeploy-needed/);
+    assert.match(f.button().title, /1 profile needs a redeploy/);
+    assert.strictEqual(f.button().disabled, false);
+  });
+}
+
+test('BL152 the hint names how many profiles need it, and which', async () => {
+  const f = await signalFixture(
+    withReason('NOT_DEPLOYED', 'PROFILE_ABSENT_ON_DEVICE'),
+    withReason('STALE', 'REVISION_MISMATCH'),
+    withReason('DEPLOYED', 'REVISION_MATCHES'),
+  );
+  const signal = f.signal();
+  assert.strictEqual(signal.state, 'needed');
+  assert.strictEqual(signal.count, 2);
+  assert.match(f.button().title, /2 profiles need a redeploy/);
+  assert.match(f.button().title, /vllm-0, vllm-1/);
+  assert.match(f.button().title, /Ship this client's whole profile bundle/);
+});
+
+for (const code of [
+  'AGENT_UNREACHABLE', 'AGENT_TOO_OLD', 'CLIENT_UNBOUND',
+  'AGENT_INVENTORY_INCOMPLETE',
+]) {
+  test(`BL152 ${code} never signals, because a redeploy cannot fix it`, async () => {
+    const f = await signalFixture(withReason('UNVERIFIED', code));
+    assert.strictEqual(f.signal().state, 'unknown');
+    assert.doesNotMatch(f.button().className, /btn-redeploy-needed/);
+    assert.match(f.button().title, /could not be checked against the device/);
+    assert.match(f.button().title, new RegExp(code));
+    assert.doesNotMatch(f.button().title, /already holds/);
+    assert.strictEqual(f.button().disabled, false);
+  });
+}
+
+test('BL152 an unprojectable row blocks too, even with no field to name', async () => {
+  const f = await signalFixture(withReason('NOT_GENERATABLE', 'PROFILE_NOT_PROJECTABLE'));
+  assert.strictEqual(f.signal().state, 'blocked');
+  assert.match(f.button().title, /vllm-0/);
+  assert.doesNotMatch(f.button().title, /\(\)/, 'an empty field rendered as ()');
+});
+
+test('BL152 BLOCKED takes precedence over NEEDED', async () => {
+  const f = await signalFixture(
+    withReason('NOT_DEPLOYED', 'PROFILE_ABSENT_ON_DEVICE'),
+    withReason('STALE', 'REVISION_MISMATCH'),
+    withReason('NOT_GENERATABLE', 'REGISTRY_ROW_NOT_GENERATABLE', { field: 'port' }),
+  );
+  assert.strictEqual(f.signal().state, 'blocked');
+  assert.doesNotMatch(f.button().className, /btn-redeploy-needed/);
+  assert.match(f.button().title, /REFUSED/);
+  assert.doesNotMatch(f.button().title, /profiles need a redeploy/);
+});
+
+test('BL152 only this client counts; another client never moves the signal', async () => {
+  const f = await signalFixture(withReason('DEPLOYED', 'REVISION_MATCHES'));
+  f.store.profiles.push({
+    profile_id: 'other-a', client_id: 'internal_3', runtime: 'vllm',
+    ...withReason('NOT_DEPLOYED', 'PROFILE_ABSENT_ON_DEVICE'),
+  });
+  f.store.emit();
+  assert.strictEqual(f.signal().state, 'neutral');
+  assert.doesNotMatch(f.button().className, /btn-redeploy-needed/);
+});
+
+test('BL152 all deployed is neutral, and the control says so instead of offering', async () => {
+  const f = await signalFixture(
+    withReason('DEPLOYED', 'REVISION_MATCHES'),
+    withReason('DEPLOYED', 'REVISION_MATCHES'),
+  );
+  const signal = f.signal();
+  assert.strictEqual(signal.state, 'neutral');
+  assert.strictEqual(signal.count, 2, 'the hint counts the rows it actually checked');
+  assert.strictEqual(f.button().disabled, true);
+  assert.match(f.button().title, /already holds every profile of this client/);
+  assert.match(f.button().title, /2 rows/);
+  assert.match(f.button().title, /Ship this client's whole profile bundle/);
+  assert.doesNotMatch(f.button().className, /btn-redeploy-needed/);
+});
+
+test('BL152 a needed bundle is the ONE state that keeps the control offered', async () => {
+  const f = await signalFixture(withReason('STALE', 'REVISION_MISMATCH'));
+  assert.strictEqual(f.signal().state, 'needed');
+  assert.strictEqual(f.button().disabled, false);
+
+  // ...and the transport refusals still outrank it: a stale snapshot, then any
+  // control in flight (here Refresh; Start is deploy-refused on a STALE row).
+  f.store.quality = 'UNKNOWN_STATUS_STALE';
+  f.store.emit();
+  assert.strictEqual(f.button().disabled, true);
+  f.store.quality = 'OK';
+  f.store.emit();
+  assert.strictEqual(f.button().disabled, false);
+  f.click('btn-refresh-internal_2-vllm');
+  assert.strictEqual(f.button().disabled, true);
+});
+
+test('BL152 one unreadable row stops a half-checked client reading as settled', async () => {
+  const f = await signalFixture(
+    withReason('DEPLOYED', 'REVISION_MATCHES'),
+    withReason('UNVERIFIED', 'AGENT_UNREACHABLE'),
+  );
+  assert.strictEqual(f.signal().state, 'unknown');
+  assert.strictEqual(f.button().disabled, false);
+  assert.match(f.button().title, /vllm-1 \(AGENT_UNREACHABLE\)/);
+  assert.doesNotMatch(f.button().title, /already holds/);
+});
+
+test('BL152 an older Router leaves the control OFFERED, and says why', async () => {
+  const f = await signalFixture({}, {});
+  assert.strictEqual(f.signal().state, 'unknown');
+  assert.match(f.signal().hint, /does not report deploy state/);
+  assert.strictEqual(f.button().className, 'btn-redeploy');
+  assert.strictEqual(f.button().disabled, false);
+  assert.doesNotMatch(f.button().title, /already holds/);
+});
+
+test('BL152 a client with no readable profiles is unknown, never settled', async () => {
+  const f = await signalFixture();
+  assert.strictEqual(f.signal().state, 'unknown');
+  assert.match(f.signal().hint, /owns no profiles/);
+  assert.strictEqual(f.button().disabled, false);
+});
+
+test('BL152 an unrecognised reason code is never signalled on, and never settled', async () => {
+  const f = await signalFixture(withReason('UNVERIFIED', 'SOMETHING_NEW'));
+  assert.strictEqual(f.signal().state, 'unknown');
+  assert.match(f.button().title, /SOMETHING_NEW/);
+  assert.doesNotMatch(f.button().className, /btn-redeploy-needed/);
+  assert.strictEqual(f.button().disabled, false);
+});
+
+test('BL152 the signal follows the profile lane, with no timer', async () => {
+  const f = await signalFixture(withReason('STALE', 'REVISION_MISMATCH'));
+  const before = f.timers.intervals.length;
+  assert.match(f.button().className, /btn-redeploy-needed/);
+
+  // The lane reloads and the device now holds everything.
+  f.store.profiles = [Object.assign(
+    { profile_id: 'vllm-0', client_id: 'internal_2', runtime: 'vllm' },
+    withReason('DEPLOYED', 'REVISION_MATCHES'),
+  )];
+  f.store.emit();
+  assert.strictEqual(f.button().className, 'btn-redeploy');
+  assert.strictEqual(f.button().disabled, true);
+  assert.match(f.button().title, /already holds every profile/);
+  assert.strictEqual(f.timers.intervals.length, before, 'the signal armed a timer');
+});
+
+test('BL152 the need is visible with the accordion collapsed', async () => {
+  const f = await rt2Fixture();
+  f.store.profiles = [Object.assign({ profile_id: 'vllm-0', client_id: 'internal_2', runtime: 'vllm' },
+    withReason('NOT_DEPLOYED', 'PROFILE_ABSENT_ON_DEVICE'))];
+  f.store.getAccordionOpen = () => false;
+  await f.activate();
+  const button = f.byId('btn-redeploy-internal_2');
+  assert.match(button.className, /btn-redeploy-needed/,
+    'the signal is not on the always-visible control');
+  for (let n = button.parentNode; n; n = n.parentNode) {
+    assert.notStrictEqual(n.tagName, 'DETAILS', 'the signal is inside the collapsible accordion');
+  }
+  // And it is a CLASS on the control, never status text in the summary.
+  assert.strictEqual(rtByClass(f.root, 'state-text-inline').length, 0);
+});
+
+// --- the redeploy operator surface ------------------------------------------
+
+function converged(status, legStatus, extra = {}) {
+  return {
+    ok: status === 'SYNCED' || status === 'UNCHANGED',
+    client_id: 'internal_2',
+    scope: 'client_profile_bundle',
+    status,
+    message: 'reconciler said so',
+    clients: [Object.assign({
+      client_id: 'internal_2', status: legStatus, profile_bundle_id: 'a'.repeat(64),
+      profile_ids: ['vllm-a'], refusals: [], phase: 'activate', detail: '',
+    }, extra)],
+  };
+}
+const bundleResponse = converged;
+
+async function redeployFixture() {
+  const f = await rt2Fixture();
+  f.store.profiles = [{ profile_id: 'vllm-a', client_id: 'internal_2', runtime: 'vllm',
+    model_id: 'model-a', model_display_name: 'Llama-3.1-70B', kv_cache_budget_ui_max: 0.85 }];
+  await f.activate();
+  await f.validate();
+  f.button = () => f.byId('btn-redeploy-internal_2');
+  f.said = () => {
+    const n = rtLast(f.root, 'runtime-feedback');
+    if (!n) return null;
+    const level = (/feedback-(\w+)/.exec(n.className) || [])[1];
+    return { level, text: n.textContent, title: n.title || '' };
+  };
+  f.redeploy = async (answer) => {
+    f.click('btn-redeploy-internal_2');
+    answer(f.pending.deployClientBundle);
+    await rtSettle();
+  };
+  return f;
+}
+
+test('BL152 a second press while the first runs cannot reach the route', async () => {
+  const f = await redeployFixture();
+  f.click('btn-redeploy-internal_2');
+  assert.strictEqual(f.calls.filter(c => c[0] === 'deployClientBundle').length, 1);
+  assert.strictEqual(f.button().disabled, true);
+  assert.strictEqual(f.button().textContent, '…');
+  f.click('btn-redeploy-internal_2');
+  f.pending.deployClientBundle.resolve(converged('SYNCED', 'ACTIVATED'));
+  await rtSettle();
+  assert.strictEqual(f.calls.filter(c => c[0] === 'deployClientBundle').length, 1, 'the route was entered more than once');
+});
+
+test('BL152 an unrecognised leg status renders its raw value, never nothing', async () => {
+  const f = await redeployFixture();
+  await f.redeploy(d => d.resolve(converged('DEGRADED', 'SOMETHING_NEW')));
+  assert.match(f.said().text, /SOMETHING_NEW/);
+  assert.match(f.said().text, /Unrecognised outcome/);
+  assert.strictEqual(f.store.reloads, 1);
+});
+
+test('BL152 a refusing leg surfaces its refusals and detail without parsing prose', async () => {
+  const f = await redeployFixture();
+  await f.redeploy(d => d.resolve(converged('DEGRADED', 'REFUSED', {
+    refusals: ['vllm-a: REQUIRED_FIELD_NULL dtype'],
+    detail: 'the release did not generate',
+  })));
+  assert.strictEqual(f.said().title, 'REFUSED / DEGRADED');
+  assert.match(f.said().text, /REQUIRED_FIELD_NULL dtype/);
+  assert.match(f.said().text, /the release did not generate/);
+});
+
+test('BL152 a 409 says the slot is busy and still refreshes the list', async () => {
+  const f = await redeployFixture();
+  await f.redeploy(d => d.reject(Object.assign(new Error('busy'), {
+    status: 409, detail: 'another operation is in progress', refusal: null,
+  })));
+  assert.strictEqual(f.said().level, 'error');
+  assert.match(f.said().text, /another operation is in progress/i);
+  assert.strictEqual(f.store.reloads, 1);
+});
+
+test('BL152 a 503 binding error names the file to fix', async () => {
+  const f = await redeployFixture();
+  await f.redeploy(d => d.reject(Object.assign(new Error('binding'), {
+    status: 503,
+    detail: "two targets claim client_id 'internal_2'",
+    refusal: { error: 'binding_error', client_id: 'internal_2', message: "two targets claim client_id 'internal_2'" },
+  })));
+  assert.match(f.said().text, /binding/i);
+  assert.match(f.said().text, /deployment_targets\.yaml/);
+  assert.strictEqual(f.store.reloads, 1);
+});
+
+test('BL152 an older Router without the route says so, and nothing else breaks', async () => {
+  const f = await redeployFixture();
+  await f.redeploy(d => d.reject(Object.assign(new Error('absent'), {
+    status: 404, unsupported: true, detail: null, refusal: null,
+  })));
+  assert.strictEqual(f.said().level, 'info');
+  assert.match(f.said().text, /does not offer redeploy yet/i);
+  assert.strictEqual(f.store.reloads, 1);
+  // The control is usable again afterwards; a 404 is not a latch.
+  f.store.emit();
+  assert.strictEqual(f.button().disabled, false);
+});
+
+test('BL152 AP7 a redeploy outcome reads as prose and keeps its enums in the title', async () => {
+  const f = await redeployFixture();
+  await f.redeploy(d => d.resolve(bundleResponse('SYNCED', 'ACTIVATED')));
+  const said = f.said();
+  assert.strictEqual(said.level, 'info');
+  assert.match(said.text, /Bundle activated/);
+  assert.doesNotMatch(said.text, /\[/);
+  assert.doesNotMatch(said.text, /ACTIVATED/);
+  assert.doesNotMatch(said.text, /SYNCED/);
+  assert.strictEqual(said.title, 'ACTIVATED / SYNCED');
+});
+
+test('BL152 AP7 an unrecognised leg status still reaches the operator verbatim', async () => {
+  const f = await redeployFixture();
+  await f.redeploy(d => d.resolve(bundleResponse('DEGRADED', 'SOMETHING_NEW')));
+  assert.match(f.said().text, /SOMETHING_NEW/);
+  assert.strictEqual(f.said().title, 'SOMETHING_NEW / DEGRADED');
+});
+
+test('BL152 AP7 PROFILE_COMPLETION_REQUIRED is a warning, not an error', async () => {
+  const f = await redeployFixture();
+  await f.redeploy(d => d.resolve(bundleResponse('DEGRADED', 'PROFILE_COMPLETION_REQUIRED', {
+    refusals: ['vllm-a: dtype'],
+    detail: '1 Registry row(s) are not finished; complete the columns named above.',
+  })));
+  const said = f.said();
+  assert.strictEqual(said.level, 'warning');
+  assert.match(said.text, /Registry row is not finished/i);
+  assert.match(said.text, /keeps what it has/i);
+  assert.match(said.text, /vllm-a: dtype/);
+  assert.strictEqual(said.title, 'PROFILE_COMPLETION_REQUIRED / DEGRADED');
+  assert.strictEqual(f.store.reloads, 1);
+});
+
+test('BL152 AP7 a failed reload escalates an info outcome and never demotes an error', async () => {
+  const ok = await redeployFixture();
+  ok.store.reloadAnswer = false;
+  await ok.redeploy(d => d.resolve(bundleResponse('SYNCED', 'ACTIVATED')));
+  assert.strictEqual(rtByClass(ok.root, 'runtime-feedback').length, 1);
+  assert.strictEqual(ok.said().level, 'warning');
+  assert.match(ok.said().text, /Bundle activated/);
+  assert.match(ok.said().text, /may be out of date/i);
+
+  const failed = await redeployFixture();
+  failed.store.reloadAnswer = false;
+  await failed.redeploy(d => d.reject(Object.assign(new Error('busy'), {
+    status: 409, detail: 'another operation is in progress', refusal: null,
+  })));
+  assert.strictEqual(failed.said().level, 'error');
+  assert.match(failed.said().text, /another operation is in progress/i);
+  assert.match(failed.said().text, /may be out of date/i);
+});
+
+test('BL152 AP7 a successful reload adds nothing to the message', async () => {
+  const f = await redeployFixture();
+  await f.redeploy(d => d.resolve(bundleResponse('SYNCED', 'ACTIVATED')));
+  assert.doesNotMatch(f.said().text, /out of date/i);
+  assert.strictEqual(f.said().level, 'info');
+});
+
+// --- the change signal: the REAL store's token loop ------------------------
+
+function tokenFixture(...answers) {
+  const document = { visibilityState: 'visible' };
+  const intervals = new Map();
+  let next = 1;
+  const f = { document, intervals, tokens: answers.slice(), tokenCalls: 0,
+    nextLane: null, reloads: 0, reloadAnswer: true };
+  const runtimeClient = {
+    getProfilesToken: async () => {
+      f.tokenCalls++;
+      const answer = f.tokens.length > 1 ? f.tokens.shift() : f.tokens[0];
+      if (answer instanceof Error) throw answer;
+      return answer;
+    },
+    getHeavyStatus: async () => null,
+    getProfiles: async () => [],
+  };
+  const heavyClient = { ollamaStatus: async () => ({ active: false }), ollamaModels: async () => ({ models: [] }) };
+  f.store = new RuntimeStatusStore({
+    runtimeClient, heavyClient, accessClient: {},
+    isVisible: () => document.visibilityState === 'visible',
+    timers: {
+      setInterval: (fn) => { const id = next++; intervals.set(id, fn); return id; },
+      clearInterval: (id) => { intervals.delete(id); },
+      setTimeout, clearTimeout,
+    },
+  });
+  // The listing the reload will install next.
+  f.store.reloadProfiles = async () => {
+    f.reloads++;
+    if (!f.reloadAnswer) return false;
+    f.store._profiles = f.nextLane || f.store._profiles;
+    f.store._notify();
+    return true;
+  };
+  return f;
+}
+
+function laneRow(id, extra = {}) {
+  return Object.assign({
+    profile_id: id, client_id: 'internal_2', runtime: 'vllm',
+    model_display_name: id.toUpperCase(),
+  }, extra);
+}
+
+test('BL152 AP7 the first token is a baseline and says nothing', async () => {
+  const f = tokenFixture({ token: 'aaa', profile_count: 1 });
+  await f.store._applyProfilesToken({ ok: true, value: { token: 'aaa', profile_count: 1 } });
+  assert.strictEqual(f.store.getProfileChange(), null);
+  assert.strictEqual(f.reloads, 0);
+  await f.store._applyProfilesToken({ ok: true, value: { token: 'aaa', profile_count: 1 } });
+  assert.strictEqual(f.store.getProfileChange(), null);
+  assert.strictEqual(f.reloads, 0);
+});
+
+test('BL152 AP7 a moved token reloads the listing exactly once and names what changed', async () => {
+  const f = tokenFixture();
+  f.store._profiles = [laneRow('vllm-a'), laneRow('vllm-b')];
+  await f.store._applyProfilesToken({ ok: true, value: { token: 'aaa' } });
+  f.nextLane = [laneRow('vllm-a'), laneRow('vllm-c')];
+
+  await f.store._applyProfilesToken({ ok: true, value: { token: 'bbb' } });
+  assert.strictEqual(f.reloads, 1, 'one reload per change, no more and no fewer');
+  const change = f.store.getProfileChange();
+  assert.strictEqual(change.seq, 1);
+  assert.strictEqual(change.reloadFailed, false);
+  assert.strictEqual(change.adopted.map(i => i.name).join(','), 'VLLM-C');
+  assert.strictEqual(change.removed.map(i => i.name).join(','), 'VLLM-B');
+  assert.strictEqual(change.deployChanged.length, 0);
+
+  await f.store._applyProfilesToken({ ok: true, value: { token: 'bbb' } });
+  assert.strictEqual(f.reloads, 1);
+  assert.strictEqual(f.store.getProfileChange().seq, 1);
+});
+
+test('BL152 AP7 a deploy state that moved under a standing row is reported', async () => {
+  const f = tokenFixture();
+  f.store._profiles = [laneRow('vllm-a', { deploy_state: 'DEPLOYED' })];
+  await f.store._applyProfilesToken({ ok: true, value: { token: 'aaa' } });
+  f.nextLane = [laneRow('vllm-a', { deploy_state: 'STALE' })];
+  await f.store._applyProfilesToken({ ok: true, value: { token: 'bbb' } });
+
+  const change = f.store.getProfileChange();
+  assert.strictEqual(change.adopted.length, 0);
+  assert.strictEqual(change.removed.length, 0);
+  assert.strictEqual(change.deployChanged.length, 1);
+  assert.strictEqual(change.deployChanged[0].name, 'VLLM-A');
+  assert.strictEqual(change.deployChanged[0].from, 'DEPLOYED');
+  assert.strictEqual(change.deployChanged[0].to, 'STALE');
+});
+
+test('BL152 AP7 a Router that publishes no deploy axis reports no deploy change', async () => {
+  const f = tokenFixture();
+  f.store._profiles = [laneRow('vllm-a')];
+  await f.store._applyProfilesToken({ ok: true, value: { token: 'aaa' } });
+  f.nextLane = [laneRow('vllm-a', { deploy_state: 'DEPLOYED' })];
+  await f.store._applyProfilesToken({ ok: true, value: { token: 'bbb' } });
+  assert.strictEqual(f.store.getProfileChange().deployChanged.length, 0);
+});
+
+test('BL152 AP7 a token failure is silent and changes nothing', async () => {
+  const f = tokenFixture();
+  f.store._profiles = [laneRow('vllm-a')];
+  for (const answer of [
+    { ok: false },
+    { ok: true, value: null },
+    { ok: true, value: { token: '' } },
+    { ok: true, value: { token: 42 } },
+    null,
+  ]) {
+    await f.store._applyProfilesToken(answer);
+  }
+  assert.strictEqual(f.store.getProfileChange(), null);
+  assert.strictEqual(f.reloads, 0);
+  assert.strictEqual(f.store._profilesToken, null, 'a non-answer became a baseline');
+});
+
+test('BL152 AP7 a failed reload keeps the token so the next cycle retries', async () => {
+  const f = tokenFixture();
+  f.store._profiles = [laneRow('vllm-a')];
+  await f.store._applyProfilesToken({ ok: true, value: { token: 'aaa' } });
+  f.reloadAnswer = false;
+
+  await f.store._applyProfilesToken({ ok: true, value: { token: 'bbb' } });
+  assert.strictEqual(f.reloads, 1);
+  assert.strictEqual(f.store._profilesToken, 'aaa', 'the token advanced over a failed reload');
+  assert.strictEqual(f.store.getProfileChange().reloadFailed, true);
+
+  await f.store._applyProfilesToken({ ok: true, value: { token: 'bbb' } });
+  assert.strictEqual(f.reloads, 2, 'the retry did not happen');
+  assert.strictEqual(f.store.getProfileChange().seq, 1, 'the failure was announced twice');
+
+  f.reloadAnswer = true;
+  f.nextLane = [laneRow('vllm-a'), laneRow('vllm-b')];
+  await f.store._applyProfilesToken({ ok: true, value: { token: 'bbb' } });
+  assert.strictEqual(f.store._profilesToken, 'bbb');
+  const change = f.store.getProfileChange();
+  assert.strictEqual(change.seq, 2);
+  assert.strictEqual(change.reloadFailed, false);
+  assert.strictEqual(change.adopted.map(i => i.name).join(','), 'VLLM-B');
+});
+
+test('BL152 AP7 the token rides the existing loop and arms no timer of its own', async () => {
+  const f = tokenFixture({ token: 'aaa' });
+  const before = f.intervals.size;
+  await f.store._poll();
+  assert.strictEqual(f.tokenCalls, 1, 'the token was not asked on the status cycle');
+  assert.strictEqual(f.intervals.size, before, 'the change signal armed a timer');
+  const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+  f.store.startPolling(2000);
+  const gated = f.intervals.size;
+  await settle();
+  f.document.visibilityState = 'hidden';
+  const callsWhileHidden = f.tokenCalls;
+  for (const callback of f.intervals.values()) callback();
+  await settle();
+  assert.strictEqual(f.tokenCalls, callsWhileHidden, 'the token was fetched on a hidden tab');
+  f.document.visibilityState = 'visible';
+  for (const callback of f.intervals.values()) callback();
+  await settle();
+  assert.ok(f.tokenCalls > callsWhileHidden, 'the token was not fetched on a visible tab');
+  assert.strictEqual(f.intervals.size, gated);
+  f.store.stopPolling();
+});
+
+// --- the change announcement ---------------------------------------------------
+
+test('BL152 AP7 a change on a client with no card is still reported', async () => {
+  const { profileChangeMessages } = await rtViewModule;
+  const said = profileChangeMessages({
+    seq: 1, reloadFailed: false,
+    adopted: [{ profile_id: 'x', name: 'Mystery', client_id: 'internal_9' }],
+    removed: [], deployChanged: [],
+  }, [{ slot_id: 'internal_2' }]);
+  assert.strictEqual(said.length, 1);
+  assert.strictEqual(said[0].slot, 'internal_2');
+  assert.match(said[0].text, /Mystery/);
+  assert.match(said[0].text, /internal_9/, 'the foreign client was not named');
+});
+
+test('BL152 AP7 a failed background reload warns on every card', async () => {
+  const { profileChangeMessages } = await rtViewModule;
+  const said = profileChangeMessages({
+    seq: 1, reloadFailed: true, adopted: [], removed: [], deployChanged: [],
+  }, [{ slot_id: 'internal_2' }, { slot_id: 'internal_3' }]);
+  assert.strictEqual(said.length, 2);
+  for (const message of said) {
+    assert.strictEqual(message.level, 'warning');
+    assert.match(message.text, /rows changed/i);
+    assert.match(message.text, /may be out of date/i);
+  }
+});
+
+// --- F152-25 / -26 on the final view -------------------------------------------
+
+test('F152-25 a reloaded listing rebuilds the heavy dropdown without a page reload', async () => {
+  const f = await rt2Fixture();
+  f.store.profiles = [{ profile_id: 'vllm-a', client_id: 'internal_2', runtime: 'vllm',
+    model_display_name: 'Llama-3.1-70B', model_id: 'model-a', kv_cache_budget_ui_max: 0.85 }];
+  await f.activate();
+  await f.validate();
+  const select = () => f.byId('profile-select-internal_2-vllm');
+  const labels = () => select().childNodes.map(o => o.textContent).join('|');
+  assert.match(labels(), /Llama-3\.1-70B/);
+  assert.doesNotMatch(labels(), /Qwen3-32B/);
+  const previews = f.heavy.requests.length;
+
+  // The change token moved: a row was adopted. Same select element, new options.
+  const node = select();
+  f.store.profiles = [...f.store.profiles,
+    { profile_id: 'vllm-c', client_id: 'internal_2', runtime: 'vllm', model_display_name: 'Qwen3-32B' }];
+  f.store.emit();
+  assert.strictEqual(select(), node, 'the select was replaced, not rebuilt');
+  assert.match(labels(), /Qwen3-32B/);
+  assert.strictEqual(f.heavy.requests.length, previews, 'the selection did not move, so no new preview');
+
+  // The selected row was deleted: it leaves the dropdown and the selection moves.
+  f.store.profiles = f.store.profiles.filter(p => p.profile_id !== 'vllm-a');
+  f.store.emit();
+  assert.doesNotMatch(labels(), /Llama-3\.1-70B/);
+  assert.strictEqual(select().value, 'vllm-c');
+  assert.deepStrictEqual(f.heavy.requests.slice(previews).map(r => r.profileId), ['vllm-c']);
+
+  // An unchanged listing never rewrites the (possibly open) select.
+  const option = select().childNodes[0];
+  f.store.emit();
+  assert.strictEqual(select().childNodes[0], option);
+});
+
+test('F152-25 the last row leaving shows the empty placeholder, disabled', async () => {
+  const f = await rt2Fixture();
+  await f.activate();
+  const select = () => f.byId('profile-select-internal_2-vllm');
+  const before = f.store.calls.length;
+  f.store.profiles = [];
+  f.store.emit();
+  assert.match(select().childNodes.map(o => o.textContent).join('|'), /No profiles available/);
+  assert.strictEqual(select().disabled, true);
+  assert.deepStrictEqual(f.store.calls.slice(before).filter(c => c[0] === 'setSelectedProfile'), [],
+    'a vanished selection was persisted as a profile');
+});
+
+test('F152-26 the profile-change notice stays while the imbalance persists', async () => {
+  const mismatch = { profile_id: 'vllm-a', client_id: 'internal_2', runtime: 'vllm',
+    deploy_state: 'NOT_DEPLOYED', deploy_reason: { code: 'BUNDLE_NOT_DEPLOYED' } };
+  const settled = { profile_id: 'vllm-a', client_id: 'internal_2', runtime: 'vllm',
+    deploy_state: 'DEPLOYED', deploy_reason: { code: 'REVISION_MATCHES' } };
+  const f = await rt2Fixture();
+  f.store.profiles = [{ ...settled }];
+  await f.activate();
+  f.store.change = { seq: 1, adopted: [{ client_id: 'internal_2', name: 'vllm-c' }], removed: [], deployChanged: [] };
+  f.store.emit();
+  const notice = () => rtByClass(f.root, 'runtime-notice')[0] || null;
+  const shown = notice();
+  assert.ok(shown, 'the notice was posted');
+
+  // Never cleared before ordinary feedback would have been. The view copies its
+  // platform at creation, so the notice is aged through its own shownAt stamp
+  // (the fixture clock reads 1000) -- the stamp the original drove explicitly.
+  shown.dataset.shownAt = String(1000 - 7999);
+  f.store.emit();
+  assert.strictEqual(notice(), shown);
+
+  // Imbalance persists -> it stays, however long ago it appeared.
+  shown.dataset.shownAt = String(1000 - 600000);
+  f.store.profiles = [{ ...mismatch }];
+  f.store.emit();
+  assert.strictEqual(notice(), shown, 'the notice was dropped while the mismatch remains');
+
+  // A failing background reload is an imbalance too.
+  f.store.profiles = [{ ...settled }];
+  f.store.isProfileReloadFailing = () => true;
+  f.store.emit();
+  assert.strictEqual(notice(), shown);
+
+  // Balanced again -> it goes on the next repaint.
+  f.store.isProfileReloadFailing = () => false;
+  f.store.emit();
+  assert.strictEqual(notice(), null, 'the notice outlived its imbalance');
 });

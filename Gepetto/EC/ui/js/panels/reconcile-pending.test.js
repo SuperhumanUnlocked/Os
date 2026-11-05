@@ -633,3 +633,405 @@ test('AP-4c-1 smoke: reconcile-pending exports the former api object as named ex
     assert.strictEqual(mod.signature(next), 'write:1@pending');
   });
 });
+
+// ---------------------------------------------------------------------------
+// BL-185 AP-9a (F185-29 ruling A): the Governance oracles that used to drive the
+// retired classic panel, re-homed onto the final view through govFixture.
+// Same names, same properties; only fixture access changed.
+// ---------------------------------------------------------------------------
+
+// The modal and toast nodes this fixture's DOM-free sink hands out cannot
+// resolve the buttons showPreviewModal wires; give every created node a
+// querySelector that answers with a listener stub, so the MARKUP is readable.
+function govModalReady(f) {
+  const create = f.doc.createElement;
+  f.doc.createElement = (tag) => {
+    const node = create(tag);
+    node.querySelector = () => ({ addEventListener() {} });
+    return node;
+  };
+}
+
+const govModal = (f) => f.doc.body.children.find((n) => n.id === 'preview-modal') || null;
+
+function govPreviewClick(f, cardKeyName, key) {
+  return f.byId('governance-pending-list').dispatch('click', {
+    target: { classList: { contains: (c) => c === 'preview-btn' }, closest: () => f.card(cardKeyName), dataset: { key } },
+  });
+}
+
+function govMoveRow(overrides) {
+  return govRow('req_move01', Object.assign({
+    path: 'notes/draft.md', action: 'move',
+    destination_path: 'notes/final.md', destination_was_present: true,
+  }, overrides || {}));
+}
+
+function govWriteRow(overrides) {
+  return govRow('req_w1', Object.assign({
+    path: 'notes/draft.md', action: 'edit',
+    preview: '--- a/notes.md +++ b/notes.md', preview_truncated: false,
+  }, overrides || {}));
+}
+
+async function govCardHtml(row) {
+  const f = await govFixture();
+  f.client.writeRows = [row];
+  await govActive(f);
+  const node = f.card(`write:${row.request_id}`);
+  assert.ok(node, 'the card is rendered');
+  return node.innerHTML;
+}
+
+test('BL084 a pending move card shows source, destination and replace intent', async () => {
+  const html = await govCardHtml(govMoveRow());
+  assert.match(html, /notes\/draft\.md/, 'source endpoint');
+  assert.match(html, /notes\/final\.md/, 'destination endpoint');
+  assert.match(html, /request-move/, 'the endpoint pair is its own block');
+  assert.match(html, /replaces existing file/, 'the irreversible part is stated');
+  assert.match(html, /MOVE<\/span>/, 'the action label reads MOVE');
+});
+
+test('BL084 a move onto a free path says so instead of warning about replacement', async () => {
+  const html = await govCardHtml(govMoveRow({ destination_was_present: false }));
+  assert.match(html, /new path/);
+  assert.strictEqual(/replaces existing file/.test(html), false);
+});
+
+test('BL084 a move card offers no content Preview button', async () => {
+  // A Move's preview IS the endpoint pair: there is no staged payload to show,
+  // and the file's content is not what is being approved.
+  assert.strictEqual(/preview-btn/.test(await govCardHtml(govMoveRow({ preview: '# staged' }))), false);
+});
+
+test('BL084 a write card renders exactly as before the move fields existed', async () => {
+  const row = govRow('req_write1', { path: 'notes/draft.md', action: 'write', preview: '# Draft' });
+  const before = await govCardHtml(row);
+  // The same row with the Move keys present-but-empty, which is what the
+  // endpoint now sends for every non-Move row.
+  const after = await govCardHtml({ ...row, destination_path: null, destination_was_present: null, preview_truncated: false });
+  assert.strictEqual(after, before);
+  assert.strictEqual(/request-move/.test(before), false);
+  assert.match(before, /preview-btn/, 'a write keeps its Preview button');
+});
+
+test('BL084 both move endpoints go through escapeHtml like every other field', async () => {
+  // The final view's escaper is module-private, so the property is asserted on
+  // its OUTPUT: operator-supplied text in either endpoint arrives escaped.
+  const html = await govCardHtml(govMoveRow({ path: 'notes/<draft>.md', destination_path: 'notes/a&b<final>.md' }));
+  assert.match(html, /move-source">notes\/&lt;draft&gt;\.md</, 'source escaped');
+  assert.match(html, /move-destination">notes\/a&amp;b&lt;final&gt;\.md</, 'destination escaped');
+  assert.strictEqual(html.includes('<draft>') || html.includes('<final>'), false);
+});
+
+test('BL084 preview renders the stored projection and never re-reads the file', async () => {
+  const f = await govFixture();
+  govModalReady(f);
+  let reads = 0;
+  f.client.readPreview = async () => { reads += 1; return { content: 'LIVE FILE' }; };
+  f.client.writeRows = [govWriteRow()];
+  await govActive(f);
+  const lists = f.client.limits.length;
+  govPreviewClick(f, 'write:req_w1', 'write:req_w1');
+  await govSettle();
+  assert.strictEqual(reads, 0, 'the filesystem is not consulted');
+  assert.strictEqual(f.client.limits.length, lists, 'nor the pending list');
+  const modal = govModal(f);
+  assert.ok(modal, 'the preview opened');
+  assert.match(modal.innerHTML, /<pre class="preview-content">--- a\/notes\.md \+\+\+ b\/notes\.md<\/pre>/);
+  assert.strictEqual(/LIVE FILE/.test(modal.innerHTML), false);
+  assert.strictEqual(/preview-truncated/.test(modal.innerHTML), false);
+});
+
+test('BL084 a cut preview is reported as cut', async () => {
+  const f = await govFixture();
+  govModalReady(f);
+  f.client.writeRows = [govWriteRow({ preview_truncated: true })];
+  await govActive(f);
+  govPreviewClick(f, 'write:req_w1', 'write:req_w1');
+  assert.match(govModal(f).innerHTML, /preview-truncated/);
+});
+
+test('BL084 the truncation notice reaches the modal markup', async () => {
+  const f = await govFixture();
+  govModalReady(f);
+  f.client.writeRows = [govWriteRow({ preview: 'diff...', preview_truncated: true })];
+  await govActive(f);
+  govPreviewClick(f, 'write:req_w1', 'write:req_w1');
+  const cut = govModal(f).innerHTML;
+  assert.match(cut, /preview-truncated/);
+  assert.match(cut, /not the whole change/);
+});
+
+test('BL084 an untruncated preview carries no notice', async () => {
+  const f = await govFixture();
+  govModalReady(f);
+  f.client.writeRows = [govWriteRow({ preview: 'diff...', preview_truncated: false })];
+  await govActive(f);
+  govPreviewClick(f, 'write:req_w1', 'write:req_w1');
+  const whole = govModal(f).innerHTML;
+  assert.strictEqual(/preview-truncated/.test(whole), false);
+  assert.match(whole, /diff\.\.\./, 'the staged projection is what is shown');
+});
+
+test('BL084 the preview button carries the card key, not a path to re-read', async () => {
+  const html = await govCardHtml(govWriteRow());
+  assert.match(html, /data-key="write:req_w1"/);
+  assert.strictEqual(/preview-btn[^>]*data-path=/.test(html), false);
+});
+
+test('BL084 a row with no staged projection offers no Preview', async () => {
+  // A delete stages no payload, so there is nothing to show. Offering the
+  // button would take the operator to an empty modal.
+  const html = await govCardHtml(govWriteRow({ action: 'delete', preview: null }));
+  assert.strictEqual(/preview-btn/.test(html), false);
+});
+
+test('BL084 handlePreview on an unknown card does nothing', async () => {
+  const f = await govFixture();
+  govModalReady(f);
+  f.client.writeRows = [govWriteRow()];
+  await govActive(f);
+  const overlays = f.doc.body.children.length;
+  govPreviewClick(f, 'write:req_w1', 'write:gone');
+  assert.strictEqual(govModal(f), null);
+  assert.strictEqual(f.doc.body.children.length, overlays);
+});
+
+// --- BL165: grant settings on the final view ---------------------------------
+
+const GRANT_HELP_4H = 'Auto = direct execution | Session = an operator-approved session (valid 4 hours) | Confirmation = each request is approved. Changes apply to new operations only.';
+
+function grantSettings(overrides = {}) {
+  return {
+    status: 'success',
+    clients: [
+      { client_id: 'external_1', display_name: 'Claude (MCP)', is_bound: true, visible_in_ui: true,
+        grants: { file_access: { read: 'auto', write: 'confirmation' }, net: { fetch: 'session' } },
+        workspace_root: 'D:\\Lab' },
+      { client_id: 'internal_0', display_name: 'Gepetto UI', is_bound: true, visible_in_ui: false,
+        grants: {}, workspace_root: 'D:\\Lab' },
+      { client_id: 'external_3', display_name: null, is_bound: false, visible_in_ui: true,
+        grants: {}, workspace_root: null },
+    ],
+    grant_vocabulary: { clusters: { file_access: ['read', 'write'], net: ['fetch'] },
+                        modes: ['auto', 'session', 'confirmation'] },
+    session_ttl: '4 hours',
+    ...overrides,
+  };
+}
+
+async function renderedGrantSettings(settings) {
+  const f = await govFixture();
+  f.client.getClientSettings = async () => settings;
+  await govActive(f);
+  return { f, html: f.byId('governance-clients-container').innerHTML };
+}
+
+function count(html, pattern) {
+  return (html.match(pattern) || []).length;
+}
+
+test('BL165 grant settings render one Runtime-style card per visible client and one group per declared cluster', async () => {
+  const { html } = await renderedGrantSettings(grantSettings());
+  // Only the bound AND visible client gets a card.
+  assert.strictEqual(count(html, /class="runtime-card"/g), 1);
+  assert.match(html, /data-slot="external_1"/);
+  assert.doesNotMatch(html, /internal_0|external_3/);
+  // One group per declared cluster, in name order; one selector per kind.
+  assert.strictEqual(count(html, /class="param-group"/g), 2);
+  assert.ok(html.indexOf('>file_access <') < html.indexOf('>net <'));
+  assert.strictEqual(count(html, /class="param-row"/g), 3);
+  assert.strictEqual(count(html, /<select [^>]*class="grant-mode"/g), 3);
+  // Each selector shows the mode in force; "not granted" is an option too.
+  assert.match(html, /data-cluster="file_access"\s+data-kind="write"\s+data-current="confirmation"/);
+  assert.match(html, /data-cluster="net"\s+data-kind="fetch"\s+data-current="session"/);
+  assert.strictEqual(count(html, /<option value="" /g), 3);
+  // Workbench components only: no governance table, no footer hint.
+  assert.doesNotMatch(html, /governance-table|settings-hint|grant-group|el-badge/);
+  assert.match(html, /class="runtime-buttons"[\s\S]*class="btn-change-root"/);
+});
+
+test('BL165 every cluster group carries its own ⓘ and its own hidden explanation', async () => {
+  const { html } = await renderedGrantSettings(grantSettings());
+  assert.strictEqual(count(html, /class="param-info grant-help-toggle"/g), 2);
+  for (const cluster of ['file_access', 'net']) {
+    const id = `grant-help-external_1-${cluster}`;
+    assert.match(html, new RegExp(`aria-controls="${id}"`));
+    assert.match(html, new RegExp(`id="${id}" hidden>`));
+  }
+  // The explanation lives only behind the ⓘ — one copy per group, none loose.
+  assert.strictEqual(count(html, /Auto = direct execution/g), 2);
+});
+
+test('BL165 the explanation states the backend session_ttl verbatim', async () => {
+  const { grantModeHelp } = await governanceView;
+  assert.strictEqual(grantModeHelp('4 hours'), GRANT_HELP_4H);
+  const { html } = await renderedGrantSettings(grantSettings({ session_ttl: '1 hour 30 minutes' }));
+  assert.match(html, /Session = an operator-approved session \(valid 1 hour 30 minutes\) \|/);
+  assert.doesNotMatch(html, /valid 4 hours/);
+});
+
+test('BL165 without a session_ttl the explanation states no validity rather than a guessed one', async () => {
+  const { html } = await renderedGrantSettings(grantSettings({ session_ttl: undefined }));
+  assert.match(html, /Session = an operator-approved session \| Confirmation/);
+  assert.doesNotMatch(html, /\(valid/);
+});
+
+// The final view finds the explanation inside the toggle's own group (no
+// document-wide id lookup), so the double's group answers `.grant-help`.
+function helpToggle(id) {
+  const attributes = new Map([['aria-controls', id], ['aria-expanded', 'false']]);
+  const help = { hidden: true };
+  const group = { open: false, querySelector: (selector) => (selector === '.grant-help' ? help : null) };
+  return {
+    group, help,
+    getAttribute(name) { return attributes.get(name); },
+    setAttribute(name, value) { attributes.set(name, value); },
+    closest(selector) { return selector === 'details' ? group : (selector === '.grant-help-toggle' ? this : null); },
+  };
+}
+
+test('BL165 the ⓘ toggles its group explanation without folding the group', async () => {
+  const { f } = await renderedGrantSettings(grantSettings());
+  const clients = f.byId('governance-clients-container');
+  const toggle = helpToggle('grant-help-external_1-file_access');
+  const help = toggle.help;
+  let prevented = 0;
+  const click = { target: toggle, preventDefault() { prevented++; } };
+
+  clients.dispatch('click', click);
+  assert.strictEqual(help.hidden, false);
+  assert.strictEqual(toggle.getAttribute('aria-expanded'), 'true');
+  assert.strictEqual(toggle.group.open, true, 'opening the explanation unfolds a folded group');
+  assert.strictEqual(prevented, 1, 'the summary click must not also fold the group');
+
+  clients.dispatch('click', click);
+  assert.strictEqual(help.hidden, true);
+  assert.strictEqual(toggle.getAttribute('aria-expanded'), 'false');
+  assert.strictEqual(toggle.group.open, true, 'closing the explanation leaves the group as it is');
+
+  // Keyboard: Enter and Space toggle, other keys pass through.
+  const key = (k) => ({ key: k, target: toggle, preventDefault() { prevented++; } });
+  clients.dispatch('keydown', key('Enter'));
+  assert.strictEqual(help.hidden, false);
+  clients.dispatch('keydown', key(' '));
+  assert.strictEqual(help.hidden, true);
+  clients.dispatch('keydown', key('Tab'));
+  assert.strictEqual(help.hidden, true);
+  assert.strictEqual(prevented, 4);
+});
+
+function grantSelect({ current, value }) {
+  const classes = new Set();
+  const group = {
+    classList: {
+      toggle(name, on) { if (on) classes.add(name); else classes.delete(name); },
+      contains(name) { return classes.has(name); },
+    },
+    querySelector: () => null,  // no other selector of the group saving
+  };
+  const body = { children: [] };
+  const profile = {
+    insertAdjacentElement(where, el) {
+      el.remove = () => { body.children = body.children.filter((c) => c !== el); };
+      body.children.push(el);
+    },
+  };
+  body.querySelector = (selector) => (selector === '.runtime-profile' ? profile
+    : body.children.find((el) => el.className.includes('grant-feedback')) || null);
+  const select = {
+    tagName: 'SELECT', value, disabled: false,
+    classList: { contains: (name) => name === 'grant-mode' },
+    dataset: { clientId: 'external_1', cluster: 'file_access', kind: 'write', current },
+    closest(selector) { return selector === '.param-group' ? group : selector === '.runtime-card-body' ? body : null; },
+  };
+  return { select, group, body };
+}
+
+function govDeferred() {
+  let resolve, reject;
+  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+
+test('BL165 a failed grant change shows saving, then reverts the selector and says so in the card', async () => {
+  const { f } = await renderedGrantSettings(grantSettings());
+  const { select, group, body } = grantSelect({ current: 'confirmation', value: 'auto' });
+  const answer = govDeferred();
+  f.client.setClientGrant = () => answer.promise;
+
+  const changing = Promise.all(f.byId('governance-clients-container').dispatch('change', { target: select }));
+  assert.strictEqual(select.disabled, true, 'locked while saving');
+  assert.strictEqual(group.classList.contains('resolving'), true, 'the group spins while saving');
+
+  answer.reject(new Error('mode refused'));
+  await changing;
+  assert.strictEqual(select.value, 'confirmation', 'the selector shows the mode still in force');
+  assert.strictEqual(select.dataset.current, 'confirmation');
+  assert.strictEqual(select.disabled, false);
+  assert.strictEqual(group.classList.contains('resolving'), false);
+  const feedback = body.children.find((el) => el.className.includes('grant-feedback'));
+  assert.strictEqual(feedback.className, 'runtime-feedback feedback-error grant-feedback');
+  assert.match(feedback.textContent, /file_access\/write not changed: mode refused/);
+});
+
+test('BL165 a successful grant change commits the mode and replaces the card feedback', async () => {
+  const { f } = await renderedGrantSettings(grantSettings());
+  const clients = f.byId('governance-clients-container');
+  const { select, group, body } = grantSelect({ current: 'confirmation', value: 'auto' });
+  f.client.setClientGrant = async () => ({ status: 'success', pending_remaining_manual: 2 });
+
+  await Promise.all(clients.dispatch('change', { target: select }));
+  assert.strictEqual(select.value, 'auto');
+  assert.strictEqual(select.dataset.current, 'auto');
+  assert.strictEqual(select.disabled, false);
+  assert.strictEqual(group.classList.contains('resolving'), false);
+  const feedback = body.children.filter((el) => el.className.includes('grant-feedback'));
+  assert.strictEqual(feedback.length, 1);
+  assert.strictEqual(feedback[0].className, 'runtime-feedback feedback-info grant-feedback');
+  assert.strictEqual(feedback[0].textContent, 'file_access/write → Auto — 2 pending requests remain manual');
+
+  // A revoke goes to the DELETE route and leaves exactly one notice behind.
+  select.value = '';
+  let revoked = null;
+  f.client.revokeClientGrant = async (...args) => { revoked = args; return { status: 'success' }; };
+  await Promise.all(clients.dispatch('change', { target: select }));
+  assert.deepStrictEqual(revoked, ['external_1', 'file_access', 'write']);
+  assert.strictEqual(select.dataset.current, '');
+  assert.strictEqual(body.children.filter((el) => el.className.includes('grant-feedback')).length, 1);
+  assert.match(body.children.find((el) => el.className.includes('grant-feedback')).textContent, /→ Not granted$/);
+});
+
+// --- G3: refresh single-flight on the final view ------------------------------
+
+test('governance refresh serializes overlapping triggers and commits the queued result last', async () => {
+  const f = await govFixture();
+  const first = govDeferred();
+  let active = 0, maximum = 0;
+  const list = f.client.listPending;
+  f.client.listPending = (limit) => {
+    maximum = Math.max(maximum, ++active);
+    return list(limit).finally(() => { active -= 1; });
+  };
+  f.client.writeRows = [govRow('req_first')];
+  f.client.listGate = first.promise;
+  await govActive(f);                              // read 1 in flight
+  const refresh = f.byId('governance-refresh-pending');
+  refresh.dispatch('click', {});
+  refresh.dispatch('click', {});
+  f.timers.tick(2000);                             // the poll is a trigger too
+  await govSettle();
+  assert.strictEqual(f.client.limits.length, 1, 'no second read while the first runs');
+  f.client.listGate = null;
+  f.client.writeRows = [govRow('req_second')];
+  first.resolve();
+  await govSettle();
+  assert.strictEqual(f.client.limits.length, 2, 'the overlapping triggers coalesce into ONE queued read');
+  assert.strictEqual(maximum, 1);
+  assert.ok(f.card('write:req_second'), 'the queued result is the one committed last');
+  assert.strictEqual(f.card('write:req_first'), null);
+  refresh.dispatch('click', {});
+  await govSettle();
+  assert.strictEqual(f.client.limits.length, 3, 'nothing is left in flight or queued');
+});
