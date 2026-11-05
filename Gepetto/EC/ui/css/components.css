@@ -1,0 +1,272 @@
+/* Os Component Language (BL-185 concept v0.12 §D5a; AP-5c addendum).
+ *
+ * One rule set, built ONLY from css/tokens.css: no hex colour and no
+ * important-flag override here. Started with what the approval card and the header
+ * popovers need; AP-6 extends it (Chat is the visual reference) and AP-7/8
+ * consume it unchanged. Layout (where a card or popover sits) stays in
+ * css/shell.css; this file says what a card, a button, a badge or a popover
+ * LOOKS like.
+ *   1. one visual language     4. no legacy carry-over (the shell's old
+ *   2. surfaces over borders      .os-button-* rules were removed with this)
+ *   3. one geometry, one state vocabulary: hover / focus / pressed /
+ *      disabled / busy
+ * Extra lightness steps derive from the five B colours with color-mix(), so
+ * the palette stays the tokens' (D5a: steps allowed and expected).
+ */
+
+/* --- surfaces ---------------------------------------------------------------- */
+
+/* Card: one surface step above its plane; no frame, no nested boxes. */
+.os-card {
+  padding: var(--os-space-4);
+  background: var(--os-color-raised);
+  border-radius: var(--os-radius-card);
+  color: var(--os-color-text);
+}
+/* A card that floats over the workspace (the approval card) gets the overlay
+ * radius and shadow; still no border. */
+.os-card.os-card-floating {
+  border-radius: var(--os-radius-overlay);
+  box-shadow: var(--os-shadow-overlay);
+}
+
+/* Popover surface: the raised plane, overlay radius and shadow; no frame. */
+.os-popover {
+  padding: var(--os-space-4);
+  background: var(--os-color-raised);
+  border-radius: var(--os-radius-overlay);
+  box-shadow: var(--os-shadow-overlay);
+  color: var(--os-color-text);
+}
+
+.os-popover-title,
+.os-card-title {
+  margin: 0;
+  font-size: var(--os-font-size-card-title);
+  font-weight: var(--os-font-weight-semibold);
+  line-height: 24px;
+}
+.os-popover-title { margin-bottom: var(--os-space-3); }
+.os-popover-text {
+  margin: 0 0 var(--os-space-4);
+  color: var(--os-color-text-secondary);
+}
+
+/* Card parts: typography and spacing structure the card, not frames. */
+.os-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--os-space-3);
+  margin-bottom: var(--os-space-3);
+}
+.os-card-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  column-gap: var(--os-space-3);
+  row-gap: var(--os-space-2);
+  margin: 0 0 var(--os-space-4);
+}
+.os-card-facts dt {
+  color: var(--os-color-text-muted);
+  font-size: var(--os-font-size-meta);
+}
+.os-card-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;          /* long paths wrap; the card scrolls */
+  font-family: var(--os-font-mono);
+  font-size: var(--os-font-size-meta);
+}
+.os-card-note {
+  margin: 0 0 var(--os-space-3);
+  color: var(--os-color-text-secondary);
+  font-size: var(--os-font-size-meta);
+}
+.os-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--os-space-2);
+}
+
+/* --- buttons: one geometry, one state vocabulary ------------------------------ */
+
+.os-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--os-space-2);
+  height: var(--os-control-height);
+  padding: 0 var(--os-space-4);
+  border: 0;
+  border-radius: var(--os-radius-control);
+  background: transparent;
+  color: var(--os-color-text);
+  font: inherit;
+  font-weight: var(--os-font-weight-semibold);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--os-motion-popover) var(--os-ease-out),
+    color var(--os-motion-popover) var(--os-ease-out);
+}
+.os-btn:focus-visible {
+  outline: var(--os-focus-ring);
+  outline-offset: var(--os-focus-offset);
+}
+.os-btn:active:not(:disabled) { transform: translateY(1px); }          /* pressed */
+.os-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.os-btn[aria-busy="true"] {                                           /* busy */
+  opacity: 0.75;
+  cursor: progress;
+}
+.os-btn[aria-busy="true"]::after {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  animation: os-btn-spin 0.8s linear infinite;
+}
+@keyframes os-btn-spin { to { transform: rotate(360deg); } }
+
+/* Primary: the only filled accent. */
+.os-btn-primary {
+  background: var(--os-color-accent);
+  color: var(--os-color-on-accent);
+}
+.os-btn-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--os-color-accent) 88%, var(--os-color-text));
+}
+
+/* Secondary: no box character, only a hover plane. */
+.os-btn-secondary {
+  color: var(--os-color-text-secondary);
+}
+.os-btn-secondary:hover:not(:disabled) {
+  background: var(--os-color-hover);
+  color: var(--os-color-text);
+}
+
+/* Destructive: distinct by colour and a faint tint, not aggressive. The tint
+ * stays light enough for the label to keep 4.5:1 on the raised plane
+ * (4 % -> 4.78:1, hover 7 % -> 4.52:1). */
+.os-btn-destructive {
+  background: color-mix(in srgb, var(--os-color-error) 4%, transparent);
+  color: var(--os-color-error);
+}
+.os-btn-destructive:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--os-color-error) 7%, transparent);
+}
+
+/* Icon-only (the × dismiss): square, same height. */
+.os-btn-icon {
+  width: var(--os-control-height);
+  padding: 0;
+  font-size: 20px;
+  font-weight: normal;
+}
+
+/* --- badges: label + shape + colour, never a coloured box (§6.2, D5a) -------- */
+
+.os-badge {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--os-space-2);
+  color: var(--os-color-text-secondary);
+  font-family: var(--os-font-ui);
+  font-size: var(--os-font-size-meta);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.os-badge::before {
+  content: "";
+  flex: 0 0 8px;
+  width: 8px;
+  height: 8px;
+  transform: translateY(-1px);
+  background: var(--os-status-unknown);
+}
+
+/* The status shapes, shared by badges and the header/popover status icons. */
+.os-status-icon,
+.os-source-row .status-dot {
+  display: inline-block;
+  flex: 0 0 12px;
+  width: 12px;
+  height: 12px;
+  background: var(--os-status-unknown);
+}
+
+/* healthy / ok / success: filled circle */
+.os-badge[data-status="healthy"]::before,
+[data-status="healthy"] > .os-status-icon,
+[data-status="healthy"] .status-dot,
+[data-status="ok"] > .os-status-icon {
+  border-radius: 50%;
+  background: var(--os-status-healthy);
+}
+.os-badge[data-status="healthy"] { color: var(--os-status-healthy); }
+
+/* degraded / unconfirmed: triangle */
+.os-badge[data-status="degraded"]::before,
+[data-status="degraded"] > .os-status-icon,
+[data-status="degraded"] .status-dot {
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  background: var(--os-status-degraded);
+}
+.os-badge[data-status="degraded"] { color: var(--os-status-degraded); }
+
+/* pending (waiting for a decision): hollow ring, warning colour */
+.os-badge[data-status="pending"]::before,
+.os-badge[data-status="stale"]::before,
+[data-status="stale"] > .os-status-icon,
+[data-status="stale"] .status-dot {
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--os-status-stale);
+}
+.os-badge[data-status="pending"],
+.os-badge[data-status="stale"] { color: var(--os-status-stale); }
+
+/* offline / failure: filled square */
+.os-badge[data-status="offline"]::before,
+[data-status="offline"] > .os-status-icon,
+[data-status="offline"] .status-dot {
+  border-radius: 2px;
+  background: var(--os-status-offline);
+}
+.os-badge[data-status="offline"] { color: var(--os-status-offline); }
+
+/* unknown: hollow diamond, muted, never green */
+.os-badge[data-status="unknown"]::before,
+[data-status="unknown"] > .os-status-icon,
+[data-status="unknown"] .status-dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--os-status-unknown);
+  transform: rotate(45deg) scale(0.8);
+}
+.os-badge[data-status="unknown"] { color: var(--os-color-text-muted); }
+
+/* info (a state that is not health, e.g. a stopped runtime): short bar */
+.os-badge[data-status="info"]::before,
+[data-status="info"] > .os-status-icon,
+[data-status="info"] .status-dot {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--os-status-info);
+  transform: translateY(-3px);
+}
+[data-status="info"] > .os-status-icon,
+[data-status="info"] .status-dot { height: 4px; transform: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .os-btn { transition: none; }
+  .os-btn[aria-busy="true"]::after { animation: none; }
+}

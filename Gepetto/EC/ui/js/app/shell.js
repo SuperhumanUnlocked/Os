@@ -9,6 +9,10 @@
 // The rail preference lives in its own key, apart from the Chat and Runtime
 // keys. The popovers are non-modal: no backdrop, no focus trap; Escape or a
 // click outside closes them and focus returns to the trigger that opened them.
+//
+// AP-5c: the Actions popover also lists the summary's `requests` (the same
+// pending read; pending rows first) and the shell creates the approval card's
+// host under the header. The card itself is approval-card.js.
 
 /** The rail preference key (`gepetto.ui.shell.*`, design §9 FREEDOM). */
 export const SHELL_RAIL_KEY = 'gepetto.ui.shell.rail';
@@ -104,6 +108,32 @@ export function systemAggregate(snapshot) {
   return { status: 'unknown', label: 'System unknown' };
 }
 
+/** The Actions list's element ids and the approval card host (created by mount). */
+export const ACTIONS_LIST_ID = 'actions-list';
+export const APPROVAL_CARD_ID = 'approval-card';
+
+/**
+ * The Actions list rows from the summary's `requests`: actionable (pending)
+ * rows first, then the rest in read order. Only fields the read carried.
+ *
+ * @param {{items?: object[]}|null} requests
+ * @returns {Array<{key: string, kind: string, state: string, text: string}>}
+ */
+export function actionsListRows(requests) {
+  const items = (requests && Array.isArray(requests.items)) ? requests.items : [];
+  const rank = (item) => (item.state === 'pending' ? 0 : 1);
+  return items
+    .map((item, i) => ({ item, i }))
+    .sort((a, b) => rank(a.item) - rank(b.item) || a.i - b.i)
+    .map(({ item }) => ({
+      key: `${item.kind}:${item.id}`,
+      kind: item.kind,
+      state: item.state || 'unknown',
+      text: [item.kind === 'session' ? 'Session' : (item.type || 'write'), item.client || '?', item.target]
+        .filter(Boolean).join(' · '),
+    }));
+}
+
 /**
  * The Actions popover line from the summary's pending state, whose text IS
  * the shared formatter's (pending-contract.js formatPendingBadge) and whose
@@ -136,7 +166,8 @@ function _inside(node, target) {
  * @param {{getSnapshot: () => object, subscribe: (fn: Function) => () => void}} options.statusSummary
  * @param {(id: string) => any} options.navigate  the navigation controller's navigate
  * @returns {{mount(): void, dispose(): void, toggleRail(): void, isRailCollapsed(): boolean,
- *            currentPopover(): ('system'|'actions'|null)}}
+ *            currentPopover(): ('system'|'actions'|null), cardHost(): any}}
+ *   cardHost() is the approval card's element (null before mount or without the shell markup).
  *   mount() is a no-op for a page without the shell markup (the views still run).
  */
 export function createShell({ doc, storage, statusSummary, navigate } = {}) {
@@ -240,6 +271,38 @@ export function createShell({ doc, storage, statusSummary, navigate } = {}) {
     _setText(el.actionsSummary, actionsSummaryText(pending));
     const count = pending && !pending.hidden ? `, ${pending.text} pending` : '';
     _setAttr(el.actionsTrigger, 'aria-label', `Actions${count}. Show actions`);
+    _paintList(snapshot && snapshot.requests);
+  }
+
+  function _paintList(requests) {
+    const list = el.actionsList;
+    if (!list || !list.ownerDocument) return;
+    while (list.firstChild) list.removeChild(list.firstChild);
+    for (const row of actionsListRows(requests)) {
+      const li = list.ownerDocument.createElement('li');
+      li.className = 'os-actions-item';
+      li.setAttribute('data-key', row.key);
+      li.setAttribute('data-state', row.state);
+      const text = list.ownerDocument.createElement('span');
+      text.className = 'os-actions-text';
+      text.textContent = row.text;
+      const state = list.ownerDocument.createElement('span');
+      state.className = 'os-actions-state os-badge';         // components.css (D5a)
+      state.setAttribute('data-status', row.state === 'pending' ? 'pending' : 'info');
+      state.textContent = row.state;
+      li.appendChild(text);
+      li.appendChild(state);
+      list.appendChild(li);
+    }
+  }
+
+  function _make(tag, id, className) {
+    const d = el.shell && el.shell.ownerDocument;
+    if (!d || typeof d.createElement !== 'function') return null;
+    const node = d.createElement(tag);
+    node.id = id;
+    node.className = className;
+    return node;
   }
 
   // --- lifecycle ---------------------------------------------------------------
@@ -249,6 +312,27 @@ export function createShell({ doc, storage, statusSummary, navigate } = {}) {
     mounted = true;
     for (const [key, id] of Object.entries(SHELL_IDS)) el[key] = byId(id);
     if (!el.shell) return;                            // no shell markup: views still run
+
+    // AP-5c: the Actions list (before "Open Governance") and the card host.
+    if (el.actionsPopover && !byId(ACTIONS_LIST_ID)) {
+      el.actionsList = _make('ul', ACTIONS_LIST_ID, 'os-actions-list');
+      if (el.actionsList) {
+        el.actionsList.setAttribute('aria-label', 'Observed requests');
+        el.actionsPopover.appendChild(el.actionsList);
+        if (el.openGovernance) el.actionsPopover.appendChild(el.openGovernance);
+      }
+    }
+    const header = el.systemPopover && el.systemPopover.parentNode ? el.systemPopover.parentNode : el.shell;
+    if (!byId(APPROVAL_CARD_ID)) {
+      // Layout in shell.css; look from components.css (.os-card, D5a).
+      el.cardHost = _make('section', APPROVAL_CARD_ID, 'os-approval-card os-card os-card-floating');
+      if (el.cardHost) {
+        el.cardHost.hidden = true;
+        el.cardHost.setAttribute('aria-label', 'Approval request');
+        el.cardHost.setAttribute('aria-live', 'polite');   // announced, never focused
+        header.appendChild(el.cardHost);
+      }
+    }
 
     collapsed = _readRail();
     _paintRail();
@@ -291,5 +375,6 @@ export function createShell({ doc, storage, statusSummary, navigate } = {}) {
     toggleRail,
     isRailCollapsed: () => collapsed,
     currentPopover: () => open,
+    cardHost: () => el.cardHost || null,
   };
 }

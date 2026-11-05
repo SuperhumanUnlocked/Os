@@ -125,58 +125,9 @@ body {
   box-shadow: inset 0 0 0 1px var(--os-color-text-muted);
 }
 
-/* --- status shapes: label + shape + colour, never colour alone (§6.2) ----- */
-
-.os-status-icon,
-.os-source-row .status-dot {
-  display: inline-block;
-  flex: 0 0 12px;
-  width: 12px;
-  height: 12px;
-  background: var(--os-status-unknown);
-}
-/* healthy / ok: filled circle */
-[data-status="healthy"] > .os-status-icon,
-[data-status="healthy"] .status-dot,
-[data-status="ok"] > .os-status-icon {
-  border-radius: 50%;
-  background: var(--os-status-healthy);
-}
-/* degraded: triangle */
-[data-status="degraded"] > .os-status-icon,
-[data-status="degraded"] .status-dot {
-  clip-path: polygon(50% 0, 100% 100%, 0 100%);
-  background: var(--os-status-degraded);
-}
-/* stale: hollow ring */
-[data-status="stale"] > .os-status-icon,
-[data-status="stale"] .status-dot {
-  border-radius: 50%;
-  background: transparent;
-  box-shadow: inset 0 0 0 2px var(--os-status-stale);
-}
-/* offline: filled square */
-[data-status="offline"] > .os-status-icon,
-[data-status="offline"] .status-dot {
-  border-radius: 2px;
-  background: var(--os-status-offline);
-}
-/* unknown: hollow diamond, muted, never green */
-[data-status="unknown"] > .os-status-icon,
-[data-status="unknown"] .status-dot {
-  background: transparent;
-  box-shadow: inset 0 0 0 2px var(--os-status-unknown);
-  transform: rotate(45deg) scale(0.8);
-}
-/* info (runtime state): small neutral bar */
-[data-status="info"] > .os-status-icon,
-[data-status="info"] .status-dot {
-  height: 4px;
-  border-radius: 2px;
-  background: var(--os-status-info);
-}
-
-/* --- popovers (§6.2: anchored upper-right, no curtain, no focus trap) ----- */
+/* --- popovers (§6.2: anchored upper-right, no curtain, no focus trap) -----
+ * Layout only. The surface (plane, radius, shadow, padding) is the shared
+ * `.os-popover` of css/components.css; so are the status shapes (D5a). */
 
 .os-popover {
   position: fixed;
@@ -185,12 +136,6 @@ body {
   width: min(var(--os-popover-width), calc(100vw - 2 * var(--os-space-4)));
   max-height: calc(100vh - var(--os-header-height) - 3 * var(--os-space-2));
   overflow: auto;
-  padding: var(--os-space-4);
-  background: var(--os-color-raised);
-  border: 1px solid var(--os-color-border-strong);
-  border-radius: var(--os-radius-overlay);
-  box-shadow: var(--os-shadow-overlay);
-  color: var(--os-color-text);
   z-index: 30;
   animation: os-popover-in var(--os-motion-popover) var(--os-ease-out);
 }
@@ -201,22 +146,14 @@ body {
   to { opacity: 1; transform: translateY(0); }
 }
 
-.os-popover-title {
-  margin: 0 0 var(--os-space-3);
-  font-size: var(--os-font-size-card-title);
-  font-weight: var(--os-font-weight-semibold);
-  line-height: 24px;
-}
-
+/* System rows: spacing separates them, not rules (D5a rule 2). */
 .os-source-row {
   display: grid;
   grid-template-columns: 12px minmax(0, 1fr) auto;
   align-items: center;
   column-gap: var(--os-space-3);
   padding: var(--os-space-2) 0;
-  border-top: 1px solid var(--os-color-border);
 }
-.os-source-row:first-of-type { border-top: 0; }
 .os-source-name { font-weight: var(--os-font-weight-semibold); }
 .os-source-state { color: var(--os-color-text-secondary); font-variant-numeric: tabular-nums; }
 .os-source-reason {
@@ -226,21 +163,6 @@ body {
   overflow-wrap: anywhere;
 }
 .os-source-reason:empty { display: none; }
-
-.os-popover-text { margin: 0 0 var(--os-space-4); color: var(--os-color-text-secondary); }
-
-.os-button-primary {
-  height: var(--os-control-height);
-  padding: 0 var(--os-space-4);
-  background: var(--os-color-accent);
-  border: 0;
-  border-radius: var(--os-radius-control);
-  color: var(--os-color-on-accent);
-  font: inherit;
-  font-weight: var(--os-font-weight-semibold);
-  cursor: pointer;
-}
-.os-button-primary:hover { filter: brightness(1.08); }
 
 /* --- rail (§2: 224 / 64 px, active item, accessible names) ---------------- */
 
@@ -340,9 +262,46 @@ body {
 
 .os-workspace > .panel-wrapper { min-width: 0; }
 
+/* --- Actions list (AP-5c: the observed requests, pending first) ------------
+ * Layout only; each state is a shared `.os-badge` (css/components.css). */
+
+.os-actions-list {
+  display: grid;
+  row-gap: var(--os-space-3);
+  list-style: none;
+  margin: 0 0 var(--os-space-4);
+  padding: 0;
+}
+.os-actions-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: var(--os-space-3);
+}
+.os-actions-text { overflow-wrap: anywhere; }
+
+/* --- approval card (AP-5c; design §3, §6.2) --------------------------------
+ * Where it sits: under the header, upper right, 400-440 px within the
+ * viewport, own scroll, below an open popover. What it looks like is the
+ * shared `.os-card.os-card-floating` + `.os-btn` + `.os-badge`. No backdrop. */
+
+.os-approval-card {
+  position: fixed;
+  top: calc(var(--os-header-height) + var(--os-space-2));
+  right: var(--os-space-4);
+  width: min(440px, calc(100vw - 2 * var(--os-space-4)));
+  min-width: min(400px, calc(100vw - 2 * var(--os-space-4)));
+  max-height: calc(100vh - var(--os-header-height) - 3 * var(--os-space-2));
+  overflow: auto;
+  z-index: 25;                       /* under an open popover (30) */
+  animation: os-popover-in var(--os-motion-popover) var(--os-ease-out);
+}
+.os-approval-card[hidden] { display: none; }
+
 /* --- reduced motion (§6.2) ------------------------------------------------- */
 
 @media (prefers-reduced-motion: reduce) {
   .os-shell { transition: none; }
   .os-popover { animation: none; }
+  .os-approval-card { animation: none; }
 }

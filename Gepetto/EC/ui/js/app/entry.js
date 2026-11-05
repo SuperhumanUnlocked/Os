@@ -15,10 +15,15 @@
 // collapses the rail and opens the System / Actions popovers; it reads only
 // the status summary, and "Open Governance" goes through the navigation
 // controller, as a rail click does.
+//
+// Approval card (BL-185 AP-5c): one non-modal card under the header, fed by
+// the same summary (no second pending read) and deciding through the app's
+// one AccessClient with Governance's typed outcome rules.
 
 import { createOsApp } from './bootstrap.js';
 import { createStatusSummary } from './status-summary.js';
 import { createShell } from './shell.js';
+import { createApprovalCard } from './approval-card.js';
 import {
   CHAT_SLOT_ID, VIEW_IDS, createClientFactories, createStoreFactories, createHostPlatform,
   createLoadSpecs, createViewFactories, isChatReady, startRuntimeStore,
@@ -131,7 +136,7 @@ function hostStorage(host) {
  * Boot the workbench into `host.document`.
  *
  * @param {{host?: object}} [options]  the window object (default globalThis)
- * @returns {null|{app: object, ready: Promise<void>, statusSummary: object, shell: object,
+ * @returns {null|{app: object, ready: Promise<void>, statusSummary: object, shell: object, approvalCard: object,
  *          checkBuildMarker: () => Promise<boolean>, dispose(): void}}  null when boot failed before the app existed (the
  *          failure line is on the page)
  */
@@ -255,6 +260,21 @@ export function bootWorkbench({ host = globalThis } = {}) {
   });
   shell.mount();
 
+  // The approval card, once, over that same summary and the one AccessClient.
+  const approvalCard = createApprovalCard({
+    statusSummary,
+    accessClient: app.services.accessClient,
+    navigate: (id) => app.navigation.navigate(id).catch((err) => {
+      if (host.console && typeof host.console.error === 'function') {
+        host.console.error(`[Gepetto UI] could not open ${id}:`, err);
+      }
+    }),
+    host: shell.cardHost(),
+    doc,
+    confirm: platform.confirm,
+  });
+  approvalCard.mount();
+
   // Build marker: on the tab becoming visible and on each new profile change.
   const checkBuildMarker = createBuildMarkerCheck({
     running: config.uiBuild ? String(config.uiBuild) : '',
@@ -285,6 +305,7 @@ export function bootWorkbench({ host = globalThis } = {}) {
     if (disposed) return;
     disposed = true;
     storeRun.stop();
+    approvalCard.dispose();
     shell.dispose();
     statusSummary.dispose();
     offVisibility();
@@ -293,7 +314,7 @@ export function bootWorkbench({ host = globalThis } = {}) {
     app.dispose();
   }
 
-  return { app, ready, statusSummary, shell, checkBuildMarker, dispose };
+  return { app, ready, statusSummary, shell, approvalCard, checkBuildMarker, dispose };
 }
 
 // A real page boots itself; a test that imports this module does not.

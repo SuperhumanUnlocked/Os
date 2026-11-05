@@ -15,6 +15,9 @@
 //     Governance states, through the one shared wording
 //     (pending-contract.js formatPendingBadge / isPendingBadgeHidden, F185-26 d):
 //     a count, `N+` or `?`, never a fabricated 0;
+//   - the same pending read is also projected, row by row, into `requests`
+//     (BL-185 AP-5c) for the Actions list and the approval card: no second
+//     read, and a source that could not be read keeps its last known rows;
 //   - `accessStatus` is a subscribable port; entry.js threads `get` into the
 //     shared view platform, so Governance needs no global.
 // A hidden tab skips every read but keeps both cadences; becoming visible
@@ -24,6 +27,42 @@
 import {
   PENDING_WRITE_LIMIT, classifyWritePendingList, formatPendingBadge, isPendingBadgeHidden,
 } from '../shared/pending-contract.js';
+
+/**
+ * One pending row, as the Actions list and the approval card read it
+ * (BL-185 AP-5c). Only fields the DTOs carry; nothing is inferred:
+ *   write   EC/file_service/dtos/ui/sessions.py PendingRequestDTO
+ *           (request_id, status, client_id, action, path, destination_path,
+ *           destination_was_present, preview_truncated);
+ *   session EC/file_service/dtos/ui/sessions.py SessionRequestDTO
+ *           (client_id, status, scopes).
+ * A missing field stays '' (the card then offers Details only).
+ *
+ * @param {'write'|'session'} kind
+ * @param {object} row  the DTO row as read
+ * @returns {{id: string, kind: string, state: string, client: string, type: string,
+ *            target: string, impact: (string|undefined), raw: object}}
+ */
+export function projectPendingRequest(kind, row) {
+  const r = row && typeof row === 'object' ? row : {};
+  const str = (v) => (typeof v === 'string' ? v : (v === null || v === undefined ? '' : String(v)));
+  if (kind === 'session') {
+    const scopes = Array.isArray(r.scopes) ? r.scopes.filter((x) => typeof x === 'string' && x) : [];
+    return {
+      id: str(r.client_id), kind: 'session', state: str(r.status), client: str(r.client_id),
+      type: 'session', target: scopes.join(', '), impact: undefined, raw: r,
+    };
+  }
+  const move = typeof r.destination_path === 'string' && r.destination_path !== '';
+  const impacts = [];
+  if (move) impacts.push(r.destination_was_present ? 'replaces an existing file' : 'new path');
+  if (r.preview_truncated === true) impacts.push('preview truncated');
+  return {
+    id: str(r.request_id), kind: 'write', state: str(r.status), client: str(r.client_id),
+    type: str(r.action), target: move ? `${str(r.path)} → ${r.destination_path}` : str(r.path),
+    impact: impacts.length ? impacts.join('; ') : undefined, raw: r,
+  };
+}
 import { isChatReady } from './factories.js';
 
 export const ACCESS_HEALTH_POLL_MS = 30000;   // (retired AP-4c-2) main.js:136
@@ -152,7 +191,8 @@ function _byId(root, id) {
  * @param {object} [options.config] the shared config (read nothing today; the cadences are fixed)
  * @param {() => void} [options.onOpenPending] called when the badge is clicked ((retired AP-4c-2) main.js:146-152)
  * @returns {{mount(root: object|null): void,
- *            getSnapshot(): {router: object, runtime: object, access: object, pending: object},
+ *            getSnapshot(): {router: object, runtime: object, access: object, pending: object,
+ *                            requests: {loaded: boolean, items: object[], sources: {write: string, session: string}}},
  *            subscribe(listener: (snapshot: object) => void): () => void,
  *            accessStatus: {get(): ('online'|'offline'|null), subscribe(listener: (status: string|null) => void): () => void},
  *            dispose(): void}}
@@ -173,6 +213,12 @@ export function createStatusSummary({ runtimeStore, accessClient, platform, conf
     access: { state: 'loading', reason: 'waiting for the first health read' },
     // Before the first read nothing is known: shown as unknown, never as 0.
     pending: { completeness: 'unknown', text: '?', hidden: false },
+    // AP-5c: the same read, row by row. `loaded` turns true after the first
+    // pending read settles (whatever it answered); `sources` says per kind
+    // whether that kind's rows are complete ('complete'), a capped page
+    // ('possibly_truncated') or unread this time ('unknown': its rows are the
+    // last ones known). Only a 'complete' source proves a row is gone.
+    requests: { loaded: false, items: [], sources: { write: 'unknown', session: 'unknown' } },
   };
   let el = null;
   let mounted = false;
@@ -191,6 +237,11 @@ export function createStatusSummary({ runtimeStore, accessClient, platform, conf
       runtime: { ...state.runtime },
       access: { ...state.access },
       pending: { ...state.pending },
+      requests: {
+        loaded: state.requests.loaded,
+        items: state.requests.items.map((item) => ({ ...item })),
+        sources: { ...state.requests.sources },
+      },
     };
   }
 
@@ -288,6 +339,21 @@ export function createStatusSummary({ runtimeStore, accessClient, platform, conf
     const sessionOk = sessionRes.status === 'fulfilled';
     const sessionCount = sessionOk ? (((sessionRes.value && sessionRes.value.requests) || []).length) : 0;
     state.pending = pendingBadgeFrom(writeCls, sessionOk, sessionCount);
+    const writeRead = Boolean(writeCls) && writeCls.completeness !== 'unknown';
+    const kept = (kind) => state.requests.items.filter((item) => item.kind === kind);
+    state.requests = {
+      loaded: true,
+      items: [
+        ...(writeRead ? writeCls.rows.map((row) => projectPendingRequest('write', row)) : kept('write')),
+        ...(sessionOk
+          ? ((sessionRes.value && sessionRes.value.requests) || []).map((row) => projectPendingRequest('session', row))
+          : kept('session')),
+      ],
+      sources: {
+        write: writeRead ? writeCls.completeness : 'unknown',
+        session: sessionOk ? 'complete' : 'unknown',
+      },
+    };
     _changed();
   }
 

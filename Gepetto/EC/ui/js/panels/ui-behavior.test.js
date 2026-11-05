@@ -2322,3 +2322,351 @@ test('AP-5b shell CSS: the five B references, no online font, rail 224/64, full-
   assert.ok(html.indexOf('<header') < html.indexOf('<nav') && html.indexOf('<nav') < html.indexOf('<main'),
     'Tab order: header, rail, workspace');
 });
+
+// --- BL-185 AP-5c: non-modal approval card + Actions list (§9.1) ------------
+// REAL status summary (its own 10 s read over a fake Access client and manual
+// timers) + REAL approval card; nothing fires unless the test ticks it.
+
+const approvalCardModule = import(apUrl('app/approval-card.js'));
+
+const acWrite = (id, extra) => Object.assign({
+  request_id: id, client_id: 'external_1', action: 'write', path: `ws/${id}.txt`, status: 'pending',
+  created_at: '2026-11-05T10:00:00Z',
+}, extra || {});
+const acSession = (clientId, extra) => Object.assign({
+  client_id: clientId, requested_at: '2026-11-05T10:00:00Z', source_ip: '127.0.0.1',
+  scopes: ['file.read'], reason: '', status: 'pending',
+}, extra || {});
+
+async function acFixture({ write = [], session = [], failFirst = false } = {}) {
+  const { createApprovalCard } = await approvalCardModule;
+  const f = await ssFixture();
+  const rows = { write: write.slice(), session: session.slice(), writeFails: failFirst, sessionFails: failFirst };
+  f.access.writeResult = () => (rows.writeFails ? Promise.reject(new Error('HTTP 503'))
+    : Promise.resolve({ status: 'success', count: rows.write.length, pending_requests: rows.write.slice() }));
+  f.access.sessionResult = () => (rows.sessionFails ? Promise.reject(new Error('HTTP 503'))
+    : Promise.resolve({ requests: rows.session.slice() }));
+  const calls = [];
+  let answer = () => Promise.resolve({ outcome: 'executed' });
+  const reply = (entry) => { calls.push(entry); return answer(entry); };
+  Object.assign(f.access, {
+    approvePending: (id) => reply(['approve', id]),
+    rejectPending: (id) => reply(['reject', id]),
+    approveSessionRequest: (body) => reply(['session-approve', body.target_client_id]),
+    denySessionRequest: (body) => reply(['session-deny', body.target_client_id]),
+  });
+  const { doc } = cvDom();
+  const docListeners = new Map();
+  Object.assign(doc, {
+    addEventListener(type, fn) { if (!docListeners.has(type)) docListeners.set(type, new Set()); docListeners.get(type).add(fn); },
+    removeEventListener(type, fn) { if (docListeners.has(type)) docListeners.get(type).delete(fn); },
+    fire(type, event) { Array.from(docListeners.get(type) || []).forEach((fn) => fn(event)); },
+  });
+  const host = cvNode(doc, 'section');
+  host.hidden = true;
+  const composer = cvNode(doc, 'textarea');
+  const navigated = [];
+  const confirms = [];
+  const card = createApprovalCard({
+    statusSummary: f.summary, accessClient: f.access, host, doc,
+    navigate: (id) => { navigated.push(id); return Promise.resolve(); },
+    confirm: (text) => { confirms.push(text); return true; },
+  });
+  f.summary.mount(f.header);           // entry.js order: summary, then the card
+  card.mount();
+  await settle();
+  const read = async () => { f.timers.tick(10000); await settle(); };
+  const buttons = () => cvFind(host, (n) => n.tagName === 'button');
+  const button = (label) => buttons().find((b) => b.textContent === label) || null;
+  const state = () => card.getState();
+  const showing = () => (state().current ? `${state().current.kind}:${state().current.id}` : null);
+  return {
+    f, rows, calls, card, host, doc, composer, navigated, confirms, read, buttons, button, state, showing,
+    setAnswer(fn) { answer = fn; },
+  };
+}
+
+test('AP-5c §9.1 row 1: the first read fills Actions and opens no card; a failed first read stays ? and baselines later', async () => {
+  const t = await acFixture({ write: [acWrite('w1'), acWrite('w2')], session: [acSession('external_9')] });
+  assert.equal(t.showing(), null, 'no cascade of historic requests');
+  assert.equal(t.host.hidden, true);
+  const snap = t.f.summary.getSnapshot();
+  assert.equal(snap.requests.loaded, true);
+  assert.deepEqual(snap.requests.items.map((i) => `${i.kind}:${i.id}`), ['write:w1', 'write:w2', 'session:external_9']);
+  assert.deepEqual(snap.requests.sources, { write: 'complete', session: 'complete' });
+  assert.deepEqual(snap.requests.items[0], {
+    id: 'w1', kind: 'write', state: 'pending', client: 'external_1', type: 'write', target: 'ws/w1.txt',
+    impact: undefined, raw: acWrite('w1'),
+  });
+  assert.equal(snap.pending.text, '3');
+
+  const late = await acFixture({ failFirst: true });   // the read at mount already fails
+  assert.equal(late.f.summary.getSnapshot().requests.loaded, true);
+  assert.deepEqual(late.f.summary.getSnapshot().requests.sources, { write: 'unknown', session: 'unknown' });
+  late.rows.write.push(acWrite('old'));
+  await late.read();                       // still failing: unknown, nothing known
+  assert.equal(late.f.summary.getSnapshot().pending.text, '?', 'a failed read is ?, never 0');
+  late.rows.writeFails = false;
+  await late.read();                       // the first READABLE write read is the baseline
+  assert.equal(late.showing(), null, 'what was already waiting is not announced');
+  late.rows.write.push(acWrite('new'));
+  await late.read();
+  assert.equal(late.showing(), 'write:new');
+});
+
+test('AP-5c §9.1 rows 2+8: a request first seen later queues; one card at a time, in discovery order, never stacked', async () => {
+  const t = await acFixture({ write: [acWrite('w0')] });
+  t.rows.write.push(acWrite('w1'));
+  await t.read();
+  assert.equal(t.showing(), 'write:w1');
+  assert.equal(t.host.hidden, false);
+  assert.deepEqual(cvFind(t.host, (n) => n.tagName === 'dd').map((n) => n.textContent),
+    ['external_1', 'write', 'ws/w1.txt', 'pending'], 'only fields the read carried');
+  t.rows.write.push(acWrite('w2'));
+  t.rows.session.push(acSession('external_7'));
+  await t.read();
+  assert.equal(t.showing(), 'write:w1', 'the current card stays');
+  assert.deepEqual(t.state().queue, ['write:w2', 'session:external_7']);
+  assert.equal(cvFind(t.host, (n) => n.className === 'os-card-title').length, 1, 'one card, never stacked');
+  t.card.dismiss();
+  assert.equal(t.showing(), 'write:w2');
+  t.card.dismiss();
+  assert.equal(t.showing(), 'session:external_7');
+  assert.deepEqual(cvFind(t.host, (n) => n.tagName === 'dd').map((n) => n.textContent),
+    ['external_7', 'session access', 'file.read', 'pending']);
+  t.card.dismiss();
+  assert.equal(t.showing(), null);
+  assert.equal(t.host.hidden, true);
+  assert.deepEqual(t.calls, [], 'dismissing decides nothing');
+});
+
+test('AP-5c §9.1 row 3: without client, type and target the card offers Details -> Governance only', async () => {
+  const t = await acFixture();
+  t.rows.write.push(acWrite('w1', { path: null }));
+  await t.read();
+  assert.equal(t.showing(), 'write:w1');
+  assert.deepEqual(t.buttons().map((b) => b.textContent), ['×', 'Details'], 'no quick Approve or Reject');
+  assert.match(cvFind(t.host, (n) => n.className === 'os-card-note')[0].textContent, /Governance/);
+  await t.card.approve();
+  assert.deepEqual(t.calls, [], 'approve is refused without detail');
+  t.button('Details').dispatch('click');
+  await settle();
+  assert.deepEqual(t.navigated, ['governance']);
+  assert.equal(t.showing(), null);
+  assert.deepEqual(t.calls, []);
+});
+
+test('AP-5c §9.1 row 4: Dismiss / Escape close the display only; the same id+state is not shown again; a changed state is', async () => {
+  const t = await acFixture();
+  t.rows.write.push(acWrite('w1'));
+  await t.read();
+  const xButton = t.buttons()[0];
+  t.doc.fire('keydown', { key: 'Escape', target: t.composer });
+  assert.equal(t.showing(), 'write:w1', 'Escape in the Chat composer does not touch the card');
+  t.doc.fire('keydown', { key: 'Escape', target: xButton });
+  assert.equal(t.showing(), null, 'Escape inside the card dismisses it');
+  assert.deepEqual(t.calls, [], 'no Access mutation');
+  await t.read();
+  assert.equal(t.showing(), null, 'not re-shown on the next read');
+  assert.deepEqual(t.f.summary.getSnapshot().requests.items.map((i) => i.id), ['w1'], 'it stays in Actions');
+  t.rows.write[0] = acWrite('w1', { status: 'approved' });
+  await t.read();
+  assert.equal(t.showing(), null, 'a non-actionable state opens nothing');
+  t.rows.write[0] = acWrite('w1', { status: 'pending' });
+  await t.read();
+  assert.equal(t.showing(), 'write:w1', 'a changed state queues it again');
+});
+
+test('AP-5c §9.1 rows 5+6: Approve calls Access ONCE, disabled in flight; a 200 that is not executed is not success; it leaves only on an authoritative re-read', async () => {
+  const t = await acFixture();
+  t.rows.write.push(acWrite('w1'));
+  await t.read();
+  let release;
+  t.setAnswer(() => new Promise((resolve) => { release = resolve; }));
+  t.button('Approve').dispatch('click');
+  t.button('Approve').dispatch('click');
+  t.card.approve();
+  t.card.reject();
+  assert.deepEqual(t.calls, [['approve', 'w1']], 'one call');
+  assert.equal(t.state().phase, 'in_flight');
+  assert.deepEqual([t.button('Approve').disabled, t.button('Reject').disabled], [true, true]);
+  release({ outcome: 'rejected', reason: 'gate refused' });       // HTTP 200 body, refused
+  await settle();
+  assert.equal(t.state().outcome.kind, 'unconfirmed', 'HTTP success alone is never success');
+  assert.match(cvFind(t.host, (n) => /os-card-outcome/.test(n.className))[0].textContent, /^Approval not confirmed/);
+  assert.deepEqual([t.button('Approve').disabled, t.button('Reject').disabled], [true, true], 'no second submission');
+  assert.equal(t.showing(), 'write:w1', 'still listed: the card stays');
+  assert.deepEqual(t.confirms, [], 'Governance confirms no approve/reject, so neither does the card');
+
+  const u = await acFixture();
+  u.rows.write.push(acWrite('w2'));
+  await u.read();
+  u.card.approve();
+  await settle();
+  assert.equal(u.state().outcome.text, 'Approved — waiting for the pending list to confirm');
+  // A capped page (100 rows, w2 not among them) proves nothing: the card stays.
+  u.rows.write = Array.from({ length: 100 }, (_, i) => acWrite(`cap${i}`, { status: 'approved' }));
+  await u.read();
+  assert.equal(u.f.summary.getSnapshot().requests.sources.write, 'possibly_truncated');
+  assert.equal(u.showing(), 'write:w2', 'a capped list never claims the request is gone');
+  u.rows.write = [];
+  await u.read();
+  assert.equal(u.showing(), null, 'gone on a complete read: the card leaves');
+
+  const s = await acFixture();
+  s.rows.session.push(acSession('external_7'));
+  await s.read();
+  s.setAnswer(() => Promise.resolve({ status: 'ok', denied: false }));
+  s.button('Reject').dispatch('click');
+  await settle();
+  assert.deepEqual(s.calls, [['session-deny', 'external_7']]);
+  assert.equal(s.state().outcome.kind, 'unconfirmed', 'denied:false denied nothing');
+});
+
+test('AP-5c §9.1 row 7: an unread source keeps its rows and the card; an error answer is typed; nothing retries', async () => {
+  const t = await acFixture();
+  t.rows.write.push(acWrite('w1'));
+  await t.read();
+  const err = Object.assign(new Error('timeout'), { status: 504 });
+  t.setAnswer(() => Promise.reject(err));
+  t.card.reject();
+  await settle();
+  assert.equal(t.state().outcome.kind, 'unconfirmed');
+  assert.match(t.state().outcome.text, /^Rejection not confirmed: HTTP 504 — timeout/);
+  t.rows.writeFails = true;
+  await t.read();
+  await t.read();
+  assert.equal(t.f.summary.getSnapshot().requests.sources.write, 'unknown');
+  assert.deepEqual(t.f.summary.getSnapshot().requests.items.map((i) => i.id), ['w1'], 'last known rows kept');
+  assert.equal(t.showing(), 'write:w1', 'unknown is not gone');
+  assert.equal(t.f.summary.getSnapshot().pending.text, '?');
+  assert.deepEqual(t.calls, [['reject', 'w1']], 'no automatic retry');
+  assert.ok(t.button('Details'), 'Governance stays reachable');
+});
+
+test('AP-5c §9.1 non-modal + ownership: no focus theft, labelled buttons, no new read; Actions lists pending first', async () => {
+  const { actionsListRows } = await shellModule;
+  const t = await acFixture({ write: [acWrite('w0', { status: 'approved' })] });
+  t.composer.focus();
+  const focusBefore = t.composer.focused;
+  t.rows.write.push(acWrite('w1'));
+  await t.read();
+  assert.equal(t.showing(), 'write:w1');
+  assert.equal(t.composer.focused, focusBefore, 'the Chat composer keeps focus');
+  assert.ok(t.buttons().every((b) => b.focused === 0), 'the card takes no focus');
+  assert.deepEqual(t.buttons().map((b) => [b.textContent, b.attributes['aria-label'] || null]),
+    [['×', 'Dismiss — the request stays pending'], ['Reject', null], ['Approve', null], ['Details', null]]);
+  assert.equal(cvFind(t.host, (n) => /backdrop|overlay/.test(n.className)).length, 0, 'no backdrop');
+  const every = (ms) => Array.from(t.f.timers.timers.values()).filter((x) => x.ms === ms);
+  assert.equal(every(10000).length, 1, 'still ONE 10 s pending cadence');
+  const lists = t.f.access.lists.length;
+  t.card.dismiss();
+  await settle();
+  assert.equal(t.f.access.lists.length, lists, 'the card never reads');
+
+  const rows = actionsListRows(t.f.summary.getSnapshot().requests);
+  assert.deepEqual(rows.map((r) => [r.key, r.state]), [['write:w1', 'pending'], ['write:w0', 'approved']]);
+  assert.equal(rows[0].text, 'write · external_1 · ws/w1.txt');
+  t.card.dispose();
+  t.rows.write.push(acWrite('w9'));
+  await t.read();
+  assert.equal(t.showing(), null, 'dispose unsubscribed');
+  t.f.summary.dispose();
+});
+
+test('AP-5c boot: the shell hosts the card under the header and lists requests in Actions; one AccessClient, no new read', async () => {
+  const { bootWorkbench } = await entryModule;
+  const host = entryHost();
+  const page = shellPage();
+  host.document.body.appendChild(page.byId('os-shell'));
+  host.document.body.removeChild(host.tabs);
+  host.document.body.removeChild(host.content);
+  host.document.querySelector = (sel) => (sel === 'header.global-header' ? page.header : null);
+  const writes = [acWrite('w0')];
+  host.routes['/access/ops/pending'] = [200, { status: 'success', count: 1, pending_requests: writes }];
+  host.routes['/access/ops/sessions/requests'] = [200, { requests: [] }];
+  await withFetch((url, init) => host.fetch(url, init), async () => {
+    const booted = bootWorkbench({ host });
+    await booted.ready;
+    await settle();
+    const by = (id) => host.document.getElementById(id);
+    const card = by('approval-card');
+    assert.ok(card, 'the shell created the card host');
+    assert.equal(card.parentNode, page.header, 'anchored under the header');
+    assert.equal(card.hidden, true, 'the first read opens no card');
+    assert.deepEqual(by('actions-list').children.map((li) => li.attributes['data-key']), ['write:w0']);
+    assert.equal(by('actions-popover').children.indexOf(by('actions-list')) + 1,
+      by('actions-popover').children.indexOf(by('actions-open-governance')), 'the list sits before "Open Governance"');
+
+    host.routes['/access/ops/pending'] = [200, { status: 'success', count: 2, pending_requests: [acWrite('w0'), acWrite('w1')] }];
+    const badge = Array.from(host.intervals.values()).filter((x) => x.ms === 10000);
+    assert.equal(badge.length, 1, 'one pending cadence');
+    badge[0].fn();
+    await settle();
+    assert.equal(card.hidden, false);
+    assert.equal(booted.approvalCard.getState().current.id, 'w1');
+    host.routes['/access/ops/pending/w1/approve'] = [200, { outcome: 'executed', request_id: 'w1' }];
+    const approve = cvFind(card, (n) => n.tagName === 'button' && n.textContent === 'Approve')[0];
+    approve.dispatch('click');
+    await settle();
+    assert.deepEqual(host.fetched.filter(([m]) => m === 'POST').map(([, u]) => u), ['/access/ops/pending/w1/approve'],
+      'the one AccessClient, once');
+    assert.equal(booted.approvalCard.getState().outcome.kind, 'success');
+    booted.dispose();
+    assert.equal(card.hidden, true, 'dispose clears the card');
+    await settle();
+  });
+});
+
+test('AP-5c D5a component language: components.css is tokens-only; the card and Actions use .os-card/.os-btn/.os-badge; shell.css keeps their layout', async () => {
+  const ui = path.join(__dirname, '..', '..');
+  const components = fs.readFileSync(path.join(ui, 'css', 'components.css'), 'utf8');
+  const shellCss = fs.readFileSync(path.join(ui, 'css', 'shell.css'), 'utf8');
+  const html = fs.readFileSync(path.join(ui, 'index.html'), 'utf8');
+  assert.deepEqual(components.match(/#[0-9a-fA-F]{3,8}\b/g), null, 'no hex colour: tokens only');
+  assert.ok(!components.includes('!important'), 'no !important');
+  for (const cls of ['.os-card', '.os-btn', '.os-btn-primary', '.os-btn-secondary', '.os-btn-destructive', '.os-badge', '.os-popover']) {
+    assert.ok(components.includes(`${cls} {`) || components.includes(`${cls}:`) || components.includes(`${cls}.`), cls);
+  }
+  for (const state of [':hover', ':focus-visible', ':active', ':disabled', '[aria-busy="true"]']) {
+    assert.ok(components.includes(`.os-btn${state}`) || components.includes(`${state}:not`) || components.includes(state), state);
+  }
+  for (const gone of ['.os-button-primary', '.os-button-danger', '.os-button-quiet', '.os-card-facts', 'box-shadow: var(--os-shadow-overlay)']) {
+    assert.ok(!shellCss.includes(gone), `${gone} left shell.css`);
+  }
+  assert.ok(html.indexOf('href="css/tokens.css"') < html.indexOf('href="css/components.css"')
+    && html.indexOf('href="css/components.css"') < html.indexOf('href="css/shell.css"'), 'tokens, components, then shell layout');
+
+  const t = await acFixture();
+  t.rows.write.push(acWrite('w1'));
+  await t.read();
+  assert.deepEqual(t.buttons().map((b) => [b.textContent, b.className]), [
+    ['×', 'os-btn os-btn-secondary os-btn-icon'],
+    ['Reject', 'os-btn os-btn-destructive'],
+    ['Approve', 'os-btn os-btn-primary'],
+    ['Details', 'os-btn os-btn-secondary'],
+  ]);
+  const stateDd = cvFind(t.host, (n) => n.tagName === 'dd').find((n) => n.textContent === 'pending');
+  assert.deepEqual([stateDd.className, stateDd.attributes['data-status']], ['os-badge', 'pending']);
+  let release;
+  t.setAnswer(() => new Promise((resolve) => { release = resolve; }));
+  t.button('Approve').dispatch('click');
+  assert.equal(t.button('Approve').attributes['aria-busy'], 'true', 'busy state on the acting button');
+  assert.equal(t.button('Reject').attributes['aria-busy'], undefined);
+  release({ outcome: 'executed' });
+  await settle();
+  const line = cvFind(t.host, (n) => /os-card-outcome/.test(n.className))[0];
+  assert.deepEqual([line.className, line.attributes['data-status']], ['os-card-outcome os-card-note os-badge', 'healthy']);
+  assert.equal(t.button('Approve').attributes['aria-busy'], undefined, 'busy ends with the answer');
+
+  const page = shellPage();
+  const { createShell } = await shellModule;
+  const shell = createShell({ doc: page.doc, storage: bootStorage(), statusSummary: shellSummaryFake({ ...SH_OK,
+    requests: { loaded: true, items: [{ id: 'w1', kind: 'write', state: 'pending', client: 'c', type: 'write', target: 'p' }],
+      sources: { write: 'complete', session: 'complete' } } }) });
+  shell.mount();
+  assert.equal(shell.cardHost().className, 'os-approval-card os-card os-card-floating');
+  const badge = cvFind(page.byId('actions-list'), (n) => /os-badge/.test(n.className))[0];
+  assert.deepEqual([badge.textContent, badge.attributes['data-status']], ['pending', 'pending']);
+  shell.dispose();
+});
