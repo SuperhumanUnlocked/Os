@@ -2773,6 +2773,42 @@ test('AP-7 D5a: governance.css is layout on tokens; the view wears only shared c
   assert.deepEqual(wrapperRules, ['shell.css']);
 });
 
+test('AP-8 D5a: runtime-launch.css and base.css are tokens-only; Runtime wears the shared components; base.css is reset + text (F185-50)', async () => {
+  const ui = path.join(__dirname, '..', '..');
+  const read = (rel) => fs.readFileSync(path.join(ui, rel), 'utf8');
+  const launchCss = read('css/runtime-launch.css');
+  const baseCss = read('css/base.css');
+  const components = read('css/components.css');
+  const view = read('js/views/runtime/runtime-view.js');
+  for (const [name, css] of [['runtime-launch.css', launchCss], ['base.css', baseCss], ['components.css', components]]) {
+    assert.deepEqual(css.match(/#[0-9a-fA-F]{3,8}\b/g), null, `${name}: no hex colour`);
+    assert.ok(!css.includes('!important'), `${name}: no !important`);
+  }
+  assert.ok(!/\.(os-)?(runtime|rtl|deploy|control|param|lamp|ollama)-|\.btn-/.test(components), 'no runtime-prefixed rule in components.css');
+  for (const general of ['.os-strip {', '.os-notice[data-status="offline"]', '.os-callout[data-status="healthy"]']) {
+    assert.ok(components.includes(general), general);
+  }
+  // F185-50: base.css keeps the reset and the body text, nothing a view wears.
+  const baseRules = baseCss.replace(/\/\*[\s\S]*?\*\//g, '').match(/[^{}]+(?=\{)/g).map((s) => s.trim());
+  assert.deepEqual(baseRules, ['*', 'html, body', 'body']);
+  assert.match(baseCss, /body \{[\s\S]*?background: var\(--os-color-backdrop\);[\s\S]*?color: var\(--os-color-text\);/);
+  // Runtime keeps its layout hooks: the Router pin, the floating tooltip, a selectable deploy separator.
+  assert.ok(launchCss.includes('.control-axis .control-diagnostic'));
+  assert.match(launchCss, /\.param-tooltip \{[^}]*position: fixed;/);
+  const sep = launchCss.slice(launchCss.indexOf('.deploy-axis .deploy-sep'), launchCss.indexOf('}', launchCss.indexOf('.deploy-axis .deploy-sep')));
+  assert.ok(sep && !sep.includes('user-select'), 'the "·" separator stays selectable');
+  // The view wears the component language and no legacy base.css class.
+  const markup = view.replace(/^\s*(\/\/|\*).*$/gm, '');
+  for (const worn of ['runtime-card os-card','os-btn os-btn-primary', 'os-btn os-btn-destructive', 'os-btn os-btn-secondary',
+    'os-badge', 'os-status-icon', 'deploy-axis os-strip', 'control-axis os-strip', 'os-select', 'os-notice', 'os-callout',
+    'param-group os-disclosure', 'os-code', 'os-empty']) {
+    assert.ok(markup.includes(worn), `runtime-view.js wears ${worn}`);
+  }
+  for (const legacy of ['empty-text', 'header-btn', 'action-approve', 'action-deny', 'loading-text', 'error-text', "'info-icon'", 'toast-']) {
+    assert.ok(!markup.includes(legacy), `runtime-view.js still wears ${legacy}`);
+  }
+});
+
 test('AP-7 F185-40: one outcome wording table; the card and Governance read it, neither keeps its own', async () => {
   const ui = path.join(__dirname, '..');
   const wording = await import(apUrl('shared/outcome-wording.js'));

@@ -1946,7 +1946,7 @@ test('BL152 an older Router leaves the control OFFERED, and says why', async () 
   const f = await signalFixture({}, {});
   assert.strictEqual(f.signal().state, 'unknown');
   assert.match(f.signal().hint, /does not report deploy state/);
-  assert.strictEqual(f.button().className, 'btn-redeploy');
+  assert.strictEqual(f.button().className, 'btn-redeploy os-btn os-btn-secondary');
   assert.strictEqual(f.button().disabled, false);
   assert.doesNotMatch(f.button().title, /already holds/);
 });
@@ -1977,7 +1977,7 @@ test('BL152 the signal follows the profile lane, with no timer', async () => {
     withReason('DEPLOYED', 'REVISION_MATCHES'),
   )];
   f.store.emit();
-  assert.strictEqual(f.button().className, 'btn-redeploy');
+  assert.strictEqual(f.button().className, 'btn-redeploy os-btn os-btn-secondary');
   assert.strictEqual(f.button().disabled, true);
   assert.match(f.button().title, /already holds every profile/);
   assert.strictEqual(f.timers.intervals.length, before, 'the signal armed a timer');

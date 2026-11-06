@@ -1,3 +1,10 @@
+/* Reset and base text on the Os V1 tokens (css/tokens.css; BL-185 AP-5b,
+ * AP-8). Nothing else lives here: the shell is css/shell.css, every shared
+ * look is css/components.css, each view lays itself out in its own sheet. The
+ * pre-Os utilities (panel stub, header button, loading/spinner, empty/loading
+ * texts, semantic text colours, approve/deny overrides, toasts and their
+ * keyframes) were removed with F185-50: no view wore them any more. */
+
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
 html, body {
@@ -6,147 +13,10 @@ html, body {
   padding: 0;
 }
 
-/* Base text and plane: Os V1 tokens (css/tokens.css, BL-185 AP-5b). The shell
- * itself (header, rail, workspace) is css/shell.css; the classic container,
- * header, tab bar and content box rules are gone with the classic page. */
 body {
   font-family: var(--os-font-ui);
   font-size: var(--os-font-size);
   line-height: var(--os-line-height);
   background: var(--os-color-backdrop);
   color: var(--os-color-text);
-}
-
-.panel-stub {
-  text-align: center;
-  padding: 60px 20px;
-}
-
-.panel-stub h2 {
-  color: #00d4ff;
-  margin-bottom: 10px;
-}
-
-.panel-stub p {
-  color: #888;
-}
-
-/* Shared Button Styles */
-.header-btn {
-  padding: 10px 20px;
-  background: #333366;
-  border: 1px solid #444;
-  border-radius: 8px;
-  color: #ccc;
-  font-size: 0.85rem;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.header-btn:hover {
-  background: #444466;
-  border-color: #00d4ff;
-  color: #fff;
-}
-
-/* Shared Utilities */
-.loading {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: #888;
-}
-
-.spinner {
-  width: 20px;
-  height: 20px;
-  border: 2px solid #444;
-  border-top-color: #00d4ff;
-  border-radius: 50%;
-  animation: spin 1s linear infinite;
-}
-
-.empty-state {
-  text-align: center;
-  color: #666;
-  padding: 100px 20px;
-}
-
-.empty-text {
-  text-align: center;
-  color: #666;
-  padding: 40px 20px;
-  font-style: italic;
-}
-
-.loading-text {
-  text-align: center;
-  color: #888;
-  padding: 40px 20px;
-}
-
-.error-text { color: #f87171; font-weight: bold; }
-.success-text { color: #4ade80; font-weight: bold; }
-.info-text { color: #888; }
-
-/* Semantic Action Colors (shared across panels) */
-.action-approve {
-  background: #2d4a2d !important;
-  color: #4ade80 !important;
-  border-color: #4ade80 !important;
-}
-
-.action-approve:hover:not(:disabled) {
-  background: #3d5a3d !important;
-}
-
-.action-deny {
-  background: #4a2d2d !important;
-  color: #f87171 !important;
-  border-color: #f87171 !important;
-}
-
-.action-deny:hover:not(:disabled) {
-  background: #5a3d3d !important;
-}
-
-/* Toast Notifications */
-.toast {
-  position: fixed;
-  bottom: 20px;
-  right: 20px;
-  padding: 15px 25px;
-  border-radius: 8px;
-  font-size: 0.9rem;
-  font-weight: 600;
-  z-index: 2000;
-  animation: slideIn 0.3s;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
-}
-
-.toast-success {
-  background: #2d4a2d;
-  color: #4ade80;
-  border: 1px solid #4ade80;
-}
-
-.toast-error {
-  background: #4a2d2d;
-  color: #f87171;
-  border: 1px solid #f87171;
-}
-
-/* Shared Animations */
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; transform: translateY(10px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes slideIn {
-  from { transform: translateX(400px); opacity: 0; }
-  to { transform: translateX(0); opacity: 1; }
 }

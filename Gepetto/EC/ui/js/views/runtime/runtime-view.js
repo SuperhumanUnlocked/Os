@@ -31,6 +31,13 @@
 // sole owner of the `gepetto.rtl.*` keys (:8-10); this view owns no interval
 // and no key, and persists only through the store's preference API.
 //
+// Os V1 presentation (BL-185 AP-8, concept §D5a; Chat and Governance are the
+// references): the markup keeps its hook classes and adds the shared component
+// classes of css/components.css (os-card, os-btn, os-select, os-badge,
+// os-status-icon, os-callout, os-notice, os-disclosure, os-code, os-meta,
+// os-empty) plus data-status for the shapes; css/runtime-launch.css only lays
+// the view out. Behaviour is unchanged.
+//
 // Provenance: `<file>:<lines>` cites below, and bare `:<lines>` cites under a
 // section header, name the classic files retired in AP-9a (251d37ed). They are
 // history for the line map, not code this page loads.
@@ -264,6 +271,19 @@ export function smartStateText(state) {
 }
 
 /** (retired AP-9a) runtime-launch-panel.js:1884-1898. */
+// The shared status shapes (components.css: healthy ● / pending ○ / stale ring /
+// offline ■ / unknown ◇ / info ▬), the same vocabulary as the System popover.
+const LAMP_STATUS = {
+  'lamp-ready': 'healthy', 'lamp-starting': 'pending', 'lamp-stopping': 'pending',
+  'lamp-error': 'offline', 'lamp-unknown': 'unknown', 'lamp-off': 'info',
+};
+const DEPLOY_STATUS = {
+  DEPLOYED: 'healthy', STALE: 'stale', NOT_DEPLOYED: 'degraded', UNVERIFIED: 'unknown', NOT_GENERATABLE: 'offline',
+};
+const CONTROL_STATUS = { CONTROLLED: 'healthy', RECONCILING: 'pending', UNRESOLVED: 'offline' };
+const FEEDBACK_STATUS = { info: 'info', success: 'healthy', warning: 'degraded', error: 'offline' };
+const WARNING_STATUS = { CLAMPED: 'degraded', AGENT_DEGRADED: 'offline' };
+
 export function lampClass(state) {
   switch (state) {
     case 'READY':
@@ -722,6 +742,12 @@ export function createRuntimeView({
     return id;
   }
 
+  // The lamp's shape: a stale snapshot is a ring whatever the last state said.
+  function _lampStatus(state) {
+    if (store.getStatusQuality() === 'UNKNOWN_STATUS_STALE') return 'stale';
+    return LAMP_STATUS[lampClass(state)] || 'unknown';
+  }
+
   function _cancel(id) {
     if (id === null || id === undefined) return;
     p.clearTimeout(id);
@@ -948,7 +974,10 @@ export function createRuntimeView({
         if (w.code === 'CLAMPED') content = `⚠️ ${w.field}: ${w.from} → ${w.to} (${w.message || 'clamped to spec limit'})`;
         else if (w.code === 'AGENT_DEGRADED') content = `🔴 ${w.message}`;
         else content = `ℹ️ ${w.message || w.code}`;
-        return h('div', { class: `warning-item warning-${String(w.code).toLowerCase()}`, text: content });
+        return h('div', {
+          class: `warning-item os-callout warning-${String(w.code).toLowerCase()}`, text: content,
+          dataset: { status: WARNING_STATUS[w.code] || 'info' },
+        });
       }));
   }
 
@@ -997,7 +1026,8 @@ export function createRuntimeView({
     const field = sticky ? 'notice2' : 'feedback';
     if (r[field]) _detach(r[field]);
     const fb = h('div', {
-      class: `${sticky ? 'runtime-notice' : 'runtime-feedback'} feedback-${type}`, text: message,
+      class: `${sticky ? 'runtime-notice os-notice' : 'runtime-feedback os-callout'} feedback-${type}`, text: message,
+      dataset: { status: FEEDBACK_STATUS[type] || 'info' },
     });
     if (title) fb.title = title;
     if (outcome) fb.dataset.outcome = outcome;
@@ -1049,7 +1079,7 @@ export function createRuntimeView({
     if (loadErrorEl) { _detach(loadErrorEl); loadErrorEl = null; }
     if (!profileLoadError) return;
     const line = h('div', {
-      class: 'rtl-load-error feedback-error', attrs: { role: 'alert' },
+      class: 'rtl-load-error os-callout feedback-error', attrs: { role: 'alert' }, dataset: { status: 'offline' },
       text: `${PROFILES_LOAD_FAILED_TEXT}: ${profileLoadError}. Press Refresh to try again.`,
     });
     rootEl.insertBefore(line, rootEl.firstChild);
@@ -1075,7 +1105,14 @@ export function createRuntimeView({
 
   function _redeployClass(slot) {                            // renderer :493-498
     return classifyBundleSignal(profiles, slot).state === 'needed'
-      ? 'btn-redeploy btn-redeploy-needed' : 'btn-redeploy';
+      ? 'btn-redeploy os-btn os-btn-secondary btn-redeploy-needed' : 'btn-redeploy os-btn os-btn-secondary';
+  }
+
+  // A command in flight reads "…" (gating); the shared button shows it as busy.
+  function _busyMark(node, label) {
+    if (typeof node.setAttribute === 'function') {
+      node.setAttribute('aria-busy', /…$/.test(String(label || '')) ? 'true' : 'false');
+    }
   }
 
   function _redeployTitle(slot) {                            // renderer :501-506
@@ -1096,15 +1133,18 @@ export function createRuntimeView({
     const known = Object.prototype.hasOwnProperty.call(DEPLOY_REASON_ACTIONS, code)
       ? DEPLOY_REASON_ACTIONS[code] : null;
     const cssState = String(state).toLowerCase().replace(/_/g, '-');
-    const parts = [h('span', { class: `deploy-state deploy-state-${cssState}`, text: String(state) })];
+    const parts = [h('span', {
+      class: `deploy-state os-badge deploy-state-${cssState}`, text: String(state),
+      dataset: { status: DEPLOY_STATUS[String(state)] || 'unknown' },
+    })];
     if (code) {
       parts.push(h('span', {
-        class: 'deploy-reason', text: code,
+        class: 'deploy-reason os-code', text: code,
         title: known ? known.detail : `Unrecognised reason code: ${code}`,
       }));
     }
     const named = known && known.naming && reason ? reason[known.naming] : null;
-    if (named) parts.push(h('span', { class: 'deploy-field', text: String(named) }));
+    if (named) parts.push(h('span', { class: 'deploy-field os-code', text: String(named) }));
     parts.forEach((node, i) => {
       if (i > 0) {                                           // DEPLOY_PART_SEPARATOR :244
         host.appendChild(doc.createTextNode(' '));
@@ -1115,7 +1155,7 @@ export function createRuntimeView({
     });
     const text = known ? known.text : `Report reason code ${code}`;
     if (text) {
-      host.appendChild(h('div', { class: 'deploy-action', text: `→ ${text}${named ? `: ${named}` : ''}` }));
+      host.appendChild(h('div', { class: 'deploy-action os-meta', text: `→ ${text}${named ? `: ${named}` : ''}` }));
     }
   }
 
@@ -1135,9 +1175,9 @@ export function createRuntimeView({
     const why = controlGating.explain(heavy, opts);
     const btn = (id, cls, decision, extra = {}) => h('button',
       Object.assign({ id, class: cls, disabled: decision.disabled, text: decision.label }, extra));
-    r.startBtn = btn(`btn-start-${slot}-${rt}`, 'btn-start', gate.start);
-    r.stopBtn = btn(`btn-stop-${slot}-${rt}`, 'btn-stop', gate.stop);
-    r.refreshBtn = btn(`btn-refresh-${slot}-${rt}`, 'btn-refresh', gate.refresh);
+    r.startBtn = btn(`btn-start-${slot}-${rt}`, 'btn-start os-btn os-btn-primary', gate.start);
+    r.stopBtn = btn(`btn-stop-${slot}-${rt}`, 'btn-stop os-btn os-btn-destructive', gate.stop);
+    r.refreshBtn = btn(`btn-refresh-${slot}-${rt}`, 'btn-refresh os-btn os-btn-secondary', gate.refresh);
     r.redeployBtn = btn(`btn-redeploy-${slot}`, _redeployClass(slot), gate.redeploy,
       { title: _redeployTitle(slot) });
     return h('div', { class: 'runtime-buttons', title: why },
@@ -1146,7 +1186,7 @@ export function createRuntimeView({
 
   function _renderRuntimeSelector(slot) {                    // renderer :356-372
     const selected = store.getEffectiveRuntime(slot);
-    const select = h('select', { id: `runtime-select-${slot}`, dataset: { slot } });
+    const select = h('select', { id: `runtime-select-${slot}`, class: 'os-select', dataset: { slot } });
     _fillSelect(select, RUNTIME_OPTIONS.map(rt => ({
       value: rt, label: runtimeLabel(rt), selected: rt === selected,
     })));
@@ -1171,7 +1211,7 @@ export function createRuntimeView({
     const isOllama = rt === 'ollama';
     const rows = _profileRows(slot, rt);
     const selectorId = `profile-select-${slot}-${rt}`;
-    const select = h('select', { id: selectorId });
+    const select = h('select', { id: selectorId, class: 'os-select' });
     if (rows.length === 0) {
       select.disabled = true;
       _fillSelect(select, [{ value: '', label: isOllama ? 'No models installed' : 'No profiles available' }]);
@@ -1190,10 +1230,13 @@ export function createRuntimeView({
     if (!heavy) return null;
     const control = heavy.controlState || 'UNKNOWN';
     const readiness = heavy.readiness || 'UNKNOWN';
-    const host = h('div', { class: 'control-axis', id: `control-axis-${slot}-${rt}` },
-      h('span', { class: `control-state control-state-${String(control).toLowerCase()}`, text: control }),
+    const host = h('div', { class: 'control-axis os-strip', id: `control-axis-${slot}-${rt}` },
+      h('span', {
+        class: `control-state os-badge control-state-${String(control).toLowerCase()}`, text: control,
+        dataset: { status: CONTROL_STATUS[control] || 'unknown' },
+      }),
       ' ',
-      h('span', { class: 'control-readiness', text: `readiness: ${readiness}` }));
+      h('span', { class: 'control-readiness os-meta', text: `readiness: ${readiness}` }));
     if (heavy.instanceId) {
       const full = String(heavy.instanceId);
       host.appendChild(doc.createTextNode(' '));
@@ -1220,6 +1263,7 @@ export function createRuntimeView({
       const result = state && state.lastResolved;
       const choices = _kvChoices(slot, rt, result);
       const select = h('select', { id: inputId, dataset: { paramId: param.id } });
+      select.className = 'os-select';
       _fillSelect(select, kvCacheBudgetOptions(choices, state ? state[param.id] : null));
       select.disabled = !(result && result.status === 'ok' && result.validated === true && choices.length > 0);
       if (param.id === 'kv_cache_budget') r.kvSelect = select;
@@ -1234,7 +1278,7 @@ export function createRuntimeView({
       list.appendChild(row);
     }
     const details = h('details', {
-      class: `param-group${state && state.resolving ? ' resolving' : ''}`,
+      class: `param-group os-disclosure${state && state.resolving ? ' resolving' : ''}`,
       id: `param-group-${slot}-${rt}`, open: isOpen,
     }, h('summary', { text: group.label }), list);
     if (!r.paramGroup) r.paramGroup = details;
@@ -1243,7 +1287,7 @@ export function createRuntimeView({
 
   function _renderRuntimeBody(slot, rt, r) {                 // renderer :381-423
     const runtimeSpec = (specs.runtimes || []).find(x => x.id === rt);
-    if (!runtimeSpec) return h('p', { class: 'empty-text', text: `Runtime "${rt}" not in specs` });
+    if (!runtimeSpec) return h('p', { class: 'os-empty', text: `Runtime "${rt}" not in specs` });
     const isOllama = rt === 'ollama';
     const state = store.getRuntimeState(slot, rt);
     const activeDto = state.profile ? profiles.find(x => x.profile_id === state.profile) : null;
@@ -1263,7 +1307,7 @@ export function createRuntimeView({
     r.controlAxis = isOllama ? null : _renderControlAxis(slot, rt);
     r.deployAxis = null;
     if (!isOllama) {
-      r.deployAxis = h('div', { class: 'deploy-axis', id: `deploy-axis-${slot}-${rt}` });
+      r.deployAxis = h('div', { class: 'deploy-axis os-strip', id: `deploy-axis-${slot}-${rt}` });
       _fillDeployAxis(r.deployAxis, slot, rt);
     }
 
@@ -1273,9 +1317,8 @@ export function createRuntimeView({
       h('div', { class: 'runtime-profile' }, 'Active Profile: ', r.profileValue),
       h('div', { class: 'runtime-state-display' }, r.stateText),
       r.controlAxis,
-      isOllama ? h('div', { class: 'ollama-info' },
-        h('span', { class: 'info-icon', text: 'ℹ️' }), ' ',
-        h('span', { class: 'info-text', text: runtimeSpec.info_text || 'No configuration needed.' })) : null,
+      isOllama ? h('div', { class: 'ollama-info os-callout', dataset: { status: 'info' } },
+        h('span', { class: 'ollama-info-text', text: runtimeSpec.info_text || 'No configuration needed.' })) : null,
       r.params);
   }
 
@@ -1288,16 +1331,17 @@ export function createRuntimeView({
     const sel = _renderRuntimeSelector(slot);
     r.runtimeSelect = sel.select;
     r.body = h('div', { class: 'runtime-card-body' }, sel.node, _renderRuntimeBody(slot, rt, r));
-    r.lamp = h('span', { class: `runtime-lamp ${lampClass(state.state)}` });
+    r.lamp = h('span', { class: `runtime-lamp os-status-icon ${lampClass(state.state)}`, attrs: { 'aria-hidden': 'true' } });
     r.title = h('span', {
       class: 'runtime-name', id: `rtl-title-${slot}`,
       text: `${toSlotPrefix(slot)} ${entry.display_name || slot}`,
     });
     r.accordion = h('details', {
       class: 'runtime-card-details', id: `rtl-accordion-${slot}`, open: store.getAccordionOpen(slot),
-    }, h('summary', { class: 'runtime-header' }, r.lamp, ' ', r.title), r.body);
+    }, r.header = h('summary', { class: 'runtime-header', dataset: { status: _lampStatus(state.state) } },
+      r.lamp, ' ', r.title), r.body);
     r.card = h('div', {
-      class: `runtime-card${state.state === 'UNKNOWN_RUNNING_PROFILE' ? ' recovery-unknown' : ''}`,
+      class: `runtime-card os-card${state.state === 'UNKNOWN_RUNNING_PROFILE' ? ' recovery-unknown' : ''}`,
       dataset: { slot },
     }, r.buttons, r.accordion);
     refs.set(slot, r);
@@ -1311,7 +1355,7 @@ export function createRuntimeView({
     _clear(rootEl);
     if (clientSlots.length === 0) {
       rootEl.appendChild(h('div', { class: 'runtime-launch-content' },
-        h('p', { class: 'empty-text', text: 'No bound clients' })));
+        h('p', { class: 'os-empty', text: 'No bound clients' })));
       rendered = true;
       loadErrorEl = null;
       _renderLoadError();
@@ -1367,7 +1411,8 @@ export function createRuntimeView({
       const rt = store.getEffectiveRuntime(slot);
       if (!rt) continue;
       const state = store.getRuntimeState(slot, rt);
-      r.lamp.className = `runtime-lamp ${lampClass(state.state)}`;
+      r.lamp.className = `runtime-lamp os-status-icon ${lampClass(state.state)}`;
+      if (r.header) r.header.dataset.status = _lampStatus(state.state);
       if (r.profileValue) {
         const dto = state.profile ? profiles.find(x => x.profile_id === state.profile) : null;
         const badge = dto && dto.worker_capable ? ' \u{1F41D}' : '';
@@ -1438,9 +1483,11 @@ export function createRuntimeView({
         [r.refreshBtn, gate.refresh]]) {
         node.disabled = decision.disabled;
         node.textContent = decision.label;
+        _busyMark(node, decision.label);
       }
       r.redeployBtn.disabled = gate.redeploy.disabled;
       r.redeployBtn.textContent = gate.redeploy.label;
+      _busyMark(r.redeployBtn, gate.redeploy.label);
       r.redeployBtn.className = _redeployClass(slot);
       r.redeployBtn.title = _redeployTitle(slot);
       if (r.profileSelect) {
@@ -1472,7 +1519,8 @@ export function createRuntimeView({
       if (!host) continue;
       const [stateEl, , readyEl] = host.childNodes;
       stateEl.textContent = control;
-      stateEl.className = `control-state control-state-${String(control).toLowerCase()}`;
+      stateEl.className = `control-state os-badge control-state-${String(control).toLowerCase()}`;
+      stateEl.dataset.status = CONTROL_STATUS[control] || 'unknown';
       readyEl.textContent = `readiness: ${readiness}`;
       let inst = null;
       let diag = null;
@@ -1532,20 +1580,26 @@ export function createRuntimeView({
 
       let parts = null;
       let dismissable = false;
+      let status = 'info';                                   // the notice's shape only
       if (stale) {
         parts = ['⚠️ Runtime status unavailable (stale) — controls disabled until it recovers.'];
+        status = 'stale';
       } else if (heavy.controlState === 'UNRESOLVED') {
         parts = ['⚠️ The Heavy scope is unresolved — Start is refused. Use ', { strong: 'Refresh' },
           ' to re-observe, or ', { strong: 'Stop' }, '.'];
+        status = 'offline';
       } else if (heavy.controlState === 'RECONCILING') {
         parts = ['ℹ️ Startup reconciliation has not concluded — controls stay refused until the scope is known.'];
+        status = 'pending';
       } else if (effState === 'UNKNOWN_RUNNING_PROFILE') {
         parts = ['⚠️ A runtime is running but its profile is unresolved.'];
+        status = 'degraded';
       } else {
         const pref = store.getPreference(slot);
         if (pref && pref !== effRt && store.isRunning(slot, effRt) && !reconcileDismissed[slot]) {
           parts = ['✅ Running instance restored.'];
           dismissable = true;
+          status = 'healthy';
         } else {
           const other = RUNTIME_OPTIONS.find(rt => rt !== effRt && store.isRunning(slot, rt));
           if (other) parts = [`ℹ️ ${runtimeLabel(other)} is still running — select it to stop.`];
@@ -1559,15 +1613,16 @@ export function createRuntimeView({
       }
       if (r.noticeKey === key) continue;
       if (!r.notice) {
-        r.notice = h('div', { class: 'rtl-card-notice', dataset: { slot } });
+        r.notice = h('div', { class: 'rtl-card-notice os-notice', dataset: { slot } });
         r.card.insertBefore(r.notice, r.card.firstChild);
       }
       _clear(r.notice);
+      r.notice.dataset.status = status;
       r.notice.appendChild(_noticeContent(parts));
       if (dismissable) {
         r.notice.appendChild(doc.createTextNode(' '));
         r.notice.appendChild(h('button', {
-          class: 'rtl-notice-dismiss', type: 'button', text: '×', dataset: { slot },
+          class: 'rtl-notice-dismiss os-btn os-btn-secondary os-btn-icon', type: 'button', text: '×', dataset: { slot },
           attrs: { 'aria-label': 'Dismiss' },
         }));
       }

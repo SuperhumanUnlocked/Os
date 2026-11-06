@@ -7,7 +7,8 @@
  * count, tag and meta text, inputs and selects, message surfaces, disclosure,
  * callout, notice, the pending spinner and the empty state, all general (no
  * chat-prefixed rule); AP-7 added the table, inline code, modal backdrop, toast
- * and the info callout (no governance-prefixed rule). Layout (where a card or popover sits) stays in
+ * and the info callout (no governance-prefixed rule); AP-8 added the strip and the
+ * remaining callout/notice states (no runtime-prefixed rule). Layout (where a card or popover sits) stays in
  * css/shell.css; this file says what a card, a button, a badge or a popover
  * LOOKS like.
  *   1. one visual language     4. no legacy carry-over (the shell's old
@@ -623,6 +624,43 @@ textarea.os-input { resize: vertical; }
   border-radius: 2px;
   background: var(--os-status-offline);
 }
+
+/* --- AP-8: general rules Runtime needs ------------------------------------------- */
+
+/* Strip: a compact row of badges, codes and meta that wraps (an axis readout). */
+.os-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--os-space-1) var(--os-space-2);
+  min-width: 0;
+  font-size: var(--os-font-size-meta);
+}
+
+/* Callout states the badge vocabulary already has. */
+.os-callout[data-status="healthy"] { color: var(--os-status-healthy); }
+.os-callout[data-status="healthy"]::before {
+  border-radius: 50%;
+  background: var(--os-status-healthy);
+}
+.os-callout[data-status="pending"],
+.os-callout[data-status="stale"] { color: var(--os-status-stale); }
+.os-callout[data-status="pending"]::before,
+.os-callout[data-status="stale"]::before {
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--os-status-stale);
+}
+
+/* Notice status: a thin leading bar in the status colour (the text carries
+ * the words); never a coloured box. */
+.os-notice[data-status="healthy"] { box-shadow: inset 3px 0 0 var(--os-status-healthy); }
+.os-notice[data-status="pending"],
+.os-notice[data-status="stale"],
+.os-notice[data-status="degraded"] { box-shadow: inset 3px 0 0 var(--os-status-degraded); }
+.os-notice[data-status="offline"] { box-shadow: inset 3px 0 0 var(--os-status-offline); }
+.os-notice[data-status="info"],
+.os-notice[data-status="unknown"] { box-shadow: inset 3px 0 0 var(--os-status-info); }
 
 @media (prefers-reduced-motion: reduce) {
   .os-btn { transition: none; }
