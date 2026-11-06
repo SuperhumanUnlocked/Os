@@ -72,9 +72,12 @@ export function createStoreFactories({ storage, isVisible, timers }) {
  * visibility, and the published Access status.
  *
  * @param {object} host  the window object (globalThis in a browser)
- * @param {{accessStatus?: () => ('online'|'offline'|null)}} [extra]
+ * @param {{accessStatus?: () => ('online'|'offline'|null),
+ *          onAccessStatusChange?: (fn: (status: string|null) => void) => () => void}} [extra]
+ *   onAccessStatusChange (BL-185 AP-7, M6) lets an offline Governance panel
+ *   follow the status summary's Access port; it reads nothing of its own.
  */
-export function createHostPlatform(host, { accessStatus } = {}) {
+export function createHostPlatform(host, { accessStatus, onAccessStatusChange } = {}) {
   const doc = host.document || null;
   return {
     setTimeout: (fn, ms) => host.setTimeout(fn, ms),
@@ -94,6 +97,7 @@ export function createHostPlatform(host, { accessStatus } = {}) {
       return () => doc.removeEventListener('visibilitychange', handler);
     },
     accessStatus: typeof accessStatus === 'function' ? accessStatus : () => null,
+    onAccessStatusChange: typeof onAccessStatusChange === 'function' ? onAccessStatusChange : () => () => {},
   };
 }
 

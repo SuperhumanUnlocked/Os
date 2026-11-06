@@ -6,7 +6,8 @@
  * consume it unchanged. AP-6 added: the selected/expanded button states, the
  * count, tag and meta text, inputs and selects, message surfaces, disclosure,
  * callout, notice, the pending spinner and the empty state, all general (no
- * chat-prefixed rule). Layout (where a card or popover sits) stays in
+ * chat-prefixed rule); AP-7 added the table, inline code, modal backdrop, toast
+ * and the info callout (no governance-prefixed rule). Layout (where a card or popover sits) stays in
  * css/shell.css; this file says what a card, a button, a badge or a popover
  * LOOKS like.
  *   1. one visual language     4. no legacy carry-over (the shell's old
@@ -521,8 +522,111 @@ textarea.os-input { resize: vertical; }
   text-align: center;
 }
 
+/* --- AP-7: general rules Governance needs ------------------------------------ */
+
+/* A component that sets `display` must still honour the `hidden` attribute
+ * (the browser's own [hidden] rule loses to a class rule). */
+.os-callout[hidden],
+.os-notice[hidden],
+.os-empty[hidden],
+.os-badge[hidden],
+.os-card[hidden] { display: none; }
+
+/* Info callout: a neutral note (help text, "no change"). */
+.os-callout[data-status="info"]::before {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--os-status-info);
+  transform: translateY(-3px);
+}
+
+/* Inline code: identifiers and paths, mono, a faint plane, wraps. */
+.os-code {
+  padding: 1px var(--os-space-1);
+  border-radius: 4px;
+  background: var(--os-color-hover);
+  font-family: var(--os-font-mono);
+  font-size: var(--os-font-size-meta);
+  overflow-wrap: anywhere;
+}
+
+/* Table: rows separated by spacing and one faint rule, no grid lines. */
+.os-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--os-font-size);
+}
+.os-table th {
+  padding: 0 var(--os-space-3) var(--os-space-2);
+  color: var(--os-color-text-muted);
+  font-size: var(--os-font-size-meta);
+  font-weight: var(--os-font-weight-semibold);
+  text-align: left;
+}
+.os-table td {
+  padding: var(--os-space-2) var(--os-space-3);
+  border-top: 1px solid var(--os-color-border);
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+.os-table tbody tr:hover { background: var(--os-color-hover); }
+
+/* Modal backdrop: the existing dimmed layer behind a modal card (the card is
+ * .os-card.os-card-floating); centres its card and scrolls when it must. */
+.os-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: var(--os-space-6);
+  overflow: auto;
+  background: color-mix(in srgb, var(--os-color-backdrop) 72%, transparent);
+}
+.os-modal-backdrop > .os-card {
+  width: min(720px, 100%);
+  max-height: calc(100vh - 2 * var(--os-space-6));
+  overflow: auto;
+}
+
+/* Toast: a short confirmation at the lower right; a raised card with the
+ * badge shape, never a coloured box. */
+.os-toast {
+  position: fixed;
+  right: var(--os-space-6);
+  bottom: var(--os-space-6);
+  z-index: 50;
+  display: flex;
+  align-items: baseline;
+  gap: var(--os-space-2);
+  max-width: min(440px, calc(100vw - 2 * var(--os-space-6)));
+  padding: var(--os-space-3) var(--os-space-4);
+  border-radius: var(--os-radius-card);
+  background: var(--os-color-raised);
+  box-shadow: var(--os-shadow-overlay);
+  color: var(--os-color-text);
+  animation: os-popover-in var(--os-motion-popover) var(--os-ease-out);
+}
+.os-toast::before {
+  content: "";
+  flex: 0 0 8px;
+  width: 8px;
+  height: 8px;
+  transform: translateY(-1px);
+  background: var(--os-status-unknown);
+}
+.os-toast[data-status="healthy"]::before {
+  border-radius: 50%;
+  background: var(--os-status-healthy);
+}
+.os-toast[data-status="offline"]::before {
+  border-radius: 2px;
+  background: var(--os-status-offline);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .os-btn { transition: none; }
   .os-btn[aria-busy="true"]::after { animation: none; }
   .os-spinner { animation: none; }
+  .os-toast { animation: none; }
 }

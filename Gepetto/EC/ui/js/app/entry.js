@@ -166,6 +166,9 @@ export function bootWorkbench({ host = globalThis } = {}) {
   let statusSummary = null;
   const platform = createHostPlatform(host, {
     accessStatus: () => (statusSummary ? statusSummary.accessStatus.get() : null),
+    // AP-7 (M6): the summary's existing subscription, read lazily (the summary
+    // is created below, before any view activates).
+    onAccessStatusChange: (fn) => (statusSummary ? statusSummary.accessStatus.subscribe(fn) : () => {}),
   });
 
   // The shell: one tab and one wrapper per view; only the active one shows.

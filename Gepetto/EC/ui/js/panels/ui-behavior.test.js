@@ -2682,7 +2682,9 @@ test('AP-6 D5a: chat.css is layout on tokens (0 hex, 0 !important, sized by the 
     assert.ok(!css.includes('!important'), `${name}: no !important`);
   }
   assert.ok(!/100vh/.test(chatCss), 'F185-38: the view is sized by the workspace grid, not the viewport');
-  assert.match(chatCss, /\.panel-wrapper\[data-panel-id="chat"\] \{\s*height: 100%;/);
+  // F185-47 (AP-7): the wrapper height is the shell's, once; no view keeps a copy.
+  assert.match(shellCss, /\.os-workspace > \.panel-wrapper \{[^}]*height: 100%;/);
+  assert.ok(!/panel-wrapper/.test(chatCss), 'chat.css keeps no wrapper rule');
   assert.match(chatCss, /grid-template-rows: auto auto minmax\(0, 1fr\) auto;/, 'header, notices, scrolling thread, composer');
   assert.match(chatCss, /\.chat-messages \{[^}]*overflow-y: auto;/);
   for (const general of ['.os-input', '.os-select', '.os-message', '.os-disclosure', '.os-callout', '.os-notice', '.os-meta', '.os-tag', '.os-pending', '.os-spinner', '.os-empty', '.os-count']) {
@@ -2736,4 +2738,74 @@ test('AP-6 D5a: chat.css is layout on tokens (0 hex, 0 !important, sized by the 
   assert.deepEqual([tab.classList.contains('os-btn'), tab.classList.contains('os-btn-secondary')], [true, true],
     'rail items wear the shared button (F185-43)');
   shell.dispose();
+});
+
+// --- BL-185 AP-7: Governance on the component language; one outcome wording ----
+
+test('AP-7 D5a: governance.css is layout on tokens; the view wears only shared components and its own hooks; one wrapper rule', async () => {
+  const ui = path.join(__dirname, '..', '..');
+  const read = (rel) => fs.readFileSync(path.join(ui, rel), 'utf8');
+  const govCss = read('css/governance.css');
+  const components = read('css/components.css');
+  const view = read('js/views/governance/governance-view.js');
+  for (const [name, css] of [['governance.css', govCss], ['components.css', components]]) {
+    assert.deepEqual(css.match(/#[0-9a-fA-F]{3,8}\b/g), null, `${name}: no hex colour`);
+    assert.ok(!css.includes('!important'), `${name}: no !important`);
+  }
+  assert.ok(!/\.(os-)?gov(ernance)?-/.test(components), 'no governance-prefixed rule in components.css');
+  // `hidden` must win over a component's display (browser check, AP-7).
+  assert.match(components, /\.os-callout\[hidden\],[\s\S]*?\{ display: none; \}/);
+  assert.match(govCss, /\.governance-content\[hidden\] \{ display: none; \}/);
+  for (const general of ['.os-table', '.os-code', '.os-toast', '.os-modal-backdrop', '.os-callout[data-status="info"]']) {
+    assert.ok(components.includes(general), general);
+  }
+  // No Runtime class and no legacy base.css class is worn by Governance markup.
+  const markup = view.replace(/^\s*(\/\/|\*).*$/gm, '');
+  for (const legacy of ['runtime-card', 'runtime-feedback', 'feedback-', 'param-group', 'param-row', 'runtime-profile',
+    'action-approve', 'action-deny', 'header-btn', 'empty-text', 'error-text', 'info-text', 'warning-text',
+    'loading-text', 'toast-']) {
+    assert.ok(!markup.includes(legacy), `governance-view.js still wears ${legacy}`);
+  }
+  // F185-47: exactly one wrapper-height rule, in the shell.
+  const cssDir = path.join(ui, 'css');
+  const wrapperRules = fs.readdirSync(cssDir).filter((n) => n.endsWith('.css'))
+    .flatMap((n) => (fs.readFileSync(path.join(cssDir, n), 'utf8').match(/\.panel-wrapper[^{]*\{[^}]*height:/g) || []).map(() => n));
+  assert.deepEqual(wrapperRules, ['shell.css']);
+});
+
+test('AP-7 F185-40: one outcome wording table; the card and Governance read it, neither keeps its own', async () => {
+  const ui = path.join(__dirname, '..');
+  const wording = await import(apUrl('shared/outcome-wording.js'));
+  const { outcomeLine } = await approvalCardModule;
+  for (const file of ['views/governance/governance-view.js', 'app/approval-card.js']) {
+    const src = fs.readFileSync(path.join(ui, file), 'utf8').replace(/^\s*(\/\/|\*).*$/gm, '');
+    for (const phrase of ['not confirmed', 'waiting for the pending list', 'accepted, not finished', 'Not applied', 'refused by the server']) {
+      assert.ok(!src.includes(phrase), `${file} keeps a private sentence: ${phrase}`);
+    }
+    assert.match(src, /from '\.\.\/(\.\.\/)?shared\/outcome-wording\.js'/, `${file} imports the shared table`);
+  }
+  const cases = [
+    ['approve', { kind: 'terminal_success', status: null, body: { outcome: 'executed' }, message: null },
+      'success', 'Approved — waiting for the pending list to confirm'],
+    ['approve', { kind: 'in_progress', status: null, body: { outcome: 'created' }, message: null },
+      'pending', 'Approval accepted, not finished yet (created)'],
+    ['approve', { kind: 'unconfirmed', status: null, body: { outcome: 'rejected', reason: 'gate' }, message: null },
+      'unconfirmed', 'Approval not confirmed: refused by the server — gate'],
+    ['reject', { kind: 'unconfirmed', status: 404, body: { reason: 'Request not found' }, message: 'HTTP 404' },
+      'unconfirmed', 'Rejection not confirmed: not found (HTTP 404) — Request not found'],
+    ['reject', { kind: 'conflict', status: 409, body: { outcome: 'not_pending', resolved_by: 'external_2' }, message: 'HTTP 409' },
+      'conflict', 'Not applied: already resolved by external_2'],
+    ['reject', { kind: 'unconfirmed', status: 504, body: null, message: 'timeout' },
+      'unconfirmed', 'Rejection not confirmed: HTTP 504 — timeout'],
+    ['reject', { kind: 'unconfirmed', status: 503, body: null, message: 'HTTP 503' },
+      'unconfirmed', 'Rejection not confirmed: HTTP 503'],
+    ['reject', { kind: 'unconfirmed', status: null, body: { status: 'ok', denied: false }, message: null },
+      'unconfirmed', 'Rejection not confirmed: nothing was denied'],
+  ];
+  for (const [action, outcome, kind, text] of cases) {
+    assert.deepEqual(wording.outcomeMarker(action, outcome), { kind, text }, text);
+    assert.deepEqual(outcomeLine(action, outcome), { kind, text }, 'the card says the same');
+    assert.ok(wording.OUTCOME_BADGE_STATUS[kind], `${kind} has a badge status`);
+  }
+  assert.deepEqual(new Set(Object.values(wording.OUTCOME_BADGE_STATUS)).size, 5, 'five distinct badge states');
 });

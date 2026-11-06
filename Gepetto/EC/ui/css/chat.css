@@ -10,11 +10,8 @@
  * viewport (F185-38).
  */
 
-/* The Chat wrapper takes the workspace cell's height so the thread, not the
- * page, scrolls. */
-.panel-wrapper[data-panel-id="chat"] {
-  height: 100%;
-}
+/* The wrapper's height is the shell's (css/shell.css, F185-47); the view
+ * fills it, so the thread, not the page, scrolls. */
 
 #chat-panel,
 #chat-view-container {

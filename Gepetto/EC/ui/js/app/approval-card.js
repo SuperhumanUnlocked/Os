@@ -33,6 +33,7 @@
 // `confirm` port exists for that shared rule and is not called today.
 
 import { classifyWriteAction, classifySessionAction } from '../views/governance/action-outcomes.js';
+import { outcomeMarker, OUTCOME_BADGE_STATUS } from '../shared/outcome-wording.js';
 
 /** Row states a decision can still change. */
 export const ACTIONABLE_STATES = Object.freeze({ write: ['pending'], session: ['pending'] });
@@ -46,8 +47,6 @@ const BTN = {
   destructive: 'os-btn os-btn-destructive',
   icon: 'os-btn os-btn-secondary os-btn-icon',
 };
-// Outcome kind -> badge status (label + shape + colour).
-const OUTCOME_STATUS = { success: 'healthy', pending: 'pending', failure: 'offline', unconfirmed: 'degraded' };
 
 /** The card's key for a request (one id-space per kind). */
 export function requestKey(item) {
@@ -64,34 +63,15 @@ function _actionable(item) {
 }
 
 /**
- * The operator sentence for a typed outcome (the Governance vocabulary:
- * success is "waiting for the pending list to confirm", never "done").
+ * The operator sentence for a typed outcome: the ONE table shared with the
+ * Governance view (shared/outcome-wording.js, F185-40).
  *
  * @param {'approve'|'reject'} action
  * @param {{kind: string, status: (number|null), body: (object|null), message: (string|null)}} outcome
- * @returns {{kind: 'success'|'pending'|'failure'|'unconfirmed', text: string}}
+ * @returns {{kind: 'success'|'pending'|'conflict'|'failure'|'unconfirmed', text: string}}
  */
 export function outcomeLine(action, outcome) {
-  const verb = action === 'approve' ? 'Approval' : 'Rejection';
-  const body = outcome.body && typeof outcome.body === 'object' ? outcome.body : {};
-  const reason = body.reason || body.message || body.error || outcome.message || '';
-  const http = typeof outcome.status === 'number' ? `HTTP ${outcome.status}` : '';
-  const why = [http, reason].filter(Boolean).join(' — ');
-  switch (outcome.kind) {
-    case 'terminal_success':
-      return {
-        kind: 'success',
-        text: `${action === 'approve' ? 'Approved' : 'Rejected'} — waiting for the pending list to confirm`,
-      };
-    case 'in_progress':
-      return { kind: 'pending', text: `${verb} accepted, still executing — the request stays pending` };
-    case 'failure':
-      return { kind: 'failure', text: `${verb} failed${why ? `: ${why}` : ''}` };
-    case 'conflict':
-      return { kind: 'failure', text: `Already resolved elsewhere${body.outcome ? ` (${body.outcome})` : ''}` };
-    default:
-      return { kind: 'unconfirmed', text: `${verb} not confirmed${why ? `: ${why}` : ''}` };
-  }
+  return outcomeMarker(action, outcome);
 }
 
 function _inside(node, target) {
@@ -316,7 +296,7 @@ export function createApprovalCard({ statusSummary, accessClient, navigate, host
       host.appendChild(_el('p', {
         className: 'os-card-outcome os-card-note os-badge',
         text: outcome.text,
-        attrs: { role: 'status', 'data-status': OUTCOME_STATUS[outcome.kind] || 'unknown' },
+        attrs: { role: 'status', 'data-status': OUTCOME_BADGE_STATUS[outcome.kind] || 'unknown' },
       }));
     }
 

@@ -374,7 +374,7 @@ async function govFixture() {
     navigate: () => {}, config: {}, platform: timers.platform,
   });
   const byId = (id) => govFind(root, (n) => n.id === id)[0] || null;
-  const cards = () => govFind(root, (n) => n.className === 'request-card');
+  const cards = () => govFind(root, (n) => / request-card /.test(` ${n.className} `));
   const card = (key) => cards().find((n) => n.dataset.key === key) || null;
   const click = (key, cls) => byId('governance-pending-list').dispatch('click', {
     target: { classList: { contains: (c) => c === cls }, closest: () => card(key), dataset: {} },
@@ -434,7 +434,7 @@ test('governance view: an unreadable list is an explicit unknown state, removes 
   const empty = await govFixture();
   empty.client.listError = new Error('down');
   await govActive(empty);
-  const texts = govFind(empty.root, (n) => /empty-text/.test(n.className)).map((n) => n.textContent);
+  const texts = govFind(empty.root, (n) => /os-empty/.test(n.className)).map((n) => n.textContent);
   assert.ok(!texts.includes('No pending requests'), 'an unreadable list is not an empty one');
   assert.match(texts.join(), /could not be fully read/);
   assert.strictEqual(empty.byId('governance-pending-count').textContent, '?');
@@ -738,7 +738,7 @@ test('BL084 preview renders the stored projection and never re-reads the file', 
   assert.strictEqual(f.client.limits.length, lists, 'nor the pending list');
   const modal = govModal(f);
   assert.ok(modal, 'the preview opened');
-  assert.match(modal.innerHTML, /<pre class="preview-content">--- a\/notes\.md \+\+\+ b\/notes\.md<\/pre>/);
+  assert.match(modal.innerHTML, /<pre class="preview-content os-disclosure-body">--- a\/notes\.md \+\+\+ b\/notes\.md<\/pre>/);
   assert.strictEqual(/LIVE FILE/.test(modal.innerHTML), false);
   assert.strictEqual(/preview-truncated/.test(modal.innerHTML), false);
 });
@@ -835,26 +835,26 @@ function count(html, pattern) {
 test('BL165 grant settings render one Runtime-style card per visible client and one group per declared cluster', async () => {
   const { html } = await renderedGrantSettings(grantSettings());
   // Only the bound AND visible client gets a card.
-  assert.strictEqual(count(html, /class="runtime-card"/g), 1);
+  assert.strictEqual(count(html, /class="gov-client os-card"/g), 1);
   assert.match(html, /data-slot="external_1"/);
   assert.doesNotMatch(html, /internal_0|external_3/);
   // One group per declared cluster, in name order; one selector per kind.
-  assert.strictEqual(count(html, /class="param-group"/g), 2);
+  assert.strictEqual(count(html, /class="gov-cluster os-disclosure"/g), 2);
   assert.ok(html.indexOf('>file_access <') < html.indexOf('>net <'));
-  assert.strictEqual(count(html, /class="param-row"/g), 3);
-  assert.strictEqual(count(html, /<select [^>]*class="grant-mode"/g), 3);
+  assert.strictEqual(count(html, /class="gov-grant-row"/g), 3);
+  assert.strictEqual(count(html, /<select [^>]*class="grant-mode os-select"/g), 3);
   // Each selector shows the mode in force; "not granted" is an option too.
   assert.match(html, /data-cluster="file_access"\s+data-kind="write"\s+data-current="confirmation"/);
   assert.match(html, /data-cluster="net"\s+data-kind="fetch"\s+data-current="session"/);
   assert.strictEqual(count(html, /<option value="" /g), 3);
   // Workbench components only: no governance table, no footer hint.
   assert.doesNotMatch(html, /governance-table|settings-hint|grant-group|el-badge/);
-  assert.match(html, /class="runtime-buttons"[\s\S]*class="btn-change-root"/);
+  assert.match(html, /class="gov-client-actions"[\s\S]*class="btn-change-root os-btn os-btn-secondary"/);
 });
 
 test('BL165 every cluster group carries its own ⓘ and its own hidden explanation', async () => {
   const { html } = await renderedGrantSettings(grantSettings());
-  assert.strictEqual(count(html, /class="param-info grant-help-toggle"/g), 2);
+  assert.strictEqual(count(html, /class="gov-help-toggle grant-help-toggle"/g), 2);
   for (const cluster of ['file_access', 'net']) {
     const id = `grant-help-external_1-${cluster}`;
     assert.match(html, new RegExp(`aria-controls="${id}"`));
@@ -938,13 +938,13 @@ function grantSelect({ current, value }) {
       body.children.push(el);
     },
   };
-  body.querySelector = (selector) => (selector === '.runtime-profile' ? profile
+  body.querySelector = (selector) => (selector === '.gov-client-meta' ? profile
     : body.children.find((el) => el.className.includes('grant-feedback')) || null);
   const select = {
     tagName: 'SELECT', value, disabled: false,
     classList: { contains: (name) => name === 'grant-mode' },
     dataset: { clientId: 'external_1', cluster: 'file_access', kind: 'write', current },
-    closest(selector) { return selector === '.param-group' ? group : selector === '.runtime-card-body' ? body : null; },
+    closest(selector) { return selector === '.gov-cluster' ? group : selector === '.gov-client-body' ? body : null; },
   };
   return { select, group, body };
 }
@@ -972,7 +972,7 @@ test('BL165 a failed grant change shows saving, then reverts the selector and sa
   assert.strictEqual(select.disabled, false);
   assert.strictEqual(group.classList.contains('resolving'), false);
   const feedback = body.children.find((el) => el.className.includes('grant-feedback'));
-  assert.strictEqual(feedback.className, 'runtime-feedback feedback-error grant-feedback');
+  assert.deepStrictEqual([feedback.className, feedback.dataset.status], ['os-callout grant-feedback', 'offline']);
   assert.match(feedback.textContent, /file_access\/write not changed: mode refused/);
 });
 
@@ -989,7 +989,7 @@ test('BL165 a successful grant change commits the mode and replaces the card fee
   assert.strictEqual(group.classList.contains('resolving'), false);
   const feedback = body.children.filter((el) => el.className.includes('grant-feedback'));
   assert.strictEqual(feedback.length, 1);
-  assert.strictEqual(feedback[0].className, 'runtime-feedback feedback-info grant-feedback');
+  assert.deepStrictEqual([feedback[0].className, feedback[0].dataset.status], ['os-callout grant-feedback', 'info']);
   assert.strictEqual(feedback[0].textContent, 'file_access/write → Auto — 2 pending requests remain manual');
 
   // A revoke goes to the DELETE route and leaves exactly one notice behind.
@@ -1062,4 +1062,52 @@ test('AP-9b-1 governance count is the shared formatPendingBadge, a complete empt
     assert.strictEqual(f.byId('governance-pending-count').textContent, want, `${completeness}/${sessionOk}`);
     assert.strictEqual(f.view.getPendingSummary().text, want);
   }
+});
+
+// --- BL-185 AP-7 (M6): the offline panel follows the Access status -----------
+
+test('AP-7 M6 an offline Governance panel leaves offline when Access comes back, without a re-open', async () => {
+  const f = await govFixture();
+  let status = 'offline';
+  const listeners = new Set();
+  f.timers.platform.accessStatus = () => status;
+  f.timers.platform.onAccessStatusChange = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
+  // govFixture built the view before these ports were set; build one over them.
+  const { createGovernanceView } = await governanceView;
+  const view = createGovernanceView({
+    accessClient: f.client, routerClient: {}, runtimeStore: {}, pendingReconcile: require('./reconcile-pending.js'),
+    navigate: () => {}, config: {}, platform: f.timers.platform,
+  });
+  const root = govNode(f.doc, 'main');
+  view.mount(root);
+  f.client.writeRows = [govRow('req_a')];
+  await view.activate({ isCurrent: () => true });
+  const content = govFind(root, (n) => n.className === 'governance-content')[0];
+  const offline = govFind(root, (n) => n.className === 'governance-content')[1];
+  assert.deepStrictEqual([content.hidden, offline.hidden], [true, false], 'offline at activation');
+  assert.strictEqual(f.timers.intervals.size, 0, 'no timers while offline');
+  assert.strictEqual(listeners.size, 1, 'it follows the Access status');
+  assert.deepStrictEqual(f.client.limits, [], 'nothing read while offline');
+
+  status = 'online';
+  listeners.forEach((fn) => fn('online'));
+  await govSettle();
+  assert.deepStrictEqual([content.hidden, offline.hidden], [false, true], 'back online without a re-open');
+  assert.deepStrictEqual(f.timers.periods(), [2000, 30000], 'the usual cadence started once');
+  assert.deepStrictEqual(f.client.limits, [100], 'the list was read at the server cap');
+  assert.strictEqual(listeners.size, 0, 'the follow ends once online');
+  assert.ok(govFind(root, (n) => / request-card /.test(` ${n.className} `)).length === 1);
+
+  // Deactivating while offline also ends the follow.
+  const g = createGovernanceView({
+    accessClient: f.client, routerClient: {}, runtimeStore: {}, pendingReconcile: require('./reconcile-pending.js'),
+    navigate: () => {}, config: {}, platform: Object.assign({}, f.timers.platform, { accessStatus: () => 'offline' }),
+  });
+  g.mount(govNode(f.doc, 'main'));
+  await g.activate({ isCurrent: () => true });
+  assert.strictEqual(listeners.size, 1);
+  g.deactivate();
+  assert.strictEqual(listeners.size, 0, 'deactivate unsubscribes');
+  view.dispose();
+  g.dispose();
 });

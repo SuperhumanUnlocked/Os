@@ -213,7 +213,12 @@ body {
   background: var(--os-color-backdrop);
 }
 
-.os-workspace > .panel-wrapper { min-width: 0; }
+/* Every view wrapper fills its workspace cell (F185-47): a view that lays out
+ * to 100 % (Chat) scrolls inside itself; a longer one scrolls the workspace. */
+.os-workspace > .panel-wrapper {
+  min-width: 0;
+  height: 100%;
+}
 
 /* --- Actions list (AP-5c: the observed requests, pending first) ------------
  * Layout only; each state is a shared `.os-badge` (css/components.css). */

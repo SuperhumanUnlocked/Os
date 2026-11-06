@@ -24,6 +24,16 @@
 // app/factories.js; clients, timers, clock, confirm and the Access status come
 // in as ports too.
 //
+// Os V1 presentation (BL-185 AP-7, concept §D5a; Chat is the reference): the
+// markup carries the shared component classes of css/components.css (os-card,
+// os-btn, os-badge, os-callout, os-input, os-select, os-table, os-toast,
+// os-modal-backdrop) beside this view's own hook classes; css/governance.css
+// only lays the view out. No runtime-* or legacy base.css class is worn any
+// more. Outcome sentences come from shared/outcome-wording.js, the same table
+// the approval card reads (F185-40). An offline panel follows the Access
+// status port when the platform offers one (M6), instead of waiting for a
+// re-open. Behaviour is otherwise unchanged.
+//
 // Provenance: `<file>:<lines>` cites below, and bare `:<lines>` cites under a
 // section header, name the classic files retired in AP-9a (251d37ed). They are
 // history for the line map, not code this page loads.
@@ -31,6 +41,7 @@
 import {
   PENDING_WRITE_LIMIT, classifyWritePendingList, authoritativeKindsFor, formatPendingBadge,
 } from '../../shared/pending-contract.js';
+import { outcomeMarker, OUTCOME_BADGE_STATUS } from '../../shared/outcome-wording.js';
 import { classifyWriteAction, classifySessionAction } from './action-outcomes.js';
 
 // (retired AP-9a) governance-panel.js:87-96.
@@ -61,6 +72,20 @@ export function grantModeHelp(ttl) {
 function escapeHtml(text) {
   return String(text === null || text === undefined ? '' : text)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// A class test on a className string: the card nodes now carry a hook class
+// and a component class.
+function _hasClass(node, name) {
+  return ` ${node.className} `.includes(` ${name} `);
+}
+
+// A data-* value for the shared components' [data-status] / [data-completeness]
+// rules: the attribute where the node has one, else the dataset (a real DOM
+// keeps both in step).
+function _setData(node, key, value) {
+  if (typeof node.setAttribute === 'function') node.setAttribute(`data-${key}`, value);
+  else if (node.dataset) node.dataset[key] = value;
 }
 
 function _hostPlatform() {
@@ -120,53 +145,8 @@ function normalizePendingRequests(writeRequests, sessionRequests) {
   return unified;
 }
 
-/**
- * Why an action is not confirmed, in the operator's words: HTTP status and
- * the DTO's reason, never "success" (F185-08/09).
- */
-function _outcomeDetail(action, outcome) {
-  const body = outcome.body && typeof outcome.body === 'object' ? outcome.body : {};
-  const reason = body.reason || body.message || body.error || null;
-  const tail = reason ? ` — ${reason}` : '';
-  if (action === 'approve' && body.outcome === 'rejected') {
-    return `refused by the server${body.reason ? ` — ${body.reason}` : ''}`;
-  }
-  if (body.outcome === 'not_pending' && body.resolved_by) {
-    return `already resolved by ${body.resolved_by}${body.resolved_at ? ` at ${body.resolved_at}` : ''}`;
-  }
-  if (outcome.status === 404) return `not found (HTTP 404)${tail}`;
-  if (outcome.status === 403 || body.status === 'denied') {
-    return `forbidden${outcome.status ? ` (HTTP ${outcome.status})` : ''}${tail}`;
-  }
-  if (body.denied === false) return 'nothing was denied';
-  if (body.approved === false) return 'the server did not approve it';
-  if (typeof outcome.status === 'number') return `HTTP ${outcome.status}${tail}`;
-  if (reason) return reason;
-  if (body.outcome) return `outcome ${body.outcome}`;
-  return outcome.message || 'the response confirms nothing';
-}
-
-/** Marker text and class per typed outcome kind (no text exists today). */
-function _outcomeMarker(action, outcome) {
-  const verb = action === 'approve' ? 'Approval' : 'Rejection';
-  switch (outcome.kind) {
-    case 'terminal_success':
-      return {
-        kind: 'success',
-        text: action === 'approve'
-          ? 'Approved — waiting for the pending list to confirm'
-          : 'Rejected — waiting for the pending list to confirm',
-      };
-    case 'in_progress':
-      return { kind: 'pending', text: `${verb} accepted, not finished yet (${outcome.body?.outcome || 'pending'})` };
-    case 'conflict':
-      return { kind: 'conflict', text: `Not applied: ${_outcomeDetail(action, outcome)}` };
-    case 'failure':
-      return { kind: 'failure', text: `${verb} failed: ${_outcomeDetail(action, outcome)}` };
-    default:
-      return { kind: 'unconfirmed', text: `${verb} not confirmed: ${_outcomeDetail(action, outcome)}` };
-  }
-}
+// Outcome sentences: shared/outcome-wording.js (outcomeMarker), the one table
+// for this view and the approval card (F185-40).
 
 /**
  * Governance view over the injected Access client and PendingReconcile.
@@ -186,8 +166,10 @@ function _outcomeMarker(action, outcome) {
  * @param {object} [options.config]
  * @param {{setInterval?: Function, clearInterval?: Function, setTimeout?: Function,
  *          clearTimeout?: Function, now?: () => number, confirm?: (text: string) => boolean,
- *          accessStatus?: () => ('online'|'offline'|null)}} [options.platform]
- *   host timers, clock, confirm and the published Access status by default
+ *          accessStatus?: () => ('online'|'offline'|null),
+ *          onAccessStatusChange?: (fn: (status: string|null) => void) => () => void}} [options.platform]
+ *   host timers, clock, confirm and the published Access status by default;
+ *   onAccessStatusChange (optional) lets an offline panel follow the status.
  * @returns {{mount(root: any): void, activate(ctx: {isCurrent: () => boolean}): Promise<void>,
  *            deactivate(): void, dispose(): void,
  *            getPendingSummary(): {completeness: string, text: string}}}
@@ -219,6 +201,7 @@ export function createGovernanceView({
   let isCurrent = null;             // the open activation's token
   let pendingTimer = null;
   let sessionsTimer = null;
+  let offAccess = null;             // the offline panel's Access-status subscription (M6)
 
   // Pending state ((retired AP-9a) governance-panel.js:16-27): retained cards survive deactivate.
   let cards = new Map();
@@ -284,7 +267,8 @@ export function createGovernanceView({
   function showToast(message, type = 'success') {
     // (retired AP-9a) governance-panel.js:1125-1136.
     overlays.forEach((node) => { if (node.id === 'toast') { _detach(node); overlays.delete(node); } });
-    const toast = _el('div', { id: 'toast', className: `toast toast-${type}`, text: message });
+    const toast = _el('div', { id: 'toast', className: 'os-toast', text: message });
+    _setData(toast, 'status', type === 'success' ? 'healthy' : 'offline');
     doc.body.appendChild(toast);
     overlays.add(toast);
     _later(() => { _detach(toast); overlays.delete(toast); }, TOAST_MS);
@@ -301,7 +285,7 @@ export function createGovernanceView({
     }
     header.appendChild(_el('h3', { text: title }));
     const container = _el('div', { id: containerId });
-    container.appendChild(_el('p', { className: 'loading-text', text: loadingText }));
+    container.appendChild(_el('p', { className: 'os-meta', text: loadingText }));
     return { section, header, container };
   }
 
@@ -315,9 +299,9 @@ export function createGovernanceView({
 
     const pending = _section('Pending Requests', 'governance-pending-list', 'Loading pending requests...', true);
     // New in this view: the truthful count and the completeness line (M2).
-    el.count = _el('span', { id: 'governance-pending-count', className: 'pending-count' });
+    el.count = _el('span', { id: 'governance-pending-count', className: 'pending-count os-count' });
     pending.header.appendChild(el.count);
-    el.refresh = _el('button', { id: 'governance-refresh-pending', className: 'header-btn', text: 'Refresh' });
+    el.refresh = _el('button', { id: 'governance-refresh-pending', className: 'os-btn os-btn-secondary', text: 'Refresh' });
     pending.header.appendChild(el.refresh);
     el.state = _el('div', { id: 'governance-pending-state', className: 'pending-state' });
     el.state.hidden = true;
@@ -341,9 +325,11 @@ export function createGovernanceView({
 
     // (retired AP-9a) governance-panel.js:150-156.
     el.offline = _el('div', { className: 'governance-content' });
-    el.offline.appendChild(_el('p', {
-      className: 'governance-error', text: 'Access Service is offline. Governance panel unavailable.',
-    }));
+    const offlineLine = _el('p', {
+      className: 'governance-error os-callout', text: 'Access Service is offline. Governance panel unavailable.',
+    });
+    _setData(offlineLine, 'status', 'offline');
+    el.offline.appendChild(offlineLine);
     el.offline.hidden = true;
     el.root.appendChild(el.offline);
     root.appendChild(el.root);
@@ -452,22 +438,24 @@ export function createGovernanceView({
     lastRenderKey = renderKey;
     el.count.textContent = s.count;
     el.count.title = s.line;
+    _setData(el.count, 'completeness', s.completeness);
     el.state.textContent = s.line;
     el.state.hidden = !s.line;
-    el.state.className = s.line ? 'pending-state runtime-feedback feedback-warning' : 'pending-state';
+    el.state.className = s.line ? 'pending-state os-callout' : 'pending-state';
+    _setData(el.state, 'status', 'degraded');
     renderPendingList();
   }
 
   function _cardInner(item, key) {
     const writeLabel = (item.action || 'write').toUpperCase();
     const typeLabels = {
-      write: `<span class="request-type write">${escapeHtml(writeLabel)}</span>`,
-      session: '<span class="request-type session">SESSION</span>',
-      unknown: '<span class="request-type unknown">UNKNOWN</span>',
+      write: `<span class="request-type os-tag write">${escapeHtml(writeLabel)}</span>`,
+      session: '<span class="request-type os-tag session">SESSION</span>',
+      unknown: '<span class="request-type os-tag unknown">UNKNOWN</span>',
     };
     const type = ['write', 'session'].includes(item.type) ? item.type : 'unknown';
     const previewBtn = type === 'write' && item.preview && !item.destination_path
-      ? `<button class="preview-btn" data-id="${escapeHtml(item.id)}" data-key="${escapeHtml(key)}">Preview</button>`
+      ? `<button class="preview-btn os-btn os-btn-secondary" data-id="${escapeHtml(item.id)}" data-key="${escapeHtml(key)}">Preview</button>`
       : '';
     const moveBlock = item.destination_path
       ? `<div class="request-move">
@@ -475,33 +463,33 @@ export function createGovernanceView({
           <span class="move-arrow" aria-hidden="true">&rarr;</span>
           <span class="move-endpoint move-destination">${escapeHtml(item.destination_path)}</span>
           ${item.destination_was_present
-            ? '<span class="move-replaces">replaces existing file</span>'
-            : '<span class="move-new">new path</span>'}
+            ? '<span class="move-replaces os-badge" data-status="degraded">replaces existing file</span>'
+            : '<span class="move-new os-badge" data-status="info">new path</span>'}
         </div>`
       : '';
     const marker = markers.get(key);
     const markerBlock = marker
-      ? `<div class="request-outcome outcome-${marker.kind}" role="status">${escapeHtml(marker.text)}</div>`
+      ? `<div class="request-outcome os-badge outcome-${marker.kind}" data-status="${OUTCOME_BADGE_STATUS[marker.kind] || 'unknown'}" role="status">${escapeHtml(marker.text)}</div>`
       : '';
     return `
         <div class="request-header">
           ${typeLabels[type]}
           <span class="request-client">${escapeHtml(clientNames.get(item.client_id) || item.client_id)}</span>
-          <span class="request-time">${formatTime(item.created_at)}</span>
+          <span class="request-time os-meta">${formatTime(item.created_at)}</span>
         </div>
         <div class="request-summary">${escapeHtml(item.summary)}</div>
         ${moveBlock}
         ${markerBlock}
         <div class="request-actions">
           ${previewBtn}
-          <button class="approve-btn action-approve" data-id="${escapeHtml(item.id)}" data-type="${type}">Approve</button>
-          <button class="reject-btn action-deny" data-id="${escapeHtml(item.id)}" data-type="${type}">Reject</button>
+          <button class="reject-btn os-btn os-btn-destructive" data-id="${escapeHtml(item.id)}" data-type="${type}">Reject</button>
+          <button class="approve-btn os-btn os-btn-primary" data-id="${escapeHtml(item.id)}" data-type="${type}">Approve</button>
         </div>
       `;
   }
 
   function _cardNodes() {
-    return Array.from(el.pendingList.children).filter((n) => n.className === 'request-card');
+    return Array.from(el.pendingList.children).filter((n) => _hasClass(n, 'request-card'));
   }
 
   function renderPendingList() {
@@ -509,16 +497,16 @@ export function createGovernanceView({
     const sorted = Array.from(cards.values())
       .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
     // Placeholders (loading / empty / unknown) are not cards.
-    Array.from(list.children).filter((n) => n.className !== 'request-card').forEach((n) => list.removeChild(n));
+    Array.from(list.children).filter((n) => !_hasClass(n, 'request-card')).forEach((n) => list.removeChild(n));
 
     if (sorted.length === 0) {
       _clear(list);
       const s = _summaryText();
       if (s.completeness === 'complete') {
-        list.appendChild(_el('p', { className: 'empty-text', text: 'No pending requests' }));
+        list.appendChild(_el('p', { className: 'os-empty', text: 'No pending requests' }));
       } else {
         // Never "clear": an unreadable or capped list is not an empty one.
-        list.appendChild(_el('p', { className: 'empty-text pending-unknown', text: 'No pending requests shown — the list could not be fully read.' }));
+        list.appendChild(_el('p', { className: 'os-empty pending-unknown', text: 'No pending requests shown — the list could not be fully read.' }));
       }
       return;
     }
@@ -532,7 +520,7 @@ export function createGovernanceView({
       const inner = _cardInner(item, key);
       let node = existing.get(key);
       if (!node) {
-        node = _el('div', { className: 'request-card' });
+        node = _el('div', { className: 'request-card os-card' });
         node.dataset.key = key;
         node.dataset.id = String(item.id);
         node.dataset.type = ['write', 'session'].includes(item.type) ? item.type : 'unknown';
@@ -594,7 +582,7 @@ export function createGovernanceView({
     if (disposed) return;
     // The outcome is state; it is kept even if the operator has left the tab.
     const key = cardKey(type, id);
-    const marker = _outcomeMarker(action, outcome);
+    const marker = outcomeMarker(action, outcome);
     if (cards.has(key)) markers.set(key, marker);
     if (!_live(token)) return;
     _render();
@@ -618,7 +606,7 @@ export function createGovernanceView({
 
   function _modal(id) {
     overlays.forEach((node) => { if (node.id === id) { _detach(node); overlays.delete(node); } });
-    const modal = _el('div', { id, className: 'preview-modal' });
+    const modal = _el('div', { id, className: 'preview-modal os-modal-backdrop' });
     overlays.add(modal);
     const close = () => { _detach(modal); overlays.delete(modal); };
     modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
@@ -629,18 +617,18 @@ export function createGovernanceView({
     // (retired AP-9a) governance-panel.js:550-595.
     const { modal, close } = _modal('preview-modal');
     modal.innerHTML = `
-      <div class="preview-modal-content">
-        <div class="preview-modal-header">
-          <h3>Preview: ${escapeHtml(targetPath)}</h3>
-          <button class="preview-close">✕</button>
+      <div class="preview-modal-content os-card os-card-floating" role="dialog" aria-label="Preview">
+        <div class="preview-modal-header os-card-head">
+          <h3 class="os-card-title">Preview: ${escapeHtml(targetPath)}</h3>
+          <button class="preview-close os-btn os-btn-secondary os-btn-icon" aria-label="Close">×</button>
         </div>
-        <pre class="preview-content">${escapeHtml(content)}</pre>
+        <pre class="preview-content os-disclosure-body">${escapeHtml(content)}</pre>
         ${truncated
-          ? '<div class="preview-truncated">Preview truncated — this is not the whole change.</div>'
+          ? '<div class="preview-truncated os-callout" data-status="degraded">Preview truncated — this is not the whole change.</div>'
           : ''}
-        <div class="preview-modal-actions">
-          <button class="preview-approve-btn action-approve" data-id="${escapeHtml(requestId)}">Approve</button>
-          <button class="preview-reject-btn action-deny" data-id="${escapeHtml(requestId)}">Reject</button>
+        <div class="preview-modal-actions os-card-actions">
+          <button class="preview-reject-btn os-btn os-btn-destructive" data-id="${escapeHtml(requestId)}">Reject</button>
+          <button class="preview-approve-btn os-btn os-btn-primary" data-id="${escapeHtml(requestId)}">Approve</button>
         </div>
       </div>
     `;
@@ -667,11 +655,11 @@ export function createGovernanceView({
       if (!_live(token)) return;
       const sessions = data.sessions || [];
       if (sessions.length === 0) {
-        el.sessions.innerHTML = '<p class="empty-text">No active sessions</p>';
+        el.sessions.innerHTML = '<p class="os-empty">No active sessions</p>';
         return;
       }
       html = `
-        <table class="governance-table">
+        <table class="os-table">
           <thead>
             <tr>
               <th>Client ID</th>
@@ -687,11 +675,11 @@ export function createGovernanceView({
         html += `
           <tr>
             <td>${escapeHtml(session.client_id)}</td>
-            <td><code>${escapeHtml(session.session_id)}</code></td>
+            <td><code class="os-code">${escapeHtml(session.session_id)}</code></td>
             <td>${escapeHtml(formatDate(session.started_at))}</td>
             <td>${escapeHtml(formatDate(session.expires_at))}</td>
             <td>
-              <button class="btn-revoke action-deny" data-client-id="${escapeHtml(session.client_id)}">Revoke</button>
+              <button class="btn-revoke os-btn os-btn-destructive" data-client-id="${escapeHtml(session.client_id)}">Revoke</button>
             </td>
           </tr>
         `;
@@ -699,7 +687,7 @@ export function createGovernanceView({
       html += '</tbody></table>';
     } catch (e) {
       if (!_live(token)) return;
-      html = '<p class="error-text">Error loading sessions</p>';
+      html = '<p class="os-callout" data-status="offline">Error loading sessions</p>';
     }
     el.sessions.innerHTML = html;
   }
@@ -737,10 +725,10 @@ export function createGovernanceView({
       clientNames = new Map(clients.filter((c) => c.display_name).map((c) => [c.client_id, c.display_name]));
       const visibleClients = clients.filter((c) => c.is_bound && c.visible_in_ui);
       if (visibleClients.length === 0) {
-        el.clients.innerHTML = '<p class="empty-text">No bound clients</p>';
+        el.clients.innerHTML = '<p class="os-empty">No bound clients</p>';
       } else {
         el.clients.innerHTML = `
-        <div class="runtime-cards">
+        <div class="gov-clients">
           ${visibleClients.map((client) => renderClientCard(client, vocabulary)).join('')}
         </div>
       `;
@@ -748,7 +736,7 @@ export function createGovernanceView({
       _render();                                          // display names on the cards
     } catch (e) {
       if (!_live(token)) return;
-      el.clients.innerHTML = '<p class="error-text">Error loading client settings</p>';
+      el.clients.innerHTML = '<p class="os-callout" data-status="offline">Error loading client settings</p>';
     }
   }
 
@@ -758,23 +746,23 @@ export function createGovernanceView({
     const wsRootEmpty = !client.workspace_root || !String(client.workspace_root).trim();
     const wsRoot = wsRootEmpty ? '(not set)' : client.workspace_root;
     const wsRootWarning = wsRootEmpty
-      ? '<div class="runtime-feedback feedback-warning">No workspace_root set — this client has no filesystem boundary; file access is denied until one is configured.</div>'
+      ? '<div class="os-callout" data-status="degraded">No workspace_root set — this client has no filesystem boundary; file access is denied until one is configured.</div>'
       : '';
     return `
-          <div class="runtime-card" data-slot="${escapeHtml(slot)}">
-            <div class="runtime-buttons">
-              <button class="btn-change-root"
+          <div class="gov-client os-card" data-slot="${escapeHtml(slot)}">
+            <div class="gov-client-actions">
+              <button class="btn-change-root os-btn os-btn-secondary"
                       data-client-id="${escapeHtml(slot)}"
                       data-current-root="${escapeHtml(client.workspace_root || '')}">Change root…</button>
             </div>
-            <details class="runtime-card-details" open>
-              <summary class="runtime-header">
-                <span class="runtime-name">${escapeHtml(displayName)}</span>
+            <details class="gov-client-details" open>
+              <summary class="gov-client-head">
+                <span class="gov-client-name os-card-title">${escapeHtml(displayName)}</span>
               </summary>
-              <div class="runtime-card-body">
-                <div class="runtime-profile">
-                  Slot: <span class="profile-value">${escapeHtml(slot)}</span>
-                  · Workspace root: <span class="profile-value">${escapeHtml(wsRoot)}</span>
+              <div class="gov-client-body">
+                <div class="gov-client-meta os-meta">
+                  Slot: <span class="gov-value">${escapeHtml(slot)}</span>
+                  · Workspace root: <span class="gov-value">${escapeHtml(wsRoot)}</span>
                 </div>
                 ${wsRootWarning}
                 ${renderGrantGroups(client, vocabulary)}
@@ -796,9 +784,9 @@ export function createGovernanceView({
         const options = modes.map((mode) => `
                       <option value="${escapeHtml(mode)}" ${mode === current ? 'selected' : ''}>${escapeHtml(GRANT_MODE_LABELS[mode] || mode)}</option>`).join('');
         return `
-                  <div class="param-row">
+                  <div class="gov-grant-row">
                     <label for="${escapeHtml(selectId)}">${escapeHtml(kind)}</label>
-                    <select id="${escapeHtml(selectId)}" class="grant-mode"
+                    <select id="${escapeHtml(selectId)}" class="grant-mode os-select"
                             data-client-id="${escapeHtml(slot)}"
                             data-cluster="${escapeHtml(cluster)}"
                             data-kind="${escapeHtml(kind)}"
@@ -807,12 +795,12 @@ export function createGovernanceView({
                   </div>`;
       }).join('');
       return `
-                <details class="param-group" open>
-                  <summary>${escapeHtml(cluster)} <span class="param-info grant-help-toggle" role="button" tabindex="0"
+                <details class="gov-cluster os-disclosure" open>
+                  <summary>${escapeHtml(cluster)} <span class="gov-help-toggle grant-help-toggle" role="button" tabindex="0"
                         aria-expanded="false" aria-controls="${escapeHtml(helpId)}"
                         title="What do the modes mean?">ⓘ</span></summary>
-                  <div class="param-list">
-                    <div class="runtime-feedback feedback-info grant-help" id="${escapeHtml(helpId)}" hidden>${help}</div>${rows}
+                  <div class="gov-grant-list">
+                    <div class="os-callout grant-help" data-status="info" id="${escapeHtml(helpId)}" hidden>${help}</div>${rows}
                   </div>
                 </details>`;
     }).join('');
@@ -881,19 +869,20 @@ export function createGovernanceView({
 
   function _setGrantSaving(select, saving) {
     select.disabled = saving;
-    const group = select.closest('.param-group');
+    const group = select.closest('.gov-cluster');
     if (!group) return;
     const busy = saving || !!group.querySelector('select.grant-mode:disabled');
     group.classList.toggle('resolving', busy);
   }
 
   function showGrantFeedback(select, type, message) {
-    const body = select.closest('.runtime-card-body');
+    const body = select.closest('.gov-client-body');
     if (!body) return;
     const existing = body.querySelector('.grant-feedback');
     if (existing) existing.remove();
-    const feedback = _el('div', { className: `runtime-feedback feedback-${type} grant-feedback`, text: message });
-    const anchor = body.querySelector('.runtime-profile');
+    const feedback = _el('div', { className: 'os-callout grant-feedback', text: message });
+    _setData(feedback, 'status', type === 'error' ? 'offline' : 'info');
+    const anchor = body.querySelector('.gov-client-meta');
     if (anchor) anchor.insertAdjacentElement('afterend', feedback);
     else body.prepend(feedback);
     _later(() => feedback.remove(), GRANT_FEEDBACK_MS);
@@ -904,24 +893,24 @@ export function createGovernanceView({
   function showWorkspaceRootChangeModal(slotId, currentRoot) {
     const { modal, close } = _modal('ws-root-modal');
     modal.innerHTML = `
-      <div class="preview-modal-content">
-        <div class="preview-modal-header">
-          <h3>Change Workspace Root — ${escapeHtml(slotId)}</h3>
-          <button class="preview-close">✕</button>
+      <div class="preview-modal-content os-card os-card-floating" role="dialog" aria-label="Change workspace root">
+        <div class="preview-modal-header os-card-head">
+          <h3 class="os-card-title">Change Workspace Root — ${escapeHtml(slotId)}</h3>
+          <button class="preview-close os-btn os-btn-secondary os-btn-icon" aria-label="Close">×</button>
         </div>
         <div class="workspace-field">
-          <span class="field-label">Current:</span>
-          <code>${escapeHtml(currentRoot || '(not set)')}</code>
+          <span class="field-label os-meta-label">Current:</span>
+          <code class="os-code">${escapeHtml(currentRoot || '(not set)')}</code>
         </div>
         <div class="workspace-field">
-          <label for="ws-root-input">New root:</label>
-          <input type="text" id="ws-root-input" placeholder="e.g. D:\\Projects\\Gepetto" />
-          <p id="ws-root-inline-error" class="error-text" style="display:none;"></p>
+          <label for="ws-root-input" class="os-meta-label">New root:</label>
+          <input type="text" id="ws-root-input" class="os-input" placeholder="e.g. D:\\Projects\\Gepetto" />
+          <p id="ws-root-inline-error" class="os-callout" data-status="offline" style="display:none;"></p>
         </div>
         <div id="ws-root-preview-banner" class="ws-preview-banner"></div>
-        <div class="preview-modal-actions">
-          <button id="ws-root-apply" class="action-approve" disabled>Apply</button>
-          <button id="ws-root-cancel" class="action-deny">Cancel</button>
+        <div class="preview-modal-actions os-card-actions">
+          <button id="ws-root-cancel" class="os-btn os-btn-secondary">Cancel</button>
+          <button id="ws-root-apply" class="os-btn os-btn-primary" disabled>Apply</button>
         </div>
       </div>
     `;
@@ -969,7 +958,7 @@ export function createGovernanceView({
         banner.innerHTML = renderWorkspaceRootPreviewBanner(lastPreview);
         applyBtn.disabled = false;
       } catch (err) {
-        banner.innerHTML = `<p class="error-text">Preview failed: ${escapeHtml(err.message)}</p>`;
+        banner.innerHTML = `<p class="os-callout" data-status="offline">Preview failed: ${escapeHtml(err.message)}</p>`;
         applyBtn.disabled = true;
         lastPreview = null;
       }
@@ -1014,21 +1003,21 @@ export function createGovernanceView({
   function renderWorkspaceRootPreviewBanner(preview) {
     const lines = [];
     if (preview.current_root === preview.proposed_root) {
-      lines.push('<p class="info-text">No change — proposed root matches current.</p>');
+      lines.push('<p class="os-callout" data-status="info">No change — proposed root matches current.</p>');
     } else {
       if (preview.would_invalidate_active_session) {
-        const ids = (preview.affected_session_ids || []).map((s) => `<code>${escapeHtml(s)}</code>`).join(', ') || '(none listed)';
-        lines.push(`<p class="warning-text">⚠️ Active session will be revoked: ${ids}</p>`);
+        const ids = (preview.affected_session_ids || []).map((s) => `<code class="os-code">${escapeHtml(s)}</code>`).join(', ') || '(none listed)';
+        lines.push(`<p class="os-callout" data-status="degraded">Active session will be revoked: ${ids}</p>`);
       }
       if (preview.would_invalidate_session_request) {
-        lines.push('<p class="warning-text">⚠️ Pending session request will be invalidated.</p>');
+        lines.push('<p class="os-callout" data-status="degraded">Pending session request will be invalidated.</p>');
       }
       if (preview.would_invalidate_pending_writes) {
-        const ids = (preview.affected_pending_request_ids || []).map((s) => `<code>${escapeHtml(s)}</code>`).join(', ') || '(none listed)';
-        lines.push(`<p class="warning-text">⚠️ Pending write requests will be rejected: ${ids}</p>`);
+        const ids = (preview.affected_pending_request_ids || []).map((s) => `<code class="os-code">${escapeHtml(s)}</code>`).join(', ') || '(none listed)';
+        lines.push(`<p class="os-callout" data-status="degraded">Pending write requests will be rejected: ${ids}</p>`);
       }
       if (lines.length === 0) {
-        lines.push('<p class="info-text">No active sessions or pending requests affected.</p>');
+        lines.push('<p class="os-callout" data-status="info">No active sessions or pending requests affected.</p>');
       }
     }
     return lines.join('');
@@ -1045,8 +1034,26 @@ export function createGovernanceView({
     if (p.accessStatus() === 'offline') {                  // :48-56, no timers
       el.content.hidden = true;
       el.offline.hidden = false;
+      // M6: follow the Access status while this activation lasts; the panel
+      // leaves offline when Access comes back, without a re-open.
+      if (typeof p.onAccessStatusChange === 'function') {
+        offAccess = p.onAccessStatusChange((status) => {
+          if (status !== 'online' || !_live(token)) return;
+          _stopFollowingAccess();
+          _goOnline(token);
+        });
+      }
       return;
     }
+    await _goOnline(token);
+  }
+
+  function _stopFollowingAccess() {
+    if (offAccess) offAccess();
+    offAccess = null;
+  }
+
+  async function _goOnline(token) {
     el.content.hidden = false;
     el.offline.hidden = true;
 
@@ -1067,6 +1074,7 @@ export function createGovernanceView({
 
   function deactivate() {
     // Safe whether or not activate() ran or finished; cards and markers stay.
+    _stopFollowingAccess();
     isCurrent = null;
     if (pendingTimer) p.clearInterval(pendingTimer);
     if (sessionsTimer) p.clearInterval(sessionsTimer);
