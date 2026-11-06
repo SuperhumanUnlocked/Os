@@ -1,9 +1,12 @@
-/* Os Component Language (BL-185 concept v0.12 §D5a; AP-5c addendum).
+/* Os Component Language (BL-185 concept §D5a; started AP-5c, extended AP-6).
  *
  * One rule set, built ONLY from css/tokens.css: no hex colour and no
  * important-flag override here. Started with what the approval card and the header
  * popovers need; AP-6 extends it (Chat is the visual reference) and AP-7/8
- * consume it unchanged. Layout (where a card or popover sits) stays in
+ * consume it unchanged. AP-6 added: the selected/expanded button states, the
+ * count, tag and meta text, inputs and selects, message surfaces, disclosure,
+ * callout, notice, the pending spinner and the empty state, all general (no
+ * chat-prefixed rule). Layout (where a card or popover sits) stays in
  * css/shell.css; this file says what a card, a button, a badge or a popover
  * LOOKS like.
  *   1. one visual language     4. no legacy carry-over (the shell's old
@@ -226,6 +229,7 @@
 /* pending (waiting for a decision): hollow ring, warning colour */
 .os-badge[data-status="pending"]::before,
 .os-badge[data-status="stale"]::before,
+[data-status="pending"] > .os-status-icon,
 [data-status="stale"] > .os-status-icon,
 [data-status="stale"] .status-dot {
   border-radius: 50%;
@@ -266,7 +270,259 @@
 [data-status="info"] > .os-status-icon,
 [data-status="info"] .status-dot { height: 4px; transform: none; }
 
+/* Selected (the current view in a nav list) and expanded (a trigger whose
+ * popover is open): an accent plane, never the primary fill. */
+.os-btn.active,
+.os-btn[aria-expanded="true"] {
+  background: var(--os-color-accent-soft);
+  color: var(--os-color-text);
+}
+.os-btn.active { box-shadow: inset 3px 0 0 var(--os-color-accent); }
+
+/* --- small labels -------------------------------------------------------------- */
+
+/* Count: a number on a small accent chip (the pending count). Unknown is an
+ * outlined, muted "?" (never a fabricated 0). */
+.os-count {
+  min-width: 22px;
+  padding: 0 var(--os-space-2);
+  border-radius: 11px;
+  background: var(--os-color-accent);
+  color: var(--os-color-on-accent);
+  font-size: var(--os-font-size-meta);
+  font-weight: var(--os-font-weight-semibold);
+  line-height: 22px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.os-count[data-completeness="unknown"] {
+  background: transparent;
+  color: var(--os-color-text-muted);
+  box-shadow: inset 0 0 0 1px var(--os-color-text-muted);
+}
+
+/* Tag: a neutral word on a faint plane (e.g. the runtime family). */
+.os-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 var(--os-space-2);
+  border-radius: var(--os-radius-control);
+  background: var(--os-color-hover);
+  color: var(--os-color-text-secondary);
+  font-size: var(--os-font-size-meta);
+  font-weight: var(--os-font-weight-semibold);
+}
+
+/* Meta text: small, readable, never low contrast; tabular numbers. */
+.os-meta {
+  color: var(--os-color-text-muted);
+  font-size: var(--os-font-size-meta);
+  font-variant-numeric: tabular-nums;
+}
+.os-meta-label { color: var(--os-color-text-secondary); }
+
+.os-view-title {
+  margin: 0;
+  font-size: var(--os-font-size-heading);
+  font-weight: var(--os-font-weight-semibold);
+  line-height: 28px;
+}
+
+/* --- inputs and selects: one height, a subtle outline, a clear focus -------- */
+
+.os-input,
+.os-select {
+  min-height: var(--os-control-height);
+  padding: var(--os-space-2) var(--os-space-3);
+  /* Subtle but >= 3:1 as a control boundary (WCAG 1.4.11): 3.14:1 on the
+   * surface, 3.83:1 on the input fill. */
+  border: 1px solid color-mix(in srgb, var(--os-color-text) 40%, var(--os-color-surface));
+  border-radius: var(--os-radius-control);
+  background: var(--os-color-backdrop);
+  color: var(--os-color-text);
+  font: inherit;
+  line-height: var(--os-line-height);
+}
+.os-select {
+  height: var(--os-control-height);
+  padding-top: 0;
+  padding-bottom: 0;
+  cursor: pointer;
+}
+textarea.os-input { resize: vertical; }
+.os-input::placeholder { color: var(--os-color-text-muted); }
+.os-input:hover:not(:disabled),
+.os-select:hover:not(:disabled) { border-color: var(--os-color-text-muted); }
+.os-input:focus-visible,
+.os-select:focus-visible {
+  outline: var(--os-focus-ring);
+  outline-offset: 0;
+  border-color: var(--os-color-accent);
+}
+.os-input:disabled,
+.os-select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* --- messages: restrained surfaces; the role is told by surface + meta ------ */
+
+.os-message {
+  display: grid;
+  row-gap: var(--os-space-2);
+  max-width: 100%;
+  padding: var(--os-space-3) var(--os-space-4);
+  border-radius: var(--os-radius-card);
+  color: var(--os-color-text);
+}
+/* user: one surface step, at the end, compact */
+.os-message[data-role="user"] {
+  justify-self: end;
+  max-width: min(80%, 72ch);
+  background: var(--os-color-surface);
+}
+/* assistant: the plane itself, full measure (no box) */
+.os-message[data-role="assistant"] {
+  justify-self: stretch;
+  padding-left: 0;
+  padding-right: 0;
+  background: transparent;
+}
+/* system: muted text, no surface */
+.os-message[data-role="system"] {
+  justify-self: stretch;
+  padding-left: 0;
+  padding-right: 0;
+  background: transparent;
+  color: var(--os-color-text-secondary);
+}
+
+.os-message-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--os-space-3);
+}
+.os-message-role {
+  color: var(--os-color-text-secondary);
+  font-size: var(--os-font-size-meta);
+  font-weight: var(--os-font-weight-semibold);
+}
+.os-message-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.os-message-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--os-space-1) var(--os-space-4);
+}
+
+/* Disclosure: thinking, tool calls, partial output. A faint plane, a mono body
+ * with its own scroll; the summary is the control. */
+.os-disclosure {
+  border-radius: var(--os-radius-control);
+  background: var(--os-color-hover);
+}
+.os-disclosure > summary {
+  padding: var(--os-space-2) var(--os-space-3);
+  color: var(--os-color-text-secondary);
+  font-size: var(--os-font-size-meta);
+  font-weight: var(--os-font-weight-semibold);
+  cursor: pointer;
+  user-select: none;                 /* click-to-toggle summary (FACT_SHEET rule) */
+}
+.os-disclosure > summary:hover { color: var(--os-color-text); }
+.os-disclosure > summary:focus-visible {
+  outline: var(--os-focus-ring);
+  outline-offset: 0;
+  border-radius: var(--os-radius-control);
+}
+.os-disclosure-body {
+  max-height: 320px;
+  overflow: auto;
+  padding: 0 var(--os-space-3) var(--os-space-3);
+  font-family: var(--os-font-mono);
+  font-size: var(--os-font-size-meta);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.os-disclosure[data-status="degraded"] > summary { color: var(--os-status-degraded); }
+
+/* Callout: a status sentence inside content (budget cut, refusal, failure):
+ * the badge vocabulary on a line, never a coloured box. */
+.os-callout {
+  display: flex;
+  align-items: baseline;
+  gap: var(--os-space-2);
+  color: var(--os-color-text-secondary);
+  overflow-wrap: anywhere;
+}
+.os-callout::before {
+  content: "";
+  flex: 0 0 8px;
+  width: 8px;
+  height: 8px;
+  transform: translateY(-1px);
+  background: var(--os-status-unknown);
+}
+.os-callout[data-status="degraded"] { color: var(--os-status-degraded); }
+.os-callout[data-status="degraded"]::before {
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  background: var(--os-status-degraded);
+}
+.os-callout[data-status="offline"] { color: var(--os-status-offline); }
+.os-callout[data-status="offline"]::before {
+  border-radius: 2px;
+  background: var(--os-status-offline);
+}
+
+/* Notice: one line of ephemeral information with its time and a dismiss. */
+.os-notice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: var(--os-space-3);
+  padding: var(--os-space-1) var(--os-space-1) var(--os-space-1) var(--os-space-3);
+  border-radius: var(--os-radius-control);
+  background: var(--os-color-surface);
+  color: var(--os-color-text-secondary);
+  font-size: var(--os-font-size-meta);
+}
+
+/* Pending: a small spinner beside its label, in the space it will keep. */
+.os-pending {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--os-space-2);
+  color: var(--os-color-text-secondary);
+  font-size: var(--os-font-size-meta);
+}
+.os-spinner {
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--os-color-border-strong);
+  border-top-color: var(--os-color-accent);
+  animation: os-btn-spin 0.8s linear infinite;
+}
+
+/* Empty: a quiet sentence where content will appear. */
+.os-empty {
+  display: grid;
+  place-items: center;
+  min-height: 120px;
+  color: var(--os-color-text-muted);
+  text-align: center;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .os-btn { transition: none; }
   .os-btn[aria-busy="true"]::after { animation: none; }
+  .os-spinner { animation: none; }
 }

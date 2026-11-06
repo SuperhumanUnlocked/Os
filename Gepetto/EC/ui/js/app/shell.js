@@ -334,6 +334,16 @@ export function createShell({ doc, storage, statusSummary, navigate } = {}) {
       }
     }
 
+    // AP-6 (F185-43): the rail's view buttons (entry.js creates them before the
+    // shell mounts) wear the shared secondary button; `.active` is the selection.
+    const tabs = byId('service-tabs');
+    Array.from((tabs && tabs.children) || []).forEach((tab) => {
+      if (tab && tab.classList) {
+        tab.classList.toggle('os-btn', true);
+        tab.classList.toggle('os-btn-secondary', true);
+      }
+    });
+
     collapsed = _readRail();
     _paintRail();
     _paintPopovers();

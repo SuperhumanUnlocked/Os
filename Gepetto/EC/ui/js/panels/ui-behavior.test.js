@@ -913,10 +913,10 @@ test('chat view: mount builds today\'s markup once; New Chat is a listener, not 
   f.view.mount(f.dom.root);
   assert.equal(f.dom.root.children.length, 1, 'mounted once');
   const ids = cvFind(f.dom.root, (x) => x.id).map((x) => x.id);
-  assert.deepEqual(ids, ['chat-panel', 'chat-view-container', 'chat-view', 'chat-status-bar', 'chat-status-lamp',
-    'chat-runtime-badge', 'chat-status-text', 'chat-new-chat', 'chat-system-messages', 'chat-messages',
-    'chat-input', 'chat-max-tokens', 'chat-send']);
-  assert.equal(f.byId('chat-status-bar').className, 'status-bar status-bar-with-action');
+  assert.deepEqual(ids, ['chat-panel', 'chat-view-container', 'chat-view', 'chat-status-bar', 'chat-identity',
+    'chat-status-lamp', 'chat-status-text', 'chat-runtime-badge', 'chat-new-chat', 'chat-system-messages',
+    'chat-messages', 'chat-input', 'chat-max-tokens', 'chat-send']);
+  assert.equal(f.byId('chat-status-bar').className, 'status-bar');
   assert.equal(f.byId('chat-status-text').textContent, 'No runtime active. Start in RuntimeLaunch.');
   assert.equal(f.byId('chat-new-chat').textContent, 'New Chat');
   assert.equal(f.byId('chat-new-chat').attributes.onclick, undefined);
@@ -925,7 +925,7 @@ test('chat view: mount builds today\'s markup once; New Chat is a listener, not 
   assert.deepEqual(f.byId('chat-input').attributes, { rows: '3', 'aria-label': 'Chat message input' });
   assert.deepEqual(f.byId('chat-max-tokens').children.map((o) => [o.value, o.textContent]),
     [['', 'Profile default'], ['2048', '2k'], ['4096', '4k'], ['8192', '8k'], ['16384', '16k']]);
-  assert.equal(cvFind(f.dom.root, (x) => x.className === 'empty-state')[0].children[0].textContent,
+  assert.equal(cvFind(f.dom.root, (x) => x.className === 'os-empty')[0].children[0].textContent,
     'Start a runtime in RuntimeLaunch to begin chatting');
   assert.equal(f.store.subscribes, 0, 'mount subscribes to nothing');
   assert.equal(f.timers.timers.size, 0);
@@ -1009,9 +1009,9 @@ test('chat view: send goes to the session once; Enter sends, Shift+Enter does no
   assert.equal(input.focused, 1, 'focus returns once the send settles');
   assert.equal(f.byId('chat-loading-message'), null);
   const reply = f.bubbles().at(-1);
-  assert.equal(reply.className, 'message assistant');
-  assert.match(reply.innerHTML, /<div class="message-content">ok<\/div>/);
-  assert.match(reply.children[0].innerHTML, /⏱️ 2\.5s/);
+  assert.equal(reply.className, 'message assistant os-message');
+  assert.match(reply.innerHTML, /<div class="message-content os-message-body">ok<\/div>/);
+  assert.match(reply.children[0].innerHTML, /Time<\/span> 2\.5s/);
   assert.deepEqual(f.session.getSnapshot().arrivals, [], 'rendered arrival acknowledged');
 });
 
@@ -1028,15 +1028,15 @@ test('chat view: a worker arrival renders the injected notice and partial output
   };
   f.m2.executes[0].d.resolve(result);
   await cvFlush();
-  const workers = f.bubbles().filter((b) => b.className === 'message assistant worker-result');
+  const workers = f.bubbles().filter((b) => b.className === 'message assistant worker-result os-message');
   assert.equal(workers.length, 1);
   const html = workers[0].innerHTML;
-  assert.match(html, /🐝 Gepetto Worker/);
-  assert.match(html, /<div class="worker-error">⚠️ Output budget reduced: 4096 &rarr; 1024 max tokens<\/div>/);
-  assert.match(html, /📄 INCOMPLETE OUTPUT — not an answer · cut mid-answer/);
+  assert.match(html, /Gepetto Worker/);
+  assert.match(html, /<div class="worker-error os-callout" data-status="degraded">Output budget reduced: 4096 &rarr; 1024 max tokens<\/div>/);
+  assert.match(html, /INCOMPLETE OUTPUT — not an answer · cut mid-answer/);
   assert.match(html, /&lt;frag&gt;/);
   assert.match(html, /Worker could not complete the task/);
-  assert.match(html, /Tool Calls \(1\)/);
+  assert.match(html, /Tool calls \(1\)/);
   assert.deepEqual(f.contractCalls, [result], 'completionContract called once with the full result');
   assert.equal(f.session.getSnapshot().messages.at(-1).content, '(no answer)');
   // Another session emit renders nothing again.
@@ -1072,7 +1072,7 @@ test('chat view: an arrival that settles while inactive renders on the next acti
   const reload = await chatViewFixture({ storage: f.storage });
   reload.view.mount(reload.dom.root);
   reload.view.activate({ isCurrent: () => true });
-  assert.deepEqual(reload.bubbles().map((b) => b.className), ['message user', 'message assistant worker-result']);
+  assert.deepEqual(reload.bubbles().map((b) => b.className), ['message user os-message', 'message assistant worker-result os-message']);
   assert.doesNotMatch(reload.bubbles()[1].innerHTML, /Gepetto Worker/, 'reload renders stored text only');
   assert.equal(reload.contractCalls.length, 0);
 });
@@ -1090,7 +1090,7 @@ test('chat view: New Chat clears the thread through the session and keeps the pe
   assert.equal(f.bubbles().filter((b) => b.id !== 'chat-loading-message').length, 0);
   f.m2.executes[0].d.resolve({ content: 'late answer' });
   await cvFlush();
-  assert.deepEqual(f.bubbles().map((b) => b.className), ['message assistant']);
+  assert.deepEqual(f.bubbles().map((b) => b.className), ['message assistant os-message']);
   assert.equal(f.session.getSnapshot().pending, null);
 });
 
@@ -2668,5 +2668,72 @@ test('AP-5c D5a component language: components.css is tokens-only; the card and 
   assert.equal(shell.cardHost().className, 'os-approval-card os-card os-card-floating');
   const badge = cvFind(page.byId('actions-list'), (n) => /os-badge/.test(n.className))[0];
   assert.deepEqual([badge.textContent, badge.attributes['data-status']], ['pending', 'pending']);
+  shell.dispose();
+});
+
+test('AP-6 D5a: chat.css is layout on tokens (0 hex, 0 !important, sized by the grid); Chat and the shell chrome wear the shared components', async () => {
+  const ui = path.join(__dirname, '..', '..');
+  const chatCss = fs.readFileSync(path.join(ui, 'css', 'chat.css'), 'utf8');
+  const components = fs.readFileSync(path.join(ui, 'css', 'components.css'), 'utf8');
+  const shellCss = fs.readFileSync(path.join(ui, 'css', 'shell.css'), 'utf8');
+  const html = fs.readFileSync(path.join(ui, 'index.html'), 'utf8');
+  for (const [name, css] of [['chat.css', chatCss], ['components.css', components]]) {
+    assert.deepEqual(css.match(/#[0-9a-fA-F]{3,8}\b/g), null, `${name}: no hex colour`);
+    assert.ok(!css.includes('!important'), `${name}: no !important`);
+  }
+  assert.ok(!/100vh/.test(chatCss), 'F185-38: the view is sized by the workspace grid, not the viewport');
+  assert.match(chatCss, /\.panel-wrapper\[data-panel-id="chat"\] \{\s*height: 100%;/);
+  assert.match(chatCss, /grid-template-rows: auto auto minmax\(0, 1fr\) auto;/, 'header, notices, scrolling thread, composer');
+  assert.match(chatCss, /\.chat-messages \{[^}]*overflow-y: auto;/);
+  for (const general of ['.os-input', '.os-select', '.os-message', '.os-disclosure', '.os-callout', '.os-notice', '.os-meta', '.os-tag', '.os-pending', '.os-spinner', '.os-empty', '.os-count']) {
+    assert.ok(components.includes(`${general} {`) || components.includes(`${general},`), general);
+  }
+  assert.ok(!/\.(os-)?chat-/.test(components), 'no chat-prefixed rule in components.css');
+  for (const gone of ['.os-trigger {', '.os-trigger .pending-badge', '#service-tabs .service-tab.active {']) {
+    assert.ok(!shellCss.includes(gone), `${gone} left shell.css (F185-43)`);
+  }
+  assert.match(html, /class="os-btn os-btn-secondary" id="system-trigger"/);
+  assert.match(html, /class="os-btn os-btn-secondary" id="actions-trigger"/);
+  assert.match(html, /class="pending-badge os-count" id="pending-badge"/);
+  assert.match(html, /class="os-rail-toggle os-btn os-btn-secondary" id="rail-toggle"/);
+
+  const f = await chatViewFixture({ storeState: 'STARTING' });
+  f.view.mount(f.dom.root);
+  f.view.activate({ isCurrent: () => true });
+  const readiness = f.byId('chat-status-lamp').parentNode;
+  assert.equal(readiness.attributes['data-status'], 'pending', 'coming up: pending shape');
+  assert.equal(f.byId('chat-status-lamp').textContent, '', 'a shape, not an emoji');
+  assert.deepEqual([f.byId('chat-identity').textContent, f.byId('chat-identity').className], ['Chat', 'os-view-title']);
+  assert.deepEqual([f.byId('chat-new-chat').className, f.byId('chat-send').className, f.byId('chat-input').className,
+    f.byId('chat-max-tokens').className, f.byId('chat-runtime-badge').className],
+  ['os-btn os-btn-secondary', 'send-btn os-btn os-btn-primary', 'chat-input os-input', 'max-tokens-select os-select',
+    'runtime-badge os-tag']);
+  f.store.set('READY');
+  assert.equal(readiness.attributes['data-status'], 'healthy');
+  f.store.set('STOPPED');
+  assert.equal(readiness.attributes['data-status'], 'info', 'stopped is information, not a failure');
+  f.store.set('READY');
+  f.byId('chat-input').value = 'hi';
+  await f.byId('chat-send').dispatch('click');
+  assert.equal(f.byId('chat-send').attributes['aria-busy'], 'true', 'a pending send shows on the button');
+  const loading = f.byId('chat-loading-message');
+  assert.deepEqual([loading.className, loading.attributes['data-role']], ['message assistant os-message', 'assistant']);
+  assert.ok(cvFind(loading, (n) => n.className === 'os-spinner').length === 1);
+  f.m2.executes[0].d.resolve({ content: 'ok' });
+  await cvFlush();
+  assert.equal(f.byId('chat-send').attributes['aria-busy'], 'false');
+  const reply = f.bubbles().at(-1);
+  assert.equal(reply.attributes['data-role'], 'assistant');
+  assert.deepEqual(cvFind(reply, (n) => /copy-btn/.test(n.className)).map((n) => n.className), ['copy-btn os-btn os-btn-secondary']);
+
+  const page = shellPage();
+  const tab = cvNode(page.doc, 'button');
+  tab.className = 'service-tab';
+  page.byId('service-tabs').appendChild(tab);
+  const { createShell } = await shellModule;
+  const shell = createShell({ doc: page.doc, storage: bootStorage(), statusSummary: shellSummaryFake(SH_OK) });
+  shell.mount();
+  assert.deepEqual([tab.classList.contains('os-btn'), tab.classList.contains('os-btn-secondary')], [true, true],
+    'rail items wear the shared button (F185-43)');
   shell.dispose();
 });

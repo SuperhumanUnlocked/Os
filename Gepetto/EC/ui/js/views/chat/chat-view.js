@@ -14,6 +14,13 @@
 // classic files (line map in the AP-4b-chat report). `platform` injects timers,
 // clock and clipboard, so nothing below reads a host global directly.
 //
+// Os V1 presentation (BL-185 AP-6, concept §D5a): the markup carries the shared
+// component classes of css/components.css (os-btn, os-input, os-select,
+// os-message[data-role], os-disclosure, os-callout, os-notice, os-meta,
+// os-tag, os-pending, os-empty) beside the historic hook classes; css/chat.css
+// only lays the view out. No emoji in the view's own chrome: the readiness
+// lamp is a shape (data-status), labels are words. Behaviour is unchanged.
+//
 // Provenance: every `<file>:<lines>` cite below names a classic file retired in
 // AP-9a (251d37ed); a bare `(retired AP-9a) panels/chat-view.js` there is the classic
 // (retired AP-9a) panels/chat-view.js, not this file.
@@ -27,12 +34,14 @@ const COPY_RESET_MS = 1500;
 // (retired AP-9a) chat-view-renderer.js:326-330 system messages FIFO.
 const SYSTEM_MESSAGE_LIMIT = 5;
 
-// (retired AP-9a) chat-view-renderer.js:84-89.
-const LAMPS = {
-  STOPPED: '⚪', OFF: '⚪',
-  STARTING: '\u{1F7E1}', CHECKING: '\u{1F7E1}', WARMING: '\u{1F7E1}', STOPPING: '\u{1F7E1}',
-  READY: '\u{1F7E2}',
-  ERROR: '\u{1F534}',
+// (retired AP-9a) chat-view-renderer.js:84-89, now a shape (os-status-icon):
+// READY healthy; coming up or going down pending; ERROR offline; a stopped
+// runtime is information, not a failure (design §6.2).
+const LAMP_STATUS = {
+  STOPPED: 'info', OFF: 'info',
+  STARTING: 'pending', CHECKING: 'pending', WARMING: 'pending', STOPPING: 'pending',
+  READY: 'healthy',
+  ERROR: 'offline',
 };
 // (retired AP-9a) chat-view-renderer.js:100.
 const LOADING_STATES = ['STARTING', 'CHECKING', 'WARMING'];
@@ -122,6 +131,12 @@ function truncateToolArgs(args) {
     }).join(', ');
   }
   return String(args);
+}
+
+// A class test that works on a className string (the view sets classes as
+// strings; the system-message lookups below must keep matching).
+function _hasClass(node, name) {
+  return ` ${node.className} `.includes(` ${name} `);
 }
 
 function _messageKey(m) {
@@ -222,7 +237,7 @@ export function createChatView({
 
   function _emptyState() {
     // (retired AP-9a) chat-view-renderer.js:29-31 / :194-198.
-    const node = _el('div', { className: 'empty-state' });
+    const node = _el('div', { className: 'os-empty' });
     node.appendChild(_el('p', { text: 'Start a runtime in RuntimeLaunch to begin chatting' }));
     return node;
   }
@@ -234,7 +249,7 @@ export function createChatView({
 
   function _copyButton(text) {
     // (retired AP-9a) chat-view-renderer.js:268, :281-290; chat-view-worker.js:144, :150-159.
-    const btn = _el('button', { className: 'copy-btn', text: 'Copy' });
+    const btn = _el('button', { className: 'copy-btn os-btn os-btn-secondary', text: 'Copy' });
     btn.setAttribute('data-copy-target', 'true');
     btn.addEventListener('click', () => {
       Promise.resolve(p.clipboardWrite(text)).then(() => {
@@ -262,18 +277,27 @@ export function createChatView({
     const container = _el('div', { id: 'chat-view-container' });
     const view = _el('div', { id: 'chat-view', className: 'chat-view' });
 
-    const bar = _el('div', { id: 'chat-status-bar', className: 'status-bar status-bar-with-action' });
+    // Header: identity, readiness (shape + words) and the runtime family; New Chat.
+    const bar = _el('div', { id: 'chat-status-bar', className: 'status-bar' });
     const left = _el('div', { className: 'status-bar-left' });
-    el.lamp = _el('span', { id: 'chat-status-lamp', className: 'status-lamp', text: '⚪' });
-    el.badge = _el('span', { id: 'chat-runtime-badge', className: 'runtime-badge' });
+    const identity = _el('div', { className: 'chat-identity' });
+    identity.appendChild(_el('h2', { id: 'chat-identity', className: 'os-view-title', text: 'Chat' }));
+    identity.appendChild(_el('span', { className: 'os-meta', text: slotId }));
+    el.readiness = _el('div', { className: 'chat-readiness' });
+    el.readiness.setAttribute('data-status', 'info');
+    el.lamp = _el('span', { id: 'chat-status-lamp', className: 'status-lamp os-status-icon' });
+    el.lamp.setAttribute('aria-hidden', 'true');
+    el.badge = _el('span', { id: 'chat-runtime-badge', className: 'runtime-badge os-tag' });
     el.badge.style.display = 'none';
     el.statusText = _el('span', {
       id: 'chat-status-text', className: 'status-text', text: 'No runtime active. Start in RuntimeLaunch.',
     });
-    left.appendChild(el.lamp);
-    left.appendChild(el.badge);
-    left.appendChild(el.statusText);
-    el.newChat = _el('button', { id: 'chat-new-chat', className: 'header-btn', text: 'New Chat' });
+    el.readiness.appendChild(el.lamp);
+    el.readiness.appendChild(el.statusText);
+    el.readiness.appendChild(el.badge);
+    left.appendChild(identity);
+    left.appendChild(el.readiness);
+    el.newChat = _el('button', { id: 'chat-new-chat', className: 'os-btn os-btn-secondary', text: 'New Chat' });
     bar.appendChild(left);
     bar.appendChild(el.newChat);
 
@@ -285,13 +309,14 @@ export function createChatView({
 
     const area = _el('div', { className: 'chat-input-area' });
     const row = _el('div', { className: 'chat-input-row' });
-    el.input = _el('textarea', { id: 'chat-input', className: 'chat-input' });
+    el.input = _el('textarea', { id: 'chat-input', className: 'chat-input os-input' });
     el.input.setAttribute('rows', '3');
     el.input.setAttribute('aria-label', 'Chat message input');
     el.input.placeholder = 'Start a runtime first...';
     el.input.disabled = true;
     const controls = _el('div', { className: 'chat-input-controls' });
-    el.maxTokens = _el('select', { id: 'chat-max-tokens', className: 'max-tokens-select' });
+    el.maxTokens = _el('select', { id: 'chat-max-tokens', className: 'max-tokens-select os-select' });
+    el.maxTokens.setAttribute('aria-label', 'Max output tokens');
     el.maxTokens.title = "Max output tokens per request (Profile default: the model profile's qualified value)";
     for (const [value, label] of MAX_TOKEN_OPTIONS) {
       const option = _el('option', { text: label });
@@ -299,7 +324,7 @@ export function createChatView({
       if (value === '') option.selected = true;
       el.maxTokens.appendChild(option);
     }
-    el.send = _el('button', { id: 'chat-send', className: 'send-btn', text: 'Send' });
+    el.send = _el('button', { id: 'chat-send', className: 'send-btn os-btn os-btn-primary', text: 'Send' });
     el.send.disabled = true;
     controls.appendChild(el.maxTokens);
     controls.appendChild(el.send);
@@ -410,7 +435,7 @@ export function createChatView({
       healthChecks = lastStatus?.health_checks;
     }
 
-    el.lamp.textContent = LAMPS[state] || '⚪';
+    el.readiness.setAttribute('data-status', LAMP_STATUS[state] || 'info');
     el.lamp.classList.toggle('lamp-loading', LOADING_STATES.includes(state));
     el.lamp.classList.toggle('lamp-steady', state === 'READY');
 
@@ -443,6 +468,8 @@ export function createChatView({
       ? 'Message... (Enter to send, Shift+Enter for new line)'
       : 'Start a runtime first...';
     el.send.disabled = !canSend;
+    // A send in flight shows on the button (busy), without moving anything.
+    el.send.setAttribute('aria-busy', isReady && chatSession.getSnapshot().pending ? 'true' : 'false');
 
     el.maxTokens.style.display = isReady && _workerReady() ? '' : 'none';
 
@@ -465,15 +492,18 @@ export function createChatView({
   // --- system messages ((retired AP-9a) chat-view-renderer.js:302-360) -----------------------
 
   function _systemChildren() {
-    return Array.from(el.system.children).filter((n) => n.className === 'system-message');
+    return Array.from(el.system.children).filter((n) => _hasClass(n, 'system-message'));
   }
 
   function showSystemMessage(content) {
-    const div = _el('div', { className: 'system-message' });
+    const div = _el('div', { className: 'system-message os-notice' });
     div.appendChild(_el('span', { className: 'system-message-content', text: String(content) }));
-    div.appendChild(_el('span', { className: 'system-message-time', text: _timestamp() }));
-    const dismiss = _el('button', { className: 'system-message-dismiss', text: '✕' });
+    div.appendChild(_el('span', { className: 'system-message-time os-meta', text: _timestamp() }));
+    const dismiss = _el('button', {
+      className: 'system-message-dismiss os-btn os-btn-secondary os-btn-icon', text: '×',
+    });
     dismiss.title = 'Dismiss';
+    dismiss.setAttribute('aria-label', 'Dismiss this notice');
     dismiss.addEventListener('click', () => {
       if (div.parentNode) div.parentNode.removeChild(div);
       _updateClearAll();
@@ -490,10 +520,10 @@ export function createChatView({
 
   function _updateClearAll() {
     const count = _systemChildren().length;
-    let clear = Array.from(el.system.children).find((n) => n.className === 'system-messages-clear') || null;
+    let clear = Array.from(el.system.children).find((n) => _hasClass(n, 'system-messages-clear')) || null;
     if (count >= 2) {
       if (!clear) {
-        clear = _el('button', { className: 'system-messages-clear', text: 'Clear all' });
+        clear = _el('button', { className: 'system-messages-clear os-btn os-btn-secondary', text: 'Clear all' });
         clear.addEventListener('click', () => {
           _systemChildren().forEach((n) => el.system.removeChild(n));
           if (clear.parentNode) clear.parentNode.removeChild(clear);
@@ -521,40 +551,40 @@ export function createChatView({
     // (retired AP-9a) chat-view-renderer.js:214-295 (non-loading branch).
     _removeEmptyState();
     const div = _el('div', {
-      className: `message ${role}${options.kind === 'worker' ? ' worker-result' : ''}`,
+      className: `message ${role}${options.kind === 'worker' ? ' worker-result' : ''} os-message`,
     });
-    const icon = role === 'user' ? '\u{1F464}' : role === 'system' ? '⚠️' : '\u{1F41D}';
+    div.setAttribute('data-role', role);
     const label = role === 'user' ? 'You' : role === 'system' ? 'System' : 'Gepetto';
     const { think, rest } = extractThinkBlock(String(content));
     let html = `
-        <div class="message-header">
-          <span>${icon} ${label}</span>
-          <span>${_timestamp()}</span>
+        <div class="message-header os-message-head">
+          <span class="os-message-role">${label}</span>
+          <span class="os-meta">${_timestamp()}</span>
         </div>
       `;
     if (think) {
       html += `
-          <details class="think-block">
-            <summary>\u{1F4AD} Thinking</summary>
-            <div class="think-content">${escapeHtml(think)}</div>
+          <details class="think-block os-disclosure">
+            <summary>Thinking</summary>
+            <div class="think-content os-disclosure-body">${escapeHtml(think)}</div>
           </details>
         `;
     }
-    html += `<div class="message-content">${escapeHtml(rest)}</div>`;
+    html += `<div class="message-content os-message-body">${escapeHtml(rest)}</div>`;
     div.innerHTML = html;
 
     if (options.telemetry && role === 'assistant') {
       const t = options.telemetry;
-      const tel = _el('div', { className: 'telemetry' });
+      const tel = _el('div', { className: 'telemetry os-message-foot' });
       tel.innerHTML = `
-            <span>⏱️ ${escapeHtml(t.time)}</span>
-            <span>\u{1F3AB} ${escapeHtml(t.tokens)}</span>
-            <span>\u{1F9E0} ${escapeHtml(t.model || t.engine || '—')}</span>
+            <span class="os-meta"><span class="os-meta-label">Time</span> ${escapeHtml(t.time)}</span>
+            <span class="os-meta"><span class="os-meta-label">Tokens</span> ${escapeHtml(t.tokens)}</span>
+            <span class="os-meta"><span class="os-meta-label">Model</span> ${escapeHtml(t.model || t.engine || '—')}</span>
           `;
       tel.appendChild(_copyButton(String(content)));
       div.appendChild(tel);
     } else if (role === 'assistant' || role === 'user') {
-      const tel = _el('div', { className: 'telemetry' });
+      const tel = _el('div', { className: 'telemetry os-message-foot' });
       tel.appendChild(_copyButton(String(content)));
       div.appendChild(tel);
     }
@@ -566,14 +596,15 @@ export function createChatView({
   function _appendWorkerBubble(result) {
     // (retired AP-9a) chat-view-worker.js:32-163.
     _removeEmptyState();
-    const div = _el('div', { className: 'message assistant worker-result' });
+    const div = _el('div', { className: 'message assistant worker-result os-message' });
+    div.setAttribute('data-role', 'assistant');
     const tel = formatWorkerTelemetry(result);
     const diagnostics = result.diagnostics;
 
     let html = `
-      <div class="message-header">
-        <span>\u{1F41D} Gepetto Worker</span>
-        <span>${_timestamp()}</span>
+      <div class="message-header os-message-head">
+        <span class="os-message-role">Gepetto Worker</span>
+        <span class="os-meta">${_timestamp()}</span>
       </div>
     `;
     if (diagnostics?.think_block_count > 0) {
@@ -581,9 +612,9 @@ export function createChatView({
         ? diagnostics.think_blocks.map((b) => escapeHtml(b)).join('\n---\n')
         : `${diagnostics.think_block_count} blocks (${diagnostics.think_block_chars_total || 0} chars)`;
       html += `
-        <details class="think-block">
-          <summary>\u{1F4AD} Thinking (${diagnostics.think_block_count} blocks)</summary>
-          <div class="think-content">${thinkContent}</div>
+        <details class="think-block os-disclosure">
+          <summary>Thinking (${diagnostics.think_block_count} blocks)</summary>
+          <div class="think-content os-disclosure-body">${thinkContent}</div>
         </details>
       `;
     }
@@ -602,9 +633,9 @@ export function createChatView({
         </div>`;
       }).join('');
       html += `
-        <details class="tool-call-log">
-          <summary>\u{1F527} Tool Calls (${diagnostics.tool_call_log.length})</summary>
-          <div class="tool-call-list">${toolLines}</div>
+        <details class="tool-call-log os-disclosure">
+          <summary>Tool calls (${diagnostics.tool_call_log.length})</summary>
+          <div class="tool-call-list os-disclosure-body">${toolLines}</div>
         </details>
       `;
     }
@@ -612,42 +643,41 @@ export function createChatView({
     // BL-130: the injected render model carries ALREADY-ESCAPED text.
     const completion = completionContract(result);
     if (completion.budgetNotice) {
-      html += `<div class="worker-error">\u{26A0}\u{FE0F} ${completion.budgetNotice.text}</div>`;
+      html += `<div class="worker-error os-callout" data-status="degraded">${completion.budgetNotice.text}</div>`;
     }
     if (result.final_answer) {
       const { think, rest } = extractThinkBlock(String(result.final_answer));
       if (think && diagnostics?.think_block_count === 0) {
         html += `
-          <details class="think-block">
-            <summary>\u{1F4AD} Thinking</summary>
-            <div class="think-content">${escapeHtml(think)}</div>
+          <details class="think-block os-disclosure">
+            <summary>Thinking</summary>
+            <div class="think-content os-disclosure-body">${escapeHtml(think)}</div>
           </details>
         `;
       }
-      html += `<div class="message-content">${escapeHtml(rest || result.final_answer)}</div>`;
+      html += `<div class="message-content os-message-body">${escapeHtml(rest || result.final_answer)}</div>`;
     } else {
-      html += `<div class="message-content worker-error">
-        \u{26A0}\u{FE0F} Worker could not complete the task<br>
-        <strong>${escapeHtml(result.termination)}</strong>
-        ${result.error ? ': ' + escapeHtml(result.error) : ''}
+      html += `<div class="message-content worker-error os-callout" data-status="offline">
+        <span>Worker could not complete the task:
+        <strong>${escapeHtml(result.termination)}</strong>${result.error ? ': ' + escapeHtml(result.error) : ''}</span>
       </div>`;
     }
     if (completion.partialOutput) {
       html += `
-        <details class="think-block" open>
-          <summary>\u{1F4C4} ${completion.partialOutput.marker} \u{00B7} ${completion.partialOutput.kindLabel}</summary>
-          <div class="think-content">${completion.partialOutput.escapedText}</div>
+        <details class="think-block os-disclosure" data-status="degraded" open>
+          <summary>${completion.partialOutput.marker} \u{00B7} ${completion.partialOutput.kindLabel}</summary>
+          <div class="think-content os-disclosure-body">${completion.partialOutput.escapedText}</div>
         </details>
       `;
     }
     div.innerHTML = html;
 
-    const telemetry = _el('div', { className: 'telemetry' });
+    const telemetry = _el('div', { className: 'telemetry os-message-foot' });
     telemetry.innerHTML = `
-        <span>\u{23F1} ${escapeHtml(tel.time)}</span>
-        <span>\u{1F527} ${tel.tool_calls} calls \u{00B7} ${tel.turns} turns</span>
-        <span>\u{1F3AB} ${escapeHtml(tel.tokens)}</span>
-        <span>\u{1F9E0} ${escapeHtml(tel.model)}</span>
+        <span class="os-meta"><span class="os-meta-label">Time</span> ${escapeHtml(tel.time)}</span>
+        <span class="os-meta"><span class="os-meta-label">Tools</span> ${tel.tool_calls} calls \u{00B7} ${tel.turns} turns</span>
+        <span class="os-meta"><span class="os-meta-label">Context</span> ${escapeHtml(tel.tokens)}</span>
+        <span class="os-meta"><span class="os-meta-label">Model</span> ${escapeHtml(tel.model)}</span>
       `;
     telemetry.appendChild(_copyButton(String(result.final_answer || result.error || '')));
     div.appendChild(telemetry);
@@ -715,13 +745,15 @@ export function createChatView({
   }
 
   function _buildLoading(kind, cid, startMs) {
-    const node = _el('div', { id: 'chat-loading-message', className: 'message assistant' });
-    const box = _el('div', { className: kind === 'worker' ? 'loading worker-loading' : 'loading' });
-    box.appendChild(_el('div', { className: 'spinner' }));
+    const node = _el('div', { id: 'chat-loading-message', className: 'message assistant os-message' });
+    node.setAttribute('data-role', 'assistant');
+    const box = _el('div', { className: kind === 'worker' ? 'os-pending worker-loading' : 'os-pending' });
+    box.setAttribute('role', 'status');
+    box.appendChild(_el('span', { className: 'os-spinner' }));
     const label = _el('span');
     let elapsedNode = null;
     if (kind === 'worker') {
-      label.appendChild(doc.createTextNode('\u{1F41D} Worker executing task... '));
+      label.appendChild(doc.createTextNode('Worker executing task… '));
       elapsedNode = _el('span', { id: 'worker-elapsed', text: '[0s]' });
       label.appendChild(elapsedNode);
     } else {

@@ -32,7 +32,8 @@ body {
  * kept for a wider window (§5 Responsive). */
 @media (max-width: 900px) {
   .os-shell { --os-rail-width: var(--os-rail-collapsed); }
-  .os-rail-toggle { display: none; }
+  /* Specific enough to beat the rail-item display rule below (AP-6 fix). */
+  .os-rail .os-rail-toggle { display: none; }
 }
 
 .os-shell :focus-visible {
@@ -87,43 +88,8 @@ body {
   gap: var(--os-space-2);
 }
 
-.os-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--os-space-2);
-  height: var(--os-control-height);
-  padding: 0 var(--os-space-3);
-  background: transparent;
-  border: 1px solid var(--os-color-border);
-  border-radius: var(--os-radius-control);
-  color: var(--os-color-text);
-  font: inherit;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.os-trigger:hover { background: var(--os-color-hover); border-color: var(--os-color-border-strong); }
-.os-trigger[aria-expanded="true"] { background: var(--os-color-accent-soft); border-color: var(--os-color-accent); }
-
-.os-trigger-label { font-weight: var(--os-font-weight-semibold); }
-
-/* The pending count (painted by the status summary: text + display). */
-.os-trigger .pending-badge {
-  min-width: 22px;
-  padding: 0 var(--os-space-2);
-  border-radius: 11px;
-  background: var(--os-color-accent);
-  color: var(--os-color-on-accent);
-  font-size: var(--os-font-size-meta);
-  font-weight: var(--os-font-weight-semibold);
-  line-height: 22px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-.os-trigger .pending-badge[data-completeness="unknown"] {
-  background: transparent;
-  color: var(--os-color-text-muted);
-  box-shadow: inset 0 0 0 1px var(--os-color-text-muted);
-}
+/* The System / Actions triggers are shared `.os-btn.os-btn-secondary` and the
+ * pending count is `.os-count` (css/components.css, AP-6 / F185-43). */
 
 /* --- popovers (§6.2: anchored upper-right, no curtain, no focus trap) -----
  * Layout only. The surface (plane, radius, shadow, padding) is the shared
@@ -184,21 +150,13 @@ body {
   align-items: center;
   gap: var(--os-space-3);
   width: 100%;
-  height: 40px;
+  justify-content: flex-start;
   padding: 0 var(--os-space-3);
-  background: transparent;
-  border: 0;
-  border-radius: var(--os-radius-control);
-  color: var(--os-color-text-secondary);
-  font: inherit;
   text-align: left;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  cursor: pointer;
 }
-.os-rail-toggle:hover,
-#service-tabs .service-tab:hover { background: var(--os-color-hover); color: var(--os-color-text); }
 
 #service-tabs {
   display: flex;
@@ -206,11 +164,6 @@ body {
   gap: var(--os-space-1);
 }
 
-#service-tabs .service-tab.active {
-  background: var(--os-color-accent);
-  color: var(--os-color-on-accent);
-  font-weight: var(--os-font-weight-semibold);
-}
 
 /* One stroke icon family, 20 px, drawn with currentColor (§6.1). */
 .os-rail-toggle::before,
