@@ -1,6 +1,9 @@
 /* Os V1 shell (BL-185 AP-5b): header, collapsible rail, width-filling
  * workspace, System/Actions popovers. Three regions, no right dashboard (PL
  * ruling E15). Every value comes from tokens.css; views keep their own CSS.
+ * AP-X-2b-1: header and rail float on the app background; the workspace is
+ * one elev-2 window (.os-window); the header carries the light wave, the
+ * status pill, the bell and three reserved icons (E19, E20).
  */
 
 /* Text and plane come from base.css (tokens). The page itself never scrolls:
@@ -21,6 +24,7 @@ body {
   grid-template-rows: var(--os-header-height) minmax(0, 1fr);
   height: 100vh;
   height: 100dvh;
+  background: var(--os-bg-app);      /* the app plane, behind everything */
   transition: grid-template-columns var(--os-motion-rail) var(--os-ease-out);
 }
 
@@ -41,7 +45,7 @@ body {
   outline-offset: var(--os-focus-offset);
 }
 
-/* --- header (§2: 60 px, logo slot + "Os", System + Actions) ---------------- */
+/* --- header (§2: 60 px, logo slot + "Os", status pill + bell + icons) ------- */
 
 .os-header {
   grid-area: header;
@@ -51,10 +55,22 @@ body {
   gap: var(--os-space-4);
   height: var(--os-header-height);
   padding: 0 var(--os-space-4);
-  background: var(--os-color-surface);
-  border-bottom: 1px solid var(--os-color-border);
+  background: transparent;           /* the app plane shows through */
   position: relative;
   z-index: 20;
+}
+
+/* The light wave (X-2b-1, Delta §4): a CSS gradient layer in its own flex
+ * cell between the brand and the actions, so at any width it stays clear of
+ * the logo, the pill and the icons; it shrinks to nothing on a narrow window.
+ * Decoration: opacity <= .5, no pointer events, no animation. */
+.os-header-wave {
+  flex: 1 1 auto;
+  align-self: stretch;
+  min-width: 0;
+  background: var(--os-gradient-wave);
+  opacity: 0.5;
+  pointer-events: none;
 }
 
 .os-brand {
@@ -84,12 +100,49 @@ body {
 
 .os-header-actions {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: var(--os-space-2);
 }
 
-/* The System / Actions triggers are shared `.os-btn.os-btn-secondary` and the
- * pending count is `.os-count` (css/components.css, AP-6 / F185-43). */
+/* The System trigger is the shared `.os-status-pill`, the bell and the
+ * reserved icons are `.os-btn-icon`, the pending count is `.os-count`
+ * (css/components.css). Here: the glyphs and where the count sits. */
+.os-header-icon {
+  position: relative;
+  color: var(--os-color-text-secondary);
+}
+.os-header-icon::before {
+  content: "";
+  width: 20px;
+  height: 20px;
+  background: currentColor;
+  -webkit-mask: var(--os-icon) center / 20px 20px no-repeat;
+  mask: var(--os-icon) center / 20px 20px no-repeat;
+}
+.os-header-icon[data-icon="bell"] {
+  --os-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9'/%3E%3Cpath d='M13.7 21a2 2 0 0 1-3.4 0'/%3E%3C/svg%3E");
+}
+.os-header-icon[data-icon="settings"] {
+  --os-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3Ccircle cx='12' cy='12' r='6.5'/%3E%3Cpath d='M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1'/%3E%3C/svg%3E");
+}
+.os-header-icon[data-icon="help"] {
+  --os-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3'/%3E%3Cpath d='M12 17h.01'/%3E%3C/svg%3E");
+}
+.os-header-icon[data-icon="profile"] {
+  --os-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Ccircle cx='12' cy='10' r='3'/%3E%3Cpath d='M6.2 18.2a7 7 0 0 1 11.6 0'/%3E%3C/svg%3E");
+}
+.os-header-icon:not([aria-disabled="true"]):hover { color: var(--os-color-text); }
+/* The bell's count dot: the shared amber count, small, at the glyph's corner. */
+.os-header-icon > .os-count {
+  position: absolute;
+  top: -3px;
+  right: -5px;
+  min-width: 18px;
+  padding: 0 5px;
+  font-size: var(--os-text-xs);
+  line-height: 18px;
+}
 
 /* --- popovers (§6.2: anchored upper-right, no curtain, no focus trap) -----
  * Layout only. The surface (plane, radius, shadow, padding) is the shared
@@ -139,9 +192,46 @@ body {
   gap: var(--os-space-2);
   min-height: 0;
   padding: var(--os-space-2);
-  background: var(--os-color-surface);
-  border-right: 1px solid var(--os-color-border);
+  background: transparent;           /* on the app plane, like the header */
   overflow: hidden auto;
+}
+
+/* The active view (X-2b-1): the panel surface with a steel edge and the
+ * accent bar (the bar is the >= 3:1 indicator; the surface alone is not). */
+.os-rail .os-btn.active {
+  background: var(--os-gradient-panel);
+  box-shadow: var(--os-elev-active), inset 3px 0 0 var(--os-color-accent);
+  color: var(--os-color-text);
+}
+
+/* The rail toggle is not a view: its open state (aria-expanded) keeps the
+ * quiet plane, so the active view stays the rail's only filled row. */
+.os-rail .os-rail-toggle[aria-expanded="true"] { background: transparent; }
+.os-rail .os-rail-toggle[aria-expanded="true"]:hover { background: var(--os-color-hover); }
+
+/* Governance's pending count in the rail: the shared amber count at the
+ * row's end; on the icon-only rail it sits on the icon's corner. */
+#service-tabs .service-tab { position: relative; }
+.os-rail-count { margin-left: auto; flex: 0 0 auto; }
+.os-shell[data-rail="collapsed"] .os-rail-count {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  min-width: 18px;
+  padding: 0 5px;
+  font-size: var(--os-text-xs);
+  line-height: 18px;
+}
+@media (max-width: 900px) {
+  .os-rail-count {
+    position: absolute;
+    top: 2px;
+    right: 4px;
+    min-width: 18px;
+    padding: 0 5px;
+    font-size: var(--os-text-xs);
+    line-height: 18px;
+  }
 }
 
 .os-rail-toggle,
@@ -201,7 +291,9 @@ body {
   #service-tabs .service-tab { justify-content: center; padding: 0; font-size: 0; }
 }
 
-/* --- workspace (§2: fills the width, no 900 px cap; panes scroll) --------- */
+/* --- workspace (§2: fills the width, no 900 px cap; panes scroll) ---------
+ * Its look is the shared elev-2 `.os-window` (X-2b-1); here only where it
+ * sits: inset from the window edge so its contour and shadow show. */
 
 .os-workspace,
 #service-content {
@@ -209,8 +301,8 @@ body {
   min-width: 0;
   min-height: 0;
   overflow: auto;
+  margin: 0 var(--os-space-3) var(--os-space-3) 0;
   padding: var(--os-space-6);
-  background: var(--os-color-backdrop);
 }
 
 /* Every view wrapper fills its workspace cell (F185-47): a view that lays out

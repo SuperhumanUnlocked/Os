@@ -10,7 +10,11 @@
  * and the info callout (no governance-prefixed rule); AP-8 added the strip and the
  * remaining callout/notice states (no runtime-prefixed rule); AP-X-2a made the
  * secondary button visible at rest (E17b) and added sections, prose and the
- * remaining toast shapes. Layout (where a card or popover sits) stays in
+ * remaining toast shapes; AP-X-2b-1 gave the language its depth (Delta §3:
+ * elev-1 cards, elev-2 windows, elev-3 popovers and toasts, the gradient
+ * primary, the outlined destructive, the 32 px icon button, the badge pill,
+ * the amber count, the focus glow, the select chevron and the status pill),
+ * every gradient and shadow a token. Layout (where a card or popover sits) stays in
  * css/shell.css; this file says what a card, a button, a badge or a popover
  * LOOKS like.
  *   1. one visual language     4. no legacy carry-over (the shell's old
@@ -23,26 +27,36 @@
 
 /* --- surfaces ---------------------------------------------------------------- */
 
-/* Card: one surface step above its plane; no frame, no nested boxes. */
+/* Card: one surface step above its plane (elev-1: a soft vertical gradient,
+ * a steel top edge, a darker bottom edge); no frame, no nested boxes. */
 .os-card {
   padding: var(--os-space-4);
-  background: var(--os-color-raised);
+  background: var(--os-gradient-raised);
   border-radius: var(--os-radius-card);
+  box-shadow: var(--os-elev-1);
   color: var(--os-color-text);
 }
-/* A card that floats over the workspace (the approval card) gets the overlay
- * radius and shadow; still no border. */
+/* A card that floats over the workspace (the approval card) is elev-3, with
+ * the overlay radius; still no border. */
 .os-card.os-card-floating {
   border-radius: var(--os-radius-overlay);
-  box-shadow: var(--os-shadow-overlay);
+  box-shadow: var(--os-elev-3);
 }
 
-/* Popover surface: the raised plane, overlay radius and shadow; no frame. */
+/* Window: a primary container (the workspace), elev-2: the steel contour and
+ * a softer, wider shadow. */
+.os-window {
+  border-radius: var(--os-r-lg);
+  background: var(--os-gradient-workspace);
+  box-shadow: var(--os-elev-2);
+}
+
+/* Popover surface: the raised gradient, elev-3, 12 px radius; no frame. */
 .os-popover {
   padding: var(--os-space-4);
-  background: var(--os-color-raised);
-  border-radius: var(--os-radius-overlay);
-  box-shadow: var(--os-shadow-overlay);
+  background: var(--os-gradient-raised);
+  border-radius: var(--os-radius-card);
+  box-shadow: var(--os-elev-3);
   color: var(--os-color-text);
 }
 
@@ -108,7 +122,7 @@
   height: var(--os-control-height);
   padding: 0 var(--os-space-4);
   border: 0;
-  border-radius: var(--os-radius-control);
+  border-radius: var(--os-r-md);
   background: transparent;
   color: var(--os-color-text);
   font: inherit;
@@ -117,6 +131,7 @@
   white-space: nowrap;
   cursor: pointer;
   transition: background-color var(--os-motion-popover) var(--os-ease-out),
+    box-shadow var(--os-motion-popover) var(--os-ease-out),
     color var(--os-motion-popover) var(--os-ease-out);
 }
 .os-btn:focus-visible {
@@ -143,21 +158,28 @@
 }
 @keyframes os-btn-spin { to { transform: rotate(360deg); } }
 
-/* Primary: the only filled accent. */
+/* Primary: the only filled accent, a blue gradient with an inner top
+ * highlight. The label is dark navy (ice-white reaches only ~3.2:1 on the
+ * gradient's lower half); every state keeps >= 4.5:1 over the whole face. */
 .os-btn-primary {
-  background: var(--os-color-accent);
+  background: var(--os-gradient-primary);
+  box-shadow: var(--os-highlight-inner);
   color: var(--os-color-on-accent);
 }
 .os-btn-primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--os-color-accent) 88%, var(--os-color-text));
+  background: var(--os-gradient-primary-hover);
 }
+.os-btn-primary:active:not(:disabled) {
+  background: var(--os-gradient-primary-pressed);
+}
+.os-btn-primary:focus-visible { box-shadow: var(--os-highlight-inner), var(--os-focus-glow); }
 
 /* Secondary (E17b, PL review 2026-11-07: affordance over minimalism): a faint
- * surface and a subtle outline say "button" at rest; hover lifts both. The
- * outline is the inputs' boundary colour (>= 3:1, WCAG 1.4.11). */
+ * surface and a subtle steel outline say "button" at rest; hover lifts both.
+ * The outline keeps >= 3:1 on the raised card (WCAG 1.4.11). */
 .os-btn-secondary {
   background: color-mix(in srgb, var(--os-color-text) 6%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--os-color-text) 40%, var(--os-color-surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--os-color-text) 65%, var(--os-color-surface));
   color: var(--os-color-text-secondary);
 }
 .os-btn-secondary:hover:not(:disabled) {
@@ -179,34 +201,59 @@
   box-shadow: none;
 }
 
-/* Destructive: distinct by colour and a faint tint, not aggressive. The tint
- * stays light enough for the label to keep 4.5:1 on the raised plane
- * (4 % -> 4.78:1, hover 7 % -> 4.52:1). */
+/* Destructive: its own token as label and 1 px outline on a faint tint, not
+ * aggressive. On the raised card the label keeps 4.5:1 (5 % -> 4.87:1,
+ * hover 8 % -> 4.59:1) and the outline 3:1 (3.49:1). */
 .os-btn-destructive {
-  background: color-mix(in srgb, var(--os-color-error) 4%, transparent);
-  color: var(--os-color-error);
+  background: color-mix(in srgb, var(--os-destructive) 5%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--os-destructive) 70%, transparent);
+  color: var(--os-destructive);
 }
 .os-btn-destructive:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--os-color-error) 7%, transparent);
+  background: color-mix(in srgb, var(--os-destructive) 8%, transparent);
 }
 
-/* Icon-only (the × dismiss): square, same height. */
+/* Icon-only (the × dismiss, copy, the header bell): 32 px square, quiet; a
+ * hover tint. */
 .os-btn-icon {
-  width: var(--os-control-height);
+  width: var(--os-icon-button);
+  height: var(--os-icon-button);
   padding: 0;
   font-size: 20px;
   font-weight: normal;
 }
+.os-btn-icon:hover:not(:disabled) { background: var(--os-color-hover); }
+
+/* Reserved (planned, not yet a feature: the header's Settings / Help / Profile,
+ * E19): visible, dimmed, no hover, never a pointer. The markup keeps it out of
+ * the tab order and gives it no handler. */
+.os-btn[aria-disabled="true"],
+.os-btn[aria-disabled="true"]:hover {
+  background: transparent;
+  color: color-mix(in srgb, var(--os-color-text-muted) 70%, var(--os-bg-app));
+  cursor: default;
+}
 
 /* --- badges: label + shape + colour, never a coloured box (§6.2, D5a) -------- */
 
+/* A pill (22 px, X-2b-1): the shape is the dot inside it, the label is the
+ * word, the colour is the third channel. The plane under the pill is darkened
+ * toward the app background, so every label keeps more contrast than on the
+ * bare plane; a long label wraps inside the pill. */
 .os-badge {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--os-space-2);
+  min-height: var(--os-pill-height);
+  padding: 0 10px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--os-bg-app) 35%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 22%, transparent);
   color: var(--os-color-text-secondary);
   font-family: var(--os-font-ui);
   font-size: var(--os-font-size-meta);
+  font-weight: var(--os-weight-medium);
+  line-height: 18px;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -215,7 +262,6 @@
   flex: 0 0 8px;
   width: 8px;
   height: 8px;
-  transform: translateY(-1px);
   background: var(--os-status-unknown);
 }
 
@@ -235,7 +281,7 @@
 [data-status="healthy"] .status-dot,
 [data-status="ok"] > .os-status-icon {
   border-radius: 50%;
-  background: var(--os-status-healthy);
+  background: var(--os-accent-green);
 }
 .os-badge[data-status="healthy"] { color: var(--os-status-healthy); }
 
@@ -287,10 +333,9 @@
   height: 3px;
   border-radius: 2px;
   background: var(--os-status-info);
-  transform: translateY(-3px);
 }
 [data-status="info"] > .os-status-icon,
-[data-status="info"] .status-dot { height: 4px; transform: none; }
+[data-status="info"] .status-dot { height: 4px; }
 
 /* Selected (the current view in a nav list) and expanded (a trigger whose
  * popover is open): an accent plane, never the primary fill. */
@@ -303,14 +348,14 @@
 
 /* --- small labels -------------------------------------------------------------- */
 
-/* Count: a number on a small accent chip (the pending count). Unknown is an
+/* Count: a number on a small amber chip (the pending count). Unknown is an
  * outlined, muted "?" (never a fabricated 0). */
 .os-count {
   min-width: 22px;
   padding: 0 var(--os-space-2);
-  border-radius: 11px;
-  background: var(--os-color-accent);
-  color: var(--os-color-on-accent);
+  border-radius: var(--os-r-full);
+  background: var(--os-accent-amber);    /* pending counts are amber (X-2b-1) */
+  color: var(--os-color-on-amber);
   font-size: var(--os-font-size-meta);
   font-weight: var(--os-font-weight-semibold);
   line-height: 22px;
@@ -360,27 +405,38 @@
   /* Subtle but >= 3:1 as a control boundary (WCAG 1.4.11): 3.14:1 on the
    * surface, 3.83:1 on the input fill. */
   border: 1px solid color-mix(in srgb, var(--os-color-text) 40%, var(--os-color-surface));
-  border-radius: var(--os-radius-control);
+  border-radius: var(--os-r-md);
   background: var(--os-color-backdrop);
   color: var(--os-color-text);
   font: inherit;
   line-height: var(--os-line-height);
+  transition: border-color var(--os-motion-popover) var(--os-ease-out),
+    box-shadow var(--os-motion-popover) var(--os-ease-out);
 }
+/* A select draws its own chevron (an inline glyph token), not the platform's. */
 .os-select {
   height: var(--os-control-height);
   padding-top: 0;
   padding-bottom: 0;
+  padding-right: calc(var(--os-space-3) + 22px);
+  appearance: none;
+  background-image: var(--os-icon-chevron);
+  background-repeat: no-repeat;
+  background-position: right var(--os-space-3) center;
+  background-size: 16px 16px;
   cursor: pointer;
 }
 textarea.os-input { resize: vertical; }
 .os-input::placeholder { color: var(--os-color-text-muted); }
 .os-input:hover:not(:disabled),
 .os-select:hover:not(:disabled) { border-color: var(--os-color-text-muted); }
+/* Focus: the blue boundary plus one soft glow. */
 .os-input:focus-visible,
 .os-select:focus-visible {
   outline: var(--os-focus-ring);
   outline-offset: 0;
   border-color: var(--os-color-accent);
+  box-shadow: var(--os-focus-glow);
 }
 .os-input:disabled,
 .os-select:disabled {
@@ -623,8 +679,8 @@ textarea.os-input { resize: vertical; }
   max-width: min(440px, calc(100vw - 2 * var(--os-space-6)));
   padding: var(--os-space-3) var(--os-space-4);
   border-radius: var(--os-radius-card);
-  background: var(--os-color-raised);
-  box-shadow: var(--os-shadow-overlay);
+  background: var(--os-gradient-raised);
+  box-shadow: var(--os-elev-3);
   color: var(--os-color-text);
   animation: os-popover-in var(--os-motion-popover) var(--os-ease-out);
 }
@@ -788,8 +844,31 @@ textarea.os-input { resize: vertical; }
   transform: translateY(-3px);
 }
 
+/* --- AP-X-2b-1: the status pill ---------------------------------------------- */
+
+/* Status pill: one aggregate status as a pill (shape + word) on the panel
+ * gradient, elev-1; a control (it opens its detail). The shape is the shared
+ * .os-status-icon vocabulary. */
+.os-status-pill {
+  height: var(--os-icon-button);
+  padding: 0 var(--os-space-4) 0 var(--os-space-3);
+  border-radius: var(--os-r-full);
+  background: var(--os-gradient-panel);
+  box-shadow: var(--os-elev-1);
+  color: var(--os-color-text);
+  font-weight: var(--os-weight-medium);
+}
+.os-status-pill:hover:not(:disabled) { box-shadow: var(--os-elev-active); }
+.os-status-pill > .os-status-icon {
+  flex-basis: 10px;
+  width: 10px;
+  height: 10px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .os-btn { transition: none; }
+  .os-input,
+  .os-select { transition: none; }
   .os-btn[aria-busy="true"]::after { animation: none; }
   .os-spinner { animation: none; }
   .os-toast { animation: none; }

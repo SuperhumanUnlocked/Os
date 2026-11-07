@@ -2096,7 +2096,7 @@ test('AP-5b shell: System is OK only when Router AND Access are proven healthy; 
   const load = { state: 'loading', reason: 'waiting for the first health read' };
   const off = { state: 'offline', reason: 'unexpected health body' };
   const stale = { state: 'offline', reason: 'runtime status could not be read through the Router' };
-  assert.deepEqual(systemAggregate(snap(on, on)), { status: 'ok', label: 'System OK' });
+  assert.deepEqual(systemAggregate(snap(on, on)), { status: 'ok', label: 'Os Online' });
   assert.equal(systemAggregate(snap(on, load)).status, 'unknown', 'Access unknown: not OK');
   assert.equal(systemAggregate(snap(load, on)).status, 'unknown', 'Router unknown: not OK');
   assert.equal(systemAggregate(snap(load, load)).status, 'unknown');
@@ -2135,14 +2135,14 @@ test('AP-5b shell: one snapshot + one subscribe; it repaints on change; the Acti
   shell.mount();
   assert.deepEqual([summary.reads, summary.subscribes], [1, 1], 'ONE read and ONE subscription, no poll of its own');
   assert.equal(page.byId('system-trigger').attributes['data-status'], 'unknown');
-  assert.equal(page.byId('system-label').textContent, 'System unknown');
+  assert.equal(page.byId('system-label').textContent, 'Unknown');
   assert.equal(page.byId('system-access').attributes['data-status'], 'unknown');
   assert.equal(page.byId('system-runtime').attributes['data-status'], 'info');
   assert.equal(page.byId('runtime-state').textContent, 'Stopped');
 
   summary.emit(SH_OK);
   assert.equal(page.byId('system-trigger').attributes['data-status'], 'ok');
-  assert.equal(page.byId('system-label').textContent, 'System OK');
+  assert.equal(page.byId('system-label').textContent, 'Os Online');
   assert.equal(page.byId('actions-summary').textContent, 'No pending requests.');
 
   const cases = [
@@ -2276,7 +2276,7 @@ test('AP-5b shell boot: the real summary feeds the popovers; rail and "Open Gove
     every(30000)[0].fn();
     await settle();
     assert.equal(by('system-trigger').attributes['data-status'], 'ok');
-    assert.equal(by('system-label').textContent, 'System OK');
+    assert.equal(by('system-label').textContent, 'Os Online');
 
     const tabs = by('service-tabs').children;
     assert.deepEqual(tabs.map((t) => t.attributes['data-panel-id']), ['chat', 'governance', 'runtime-launch']);
@@ -2750,8 +2750,8 @@ test('AP-6 D5a: chat.css is layout on tokens (0 hex, 0 !important, sized by the 
   for (const gone of ['.os-trigger {', '.os-trigger .pending-badge', '#service-tabs .service-tab.active {']) {
     assert.ok(!shellCss.includes(gone), `${gone} left shell.css (F185-43)`);
   }
-  assert.match(html, /class="os-btn os-btn-secondary" id="system-trigger"/);
-  assert.match(html, /class="os-btn os-btn-secondary" id="actions-trigger"/);
+  assert.match(html, /class="os-btn os-status-pill" id="system-trigger"/);
+  assert.match(html, /class="os-btn os-btn-icon os-header-icon" id="actions-trigger"/);
   assert.match(html, /class="pending-badge os-count" id="pending-badge"/);
   assert.match(html, /class="os-rail-toggle os-btn os-btn-secondary" id="rail-toggle"/);
 
@@ -3005,4 +3005,162 @@ test('AP-X-2a D5a: five sheets stay tokens-only; E17b is the secondary rule; sec
   const chatView = read('js/views/chat/chat-view.js');
   assert.ok(!chatView.includes('_statusChange'), 'F185-61: the transition notices are gone');
   assert.ok(!/\.innerHTML = [^;]*(rest|answer|final_answer)\b/.test(chatView), 'reply text never reaches innerHTML');
+});
+
+// --- BL-185 AP-X-2b-1: premium refinement (tokens, depth, shell) -------------
+
+test('AP-X-2b-1 status pill: one word per aggregate state from Router + Access only; unknown is never online', async () => {
+  const { systemAggregate, createShell } = await shellModule;
+  const on = { state: 'online', reason: '' };
+  const load = { state: 'loading', reason: 'waiting for the first health read' };
+  const off = { state: 'offline', reason: 'HTTP 503' };
+  const stale = { state: 'offline', reason: 'runtime status could not be read through the Router' };
+  const ready = { state: 'online', reason: 'Heavy READY' };
+  const cases = [
+    [{ router: on, access: on }, 'ok', 'Os Online'],
+    [{ router: on, access: off }, 'degraded', 'Degraded'],
+    [{ router: stale, access: on }, 'degraded', 'Degraded'],
+    [{ router: stale, access: load }, 'degraded', 'Degraded'],
+    [{ router: stale, access: off }, 'offline', 'Offline'],
+    [{ router: on, access: load }, 'unknown', 'Unknown'],
+    [{ router: load, access: on }, 'unknown', 'Unknown'],
+    [{ router: load, access: load, runtime: ready }, 'unknown', 'Unknown'],
+    [{ router: on, access: load, runtime: ready }, 'unknown', 'Unknown'],
+    [null, 'unknown', 'Unknown'],
+  ];
+  for (const [snap, status, label] of cases) {
+    assert.deepEqual(systemAggregate(snap), { status, label }, JSON.stringify(snap));
+  }
+  assert.equal(systemAggregate({ router: on, access: on, runtime: { state: 'offline', reason: 'no runtime is active' } }).label,
+    'Os Online', 'online names the global services, never model readiness');
+
+  const page = shellPage();
+  const gov = cvNode(page.doc, 'button');
+  gov.setAttribute('data-panel-id', 'governance');
+  page.byId('service-tabs').appendChild(gov);
+  const summary = shellSummaryFake({ ...SH_OK, access: load });
+  const shell = createShell({ doc: page.doc, storage: bootStorage(), statusSummary: summary, navigate: () => {} });
+  shell.mount();
+  const pill = page.byId('system-trigger');
+  for (const [snap, status, label] of cases.slice(0, 7)) {
+    summary.emit({ ...SH_OK, ...snap });
+    assert.deepEqual([pill.attributes['data-status'], page.byId('system-label').textContent], [status, label]);
+    assert.equal(pill.attributes['aria-label'], `System: ${label}. Show system details`);
+  }
+  assert.equal(summary.reads, 1, 'no read of its own');
+
+  const [count] = cvFind(gov, (n) => n.className === 'os-rail-count os-count');
+  assert.equal(count.attributes['aria-hidden'], 'true');
+  summary.emit({ ...SH_OK, pending: { completeness: 'complete', text: '3', hidden: false } });
+  assert.deepEqual([count.hidden, count.textContent, count.attributes['data-completeness']], [false, '3', 'complete']);
+  summary.emit({ ...SH_OK, pending: { completeness: 'unknown', text: '?', hidden: false } });
+  assert.deepEqual([count.hidden, count.textContent, count.attributes['data-completeness']], [false, '?', 'unknown'],
+    'unknown stays ?, never a 0');
+  summary.emit({ ...SH_OK, pending: { completeness: 'complete', text: '0', hidden: true } });
+  assert.equal(count.hidden, true);
+  shell.dispose();
+});
+
+test('AP-X-2b-1 header: the bell is the Actions trigger; Settings / Help / Profile are visible, not focusable, without handler', async () => {
+  const ui = path.join(__dirname, '..', '..');
+  const html = fs.readFileSync(path.join(ui, 'index.html'), 'utf8');
+  const header = html.slice(html.indexOf('<header'), html.indexOf('</header>'));
+  assert.match(header, /<button type="button" class="os-btn os-btn-icon os-header-icon" id="actions-trigger" data-icon="bell"/);
+  assert.match(header, /id="actions-trigger"[^>]*>\s*<span class="pending-badge os-count" id="pending-badge"/,
+    'the pending count is the bell\'s dot');
+  for (const name of ['settings', 'help', 'profile']) {
+    const at = header.indexOf(`data-icon="${name}"`);
+    assert.ok(at > 0, `${name} icon present`);
+    const tag = header.slice(header.lastIndexOf('<button', at), header.indexOf('>', at) + 1);
+    assert.match(tag, /aria-disabled="true"/, `${name}: aria-disabled`);
+    assert.match(tag, /tabindex="-1"/, `${name}: not in the tab order`);
+    assert.match(tag, /title="Planned"/, `${name}: says planned`);
+    assert.ok(!/\sid="|\sonclick=|\shref=/.test(tag), `${name}: no id, inline handler or link to bind`);
+  }
+  assert.equal((header.match(/aria-disabled="true"/g) || []).length, 3, 'exactly the three reserved icons');
+  const code = ['js/app/shell.js', 'js/app/entry.js', 'js/app/status-summary.js']
+    .map((rel) => fs.readFileSync(path.join(ui, rel), 'utf8').replace(/^\s*(\/\/|\*).*$/gm, '')).join('\n');
+  assert.ok(!/data-icon|aria-disabled|['"](settings|help|profile)['"]/i.test(code), 'no module reaches the reserved icons');
+  const { SHELL_IDS } = await shellModule;
+  assert.ok(!Object.values(SHELL_IDS).some((id) => /settings|help|profile/i.test(id)));
+  const components = fs.readFileSync(path.join(ui, 'css', 'components.css'), 'utf8');
+  assert.match(components, /\.os-btn\[aria-disabled="true"\],\s*\.os-btn\[aria-disabled="true"\]:hover \{[^}]*cursor: default;/,
+    'reserved: no hover, no pointer');
+  assert.match(components, /\.os-btn-icon \{[^}]*width: var\(--os-icon-button\);[^}]*height: var\(--os-icon-button\);/);
+  const tokens = fs.readFileSync(path.join(ui, 'css', 'tokens.css'), 'utf8');
+  assert.match(tokens, /--os-icon-button: 32px;/);
+});
+
+test('AP-X-2b-1 D5a: every sheet but tokens.css has 0 hex, 0 !important, no colour function; gradients and shadows are tokens', () => {
+  const ui = path.join(__dirname, '..', '..');
+  const dir = path.join(ui, 'css');
+  const sheets = fs.readdirSync(dir).filter((f) => f.endsWith('.css')).sort();
+  assert.ok(sheets.length >= 7 && sheets.includes('tokens.css') && sheets.includes('shell.css'));
+  for (const sheet of sheets.filter((f) => f !== 'tokens.css')) {
+    const css = fs.readFileSync(path.join(dir, sheet), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    assert.deepEqual(css.match(/#[0-9a-fA-F]{3,8}\b/g), null, `${sheet}: no hex colour`);
+    assert.ok(!css.includes('!important'), `${sheet}: no !important`);
+    assert.deepEqual(css.match(/\b(rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(/g), null, `${sheet}: no colour function`);
+    assert.deepEqual(css.match(/gradient\(/g), null, `${sheet}: a gradient is a token`);
+    for (const [, value] of css.matchAll(/box-shadow:\s*([^;]+);/g)) {
+      const rest = value.replace(/var\(--[\w-]+\)|color-mix\([^()]*(\([^()]*\)[^()]*)*\)|currentColor|transparent|inset|none|-?\d+(\.\d+)?(px)?|[\s,]/g, '');
+      assert.equal(rest, '', `${sheet}: box-shadow "${value.trim()}" is built from tokens`);
+    }
+  }
+  const tokens = fs.readFileSync(path.join(dir, 'tokens.css'), 'utf8');
+  for (const name of ['--os-bg-app: #0B1220;', '--os-brand-coral: #FF6B6B;', '--os-destructive:', '--os-accent-amber:',
+    '--os-accent-green:', '--os-elev-1:', '--os-elev-2:', '--os-elev-3:', '--os-edge-top:', '--os-edge-bottom:',
+    '--os-gradient-panel:', '--os-gradient-primary:', '--os-focus-glow:', '--os-text-xs: 12px;', '--os-text-xl: 20px;',
+    '--os-weight-bold: 700;', '--os-r-sm: 8px;', '--os-r-md: 10px;', '--os-r-lg: 14px;']) {
+    assert.ok(tokens.includes(name), name);
+  }
+  assert.ok(tokens.indexOf('--os-destructive:') !== tokens.indexOf('--os-brand-coral:'), 'destructive is its own token');
+  assert.match(tokens, /--os-font-ui: "Inter", /, 'Inter first, only if installed');
+  assert.ok(!/@font-face|@import/.test(tokens), 'no font download');
+
+  const components = fs.readFileSync(path.join(dir, 'components.css'), 'utf8');
+  const rule = (sel) => {
+    const at = components.indexOf(`${sel} {`);
+    assert.ok(at >= 0, sel);
+    return components.slice(at, components.indexOf('}', at));
+  };
+  assert.match(rule('.os-card'), /box-shadow: var\(--os-elev-1\);/, 'cards are elev-1');
+  assert.match(rule('.os-window'), /box-shadow: var\(--os-elev-2\);/, 'the workspace window is elev-2');
+  assert.match(rule('.os-popover'), /box-shadow: var\(--os-elev-3\);/, 'popovers are elev-3');
+  assert.match(rule('.os-card.os-card-floating'), /box-shadow: var\(--os-elev-3\);/);
+  assert.match(rule('.os-toast'), /box-shadow: var\(--os-elev-3\);/);
+  assert.match(rule('.os-section'), /background: var\(--os-color-surface\);/, 'secondary groups: surface only');
+  assert.ok(!/box-shadow/.test(rule('.os-section')));
+  assert.match(rule('.os-btn-primary'), /background: var\(--os-gradient-primary\);[\s\S]*color: var\(--os-color-on-accent\);/,
+    'primary: gradient with the dark-navy label');
+  assert.match(rule('.os-btn-destructive'), /color: var\(--os-destructive\);/);
+  assert.match(rule('.os-count'), /background: var\(--os-accent-amber\);/);
+  assert.match(components, /\*\/\s*\.os-select \{[^}]*appearance: none;[^}]*background-image: var\(--os-icon-chevron\);/);
+  assert.match(components, /\.os-input:focus-visible,\s*\.os-select:focus-visible \{[^}]*box-shadow: var\(--os-focus-glow\);/);
+  assert.match(rule('.os-badge'), /min-height: var\(--os-pill-height\);/, 'badge: a 22 px pill');
+  assert.match(rule('.os-badge'), /border-radius: 11px;/);
+  const html = fs.readFileSync(path.join(ui, 'index.html'), 'utf8');
+  assert.match(html, /<main class="os-workspace os-window" id="service-content">/);
+  const shellCss = fs.readFileSync(path.join(dir, 'shell.css'), 'utf8');
+  assert.match(shellCss, /\.os-shell \{[^}]*background: var\(--os-bg-app\);/, 'the app background is behind everything');
+  assert.match(shellCss, /\.os-rail \.os-btn\.active \{[^}]*background: var\(--os-gradient-panel\);/);
+});
+
+test('AP-X-2b-1 wave: CSS only, between brand and actions, opacity <= .5, no pointer events, no motion', () => {
+  const ui = path.join(__dirname, '..', '..');
+  const html = fs.readFileSync(path.join(ui, 'index.html'), 'utf8');
+  const shellCss = fs.readFileSync(path.join(ui, 'css', 'shell.css'), 'utf8');
+  const brand = html.indexOf('class="os-brand"');
+  const wave = html.indexOf('<span class="os-header-wave" aria-hidden="true"></span>');
+  const actions = html.indexOf('class="os-header-actions"');
+  assert.ok(brand > 0 && brand < wave && wave < actions, 'its own cell: never over the logo, the pill or the icons');
+  const at = shellCss.indexOf('.os-header-wave {');
+  const rule = shellCss.slice(at, shellCss.indexOf('}', at));
+  assert.match(rule, /pointer-events: none;/);
+  assert.match(rule, /background: var\(--os-gradient-wave\);/);
+  const opacity = Number((/opacity: ([\d.]+);/.exec(rule) || [])[1]);
+  assert.ok(opacity > 0 && opacity <= 0.5, `opacity ${opacity}`);
+  assert.ok(!/animation|transition/.test(rule), 'no motion');
+  assert.match(rule, /flex: 1 1 auto;[\s\S]*min-width: 0;/, 'responsive: it takes the free band and shrinks to nothing');
+  assert.ok(!/url\(/.test(rule) && !fs.existsSync(path.join(ui, 'assets', 'header-wave.svg')), 'no asset file this slice');
 });

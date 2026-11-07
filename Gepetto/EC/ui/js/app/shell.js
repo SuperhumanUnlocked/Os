@@ -13,6 +13,11 @@
 // AP-5c: the Actions popover also lists the summary's `requests` (the same
 // pending read; pending rows first) and the shell creates the approval card's
 // host under the header. The card itself is approval-card.js.
+//
+// AP-X-2b-1: the System trigger is the status pill (four states from the
+// Router and Access rows only), the Actions trigger is the bell, and the
+// Governance rail row shows the same pending count. The header's reserved
+// icons (Settings / Help / Profile, E19) are markup only: no handler here.
 
 /** The rail preference key (`gepetto.ui.shell.*`, design §9 FREEDOM). */
 export const SHELL_RAIL_KEY = 'gepetto.ui.shell.rail';
@@ -93,24 +98,31 @@ export function runtimeRow(runtime, router) {
 }
 
 /**
- * The System trigger. "OK" only when the Router AND Access are both proven
- * healthy; a source that is down or stale degrades it; otherwise it is
- * unknown. Unknown is never OK (design §2, §6.2).
+ * The status pill (Delta §5, E20): the two global services only, never model
+ * readiness (the runtime row is not read here). "Os Online" only when the
+ * Router AND Access are both proven healthy; offline when both are proven not
+ * healthy (Router stale AND Access offline); degraded when one of them is;
+ * otherwise unknown. Unknown is never online (design §2, §6.2).
  *
  * @param {{router?: object, access?: object}|null} snapshot  statusSummary.getSnapshot()
- * @returns {{status: 'ok'|'degraded'|'unknown', label: string}}
+ * @returns {{status: 'ok'|'degraded'|'offline'|'unknown', label: string}}
  */
 export function systemAggregate(snapshot) {
   const router = routerRow(snapshot && snapshot.router);
   const access = accessRow(snapshot && snapshot.access);
-  if (router.status === 'healthy' && access.status === 'healthy') return { status: 'ok', label: 'System OK' };
-  if (router.status === 'stale' || access.status === 'offline') return { status: 'degraded', label: 'System degraded' };
-  return { status: 'unknown', label: 'System unknown' };
+  if (router.status === 'healthy' && access.status === 'healthy') return { status: 'ok', label: 'Os Online' };
+  const routerDown = router.status === 'stale';
+  const accessDown = access.status === 'offline';
+  if (routerDown && accessDown) return { status: 'offline', label: 'Offline' };
+  if (routerDown || accessDown) return { status: 'degraded', label: 'Degraded' };
+  return { status: 'unknown', label: 'Unknown' };
 }
 
 /** The Actions list's element ids and the approval card host (created by mount). */
 export const ACTIONS_LIST_ID = 'actions-list';
 export const APPROVAL_CARD_ID = 'approval-card';
+/** The Governance rail row's pending count (created by mount, X-2b-1). */
+export const RAIL_COUNT_CLASS = 'os-rail-count os-count';
 
 /**
  * The Actions list rows from the summary's `requests`: actionable (pending)
@@ -258,11 +270,24 @@ export function createShell({ doc, storage, statusSummary, navigate } = {}) {
     _setText(reasonNode, model.reason);
   }
 
+  // The rail's Governance count: the same pending state the bell's count
+  // shows (status-summary.js paints that one), never a read of its own.
+  function _paintRailCount(pending) {
+    const node = el.railCount;
+    if (!node) return;
+    if (el.railCountTab && node.parentNode !== el.railCountTab) el.railCountTab.appendChild(node);
+    const shown = Boolean(pending) && !pending.hidden;
+    node.hidden = !shown;
+    _setText(node, shown ? pending.text : '');
+    _setAttr(node, 'data-completeness', (pending && pending.completeness) || 'unknown');
+  }
+
   function _paint(snapshot) {
     const agg = systemAggregate(snapshot);
     _setAttr(el.systemTrigger, 'data-status', agg.status);
     _setText(el.systemLabel, agg.label);
-    _setAttr(el.systemTrigger, 'aria-label', `${agg.label}. Show system details`);
+    _setAttr(el.systemTrigger, 'aria-label', `System: ${agg.label}. Show system details`);
+    _paintRailCount(snapshot && snapshot.pending);
     _paintRow(el.routerRow, el.routerState, el.routerReason, routerRow(snapshot && snapshot.router));
     _paintRow(el.accessRow, el.accessState, el.accessReason, accessRow(snapshot && snapshot.access));
     _paintRow(el.runtimeRow, el.runtimeState, el.runtimeReason,
@@ -343,6 +368,18 @@ export function createShell({ doc, storage, statusSummary, navigate } = {}) {
         tab.classList.toggle('os-btn-secondary', true);
       }
     });
+    // X-2b-1: the Governance row carries the pending count (decoration; the
+    // bell's label names the count for assistive technology).
+    const panelId = (tab) => (typeof tab.getAttribute === 'function'
+      ? tab.getAttribute('data-panel-id') : (tab.attributes || {})['data-panel-id']);
+    el.railCountTab = Array.from((tabs && tabs.children) || []).find((tab) => tab && panelId(tab) === 'governance') || null;
+    if (el.railCountTab && el.shell.ownerDocument && typeof el.shell.ownerDocument.createElement === 'function') {
+      el.railCount = el.shell.ownerDocument.createElement('span');
+      el.railCount.className = RAIL_COUNT_CLASS;
+      el.railCount.setAttribute('aria-hidden', 'true');
+      el.railCount.hidden = true;
+      el.railCountTab.appendChild(el.railCount);
+    }
 
     collapsed = _readRail();
     _paintRail();
