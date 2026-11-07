@@ -276,14 +276,14 @@ export function createGovernanceView({
 
   // --- mount ((retired AP-9a) governance-panel.js:146-191) ------------------------------------
 
-  function _section(title, containerId, loadingText, withRefresh) {
-    const section = _el('div', { className: 'governance-section' });
-    let header = section;
-    if (withRefresh) {
-      header = _el('div', { className: 'section-header' });
-      section.appendChild(header);
-    }
-    header.appendChild(_el('h3', { text: title }));
+  // AP-X-2a (F185-57): every section is a titled surface (.os-section) whose
+  // head carries the title, its count and its own actions; the list below it
+  // says "empty" in words (.os-empty).
+  function _section(title, containerId, loadingText) {
+    const section = _el('div', { className: 'governance-section os-section' });
+    const header = _el('div', { className: 'section-header os-section-head' });
+    section.appendChild(header);
+    header.appendChild(_el('h3', { className: 'os-section-title', text: title }));
     const container = _el('div', { id: containerId });
     container.appendChild(_el('p', { className: 'os-meta', text: loadingText }));
     return { section, header, container };
@@ -297,24 +297,30 @@ export function createGovernanceView({
     el.root = _el('div', { id: 'governance-panel-container' });
     el.content = _el('div', { className: 'governance-content' });
 
-    const pending = _section('Pending Requests', 'governance-pending-list', 'Loading pending requests...', true);
+    const pending = _section('Pending Requests', 'governance-pending-list', 'Loading pending requests...');
     // New in this view: the truthful count and the completeness line (M2).
     el.count = _el('span', { id: 'governance-pending-count', className: 'pending-count os-count' });
     pending.header.appendChild(el.count);
+    const pendingActions = _el('div', { className: 'os-section-actions' });
     el.refresh = _el('button', { id: 'governance-refresh-pending', className: 'os-btn os-btn-secondary', text: 'Refresh' });
-    pending.header.appendChild(el.refresh);
+    pendingActions.appendChild(el.refresh);
+    pending.header.appendChild(pendingActions);
     el.state = _el('div', { id: 'governance-pending-state', className: 'pending-state' });
     el.state.hidden = true;
     pending.section.appendChild(el.state);
     pending.section.appendChild(pending.container);
     el.pendingList = pending.container;
 
-    const sessions = _section('Active Sessions', 'governance-sessions-container', 'Loading sessions...', false);
+    const sessions = _section('Active Sessions', 'governance-sessions-container', 'Loading sessions...');
+    // The number of sessions the last read listed; '?' when it failed; none before a read.
+    el.sessionsCount = _el('span', { id: 'governance-sessions-count', className: 'sessions-count os-count' });
+    el.sessionsCount.hidden = true;
+    sessions.header.appendChild(el.sessionsCount);
     sessions.section.appendChild(sessions.container);
     el.sessions = sessions.container;
 
     const clients = _section('Client Approval Settings', 'governance-clients-container',
-      'Loading client settings...', false);
+      'Loading client settings...');
     clients.section.appendChild(clients.container);
     el.clients = clients.container;
 
@@ -654,6 +660,7 @@ export function createGovernanceView({
       const data = await accessClient.getSessionsList();
       if (!_live(token)) return;
       const sessions = data.sessions || [];
+      _paintSessionsCount(String(sessions.length), 'complete');
       if (sessions.length === 0) {
         el.sessions.innerHTML = '<p class="os-empty">No active sessions</p>';
         return;
@@ -687,9 +694,17 @@ export function createGovernanceView({
       html += '</tbody></table>';
     } catch (e) {
       if (!_live(token)) return;
+      _paintSessionsCount('?', 'unknown');
       html = '<p class="os-callout" data-status="offline">Error loading sessions</p>';
     }
     el.sessions.innerHTML = html;
+  }
+
+  function _paintSessionsCount(text, completeness) {
+    el.sessionsCount.textContent = text;
+    el.sessionsCount.hidden = false;
+    _setData(el.sessionsCount, 'completeness', completeness);
+    el.sessionsCount.title = completeness === 'unknown' ? 'Sessions could not be read.' : '';
   }
 
   function handleSessionsClick(e) {
@@ -748,13 +763,12 @@ export function createGovernanceView({
     const wsRootWarning = wsRootEmpty
       ? '<div class="os-callout" data-status="degraded">No workspace_root set — this client has no filesystem boundary; file access is denied until one is configured.</div>'
       : '';
+    // F185-58: the workspace root is a field (a read-only input with the shared
+    // outline and focus ring) beside the button that changes it; the change
+    // itself is still the preview -> apply modal.
+    const rootId = `gov-root-${slot}`;
     return `
           <div class="gov-client os-card" data-slot="${escapeHtml(slot)}">
-            <div class="gov-client-actions">
-              <button class="btn-change-root os-btn os-btn-secondary"
-                      data-client-id="${escapeHtml(slot)}"
-                      data-current-root="${escapeHtml(client.workspace_root || '')}">Change root…</button>
-            </div>
             <details class="gov-client-details" open>
               <summary class="gov-client-head">
                 <span class="gov-client-name os-card-title">${escapeHtml(displayName)}</span>
@@ -762,7 +776,17 @@ export function createGovernanceView({
               <div class="gov-client-body">
                 <div class="gov-client-meta os-meta">
                   Slot: <span class="gov-value">${escapeHtml(slot)}</span>
-                  · Workspace root: <span class="gov-value">${escapeHtml(wsRoot)}</span>
+                </div>
+                <div class="gov-root-field">
+                  <label for="${escapeHtml(rootId)}" class="os-meta-label">Workspace root</label>
+                  <div class="gov-client-actions">
+                    <input type="text" id="${escapeHtml(rootId)}" class="gov-root-input os-input" readonly
+                           value="${escapeHtml(wsRootEmpty ? '' : client.workspace_root)}" placeholder="${escapeHtml(wsRoot)}"
+                           title="Read-only: use Change root… to set a new root" />
+                    <button class="btn-change-root os-btn os-btn-secondary"
+                            data-client-id="${escapeHtml(slot)}"
+                            data-current-root="${escapeHtml(client.workspace_root || '')}">Change root…</button>
+                  </div>
                 </div>
                 ${wsRootWarning}
                 ${renderGrantGroups(client, vocabulary)}

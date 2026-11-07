@@ -8,7 +8,9 @@
  * callout, notice, the pending spinner and the empty state, all general (no
  * chat-prefixed rule); AP-7 added the table, inline code, modal backdrop, toast
  * and the info callout (no governance-prefixed rule); AP-8 added the strip and the
- * remaining callout/notice states (no runtime-prefixed rule). Layout (where a card or popover sits) stays in
+ * remaining callout/notice states (no runtime-prefixed rule); AP-X-2a made the
+ * secondary button visible at rest (E17b) and added sections, prose and the
+ * remaining toast shapes. Layout (where a card or popover sits) stays in
  * css/shell.css; this file says what a card, a button, a badge or a popover
  * LOOKS like.
  *   1. one visual language     4. no legacy carry-over (the shell's old
@@ -150,13 +152,31 @@
   background: color-mix(in srgb, var(--os-color-accent) 88%, var(--os-color-text));
 }
 
-/* Secondary: no box character, only a hover plane. */
+/* Secondary (E17b, PL review 2026-11-07: affordance over minimalism): a faint
+ * surface and a subtle outline say "button" at rest; hover lifts both. The
+ * outline is the inputs' boundary colour (>= 3:1, WCAG 1.4.11). */
 .os-btn-secondary {
+  background: color-mix(in srgb, var(--os-color-text) 6%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--os-color-text) 40%, var(--os-color-surface));
   color: var(--os-color-text-secondary);
 }
 .os-btn-secondary:hover:not(:disabled) {
-  background: var(--os-color-hover);
+  background: color-mix(in srgb, var(--os-color-text) 12%, transparent);
+  box-shadow: inset 0 0 0 1px var(--os-color-text-muted);
   color: var(--os-color-text);
+}
+/* An icon-only dismiss (×) and the items of a navigation list are not commands
+ * in a row: they keep the quiet plane (the selected/expanded states below
+ * still apply). */
+.os-btn-secondary.os-btn-icon,
+.os-rail .os-btn-secondary {
+  background: transparent;
+  box-shadow: none;
+}
+.os-btn-secondary.os-btn-icon:hover:not(:disabled),
+.os-rail .os-btn-secondary:hover:not(:disabled) {
+  background: var(--os-color-hover);
+  box-shadow: none;
 }
 
 /* Destructive: distinct by colour and a faint tint, not aggressive. The tint
@@ -661,6 +681,112 @@ textarea.os-input { resize: vertical; }
 .os-notice[data-status="offline"] { box-shadow: inset 3px 0 0 var(--os-status-offline); }
 .os-notice[data-status="info"],
 .os-notice[data-status="unknown"] { box-shadow: inset 3px 0 0 var(--os-status-info); }
+
+/* --- AP-X-2a (polish round 1): sections, replies, toasts ---------------------- */
+
+/* Section: a titled group of content on the surface step (its cards sit one
+ * step above it on the raised plane). The head carries the title, a count and
+ * the section's own actions; an empty section says so with .os-empty. */
+.os-section {
+  display: grid;
+  row-gap: var(--os-space-3);
+  padding: var(--os-space-4);
+  border-radius: var(--os-radius-card);
+  background: var(--os-color-surface);
+  min-width: 0;
+}
+.os-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--os-space-2) var(--os-space-3);
+}
+.os-section-head > .os-section-actions { margin-left: auto; display: flex; gap: var(--os-space-2); }
+.os-section-title {
+  margin: 0;
+  font-size: var(--os-font-size-card-title);
+  font-weight: var(--os-font-weight-semibold);
+  line-height: 24px;
+}
+/* A sub-section inside a card: a small, muted heading over its rows. */
+.os-subsection {
+  display: grid;
+  row-gap: var(--os-space-2);
+  min-width: 0;
+}
+.os-subsection-title {
+  margin: 0;
+  color: var(--os-color-text-muted);
+  font-size: var(--os-font-size-meta);
+  font-weight: var(--os-font-weight-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.os-section .os-empty { min-height: 72px; }
+
+/* An assistant reply keeps the plane, with a subtle marker at its left edge
+ * so consecutive replies read as separate (F185-63/67). */
+.os-message[data-role="assistant"] {
+  padding-left: var(--os-space-4);
+  box-shadow: inset 2px 0 0 var(--os-color-border-strong);
+}
+
+/* Prose: a reply rendered from the Markdown subset (js/shared/markdown.js),
+ * at a readable measure. Blocks are spaced, not framed; code blocks keep
+ * their whitespace and scroll by themselves. */
+.os-prose {
+  max-width: 72ch;
+  white-space: normal;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.os-prose > * { margin: 0; }
+.os-prose > * + * { margin-top: var(--os-space-3); }
+.os-prose h3,
+.os-prose h4,
+.os-prose h5,
+.os-prose h6 {
+  font-weight: var(--os-font-weight-semibold);
+  line-height: 1.35;
+}
+.os-prose h3 { font-size: var(--os-font-size-heading); }
+.os-prose h4 { font-size: var(--os-font-size-card-title); }
+.os-prose h5,
+.os-prose h6 { font-size: var(--os-font-size); }
+.os-prose ul,
+.os-prose ol { padding-left: var(--os-space-6); }
+.os-prose li + li { margin-top: var(--os-space-1); }
+.os-prose-code {
+  padding: var(--os-space-3);
+  border-radius: var(--os-radius-control);
+  background: var(--os-color-surface);
+  overflow-x: auto;
+  font-family: var(--os-font-mono);
+  font-size: var(--os-font-size-meta);
+  line-height: 1.5;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.os-prose-code > code { font: inherit; }
+.os-prose-link { text-decoration: underline; text-decoration-color: var(--os-color-text-muted); }
+
+/* Toast: the remaining outcome shapes (pending ring, unconfirmed triangle,
+ * conflict bar), the badge vocabulary. */
+.os-toast[data-status="pending"]::before {
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--os-status-stale);
+}
+.os-toast[data-status="degraded"]::before {
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  background: var(--os-status-degraded);
+}
+.os-toast[data-status="info"]::before {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--os-status-info);
+  transform: translateY(-3px);
+}
 
 @media (prefers-reduced-motion: reduce) {
   .os-btn { transition: none; }

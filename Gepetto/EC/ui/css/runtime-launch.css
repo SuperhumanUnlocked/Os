@@ -9,6 +9,8 @@
  * page-wide build notice and the floating parameter tooltip. No hex colour, no
  * important-flag override; the pre-AP-8 look rules (101 blocks) were replaced
  * by the component classes. The view's height is the shell's (css/shell.css).
+ * AP-X-2a: the status strip sits in the card summary; the body is three
+ * titled sections (Runtime, Model, KV-cache) on the shared .os-subsection.
  */
 
 .runtime-launch-content {
@@ -60,8 +62,9 @@
 
 .runtime-card-details > summary.runtime-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--os-space-2);
+  gap: var(--os-space-2) var(--os-space-3);
   list-style: none;
   cursor: pointer;
   user-select: none;                /* a click-to-toggle summary (FACT_SHEET rule) */
@@ -105,9 +108,10 @@
 .profile-selector > .os-select,
 .param-row > .os-select { width: 100%; min-width: 0; }
 
+/* Three titled sections: Runtime, Model, KV-cache (AP-X-2a, F185-56). */
 .runtime-body {
   display: grid;
-  row-gap: var(--os-space-3);
+  row-gap: var(--os-space-4);
 }
 
 .runtime-profile {
@@ -119,11 +123,10 @@
   font-weight: var(--os-font-weight-semibold);
   overflow-wrap: anywhere;
 }
+/* The status strip ends the summary row: shape + words, visible folded. */
 .runtime-state-display {
-  display: flex;
   align-items: center;
-  gap: var(--os-space-2);
-  min-width: 0;
+  margin-left: auto;
 }
 .state-text {
   color: var(--os-color-text-secondary);

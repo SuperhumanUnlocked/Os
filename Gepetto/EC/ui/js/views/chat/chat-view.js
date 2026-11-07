@@ -25,6 +25,18 @@
 // AP-9a (251d37ed); a bare `(retired AP-9a) panels/chat-view.js` there is the classic
 // (retired AP-9a) panels/chat-view.js, not this file.
 
+// Polish round 1 (BL-185 AP-X-2a, PL review 2026-11-07): the header names the
+// device (the slot's Access display name, store getSlots(); the slot id when
+// it has none) and stands on its own surface; a runtime state change no longer
+// posts a notice into the thread (the header already says it); assistant
+// replies are a safe Markdown subset (shared/markdown.js: DOM from text nodes,
+// never innerHTML of reply text) in a bounded reading column; the worker's
+// elapsed time is a notice row with a badge; the budget select is labelled
+// "Antwortlänge" and explains each option. Send, pending and storage are
+// unchanged.
+
+import { renderMarkdown } from '../../shared/markdown.js';
+
 // (retired AP-9a) panels/chat-view.js:37 CV_REHYDRATE_POLL_MS.
 export const CHAT_RESUME_POLL_MS = 2000;
 // (retired AP-9a) chat-view-worker.js:193-197 worker elapsed counter.
@@ -50,6 +62,16 @@ const LOADING_STATES = ['STARTING', 'CHECKING', 'WARMING'];
 const MAX_TOKEN_OPTIONS = [
   ['', 'Profile default'], ['2048', '2k'], ['4096', '4k'], ['8192', '8k'], ['16384', '16k'],
 ];
+// The budget's label and what each choice means (AP-X-2a, F185-66): the most
+// output tokens one request may produce; "Profile default" sends none.
+export const MAX_TOKENS_LABEL = 'Antwortlänge';
+export const MAX_TOKEN_HELP = Object.freeze({
+  '': 'Profilstandard: die Länge, für die das Modellprofil qualifiziert ist (es wird kein Limit mitgeschickt).',
+  2048: 'Bis 2 048 Tokens: kurze Antworten, schnell fertig.',
+  4096: 'Bis 4 096 Tokens: übliche Antworten, auch mit etwas Code.',
+  8192: 'Bis 8 192 Tokens: lange Antworten oder größere Codeblöcke.',
+  16384: 'Bis 16 384 Tokens: sehr lange Ausgaben; dauert entsprechend länger.',
+});
 
 function _hostPlatform() {
   const host = globalThis;
@@ -282,7 +304,9 @@ export function createChatView({
     const left = _el('div', { className: 'status-bar-left' });
     const identity = _el('div', { className: 'chat-identity' });
     identity.appendChild(_el('h2', { id: 'chat-identity', className: 'os-view-title', text: 'Chat' }));
-    identity.appendChild(_el('span', { className: 'os-meta', text: slotId }));
+    el.device = _el('span', { className: 'chat-device os-meta', text: slotId });
+    el.device.title = slotId;
+    identity.appendChild(el.device);
     el.readiness = _el('div', { className: 'chat-readiness' });
     el.readiness.setAttribute('data-status', 'info');
     el.lamp = _el('span', { id: 'chat-status-lamp', className: 'status-lamp os-status-icon' });
@@ -316,17 +340,20 @@ export function createChatView({
     el.input.disabled = true;
     const controls = _el('div', { className: 'chat-input-controls' });
     el.maxTokens = _el('select', { id: 'chat-max-tokens', className: 'max-tokens-select os-select' });
-    el.maxTokens.setAttribute('aria-label', 'Max output tokens');
-    el.maxTokens.title = "Max output tokens per request (Profile default: the model profile's qualified value)";
+    el.maxTokens.setAttribute('aria-label', `${MAX_TOKENS_LABEL} (max output tokens)`);
+    el.maxTokens.title = MAX_TOKEN_HELP[''];
     for (const [value, label] of MAX_TOKEN_OPTIONS) {
       const option = _el('option', { text: label });
       option.value = value;
+      option.title = MAX_TOKEN_HELP[value];
       if (value === '') option.selected = true;
       el.maxTokens.appendChild(option);
     }
+    el.budget = _el('label', { className: 'chat-budget', text: MAX_TOKENS_LABEL });
+    el.budget.appendChild(el.maxTokens);
     el.send = _el('button', { id: 'chat-send', className: 'send-btn os-btn os-btn-primary', text: 'Send' });
     el.send.disabled = true;
-    controls.appendChild(el.maxTokens);
+    controls.appendChild(el.budget);
     controls.appendChild(el.send);
     row.appendChild(el.input);
     row.appendChild(controls);
@@ -346,6 +373,8 @@ export function createChatView({
     _on(el.input, 'keydown', handleKeydown);
     _on(el.statusText, 'click', handleStatusClick);
     _on(el.newChat, 'click', () => chatSession.clearChat());
+    // The help line follows the choice (the option titles say the same).
+    _on(el.maxTokens, 'change', () => { el.maxTokens.title = MAX_TOKEN_HELP[el.maxTokens.value] || MAX_TOKEN_HELP['']; });
   }
 
   // --- status (panels/chat-view.js:355-437, (retired AP-9a) chat-view-renderer.js:60-179) ----------
@@ -400,26 +429,21 @@ export function createChatView({
     );
     activeProfiles = running;
     multipleProfilesActive = running.length > 1;
-    const next = _deriveStatus(snap);
-    _statusChange(lastStatus, next);
-    lastStatus = next;
+    // A state change is the header's to show (F185-61): the per-transition
+    // notices of (retired AP-9a) panels/chat-view.js:420-437 are retired.
+    lastStatus = _deriveStatus(snap);
+    _paintDevice();
     renderStatus();
   }
 
-  function _statusChange(oldStatus, newStatus) {
-    // (retired AP-9a) panels/chat-view.js:420-437.
-    if (!oldStatus || oldStatus.state === newStatus.state) return;
-    const messages = {
-      STARTING: '\u{1F504} Loading profile...',
-      CHECKING: '\u{1F50D} Container started, checking health...',
-      WARMING: '\u{1F525} Health OK, warming up model...',
-      READY: '✅ Spark runtime READY',
-      STOPPING: '⏹️ Stopping runtime...',
-      STOPPED: '⚪ Spark runtime stopped',
-      ERROR: `❌ Error: ${newStatus.last_error || 'Unknown error'}`,
-    };
-    const msg = messages[newStatus.state];
-    if (msg) showSystemMessage(msg);
+  function _paintDevice() {
+    // F185-60: the slot's device name is its Access display name, as the store
+    // hydrated it (runtime-status-store.js hydrate(): /access/ops/clients
+    // display_name -> getSlots()); without one the slot id stays.
+    const slots = typeof runtimeStore.getSlots === 'function' ? runtimeStore.getSlots() : [];
+    const mine = (slots || []).find((s) => s && s.slot_id === slotId);
+    const name = mine && mine.display_name ? String(mine.display_name) : slotId;
+    if (el.device.textContent !== name) el.device.textContent = name;
   }
 
   function renderStatus() {
@@ -472,6 +496,7 @@ export function createChatView({
     el.send.setAttribute('aria-busy', isReady && chatSession.getSnapshot().pending ? 'true' : 'false');
 
     el.maxTokens.style.display = isReady && _workerReady() ? '' : 'none';
+    el.budget.style.display = el.maxTokens.style.display;
 
     let runtimeType = null;
     if (isOllama) {
@@ -547,6 +572,12 @@ export function createChatView({
 
   // --- bubbles ---------------------------------------------------------------
 
+  function _proseBody(text) {
+    const node = renderMarkdown(doc, text);
+    node.className = 'message-content os-message-body os-prose';
+    return node;
+  }
+
   function _appendBubble(role, content, options = {}) {
     // (retired AP-9a) chat-view-renderer.js:214-295 (non-loading branch).
     _removeEmptyState();
@@ -570,8 +601,11 @@ export function createChatView({
           </details>
         `;
     }
-    html += `<div class="message-content os-message-body">${escapeHtml(rest)}</div>`;
+    // A reply is read as Markdown (DOM built from text nodes); the operator's
+    // own words and system lines stay plain text.
+    if (role !== 'assistant') html += `<div class="message-content os-message-body">${escapeHtml(rest)}</div>`;
     div.innerHTML = html;
+    if (role === 'assistant') div.appendChild(_proseBody(rest));
 
     if (options.telemetry && role === 'assistant') {
       const t = options.telemetry;
@@ -645,6 +679,7 @@ export function createChatView({
     if (completion.budgetNotice) {
       html += `<div class="worker-error os-callout" data-status="degraded">${completion.budgetNotice.text}</div>`;
     }
+    let answer = null;
     if (result.final_answer) {
       const { think, rest } = extractThinkBlock(String(result.final_answer));
       if (think && diagnostics?.think_block_count === 0) {
@@ -655,22 +690,33 @@ export function createChatView({
           </details>
         `;
       }
-      html += `<div class="message-content os-message-body">${escapeHtml(rest || result.final_answer)}</div>`;
+      answer = rest || String(result.final_answer);
     } else {
       html += `<div class="message-content worker-error os-callout" data-status="offline">
         <span>Worker could not complete the task:
         <strong>${escapeHtml(result.termination)}</strong>${result.error ? ': ' + escapeHtml(result.error) : ''}</span>
       </div>`;
     }
-    if (completion.partialOutput) {
-      html += `
+    // The partial output (already-escaped text of the injected render model)
+    // follows the answer.
+    const partial = completion.partialOutput ? `
         <details class="think-block os-disclosure" data-status="degraded" open>
           <summary>${completion.partialOutput.marker} \u{00B7} ${completion.partialOutput.kindLabel}</summary>
           <div class="think-content os-disclosure-body">${completion.partialOutput.escapedText}</div>
         </details>
-      `;
+      ` : '';
+    if (answer === null) {
+      div.innerHTML = html + partial;
+    } else {
+      // The answer is Markdown built as DOM, so what follows it is a node too.
+      div.innerHTML = html;
+      div.appendChild(_proseBody(answer));
+      if (partial) {
+        const tail = _el('div', { className: 'message-partial' });
+        tail.innerHTML = partial;
+        div.appendChild(tail);
+      }
     }
-    div.innerHTML = html;
 
     const telemetry = _el('div', { className: 'telemetry os-message-foot' });
     telemetry.innerHTML = `
@@ -747,20 +793,25 @@ export function createChatView({
   function _buildLoading(kind, cid, startMs) {
     const node = _el('div', { id: 'chat-loading-message', className: 'message assistant os-message' });
     node.setAttribute('data-role', 'assistant');
-    const box = _el('div', { className: kind === 'worker' ? 'os-pending worker-loading' : 'os-pending' });
-    box.setAttribute('role', 'status');
-    box.appendChild(_el('span', { className: 'os-spinner' }));
-    const label = _el('span');
     let elapsedNode = null;
     if (kind === 'worker') {
-      label.appendChild(doc.createTextNode('Worker executing task… '));
-      elapsedNode = _el('span', { id: 'worker-elapsed', text: '[0s]' });
-      label.appendChild(elapsedNode);
+      // F185-65: one notice row: a pending badge with the words, the elapsed time.
+      const row = _el('div', { className: 'worker-loading os-notice' });
+      row.setAttribute('role', 'status');
+      row.setAttribute('data-status', 'pending');
+      const badge = _el('span', { className: 'os-badge', text: 'Worker executing task…' });
+      badge.setAttribute('data-status', 'pending');
+      elapsedNode = _el('span', { id: 'worker-elapsed', className: 'os-meta', text: '[0s]' });
+      row.appendChild(badge);
+      row.appendChild(elapsedNode);
+      node.appendChild(row);
     } else {
-      label.textContent = 'Thinking...';
+      const box = _el('div', { className: 'os-pending' });
+      box.setAttribute('role', 'status');
+      box.appendChild(_el('span', { className: 'os-spinner' }));
+      box.appendChild(_el('span', { text: 'Thinking...' }));
+      node.appendChild(box);
     }
-    box.appendChild(label);
-    node.appendChild(box);
     return { node, cid, kind, startMs, elapsedNode, timer: null };
   }
 

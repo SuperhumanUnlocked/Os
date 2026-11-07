@@ -1111,3 +1111,52 @@ test('AP-7 M6 an offline Governance panel leaves offline when Access comes back,
   view.dispose();
   g.dispose();
 });
+
+// --- BL-185 AP-X-2a: polish round 1 (PL review 2026-11-07) ----------------------
+
+test('AP-X-2a F185-57 governance: titled section surfaces with counts and empty states; a failed sessions read counts ?', async () => {
+  const f = await govFixture();
+  await govActive(f);
+  const sections = govFind(f.root, (n) => / os-section /.test(` ${n.className} `));
+  assert.deepStrictEqual(sections.map((s) => s.className), Array(3).fill('governance-section os-section'));
+  assert.deepStrictEqual(sections.map((s) => govFind(s, (n) => n.className === 'os-section-title')[0].textContent),
+    ['Pending Requests', 'Active Sessions', 'Client Approval Settings']);
+  for (const s of sections) assert.strictEqual(s.children[0].className, 'section-header os-section-head', 'the head comes first');
+  // Pending: the count and Refresh in the head; the empty list says so.
+  const head = sections[0].children[0];
+  assert.deepStrictEqual(head.children.map((n) => n.className), ['os-section-title', 'pending-count os-count', 'os-section-actions']);
+  assert.strictEqual(head.children[2].children[0], f.byId('governance-refresh-pending'));
+  assert.strictEqual(f.byId('governance-pending-count').textContent, '0');
+  assert.deepStrictEqual(govFind(f.byId('governance-pending-list'), (n) => n.className === 'os-empty').map((n) => n.textContent),
+    ['No pending requests']);
+  // Sessions: a count of what the read listed, and the empty state.
+  const sessionsCount = f.byId('governance-sessions-count');
+  assert.deepStrictEqual([sessionsCount.textContent, sessionsCount.hidden, sessionsCount.dataset.completeness, sessionsCount.className],
+    ['0', false, 'complete', 'sessions-count os-count']);
+  assert.strictEqual(f.byId('governance-sessions-container').innerHTML, '<p class="os-empty">No active sessions</p>');
+
+  const g = await govFixture();
+  g.client.getSessionsList = () => Promise.resolve({ sessions: [
+    { client_id: 'external_1', session_id: 's1', started_at: null, expires_at: null },
+    { client_id: 'external_2', session_id: 's2', started_at: null, expires_at: null }] });
+  await govActive(g);
+  assert.strictEqual(g.byId('governance-sessions-count').textContent, '2');
+
+  const h = await govFixture();
+  h.client.getSessionsList = () => Promise.reject(new Error('HTTP 503'));
+  await govActive(h);
+  const unknown = h.byId('governance-sessions-count');
+  assert.deepStrictEqual([unknown.textContent, unknown.dataset.completeness], ['?', 'unknown'], 'a failed read is ?, never 0');
+});
+
+test('AP-X-2a F185-58 governance: the workspace root is a read-only field beside Change root…', async () => {
+  const { html } = await renderedGrantSettings(grantSettings());
+  assert.match(html, /<label for="gov-root-external_1" class="os-meta-label">Workspace root<\/label>/);
+  assert.match(html, /<input type="text" id="gov-root-external_1" class="gov-root-input os-input" readonly\s+value="D:\\Lab"/);
+  assert.match(html, /class="gov-root-field"[\s\S]*class="gov-client-actions"[\s\S]*class="gov-root-input os-input"[\s\S]*class="btn-change-root os-btn os-btn-secondary"/,
+    'field, then its button, in one row');
+  assert.doesNotMatch(html, /· Workspace root:/, 'the root is no longer a line of meta text');
+  const unset = await renderedGrantSettings(grantSettings({ clients: [
+    { client_id: 'external_1', display_name: 'C', is_bound: true, visible_in_ui: true, grants: {}, workspace_root: null }] }));
+  assert.match(unset.html, /value="" placeholder="\(not set\)"/);
+});

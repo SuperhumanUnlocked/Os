@@ -2444,3 +2444,29 @@ test('F152-26 the profile-change notice stays while the imbalance persists', asy
   f.store.emit();
   assert.strictEqual(notice(), null, 'the notice outlived its imbalance');
 });
+
+// --- BL-185 AP-X-2a: polish round 1 (PL review 2026-11-07) ----------------------
+
+test('AP-X-2a F185-56 runtime: the status strip (shape + words) sits in the card summary; the body is Runtime / Model / KV-cache', async () => {
+  const f = await rtFixture();
+  await f.activate();
+  const summary = rtByClass(f.root, 'runtime-header')[0];
+  const strip = rtByClass(summary, 'runtime-state-display')[0];
+  assert.ok(strip, 'the strip is in the summary: visible with the card folded');
+  assert.strictEqual(strip.className, 'runtime-state-display os-strip');
+  assert.deepStrictEqual(strip.childNodes.filter((n) => n.nodeType === 1).map((n) => n.className.split(' ')[0]), ['runtime-lamp', 'state-text']);
+  assert.deepStrictEqual([strip.dataset.status, rtByClass(strip, 'state-text')[0].textContent], ['info', 'Offline']);
+  assert.strictEqual(summary.childNodes[0], f.byId('rtl-title-internal_2'), 'title first, then the strip');
+
+  f.store.runtime.internal_2 = { vllm: { state: 'READY', profile: 'vllm-a' } };
+  f.store.emit();
+  assert.deepStrictEqual([strip.dataset.status, rtByClass(strip, 'state-text')[0].textContent], ['healthy', 'Ready']);
+
+  const titles = rtByClass(f.root, 'os-subsection-title').map((n) => n.textContent);
+  assert.deepStrictEqual(titles, ['Runtime', 'Model', 'KV-cache']);
+  const [runtimeSec, modelSec, kvSec] = rtByClass(f.root, 'runtime-section');
+  assert.ok(rtByClass(runtimeSec, 'runtime-selector').length === 1 && rtByClass(runtimeSec, 'control-axis').length === 1);
+  assert.ok(['profile-selector', 'deploy-axis', 'runtime-profile'].every((c) => rtByClass(modelSec, c).length === 1));
+  assert.ok(rtByClass(kvSec, 'param-group').length === 1);
+  assert.strictEqual(rtByClass(f.root, 'runtime-card-body')[0].childNodes.length, 1, 'one body, its sections inside');
+});

@@ -7,7 +7,8 @@
  * with their grant rows, and the two modals' fields. No hex colour, no
  * important-flag override; the 93 rule blocks of the pre-AP-7 stylesheet were
  * replaced. The view's height is the shell's (css/shell.css, F185-47); the
- * page never scrolls, the workspace does.
+ * page never scrolls, the workspace does. AP-X-2a: the three sections are
+ * titled .os-section surfaces with counts; the workspace root is a field.
  */
 
 #governance-panel-container {
@@ -16,34 +17,14 @@
   margin: 0 auto;
 }
 
-/* --- sections: spacing and typography, not frames ----------------------------- */
+/* --- sections: titled surfaces (.os-section, AP-X-2a F185-57) ------------------ */
 
 .governance-content {
   display: grid;
-  row-gap: var(--os-space-8);
+  row-gap: var(--os-space-6);
 }
 /* The online / offline halves switch by `hidden`; keep it stronger than display. */
 .governance-content[hidden] { display: none; }
-
-.governance-section {
-  display: grid;
-  row-gap: var(--os-space-3);
-}
-
-.governance-section > h3,
-.section-header > h3 {
-  margin: 0;
-  font-size: var(--os-font-size-card-title);
-  font-weight: var(--os-font-weight-semibold);
-  line-height: 24px;
-}
-
-.section-header {
-  display: flex;
-  align-items: center;
-  gap: var(--os-space-3);
-}
-.section-header > .os-btn { margin-left: auto; }
 
 /* --- pending requests ----------------------------------------------------------- */
 
@@ -108,10 +89,23 @@
   align-content: start;
 }
 
+/* The workspace root: its label over a read-only field and the Change button
+ * (F185-58). */
+.gov-root-field {
+  display: grid;
+  row-gap: var(--os-space-1);
+}
 .gov-client-actions {
-  display: flex;
-  justify-content: flex-end;
-  order: 1;                         /* under the details on screen, first in the markup */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--os-space-2);
+}
+.gov-root-input {
+  width: 100%;
+  min-width: 0;
+  font-family: var(--os-font-mono);
+  font-size: var(--os-font-size-meta);
 }
 
 .gov-client-details > summary {
@@ -199,5 +193,7 @@
 
 @media (max-width: 640px) {
   .gov-grant-row { grid-template-columns: minmax(0, 1fr); row-gap: var(--os-space-1); }
+  .gov-client-actions { grid-template-columns: minmax(0, 1fr); row-gap: var(--os-space-2); }
+  .gov-client-actions > .os-btn { justify-self: end; }
   .request-header .request-time { margin-left: 0; }
 }

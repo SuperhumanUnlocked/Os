@@ -1,5 +1,5 @@
 // The non-modal approval card (BL-185 AP-5c; design §3, §9.1). No fetch of
-// its own, no timers, no storage, no globals.
+// its own, no storage; its one timer (the toast's) comes through `platform`.
 //
 // It reads ONLY the status summary's `requests` (the same 10 s pending read
 // the badge uses) and decides through the SAME AccessClient methods and typed
@@ -17,12 +17,16 @@
 //     only, never a quick Approve;
 //   - Dismiss / Escape close the display only. The same id+state is not shown
 //     again; a changed state queues it again;
-//   - Approve / Reject call the Access method once; both are disabled while
-//     the call is in flight and after any answer (no automatic retry). The
-//     answer is the typed outcome, never HTTP success;
-//   - the card leaves only when a later read from a COMPLETE source no longer
-//     lists the request (authoritativeKindsFor: a capped write page or an
-//     unread source proves nothing);
+//   - Approve / Reject call the Access method once (no automatic retry; a
+//     request already in flight cannot be decided again). E17c (PL review
+//     2026-11-07): the click CLOSES the card at once and the next queued
+//     request shows; the typed outcome, never HTTP success, arrives as a toast
+//     in the shared wording (shared/outcome-wording.js);
+//   - the request itself is not removed by the click: it stays in Actions and
+//     Governance until a later read from a COMPLETE source no longer lists it
+//     (authoritativeKindsFor: a capped write page or an unread source proves
+//     nothing); its id+state counts as shown, so it does not reopen a card;
+//     a card still open leaves on that same authoritative read;
 //   - another request meanwhile waits in the queue; cards never stack.
 // Non-modal: no backdrop, the card never takes focus, its buttons are plain
 // focusable buttons with visible labels, and closing it is never a rejection.
@@ -39,6 +43,20 @@ import { outcomeMarker, OUTCOME_BADGE_STATUS } from '../shared/outcome-wording.j
 export const ACTIONABLE_STATES = Object.freeze({ write: ['pending'], session: ['pending'] });
 
 const KIND_LABEL = { write: 'Write request', session: 'Session request' };
+
+/** How long the outcome toast stays (E17c). */
+export const OUTCOME_TOAST_MS = 4000;
+
+function _hostTimers() {
+  return {
+    setTimeout: (fn, ms) => {
+      const id = globalThis.setTimeout(fn, ms);
+      if (id && typeof id.unref === 'function') id.unref();   // never holds a Node test process open
+      return id;
+    },
+    clearTimeout: (id) => globalThis.clearTimeout(id),
+  };
+}
 
 // The shared component classes (css/components.css, concept §D5a).
 const BTN = {
@@ -91,23 +109,28 @@ function _inside(node, target) {
  * @param {any} [options.host]   the card element (shell.js creates it); null = no paint
  * @param {any} [options.doc]    the document (Escape inside the card dismisses)
  * @param {(text: string) => boolean} [options.confirm]  shared confirmation port (unused, see header)
+ * @param {{setTimeout?: Function, clearTimeout?: Function}} [options.platform]  the toast timer; host timers by default
  * @returns {{mount(): void, dispose(): void,
- *            getState(): {current: (object|null), phase: string, queue: string[], outcome: (object|null)}}}
+ *            getState(): {current: (object|null), queue: string[], inFlight: string[],
+ *                         outcome: (object|null), toast: (object|null)}}}
  */
-export function createApprovalCard({ statusSummary, accessClient, navigate, host = null, doc = null, confirm } = {}) {
+export function createApprovalCard({
+  statusSummary, accessClient, navigate, host = null, doc = null, confirm, platform,
+} = {}) {
   if (!statusSummary || typeof statusSummary.subscribe !== 'function' || typeof statusSummary.getSnapshot !== 'function') {
     throw new Error('createApprovalCard: statusSummary.getSnapshot/subscribe is required');
   }
   void confirm;
+  const timers = Object.assign(_hostTimers(), platform || {});
   const baseline = { write: false, session: false };
   const presented = new Map();      // key -> state already shown / dismissed / baselined
   const queue = [];                 // keys, in order of discovery
   let latest = new Map();           // key -> item from the latest snapshot
   let sources = { write: 'unknown', session: 'unknown' };
   let current = null;               // the item on the card
-  let phase = 'idle';               // idle | in_flight | answered
-  let outcome = null;               // {action, kind, text}
-  let busyAction = null;            // the decision in flight, for aria-busy
+  const inFlight = new Set();       // keys whose decision has not answered yet
+  let outcome = null;               // the last answer: {key, action, kind, text}
+  let toast = null;                 // {node, timer, kind, text, status} while shown
   let offSummary = () => {};
   const listeners = [];
   let disposed = false;
@@ -121,9 +144,6 @@ export function createApprovalCard({ statusSummary, accessClient, navigate, host
 
   function _showNext() {
     current = null;
-    phase = 'idle';
-    outcome = null;
-    busyAction = null;
     while (queue.length) {
       const item = latest.get(queue.shift());
       if (item && _eligible(item)) {
@@ -185,8 +205,9 @@ export function createApprovalCard({ statusSummary, accessClient, navigate, host
   // --- decisions ------------------------------------------------------------------
 
   async function decide(action) {
-    if (!current || phase !== 'idle' || !hasDecisionDetail(current)) return;
+    if (!current || !hasDecisionDetail(current) || inFlight.has(requestKey(current))) return;
     const item = current;
+    const key = requestKey(item);
     const call = item.kind === 'write'
       ? () => (action === 'approve' ? accessClient.approvePending(item.id) : accessClient.rejectPending(item.id))
       : () => (action === 'approve'
@@ -195,10 +216,10 @@ export function createApprovalCard({ statusSummary, accessClient, navigate, host
     const classify = item.kind === 'write'
       ? (body) => classifyWriteAction(action, body)
       : (body) => classifySessionAction(action === 'approve' ? 'approve' : 'deny', body);
-    phase = 'in_flight';
-    busyAction = action;
-    outcome = null;
-    _render();
+    // E17c: the card closes on the click; the queue moves on; the request
+    // stays listed (Actions, Governance) until the authoritative re-read.
+    inFlight.add(key);
+    _close();
     let typed;
     try {
       const body = await call();
@@ -212,13 +233,38 @@ export function createApprovalCard({ statusSummary, accessClient, navigate, host
         message: e && e.message ? String(e.message) : null,
       };
     }
-    // The card moved on meanwhile (an authoritative read removed the request):
-    // the answer is Governance's to show now, not this card's.
-    if (disposed || !current || requestKey(current) !== requestKey(item)) return;
-    phase = 'answered';
-    busyAction = null;
-    outcome = { action, ...outcomeLine(action, typed) };
-    _render();
+    inFlight.delete(key);
+    if (disposed) return;
+    outcome = { key, action, ...outcomeLine(action, typed) };
+    _showToast(outcome);
+  }
+
+  // --- the outcome toast (E17c) -------------------------------------------------
+
+  function _clearToast() {
+    if (!toast) return;
+    timers.clearTimeout(toast.timer);
+    if (toast.node && toast.node.parentNode) toast.node.parentNode.removeChild(toast.node);
+    toast = null;
+  }
+
+  function _showToast(answer) {
+    _clearToast();
+    const status = OUTCOME_BADGE_STATUS[answer.kind] || 'unknown';
+    const owner = (doc && typeof doc.createElement === 'function') ? doc : (host && host.ownerDocument) || null;
+    const body = owner && owner.body && typeof owner.body.appendChild === 'function' ? owner.body : null;
+    let node = null;
+    if (body) {
+      node = owner.createElement('div');
+      node.className = 'os-toast approval-toast';
+      node.textContent = answer.text;
+      node.setAttribute('role', 'status');
+      node.setAttribute('data-status', status);
+      body.appendChild(node);
+    }
+    const shown = { node, kind: answer.kind, text: answer.text, status, timer: null };
+    shown.timer = timers.setTimeout(() => { if (toast === shown) _clearToast(); }, OUTCOME_TOAST_MS);
+    toast = shown;
   }
 
   function dismiss() {
@@ -257,7 +303,6 @@ export function createApprovalCard({ statusSummary, accessClient, navigate, host
     if (!current) return;
     const item = current;
     host.setAttribute('data-kind', item.kind);
-    host.setAttribute('data-phase', phase);
 
     const head = _el('div', { className: 'os-card-head' });
     head.appendChild(_el('h2', { className: 'os-card-title', text: KIND_LABEL[item.kind] || 'Request' }));
@@ -288,27 +333,10 @@ export function createApprovalCard({ statusSummary, accessClient, navigate, host
         text: 'Not enough detail to decide here. Open it in Governance.',
       }));
     }
-    if (phase === 'in_flight') {
-      host.appendChild(_el('p', {
-        className: 'os-card-outcome os-card-note', text: 'Sending…', attrs: { role: 'status' },
-      }));
-    } else if (outcome) {
-      host.appendChild(_el('p', {
-        className: 'os-card-outcome os-card-note os-badge',
-        text: outcome.text,
-        attrs: { role: 'status', 'data-status': OUTCOME_BADGE_STATUS[outcome.kind] || 'unknown' },
-      }));
-    }
-
     const row = _el('div', { className: 'os-card-actions' });
     if (complete) {
-      const locked = phase !== 'idle';
-      const reject = _button('Reject', BTN.destructive, () => decide('reject'), { disabled: locked });
-      const approve = _button('Approve', BTN.primary, () => decide('approve'), { disabled: locked });
-      if (busyAction === 'reject') reject.setAttribute('aria-busy', 'true');
-      if (busyAction === 'approve') approve.setAttribute('aria-busy', 'true');
-      row.appendChild(reject);
-      row.appendChild(approve);
+      row.appendChild(_button('Reject', BTN.destructive, () => decide('reject')));
+      row.appendChild(_button('Approve', BTN.primary, () => decide('approve')));
     }
     row.appendChild(_button('Details', BTN.secondary, details));
     host.appendChild(row);
@@ -334,6 +362,7 @@ export function createApprovalCard({ statusSummary, accessClient, navigate, host
     if (disposed) return;
     disposed = true;
     offSummary();
+    _clearToast();
     listeners.forEach(([node, type, fn]) => node.removeEventListener(type, fn));
     listeners.length = 0;
     if (host) {
@@ -351,9 +380,10 @@ export function createApprovalCard({ statusSummary, accessClient, navigate, host
     details,
     getState: () => ({
       current: current ? { ...current } : null,
-      phase,
       queue: queue.slice(),
+      inFlight: Array.from(inFlight),
       outcome: outcome ? { ...outcome } : null,
+      toast: toast ? { kind: toast.kind, text: toast.text, status: toast.status } : null,
     }),
   };
 }

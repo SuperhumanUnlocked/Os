@@ -7,7 +7,8 @@
  * composer that is always visible, in a centred reading column. No hex colour,
  * no important-flag override; every rule of the pre-AP-6 stylesheet was replaced (78 rules
  * removed). The view's height comes from the workspace grid, never from the
- * viewport (F185-38).
+ * viewport (F185-38). AP-X-2a (polish round 1): the header on a surface step,
+ * the labelled budget, the worker notice row and a bounded reply column.
  */
 
 /* The wrapper's height is the shell's (css/shell.css, F185-47); the view
@@ -34,12 +35,16 @@
 
 /* --- header: identity, readiness, runtime family; New Chat --------------- */
 
+/* The header stands on its own surface step, apart from the thread (F185-62). */
 .status-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--os-space-4);
   min-width: 0;
+  padding: var(--os-space-3) var(--os-space-4);
+  border-radius: var(--os-radius-card);
+  background: var(--os-color-surface);
 }
 
 .status-bar-left {
@@ -55,7 +60,9 @@
   display: flex;
   align-items: baseline;
   gap: var(--os-space-2);
+  min-width: 0;
 }
+.chat-device { overflow-wrap: anywhere; }
 
 .chat-readiness {
   display: inline-flex;
@@ -96,6 +103,13 @@
   row-gap: var(--os-space-1);
 }
 .system-messages-container:empty { display: none; }
+
+/* Each part keeps its own row, so a hidden (empty) notices row never hands
+ * the thread's 1fr row to the composer. */
+.chat-view > .status-bar { grid-row: 1; }
+.chat-view > .system-messages-container { grid-row: 2; }
+.chat-view > .chat-messages { grid-row: 3; }
+.chat-view > .chat-input-area { grid-row: 4; }
 .system-messages-clear { justify-self: end; }
 
 /* --- thread ------------------------------------------------------------------ */
@@ -127,6 +141,15 @@
 
 #worker-elapsed { font-variant-numeric: tabular-nums; }
 
+/* The worker's notice row sits in the reply column, as wide as its words; the
+ * waiting message wears the notice's own bar, not the reply marker. */
+.worker-loading { justify-self: start; grid-template-columns: auto auto; }
+#chat-loading-message { padding-left: 0; box-shadow: none; }
+
+/* A reply reads in a bounded column (the measure is the shared .os-prose one);
+ * its surface and left marker are the shared assistant message. */
+.chat-messages .os-message[data-role="assistant"] { max-width: calc(72ch + var(--os-space-4)); }
+
 /* --- composer: one surface; input, budget and Send --------------------------- */
 
 .chat-input-area {
@@ -154,12 +177,22 @@
   gap: var(--os-space-2);
 }
 
+/* "Antwortlänge" names the budget select it wraps (F185-66). */
+.chat-budget {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--os-space-2);
+  color: var(--os-color-text-secondary);
+  font-size: var(--os-font-size-meta);
+}
+
 /* --- narrow / short (1280x800 at 200 % zoom = 640x400) ------------------------
  * The thread keeps room to read: the composer shrinks to one line and the
  * gaps tighten before anything is hidden. */
 
 @media (max-height: 560px) {
   .chat-view { row-gap: var(--os-space-2); }
+  .status-bar { padding: var(--os-space-1) var(--os-space-3); }
   .chat-input-area { padding: var(--os-space-2); }
   .chat-input { min-height: var(--os-control-height); }
 }

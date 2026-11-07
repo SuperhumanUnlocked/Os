@@ -1285,9 +1285,21 @@ export function createRuntimeView({
     return details;
   }
 
-  function _renderRuntimeBody(slot, rt, r) {                 // renderer :381-423
+  // AP-X-2a (F185-56): the card body reads as three titled sections. Runtime:
+  // which runtime and its control axis; Model: the profile, its deploy axis and
+  // the active profile; KV-cache: the parameter group and its warnings (an
+  // Ollama card has no KV parameter, so its notes stay under Model).
+  function _subsection(title, ...children) {
+    return h('section', { class: 'runtime-section os-subsection' },
+      h('h4', { class: 'os-subsection-title', text: title }), ...children);
+  }
+
+  function _renderRuntimeBody(slot, rt, r, runtimeSelector) {  // renderer :381-423
     const runtimeSpec = (specs.runtimes || []).find(x => x.id === rt);
-    if (!runtimeSpec) return h('p', { class: 'os-empty', text: `Runtime "${rt}" not in specs` });
+    if (!runtimeSpec) {
+      return h('div', { class: 'runtime-body', dataset: { runtime: rt } }, runtimeSelector,
+        h('p', { class: 'os-empty', text: `Runtime "${rt}" not in specs` }));
+    }
     const isOllama = rt === 'ollama';
     const state = store.getRuntimeState(slot, rt);
     const activeDto = state.profile ? profiles.find(x => x.profile_id === state.profile) : null;
@@ -1299,7 +1311,6 @@ export function createRuntimeView({
       class: 'profile-value', title: activeProfileTitle(activeDto),
       text: activeProfileLabel(state.profile, activeDto),
     });
-    r.stateText = h('span', { class: 'state-text' });
     r.params = h('div', { class: 'runtime-params' },
       (runtimeSpec.groups || []).map(g => _renderParamGroup(slot, rt, g, r)));
     r.warnings = _warningsNode(slot, rt);
@@ -1312,14 +1323,28 @@ export function createRuntimeView({
     }
 
     return h('div', { class: 'runtime-body', dataset: { runtime: rt } },
-      dropdown.node,
-      r.deployAxis,
-      h('div', { class: 'runtime-profile' }, 'Active Profile: ', r.profileValue),
-      h('div', { class: 'runtime-state-display' }, r.stateText),
-      r.controlAxis,
-      isOllama ? h('div', { class: 'ollama-info os-callout', dataset: { status: 'info' } },
-        h('span', { class: 'ollama-info-text', text: runtimeSpec.info_text || 'No configuration needed.' })) : null,
-      r.params);
+      _subsection('Runtime', runtimeSelector, r.controlAxis),
+      _subsection('Model',
+        dropdown.node,
+        r.deployAxis,
+        h('div', { class: 'runtime-profile' }, 'Active Profile: ', r.profileValue),
+        isOllama ? h('div', { class: 'ollama-info os-callout', dataset: { status: 'info' } },
+          h('span', { class: 'ollama-info-text', text: runtimeSpec.info_text || 'No configuration needed.' })) : null,
+        isOllama ? r.params : null),
+      isOllama ? null : _subsection('KV-cache', r.params));
+  }
+
+  // The status strip (F185-56): the lamp's shape and the state in words, in
+  // the card's summary, so it shows with the card folded (the title already
+  // names the running family).
+  function _renderStatusStrip(slot, rt, r) {
+    const state = store.getRuntimeState(slot, rt);
+    r.stateText = h('span', { class: 'state-text' });
+    r.stateText.textContent = smartStateText(state);
+    r.strip = h('div', {
+      class: 'runtime-state-display os-strip', dataset: { status: _lampStatus(state.state) },
+    }, r.lamp, r.stateText);
+    return r.strip;
   }
 
   function _renderClientAccordion(entry) {                    // renderer :314-350
@@ -1330,7 +1355,7 @@ export function createRuntimeView({
     r.buttons = _renderButtons(slot, rt, r);
     const sel = _renderRuntimeSelector(slot);
     r.runtimeSelect = sel.select;
-    r.body = h('div', { class: 'runtime-card-body' }, sel.node, _renderRuntimeBody(slot, rt, r));
+    r.body = h('div', { class: 'runtime-card-body' }, _renderRuntimeBody(slot, rt, r, sel.node));
     r.lamp = h('span', { class: `runtime-lamp os-status-icon ${lampClass(state.state)}`, attrs: { 'aria-hidden': 'true' } });
     r.title = h('span', {
       class: 'runtime-name', id: `rtl-title-${slot}`,
@@ -1339,7 +1364,7 @@ export function createRuntimeView({
     r.accordion = h('details', {
       class: 'runtime-card-details', id: `rtl-accordion-${slot}`, open: store.getAccordionOpen(slot),
     }, r.header = h('summary', { class: 'runtime-header', dataset: { status: _lampStatus(state.state) } },
-      r.lamp, ' ', r.title), r.body);
+      r.title, _renderStatusStrip(slot, rt, r)), r.body);
     r.card = h('div', {
       class: `runtime-card os-card${state.state === 'UNKNOWN_RUNNING_PROFILE' ? ' recovery-unknown' : ''}`,
       dataset: { slot },
@@ -1413,6 +1438,7 @@ export function createRuntimeView({
       const state = store.getRuntimeState(slot, rt);
       r.lamp.className = `runtime-lamp os-status-icon ${lampClass(state.state)}`;
       if (r.header) r.header.dataset.status = _lampStatus(state.state);
+      if (r.strip) r.strip.dataset.status = _lampStatus(state.state);
       if (r.profileValue) {
         const dto = state.profile ? profiles.find(x => x.profile_id === state.profile) : null;
         const badge = dto && dto.worker_capable ? ' \u{1F41D}' : '';

@@ -777,6 +777,14 @@ function cvFind(node, pred, out = []) {
   return out;
 }
 
+// The text a DOM-built subtree shows (the double keeps textContent per node):
+// a node's own text, else its children's, in order.
+function cvText(node) {
+  if (node.tagName === '#text' || node.children.length === 0) return node.textContent;
+  return node.children.map(cvText).join('');
+}
+const cvByClass = (node, cls) => cvFind(node, (n) => ` ${n.className} `.includes(` ${cls} `));
+
 // Manual clock + interval registry: nothing fires unless the test ticks it.
 function cvTimers() {
   let t = 1000000;
@@ -1010,8 +1018,9 @@ test('chat view: send goes to the session once; Enter sends, Shift+Enter does no
   assert.equal(f.byId('chat-loading-message'), null);
   const reply = f.bubbles().at(-1);
   assert.equal(reply.className, 'message assistant os-message');
-  assert.match(reply.innerHTML, /<div class="message-content os-message-body">ok<\/div>/);
-  assert.match(reply.children[0].innerHTML, /Time<\/span> 2\.5s/);
+  const body = cvByClass(reply, 'message-content')[0];
+  assert.deepEqual([body.className, cvText(body)], ['message-content os-message-body os-prose', 'ok']);
+  assert.match(cvByClass(reply, 'telemetry')[0].innerHTML, /Time<\/span> 2\.5s/);
   assert.deepEqual(f.session.getSnapshot().arrivals, [], 'rendered arrival acknowledged');
 });
 
@@ -1119,7 +1128,7 @@ test('chat view: the resume driver reads every 2 s while pending and stops when 
   await cvFlush();
   assert.equal(f.session.getSnapshot().pending, null);
   assert.equal(f.timers.timers.size, 0, 'driver and counter stop once pending clears');
-  assert.match(f.bubbles().at(-1).innerHTML, /recovered answer/);
+  assert.equal(cvText(cvByClass(f.bubbles().at(-1), 'message-content')[0]), 'recovered answer');
   assert.equal(f.byId('chat-input').disabled, false);
   assert.equal(f.m2.executes.length, 0, 'the view never executes');
 });
@@ -1131,7 +1140,7 @@ test('chat view: dispose stops every timer and releases DOM, store and session',
   f.view.activate({ isCurrent: () => true });
   await cvFlush();
   f.session.reconcileResult({ correlationId: 'other', result: { content: 'x' } });
-  f.bubbles().find((b) => b.id !== 'chat-loading-message').children[0].children[0].dispatch('click');
+  cvByClass(f.bubbles().find((b) => b.id !== 'chat-loading-message'), 'copy-btn')[0].dispatch('click');
   await cvFlush();
   assert.ok(f.timers.timers.size >= 3, 'driver, counter and copy reset armed');
   const send = f.byId('chat-send');
@@ -2362,15 +2371,22 @@ async function acFixture({ write = [], session = [], failFirst = false } = {}) {
     removeEventListener(type, fn) { if (docListeners.has(type)) docListeners.get(type).delete(fn); },
     fire(type, event) { Array.from(docListeners.get(type) || []).forEach((fn) => fn(event)); },
   });
+  doc.body = cvNode(doc, 'body');          // where the outcome toast goes (E17c)
   const host = cvNode(doc, 'section');
   host.hidden = true;
   const composer = cvNode(doc, 'textarea');
   const navigated = [];
   const confirms = [];
+  const toastTimers = new Map();
+  let nextTimer = 1;
   const card = createApprovalCard({
     statusSummary: f.summary, accessClient: f.access, host, doc,
     navigate: (id) => { navigated.push(id); return Promise.resolve(); },
     confirm: (text) => { confirms.push(text); return true; },
+    platform: {
+      setTimeout(fn, ms) { const id = nextTimer++; toastTimers.set(id, { fn, ms }); return id; },
+      clearTimeout(id) { toastTimers.delete(id); },
+    },
   });
   f.summary.mount(f.header);           // entry.js order: summary, then the card
   card.mount();
@@ -2380,8 +2396,11 @@ async function acFixture({ write = [], session = [], failFirst = false } = {}) {
   const button = (label) => buttons().find((b) => b.textContent === label) || null;
   const state = () => card.getState();
   const showing = () => (state().current ? `${state().current.kind}:${state().current.id}` : null);
+  const toasts = () => doc.body.children.filter((n) => /os-toast/.test(n.className));
+  const expireToast = () => Array.from(toastTimers.values()).forEach((x) => x.fn());
   return {
     f, rows, calls, card, host, doc, composer, navigated, confirms, read, buttons, button, state, showing,
+    toasts, toastTimers, expireToast,
     setAnswer(fn) { answer = fn; },
   };
 }
@@ -2477,33 +2496,41 @@ test('AP-5c §9.1 row 4: Dismiss / Escape close the display only; the same id+st
   assert.equal(t.showing(), 'write:w1', 'a changed state queues it again');
 });
 
-test('AP-5c §9.1 rows 5+6: Approve calls Access ONCE, disabled in flight; a 200 that is not executed is not success; it leaves only on an authoritative re-read', async () => {
+test('AP-5c §9.1 rows 5+6 (E17c): Approve calls Access ONCE and closes the card; a 200 that is not executed is not success; the request stays listed until the re-read', async () => {
   const t = await acFixture();
   t.rows.write.push(acWrite('w1'));
   await t.read();
   let release;
   t.setAnswer(() => new Promise((resolve) => { release = resolve; }));
-  t.button('Approve').dispatch('click');
-  t.button('Approve').dispatch('click');
+  const approve = t.button('Approve');
+  approve.dispatch('click');
+  approve.dispatch('click');                                       // the closed card's button: nothing
   t.card.approve();
   t.card.reject();
   assert.deepEqual(t.calls, [['approve', 'w1']], 'one call');
-  assert.equal(t.state().phase, 'in_flight');
-  assert.deepEqual([t.button('Approve').disabled, t.button('Reject').disabled], [true, true]);
+  assert.deepEqual([t.showing(), t.host.hidden], [null, true], 'E17c: the card closes on the click');
+  assert.deepEqual(t.state().inFlight, ['write:w1']);
+  assert.deepEqual(t.f.summary.getSnapshot().requests.items.map((i) => i.id), ['w1'], 'still in Actions');
   release({ outcome: 'rejected', reason: 'gate refused' });       // HTTP 200 body, refused
   await settle();
   assert.equal(t.state().outcome.kind, 'unconfirmed', 'HTTP success alone is never success');
-  assert.match(cvFind(t.host, (n) => /os-card-outcome/.test(n.className))[0].textContent, /^Approval not confirmed/);
-  assert.deepEqual([t.button('Approve').disabled, t.button('Reject').disabled], [true, true], 'no second submission');
-  assert.equal(t.showing(), 'write:w1', 'still listed: the card stays');
+  assert.deepEqual(t.state().toast, { kind: 'unconfirmed', text: 'Approval not confirmed: refused by the server — gate refused', status: 'degraded' });
+  await t.read();
+  assert.equal(t.showing(), null, 'the same id+state does not reopen a card');
+  assert.deepEqual(t.calls, [['approve', 'w1']], 'no second submission');
   assert.deepEqual(t.confirms, [], 'Governance confirms no approve/reject, so neither does the card');
 
+  const v = await acFixture();
+  v.rows.write.push(acWrite('w3'));
+  await v.read();
+  v.card.approve();
+  await settle();
+  assert.equal(v.state().outcome.text, 'Approved — waiting for the pending list to confirm');
+
+  // A card still open leaves only on an authoritative re-read.
   const u = await acFixture();
   u.rows.write.push(acWrite('w2'));
   await u.read();
-  u.card.approve();
-  await settle();
-  assert.equal(u.state().outcome.text, 'Approved — waiting for the pending list to confirm');
   // A capped page (100 rows, w2 not among them) proves nothing: the card stays.
   u.rows.write = Array.from({ length: 100 }, (_, i) => acWrite(`cap${i}`, { status: 'approved' }));
   await u.read();
@@ -2533,15 +2560,46 @@ test('AP-5c §9.1 row 7: an unread source keeps its rows and the card; an error 
   await settle();
   assert.equal(t.state().outcome.kind, 'unconfirmed');
   assert.match(t.state().outcome.text, /^Rejection not confirmed: HTTP 504 — timeout/);
+  assert.equal(t.state().toast.text, t.state().outcome.text, 'the toast says the typed outcome');
   t.rows.writeFails = true;
   await t.read();
   await t.read();
   assert.equal(t.f.summary.getSnapshot().requests.sources.write, 'unknown');
-  assert.deepEqual(t.f.summary.getSnapshot().requests.items.map((i) => i.id), ['w1'], 'last known rows kept');
-  assert.equal(t.showing(), 'write:w1', 'unknown is not gone');
+  assert.deepEqual(t.f.summary.getSnapshot().requests.items.map((i) => i.id), ['w1'], 'last known rows kept: unknown is not gone');
   assert.equal(t.f.summary.getSnapshot().pending.text, '?');
   assert.deepEqual(t.calls, [['reject', 'w1']], 'no automatic retry');
-  assert.ok(t.button('Details'), 'Governance stays reachable');
+  assert.equal(t.showing(), null, 'the decided card stays closed; Governance and Actions keep the request');
+});
+
+test('AP-X-2a E17c: the card closes on Approve/Reject, the next request shows at once, the outcome is a toast in the shared wording', async () => {
+  const wording = await import(apUrl('shared/outcome-wording.js'));
+  const t = await acFixture();
+  t.rows.write.push(acWrite('w1'), acWrite('w2'));
+  await t.read();
+  assert.deepEqual([t.showing(), t.state().queue], ['write:w1', ['write:w2']]);
+  let release;
+  t.setAnswer(() => new Promise((resolve) => { release = resolve; }));
+  t.button('Reject').dispatch('click');
+  assert.equal(t.showing(), 'write:w2', 'the queue continues while w1 is in flight');
+  assert.deepEqual(t.state().inFlight, ['write:w1']);
+  assert.deepEqual(t.toasts(), [], 'no toast before the answer');
+  release({ outcome: 'rejected', request_id: 'w1' });
+  await settle();
+  const typed = { kind: 'terminal_success', status: null, body: { outcome: 'rejected', request_id: 'w1' }, message: null };
+  assert.equal(t.state().toast.text, wording.outcomeMarker('reject', typed).text, 'the shared sentence');
+  const [node] = t.toasts();
+  assert.deepEqual([node.className, node.textContent, node.attributes['data-status'], node.attributes.role],
+    ['os-toast approval-toast', 'Rejected — waiting for the pending list to confirm', 'healthy', 'status']);
+  assert.equal(t.showing(), 'write:w2', 'the toast does not touch the card on screen');
+  assert.equal(Array.from(t.toastTimers.values())[0].ms, 4000);
+  t.expireToast();
+  assert.deepEqual([t.toasts(), t.state().toast], [[], null], 'the toast leaves on its timer');
+  // w1 is still listed (the server has not dropped it yet): it does not come back as a card.
+  await t.read();
+  assert.equal(t.showing(), 'write:w2');
+  assert.deepEqual(t.f.summary.getSnapshot().requests.items.map((i) => i.id), ['w1', 'w2']);
+  t.card.dispose();
+  assert.deepEqual(t.toasts(), []);
 });
 
 test('AP-5c §9.1 non-modal + ownership: no focus theft, labelled buttons, no new read; Actions lists pending first', async () => {
@@ -2651,13 +2709,11 @@ test('AP-5c D5a component language: components.css is tokens-only; the card and 
   let release;
   t.setAnswer(() => new Promise((resolve) => { release = resolve; }));
   t.button('Approve').dispatch('click');
-  assert.equal(t.button('Approve').attributes['aria-busy'], 'true', 'busy state on the acting button');
-  assert.equal(t.button('Reject').attributes['aria-busy'], undefined);
+  assert.equal(t.host.hidden, true, 'E17c: no busy card, the card is closed');
   release({ outcome: 'executed' });
   await settle();
-  const line = cvFind(t.host, (n) => /os-card-outcome/.test(n.className))[0];
-  assert.deepEqual([line.className, line.attributes['data-status']], ['os-card-outcome os-card-note os-badge', 'healthy']);
-  assert.equal(t.button('Approve').attributes['aria-busy'], undefined, 'busy ends with the answer');
+  const [toast] = t.toasts();
+  assert.deepEqual([toast.className, toast.attributes['data-status']], ['os-toast approval-toast', 'healthy']);
 
   const page = shellPage();
   const { createShell } = await shellModule;
@@ -2720,7 +2776,11 @@ test('AP-6 D5a: chat.css is layout on tokens (0 hex, 0 !important, sized by the 
   assert.equal(f.byId('chat-send').attributes['aria-busy'], 'true', 'a pending send shows on the button');
   const loading = f.byId('chat-loading-message');
   assert.deepEqual([loading.className, loading.attributes['data-role']], ['message assistant os-message', 'assistant']);
-  assert.ok(cvFind(loading, (n) => n.className === 'os-spinner').length === 1);
+  // F185-65: the worker's wait is one notice row: a pending badge and the elapsed time.
+  const row = cvByClass(loading, 'worker-loading')[0];
+  assert.deepEqual([row.className, row.attributes['data-status'], row.attributes.role], ['worker-loading os-notice', 'pending', 'status']);
+  assert.deepEqual(row.children.map((n) => [n.className, n.attributes['data-status'] || null]),
+    [['os-badge', 'pending'], ['os-meta', null]]);
   f.m2.executes[0].d.resolve({ content: 'ok' });
   await cvFlush();
   assert.equal(f.byId('chat-send').attributes['aria-busy'], 'false');
@@ -2844,4 +2904,105 @@ test('AP-7 F185-40: one outcome wording table; the card and Governance read it, 
     assert.ok(wording.OUTCOME_BADGE_STATUS[kind], `${kind} has a badge status`);
   }
   assert.deepEqual(new Set(Object.values(wording.OUTCOME_BADGE_STATUS)).size, 5, 'five distinct badge states');
+});
+
+// --- BL-185 AP-X-2a: polish round 1 (PL review 2026-11-07) ----------------------
+
+test('AP-X-2a F185-63 markdown.js: the subset becomes DOM; script, img onerror and javascript: links stay text; fences keep whitespace', async () => {
+  const md = await import(apUrl('shared/markdown.js'));
+  const { doc } = cvDom();
+  const reply = [
+    '## Plan', '', 'Use **bold**, *italic*, `x < y` and [docs](https://example.test/a_(b)).',
+    'Second line <img src=x onerror=alert(1)>', '', '- one', '- two', '  still two', '', '3. three', '4. four', '',
+    '<script>alert("x")</script>', '[click](javascript:alert(1))', 'snake_case_name stays', '',
+    '```py', '  def f():', '\treturn "<b>"', '```',
+  ].join('\n');
+  const root = md.renderMarkdown(doc, reply);
+  assert.equal(root.className, 'os-prose');
+  assert.deepEqual(root.children.map((n) => n.tagName), ['h4', 'p', 'ul', 'ol', 'p', 'pre']);
+  const tags = new Set(cvFind(root, () => true).map((n) => n.tagName));
+  for (const banned of ['script', 'img', 'a', 'iframe']) assert.ok(!tags.has(banned), `no <${banned}> element`);
+  assert.equal(cvFind(root, (n) => n.innerHTML).length, 0, 'nothing is written through innerHTML');
+  const text = cvText(root);
+  assert.ok(text.includes('<script>alert("x")</script>'), 'the script is shown as text');
+  assert.ok(text.includes('<img src=x onerror=alert(1)>'), 'the img is shown as text');
+  assert.ok(text.includes('click (javascript:alert(1))'), 'a javascript: link is text, never an href');
+  assert.ok(text.includes('docs (https://example.test/a_(b))'), 'balanced parentheses in a target');
+  assert.ok(text.includes('snake_case_name stays'), 'intraword underscores are not italic');
+  assert.deepEqual(cvFind(root, (n) => n.tagName === 'strong' || n.tagName === 'em').map((n) => [n.tagName, cvText(n)]),
+    [['strong', 'bold'], ['em', 'italic']]);
+  assert.deepEqual(cvFind(root, (n) => n.tagName === 'code' && n.className === 'os-code').map(cvText), ['x < y']);
+  const [ul, ol] = [root.children[2], root.children[3]];
+  assert.deepEqual(ul.children.map(cvText), ['one', 'twostill two']);
+  assert.equal(ul.children[1].children[1].tagName, 'br', 'a continuation line is a line break in its item');
+  assert.deepEqual([ol.attributes.start, ol.children.map(cvText)], ['3', ['three', 'four']]);
+  const pre = root.children[5];
+  assert.deepEqual([pre.className, pre.attributes['data-lang'], pre.children[0].textContent],
+    ['os-prose-code', 'py', '  def f():\n\treturn "<b>"'], 'whitespace kept byte for byte');
+  // Pure parser, no DOM: an unclosed fence runs to the end; a lone * is text.
+  assert.deepEqual(md.parseMarkdown('```\nno end'), [{ type: 'code', lang: '', text: 'no end' }]);
+  assert.deepEqual(md.parseInline('2 * 3 = 6'), [{ type: 'text', text: '2 * 3 = 6' }]);
+  assert.deepEqual(md.parseInline('\\*not em\\*'), [{ type: 'text', text: '*not em*' }]);
+});
+
+test('AP-X-2a chat: the header names the device and posts no runtime notice; replies are prose; the budget is "Antwortlänge" with help per option', async () => {
+  const f = await chatViewFixture({ storeState: 'STARTING' });
+  f.view.mount(f.dom.root);
+  const device = cvByClass(f.dom.root, 'chat-device')[0];
+  assert.deepEqual([device.textContent, device.title], ['internal_2', 'internal_2'], 'no display name: the slot id');
+  f.store.getSlots = () => [{ slot_id: 'internal_3', display_name: 'Bench' }, { slot_id: 'internal_2', display_name: 'Spark' }];
+  f.view.activate({ isCurrent: () => true });
+  assert.deepEqual([device.textContent, device.title, device.className], ['Spark', 'internal_2', 'chat-device os-meta'],
+    'F185-60: the store slot display name (Access /ops/clients)');
+  // F185-61: state changes are the header's; the thread and its notices stay quiet.
+  for (const state of ['CHECKING', 'WARMING', 'READY', 'STOPPING', 'STOPPED', 'ERROR', 'READY']) f.store.set(state);
+  assert.equal(cvByClass(f.byId('chat-system-messages'), 'system-message').length, 0, 'no runtime-status notice');
+  assert.equal(f.byId('chat-status-text').textContent, 'Ready: vllm-a');
+  // F185-66.
+  const budget = cvByClass(f.dom.root, 'chat-budget')[0];
+  assert.deepEqual([budget.tagName, budget.textContent, budget.children[0]], ['label', 'Antwortlänge', f.byId('chat-max-tokens')]);
+  assert.equal(budget.style.display, '', 'shown with the worker-capable profile');
+  assert.deepEqual(f.byId('chat-max-tokens').children.map((o) => [o.value, Boolean(o.title)]),
+    [['', true], ['2048', true], ['4096', true], ['8192', true], ['16384', true]]);
+  assert.equal(f.byId('chat-max-tokens').children[0].title, f.MAX_TOKEN_HELP['']);
+  f.byId('chat-max-tokens').value = '8192';
+  f.byId('chat-max-tokens').dispatch('change');
+  assert.equal(f.byId('chat-max-tokens').title, f.MAX_TOKEN_HELP[8192], 'the help line follows the choice');
+  assert.equal(f.MAX_TOKENS_LABEL, 'Antwortlänge');
+  // F185-63/67: a reply is prose built from text nodes.
+  f.byId('chat-input').value = 'explain';
+  await f.byId('chat-send').dispatch('click');
+  f.m2.executes[0].d.resolve({ content: '# Title\n\n- a\n- b\n\n```\n<b>x</b>\n```' });
+  await cvFlush();
+  const body = cvByClass(f.bubbles().at(-1), 'os-prose')[0];
+  assert.deepEqual(body.children.map((n) => n.tagName), ['h3', 'ul', 'pre']);
+  assert.equal(cvText(body.children[2]), '<b>x</b>');
+  // The operator's own message stays plain text.
+  assert.match(f.bubbles().find((b) => b.attributes['data-role'] === 'user').innerHTML,
+    /<div class="message-content os-message-body">explain<\/div>/);
+  f.store.set('STOPPED');
+  assert.equal(budget.style.display, 'none', 'the label hides with its select');
+});
+
+test('AP-X-2a D5a: five sheets stay tokens-only; E17b is the secondary rule; sections and prose are shared, unprefixed rules', async () => {
+  const ui = path.join(__dirname, '..', '..');
+  const read = (rel) => fs.readFileSync(path.join(ui, rel), 'utf8');
+  for (const sheet of ['css/components.css', 'css/chat.css', 'css/governance.css', 'css/runtime-launch.css', 'css/base.css']) {
+    const css = read(sheet);
+    assert.deepEqual(css.match(/#[0-9a-fA-F]{3,8}\b/g), null, `${sheet}: no hex colour`);
+    assert.ok(!css.includes('!important'), `${sheet}: no !important`);
+  }
+  const components = read('css/components.css');
+  const at = components.indexOf('.os-btn-secondary {');
+  const secondary = components.slice(at, components.indexOf('}', at));
+  assert.match(secondary, /background: color-mix\(/, 'E17b: a faint surface at rest');
+  assert.match(secondary, /box-shadow: inset 0 0 0 1px /, 'E17b: a subtle outline at rest');
+  assert.match(components, /\.os-btn-secondary\.os-btn-icon,\s*\.os-rail \.os-btn-secondary \{\s*background: transparent;\s*box-shadow: none;/);
+  for (const general of ['.os-section {', '.os-section-head {', '.os-subsection {', '.os-prose {', '.os-prose-code {', '.os-toast[data-status="pending"]']) {
+    assert.ok(components.includes(general), general);
+  }
+  assert.ok(!/\.(os-)?(chat|gov(ernance)?|runtime|rtl|deploy|control|param|lamp|ollama)-|\.btn-/.test(components), 'no view-prefixed rule');
+  const chatView = read('js/views/chat/chat-view.js');
+  assert.ok(!chatView.includes('_statusChange'), 'F185-61: the transition notices are gone');
+  assert.ok(!/\.innerHTML = [^;]*(rest|answer|final_answer)\b/.test(chatView), 'reply text never reaches innerHTML');
 });
