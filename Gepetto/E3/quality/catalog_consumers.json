@@ -11768,6 +11768,9 @@
      "Gepetto/M2/tests/test_ap10_m2_routing.py",
      "Gepetto/M2/tests/test_execution_router.py"
     ],
+    "joserfc": [
+     "Gepetto/EC/file_service/tests/test_mcp_http_auth.py"
+    ],
     "packaging": [
      "Gepetto/E3/devtools/tests/test_dep_surface.py",
      "Gepetto/EC/device_agents/deploy/manifests.py",

@@ -3,20 +3,20 @@
 Everything runs in-process: an ASGI spy stands in for the FastMCP app, the
 verifier is the production ``build_assertion_verifier`` reading a local JWKS
 through an injected ``httpx2`` mock transport, and MK is a temp governance DB.
-Tokens are signed here with stdlib RSA (PKCS#1 v1.5), so the matrix controls
-every header and claim byte, including absent ones.
+Tokens are signed with ``joserfc`` from explicit header and claim dicts, so the
+matrix controls every header and claim, including absent ones. Only the
+unsigned ``alg=none`` token is assembled by hand (no signature at all).
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
-import hashlib
-import hmac
 import json
 import logging
 import sqlite3
 import time
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -24,6 +24,8 @@ from typing import Any, Callable
 import httpx2
 import pytest
 from fastmcp.server.auth.providers.jwt import RSAKeyPair
+from joserfc import jwk, jwt
+from joserfc.errors import SecurityWarning
 
 from Gepetto.EC.file_service.adapters import mcp_http_auth
 from Gepetto.EC.file_service.adapters.mcp_http_auth import (
@@ -50,105 +52,53 @@ KID = "kid-current"
 
 
 # ---------------------------------------------------------------------------
-# Stdlib RSA signing (no direct joserfc / cryptography use)
+# Token signing (joserfc)
 # ---------------------------------------------------------------------------
 
 
-def _tlv(buf: bytes, i: int) -> tuple[int, bytes, int]:
-    tag, length = buf[i], buf[i + 1]
-    i += 2
-    if length & 0x80:
-        n = length & 0x7F
-        length = int.from_bytes(buf[i : i + n], "big")
-        i += n
-    return tag, buf[i : i + length], i + length
+def _rsa_key() -> jwk.RSAKey:
+    return jwk.RSAKey.import_key(RSAKeyPair.generate().private_key.get_secret_value())
 
 
-def _children(body: bytes) -> list[bytes]:
-    out, i = [], 0
-    while i < len(body):
-        _tag, value, i = _tlv(body, i)
-        out.append(value)
-    return out
+_KEY = _rsa_key()
+_OTHER_KEY = _rsa_key()
+_RSA_ALGS = ("RS256", "RS384")
 
 
-@dataclass(frozen=True)
-class _Key:
-    n: int
-    e: int
-    d: int
-    public_pem: str
+def _confusion_key(key: jwk.RSAKey) -> jwk.OctKey:
+    """The RSA public PEM as an HMAC secret: the HS256 key-confusion attack.
+    joserfc warns that a PEM makes a poor oct key, which is the point here."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SecurityWarning)
+        return jwk.OctKey.import_key(key.as_pem(private=False))
 
 
-def _load_key(pair: RSAKeyPair) -> _Key:
-    pem = pair.private_key.get_secret_value()
-    der = base64.b64decode("".join(ln for ln in pem.splitlines() if "-----" not in ln))
-    _version, _alg, octets = _children(_tlv(der, 0)[1])
-    ints = _children(_tlv(octets, 0)[1])
-    n, e, d = (int.from_bytes(v, "big") for v in ints[1:4])
-    return _Key(n=n, e=e, d=d, public_pem=pair.public_key)
-
-
-_DIGEST_INFO = {
-    "RS256": (hashlib.sha256, bytes.fromhex("3031300d060960864801650304020105000420")),
-    "RS384": (hashlib.sha384, bytes.fromhex("3041300d060960864801650304020205000430")),
-}
-
-
-def _b64(raw: bytes) -> str:
+def _b64json(value: dict) -> str:
+    raw = json.dumps(value, separators=(",", ":")).encode()
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
 
 
-def _rsa_sign(key: _Key, alg: str, message: bytes) -> bytes:
-    digest, prefix = _DIGEST_INFO[alg]
-    t = prefix + digest(message).digest()
-    k = (key.n.bit_length() + 7) // 8
-    em = b"\x00\x01" + b"\xff" * (k - len(t) - 3) + b"\x00" + t
-    return pow(int.from_bytes(em, "big"), key.d, key.n).to_bytes(k, "big")
-
-
-def _jwt(header: dict, payload: dict, key: _Key) -> str:
-    signing_input = (
-        _b64(json.dumps(header, separators=(",", ":")).encode())
-        + "."
-        + _b64(json.dumps(payload, separators=(",", ":")).encode())
-    ).encode("ascii")
+def _jwt(header: dict, payload: dict, key: jwk.RSAKey) -> str:
     alg = header.get("alg")
-    if alg in _DIGEST_INFO:
-        sig = _rsa_sign(key, alg, signing_input)
-    elif alg == "HS256":  # key confusion: the public PEM as HMAC secret
-        sig = hmac.new(key.public_pem.encode(), signing_input, hashlib.sha256).digest()
-    else:
-        sig = b""
-    return signing_input.decode("ascii") + "." + _b64(sig)
-
-
-_KEY = _load_key(RSAKeyPair.generate())
-_OTHER_KEY = _load_key(RSAKeyPair.generate())
+    if alg in _RSA_ALGS:
+        return jwt.encode(header, payload, key, algorithms=[alg])
+    if alg == "HS256":
+        return jwt.encode(header, payload, _confusion_key(key), algorithms=["HS256"])
+    # No library emits an unsigned token: assembled raw, empty signature.
+    return _b64json(header) + "." + _b64json(payload) + "."
 
 
 def _jwks() -> dict:
-    def enc(v: int) -> str:
-        return _b64(v.to_bytes((v.bit_length() + 7) // 8, "big"))
-
-    return {
-        "keys": [
-            {
-                "kty": "RSA",
-                "kid": KID,
-                "use": "sig",
-                "alg": "RS256",
-                "n": enc(_KEY.n),
-                "e": enc(_KEY.e),
-            }
-        ]
-    }
+    public = _KEY.as_dict(private=False)
+    return {"keys": [{**public, "kid": KID, "use": "sig", "alg": "RS256"}]}
 
 
 _DROP = object()
 
 
-def _token(*, header: dict | None = None, key: _Key = _KEY, **overrides: Any) -> str:
+def _token(
+    *, header: dict | None = None, key: jwk.RSAKey = _KEY, **overrides: Any
+) -> str:
     now = int(time.time())
     claims: dict[str, Any] = {
         "aud": [AUDIENCE],
