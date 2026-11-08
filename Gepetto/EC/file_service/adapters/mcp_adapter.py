@@ -1112,6 +1112,23 @@ def register_tools(
 _install_handlers(MANIFEST)
 
 
+def build_mcp_server(adapter: MCPAdapter) -> FastMCP:
+    """The FastMCP server for one adapter, serving its grant projection.
+
+    The single construction path: every transport serves the server this
+    returns, so the registered tools and their schema cannot differ between
+    transports.
+    """
+    mcp = FastMCP("Gepetto Access Service")
+    projected = adapter.projected_tools()
+    register_tools(mcp, adapter, projected)
+    _logger.info(
+        "MCP projection for %s: %d of %d channel tools",
+        adapter.client_id, len(projected), len(channel_tools()),
+    )
+    return mcp
+
+
 def main():
     """MCP server entry point. Requires ACCESS_CLIENT_ID env var."""
     client_id = os.getenv("ACCESS_CLIENT_ID")
@@ -1132,16 +1149,8 @@ def main():
     except Exception as e:
         print(f"FATAL: Failed to initialize MCP adapter: {e}", file=sys.stderr)
         sys.exit(1)
-    
-    mcp = FastMCP("Gepetto Access Service")
-    projected = adapter.projected_tools()
-    register_tools(mcp, adapter, projected)
-    _logger.info(
-        "MCP projection for %s: %d of %d channel tools",
-        client_id, len(projected), len(channel_tools()),
-    )
 
-    mcp.run()
+    build_mcp_server(adapter).run()
 
 
 if __name__ == "__main__":
