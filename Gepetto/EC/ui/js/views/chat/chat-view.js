@@ -619,7 +619,8 @@ export function createChatView({
         + (role === 'assistant' ? ' os-message-panel' : ''),
     });
     div.setAttribute('data-role', role);
-    const label = role === 'user' ? 'You' : role === 'system' ? 'System' : 'Gepetto';
+    // E22 (PL, F185-76): the assistant is named "Os", as its avatar mark.
+    const label = role === 'user' ? 'You' : role === 'system' ? 'System' : 'Os';
     const { think, rest } = extractThinkBlock(String(content));
     let html = `
         <div class="message-header os-message-head">
@@ -672,7 +673,7 @@ export function createChatView({
 
     let html = `
       <div class="message-header os-message-head">
-        <span class="os-message-role">Gepetto Worker</span>
+        <span class="os-message-role">Os Worker</span>
         <span class="os-meta">${_timestamp()}</span>
       </div>
     `;

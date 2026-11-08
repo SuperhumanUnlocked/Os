@@ -11,6 +11,8 @@
  * by the component classes. The view's height is the shell's (css/shell.css).
  * AP-X-2a: the status strip sits in the card summary; the body is three
  * titled sections (Runtime, Model, KV-cache) on the shared .os-subsection.
+ * AP-X-2b-3: the strip is a pill (.os-pill), the cards keep elev-1 with the
+ * recovery edge, the tooltip floats at elev-3.
  */
 
 .runtime-launch-content {
@@ -34,8 +36,9 @@
   display: grid;
   row-gap: var(--os-space-3);
 }
-/* A running runtime whose profile is unresolved: the card says so at its edge. */
-.runtime-card.recovery-unknown { box-shadow: inset 3px 0 0 var(--os-status-degraded); }
+/* A running runtime whose profile is unresolved: the card says so at its edge
+ * (on top of the card's own elev-1). */
+.runtime-card.recovery-unknown { box-shadow: inset 3px 0 0 var(--os-status-degraded), var(--os-elev-1); }
 
 /* The command row is first in the markup (it stays visible with the accordion
  * collapsed) and sits under the header on screen. */
@@ -48,14 +51,18 @@
 .runtime-card > .rtl-card-notice { order: 0; }
 .runtime-card > .runtime-card-details { order: 1; }
 
-/* Redeploy is wanted: the secondary button takes the attention plane (the
- * bundle signal; the hint is its title). */
+/* Redeploy is wanted: the secondary button takes the attention colour (the
+ * bundle signal; the hint is its title). X-2b-3: an amber outline on a
+ * darkened plane, so the amber label keeps 4.5:1 on the card (the former
+ * amber wash fell to 4.14:1, hover 3.55:1). */
 .runtime-buttons .btn-redeploy-needed:not(:disabled) {
-  background: color-mix(in srgb, var(--os-color-warning) 14%, transparent);
+  background: color-mix(in srgb, var(--os-bg-app) 30%, transparent);
+  box-shadow: inset 0 0 0 1px var(--os-color-warning);
   color: var(--os-color-warning);
 }
 .runtime-buttons .btn-redeploy-needed:not(:disabled):hover {
-  background: color-mix(in srgb, var(--os-color-warning) 22%, transparent);
+  background: color-mix(in srgb, var(--os-bg-app) 45%, transparent);
+  box-shadow: inset 0 0 0 1px var(--os-color-warning);
 }
 
 /* --- card header (accordion) ----------------------------------------------------------- */
@@ -214,8 +221,8 @@
   margin-bottom: var(--os-space-4);
   padding: var(--os-space-3) var(--os-space-4);
   border-radius: var(--os-radius-card);
-  background: var(--os-color-raised);
-  box-shadow: inset 3px 0 0 var(--os-color-warning);
+  background: var(--os-gradient-raised);
+  box-shadow: inset 3px 0 0 var(--os-color-warning), var(--os-elev-1);
   color: var(--os-color-warning);
 }
 
@@ -232,8 +239,8 @@
   transform: translateX(calc(-100% + 22px));
   padding: var(--os-space-3);
   border-radius: var(--os-radius-card);
-  background: var(--os-color-raised);
-  box-shadow: var(--os-shadow-overlay);
+  background: var(--os-gradient-raised);
+  box-shadow: var(--os-elev-3);
   color: var(--os-color-text);
   font-size: var(--os-font-size-meta);
   pointer-events: none;

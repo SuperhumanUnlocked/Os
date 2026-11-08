@@ -1040,7 +1040,7 @@ test('chat view: a worker arrival renders the injected notice and partial output
   const workers = f.bubbles().filter((b) => b.className === 'message assistant worker-result os-message os-message-panel');
   assert.equal(workers.length, 1);
   const html = workers[0].innerHTML;
-  assert.match(html, /Gepetto Worker/);
+  assert.match(html, /Os Worker/);
   assert.match(html, /<div class="worker-error os-callout" data-status="degraded">Output budget reduced: 4096 &rarr; 1024 max tokens<\/div>/);
   assert.match(html, /INCOMPLETE OUTPUT — not an answer · cut mid-answer/);
   assert.match(html, /&lt;frag&gt;/);
@@ -1082,7 +1082,7 @@ test('chat view: an arrival that settles while inactive renders on the next acti
   reload.view.mount(reload.dom.root);
   reload.view.activate({ isCurrent: () => true });
   assert.deepEqual(reload.bubbles().map((b) => b.className), ['message user os-message', 'message assistant worker-result os-message os-message-panel']);
-  assert.doesNotMatch(reload.bubbles()[1].innerHTML, /Gepetto Worker/, 'reload renders stored text only');
+  assert.doesNotMatch(reload.bubbles()[1].innerHTML, /Os Worker/, 'reload renders stored text only');
   assert.equal(reload.contractCalls.length, 0);
 });
 
@@ -2396,7 +2396,7 @@ async function acFixture({ write = [], session = [], failFirst = false } = {}) {
   const button = (label) => buttons().find((b) => b.textContent === label) || null;
   const state = () => card.getState();
   const showing = () => (state().current ? `${state().current.kind}:${state().current.id}` : null);
-  const toasts = () => doc.body.children.filter((n) => /os-toast/.test(n.className));
+  const toasts = () => cvFind(doc.body, (n) => /(^| )os-toast( |$)/.test(n.className));
   const expireToast = () => Array.from(toastTimers.values()).forEach((x) => x.fn());
   return {
     f, rows, calls, card, host, doc, composer, navigated, confirms, read, buttons, button, state, showing,
@@ -3129,8 +3129,8 @@ test('AP-X-2b-1 D5a: every sheet but tokens.css has 0 hex, 0 !important, no colo
   assert.match(rule('.os-popover'), /box-shadow: var\(--os-elev-3\);/, 'popovers are elev-3');
   assert.match(rule('.os-card.os-card-floating'), /box-shadow: var\(--os-elev-3\);/);
   assert.match(rule('.os-toast'), /box-shadow: var\(--os-elev-3\);/);
-  assert.match(rule('.os-section'), /background: var\(--os-color-surface\);/, 'secondary groups: surface only');
-  assert.ok(!/box-shadow/.test(rule('.os-section')));
+  assert.match(rule('.os-section'), /background: var\(--os-gradient-panel\);/, 'X-2b-3: section panels are elev-1');
+  assert.match(rule('.os-section'), /box-shadow: var\(--os-elev-1\);/);
   assert.match(rule('.os-btn-primary'), /background: var\(--os-gradient-primary\);[\s\S]*color: var\(--os-color-on-accent\);/,
     'primary: gradient with the dark-navy label');
   assert.match(rule('.os-btn-destructive'), /color: var\(--os-destructive\);/);
@@ -3264,4 +3264,99 @@ test('AP-X-2b-2 chat: English budget label and help (F185-72); the composer is t
     'the E17a marker is replaced by the panel');
   assert.ok(!chatCss.includes('#chat-loading-message'), 'the wait keeps the reply surface');
   assert.ok(!/\.(os-)?chat-/.test(components), 'no chat-prefixed rule in components.css');
+});
+
+// --- BL-185 AP-X-2b-3: premium refinement (Governance, Runtime, card) ---------
+
+test('AP-X-2b-3 card: the outcome toast stands in the upper-right region that follows the card host (F185-71), never at the bottom', async () => {
+  const { TOAST_REGION_CLASS } = await approvalCardModule;
+  assert.equal(TOAST_REGION_CLASS, 'os-toast-region approval-toast-region');
+  const t = await acFixture();
+  const header = cvNode(t.doc, 'header');
+  header.appendChild(t.host);                    // as the shell hosts it (shell.js mount)
+  t.rows.write.push(acWrite('w1'));
+  await t.read();
+  t.button('Approve').dispatch('click');
+  await settle();
+  const [toast] = cvFind(header, (n) => /(^| )os-toast( |$)/.test(n.className));
+  assert.equal(toast.className, 'os-toast approval-toast');
+  const region = toast.parentNode;
+  assert.equal(region.className, TOAST_REGION_CLASS);
+  assert.equal(region.parentNode, header, 'the region is the card host\'s sibling');
+  assert.equal(header.children.indexOf(region), header.children.indexOf(t.host) + 1);
+  assert.equal(t.doc.body.children.length, 0, 'nothing floats loose in the body');
+  t.expireToast();
+  assert.deepEqual(region.children, [], 'the toast leaves on its timer; the region stays (empty, not drawn)');
+  t.card.dispose();
+  assert.equal(region.parentNode, null, 'dispose removes the region');
+
+  const ui = path.join(__dirname, '..', '..');
+  const components = fs.readFileSync(path.join(ui, 'css', 'components.css'), 'utf8');
+  const shellCss = fs.readFileSync(path.join(ui, 'css', 'shell.css'), 'utf8');
+  const rule = (css, sel) => css.slice(css.indexOf(`${sel} {`), css.indexOf('}', css.indexOf(`${sel} {`)));
+  for (const sel of ['.os-toast', '.os-toast-region']) {
+    const r = rule(components, sel);
+    assert.match(r, /position: fixed;[\s\S]*top: calc\(var\(--os-header-height\) \+ var\(--os-space-2\)\);[\s\S]*right: var\(--os-space-4\);/, sel);
+    assert.ok(!/bottom:/.test(r), `${sel}: never at the bottom (the composer's place)`);
+  }
+  assert.match(components, /\.os-toast-region > \.os-toast \{[^}]*position: static;/);
+  assert.match(shellCss, /\.os-approval-card:not\(\[hidden\]\) ~ \.approval-toast-region \{[^}]*right: calc\(/,
+    'beside an open card on a wide window');
+});
+
+test('AP-X-2b-3 E22: the reply heads read "Os" and "Os Worker" (F185-76)', async () => {
+  const f = await chatViewFixture({ storeState: 'STARTING' });
+  f.view.mount(f.dom.root);
+  f.view.activate({ isCurrent: () => true });
+  f.store.set('READY');
+  f.byId('chat-input').value = 'hi';
+  await f.byId('chat-send').dispatch('click');
+  f.m2.executes[0].d.resolve({ content: 'plain reply' });
+  await cvFlush();
+  assert.match(f.bubbles().at(-1).innerHTML, /<span class="os-message-role">Os<\/span>/);
+  const w = await chatViewFixture();
+  w.view.mount(w.dom.root);
+  w.view.activate({ isCurrent: () => true });
+  w.byId('chat-input').value = 'work';
+  await w.byId('chat-send').dispatch('click');
+  w.m2.executes[0].d.resolve({ final_answer: 'done', termination: 'completed', diagnostics: {} });
+  await cvFlush();
+  assert.match(w.bubbles().at(-1).innerHTML, /<span class="os-message-role">Os Worker<\/span>/);
+  const view = fs.readFileSync(path.join(__dirname, '..', 'views', 'chat', 'chat-view.js'), 'utf8');
+  assert.ok(!/'Gepetto'|>Gepetto Worker</.test(view), 'no "Gepetto" speaker label left');
+});
+
+test('AP-X-2b-3 D5a: every sheet stays tokens-only; Governance/Runtime wear the depth tokens; counts and pills by the shared rules', () => {
+  const ui = path.join(__dirname, '..', '..');
+  const dir = path.join(ui, 'css');
+  const sheets = fs.readdirSync(dir).filter((f) => f.endsWith('.css'));
+  for (const sheet of sheets.filter((f) => f !== 'tokens.css')) {
+    const css = fs.readFileSync(path.join(dir, sheet), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    assert.deepEqual(css.match(/#[0-9a-fA-F]{3,8}\b/g), null, `${sheet}: no hex colour`);
+    assert.ok(!css.includes('!important'), `${sheet}: no !important`);
+    assert.deepEqual(css.match(/\b(rgba?|hsla?)\(|gradient\(/g), null, `${sheet}: colours and gradients are tokens`);
+    assert.ok(!css.includes('--os-shadow-overlay'), `${sheet}: the flat overlay shadow is replaced by elev-3`);
+  }
+  const read = (rel) => fs.readFileSync(path.join(ui, rel), 'utf8');
+  const components = read('css/components.css');
+  const launchCss = read('css/runtime-launch.css');
+  const rule = (css, sel) => {
+    const at = css.indexOf(`${sel} {`);
+    assert.ok(at >= 0, sel);
+    return css.slice(at, css.indexOf('}', at));
+  };
+  const neutral = rule(components, '.os-count.os-count-neutral');
+  assert.ok(!/amber|warning|stale/.test(neutral), 'F185-74: the neutral count wears no pending colour');
+  assert.match(rule(components, '.os-count'), /background: var\(--os-accent-amber\);/, 'the pending count stays amber');
+  assert.match(rule(components, '.os-section'), /box-shadow: var\(--os-elev-1\);/, 'section panels: elev-1');
+  assert.match(rule(components, '.os-tag'), /border-radius: var\(--os-r-full\);/, 'tags are pills');
+  assert.match(rule(components, '.os-pill'), /border-radius: 13px;[\s\S]*background: color-mix\(in srgb, var\(--os-bg-app\) 35%, transparent\);/);
+  assert.match(rule(launchCss, '.param-tooltip'), /background: var\(--os-gradient-raised\);[\s\S]*box-shadow: var\(--os-elev-3\);/,
+    'the tooltip floats at elev-3');
+  assert.match(rule(launchCss, '.param-tooltip'), /position: fixed;/, 'F185-52: still the fixed tooltip');
+  assert.match(launchCss, /\.runtime-card\.recovery-unknown \{ box-shadow: inset 3px 0 0 var\(--os-status-degraded\), var\(--os-elev-1\); \}/,
+    'the recovery edge keeps the card\'s elev-1');
+  const view = read('js/views/runtime/runtime-view.js');
+  assert.ok(view.includes("class: 'runtime-state-display os-strip os-pill'"), 'the status strip is a pill');
+  assert.ok(view.includes("class: `deploy-state os-badge deploy-state-${cssState}`"), 'the deploy state is a badge pill');
 });

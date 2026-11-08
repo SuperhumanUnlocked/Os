@@ -278,11 +278,16 @@ export function createGovernanceView({
 
   // AP-X-2a (F185-57): every section is a titled surface (.os-section) whose
   // head carries the title, its count and its own actions; the list below it
-  // says "empty" in words (.os-empty).
-  function _section(title, containerId, loadingText) {
+  // says "empty" in words (.os-empty). AP-X-2b-3: the section is an elev-1
+  // panel and its head starts with a decorative icon (Delta §5).
+  function _section(title, containerId, loadingText, icon) {
     const section = _el('div', { className: 'governance-section os-section' });
     const header = _el('div', { className: 'section-header os-section-head' });
     section.appendChild(header);
+    const glyph = _el('span', { className: 'os-section-icon' });
+    _setData(glyph, 'icon', icon);
+    if (typeof glyph.setAttribute === 'function') glyph.setAttribute('aria-hidden', 'true');
+    header.appendChild(glyph);
     header.appendChild(_el('h3', { className: 'os-section-title', text: title }));
     const container = _el('div', { id: containerId });
     container.appendChild(_el('p', { className: 'os-meta', text: loadingText }));
@@ -297,7 +302,7 @@ export function createGovernanceView({
     el.root = _el('div', { id: 'governance-panel-container' });
     el.content = _el('div', { className: 'governance-content' });
 
-    const pending = _section('Pending Requests', 'governance-pending-list', 'Loading pending requests...');
+    const pending = _section('Pending Requests', 'governance-pending-list', 'Loading pending requests...', 'requests');
     // New in this view: the truthful count and the completeness line (M2).
     el.count = _el('span', { id: 'governance-pending-count', className: 'pending-count os-count' });
     pending.header.appendChild(el.count);
@@ -311,16 +316,17 @@ export function createGovernanceView({
     pending.section.appendChild(pending.container);
     el.pendingList = pending.container;
 
-    const sessions = _section('Active Sessions', 'governance-sessions-container', 'Loading sessions...');
+    const sessions = _section('Active Sessions', 'governance-sessions-container', 'Loading sessions...', 'sessions');
     // The number of sessions the last read listed; '?' when it failed; none before a read.
-    el.sessionsCount = _el('span', { id: 'governance-sessions-count', className: 'sessions-count os-count' });
+    // Not a pending count: the neutral count, never the pending amber (F185-74).
+    el.sessionsCount = _el('span', { id: 'governance-sessions-count', className: 'sessions-count os-count os-count-neutral' });
     el.sessionsCount.hidden = true;
     sessions.header.appendChild(el.sessionsCount);
     sessions.section.appendChild(sessions.container);
     el.sessions = sessions.container;
 
     const clients = _section('Client Approval Settings', 'governance-clients-container',
-      'Loading client settings...');
+      'Loading client settings...', 'clients');
     clients.section.appendChild(clients.container);
     el.clients = clients.container;
 

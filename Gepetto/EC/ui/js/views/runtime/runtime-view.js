@@ -1336,13 +1336,13 @@ export function createRuntimeView({
 
   // The status strip (F185-56): the lamp's shape and the state in words, in
   // the card's summary, so it shows with the card folded (the title already
-  // names the running family).
+  // names the running family). AP-X-2b-3: it reads as a pill (.os-pill).
   function _renderStatusStrip(slot, rt, r) {
     const state = store.getRuntimeState(slot, rt);
     r.stateText = h('span', { class: 'state-text' });
     r.stateText.textContent = smartStateText(state);
     r.strip = h('div', {
-      class: 'runtime-state-display os-strip', dataset: { status: _lampStatus(state.state) },
+      class: 'runtime-state-display os-strip os-pill', dataset: { status: _lampStatus(state.state) },
     }, r.lamp, r.stateText);
     return r.strip;
   }

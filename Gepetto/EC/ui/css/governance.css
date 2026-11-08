@@ -9,6 +9,8 @@
  * replaced. The view's height is the shell's (css/shell.css, F185-47); the
  * page never scrolls, the workspace does. AP-X-2a: the three sections are
  * titled .os-section surfaces with counts; the workspace root is a field.
+ * AP-X-2b-3: the sections are elev-1 panels with an icon (the glyphs below);
+ * the session count is the neutral count (F185-74).
  */
 
 #governance-panel-container {
@@ -25,6 +27,18 @@
 }
 /* The online / offline halves switch by `hidden`; keep it stronger than display. */
 .governance-content[hidden] { display: none; }
+
+/* The section glyphs (shared .os-section-icon draws them): requests = a tray,
+ * sessions = a key, clients = sliders. Inline masks, no file. */
+.os-section-icon[data-icon="requests"] {
+  --os-section-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 13l3-8h12l3 8v6H3z'/%3E%3Cpath d='M3 13h5l1.5 2.5h5L16 13h5'/%3E%3C/svg%3E");
+}
+.os-section-icon[data-icon="sessions"] {
+  --os-section-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='15' r='4'/%3E%3Cpath d='M11 12l9-9M17 6l2.5 2.5M14.5 8.5L17 11'/%3E%3C/svg%3E");
+}
+.os-section-icon[data-icon="clients"] {
+  --os-section-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 7h10M18 7h2M4 17h4M12 17h8'/%3E%3Ccircle cx='16' cy='7' r='2'/%3E%3Ccircle cx='10' cy='17' r='2'/%3E%3C/svg%3E");
+}
 
 /* --- pending requests ----------------------------------------------------------- */
 

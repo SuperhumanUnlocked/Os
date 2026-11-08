@@ -2453,7 +2453,7 @@ test('AP-X-2a F185-56 runtime: the status strip (shape + words) sits in the card
   const summary = rtByClass(f.root, 'runtime-header')[0];
   const strip = rtByClass(summary, 'runtime-state-display')[0];
   assert.ok(strip, 'the strip is in the summary: visible with the card folded');
-  assert.strictEqual(strip.className, 'runtime-state-display os-strip');
+  assert.strictEqual(strip.className, 'runtime-state-display os-strip os-pill');
   assert.deepStrictEqual(strip.childNodes.filter((n) => n.nodeType === 1).map((n) => n.className.split(' ')[0]), ['runtime-lamp', 'state-text']);
   assert.deepStrictEqual([strip.dataset.status, rtByClass(strip, 'state-text')[0].textContent], ['info', 'Offline']);
   assert.strictEqual(summary.childNodes[0], f.byId('rtl-title-internal_2'), 'title first, then the strip');

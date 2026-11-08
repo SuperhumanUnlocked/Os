@@ -1124,15 +1124,15 @@ test('AP-X-2a F185-57 governance: titled section surfaces with counts and empty 
   for (const s of sections) assert.strictEqual(s.children[0].className, 'section-header os-section-head', 'the head comes first');
   // Pending: the count and Refresh in the head; the empty list says so.
   const head = sections[0].children[0];
-  assert.deepStrictEqual(head.children.map((n) => n.className), ['os-section-title', 'pending-count os-count', 'os-section-actions']);
-  assert.strictEqual(head.children[2].children[0], f.byId('governance-refresh-pending'));
+  assert.deepStrictEqual(head.children.map((n) => n.className), ['os-section-icon', 'os-section-title', 'pending-count os-count', 'os-section-actions']);
+  assert.strictEqual(head.children[3].children[0], f.byId('governance-refresh-pending'));
   assert.strictEqual(f.byId('governance-pending-count').textContent, '0');
   assert.deepStrictEqual(govFind(f.byId('governance-pending-list'), (n) => n.className === 'os-empty').map((n) => n.textContent),
     ['No pending requests']);
   // Sessions: a count of what the read listed, and the empty state.
   const sessionsCount = f.byId('governance-sessions-count');
   assert.deepStrictEqual([sessionsCount.textContent, sessionsCount.hidden, sessionsCount.dataset.completeness, sessionsCount.className],
-    ['0', false, 'complete', 'sessions-count os-count']);
+    ['0', false, 'complete', 'sessions-count os-count os-count-neutral']);
   assert.strictEqual(f.byId('governance-sessions-container').innerHTML, '<p class="os-empty">No active sessions</p>');
 
   const g = await govFixture();
@@ -1159,4 +1159,22 @@ test('AP-X-2a F185-58 governance: the workspace root is a read-only field beside
   const unset = await renderedGrantSettings(grantSettings({ clients: [
     { client_id: 'external_1', display_name: 'C', is_bound: true, visible_in_ui: true, grants: {}, workspace_root: null }] }));
   assert.match(unset.html, /value="" placeholder="\(not set\)"/);
+});
+
+// --- BL-185 AP-X-2b-3: premium refinement (Governance) ------------------------
+
+test('AP-X-2b-3 governance: the session count is the neutral count, the pending count stays amber; each section head starts with its icon', async () => {
+  const f = await govFixture();
+  f.client.getSessionsList = () => Promise.resolve({ sessions: [
+    { client_id: 'external_1', session_id: 's1', started_at: null, expires_at: null }] });
+  await govActive(f);
+  const sessions = f.byId('governance-sessions-count');
+  assert.deepStrictEqual([sessions.textContent, sessions.className], ['1', 'sessions-count os-count os-count-neutral'],
+    'F185-74: a session count is not waiting for anyone');
+  assert.strictEqual(f.byId('governance-pending-count').className, 'pending-count os-count', 'the pending count keeps the amber');
+  const sections = govFind(f.root, (n) => / os-section /.test(` ${n.className} `));
+  assert.deepStrictEqual(sections.map((s) => {
+    const icon = s.children[0].children[0];
+    return [icon.className, (icon.dataset || {}).icon || (icon.attributes || {})['data-icon']];
+  }), [['os-section-icon', 'requests'], ['os-section-icon', 'sessions'], ['os-section-icon', 'clients']]);
 });

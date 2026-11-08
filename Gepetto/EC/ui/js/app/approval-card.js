@@ -46,6 +46,8 @@ const KIND_LABEL = { write: 'Write request', session: 'Session request' };
 
 /** How long the outcome toast stays (E17c). */
 export const OUTCOME_TOAST_MS = 4000;
+/** The outcome toast's region (X-2b-3, F185-71: upper right, under the header). */
+export const TOAST_REGION_CLASS = 'os-toast-region approval-toast-region';
 
 function _hostTimers() {
   return {
@@ -248,6 +250,20 @@ export function createApprovalCard({
     toast = null;
   }
 
+  // X-2b-3 (F185-71): the toast stands in a region at the upper right under
+  // the header, never over the composer. The region follows the card's host
+  // (its sibling), so the layout can set it beside an open card; without a
+  // host parent it lives in the body.
+  let toastRegion = null;
+  function _toastRegion(owner, body) {
+    if (toastRegion && toastRegion.parentNode) return toastRegion;
+    toastRegion = owner.createElement('div');
+    toastRegion.className = TOAST_REGION_CLASS;
+    const parent = host && host.parentNode && typeof host.parentNode.appendChild === 'function' ? host.parentNode : body;
+    parent.appendChild(toastRegion);
+    return toastRegion;
+  }
+
   function _showToast(answer) {
     _clearToast();
     const status = OUTCOME_BADGE_STATUS[answer.kind] || 'unknown';
@@ -260,7 +276,7 @@ export function createApprovalCard({
       node.textContent = answer.text;
       node.setAttribute('role', 'status');
       node.setAttribute('data-status', status);
-      body.appendChild(node);
+      _toastRegion(owner, body).appendChild(node);
     }
     const shown = { node, kind: answer.kind, text: answer.text, status, timer: null };
     shown.timer = timers.setTimeout(() => { if (toast === shown) _clearToast(); }, OUTCOME_TOAST_MS);
@@ -363,6 +379,8 @@ export function createApprovalCard({
     disposed = true;
     offSummary();
     _clearToast();
+    if (toastRegion && toastRegion.parentNode) toastRegion.parentNode.removeChild(toastRegion);
+    toastRegion = null;
     listeners.forEach(([node, type, fn]) => node.removeEventListener(type, fn));
     listeners.length = 0;
     if (host) {

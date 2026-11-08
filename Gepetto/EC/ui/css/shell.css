@@ -348,6 +348,16 @@ body {
 }
 .os-approval-card[hidden] { display: none; }
 
+/* The card's outcome toasts (X-2b-3, F185-71): the shared .os-toast-region,
+ * upper right under the header, never over the composer. It follows the card
+ * host, so while a card is open on a wide window it stands beside the card
+ * instead of over it; on a narrow one it floats over the card's head. */
+@media (min-width: 1000px) {
+  .os-approval-card:not([hidden]) ~ .approval-toast-region {
+    right: calc(var(--os-space-4) + 440px + var(--os-space-2));
+  }
+}
+
 /* --- reduced motion (§6.2) ------------------------------------------------- */
 
 @media (prefers-reduced-motion: reduce) {
