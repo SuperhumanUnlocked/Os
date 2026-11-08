@@ -1390,7 +1390,7 @@ test('AP-4c-2 entry: boot renders the shell, mounts Chat and starts the one stor
     await settle();
 
     assert.deepEqual(host.tabs.children.map((t) => t.attributes['data-panel-id']), ['chat', 'governance', 'runtime-launch']);
-    assert.deepEqual(host.tabs.children.map((t) => t.textContent), ['I2 Chat — Spark', 'Governance', 'RuntimeLaunch']);
+    assert.deepEqual(host.tabs.children.map((t) => t.textContent), ['Chat', 'Governance', 'RuntimeLaunch'], 'X-1: the rail says "Chat" only');
     const wrappers = host.content.children.filter((c) => c.className === 'panel-wrapper');
     assert.deepEqual(wrappers.map((w) => w.style.display), ['', 'none', 'none'], 'only the active view shows');
     assert.ok(host.tabs.children[0].classList.contains('active'));
@@ -1528,11 +1528,14 @@ test('AP-4c-2 index.html boots one module after config.js; the legacy entry is g
   const html = fs.readFileSync(path.join(ui, 'index.html'), 'utf8');
   assert.deepEqual(html.match(/<script[^>]*>/g), ['<script src="config.js">', '<script type="module" src="js/app/entry.js">']);
   assert.ok(!/\son[a-z]+\s*=/i.test(html), 'an inline handler');
-  for (const id of ['router-status', 'router-text', 'access-status', 'pending-badge', 'service-tabs', 'service-content']) {
+  // F185-37 (X-1): the shell's ids; router-status / access-status are the System popover's row
+  // icons and pending-badge the bell's count, all painted by the status summary.
+  for (const id of ['os-shell', 'system-trigger', 'system-popover', 'router-status', 'access-status',
+    'actions-trigger', 'actions-popover', 'pending-badge', 'os-rail', 'service-tabs', 'service-content']) {
     assert.ok(html.includes(`id="${id}"`), id);
   }
   for (const css of ['css/base.css', 'css/chat.css', 'css/runtime-launch.css', 'css/governance.css']) {
-    assert.ok(html.includes(`href="${css}"`), css);
+    assert.ok(html.includes(`href="${css}?v=`), css);
   }
   for (const gone of ['js/main.js', 'js/service-hub.js']) {
     assert.ok(!fs.existsSync(path.join(ui, gone)), `${gone} is still there`);
@@ -2096,7 +2099,7 @@ test('AP-5b shell: System is OK only when Router AND Access are proven healthy; 
   const load = { state: 'loading', reason: 'waiting for the first health read' };
   const off = { state: 'offline', reason: 'unexpected health body' };
   const stale = { state: 'offline', reason: 'runtime status could not be read through the Router' };
-  assert.deepEqual(systemAggregate(snap(on, on)), { status: 'ok', label: 'Os Online' });
+  assert.deepEqual(systemAggregate(snap(on, on)), { status: 'ok', label: 'Online' });
   assert.equal(systemAggregate(snap(on, load)).status, 'unknown', 'Access unknown: not OK');
   assert.equal(systemAggregate(snap(load, on)).status, 'unknown', 'Router unknown: not OK');
   assert.equal(systemAggregate(snap(load, load)).status, 'unknown');
@@ -2142,7 +2145,7 @@ test('AP-5b shell: one snapshot + one subscribe; it repaints on change; the Acti
 
   summary.emit(SH_OK);
   assert.equal(page.byId('system-trigger').attributes['data-status'], 'ok');
-  assert.equal(page.byId('system-label').textContent, 'Os Online');
+  assert.equal(page.byId('system-label').textContent, 'Online');
   assert.equal(page.byId('actions-summary').textContent, 'No pending requests.');
 
   const cases = [
@@ -2276,7 +2279,7 @@ test('AP-5b shell boot: the real summary feeds the popovers; rail and "Open Gove
     every(30000)[0].fn();
     await settle();
     assert.equal(by('system-trigger').attributes['data-status'], 'ok');
-    assert.equal(by('system-label').textContent, 'Os Online');
+    assert.equal(by('system-label').textContent, 'Online');
 
     const tabs = by('service-tabs').children;
     assert.deepEqual(tabs.map((t) => t.attributes['data-panel-id']), ['chat', 'governance', 'runtime-launch']);
@@ -2327,7 +2330,7 @@ test('AP-5b shell CSS: the five B references, no online font, rail 224/64, full-
   assert.match(rm, /\.os-shell \{ transition: none; \}/);
   assert.match(rm, /\.os-popover \{ animation: none; \}/);
   assert.match(tokens, /@media \(prefers-reduced-motion: reduce\)[\s\S]*--os-motion-rail: 0ms;/);
-  assert.ok(html.indexOf('href="css/tokens.css"') < html.indexOf('href="css/base.css"'), 'tokens load first');
+  assert.ok(html.indexOf('href="css/tokens.css?') < html.indexOf('href="css/base.css?'), 'tokens load first');
   assert.ok(html.indexOf('<header') < html.indexOf('<nav') && html.indexOf('<nav') < html.indexOf('<main'),
     'Tab order: header, rail, workspace');
 });
@@ -2692,8 +2695,8 @@ test('AP-5c D5a component language: components.css is tokens-only; the card and 
   for (const gone of ['.os-button-primary', '.os-button-danger', '.os-button-quiet', '.os-card-facts', 'box-shadow: var(--os-shadow-overlay)']) {
     assert.ok(!shellCss.includes(gone), `${gone} left shell.css`);
   }
-  assert.ok(html.indexOf('href="css/tokens.css"') < html.indexOf('href="css/components.css"')
-    && html.indexOf('href="css/components.css"') < html.indexOf('href="css/shell.css"'), 'tokens, components, then shell layout');
+  assert.ok(html.indexOf('href="css/tokens.css?') < html.indexOf('href="css/components.css?')
+    && html.indexOf('href="css/components.css?') < html.indexOf('href="css/shell.css?'), 'tokens, components, then shell layout');
 
   const t = await acFixture();
   t.rows.write.push(acWrite('w1'));
@@ -3017,7 +3020,7 @@ test('AP-X-2b-1 status pill: one word per aggregate state from Router + Access o
   const stale = { state: 'offline', reason: 'runtime status could not be read through the Router' };
   const ready = { state: 'online', reason: 'Heavy READY' };
   const cases = [
-    [{ router: on, access: on }, 'ok', 'Os Online'],
+    [{ router: on, access: on }, 'ok', 'Online'],
     [{ router: on, access: off }, 'degraded', 'Degraded'],
     [{ router: stale, access: on }, 'degraded', 'Degraded'],
     [{ router: stale, access: load }, 'degraded', 'Degraded'],
@@ -3032,7 +3035,7 @@ test('AP-X-2b-1 status pill: one word per aggregate state from Router + Access o
     assert.deepEqual(systemAggregate(snap), { status, label }, JSON.stringify(snap));
   }
   assert.equal(systemAggregate({ router: on, access: on, runtime: { state: 'offline', reason: 'no runtime is active' } }).label,
-    'Os Online', 'online names the global services, never model readiness');
+    'Online', 'online names the global services, never model readiness');
 
   const page = shellPage();
   const gov = cvNode(page.doc, 'button');
@@ -3376,11 +3379,11 @@ test('AP-X-2b-0b header: the wordmark image carries the name (alt "Os", 1x/2x/3x
   const imgs = brand.match(/<img\b[^>]*>/g) || [];
   assert.equal(imgs.length, 1, 'one wordmark image');
   const img = imgs[0];
-  assert.match(img, /\bsrc="assets\/os-wordmark@1x\.png"/);
+  assert.match(img, /\bsrc="assets\/os-wordmark@1x\.png\?v=[^"]+"/);
   assert.match(img, /\balt="Os"/);
   assert.match(img, /\bheight="36"/);
   const srcset = (/\bsrcset="([^"]+)"/.exec(img) || [])[1] || '';
-  assert.deepEqual(srcset.split(',').map((s) => s.trim()),
+  assert.deepEqual(srcset.split(',').map((s) => s.trim().replace(/\?v=[^ ]+/, '')),
     ['assets/os-wordmark@1x.png 1x', 'assets/os-wordmark@2x.png 2x', 'assets/os-wordmark@3x.png 3x'], 'a 3-entry srcset');
   const text = brand.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, '').trim();
   assert.equal(text, '', 'no "Os" text label beside the wordmark');
@@ -3429,4 +3432,57 @@ test('AP-X-2b-0b chat: the Os avatar is the approved symbol image (1x/2x/3x, alt
   assert.deepEqual([user.attributes['data-role'], user.children.length], ['user', 0], 'the operator keeps the outline glyph');
   const chatCss = fs.readFileSync(path.join(__dirname, '..', '..', 'css', 'chat.css'), 'utf8');
   assert.match(chatCss, /\.chat-messages \.os-avatar > \.os-avatar-img \{[^}]*width: var\(--os-logo-size\);[^}]*height: var\(--os-logo-size\);/);
+});
+
+// --- BL-185 AP-X-1: functional close-out ----------------------------------------
+
+test('AP-X-1 I1 (F185-73): every sheet and wordmark URL in index.html carries ?v=<config.js uiBuild>; a bump changes them all', () => {
+  const ui = path.join(__dirname, '..', '..');
+  const html = fs.readFileSync(path.join(ui, 'index.html'), 'utf8');
+  const config = fs.readFileSync(path.join(ui, 'config.js'), 'utf8');
+  const build = (/uiBuild:\s*"([^"]+)"/.exec(config) || [])[1];
+  assert.ok(build, 'config.js names its uiBuild');
+  const PREVIOUS_BUILD = '2026-11-07.5';                 // the build before X-1 (X-2b-0b)
+  assert.notEqual(build, PREVIOUS_BUILD, 'the release bumped uiBuild');
+  const markup = html.replace(/<!--[\s\S]*?-->/g, '');
+  const sheets = [...markup.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map((m) => m[1]);
+  assert.equal(sheets.length, 7, 'the seven sheets');
+  const img = (/<img\b[^>]*>/.exec(markup) || [''])[0];
+  const assets = [(/\bsrc="([^"]+)"/.exec(img) || [])[1],
+    ...((/\bsrcset="([^"]+)"/.exec(img) || [])[1] || '').split(',').map((s) => s.trim().split(/\s+/)[0])];
+  assert.equal(assets.length, 4, 'the wordmark src + 3 srcset entries');
+  for (const url of [...sheets, ...assets]) {
+    const v = (/\?v=([^&\s]+)$/.exec(url) || [])[1];
+    assert.equal(v, build, `${url} is versioned with uiBuild`);
+    assert.notEqual(v, PREVIOUS_BUILD, `${url} differs from the previous build`);
+  }
+  // The two script tags stay as the Router contract pins them (escalated in the X-1 report);
+  // config.js is re-read uncached by the build-marker check (entry.js createBuildMarkerCheck).
+  assert.deepEqual(markup.match(/<script[^>]*>/g), ['<script src="config.js">', '<script type="module" src="js/app/entry.js">']);
+});
+
+test('AP-X-1 I1: the Os avatar symbol is versioned at runtime with the config\'s uiBuild', async () => {
+  const { osSymbolSources, OS_SYMBOL_SRC } = await chatViewModules;
+  assert.deepEqual(osSymbolSources('2026-11-08.1'), {
+    src: 'assets/os-symbol@1x.png?v=2026-11-08.1',
+    srcset: 'assets/os-symbol@1x.png?v=2026-11-08.1 1x, assets/os-symbol@2x.png?v=2026-11-08.1 2x, assets/os-symbol@3x.png?v=2026-11-08.1 3x',
+  });
+  assert.equal(osSymbolSources('').src, OS_SYMBOL_SRC, 'no build: the plain path');
+  const view = fs.readFileSync(path.join(__dirname, '..', 'views', 'chat', 'chat-view.js'), 'utf8');
+  assert.match(view, /osSymbolSources\(config && config\.uiBuild\)/, 'the avatar reads the one config');
+});
+
+test('AP-X-1 I7: the rail says "Chat" only, before and after the client name loads; no rename read', async () => {
+  const { RAIL_TITLES } = await entryModule;
+  assert.deepEqual(RAIL_TITLES, { chat: 'Chat', governance: 'Governance', 'runtime-launch': 'RuntimeLaunch' });
+  const entry = fs.readFileSync(path.join(__dirname, '..', 'app', 'entry.js'), 'utf8').replace(/^\s*(\/\/|\*).*$/gm, '');
+  assert.ok(!/getClientSettings|chatTitle|display_name/.test(entry), 'the post-load rename path is gone');
+});
+
+test('AP-X-1 I6/I3: the dead avatar accent rule and the retired global read are gone', () => {
+  const ui = path.join(__dirname, '..', '..');
+  assert.ok(!fs.readFileSync(path.join(ui, 'css', 'components.css'), 'utf8').includes('os-avatar-accent'), 'F185-82');
+  const gov = fs.readFileSync(path.join(ui, 'js', 'views', 'governance', 'governance-view.js'), 'utf8');
+  assert.ok(!/host\.lastAccessStatus|window\.lastAccessStatus\b(?! published)/.test(gov.replace(/^\s*\/\/.*$/gm, '')), 'F185-35');
+  assert.match(gov, /accessStatus: \(\) => null,/);
 });

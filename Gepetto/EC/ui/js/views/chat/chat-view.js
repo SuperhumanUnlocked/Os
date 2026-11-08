@@ -67,8 +67,17 @@ const LAMP_STATUS = {
 const LOADING_STATES = ['STARTING', 'CHECKING', 'WARMING'];
 
 // The Os avatar's symbol (X-2b-0b): served from the UI's own assets, 1x/2x/3x.
-export const OS_SYMBOL_SRC = 'assets/os-symbol@1x.png';
-export const OS_SYMBOL_SRCSET = 'assets/os-symbol@1x.png 1x, assets/os-symbol@2x.png 2x, assets/os-symbol@3x.png 3x';
+// X-1 (F185-73): versioned with config.js's uiBuild, so a release changes the
+// URLs and no browser keeps an older symbol.
+export function osSymbolSources(build) {
+  const q = build ? `?v=${encodeURIComponent(String(build))}` : '';
+  return {
+    src: `assets/os-symbol@1x.png${q}`,
+    srcset: ['1x', '2x', '3x'].map((k) => `assets/os-symbol@${k}.png${q} ${k}`).join(', '),
+  };
+}
+export const OS_SYMBOL_SRC = osSymbolSources('').src;
+export const OS_SYMBOL_SRCSET = osSymbolSources('').srcset;
 
 // (retired AP-9a) chat-view-renderer.js:39-45.
 const MAX_TOKEN_OPTIONS = [
@@ -317,8 +326,9 @@ export function createChatView({
     node.setAttribute('aria-hidden', 'true');
     if (role === 'assistant') {
       const img = _el('img', { className: 'os-avatar-img' });
-      img.setAttribute('src', OS_SYMBOL_SRC);
-      img.setAttribute('srcset', OS_SYMBOL_SRCSET);
+      const symbol = osSymbolSources(config && config.uiBuild);
+      img.setAttribute('src', symbol.src);
+      img.setAttribute('srcset', symbol.srcset);
       img.setAttribute('alt', 'Os');
       img.setAttribute('width', '36');
       img.setAttribute('height', '36');

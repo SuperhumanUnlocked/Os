@@ -1178,3 +1178,52 @@ test('AP-X-2b-3 governance: the session count is the neutral count, the pending 
     return [icon.className, (icon.dataset || {}).icon || (icon.attributes || {})['data-icon']];
   }), [['os-section-icon', 'requests'], ['os-section-icon', 'sessions'], ['os-section-icon', 'clients']]);
 });
+
+// --- BL-185 AP-X-1: functional close-out (Governance) ---------------------------
+
+test('AP-X-1 I2 (F185-49): a double click on Approve sends ONE call; the card\'s buttons are locked until the answer', async () => {
+  const f = await govFixture();
+  f.client.writeRows = [govRow('req_1'), govRow('req_2')];
+  await govActive(f);
+  const answers = [];                                      // one resolver per call, in call order
+  f.client.answer = () => new Promise((r) => { answers.push(r); });
+  f.click('write:req_1', 'approve-btn');
+  f.click('write:req_1', 'approve-btn');                  // the second click of a double click
+  f.click('write:req_1', 'reject-btn');                   // and a Reject on the same card meanwhile
+  await govSettle();
+  assert.deepStrictEqual(f.client.actions, [['approve', 'req_1']], 'one call per decision');
+  assert.match(f.card('write:req_1').innerHTML, /class="reject-btn[^>]*disabled[^>]*>Reject/, 'Reject locked');
+  assert.match(f.card('write:req_1').innerHTML, /class="approve-btn[^>]*disabled[^>]*>Approve/, 'Approve locked');
+  assert.doesNotMatch(f.card('write:req_2').innerHTML, /disabled/, 'other cards stay usable');
+  f.click('write:req_2', 'reject-btn');
+  await govSettle();
+  assert.deepStrictEqual(f.client.actions, [['approve', 'req_1'], ['reject', 'req_2']], 'another card decides on its own');
+  answers[0]({ operation: 'approve', outcome: 'executed', current_status: 'executed' });   // req_1's answer
+  await govSettle();
+  assert.doesNotMatch(f.card('write:req_1').innerHTML, /disabled/, 'the lock releases with the answer');
+  f.click('write:req_1', 'approve-btn');
+  await govSettle();
+  assert.strictEqual(f.client.actions.filter((a) => a[1] === 'req_1').length, 2, 'a later, deliberate click is a new call');
+});
+
+test('AP-X-1 I3 (F185-35): without a platform the view reads no global: Access is "not known", so no pending read', async () => {
+  const { createGovernanceView } = await governanceView;
+  const doc = { visibilityState: 'visible', createElement: (tag) => govNode(doc, tag) };
+  doc.body = govNode(doc, 'body');
+  const root = govNode(doc, 'main');
+  const client = govClient();
+  globalThis.lastAccessStatus = 'online';                 // the retired global, set: it must not be read
+  try {
+    const view = createGovernanceView({
+      accessClient: client, routerClient: {}, runtimeStore: {}, pendingReconcile: require('./reconcile-pending.js'),
+      navigate: () => {}, config: {},
+    });
+    view.mount(root);
+    view.activate({ isCurrent: () => true });
+    await govSettle();
+    assert.deepStrictEqual(client.limits, [], 'no pending read: the default says "not known", never the global');
+    view.dispose();
+  } finally {
+    delete globalThis.lastAccessStatus;
+  }
+});

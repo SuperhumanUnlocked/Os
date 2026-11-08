@@ -28,18 +28,14 @@ import {
   CHAT_SLOT_ID, VIEW_IDS, createClientFactories, createStoreFactories, createHostPlatform,
   createLoadSpecs, createViewFactories, isChatReady, startRuntimeStore,
 } from './factories.js';
-import { toSlotPrefix } from '../views/runtime/runtime-view.js';
-
 export const BOOT_FAILED_TEXT = 'The workbench could not start';
 // (retired AP-9a) runtime-launch-panel.js BUILD_STALE_TEXT, verbatim.
 export const BUILD_STALE_TEXT = 'The workbench was updated on the server — this page is still '
   + 'running the previous version. Reload the page.';
 
-const STATIC_TITLES = { governance: 'Governance', 'runtime-launch': 'RuntimeLaunch' };
-
-function chatTitle(displayName) {
-  return `${toSlotPrefix(CHAT_SLOT_ID)} Chat — ${displayName || CHAT_SLOT_ID}`;
-}
+// The rail labels. Chat is "Chat" only (PL ruling, X-1): the device is named in
+// the Chat view's own header (F185-60), not in the rail.
+export const RAIL_TITLES = Object.freeze({ chat: 'Chat', governance: 'Governance', 'runtime-launch': 'RuntimeLaunch' });
 
 // A rail button keeps its label as text AND as its accessible name and tooltip,
 // so the collapsed (icon-only) rail names every view (design §2).
@@ -187,7 +183,7 @@ export function bootWorkbench({ host = globalThis } = {}) {
     tab.className = 'service-tab';
     tab.setAttribute('type', 'button');
     tab.setAttribute('data-panel-id', id);
-    _labelTab(tab, id === 'chat' ? chatTitle(null) : STATIC_TITLES[id]);
+    _labelTab(tab, RAIL_TITLES[id]);
     tab.addEventListener('click', () => {
       if (!app) return;
       app.navigation.navigate(id).catch((err) => {
@@ -227,12 +223,6 @@ export function bootWorkbench({ host = globalThis } = {}) {
   }
 
   const offShell = app.navigation.subscribe(({ activeId }) => paintShell(activeId));
-
-  // The Chat tab names its slot's display name ((retired AP-9a) chat-panel.js:71-84), best effort.
-  app.services.accessClient.getClientSettings().then((data) => {
-    const me = ((data && data.clients) || []).find((c) => c.client_id === CHAT_SLOT_ID);
-    if (me && me.display_name) _labelTab(tabButtons.chat, chatTitle(me.display_name));
-  }, () => { /* the fallback title stays */ });
 
   // The store: hydrate + poll, started exactly once; stopped on dispose.
   const storeRun = startRuntimeStore(app.runtimeStore);

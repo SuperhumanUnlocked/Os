@@ -869,7 +869,7 @@ textarea.os-input { resize: vertical; }
 /* --- AP-X-2b-2: avatars, the reply panel, glyph buttons, the composer ------- */
 
 /* Avatar: a 36 px circle on the app plane with a steel ring. The operator's
- * is an outline glyph; Os's is the "Os" text mark until the logo exists (E21). */
+ * is an outline glyph; Os's is the approved Ouroboros symbol image (X-2b-0b). */
 .os-avatar {
   display: inline-flex;
   align-items: center;
@@ -886,7 +886,6 @@ textarea.os-input { resize: vertical; }
   line-height: 1;
   user-select: none;
 }
-.os-avatar-accent { color: var(--os-brand-coral); }
 .os-avatar[data-role="user"] { color: var(--os-color-text-secondary); }
 .os-avatar[data-role="user"]::before {
   content: "";

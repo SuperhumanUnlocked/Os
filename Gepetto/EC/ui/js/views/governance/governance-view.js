@@ -97,11 +97,10 @@ function _hostPlatform() {
     clearTimeout: (id) => host.clearTimeout(id),
     now: () => Date.now(),
     confirm: (text) => (typeof host.confirm === 'function' ? host.confirm(text) : false),
-    // Fallback only. (retired AP-4c-2) main.js:154-156 published
-    // window.lastAccessStatus; nothing sets it now. The app passes
-    // platform.accessStatus (app/factories.js createHostPlatform), fed by the
-    // status summary (app/entry.js), so this default reads undefined.
-    accessStatus: () => host.lastAccessStatus,
+    // Fallback only (F185-35, X-1): "not known", as createHostPlatform's default.
+    // The app passes platform.accessStatus (app/factories.js), fed by the
+    // status summary (app/entry.js); no global is read.
+    accessStatus: () => null,
   };
 }
 
@@ -206,6 +205,11 @@ export function createGovernanceView({
   // Pending state ((retired AP-9a) governance-panel.js:16-27): retained cards survive deactivate.
   let cards = new Map();
   const markers = new Map();        // card key -> {kind, text}
+  // F185-49 (X-1): decisions in flight, by card key. One call per decision:
+  // a second click (or the preview modal's button) on the same card is
+  // ignored, and the card's buttons are disabled until the answer arrives
+  // (the approval card's latch, app/approval-card.js `inFlight`).
+  const deciding = new Set();
   let lastRenderKey = null;
   let inFlight = false;
   let queued = false;
@@ -445,7 +449,8 @@ export function createGovernanceView({
   function _render() {
     const s = _summaryText();
     const markerKey = Array.from(markers.entries()).map(([k, m]) => `${k}=${m.kind}:${m.text}`).sort().join('|');
-    const renderKey = `${signature(cards)}#${markerKey}#${s.completeness}:${s.count}#${Array.from(clientNames).join()}`;
+    const renderKey = `${signature(cards)}#${markerKey}#${s.completeness}:${s.count}#${Array.from(clientNames).join()}`
+      + `#${Array.from(deciding).sort().join()}`;
     if (renderKey === lastRenderKey) return;              // :340-346 diff guard
     lastRenderKey = renderKey;
     el.count.textContent = s.count;
@@ -479,6 +484,7 @@ export function createGovernanceView({
             : '<span class="move-new os-badge" data-status="info">new path</span>'}
         </div>`
       : '';
+    const lock = deciding.has(key) ? ' disabled aria-disabled="true"' : '';
     const marker = markers.get(key);
     const markerBlock = marker
       ? `<div class="request-outcome os-badge outcome-${marker.kind}" data-status="${OUTCOME_BADGE_STATUS[marker.kind] || 'unknown'}" role="status">${escapeHtml(marker.text)}</div>`
@@ -494,8 +500,8 @@ export function createGovernanceView({
         ${markerBlock}
         <div class="request-actions">
           ${previewBtn}
-          <button class="reject-btn os-btn os-btn-destructive" data-id="${escapeHtml(item.id)}" data-type="${type}">Reject</button>
-          <button class="approve-btn os-btn os-btn-primary" data-id="${escapeHtml(item.id)}" data-type="${type}">Approve</button>
+          <button class="reject-btn os-btn os-btn-destructive" data-id="${escapeHtml(item.id)}" data-type="${type}"${lock}>Reject</button>
+          <button class="approve-btn os-btn os-btn-primary" data-id="${escapeHtml(item.id)}" data-type="${type}"${lock}>Approve</button>
         </div>
       `;
   }
@@ -590,10 +596,18 @@ export function createGovernanceView({
     } else {
       return;
     }
-    const outcome = await _typedOutcome(type, action, call);
+    const key = cardKey(type, id);
+    if (deciding.has(key)) return;                         // F185-49: one call per decision
+    deciding.add(key);
+    if (_live(token)) _render();                            // the card's buttons show the lock
+    let outcome;
+    try {
+      outcome = await _typedOutcome(type, action, call);
+    } finally {
+      deciding.delete(key);                                 // released on every path
+    }
     if (disposed) return;
     // The outcome is state; it is kept even if the operator has left the tab.
-    const key = cardKey(type, id);
     const marker = outcomeMarker(action, outcome);
     if (cards.has(key)) markers.set(key, marker);
     if (!_live(token)) return;

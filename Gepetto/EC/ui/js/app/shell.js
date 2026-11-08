@@ -99,7 +99,8 @@ export function runtimeRow(runtime, router) {
 
 /**
  * The status pill (Delta §5, E20): the two global services only, never model
- * readiness (the runtime row is not read here). "Os Online" only when the
+ * readiness (the runtime row is not read here). "Online" (PL ruling, X-1: no
+ * "Os" prefix, the wordmark names the product) only when the
  * Router AND Access are both proven healthy; offline when both are proven not
  * healthy (Router stale AND Access offline); degraded when one of them is;
  * otherwise unknown. Unknown is never online (design §2, §6.2).
@@ -110,7 +111,7 @@ export function runtimeRow(runtime, router) {
 export function systemAggregate(snapshot) {
   const router = routerRow(snapshot && snapshot.router);
   const access = accessRow(snapshot && snapshot.access);
-  if (router.status === 'healthy' && access.status === 'healthy') return { status: 'ok', label: 'Os Online' };
+  if (router.status === 'healthy' && access.status === 'healthy') return { status: 'ok', label: 'Online' };
   const routerDown = router.status === 'stale';
   const accessDown = access.status === 'offline';
   if (routerDown && accessDown) return { status: 'offline', label: 'Offline' };

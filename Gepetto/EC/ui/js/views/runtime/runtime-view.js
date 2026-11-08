@@ -250,8 +250,10 @@ export function runtimeLabel(rt) {
 /** (retired AP-9a) runtime-launch-panel.js:1618-1645. */
 export function smartStateText(state) {
   switch (state.state) {
+    // F185-78 (X-1): a stopped runtime is information, not a failure; the
+    // header's "Offline" means a failed global service.
     case 'OFF':
-    case 'STOPPED': return 'Offline';
+    case 'STOPPED': return 'Stopped';
     case 'STARTING': return 'Starting...';
     case 'CHECKING':
       return state.healthChecks

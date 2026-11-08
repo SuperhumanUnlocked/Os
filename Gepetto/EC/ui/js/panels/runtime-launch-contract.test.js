@@ -935,7 +935,7 @@ test('runtime view: the store snapshot drives lamp, state, title, active profile
   assert.ok(f.byId('rtl-accordion-internal_2'), 'internal slot rendered');
   assert.strictEqual(f.byId('rtl-accordion-external_1'), null, 'external clients host no runtime');
   assert.strictEqual(f.byId('rtl-title-internal_2').textContent, 'I2 Spark');
-  assert.strictEqual(rtByClass(f.root, 'state-text')[0].textContent, 'Offline');
+  assert.strictEqual(rtByClass(f.root, 'state-text')[0].textContent, 'Stopped');
   assert.match(rtByClass(f.root, 'runtime-lamp')[0].className, /lamp-off/);
 
   f.store.runtime.internal_2 = { vllm: { state: 'READY', profile: 'vllm-a' } };
@@ -2455,7 +2455,7 @@ test('AP-X-2a F185-56 runtime: the status strip (shape + words) sits in the card
   assert.ok(strip, 'the strip is in the summary: visible with the card folded');
   assert.strictEqual(strip.className, 'runtime-state-display os-strip os-pill');
   assert.deepStrictEqual(strip.childNodes.filter((n) => n.nodeType === 1).map((n) => n.className.split(' ')[0]), ['runtime-lamp', 'state-text']);
-  assert.deepStrictEqual([strip.dataset.status, rtByClass(strip, 'state-text')[0].textContent], ['info', 'Offline']);
+  assert.deepStrictEqual([strip.dataset.status, rtByClass(strip, 'state-text')[0].textContent], ['info', 'Stopped']);
   assert.strictEqual(summary.childNodes[0], f.byId('rtl-title-internal_2'), 'title first, then the strip');
 
   f.store.runtime.internal_2 = { vllm: { state: 'READY', profile: 'vllm-a' } };
