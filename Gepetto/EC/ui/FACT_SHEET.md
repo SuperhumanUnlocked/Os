@@ -224,6 +224,22 @@ closed maps.
   - It shows the non-dismissable `.rtl-build-notice` (`BUILD_STALE_TEXT`
     `:22-24`, `showBuildNotice` `:85-99`).
 - Pinned by `js/panels/runtime-launch-contract.test.js:645`, `:657`.
+- **Cache policy and the `?v=` convention (F185-73, F185-83).** The server
+  makes every UI file revalidate; the URL version makes a release unmissable.
+  - Caddy sets `Cache-Control: no-cache` on the UI handler only, before
+    `file_server`; the `/access`, `/router` and `/m2` proxies carry none
+    (`Gepetto/EC/caddy/Caddyfile:77-88`). The browser may keep a copy but
+    must ask on every use. `file_server`'s ETag and Last-Modified make an
+    unchanged file a 304. This covers `config.js`, `entry.js` and every module
+    of the import graph, which carry no version. Pinned by
+    `js/panels/runtime-launch-contract.test.js:196-210`.
+  - Stylesheets and the wordmark carry `?v=<uiBuild>` in `index.html`; the
+    avatar symbol gets it at runtime (`osSymbolSources`,
+    `js/views/chat/chat-view.js:72`). A test holds the literal equal to
+    `config.js` (`js/panels/ui-behavior.test.js:3439`, `:3464`). A bump changes
+    those URLs, so no copy cached under an old URL is used again.
+  - Scripts stay unversioned: the Router contract test pins both script tags
+    literally and nothing rewrites module imports (no build step).
 
 ## 9. Boot-failure path
 
