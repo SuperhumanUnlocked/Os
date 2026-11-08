@@ -24,10 +24,18 @@ import { createOsApp } from './bootstrap.js';
 import { createStatusSummary } from './status-summary.js';
 import { createShell } from './shell.js';
 import { createApprovalCard } from './approval-card.js';
+import { HOME_VIEW_ID, createHomeView } from '../views/home/home-view.js';
 import {
   CHAT_SLOT_ID, VIEW_IDS, createClientFactories, createStoreFactories, createHostPlatform,
   createLoadSpecs, createViewFactories, isChatReady, startRuntimeStore,
 } from './factories.js';
+//
+// Home (BL-185 AP-X-3a, PL ruling E25): the fourth view and the rail's first
+// item. It reads only the status summary, so it is registered here, after the
+// summary exists and before the first navigation. Start rule: a new start (a
+// new tab or browser) opens Home; a plain reload restores the last view
+// (navigation.initialTarget(), `gepetto.ui.activePanel` unchanged). The
+// difference is one per-tab sessionStorage flag, never a persistent key.
 export const BOOT_FAILED_TEXT = 'The workbench could not start';
 // (retired AP-9a) runtime-launch-panel.js BUILD_STALE_TEXT, verbatim.
 export const BUILD_STALE_TEXT = 'The workbench was updated on the server — this page is still '
@@ -35,7 +43,38 @@ export const BUILD_STALE_TEXT = 'The workbench was updated on the server — thi
 
 // The rail labels. Chat is "Chat" only (PL ruling, X-1): the device is named in
 // the Chat view's own header (F185-60), not in the rail.
-export const RAIL_TITLES = Object.freeze({ chat: 'Chat', governance: 'Governance', 'runtime-launch': 'RuntimeLaunch' });
+export const RAIL_TITLES = Object.freeze({
+  home: 'Home', chat: 'Chat', governance: 'Governance', 'runtime-launch': 'RuntimeLaunch',
+});
+
+/** The rail and workspace order: Home first (E25), then the three views. */
+export const SHELL_VIEW_IDS = Object.freeze([HOME_VIEW_ID, ...VIEW_IDS]);
+
+/** E25: the per-tab "this tab has started" flag (sessionStorage only). */
+export const SESSION_FLAG_KEY = 'gepetto.ui.session';
+
+/**
+ * E25 start rule. The flag set ('1') means this tab already started, so this
+ * is a reload: restore the last view (null: the app's own initialTarget()).
+ * No flag means a new start: set it and open Home. A sessionStorage that is
+ * missing or throws cannot tell a reload from a new start; then the last view
+ * is restored as before E25, and Home is never forced on every reload.
+ *
+ * @param {object} host  the window object
+ * @returns {string|null}  HOME_VIEW_ID for a new start, else null
+ */
+export function sessionStartTarget(host) {
+  let session = null;
+  try { session = (host && host.sessionStorage) || null; } catch (e) { session = null; }
+  if (!session) return null;
+  try {
+    if (session.getItem(SESSION_FLAG_KEY) === '1') return null;
+    session.setItem(SESSION_FLAG_KEY, '1');
+  } catch (e) {
+    return null;
+  }
+  return HOME_VIEW_ID;
+}
 
 // A rail button keeps its label as text AND as its accessible name and tooltip,
 // so the collapsed (icon-only) rail names every view (design §2).
@@ -171,7 +210,7 @@ export function bootWorkbench({ host = globalThis } = {}) {
   const roots = {};
   const tabButtons = {};
   let app = null;
-  for (const id of VIEW_IDS) {
+  for (const id of SHELL_VIEW_IDS) {
     const wrapper = doc.createElement('div');
     wrapper.className = 'panel-wrapper';
     wrapper.setAttribute('data-panel-id', id);
@@ -196,7 +235,7 @@ export function bootWorkbench({ host = globalThis } = {}) {
     tabButtons[id] = tab;
   }
   const paintShell = (activeId) => {
-    for (const id of VIEW_IDS) {
+    for (const id of SHELL_VIEW_IDS) {
       roots[id].style.display = id === activeId ? '' : 'none';
       tabButtons[id].classList.toggle('active', id === activeId);
     }
@@ -239,6 +278,15 @@ export function bootWorkbench({ host = globalThis } = {}) {
     config,
   });
   statusSummary.mount(typeof doc.querySelector === 'function' ? doc.querySelector('header.global-header') : null);
+
+  // Home, over that same summary (X-3a): registered before the first navigation.
+  const navigateLogged = (id) => app.navigation.navigate(id).catch((err) => {
+    if (host.console && typeof host.console.error === 'function') {
+      host.console.error(`[Gepetto UI] could not open ${id}:`, err);
+    }
+  });
+  app.navigation.register(HOME_VIEW_ID, () => createHomeView({ statusSummary, navigate: navigateLogged, config }),
+    roots[HOME_VIEW_ID]);
 
   // The Os shell, once, over that same summary: rail + System / Actions.
   const shell = createShell({
@@ -291,7 +339,12 @@ export function bootWorkbench({ host = globalThis } = {}) {
     }
   });
 
-  const ready = app.mount().catch(() => { /* onBootError already put the line up */ });
+  // E25: a new start opens Home; a reload is the app's own mount (initialTarget()).
+  const startTarget = sessionStartTarget(host);
+  const first = startTarget === HOME_VIEW_ID
+    ? app.navigation.navigate(HOME_VIEW_ID).catch((err) => { fail(err); throw err; })
+    : app.mount();
+  const ready = first.catch(() => { /* onBootError already put the line up */ });
 
   let disposed = false;
   function dispose() {

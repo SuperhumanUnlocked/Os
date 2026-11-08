@@ -1389,13 +1389,15 @@ test('AP-4c-2 entry: boot renders the shell, mounts Chat and starts the one stor
     await booted.ready;
     await settle();
 
-    assert.deepEqual(host.tabs.children.map((t) => t.attributes['data-panel-id']), ['chat', 'governance', 'runtime-launch']);
-    assert.deepEqual(host.tabs.children.map((t) => t.textContent), ['Chat', 'Governance', 'RuntimeLaunch'], 'X-1: the rail says "Chat" only');
+    // X-3a: Home is the rail's first item; this host has no sessionStorage, so the
+    // E25 rule cannot tell a new start and restores the last view (Chat) as before.
+    assert.deepEqual(host.tabs.children.map((t) => t.attributes['data-panel-id']), ['home', 'chat', 'governance', 'runtime-launch']);
+    assert.deepEqual(host.tabs.children.map((t) => t.textContent), ['Home', 'Chat', 'Governance', 'RuntimeLaunch'], 'X-1: the rail says "Chat" only');
     const wrappers = host.content.children.filter((c) => c.className === 'panel-wrapper');
-    assert.deepEqual(wrappers.map((w) => w.style.display), ['', 'none', 'none'], 'only the active view shows');
-    assert.ok(host.tabs.children[0].classList.contains('active'));
-    assert.ok(wrappers[0].children.length > 0, 'the Chat view mounted into its wrapper');
-    assert.equal(wrappers[1].children.length + wrappers[2].children.length, 0, 'nothing else mounted');
+    assert.deepEqual(wrappers.map((w) => w.style.display), ['none', '', 'none', 'none'], 'only the active view shows');
+    assert.ok(host.tabs.children[1].classList.contains('active'));
+    assert.ok(wrappers[1].children.length > 0, 'the Chat view mounted into its wrapper');
+    assert.equal(wrappers[0].children.length + wrappers[2].children.length + wrappers[3].children.length, 0, 'nothing else mounted');
 
     assert.deepEqual(calls, { hydrate: 1, startPolling: 1 });
     const loops = Array.from(host.intervals.entries()).filter(([, t]) => t.ms === f.STORE_POLL_MS);
@@ -2282,15 +2284,15 @@ test('AP-5b shell boot: the real summary feeds the popovers; rail and "Open Gove
     assert.equal(by('system-label').textContent, 'Online');
 
     const tabs = by('service-tabs').children;
-    assert.deepEqual(tabs.map((t) => t.attributes['data-panel-id']), ['chat', 'governance', 'runtime-launch']);
+    assert.deepEqual(tabs.map((t) => t.attributes['data-panel-id']), ['home', 'chat', 'governance', 'runtime-launch']);
     assert.deepEqual(tabs.map((t) => t.attributes['aria-label']), tabs.map((t) => t.textContent),
       'each rail item keeps an accessible name');
-    assert.equal(by('service-content').children.filter((c) => c.className === 'panel-wrapper').length, 3);
+    assert.equal(by('service-content').children.filter((c) => c.className === 'panel-wrapper').length, 4);
 
     const calls = [];
     const real = booted.app.navigation.navigate.bind(booted.app.navigation);
     booted.app.navigation.navigate = (id) => { calls.push(id); return real(id); };
-    tabs[2].dispatch('click');
+    tabs[3].dispatch('click');
     await settle();
     assert.deepEqual(calls, ['runtime-launch'], 'a rail click navigates once, through the controller');
     by('actions-trigger').dispatch('click');
@@ -3446,7 +3448,7 @@ test('AP-X-1 I1 (F185-73): every sheet and wordmark URL in index.html carries ?v
   assert.notEqual(build, PREVIOUS_BUILD, 'the release bumped uiBuild');
   const markup = html.replace(/<!--[\s\S]*?-->/g, '');
   const sheets = [...markup.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map((m) => m[1]);
-  assert.equal(sheets.length, 7, 'the seven sheets');
+  assert.equal(sheets.length, 8, 'the eight sheets (X-3a: + home.css)');
   const img = (/<img\b[^>]*>/.exec(markup) || [''])[0];
   const assets = [(/\bsrc="([^"]+)"/.exec(img) || [])[1],
     ...((/\bsrcset="([^"]+)"/.exec(img) || [])[1] || '').split(',').map((s) => s.trim().split(/\s+/)[0])];
@@ -3474,7 +3476,7 @@ test('AP-X-1 I1: the Os avatar symbol is versioned at runtime with the config\'s
 
 test('AP-X-1 I7: the rail says "Chat" only, before and after the client name loads; no rename read', async () => {
   const { RAIL_TITLES } = await entryModule;
-  assert.deepEqual(RAIL_TITLES, { chat: 'Chat', governance: 'Governance', 'runtime-launch': 'RuntimeLaunch' });
+  assert.deepEqual(RAIL_TITLES, { home: 'Home', chat: 'Chat', governance: 'Governance', 'runtime-launch': 'RuntimeLaunch' });
   const entry = fs.readFileSync(path.join(__dirname, '..', 'app', 'entry.js'), 'utf8').replace(/^\s*(\/\/|\*).*$/gm, '');
   assert.ok(!/getClientSettings|chatTitle|display_name/.test(entry), 'the post-load rename path is gone');
 });
@@ -3485,4 +3487,268 @@ test('AP-X-1 I6/I3: the dead avatar accent rule and the retired global read are 
   const gov = fs.readFileSync(path.join(ui, 'js', 'views', 'governance', 'governance-view.js'), 'utf8');
   assert.ok(!/host\.lastAccessStatus|window\.lastAccessStatus\b(?! published)/.test(gov.replace(/^\s*\/\/.*$/gm, '')), 'F185-35');
   assert.match(gov, /accessStatus: \(\) => null,/);
+});
+
+// --- BL-185 AP-X-3a: Home view (PL ruling E25) ------------------------------------
+
+const homeModule = import(apUrl('views/home/home-view.js'));
+
+// A status summary double: getSnapshot + subscribe, and a push to its listeners.
+function homeSummary(snapshot) {
+  const listeners = new Set();
+  let snap = snapshot;
+  return {
+    listeners,
+    getSnapshot: () => snap,
+    subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    push(next) { snap = next; Array.from(listeners).forEach((fn) => fn(next)); },
+  };
+}
+const HOME_UNKNOWN = {
+  router: { state: 'loading', reason: 'waiting for the first status read' },
+  access: { state: 'loading', reason: 'waiting for the first health read' },
+  pending: { completeness: 'unknown', text: '?', hidden: false },
+};
+
+test('AP-X-3a Home: mounts the wordmark (3x, native 144 x 108), the status line and three tiles; each tile navigates once', async () => {
+  const { createHomeView, HOME_TILES, HOME_VIEW_ID } = await homeModule;
+  const { HOME_TARGET } = await shellModule;
+  assert.equal(HOME_VIEW_ID, 'home');
+  assert.equal(HOME_TARGET, HOME_VIEW_ID, 'the header button opens the same view id');
+  const { doc, root } = cvDom();
+  const calls = [];
+  const view = createHomeView({ statusSummary: homeSummary(HOME_UNKNOWN), navigate: (id) => { calls.push(id); }, config: { uiBuild: 'b-1' } });
+  view.mount(root);
+  view.mount(root);
+  void doc;
+  assert.equal(cvByClass(root, 'os-home').length, 1, 'mounted once');
+  const [img] = cvFind(root, (n) => n.tagName === 'img');
+  assert.deepEqual([img.attributes.src, img.attributes.alt, img.attributes.width, img.attributes.height],
+    ['assets/os-wordmark@3x.png?v=b-1', 'Os', '144', '108'], 'the existing @3x asset at its native size, versioned');
+  assert.equal(cvFind(root, (n) => n.tagName === 'h1').length, 1, 'the wordmark is the page heading');
+  assert.deepEqual(cvByClass(root, 'os-home-wave').map((w) => w.attributes['aria-hidden']), ['true', 'true'], 'decoration only');
+
+  const tiles = cvByClass(root, 'os-home-tile');
+  assert.deepEqual(tiles.map((t) => [t.tagName, t.attributes.type, t.attributes['data-target'], cvText(t.children[0])]),
+    [['button', 'button', 'chat', 'Chat'], ['button', 'button', 'governance', 'Governance'],
+      ['button', 'button', 'runtime-launch', 'Runtime']], 'three native buttons: Enter and Space click them');
+  assert.ok(tiles.every((t) => ` ${t.className} `.includes(' os-card ')), 'elev-1 tiles (the shared card)');
+  assert.deepEqual(HOME_TILES.map((t) => t.id), ['chat', 'governance', 'runtime-launch']);
+  for (const [i, tile] of tiles.entries()) {
+    assert.equal(tile.listenerCount('click'), 1);
+    tile.dispatch('click');
+    await cvFlush();
+    assert.deepEqual(calls, HOME_TILES.slice(0, i + 1).map((t) => t.id), `${tile.attributes['data-target']}: one navigate`);
+  }
+  const buttons = cvFind(root, (n) => n.tagName === 'button');
+  assert.equal(buttons.length, 3, 'informational: no action beyond the three tiles');
+
+  view.activate();
+  view.dispose();
+  assert.ok(tiles.every((t) => t.listenerCount('click') === 0), 'dispose releases the tiles');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'views', 'home', 'home-view.js'), 'utf8').replace(/^\s*(\/\/|\*).*$/gm, '');
+  assert.ok(!/setInterval|setTimeout|fetch\(|accessClient|runtimeStore|localStorage|sessionStorage|window\.|globalThis/.test(src),
+    'no read, timer, poll, storage or global of its own');
+  assert.deepEqual(src.match(/^import .* from '([^']+)';/gm),
+    ["import { accessRow, actionsSummaryText, systemAggregate } from '../../app/shell.js';"], 'worded by the shell only');
+});
+
+test('AP-X-3a Home: the status line follows the summary snapshot in the shell\'s words; unknown is never green', async () => {
+  const { createHomeView, homeStatusLine } = await homeModule;
+  const shell = await shellModule;
+  const summary = homeSummary(HOME_UNKNOWN);
+  const { root } = cvDom();
+  const view = createHomeView({ statusSummary: summary, navigate: () => {} });
+  view.mount(root);
+  view.activate();
+  const line = () => {
+    const [system] = cvByClass(root, 'os-home-status-system');
+    const [access] = cvByClass(root, 'os-home-status-access');
+    const [pending] = cvByClass(root, 'os-home-status-pending');
+    return [system.attributes['data-status'], system.textContent, access.attributes['data-status'], access.textContent,
+      pending.textContent];
+  };
+  assert.deepEqual(line(), ['unknown', 'System Unknown', 'unknown', 'Access Unknown',
+    'Pending requests could not be read (?). Governance shows what is known.'], 'nothing read yet: unknown, not green');
+  assert.equal(summary.listeners.size, 1, 'one subscription while active');
+
+  const cases = [
+    [{ router: { state: 'online', reason: '' }, access: { state: 'online', reason: '' },
+      pending: { completeness: 'complete', text: '2', hidden: false } },
+    ['healthy', 'System Online', 'healthy', 'Access Healthy', '2 pending requests.']],
+    [{ router: { state: 'online', reason: '' }, access: { state: 'offline', reason: 'HTTP 502' },
+      pending: { completeness: 'possibly_truncated', text: '100', hidden: false } },
+    ['degraded', 'System Degraded', 'offline', 'Access Offline', 'At least 100 pending requests (N+).']],
+    [{ router: { state: 'online', reason: '' }, access: { state: 'loading', reason: '' },
+      pending: { completeness: 'complete', text: '0', hidden: true } },
+    ['unknown', 'System Unknown', 'unknown', 'Access Unknown', 'No pending requests.']],
+    [{ router: { state: 'offline', reason: 'stale' }, access: { state: 'offline', reason: 'down' },
+      pending: { completeness: 'unknown', text: '?', hidden: false } },
+    ['offline', 'System Offline', 'offline', 'Access Offline',
+      'Pending requests could not be read (?). Governance shows what is known.']],
+  ];
+  for (const [snap, want] of cases) {
+    summary.push(snap);
+    assert.deepEqual(line(), want);
+    // The same words the header pill and the popovers paint (shell.js).
+    assert.equal(`System ${shell.systemAggregate(snap).label}`, want[1]);
+    assert.equal(`Access ${shell.accessRow(snap.access).label}`, want[3]);
+    assert.equal(shell.actionsSummaryText(snap.pending), want[4]);
+    assert.deepEqual(homeStatusLine(snap).pending, want[4]);
+    if (want[0] !== 'healthy') assert.notEqual(line()[0], 'healthy', 'only a proven Online is green');
+  }
+
+  view.deactivate();
+  assert.equal(summary.listeners.size, 0, 'an inactive Home keeps no subscription');
+  summary.push(cases[0][0]);
+  assert.deepEqual(line()[1], 'System Offline', 'not repainted while inactive');
+  view.activate();
+  assert.deepEqual(line(), cases[0][1], 'activate repaints from getSnapshot()');
+  view.dispose();
+  assert.equal(summary.listeners.size, 0);
+});
+
+// Boot the real entry with a per-tab sessionStorage double (E25).
+async function homeBoot({ local, session, sessionThrows = false } = {}) {
+  const { bootWorkbench } = await entryModule;
+  const host = entryHost({ storage: local });
+  if (sessionThrows) {
+    Object.defineProperty(host, 'sessionStorage', { get() { throw new Error('SecurityError'); } });
+  } else if (session) {
+    host.sessionStorage = session;
+  }
+  const booted = bootWorkbench({ host });
+  await booted.ready;
+  await settle();
+  const wrappers = host.content.children.filter((c) => c.className === 'panel-wrapper');
+  return { host, booted, wrappers, active: booted.app.navigation.getActiveId() };
+}
+
+test('AP-X-3a E25: a new start opens Home and sets the per-tab flag; a reload restores the last view; a new tab opens Home again', async () => {
+  const { SESSION_FLAG_KEY, sessionStartTarget } = await entryModule;
+  assert.equal(SESSION_FLAG_KEY, 'gepetto.ui.session');
+  const local = bootStorage({ 'gepetto.ui.activePanel': 'governance' });
+  const session = bootStorage();
+  await withFetch((url, init) => entryHost().fetch(url, init), async () => {
+    // 1. New start (no flag), a stored last view: Home anyway, and the flag is set.
+    const first = await homeBoot({ local, session });
+    assert.equal(first.active, 'home', 'no flag: Home');
+    assert.equal(session.getItem(SESSION_FLAG_KEY), '1', 'the tab is now started');
+    assert.equal(local.getItem(SESSION_FLAG_KEY), null, 'the flag is never persisted (localStorage)');
+    assert.deepEqual(first.host.tabs.children.map((t) => t.attributes['data-panel-id'])[0], 'home', 'Home is the first rail item');
+    assert.ok(first.host.tabs.children[0].classList.contains('active'), 'Home is active like any view');
+    assert.equal(first.host.tabs.children[0].attributes['aria-label'], 'Home');
+    assert.deepEqual(first.wrappers.map((w) => w.style.display), ['', 'none', 'none', 'none']);
+    assert.ok(first.wrappers[0].children.length > 0, 'Home mounted into its wrapper');
+    assert.equal(first.wrappers[1].children.length, 0, 'Chat was not mounted on a Home start');
+    // The operator moves on; the existing key records it, as before.
+    await first.booted.app.navigation.navigate('runtime-launch');
+    assert.equal(local.getItem('gepetto.ui.activePanel'), 'runtime-launch', 'gepetto.ui.activePanel unchanged in meaning');
+    first.booted.dispose();
+    await settle();
+
+    // 2. Plain reload (same tab: same sessionStorage): the last view, not Home.
+    const reload = await homeBoot({ local, session });
+    assert.equal(reload.active, 'runtime-launch', 'flag set: navigation.initialTarget()');
+    reload.booted.dispose();
+    await settle();
+
+    // 3. Reload while Home is the last view: Home again, from the stored id.
+    local.setItem('gepetto.ui.activePanel', 'home');
+    const reloadHome = await homeBoot({ local, session });
+    assert.equal(reloadHome.active, 'home', 'Home restores like any view');
+    reloadHome.booted.dispose();
+    await settle();
+
+    // 4. A new tab or browser (an empty sessionStorage) over the same last view: Home.
+    local.setItem('gepetto.ui.activePanel', 'chat');
+    const fresh = bootStorage();
+    const newTab = await homeBoot({ local, session: fresh });
+    assert.equal(newTab.active, 'home');
+    assert.equal(fresh.getItem(SESSION_FLAG_KEY), '1');
+    assert.equal(local.getItem('gepetto.ui.activePanel'), 'home', 'opening Home is a navigation: the shared key records it');
+    newTab.booted.dispose();
+    await settle();
+    local.setItem('gepetto.ui.activePanel', 'chat');
+
+    // 5. sessionStorage unreadable: a reload cannot be told from a start, so the last
+    //    view is restored as before E25 (never Home forced on every reload).
+    const blocked = await homeBoot({ local, sessionThrows: true });
+    assert.equal(blocked.active, 'chat');
+    blocked.booted.dispose();
+    await settle();
+  });
+  assert.equal(sessionStartTarget({}), null, 'no sessionStorage: restore');
+  const full = bootStorage({ 'gepetto.ui.session': '1' });
+  assert.equal(sessionStartTarget({ sessionStorage: full }), null, 'flag set: restore');
+  const readOnly = { getItem: () => null, setItem() { throw new Error('QuotaExceededError'); } };
+  assert.equal(sessionStartTarget({ sessionStorage: readOnly }), null, 'a flag that cannot be set: restore');
+  assert.equal(sessionStartTarget({ sessionStorage: bootStorage() }), 'home');
+});
+
+test('AP-X-3a header: the wordmark is the Home button (accessible name, native button); a click navigates to Home once', async () => {
+  const { bootWorkbench } = await entryModule;
+  const host = entryHost();
+  host.sessionStorage = bootStorage({ 'gepetto.ui.session': '1' });   // a reload: starts on Chat
+  const page = shellPage();
+  host.document.body.appendChild(page.byId('os-shell'));
+  host.document.body.removeChild(host.tabs);
+  host.document.body.removeChild(host.content);
+  const logo = cvNode(host.document, 'button');
+  logo.id = 'home-logo';
+  page.header.appendChild(logo);
+  await withFetch((url, init) => host.fetch(url, init), async () => {
+    const booted = bootWorkbench({ host });
+    await booted.ready;
+    await settle();
+    assert.equal(booted.app.navigation.getActiveId(), 'chat');
+    const calls = [];
+    const real = booted.app.navigation.navigate.bind(booted.app.navigation);
+    booted.app.navigation.navigate = (id) => { calls.push(id); return real(id); };
+    assert.equal(logo.listenerCount('click'), 1);
+    logo.dispatch('click');
+    await settle();
+    assert.deepEqual(calls, ['home'], 'one navigate');
+    assert.equal(booted.app.navigation.getActiveId(), 'home');
+    booted.dispose();
+    assert.equal(logo.listenerCount('click'), 0, 'dispose unregisters it');
+    await settle();
+  });
+  const html = fs.readFileSync(path.join(__dirname, '..', '..', 'index.html'), 'utf8');
+  const brand = html.slice(html.indexOf('<div class="os-brand">'), html.indexOf('</div>', html.indexOf('<div class="os-brand">')));
+  const button = (/<button\b[^>]*>/.exec(brand) || [''])[0];
+  assert.match(button, /type="button"/, 'a native button: Enter and Space click it, and it is focusable');
+  assert.match(button, /id="home-logo"/);
+  assert.match(button, /aria-label="Os: open Home"/, 'its accessible name says where it goes');
+  assert.ok(!/tabindex="-1"|aria-disabled/.test(button), 'focusable and enabled');
+});
+
+test('AP-X-3a D5a: eight sheets, all tokens-only; home.css lays out on the app background, waves are the token (<= .5, no pointer, no motion)', () => {
+  const ui = path.join(__dirname, '..', '..');
+  const html = fs.readFileSync(path.join(ui, 'index.html'), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+  const linked = [...html.matchAll(/<link rel="stylesheet" href="css\/([^"?]+)\?v=[^"]+">/g)].map((m) => m[1]);
+  assert.deepEqual(linked, ['tokens.css', 'base.css', 'components.css', 'shell.css', 'chat.css', 'runtime-launch.css',
+    'governance.css', 'home.css'], 'tokens first, home.css linked once, versioned');
+  const dir = path.join(ui, 'css');
+  assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith('.css')).sort(), [...linked].sort(), 'every sheet is linked');
+  for (const sheet of linked.filter((f) => f !== 'tokens.css')) {
+    const css = fs.readFileSync(path.join(dir, sheet), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    assert.deepEqual(css.match(/#[0-9a-fA-F]{3,8}\b/g), null, `${sheet}: no hex colour`);
+    assert.ok(!css.includes('!important'), `${sheet}: no !important`);
+    assert.deepEqual(css.match(/\b(rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(|gradient\(/g), null, `${sheet}: colours and gradients are tokens`);
+  }
+  const home = fs.readFileSync(path.join(dir, 'home.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rule = (sel) => { const at = home.indexOf(`${sel} {`); assert.ok(at >= 0, sel); return home.slice(at, home.indexOf('}', at)); };
+  assert.match(rule('.os-home'), /background: var\(--os-bg-app\);/, 'Home lies on the app background');
+  for (const sel of ['.os-home-wave', '.os-home-wave-echo']) {
+    const opacity = Number((/opacity: ([\d.]+);/.exec(rule(sel)) || [])[1]);
+    assert.ok(opacity > 0 && opacity <= 0.5, `${sel} opacity ${opacity}`);
+  }
+  assert.match(rule('.os-home-wave'), /background: var\(--os-gradient-wave\);[\s\S]*pointer-events: none;/);
+  assert.ok(!/animation|@keyframes/.test(home), 'no motion');
+  assert.match(home, /@media \(prefers-reduced-motion: reduce\) \{\s*\.os-home-tile \{ transition: none; \}/);
+  assert.match(rule('.os-home-wordmark'), /width: 144px;\s*height: 108px;/, 'the 3x asset at native size, no upscaling');
+  assert.match(home, /#service-tabs \.service-tab\[data-panel-id="home"\] \{\s*--os-icon: url\("data:image\/svg\+xml,/,
+    'the rail item wears the shell\'s icon family');
+  assert.ok(!/\.panel-wrapper/.test(home), 'the one wrapper rule stays in shell.css (F185-47)');
 });

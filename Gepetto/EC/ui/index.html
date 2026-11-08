@@ -10,13 +10,14 @@
        ?v= is config.js's uiBuild (F185-73, X-1): a release changes every URL,
        so no browser serves a sheet or an image from before it. The literal is
        written here (no build step) and a test holds it equal to config.js. -->
-  <link rel="stylesheet" href="css/tokens.css?v=2026-11-08.1">
-  <link rel="stylesheet" href="css/base.css?v=2026-11-08.1">
-  <link rel="stylesheet" href="css/components.css?v=2026-11-08.1">
-  <link rel="stylesheet" href="css/shell.css?v=2026-11-08.1">
-  <link rel="stylesheet" href="css/chat.css?v=2026-11-08.1">
-  <link rel="stylesheet" href="css/runtime-launch.css?v=2026-11-08.1">
-  <link rel="stylesheet" href="css/governance.css?v=2026-11-08.1">
+  <link rel="stylesheet" href="css/tokens.css?v=2026-11-08.2">
+  <link rel="stylesheet" href="css/base.css?v=2026-11-08.2">
+  <link rel="stylesheet" href="css/components.css?v=2026-11-08.2">
+  <link rel="stylesheet" href="css/shell.css?v=2026-11-08.2">
+  <link rel="stylesheet" href="css/chat.css?v=2026-11-08.2">
+  <link rel="stylesheet" href="css/runtime-launch.css?v=2026-11-08.2">
+  <link rel="stylesheet" href="css/governance.css?v=2026-11-08.2">
+  <link rel="stylesheet" href="css/home.css?v=2026-11-08.2">
 </head>
 <body>
   <!-- Os V1 shell: header, collapsible rail, width-filling workspace (three
@@ -26,13 +27,15 @@
   <div class="os-shell" id="os-shell" data-rail="open">
     <header class="global-header os-header">
       <!-- The Os wordmark (X-2b-0b, PL ruling E24: the approved glow set; PNG, E23).
-           It carries the name, so no "Os" text stands beside it. -->
+           It carries the name, so no "Os" text stands beside it. It is the Home
+           button (X-3a, E25): shell.js navigates to Home on its click (Enter and
+           Space are a native button's click). -->
       <div class="os-brand">
-        <span class="os-logo-slot">
-          <img src="assets/os-wordmark@1x.png?v=2026-11-08.1"
-               srcset="assets/os-wordmark@1x.png?v=2026-11-08.1 1x, assets/os-wordmark@2x.png?v=2026-11-08.1 2x, assets/os-wordmark@3x.png?v=2026-11-08.1 3x"
-               alt="Os" title="Os" height="36">
-        </span>
+        <button type="button" class="os-logo-slot" id="home-logo" aria-label="Os: open Home" title="Home">
+          <img src="assets/os-wordmark@1x.png?v=2026-11-08.2"
+               srcset="assets/os-wordmark@1x.png?v=2026-11-08.2 1x, assets/os-wordmark@2x.png?v=2026-11-08.2 2x, assets/os-wordmark@3x.png?v=2026-11-08.2 3x"
+               alt="Os" height="36">
+        </button>
       </div>
       <!-- Decoration only (X-2b-1): a CSS light wave in the band between the
            brand and the actions, so it never lies over the logo, the pill or

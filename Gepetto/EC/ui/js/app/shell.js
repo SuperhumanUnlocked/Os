@@ -18,6 +18,9 @@
 // Router and Access rows only), the Actions trigger is the bell, and the
 // Governance rail row shows the same pending count. The header's reserved
 // icons (Settings / Help / Profile, E19) are markup only: no handler here.
+//
+// AP-X-3a (E25): the header wordmark is the Home button; its click goes through
+// the same `navigate` port. The rail's Home item is entry.js's first tab.
 
 /** The rail preference key (`gepetto.ui.shell.*`, design §9 FREEDOM). */
 export const SHELL_RAIL_KEY = 'gepetto.ui.shell.rail';
@@ -44,7 +47,11 @@ export const SHELL_IDS = Object.freeze({
   actionsPopover: 'actions-popover',
   actionsSummary: 'actions-summary',
   openGovernance: 'actions-open-governance',
+  homeLogo: 'home-logo',
 });
+
+/** Home's view id (views/home/home-view.js HOME_VIEW_ID): the header wordmark opens it (X-3a, E25). */
+export const HOME_TARGET = 'home';
 
 const STATE_LABEL = {
   healthy: 'Healthy', stale: 'Stale', offline: 'Offline', unknown: 'Unknown', degraded: 'Degraded',
@@ -392,6 +399,13 @@ export function createShell({ doc, storage, statusSummary, navigate } = {}) {
       closePopover({ returnFocus: false });
       if (typeof navigate === 'function') {
         Promise.resolve(navigate('governance')).catch(() => { /* navigation reports its own failure */ });
+      }
+    });
+    // X-3a (E25): the wordmark is a native button, so Enter and Space click it.
+    _on(el.homeLogo, 'click', () => {
+      closePopover({ returnFocus: false });
+      if (typeof navigate === 'function') {
+        Promise.resolve(navigate(HOME_TARGET)).catch(() => { /* navigation reports its own failure */ });
       }
     });
     _on(doc, 'keydown', (event) => {
