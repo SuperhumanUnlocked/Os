@@ -1,0 +1,1057 @@
+/* Os Component Language (BL-185 concept §D5a; started AP-5c, extended AP-6).
+ *
+ * One rule set, built ONLY from css/tokens.css: no hex colour and no
+ * important-flag override here. Started with what the approval card and the header
+ * popovers need; AP-6 extends it (Chat is the visual reference) and AP-7/8
+ * consume it unchanged. AP-6 added: the selected/expanded button states, the
+ * count, tag and meta text, inputs and selects, message surfaces, disclosure,
+ * callout, notice, the pending spinner and the empty state, all general (no
+ * chat-prefixed rule); AP-7 added the table, inline code, modal backdrop, toast
+ * and the info callout (no governance-prefixed rule); AP-8 added the strip and the
+ * remaining callout/notice states (no runtime-prefixed rule); AP-X-2a made the
+ * secondary button visible at rest (E17b) and added sections, prose and the
+ * remaining toast shapes; AP-X-2b-1 gave the language its depth (Delta §3:
+ * elev-1 cards, elev-2 windows, elev-3 popovers and toasts, the gradient
+ * primary, the outlined destructive, the 32 px icon button, the badge pill,
+ * the amber count, the focus glow, the select chevron and the status pill),
+ * every gradient and shadow a token. Layout (where a card or popover sits) stays in
+ * css/shell.css; this file says what a card, a button, a badge or a popover
+ * LOOKS like.
+ *   1. one visual language     4. no legacy carry-over (the shell's old
+ *   2. surfaces over borders      .os-button-* rules were removed with this)
+ *   3. one geometry, one state vocabulary: hover / focus / pressed /
+ *      disabled / busy
+ * Extra lightness steps derive from the five B colours with color-mix(), so
+ * the palette stays the tokens' (D5a: steps allowed and expected).
+ */
+
+/* --- surfaces ---------------------------------------------------------------- */
+
+/* Card: one surface step above its plane (elev-1: a soft vertical gradient,
+ * a steel top edge, a darker bottom edge); no frame, no nested boxes. */
+.os-card {
+  padding: var(--os-space-4);
+  background: var(--os-gradient-raised);
+  border-radius: var(--os-radius-card);
+  box-shadow: var(--os-elev-1);
+  color: var(--os-color-text);
+}
+/* A card that floats over the workspace (the approval card) is elev-3, with
+ * the overlay radius; still no border. */
+.os-card.os-card-floating {
+  border-radius: var(--os-radius-overlay);
+  box-shadow: var(--os-elev-3);
+}
+
+/* Window: a primary container (the workspace), elev-2: the steel contour and
+ * a softer, wider shadow. */
+.os-window {
+  border-radius: var(--os-r-lg);
+  background: var(--os-gradient-workspace);
+  box-shadow: var(--os-elev-2);
+}
+
+/* Popover surface: the raised gradient, elev-3, 12 px radius; no frame. */
+.os-popover {
+  padding: var(--os-space-4);
+  background: var(--os-gradient-raised);
+  border-radius: var(--os-radius-card);
+  box-shadow: var(--os-elev-3);
+  color: var(--os-color-text);
+}
+
+.os-popover-title,
+.os-card-title {
+  margin: 0;
+  font-size: var(--os-font-size-card-title);
+  font-weight: var(--os-font-weight-semibold);
+  line-height: 24px;
+}
+.os-popover-title { margin-bottom: var(--os-space-3); }
+.os-popover-text {
+  margin: 0 0 var(--os-space-4);
+  color: var(--os-color-text-secondary);
+}
+
+/* Card parts: typography and spacing structure the card, not frames. */
+.os-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--os-space-3);
+  margin-bottom: var(--os-space-3);
+}
+.os-card-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  column-gap: var(--os-space-3);
+  row-gap: var(--os-space-2);
+  margin: 0 0 var(--os-space-4);
+}
+.os-card-facts dt {
+  color: var(--os-color-text-muted);
+  font-size: var(--os-font-size-meta);
+}
+.os-card-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;          /* long paths wrap; the card scrolls */
+  font-family: var(--os-font-mono);
+  font-size: var(--os-font-size-meta);
+}
+/* A state pill or tag among the facts is as wide as its words (X-2b-3). */
+.os-card-facts > dd:is(.os-badge, .os-tag) { justify-self: start; }
+.os-card-note {
+  margin: 0 0 var(--os-space-3);
+  color: var(--os-color-text-secondary);
+  font-size: var(--os-font-size-meta);
+}
+.os-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--os-space-2);
+}
+
+/* --- buttons: one geometry, one state vocabulary ------------------------------ */
+
+.os-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--os-space-2);
+  height: var(--os-control-height);
+  padding: 0 var(--os-space-4);
+  border: 0;
+  border-radius: var(--os-r-md);
+  background: transparent;
+  color: var(--os-color-text);
+  font: inherit;
+  font-weight: var(--os-font-weight-semibold);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--os-motion-popover) var(--os-ease-out),
+    box-shadow var(--os-motion-popover) var(--os-ease-out),
+    color var(--os-motion-popover) var(--os-ease-out);
+}
+.os-btn:focus-visible {
+  outline: var(--os-focus-ring);
+  outline-offset: var(--os-focus-offset);
+}
+.os-btn:active:not(:disabled) { transform: translateY(1px); }          /* pressed */
+.os-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.os-btn[aria-busy="true"] {                                           /* busy */
+  opacity: 0.75;
+  cursor: progress;
+}
+.os-btn[aria-busy="true"]::after {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  animation: os-btn-spin 0.8s linear infinite;
+}
+@keyframes os-btn-spin { to { transform: rotate(360deg); } }
+
+/* Primary: the only filled accent, a blue gradient with an inner top
+ * highlight. The label is dark navy (ice-white reaches only ~3.2:1 on the
+ * gradient's lower half); every state keeps >= 4.5:1 over the whole face. */
+.os-btn-primary {
+  background: var(--os-gradient-primary);
+  box-shadow: var(--os-highlight-inner);
+  color: var(--os-color-on-accent);
+}
+.os-btn-primary:hover:not(:disabled) {
+  background: var(--os-gradient-primary-hover);
+}
+.os-btn-primary:active:not(:disabled) {
+  background: var(--os-gradient-primary-pressed);
+}
+.os-btn-primary:focus-visible { box-shadow: var(--os-highlight-inner), var(--os-focus-glow); }
+
+/* Secondary (E17b, PL review 2026-11-07: affordance over minimalism): a faint
+ * surface and a subtle steel outline say "button" at rest; hover lifts both.
+ * The outline keeps >= 3:1 on the raised card (WCAG 1.4.11). */
+.os-btn-secondary {
+  background: color-mix(in srgb, var(--os-color-text) 6%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--os-color-text) 65%, var(--os-color-surface));
+  color: var(--os-color-text-secondary);
+}
+.os-btn-secondary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--os-color-text) 12%, transparent);
+  box-shadow: inset 0 0 0 1px var(--os-color-text-muted);
+  color: var(--os-color-text);
+}
+/* An icon-only dismiss (×) and the items of a navigation list are not commands
+ * in a row: they keep the quiet plane (the selected/expanded states below
+ * still apply). */
+.os-btn-secondary.os-btn-icon,
+.os-rail .os-btn-secondary {
+  background: transparent;
+  box-shadow: none;
+}
+.os-btn-secondary.os-btn-icon:hover:not(:disabled),
+.os-rail .os-btn-secondary:hover:not(:disabled) {
+  background: var(--os-color-hover);
+  box-shadow: none;
+}
+
+/* Destructive: its own token as label and 1 px outline on a faint tint, not
+ * aggressive. On the raised card the label keeps 4.5:1 (5 % -> 4.87:1,
+ * hover 8 % -> 4.59:1) and the outline 3:1 (3.49:1). */
+.os-btn-destructive {
+  background: color-mix(in srgb, var(--os-destructive) 5%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--os-destructive) 70%, transparent);
+  color: var(--os-destructive);
+}
+.os-btn-destructive:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--os-destructive) 8%, transparent);
+}
+
+/* Icon-only (the × dismiss, copy, the header bell): 32 px square, quiet; a
+ * hover tint. */
+.os-btn-icon {
+  width: var(--os-icon-button);
+  height: var(--os-icon-button);
+  padding: 0;
+  font-size: 20px;
+  font-weight: normal;
+}
+.os-btn-icon:hover:not(:disabled) { background: var(--os-color-hover); }
+
+/* Reserved (planned, not yet a feature: the header's Settings / Help / Profile,
+ * E19): visible, dimmed, no hover, never a pointer. The markup keeps it out of
+ * the tab order and gives it no handler. */
+.os-btn[aria-disabled="true"],
+.os-btn[aria-disabled="true"]:hover {
+  background: transparent;
+  color: color-mix(in srgb, var(--os-color-text-muted) 70%, var(--os-bg-app));
+  cursor: default;
+}
+
+/* --- badges: label + shape + colour, never a coloured box (§6.2, D5a) -------- */
+
+/* A pill (22 px, X-2b-1): the shape is the dot inside it, the label is the
+ * word, the colour is the third channel. The plane under the pill is darkened
+ * toward the app background, so every label keeps more contrast than on the
+ * bare plane; a long label wraps inside the pill. */
+.os-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--os-space-2);
+  min-height: var(--os-pill-height);
+  padding: 0 10px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--os-bg-app) 35%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 22%, transparent);
+  color: var(--os-color-text-secondary);
+  font-family: var(--os-font-ui);
+  font-size: var(--os-font-size-meta);
+  font-weight: var(--os-weight-medium);
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.os-badge::before {
+  content: "";
+  flex: 0 0 8px;
+  width: 8px;
+  height: 8px;
+  background: var(--os-status-unknown);
+}
+
+/* The status shapes, shared by badges and the header/popover status icons. */
+.os-status-icon,
+.os-source-row .status-dot {
+  display: inline-block;
+  flex: 0 0 12px;
+  width: 12px;
+  height: 12px;
+  background: var(--os-status-unknown);
+}
+
+/* healthy / ok / success: filled circle */
+.os-badge[data-status="healthy"]::before,
+[data-status="healthy"] > .os-status-icon,
+[data-status="healthy"] .status-dot,
+[data-status="ok"] > .os-status-icon {
+  border-radius: 50%;
+  background: var(--os-accent-green);
+}
+.os-badge[data-status="healthy"] { color: var(--os-status-healthy); }
+
+/* degraded / unconfirmed: triangle */
+.os-badge[data-status="degraded"]::before,
+[data-status="degraded"] > .os-status-icon,
+[data-status="degraded"] .status-dot {
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  background: var(--os-status-degraded);
+}
+.os-badge[data-status="degraded"] { color: var(--os-status-degraded); }
+
+/* pending (waiting for a decision): hollow ring, warning colour */
+.os-badge[data-status="pending"]::before,
+.os-badge[data-status="stale"]::before,
+[data-status="pending"] > .os-status-icon,
+[data-status="stale"] > .os-status-icon,
+[data-status="stale"] .status-dot {
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--os-status-stale);
+}
+.os-badge[data-status="pending"],
+.os-badge[data-status="stale"] { color: var(--os-status-stale); }
+
+/* offline / failure: filled square */
+.os-badge[data-status="offline"]::before,
+[data-status="offline"] > .os-status-icon,
+[data-status="offline"] .status-dot {
+  border-radius: 2px;
+  background: var(--os-status-offline);
+}
+.os-badge[data-status="offline"] { color: var(--os-status-offline); }
+
+/* unknown: hollow diamond, muted, never green */
+.os-badge[data-status="unknown"]::before,
+[data-status="unknown"] > .os-status-icon,
+[data-status="unknown"] .status-dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--os-status-unknown);
+  transform: rotate(45deg) scale(0.8);
+}
+.os-badge[data-status="unknown"] { color: var(--os-color-text-muted); }
+
+/* info (a state that is not health, e.g. a stopped runtime): short bar */
+.os-badge[data-status="info"]::before,
+[data-status="info"] > .os-status-icon,
+[data-status="info"] .status-dot {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--os-status-info);
+}
+[data-status="info"] > .os-status-icon,
+[data-status="info"] .status-dot { height: 4px; }
+
+/* Selected (the current view in a nav list) and expanded (a trigger whose
+ * popover is open): an accent plane, never the primary fill. */
+.os-btn.active,
+.os-btn[aria-expanded="true"] {
+  background: var(--os-color-accent-soft);
+  color: var(--os-color-text);
+}
+.os-btn.active { box-shadow: inset 3px 0 0 var(--os-color-accent); }
+
+/* --- small labels -------------------------------------------------------------- */
+
+/* Count: a number on a small amber chip (the pending count). Unknown is an
+ * outlined, muted "?" (never a fabricated 0). */
+.os-count {
+  min-width: 22px;
+  padding: 0 var(--os-space-2);
+  border-radius: var(--os-r-full);
+  background: var(--os-accent-amber);    /* pending counts are amber (X-2b-1) */
+  color: var(--os-color-on-amber);
+  font-size: var(--os-font-size-meta);
+  font-weight: var(--os-font-weight-semibold);
+  line-height: 22px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.os-count[data-completeness="unknown"] {
+  background: transparent;
+  color: var(--os-color-text-muted);
+  box-shadow: inset 0 0 0 1px var(--os-color-text-muted);
+}
+
+/* Tag: a neutral word on a faint plane (e.g. the runtime family). */
+.os-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 10px;
+  border-radius: var(--os-r-full);         /* a neutral pill (X-2b-3) */
+  background: var(--os-color-hover);
+  color: var(--os-color-text-secondary);
+  font-size: var(--os-font-size-meta);
+  font-weight: var(--os-font-weight-semibold);
+}
+
+/* Meta text: small, readable, never low contrast; tabular numbers. */
+.os-meta {
+  color: var(--os-color-text-muted);
+  font-size: var(--os-font-size-meta);
+  font-variant-numeric: tabular-nums;
+}
+.os-meta-label { color: var(--os-color-text-secondary); }
+
+.os-view-title {
+  margin: 0;
+  font-size: var(--os-font-size-heading);
+  font-weight: var(--os-font-weight-semibold);
+  line-height: 28px;
+}
+
+/* --- inputs and selects: one height, a subtle outline, a clear focus -------- */
+
+.os-input,
+.os-select {
+  min-height: var(--os-control-height);
+  padding: var(--os-space-2) var(--os-space-3);
+  /* Subtle but >= 3:1 as a control boundary (WCAG 1.4.11): 3.14:1 on the
+   * surface, 3.83:1 on the input fill. */
+  border: 1px solid color-mix(in srgb, var(--os-color-text) 40%, var(--os-color-surface));
+  border-radius: var(--os-r-md);
+  background: var(--os-color-backdrop);
+  color: var(--os-color-text);
+  font: inherit;
+  line-height: var(--os-line-height);
+  transition: border-color var(--os-motion-popover) var(--os-ease-out),
+    box-shadow var(--os-motion-popover) var(--os-ease-out);
+}
+/* A select draws its own chevron (an inline glyph token), not the platform's. */
+.os-select {
+  height: var(--os-control-height);
+  padding-top: 0;
+  padding-bottom: 0;
+  padding-right: calc(var(--os-space-3) + 22px);
+  appearance: none;
+  background-image: var(--os-icon-chevron);
+  background-repeat: no-repeat;
+  background-position: right var(--os-space-3) center;
+  background-size: 16px 16px;
+  cursor: pointer;
+}
+textarea.os-input { resize: vertical; }
+.os-input::placeholder { color: var(--os-color-text-muted); }
+.os-input:hover:not(:disabled),
+.os-select:hover:not(:disabled) { border-color: var(--os-color-text-muted); }
+/* Focus: the blue boundary plus one soft glow. */
+.os-input:focus-visible,
+.os-select:focus-visible {
+  outline: var(--os-focus-ring);
+  outline-offset: 0;
+  border-color: var(--os-color-accent);
+  box-shadow: var(--os-focus-glow);
+}
+.os-input:disabled,
+.os-select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* --- messages: restrained surfaces; the role is told by surface + meta ------ */
+
+.os-message {
+  display: grid;
+  row-gap: var(--os-space-2);
+  max-width: 100%;
+  padding: var(--os-space-3) var(--os-space-4);
+  border-radius: var(--os-radius-card);
+  color: var(--os-color-text);
+}
+/* user: a compact bubble on the element surface, in the reading line beside
+ * its avatar (X-2b-2, Delta §3) */
+.os-message[data-role="user"] {
+  justify-self: start;
+  max-width: min(80%, 72ch);
+  background: var(--os-color-raised);
+}
+/* assistant: the plane itself, full measure (no box) */
+.os-message[data-role="assistant"] {
+  justify-self: stretch;
+  padding-left: 0;
+  padding-right: 0;
+  background: transparent;
+}
+/* system: muted text, no surface */
+.os-message[data-role="system"] {
+  justify-self: stretch;
+  padding-left: 0;
+  padding-right: 0;
+  background: transparent;
+  color: var(--os-color-text-secondary);
+}
+
+/* The head reads "Os 10:24": the speaker, then the time beside it. */
+.os-message-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: var(--os-space-2);
+}
+.os-message-role {
+  color: var(--os-color-text-secondary);
+  font-size: var(--os-font-size-meta);
+  font-weight: var(--os-font-weight-semibold);
+}
+.os-message-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--os-text-md);       /* the body step of the type scale */
+  line-height: 1.6;
+}
+.os-message-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--os-space-1) var(--os-space-4);
+}
+
+/* Disclosure: thinking, tool calls, partial output. A faint plane, a mono body
+ * with its own scroll; the summary is the control. */
+.os-disclosure {
+  border-radius: var(--os-radius-control);
+  background: var(--os-color-hover);
+}
+.os-disclosure > summary {
+  padding: var(--os-space-2) var(--os-space-3);
+  color: var(--os-color-text-secondary);
+  font-size: var(--os-font-size-meta);
+  font-weight: var(--os-font-weight-semibold);
+  cursor: pointer;
+  user-select: none;                 /* click-to-toggle summary (FACT_SHEET rule) */
+}
+.os-disclosure > summary:hover { color: var(--os-color-text); }
+.os-disclosure > summary:focus-visible {
+  outline: var(--os-focus-ring);
+  outline-offset: 0;
+  border-radius: var(--os-radius-control);
+}
+.os-disclosure-body {
+  max-height: 320px;
+  overflow: auto;
+  padding: 0 var(--os-space-3) var(--os-space-3);
+  font-family: var(--os-font-mono);
+  font-size: var(--os-font-size-meta);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.os-disclosure[data-status="degraded"] > summary { color: var(--os-status-degraded); }
+
+/* Callout: a status sentence inside content (budget cut, refusal, failure):
+ * the badge vocabulary on a line, never a coloured box. */
+.os-callout {
+  display: flex;
+  align-items: baseline;
+  gap: var(--os-space-2);
+  color: var(--os-color-text-secondary);
+  overflow-wrap: anywhere;
+}
+.os-callout::before {
+  content: "";
+  flex: 0 0 8px;
+  width: 8px;
+  height: 8px;
+  transform: translateY(-1px);
+  background: var(--os-status-unknown);
+}
+.os-callout[data-status="degraded"] { color: var(--os-status-degraded); }
+.os-callout[data-status="degraded"]::before {
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  background: var(--os-status-degraded);
+}
+.os-callout[data-status="offline"] { color: var(--os-status-offline); }
+.os-callout[data-status="offline"]::before {
+  border-radius: 2px;
+  background: var(--os-status-offline);
+}
+
+/* Notice: one line of ephemeral information with its time and a dismiss. */
+.os-notice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: var(--os-space-3);
+  padding: var(--os-space-1) var(--os-space-1) var(--os-space-1) var(--os-space-3);
+  border-radius: var(--os-radius-control);
+  background: var(--os-color-surface);
+  color: var(--os-color-text-secondary);
+  font-size: var(--os-font-size-meta);
+}
+
+/* Pending: a small spinner beside its label, in the space it will keep. */
+.os-pending {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--os-space-2);
+  color: var(--os-color-text-secondary);
+  font-size: var(--os-font-size-meta);
+}
+.os-spinner {
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--os-color-border-strong);
+  border-top-color: var(--os-color-accent);
+  animation: os-btn-spin 0.8s linear infinite;
+}
+
+/* Empty: a quiet sentence where content will appear. */
+.os-empty {
+  display: grid;
+  place-items: center;
+  min-height: 120px;
+  color: var(--os-color-text-muted);
+  text-align: center;
+}
+
+/* --- AP-7: general rules Governance needs ------------------------------------ */
+
+/* A component that sets `display` must still honour the `hidden` attribute
+ * (the browser's own [hidden] rule loses to a class rule). */
+.os-callout[hidden],
+.os-notice[hidden],
+.os-empty[hidden],
+.os-badge[hidden],
+.os-card[hidden] { display: none; }
+
+/* Info callout: a neutral note (help text, "no change"). */
+.os-callout[data-status="info"]::before {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--os-status-info);
+  transform: translateY(-3px);
+}
+
+/* Inline code: identifiers and paths, mono, a faint plane, wraps. */
+.os-code {
+  padding: 1px var(--os-space-1);
+  border-radius: 4px;
+  background: var(--os-color-hover);
+  font-family: var(--os-font-mono);
+  font-size: var(--os-font-size-meta);
+  overflow-wrap: anywhere;
+}
+
+/* Table: rows separated by spacing and one faint rule, no grid lines. */
+.os-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--os-font-size);
+}
+.os-table th {
+  padding: 0 var(--os-space-3) var(--os-space-2);
+  color: var(--os-color-text-muted);
+  font-size: var(--os-font-size-meta);
+  font-weight: var(--os-font-weight-semibold);
+  text-align: left;
+}
+.os-table td {
+  padding: var(--os-space-2) var(--os-space-3);
+  border-top: 1px solid var(--os-color-border);
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+.os-table tbody tr:hover { background: var(--os-color-hover); }
+
+/* Modal backdrop: the existing dimmed layer behind a modal card (the card is
+ * .os-card.os-card-floating); centres its card and scrolls when it must. */
+.os-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: var(--os-space-6);
+  overflow: auto;
+  background: color-mix(in srgb, var(--os-bg-app) 72%, transparent);
+}
+.os-modal-backdrop > .os-card {
+  width: min(720px, 100%);
+  max-height: calc(100vh - 2 * var(--os-space-6));
+  overflow: auto;
+}
+
+/* Toast: a short confirmation at the upper right, under the header (F185-71:
+ * never over the composer); a raised card with the badge shape, never a
+ * coloured box. Inside a toast region (below) it flows in the region. */
+.os-toast {
+  position: fixed;
+  top: calc(var(--os-header-height) + var(--os-space-2));
+  right: var(--os-space-4);
+  z-index: 50;
+  display: flex;
+  align-items: baseline;
+  gap: var(--os-space-2);
+  max-width: min(440px, calc(100vw - 2 * var(--os-space-6)));
+  padding: var(--os-space-3) var(--os-space-4);
+  border-radius: var(--os-radius-card);
+  background: var(--os-gradient-raised);
+  box-shadow: var(--os-elev-3);
+  color: var(--os-color-text);
+  animation: os-popover-in var(--os-motion-popover) var(--os-ease-out);
+}
+.os-toast::before {
+  content: "";
+  flex: 0 0 8px;
+  width: 8px;
+  height: 8px;
+  transform: translateY(-1px);
+  background: var(--os-status-unknown);
+}
+.os-toast[data-status="healthy"]::before {
+  border-radius: 50%;
+  background: var(--os-status-healthy);
+}
+.os-toast[data-status="offline"]::before {
+  border-radius: 2px;
+  background: var(--os-status-offline);
+}
+
+/* --- AP-8: general rules Runtime needs ------------------------------------------- */
+
+/* Strip: a compact row of badges, codes and meta that wraps (an axis readout). */
+.os-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--os-space-1) var(--os-space-2);
+  min-width: 0;
+  font-size: var(--os-font-size-meta);
+}
+
+/* Callout states the badge vocabulary already has. */
+.os-callout[data-status="healthy"] { color: var(--os-status-healthy); }
+.os-callout[data-status="healthy"]::before {
+  border-radius: 50%;
+  background: var(--os-status-healthy);
+}
+.os-callout[data-status="pending"],
+.os-callout[data-status="stale"] { color: var(--os-status-stale); }
+.os-callout[data-status="pending"]::before,
+.os-callout[data-status="stale"]::before {
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--os-status-stale);
+}
+
+/* Notice status: a thin leading bar in the status colour (the text carries
+ * the words); never a coloured box. */
+.os-notice[data-status="healthy"] { box-shadow: inset 3px 0 0 var(--os-status-healthy); }
+.os-notice[data-status="pending"],
+.os-notice[data-status="stale"],
+.os-notice[data-status="degraded"] { box-shadow: inset 3px 0 0 var(--os-status-degraded); }
+.os-notice[data-status="offline"] { box-shadow: inset 3px 0 0 var(--os-status-offline); }
+.os-notice[data-status="info"],
+.os-notice[data-status="unknown"] { box-shadow: inset 3px 0 0 var(--os-status-info); }
+
+/* --- AP-X-2a (polish round 1): sections, replies, toasts ---------------------- */
+
+/* Section: a titled group of content on the surface step (its cards sit one
+ * step above it on the raised plane). The head carries the title, a count and
+ * the section's own actions; an empty section says so with .os-empty. */
+.os-section {
+  display: grid;
+  row-gap: var(--os-space-3);
+  padding: var(--os-space-4);
+  border-radius: var(--os-radius-card);
+  background: var(--os-gradient-panel);   /* X-2b-3: a panel at elev-1 (Delta §5) */
+  box-shadow: var(--os-elev-1);
+  min-width: 0;
+}
+.os-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--os-space-2) var(--os-space-3);
+}
+.os-section-head > .os-section-actions { margin-left: auto; display: flex; gap: var(--os-space-2); }
+.os-section-title {
+  margin: 0;
+  font-size: var(--os-font-size-card-title);
+  font-weight: var(--os-font-weight-semibold);
+  line-height: 24px;
+}
+/* A sub-section inside a card: a small, muted heading over its rows. */
+.os-subsection {
+  display: grid;
+  row-gap: var(--os-space-2);
+  min-width: 0;
+}
+.os-subsection-title {
+  margin: 0;
+  color: var(--os-color-text-muted);
+  font-size: var(--os-font-size-meta);
+  font-weight: var(--os-font-weight-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.os-section .os-empty { min-height: 72px; }
+
+/* Prose: a reply rendered from the Markdown subset (js/shared/markdown.js),
+ * at a readable measure. Blocks are spaced, not framed; code blocks keep
+ * their whitespace and scroll by themselves. */
+.os-prose {
+  max-width: 72ch;
+  white-space: normal;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.os-prose > * { margin: 0; }
+.os-prose > * + * { margin-top: var(--os-space-3); }
+.os-prose h3,
+.os-prose h4,
+.os-prose h5,
+.os-prose h6 {
+  font-weight: var(--os-font-weight-semibold);
+  line-height: 1.35;
+}
+.os-prose h3 { font-size: var(--os-font-size-heading); }
+.os-prose h4 { font-size: var(--os-font-size-card-title); }
+.os-prose h5,
+.os-prose h6 { font-size: var(--os-font-size); }
+.os-prose ul,
+.os-prose ol { padding-left: var(--os-space-6); }
+.os-prose li + li { margin-top: var(--os-space-1); }
+/* A code block keeps its own, darker surface inside a tinted reply (E18). */
+.os-prose-code {
+  padding: var(--os-space-3);
+  border-radius: var(--os-radius-control);
+  background: var(--os-color-backdrop);
+  overflow-x: auto;
+  font-family: var(--os-font-mono);
+  font-size: var(--os-font-size-meta);
+  line-height: 1.5;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.os-prose-code > code { font: inherit; }
+.os-prose-link { text-decoration: underline; text-decoration-color: var(--os-color-text-muted); }
+
+/* Toast: the remaining outcome shapes (pending ring, unconfirmed triangle,
+ * conflict bar), the badge vocabulary. */
+.os-toast[data-status="pending"]::before {
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--os-status-stale);
+}
+.os-toast[data-status="degraded"]::before {
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  background: var(--os-status-degraded);
+}
+.os-toast[data-status="info"]::before {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--os-status-info);
+  transform: translateY(-3px);
+}
+
+/* --- AP-X-2b-1: the status pill ---------------------------------------------- */
+
+/* Status pill: one aggregate status as a pill (shape + word) on the panel
+ * gradient, elev-1; a control (it opens its detail). The shape is the shared
+ * .os-status-icon vocabulary. */
+.os-status-pill {
+  height: var(--os-icon-button);
+  padding: 0 var(--os-space-4) 0 var(--os-space-3);
+  border-radius: var(--os-r-full);
+  background: var(--os-gradient-panel);
+  box-shadow: var(--os-elev-1);
+  color: var(--os-color-text);
+  font-weight: var(--os-weight-medium);
+}
+.os-status-pill:hover:not(:disabled) { box-shadow: var(--os-elev-active); }
+.os-status-pill > .os-status-icon {
+  flex-basis: 10px;
+  width: 10px;
+  height: 10px;
+}
+
+/* --- AP-X-2b-2: avatars, the reply panel, glyph buttons, the composer ------- */
+
+/* Avatar: a 36 px circle on the app plane with a steel ring. The operator's
+ * is an outline glyph; Os's is the approved Ouroboros symbol image (X-2b-0b). */
+.os-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--os-logo-size);
+  height: var(--os-logo-size);
+  border-radius: 50%;
+  background: var(--os-bg-app);
+  box-shadow: inset 0 0 0 1px var(--os-edge-steel), var(--os-elev-1);
+  color: var(--os-color-text);
+  font-size: var(--os-text-sm);
+  font-weight: var(--os-weight-bold);
+  letter-spacing: 0.02em;
+  line-height: 1;
+  user-select: none;
+}
+.os-avatar[data-role="user"] { color: var(--os-color-text-secondary); }
+.os-avatar[data-role="user"]::before {
+  content: "";
+  width: 20px;
+  height: 20px;
+  background: currentColor;
+  -webkit-mask: var(--os-glyph-user) center / 20px 20px no-repeat;
+  mask: var(--os-glyph-user) center / 20px 20px no-repeat;
+}
+
+/* A message with a speaker (user, assistant) keeps its avatar outside its
+ * surface, at the start of its first line. */
+.os-message[data-role="user"],
+.os-message[data-role="assistant"] {
+  position: relative;
+  margin-left: calc(var(--os-logo-size) + var(--os-space-3));
+}
+.os-message > .os-avatar {
+  position: absolute;
+  top: 0;
+  left: calc(-1 * (var(--os-logo-size) + var(--os-space-3)));
+}
+
+/* Reply panel (E18): a light steel-blue tint of the panel surface with a faint
+ * edge; calm on long replies (no heavy fill; prose blocks keep their own
+ * surfaces). It replaces the AP-X-2a left marker. */
+.os-message.os-message-panel {
+  padding: var(--os-space-3) var(--os-space-4);
+  background: color-mix(in srgb, var(--os-color-surface) 94%, var(--os-color-accent));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--os-color-accent) 14%, transparent),
+    inset 0 1px 0 var(--os-edge-top);
+}
+
+/* One icon family (X-3b, PM1 ruling 2026-11-08): the shell's glyphs (bell,
+ * reserved icons, rail toggle and items, css/shell.css) are stroke 1.75 in a
+ * 24 viewBox drawn at 20 px; every glyph here follows them. Glyph button: an
+ * icon button whose words stay its accessible name (the text is kept, drawn
+ * at size 0); the glyph is an inline mask (no file). */
+.os-btn[data-glyph] { font-size: 0; }
+.os-btn[data-glyph]::before {
+  content: "";
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  background: currentColor;
+  -webkit-mask: var(--os-glyph) center / 20px 20px no-repeat;
+  mask: var(--os-glyph) center / 20px 20px no-repeat;
+}
+.os-btn[data-glyph][aria-busy="true"]::before { display: none; }   /* the spinner takes the place */
+.os-btn-icon[data-glyph]:not(.os-btn-primary) { color: var(--os-color-text-secondary); }
+.os-btn-icon[data-glyph]:not(.os-btn-primary):hover:not(:disabled) { color: var(--os-color-text); }
+.os-btn[data-glyph="copy"] {
+  --os-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='9' y='9' width='11' height='11' rx='2'/%3E%3Cpath d='M5 15V6a2 2 0 0 1 2-2h9'/%3E%3C/svg%3E");
+}
+.os-btn[data-glyph="check"] {
+  --os-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E");
+}
+/* Dismiss: the × as a glyph of the same family (its aria-label names it). */
+.os-btn[data-glyph="dismiss"] {
+  --os-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 6l12 12M18 6L6 18'/%3E%3C/svg%3E");
+}
+.os-avatar[data-role="user"] {
+  --os-glyph-user: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='8' r='4'/%3E%3Cpath d='M4.5 20.5a7.5 7.5 0 0 1 15 0'/%3E%3C/svg%3E");
+}
+
+/* Inline SVG icon (the Send paper plane, X-3b): the same family, drawn by the
+ * button's text colour; the button's aria-label names it. */
+.os-btn > .os-icon {
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.os-btn[aria-busy="true"] > .os-icon { display: none; }            /* the spinner takes the place */
+
+/* Composer: one pill holding a borderless field and its controls. The pill is
+ * the field's boundary (>= 3:1) and shows focus for it (accent edge + glow). */
+.os-composer {
+  border-radius: var(--os-r-full);
+  background: var(--os-gradient-panel);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--os-color-text) 40%, var(--os-color-surface)), var(--os-elev-1);
+  transition: box-shadow var(--os-motion-popover) var(--os-ease-out);
+}
+.os-composer:focus-within {
+  box-shadow: inset 0 0 0 1px var(--os-color-accent), var(--os-focus-glow);
+}
+.os-composer .os-input {
+  border: 0;
+  background: transparent;
+  font-size: var(--os-text-md);
+  resize: none;
+}
+.os-composer .os-input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+/* --- AP-X-2b-3: the remaining general pieces Governance and Runtime need ------- */
+
+/* Toast region: where floating outcome lines stack, upper right under the
+ * header; it takes no pointer events itself, its toasts flow in it. */
+.os-toast-region {
+  position: fixed;
+  top: calc(var(--os-header-height) + var(--os-space-2));
+  right: var(--os-space-4);
+  z-index: 50;
+  display: grid;
+  justify-items: end;
+  row-gap: var(--os-space-2);
+  width: min(440px, calc(100vw - 2 * var(--os-space-4)));
+  pointer-events: none;
+}
+.os-toast-region:empty { display: none; }
+.os-toast-region > .os-toast {
+  position: static;
+  max-width: 100%;
+  pointer-events: auto;
+}
+
+/* Neutral count (F185-74): a number that is not waiting for anyone (e.g.
+ * active sessions); amber stays for pending counts. */
+.os-count.os-count-neutral {
+  background: color-mix(in srgb, var(--os-color-text) 10%, transparent);
+  box-shadow: inset 0 0 0 1px var(--os-color-border-strong);
+  color: var(--os-color-text-secondary);
+}
+
+/* Pill: a readout (shape + words) on the badge plane, for a group that brings
+ * its own shape element (e.g. a status icon and its state text). */
+.os-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--os-space-2);
+  min-height: var(--os-pill-height);
+  padding: 2px 12px 2px 10px;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--os-bg-app) 35%, transparent);
+  box-shadow: inset 0 0 0 1px var(--os-color-border-strong);
+}
+.os-pill > .os-status-icon {
+  flex-basis: 10px;
+  width: 10px;
+  height: 10px;
+}
+
+/* Section icon: a 20 px stroke glyph before a section title (the glyph is
+ * the view's choice, as --os-section-glyph). */
+.os-section-icon {
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  background: var(--os-color-accent);
+  -webkit-mask: var(--os-section-glyph) center / 20px 20px no-repeat;
+  mask: var(--os-section-glyph) center / 20px 20px no-repeat;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .os-btn { transition: none; }
+  .os-input,
+  .os-select,
+  .os-composer { transition: none; }
+  .os-btn[aria-busy="true"]::after { animation: none; }
+  .os-spinner { animation: none; }
+  .os-toast { animation: none; }
+}

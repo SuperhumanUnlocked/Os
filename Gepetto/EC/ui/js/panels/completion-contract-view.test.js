@@ -162,3 +162,62 @@ test('a finish_length result carries both blocks at once', () => {
   assert.strictEqual(view.partialOutput.kindLabel, 'cut mid-reasoning');
   assert.doesNotMatch(view.partialOutput.escapedText, /<think>/);
 });
+
+// --- BL-185 AP-4c-1: import smoke, one per converted module ------------------
+// Each module is imported as native ESM and used while every browser global it
+// once read is POISONED: a module that still read window.GEPETTO_CONFIG,
+// localStorage or document would pick the poison up, and the assertion names it.
+const smokePath = require('node:path');
+const { pathToFileURL: smokeUrl } = require('node:url');
+const smokeImport = rel => import(smokeUrl(smokePath.join(__dirname, rel)).href);
+const SMOKE_POISON_CONFIG = Object.freeze({
+  clientId: 'POISON',
+  services: {
+    router: { baseUrl: '/POISON', primary: { baseUrl: '/POISON' } },
+    access: { baseUrl: '/POISON' },
+    m2: { baseUrl: '/POISON' },
+  },
+});
+async function withPoisonedGlobals(fn) {
+  const poison = {
+    window: { GEPETTO_CONFIG: SMOKE_POISON_CONFIG },
+    document: { visibilityState: 'hidden' },
+    localStorage: {
+      getItem: () => 'POISON',
+      setItem() { throw new Error('the global localStorage was written'); },
+      removeItem() { throw new Error('the global localStorage was written'); },
+    },
+  };
+  const saved = Object.keys(poison).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+  for (const [name, value] of Object.entries(poison)) {
+    Object.defineProperty(globalThis, name, { value, writable: true, configurable: true });
+  }
+  try {
+    return await fn();
+  } finally {
+    for (const [name, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
+  }
+}
+function assertNoGlobal(name) {
+  assert.ok(!(name in globalThis), `${name} became a global`);
+  assert.ok(!(globalThis.window && name in globalThis.window), `${name} was put on window`);
+}
+async function withFetch(stub, fn) {
+  const saved = globalThis.fetch;
+  globalThis.fetch = stub;
+  try { return await fn(); } finally { globalThis.fetch = saved; }
+}
+
+test('AP-4c-1 smoke: completion-contract-view exports the former api object as named exports', async () => {
+  const mod = await smokeImport('./completion-contract-view.js');
+  assert.deepStrictEqual(Object.keys(mod),
+    ['INCOMPLETE_MARKER', 'KIND_LABELS', 'UNKNOWN_KIND_LABEL', 'buildCompletionContractView', 'escapeHtml']);
+  assertNoGlobal('CompletionContractView');
+  await withPoisonedGlobals(() => {
+    assert.deepStrictEqual(mod.buildCompletionContractView(null), { budgetNotice: null, partialOutput: null });
+    assert.strictEqual(mod.escapeHtml('<a & "b">'), '&lt;a &amp; &quot;b&quot;&gt;');
+  });
+});

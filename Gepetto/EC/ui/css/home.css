@@ -1,0 +1,139 @@
+/* Home (BL-185 AP-X-3a, PL ruling E25). Layout on tokens only (D5a): no
+ * colour literal, no colour function, no gradient of its own; the waves are
+ * the header's `--os-gradient-wave` token. Materiality (Design Delta §3, §5):
+ * Home lies on the app background and its tiles are elev-1 cards (.os-card).
+ */
+
+/* The plane: the app background over the workspace window's interior, 1 px
+ * inside it so the window's steel contour still shows. The waves sit in the
+ * lower band (bottom 34 %), under the tiles; the wordmark, tagline and status
+ * line stay in the centred column above it, never over a wave. */
+.os-home {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--os-space-8);
+  min-height: calc(100% + 2 * var(--os-space-6) - 2px);
+  margin: calc(1px - var(--os-space-6));
+  padding: var(--os-space-8) var(--os-space-6);
+  border-radius: var(--os-r-lg);
+  background: var(--os-bg-app);
+  overflow: hidden;
+  text-align: center;
+}
+
+/* Decoration: CSS only, opacity <= .5, no pointer events, no motion. */
+.os-home-wave {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 34%;
+  z-index: -1;
+  background: var(--os-gradient-wave);
+  opacity: 0.5;
+  pointer-events: none;
+}
+.os-home-wave-echo {
+  height: 22%;
+  transform: scaleX(-1);
+  opacity: 0.35;
+}
+
+.os-home-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--os-space-3);
+}
+
+.os-home-title {
+  margin: 0;
+  line-height: 0;
+}
+
+/* The @3x asset at its native size: 144 x 108 px, never scaled up. */
+.os-home-wordmark {
+  display: block;
+  width: 144px;
+  height: 108px;
+}
+
+.os-home-tagline {
+  margin: 0;
+  color: var(--os-color-text-secondary);
+  font-size: var(--os-text-md);
+}
+
+/* One compact line: the shell's System and Access words as shared badges,
+ * then the Actions popover's pending sentence. */
+.os-home-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--os-space-2) var(--os-space-3);
+  margin: var(--os-space-2) 0 0;
+  color: var(--os-color-text-secondary);
+  font-size: var(--os-font-size-meta);
+}
+
+/* The entry tiles: three elev-1 cards in a row; one column on a narrow window. */
+.os-home-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--os-space-4);
+  width: min(100%, 880px);
+}
+@media (max-width: 760px) {
+  .os-home-tiles { grid-template-columns: minmax(0, 1fr); }
+}
+
+.os-home-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--os-space-2);
+  min-height: 112px;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: box-shadow var(--os-motion-popover) var(--os-ease-out);
+}
+.os-home-tile:hover { box-shadow: var(--os-elev-active); }
+.os-home-tile:focus-visible {
+  outline: var(--os-focus-ring);
+  outline-offset: var(--os-focus-offset);
+}
+.os-home-tile-title {
+  color: var(--os-color-text);
+  font-size: var(--os-text-lg);
+  font-weight: var(--os-weight-semibold);
+}
+.os-home-tile-text {
+  color: var(--os-color-text-secondary);
+  font-size: var(--os-text-sm);
+}
+
+/* The header wordmark is the Home button (E25): no button chrome of its own;
+ * the shell's focus ring shows on keyboard focus. */
+#home-logo {
+  padding: 0;
+  border: 0;
+  border-radius: var(--os-r-sm);
+  background: transparent;
+  cursor: pointer;
+}
+
+/* The rail's Home item: the shell's one stroke icon family (shell.css). */
+#service-tabs .service-tab[data-panel-id="home"] {
+  --os-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 11l8-7 8 7'/%3E%3Cpath d='M6 9.5V20h12V9.5'/%3E%3Cpath d='M10 20v-5h4v5'/%3E%3C/svg%3E");
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .os-home-tile { transition: none; }
+}

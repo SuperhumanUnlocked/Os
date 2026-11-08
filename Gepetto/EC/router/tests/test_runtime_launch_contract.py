@@ -19,6 +19,14 @@ def _read(relative: str) -> str:
     return (UI / relative).read_text(encoding="utf-8")
 
 
+# BL-185 AP-4c-2: the served UI is the ES module graph that `js/app/entry.js`
+# boots. The runtime/chat panels these guards used to read are dead files
+# (retired at AP-9); every guard below reads the served module that now owns
+# the same behaviour, with the same literals wherever they survived the move.
+_RUNTIME_VIEW = "js/views/runtime/runtime-view.js"
+_FACTORIES = "js/app/factories.js"
+
+
 def test_runtime_specs_expose_exactly_one_heavy_parameter():
     specs = json.loads(_read("config/runtime_specs.v0.json"))
     for runtime in specs["runtimes"]:
@@ -32,29 +40,27 @@ def test_runtime_specs_expose_exactly_one_heavy_parameter():
 
 
 def test_start_and_preview_transport_only_canonical_override():
-    overrides = _read("js/panels/runtime-launch-overrides.js")
-    panel = _read("js/panels/runtime-launch-panel.js")
-    assert "const CANONICAL_OVERRIDE_KEYS = ['kv_cache_budget'];" in overrides
-    assert "const overrides = this.getApiOverrides(slot, runtimeId);" in panel
+    view = _read(_RUNTIME_VIEW)
+    assert "const CANONICAL_OVERRIDE_KEYS = ['kv_cache_budget'];" in view
+    # Start and preview both send what getApiOverrides projects, and only that.
+    assert view.count("const overrides = getApiOverrides(slot, rt);") == 2
     for retired in ("executeProfilePut", "updateProfile(", "safe-default", "Safe defaults"):
-        assert retired not in overrides + panel
+        assert retired not in view
 
 
 def test_retired_effective_launch_presentation_is_absent():
-    renderer = _read("js/panels/runtime-launch-renderer.js")
-    overrides = _read("js/panels/runtime-launch-overrides.js")
-    panel = _read("js/panels/runtime-launch-panel.js")
     css = _read("css/runtime-launch.css")
-    operator_surface = (renderer + overrides + panel).lower()
+    operator_surface = _read(_RUNTIME_VIEW).lower()
     for spelling in ("effective-launch", "effective_launch", "effective launch"):
         assert spelling not in operator_surface
     assert "effective-launch" not in css.lower()
 
 
 def test_kv_control_is_a_selector_not_numeric_input():
-    renderer = _read("js/panels/runtime-launch-renderer.js")
-    assert '<select id="${inputId}"' in renderer
-    assert 'type="number"' not in renderer
+    view = _read(_RUNTIME_VIEW)
+    assert "const select = h('select', { id: inputId, dataset: { paramId: param.id } });" in view
+    assert 'type="number"' not in view
+    assert "type: 'number'" not in view
 
 
 def test_runtime_client_has_no_profile_update_transport():
@@ -74,13 +80,11 @@ def test_runtime_client_has_no_profile_update_transport():
 # which is the property worth pinning.
 
 _STORE = "js/services/runtime-status-store.js"
-_PANEL = "js/panels/runtime-launch-panel.js"
-_RENDERER = "js/panels/runtime-launch-renderer.js"
 _GATING = "js/panels/runtime-control-gating.js"
 _HEAVY_CLIENT = "js/services/heavy-client.js"
 
-_UI_JS = (_STORE, _PANEL, _RENDERER, _GATING, _HEAVY_CLIENT,
-          "js/services/runtime-client.js")
+_UI_JS = (_STORE, _RUNTIME_VIEW, _GATING, _HEAVY_CLIENT,
+          "js/services/runtime-client.js", "js/views/chat/chat-view.js")
 
 
 def test_no_ui_invented_recovery_state_survives():
@@ -106,7 +110,7 @@ def test_running_is_a_first_class_state_everywhere_it_is_read():
     switch, so a re-acquired runtime read as inactive and Start stayed enabled
     over a live process."""
     store = _read(_STORE)
-    panel = _read(_PANEL)
+    panel = _read(_RUNTIME_VIEW)
     # The three sets that decide "is this runtime up".
     for marker in (
         "const RSS_ACTIVE_STATES",
@@ -125,50 +129,46 @@ def test_buttons_are_gated_by_backend_can_flags_only():
     assert "h.canStart === true" in gating
     assert "h.canStop === true" in gating
     assert "h.canRefresh === true" in gating
-    # Both paint paths go through it — no second ladder to diverge.
-    assert "RuntimeControlGating.decide(" in _read(_PANEL)
-    assert "RuntimeControlGating.decide(" in _read(_RENDERER)
+    # Both paint paths (first render and live repaint) go through it — no
+    # second ladder to diverge — and the served wiring hands over the module.
+    assert _read(_RUNTIME_VIEW).count("const gate = controlGating.decide(heavy, opts);") == 2
+    assert "controlGating: RuntimeControlGating," in _read(_FACTORIES)
 
 
 def test_no_state_name_ladder_remains_in_any_button_path():
     """The retired derivations, named individually so a partial revert fails."""
-    panel = _read(_PANEL)
-    renderer = _read(_RENDERER)
+    view = _read(_RUNTIME_VIEW)
     for retired in (
         "let startDisabled",
         "let stopDisabled",
         "let stopLabel",
         "Recovery stop",
     ):
-        assert retired not in panel, retired
-        assert retired not in renderer, retired
+        assert retired not in view, retired
 
 
 def test_control_state_is_rendered_over_lifecycle_state():
     """control_state / readiness / instance_id must reach the operator: they
     are what decides whether commands are offered, and none of them is
     visible in `state`."""
-    renderer = _read(_RENDERER)
-    panel = _read(_PANEL)
-    assert "renderControlAxis" in renderer
-    assert "control-state" in renderer
-    assert "control-readiness" in renderer
-    assert "control-instance" in renderer
+    view = _read(_RUNTIME_VIEW)
+    assert "renderControlAxis" in view
+    assert "control-state" in view
+    assert "control-readiness" in view
+    assert "control-instance" in view
     # An UNRESOLVED scope must be visible even while `state` reads STOPPED.
-    assert "'UNRESOLVED'" in panel
-    assert "'RECONCILING'" in panel
+    assert "'UNRESOLVED'" in view
+    assert "'RECONCILING'" in view
 
 
 def test_refresh_is_wired_as_a_third_control_operation():
     client = _read(_HEAVY_CLIENT)
-    panel = _read(_PANEL)
-    renderer = _read(_RENDERER)
+    view = _read(_RUNTIME_VIEW)
     assert "async refresh()" in client
     assert "'/api/heavy/refresh'" in client
-    assert "this.heavyClient.refresh()" in panel
-    assert "handleRefresh" in panel
-    assert "btn-refresh-" in renderer
-    assert "btn-refresh-" in panel
+    assert "heavyClient.refresh && (() => heavyClient.refresh())," in view
+    assert "handleRefresh" in view
+    assert "btn-refresh-" in view
 
 
 def test_error_paths_read_the_server_detail():
@@ -182,18 +182,18 @@ def test_error_paths_read_the_server_detail():
     assert client.count("await this._errorFromResponse(response") == 3
     # The invented literal is gone.
     assert "new Error('Another operation in progress')" not in client
-    # And the panel shows what came back rather than a fixed string.
-    panel = _read(_PANEL)
-    assert "_commandFailureText" in panel
-    assert "error.detail" in panel or "e.detail" in panel
+    # And the view shows what came back rather than a fixed string.
+    view = _read(_RUNTIME_VIEW)
+    assert "commandFailureText(" in view
+    assert "error.detail" in view
 
 
 def test_stop_reason_is_surfaced_even_on_success():
     """`ok: true` does not mean "gone": an unverified stop reports through
     `reason`, and the response used to be discarded entirely."""
-    panel = _read(_PANEL)
-    assert "result.reason" in panel
-    assert "const result = await this.heavyClient.stop();" in panel
+    view = _read(_RUNTIME_VIEW)
+    assert "heavyClient.stop && (() => heavyClient.stop())," in view
+    assert "if (body && body.reason) {" in view
 
 
 def test_heavy_staleness_is_measured_on_the_heavy_lane_only():
@@ -205,11 +205,16 @@ def test_heavy_staleness_is_measured_on_the_heavy_lane_only():
 
 
 def test_gating_helper_is_loaded_before_its_consumers():
-    """No build step: order in index.html is the dependency graph."""
+    """No build step: the module graph is the dependency order. index.html runs
+    config.js and then exactly one module, whose factories import the gating
+    module and hand it to the Runtime view (no global, no script order)."""
     html = _read("index.html")
-    gating = html.index("runtime-control-gating.js")
-    assert gating < html.index("runtime-launch-renderer.js")
-    assert gating < html.index("runtime-launch-panel.js")
+    assert html.count("<script") == 2
+    assert html.index('<script src="config.js"></script>') < html.index(
+        '<script type="module" src="js/app/entry.js"></script>')
+    factories = _read(_FACTORIES)
+    assert "import { RuntimeControlGating } from '../panels/runtime-control-gating.js';" in factories
+    assert "controlGating: RuntimeControlGating," in factories
 
 
 # ---------------------------------------------------------------------------
@@ -220,8 +225,7 @@ def test_gating_helper_is_loaded_before_its_consumers():
 # execute the workbench, so they cannot prove it behaves — what they pin is
 # that each specific regression the 2026-09-05 smoke found stays fixed.
 
-_CHAT_VIEW = "js/panels/chat-view.js"
-_CHAT_RENDERER = "js/panels/chat-view-renderer.js"
+_CHAT_VIEW = "js/views/chat/chat-view.js"
 _CHAT_CSS = "css/chat.css"
 _LAUNCH_CSS = "css/runtime-launch.css"
 
@@ -234,30 +238,30 @@ def test_no_second_status_readout_beneath_the_start_button():
     The keeper is `.state-text` in the Active Profile block; the duplicate that
     hung off the summary is gone from markup, updater and stylesheet.
     """
-    for path in (_RENDERER, _PANEL, _LAUNCH_CSS):
+    for path in (_RUNTIME_VIEW, _LAUNCH_CSS):
         assert "state-text-inline" not in _read(path), path
 
     # The surviving readout, and the block it belongs to, are untouched.
-    renderer = _read(_RENDERER)
-    assert 'class="state-text"' in renderer
-    assert "runtime-state-display" in renderer
-    assert "Active Profile:" in renderer
-    assert "renderControlAxis" in renderer
+    view = _read(_RUNTIME_VIEW)
+    assert "h('span', { class: 'state-text' })" in view
+    assert "runtime-state-display" in view
+    assert "Active Profile:" in view
+    assert "renderControlAxis" in view
 
 
 def test_refusal_feedback_is_not_rendered_beneath_the_start_button():
     """Finding 1, the other half: removing the status block must not take the
     refusal text with it. 409 details and stop reasons stay visible — inside
     the accordion body, which the feedback path opens on its own."""
-    panel = _read(_PANEL)
-    assert "showFeedback" in panel
-    assert "accordion.querySelector('.profile-selector')" in panel
-    assert "accordion.open = true" in panel
+    view = _read(_RUNTIME_VIEW)
+    feedback = view.split("function showFeedback(", 1)[1].split("\n  }\n", 1)[0]
+    assert "r.profileSelector.parentNode.insertBefore(fb, r.profileSelector.nextSibling);" in feedback
+    assert "r.accordion.open = true;" in feedback
     # Still reading the server's own words (WO-9b), not a fixed string.
-    assert "_commandFailureText" in panel
-    assert "result.reason" in panel
+    assert "commandFailureText(" in view
+    assert "if (body && body.reason) {" in view
     # And never mounted into the button row.
-    assert ".runtime-buttons'" not in panel.split("showFeedback")[1][:1200]
+    assert "runtime-buttons" not in feedback
 
 
 def test_chat_load_indicator_reads_the_backend_state_vocabulary():
@@ -268,7 +272,7 @@ def test_chat_load_indicator_reads_the_backend_state_vocabulary():
     comes up — no derived state is reintroduced, and READY is stated explicitly
     rather than implied by the absence of a class.
     """
-    renderer = _read(_CHAT_RENDERER)
+    renderer = _read(_CHAT_VIEW)
     assert "const LOADING_STATES = ['STARTING', 'CHECKING', 'WARMING'];" in renderer
     assert "lamp.classList.toggle('lamp-loading', LOADING_STATES.includes(state));" in renderer
     assert "lamp.classList.toggle('lamp-steady', state === 'READY');" in renderer
@@ -289,8 +293,15 @@ def test_chat_status_is_fed_from_the_store_without_a_new_poll():
     assert "health_checks: heavy.healthChecks || null," in view, (
         "the renderer reads health_checks; the derived view must carry it"
     )
-    # setInterval belongs to the rehydrate poll alone, which predates this WO.
-    assert view.count("setInterval(") == 0
+    # Status arrives only through the store subscription...
+    assert "unsubscribeStore = runtimeStore.subscribe(() => { if (_active()) _onStoreStatus(); });" in view
+    # ...and the view's own intervals (copy reset, worker elapsed counter,
+    # pending-resume driver) are exactly three, none of which reads status.
+    blocks = view.split("p.setInterval(")[1:]
+    assert len(blocks) == 3
+    for block in blocks:
+        body = block.split("}, ", 1)[0]
+        assert "_onStoreStatus" not in body and "runtimeStore" not in body and "pokePoll" not in body
 
 
 def test_preview_is_renewed_on_refresh_and_on_recovery():
@@ -301,37 +312,37 @@ def test_preview_is_renewed_on_refresh_and_on_recovery():
     Both ways the Agent returns must clear it: an operator pressing Refresh,
     and the poll simply going live again after a stale window.
     """
-    panel = _read(_PANEL)
-    assert "renewResolvePreviews()" in panel
-    assert "renewPreviewsOnRecovery()" in panel
+    view = _read(_RUNTIME_VIEW)
+    assert "_renewResolvePreviews()" in view
+    assert "_renewPreviewsOnRecovery()" in view
 
     # Wired into the refresh success path...
-    refresh_body = panel.split("async handleRefresh(", 1)[1].split("\n  async ", 1)[0]
-    assert "this.renewResolvePreviews();" in refresh_body
+    refresh_body = view.split("function handleRefresh(", 1)[1].split("\n  }\n", 1)[0]
+    assert "_renewResolvePreviews();" in refresh_body
 
     # ...and into the repaint the store already drives, edge-triggered.
-    recovery = panel.split("renewPreviewsOnRecovery() {", 1)[1].split("\n  }", 1)[0]
+    recovery = view.split("function _renewPreviewsOnRecovery() {", 1)[1].split("\n  }", 1)[0]
     assert "UNKNOWN_STATUS_STALE" in recovery
     assert "wasStale" in recovery
 
     # The renewal drops the stale answer before asking for a new one.
-    renew = panel.split("renewResolvePreviews() {", 1)[1].split("\n  }", 1)[0]
+    renew = view.split("function _renewResolvePreviews() {", 1)[1].split("\n  }\n", 1)[0]
     assert "state.lastResolved = null;" in renew
-    assert "this.executeResolvePreview(slot, rt);" in renew
+    assert "executeResolvePreview(slot, rt);" in renew
 
 
 def test_start_says_validating_instead_of_unavailable():
     """Finding 3, operator-facing half. The GATE is unchanged — server truth
     still decides and no Start goes out without a validated preview — but a
     missing preview is a wait, not a dead end, so it reads as one."""
-    panel = _read(_PANEL)
-    assert "Validating launch parameters" in panel
-    assert "Device launch validation is unavailable" not in panel
+    view = _read(_RUNTIME_VIEW)
+    assert "Validating launch parameters" in view
+    assert "Device launch validation is unavailable" not in view
     # The gate condition itself is untouched.
     assert (
-        "if (state?.lastResolved?.status !== 'ok' "
-        "|| state?.lastResolved?.validated !== true) {"
-    ) in panel
+        "if (!state || !state.lastResolved || state.lastResolved.status !== 'ok'\n"
+        "        || state.lastResolved.validated !== true) {"
+    ) in view
 
 
 def test_control_diagnostic_is_rendered_only_while_unresolved():
@@ -341,15 +352,15 @@ def test_control_diagnostic_is_rendered_only_while_unresolved():
     store = _read(_STORE)
     assert "controlDiagnostic: status.control_diagnostic ?? null," in store
 
-    renderer = _read(_RENDERER)
-    assert "control-diagnostic" in renderer
-    assert "control === 'UNRESOLVED' && heavy.controlDiagnostic" in renderer
+    view = _read(_RUNTIME_VIEW)
+    assert "control-diagnostic" in view
+    # Rendered on first paint and on the live repaint.
+    assert view.count("control === 'UNRESOLVED' && heavy.controlDiagnostic") == 2
 
     # Repainted live, and REMOVED when the scope resolves: the reason must not
     # outlive the state it explains.
-    panel = _read(_PANEL)
-    assert "control === 'UNRESOLVED' && !!heavy.controlDiagnostic" in panel
-    assert "diagEl.remove();" in panel
+    repaint = view.split("function _updateControlAxisDisplay() {", 1)[1].split("\n  }\n", 1)[0]
+    assert "} else if (diag) {\n        _detach(diag);" in repaint
 
     assert ".control-axis .control-diagnostic" in _read(_LAUNCH_CSS)
 

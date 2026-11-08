@@ -8,10 +8,18 @@
 // per-client status through this client. HeavyClient remains the lifecycle/
 // control path (load/stop, ollama daemon, resolve-preview).
 // Version: 0.2.0
+// ESM (BL-185 AP-4c-1): the former window.GEPETTO_CONFIG read is `options.config`.
 
-class RuntimeClient extends GepettoApiClient {
-  constructor() {
-    const cfg = window.GEPETTO_CONFIG || {};
+import { GepettoApiClient } from './api-client.js';
+
+export class RuntimeClient extends GepettoApiClient {
+  /**
+   * @param {{config?: object}} [options] - `config` is what was
+   *   `window.GEPETTO_CONFIG`. Absent (or no field) = today's defaults:
+   *   clientId "gepetto_ui", baseUrl "/router" (services.router.primary.baseUrl).
+   */
+  constructor(options = {}) {
+    const cfg = (options && options.config) || {};
     const clientId = cfg.clientId || "gepetto_ui";
     const baseUrl = cfg.services?.router?.primary?.baseUrl || "/router";
 
@@ -40,8 +48,8 @@ class RuntimeClient extends GepettoApiClient {
    *     ({code, source_code, field} or null).
    *
    *   BOTH DEPLOY FIELDS ARE OPTIONAL TO THIS CLIENT. A Router older than
-   *   AP-4a sends neither key, and the panel must behave as it did before the
-   *   axis existed — see `runtime-launch-renderer.js::deployAxisMarkup`. The
+   *   AP-4a sends neither key, and the Runtime view must behave as it did before
+   *   the axis existed — see `views/runtime/runtime-view.js` `_fillDeployAxis`. The
    *   UI is served as static files from the worktree while the Router is a
    *   long-running process, so "the backend already has it" is never safe to
    *   assume here.

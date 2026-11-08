@@ -1,8 +1,8 @@
 // Why this file exists.
 //
 // Command availability used to be a state-name ladder, written TWICE — once in
-// runtime-launch-panel.js `updateButtonStates()` for the live repaint, once in
-// runtime-launch-renderer.js `renderButtons()` for the initial paint — and the
+// (retired AP-9a) runtime-launch-panel.js `updateButtonStates()` for the live repaint, once in
+// (retired AP-9a) runtime-launch-renderer.js `renderButtons()` for the initial paint — and the
 // two copies had already diverged. Both re-derived control truth from lifecycle
 // state names, and from UI-invented ones the backend never emits, which is a
 // second answer to a question the Router already answers.
@@ -28,9 +28,11 @@
 // would read "Start unavailable" with no way to learn which profile caused it.
 // `can_start` keeps its meaning exactly; this composes with it.
 
+// ESM (BL-185 AP-4c-1): named export `RuntimeControlGating`; no global.
+
 const RCG_BUSY_LABEL = '…';   // '…' — request in flight
 
-const RuntimeControlGating = {
+export const RuntimeControlGating = {
   /**
    * Decide the three controls from backend truth.
    *
@@ -169,6 +171,3 @@ const RuntimeControlGating = {
     }
   },
 };
-
-// Global (no ES modules / no build — loaded via ordered <script> tags).
-window.RuntimeControlGating = RuntimeControlGating;

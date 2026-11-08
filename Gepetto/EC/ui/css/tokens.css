@@ -1,0 +1,158 @@
+/* Os V1 design tokens: "B / Schiefergrau, Technical Premium" (BL-185 AP-5b).
+ *
+ * Source: BL-185_Os_V1_Design_Proposal.md v0.2 §6 / §6.1 / §6.2.
+ *   MUST    the five selected B references (backdrop, surface, raised, accent, text);
+ *   TARGET  every other value (proposed colours, type scale, spacing, radii, motion).
+ * Contrast (WCAG 2.x, sRGB), checked for the surfaces this shell paints:
+ *   normal text needs 4.5:1, UI indicators and the focus ring need 3:1. The raw
+ *   accent is ~3.06:1 on the raised panel: it fills selections and large
+ *   indicators and is never small text (§6). Ratios are in the AP-5b report.
+ * No online font: the stacks below name only installed/system faces (§6.1);
+ * Inter is used only where it is installed locally (never downloaded).
+ */
+:root {
+  /* --- colour: the five selected B references (MUST) --- */
+  --os-color-backdrop: #1F2935;      /* Dunkles Anthrazit-Blaugrau */
+  --os-color-surface: #2B3746;       /* Dunkles Schiefergrau: header, rail */
+  --os-color-raised: #3E4E63;        /* Mittleres Stahlblaugrau: cards, popovers */
+  --os-color-accent: #5A9BFF;        /* Helles Azurblau: selection, primary fill */
+  --os-color-text: #F1F5F9;          /* Eisweiß: primary content text */
+
+  /* --- colour: proposed (TARGET) --- */
+  --os-color-text-secondary: #C2CEDD;
+  --os-color-text-muted: #B7C3D0;    /* muted AND unknown: never green */
+  --os-color-link: #C3DDFF;
+  --os-color-success: #8FE5C2;
+  --os-color-warning: #F4C96B;
+  --os-color-error: #FFB7B7;
+  --os-color-focus: #86BCFF;
+  --os-color-on-accent: #10202C;     /* text on a filled accent */
+
+  /* Thin, subtle separators and hover planes, derived from the text colour. */
+  --os-color-border: rgba(241, 245, 249, 0.12);
+  --os-color-border-strong: rgba(241, 245, 249, 0.22);
+  --os-color-hover: rgba(241, 245, 249, 0.06);
+  --os-color-accent-soft: rgba(90, 155, 255, 0.16);
+
+  /* --- status vocabulary: label + shape + colour (§6.2) --- */
+  --os-status-healthy: var(--os-color-success);
+  --os-status-degraded: var(--os-color-warning);
+  --os-status-stale: var(--os-color-warning);
+  --os-status-offline: var(--os-color-error);
+  --os-status-unknown: var(--os-color-text-muted);
+  --os-status-info: var(--os-color-text-secondary);
+
+  /* --- typography (§6.1) --- */
+  --os-font-ui: "Inter", "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --os-font-mono: "Cascadia Code", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --os-font-size: 14px;
+  --os-line-height: 21px;
+  --os-font-size-meta: 13px;
+  --os-font-size-card-title: 16px;
+  --os-font-size-heading: 20px;
+  --os-font-weight-semibold: 600;
+
+  /* --- spacing: 4 px rhythm (§6.1) --- */
+  --os-space-1: 4px;
+  --os-space-2: 8px;
+  --os-space-3: 12px;
+  --os-space-4: 16px;
+  --os-space-6: 24px;
+  --os-space-8: 32px;
+
+  /* --- geometry (§2, §6.1) --- */
+  --os-header-height: 60px;
+  --os-logo-size: 36px;
+  --os-rail-open: 224px;
+  --os-rail-collapsed: 64px;
+  --os-control-height: 36px;
+  --os-radius-control: 8px;
+  --os-radius-card: 12px;
+  --os-radius-overlay: 14px;
+  --os-popover-width: 400px;         /* Action Center ~360-400 px (§6.2) */
+
+  /* --- focus (§6) --- */
+  --os-focus-ring: 2px solid var(--os-color-focus);
+  --os-focus-offset: 2px;
+
+  /* --- motion (§6.2) --- */
+  --os-motion-rail: 200ms;           /* 180-220 ms */
+  --os-motion-popover: 180ms;        /* 160-200 ms */
+  --os-ease-out: cubic-bezier(0.2, 0, 0, 1);
+
+  /* === Premium visual refinement (BL-185 AP-X-2b-1; Design Delta v0.2 §2) ===
+   * They refine the B palette above and replace none of it. Every gradient and
+   * every shadow the sheets use is one of these tokens (D5a: colour literals
+   * live only in this file). Ratios are measured in the X-2b-1 report. */
+
+  /* app background: the darkest plane, behind the shell (TARGET) */
+  --os-bg-app: #0B1220;
+
+  /* brand and semantic accents (TARGET) */
+  --os-brand-coral: #FF6B6B;         /* the logo "s" and the header wave; never small text */
+  --os-destructive: #FFBDBD;         /* its own token: label >= 4.5:1 on its tint over raised */
+  --os-accent-amber: #F5B84F;        /* pending counts (rail, bell) */
+  --os-accent-green: #4ADE80;        /* the healthy dot */
+  --os-color-on-amber: var(--os-color-on-accent);
+
+  /* depth: 1 cards and groups, 2 workspace and main windows, 3 popovers and dialogs */
+  --os-edge-top: rgba(90, 155, 255, 0.22);
+  --os-edge-bottom: rgba(0, 0, 0, 0.35);
+  --os-edge-steel: rgba(90, 155, 255, 0.30);
+  --os-elev-1: inset 0 1px 0 var(--os-edge-top), inset 0 -1px 0 var(--os-edge-bottom),
+    0 1px 2px rgba(0, 0, 0, 0.28);
+  --os-elev-2: inset 0 0 0 1px rgba(90, 155, 255, 0.12), inset 0 1px 0 var(--os-edge-top),
+    0 10px 30px rgba(0, 0, 0, 0.38);
+  --os-elev-3: inset 0 0 0 1px rgba(90, 155, 255, 0.16), inset 0 1px 0 var(--os-edge-top),
+    0 18px 44px rgba(0, 0, 0, 0.55);
+  --os-elev-active: inset 0 0 0 1px var(--os-edge-steel), inset 0 1px 0 var(--os-edge-top),
+    0 2px 8px rgba(0, 0, 0, 0.30);
+  --os-focus-glow: 0 0 0 3px rgba(90, 155, 255, 0.35);
+  --os-highlight-inner: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+
+  /* gradients: vertical and soft; never lighter than the plane they replace,
+   * so text calibrated on that plane keeps its ratio */
+  --os-gradient-panel: linear-gradient(180deg, #2B3746 0%, #253141 100%);
+  --os-gradient-raised: linear-gradient(180deg, #3E4E63 0%, #354457 100%);
+  --os-gradient-workspace: linear-gradient(180deg, #1F2935 0%, #19222D 100%);
+  --os-gradient-primary: linear-gradient(180deg, #8BBAFF 0%, #5A9BFF 100%);
+  --os-gradient-primary-hover: linear-gradient(180deg, #9DC5FF 0%, #6AA6FF 100%);
+  --os-gradient-primary-pressed: linear-gradient(180deg, #6AA6FF 0%, #5A9BFF 100%);
+  /* header light wave: one blue and one coral curve, a soft glow; the element
+   * that wears it caps its opacity at .5 and takes no pointer events */
+  --os-gradient-wave:
+    radial-gradient(70% 180% at 40% 163%, transparent 60%, rgba(90, 155, 255, 0.95) 63%, transparent 66.5%),
+    radial-gradient(60% 180% at 66% -63%, transparent 60.5%, rgba(255, 107, 107, 0.85) 63%, transparent 66%),
+    radial-gradient(40% 90% at 52% 50%, rgba(90, 155, 255, 0.22), transparent 70%);
+
+  /* select chevron (an inline glyph: no file, no download) */
+  --os-icon-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23C2CEDD' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+
+  /* type scale and weights (TARGET; the body size above is unchanged here) */
+  --os-text-xs: 12px;
+  --os-text-sm: 13px;
+  --os-text-md: 15px;
+  --os-text-lg: 17px;
+  --os-text-xl: 20px;
+  --os-weight-regular: 400;
+  --os-weight-medium: 500;
+  --os-weight-semibold: 600;
+  --os-weight-bold: 700;
+
+  /* radii */
+  --os-r-sm: 8px;
+  --os-r-md: 10px;
+  --os-r-lg: 14px;
+  --os-r-full: 999px;
+
+  /* geometry */
+  --os-icon-button: 32px;
+  --os-pill-height: 22px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --os-motion-rail: 0ms;
+    --os-motion-popover: 0ms;
+  }
+}

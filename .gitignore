@@ -123,7 +123,7 @@ Gepetto/Epoptis/dependency_reporting/.upstream_cache/
 # ============================================
 # Runtime (outside repo structure)
 # ============================================
-runtime/
+/runtime/
 
 # ============================================
 # Product Subfolder (separate repo)

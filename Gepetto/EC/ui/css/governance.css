@@ -1,651 +1,213 @@
-/* Pending Panel */
-#pending-panel {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-}
+/* Governance view (BL-185 AP-7; concept §D5a; Chat is the reference): layout only.
+ *
+ * Every look (cards, buttons, badges, callouts, inputs, selects, the table,
+ * the modal surface, toasts, the count) is the shared rule set of
+ * css/components.css, built from css/tokens.css. This file places the pieces:
+ * three sections in a reading column, the request cards, the client cards
+ * with their grant rows, and the two modals' fields. No hex colour, no
+ * important-flag override; the 93 rule blocks of the pre-AP-7 stylesheet were
+ * replaced. The view's height is the shell's (css/shell.css, F185-47); the
+ * page never scrolls, the workspace does. AP-X-2a: the three sections are
+ * titled .os-section surfaces with counts; the workspace root is a field.
+ * AP-X-2b-3: the sections are elev-1 panels with an icon (the glyphs below);
+ * the session count is the neutral count (F185-74).
+ */
 
-.pending-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 15px;
-  padding-bottom: 15px;
-  border-bottom: 1px solid #333;
-}
-
-.pending-header h2 {
-  font-size: 1.2rem;
-  color: #00d4ff;
-  margin: 0;
-}
-
-.pending-list {
-  flex: 1;
-  overflow-y: auto;
-  padding: 10px;
-  background: #1a1a2e;
-  border-radius: 10px;
-}
-
-.truncation-warning {
-  background: #4a3f00;
-  border: 1px solid #facc15;
-  color: #facc15;
-  padding: 10px;
-  border-radius: 8px;
-  margin-bottom: 15px;
-  text-align: center;
-  font-size: 0.85rem;
-}
-
-/* Pending Cards */
-.pending-card {
-  background: #252540;
-  border: 1px solid #444;
-  border-radius: 10px;
-  padding: 15px;
-  margin-bottom: 15px;
-  transition: all 0.2s;
-}
-
-.pending-card:hover {
-  border-color: #00d4ff;
-  box-shadow: 0 2px 8px rgba(0, 212, 255, 0.2);
-}
-
-.pending-card-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 10px;
-  font-size: 0.85rem;
-  color: #888;
-}
-
-.client-badge {
-  background: #333366;
-  color: #00d4ff;
-  padding: 4px 10px;
-  border-radius: 12px;
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-
-.pending-card-body {
-  margin-bottom: 15px;
-}
-
-.operation {
-  font-weight: 600;
-  color: #eee;
-  margin-bottom: 5px;
-}
-
-.target-path {
-  font-family: 'Courier New', monospace;
-  font-size: 0.85rem;
-  color: #888;
-  word-break: break-all;
-}
-
-.pending-actions {
-  display: flex;
-  gap: 10px;
-}
-
-.pending-actions button {
-  flex: 1;
-  padding: 8px 15px;
-  border: 1px solid #444;
-  border-radius: 8px;
-  font-size: 0.85rem;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.preview-btn {
-  background: #333366;
-  color: #ccc;
-}
-
-.preview-btn:hover:not(:disabled) {
-  background: #444466;
-  border-color: #00d4ff;
-  color: #fff;
-}
-
-.preview-btn:disabled {
-  background: #1a1a2e;
-  color: #555;
-  cursor: not-allowed;
-}
-
-.approve-btn {
-  background: #2d4a2d;
-  color: #4ade80;
-  border-color: #4ade80;
-}
-
-.approve-btn:hover:not(:disabled) {
-  background: #3d5a3d;
-}
-
-.approve-btn:disabled {
-  background: #1a1a2e;
-  color: #555;
-  border-color: #444;
-  cursor: wait;
-}
-
-.reject-btn {
-  background: #4a2d2d;
-  color: #f87171;
-  border-color: #f87171;
-}
-
-.reject-btn:hover:not(:disabled) {
-  background: #5a3d3d;
-}
-
-.reject-btn:disabled {
-  background: #1a1a2e;
-  color: #555;
-  border-color: #444;
-  cursor: wait;
-}
-
-.empty-pending {
-  text-align: center;
-  color: #666;
-  padding: 100px 20px;
-}
-
-/* Preview Modal */
-.preview-modal {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.8);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-  animation: fadeIn 0.2s;
-}
-
-.preview-modal-content {
-  background: #252540;
-  border: 1px solid #444;
-  border-radius: 12px;
-  width: 90%;
-  max-width: 800px;
-  max-height: 80vh;
-  display: flex;
-  flex-direction: column;
-}
-
-.preview-modal-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 15px 20px;
-  border-bottom: 1px solid #333;
-}
-
-.preview-modal-header h3 {
-  margin: 0;
-  color: #00d4ff;
-  font-size: 1rem;
-}
-
-.preview-close {
-  background: transparent;
-  border: none;
-  color: #888;
-  font-size: 1.5rem;
-  cursor: pointer;
-  padding: 0;
-  width: 30px;
-  height: 30px;
-}
-
-.preview-close:hover {
-  color: #fff;
-}
-
-.preview-content {
-  flex: 1;
-  overflow-y: auto;
-  padding: 20px;
-  margin: 0;
-  background: #1a1a2e;
-  font-family: 'Courier New', monospace;
-  font-size: 0.85rem;
-  line-height: 1.6;
-  color: #eee;
-  white-space: pre-wrap;
-  word-wrap: break-word;
-}
-
-.preview-modal-actions {
-  display: flex;
-  gap: 10px;
-  padding: 15px 20px;
-  border-top: 1px solid #333;
-}
-
-.preview-modal-actions button {
-  flex: 1;
-  padding: 10px 20px;
-  border: 1px solid #444;
-  border-radius: 8px;
-  font-size: 0.9rem;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.preview-approve-btn {
-  background: #2d4a2d;
-  color: #4ade80;
-  border-color: #4ade80;
-}
-
-.preview-approve-btn:hover {
-  background: #3d5a3d;
-}
-
-.preview-reject-btn {
-  background: #4a2d2d;
-  color: #f87171;
-  border-color: #f87171;
-}
-
-.preview-reject-btn:hover {
-  background: #5a3d3d;
-}
-
-/* Ops Panel */
-.ops-content {
-  padding: 20px;
-  max-width: 900px;
-}
-
-.ops-note {
-  opacity: 0.7;
-  font-size: 0.9em;
-  margin-bottom: 20px;
-}
-
-.ops-section {
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 8px;
-  padding: 20px;
-  margin-bottom: 20px;
-}
-
-.ops-section h3 {
-  margin-top: 0;
-  margin-bottom: 15px;
-}
-
-.ops-field {
-  margin-bottom: 15px;
-}
-
-.ops-field label {
-  display: block;
-  font-weight: bold;
-  margin-bottom: 5px;
-}
-
-.ops-field code {
-  display: block;
-  padding: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 4px;
-  font-family: 'Consolas', monospace;
-}
-
-.ops-field input {
-  width: 400px;
-  padding: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  border-radius: 4px;
-  font-family: 'Consolas', monospace;
-  background: rgba(0, 0, 0, 0.3);
-  color: inherit;
-}
-
-.ops-warning {
-  opacity: 0.8;
-  font-size: 0.9em;
-  margin: 10px 0;
-}
-
-.ops-success {
-  color: #5cb85c;
-  font-weight: bold;
-}
-
-.ops-error {
-  color: #d9534f;
-  font-weight: bold;
-}
-
-.ops-info {
-  opacity: 0.8;
-}
-
-.ops-empty {
-  opacity: 0.6;
-  font-style: italic;
-}
-
-.ops-table {
+#governance-panel-container {
   width: 100%;
-  border-collapse: collapse;
-  margin-top: 10px;
+  max-width: 1080px;
+  margin: 0 auto;
 }
 
-.ops-table th,
-.ops-table td {
-  padding: 10px;
-  text-align: left;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-}
+/* --- sections: titled surfaces (.os-section, AP-X-2a F185-57) ------------------ */
 
-.ops-table th {
-  font-weight: bold;
-  opacity: 0.9;
-}
-
-.ops-table code {
-  font-size: 0.85em;
-  padding: 2px 6px;
-  border-radius: 3px;
-  background: rgba(0, 0, 0, 0.3);
-}
-
-.btn-revoke {
-  background: #d9534f;
-  color: white;
-  border: none;
-  padding: 6px 12px;
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 0.9em;
-}
-
-.btn-revoke:hover {
-  background: #c9302c;
-}
-
-/* Governance Content */
 .governance-content {
-  padding: 20px;
+  display: grid;
+  row-gap: var(--os-space-6);
+}
+/* The online / offline halves switch by `hidden`; keep it stronger than display. */
+.governance-content[hidden] { display: none; }
+
+/* The section glyphs (shared .os-section-icon draws them): requests = a tray,
+ * sessions = a key, clients = sliders. Inline masks, no file. */
+.os-section-icon[data-icon="requests"] {
+  --os-section-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 13l3-8h12l3 8v6H3z'/%3E%3Cpath d='M3 13h5l1.5 2.5h5L16 13h5'/%3E%3C/svg%3E");
+}
+.os-section-icon[data-icon="sessions"] {
+  --os-section-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='15' r='4'/%3E%3Cpath d='M11 12l9-9M17 6l2.5 2.5M14.5 8.5L17 11'/%3E%3C/svg%3E");
+}
+.os-section-icon[data-icon="clients"] {
+  --os-section-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 7h10M18 7h2M4 17h4M12 17h8'/%3E%3Ccircle cx='16' cy='7' r='2'/%3E%3Ccircle cx='10' cy='17' r='2'/%3E%3C/svg%3E");
 }
 
-.governance-section {
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 8px;
-  padding: 20px;
-  margin-bottom: 20px;
+/* --- pending requests ----------------------------------------------------------- */
+
+#governance-pending-list {
+  display: grid;
+  row-gap: var(--os-space-3);
 }
 
-.governance-section h3 {
-  margin-top: 0;
-  margin-bottom: 15px;
-  color: #00d4ff;
-}
-
-.section-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 15px;
-}
-
-.section-header h3 {
-  margin: 0;
-}
-
-/* Request Cards */
 .request-card {
-  background: #1a1a2e;
-  border: 1px solid #444;
-  border-radius: 10px;
-  padding: 15px;
-  margin-bottom: 12px;
-  transition: all 0.2s;
-}
-
-.request-card:hover {
-  border-color: #00d4ff;
-  box-shadow: 0 2px 8px rgba(0, 212, 255, 0.2);
+  display: grid;
+  row-gap: var(--os-space-2);
 }
 
 .request-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 10px;
+  gap: var(--os-space-2) var(--os-space-3);
+}
+.request-client { font-weight: var(--os-font-weight-semibold); }
+.request-header .request-time { margin-left: auto; }
+
+.request-summary,
+.move-endpoint {
+  font-family: var(--os-font-mono);
+  font-size: var(--os-font-size-meta);
+  overflow-wrap: anywhere;
 }
 
-.request-client {
-  background: #333366;
-  color: #00d4ff;
-  padding: 4px 10px;
-  border-radius: 12px;
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-
-.request-time {
-  margin-left: auto;
-  font-size: 0.8rem;
-  color: #888;
-}
-
-.request-summary {
-  font-family: 'Courier New', monospace;
-  font-size: 0.85rem;
-  color: #aaa;
-  margin-bottom: 12px;
-  word-break: break-all;
-}
-
-/* The preview is a bounded projection of the staged change, so when it was
-   cut the operator has to be told -- approving on a partial view of a change
-   is the failure this notice exists to prevent. */
-.preview-truncated {
-  margin-top: 8px;
-  padding: 6px 10px;
-  border-radius: 4px;
-  font-size: 0.8rem;
-  color: #f0b429;
-  background: rgba(240, 180, 41, 0.12);
-  border: 1px solid rgba(240, 180, 41, 0.35);
-}
-
-/* Move endpoints. The pair IS the thing being approved, so it reads as one
-   line -- source, arrow, destination -- rather than two labelled fields the
-   operator has to assemble. `break-all` matches .request-summary so a long
-   path wraps the same way on both. */
 .request-move {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  font-family: 'Courier New', monospace;
-  font-size: 0.85rem;
-  color: #aaa;
-  margin-bottom: 12px;
-  word-break: break-all;
+  align-items: baseline;
+  gap: var(--os-space-1) var(--os-space-2);
 }
-
-.move-arrow {
-  color: #888;
-}
-
-.move-destination {
-  color: #ddd;
-}
-
-/* Replacement is the one irreversible thing a Move can do, so it is the one
-   part of the card that is coloured like a warning. */
-.move-replaces {
-  padding: 2px 8px;
-  border-radius: 4px;
-  font-family: system-ui, sans-serif;
-  font-size: 0.75rem;
-  color: #f0b429;
-  background: rgba(240, 180, 41, 0.12);
-  border: 1px solid rgba(240, 180, 41, 0.35);
-}
-
-.move-new {
-  padding: 2px 8px;
-  border-radius: 4px;
-  font-family: system-ui, sans-serif;
-  font-size: 0.75rem;
-  color: #888;
-}
+.move-arrow { color: var(--os-color-text-muted); }
 
 .request-actions {
   display: flex;
-  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--os-space-2);
 }
 
-.request-actions button {
-  padding: 8px 15px;
-  border: 1px solid #444;
-  border-radius: 8px;
-  font-size: 0.85rem;
-  cursor: pointer;
-  transition: all 0.2s;
+/* --- sessions -------------------------------------------------------------------- */
+
+#governance-sessions-container {
+  overflow-x: auto;                 /* a wide session id scrolls in its own box */
 }
 
-/* Type Badges */
-.request-type {
-  padding: 3px 10px;
-  border-radius: 4px;
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+/* --- client approval settings ------------------------------------------------------ */
+
+.gov-clients {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr));
+  gap: var(--os-space-4);
 }
 
-.request-type.write {
-  background: #5a3d2d;
-  color: #ffa502;
+.gov-client {
+  display: grid;
+  row-gap: var(--os-space-3);
+  align-content: start;
 }
 
-.request-type.session {
-  background: #2d5a3d;
-  color: #7bed9f;
+/* The workspace root: its label over a read-only field and the Change button
+ * (F185-58). */
+.gov-root-field {
+  display: grid;
+  row-gap: var(--os-space-1);
 }
-
-.request-type.unknown {
-  background: #3d3d3d;
-  color: #888888;
+.gov-client-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--os-space-2);
 }
-
-/* Governance Tables */
-.governance-table {
+.gov-root-input {
   width: 100%;
-  border-collapse: collapse;
-  margin-top: 10px;
+  min-width: 0;
+  font-family: var(--os-font-mono);
+  font-size: var(--os-font-size-meta);
 }
 
-.governance-table th,
-.governance-table td {
-  padding: 10px;
-  text-align: left;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+.gov-client-details > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.gov-client-details > summary::-webkit-details-marker { display: none; }
+.gov-client-details > summary:focus-visible {
+  outline: var(--os-focus-ring);
+  outline-offset: var(--os-focus-offset);
+  border-radius: var(--os-radius-control);
 }
 
-.governance-table th {
-  font-weight: bold;
-  color: #888;
+.gov-client-body {
+  display: grid;
+  row-gap: var(--os-space-3);
+  margin-top: var(--os-space-2);
 }
 
-.governance-table code {
-  font-size: 0.85em;
-  padding: 2px 6px;
-  border-radius: 3px;
-  background: rgba(0, 0, 0, 0.3);
+.gov-value {
+  font-family: var(--os-font-mono);
+  color: var(--os-color-text-secondary);
+  overflow-wrap: anywhere;
 }
 
-/* Workspace Section */
+.gov-cluster.resolving { opacity: 0.7; cursor: progress; }
+
+.gov-grant-list {
+  display: grid;
+  row-gap: var(--os-space-2);
+  padding: 0 var(--os-space-3) var(--os-space-3);
+}
+
+.gov-grant-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(160px, 200px);
+  align-items: center;
+  column-gap: var(--os-space-3);
+}
+.gov-grant-row > label { overflow-wrap: anywhere; }
+.gov-grant-row > .os-select { width: 100%; }
+
+/* The "what do the modes mean" toggle in a group summary. */
+.gov-help-toggle {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-left: var(--os-space-1);
+  border-radius: 50%;
+  color: var(--os-color-link);
+  cursor: pointer;
+}
+.gov-help-toggle:hover { background: var(--os-color-hover); }
+.gov-help-toggle:focus-visible {
+  outline: var(--os-focus-ring);
+  outline-offset: 0;
+}
+
+/* --- modals: the fields of the workspace-root change --------------------------------- */
+
+.preview-modal-content {
+  display: grid;
+  row-gap: var(--os-space-4);
+}
+
+.preview-content {
+  margin: 0;
+  max-height: 50vh;
+}
+
 .workspace-field {
-  margin-bottom: 15px;
+  display: grid;
+  row-gap: var(--os-space-2);
 }
+.workspace-field > .os-input { width: 100%; }
 
-.workspace-field label,
-.workspace-field .field-label {
-  display: block;
-  font-weight: bold;
-  margin-bottom: 5px;
-  color: #aaa;
+.ws-preview-banner {
+  display: grid;
+  row-gap: var(--os-space-2);
 }
+.ws-preview-banner:empty { display: none; }
 
-.workspace-field code {
-  display: block;
-  padding: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 4px;
-  font-family: 'Consolas', monospace;
-  background: rgba(0, 0, 0, 0.3);
+/* --- narrow (1280x800 at 200 % zoom = 640x400) ----------------------------------------- */
+
+@media (max-width: 640px) {
+  .gov-grant-row { grid-template-columns: minmax(0, 1fr); row-gap: var(--os-space-1); }
+  .gov-client-actions { grid-template-columns: minmax(0, 1fr); row-gap: var(--os-space-2); }
+  .gov-client-actions > .os-btn { justify-self: end; }
+  .request-header .request-time { margin-left: 0; }
 }
-
-.workspace-field input {
-  width: 400px;
-  padding: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  border-radius: 4px;
-  font-family: 'Consolas', monospace;
-  background: rgba(0, 0, 0, 0.3);
-  color: inherit;
-  margin-right: 10px;
-}
-
-.workspace-warning {
-  opacity: 0.8;
-  font-size: 0.9em;
-  margin: 10px 0;
-  color: #facc15;
-}
-
-/* Shared Governance Buttons */
-.btn-approve {
-  background: #2d4a2d;
-  color: #4ade80;
-  border-color: #4ade80;
-}
-
-.btn-approve:hover {
-  background: #3d5a3d;
-}
-
-.btn-deny {
-  background: #4a2d2d;
-  color: #f87171;
-  border-color: #f87171;
-}
-
-.btn-deny:hover {
-  background: #5a3d3d;
-}
-
-.governance-error {
-  color: #f87171;
-  text-align: center;
-  padding: 40px;
-}
-
-/* Client Approval Settings: no rules of its own -- the cards, cluster groups,
-   selectors and notices are the Runtime tab's (runtime-launch.css). */

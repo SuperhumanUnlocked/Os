@@ -1,22 +1,29 @@
 // NO state, NO caching, NO retries
+// ESM (BL-185 AP-4c-1): each former window.GEPETTO_CONFIG read takes
+// `{ config }`. No defaults where there were none: the base-URL getters
+// throw on a missing config, as before; routerHealth keeps RouterClient's
+// own defaults.
 
-class ServiceRegistry {
-  static getRouterBaseUrl() {
-    return window.GEPETTO_CONFIG.services.router.baseUrl;
+import { RouterClient } from './router-client.js';
+import { AccessClient } from './access-client.js';
+
+export class ServiceRegistry {
+  static getRouterBaseUrl({ config } = {}) {
+    return config.services.router.baseUrl;
   }
 
-  static getAccessBaseUrl() {
-    return window.GEPETTO_CONFIG.services.access.baseUrl;
+  static getAccessBaseUrl({ config } = {}) {
+    return config.services.access.baseUrl;
   }
 
-  static async routerHealth() {
-    const client = new RouterClient();
+  static async routerHealth({ config } = {}) {
+    const client = new RouterClient({ config });
     return await client.health();
   }
 
   // Returns Access health, or { status: 'unknown' } when AccessClient has no health().
-  static async accessHealth() {
-    const client = new AccessClient();
+  static async accessHealth({ config } = {}) {
+    const client = new AccessClient({ config });
     // Only if health() exists on AccessClient
     if (typeof client.health === 'function') {
       return await client.health();
@@ -24,5 +31,3 @@ class ServiceRegistry {
     return { status: 'unknown', message: 'No health endpoint' };
   }
 }
-
-window.ServiceRegistry = ServiceRegistry;

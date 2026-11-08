@@ -4,7 +4,8 @@ A file outside `Gepetto/EC/ui/` that reads UI bytes -- a path literal, the UI
 root variable, a spec file name -- consumes the UI without importing it, so no
 import map sees it and no UI change would select its tests. This ledger is where
 each such file is declared and judged. A new hit outside the ledger is red until
-it is added here with a disposition and a reason.
+it is added here with a disposition and a reason; a row the scan no longer finds
+is red until it is removed (the check is two-way).
 
 Adopted from DevInfra's `test_ui_catalog.py::TestBoundaryProof` (BL-163 AP-5,
 F163-11); the scan and the ledger are unchanged. The ledger's DevInfra-only
@@ -17,16 +18,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 UI_PREFIX = "Gepetto/EC/ui/"
-UI_REFERENCE = r'GEPETTO_UI_ROOT|EC[/\\]ui|runtime-launch-renderer.js|runtime_specs.v0.json|/ "ui"'
+# BL-185 AP-4c-2: the served entry and the served Runtime view are named too.
+# AP-9a: the retired renderer left the scan with its file; its served
+# equivalent, runtime-view.js, was already named (candidate set unchanged, 25).
+UI_REFERENCE = (r'GEPETTO_UI_ROOT|EC[/\\]ui|runtime-view.js|app/entry.js'
+                r'|runtime_specs.v0.json|/ "ui"')
 DISPOSITIONS = {"WIRING", "ORACLE", "KEEP", "NOT_MATERIAL"}
 
 # Terminal external ledger. No directory member or consumer-root trigger is added.
 CONSUMERS = {
-    "Gepetto/EC/router/tests/test_runtime_launch_contract.py": ("WIRING", "Reads current UI transport/status/markup sources; exact file retained beside runtime and behavior Node oracles."),
+    "Gepetto/EC/router/tests/test_runtime_launch_contract.py": ("WIRING", "Reads 11 served UI files as text (BL-185 AP-9b-2 audit): index.html, config/runtime_specs.v0.json, css/runtime-launch.css, css/chat.css, js/app/factories.js, js/views/runtime/runtime-view.js, js/views/chat/chat-view.js, js/services/{runtime-status-store,runtime-client,heavy-client}.js, js/panels/runtime-control-gating.js; exact file retained beside runtime and behavior Node oracles."),
     "Gepetto/EC/caddy/Caddyfile": ("KEEP", "Opaque static file server, no UI semantic transformation; exact trigger of ec_ui.runtime (BL-160 F160-02) because the runtime Node suite reads its cache-revalidation header."),
     "Gepetto/EC/bootstrap/facts.py": ("KEEP", "Passes configured absolute UI root through Caddy environment; UI byte changes do not change bootstrap facts."),
     "Gepetto/config/env_registry.py": ("KEEP", "Declares absolute-only UI-root override; does not read UI files."),
-    "Gepetto/config/models.py": ("KEEP", "Path field only, no UI content consumer."),
     "Gepetto/config/runtime.json": ("KEEP", "Names static UI root, no behavior dependency on its bytes."),
     "tools/check-gitattributes.py": ("KEEP", "Checks attribute policy on representative icon/logo names, explicitly independent of file existence/content."),
     **{path: ("NOT_MATERIAL", "Prose reference, not executable UI consumption.") for path in (
@@ -76,6 +80,10 @@ def ui_readers(root: Path = ROOT) -> set[str]:
 def test_external_consumer_ledger_is_terminal():
     candidates = ui_readers()
     assert candidates <= CONSUMERS.keys(), sorted(candidates - CONSUMERS.keys())
+    # Two-way (F185-36, BL-185 X-1): a row the scan no longer finds is stale,
+    # so the ledger names exactly the files that read UI bytes, no more.
+    stale = CONSUMERS.keys() - candidates
+    assert not stale, sorted(stale)
     for path, (disposition, reason) in CONSUMERS.items():
         assert (ROOT / path).is_file() and reason, path
         assert disposition in DISPOSITIONS
