@@ -42,6 +42,14 @@
 // pill (os-composer); the budget is "Response length" in English (F185-72).
 // Markup and classes only: every send, pending, arrival and storage path is
 // unchanged.
+//
+// Identity bar (BL-185 AP-X-3b, PL review 2026-11-08): the header has no
+// "Chat" heading; it is the client tag (slot display name), a readiness pill
+// (lamp shape + one word: Ready / Starting / Stopping / Stopped / Error, and
+// Stale when the store's last read failed), the model meta (runtime family +
+// active model) and New Chat. Send is an inline SVG paper plane; every glyph
+// is the shell's icon family (PM1 ruling: stroke 1.75, 24 viewBox, 20 px).
+// The send gate, the status route and every data path are unchanged.
 
 import { renderMarkdown } from '../../shared/markdown.js';
 
@@ -65,6 +73,26 @@ const LAMP_STATUS = {
 };
 // (retired AP-9a) chat-view-renderer.js:100.
 const LOADING_STATES = ['STARTING', 'CHECKING', 'WARMING'];
+
+// The readiness pill's word (X-3b), one per lamp shape. A stopped runtime is
+// "Stopped" (information), never a failure; only READY says "Ready", so an
+// ERROR or any unlisted state can never read as ready.
+export const READINESS_WORD = Object.freeze({
+  READY: 'Ready',
+  STARTING: 'Starting', CHECKING: 'Starting', WARMING: 'Starting',
+  STOPPING: 'Stopping',
+  ERROR: 'Error',
+  STOPPED: 'Stopped', OFF: 'Stopped',
+});
+// The store's "last read failed" snapshot quality (runtime-status-store.js
+// RSS_QUALITY_STALE): the state shown is not current, so the pill says so.
+const STATUS_QUALITY_STALE = 'UNKNOWN_STATUS_STALE';
+export const READINESS_STALE_WORD = 'Stale';
+
+// The Send glyph (X-3b): a paper plane in the shell's icon family
+// (24 viewBox, stroke 1.75, drawn at 20 px; PM1 ruling 2026-11-08).
+const SVG_NS = 'http://www.w3.org/2000/svg';
+export const SEND_ICON_PATHS = Object.freeze(['M21 3L10.5 13.5', 'M21 3l-6.5 18-4-7.5L3 9.5z']);
 
 // The Os avatar's symbol (X-2b-0b): served from the UI's own assets, 1x/2x/3x.
 // X-1 (F185-73): versioned with config.js's uiBuild, so a release changes the
@@ -266,6 +294,26 @@ export function createChatView({
     return node;
   }
 
+  // An inline SVG icon (X-3b): 24 viewBox, drawn at 20 px; stroke, width and
+  // caps come from components.css `.os-icon` (the shell's family, 1.75).
+  function _svgIcon(paths) {
+    const make = (tag) => (typeof doc.createElementNS === 'function'
+      ? doc.createElementNS(SVG_NS, tag) : doc.createElement(tag));
+    const svg = make('svg');
+    svg.setAttribute('class', 'os-icon');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', '20');
+    svg.setAttribute('height', '20');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    for (const d of paths) {
+      const path = make('path');
+      path.setAttribute('d', d);
+      svg.appendChild(path);
+    }
+    return svg;
+  }
+
   function _on(node, type, fn) {
     node.addEventListener(type, fn);
     domListeners.push([node, type, fn]);
@@ -348,28 +396,34 @@ export function createChatView({
     const container = _el('div', { id: 'chat-view-container' });
     const view = _el('div', { id: 'chat-view', className: 'chat-view' });
 
-    // Header: identity, readiness (shape + words) and the runtime family; New Chat.
+    // Header (X-3b, PL review 2026-11-08): one compact identity bar, no heading.
+    //   client tag (the slot's display name) · readiness pill (shape + word) ·
+    //   model meta (runtime family tag + the active model, or the route to
+    //   RuntimeLaunch) · New Chat on the right.
     const bar = _el('div', { id: 'chat-status-bar', className: 'status-bar' });
     const left = _el('div', { className: 'status-bar-left' });
-    const identity = _el('div', { className: 'chat-identity' });
-    identity.appendChild(_el('h2', { id: 'chat-identity', className: 'os-view-title', text: 'Chat' }));
-    el.device = _el('span', { className: 'chat-device os-meta', text: slotId });
+    const identity = _el('div', { id: 'chat-identity', className: 'chat-identity' });
+    el.device = _el('span', { className: 'chat-device os-tag', text: slotId });
     el.device.title = slotId;
     identity.appendChild(el.device);
-    el.readiness = _el('div', { className: 'chat-readiness' });
+    el.readiness = _el('span', { className: 'chat-readiness' });
     el.readiness.setAttribute('data-status', 'info');
     el.lamp = _el('span', { id: 'chat-status-lamp', className: 'status-lamp os-status-icon' });
     el.lamp.setAttribute('aria-hidden', 'true');
+    el.stateWord = _el('span', { className: 'chat-state-word', text: READINESS_WORD.STOPPED });
+    el.readiness.appendChild(el.lamp);
+    el.readiness.appendChild(el.stateWord);
+    const meta = _el('span', { className: 'chat-model-meta' });
     el.badge = _el('span', { id: 'chat-runtime-badge', className: 'runtime-badge os-tag' });
     el.badge.style.display = 'none';
     el.statusText = _el('span', {
-      id: 'chat-status-text', className: 'status-text', text: 'No runtime active. Start in RuntimeLaunch.',
+      id: 'chat-status-text', className: 'status-text', text: 'Start a runtime in RuntimeLaunch',
     });
-    el.readiness.appendChild(el.lamp);
-    el.readiness.appendChild(el.statusText);
-    el.readiness.appendChild(el.badge);
+    meta.appendChild(el.badge);
+    meta.appendChild(el.statusText);
     left.appendChild(identity);
     left.appendChild(el.readiness);
+    left.appendChild(meta);
     el.newChat = _el('button', { id: 'chat-new-chat', className: 'os-btn os-btn-secondary', text: 'New Chat' });
     bar.appendChild(left);
     bar.appendChild(el.newChat);
@@ -400,9 +454,11 @@ export function createChatView({
     }
     el.budget = _el('label', { className: 'chat-budget', text: MAX_TOKENS_LABEL });
     el.budget.appendChild(el.maxTokens);
-    // A primary glyph icon button; "Send" stays its accessible name.
-    el.send = _el('button', { id: 'chat-send', className: 'send-btn os-btn os-btn-primary os-btn-icon', text: 'Send' });
-    el.send.setAttribute('data-glyph', 'send');
+    // A primary icon button (X-3b): an inline SVG paper plane in the shell's
+    // icon family; "Send" is its accessible name (aria-label).
+    el.send = _el('button', { id: 'chat-send', className: 'send-btn os-btn os-btn-primary os-btn-icon' });
+    el.send.setAttribute('aria-label', 'Send');
+    el.send.appendChild(_svgIcon(SEND_ICON_PATHS));
     el.send.title = 'Send (Enter)';
     el.send.disabled = true;
     controls.appendChild(el.budget);
@@ -511,28 +567,42 @@ export function createChatView({
       healthChecks = lastStatus?.health_checks;
     }
 
-    el.readiness.setAttribute('data-status', LAMP_STATUS[state] || 'info');
+    // The pill (X-3b): the lamp shape and one word. A stale snapshot (the last
+    // Router read failed) is "Stale" whatever state it last held, so a state
+    // that is not current never reads as Ready.
+    const stale = _storeSnapshot().statusQuality === STATUS_QUALITY_STALE;
+    el.readiness.setAttribute('data-status', stale ? 'stale' : (LAMP_STATUS[state] || 'info'));
+    el.stateWord.textContent = stale ? READINESS_STALE_WORD : (READINESS_WORD[state] || READINESS_WORD.STOPPED);
     el.lamp.classList.toggle('lamp-loading', LOADING_STATES.includes(state));
     el.lamp.classList.toggle('lamp-steady', state === 'READY');
 
+    // The model meta: the active model when ready, else the route to
+    // RuntimeLaunch (the pill already names the state).
+    const dto = isOllama ? null : _activeProfileDto();
+    const model = isOllama ? activeProfile : ((dto && (dto.model_display_name || dto.model_id)) || activeProfile);
     let statusText;
     let isClickable = true;
     switch (state) {
-      case 'STARTING': statusText = 'Starting… see RuntimeLaunch.'; break;
+      case 'STARTING':
+      case 'WARMING':
+      case 'STOPPING':
+        statusText = model ? `${model} · see RuntimeLaunch` : 'See RuntimeLaunch';
+        break;
       case 'CHECKING':
         statusText = healthChecks
-          ? `Health check ${healthChecks.attempted}/${healthChecks.max}… see RuntimeLaunch.`
-          : 'Health check… see RuntimeLaunch.';
+          ? `Health check ${healthChecks.attempted}/${healthChecks.max} · see RuntimeLaunch`
+          : 'Health check · see RuntimeLaunch';
         break;
-      case 'WARMING': statusText = 'Warming up… see RuntimeLaunch.'; break;
       case 'READY':
-        statusText = `Ready: ${activeProfile || 'unknown'}`;
+        statusText = model || 'unknown model';
         isClickable = false;
         break;
-      case 'STOPPING': statusText = 'Stopping… see RuntimeLaunch.'; break;
-      case 'ERROR': statusText = 'Error. Check RuntimeLaunch.'; break;
-      default: statusText = 'No runtime active. Start in RuntimeLaunch.'; break;
+      case 'ERROR': statusText = 'Check RuntimeLaunch'; break;
+      default: statusText = 'Start a runtime in RuntimeLaunch'; break;
     }
+    // Stale: the words change, the route does not (behaviour frozen: the line
+    // is a link exactly when it was one before X-3b).
+    if (stale) statusText = isClickable ? 'Status not current · see RuntimeLaunch' : 'Status not current';
     el.statusText.textContent = statusText;
     el.statusText.classList.toggle('clickable', isClickable);
 
@@ -579,6 +649,7 @@ export function createChatView({
     const dismiss = _el('button', {
       className: 'system-message-dismiss os-btn os-btn-secondary os-btn-icon', text: '×',
     });
+    dismiss.setAttribute('data-glyph', 'dismiss');           // X-3b: the shell's icon family
     dismiss.title = 'Dismiss';
     dismiss.setAttribute('aria-label', 'Dismiss this notice');
     dismiss.addEventListener('click', () => {

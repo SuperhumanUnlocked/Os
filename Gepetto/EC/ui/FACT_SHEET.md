@@ -21,8 +21,8 @@ not loaded code (for example `js/views/runtime/runtime-view.js:34-36`).
 
 | Step | What | Source |
 |---|---|---|
-| 1 | `config.js`, a **classic** script, defines `window.GEPETTO_CONFIG` (client id, `uiBuild`, service base URLs) | `index.html:41-43`, `config.js:3-50` |
-| 2 | `js/app/entry.js`, the **one ES module** entry; its imports are the dependency order | `index.html:45-47` |
+| 1 | `config.js`, a **classic** script, defines `window.GEPETTO_CONFIG` (client id, `uiBuild`, service base URLs) | `index.html:110-112`, `config.js:3-50` |
+| 2 | `js/app/entry.js`, the **one ES module** entry; its imports are the dependency order | `index.html:114-116` |
 | 3 | The module boots itself when a real `window.document` exists; a test that imports it does not | `js/app/entry.js:275-278` |
 
 - `entry.js` is the **only** module that touches the host. It reads
@@ -323,8 +323,12 @@ These facts are from the activated DevInfra revision `24e33c14`,
     backend actually running. That is why the deploy fields are optional
     (`js/services/runtime-client.js:50-55`).
   - It is also why the build marker exists (§8).
-- **No CSS variables.** Colours are hard-coded; `base.css` colours only
-  `.status-dot.{online,offline,loading}` (`css/base.css:57-66`).
+- **Colours are tokens (D5a).** Every colour, gradient and shadow is a custom
+  property in `css/tokens.css`. Every other sheet reads them through
+  `var(--os-…)` (or `color-mix()` over them) and carries no hex, no colour
+  function and no gradient of its own. Pinned for every sheet by
+  `js/panels/ui-behavior.test.js` ("AP-X-2b-1 D5a", "AP-X-2b-3 D5a",
+  "AP-X-3a D5a").
 - **Navigation never cancels work.** A view switch neither cancels nor
   replays an in-flight command (`js/app/navigation.js:4-10`). An execute is
   never cancelled by navigation, New Chat or dispose
@@ -351,6 +355,31 @@ Gepetto/EC/ui/
 │       panels/{completion-contract-view,reconcile-pending,runtime-launch-contract,ui-behavior}.test.js
 └── tests/test_ui_external_consumer_ledger.py
 ```
+
+## 15. Windows shortcut (operator instruction)
+
+A desktop shortcut that starts the stack with the Os icon. There is no
+installer; the operator makes it once by hand. EX does not create shortcuts.
+
+| Field | Production | A dev lane |
+|---|---|---|
+| Target | `"D:\Gepetto_Prod\gepetto.cmd" start` | `"<lane root>\Gepetto\bin\gepetto.cmd" start` |
+| Start in | `D:\Gepetto_Prod` | `<lane root>` |
+| Icon | `D:\Gepetto_Prod\current\Gepetto\EC\ui\assets\os.ico` | `<lane root>\Gepetto\EC\ui\assets\os.ico` |
+
+1. Right-click the desktop: New → Shortcut. As the location enter the Target
+   above, then name it `Os`.
+2. Open the shortcut's Properties. Set Start in. Then Change Icon… → Browse →
+   the Icon path above → OK.
+3. Double-click it: a console window runs `gepetto.cmd start`. `status`, `stop`
+   and `restart` stay command-line actions.
+
+- **Production only after a release that carries `assets/os.ico`.** The icon
+  path goes through the `current` junction, so it follows every activation and
+  switch-back without being edited.
+- **Taskbar pin.** Windows does not pin a `.cmd` target. To pin, use
+  `%SystemRoot%\System32\cmd.exe /c ""D:\Gepetto_Prod\gepetto.cmd" start"` as
+  the Target, with the same icon.
 
 ## Smoke Test
 

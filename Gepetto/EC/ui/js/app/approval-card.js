@@ -322,7 +322,9 @@ export function createApprovalCard({
 
     const head = _el('div', { className: 'os-card-head' });
     head.appendChild(_el('h2', { className: 'os-card-title', text: KIND_LABEL[item.kind] || 'Request' }));
-    head.appendChild(_button('×', BTN.icon, dismiss, { aria: 'Dismiss — the request stays pending' }));
+    const close = _button('×', BTN.icon, dismiss, { aria: 'Dismiss — the request stays pending' });
+    close.setAttribute('data-glyph', 'dismiss');             // X-3b: the shell's icon family (components.css)
+    head.appendChild(close);
     host.appendChild(head);
 
     const facts = _el('dl', { className: 'os-card-facts' });

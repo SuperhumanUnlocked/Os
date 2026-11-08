@@ -921,11 +921,12 @@ test('chat view: mount builds today\'s markup once; New Chat is a listener, not 
   f.view.mount(f.dom.root);
   assert.equal(f.dom.root.children.length, 1, 'mounted once');
   const ids = cvFind(f.dom.root, (x) => x.id).map((x) => x.id);
+  // X-3b identity bar: the runtime badge now leads the model meta, before the status text.
   assert.deepEqual(ids, ['chat-panel', 'chat-view-container', 'chat-view', 'chat-status-bar', 'chat-identity',
-    'chat-status-lamp', 'chat-status-text', 'chat-runtime-badge', 'chat-new-chat', 'chat-system-messages',
+    'chat-status-lamp', 'chat-runtime-badge', 'chat-status-text', 'chat-new-chat', 'chat-system-messages',
     'chat-messages', 'chat-input', 'chat-max-tokens', 'chat-send']);
   assert.equal(f.byId('chat-status-bar').className, 'status-bar');
-  assert.equal(f.byId('chat-status-text').textContent, 'No runtime active. Start in RuntimeLaunch.');
+  assert.equal(f.byId('chat-status-text').textContent, 'Start a runtime in RuntimeLaunch');
   assert.equal(f.byId('chat-new-chat').textContent, 'New Chat');
   assert.equal(f.byId('chat-new-chat').attributes.onclick, undefined);
   assert.equal(f.byId('chat-input').placeholder, 'Start a runtime first...');
@@ -944,7 +945,7 @@ test('chat view: activate paints from both owners; re-activate keeps the draft w
   const { createNavigationController } = f;
   const nav = createNavigationController({ views: [{ id: 'chat', view: f.view, root: f.dom.root }, { id: 'other', view: { activate() {} } }] });
   await nav.navigate('chat');
-  assert.equal(f.byId('chat-status-text').textContent, 'Ready: vllm-a');
+  assert.equal(f.byId('chat-status-text').textContent, 'model-a', 'X-3b: the model meta (the pill says Ready)');
   assert.equal(f.byId('chat-input').disabled, false);
   assert.equal(f.byId('chat-max-tokens').style.display, '', 'worker-capable profile shows the budget selector');
   assert.equal(f.store.pokes, 1, 'one poke per activation, as today');
@@ -953,7 +954,7 @@ test('chat view: activate paints from both owners; re-activate keeps the draft w
   await nav.navigate('other');
   assert.equal(f.store.listeners.size, 0, 'store unsubscribed on deactivate');
   f.store.set('STOPPED');
-  assert.equal(f.byId('chat-status-text').textContent, 'Ready: vllm-a', 'inactive view does not repaint');
+  assert.equal(f.byId('chat-status-text').textContent, 'model-a', 'inactive view does not repaint');
   f.byId('chat-messages').scrollTop = 0;
   f.store.set('READY');
   await nav.navigate('chat');
@@ -971,7 +972,7 @@ test('chat view: a late activation (isCurrent false) subscribes to nothing and p
   f.view.activate({ isCurrent: () => false });
   assert.equal(f.store.subscribes, 0);
   assert.equal(f.store.pokes, 0);
-  assert.equal(f.byId('chat-status-text').textContent, 'No runtime active. Start in RuntimeLaunch.');
+  assert.equal(f.byId('chat-status-text').textContent, 'Start a runtime in RuntimeLaunch');
   assert.equal(f.byId('chat-input').disabled, true);
   f.session.reconcileResult({ correlationId: 'x-1', result: { content: 'late' } });
   assert.equal(f.bubbles().length, 0);
@@ -2766,7 +2767,9 @@ test('AP-6 D5a: chat.css is layout on tokens (0 hex, 0 !important, sized by the 
   const readiness = f.byId('chat-status-lamp').parentNode;
   assert.equal(readiness.attributes['data-status'], 'pending', 'coming up: pending shape');
   assert.equal(f.byId('chat-status-lamp').textContent, '', 'a shape, not an emoji');
-  assert.deepEqual([f.byId('chat-identity').textContent, f.byId('chat-identity').className], ['Chat', 'os-view-title']);
+  // X-3b: no "Chat" heading in the view; chat-identity is the identity group (the client tag).
+  assert.deepEqual([cvFind(f.dom.root, (n) => /^h[1-6]$/.test(n.tagName)).length, f.byId('chat-identity').className],
+    [0, 'chat-identity']);
   assert.deepEqual([f.byId('chat-new-chat').className, f.byId('chat-send').className, f.byId('chat-input').className,
     f.byId('chat-max-tokens').className, f.byId('chat-runtime-badge').className],
   ['os-btn os-btn-secondary', 'send-btn os-btn os-btn-primary os-btn-icon', 'chat-input os-input', 'max-tokens-select os-select',
@@ -2957,12 +2960,12 @@ test('AP-X-2a chat: the header names the device and posts no runtime notice; rep
   assert.deepEqual([device.textContent, device.title], ['internal_2', 'internal_2'], 'no display name: the slot id');
   f.store.getSlots = () => [{ slot_id: 'internal_3', display_name: 'Bench' }, { slot_id: 'internal_2', display_name: 'Spark' }];
   f.view.activate({ isCurrent: () => true });
-  assert.deepEqual([device.textContent, device.title, device.className], ['Spark', 'internal_2', 'chat-device os-meta'],
-    'F185-60: the store slot display name (Access /ops/clients)');
+  assert.deepEqual([device.textContent, device.title, device.className], ['Spark', 'internal_2', 'chat-device os-tag'],
+    'F185-60: the store slot display name (Access /ops/clients); X-3b: the client tag');
   // F185-61: state changes are the header's; the thread and its notices stay quiet.
   for (const state of ['CHECKING', 'WARMING', 'READY', 'STOPPING', 'STOPPED', 'ERROR', 'READY']) f.store.set(state);
   assert.equal(cvByClass(f.byId('chat-system-messages'), 'system-message').length, 0, 'no runtime-status notice');
-  assert.equal(f.byId('chat-status-text').textContent, 'Ready: vllm-a');
+  assert.equal(f.byId('chat-status-text').textContent, 'model-a');
   // F185-66.
   const budget = cvByClass(f.dom.root, 'chat-budget')[0];
   assert.deepEqual([budget.tagName, budget.textContent, budget.children[0]], ['label', 'Response length', f.byId('chat-max-tokens')]);
@@ -3208,8 +3211,9 @@ test('AP-X-2b-2 chat: Copy and Send are glyph icon buttons whose words stay thei
   f.view.mount(f.dom.root);
   f.view.activate({ isCurrent: () => true });
   const send = f.byId('chat-send');
-  assert.deepEqual([send.className, send.attributes['data-glyph'], send.textContent, send.title],
-    ['send-btn os-btn os-btn-primary os-btn-icon', 'send', 'Send', 'Send (Enter)'], 'send: the primary icon button');
+  // X-3b: Send is an inline SVG paper plane; its accessible name is the aria-label.
+  assert.deepEqual([send.className, send.attributes['aria-label'], send.children.map((n) => n.tagName), send.title],
+    ['send-btn os-btn os-btn-primary os-btn-icon', 'Send', ['svg'], 'Send (Enter)'], 'send: the primary icon button');
   f.byId('chat-input').value = 'copy me';
   await f.byId('chat-send').dispatch('click');
   f.m2.executes[0].d.resolve({ final_answer: 'done', termination: 'completed', diagnostics: {} });
@@ -3751,4 +3755,150 @@ test('AP-X-3a D5a: eight sheets, all tokens-only; home.css lays out on the app b
   assert.match(home, /#service-tabs \.service-tab\[data-panel-id="home"\] \{\s*--os-icon: url\("data:image\/svg\+xml,/,
     'the rail item wears the shell\'s icon family');
   assert.ok(!/\.panel-wrapper/.test(home), 'the one wrapper rule stays in shell.css (F185-47)');
+});
+
+// --- BL-185 AP-X-3b: Chat identity bar, send icon, Os favicon ------------------------
+
+// Repaint the Chat view from a replaced store snapshot (the double's set() only moves heavy.state).
+function x3bSnapshot(f, patch) {
+  const base = f.store.getSnapshot();
+  const next = { ...base, ...patch, heavy: { ...base.heavy, ...(patch.heavy || {}) } };
+  f.store.getSnapshot = () => next;
+  Array.from(f.store.listeners).forEach((fn) => fn(next));
+}
+const x3bBar = (f) => {
+  const left = cvByClass(f.dom.root, 'status-bar-left')[0];
+  const pill = cvByClass(f.dom.root, 'chat-readiness')[0];
+  return {
+    order: left.children.map((n) => n.className),
+    tag: cvByClass(f.dom.root, 'chat-device')[0].textContent,
+    status: pill.attributes['data-status'],
+    word: cvByClass(pill, 'chat-state-word')[0].textContent,
+    badge: f.byId('chat-runtime-badge').style.display === 'none' ? null : f.byId('chat-runtime-badge').textContent,
+    meta: f.byId('chat-status-text').textContent,
+  };
+};
+
+test('AP-X-3b chat: the identity bar is client tag · readiness pill · model meta · New Chat, from the slot and store snapshots; no heading', async () => {
+  const f = await chatViewFixture();
+  f.store.getSlots = () => [{ slot_id: 'internal_2', display_name: 'Spark' }];
+  f.view.mount(f.dom.root);
+  f.view.activate({ isCurrent: () => true });
+  assert.equal(cvFind(f.dom.root, (n) => /^h[1-6]$/.test(n.tagName)).length, 0, 'no "Chat" heading inside the view');
+  const bar = f.byId('chat-status-bar');
+  assert.deepEqual(bar.children.map((n) => n.className), ['status-bar-left', 'os-btn os-btn-secondary'], 'New Chat on the right');
+  assert.equal(bar.children[1].textContent, 'New Chat');
+  assert.deepEqual(x3bBar(f), {
+    order: ['chat-identity', 'chat-readiness', 'chat-model-meta'],
+    tag: 'Spark', status: 'healthy', word: 'Ready', badge: 'vLLM', meta: 'model-a',
+  }, 'the slot display name, the READY lamp + word, the family + the active profile\'s model');
+  assert.equal(cvByClass(f.dom.root, 'chat-device')[0].className, 'chat-device os-tag', 'the client tag');
+  assert.equal(f.byId('chat-status-lamp').attributes['aria-hidden'], 'true', 'the shape is decoration: the word names the state');
+
+  // The model meta follows the store: the profile's display name when it has one.
+  x3bSnapshot(f, { profiles: [{ profile_id: 'vllm-a', client_id: 'internal_2', model_id: 'model-a',
+    model_display_name: 'Qwen 3.8 Coder', worker_capable: true }] });
+  assert.equal(x3bBar(f).meta, 'Qwen 3.8 Coder');
+  // Ollama: the selected model, family "Ollama".
+  f.store.getSelectedProfile = () => 'llama3:8b';
+  x3bSnapshot(f, { heavy: { state: 'STOPPED' }, ollama: { active: true, models: [{ id: 'llama3:8b' }] } });
+  assert.deepEqual([x3bBar(f).word, x3bBar(f).badge, x3bBar(f).meta], ['Ready', 'Ollama', 'llama3:8b']);
+  // Nothing active: no family, the route to RuntimeLaunch.
+  x3bSnapshot(f, { heavy: { state: 'STOPPED' }, ollama: { active: false, models: [] } });
+  assert.deepEqual([x3bBar(f).status, x3bBar(f).word, x3bBar(f).badge, x3bBar(f).meta],
+    ['info', 'Stopped', null, 'Start a runtime in RuntimeLaunch']);
+  const view = fs.readFileSync(path.join(__dirname, '..', 'views', 'chat', 'chat-view.js'), 'utf8').replace(/^\s*(\/\/|\*).*$/gm, '');
+  assert.ok(!/fetch\(|getClientSettings|accessClient|localStorage/.test(view), 'no read of its own: slot + store snapshots only');
+});
+
+test('AP-X-3b chat: the pill reads Ready only for READY; ERROR is Error, STOPPED is Stopped (not a failure), a stale snapshot is Stale', async () => {
+  const f = await chatViewFixture({ storeState: 'STOPPED' });
+  f.view.mount(f.dom.root);
+  f.view.activate({ isCurrent: () => true });
+  const { READINESS_WORD } = await chatViewModules;
+  const seen = [];
+  for (const state of ['STARTING', 'CHECKING', 'WARMING', 'READY', 'STOPPING', 'STOPPED', 'ERROR']) {
+    f.store.set(state);
+    const bar = x3bBar(f);
+    seen.push([state, bar.status, bar.word]);
+    if (state !== 'READY') assert.notEqual(bar.word, 'Ready', `${state} never reads Ready`);
+  }
+  assert.deepEqual(seen, [
+    ['STARTING', 'pending', 'Starting'], ['CHECKING', 'pending', 'Starting'], ['WARMING', 'pending', 'Starting'],
+    ['READY', 'healthy', 'Ready'], ['STOPPING', 'pending', 'Stopping'], ['STOPPED', 'info', 'Stopped'],
+    ['ERROR', 'offline', 'Error'],
+  ]);
+  assert.equal(f.byId('chat-status-text').textContent, 'Check RuntimeLaunch');
+  assert.ok(f.byId('chat-status-text').classList.contains('clickable'), 'an error routes to RuntimeLaunch, as before');
+  assert.deepEqual(Object.entries(READINESS_WORD).filter(([, w]) => w === 'Ready').map(([s]) => s), ['READY'], 'one source of Ready');
+
+  // A stale snapshot holding READY: the pill says Stale, never Ready; the gate is unchanged (behaviour frozen).
+  f.store.set('READY');
+  x3bSnapshot(f, { statusQuality: 'UNKNOWN_STATUS_STALE' });
+  const stale = x3bBar(f);
+  assert.deepEqual([stale.status, stale.word, stale.meta], ['stale', 'Stale', 'Status not current']);
+  assert.equal(f.byId('chat-status-text').classList.contains('clickable'), false, 'the route did not change');
+  assert.equal(f.byId('chat-input').disabled, false, 'the send gate still reads the state alone (frozen; reported)');
+  x3bSnapshot(f, { statusQuality: 'LIVE' });
+  assert.equal(x3bBar(f).word, 'Ready');
+  // The pill sizes its shapes but leaves Stopped's short bar alone (browser check: a 10 px
+  // height on every state drew Stopped as the Error square).
+  const chatCss = fs.readFileSync(path.join(__dirname, '..', '..', 'css', 'chat.css'), 'utf8');
+  const sized = chatCss.slice(chatCss.indexOf('.chat-readiness > .os-status-icon {'));
+  assert.ok(!/^[^}]*height:/.test(sized), 'no height for every state');
+  assert.match(chatCss, /\.chat-readiness:not\(\[data-status="info"\]\) > \.os-status-icon \{ height: 10px; \}/);
+});
+
+test('AP-X-3b icons: Send is an inline SVG paper plane named "Send"; every in-scope glyph is the shell family (stroke 1.75, 24 viewBox, 20 px)', async () => {
+  const f = await chatViewFixture();
+  f.view.mount(f.dom.root);
+  f.view.activate({ isCurrent: () => true });
+  const { SEND_ICON_PATHS } = await chatViewModules;
+  const send = f.byId('chat-send');
+  assert.equal(send.attributes['aria-label'], 'Send', 'the accessible name');
+  assert.equal(send.attributes['data-glyph'], undefined, 'no mask glyph beside the inline icon');
+  const [svg] = send.children;
+  assert.deepEqual([svg.tagName, svg.attributes.class, svg.attributes.viewBox, svg.attributes.width, svg.attributes.height,
+    svg.attributes['aria-hidden'], svg.attributes.focusable],
+  ['svg', 'os-icon', '0 0 24 24', '20', '20', 'true', 'false']);
+  assert.deepEqual(svg.children.map((p) => [p.tagName, p.attributes.d]), SEND_ICON_PATHS.map((d) => ['path', d]));
+
+  const ui = path.join(__dirname, '..', '..');
+  const read = (rel) => fs.readFileSync(path.join(ui, rel), 'utf8');
+  const components = read('css/components.css');
+  const strokes = (css) => [...css.matchAll(/stroke-width='([\d.]+)'/g)].map((m) => m[1]);
+  assert.deepEqual([...new Set(strokes(components))], ['1.75'], 'components.css glyphs: one stroke');
+  assert.deepEqual([...new Set(strokes(read('css/shell.css')))], ['1.75'], 'the shell family they follow');
+  assert.ok([...components.matchAll(/mask: var\(--os-glyph(-user)?\) center \/ (\d+)px (\d+)px/g)].every((m) => m[2] === '20' && m[3] === '20'),
+    'one optical size: 20 px');
+  assert.ok(!components.includes('[data-glyph="send"]'), 'Send is no longer a mask glyph');
+  const icon = components.slice(components.indexOf('.os-btn > .os-icon {'), components.indexOf('}', components.indexOf('.os-btn > .os-icon {')));
+  assert.match(icon, /width: 20px;[\s\S]*height: 20px;[\s\S]*stroke: currentColor;[\s\S]*stroke-width: 1\.75;/);
+  assert.match(components, /\.os-btn\[data-glyph="dismiss"\] \{\s*--os-glyph: url\("data:image\/svg\+xml,/);
+  assert.match(read('js/views/chat/chat-view.js'), /dismiss\.setAttribute\('data-glyph', 'dismiss'\);[\s\S]*?dismiss\.setAttribute\('aria-label', 'Dismiss this notice'\);/);
+  assert.match(read('js/app/approval-card.js'), /close\.setAttribute\('data-glyph', 'dismiss'\);/);
+  assert.match(read('js/app/approval-card.js'), /aria: 'Dismiss — the request stays pending'/, 'its name is kept');
+});
+
+test('AP-X-3b favicon: index.html links assets/os.ico?v=<uiBuild>; the file holds 16/24/32/48/256 PNG frames', () => {
+  const ui = path.join(__dirname, '..', '..');
+  const html = fs.readFileSync(path.join(ui, 'index.html'), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+  const build = (/uiBuild:\s*"([^"]+)"/.exec(fs.readFileSync(path.join(ui, 'config.js'), 'utf8')) || [])[1];
+  const icons = html.match(/<link rel="icon"[^>]*>/g) || [];
+  assert.deepEqual(icons, [`<link rel="icon" type="image/x-icon" href="assets/os.ico?v=${build}">`], 'one icon link, versioned');
+  const ico = fs.readFileSync(path.join(ui, 'assets', 'os.ico'));
+  assert.deepEqual([ico.readUInt16LE(0), ico.readUInt16LE(2), ico.readUInt16LE(4)], [0, 1, 5], 'ICONDIR: an icon with 5 entries');
+  const sizes = [];
+  for (let i = 0; i < 5; i += 1) {
+    const at = 6 + 16 * i;
+    const side = ico[at] || 256;
+    assert.equal(ico[at + 1] || 256, side, 'square');
+    const size = ico.readUInt32LE(at + 8);
+    const offset = ico.readUInt32LE(at + 12);
+    assert.ok(ico.subarray(offset, offset + 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])), `${side}: a PNG frame`);
+    assert.equal(ico.readUInt32BE(offset + 16), side, `${side}: the PNG's own width`);
+    assert.ok(offset + size <= ico.length);
+    sizes.push(side);
+  }
+  assert.deepEqual(sizes, [16, 24, 32, 48, 256]);
 });
