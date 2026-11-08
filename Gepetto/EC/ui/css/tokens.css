@@ -70,7 +70,6 @@
   --os-radius-card: 12px;
   --os-radius-overlay: 14px;
   --os-popover-width: 400px;         /* Action Center ~360-400 px (§6.2) */
-  --os-shadow-overlay: 0 12px 32px rgba(10, 16, 24, 0.45);
 
   /* --- focus (§6) --- */
   --os-focus-ring: 2px solid var(--os-color-focus);

@@ -3189,8 +3189,8 @@ test('AP-X-2b-2 chat: an avatar per speaker; Os replies (the wait included) stan
   assert.ok(!/os-message-panel/.test(user.className), 'the operator\'s message is the compact bubble, not the panel');
   const [osAvatar] = avatarOf(reply);
   assert.equal(osAvatar.attributes['data-role'], 'assistant');
-  assert.equal(cvText(osAvatar), 'Os', 'the "Os" text mark while the logo slot is empty (E21)');
-  assert.deepEqual(osAvatar.children.map((n) => [n.tagName, n.className || null]), [['#text', null], ['span', 'os-avatar-accent']]);
+  assert.deepEqual(osAvatar.children.map((n) => [n.tagName, n.className, n.attributes.alt]), [['img', 'os-avatar-img', 'Os']],
+    'X-2b-0b: the approved Ouroboros symbol replaces the text mark');
   assert.ok(/(^| )os-message-panel( |$)/.test(reply.className), 'the Os reply carries the tinted panel');
   assert.equal(avatarOf(reply).length, 1, 'one avatar per message');
   assert.deepEqual(cvByClass(reply, 'os-prose')[0].children.map((n) => n.tagName), ['h4', 'ul'],
@@ -3359,4 +3359,74 @@ test('AP-X-2b-3 D5a: every sheet stays tokens-only; Governance/Runtime wear the 
   const view = read('js/views/runtime/runtime-view.js');
   assert.ok(view.includes("class: 'runtime-state-display os-strip os-pill'"), 'the status strip is a pill');
   assert.ok(view.includes("class: `deploy-state os-badge deploy-state-${cssState}`"), 'the deploy state is a badge pill');
+});
+
+// --- BL-185 AP-X-2b-0b: the approved Os logo (E24, glow set; PNG, E23) -------
+
+function pngSize(file) {
+  const b = fs.readFileSync(file);
+  assert.equal(b.toString('latin1', 1, 4), 'PNG', `${path.basename(file)} is a PNG`);
+  return [b.readUInt32BE(16), b.readUInt32BE(20)];
+}
+
+test('AP-X-2b-0b header: the wordmark image carries the name (alt "Os", 1x/2x/3x srcset); no "Os" text beside it; nothing outside the UI', () => {
+  const ui = path.join(__dirname, '..', '..');
+  const html = fs.readFileSync(path.join(ui, 'index.html'), 'utf8');
+  const brand = html.slice(html.indexOf('<div class="os-brand">'), html.indexOf('</div>', html.indexOf('<div class="os-brand">')));
+  const imgs = brand.match(/<img\b[^>]*>/g) || [];
+  assert.equal(imgs.length, 1, 'one wordmark image');
+  const img = imgs[0];
+  assert.match(img, /\bsrc="assets\/os-wordmark@1x\.png"/);
+  assert.match(img, /\balt="Os"/);
+  assert.match(img, /\bheight="36"/);
+  const srcset = (/\bsrcset="([^"]+)"/.exec(img) || [])[1] || '';
+  assert.deepEqual(srcset.split(',').map((s) => s.trim()),
+    ['assets/os-wordmark@1x.png 1x', 'assets/os-wordmark@2x.png 2x', 'assets/os-wordmark@3x.png 3x'], 'a 3-entry srcset');
+  const text = brand.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, '').trim();
+  assert.equal(text, '', 'no "Os" text label beside the wordmark');
+  assert.ok(!/os-name/.test(html), 'the old text label is gone');
+  assert.ok(!/class="os-logo-slot"[^>]*aria-hidden/.test(brand), 'the slot is no longer decorative: the image names it');
+  assert.ok(!/\.\.\/|Gepetto_PM|https?:\/\/(?!www\.w3\.org)/.test(brand), 'served from the UI\'s own assets only');
+
+  const shellCss = fs.readFileSync(path.join(ui, 'css', 'shell.css'), 'utf8');
+  const slot = shellCss.slice(shellCss.indexOf('.os-logo-slot {'), shellCss.indexOf('}', shellCss.indexOf('.os-logo-slot {')));
+  assert.ok(!/overflow|width:/.test(slot), 'the slot neither clips nor fixes a width (the glow is inside the image)');
+  assert.match(shellCss, /\.os-logo-slot > img \{[^}]*height: var\(--os-logo-size\);/, '36 px tall');
+  assert.ok(!/filter|mix-blend|opacity/.test(shellCss.slice(shellCss.indexOf('.os-logo-slot {'), shellCss.indexOf('.os-header-actions {'))),
+    'no filter or recolouring');
+
+  // The six assets: present, PNG, the approved sizes (byte identity is the report's sha256 table).
+  const assets = path.join(ui, 'assets');
+  assert.deepEqual(['1x', '2x', '3x'].map((k) => pngSize(path.join(assets, `os-wordmark@${k}.png`))[1]), [36, 72, 108]);
+  assert.deepEqual(['1x', '2x', '3x'].map((k) => pngSize(path.join(assets, `os-symbol@${k}.png`))),
+    [[36, 36], [72, 72], [108, 108]]);
+  const tokens = fs.readFileSync(path.join(ui, 'css', 'tokens.css'), 'utf8');
+  assert.ok(!tokens.includes('--os-shadow-overlay'), 'F185-77: the unused flat overlay shadow token is retired');
+});
+
+test('AP-X-2b-0b chat: the Os avatar is the approved symbol image (1x/2x/3x, alt "Os"); the operator\'s avatar is unchanged', async () => {
+  const { OS_SYMBOL_SRC, OS_SYMBOL_SRCSET } = await chatViewModules;
+  assert.equal(OS_SYMBOL_SRC, 'assets/os-symbol@1x.png');
+  assert.deepEqual(OS_SYMBOL_SRCSET.split(',').map((s) => s.trim()),
+    ['assets/os-symbol@1x.png 1x', 'assets/os-symbol@2x.png 2x', 'assets/os-symbol@3x.png 3x']);
+  const f = await chatViewFixture();
+  f.view.mount(f.dom.root);
+  f.view.activate({ isCurrent: () => true });
+  f.byId('chat-input').value = 'hello';
+  await f.byId('chat-send').dispatch('click');
+  const waitAvatar = f.byId('chat-loading-message').children.find((n) => n.className === 'os-avatar');
+  assert.equal(waitAvatar.children[0].tagName, 'img', 'the wait shows the symbol too');
+  f.m2.executes[0].d.resolve({ final_answer: 'done', termination: 'completed', diagnostics: {} });
+  await cvFlush();
+  const avatarOf = (b) => b.children.find((n) => n.className === 'os-avatar');
+  const os = avatarOf(f.bubbles().at(-1));
+  const [img] = os.children;
+  assert.deepEqual([img.tagName, img.className, img.attributes.src, img.attributes.srcset, img.attributes.alt,
+    img.attributes.width, img.attributes.height],
+  ['img', 'os-avatar-img', OS_SYMBOL_SRC, OS_SYMBOL_SRCSET, 'Os', '36', '36']);
+  assert.equal(os.attributes['aria-hidden'], 'true', 'decoration: the role label names the speaker');
+  const user = avatarOf(f.bubbles().find((b) => b.attributes['data-role'] === 'user'));
+  assert.deepEqual([user.attributes['data-role'], user.children.length], ['user', 0], 'the operator keeps the outline glyph');
+  const chatCss = fs.readFileSync(path.join(__dirname, '..', '..', 'css', 'chat.css'), 'utf8');
+  assert.match(chatCss, /\.chat-messages \.os-avatar > \.os-avatar-img \{[^}]*width: var\(--os-logo-size\);[^}]*height: var\(--os-logo-size\);/);
 });

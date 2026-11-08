@@ -45,7 +45,7 @@ body {
   outline-offset: var(--os-focus-offset);
 }
 
-/* --- header (§2: 60 px, logo slot + "Os", status pill + bell + icons) ------- */
+/* --- header (§2: 60 px, the Os wordmark, status pill + bell + icons) -------- */
 
 .os-header {
   grid-area: header;
@@ -80,22 +80,19 @@ body {
   min-width: 0;
 }
 
-/* Replaceable and empty: no drawn logo (§6.2). An <img> dropped in fills it. */
+/* The wordmark (X-2b-0b): 36 px tall, as wide as its image, vertically
+ * centred in the header. Its glow is inside the image's own padding, so the
+ * slot never clips it (no overflow rule, no fixed width). */
 .os-logo-slot {
   display: inline-flex;
-  flex: 0 0 var(--os-logo-size);
-  width: var(--os-logo-size);
+  align-items: center;
+  flex: 0 0 auto;
   height: var(--os-logo-size);
-  border-radius: var(--os-radius-control);
-  overflow: hidden;
 }
-.os-logo-slot > img { width: 100%; height: 100%; object-fit: contain; }
-
-.os-name {
-  font-size: var(--os-font-size-heading);
-  font-weight: var(--os-font-weight-semibold);
-  letter-spacing: 0.01em;
-  color: var(--os-color-text);
+.os-logo-slot > img {
+  display: block;
+  width: auto;
+  height: var(--os-logo-size);
 }
 
 .os-header-actions {

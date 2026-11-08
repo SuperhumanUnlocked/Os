@@ -35,8 +35,8 @@
 // and explains each option. Send, pending and storage are unchanged.
 //
 // Premium refinement (BL-185 AP-X-2b-2, Design Delta §3/§5, E18): each user and
-// Os message carries an avatar (an outline glyph / the "Os" text mark while the
-// logo slot is empty, E21); an Os reply, the worker's wait included, stands on
+// Os message carries an avatar (an outline glyph / the approved Ouroboros
+// symbol, X-2b-0b); an Os reply, the worker's wait included, stands on
 // the shared tinted panel (os-message-panel); Copy and Send are glyph icon
 // buttons whose words stay their accessible names; the composer is the shared
 // pill (os-composer); the budget is "Response length" in English (F185-72).
@@ -65,6 +65,10 @@ const LAMP_STATUS = {
 };
 // (retired AP-9a) chat-view-renderer.js:100.
 const LOADING_STATES = ['STARTING', 'CHECKING', 'WARMING'];
+
+// The Os avatar's symbol (X-2b-0b): served from the UI's own assets, 1x/2x/3x.
+export const OS_SYMBOL_SRC = 'assets/os-symbol@1x.png';
+export const OS_SYMBOL_SRCSET = 'assets/os-symbol@1x.png 1x, assets/os-symbol@2x.png 2x, assets/os-symbol@3x.png 3x';
 
 // (retired AP-9a) chat-view-renderer.js:39-45.
 const MAX_TOKEN_OPTIONS = [
@@ -305,15 +309,20 @@ export function createChatView({
   }
 
   // The message avatar (Delta §3; decoration, the role label names the
-  // speaker): an outline glyph for the operator, the "Os" text mark for a reply
-  // while the logo slot is empty (E21).
+  // speaker): an outline glyph for the operator; for a reply the approved
+  // Ouroboros symbol (X-2b-0b, PL ruling E24: glow set, 36 px, PNG).
   function _avatar(role) {
     const node = _el('span', { className: 'os-avatar' });
     node.setAttribute('data-role', role);
     node.setAttribute('aria-hidden', 'true');
     if (role === 'assistant') {
-      node.appendChild(doc.createTextNode('O'));
-      node.appendChild(_el('span', { className: 'os-avatar-accent', text: 's' }));
+      const img = _el('img', { className: 'os-avatar-img' });
+      img.setAttribute('src', OS_SYMBOL_SRC);
+      img.setAttribute('srcset', OS_SYMBOL_SRCSET);
+      img.setAttribute('alt', 'Os');
+      img.setAttribute('width', '36');
+      img.setAttribute('height', '36');
+      node.appendChild(img);
     }
     return node;
   }

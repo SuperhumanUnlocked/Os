@@ -166,6 +166,14 @@
 .chat-messages .os-message-head { padding-right: calc(var(--os-icon-button) + var(--os-space-2)); }
 .chat-messages .os-message[data-role="user"] > .telemetry { display: contents; }
 
+/* The Os avatar is the approved symbol image (X-2b-0b): it fills the 36 px
+ * avatar circle; its glow sits inside the image's own padding. */
+.chat-messages .os-avatar > .os-avatar-img {
+  display: block;
+  width: var(--os-logo-size);
+  height: var(--os-logo-size);
+}
+
 /* --- composer: the shared pill; field, budget and Send ----------------------- */
 
 .chat-input-area {

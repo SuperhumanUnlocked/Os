@@ -22,9 +22,14 @@
        button per view and the workspace with one wrapper per view. -->
   <div class="os-shell" id="os-shell" data-rail="open">
     <header class="global-header os-header">
+      <!-- The Os wordmark (X-2b-0b, PL ruling E24: the approved glow set; PNG, E23).
+           It carries the name, so no "Os" text stands beside it. -->
       <div class="os-brand">
-        <span class="os-logo-slot" aria-hidden="true"></span>
-        <span class="os-name">Os</span>
+        <span class="os-logo-slot">
+          <img src="assets/os-wordmark@1x.png"
+               srcset="assets/os-wordmark@1x.png 1x, assets/os-wordmark@2x.png 2x, assets/os-wordmark@3x.png 3x"
+               alt="Os" title="Os" height="36">
+        </span>
       </div>
       <!-- Decoration only (X-2b-1): a CSS light wave in the band between the
            brand and the actions, so it never lies over the logo, the pill or
