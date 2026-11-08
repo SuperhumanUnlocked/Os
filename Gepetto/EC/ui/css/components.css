@@ -454,11 +454,12 @@ textarea.os-input { resize: vertical; }
   border-radius: var(--os-radius-card);
   color: var(--os-color-text);
 }
-/* user: one surface step, at the end, compact */
+/* user: a compact bubble on the element surface, in the reading line beside
+ * its avatar (X-2b-2, Delta §3) */
 .os-message[data-role="user"] {
-  justify-self: end;
+  justify-self: start;
   max-width: min(80%, 72ch);
-  background: var(--os-color-surface);
+  background: var(--os-color-raised);
 }
 /* assistant: the plane itself, full measure (no box) */
 .os-message[data-role="assistant"] {
@@ -476,11 +477,12 @@ textarea.os-input { resize: vertical; }
   color: var(--os-color-text-secondary);
 }
 
+/* The head reads "Os 10:24": the speaker, then the time beside it. */
 .os-message-head {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
-  gap: var(--os-space-3);
+  justify-content: flex-start;
+  gap: var(--os-space-2);
 }
 .os-message-role {
   color: var(--os-color-text-secondary);
@@ -490,6 +492,7 @@ textarea.os-input { resize: vertical; }
 .os-message-body {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  font-size: var(--os-text-md);       /* the body step of the type scale */
   line-height: 1.6;
 }
 .os-message-foot {
@@ -780,13 +783,6 @@ textarea.os-input { resize: vertical; }
 }
 .os-section .os-empty { min-height: 72px; }
 
-/* An assistant reply keeps the plane, with a subtle marker at its left edge
- * so consecutive replies read as separate (F185-63/67). */
-.os-message[data-role="assistant"] {
-  padding-left: var(--os-space-4);
-  box-shadow: inset 2px 0 0 var(--os-color-border-strong);
-}
-
 /* Prose: a reply rendered from the Markdown subset (js/shared/markdown.js),
  * at a readable measure. Blocks are spaced, not framed; code blocks keep
  * their whitespace and scroll by themselves. */
@@ -812,10 +808,11 @@ textarea.os-input { resize: vertical; }
 .os-prose ul,
 .os-prose ol { padding-left: var(--os-space-6); }
 .os-prose li + li { margin-top: var(--os-space-1); }
+/* A code block keeps its own, darker surface inside a tinted reply (E18). */
 .os-prose-code {
   padding: var(--os-space-3);
   border-radius: var(--os-radius-control);
-  background: var(--os-color-surface);
+  background: var(--os-color-backdrop);
   overflow-x: auto;
   font-family: var(--os-font-mono);
   font-size: var(--os-font-size-meta);
@@ -865,10 +862,115 @@ textarea.os-input { resize: vertical; }
   height: 10px;
 }
 
+/* --- AP-X-2b-2: avatars, the reply panel, glyph buttons, the composer ------- */
+
+/* Avatar: a 36 px circle on the app plane with a steel ring. The operator's
+ * is an outline glyph; Os's is the "Os" text mark until the logo exists (E21). */
+.os-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--os-logo-size);
+  height: var(--os-logo-size);
+  border-radius: 50%;
+  background: var(--os-bg-app);
+  box-shadow: inset 0 0 0 1px var(--os-edge-steel), var(--os-elev-1);
+  color: var(--os-color-text);
+  font-size: var(--os-text-sm);
+  font-weight: var(--os-weight-bold);
+  letter-spacing: 0.02em;
+  line-height: 1;
+  user-select: none;
+}
+.os-avatar-accent { color: var(--os-brand-coral); }
+.os-avatar[data-role="user"] { color: var(--os-color-text-secondary); }
+.os-avatar[data-role="user"]::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  background: currentColor;
+  -webkit-mask: var(--os-glyph-user) center / 18px 18px no-repeat;
+  mask: var(--os-glyph-user) center / 18px 18px no-repeat;
+}
+
+/* A message with a speaker (user, assistant) keeps its avatar outside its
+ * surface, at the start of its first line. */
+.os-message[data-role="user"],
+.os-message[data-role="assistant"] {
+  position: relative;
+  margin-left: calc(var(--os-logo-size) + var(--os-space-3));
+}
+.os-message > .os-avatar {
+  position: absolute;
+  top: 0;
+  left: calc(-1 * (var(--os-logo-size) + var(--os-space-3)));
+}
+
+/* Reply panel (E18): a light steel-blue tint of the panel surface with a faint
+ * edge; calm on long replies (no heavy fill; prose blocks keep their own
+ * surfaces). It replaces the AP-X-2a left marker. */
+.os-message.os-message-panel {
+  padding: var(--os-space-3) var(--os-space-4);
+  background: color-mix(in srgb, var(--os-color-surface) 94%, var(--os-color-accent));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--os-color-accent) 14%, transparent),
+    inset 0 1px 0 var(--os-edge-top);
+}
+
+/* Glyph button: an icon button whose words stay its accessible name (the text
+ * is kept, drawn at size 0); the glyph is an inline mask (no file). */
+.os-btn[data-glyph] { font-size: 0; }
+.os-btn[data-glyph]::before {
+  content: "";
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  background: currentColor;
+  -webkit-mask: var(--os-glyph) center / 18px 18px no-repeat;
+  mask: var(--os-glyph) center / 18px 18px no-repeat;
+}
+.os-btn[data-glyph][aria-busy="true"]::before { display: none; }   /* the spinner takes the place */
+.os-btn-icon[data-glyph]:not(.os-btn-primary) { color: var(--os-color-text-secondary); }
+.os-btn-icon[data-glyph]:not(.os-btn-primary):hover:not(:disabled) { color: var(--os-color-text); }
+.os-btn[data-glyph="copy"] {
+  --os-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='9' y='9' width='11' height='11' rx='2'/%3E%3Cpath d='M5 15V6a2 2 0 0 1 2-2h9'/%3E%3C/svg%3E");
+}
+.os-btn[data-glyph="check"] {
+  --os-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E");
+}
+.os-btn[data-glyph="send"] {
+  --os-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 3L10.5 13.5'/%3E%3Cpath d='M21 3l-6.5 18-4-7.5L3 9.5z'/%3E%3C/svg%3E");
+}
+.os-avatar[data-role="user"] {
+  --os-glyph-user: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='8' r='4'/%3E%3Cpath d='M4.5 20.5a7.5 7.5 0 0 1 15 0'/%3E%3C/svg%3E");
+}
+
+/* Composer: one pill holding a borderless field and its controls. The pill is
+ * the field's boundary (>= 3:1) and shows focus for it (accent edge + glow). */
+.os-composer {
+  border-radius: var(--os-r-full);
+  background: var(--os-gradient-panel);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--os-color-text) 40%, var(--os-color-surface)), var(--os-elev-1);
+  transition: box-shadow var(--os-motion-popover) var(--os-ease-out);
+}
+.os-composer:focus-within {
+  box-shadow: inset 0 0 0 1px var(--os-color-accent), var(--os-focus-glow);
+}
+.os-composer .os-input {
+  border: 0;
+  background: transparent;
+  font-size: var(--os-text-md);
+  resize: none;
+}
+.os-composer .os-input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .os-btn { transition: none; }
   .os-input,
-  .os-select { transition: none; }
+  .os-select,
+  .os-composer { transition: none; }
   .os-btn[aria-busy="true"]::after { animation: none; }
   .os-spinner { animation: none; }
   .os-toast { animation: none; }

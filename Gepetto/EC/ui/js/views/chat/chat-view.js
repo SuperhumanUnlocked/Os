@@ -32,7 +32,15 @@
 // replies are a safe Markdown subset (shared/markdown.js: DOM from text nodes,
 // never innerHTML of reply text) in a bounded reading column; the worker's
 // elapsed time is a notice row with a badge; the budget select is labelled
-// "Antwortlänge" and explains each option. Send, pending and storage are
+// and explains each option. Send, pending and storage are unchanged.
+//
+// Premium refinement (BL-185 AP-X-2b-2, Design Delta §3/§5, E18): each user and
+// Os message carries an avatar (an outline glyph / the "Os" text mark while the
+// logo slot is empty, E21); an Os reply, the worker's wait included, stands on
+// the shared tinted panel (os-message-panel); Copy and Send are glyph icon
+// buttons whose words stay their accessible names; the composer is the shared
+// pill (os-composer); the budget is "Response length" in English (F185-72).
+// Markup and classes only: every send, pending, arrival and storage path is
 // unchanged.
 
 import { renderMarkdown } from '../../shared/markdown.js';
@@ -62,15 +70,16 @@ const LOADING_STATES = ['STARTING', 'CHECKING', 'WARMING'];
 const MAX_TOKEN_OPTIONS = [
   ['', 'Profile default'], ['2048', '2k'], ['4096', '4k'], ['8192', '8k'], ['16384', '16k'],
 ];
-// The budget's label and what each choice means (AP-X-2a, F185-66): the most
-// output tokens one request may produce; "Profile default" sends none.
-export const MAX_TOKENS_LABEL = 'Antwortlänge';
+// The budget's label and what each choice means (AP-X-2a, F185-66; English
+// since X-2b-2, F185-72): the most output tokens one request may produce;
+// "Profile default" sends none.
+export const MAX_TOKENS_LABEL = 'Response length';
 export const MAX_TOKEN_HELP = Object.freeze({
-  '': 'Profilstandard: die Länge, für die das Modellprofil qualifiziert ist (es wird kein Limit mitgeschickt).',
-  2048: 'Bis 2 048 Tokens: kurze Antworten, schnell fertig.',
-  4096: 'Bis 4 096 Tokens: übliche Antworten, auch mit etwas Code.',
-  8192: 'Bis 8 192 Tokens: lange Antworten oder größere Codeblöcke.',
-  16384: 'Bis 16 384 Tokens: sehr lange Ausgaben; dauert entsprechend länger.',
+  '': 'Profile default: the length the model profile is qualified for (no limit is sent).',
+  2048: 'Up to 2,048 tokens: short answers, done quickly.',
+  4096: 'Up to 4,096 tokens: typical answers, some code included.',
+  8192: 'Up to 8,192 tokens: long answers or larger code blocks.',
+  16384: 'Up to 16,384 tokens: very long output; takes correspondingly longer.',
 });
 
 function _hostPlatform() {
@@ -271,21 +280,42 @@ export function createChatView({
 
   function _copyButton(text) {
     // (retired AP-9a) chat-view-renderer.js:268, :281-290; chat-view-worker.js:144, :150-159.
-    const btn = _el('button', { className: 'copy-btn os-btn os-btn-secondary', text: 'Copy' });
+    // X-2b-2: a glyph icon button; its words ("Copy" / "Copied!") stay its
+    // accessible name, the glyph follows them.
+    const btn = _el('button', { className: 'copy-btn os-btn os-btn-icon', text: 'Copy' });
+    btn.setAttribute('type', 'button');
+    btn.setAttribute('data-glyph', 'copy');
+    btn.title = 'Copy message';
     btn.setAttribute('data-copy-target', 'true');
     btn.addEventListener('click', () => {
       Promise.resolve(p.clipboardWrite(text)).then(() => {
         if (disposed) return;
         btn.textContent = 'Copied!';
+        btn.setAttribute('data-glyph', 'check');
         const id = p.setInterval(() => {
           p.clearInterval(id);
           copyTimers.delete(id);
           btn.textContent = 'Copy';
+          btn.setAttribute('data-glyph', 'copy');
         }, COPY_RESET_MS);
         copyTimers.add(id);
       }, () => {});
     });
     return btn;
+  }
+
+  // The message avatar (Delta §3; decoration, the role label names the
+  // speaker): an outline glyph for the operator, the "Os" text mark for a reply
+  // while the logo slot is empty (E21).
+  function _avatar(role) {
+    const node = _el('span', { className: 'os-avatar' });
+    node.setAttribute('data-role', role);
+    node.setAttribute('aria-hidden', 'true');
+    if (role === 'assistant') {
+      node.appendChild(doc.createTextNode('O'));
+      node.appendChild(_el('span', { className: 'os-avatar-accent', text: 's' }));
+    }
+    return node;
   }
 
   // --- mount ((retired AP-9a) chat-panel.js:101-109 wrapper + chat-view-renderer.js:12-51) ----
@@ -331,7 +361,7 @@ export function createChatView({
     el.empty = _emptyState();
     el.messages.appendChild(el.empty);
 
-    const area = _el('div', { className: 'chat-input-area' });
+    const area = _el('div', { className: 'chat-input-area os-composer' });
     const row = _el('div', { className: 'chat-input-row' });
     el.input = _el('textarea', { id: 'chat-input', className: 'chat-input os-input' });
     el.input.setAttribute('rows', '3');
@@ -351,7 +381,10 @@ export function createChatView({
     }
     el.budget = _el('label', { className: 'chat-budget', text: MAX_TOKENS_LABEL });
     el.budget.appendChild(el.maxTokens);
-    el.send = _el('button', { id: 'chat-send', className: 'send-btn os-btn os-btn-primary', text: 'Send' });
+    // A primary glyph icon button; "Send" stays its accessible name.
+    el.send = _el('button', { id: 'chat-send', className: 'send-btn os-btn os-btn-primary os-btn-icon', text: 'Send' });
+    el.send.setAttribute('data-glyph', 'send');
+    el.send.title = 'Send (Enter)';
     el.send.disabled = true;
     controls.appendChild(el.budget);
     controls.appendChild(el.send);
@@ -582,7 +615,8 @@ export function createChatView({
     // (retired AP-9a) chat-view-renderer.js:214-295 (non-loading branch).
     _removeEmptyState();
     const div = _el('div', {
-      className: `message ${role}${options.kind === 'worker' ? ' worker-result' : ''} os-message`,
+      className: `message ${role}${options.kind === 'worker' ? ' worker-result' : ''} os-message`
+        + (role === 'assistant' ? ' os-message-panel' : ''),
     });
     div.setAttribute('data-role', role);
     const label = role === 'user' ? 'You' : role === 'system' ? 'System' : 'Gepetto';
@@ -622,6 +656,7 @@ export function createChatView({
       tel.appendChild(_copyButton(String(content)));
       div.appendChild(tel);
     }
+    if (role === 'assistant' || role === 'user') div.appendChild(_avatar(role));
     el.messages.appendChild(div);
     _scrollToBottom();
     return div;
@@ -630,7 +665,7 @@ export function createChatView({
   function _appendWorkerBubble(result) {
     // (retired AP-9a) chat-view-worker.js:32-163.
     _removeEmptyState();
-    const div = _el('div', { className: 'message assistant worker-result os-message' });
+    const div = _el('div', { className: 'message assistant worker-result os-message os-message-panel' });
     div.setAttribute('data-role', 'assistant');
     const tel = formatWorkerTelemetry(result);
     const diagnostics = result.diagnostics;
@@ -727,6 +762,7 @@ export function createChatView({
       `;
     telemetry.appendChild(_copyButton(String(result.final_answer || result.error || '')));
     div.appendChild(telemetry);
+    div.appendChild(_avatar('assistant'));
     el.messages.appendChild(div);
     _scrollToBottom();
     return div;
@@ -791,8 +827,10 @@ export function createChatView({
   }
 
   function _buildLoading(kind, cid, startMs) {
-    const node = _el('div', { id: 'chat-loading-message', className: 'message assistant os-message' });
+    // The wait stands inside the reply surface, as the reply will (Delta §5).
+    const node = _el('div', { id: 'chat-loading-message', className: 'message assistant os-message os-message-panel' });
     node.setAttribute('data-role', 'assistant');
+    node.appendChild(_avatar('assistant'));
     let elapsedNode = null;
     if (kind === 'worker') {
       // F185-65: one notice row: a pending badge with the words, the elapsed time.

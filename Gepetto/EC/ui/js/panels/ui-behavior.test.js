@@ -1017,7 +1017,7 @@ test('chat view: send goes to the session once; Enter sends, Shift+Enter does no
   assert.equal(input.focused, 1, 'focus returns once the send settles');
   assert.equal(f.byId('chat-loading-message'), null);
   const reply = f.bubbles().at(-1);
-  assert.equal(reply.className, 'message assistant os-message');
+  assert.equal(reply.className, 'message assistant os-message os-message-panel');
   const body = cvByClass(reply, 'message-content')[0];
   assert.deepEqual([body.className, cvText(body)], ['message-content os-message-body os-prose', 'ok']);
   assert.match(cvByClass(reply, 'telemetry')[0].innerHTML, /Time<\/span> 2\.5s/);
@@ -1037,7 +1037,7 @@ test('chat view: a worker arrival renders the injected notice and partial output
   };
   f.m2.executes[0].d.resolve(result);
   await cvFlush();
-  const workers = f.bubbles().filter((b) => b.className === 'message assistant worker-result os-message');
+  const workers = f.bubbles().filter((b) => b.className === 'message assistant worker-result os-message os-message-panel');
   assert.equal(workers.length, 1);
   const html = workers[0].innerHTML;
   assert.match(html, /Gepetto Worker/);
@@ -1081,7 +1081,7 @@ test('chat view: an arrival that settles while inactive renders on the next acti
   const reload = await chatViewFixture({ storage: f.storage });
   reload.view.mount(reload.dom.root);
   reload.view.activate({ isCurrent: () => true });
-  assert.deepEqual(reload.bubbles().map((b) => b.className), ['message user os-message', 'message assistant worker-result os-message']);
+  assert.deepEqual(reload.bubbles().map((b) => b.className), ['message user os-message', 'message assistant worker-result os-message os-message-panel']);
   assert.doesNotMatch(reload.bubbles()[1].innerHTML, /Gepetto Worker/, 'reload renders stored text only');
   assert.equal(reload.contractCalls.length, 0);
 });
@@ -1099,7 +1099,7 @@ test('chat view: New Chat clears the thread through the session and keeps the pe
   assert.equal(f.bubbles().filter((b) => b.id !== 'chat-loading-message').length, 0);
   f.m2.executes[0].d.resolve({ content: 'late answer' });
   await cvFlush();
-  assert.deepEqual(f.bubbles().map((b) => b.className), ['message assistant os-message']);
+  assert.deepEqual(f.bubbles().map((b) => b.className), ['message assistant os-message os-message-panel']);
   assert.equal(f.session.getSnapshot().pending, null);
 });
 
@@ -2764,7 +2764,7 @@ test('AP-6 D5a: chat.css is layout on tokens (0 hex, 0 !important, sized by the 
   assert.deepEqual([f.byId('chat-identity').textContent, f.byId('chat-identity').className], ['Chat', 'os-view-title']);
   assert.deepEqual([f.byId('chat-new-chat').className, f.byId('chat-send').className, f.byId('chat-input').className,
     f.byId('chat-max-tokens').className, f.byId('chat-runtime-badge').className],
-  ['os-btn os-btn-secondary', 'send-btn os-btn os-btn-primary', 'chat-input os-input', 'max-tokens-select os-select',
+  ['os-btn os-btn-secondary', 'send-btn os-btn os-btn-primary os-btn-icon', 'chat-input os-input', 'max-tokens-select os-select',
     'runtime-badge os-tag']);
   f.store.set('READY');
   assert.equal(readiness.attributes['data-status'], 'healthy');
@@ -2775,7 +2775,7 @@ test('AP-6 D5a: chat.css is layout on tokens (0 hex, 0 !important, sized by the 
   await f.byId('chat-send').dispatch('click');
   assert.equal(f.byId('chat-send').attributes['aria-busy'], 'true', 'a pending send shows on the button');
   const loading = f.byId('chat-loading-message');
-  assert.deepEqual([loading.className, loading.attributes['data-role']], ['message assistant os-message', 'assistant']);
+  assert.deepEqual([loading.className, loading.attributes['data-role']], ['message assistant os-message os-message-panel', 'assistant']);
   // F185-65: the worker's wait is one notice row: a pending badge and the elapsed time.
   const row = cvByClass(loading, 'worker-loading')[0];
   assert.deepEqual([row.className, row.attributes['data-status'], row.attributes.role], ['worker-loading os-notice', 'pending', 'status']);
@@ -2786,7 +2786,7 @@ test('AP-6 D5a: chat.css is layout on tokens (0 hex, 0 !important, sized by the 
   assert.equal(f.byId('chat-send').attributes['aria-busy'], 'false');
   const reply = f.bubbles().at(-1);
   assert.equal(reply.attributes['data-role'], 'assistant');
-  assert.deepEqual(cvFind(reply, (n) => /copy-btn/.test(n.className)).map((n) => n.className), ['copy-btn os-btn os-btn-secondary']);
+  assert.deepEqual(cvFind(reply, (n) => /copy-btn/.test(n.className)).map((n) => n.className), ['copy-btn os-btn os-btn-icon']);
 
   const page = shellPage();
   const tab = cvNode(page.doc, 'button');
@@ -2945,7 +2945,7 @@ test('AP-X-2a F185-63 markdown.js: the subset becomes DOM; script, img onerror a
   assert.deepEqual(md.parseInline('\\*not em\\*'), [{ type: 'text', text: '*not em*' }]);
 });
 
-test('AP-X-2a chat: the header names the device and posts no runtime notice; replies are prose; the budget is "Antwortlänge" with help per option', async () => {
+test('AP-X-2a chat: the header names the device and posts no runtime notice; replies are prose; the budget is "Response length" with help per option', async () => {
   const f = await chatViewFixture({ storeState: 'STARTING' });
   f.view.mount(f.dom.root);
   const device = cvByClass(f.dom.root, 'chat-device')[0];
@@ -2960,7 +2960,7 @@ test('AP-X-2a chat: the header names the device and posts no runtime notice; rep
   assert.equal(f.byId('chat-status-text').textContent, 'Ready: vllm-a');
   // F185-66.
   const budget = cvByClass(f.dom.root, 'chat-budget')[0];
-  assert.deepEqual([budget.tagName, budget.textContent, budget.children[0]], ['label', 'Antwortlänge', f.byId('chat-max-tokens')]);
+  assert.deepEqual([budget.tagName, budget.textContent, budget.children[0]], ['label', 'Response length', f.byId('chat-max-tokens')]);
   assert.equal(budget.style.display, '', 'shown with the worker-capable profile');
   assert.deepEqual(f.byId('chat-max-tokens').children.map((o) => [o.value, Boolean(o.title)]),
     [['', true], ['2048', true], ['4096', true], ['8192', true], ['16384', true]]);
@@ -2968,7 +2968,7 @@ test('AP-X-2a chat: the header names the device and posts no runtime notice; rep
   f.byId('chat-max-tokens').value = '8192';
   f.byId('chat-max-tokens').dispatch('change');
   assert.equal(f.byId('chat-max-tokens').title, f.MAX_TOKEN_HELP[8192], 'the help line follows the choice');
-  assert.equal(f.MAX_TOKENS_LABEL, 'Antwortlänge');
+  assert.equal(f.MAX_TOKENS_LABEL, 'Response length');
   // F185-63/67: a reply is prose built from text nodes.
   f.byId('chat-input').value = 'explain';
   await f.byId('chat-send').dispatch('click');
@@ -3163,4 +3163,105 @@ test('AP-X-2b-1 wave: CSS only, between brand and actions, opacity <= .5, no poi
   assert.ok(!/animation|transition/.test(rule), 'no motion');
   assert.match(rule, /flex: 1 1 auto;[\s\S]*min-width: 0;/, 'responsive: it takes the free band and shrinks to nothing');
   assert.ok(!/url\(/.test(rule) && !fs.existsSync(path.join(ui, 'assets', 'header-wave.svg')), 'no asset file this slice');
+});
+
+// --- BL-185 AP-X-2b-2: premium refinement (Chat) ------------------------------
+
+test('AP-X-2b-2 chat: an avatar per speaker; Os replies (the wait included) stand on the tinted panel; the operator\'s do not', async () => {
+  const f = await chatViewFixture();
+  f.view.mount(f.dom.root);
+  f.view.activate({ isCurrent: () => true });
+  const avatarOf = (bubble) => bubble.children.filter((n) => n.className === 'os-avatar');
+  f.byId('chat-input').value = 'hello';
+  await f.byId('chat-send').dispatch('click');
+  const loading = f.byId('chat-loading-message');
+  assert.ok(/(^| )os-message-panel( |$)/.test(loading.className), 'the wait stands in the reply surface');
+  const [waitAvatar] = avatarOf(loading);
+  assert.deepEqual([waitAvatar.attributes['data-role'], waitAvatar.attributes['aria-hidden']], ['assistant', 'true']);
+  assert.ok(cvByClass(loading, 'worker-loading').length === 1, 'the worker row is inside the reply surface');
+  f.m2.executes[0].d.resolve({ final_answer: '## Plan\n\n- one\n- two', termination: 'completed', diagnostics: {} });
+  await cvFlush();
+  const user = f.bubbles().find((b) => b.attributes['data-role'] === 'user');
+  const reply = f.bubbles().at(-1);
+  const [userAvatar] = avatarOf(user);
+  assert.deepEqual([userAvatar.attributes['data-role'], userAvatar.attributes['aria-hidden'], userAvatar.children.length],
+    ['user', 'true', 0], 'the operator: an outline glyph (CSS), no text');
+  assert.ok(!/os-message-panel/.test(user.className), 'the operator\'s message is the compact bubble, not the panel');
+  const [osAvatar] = avatarOf(reply);
+  assert.equal(osAvatar.attributes['data-role'], 'assistant');
+  assert.equal(cvText(osAvatar), 'Os', 'the "Os" text mark while the logo slot is empty (E21)');
+  assert.deepEqual(osAvatar.children.map((n) => [n.tagName, n.className || null]), [['#text', null], ['span', 'os-avatar-accent']]);
+  assert.ok(/(^| )os-message-panel( |$)/.test(reply.className), 'the Os reply carries the tinted panel');
+  assert.equal(avatarOf(reply).length, 1, 'one avatar per message');
+  assert.deepEqual(cvByClass(reply, 'os-prose')[0].children.map((n) => n.tagName), ['h4', 'ul'],
+    'the reply is still the Markdown subset');
+  assert.deepEqual(f.session.getSnapshot().arrivals, [], 'the arrival is still acknowledged');
+});
+
+test('AP-X-2b-2 chat: Copy and Send are glyph icon buttons whose words stay their accessible names', async () => {
+  const f = await chatViewFixture();
+  f.view.mount(f.dom.root);
+  f.view.activate({ isCurrent: () => true });
+  const send = f.byId('chat-send');
+  assert.deepEqual([send.className, send.attributes['data-glyph'], send.textContent, send.title],
+    ['send-btn os-btn os-btn-primary os-btn-icon', 'send', 'Send', 'Send (Enter)'], 'send: the primary icon button');
+  f.byId('chat-input').value = 'copy me';
+  await f.byId('chat-send').dispatch('click');
+  f.m2.executes[0].d.resolve({ final_answer: 'done', termination: 'completed', diagnostics: {} });
+  await cvFlush();
+  for (const bubble of f.bubbles()) {
+    const [copy] = cvByClass(bubble, 'copy-btn');
+    assert.deepEqual([copy.className, copy.attributes['data-glyph'], copy.attributes.type, copy.textContent, copy.title],
+      ['copy-btn os-btn os-btn-icon', 'copy', 'button', 'Copy', 'Copy message'], bubble.attributes['data-role']);
+  }
+  const [copy] = cvByClass(f.bubbles().at(-1), 'copy-btn');
+  copy.dispatch('click');
+  await cvFlush();
+  assert.deepEqual([copy.textContent, copy.attributes['data-glyph']], ['Copied!', 'check'], 'the name says it, the glyph follows');
+  f.timers.tick(1500);
+  assert.deepEqual([copy.textContent, copy.attributes['data-glyph']], ['Copy', 'copy']);
+  assert.deepEqual(f.timers.copied, ['done']);
+});
+
+test('AP-X-2b-2 chat: English budget label and help (F185-72); the composer is the shared pill; no new storage, read or timer', async () => {
+  const f = await chatViewFixture();
+  f.view.mount(f.dom.root);
+  f.view.activate({ isCurrent: () => true });
+  assert.equal(f.MAX_TOKENS_LABEL, 'Response length');
+  const select = f.byId('chat-max-tokens');
+  assert.equal(select.attributes['aria-label'], 'Response length (max output tokens)');
+  assert.equal(cvByClass(f.dom.root, 'chat-budget')[0].textContent, 'Response length');
+  for (const help of Object.values(f.MAX_TOKEN_HELP)) {
+    assert.ok(/^[\x20-\x7E]+$/.test(help), `English help: ${help}`);
+  }
+  assert.equal(cvByClass(f.dom.root, 'chat-input-area')[0].className, 'chat-input-area os-composer');
+
+  const ui = path.join(__dirname, '..', '..');
+  const view = fs.readFileSync(path.join(ui, 'js', 'views', 'chat', 'chat-view.js'), 'utf8');
+  const code = view.replace(/^\s*(\/\/|\*).*$/gm, '');
+  assert.ok(!/Antwortl|[äöüß]/.test(view), 'no German left in the view');
+  assert.ok(!/localStorage|sessionStorage|indexedDB|fetch\(|XMLHttpRequest/.test(code), 'no storage or read of its own');
+  assert.equal((code.match(/p\.setInterval\(/g) || []).length, 3, 'the same three timers (resume, elapsed, copy reset)');
+  const imports = (view.match(/^import .* from '([^']+)';/gm) || []);
+  assert.deepEqual(imports, ["import { renderMarkdown } from '../../shared/markdown.js';"], 'no new module dependency');
+
+  const components = fs.readFileSync(path.join(ui, 'css', 'components.css'), 'utf8');
+  const chatCss = fs.readFileSync(path.join(ui, 'css', 'chat.css'), 'utf8');
+  const rule = (css, sel) => {
+    const at = css.indexOf(`${sel} {`);
+    assert.ok(at >= 0, sel);
+    return css.slice(at, css.indexOf('}', at));
+  };
+  const tint = /background: color-mix\(in srgb, var\(--os-color-surface\) (\d+)%, var\(--os-color-accent\)\);/
+    .exec(rule(components, '.os-message.os-message-panel'));
+  assert.ok(tint && Number(tint[1]) >= 92, 'E18: a light tint (>= 92 % panel), calm on long replies');
+  assert.match(rule(components, '.os-prose-code'), /background: var\(--os-color-backdrop\);/, 'code keeps its own surface');
+  assert.match(rule(components, '.os-avatar'), /width: var\(--os-logo-size\);[\s\S]*border-radius: 50%;/);
+  assert.match(rule(components, '.os-composer'), /border-radius: var\(--os-r-full\);/);
+  assert.match(components, /\.os-composer:focus-within \{[^}]*var\(--os-focus-glow\)/, 'the pill shows the field\'s focus');
+  assert.match(components, /\.os-btn\[data-glyph\] \{ font-size: 0; \}/);
+  assert.ok(!/\[data-role="assistant"\] \{\s*padding-left: var\(--os-space-4\);\s*box-shadow: inset 2px/.test(components),
+    'the E17a marker is replaced by the panel');
+  assert.ok(!chatCss.includes('#chat-loading-message'), 'the wait keeps the reply surface');
+  assert.ok(!/\.(os-)?chat-/.test(components), 'no chat-prefixed rule in components.css');
 });

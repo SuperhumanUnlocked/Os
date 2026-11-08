@@ -9,6 +9,9 @@
  * removed). The view's height comes from the workspace grid, never from the
  * viewport (F185-38). AP-X-2a (polish round 1): the header on a surface step,
  * the labelled budget, the worker notice row and a bounded reply column.
+ * AP-X-2b-2 (premium refinement): replies on the shared tinted panel with
+ * avatars (components.css), Copy at a reply's upper right, the composer as the
+ * shared pill with a one- or two-line field (the thread keeps the room).
  */
 
 /* The wrapper's height is the shell's (css/shell.css, F185-47); the view
@@ -141,34 +144,49 @@
 
 #worker-elapsed { font-variant-numeric: tabular-nums; }
 
-/* The worker's notice row sits in the reply column, as wide as its words; the
- * waiting message wears the notice's own bar, not the reply marker. */
-.worker-loading { justify-self: start; grid-template-columns: auto auto; }
-#chat-loading-message { padding-left: 0; box-shadow: none; }
+/* The worker's notice row sits inside the reply panel, as wide as its words;
+ * the panel is its plane (its status bar stays). */
+.worker-loading {
+  justify-self: start;
+  grid-template-columns: auto auto;
+  background: transparent;
+}
 
-/* A reply reads in a bounded column (the measure is the shared .os-prose one);
- * its surface and left marker are the shared assistant message. */
-.chat-messages .os-message[data-role="assistant"] { max-width: calc(72ch + var(--os-space-4)); }
+/* A reply reads in a bounded column (the measure is the shared .os-prose one,
+ * plus the panel's padding); its surface is the shared reply panel. */
+.chat-messages .os-message[data-role="assistant"] { max-width: calc(72ch + 2 * var(--os-space-4)); }
 
-/* --- composer: one surface; input, budget and Send --------------------------- */
+/* Copy sits at a message's upper right (the head keeps it room); a message
+ * without telemetry gives its foot no row of its own. */
+.chat-messages .copy-btn {
+  position: absolute;
+  top: var(--os-space-1);
+  right: var(--os-space-1);
+}
+.chat-messages .os-message-head { padding-right: calc(var(--os-icon-button) + var(--os-space-2)); }
+.chat-messages .os-message[data-role="user"] > .telemetry { display: contents; }
+
+/* --- composer: the shared pill; field, budget and Send ----------------------- */
 
 .chat-input-area {
-  padding: var(--os-space-3);
-  border-radius: var(--os-radius-card);
-  background: var(--os-color-surface);
+  padding: var(--os-space-2) var(--os-space-2) var(--os-space-2) var(--os-space-4);
 }
 
 .chat-input-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
+  align-items: center;
   column-gap: var(--os-space-3);
 }
 
+/* Two lines of room; a longer draft scrolls inside the field. */
 .chat-input {
   width: 100%;
-  min-height: 72px;
+  height: 52px;
+  min-height: 0;
   max-height: 240px;
+  padding: var(--os-space-1) 0;
+  line-height: 1.45;
 }
 
 .chat-input-controls {
@@ -177,7 +195,7 @@
   gap: var(--os-space-2);
 }
 
-/* "Antwortlänge" names the budget select it wraps (F185-66). */
+/* "Response length" names the budget select it wraps (F185-66). */
 .chat-budget {
   display: inline-flex;
   align-items: center;
@@ -193,11 +211,13 @@
 @media (max-height: 560px) {
   .chat-view { row-gap: var(--os-space-2); }
   .status-bar { padding: var(--os-space-1) var(--os-space-3); }
-  .chat-input-area { padding: var(--os-space-2); }
-  .chat-input { min-height: var(--os-control-height); }
+  .chat-input-area { padding: var(--os-space-1) var(--os-space-1) var(--os-space-1) var(--os-space-3); }
+  .chat-input { height: 44px; padding: 2px 0; line-height: 1.3; }   /* two compact lines */
 }
 
+/* Very narrow: the controls go under the field; the pill becomes a card. */
 @media (max-width: 480px) {
+  .chat-input-area { border-radius: var(--os-r-lg); }
   .chat-input-row {
     grid-template-columns: minmax(0, 1fr);
     row-gap: var(--os-space-2);

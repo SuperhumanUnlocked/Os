@@ -30,7 +30,7 @@ window.GEPETTO_CONFIG = {
   //   * an older `config.js` with no marker at all, and a config.js that cannot
   //     be fetched, both read as "nothing to say" and show the operator
   //     nothing. The check may never invent a fault out of its own failure.
-  uiBuild: "2026-11-07.2",
+  uiBuild: "2026-11-07.3",
 
   services: {
     router: {
