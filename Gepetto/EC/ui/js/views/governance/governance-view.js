@@ -646,7 +646,7 @@ export function createGovernanceView({
       <div class="preview-modal-content os-card os-card-floating" role="dialog" aria-label="Preview">
         <div class="preview-modal-header os-card-head">
           <h3 class="os-card-title">Preview: ${escapeHtml(targetPath)}</h3>
-          <button class="preview-close os-btn os-btn-secondary os-btn-icon" aria-label="Close">×</button>
+          <button class="preview-close os-btn os-btn-secondary os-btn-icon" data-glyph="dismiss" aria-label="Close">×</button>
         </div>
         <pre class="preview-content os-disclosure-body">${escapeHtml(content)}</pre>
         ${truncated
@@ -940,7 +940,7 @@ export function createGovernanceView({
       <div class="preview-modal-content os-card os-card-floating" role="dialog" aria-label="Change workspace root">
         <div class="preview-modal-header os-card-head">
           <h3 class="os-card-title">Change Workspace Root — ${escapeHtml(slotId)}</h3>
-          <button class="preview-close os-btn os-btn-secondary os-btn-icon" aria-label="Close">×</button>
+          <button class="preview-close os-btn os-btn-secondary os-btn-icon" data-glyph="dismiss" aria-label="Close">×</button>
         </div>
         <div class="workspace-field">
           <span class="field-label os-meta-label">Current:</span>

@@ -334,26 +334,63 @@ These facts are from the activated DevInfra revision `24e33c14`,
   never cancelled by navigation, New Chat or dispose
   (`js/views/chat/chat-session.js:4-10`).
 
-## 14. Directory structure (`git ls-files Gepetto/EC/ui`, 37 files)
+## 14. Directory structure (`git ls-files Gepetto/EC/ui`, 52 files)
+
+Every tracked file, sorted; regenerated from `git ls-files` (X-3c), never edited by hand.
 
 ```
-Gepetto/EC/ui/
-├── index.html                     # config.js (classic) + js/app/entry.js (module)
-├── config.js                      # GEPETTO_CONFIG + uiBuild marker
-├── FACT_SHEET.md                  # this sheet (not served to any page)
-├── Gepetto.ico
-├── config/runtime_specs.v0.json   # layout for the sole kv_cache_budget control
-├── css/{base,chat,governance,runtime-launch}.css
-├── js/
-│   ├── app/{entry,bootstrap,factories,navigation,status-summary}.js
-│   ├── views/chat/{chat-view,chat-session,chat-result}.js
-│   ├── views/governance/{governance-view,action-outcomes}.js
-│   ├── views/runtime/runtime-view.js
-│   ├── shared/pending-contract.js
-│   ├── services/{api,access,heavy,m2,router,runtime}-client.js, runtime-status-store.js, service-registry.js
-│   └── panels/{completion-contract-view,reconcile-pending,runtime-control-gating}.js
-│       panels/{completion-contract-view,reconcile-pending,runtime-launch-contract,ui-behavior}.test.js
-└── tests/test_ui_external_consumer_ledger.py
+Gepetto/EC/ui/FACT_SHEET.md
+Gepetto/EC/ui/assets/os-symbol@1x.png
+Gepetto/EC/ui/assets/os-symbol@2x.png
+Gepetto/EC/ui/assets/os-symbol@3x.png
+Gepetto/EC/ui/assets/os-wordmark@1x.png
+Gepetto/EC/ui/assets/os-wordmark@2x.png
+Gepetto/EC/ui/assets/os-wordmark@3x.png
+Gepetto/EC/ui/assets/os.ico
+Gepetto/EC/ui/config.js
+Gepetto/EC/ui/config/runtime_specs.v0.json
+Gepetto/EC/ui/css/base.css
+Gepetto/EC/ui/css/chat.css
+Gepetto/EC/ui/css/components.css
+Gepetto/EC/ui/css/governance.css
+Gepetto/EC/ui/css/home.css
+Gepetto/EC/ui/css/runtime-launch.css
+Gepetto/EC/ui/css/shell.css
+Gepetto/EC/ui/css/tokens.css
+Gepetto/EC/ui/index.html
+Gepetto/EC/ui/js/app/approval-card.js
+Gepetto/EC/ui/js/app/bootstrap.js
+Gepetto/EC/ui/js/app/entry.js
+Gepetto/EC/ui/js/app/factories.js
+Gepetto/EC/ui/js/app/navigation.js
+Gepetto/EC/ui/js/app/shell.js
+Gepetto/EC/ui/js/app/status-summary.js
+Gepetto/EC/ui/js/panels/completion-contract-view.js
+Gepetto/EC/ui/js/panels/completion-contract-view.test.js
+Gepetto/EC/ui/js/panels/reconcile-pending.js
+Gepetto/EC/ui/js/panels/reconcile-pending.test.js
+Gepetto/EC/ui/js/panels/runtime-control-gating.js
+Gepetto/EC/ui/js/panels/runtime-launch-contract.test.js
+Gepetto/EC/ui/js/panels/ui-behavior.test.js
+Gepetto/EC/ui/js/services/access-client.js
+Gepetto/EC/ui/js/services/api-client.js
+Gepetto/EC/ui/js/services/heavy-client.js
+Gepetto/EC/ui/js/services/m2-client.js
+Gepetto/EC/ui/js/services/router-client.js
+Gepetto/EC/ui/js/services/runtime-client.js
+Gepetto/EC/ui/js/services/runtime-status-store.js
+Gepetto/EC/ui/js/services/service-registry.js
+Gepetto/EC/ui/js/shared/markdown.js
+Gepetto/EC/ui/js/shared/outcome-wording.js
+Gepetto/EC/ui/js/shared/pending-contract.js
+Gepetto/EC/ui/js/views/chat/chat-result.js
+Gepetto/EC/ui/js/views/chat/chat-session.js
+Gepetto/EC/ui/js/views/chat/chat-view.js
+Gepetto/EC/ui/js/views/governance/action-outcomes.js
+Gepetto/EC/ui/js/views/governance/governance-view.js
+Gepetto/EC/ui/js/views/home/home-view.js
+Gepetto/EC/ui/js/views/runtime/runtime-view.js
+Gepetto/EC/ui/tests/test_ui_external_consumer_ledger.py
 ```
 
 ## 15. Windows shortcut (operator instruction)

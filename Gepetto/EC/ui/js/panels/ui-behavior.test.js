@@ -3902,3 +3902,41 @@ test('AP-X-3b favicon: index.html links assets/os.ico?v=<uiBuild>; the file hold
   }
   assert.deepEqual(sizes, [16, 24, 32, 48, 256]);
 });
+
+// --- BL-185 AP-X-3c: X-3b leftovers (F185-88) ----------------------------------------
+
+test('AP-X-3c dismiss: every "×" icon button in the served UI wears the shared dismiss glyph (stroke 1.75 @ 20 px); its name is kept', () => {
+  const ui = path.join(__dirname, '..', '..');
+  const read = (rel) => fs.readFileSync(path.join(ui, rel), 'utf8');
+  const sources = ['js/views/governance/governance-view.js', 'js/views/runtime/runtime-view.js',
+    'js/views/chat/chat-view.js', 'js/app/approval-card.js'];
+  const found = [];
+  for (const rel of sources) {
+    const code = read(rel).replace(/^\s*(\/\/|\*).*$/gm, '');
+    // Markup in template strings: <button ...>×</button>.
+    for (const m of code.matchAll(/<button\b([^>]*)>×<\/button>/g)) {
+      found.push(rel);
+      assert.match(m[1], /data-glyph="dismiss"/, `${rel}: ${m[0]}`);
+      assert.match(m[1], /aria-label="[^"]+"/, `${rel}: named`);
+    }
+    // DOM builders: an element whose text is '×' gets the glyph attribute in the same statement.
+    for (const m of code.matchAll(/text: '×'|_button\('×'/g)) {
+      found.push(rel);
+      const after = code.slice(m.index, m.index + 600);
+      assert.match(after, /'data-glyph'[,:] ?'dismiss'/, `${rel}: ${code.slice(m.index, m.index + 80)}`);
+    }
+  }
+  assert.deepEqual(found.sort(), ['js/app/approval-card.js', 'js/views/chat/chat-view.js',
+    'js/views/governance/governance-view.js', 'js/views/governance/governance-view.js', 'js/views/runtime/runtime-view.js'],
+  'the five × buttons: card, Chat notice, two Governance modals, Runtime notice');
+  assert.match(read('css/components.css'), /\.os-btn\[data-glyph="dismiss"\] \{\s*--os-glyph: url\("data:image\/svg\+xml,[^"]*stroke-width='1\.75'/);
+});
+
+test('AP-X-3c: Gepetto.ico is retired (no served or documented reference); the favicon is assets/os.ico', () => {
+  const ui = path.join(__dirname, '..', '..');
+  assert.equal(fs.existsSync(path.join(ui, 'Gepetto.ico')), false);
+  for (const rel of ['index.html', 'FACT_SHEET.md']) {
+    assert.ok(!fs.readFileSync(path.join(ui, rel), 'utf8').includes('Gepetto.ico'), `${rel} names no Gepetto.ico`);
+  }
+  assert.ok(fs.existsSync(path.join(ui, 'assets', 'os.ico')));
+});

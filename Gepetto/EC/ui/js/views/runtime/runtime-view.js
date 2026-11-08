@@ -1651,7 +1651,7 @@ export function createRuntimeView({
         r.notice.appendChild(doc.createTextNode(' '));
         r.notice.appendChild(h('button', {
           class: 'rtl-notice-dismiss os-btn os-btn-secondary os-btn-icon', type: 'button', text: '×', dataset: { slot },
-          attrs: { 'aria-label': 'Dismiss' },
+          attrs: { 'aria-label': 'Dismiss', 'data-glyph': 'dismiss' },     // X-3c: the shared dismiss glyph
         }));
       }
       r.noticeKey = key;
