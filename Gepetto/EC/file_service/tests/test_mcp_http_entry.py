@@ -67,8 +67,20 @@ def jwks() -> dict:
     }
 
 
+@dataclass(frozen=True)
+class FromNow:
+    """A claim ``seconds`` away from the token's own ``now``. Resolved when the
+    token is built -- i.e. when the case executes -- never at collection."""
+
+    seconds: int
+
+
 def token(**overrides: Any) -> str:
     now = int(time.time())
+    overrides = {
+        name: now + value.seconds if isinstance(value, FromNow) else value
+        for name, value in overrides.items()
+    }
     claims = {
         "aud": [AUDIENCE],
         "email": EMAIL,
@@ -698,7 +710,7 @@ def test_app_shape_over_the_wire(world: World, monkeypatch, capture_logs) -> Non
     [
         {"aud": ["aud-someone-else"]},
         {"iss": "https://other-team.cloudflareaccess.com"},
-        {"exp": int(time.time()) - 60},
+        {"exp": FromNow(-60)},
         {"email": "intruder@example.invalid"},
     ],
     ids=["wrong_aud", "wrong_iss", "expired", "wrong_email"],
@@ -707,9 +719,10 @@ def test_rejections_leave_no_identifying_text(
     world: World, capture_logs, bad: dict
 ) -> None:
     bad_token = token(**bad)
+    sent = jwt.decode(bad_token, KEY, algorithms=["RS256"]).claims
     (response,) = _exchange(world, [_post(INITIALIZE, bad_token)])
     assert response.status_code in (401, 403)
     joined = "\n".join(capture_logs.lines)
     assert "MCP HTTP guard refused" in joined
-    for text in [*secrets(bad_token), *map(str, bad.values())]:
+    for text in [*secrets(bad_token), *(str(sent[name]) for name in bad)]:
         assert text not in joined

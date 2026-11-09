@@ -96,6 +96,15 @@ def _jwks() -> dict:
 _DROP = object()
 
 
+@dataclass(frozen=True)
+class _FromNow:
+    """A claim ``seconds`` away from the token's own ``now``. Resolved when the
+    token is built -- i.e. when the case executes -- never at import, so a
+    module-level matrix cannot go stale over a long run."""
+
+    seconds: int
+
+
 def _token(
     *, header: dict | None = None, key: jwk.RSAKey = _KEY, **overrides: Any
 ) -> str:
@@ -113,6 +122,8 @@ def _token(
     for name, value in overrides.items():
         if value is _DROP:
             claims.pop(name, None)
+        elif isinstance(value, _FromNow):
+            claims[name] = now + value.seconds
         else:
             claims[name] = value
     return _jwt(header or {"alg": "RS256", "kid": KID, "typ": "JWT"}, claims, key)
@@ -333,11 +344,11 @@ MATRIX: dict[str, _Case] = {
         ),
     ),
     # -- claim gate --------------------------------------------------------
-    "expired": _Case(401, _claims(exp=int(time.time()) - 10)),
+    "expired": _Case(401, _claims(exp=_FromNow(-10))),
     "no_exp": _Case(401, _claims(exp=_DROP)),
     "non_numeric_exp": _Case(401, _claims(exp="9999999999")),
-    "future_nbf": _Case(401, _claims(nbf=int(time.time()) + 120)),
-    "future_iat": _Case(401, _claims(iat=int(time.time()) + 3600)),
+    "future_nbf": _Case(401, _claims(nbf=_FromNow(120))),
+    "future_iat": _Case(401, _claims(iat=_FromNow(3600))),
     "no_iat": _Case(401, _claims(iat=_DROP)),
     "wrong_iss": _Case(401, _claims(iss="https://evil.cloudflareaccess.com")),
     "wrong_aud": _Case(401, _claims(aud=["aud-someone-else"])),
