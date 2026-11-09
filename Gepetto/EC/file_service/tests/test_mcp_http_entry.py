@@ -1,4 +1,4 @@
-"""BL-184 AP-3b: the ``--http`` entry, in process (concept §D4, P6, AC9).
+"""The ``--http`` entry, in process.
 
 * every refusal happens before bind (``serve`` spied) with its named reason;
 * the two store modes: candidate root from a dev checkout, canonical DbSpecs
@@ -178,7 +178,7 @@ class World:
 
 def build_world(base: Path, port: int = 18943) -> World:
     """Stores in the canonical layout of ``root`` (DbSpec-shaped), external_3
-    per §D4 and external_1 as the concurrent stdio client; ``root`` is also
+    as the HTTP slot and external_1 as the concurrent stdio client; ``root`` is also
     the instance's state root, so a stdio start on DbSpecs opens the same."""
     root, instance = base / "root", base / "instance"
     workspace = root / "workspace"

@@ -1,4 +1,4 @@
-"""Cloudflare Access guard for the MCP-over-HTTP transport (BL-184 AP-2).
+"""Cloudflare Access guard for the MCP-over-HTTP transport.
 
 An ASGI wrapper around the FastMCP HTTP app. A request reaches the inner app
 only after all four of these hold, checked in this order:
@@ -167,13 +167,8 @@ def _audience_matches(aud: Any, expected: str) -> bool:
 def claims_admitted(
     claims: Mapping[str, Any], policy: CloudflarePolicy, now: float
 ) -> bool:
-    """The EC claim gate over signature-verified claims (email excluded).
-
-    True only if: ``exp`` is present, numeric and after ``now``; ``nbf``, if
-    present, is numeric and not after ``now``; ``iat`` is present, numeric and
-    not after ``now + MAX_IAT_SKEW_SECONDS``; ``type`` is ``app``; ``sub`` is a
-    non-empty string; ``iss`` and ``aud`` match the policy.
-    """
+    """The claim gate (module docstring, step 3) over signature-verified
+    claims; ``email`` is ``email_admitted``'s."""
     exp = claims.get("exp")
     if not _is_number(exp) or not exp > now:
         return False

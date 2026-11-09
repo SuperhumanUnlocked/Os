@@ -1,4 +1,4 @@
-"""BL-184 AP-2: the Cloudflare Access guard in front of the MCP HTTP app.
+"""The Cloudflare Access guard in front of the MCP HTTP app.
 
 Everything runs in-process: an ASGI spy stands in for the FastMCP app, the
 verifier is the production ``build_assertion_verifier`` reading a local JWKS

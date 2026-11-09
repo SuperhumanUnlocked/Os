@@ -1,4 +1,4 @@
-"""BL-184 AP-3b: the loopback MCP HTTP origin (``mcp_adapter --http``).
+"""The loopback MCP HTTP origin (``mcp_adapter --http``).
 
 One process, one FastMCP instance, one uvicorn worker: the shared MCP
 projection (``build_mcp_server``) behind ``CloudflareMcpGuard``, configured only
@@ -61,7 +61,7 @@ from .mcp_http_config import McpHttpConfigError, McpHttpEndpoint, load_mcp_http_
 if TYPE_CHECKING:
     import httpx2
 
-#: The one slot this origin serves (P2: server-fixed, never request-supplied).
+#: The one slot this origin serves: server-fixed, never request-supplied.
 HTTP_CLIENT_ID = "external_3"
 CANDIDATE_FLAG = "--candidate-state-root"
 HTTP_FLAG = "--http"

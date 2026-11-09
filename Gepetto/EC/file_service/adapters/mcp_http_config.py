@@ -1,4 +1,4 @@
-"""BL-184 AP-3a: isolated, integration-owned configuration for the MCP HTTP origin.
+"""Isolated, integration-owned configuration for the MCP HTTP origin.
 
 The endpoint lives in its own machine-local file, ``mcp_http.local.json``,
 beside ``runtime.local.json`` in the instance directory that

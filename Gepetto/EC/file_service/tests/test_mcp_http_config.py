@@ -1,4 +1,4 @@
-"""BL-184 AP-3a: the MCP HTTP config is isolated from the shared runtime config.
+"""The MCP HTTP config is isolated from the shared runtime config.
 
 (a) ``load_config()`` is identical with no ``mcp_http.local.json`` and with each
     malformed one present; (b) ``load_mcp_http_config`` refuses each malformed

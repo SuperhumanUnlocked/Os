@@ -1,5 +1,5 @@
-"""BL-184 AP-3b: failure isolation of the MCP HTTP origin, real processes
-(concept §D4 P6, AC7, AC9). Windows only; temp roots; dummy anchors; loopback.
+"""Failure isolation of the MCP HTTP origin, real processes. Windows only;
+temp roots; dummy anchors; loopback.
 
 The HTTP origin runs as a real child (``python -m …mcp_adapter --http`` or a
 thin launcher that only swaps the JWKS transport for a local key set -- no
@@ -13,7 +13,7 @@ network). The concurrent stdio client is an in-process ``MCPAdapter`` for
 * the HTTP child killed mid-pending-call and restarted: stdio keeps reading
   and writing, the in-flight request is reconciled from the store;
 * a blocked HTTP call does not delay a concurrent stdio call;
-* AC7: overlapping HTTP requests serialise boundedly, pending/poll works, a
+* overlapping HTTP requests serialise boundedly, pending/poll works, a
   client disconnect leaves an observable outcome and a live server;
 * a root from ``tools/provision_mcp_http_candidate.py`` starts immediately;
 * the child's stderr carries no assertion, anchor, ``sub``, email, issuer or
@@ -333,7 +333,7 @@ def test_stdio_start_loads_no_http_origin(tmp_path: Path) -> None:
     assert seen == {
         "http_modules": [],
         "jwt_verifier": False,
-        "uvicorn_imported": True,  # FastMCP's own module-level import (PL-1)
+        "uvicorn_imported": True,  # FastMCP's own module-level import
         "constructed": [],
         "runs": ["stdio"],
         "listening": 0,
@@ -435,7 +435,7 @@ def test_blocked_http_call_does_not_delay_stdio(
 
 
 # ---------------------------------------------------------------------------
-# (5) AC7: overlap, pending/poll, disconnect -- bounded
+# (5) overlap, pending/poll, disconnect -- bounded
 # ---------------------------------------------------------------------------
 
 
