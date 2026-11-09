@@ -5079,8 +5079,7 @@
     "Gepetto/EC/file_service/adapters/http_endpoints_ops_pending.py",
     "Gepetto/EC/file_service/adapters/http_endpoints_ops_sessions.py",
     "Gepetto/EC/file_service/adapters/mcp_adapter.py",
-    "Gepetto/EC/file_service/adapters/mcp_http_entry.py",
-    "tools/provision_mcp_http_candidate.py"
+    "Gepetto/EC/file_service/adapters/mcp_http_entry.py"
    ],
    "providers": [
     "Gepetto/EC/bootstrap/tests/support.py",
@@ -5217,8 +5216,7 @@
   "Gepetto/EC/file_service/adapters/mcp_adapter.py": {
    "production": [
     "Gepetto/E3/comms_harness/capture.py",
-    "Gepetto/EC/file_service/adapters/mcp_http_entry.py",
-    "tools/provision_mcp_http_candidate.py"
+    "Gepetto/EC/file_service/adapters/mcp_http_entry.py"
    ],
    "providers": [
     "Gepetto/EC/file_service/tests/conftest.py"

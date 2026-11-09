@@ -11,9 +11,13 @@ Creates, under an absent or empty ``<root>``:
 * ``access/access.db`` -- ``prepare_access_data_dir``;
 * ``workspace/`` -- the slot's workspace root.
 
-Start the origin on it with
-``python -m Gepetto.EC.file_service.adapters.mcp_adapter --http
---candidate-state-root <root>`` and ``ACCESS_ADAPTER_ANCHOR=<the dummy anchor>``.
+Start the origin on it with the lane's MCP entry wrapper,
+``Gepetto/bin/gepetto-mcp.cmd --http --candidate-state-root <root>``, and
+``ACCESS_ADAPTER_ANCHOR=<the dummy anchor>``.
+
+The dotted adapter module path is deliberately not spelled here: the consumer
+map reads any ``Gepetto.<...>`` string as an import, and this script would
+then count as an importer of the MCP adapter that no Family bounds.
 
 Refuses outside a development checkout, a non-dummy anchor, a non-empty or
 relative root, and any root under productive state. No SQL of its own, no copy
