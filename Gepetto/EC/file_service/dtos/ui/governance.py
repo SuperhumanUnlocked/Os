@@ -40,11 +40,10 @@ class GovernanceClientDTO(BaseModel):
     `visible_in_ui` is mirrored from the DB ``clients.visible_in_ui``
     column. It is orthogonal to ``is_bound``: a slot can be bound
     (carries a display name) yet hidden from the governance UI because
-    it is a system client (e.g. ``internal_0`` Gepetto UI) or a
-    placeholder (e.g. ``external_2`` ChatGPT not yet activated). The UI
+    it is a system client (e.g. ``internal_0`` Gepetto UI). The UI
     filters with ``is_bound && visible_in_ui``.
 
-    ``grants`` is the client's capability grants (BL-165, concept D2):
+    ``grants`` is the client's capability grants:
     ``{cluster: {kind: mode}}``, mode one of ``auto`` / ``session`` /
     ``confirmation``. An absent cluster or kind means "not granted". What can
     be granted at all is the list response's ``grant_vocabulary``.
@@ -55,25 +54,32 @@ class GovernanceClientDTO(BaseModel):
             "examples": [
                 {
                     "client_id": "external_1",
-                    "display_name": "Claude (MCP)",
+                    "display_name": "Claude",
+                    "client_type": "external",
+                    "is_bound": True,
+                    "visible_in_ui": True,
+                    "grants": {"file_access": {"read": "auto", "write": "auto"}},
+                    "workspace_root": "d:\\",
+                },
+                {
+                    "client_id": "external_2",
+                    "display_name": "ChatGPT",
+                    "client_type": "external",
+                    "is_bound": True,
+                    "visible_in_ui": True,
+                    "grants": {"file_access": {"read": "auto", "write": "auto"}},
+                    "workspace_root": "d:\\",
+                },
+                {
+                    "client_id": "external_3",
+                    "display_name": "Grok",
                     "client_type": "external",
                     "is_bound": True,
                     "visible_in_ui": True,
                     "grants": {
-                        "file_access": {"read": "auto", "write": "confirmation"}
-                    },
-                    "workspace_root": "D:\\Lab",
-                },
-                {
-                    "client_id": "external_3",
-                    "display_name": None,
-                    "client_type": "external",
-                    "is_bound": False,
-                    "visible_in_ui": True,
-                    "grants": {
                         "file_access": {"read": "session", "write": "confirmation"}
                     },
-                    "workspace_root": None,
+                    "workspace_root": "d:\\",
                 },
             ]
         }

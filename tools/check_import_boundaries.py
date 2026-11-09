@@ -1,18 +1,16 @@
-r"""Domain import-boundary PERIODIC-CHECK (BL-120 AP-3). OBSERVATION, NOT ENFORCEMENT.
+r"""Domain import-boundary PERIODIC-CHECK. OBSERVATION, NOT ENFORCEMENT.
 
 Observes the cross-domain import graph of ``Gepetto/**``; fails only when a pinned boundary moves.
-Baseline: HEAD c9b66e95 (AP-3 WO-a). Tests and ``Gepetto.EC.device_agents`` are excluded (grimp has
-no package-exclude option, so it is filtered post-build). No PYTHONPATH needed -- the script inserts
-its own repo root.  Run:  .venv\Scripts\python.exe tools\check_import_boundaries.py [--json PATH]
-PINNED: the five non-SHARED cells in BASELINE["cells"], the two FORBIDDEN directions (MK<->EC,
-Target_Architecture 11.2 last row), the forbidden-edge count, and the cross-domain total.
-persistence/config (SHARED) traffic is printed but NOT pinned -- 11.2 has not placed them (F120-26).
+Tests and ``Gepetto.EC.device_agents`` are excluded (grimp has no package-exclude option, so it is
+filtered post-build). No PYTHONPATH needed -- the script inserts its own repo root.
+Run:  .venv\Scripts\python.exe tools\check_import_boundaries.py [--json PATH]
 EXIT 0 = baseline held; EXIT 1 = a pinned cell moved either way, a new FORBIDDEN edge appeared, or
-the cross-domain total rose above baseline.
+the cross-domain total rose above baseline. Gate evidence through
+``Gepetto/E3/devtools/tests/test_import_boundaries.py`` (e3_devtools.repository_hygiene).
 ``cache_dir=None`` is load-bearing: grimp otherwise writes a self-ignoring ``.grimp_cache/`` into the
-CWD that ``git status --porcelain`` cannot see (F120-27); it costs nothing at this repository size.
-The 11.2 direction convention is unresolved (F120-26): this reports boundary movement, it does not
-enforce an architecture. Import-Linter/Tach stay deferred until 11.2 is corrected.
+CWD that ``git status --porcelain`` cannot see; it costs nothing at this repository size.
+The Target_Architecture 11.2 direction convention is unresolved: this reports boundary movement, it
+does not enforce an architecture. Import-Linter/Tach stay deferred until 11.2 is corrected.
 """
 import collections
 import json
@@ -22,29 +20,19 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import grimp  # noqa: E402
 
-# total 99 -> 106 at BL-147 AP-2 WO-2-B (PL ruling F-3): the seven Assessment -> EC/MK consumer
-# edges -- inspect_adapter -> EC.file_service.adapters.http_adapter, EC.workerbee.tool_result_projection,
-# MK.governance.testing; inventory -> EC.workerbee.{result_envelope,tool_schema}; method_v2_summary ->
-# EC.registry.{launch_schema,tooling} (84702abc, 3a51c290).
-# 106 -> 110 at BL-147 AP-3 WO-3-A (PL ruling F-3): EC.registry.manifest_ingest, EC.router.config.loader,
-# M2.service -> config.yaml_strict (BL-152, 9189169b) and M2.flow.operation_router ->
-# EC.contracts.domains.fileops (BL-159, 63d9b30f). The pinned cells are untouched. Since the same WO
-# this check is gate evidence (Gepetto/E3/devtools/tests/test_import_boundaries.py, e3_devtools.repository_hygiene).
-# 110 -> 109 and E3->M2 2 -> 1 at BL-165 AP-4 WO-4-C (PL R2): the retired Worker allowlist reader
-# M2.policy.worker_policy.evaluate_permissions took E3.comms_harness.capture's import of that module
-# with it; the harness measures the maximal declared Worker projection instead (PL R1). No edge added.
-# 109 -> 113 at BL-157 AP-1 WO-1-B (PL ruling 2026-10-04, BL-157 E1): the Assessment store reuses the
-# generic persistence library -- E3.assessment.assessment_db -> persistence (package surface),
-# persistence.runner, persistence.bootstrap, persistence.snapshot (E3->SHARED, unpinned cell).
-# 113 -> 119 at BL-162 AP-1a WO-1a-B (operator ruling 2026-10-13): every store path literal now
-# resolves through persistence.db_registry (AC4) -- M2.caller_gate, EC.router.service,
-# E3.comms_harness.capture, E3.assessment.assessment_db_cli, MK.governance.bl062_ap6_rehearse and
-# MK.governance.testing -> persistence.db_registry (all ->SHARED, unpinned cells; M2.service and
-# E3.comms_harness.run_battery reuse caller_gate/capture, so they add none).
-# 119 -> 120 at BL-162 AP-1b WO-1b (operator ruling 2026-10-13): MK.governance.topology_local ->
-# config.loader (instance_dir_override, the one validated GEPETTO_INSTANCE_DIR reader; MK->SHARED).
+# What BASELINE pins (``--json`` lists every edge behind each number):
+# * cells -- exact edge counts of five non-SHARED domain pairs; a move in either direction fails.
+#   EC->MK (9) is the forbidden traffic below, MK->EC must stay 0. The other non-SHARED cells
+#   (M2->EC, E3->MK, E3->EC) are not pinned.
+# * forbidden -- edges in the two FORBIDDEN directions (MK<->EC, Target_Architecture 11.2 last
+#   row); only a rise fails.
+# * total -- every cross-domain production edge: 27 in the pinned cells, 31 in the unpinned
+#   non-SHARED cells and 69 to or from SHARED (persistence/config, which 11.2 has not placed, so
+#   no SHARED cell is pinned). Only a rise fails: every new cross-domain import, SHARED included,
+#   needs a deliberate raise of this number.
+# * cycles -- cross-domain cycles, printed against the baseline; never a failure.
 # `Gepetto/Epoptis` has no __init__.py, so grimp never scans it; Epoptis itself imports neither
-# persistence nor config (its P7 rule: release manifest and paths are read locally).
+# persistence nor config (it reads its release manifest and paths locally).
 BASELINE = {"total": 127, "forbidden": 9, "cycles": 6,
             "cells": {("EC", "MK"): 9, ("MK", "EC"): 0, ("E3", "M2"): 1,
                       ("EC", "M2"): 16, ("M2", "MK"): 1}}

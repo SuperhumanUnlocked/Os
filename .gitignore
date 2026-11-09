@@ -1,8 +1,7 @@
 # Gepetto .gitignore
-# Created: 2025-10-09
 
 # Machine-local device-agent deployment bindings (host/user/ids); use the .template
-# BL-050 AP-3: moved onto the state root (paths.data_dir); the old path stays
+# The binding lives on the state root (paths.data_dir); this old path stays
 # ignored so a stale copy in a long-lived worktree is never committed.
 Gepetto/EC/device_agents/deployment_targets.local.yaml
 
@@ -82,13 +81,12 @@ package-lock.json
 # ============================================
 # Tools (3rd party binaries)
 # ============================================
-# Caddy is a winget-managed portable package (BL-132 AP-2). Its entire payload
+# Caddy is a winget-managed portable package. Its entire payload
 # lives in EC/caddy/runtime/ so package-manager and repository ownership are
 # directory-separated: winget owns everything below runtime/, the repo owns
 # Caddyfile and README.md in the parent. Ignoring the directory rather than
 # individual vendor files means a changed archive payload cannot leak into
-# tracked state. Replaces the former Gepetto/tools/caddy/caddy.exe entry,
-# which named a path that has never existed.
+# tracked state.
 Gepetto/EC/caddy/runtime/
 
 # ============================================
@@ -98,12 +96,12 @@ Gepetto/EC/caddy/runtime/
 .env.local
 
 # ============================================
-# Gepetto Portability (Phase 2.10)
+# Gepetto Portability
 # ============================================
 Gepetto/config/runtime.local.json
-# BL-184 AP-3a: machine-local MCP HTTP origin endpoint, beside runtime.local.json
+# Machine-local MCP HTTP origin endpoint, beside runtime.local.json
 Gepetto/config/mcp_http.local.json
-# Also the Productive-State-Root in dev/test (BL-050 AP-3): paths.data_dir
+# Also the Productive-State-Root in dev/test: paths.data_dir
 # resolves to Gepetto/var/data, holding the registry database with its
 # backups and snapshots and the deployment binding. Live operator state,
 # never a source artifact -- a productive runtime.local.json points it
@@ -156,22 +154,22 @@ Gepetto/EC/registry/data/*.db
 Gepetto/EC/registry/data/*.db-*
 Gepetto/EC/registry/data/backups/
 
-# MK Governance (BL-046)
+# MK Governance
 Gepetto/MK/governance/data/*.db
 Gepetto/MK/governance/data/*.db-*
-# BL-062 AP-3.5: machine-local topology (values); paired *.template.json stays tracked
+# Machine-local topology (values); paired *.template.json stays tracked
 Gepetto/MK/governance/config/client_topology.local.json
 
-# Assessment store (BL-157 AP-1): the canonical assessment.db, its WAL
+# Assessment store: the canonical assessment.db, its WAL
 # sidecars, snapshots, recovery breaker and preserved copies -- all live state.
 Gepetto/E3/assessment/data/
 
-# Access Service / File Service (Phase 2.20: EC/file_service)
+# Access Service / File Service (EC/file_service)
 Gepetto/EC/file_service/data/
 Gepetto/EC/file_service/config/claude_desktop_mcp.json
 
 # ============================================
-# BL-119: PM truth lives in D:\Gepetto_PM
+# PM truth lives in D:\Gepetto_PM
 # ============================================
 workspace/
 
@@ -181,7 +179,7 @@ workspace/
 .claude/
 CLAUDE.md
 AGENTS.md
-# BL-119 §4.5: the repo-root bootstraps ARE tracked (pointers to the PM
+# The repo-root bootstraps ARE tracked (pointers to the PM
 # contracts); nested per-tool copies stay machine-local.
 !/CLAUDE.md
 !/AGENTS.md
@@ -191,18 +189,18 @@ AGENTS.md
 # kept ignored so a copy left in an older worktree can never be committed.
 Gepetto/EC/Tools/OpenAITunnelclient/
 
-# BL-120 AP-4: pinned dev binaries are fetched, not committed.
+# Pinned dev binaries are fetched, not committed.
 # tools/bin/manifest.toml IS tracked; the binaries and their archives are not.
 tools/bin/*.exe
 tools/bin/*.zip
-# BL-161 AP-2. The POSIX-sh bundle is a directory, and the two patterns above
-# match neither a directory nor its .dll and etc/fstab members -- so every one of
-# its nine files was collected as an unclaimed UNTRACKED surface and swept the
-# plan to GLOBAL (measured, AP-1b MUST 5). Fetched like the others, never committed.
+# The POSIX-sh bundle is a directory, and the two patterns above match neither
+# a directory nor its .dll and etc/fstab members -- without this entry each of
+# its files is an unclaimed UNTRACKED surface that sweeps a dev plan to GLOBAL.
+# Fetched like the others, never committed.
 tools/bin/posix_sh/
 
 # ============================================
-# BL-157 AP-2: the V1 qualification files are a FROZEN ARCHIVE.
+# The V1 qualification files are a FROZEN ARCHIVE.
 # ============================================
 # `baseline/qualification_store_v1.jsonl` and `baseline/assessment_baseline_v1.jsonl`
 # stay tracked and byte-identical; no code reads them. Current truth is the

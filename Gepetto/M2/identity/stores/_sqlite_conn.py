@@ -8,10 +8,10 @@ is the guarded open underneath it, which the M2 flow stores (pending writes,
 execution results) use with their own autocommit profile.
 
 Deliberately NOT the persistence framework's connect_read/connect_write:
-those are a different profile (autocommit, foreign_keys=ON, no
-WAL/busy_timeout) for migration/bootstrap. busy_timeout and synchronous
-are per-connection and must be set on every runtime connection, so they
-live here, not there.
+those are the migration/bootstrap profile (autocommit; connect_write adds
+foreign_keys=ON and journal_mode=WAL, a persistent property of the file).
+Neither sets busy_timeout or synchronous, which are per-connection and must
+be set on every runtime connection, so they live here, not there.
 
 Every open is guarded, and nothing is cached, so a marker placed or a schema
 migrated while the process runs counts from the next open:

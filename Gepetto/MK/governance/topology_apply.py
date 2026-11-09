@@ -2,13 +2,15 @@
 
 Provisions governance.db from ``client_topology.local.json``:
 
-  * client missing  -> ``create_client(id, kind, bindings)`` (authz-default-denied)
+  * client missing  -> ``create_client(id, kind, bindings)`` (authz flags denied;
+    default grants file_access read=session / write=confirmation)
   * client exists   -> ``replace_active_client_bindings`` (+ ``set_workspace_root``)
   * then the authz manifest is applied via ``set_authz_flag`` / ``set_grant`` -- the
-    ONLY grant step. Capability grants go only to the manifest roles whose client
-    was absent or reserved BEFORE this run wrote anything (F165-01); an occupied
-    client keeps its runtime grants unless ``reset_grants`` re-provisions every
-    role explicitly, with one audit line per overwritten (occupied) client.
+    ONLY step that grants beyond create's default. Capability grants go only to the
+    manifest roles whose client was absent or reserved BEFORE this run wrote
+    anything; an occupied client keeps its runtime grants unless ``reset_grants``
+    re-provisions every role explicitly, with one audit line per overwritten
+    (occupied) client.
 
 **Stage ownership:** this step owns stage 2 (topology) + stage 3 (authz) of the
 four-stage recovery chain. Stage 1 (``seed``, persistence CLI) and stage 4 (registry
@@ -19,7 +21,7 @@ its run (an operator warning before the registry FK step), it does not run that 
 Uses ONLY existing writers; adds none. Idempotent: ``replace`` is delete+insert
 and the authz flags are set-to-value, so re-running against the same file drifts nothing.
 
-**workspace_root (E7):** applied only when the file carries a non-null value. A ``null``
+**workspace_root:** applied only when the file carries a non-null value. A ``null``
 in the file means "not provisioned here" (the bootstrap template default), NOT "clear the
 DB" -- clearing would overwrite the runtime SoT and break idempotency. governance.db stays
 the runtime owner; the file restores the provision-time baseline only.
@@ -71,7 +73,7 @@ class TopologyApplyReport:
     visibility_set: list[str] = field(default_factory=list)
     authz_warnings: list[str] = field(default_factory=list)
     internal_2_present: bool = False
-    # F165-01: pre-run occupancy of every manifest role, the clients that
+    # Pre-run occupancy of every manifest role, the clients that
     # received the manifest grants, and one audit line per occupied client a
     # reset overwrote.
     grant_slots: dict[str, GrantSlot] = field(default_factory=dict)
@@ -90,19 +92,19 @@ def apply_topology(
 ) -> TopologyApplyReport:
     """Apply the parsed topology + authz manifest to governance.db (stages 2+3).
 
-    Grant targets (F165-01) are classified FIRST, before any write: absent and
+    Grant targets are classified FIRST, before any write: absent and
     reserved slots receive the manifest grants, occupied ones keep theirs.
     ``reset_grants`` makes every manifest role a target and records one audit
     line (old -> new grants) per occupied client it overwrote.
 
     Plan -> execute: ``build_topology_plan`` computes the full DB-row effects
     (pure); this function executes them. Per declared client: create if absent
-    (authz-default-denied), else replace its bindings; set workspace_root when
-    the plan carries one; set the declared visibility (skipping the seed-owned
+    (authz flags denied, default grants), else replace its bindings; set
+    workspace_root when the plan carries one; set the declared visibility (skipping the seed-owned
     bootstrap slot); set the declared display_name (create passes it, replace sets
-    it only when non-null). Then apply the authz manifest (the sole grant step,
-    now incl. auto-approval flags) -- delegated unchanged, since its missing-client
-    skip/fatal needs the store. Returns a report; asserts ``internal_2`` presence
+    it only when non-null). Then apply the authz manifest (the only step that
+    grants beyond create's default, incl. auto-approval flags) -- delegated
+    unchanged, since its missing-client skip/fatal needs the store. Returns a report; asserts ``internal_2`` presence
     for the operator warning before the registry step.
     """
     plan = build_topology_plan(topology, manifest)
@@ -112,7 +114,7 @@ def apply_topology(
         template_only=topology.template_only,
     )
 
-    # F165-01: occupancy is read before this run creates or names anything.
+    # Occupancy is read before this run creates or names anything.
     report.grant_slots = classify_grant_slots(manifest, store)
     report.grant_targets = select_grant_targets(
         {cid: slot.state for cid, slot in report.grant_slots.items()},
@@ -121,10 +123,12 @@ def apply_topology(
 
     for provision in plan.clients:
         if store.get_client(provision.client_id) is None:
-            # create_client sets all authz flags to 0 (default-denied); the
-            # manifest below is the only grant step. It also enforces the
-            # atomic-create invariant (kind<->binding). ClientKind conversion is
-            # create-only (a replace never re-evaluates kind).
+            # create_client sets all authz flags to 0 (denied) and writes the
+            # default grants (file_access read=session / write=confirmation);
+            # the manifest below is the only step that grants beyond them. It
+            # also enforces the atomic-create invariant (kind<->binding).
+            # ClientKind conversion is create-only (a replace never re-evaluates
+            # kind).
             tooling.create_client(
                 provision.client_id,
                 ClientKind(provision.client_kind),
@@ -151,7 +155,7 @@ def apply_topology(
                 )
 
         # workspace_root only when provisioned (non-null) -- null = leave the
-        # runtime SoT untouched (E7), which also keeps re-runs drift-free.
+        # runtime SoT untouched, which also keeps re-runs drift-free.
         if provision.workspace_root is not None:
             tooling.set_workspace_root(
                 provision.client_id, provision.workspace_root, actor=actor
