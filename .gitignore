@@ -101,6 +101,8 @@ Gepetto/EC/caddy/runtime/
 # Gepetto Portability (Phase 2.10)
 # ============================================
 Gepetto/config/runtime.local.json
+# BL-184 AP-3a: machine-local MCP HTTP origin endpoint, beside runtime.local.json
+Gepetto/config/mcp_http.local.json
 # Also the Productive-State-Root in dev/test (BL-050 AP-3): paths.data_dir
 # resolves to Gepetto/var/data, holding the registry database with its
 # backups and snapshots and the deployment binding. Live operator state,
