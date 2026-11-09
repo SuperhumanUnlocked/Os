@@ -169,6 +169,10 @@ meta:
       meaning: "machine-wide 64-bit program root (AP-4a extension)"
     - token: "%SYSTEMROOT%"
       meaning: "Windows system root (AP-4a extension)"
+    # Resolves only from the host's ProgramFiles(x86) variable, which a 64-bit
+    # Windows sets; with no default, a host without one leaves it unexpanded.
+    - token: "%PROGRAMFILES_X86%"
+      meaning: "machine-wide 32-bit program root on 64-bit Windows"
     # BL-168 AP-3. Machine-local roots outside every repository and release;
     # each resolves only from its reporter flag (--tools-root, --instance-root)
     # and has no default, so an unset one stays visibly unexpanded.
@@ -617,7 +621,7 @@ dependencies:
       - "The Go flag parser strips backslashes: --mcp.command must be given a forward-slash path. The requirement is documented inline in the drop's own start_tunnel.cmd — stated here rather than cited, because that file lives outside every repository and a citation into it could never be verified from one."
       - "Reads machine-local credentials from tunnel.env in the drop. Key names only are inventoried; values are never recorded in this manifest."
       - "Spawns the gepetto-access MCP adapter as a child process via start_chatgpt_mcp.cmd."
-      - "EMBEDDED COMPONENT, DORMANT: the release archive bundles cloudflared.exe beside tunnel-client.exe (vendor SPDX inventory, sha256 581ea1df46a9d61ead0916b389bd6cca8a14d5a3090e656c8317aa41a617a6d4); the drop installs only tunnel-client.exe, whose Go build info names no cloudflared module. The inventory states no cloudflared version, and the release's cloudflared source asset carries only the Go pseudo-version v0.0.0-20261020083048-002a5ccaf75a, so no version is recorded here. Presence fact only — recorded because it is a second vendor's code inside this artifact. It has zero consumers here: bundled cloudflared is supervised only when a Cloudflare Tunnel token is supplied, and none is. Per the sigma-Pivot rule no probe is wired for it and it gets no runtime_observations entry — a capability with no consumer is not observed."
+      - "EMBEDDED COMPONENT, DORMANT — the ARCHIVE-BUNDLED copy only: the tunnel-client release archive bundles its own cloudflared.exe beside tunnel-client.exe (vendor SPDX inventory, sha256 581ea1df46a9d61ead0916b389bd6cca8a14d5a3090e656c8317aa41a617a6d4); this drop installs only tunnel-client.exe, whose Go build info names no cloudflared module. The inventory states no cloudflared version, and the release's cloudflared source asset carries only the Go pseudo-version v0.0.0-20261020083048-002a5ccaf75a, so no version is recorded here. Presence fact only — recorded because it is a second vendor's code inside this artifact. That bundled copy has zero consumers: it is supervised only when a Cloudflare Tunnel token is supplied to tunnel-client, and none is. Per the sigma-Pivot rule no probe is wired for it and it gets no runtime_observations entry. The SEPARATELY INSTALLED cloudflared service that carries the Grok route is a different artifact with a real consumer and has its own row, `cloudflared`."
       - "LATENT PORT COLLISION: the vendor default for --health.listen-addr is 127.0.0.1:8080, which is exactly services.caddy.port. The two never collide today only because the drop's machine-local start_tunnel.cmd passes 127.0.0.1:8085 explicitly. The guard is therefore machine-local and outside version control; a drop restored from vendor defaults would contest Caddy's port."
       - "RETENTION REASON: the tunnel is a privacy choice, not a vendor constraint. ChatGPT accepts any remote MCP server over SSE or streamable HTTP, so a public HTTPS endpoint is an equally supported path; this client is retained because it needs no public DNS record, no inbound port and no authorization server to operate. Recorded so a later review re-examines the trade rather than inheriting 'there was no alternative'."
       - "EXPOSURE SCOPE is a deliberate PL ruling (2026-08-24), not an oversight: the governance grants behind this tunnel are adjustable at any time and the tunnel is started manually by the operator. This manifest observes the binary; it does not own the exposure policy."
@@ -648,6 +652,81 @@ dependencies:
       against the vendor's SPDX inventory and the local witness (both
       7e93a39a…e5ea). The Go build info covers the tunnel-client binary only;
       the bundled cloudflared.exe is not installed and carries its own modules.
+
+  - id: cloudflared
+    class: vendor-binary
+    manager_ref: null
+    # Placed by the operator from the vendor's own MSI. winget lists the install
+    # as Cloudflare.cloudflared, but only by matching the Windows Installer
+    # entry: winget never acquired it and nothing upgrades it automatically, so
+    # pointing manager_ref at winget would claim a maintenance path not in use.
+    unmanaged_reason: manual-vendor-drop
+    acquisition_kind: github-release
+    # MSI install: machine-wide under the 32-bit program root, with the folder
+    # added to the machine PATH. Not part of any repository or release, and not
+    # restored by clone, materialize or Gepetto/setup.ps1.
+    install_location: "%PROGRAMFILES_X86%/cloudflared"
+    # No declared constraint: no file in any repository constrains this binary.
+    declared_constraints: []
+    version_check:
+      strategy: cli_regex
+      bin: "%PROGRAMFILES_X86%/cloudflared/cloudflared.exe"
+      args: ["--version"]
+      regex: '^cloudflared version (\d+\.\d+\.\d+)'
+    # The acquired artifact is the MSI, so this digest identifies the installer
+    # and says nothing about the executable it unpacks.
+    expected_sha:
+      algorithm: sha256
+      value: "057a1370fe26b1a4d45d8673c219fa3ddb3c3b4bcbf0cde25ee938c932645387"
+      artifact_kind: installer
+      artifact_name: "cloudflared-windows-amd64.msi"
+      provenance: "github:cloudflare/cloudflared release 2026.10.7, release-notes section 'SHA256 Checksums' (equal to the GitHub asset digest); the downloaded MSI hashes to the same value"
+      covers_installed_executable: false
+    # Unlike caddy and tunnel-client, the vendor publishes a digest of the BARE
+    # executable, and the installed file hashes to it — so this vendor entry
+    # does cover what runs. The release also attaches the same exe as its own
+    # asset (55390512 B). Authenticode: signed by Cloudflare, Inc. (checked once
+    # with Get-AuthenticodeSignature, Valid); this instrument verifies no
+    # signature at report time.
+    vendor_attested_digests:
+      - algorithm: sha256
+        value: "2493dbc168923bb3e59e5e7716f71deced92992eea9acd6e9d74f84ac7751343"
+        artifact_kind: executable
+        artifact_name: "cloudflared.exe"
+        provenance: "github:cloudflare/cloudflared release 2026.10.7 (published 2026-10-30, author cloudflare-warp-bot), release-notes 'SHA256 Checksums' entry cloudflared-windows-amd64.exe, equal to the GitHub asset digest of that asset"
+        covers_installed_executable: true
+    local_witness_digests:
+      - algorithm: sha256
+        value: "2493dbc168923bb3e59e5e7716f71deced92992eea9acd6e9d74f84ac7751343"
+        artifact_kind: executable
+        artifact_name: "cloudflared.exe"
+        witness_kind: locally-measured
+        semantics: "drift/replacement witness; not supply-chain verification"
+        # Equal to the vendor digest above; kept separate for the same reason
+        # as on tunnel-client: one says what the vendor shipped, this one what runs.
+        provenance: "measured on this host 2026-11-09 at %PROGRAMFILES_X86%/cloudflared/cloudflared.exe (running service, version 2026.10.7)"
+        covers_installed_executable: true
+    latest_source: "github:cloudflare/cloudflared"
+    # YYYY.MM.patch release tags: date-derived and ordered, with no
+    # compatibility promise in the digits.
+    version_scheme: calver
+    prerequisite_notes:
+      - "Runs as the Windows service `Cloudflared` (display name 'Cloudflared agent'), automatic start, LocalSystem, recovery restart after 20 s. Service command line: `tunnel run --token-file <token file under ProgramData\\cloudflared>`. The token is a credential: it is never read, copied or recorded here; only the file's existence is a fact."
+      - "Remotely managed Named Tunnel: there is no local config.yml. Ingress and public hostnames live in the Cloudflare Zero Trust dashboard, which is operator-owned and outside every repository."
+      - "CONSUMER: the Grok MCP HTTP route. Public hostname mcp.superhumanunlocked.com is routed to http-service 127.0.0.1:18784, where the BL-184 origin (`mcp_adapter --http`) listens; Cloudflare Access application 'Gepetto MCP PM3' with Managed OAuth guards it, and the origin re-verifies the Access assertion (Gepetto/EC/file_service/adapters/mcp_http_auth.py). Without a listening origin the route answers 502; the tunnel itself keeps running."
+      - "Distinct from the cloudflared.exe bundled inside the tunnel-client release archive, which is not installed and has no consumer (see that row)."
+      - "UPDATE PATH (operator, manual): vendor MSI cloudflared-windows-amd64.msi from the GitHub release, checked against the release-notes SHA256 and its Authenticode signer before running; the MSI upgrades in place and keeps the service with its token-file argument. Afterwards `Restart-Service Cloudflared`, `cloudflared --version`, and the tunnel HEALTHY in the dashboard. Rollback: reinstall the previous MSI from its release page, restart the service. The token file and the dashboard configuration are untouched by either."
+    aliases: ["Cloudflare.cloudflared", "Cloudflared agent", "cloudflared.exe"]
+    source_annotation: >
+      EX1 fact check 2026-11-09 (BL-184 WO-X-2-B / WO-X-3-B). `cloudflared
+      --version` reports 2026.10.7 (built 2026-10-30T09:43 UTC). Windows
+      Installer entry "cloudflared" 2026.10.7, publisher cloudflare, installed
+      2026-11-03 from the user's Downloads folder; the downloaded MSI hashes to
+      the vendor checksum above. GitHub cloudflare/cloudflared latest stable
+      is 2026.10.7, and `winget upgrade --id Cloudflare.cloudflared` reports no
+      newer version. Verification: installer against the vendor's release-notes
+      checksum (expected_sha); executable against the vendor's bare-exe checksum
+      and the local witness (both 2493dbc1…1343).
 
   # --------------------------------------------------------------------
   # uv-world (version_scheme "none"; NO package rows — see header)

@@ -98,3 +98,29 @@ class TestChildEnvelope:
         naive = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
                                env=dict(os.environ), timeout=60, check=True)
         assert __import__("json").loads(naive.stdout)["env"].get("UV_PROJECT") == ""
+
+
+class TestProgramFilesX86Root:
+    """`%PROGRAMFILES_X86%` comes only from the host's own variable.
+
+    A 64-bit Windows sets ``ProgramFiles(x86)``; a host that does not must leave
+    the token unexpanded, exactly like an unnamed tools root, so a 32-bit
+    install reads as "not resolvable here" instead of as an invented path. The
+    existing tokens must come out the same either way.
+    """
+
+    def test_token_follows_the_variable_and_is_absent_without_it(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path / "x86"))
+        with_var = probes.default_roots(tmp_path)
+        assert with_var[probes.PROGRAMFILES_X86_TOKEN] == str(tmp_path / "x86")
+        assert probes.resolve_tokens(
+            "%PROGRAMFILES_X86%/vendor/tool.exe", with_var
+        ) == f"{tmp_path / 'x86'}/vendor/tool.exe"
+
+        monkeypatch.delenv("ProgramFiles(x86)")
+        without = probes.default_roots(tmp_path)
+        assert probes.PROGRAMFILES_X86_TOKEN not in without
+        assert probes.resolve_tokens(
+            "%PROGRAMFILES_X86%/vendor/tool.exe", without
+        ) == "%PROGRAMFILES_X86%/vendor/tool.exe"
+        assert {k: v for k, v in with_var.items() if k != probes.PROGRAMFILES_X86_TOKEN} == without
