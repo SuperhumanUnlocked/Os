@@ -3111,6 +3111,7 @@
     "Gepetto/EC/file_service/adapters/http_endpoints_ops_sessions.py",
     "Gepetto/EC/file_service/adapters/mcp_adapter.py",
     "Gepetto/EC/file_service/adapters/mcp_http_auth.py",
+    "Gepetto/EC/file_service/adapters/mcp_http_entry.py",
     "Gepetto/EC/file_service/bounds.py",
     "Gepetto/EC/file_service/dtos/ui/__init__.py",
     "Gepetto/EC/file_service/file_action_executor.py",
@@ -3176,7 +3177,8 @@
     "Gepetto/M2/policy/governance_bundle.py",
     "Gepetto/M2/service.py",
     "Gepetto/persistence/cli.py",
-    "tools/check_import_boundaries.py"
+    "tools/check_import_boundaries.py",
+    "tools/provision_mcp_http_candidate.py"
    ],
    "providers": [
     "Gepetto/EC/bootstrap/tests/support.py",
@@ -3282,6 +3284,8 @@
     "Gepetto/EC/file_service/tests/test_mcp_governance.py",
     "Gepetto/EC/file_service/tests/test_mcp_http_auth.py",
     "Gepetto/EC/file_service/tests/test_mcp_http_config.py",
+    "Gepetto/EC/file_service/tests/test_mcp_http_entry.py",
+    "Gepetto/EC/file_service/tests/test_mcp_http_isolation.py",
     "Gepetto/EC/file_service/tests/test_mcp_manifest_pilot.py",
     "Gepetto/EC/file_service/tests/test_mcp_read_multi.py",
     "Gepetto/EC/file_service/tests/test_mcp_reads.py",
@@ -4953,13 +4957,15 @@
     "Gepetto/EC/file_service/adapters/http_endpoints_ops_sessions.py",
     "Gepetto/EC/file_service/adapters/mcp_adapter.py",
     "Gepetto/EC/file_service/adapters/mcp_http_auth.py",
+    "Gepetto/EC/file_service/adapters/mcp_http_entry.py",
     "Gepetto/EC/file_service/dtos/ui/__init__.py",
     "Gepetto/EC/file_service/file_action_executor.py",
     "Gepetto/EC/file_service/file_ops.py",
     "Gepetto/EC/file_service/write_executor.py",
     "Gepetto/EC/registry/runtime_lifecycle_store.py",
     "Gepetto/M2/flow/operation_params.py",
-    "Gepetto/M2/flow/operation_router.py"
+    "Gepetto/M2/flow/operation_router.py",
+    "tools/provision_mcp_http_candidate.py"
    ],
    "providers": [
     "Gepetto/EC/bootstrap/tests/support.py",
@@ -5003,6 +5009,8 @@
     "Gepetto/EC/file_service/tests/test_mcp_governance.py",
     "Gepetto/EC/file_service/tests/test_mcp_http_auth.py",
     "Gepetto/EC/file_service/tests/test_mcp_http_config.py",
+    "Gepetto/EC/file_service/tests/test_mcp_http_entry.py",
+    "Gepetto/EC/file_service/tests/test_mcp_http_isolation.py",
     "Gepetto/EC/file_service/tests/test_mcp_manifest_pilot.py",
     "Gepetto/EC/file_service/tests/test_mcp_read_multi.py",
     "Gepetto/EC/file_service/tests/test_mcp_reads.py",
@@ -5045,7 +5053,8 @@
    "production": [
     "Gepetto/EC/file_service/adapters/http_adapter.py",
     "Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py",
-    "Gepetto/EC/file_service/adapters/mcp_adapter.py"
+    "Gepetto/EC/file_service/adapters/mcp_adapter.py",
+    "Gepetto/EC/file_service/adapters/mcp_http_entry.py"
    ],
    "providers": [],
    "tests": [
@@ -5068,7 +5077,10 @@
     "Gepetto/EC/file_service/adapters/http_endpoints_fileops.py",
     "Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py",
     "Gepetto/EC/file_service/adapters/http_endpoints_ops_pending.py",
-    "Gepetto/EC/file_service/adapters/http_endpoints_ops_sessions.py"
+    "Gepetto/EC/file_service/adapters/http_endpoints_ops_sessions.py",
+    "Gepetto/EC/file_service/adapters/mcp_adapter.py",
+    "Gepetto/EC/file_service/adapters/mcp_http_entry.py",
+    "tools/provision_mcp_http_candidate.py"
    ],
    "providers": [
     "Gepetto/EC/bootstrap/tests/support.py",
@@ -5097,6 +5109,8 @@
     "Gepetto/EC/file_service/tests/test_mcp_governance.py",
     "Gepetto/EC/file_service/tests/test_mcp_http_auth.py",
     "Gepetto/EC/file_service/tests/test_mcp_http_config.py",
+    "Gepetto/EC/file_service/tests/test_mcp_http_entry.py",
+    "Gepetto/EC/file_service/tests/test_mcp_http_isolation.py",
     "Gepetto/EC/file_service/tests/test_mcp_manifest_pilot.py",
     "Gepetto/EC/file_service/tests/test_mcp_writes.py",
     "Gepetto/EC/file_service/tests/test_ops_authz.py",
@@ -5202,7 +5216,9 @@
   },
   "Gepetto/EC/file_service/adapters/mcp_adapter.py": {
    "production": [
-    "Gepetto/E3/comms_harness/capture.py"
+    "Gepetto/E3/comms_harness/capture.py",
+    "Gepetto/EC/file_service/adapters/mcp_http_entry.py",
+    "tools/provision_mcp_http_candidate.py"
    ],
    "providers": [
     "Gepetto/EC/file_service/tests/conftest.py"
@@ -5219,6 +5235,8 @@
     "Gepetto/EC/file_service/tests/test_file_action_executor.py",
     "Gepetto/EC/file_service/tests/test_mcp_failure_emission.py",
     "Gepetto/EC/file_service/tests/test_mcp_governance.py",
+    "Gepetto/EC/file_service/tests/test_mcp_http_entry.py",
+    "Gepetto/EC/file_service/tests/test_mcp_http_isolation.py",
     "Gepetto/EC/file_service/tests/test_mcp_manifest_pilot.py",
     "Gepetto/EC/file_service/tests/test_mcp_writes.py",
     "Gepetto/EC/file_service/tests/test_persistence_bootstrap.py",
@@ -5227,17 +5245,33 @@
    ]
   },
   "Gepetto/EC/file_service/adapters/mcp_http_auth.py": {
-   "production": [],
+   "production": [
+    "Gepetto/EC/file_service/adapters/mcp_http_entry.py"
+   ],
    "providers": [],
    "tests": [
-    "Gepetto/EC/file_service/tests/test_mcp_http_auth.py"
+    "Gepetto/EC/file_service/tests/test_mcp_http_auth.py",
+    "Gepetto/EC/file_service/tests/test_mcp_http_entry.py"
    ]
   },
   "Gepetto/EC/file_service/adapters/mcp_http_config.py": {
-   "production": [],
+   "production": [
+    "Gepetto/EC/file_service/adapters/mcp_http_entry.py"
+   ],
    "providers": [],
    "tests": [
-    "Gepetto/EC/file_service/tests/test_mcp_http_config.py"
+    "Gepetto/EC/file_service/tests/test_mcp_http_config.py",
+    "Gepetto/EC/file_service/tests/test_mcp_http_entry.py",
+    "Gepetto/EC/file_service/tests/test_mcp_http_isolation.py"
+   ]
+  },
+  "Gepetto/EC/file_service/adapters/mcp_http_entry.py": {
+   "production": [
+    "Gepetto/EC/file_service/adapters/mcp_adapter.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/EC/file_service/tests/test_mcp_http_entry.py"
    ]
   },
   "Gepetto/EC/file_service/bounds.py": {
@@ -5419,7 +5453,8 @@
   },
   "Gepetto/EC/file_service/test_support.py": {
    "production": [
-    "Gepetto/E3/assessment/inspect_adapter.py"
+    "Gepetto/E3/assessment/inspect_adapter.py",
+    "tools/provision_mcp_http_candidate.py"
    ],
    "providers": [
     "Gepetto/EC/file_service/tests/conftest.py",
@@ -5441,6 +5476,7 @@
     "Gepetto/EC/file_service/tests/test_http_adapter.py",
     "Gepetto/EC/file_service/tests/test_mcp_governance.py",
     "Gepetto/EC/file_service/tests/test_mcp_http_auth.py",
+    "Gepetto/EC/file_service/tests/test_mcp_http_entry.py",
     "Gepetto/EC/file_service/tests/test_ops_authz.py",
     "Gepetto/EC/file_service/tests/test_ops_sessions_wire.py",
     "Gepetto/EC/file_service/tests/test_persistence_bootstrap.py",
@@ -5465,6 +5501,7 @@
     "Gepetto/EC/file_service/tests/test_bl084_ap2_edit_result_shape.py",
     "Gepetto/EC/file_service/tests/test_mcp_edit.py",
     "Gepetto/EC/file_service/tests/test_mcp_governance.py",
+    "Gepetto/EC/file_service/tests/test_mcp_http_isolation.py",
     "Gepetto/EC/file_service/tests/test_mcp_read_multi.py",
     "Gepetto/EC/file_service/tests/test_mcp_reads.py",
     "Gepetto/EC/file_service/tests/test_mcp_search_content.py",
@@ -5606,6 +5643,18 @@
    "tests": []
   },
   "Gepetto/EC/file_service/tests/test_mcp_http_config.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/EC/file_service/tests/test_mcp_http_entry.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/EC/file_service/tests/test_mcp_http_isolation.py"
+   ]
+  },
+  "Gepetto/EC/file_service/tests/test_mcp_http_isolation.py": {
    "production": [],
    "providers": [],
    "tests": []
@@ -9025,7 +9074,8 @@
     "Gepetto/MK/governance/tooling.py",
     "Gepetto/MK/governance/topology_apply.py",
     "Gepetto/MK/governance/topology_plan.py",
-    "Gepetto/persistence/cli.py"
+    "Gepetto/persistence/cli.py",
+    "tools/provision_mcp_http_candidate.py"
    ],
    "providers": [
     "Gepetto/EC/file_service/test_support.py",
@@ -9052,6 +9102,7 @@
     "Gepetto/EC/file_service/tests/test_identity_resolver.py",
     "Gepetto/EC/file_service/tests/test_mcp_governance.py",
     "Gepetto/EC/file_service/tests/test_mcp_http_auth.py",
+    "Gepetto/EC/file_service/tests/test_mcp_http_entry.py",
     "Gepetto/EC/file_service/tests/test_ops_authz.py",
     "Gepetto/EC/file_service/tests/test_ops_sessions_wire.py",
     "Gepetto/EC/file_service/tests/test_persistence_bootstrap.py",
@@ -9121,7 +9172,8 @@
     "Gepetto/MK/governance/tooling.py",
     "Gepetto/MK/governance/topology_apply.py",
     "Gepetto/MK/governance/topology_plan.py",
-    "Gepetto/persistence/cli.py"
+    "Gepetto/persistence/cli.py",
+    "tools/provision_mcp_http_candidate.py"
    ],
    "providers": [
     "Gepetto/EC/file_service/test_support.py",
@@ -9148,6 +9200,7 @@
     "Gepetto/EC/file_service/tests/test_identity_resolver.py",
     "Gepetto/EC/file_service/tests/test_mcp_governance.py",
     "Gepetto/EC/file_service/tests/test_mcp_http_auth.py",
+    "Gepetto/EC/file_service/tests/test_mcp_http_entry.py",
     "Gepetto/EC/file_service/tests/test_ops_authz.py",
     "Gepetto/EC/file_service/tests/test_ops_sessions_wire.py",
     "Gepetto/EC/file_service/tests/test_persistence_bootstrap.py",
@@ -9348,7 +9401,8 @@
   "Gepetto/MK/governance/testing.py": {
    "production": [
     "Gepetto/E3/assessment/inspect_adapter.py",
-    "Gepetto/EC/file_service/adapters/http_adapter.py"
+    "Gepetto/EC/file_service/adapters/http_adapter.py",
+    "tools/provision_mcp_http_candidate.py"
    ],
    "providers": [
     "Gepetto/EC/file_service/tests/conftest.py",
@@ -9371,6 +9425,7 @@
     "Gepetto/EC/file_service/tests/test_http_adapter.py",
     "Gepetto/EC/file_service/tests/test_identity_resolver.py",
     "Gepetto/EC/file_service/tests/test_mcp_http_auth.py",
+    "Gepetto/EC/file_service/tests/test_mcp_http_entry.py",
     "Gepetto/EC/file_service/tests/test_ops_authz.py",
     "Gepetto/EC/file_service/tests/test_ops_sessions_wire.py",
     "Gepetto/EC/file_service/tests/test_persistence_bootstrap.py",
@@ -9714,6 +9769,7 @@
     "Gepetto/EC/file_service/adapters/mcp_adapter.py",
     "Gepetto/EC/file_service/adapters/mcp_http_auth.py",
     "Gepetto/EC/file_service/adapters/mcp_http_config.py",
+    "Gepetto/EC/file_service/adapters/mcp_http_entry.py",
     "Gepetto/EC/file_service/bounds.py",
     "Gepetto/EC/file_service/dtos/ui/__init__.py",
     "Gepetto/EC/file_service/dtos/ui/sessions.py",
@@ -9841,7 +9897,8 @@
     "Gepetto/persistence/snapshot_producer.py",
     "Gepetto/persistence/startup_integrity.py",
     "Gepetto/persistence/state_root.py",
-    "tools/check_import_boundaries.py"
+    "tools/check_import_boundaries.py",
+    "tools/provision_mcp_http_candidate.py"
    ],
    "providers": [
     "Gepetto/E3/assessment/instruments/coding/cases/code-api-add-months/repository/tests/checks.py",
@@ -10018,6 +10075,8 @@
     "Gepetto/EC/file_service/tests/test_mcp_governance.py",
     "Gepetto/EC/file_service/tests/test_mcp_http_auth.py",
     "Gepetto/EC/file_service/tests/test_mcp_http_config.py",
+    "Gepetto/EC/file_service/tests/test_mcp_http_entry.py",
+    "Gepetto/EC/file_service/tests/test_mcp_http_isolation.py",
     "Gepetto/EC/file_service/tests/test_mcp_manifest_pilot.py",
     "Gepetto/EC/file_service/tests/test_mcp_read_multi.py",
     "Gepetto/EC/file_service/tests/test_mcp_reads.py",
@@ -10441,6 +10500,7 @@
     "Gepetto/EC/device_agents/deploy/single_flight.py",
     "Gepetto/EC/file_service/access_service.py",
     "Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py",
+    "Gepetto/EC/file_service/adapters/mcp_http_entry.py",
     "Gepetto/EC/profiles/reconcile.py",
     "Gepetto/EC/registry/cli.py",
     "Gepetto/EC/registry/consistency_scan.py",
@@ -10471,7 +10531,8 @@
     "Gepetto/persistence/seed_validation.py",
     "Gepetto/persistence/snapshot.py",
     "Gepetto/persistence/snapshot_producer.py",
-    "Gepetto/persistence/startup_integrity.py"
+    "Gepetto/persistence/startup_integrity.py",
+    "tools/provision_mcp_http_candidate.py"
    ],
    "providers": [
     "Gepetto/EC/file_service/test_support.py",
@@ -10493,6 +10554,7 @@
     "Gepetto/EC/device_agents/tests/test_binding.py",
     "Gepetto/EC/device_agents/tests/test_build_provenance.py",
     "Gepetto/EC/device_agents/tests/test_deploy_single_flight.py",
+    "Gepetto/EC/file_service/tests/test_mcp_http_entry.py",
     "Gepetto/EC/file_service/tests/test_persistence_bootstrap.py",
     "Gepetto/EC/profiles/tests/test_client_bundle_entry.py",
     "Gepetto/EC/profiles/tests/test_reconcile_authority.py",
@@ -10678,6 +10740,7 @@
     "Gepetto/E3/comms_harness/capture.py",
     "Gepetto/EC/file_service/access_service.py",
     "Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py",
+    "Gepetto/EC/file_service/adapters/mcp_http_entry.py",
     "Gepetto/EC/registry/cli.py",
     "Gepetto/EC/router/service.py",
     "Gepetto/M2/caller_gate.py",
@@ -10890,6 +10953,7 @@
     "Gepetto/EC/device_agents/deploy/build.py",
     "Gepetto/EC/device_agents/deploy/single_flight.py",
     "Gepetto/EC/file_service/access_service.py",
+    "Gepetto/EC/file_service/adapters/mcp_http_entry.py",
     "Gepetto/EC/profiles/reconcile.py",
     "Gepetto/EC/registry/store.py",
     "Gepetto/M2/caller_gate.py",
@@ -10898,7 +10962,8 @@
     "Gepetto/persistence/_db.py",
     "Gepetto/persistence/cli.py",
     "Gepetto/persistence/db_registry.py",
-    "Gepetto/persistence/runner.py"
+    "Gepetto/persistence/runner.py",
+    "tools/provision_mcp_http_candidate.py"
    ],
    "providers": [
     "Gepetto/EC/file_service/tests/conftest.py",
@@ -10913,6 +10978,7 @@
     "Gepetto/EC/device_agents/tests/test_binding.py",
     "Gepetto/EC/device_agents/tests/test_build_provenance.py",
     "Gepetto/EC/device_agents/tests/test_deploy_single_flight.py",
+    "Gepetto/EC/file_service/tests/test_mcp_http_entry.py",
     "Gepetto/EC/file_service/tests/test_persistence_bootstrap.py",
     "Gepetto/EC/profiles/tests/test_client_bundle_entry.py",
     "Gepetto/EC/profiles/tests/test_reconcile_authority.py",
@@ -11092,6 +11158,11 @@
    "tests": []
   },
   "tools/check_import_boundaries.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "tools/provision_mcp_http_candidate.py": {
    "production": [],
    "providers": [],
    "tests": []
@@ -11749,9 +11820,11 @@
      "Gepetto/EC/contracts/tests/test_transport_pins.py",
      "Gepetto/EC/file_service/adapters/mcp_adapter.py",
      "Gepetto/EC/file_service/adapters/mcp_http_auth.py",
+     "Gepetto/EC/file_service/adapters/mcp_http_entry.py",
      "Gepetto/EC/file_service/tests/test_bl084_ap3_move_channels.py",
      "Gepetto/EC/file_service/tests/test_mcp_governance.py",
      "Gepetto/EC/file_service/tests/test_mcp_http_auth.py",
+     "Gepetto/EC/file_service/tests/test_mcp_http_entry.py",
      "Gepetto/EC/file_service/tests/test_mcp_manifest_pilot.py",
      "Gepetto/EC/file_service/tests/test_schema_fingerprint.py"
     ],
@@ -11763,7 +11836,10 @@
      "Gepetto/EC/device_agents/app/api/runtime.py",
      "Gepetto/EC/device_agents/tests/test_runtime.py",
      "Gepetto/EC/file_service/adapters/mcp_http_auth.py",
+     "Gepetto/EC/file_service/adapters/mcp_http_entry.py",
      "Gepetto/EC/file_service/tests/test_mcp_http_auth.py",
+     "Gepetto/EC/file_service/tests/test_mcp_http_entry.py",
+     "Gepetto/EC/file_service/tests/test_mcp_http_isolation.py",
      "Gepetto/EC/router/api/heavy.py",
      "Gepetto/EC/router/api/ollama.py",
      "Gepetto/EC/router/core/_agent_helpers.py",
@@ -11794,7 +11870,8 @@
      "Gepetto/M2/tests/test_execution_router.py"
     ],
     "joserfc": [
-     "Gepetto/EC/file_service/tests/test_mcp_http_auth.py"
+     "Gepetto/EC/file_service/tests/test_mcp_http_auth.py",
+     "Gepetto/EC/file_service/tests/test_mcp_http_entry.py"
     ],
     "packaging": [
      "Gepetto/E3/devtools/tests/test_dep_surface.py",
@@ -11950,6 +12027,8 @@
      "Gepetto/EC/file_service/tests/test_mcp_governance.py",
      "Gepetto/EC/file_service/tests/test_mcp_http_auth.py",
      "Gepetto/EC/file_service/tests/test_mcp_http_config.py",
+     "Gepetto/EC/file_service/tests/test_mcp_http_entry.py",
+     "Gepetto/EC/file_service/tests/test_mcp_http_isolation.py",
      "Gepetto/EC/file_service/tests/test_mcp_manifest_pilot.py",
      "Gepetto/EC/file_service/tests/test_mcp_read_multi.py",
      "Gepetto/EC/file_service/tests/test_mcp_reads.py",
@@ -12188,6 +12267,7 @@
     ],
     "uvicorn": [
      "Gepetto/EC/file_service/adapters/http_adapter.py",
+     "Gepetto/EC/file_service/adapters/mcp_http_entry.py",
      "Gepetto/EC/router/service.py",
      "Gepetto/EC/router/tests/test_restart_matrix.py",
      "Gepetto/EC/workerbee/http_adapter.py",

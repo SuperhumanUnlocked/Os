@@ -154,6 +154,7 @@ class MCPAdapter:
         access_adapter_anchor: Optional[str] = None,
         *,
         data_dir: Optional[Path] = None,
+        run_startup_maintenance: bool = False,
     ):
         """Initialize the adapter for client_id (from ACCESS_CLIENT_ID).
 
@@ -162,6 +163,8 @@ class MCPAdapter:
         (access.db + pending_payloads); tests pass their tmp data dir.
         access_adapter_anchor: process_anchor an EXTERNAL client presents (from
         ACCESS_ADAPTER_ANCHOR); None -> read from env. Internal clients ignore it.
+        run_startup_maintenance: forwarded to AccessService; every MCP origin
+        keeps the default False (the REST service owns startup maintenance).
         """
         self.client_id = client_id
 
@@ -171,7 +174,10 @@ class MCPAdapter:
 
         config_path = Path(__file__).parent.parent / "config"
         self.access_service = AccessService(
-            config_path, mk_db_path=mk_db_path, data_dir=data_dir
+            config_path,
+            mk_db_path=mk_db_path,
+            data_dir=data_dir,
+            run_startup_maintenance=run_startup_maintenance,
         )
         self.file_ops = self.access_service.file_ops
         self.confirmation_hub = self.access_service.confirmation_hub
@@ -196,7 +202,7 @@ class MCPAdapter:
             anchor = (
                 access_adapter_anchor
                 if access_adapter_anchor is not None
-                else os.getenv("ACCESS_ADAPTER_ANCHOR", "")
+                else process_anchor_from_env()
             )
             resolution = resolve_identity(
                 self.access_service.mk_store,
@@ -1129,10 +1135,35 @@ def build_mcp_server(adapter: MCPAdapter) -> FastMCP:
     return mcp
 
 
-def main():
-    """MCP server entry point. Requires ACCESS_CLIENT_ID env var."""
+def process_anchor_from_env() -> str:
+    """The process anchor an external client presents (``ACCESS_ADAPTER_ANCHOR``).
+
+    The one read of the variable: the stdio adapter and the ``--http`` origin
+    both take it from here, so the ENV registry entry for this file covers both.
+    """
+    return os.getenv("ACCESS_ADAPTER_ANCHOR", "")
+
+
+def main(argv: Optional[Sequence[str]] = None):
+    """MCP server entry point. Requires ACCESS_CLIENT_ID env var.
+
+    ``--http`` starts the loopback MCP HTTP origin instead (BL-184 AP-3b); its
+    modules load only in that branch, so a stdio start never imports them.
+    """
+    args = list(sys.argv[1:] if argv is None else argv)
+    if "--http" in args:
+        from .mcp_http_entry import main as http_main
+
+        sys.exit(
+            http_main(
+                args,
+                anchor=process_anchor_from_env(),
+                client_id=os.getenv("ACCESS_CLIENT_ID"),
+            )
+        )
+
     client_id = os.getenv("ACCESS_CLIENT_ID")
-    
+
     if not client_id:
         print("FATAL: ACCESS_CLIENT_ID environment variable not set", file=sys.stderr)
         print("", file=sys.stderr)

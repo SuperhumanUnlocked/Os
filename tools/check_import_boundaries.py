@@ -45,7 +45,7 @@ import grimp  # noqa: E402
 # config.loader (instance_dir_override, the one validated GEPETTO_INSTANCE_DIR reader; MK->SHARED).
 # `Gepetto/Epoptis` has no __init__.py, so grimp never scans it; Epoptis itself imports neither
 # persistence nor config (its P7 rule: release manifest and paths are read locally).
-BASELINE = {"total": 125, "forbidden": 9, "cycles": 6,
+BASELINE = {"total": 127, "forbidden": 9, "cycles": 6,
             "cells": {("EC", "MK"): 9, ("MK", "EC"): 0, ("E3", "M2"): 1,
                       ("EC", "M2"): 16, ("M2", "MK"): 1}}
 FORBIDDEN, DEV_AGENTS = (("MK", "EC"), ("EC", "MK")), "Gepetto.EC.device_agents"
