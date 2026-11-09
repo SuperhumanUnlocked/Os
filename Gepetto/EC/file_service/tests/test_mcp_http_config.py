@@ -31,6 +31,9 @@ from Gepetto.EC.file_service.adapters.mcp_http_config import (
 )
 
 _RUNTIME_JSON = Path(__file__).resolve().parents[3] / "config" / "runtime.json"
+_TEMPLATE = (
+    Path(__file__).resolve().parents[1] / "config" / "mcp_http.local.json.template"
+)
 _EMAIL = "operator@example.invalid"
 _VALID = {
     "host": "127.0.0.1",
@@ -189,6 +192,15 @@ def test_valid_file_loads_frozen_model(bundle: Path) -> None:
     assert endpoint.model_dump() == _VALID
     with pytest.raises(ValidationError):
         endpoint.port = 9000  # type: ignore[misc]
+
+
+def test_tracked_template_loads_into_the_endpoint_model(bundle: Path) -> None:
+    """The operator copies the template verbatim: it must stay loadable."""
+    template = _TEMPLATE.read_bytes()
+    assert json.loads(template).keys() == McpHttpEndpoint.model_fields.keys()
+    _place(bundle / "config", template)
+    endpoint = load_mcp_http_config(runtime=load_config(bundle))
+    assert endpoint.host == "127.0.0.1"
 
 
 def test_file_follows_instance_dir_resolution(

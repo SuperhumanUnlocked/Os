@@ -1,0 +1,7 @@
+{
+  "host": "127.0.0.1",
+  "port": 8443,
+  "access_issuer": "https://<team-name>.cloudflareaccess.com",
+  "access_audience": "<cloudflare-access-application-aud-tag>",
+  "principal_email": "<operator-email>"
+}
