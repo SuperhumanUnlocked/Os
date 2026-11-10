@@ -1,9 +1,9 @@
 # Config Layer — Fact Sheet
 
 **Component:** Gepetto.Config
-**Fact Sheet Version:** v1.6.0
-**Describes Code Version:** `9dbfc405`
-**Last Updated:** 2026-10-17
+**Fact Sheet Version:** v1.7.0
+**Describes Code Version:** `7d9eb78f`
+**Last Updated:** 2026-11-09
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -60,7 +60,7 @@ runtime.json (defaults) → runtime.local.json (overrides) → ENV (highest prio
 2. `runtime.local.json` — gitignored, machine-specific overrides, read from the **instance dir**: `GEPETTO_INSTANCE_DIR` when set (absolute only), else `<BundleRoot>/config/` (dev lane). Both reads — the merge and the Spark-endpoint provisioning check — use `resolve_instance_dir()`, and the instance dir path is part of the config fingerprint.
 3. `GEPETTO_*` ENV variables — highest priority, set by the bootstrap campaign
 
-**Instance dir.** A release root is sealed and carries no machine state, so the machine-local files live beside it: the production forwarder `D:\Gepetto_Prod\gepetto.cmd` sets `GEPETTO_INSTANCE_DIR=D:\Gepetto_Prod\instance` (`<ProdRoot>\instance`, derived from the forwarder's own location), where `runtime.local.json` and `client_topology.local.json` live (`MK/governance/topology_local.resolve_topology_path()` follows the same override; without it the topology stays beside MK governance). The variable places configuration only — it never grants production authority (that is the release manifest's, `persistence.state_root.is_production_root()`).
+**Instance dir.** A release root is sealed and carries no machine state, so the machine-local files live beside it: the production forwarder `D:\Gepetto_Prod\gepetto.cmd` sets `GEPETTO_INSTANCE_DIR=D:\Gepetto_Prod\instance` (`<ProdRoot>\instance`, derived from the forwarder's own location), where `runtime.local.json`, `client_topology.local.json` and `mcp_http.local.json` live (`MK/governance/topology_local.resolve_topology_path()` follows the same override; without it the topology stays beside MK governance; `mcp_http.local.json` is read only by the EC file service's MCP HTTP origin through `resolve_instance_dir()`, never merged by the loader). The variable places configuration only — it never grants production authority (that is the release manifest's, `persistence.state_root.is_production_root()`).
 
 Parse/object/path-assembly failures are `ConfigSourceError`; typed domain
 failures are `ConfigValidationError`; a child whose deterministic normalized
@@ -124,7 +124,7 @@ a dev lane's own state root; production's is `D:\Gepetto_State`, marked producti
 | `GEPETTO_SPARK_ENDPOINT` | `spark.endpoint` | str | |
 | `GEPETTO_UI_ROOT` | `paths.ui_root` | str | **Must be absolute** (`SourceOverride.absolute_only`) |
 | `GEPETTO_ROOT` | BundleRoot resolution | path | Bypass marker-file walk; must point at a dir containing `config/runtime.json` — this is the **BundleRoot** (`<repo>\Gepetto`), **not** the repository root. Pointing it at the repo root makes `load_config()` raise. Selects config only; never production identity. |
-| `GEPETTO_INSTANCE_DIR` | instance dir of `runtime.local.json` / `client_topology.local.json` | path | **Must be absolute.** Set by the production forwarder; unset on dev lanes. Configuration placement only. |
+| `GEPETTO_INSTANCE_DIR` | instance dir of `runtime.local.json` / `client_topology.local.json` / `mcp_http.local.json` | path | **Must be absolute.** Set by the production forwarder; unset on dev lanes. Configuration placement only. |
 
 ---
 
@@ -262,6 +262,7 @@ Gepetto/config/
 ├── yaml_strict.py                # StrictSafeLoader / strict_safe_load — duplicate keys are an error
 ├── runtime.json                  # Committed defaults
 ├── runtime.local.json            # Machine-specific (gitignored)
+├── mcp_http.local.json           # MCP HTTP origin endpoint (gitignored; EC file service, not the loader)
 ├── runtime.local.template.json   # Template for new installs
 └── tests/
     ├── test_loader.py            # source precedence/path/redaction

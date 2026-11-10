@@ -1,9 +1,9 @@
 # Access Service - Fact Sheet
 
 **Component:** Gepetto.EC.FileService  
-**Fact Sheet Version:** v6.2.0
-**Describes Code Version:** `faab39ce`
-**Last Updated:** 2026-10-17
+**Fact Sheet Version:** v6.3.0
+**Describes Code Version:** `7d9eb78f`
+**Last Updated:** 2026-11-09
 **Maintainer:** Mirko Kubin  
 **Status:** Production-Ready
 
@@ -11,7 +11,7 @@
 
 ## Interface
 
-### MCP Tools (Claude Desktop, ChatGPT Desktop)
+### MCP Tools (Claude Desktop, ChatGPT Desktop over stdio; Grok over HTTP)
 
 17 tools. Argument defaults come from the Tool Catalog (`Gepetto/EC/contracts/tool_catalog.py`); read results follow the [read result contract](#read-result-contract).
 
@@ -38,6 +38,51 @@
 `context_lines` and `exclude_patterns` are MCP-only parameters; the Worker channel does not expose them.
 
 **Auth:** each tool call is authorized by the client's grant for the action's cluster/kind (see Decision Flow). A kind granted `session` requires an active session; sessions are created by operator approval via `/ops/sessions/requests/approve`. A kind granted `auto` executes directly and returns `"success"`; a kind granted `confirmation` creates a pending request and returns `"pending_confirmation"`; a kind not granted is denied `capability_not_granted`.
+
+### MCP over HTTP (`--http` origin)
+
+A loopback origin for exactly one slot, `external_3` (server-fixed, never request-supplied). It serves the same FastMCP server as stdio (`mcp_adapter.build_mcp_server`, the client's grant projection taken at start) as streamable HTTP on exactly `/mcp`: stateless, JSON responses, GET/POST/DELETE. One process, one uvicorn worker (h11, no websockets, no proxy headers, no server header), logging to stderr only. Its modules (`mcp_http_entry`, `mcp_http_auth`, `mcp_http_config`) load only in the `--http` branch of `mcp_adapter.main`; a stdio start never imports them. Behind the guard, authorization is the ordinary Decision Flow on `external_3`'s grants, MCP channel.
+
+**Start:** `Gepetto\bin\gepetto-mcp.cmd --http [--candidate-state-root <root>]` with `ACCESS_ADAPTER_ANCHOR` set; `ACCESS_CLIENT_ID` may be unset, and if set it must be `external_3`.
+
+| Store mode | Allowed from | Stores |
+|---|---|---|
+| no flag | the active production release only (`is_production_root()`) | the canonical DbSpecs on the state root |
+| `--candidate-state-root <root>` | a development checkout only | `<root>\governance\governance.db` and `<root>\access\access.db` (+ `pending_payloads\`), nothing else; an invalid root never falls back to a DbSpec |
+
+A candidate root is refused when it is relative, absent, not a directory, missing either store, has a store path resolving outside itself, or lies under productive state, and also when the configured instance points at productive state.
+
+**Config:** `mcp_http.local.json` in the instance dir, beside `runtime.local.json` (dev lane `Gepetto\config\`, gitignored; template `config/mcp_http.local.json.template`). Fields, closed and strict: `host` (exactly `127.0.0.1`), `port` (1–65535; must not be the port of a managed service — access, router, m2, workerbee, caddy), `access_issuer` (`https://<team>.cloudflareaccess.com`, bare origin), `access_audience` (the Access application AUD tag), `principal_email`. No ENV override. The shared runtime contract (`load_config()`) does not know the file, so a missing or broken one refuses only this start. Refusal: `MCP_HTTP_CONFIG_REFUSED[<reason>]`, reason one of `runtime_config`, `missing`, `unreadable`, `invalid_json`, `not_object`, `invalid_fields`, `port_collision`.
+
+**Start refusals:** every one happens before the socket is bound, prints `FATAL: MCP_HTTP_START_REFUSED[<reason>]: <detail>` to stderr and exits 2 (uvicorn's own bind failure exits 3).
+
+| Reason | Cause |
+|---|---|
+| `argv` | an argument other than `--http` / `--candidate-state-root <path>`, or the flag without its value |
+| `client_id` | `ACCESS_CLIENT_ID` set to a slot other than `external_3` |
+| `anchor` | `ACCESS_ADAPTER_ANCHOR` unset or blank |
+| `config` | `mcp_http.local.json` refused (reasons above) |
+| `policy` | issuer, audience or email malformed |
+| `mode` | no flag outside the active production release, or the flag outside a development checkout |
+| `candidate_root` | the candidate root refused (above) |
+| `fastmcp_settings` | `FASTMCP_DEBUG` on, or the FastMCP server carrying its own auth |
+| `adapter` | the adapter could not be built on the selected stores |
+
+**Guard (`CloudflareMcpGuard`, per request, in this order):**
+
+| Step | Check | Refusal |
+|---|---|---|
+| Shape | path exactly `/mcp`; method GET, POST or DELETE | 404; 405 with `Allow: GET, POST, DELETE` |
+| Assertion | exactly one `Cf-Access-Jwt-Assertion` header, at most 8192 bytes, compact JWS; verified RS256 with exact issuer and audience against `<issuer>/cdn-cgi/access/certs` | 401 |
+| Claims | `exp` in the future; `nbf` not in the future; `iat` at most 60 s ahead; `type` = `app`; `sub` non-empty; `iss` and `aud` checked again | 401 |
+| Principal | the `email` claim, trimmed and lower-cased, equals `principal_email` | 403 |
+| Binding | `resolve_identity(external_3, process anchor)` resolves | 403 (also on an MK read error) |
+
+Refusal bodies are fixed (`{"error":"unauthorized"|"forbidden"|"not_found"|"method_not_allowed"}`, `Cache-Control: no-store`) and never echo request content; a websocket is closed 1008. There is no Host or Origin allowlist: the assertion is the only admission evidence. The guard keeps no auth state between requests, so a deactivated client or binding is refused on its next request. It never logs the assertion, the anchor or the body, and the JWT verifier's own logger is held at ERROR (its lines carry `sub`/`iss`/`aud`).
+
+**Public route:** a Cloudflare Named Tunnel and an Access application forward to the configured loopback port. Both are operator-owned and outside every repository; the host-installed `cloudflared` is observed by Epoptis dependency reporting.
+
+**Candidate provisioning (dev only):** `python tools/provision_mcp_http_candidate.py <root> --anchor dummy-<8+ chars>` creates, under an absent or empty absolute `<root>`, `governance\governance.db` with `external_3` ("Grok") active (file_access read=`session`, write=`confirmation`, workspace `<root>\workspace`, the dummy anchor as its `process_anchor`), `access\access.db` and `workspace\`. It refuses outside a development checkout, a non-dummy anchor, a relative or non-empty root, and productive state (`REFUSED: …`, exit 2).
 
 ### HTTP Endpoints (Spark LLMs + UI)
 
@@ -192,7 +237,7 @@ Preview mode routes each path as `read_preview`. `full=true` runs a fail-fast ba
 ## State
 
 **DB:** SQLite `<data_dir>\access\access.db` on the state root (`state_root.store_dir("access")`; productive `D:\Gepetto_State\access\`, dev lane `<BundleRoot>\var\data\access\`), resolved via `DEFAULT_DB_REGISTRY["access"].db_path` (ACID, multi-process safe). `AccessService(data_dir=...)` is the one override; it redirects `access.db` and `pending_payloads/` together  
-**Writers:** the Access HTTP service, every MCP adapter process (one per MCP client, unmanaged) and M2 (`execution_results`, through `caller_gate.access_db_path()`). Startup pending-store maintenance (stale-approved reconciliation, orphan-payload sweep) runs only in the HTTP service (`run_startup_maintenance=True`), never in an MCP adapter, so the payload directory has one maintenance owner  
+**Writers:** the Access HTTP service, every MCP adapter process (one per MCP client, unmanaged; the `--http` origin included) and M2 (`execution_results`, through `caller_gate.access_db_path()`). Startup pending-store maintenance (stale-approved reconciliation, orphan-payload sweep) runs only in the HTTP service (`run_startup_maintenance=True`), never in an MCP adapter, so the payload directory has one maintenance owner  
 **No productive-state guard yet:** the access store does not check the productive-state marker (`persistence.state_root.productive_marker`) — dev code whose instance config points at the productive state root would open and write `D:\Gepetto_State\access\access.db` (open: BL-170). Keeping the productive store to the production stack and the production-forwarder MCP adapter is an operating rule, not an enforced one  
 **Governance DB:** SQLite `<data_dir>\governance\governance.db` (productive `D:\Gepetto_State\governance\`) — single source of truth for client slots, identity, capability grants (`grants`), workspace_root, governance_authorized, visible_in_ui.  
 **Sessions:** SQLite-backed in `access.db` (active sessions + workspace_root_revision)  
@@ -226,7 +271,7 @@ Client slots are rows in `governance.db` on the state root (`<data_dir>\governan
 |---------|------|-------------|
 | `external_1` | `external` | Claude Desktop (MCP) |
 | `external_2` | `external` | ChatGPT Desktop (MCP) |
-| `external_3` | `external` | Reserved (external MCP client) |
+| `external_3` | `external` | Grok (MCP over HTTP; the only slot the `--http` origin serves) |
 | `internal_0` | `internal` | Gepetto UI (governance operator; `governance_authorized`, `registry_authorized`, not a worker) |
 | `internal_1` | `internal` | Reserved |
 | `internal_2` | `internal` | Spark LLMs (HTTP; the worker slot) |
@@ -259,9 +304,10 @@ owner:
 |-------|-------|
 | `GEPETTO_FIND_MAX_SCANNED_ENTRIES`, `GEPETTO_READ_BYTE_CEILING`, `GEPETTO_BATCH_BYTE_CEILING` | Access-owned safety ceilings, registered as `PROCESS_BOUNDARY`; parsed once when `bounds` imports, invalid/empty integer text fails import |
 | `GEPETTO_MCP_DEBUG` | MCP-adapter diagnostic switch, registered as `PROCESS_BOUNDARY`; read once per adapter construction and true only for `1/true/yes/on` |
-| `ACCESS_CLIENT_ID` | Required MCP process identity slot, registered as `PROCESS_BOUNDARY`; missing/empty fails adapter startup |
-| `ACCESS_ADAPTER_ANCHOR` | External-client process binding, registered as `PROCESS_BOUNDARY`; missing/mismatch fails identity closed |
+| `ACCESS_CLIENT_ID` | MCP process identity slot, registered as `PROCESS_BOUNDARY`; stdio: required, missing/empty fails adapter startup; `--http`: optional, anything but `external_3` refuses the start |
+| `ACCESS_ADAPTER_ANCHOR` | External-client process binding, registered as `PROCESS_BOUNDARY`, read once in `mcp_adapter.process_anchor_from_env` for both transports; missing/mismatch fails identity closed (`--http`: refusal `anchor` before bind) |
 | `config/claude_desktop_mcp.json.template` | Host-launch template for machine-local MCP client configuration; not an Access runtime config source |
+| `mcp_http.local.json` (instance dir; template `config/mcp_http.local.json.template`) | The `--http` origin's endpoint and Access policy, read only by `mcp_http_config.load_mcp_http_config`; no other service reads it |
 | `AccessService(config_dir=..., mk_db_path=..., data_dir=...)` | Dependency-injection seams for tests; none loads a config file. `data_dir` relocates the access data tree (`access.db` + `pending_payloads/`); `config_dir` does **not** imply it. `mk_db_path` points at a governance.db. Each accepts a `str` or a `Path`; `None` — the default — means the state-root location. `create_app(config_dir, mk_db_path, *, data_dir)` takes the same three, same meaning. |
 
 The bind is `services.access.host` — `127.0.0.1` in `config/runtime.json`. Config does not restrict the Access host the way it pins Router and Caddy to loopback.
@@ -299,9 +345,9 @@ There is a single decision path (the gate) and a single execution seam (the `fil
 
 ## Dependencies
 
-**Runtime:** Python 3.14 (`>=3.14,<3.15`), FastAPI 0.118.3+, FastMCP 4.0.3+ (<5), Pydantic 2.12+ (root `pyproject.toml`)  
-**Requires:** MK Governance (governance.db read via MKStore)  
-**Used By:** Claude Desktop (MCP), ChatGPT Desktop (MCP), Spark LLMs (HTTP via S5), Gepetto UI (HTTP), MK Admin CLI
+**Runtime:** Python 3.14 (`>=3.14,<3.15`), FastAPI 0.118.3+, FastMCP 4.0.3+ (<5), uvicorn 0.38+ (the `--http` origin), Pydantic 2.12+ (root `pyproject.toml`)  
+**Requires:** MK Governance (governance.db read via MKStore); for the `--http` origin, Cloudflare Access (assertion and JWKS) and the operator's tunnel  
+**Used By:** Claude Desktop (MCP stdio), ChatGPT Desktop (MCP stdio), Grok (MCP over HTTP), Spark LLMs (HTTP via S5), Gepetto UI (HTTP), MK Admin CLI
 
 ---
 
@@ -317,6 +363,7 @@ There is a single decision path (the gate) and a single execution seam (the `fil
 - Per-client `workspace_root` has no global fallback; there is no service-wide root
 - `GovernanceTooling` MUST be the sole writer to `governance.db`; all other code (including S1) reads via `MKStore`
 - Audit log MUST be append-only; MCP MUST NOT write to stdout
+- The `--http` origin MUST serve only `external_3`, admit only `/mcp`, and pass a request on only with a verified Access assertion for the configured principal and a resolving `external_3` binding, checked on every request; every start refusal MUST precede the bind
 - HTTP MUST enforce IP allowlist; non-whitelisted IPs = 403
 - A request whose peer address cannot be resolved MUST be denied 403 (`{"status": "denied", "reason": "client address unavailable"}`) — an unidentifiable peer cannot be on an allowlist, so it is refused rather than allowed or raised on. Both the module-level middleware and the one `create_app()` installs enforce this identically; `/health` is the only path either lets past unchecked
 - Ops endpoints MUST verify governance_authorized (Layer 3 in `extract_and_validate_ops_client`)
@@ -343,6 +390,8 @@ There is a single decision path (the gate) and a single execution seam (the `fil
 - **Append requires existing file** → Append to non-existent file = denied
 - **Ops endpoints require `governance_authorized`** → Layer 3 check in `extract_and_validate_ops_client`; not all slots may access `/ops/*`
 - **MCP clients bind a wrapper, never the module** → production: command `D:\Gepetto_Prod\gepetto.cmd`, args `["mcp"]` (the forwarder sets `GEPETTO_INSTANCE_DIR=D:\Gepetto_Prod\instance` and runs `current\Gepetto\bin\gepetto-mcp.cmd`, i.e. the release's own interpreter and code; an activate needs no client edit); a dev lane: `<lane root>\Gepetto\bin\gepetto-mcp.cmd` without args. The wrapper ends in `python -m Gepetto.EC.file_service.adapters.mcp_adapter` with `PYTHONPATH` = its own root; the client sets `ACCESS_CLIENT_ID=<slot_id>` (and `ACCESS_ADAPTER_ANCHOR`). Template: `config/claude_desktop_mcp.json.template`. The adapter is an unmanaged writer of `access.db`, outside the bootstrap's managed five services: the MCP client spawns it and `gepetto stop` does not end it — close the MCP clients before any store copy or restore
+- **The `--http` origin is unmanaged too** → started by the operator, not by the bootstrap; `gepetto stop` does not end it, and it writes `access.db` like any MCP adapter. It runs no startup pending-store maintenance (`run_startup_maintenance=False`, as every MCP origin). Stop it before any store copy or restore, and before a dev gate run (its WAL sidecars on the dev stores trip the dev-store guard)
+- **No listening origin, no route** → with the origin stopped, the tunnel stays up and the public hostname answers 502; nothing in the repository starts it
 - **Unknown request fields are ignored** → e.g. `max_entries` sent to `/access_tree` is dropped silently (200); the tree cap stays 1000
 - **`file_sha256` on preview/tail is `null`** → only a whole read or a range read yields the edit operand
 
@@ -381,7 +430,10 @@ Gepetto/EC/file_service/                # S1: File Operations
 ├── test_support.py                     # Public test-support helpers
 ├── migrations/                         # access.db schema (001–006, Persistence framework)
 ├── adapters/
-│   ├── mcp_adapter.py                  # MCP stdio (FastMCP) — 17 tools (14 generated, 3 explicit)
+│   ├── mcp_adapter.py                  # MCP (FastMCP) — 17 tools (14 generated, 3 explicit); stdio, or --http → mcp_http_entry
+│   ├── mcp_http_entry.py               # --http origin: argv/mode/store checks, guarded app, uvicorn serve
+│   ├── mcp_http_auth.py                # CloudflareMcpGuard + CloudflarePolicy (Access assertion, claims, binding)
+│   ├── mcp_http_config.py              # mcp_http.local.json loader (McpHttpEndpoint, McpHttpConfigError)
 │   ├── http_adapter.py                 # FastAPI (services.access.port: prod 8100 / L1 18100 / L2 28100) — app + middleware
 │   ├── http_common.py                  # Shared HTTP helpers (extract_client_id, gate-backed identity/ops authz, routed → HTTP)
 │   ├── http_deps.py                    # FastAPI dependency injection
@@ -394,9 +446,12 @@ Gepetto/EC/file_service/                # S1: File Operations
 │       ├── governance.py               # GovernanceClientDTO + GrantVocabularyDTO + GrantChangeEcho + response wrappers for /ops/clients/*
 │       └── sessions.py                 # PendingRequestDTO + ActiveSessionDTO + 11 response wrappers for /ops/pending/* and /ops/sessions/*
 ├── config/
-│   └── claude_desktop_mcp.json.template
+│   ├── claude_desktop_mcp.json.template
+│   └── mcp_http.local.json.template    # the --http origin's endpoint (copy into the instance dir)
 └── tests/
 ```
+
+The candidate provisioning tool for the `--http` origin lives outside this tree: `tools/provision_mcp_http_candidate.py`.
 
 `access.db` and `pending_payloads/` are not in this tree: they live on the state root (see State). A `data/` directory here is gitignored and read by nothing.
 
