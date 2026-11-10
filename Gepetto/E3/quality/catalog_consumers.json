@@ -12107,6 +12107,7 @@
      "Gepetto/EC/router/tests/test_s2_registry.py",
      "Gepetto/EC/router/tests/test_start_gate.py",
      "Gepetto/EC/router/tests/test_stop_resolution.py",
+     "Gepetto/EC/ui/tests/test_ui_external_consumer_ledger.py",
      "Gepetto/EC/workerbee/tests/integration/test_e2e.py",
      "Gepetto/EC/workerbee/tests/test_approval_polling.py",
      "Gepetto/EC/workerbee/tests/test_bl077_ap3_profile_contract.py",

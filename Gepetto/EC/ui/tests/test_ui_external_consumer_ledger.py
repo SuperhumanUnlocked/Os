@@ -16,6 +16,10 @@ not live in this tree, so this scan can never find them.
 import subprocess
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.gepetto_proof("ec_ui.ledger.wiring")
+
 ROOT = Path(__file__).resolve().parents[4]
 UI_PREFIX = "Gepetto/EC/ui/"
 # BL-185 AP-4c-2: the served entry and the served Runtime view are named too.
