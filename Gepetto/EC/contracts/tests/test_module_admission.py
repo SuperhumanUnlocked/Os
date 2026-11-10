@@ -160,6 +160,16 @@ def grant_references(store: MKStore, cluster: str) -> list[str]:
     return refs
 
 
+def _in_process(send):
+    """A TestClient method as the Worker's transport seam. The executor passes
+    its network ``timeout``; an in-process call has none to apply (Starlette
+    deprecates the argument), so it is dropped here."""
+    def call(url, **kwargs):
+        kwargs.pop("timeout", None)
+        return send(url, **kwargs)
+    return call
+
+
 class World:
     """One S1 composition per channel (HTTP app, MCP adapter) over a temp
     governance DB and access.db, plus the M2 Worker projection, all built
@@ -269,7 +279,8 @@ class World:
     def call_worker(self, **args: Any) -> str:
         result = execute_tool_call(
             TOOL, dict(args), "http://testserver", "admission", 100_000,
-            post_fn=self.http.post, get_fn=self.http.get, sleep_fn=lambda _s: None,
+            post_fn=_in_process(self.http.post), get_fn=_in_process(self.http.get),
+            sleep_fn=lambda _s: None,
             tools=tool_catalog.worker_canonical(self.catalog),
         )
         return json.dumps(llm_tool_content(result), sort_keys=True, default=str)

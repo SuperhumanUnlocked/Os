@@ -5,7 +5,7 @@ write tools (write, append, edit, delete — all require confirmation).
 External-client reads are session-gated; path validation and output
 limits (max_lines / max_bytes) apply throughout.
 
-Dispatch (BL-165 AP-5): every MCP-channel tool is exactly once either
+Dispatch: every MCP-channel tool is exactly once either
 GENERATED -- a ``handle_<action>`` callable built from its manifest record
 that routes through ``OperationRouter.route_capability`` -- or EXPLICIT
 (``EXPLICIT_HANDLERS``), a hand-written handler for a tool whose adapter
@@ -154,6 +154,7 @@ class MCPAdapter:
         access_adapter_anchor: Optional[str] = None,
         *,
         data_dir: Optional[Path] = None,
+        run_startup_maintenance: bool = False,
     ):
         """Initialize the adapter for client_id (from ACCESS_CLIENT_ID).
 
@@ -162,6 +163,8 @@ class MCPAdapter:
         (access.db + pending_payloads); tests pass their tmp data dir.
         access_adapter_anchor: process_anchor an EXTERNAL client presents (from
         ACCESS_ADAPTER_ANCHOR); None -> read from env. Internal clients ignore it.
+        run_startup_maintenance: forwarded to AccessService; every MCP origin
+        keeps the default False (the REST service owns startup maintenance).
         """
         self.client_id = client_id
 
@@ -171,13 +174,16 @@ class MCPAdapter:
 
         config_path = Path(__file__).parent.parent / "config"
         self.access_service = AccessService(
-            config_path, mk_db_path=mk_db_path, data_dir=data_dir
+            config_path,
+            mk_db_path=mk_db_path,
+            data_dir=data_dir,
+            run_startup_maintenance=run_startup_maintenance,
         )
         self.file_ops = self.access_service.file_ops
         self.confirmation_hub = self.access_service.confirmation_hub
 
         # One static OperationRouter per process (like the HTTP adapter),
-        # composed over the capability gate (BL-165 AP-3); handler changes
+        # composed over the capability gate; handler changes
         # need a restart.
         self.router = OperationRouter.compose(self.access_service, channel="mcp")
 
@@ -196,7 +202,7 @@ class MCPAdapter:
             anchor = (
                 access_adapter_anchor
                 if access_adapter_anchor is not None
-                else os.getenv("ACCESS_ADAPTER_ANCHOR", "")
+                else process_anchor_from_env()
             )
             resolution = resolve_identity(
                 self.access_service.mk_store,
@@ -211,7 +217,7 @@ class MCPAdapter:
                 )
 
     def projected_tools(self) -> tuple[str, ...]:
-        """This client's MCP projection, read from its grants now (BL-165 D3).
+        """This client's MCP projection, read from its grants now.
 
         Taken once, at spawn: the server registers it for the process lifetime
         and a grant change reaches the tool list at the next adapter start
@@ -230,7 +236,7 @@ class MCPAdapter:
         """project_status_body with this adapter's audit flag; read+poll paths
         route through here for uniform diagnostics suppression.
 
-        Also the single MCP-local seam where the AP-6 failure emission policy
+        Also the single MCP-local seam where the failure emission policy
         is applied. Deliberately here and not in project_status_body: that is
         an M2 renderer shared with the HTTP surface (and therefore with the
         worker's input), so enriching it would change every channel rather
@@ -352,7 +358,7 @@ class MCPAdapter:
         and issue code are projected from the token, so a model told
         `destination_exists` is also told what to change. Without this the
         emission policy had nothing to key on and the refusal arrived as a
-        bare word (BL-084 AP-3).
+        bare word.
         """
         if isinstance(routed, RoutedReadResult):
             return self._project_status(read_to_wire(routed))
@@ -370,7 +376,7 @@ class MCPAdapter:
     def _build_success_response(self, routed) -> dict:
         """Success response, shared read/write. Merge order: status -> data ->
         diagnostics (diagnostics win on collision). A single read's `path`
-        is already in its data: the router sets it for every channel (R22).
+        is already in its data: the router sets it for every channel.
         """
         if isinstance(routed, RoutedReadResult):
             return self._project_status(read_to_wire(routed))
@@ -723,14 +729,14 @@ _KIND_TO_ANNOTATION: dict[str, object] = {
     "list[str]": list[str],
 }
 
-# D6: pydantic injects a `title` on every property and on the schema root
+# pydantic injects a `title` on every property and on the schema root
 # ("access_readArguments"). Neither is declared truth -- both are generated
 # from identifier spelling -- so they are suppressed from the inputSchema.
 # SCOPE: inputSchema only. FastMCP 4 also emits a top-level `title` on the tool
 # itself; that one is a different field, framework-owned, and accepted on the
-# wire by ruling D14 -- this flag neither reaches nor governs it.
-# REVERSIBLE: flip this one flag to False to restore pydantic's titles if
-# AP-8 finds a client (MCP Desktop) whose rendering degrades without them.
+# wire -- this flag neither reaches nor governs it.
+# REVERSIBLE: flip this one flag to False to restore pydantic's titles if a
+# client (MCP Desktop) renders worse without them.
 _SUPPRESS_TITLES = True
 
 # Constraint keyword -> pydantic Field kwarg, per annotated type. pydantic
@@ -804,7 +810,7 @@ def _strip_titles(node: object) -> None:
     profile keyword -- so nothing declared is ever removed.
 
     Reaches the inputSchema and nothing else. The tool's own top-level `title`
-    (FastMCP 4, accepted by D14) is not a JSON-Schema node and never passes
+    (FastMCP 4, accepted on the wire) is not a JSON-Schema node and never passes
     through here.
     """
     if not isinstance(node, dict):
@@ -821,7 +827,7 @@ def apply_schema_policy(tools: Sequence[Tool]) -> None:
     """Apply wire-shaping policy to every registered tool's inputSchema.
 
     The single site where the emitted schema is shaped after pydantic builds
-    it. Today that is D6 title suppression; it runs post-registration because
+    it. Today that is title suppression (``_SUPPRESS_TITLES``); it runs post-registration because
     the root title comes from the generated arg model, which neither Field nor
     WithJsonSchema can reach.
 
@@ -869,13 +875,13 @@ def _mcp_signature_tool_fn(cap, dispatch) -> "callable":
     return _tool
 
 
-# --- dispatch: generated or explicit, derived from the manifest (BL-165 AP-5) --
+# --- dispatch: generated or explicit, derived from the manifest ---
 
 # MCP tools whose handler is written by hand, because the adapter itself does
 # what no standard route can: access_edit forks dry_run onto another action
 # and reshapes its answer, access_read_multi pre-flights and aggregates a
 # batch, access_poll is the consumer-poll protocol (catalog `special`, no
-# action). Adapter-local by ruling (PL E1): this is NOT the catalog's
+# action). Adapter-local by decision: this is NOT the catalog's
 # `special` flag. Every other MCP-channel tool is generated.
 EXPLICIT_HANDLERS: frozenset[str] = frozenset(
     {"access_edit", "access_read_multi", "access_poll"}
@@ -1063,7 +1069,7 @@ def register_tools(
     each tool's manifest record via _catalog_meta; the handler is the one
     ``dispatch_plan`` names (generated or explicit).
 
-    Which tools is the caller's to say and has no default (BL-165 AP-4): the
+    Which tools is the caller's to say and has no default: the
     server registers the client's projection at spawn
     (`MCPAdapter.projected_tools`), the budget harness and the declaration
     baselines the whole channel (`channel_tools`). A name the manifest does
@@ -1071,10 +1077,9 @@ def register_tools(
     expose a tool on a channel nobody declared. For a real MCPAdapter a
     generated tool must also be served by its router's executor registry.
 
-    The channel filter is load-bearing, not defensive (BL-084 AP-3 M1). Until
-    that AP the loop walked the whole manifest, so `channels` was a declaration
-    nothing enforced and catalog membership WAS exposure: a tool declared for
-    HTTP and the worker but not MCP was registered anyway.
+    The channel filter is load-bearing, not defensive: without it `channels`
+    is a declaration nothing enforces and catalog membership IS exposure -- a
+    tool declared for HTTP and the worker but not MCP would be registered.
     """
     manifest = MANIFEST if manifest is None else manifest
     plan = dispatch_plan(manifest)
@@ -1112,10 +1117,52 @@ def register_tools(
 _install_handlers(MANIFEST)
 
 
-def main():
-    """MCP server entry point. Requires ACCESS_CLIENT_ID env var."""
+def build_mcp_server(adapter: MCPAdapter) -> FastMCP:
+    """The FastMCP server for one adapter, serving its grant projection.
+
+    The single construction path: every transport serves the server this
+    returns, so the registered tools and their schema cannot differ between
+    transports.
+    """
+    mcp = FastMCP("Gepetto Access Service")
+    projected = adapter.projected_tools()
+    register_tools(mcp, adapter, projected)
+    _logger.info(
+        "MCP projection for %s: %d of %d channel tools",
+        adapter.client_id, len(projected), len(channel_tools()),
+    )
+    return mcp
+
+
+def process_anchor_from_env() -> str:
+    """The process anchor an external client presents (``ACCESS_ADAPTER_ANCHOR``).
+
+    The one read of the variable: the stdio adapter and the ``--http`` origin
+    both take it from here, so the ENV registry entry for this file covers both.
+    """
+    return os.getenv("ACCESS_ADAPTER_ANCHOR", "")
+
+
+def main(argv: Optional[Sequence[str]] = None):
+    """MCP server entry point. Requires ACCESS_CLIENT_ID env var.
+
+    ``--http`` starts the loopback MCP HTTP origin instead; its
+    modules load only in that branch, so a stdio start never imports them.
+    """
+    args = list(sys.argv[1:] if argv is None else argv)
+    if "--http" in args:
+        from .mcp_http_entry import main as http_main
+
+        sys.exit(
+            http_main(
+                args,
+                anchor=process_anchor_from_env(),
+                client_id=os.getenv("ACCESS_CLIENT_ID"),
+            )
+        )
+
     client_id = os.getenv("ACCESS_CLIENT_ID")
-    
+
     if not client_id:
         print("FATAL: ACCESS_CLIENT_ID environment variable not set", file=sys.stderr)
         print("", file=sys.stderr)
@@ -1132,16 +1179,8 @@ def main():
     except Exception as e:
         print(f"FATAL: Failed to initialize MCP adapter: {e}", file=sys.stderr)
         sys.exit(1)
-    
-    mcp = FastMCP("Gepetto Access Service")
-    projected = adapter.projected_tools()
-    register_tools(mcp, adapter, projected)
-    _logger.info(
-        "MCP projection for %s: %d of %d channel tools",
-        client_id, len(projected), len(channel_tools()),
-    )
 
-    mcp.run()
+    build_mcp_server(adapter).run()
 
 
 if __name__ == "__main__":

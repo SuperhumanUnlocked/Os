@@ -1,12 +1,16 @@
+import asyncio
+import logging
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 from fastmcp import FastMCP
 
+from Gepetto.EC.file_service.adapters import mcp_adapter as mcp_adapter_module
 from Gepetto.EC.file_service.adapters.mcp_adapter import (
     MCPAdapter,
     channel_tools,
     register_tools,
+    schema_fingerprint,
 )
 from Gepetto.EC.file_service.test_support import seed_anchor_binding
 from Gepetto.EC.file_service.write_executor import TARGET_GONE_REASON_PREFIX
@@ -132,6 +136,105 @@ class TestMCPProjectionAtSpawn:
         assert mcp_adapter.confirmation_hub.get_pending_requests(client_id='external_1') == []
         # The next spawn no longer lists it.
         assert 'access_write' not in self._spawn(mcp_adapter)
+
+
+_MISSING_CLIENT_ID_STDERR = (
+    "FATAL: ACCESS_CLIENT_ID environment variable not set\n"
+    "\n"
+    "Configure in MCP server config:\n"
+    '  "env": { "ACCESS_CLIENT_ID": "external_1" }\n'
+    "\n"
+    "Valid client IDs are slot IDs from MK governance:\n"
+    "  external_1, external_2, external_3 (external desktop clients)\n"
+    "  internal_0, internal_2, internal_3 (internal/local clients)\n"
+)
+
+
+class TestMCPMainEntry:
+    """The stdio entry `main()` through `build_mcp_server`: the refusals keep
+    their exit code and stderr text, and the server it runs serves exactly the
+    client's projection with the fingerprint a direct registration yields."""
+
+    @pytest.mark.parametrize(
+        "client_id, anchor, revoke, expected",
+        [
+            (None, None, (), 'missing_client_id'),
+            ('external_1', 'bad-anchor', (), 'anchor_refused'),
+            ('external_1', 'good-anchor', (), 'full_grant'),
+            ('external_1', 'good-anchor', ('write',), 'reduced_grant'),
+        ],
+        ids=['missing_client_id', 'anchor_refused', 'full_grant', 'reduced_grant'],
+    )
+    def test_main_refuses_or_runs_the_projected_server(
+        self, temp_workspace, monkeypatch, capsys, caplog,
+        client_id, anchor, revoke, expected,
+    ):
+        governance_db = temp_workspace['governance_db']
+        seed_anchor_binding(governance_db, 'external_1', 'good-anchor')
+        for kind in revoke:
+            GovernanceTooling(governance_db).revoke_grant(
+                'external_1', 'file_access', kind, actor='test')
+        if client_id is None:
+            monkeypatch.delenv('ACCESS_CLIENT_ID', raising=False)
+        else:
+            monkeypatch.setenv('ACCESS_CLIENT_ID', client_id)
+
+        built = []
+        real_init = MCPAdapter.__init__
+
+        def _init(self, cid):
+            # main() passes only the client id; the store paths are the
+            # fixture's, the anchor stands in for ACCESS_ADAPTER_ANCHOR.
+            built.append(self)
+            real_init(self, cid, mk_db_path=governance_db,
+                      data_dir=temp_workspace['data_dir'],
+                      access_adapter_anchor=anchor)
+
+        ran = []
+        caplog.set_level(logging.INFO, logger=mcp_adapter_module.__name__)
+        with patch.object(MCPAdapter, '__init__', _init), \
+                patch.object(mcp_adapter_module, 'Path') as mock_path, \
+                patch.object(FastMCP, 'run', autospec=True,
+                             side_effect=lambda server, *a, **k: ran.append((server, a, k))):
+            mock_path.return_value.parent.parent = temp_workspace['workspace']
+            if expected in ('missing_client_id', 'anchor_refused'):
+                with pytest.raises(SystemExit) as exit_info:
+                    mcp_adapter_module.main()
+                assert exit_info.value.code == 1
+                assert ran == []
+                err = capsys.readouterr()
+                assert err.out == ''
+                if expected == 'missing_client_id':
+                    assert err.err == _MISSING_CLIENT_ID_STDERR
+                    assert built == []
+                else:
+                    assert err.err == (
+                        "FATAL: Failed to initialize MCP adapter: identity "
+                        "resolution failed for 'external_1': BINDING_MISMATCH\n")
+                return
+            mcp_adapter_module.main()
+
+        messages = [r.getMessage() for r in caplog.records
+                    if r.name == mcp_adapter_module.__name__]
+        [(server, args, kwargs)] = ran
+        assert (args, kwargs) == ((), {})
+        [adapter] = built
+        projected = adapter.projected_tools()
+        served = asyncio.run(server.list_tools())
+        assert tuple(t.name for t in served) == projected
+        if expected == 'full_grant':
+            assert projected == channel_tools()
+        else:
+            assert set(projected) == _MCP_READS | {'access_edit', 'access_poll'}
+        direct = register_tools(FastMCP("Gepetto Access Service"), adapter, projected)
+        assert schema_fingerprint(served) == schema_fingerprint(direct)
+        assert messages[-2:] == [
+            f"MCP schema fingerprint: sha256={schema_fingerprint(direct)} "
+            f"tools={len(projected)}",
+            f"MCP projection for external_1: {len(projected)} of "
+            f"{len(channel_tools())} channel tools",
+        ]
+        assert capsys.readouterr().out == ''
 
 
 @pytest.mark.tier_b

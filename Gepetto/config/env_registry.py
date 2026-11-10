@@ -81,5 +81,6 @@ DIRECT_ENV_REGISTRY: dict[tuple[str, str], EnvReason] = {
     ("Gepetto/Epoptis/dependency_reporting/probes.py", "GEPETTO_PM_HOME"): EnvReason.HOST_INTEGRATION,
     ("Gepetto/Epoptis/dependency_reporting/probes.py", "USERPROFILE"): EnvReason.HOST_INTEGRATION,
     ("Gepetto/Epoptis/dependency_reporting/probes.py", "ProgramFiles"): EnvReason.HOST_INTEGRATION,
+    ("Gepetto/Epoptis/dependency_reporting/probes.py", "ProgramFiles(x86)"): EnvReason.HOST_INTEGRATION,
     ("Gepetto/Epoptis/dependency_reporting/probes.py", "SystemRoot"): EnvReason.HOST_INTEGRATION,
 }

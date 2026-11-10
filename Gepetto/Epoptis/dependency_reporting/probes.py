@@ -148,6 +148,7 @@ def resolve_tokens(value: str | None, roots: dict[str, str]) -> str | None:
 
 TOOLS_ROOT_TOKEN = "%GEPETTO_TOOLS_ROOT%"
 INSTANCE_ROOT_TOKEN = "%GEPETTO_INSTANCE_ROOT%"
+PROGRAMFILES_X86_TOKEN = "%PROGRAMFILES_X86%"
 
 
 def default_roots(
@@ -163,6 +164,11 @@ def default_roots(
     both name machine-local locations outside every repository and release, so
     only the caller can say where they are. Unset, the token is
     simply absent and stays visibly unexpanded in every path that uses it.
+
+    The 32-bit program root follows the same rule from the other side: it comes
+    only from ``ProgramFiles(x86)``, which a 64-bit Windows sets and nothing else
+    does. No default is invented for a host without one, so a row under it reads
+    as unexpanded rather than as a guessed path.
     """
     roots = {
         "%GEPETTO_OS_ROOT%": str(repo_root),
@@ -171,6 +177,9 @@ def default_roots(
         "%PROGRAMFILES%": os.environ.get("ProgramFiles", r"C:\Program Files"),
         "%SYSTEMROOT%": os.environ.get("SystemRoot", r"C:\Windows"),
     }
+    program_files_x86 = os.environ.get("ProgramFiles(x86)")
+    if program_files_x86:
+        roots[PROGRAMFILES_X86_TOKEN] = program_files_x86
     if tools_root is not None:
         roots[TOOLS_ROOT_TOKEN] = str(tools_root)
     if instance_root is not None:

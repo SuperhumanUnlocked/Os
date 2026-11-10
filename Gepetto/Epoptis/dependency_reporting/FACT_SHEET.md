@@ -1,9 +1,9 @@
 # Dependency Reporting - Fact Sheet
 
 **Component:** Gepetto.Epoptis.dependency_reporting
-**Fact Sheet Version:** v1.5.0
-**Describes Code Version:** `a0626061`
-**Last Updated:** 2026-11-02
+**Fact Sheet Version:** v1.6.0
+**Describes Code Version:** `7d9eb78f`
+**Last Updated:** 2026-11-09
 **Maintainer:** Mirko Kubin
 **Status:** Production-Ready
 
@@ -65,7 +65,7 @@ Version drift is NOT an exit condition. The launcher starts, the reporter record
 
 ## State
 
-**Manifest:** `dependency_manifest.yaml` — 12 observation rows. It identifies observation subjects and stores facts only where no machine-readable authoritative source exists. Declared values (including `runtime.json` keys) are resolved live through durable anchors; the reporter observes them and never becomes their runtime authority.
+**Manifest:** `dependency_manifest.yaml` — 13 observation rows. It identifies observation subjects and stores facts only where no machine-readable authoritative source exists. Declared values (including `runtime.json` keys) are resolved live through durable anchors; the reporter observes them and never becomes their runtime authority.
 
 **Output:** both replaced atomically per run (temp file, then rename). `reports/` is gitignored. Production writes to `D:\Gepetto_State\epoptis\reports`, passed explicitly; no output directory may lie inside a release (exit 4).
 | File | Role |
@@ -88,6 +88,7 @@ Dependency Reporting has observation inputs, not Gepetto runtime authority:
 | `GITHUB_TOKEN` | host/process boundary | Optional GitHub API authentication; empty/whitespace is unset and token values are never reported |
 | `WINGET_DISABLE_INTERACTIVITY` | host integration | Temporarily forced for the Winget subprocess and restored exactly afterward |
 | `GEPETTO_PM_HOME`, `USERPROFILE`, `ProgramFiles`, `SystemRoot` | host-root boundary | Resolves declared portable location tokens from the environment (no CLI override; the library `probes.default_roots(pm_root=…)` overrides `GEPETTO_PM_HOME`); unset `USERPROFILE`, `ProgramFiles`, `SystemRoot` fall back to the home directory, `C:\Program Files`, `C:\Windows` |
+| `ProgramFiles(x86)` | host-root boundary | Resolves `%PROGRAMFILES_X86%` (the 32-bit program root a 64-bit Windows sets). No default: when the variable is unset the token is not defined, and a row under it stays unexpanded and `source-unavailable` |
 | `runtime.json`, TOML and other cited declarations | derived/observed | Values are read live by key/text/whole-file anchors; the reporter neither supplies nor defaults them |
 
 The Caddy observation row locates the installed artifact and independently
@@ -160,7 +161,7 @@ Everything else the reporter does there is a file read (`rglob` consumer and cap
 | `<world>\.venv\Scripts\python.exe -c <identity probe>` (`runtimes.py`) and `-c <sqlite3 probe>` (`capabilities.py`) | governed runtime / capability, per world with a venv |
 | `version_check` of every row: `<world>\.venv\Scripts\python.exe --version` ×3, `%GEPETTO_OS_ROOT%\Gepetto\EC\caddy\runtime\caddy.exe version`, `%GEPETTO_TOOLS_ROOT%\OpenAITunnelclient\tunnel-client.exe --version` | per row |
 
-Not against the observed root, but still inside the envelope as row `version_check`s: `uv/pwsh/git/winget --version`, the user-profile `python.exe --version`, `npm ls -g --depth=0`, `powershell.exe -NoProfile -Command (Get-AppxPackage …)`. Outside the envelope, with the parent environment: `winget upgrade --include-unknown --disable-interactivity`, `npm view <pkg> --json`, and HTTP to GitHub, PyPI and npm. uv itself may run the `--python` interpreter to query it, under the envelope's environment, with its cache redirected to `<cache-dir>\uv-cache`.
+Not against the observed root, but still inside the envelope as row `version_check`s: `uv/pwsh/git/winget --version`, `%PROGRAMFILES_X86%\cloudflared\cloudflared.exe --version`, the user-profile `python.exe --version`, `npm ls -g --depth=0`, `powershell.exe -NoProfile -Command (Get-AppxPackage …)`. Outside the envelope, with the parent environment: `winget upgrade --include-unknown --disable-interactivity`, `npm view <pkg> --json`, and HTTP to GitHub, PyPI and npm. uv itself may run the `--python` interpreter to query it, under the envelope's environment, with its cache redirected to `<cache-dir>\uv-cache`.
 
 ### Runtime Context (`runtime_context` in `latest.json`)
 | Block | What it holds | Read from |
@@ -182,7 +183,7 @@ A capability with no consumer import edge is **not probed at all** and carries `
 
 ## Dependencies
 
-**Requires:** uv (`uv tree --frozen --format json` for the world projection; `uv export --locked` for lock currency) · winget (manager-native enumeration) · PyPI · GitHub Releases API (tunnel-client) · npm registry (git-mcp-server) · `packaging` (PEP 440 comparison)
+**Requires:** uv (`uv tree --frozen --format json` for the world projection; `uv export --locked` for lock currency) · winget (manager-native enumeration) · PyPI · GitHub Releases API (tunnel-client, cloudflared) · npm registry (git-mcp-server) · `packaging` (PEP 440 comparison)
 
 **Used By:** no code consumer. `latest.json` is the designated consumer surface for any future UI tab or local-model consumer.
 
@@ -232,7 +233,8 @@ comparison axis can express**. Three entries.
 - **The capability registry is code, not manifest.** A runtime-bundled capability has no acquisition kind and no upstream channel, so it does not fit a manifest row without a governed schema extension. Adding one is a `capabilities.py` registry entry plus its evidence proof — never a special case in the mechanism.
 - **`uv-world-device-agents` observed on ProArt says nothing about Spark.** `uv.lock` resolves universally; the installed set follows from the projection for platform and interpreter, so a Linux target differs by construction.
 - **A device-world lock refresh without a local sync reports `environment: violates`, and that is the honest reading.** The device `.venv` on the build host is not the deployment; a dependency wave that refreshes `Gepetto/EC/device_agents/uv.lock` and verifies it with `uv lock --check` alone leaves that venv behind its own lock, while the target syncs from the bundle during activation. The verdict then comes out `violates` with `missing: []`, `extraneous: []` and one mismatch per moved package — expected count equal to installed count, every version pair `expected` newer than `installed`. Read the mismatch shape before treating a `violates` here as drift: `missing`/`extraneous` non-empty is a different and worse finding. The same cause also shows on the upstream axis — a direct declaration whose installed version is stale reads `behind` even though the lock is current.
-- **The tunnel drop is machine-local custody.** `tunnel-client` resolves through `%GEPETTO_TOOLS_ROOT%/OpenAITunnelclient` (production `D:\Gepetto_Prod\tools\OpenAITunnelclient`), outside every repository and release; no clone, materialize or `setup.ps1` restores it. Without `--tools-root` the row is `source-unavailable` by design. It carries no declared constraint: an in-repository anchor would verify while saying nothing about the drop. Its digest provenance is the vendor's release `SHA256SUMS.txt`, which `--verify-anchors` reports `unanchored` (external). The manifest's archive digest and executable witness are recorded facts; only hashing the executable under the tools root shows whether the file there is still the witnessed one.
+- **The tunnel drop is machine-local custody.** `tunnel-client` resolves through `%GEPETTO_TOOLS_ROOT%/OpenAITunnelclient` (production `D:\Gepetto_Prod\tools\OpenAITunnelclient`), outside every repository and release; no clone, materialize or `setup.ps1` restores it. Without `--tools-root` the row is `source-unavailable` by design. It carries no declared constraint: an in-repository anchor would verify while saying nothing about the drop. Its digest provenance is the vendor's release `SHA256SUMS.txt`, which `--verify-anchors` reports `unanchored` (external). The manifest's archive digest and executable witness are recorded facts; only hashing the executable under the tools root shows whether the file there is still the witnessed one. The `cloudflared.exe` inside that archive is not installed and is not the `cloudflared` row.
+- **`cloudflared` is a host install, not a drop.** The vendor MSI places it under `%PROGRAMFILES_X86%/cloudflared` and runs it as the Windows service `Cloudflared` for the MCP HTTP route; winget lists it by its installer entry but never acquired it (`manual-vendor-drop`). Unlike caddy and tunnel-client, the vendor publishes a digest of the bare executable, so `vendor_attested_digests` covers the installed file; `expected_sha` names the MSI and does not. The tunnel token and the remotely managed tunnel configuration are never read.
 - **In a release only the root and Assessment worlds have an evidenced environment.** The materializer syncs both (steps 4 and 5b). `uv-world-device-agents` under a release, and `uv-world-assessment` under a release without the inventory evidence (above), read `environment: unknown` with their reason, not `violates`.
 - **A dev lane needs its `.git`.** A scratch fixture without `.git` or `release.json` is an unknown origin; a synthetic fixture creates an empty `.git` directory for that reason.
 - **Bootstrap limit.** Environment observation holds only while the reporter's own runtime prerequisites remain executable. A failed start is a failed observation, never proof of conformity.
