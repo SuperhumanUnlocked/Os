@@ -28,6 +28,12 @@ from Gepetto.EC.file_service.adapters.mcp_adapter import (
 )
 from Gepetto.EC.workerbee.tool_schema import CANONICAL_TOOLS
 
+pytestmark = [
+    pytest.mark.gepetto_proof("shared.tool_catalog_contract.non_vacuity"),
+    pytest.mark.gepetto_proof("m2.result_wire_contracts.wiring.file_service"),
+    pytest.mark.gepetto_proof("cross.adapter_parity.wiring"),
+]
+
 # Canonical MCP registration yardstick, captured from the live registration.
 # This is the byte-identical baseline the manifest-driven seam must reproduce
 # for every tool. Do NOT edit to make a test pass: a diff here is a real
@@ -271,6 +277,7 @@ def test_all_tools_match_canonical_baseline() -> None:
          {"path": "out.txt", "content": "body"}, [("out.txt", "body")]),
     ]),
 ], ids=["access_read_behavioral_parity_success_and_error", "write_tool_dispatch_parity"])
+@pytest.mark.gepetto_proof("shared.tool_catalog_contract.oracle")
 def test_access_read_behavioral_parity_success_and_error(tool_name, calls_attr, cases) -> None:
     for response, kwargs, expected_calls in cases:
         spy = _SpyAdapter(response)
@@ -280,6 +287,7 @@ def test_access_read_behavioral_parity_success_and_error(tool_name, calls_attr, 
         assert getattr(spy, calls_attr) == expected_calls
 
 
+@pytest.mark.gepetto_proof("shared.tool_catalog_contract.oracle")
 class TestWriteApproveThroughSeam:
     """Constraint: the seam reaches the SAME governance workflow-approval cycle
     as the pre-migration hand-written registration -- not just kwarg passthrough.
@@ -348,6 +356,10 @@ def test_params_without_facets_stay_bare_annotations() -> None:
 # ============================================================================
 
 
+@pytest.mark.gepetto_proof("cross.adapter_parity.non_vacuity")
+@pytest.mark.gepetto_proof("cross.contract_declaration_surface.non_vacuity")
+@pytest.mark.gepetto_proof("cross.tool_catalog.non_vacuity")
+@pytest.mark.gepetto_proof("cross.worker_tool_surface.non_vacuity")
 def test_dispatch_map_covers_every_manifest_tool() -> None:
     """Node id kept: the E3 quality catalog (cross.tool_catalog,
     cross.adapter_parity) selects it as the dispatch-coverage evidence."""

@@ -37,6 +37,8 @@ from Gepetto.EC.device_agents.deploy.build import _stage_release
 from Gepetto.EC.registry.generator import generate_client_release
 from Gepetto.EC.registry.models import RuntimeInstance
 
+pytestmark = pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.device_agents")
+
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = ROOT.parent / "registry" / "seeds" / "registry_baseline.json"
 

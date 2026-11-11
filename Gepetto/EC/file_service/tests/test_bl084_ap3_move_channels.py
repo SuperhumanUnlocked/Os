@@ -39,6 +39,12 @@ from Gepetto.EC.workerbee.tool_schema import (
 )
 from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
 
+pytestmark = [
+    pytest.mark.gepetto_proof("s1.http_projection.oracle"),
+    pytest.mark.gepetto_proof("s1.mcp_projection.oracle"),
+    pytest.mark.gepetto_proof("shared.tool_catalog_contract.oracle"),
+]
+
 WINDOWS_ONLY = pytest.mark.skipif(
     os.name != "nt", reason="Move is implemented on the native Windows primitives"
 )

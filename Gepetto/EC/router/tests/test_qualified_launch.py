@@ -12,6 +12,8 @@ from Gepetto.EC.router.config.runtimes_schema import (
 from Gepetto.EC.router.core._agent_helpers import AgentResolveResult
 from Gepetto.EC.router.core.runtime_manager import RuntimeManager
 
+pytestmark = pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.router")
+
 #: Where an unseeded `RegistryStore()` lands in a worktree without a state root.
 _LANE_DATA = Path(__file__).resolve().parents[4] / "Gepetto" / "var" / "data"
 

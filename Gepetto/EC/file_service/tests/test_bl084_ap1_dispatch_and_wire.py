@@ -37,6 +37,8 @@ from Gepetto.MK.governance.tooling import GovernanceTooling
 
 from .conftest import create_session
 
+pytestmark = pytest.mark.gepetto_proof("s1.pending_write_integrity.oracle")
+
 
 def _sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()

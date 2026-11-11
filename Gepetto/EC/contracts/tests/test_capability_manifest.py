@@ -20,6 +20,11 @@ from Gepetto.EC.contracts.capability_manifest import (
 from Gepetto.EC.contracts.tool_catalog import catalog_tool_names
 from Gepetto.M2.flow.action_registry import REGISTRY, ActionCategory
 
+pytestmark = [
+    pytest.mark.gepetto_proof("shared.tool_catalog_contract.oracle.contracts"),
+    pytest.mark.gepetto_proof("m2.action_vocabulary.wiring.contracts"),
+]
+
 # Params handled entirely in the adapter, not present as an action params_type
 # field (mirrors the former test-local table in test_adapter_parity).
 ADAPTER_CONTROL_PARAMS = {

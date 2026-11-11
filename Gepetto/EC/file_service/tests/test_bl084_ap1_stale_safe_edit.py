@@ -30,6 +30,8 @@ from Gepetto.EC.file_service.path_resolver import ResolvedPath
 from Gepetto.EC.file_service.path_resolver import resolve as _resolve_path
 from Gepetto.EC.file_service.write_executor import WriteExecutor
 
+pytestmark = pytest.mark.gepetto_proof("s1.pending_write_integrity.oracle.refusal")
+
 UNLIMITED = ClientLimits(max_lines=0, max_bytes=0)
 
 

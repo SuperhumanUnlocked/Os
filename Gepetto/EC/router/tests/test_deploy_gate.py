@@ -306,6 +306,7 @@ REFUSING = [
 # The in-task gate
 # =====================================================================
 
+@pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.router_start_gate")
 class TestTheInTaskGate:
 
     @pytest.mark.parametrize("case", REFUSING)

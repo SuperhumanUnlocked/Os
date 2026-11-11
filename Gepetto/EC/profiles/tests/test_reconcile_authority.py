@@ -76,6 +76,7 @@ def _not_authoritative(monkeypatch):
 # The library entry
 # =====================================================================
 
+@pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.reconciler_authority")
 class TestReconcileAllIsBoundToTheAuthorityRule:
 
     def test_a_non_authoritative_registry_generates_and_deploys_nothing(

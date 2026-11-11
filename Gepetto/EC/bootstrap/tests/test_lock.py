@@ -21,6 +21,8 @@ from Gepetto.EC.mainhost_lifecycle.guard import (
 )
 from Gepetto.EC.bootstrap.spawn import NO_WINDOW
 
+pytestmark = pytest.mark.gepetto_proof("ec_mainhost_lifecycle.process_lifecycle_authority.wiring")
+
 # Win32 names, local to this helper: they are a precondition oracle here, never
 # a probe. The module under test owns no such binding any more, which is what
 # `test_the_temporary_ctypes_probe_is_gone` asserts.

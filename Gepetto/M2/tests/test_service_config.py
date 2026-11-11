@@ -15,6 +15,8 @@ from Gepetto.M2.service import (
     load_worker_policy,
 )
 
+pytestmark = pytest.mark.gepetto_proof("m2.config_dynamic_endpoint.oracle")
+
 # Mirrors the committed config/runtime.json values so a drift in either surfaces
 # as a failure here rather than at service start.
 _BASE = {
@@ -71,6 +73,7 @@ class TestDefaults:
             _listen_port()
 
 
+@pytest.mark.gepetto_proof("cross.runtime_config_surface.wiring.m2")
 class TestEnvOverride:
     def test_env_spark_endpoint_reaches_agent_url(self, bundle, monkeypatch):
         monkeypatch.setenv("GEPETTO_SPARK_ENDPOINT", "http://10.0.0.1:8000/")

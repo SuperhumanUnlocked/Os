@@ -10,6 +10,8 @@ from Gepetto.EC.bootstrap.facts import (
 )
 from Gepetto.EC.mainhost_lifecycle.controller import managed_facts, resolve_scope
 
+pytestmark = pytest.mark.gepetto_proof("ec_bootstrap.start_decision_core.wiring")
+
 MANAGED = ("access", "router", "workerbee", "m2", "caddy")
 
 

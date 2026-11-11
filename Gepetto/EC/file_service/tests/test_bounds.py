@@ -23,6 +23,8 @@ from Gepetto.MK.governance.testing import SlotActivation, provision_test_governa
 from .. import bounds as BOUNDS
 from ..adapters.http_adapter import create_app
 
+pytestmark = pytest.mark.gepetto_proof("s1.file_io_search_resource_bounds.oracle")
+
 
 @pytest.fixture
 def http_client():
@@ -243,6 +245,8 @@ class TestHTTPBounds:
         assert resp.status_code == 422
 
 
+@pytest.mark.gepetto_proof("shared.input_bound_parity.oracle")
+@pytest.mark.gepetto_proof("cross.contract_declaration_surface.oracle")
 class TestBoundsParity:
     """Each bound is rejected by BOTH transports for the same out-of-bound
     value: MCP refuses the call at argument validation, HTTP returns 422."""

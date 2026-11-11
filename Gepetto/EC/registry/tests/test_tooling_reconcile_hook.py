@@ -55,6 +55,8 @@ from Gepetto.EC.registry.tooling import (
     _relevant_row_surface,
 )
 
+pytestmark = pytest.mark.gepetto_proof("ec_profiles.desired_release_convergence.wiring.registry")
+
 
 @pytest.fixture(scope="module")
 def registry_template(tmp_path_factory):

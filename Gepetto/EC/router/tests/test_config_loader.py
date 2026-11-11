@@ -258,6 +258,7 @@ def test_yaml_bind_topology_is_rejected(
     assert "runtime.host" in str(raised.value) or "runtime.port" in str(raised.value)
 
 
+@pytest.mark.gepetto_proof("cross.runtime_config_surface.non_vacuity")
 def test_unreachable_config_layer_is_a_named_failure(tmp_path, clean_env, monkeypatch):
     monkeypatch.setenv("GEPETTO_ROOT", str(tmp_path / "no-bundle"))
     yaml_file = tmp_path / "router.yaml"
@@ -288,6 +289,7 @@ def test_local_override_moves_router_port(
     assert load_config(str(yaml_file)).runtime.port == expected
 
 
+@pytest.mark.gepetto_proof("cross.runtime_config_surface.wiring.router")
 def test_router_bind_host_comes_from_gepetto_config(tmp_path, clean_env, monkeypatch):
     monkeypatch.setenv("GEPETTO_ROOT", str(_gepetto_bundle(tmp_path)))
     yaml_file = tmp_path / "router.yaml"

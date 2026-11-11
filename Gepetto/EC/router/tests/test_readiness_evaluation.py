@@ -23,6 +23,8 @@ from Gepetto.EC.router.core._observation import (
 from Gepetto.EC.router.core._reconciler import ReconcileAction, RowReconcileResult
 from Gepetto.EC.router.core.runtime_manager import RuntimeManager
 
+pytestmark = pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.router")
+
 _MANAGER = "Gepetto.EC.router.core.runtime_manager"
 ID_A = "3f2a" + "0" * 60
 

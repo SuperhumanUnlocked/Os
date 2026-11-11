@@ -20,6 +20,11 @@ from Gepetto.MK.governance.testing import (
 )
 from Gepetto.MK.governance.tooling import GovernanceTooling
 
+pytestmark = [
+    pytest.mark.gepetto_proof("m2.displaced_s1_evidence.oracle"),
+    pytest.mark.gepetto_proof("m2.identity_binding.oracle"),
+]
+
 
 @pytest.fixture
 def env(tmp_path):
@@ -125,6 +130,7 @@ class TestExternalAnchorPath:
         assert resolve(store, cid, presented).failure is expected
 
 
+@pytest.mark.gepetto_proof("cross.governance_library_surface.oracle")
 class TestLifecycleAndIdentity:
     def test_inactive_client(self, env):
         db, tooling, store = env

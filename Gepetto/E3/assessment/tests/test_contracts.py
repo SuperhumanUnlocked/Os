@@ -17,6 +17,8 @@ from Gepetto.E3.assessment import (
     serialize,
 )
 
+pytestmark = pytest.mark.gepetto_proof("assessment.contracts.oracle")
+
 
 def subject(**overrides):
     values = {

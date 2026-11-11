@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.gepetto_proof("s1.package_surface.oracle")
+
 S1_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = S1_ROOT.parents[2]
 

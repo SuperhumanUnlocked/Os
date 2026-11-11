@@ -18,6 +18,12 @@ from Gepetto.M2.dtos.ui.execute import (
 from Gepetto.M2.flow.stores.sqlite_result_store import SQLiteResultStore
 from Gepetto.M2.service import ExecuteRequest, execute, execute_result_status
 
+pytestmark = [
+    pytest.mark.gepetto_proof("m2.execute_dto.wiring"),
+    pytest.mark.gepetto_proof("m2.result_capture.oracle"),
+    pytest.mark.gepetto_proof("m2.result_store_durability.wiring"),
+]
+
 
 class _FakeRegStore:
     def __enter__(self):

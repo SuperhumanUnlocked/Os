@@ -2,7 +2,10 @@ import pytest
 
 from .conftest import create_session
 
+pytestmark = pytest.mark.gepetto_proof("s1.mcp_projection.oracle")
 
+
+@pytest.mark.gepetto_proof("cross.adapter_parity.oracle")
 class TestMCPReads:
     """Read happy-paths: list/read_preview, limit enforcement, response shape."""
 

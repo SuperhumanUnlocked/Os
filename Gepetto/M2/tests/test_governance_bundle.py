@@ -1,3 +1,5 @@
+import pytest
+
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import RUNNING_STATUS
 from Gepetto.M2.policy.governance_bundle import assemble_governance_bundle
@@ -6,6 +8,12 @@ from Gepetto.M2.policy.worker_policy import (
     evaluate_limits,
     evaluate_loop_policy,
 )
+
+pytestmark = [
+    pytest.mark.gepetto_proof("m2.governance_bundle.oracle"),
+    pytest.mark.gepetto_proof("m2.worker_policy_actions.wiring"),
+    pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.m2"),
+]
 
 
 def _ri_worker(**overrides) -> RuntimeInstance:

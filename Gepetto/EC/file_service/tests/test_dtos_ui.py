@@ -15,7 +15,12 @@ from Gepetto.EC.file_service.dtos.ui import (
     WorkspaceRootChangePreviewDTO,
 )
 
-pytestmark = pytest.mark.tier_b
+pytestmark = [
+    pytest.mark.tier_b,
+    pytest.mark.gepetto_proof("s1.ui_dto_response_shape.oracle"),
+    pytest.mark.gepetto_proof("cross.ui_dto_discipline.wiring.file_service"),
+    pytest.mark.gepetto_proof("cross.ui_endpoint_dto_discipline.wiring.file_service"),
+]
 
 
 def _examples(dto_cls) -> list[dict]:

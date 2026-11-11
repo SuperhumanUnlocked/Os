@@ -28,6 +28,11 @@ from Gepetto.MK.governance.testing import make_test_governance_db
 from Gepetto.persistence import state_root
 from Gepetto.persistence.tests.test_state_root import active_release, mark_state_root
 
+pytestmark = [
+    pytest.mark.gepetto_proof("m2.caller_gate.oracle"),
+    pytest.mark.gepetto_proof("m2.result_store_durability.wiring"),
+]
+
 # Called qualified as caller_gate.test_transport — a bare `test_transport` import
 # would be collected by pytest as a test (name starts with test_).
 make_transport = caller_gate.test_transport

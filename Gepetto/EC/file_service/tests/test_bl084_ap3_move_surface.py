@@ -26,6 +26,11 @@ from Gepetto.MK.governance.testing import (
     provision_test_governance_db,
 )
 
+pytestmark = [
+    pytest.mark.gepetto_proof("s1.pending_write_integrity.oracle"),
+    pytest.mark.gepetto_proof("s1.ui_dto_response_shape.oracle"),
+]
+
 OPS_CLIENT = "internal_0"
 REQUESTER = "internal_1"
 

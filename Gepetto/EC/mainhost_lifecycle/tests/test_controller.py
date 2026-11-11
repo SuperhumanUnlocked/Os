@@ -26,6 +26,8 @@ from Gepetto.EC.mainhost_lifecycle.models import (
     new_observation,
 )
 
+pytestmark = pytest.mark.gepetto_proof("ec_bootstrap.start_decision_core.wiring")
+
 MANAGED = managed_identities()
 STAMP = "2026-09-06T00:00:00+00:00"
 

@@ -10,6 +10,8 @@ import pytest
 from Gepetto.EC.contracts import capability_manifest, facet_model, tool_catalog
 from Gepetto.EC.contracts.domains import fileops
 
+pytestmark = pytest.mark.gepetto_proof("shared.input_bound_parity.oracle.contracts")
+
 CONTRACTS_DIR = pathlib.Path(facet_model.__file__).parent
 
 # The constraints relocated from file_service/bounds.py, with the values they

@@ -20,7 +20,11 @@ from Gepetto.EC.router.dtos.ui import (
     RuntimeStatusUiDTO,
 )
 
-pytestmark = pytest.mark.tier_b
+pytestmark = [
+    pytest.mark.tier_b,
+    pytest.mark.gepetto_proof("cross.ui_dto_discipline.wiring.router"),
+    pytest.mark.gepetto_proof("cross.ui_endpoint_dto_discipline.wiring.router"),
+]
 
 # Helpers
 

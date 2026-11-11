@@ -22,6 +22,11 @@ from Gepetto.M2.flow.operation_params import (
 from Gepetto.M2.flow.operation_router import OperationRouter
 from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
 
+pytestmark = [
+    pytest.mark.gepetto_proof("m2.action_vocabulary.wiring"),
+    pytest.mark.gepetto_proof("m2.worker_policy_actions.oracle"),
+]
+
 
 @pytest.fixture
 def temp_workspace():

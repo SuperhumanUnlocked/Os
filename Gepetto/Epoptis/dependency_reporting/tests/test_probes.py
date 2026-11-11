@@ -27,6 +27,7 @@ WINDOWS_ONLY = pytest.mark.skipif(
     os.name != "nt", reason="PATHEXT and the .cmd shim class are Windows"
 )
 
+@pytest.mark.gepetto_proof("epoptis.real_observation_contract.oracle.argv_path_resolution")
 class TestArgvTransportIsReal:
     """The four answers `run_argv` promises, taken from a real process.
 
@@ -43,6 +44,7 @@ class TestArgvTransportIsReal:
         assert code == 0
         assert "Python" in text
 
+@pytest.mark.gepetto_proof("epoptis.real_observation_contract.non_vacuity.argv_path_resolution")
 class TestArgvResolutionLive:
     """PATH resolution, against the real one -- the npm case that caught this.
 

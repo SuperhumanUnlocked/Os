@@ -275,6 +275,7 @@ class TestSummaryParsing:
             assert _reconcile_details(lines) == details
 
 
+@pytest.mark.gepetto_proof("ec_profiles.desired_release_convergence.wiring.bootstrap")
 class TestIsolation:
     """D5/R17: the campaign imports no Registry, binding or deploy code."""
 

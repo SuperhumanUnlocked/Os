@@ -36,6 +36,11 @@ from Gepetto.MK.governance.testing import (
 from Gepetto.MK.governance.tooling import GovernanceTooling
 from Gepetto.persistence.runner import MigrationRunner
 
+pytestmark = [
+    pytest.mark.gepetto_proof("m2.confirmation_lifecycle.oracle"),
+    pytest.mark.gepetto_proof("m2.routing.oracle"),
+]
+
 WINDOWS_ONLY = pytest.mark.skipif(
     os.name != "nt", reason="Move is implemented on the native Windows primitives"
 )

@@ -39,6 +39,7 @@ _DEPLOY_CLASSES = (
 )
 
 
+@pytest.mark.gepetto_proof("ec_device_agents.target_launch_contract.wiring.profiles")
 class TestVocabularyStaysInStepWithTheDeployPort:
     @pytest.mark.parametrize("deploy_class", _DEPLOY_CLASSES)
     def test_every_deploy_class_is_a_client_status(self, deploy_class):

@@ -68,6 +68,7 @@ def test_failure_class_for_denied_reason(reason, expected) -> None:
 # --- Issue-code taxonomy ---
 
 
+@pytest.mark.gepetto_proof("cross.failure_vocabulary.oracle.contracts")
 def test_issue_code_and_class_pins_rulings() -> None:
     """The dot-namespaced issue.code + coarse issue.class per the rulings."""
     assert issue_code_and_class("operator_rejected") == ("approval.rejected", "approval")
@@ -94,6 +95,7 @@ def test_issue_code_and_class_fallback_is_system_namespaced() -> None:
     assert issue_code_and_class("totally_unknown_xyz") == ("system.totally_unknown_xyz", "system")
 
 
+@pytest.mark.gepetto_proof("cross.failure_vocabulary.wiring.contracts")
 def test_issue_code_and_class_total_over_enum() -> None:
     """Every FailureClass member resolves to a non-empty dot-namespaced code and
     a non-empty class -- the projection is total (explicit map or fallback)."""

@@ -45,6 +45,14 @@ from Gepetto.M2.policy.capability_gate import (
     Permit,
 )
 
+pytestmark = [
+    pytest.mark.gepetto_proof("s1.pending_write_integrity.wiring.m2"),
+    pytest.mark.gepetto_proof("m2.confirmation_lifecycle.oracle"),
+    pytest.mark.gepetto_proof("m2.result_store_durability.wiring"),
+    pytest.mark.gepetto_proof("m2.result_wire_contracts.wiring"),
+    pytest.mark.gepetto_proof("m2.validation_outcome.wiring"),
+]
+
 # Lexical stand-in roots for the drift-gate. The gate is a
 # normcase+normpath string compare with NO filesystem access, so these need
 # not be real paths — only consistent across create/approve in a pass case.

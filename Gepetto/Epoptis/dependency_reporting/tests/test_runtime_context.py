@@ -35,6 +35,8 @@ from Gepetto.Epoptis.dependency_reporting.adapters import (
     STATUS_SOURCE_UNAVAILABLE,
 )
 
+pytestmark = pytest.mark.gepetto_proof("persistence.managed_database_lifecycle.wiring")
+
 # The shipped entry, used where the registry's own content is what is under test.
 SQLITE_REGISTERED = caps.REGISTRY[0]
 
@@ -153,6 +155,7 @@ def _inventory(bin_declaration, *, governed=(), version="3.14.7"):
     return out[0] if out else None
 
 
+@pytest.mark.gepetto_proof("epoptis.real_observation_contract.oracle.declared_interpreter")
 class TestHostInventoryResolvesItsProbeBinary:
     """The block says where the row's interpreter came from, and how it knows.
 
@@ -168,6 +171,7 @@ class TestHostInventoryResolvesItsProbeBinary:
         assert row["is_governed_runtime"] is False
         assert row["conflicting_sources"] == []
 
+@pytest.mark.gepetto_proof("epoptis.real_observation_contract.non_vacuity.declared_interpreter")
 class TestHostInventoryLive:
     """Resolution against the real filesystem and the real PATH.
 

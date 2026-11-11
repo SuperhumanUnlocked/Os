@@ -16,6 +16,8 @@ from Gepetto.M2.flow.operation_result import (
     OperationResult,
 )
 
+pytestmark = pytest.mark.gepetto_proof("m2.result_wire_contracts.oracle")
+
 # ---------------------------------------------------------------------------
 # 1. Construction
 # ---------------------------------------------------------------------------

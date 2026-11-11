@@ -155,6 +155,7 @@ def _dist_info(site_packages: Path, name: str, version: str, *, body: str = "") 
     return directory
 
 
+@pytest.mark.gepetto_proof("epoptis.real_observation_contract.oracle.dist_info_metadata")
 class TestInstalledMetadataIsRead:
     """The parser, against metadata this test wrote.
 
@@ -169,6 +170,7 @@ class TestInstalledMetadataIsRead:
         _dist_info(tmp_path, "Some_Package", "1.2.3")
         assert w.installed_distributions(tmp_path) == {"some-package": "1.2.3"}
 
+@pytest.mark.gepetto_proof("epoptis.real_observation_contract.non_vacuity.dist_info_metadata")
 class TestInstalledMetadataLive:
     """The same parser, against the environment this suite is running in.
 

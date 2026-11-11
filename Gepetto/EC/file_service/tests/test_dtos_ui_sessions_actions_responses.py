@@ -29,6 +29,8 @@ from Gepetto.EC.file_service.dtos.ui.sessions import (
     SessionsListResponse,
 )
 
+pytestmark = pytest.mark.gepetto_proof("s1.ui_dto_response_shape.oracle")
+
 
 def _session_request_payload() -> dict:
     """IST-shape of a single SessionRequest.to_dict() item.

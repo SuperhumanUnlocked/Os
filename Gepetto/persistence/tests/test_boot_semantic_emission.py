@@ -178,6 +178,7 @@ class TestPolicyAndPlan:
 # Preflight exit semantics + once-per-boot binding
 # --------------------------------------------------------------------------
 
+@pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.persistence")
 class TestPreflightBoot:
     def _gov_spec(self, gov_db):
         return dataclasses.replace(DEFAULT_DB_REGISTRY["governance"], db_path=gov_db)

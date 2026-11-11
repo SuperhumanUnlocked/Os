@@ -37,6 +37,8 @@ from Gepetto.EC.router.config.runtimes_schema import (
     RuntimesConfig,
 )
 
+pytestmark = pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.router")
+
 # =====================================================================
 # Fixtures
 # =====================================================================

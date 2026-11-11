@@ -4,6 +4,8 @@ import pytest
 
 from .conftest import create_session
 
+pytestmark = pytest.mark.gepetto_proof("s1.file_io_search_resource_bounds.oracle")
+
 
 class TestMCPSearchContent:
     """Grep semantics: matches, case-insensitivity, context, file pattern, binary skip, truncation, governance."""

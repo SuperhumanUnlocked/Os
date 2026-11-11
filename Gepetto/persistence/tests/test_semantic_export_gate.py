@@ -103,6 +103,8 @@ def _governance_copy(template: Path, directory: Path) -> Path:
     return Path(shutil.copyfile(template, directory / template.name))
 
 
+@pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.persistence")
+@pytest.mark.gepetto_proof("cross.governance_library_surface.non_vacuity")
 class TestBindingCompleteness:
     def test_governance_binds_c1_c2_c3(self, tmp_path, governance_template):
         gov = _governance_copy(governance_template, tmp_path)

@@ -10,6 +10,11 @@ from Gepetto.EC.file_service.file_ops import ClientLimits
 from Gepetto.M2.flow.operation_router import OperationRouter
 from Gepetto.M2.flow.routed_results import RoutedReadResult, batch_preflight_body
 
+pytestmark = [
+    pytest.mark.gepetto_proof("m2.batch_preflight.oracle"),
+    pytest.mark.gepetto_proof("m2.result_wire_contracts.wiring"),
+]
+
 
 def _router(limits):
     """The per-file cap comes from the client snapshot the capability gate's

@@ -17,7 +17,10 @@ from Gepetto.EC.contracts.tool_failure_contract import (
 )
 from Gepetto.EC.file_service.adapters.mcp_adapter import MCPAdapter
 
-pytestmark = pytest.mark.tier_b
+pytestmark = [
+    pytest.mark.tier_b,
+    pytest.mark.gepetto_proof("s1.mcp_projection.oracle.refusal"),
+]
 
 
 class _Body:
@@ -79,6 +82,7 @@ def _apply(body: dict, issue=None) -> dict:
         "path_not_found_now_gets_its_specific_remediation",
     ],
 )
+@pytest.mark.gepetto_proof("cross.failure_vocabulary.oracle.file_service")
 def test_denied_body_carries_class_code_and_remediation(
     fc, body_in, issue_code, check_issue_fn, not_d7, remediation_cue, not_unknown,
 ) -> None:
@@ -99,6 +103,7 @@ def test_denied_body_carries_class_code_and_remediation(
         assert body["remediation"] != canonical_remediation(FailureClass.UNKNOWN.value)
 
 
+@pytest.mark.gepetto_proof("cross.tool_failure_surface.non_vacuity")
 def test_mcp_emits_remediation_for_every_class() -> None:
     # Was 7 suppressed / 20 emitted. AP-3 (D6) rewrote all seven, so MCP now
     # carries prose for the full taxonomy.
@@ -138,6 +143,7 @@ def test_no_off_call_prose_reaches_the_mcp_wire() -> None:
 # --- what must NOT change ---------------------------------------------------
 
 
+@pytest.mark.gepetto_proof("cross.failure_vocabulary.non_vacuity")
 def test_success_body_is_untouched() -> None:
     body = _apply({"status": "success", "content": "hello"})
     assert body == {"status": "success", "content": "hello"}

@@ -17,6 +17,8 @@ from Gepetto.EC.contracts.governance_vocab import (
     RequestedPathKind,
 )
 
+pytestmark = pytest.mark.gepetto_proof("m2.result_wire_contracts.wiring.contracts")
+
 # The six governance wrapper fields, written out once here as the explicit
 # membership pin (the DTO derives AUDIT from its field list, so a literal guard
 # here is the deliberate "edit me on purpose" tripwire).
@@ -30,6 +32,7 @@ _EXPECTED_WRAPPER = {
 }
 
 
+@pytest.mark.gepetto_proof("cross.governance_diagnostics.oracle.contracts")
 class TestFieldSetMembership:
     """Exact membership + the subset invariant."""
 
@@ -94,6 +97,7 @@ class TestDtoSerialisation:
         assert all(d[k] is None for k in d)
 
 
+@pytest.mark.gepetto_proof("cross.governance_diagnostics.wiring")
 class TestSSoTConsumersUseTheDto:
     """The two production consumers source the DTO field list, not local copies."""
 

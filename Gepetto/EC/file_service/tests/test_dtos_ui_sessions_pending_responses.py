@@ -23,6 +23,11 @@ from Gepetto.EC.file_service.dtos.ui.sessions import (
     PendingRequestDTO,
 )
 
+pytestmark = [
+    pytest.mark.gepetto_proof("s1.ui_dto_response_shape.oracle"),
+    pytest.mark.gepetto_proof("m2.result_wire_contracts.wiring.file_service"),
+]
+
 
 def _list_item_payload() -> dict:
     """IST-shape of a single ConfirmationHub.get_pending_requests() item."""

@@ -241,6 +241,7 @@ class TestEnhancedDescriptions:
 # ============================================================================
 
 
+@pytest.mark.gepetto_proof("cross.worker_tool_surface.wiring")
 class TestWorkerProjectionByteIdentical:
     """STOP guard: the worker OpenAI projection cannot drift silently.
 
@@ -344,6 +345,7 @@ class TestWorkerProjectionByteIdentical:
                 )
 
 
+@pytest.mark.gepetto_proof("cross.tool_catalog.wiring.workerbee")
 class TestAllToolNames:
     """Verify ALL_TOOL_NAMES is consistent with CANONICAL_TOOLS."""
 
@@ -562,6 +564,8 @@ def _dto_required(model):
     }
 
 
+@pytest.mark.gepetto_proof("cross.adapter_parity.oracle.workerbee")
+@pytest.mark.gepetto_proof("cross.action_parameter_parity.oracle")
 class TestToolSchemaEndpointContract:
     """Every worker-advertised param must be accepted by its endpoint DTO, and
     every required DTO field must be advertised as required."""

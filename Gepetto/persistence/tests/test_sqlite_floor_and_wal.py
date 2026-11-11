@@ -38,6 +38,8 @@ from Gepetto.persistence import (
 )
 from Gepetto.persistence.runner import MigrationRunner
 
+pytestmark = pytest.mark.gepetto_proof("m2.result_store_durability.wiring.persistence")
+
 # =====================================================================
 # Fixtures
 # =====================================================================

@@ -34,6 +34,8 @@ except ImportError:
     from path_resolver import ResolvedPath
     from path_resolver import resolve as _resolve_path
 
+pytestmark = pytest.mark.gepetto_proof("s1.file_io_search_resource_bounds.oracle")
+
 
 def _rp(workspace, rel: str) -> ResolvedPath:
     """Build a ResolvedPath via the real PathResolver. The resolver checks the

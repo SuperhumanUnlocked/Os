@@ -34,6 +34,8 @@ from Gepetto.EC.mainhost_lifecycle.operations import (
 )
 from Gepetto.EC.mainhost_lifecycle.win_process import ResourceProof, StopKind, StopResult
 
+pytestmark = pytest.mark.gepetto_proof("ec_bootstrap.start_decision_core.wiring")
+
 MANAGED = managed_identities()
 PORTS = {
     "access": ACCESS_PORT,

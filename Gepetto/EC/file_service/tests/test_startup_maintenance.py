@@ -32,6 +32,12 @@ from Gepetto.EC.file_service.pending_maintenance import (
     sweep_orphan_payloads,
 )
 
+pytestmark = [
+    pytest.mark.gepetto_proof("s1.pending_write_integrity.wiring"),
+    pytest.mark.gepetto_proof("s1.persistence_bootstrap.oracle"),
+    pytest.mark.gepetto_proof("m2.sessions.wiring"),
+]
+
 
 def _build_service(temp_workspace, *,
                    run_startup_maintenance: bool = False) -> AccessService:

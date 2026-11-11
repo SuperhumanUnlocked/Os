@@ -56,6 +56,13 @@ from Gepetto.M2.policy.capability_gate import (
     Precheck,
 )
 
+pytestmark = [
+    pytest.mark.gepetto_proof("s1.workspace_path_containment.wiring.m2"),
+    pytest.mark.gepetto_proof("m2.action_vocabulary.wiring"),
+    pytest.mark.gepetto_proof("m2.result_wire_contracts.wiring"),
+    pytest.mark.gepetto_proof("m2.routing.oracle"),
+]
+
 # A file and a directory inside the temp workspace: file-target actions
 # (read*, edit_dry_run) need an existing file, directory-target actions
 # (list/tree/search_content) an existing directory (prepare's facts).

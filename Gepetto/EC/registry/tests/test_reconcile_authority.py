@@ -213,6 +213,7 @@ class TestIsStateRootRegistry:
 # The composition
 # =====================================================================
 
+@pytest.mark.gepetto_proof("ec_profiles.desired_release_convergence.wiring.registry_write_hook")
 class TestHookSelection:
 
     def test_the_authoritative_registry_gets_the_real_hook(

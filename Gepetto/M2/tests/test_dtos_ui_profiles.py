@@ -6,7 +6,10 @@ from pydantic import ValidationError
 
 from Gepetto.M2.dtos.ui import UnifiedProfileDTO, WorkerModelDTO
 
-pytestmark = pytest.mark.tier_b
+pytestmark = [
+    pytest.mark.tier_b,
+    pytest.mark.gepetto_proof("m2.profile_dto.oracle"),
+]
 
 
 def _unified_fields() -> dict:
@@ -56,11 +59,14 @@ class TestUnifiedProfileDTOConstruction:
         ids=["construction_with_all_fields_succeeds",
              "worker_model_construction_with_all_fields_succeeds"],
     )
+    @pytest.mark.gepetto_proof("m2.package_surface.oracle")
+    @pytest.mark.gepetto_proof("cross.ui_dto_discipline.oracle")
     def test_construction_with_all_fields_succeeds(self, dto_cls, fields, expected):
         dto = dto_cls(**fields())
         for name, value in expected.items():
             assert getattr(dto, name) == value
 
+    @pytest.mark.gepetto_proof("cross.ui_dto_discipline.oracle")
     def test_optional_fields_accept_none(self):
         """Ollama-shape: most fields are None except identity + worker_ready."""
         payload = {
@@ -91,6 +97,7 @@ class TestUnifiedProfileDTOConstruction:
         ids=["missing_required_field_raises",
              "worker_model_missing_required_field_raises"],
     )
+    @pytest.mark.gepetto_proof("cross.ui_dto_discipline.non_vacuity")
     def test_missing_required_field_raises(self, dto_cls, fields, missing):
         payload = fields()
         del payload[missing]
@@ -117,12 +124,14 @@ class TestUnifiedProfileDTOConstruction:
         ids=["model_dump_contains_all_keys",
              "worker_model_model_dump_contains_all_keys"],
     )
+    @pytest.mark.gepetto_proof("cross.ui_dto_discipline.oracle")
     def test_model_dump_contains_all_keys(self, dto_cls, fields, expected):
         """Serialization preserves the full field surface."""
         dumped = dto_cls(**fields()).model_dump()
         assert set(dumped.keys()) == expected
 
 
+@pytest.mark.gepetto_proof("cross.ui_dto_discipline.oracle")
 class TestWorkerModelDTOConstruction:
 
     def test_context_limit_optional(self):

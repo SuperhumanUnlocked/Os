@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import uuid
 
+import pytest
+
 from Gepetto.Epoptis.dependency_reporting import probes
 
 from . import host_observation_cache
@@ -36,6 +38,7 @@ def _unique_argv(marker: str) -> list[str]:
     return [sys.executable, "-c", f"print({marker!r})"]
 
 
+@pytest.mark.gepetto_proof("epoptis.real_observation_contract.oracle.replayed_observation")
 class TestObservationCacheIsACacheNotAFake:
     def test_the_first_call_is_taken_and_every_later_one_replayed(self, monkeypatch):
         taken: list[list[str]] = []
@@ -55,6 +58,7 @@ class TestObservationCacheIsACacheNotAFake:
         assert first == (True, "counted", 0)
         assert second is first, "a replay must hand back what was taken, not a rebuild"
 
+@pytest.mark.gepetto_proof("epoptis.real_observation_contract.non_vacuity.replayed_observation")
 class TestObservationCacheTakesALiveObservation:
     """Non-vacuity: the first call is a real process, not a recorded answer.
 

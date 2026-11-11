@@ -145,6 +145,7 @@ class TestProcessTable:
 # S4 -- the ancestor chain the process table exists to make walkable
 # --------------------------------------------------------------------------- #
 
+@pytest.mark.gepetto_proof("ec_bootstrap.real_observation_contract.oracle.parent_chain")
 class TestProcessAncestry:
     """The chain contract, provable without asking this host anything.
 
@@ -208,6 +209,7 @@ class TestProcessAncestry:
         assert observation.ancestor_command_lines == ()
 
 
+@pytest.mark.gepetto_proof("ec_bootstrap.real_observation_contract.non_vacuity.parent_chain")
 class TestProcessAncestryLive:
     """The same walk, against this machine's real process tree.
 

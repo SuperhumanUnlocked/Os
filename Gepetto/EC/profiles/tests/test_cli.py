@@ -21,6 +21,11 @@ from Gepetto.EC.profiles.contracts import (
     ProfileSyncStatus,
 )
 
+pytestmark = [
+    pytest.mark.gepetto_proof("ec_device_agents.target_launch_contract.wiring.profiles"),
+    pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.profiles"),
+]
+
 
 class TestExitClasses:
     @pytest.mark.parametrize(

@@ -7,6 +7,8 @@ import pytest
 from Gepetto.M2.flow import operation_params as op
 from Gepetto.M2.flow.action_registry import REGISTRY, ActionCategory
 
+pytestmark = pytest.mark.gepetto_proof("m2.action_vocabulary.oracle")
+
 EXPECTED_READ_ACTIONS = {
     "read", "stat", "find", "list", "read_preview", "read_tail", "read_range",
     "search_content", "read_multi", "tree", "edit_dry_run",

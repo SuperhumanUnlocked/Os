@@ -13,6 +13,8 @@ from Gepetto.EC.router.api.routes import get_health
 from Gepetto.EC.router.config.schema import BackendConfig
 from Gepetto.EC.router.core.health import HealthProbe, HealthProber
 
+pytestmark = pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.router")
+
 _SERVICE = "Gepetto.EC.router.service"
 
 

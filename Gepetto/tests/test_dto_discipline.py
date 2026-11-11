@@ -396,6 +396,7 @@ def _find_function(tree: ast.Module, func_name: str) -> Optional[ast.AST]:
 # =============================================================================
 
 
+@pytest.mark.gepetto_proof("cross.ui_endpoint_dto_discipline.non_vacuity")
 def test_allowlist_count_matches_expected() -> None:
     """Guard against silent key collisions in UI_STABLE_ENDPOINTS."""
     assert len(UI_STABLE_ENDPOINTS) == EXPECTED_CLASS_A_ENDPOINT_COUNT, (
@@ -410,6 +411,7 @@ def test_allowlist_count_matches_expected() -> None:
     list(UI_STABLE_ENDPOINTS.keys()),
     ids=list(UI_STABLE_ENDPOINTS.keys()),
 )
+@pytest.mark.gepetto_proof("cross.ui_endpoint_dto_discipline.oracle")
 def test_dto_discipline(endpoint: str) -> None:
     """Every Class-A UI endpoint must declare response_model from an allowed dtos.ui module."""
     spec = UI_STABLE_ENDPOINTS[endpoint]

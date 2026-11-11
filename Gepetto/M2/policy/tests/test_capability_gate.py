@@ -43,6 +43,8 @@ from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
 from Gepetto.MK.governance.tooling import GovernanceTooling
 
+pytestmark = pytest.mark.gepetto_proof("m2.capability_gate.oracle")
+
 A = "internal_2"      # occupied, rooted
 B = "external_1"      # occupied, rooted (a second requester)
 

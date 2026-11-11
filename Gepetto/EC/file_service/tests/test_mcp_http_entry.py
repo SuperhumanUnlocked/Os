@@ -43,6 +43,8 @@ from Gepetto.EC.file_service.test_support import (
 from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
 from Gepetto.persistence.state_root import PRODUCTIVE_MARKER_NAME
 
+pytestmark = pytest.mark.gepetto_proof("s1.mcp_projection.oracle")
+
 HTTP_CLIENT = "external_3"
 STDIO_CLIENT = "external_1"
 ANCHOR = "dummy-anchor-bl184-ap3b-http"

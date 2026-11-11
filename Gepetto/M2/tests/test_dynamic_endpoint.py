@@ -19,6 +19,12 @@ from Gepetto.EC.registry.store import ProductiveRegistryRefused, RegistryStore
 from Gepetto.EC.registry.test_support import apply_registry_migrations
 from Gepetto.M2.service import _get_fresh_store, _resolve_llm_endpoint, health
 
+pytestmark = [
+    pytest.mark.gepetto_proof("m2.config_dynamic_endpoint.oracle"),
+    pytest.mark.gepetto_proof("m2.s5_forwarding.oracle"),
+    pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.m2"),
+]
+
 TS = "2026-03-22T12:00:00+00:00"
 
 

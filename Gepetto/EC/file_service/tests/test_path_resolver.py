@@ -13,6 +13,8 @@ from Gepetto.EC.file_service.path_resolver import (
     resolve,
 )
 
+pytestmark = pytest.mark.gepetto_proof("s1.workspace_path_containment.oracle")
+
 
 @pytest.fixture
 def client_root(tmp_path):

@@ -223,6 +223,7 @@ def test_decoded_from_class_projects_canonically(fc):
     assert d.terminal_scope == canonical_terminal_scope(fc)
 
 
+@pytest.mark.gepetto_proof("cross.tool_failure_surface.oracle")
 def test_decoded_from_class_parity_with_wire():
     """A body-less code path and a wire path yield identical typing for the
     same class (single SSOT)."""

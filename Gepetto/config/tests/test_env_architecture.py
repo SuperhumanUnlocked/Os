@@ -5,6 +5,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
+
 from Gepetto.config.env_registry import (
     DIRECT_ENV_REGISTRY,
     SOURCE_OVERRIDES,
@@ -72,6 +74,7 @@ def _direct_reads(path: Path) -> set[tuple[str, str]]:
     return found
 
 
+@pytest.mark.gepetto_proof("config.direct_env_registration.oracle")
 def test_every_direct_production_env_read_is_registered() -> None:
     discovered: set[tuple[str, str]] = set()
     for path in _production_python():

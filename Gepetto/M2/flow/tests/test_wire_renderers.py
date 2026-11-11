@@ -6,6 +6,8 @@ from Gepetto.EC.contracts.tool_failure_contract import issue_code_and_class
 from Gepetto.M2.flow.routed_results import RoutedPollResult, RoutedReadResult
 from Gepetto.M2.flow.wire_renderers import poll_to_wire, read_to_wire
 
+pytestmark = pytest.mark.gepetto_proof("m2.result_wire_contracts.oracle")
+
 READ_ISSUE_CASES = (
     ("denied", "path_validation_error", "path_validation_error"),
     ("denied", "file_not_found", "file_not_found"),
@@ -34,6 +36,7 @@ def _expected_message(failure_class: str | None, reason: str | None) -> str:
 
 
 @pytest.mark.parametrize(("outcome", "failure_class", "reason"), READ_ISSUE_CASES)
+@pytest.mark.gepetto_proof("cross.tool_failure_surface.wiring")
 def test_read_issue_mapping_is_lossless(
     outcome: str,
     failure_class: str | None,

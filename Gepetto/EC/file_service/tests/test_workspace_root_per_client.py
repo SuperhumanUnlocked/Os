@@ -54,6 +54,11 @@ from Gepetto.M2.identity.stores.session_request_store import SessionRequest
 from Gepetto.M2.identity.stores.session_store import SessionData
 from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
 
+pytestmark = [
+    pytest.mark.gepetto_proof("s1.workspace_root_isolation.oracle"),
+    pytest.mark.gepetto_proof("m2.sessions.wiring"),
+]
+
 # ============================================
 # Test Helpers
 # ============================================
@@ -295,6 +300,7 @@ class TestStep0PerClientEnforcement:
 # TestApplyWorkspaceRootChangeIdempotent (5 tests)
 # ============================================
 
+@pytest.mark.gepetto_proof("m2.confirmation_lifecycle.wiring.file_service")
 class TestApplyWorkspaceRootChangeIdempotent:
     """Service-layer apply_workspace_root_change_for_client behaviour."""
 
@@ -896,6 +902,7 @@ class TestApplyWorkspaceRootPathValidation:
 # AccessDecision carries resolver context.
 # ============================================
 
+@pytest.mark.gepetto_proof("cross.contract_declaration_surface.wiring")
 class TestAccessDecisionDiagnostics:
     """AccessDecision carries resolved_path, client_workspace_root, and
     requested_path_kind whenever the resolver ran. Identity-only failure

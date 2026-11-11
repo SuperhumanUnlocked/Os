@@ -7,6 +7,8 @@ import pytest
 from Gepetto.M2.flow import operation_params as op
 from Gepetto.M2.flow import operation_router as opr
 
+pytestmark = pytest.mark.gepetto_proof("m2.routing.oracle")
+
 READ_PARAM_CLASSES = [
     "ListParams", "ReadPreviewParams", "ReadTailParams", "ReadRangeParams",
     "SearchContentParams", "ReadMultiParams", "TreeParams",

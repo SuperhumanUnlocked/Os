@@ -36,6 +36,8 @@ from Gepetto.EC.mainhost_lifecycle.win_process import (
     terminate_if_same,
 )
 
+pytestmark = pytest.mark.gepetto_proof("ec_bootstrap.start_decision_core.wiring")
+
 PORT = 59999
 SIG = "-m uvicorn disposable.app:app"
 

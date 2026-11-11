@@ -15,6 +15,11 @@ from Gepetto.M2.service import (
     select_instance,
 )
 
+pytestmark = [
+    pytest.mark.gepetto_proof("m2.instance_selection.oracle"),
+    pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.m2"),
+]
+
 # Canonical UUIDv4 — /execute hard-rejects a missing/non-canonical id.
 CANON = "22222222-2222-4222-8222-222222222222"
 TS = "2026-08-12T12:00:00+00:00"

@@ -37,6 +37,8 @@ from Gepetto.EC.profiles.tests.support import (
     _row,
 )
 
+pytestmark = pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.profiles")
+
 # The `store` fixture, loaded as a plugin module. Not a `conftest.py`:
 # the planner classifies any file with that name as global test infra and
 # would plan a GLOBAL sweep for every edit to it (see `_fixtures.py`).
@@ -238,6 +240,7 @@ class TestRefusalBlocksTheRemoteCall:
         assert deploy.calls == []
 
 
+@pytest.mark.gepetto_proof("persistence.managed_database_lifecycle.wiring.profiles")
 class TestRootGuard:
     """Fail-closed: a dev lane holds test rows and must not reach a device."""
 
@@ -331,6 +334,7 @@ class TestRootGuard:
         assert result.status is ClientSyncStatus.UNBOUND
 
 
+@pytest.mark.gepetto_proof("ec_device_agents.target_launch_contract.wiring.profiles")
 class TestAggregation:
     """F3/D8: DEGRADED is a property of the run, never of one client."""
 

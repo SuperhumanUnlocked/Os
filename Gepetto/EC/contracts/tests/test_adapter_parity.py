@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from fastmcp import FastMCP
 
 from Gepetto.EC.contracts import tool_catalog
@@ -29,6 +30,12 @@ from Gepetto.EC.file_service.adapters.http_endpoints_ops_sessions import (
 )
 from Gepetto.EC.file_service.adapters.mcp_adapter import channel_tools, register_tools
 from Gepetto.EC.workerbee.tool_schema import CANONICAL_TOOLS
+
+pytestmark = [
+    pytest.mark.gepetto_proof("shared.tool_catalog_contract.wiring.contracts"),
+    pytest.mark.gepetto_proof("cross.adapter_parity.wiring.contracts"),
+    pytest.mark.gepetto_proof("cross.ui_endpoint_dto_discipline.wiring.contracts"),
+]
 
 CATALOG: dict[str, dict[str, Any]] = tool_catalog._CATALOG
 

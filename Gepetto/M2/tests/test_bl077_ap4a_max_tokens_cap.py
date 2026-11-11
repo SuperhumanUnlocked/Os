@@ -8,6 +8,11 @@ from fastapi.testclient import TestClient
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.M2.service import app as m2_app
 
+pytestmark = [
+    pytest.mark.gepetto_proof("m2.instance_selection.oracle"),
+    pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.m2"),
+]
+
 CANON = "44444444-4444-4444-8444-444444444444"
 TS = "2026-08-12T12:00:00+00:00"
 
