@@ -20,3 +20,7 @@ PM path as `<engineering-root>\workspace`.
 ## Live git is forbidden
 
 Emit ready-to-run commands; the operator executes them.
+
+Only exception: commit authority explicitly granted by the WO in a section
+`GIT AUTHORITY IN THIS WO` (`master.md` §2.10): `git add` of your own
+in-scope changes and `git commit` on the lane branch. Nothing else.

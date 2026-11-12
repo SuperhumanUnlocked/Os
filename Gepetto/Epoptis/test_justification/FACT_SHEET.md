@@ -240,17 +240,9 @@ Each signal is worth one point, the total is capped at 3, and nothing else enter
 
 ## Writing new tests
 
-A new or expanded test is admitted only when it justifies all of:
+**Test admission authority:** `D:\Gepetto_PM\Core\Test_Strategy.md` (Product and DevInfra). Apply the first-fail decision before creating or retaining permanent regression tests; new code does not itself require them. Tier A/B and execution: `D:\Gepetto_PM\master.md` §6.
 
-- **Harm:** Severity (what slips through: critical, high, low) × Likelihood (high, medium, low, with evidence such as churn of the guarded path).
-- **Plausibility:** the fault is one a real change can introduce.
-- **Effectiveness:** independent evidence that the test detects that fault.
-- **Uniqueness:** no existing test or engine guard already catches it.
-- **Economy (Cost):** seconds per run × runs per week, plus maintenance.
-
-Harm is weighed against cost: critical × high runs at every gate; critical × low runs at T3 only or is rebuilt cheaper; low × low is not written. Without a justification the default is reject. A test proves product behaviour; a test whose subject is a test name, node id, count or catalog entry is not admitted.
-
-Three or more cases of the same rule are written as one table-driven test (`@pytest.mark.parametrize`), each row with its own expectation, never as a series of near-identical functions. Every new test carries its criticality tier: A (critical state, all gates) unmarked; B (effective, no consequential fault) `tier_b`, T3 only; C (pure form) is not written. A merge never folds an A test into a B keeper.
+This reporter and `test_justification/disposition.json` provide optional diagnostic observations, **not** admission decisions, mandatory per-test entries or an additional gate.
 
 ---
 
