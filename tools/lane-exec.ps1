@@ -20,7 +20,9 @@ param(
     [string]$AttestationOutput,
     [string]$ExecutionOwner,
     [switch]$Serialized,
-    [string]$TargetIdentity
+    [string]$TargetIdentity,
+    [string]$CommittedBase,
+    [string]$CommittedTip
 )
 
 Set-StrictMode -Version 2.0
