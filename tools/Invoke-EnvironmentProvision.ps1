@@ -25,7 +25,7 @@
         Gepetto/Epoptis/dependency_reporting/FACT_SHEET.md, "Used By"). uv runs
         there offline, frozen or locked, in a neutral temporary cwd and cache.
 
-    Provision, per world: the process guard, then the sync setup.ps1 performs
+    Provision, per world: the process guard, then the world's sync
     (`uv sync --locked --managed-python` in the world directory) with
     VIRTUAL_ENV, UV_PROJECT_ENVIRONMENT, UV_PROJECT, PYTHONPATH and PYTHONHOME
     removed for the child and restored afterwards, also when uv fails, then
@@ -44,6 +44,12 @@
     or one comma-separated string. They run in that order; any other name is
     refused. Verify of Device and Assessment needs the Root world's
     interpreter, because the observer runs on it.
+
+.PARAMETER SyncLog
+    Optional absolute file path, Provision of exactly one world only. It
+    receives the combined uv output of that world's sync, written whether uv
+    passes or fails. It is not written when the sync never starts (a refusal
+    before it). setup.ps1 passes its per-world uv_sync*.log here.
 
 .NOTES
     Refusals (per world, each reported as BLOCKED with its reason):
@@ -83,7 +89,8 @@ param(
     [Parameter(Mandatory = $true)][ValidateSet('Provision', 'Verify')][string]$Action,
     # Not a ValidateSet: `pwsh -File ... -Worlds Root,Device` binds one string,
     # so comma lists are split and checked by the script itself.
-    [string[]]$Worlds = @('Root', 'Device', 'Assessment')
+    [string[]]$Worlds = @('Root', 'Device', 'Assessment'),
+    [string]$SyncLog = ''
 )
 
 Set-StrictMode -Version Latest
@@ -332,14 +339,26 @@ function Invoke-WorldVerify($Layout, [string]$Root, $Row) {
 }
 
 function Invoke-WorldSync($Layout) {
-    <# The sync setup.ps1 runs, with nothing inherited that could redirect it. #>
+    <# The world's sync, with nothing inherited that could redirect it. #>
     $scrub = @{}
     foreach ($name in $SCRUBBED_VARIABLES) { $scrub[$name] = $null }
+    $output = @()
+    $code = $null
     $saved = Set-ProcessEnvironment $scrub
     try {
-        Invoke-Native "$($Layout.World) uv sync" $script:Uv @('sync', '--locked', '--managed-python') $Layout.Dir | Out-Null
+        Push-Location -LiteralPath $Layout.Dir
+        try {
+            $output = @(& $script:Uv sync --locked --managed-python 2>&1 | ForEach-Object { "$_" })
+            $code = $LASTEXITCODE
+        } finally {
+            Pop-Location
+        }
     } finally {
         [void](Set-ProcessEnvironment $saved)
+        if ($SyncLog) { Set-Content -LiteralPath $SyncLog -Value $output -Encoding utf8 }
+    }
+    if ($code -ne 0) {
+        Stop-Refused "$($Layout.World) uv sync failed (exit $code): $(($output -join ' ').Trim())"
     }
 }
 
@@ -378,6 +397,14 @@ try {
         Stop-Refused "-Worlds takes Root, Device, Assessment; got: $($Worlds -join ',')"
     }
     $selected = @($WORLD_ORDER | Where-Object { $_ -in $named })
+    if ($SyncLog) {
+        if ($Action -ne 'Provision' -or $selected.Count -ne 1) { Stop-Refused '-SyncLog needs -Action Provision and exactly one world' }
+        if (-not [System.IO.Path]::IsPathRooted($SyncLog)) { Stop-Refused "-SyncLog must be absolute: $SyncLog" }
+        $SyncLog = [System.IO.Path]::GetFullPath($SyncLog)
+        if (-not (Test-Path -LiteralPath (Split-Path -Path $SyncLog -Parent) -PathType Container)) {
+            Stop-Refused "-SyncLog directory does not exist: $SyncLog"
+        }
+    }
 
     foreach ($world in $selected) {
         $layout = Get-WorldLayout $root $world
