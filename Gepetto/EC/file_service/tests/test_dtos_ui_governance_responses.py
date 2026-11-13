@@ -29,7 +29,10 @@ from Gepetto.EC.file_service.dtos.ui.governance import (
     session_ttl_text,
 )
 
-pytestmark = pytest.mark.tier_b
+pytestmark = [
+    pytest.mark.tier_b,
+    pytest.mark.gepetto_proof("s1.ui_dto_response_shape.oracle"),
+]
 
 
 def _client_dto(client_id: str = "external_1", bound: bool = True) -> GovernanceClientDTO:

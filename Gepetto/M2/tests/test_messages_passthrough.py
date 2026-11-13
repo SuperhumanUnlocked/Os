@@ -11,7 +11,10 @@ from Gepetto.M2.flow.execution_router import (
     forward_to_s2_ollama,
 )
 
-pytestmark = pytest.mark.tier_b
+pytestmark = [
+    pytest.mark.tier_b,
+    pytest.mark.gepetto_proof("m2.s2_forwarding.oracle"),
+]
 
 SAMPLE_HISTORY = [
     {"role": "user", "content": "Hello"},

@@ -38,6 +38,12 @@ from Gepetto.M2.policy.capability_gate import (
     Precheck,
 )
 
+pytestmark = [
+    pytest.mark.gepetto_proof("s1.workspace_path_containment.wiring.m2"),
+    pytest.mark.gepetto_proof("m2.confirmation_lifecycle.wiring"),
+    pytest.mark.gepetto_proof("m2.routing.oracle"),
+]
+
 # An existing file inside the temp workspace (append/delete/edit need one).
 FILE = "x.txt"
 

@@ -12,6 +12,8 @@ from Gepetto.M2 import service
 from Gepetto.M2.flow.stores.sqlite_result_store import SQLiteResultStore
 from Gepetto.M2.service import execute_result_status
 
+pytestmark = pytest.mark.gepetto_proof("m2.result_store_durability.oracle")
+
 _LEGACY_RE = re.compile(r"corr-[0-9a-f]{12}")
 
 

@@ -103,6 +103,7 @@ class TestBl143Parity:
             item.value for item in RouterPresence
         }
 
+    @pytest.mark.gepetto_proof("ec_device_agents.target_launch_contract.wiring.mainhost_lifecycle")
     def test_device_agent_mirror_uses_the_same_presence_values(self):
         from Gepetto.EC.device_agents.app.core.models import (
             PresenceState as AgentPresence,

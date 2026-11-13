@@ -28,6 +28,8 @@ from Gepetto.EC.router.dtos.ui import HeavyStopResponse
 
 from ._inventory_seam import deployed_reader, generatable
 
+pytestmark = pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.router")
+
 _MANAGER = "Gepetto.EC.router.core.runtime_manager"
 ID_A = "3f2a" + "0" * 60
 ID_B = "9c71" + "1" * 60

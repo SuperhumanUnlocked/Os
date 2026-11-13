@@ -41,6 +41,8 @@ from Gepetto.EC.file_service.file_ops import EditOperation, FileOperations, Move
 from Gepetto.EC.file_service.write_executor import WriteExecutor
 from Gepetto.M2.flow import operation_params as op
 
+pytestmark = pytest.mark.gepetto_proof("s1.file_action_executor.oracle")
+
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------

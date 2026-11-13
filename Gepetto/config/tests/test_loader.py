@@ -141,6 +141,7 @@ class TestNestedHelpers:
         assert d["a"]["b"]["c"] == 42
 
 
+@pytest.mark.gepetto_proof("cross.runtime_config_surface.oracle")
 class TestLoadConfig:
     def test_load_base_only(self, bundle_root, clean_env):
         config = load_config(bundle_root=bundle_root, normalize_paths=False)
@@ -258,6 +259,7 @@ class TestPrintResolvedConfig:
         assert "***REDACTED***" in output
 
 
+@pytest.mark.gepetto_proof("cross.runtime_config_surface.oracle")
 class TestServiceEnvOverrides:
     """The ENV keys the bootstrap campaign exports must all land in config."""
 

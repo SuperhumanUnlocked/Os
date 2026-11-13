@@ -12,6 +12,8 @@ from Gepetto.EC.contracts.domains import fileops
 from Gepetto.EC.file_service.adapters import mcp_adapter
 from Gepetto.EC.workerbee.tool_schema import format_openai_tools
 
+pytestmark = pytest.mark.gepetto_proof("cross.action_parameter_parity.wiring")
+
 CAT = tool_catalog._CATALOG
 MCP = "mcp"
 WORKER = "worker"
@@ -155,6 +157,7 @@ def test_matrix_covers_every_tool_and_projection() -> None:
     assert {c.projection for c in MATRIX} == {MCP, WORKER}
 
 
+@pytest.mark.gepetto_proof("cross.action_parameter_parity.non_vacuity")
 def test_matrix_is_non_trivial() -> None:
     """Guard against a matrix that silently derives to nothing."""
     assert len(APPLICABLE) > 100, f"only {len(APPLICABLE)} applicable cells"

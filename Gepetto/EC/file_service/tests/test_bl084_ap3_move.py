@@ -64,6 +64,11 @@ from Gepetto.MK.governance.testing import (
     provision_test_governance_db,
 )
 
+pytestmark = [
+    pytest.mark.gepetto_proof("s1.pending_write_integrity.oracle"),
+    pytest.mark.gepetto_proof("s1.workspace_path_containment.oracle"),
+]
+
 WINDOWS_ONLY = pytest.mark.skipif(
     os.name != "nt", reason="Move is implemented on the native Windows primitives"
 )

@@ -6,6 +6,8 @@ nothing downstream can say which profile set is deployed.
 """
 from __future__ import annotations
 
+import pytest
+
 import Gepetto.EC.registry.generator.vllm  # noqa: F401 - registers the emitter
 from Gepetto.EC.device_agents.deploy.manifests import (
     compute_profile_bundle_id,
@@ -14,6 +16,8 @@ from Gepetto.EC.device_agents.deploy.manifests import (
 from Gepetto.EC.registry.generator import generate_client_release
 
 from .test_generator_vllm import _row
+
+pytestmark = pytest.mark.gepetto_proof("ec_device_agents.target_launch_contract.wiring.registry")
 
 # sha256 of empty input: the identity of a release with no artefacts.
 EMPTY_DIGEST = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"

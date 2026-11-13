@@ -656,6 +656,7 @@ def _work_dirs_gone(result: subprocess.CompletedProcess, temp: Path) -> None:
 # --------------------------------------------------------------------------- #
 
 
+@pytest.mark.gepetto_proof("dev.release_tooling.non_vacuity")
 class TestActivationCycle:
     def test_activate_activate_switch_back_activate(self, prod):
         first = prod.activate("r1")
@@ -1168,6 +1169,7 @@ _CRASH_STATES = [
 ]
 
 
+@pytest.mark.gepetto_proof("dev.release_tooling.oracle.recovery")
 class TestInterruptedCutover:
     # Both tools finish a journal through the same Resume-Journal (release-common.ps1):
     # every crash point on activate, two on switch-back.
@@ -1361,6 +1363,7 @@ class TestInterruptedCutover:
 # --------------------------------------------------------------------------- #
 
 
+@pytest.mark.gepetto_proof("dev.release_tooling.oracle.refusal")
 class TestCutoverRefusals:
     @pytest.mark.parametrize("args,text", [
         pytest.param(("activate", "-Tag", "r2"), "{broken", id="activate-not-json"),

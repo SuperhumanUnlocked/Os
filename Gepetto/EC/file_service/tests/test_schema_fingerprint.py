@@ -12,6 +12,8 @@ from fastmcp.tools import Tool
 from Gepetto.EC.contracts import tool_catalog
 from Gepetto.EC.file_service.adapters import mcp_adapter
 
+pytestmark = pytest.mark.gepetto_proof("shared.tool_catalog_contract.wiring")
+
 
 class _Spy:
     def __getattr__(self, _n):

@@ -39,6 +39,8 @@ from Gepetto.EC.registry.store import RegistryStore
 from Gepetto.EC.registry.test_support import apply_registry_migrations
 from Gepetto.EC.registry.tooling import ClientFKError, RegistryTooling
 
+pytestmark = pytest.mark.gepetto_proof("ec_profiles.desired_release_convergence.wiring.registry")
+
 
 @pytest.fixture(scope="module")
 def registry_template(tmp_path_factory):

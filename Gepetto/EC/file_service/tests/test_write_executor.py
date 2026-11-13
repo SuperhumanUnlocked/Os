@@ -20,6 +20,8 @@ from Gepetto.EC.file_service.write_executor import (
     WriteExecutor,
 )
 
+pytestmark = pytest.mark.gepetto_proof("s1.pending_write_integrity.oracle")
+
 
 @pytest.fixture
 def temp_dir(tmp_path):
@@ -192,6 +194,7 @@ def test_execute_append_prehash_absent_target_gone(
     assert not (temp_dir["workspace_root"] / path).exists()
 
 
+@pytest.mark.gepetto_proof("s1.workspace_path_containment.wiring.refusal")
 def test_path_resolution_failure_domain_error(write_executor, mock_file_ops, temp_dir):
     """A path escaping the client root is rejected by the PathResolver before
     any mutation; the executor surfaces it as a domain failure."""

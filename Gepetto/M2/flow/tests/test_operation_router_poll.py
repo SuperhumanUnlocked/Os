@@ -25,6 +25,11 @@ from Gepetto.M2.policy.capability_gate import (
     PollRef,
 )
 
+pytestmark = [
+    pytest.mark.gepetto_proof("m2.poll_projection.oracle"),
+    pytest.mark.gepetto_proof("m2.result_wire_contracts.wiring"),
+]
+
 
 def _permit(client_id: str) -> Permit:
     return Permit(

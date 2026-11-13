@@ -21,6 +21,8 @@ from Gepetto.EC.mainhost_lifecycle.operations import (
     ServiceOutcome,
 )
 
+pytestmark = pytest.mark.gepetto_proof("ec_mainhost_lifecycle.process_lifecycle_authority.wiring")
+
 TERMINALS = [
     pytest.param(CampaignVerdict.READY, CampaignCause.NONE, cli.EXIT_READY, id="READY-0"),
     pytest.param(

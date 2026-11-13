@@ -8,6 +8,12 @@ from fastapi.testclient import TestClient
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.M2.service import app as m2_app
 
+pytestmark = [
+    pytest.mark.gepetto_proof("m2.component_journey.oracle"),
+    pytest.mark.gepetto_proof("m2.s5_forwarding.oracle"),
+    pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.m2"),
+]
+
 # Canonical UUIDv4 — /execute hard-rejects a missing/non-canonical id.
 CANON = "11111111-1111-4111-8111-111111111111"
 

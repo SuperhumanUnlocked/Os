@@ -8,6 +8,11 @@ from Gepetto.EC.file_service.adapters.http_common import (
 )
 from Gepetto.M2.flow.routed_results import RoutedReadResult
 
+pytestmark = [
+    pytest.mark.gepetto_proof("governance.ops_authorization.oracle.refusal"),
+    pytest.mark.gepetto_proof("m2.result_wire_contracts.wiring.file_service"),
+]
+
 
 def test_routed_read_to_http_denied_forwards_failure_class() -> None:
     """A mapped denied read result carries failure_class on the 403 body;

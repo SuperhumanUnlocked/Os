@@ -17,6 +17,8 @@ from Gepetto.persistence.db_registry import (
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.seed import SeedError, apply_seeds
 
+pytestmark = pytest.mark.gepetto_proof("persistence.managed_database_lifecycle.wiring.mk")
+
 # tests/ → governance/
 _GOVERNANCE_DIR = Path(__file__).resolve().parent.parent
 
@@ -57,6 +59,7 @@ def seeded_db(migrated_db):
 
 class TestGovernanceDbSpec:
 
+    @pytest.mark.gepetto_proof("cross.persistence_library_surface.non_vacuity")
     def test_governance_is_in_default_registry(self):
         assert "governance" in _DEFAULT_DB_REGISTRY
 
@@ -102,6 +105,7 @@ class TestGovernanceDbSpec:
         assert f"expected={expected_version(spec)}" in out
 
 
+@pytest.mark.gepetto_proof("cross.persistence_library_surface.oracle")
 class TestGovernanceMigration:
 
     def test_migration_creates_clients_table(self, migrated_db):

@@ -122,6 +122,7 @@ def test_list_bindings_applies_the_same_defaults_as_load(tmp_path):
     assert enumerated == load_binding("spark", path=p)
 
 
+@pytest.mark.gepetto_proof("persistence.managed_database_lifecycle.wiring.device_agents")
 def test_both_entry_points_default_to_the_state_root(tmp_path, monkeypatch):
     """BL-050 AP-3: the binding file is operator state on paths.data_dir, not a
     source artifact beside the device-agent code. Both entry points resolve the

@@ -14,6 +14,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.gepetto_proof("e3_devtools.repository_hygiene.oracle")
+
 REPO_ROOT = Path(__file__).resolve().parents[4]
 CHECKER = REPO_ROOT / "tools" / "check_import_boundaries.py"
 

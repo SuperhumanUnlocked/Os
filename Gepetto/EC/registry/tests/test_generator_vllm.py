@@ -439,6 +439,7 @@ class TestStartScript:
 # Verification against the real Device-Agent contract
 # =====================================================================
 
+@pytest.mark.gepetto_proof("ec_device_agents.target_launch_contract.wiring.registry")
 class TestVerifySpecs:
 
     def test_generated_specs_pass_the_agents_own_validator(self, tmp_path):

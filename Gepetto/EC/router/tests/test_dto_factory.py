@@ -22,7 +22,10 @@ from Gepetto.EC.router.dtos.ui.factory import (
 )
 from Gepetto.MK.governance.models import DEFAULT_GRANTS, Client
 
-pytestmark = pytest.mark.tier_b
+pytestmark = [
+    pytest.mark.tier_b,
+    pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.router"),
+]
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -64,6 +67,7 @@ def _make_instance(**overrides) -> RuntimeInstance:
     return RuntimeInstance(**base)
 
 
+@pytest.mark.gepetto_proof("cross.governance_library_surface.wiring")
 class TestFullMapping:
     """Only productive profile/status facts cross the Router API boundary."""
 

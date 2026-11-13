@@ -30,6 +30,8 @@ from Gepetto.EC.file_service.adapters.mcp_http_config import (
     load_mcp_http_config,
 )
 
+pytestmark = pytest.mark.gepetto_proof("s1.mcp_projection.oracle")
+
 _RUNTIME_JSON = Path(__file__).resolve().parents[3] / "config" / "runtime.json"
 _TEMPLATE = (
     Path(__file__).resolve().parents[1] / "config" / "mcp_http.local.json.template"

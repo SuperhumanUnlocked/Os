@@ -12,6 +12,11 @@ from Gepetto.M2.flow.execution_router import normalize_s2_response
 from Gepetto.M2.flow.stores.sqlite_result_store import SQLiteResultStore
 from Gepetto.M2.service import ExecuteRequest, execute
 
+pytestmark = [
+    pytest.mark.gepetto_proof("m2.correlation.wiring"),
+    pytest.mark.gepetto_proof("m2.result_store_durability.oracle"),
+]
+
 CANON = "11111111-1111-4111-8111-111111111111"
 OTHER = "22222222-2222-4222-8222-222222222222"
 

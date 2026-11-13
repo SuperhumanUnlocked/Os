@@ -4,6 +4,8 @@ import pytest
 
 from .conftest import create_session
 
+pytestmark = pytest.mark.gepetto_proof("s1.mcp_projection.oracle")
+
 
 class TestMCPTree:
     """Recursive tree: structure, sizes, depth/exclude/truncation knobs, governance."""

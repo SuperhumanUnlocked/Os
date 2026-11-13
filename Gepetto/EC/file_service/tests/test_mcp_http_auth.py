@@ -43,6 +43,8 @@ from Gepetto.MK.governance.testing import (
 )
 from Gepetto.MK.governance.tooling import GovernanceTooling
 
+pytestmark = pytest.mark.gepetto_proof("s1.mcp_projection.oracle")
+
 ISSUER = "https://gepetto-test.cloudflareaccess.com"
 AUDIENCE = "aud-0123456789abcdef"
 EMAIL = "Owner@Example.com"

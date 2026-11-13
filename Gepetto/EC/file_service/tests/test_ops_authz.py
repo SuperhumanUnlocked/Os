@@ -49,6 +49,11 @@ from Gepetto.M2.identity.session_manager import (
 )
 from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
 
+pytestmark = [
+    pytest.mark.gepetto_proof("governance.ops_authorization.oracle"),
+    pytest.mark.gepetto_proof("m2.displaced_s1_evidence.oracle"),
+]
+
 # ============================================
 # Test Helpers
 # ============================================

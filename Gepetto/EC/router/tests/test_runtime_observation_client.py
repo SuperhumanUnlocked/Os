@@ -18,6 +18,8 @@ from Gepetto.EC.router.core._observation import (
     observe_runtime,
 )
 
+pytestmark = pytest.mark.gepetto_proof("ec_device_agents.target_launch_contract.wiring.router")
+
 AGENT = "http://spark-509a:8000"
 NAME = "vllm-qwen"
 ID_A = "3f2a" + "0" * 60

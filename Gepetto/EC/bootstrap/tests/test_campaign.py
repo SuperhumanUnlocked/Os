@@ -323,6 +323,7 @@ class TestEnvExport:
         assert environ["PORT"] == "8100"
 
 
+@pytest.mark.gepetto_proof("ec_mainhost_lifecycle.process_lifecycle_authority.wiring")
 class TestCampaignLockLifecycle:
     def test_the_lock_is_released_on_a_successful_campaign(self, tmp_path):
         lock = CampaignLock(tmp_path / "c.lock", pid=1, is_live=lambda p: False)

@@ -16,6 +16,8 @@ from Gepetto.EC.contracts.tool_catalog import (
 from Gepetto.EC.workerbee.tool_schema import CANONICAL_TOOLS
 
 
+@pytest.mark.gepetto_proof("cross.tool_catalog.oracle")
+@pytest.mark.gepetto_proof("cross.worker_tool_surface.oracle")
 class TestChannelMembership:
     def test_worker_count(self):
         assert len(worker_tool_names()) == 16
@@ -36,6 +38,7 @@ class TestChannelMembership:
         assert mcp_only == {"access_poll"}
 
 
+@pytest.mark.gepetto_proof("cross.tool_catalog.wiring.contracts")
 class TestWorkerProjection:
     def test_worker_surface_sources_from_catalog(self):
         # the worker tool-schema is a projection of the catalog -- this is the

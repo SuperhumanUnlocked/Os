@@ -1,3 +1,4 @@
+// @gepetto-proof ec_ui.pending.oracle
 // Pure reconcile unit.
 //
 // Runtime: Node's built-in test runner + assert. No npm, no package.json, no

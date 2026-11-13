@@ -191,6 +191,7 @@ class TestSparkWarning:
 # S5 -- the observation preflight consumes, taken rather than constructed
 # ---------------------------------------------------------------------------
 
+@pytest.mark.gepetto_proof("ec_bootstrap.real_observation_contract.oracle.environment_presence")
 class TestEnvironmentPresenceMeansLaunchable:
     """Every prerequisite above is asserted against a hand-built
     `EnvironmentObservation`. That is right for the verdict -- it is a pure
@@ -241,6 +242,7 @@ class TestEnvironmentPresenceMeansLaunchable:
         assert observed.caddy_bin_present is False
 
 
+@pytest.mark.gepetto_proof("ec_bootstrap.real_observation_contract.non_vacuity.environment_presence")
 class TestEnvironmentPresenceLive:
     """Present must mean launchable -- the BL-085 lesson as a contract.
 

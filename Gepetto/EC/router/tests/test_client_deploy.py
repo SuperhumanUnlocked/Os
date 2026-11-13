@@ -301,6 +301,7 @@ async def _deploy(client_id=CLIENT):
 # Outcomes, typed
 # =====================================================================
 
+@pytest.mark.gepetto_proof("ec_profiles.desired_release_convergence.wiring.router_deploy_route")
 class TestTypedOutcomes:
 
     async def test_a_converged_client_reports_activated(self, wired):

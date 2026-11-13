@@ -7,6 +7,8 @@ import pytest
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
+pytestmark = pytest.mark.gepetto_proof("cross.world_lock_parity.oracle")
+
 REPO_ROOT = Path(__file__).resolve().parents[4]
 ROOT_PROJECT = REPO_ROOT / "pyproject.toml"
 ROOT_LOCK = REPO_ROOT / "uv.lock"

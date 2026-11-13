@@ -16,6 +16,8 @@ from Gepetto.EC.router.core.runtime_manager import RuntimeManager
 
 from ._inventory_seam import unreachable_reader
 
+pytestmark = pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.router")
+
 ID_A = "3f2a" + "0" * 60
 ID_B = "9c71" + "1" * 60
 PERSISTED_STATUSES = ["OFF", "LOADING", "RUNNING", "ERROR"]

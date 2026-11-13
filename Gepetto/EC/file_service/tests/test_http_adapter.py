@@ -101,6 +101,8 @@ def _teardown_http_adapter_case(case):
     shutil.rmtree(case.temp_dir)
 
 
+@pytest.mark.gepetto_proof("s1.workspace_root_isolation.wiring")
+@pytest.mark.gepetto_proof("cross.adapter_parity.oracle")
 class TestHTTPAdapter:
 
     def setup_method(self):
@@ -579,6 +581,7 @@ class TestOpsEndpointsStubs:
         assert client.get("/ops/pending").status_code != 404, "/ops/pending not mounted when enabled"
     
 
+@pytest.mark.gepetto_proof("s1.pending_write_integrity.wiring")
 class TestOpsReadEndpoints:
     """
     Tests for Ops Read endpoints.
@@ -1347,6 +1350,8 @@ class TestOpsActionEndpoints:
 from Gepetto.EC.contracts.governance_diagnostics import (  # noqa: E402
     AUDIT_DIAGNOSTIC_KEYS as _AUDIT_DIAGNOSTIC_KEYS,
 )
+
+pytestmark = pytest.mark.gepetto_proof("s1.http_projection.oracle")
 
 
 @pytest.mark.tier_b

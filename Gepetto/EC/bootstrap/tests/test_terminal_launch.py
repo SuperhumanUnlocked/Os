@@ -64,6 +64,7 @@ WINDOWS_ONLY = pytest.mark.skipif(os.name != "nt", reason="App Execution Aliases
 # F1/F2 -- the alias is resolved before launch
 # --------------------------------------------------------------------------- #
 
+@pytest.mark.gepetto_proof("ec_bootstrap.real_observation_contract.oracle.path_alias_resolution")
 class TestTerminalResolution:
     """The resolver's contract, provable on any host.
 
@@ -128,6 +129,7 @@ class TestTerminalResolution:
         assert resolve_terminal() == str(alias), "must fall back to the alias"
 
 
+@pytest.mark.gepetto_proof("ec_bootstrap.real_observation_contract.non_vacuity.path_alias_resolution")
 class TestTerminalResolutionLive:
     """The alias, read off this machine.
 

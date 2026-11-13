@@ -43,6 +43,8 @@ from Gepetto.EC.profiles.reconcile import (
 )
 from Gepetto.EC.profiles.tests.support import _Binding, _external, _FakeDeploy, _row
 
+pytestmark = pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.profiles")
+
 # The `store` fixture, loaded as a plugin module. Not a `conftest.py`:
 # the planner classifies any file with that name as global test infra and
 # would plan a GLOBAL sweep for every edit to it (see `_fixtures.py`).

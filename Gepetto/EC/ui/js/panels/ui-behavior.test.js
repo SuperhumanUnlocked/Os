@@ -1,3 +1,4 @@
+// @gepetto-proof ec_ui.behavior.oracle
 // Behavioral output/state assertions against the maintained browser scripts.
 // Node built-ins only. These output sinks do not implement a DOM or CSS engine.
 const test = require('node:test');

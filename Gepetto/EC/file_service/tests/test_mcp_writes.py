@@ -1,11 +1,19 @@
 from unittest.mock import patch
 
+import pytest
+
 from Gepetto.EC.file_service.adapters.mcp_adapter import MCPAdapter
 
 # target_pre_hash is bare 64 lowercase hex since BL-084 AP-1 M0 unified the
 # two hash spellings; the validator is the contract-bound one, not a re-typed
 # format check here.
 from Gepetto.EC.file_service.file_ops import is_sha256_hex
+
+pytestmark = [
+    pytest.mark.gepetto_proof("s1.mcp_projection.oracle"),
+    pytest.mark.gepetto_proof("m2.poll_projection.wiring"),
+    pytest.mark.gepetto_proof("m2.routing.wiring"),
+]
 
 
 class TestMCPWrites:

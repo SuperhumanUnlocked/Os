@@ -643,6 +643,7 @@ class TestHelperProcessesCreateNoWindow:
 # S15 -- the dry-run argv names a verb the persistence CLI actually has
 # --------------------------------------------------------------------------- #
 
+@pytest.mark.gepetto_proof("ec_bootstrap.real_observation_contract.oracle.dry_run_argv")
 class TestPersistenceDryRunArgvIsReal:
     """The argv is built once and never checked against the thing it calls.
 
@@ -715,6 +716,7 @@ class TestPersistenceDryRunArgvIsReal:
         assert (parsed.release, parsed.dry_run) == (release, False)
 
 
+@pytest.mark.gepetto_proof("ec_bootstrap.real_observation_contract.non_vacuity.dry_run_argv")
 class TestPersistenceDryRunArgvLive:
     """The same argv, resolved by the interpreter that will actually run it.
 

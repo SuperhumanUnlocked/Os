@@ -23,6 +23,8 @@ from Gepetto.EC.router.core._observation import (
 )
 from Gepetto.EC.router.core._reconciler import ReconcileAction
 
+pytestmark = pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.router")
+
 ID_A = "3f2a" + "0" * 60
 
 

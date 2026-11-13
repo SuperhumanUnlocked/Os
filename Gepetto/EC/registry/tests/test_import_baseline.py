@@ -38,6 +38,8 @@ from Gepetto.persistence.classification import load_manifest
 from Gepetto.persistence.identity import stamp_identity
 from Gepetto.persistence.resilience_policy import load_resilience_policy
 
+pytestmark = pytest.mark.gepetto_proof("persistence.managed_database_lifecycle.wiring.registry")
+
 MANIFEST = load_manifest(_MANIFEST_PATH)
 POLICY = load_resilience_policy().policy
 PUBLIC = frozenset({"seedable-public"})
@@ -180,6 +182,7 @@ class TestRoundtrip:
 # Pre-restore guards
 
 
+@pytest.mark.gepetto_proof("cross.persistence_library_surface.wiring.registry")
 class TestGuards:
     @pytest.mark.parametrize("case", [
         "db_role", "schema_owner", "non_public_column", "unknown_table",

@@ -18,6 +18,8 @@ from Gepetto.E3.assessment.method_v2_summary import FieldClass, RefusalCause
 from Gepetto.EC.registry.generator import check_generatable, generate_client_release
 from Gepetto.EC.registry.intake import plan_intake
 
+pytestmark = pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.assessment")
+
 NOW = "2026-10-04T12:00:00+00:00"
 
 SUBJECT = dict(

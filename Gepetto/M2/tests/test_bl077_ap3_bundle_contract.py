@@ -10,6 +10,11 @@ from Gepetto.M2.policy.governance_bundle import (
     resolve_context_limit,
 )
 
+pytestmark = [
+    pytest.mark.gepetto_proof("m2.governance_bundle.oracle"),
+    pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.m2"),
+]
+
 TS = "2026-08-12T12:00:00+00:00"
 
 WORKER_POLICY = {

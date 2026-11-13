@@ -30,3 +30,7 @@ path as `<engineering-root>\workspace`.
 
 You never run git commands that mutate state (commit, push, merge, rebase,
 branch, reset, rm). Emit ready-to-run commands; the operator executes them.
+
+Only exception: commit authority explicitly granted by the WO in a section
+`GIT AUTHORITY IN THIS WO` (`master.md` §2.10): `git add` of your own
+in-scope changes and `git commit` on the lane branch. Nothing else.

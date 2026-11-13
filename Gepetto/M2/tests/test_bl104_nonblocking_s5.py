@@ -5,9 +5,16 @@ import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
 from Gepetto.M2 import service
 from Gepetto.M2.dtos.ui.execute import ExecuteWorkerResultDTO
 from Gepetto.M2.service import ExecuteRequest, execute
+
+pytestmark = [
+    pytest.mark.gepetto_proof("m2.execute_dto.wiring"),
+    pytest.mark.gepetto_proof("m2.result_store_durability.oracle"),
+]
 
 # Canonical UUIDv4 — /execute now hard-rejects a missing/non-canonical id.
 CANON = "11111111-1111-4111-8111-111111111111"

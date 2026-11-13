@@ -32,6 +32,11 @@ from Gepetto.EC.file_service.test_support import (
 )
 from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
 
+pytestmark = [
+    pytest.mark.gepetto_proof("governance.session_approval_poll.oracle"),
+    pytest.mark.gepetto_proof("m2.displaced_s1_evidence.oracle"),
+]
+
 # ============================================
 # Fixture: app with one pending SessionRequest + one active session
 # ============================================

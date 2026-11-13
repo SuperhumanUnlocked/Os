@@ -15,7 +15,10 @@ from Gepetto.M2.dtos.ui.execute import (
     transport_error_status,
 )
 
-pytestmark = pytest.mark.tier_b
+pytestmark = [
+    pytest.mark.tier_b,
+    pytest.mark.gepetto_proof("m2.execute_dto.oracle"),
+]
 
 
 class TestWorkerProjection:

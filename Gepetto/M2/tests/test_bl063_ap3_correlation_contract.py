@@ -12,6 +12,12 @@ from Gepetto.M2.correlation_contract import CorrelationFormat, validate
 from Gepetto.M2.flow.stores.sqlite_result_store import SQLiteResultStore
 from Gepetto.M2.service import ExecuteRequest, app
 
+pytestmark = [
+    pytest.mark.gepetto_proof("m2.correlation.oracle"),
+    pytest.mark.gepetto_proof("m2.execute_dto.wiring"),
+    pytest.mark.gepetto_proof("m2.result_store_durability.wiring"),
+]
+
 CANON = "11111111-1111-4111-8111-111111111111"
 CANON2 = "22222222-2222-4222-8222-222222222222"
 LEGACY = "corr-0123456789ab"

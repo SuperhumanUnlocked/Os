@@ -7,6 +7,11 @@ import pytest
 # format check here.
 from Gepetto.EC.file_service.file_ops import is_sha256_hex
 
+pytestmark = [
+    pytest.mark.gepetto_proof("s1.mcp_projection.oracle"),
+    pytest.mark.gepetto_proof("m2.result_wire_contracts.wiring.file_service"),
+]
+
 
 class TestMCPDelete:
     """Delete tool: pending vs approved vs rejected flows, denied edges, hash capture."""

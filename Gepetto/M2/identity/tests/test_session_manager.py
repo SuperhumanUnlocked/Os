@@ -5,6 +5,8 @@ import pytest
 from Gepetto.M2.identity.session_manager import SessionManager
 from Gepetto.M2.identity.stores.in_memory_store import InMemorySessionStore
 
+pytestmark = pytest.mark.gepetto_proof("m2.sessions.oracle")
+
 
 @pytest.fixture
 def session_manager():

@@ -4,6 +4,8 @@ import pytest
 
 from Gepetto.M2.flow.wire_result import Issue, Signal, WireResult
 
+pytestmark = pytest.mark.gepetto_proof("m2.result_wire_contracts.oracle")
+
 OUTCOMES = (
     "success",
     "denied",

@@ -665,6 +665,7 @@ def test_summary_replace_failure_is_atomic(tmp_path, monkeypatch):
 @pytest.mark.parametrize("quantization", [None, "mxfp4", "modelopt_fp4", "modelopt_nvfp4",
                                           "fp8_checkpoint", "compressed_tensors_nvfp4"])
 @pytest.mark.tier_b
+@pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.assessment")
 def test_canonical_or_null_quantization_projects_unchanged(quantization):
     """The EC projection keeps a canonical (or absent) quantization verbatim.
 

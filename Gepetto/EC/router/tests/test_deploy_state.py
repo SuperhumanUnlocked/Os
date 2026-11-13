@@ -129,6 +129,7 @@ TOO_OLD = InventoryRead(status=InventoryStatus.AGENT_TOO_OLD)
 # The pure derivation: every state, every reason
 # =====================================================================
 
+@pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.router_deploy_state")
 class TestTheStateReasonMatrix:
 
     def test_a_registry_row_that_cannot_generate(self):

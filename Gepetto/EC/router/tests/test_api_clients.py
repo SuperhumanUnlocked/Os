@@ -13,7 +13,10 @@ from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.router.api import clients as clients_module
 from Gepetto.MK.governance.models import DEFAULT_GRANTS, Client
 
-pytestmark = pytest.mark.tier_b
+pytestmark = [
+    pytest.mark.tier_b,
+    pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.router"),
+]
 
 # Fakes
 

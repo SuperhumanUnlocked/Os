@@ -28,6 +28,8 @@ from Gepetto.M2.policy.capability_gate import GateDenial
 from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
 from Gepetto.MK.governance.tooling import GovernanceTooling
 
+pytestmark = pytest.mark.gepetto_proof("m2.identity_binding.oracle")
+
 # ============================================================================
 # Fixtures
 # ============================================================================

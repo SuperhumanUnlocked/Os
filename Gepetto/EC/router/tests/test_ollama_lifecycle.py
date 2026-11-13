@@ -28,6 +28,8 @@ from Gepetto.EC.router.api.ollama import (
     stop_ollama,
 )
 
+pytestmark = pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.router")
+
 # Helpers
 
 

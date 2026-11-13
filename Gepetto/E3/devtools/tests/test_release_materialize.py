@@ -106,6 +106,7 @@ def released(tmp_path_factory) -> Materialized:
 # --------------------------------------------------------------------------- #
 
 
+@pytest.mark.gepetto_proof("dev.release_tooling.non_vacuity")
 class TestHappyPath:
     """The non-vacuity hinge: a materializer that refused everything would pass
     every other class in this module."""
@@ -299,6 +300,7 @@ class TestHappyPath:
 # --------------------------------------------------------------------------- #
 
 
+@pytest.mark.gepetto_proof("dev.release_tooling.oracle.integrity")
 class TestDigestsRecompute:
     def test_the_file_list_is_canonical_and_is_the_tree(self, released):
         written = (released.release / "release.files.sha256").read_bytes()
@@ -369,6 +371,7 @@ def _order_violations(script: Path, guard: str | None = "Assert-NotRehearsalOnDe
     return [call for call in out if call not in _PURE_CALLS]
 
 
+@pytest.mark.gepetto_proof("dev.release_tooling.oracle.refusal")
 class TestRefusals:
     def test_an_existing_release_is_refused_and_left_untouched(self, released):
         before = (released.release / "release.json").read_bytes()
@@ -484,6 +487,7 @@ class TestRefusals:
 # --------------------------------------------------------------------------- #
 
 
+@pytest.mark.gepetto_proof("dev.release_tooling.oracle.recovery")
 class TestAbortCleansUp:
     @pytest.mark.parametrize("step,path,content", [
         ("4 (uv sync)", "uv.lock", "this is [[[ not a lock\n"),

@@ -106,6 +106,8 @@ def _segment(measurement: dict, channel: str, segment: str) -> dict:
 # ============================================================================
 
 
+@pytest.mark.gepetto_proof("m2.component_journey.wiring.comms_harness")
+@pytest.mark.gepetto_proof("m2.worker_policy_actions.wiring.comms_harness")
 class TestSerializationAnchors:
     def test_mcp_content_matches_the_anchor(self, measured: dict) -> None:
         assert _segment(measured, "mcp", "content")["bytes"] == ANCHOR_MCP_CONTENT
@@ -210,6 +212,8 @@ def _authored_bytes_by_tool(captured: dict) -> dict[str, int]:
     return {entry["name"]: measure_mod.json_bytes(entry) for entry in content}
 
 
+@pytest.mark.gepetto_proof("m2.component_journey.wiring.comms_harness")
+@pytest.mark.gepetto_proof("m2.worker_policy_actions.wiring.comms_harness")
 class TestPerToolAllowance:
     """R4' gates each NEW tool, where the ceiling gates the channel.
 
@@ -257,6 +261,8 @@ class TestPerToolAllowance:
 # ============================================================================
 
 
+@pytest.mark.gepetto_proof("m2.component_journey.wiring.comms_harness")
+@pytest.mark.gepetto_proof("m2.worker_policy_actions.wiring.comms_harness")
 class TestBl084ToolsAreServed:
     """WO-3-A measured access_move through a projection harness because no
     channel served it. It is served now, so the same figure comes off the real
@@ -307,6 +313,8 @@ class TestFrozenMethod:
             measure_mod.segment_bytes({"kind": "guess", "content": "x"})
 
 
+@pytest.mark.gepetto_proof("m2.component_journey.wiring.comms_harness")
+@pytest.mark.gepetto_proof("m2.worker_policy_actions.wiring.comms_harness")
 class TestFrameworkStructure:
     def test_structure_is_the_wire_minus_the_content(self, measured: dict) -> None:
         assert measured["mcp_framework_structure"]["total"] == (
@@ -407,6 +415,8 @@ class TestCaptureCompleteness:
         assert first == second
 
 
+@pytest.mark.gepetto_proof("m2.component_journey.wiring.comms_harness")
+@pytest.mark.gepetto_proof("m2.worker_policy_actions.wiring.comms_harness")
 class TestCaptureMirrorsLiveCodePaths:
     def test_workspace_root_line_mirrors_worker_loop(self) -> None:
         """The harness literal is pinned to worker_loop.py:155.

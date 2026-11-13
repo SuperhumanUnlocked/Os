@@ -7,6 +7,8 @@ from Gepetto.EC.file_service import bounds
 
 from .conftest import create_session
 
+pytestmark = pytest.mark.gepetto_proof("s1.mcp_projection.oracle")
+
 
 class TestMCPReadMulti:
     """Batch read: aggregated success counts, per-file errors, line limit, empty/session/path-escape edges."""

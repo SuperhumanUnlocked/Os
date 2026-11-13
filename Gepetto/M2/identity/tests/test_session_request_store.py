@@ -23,6 +23,8 @@ from Gepetto.persistence.tests.test_state_root import (
     mark_state_root,
 )
 
+pytestmark = pytest.mark.gepetto_proof("m2.sessions.oracle")
+
 
 @pytest.fixture(scope="module")
 def _access_template(tmp_path_factory):

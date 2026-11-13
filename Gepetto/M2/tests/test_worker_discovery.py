@@ -12,7 +12,11 @@ from fastapi.testclient import TestClient
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.M2.service import app
 
-pytestmark = pytest.mark.tier_b
+pytestmark = [
+    pytest.mark.tier_b,
+    pytest.mark.gepetto_proof("m2.discovery.oracle"),
+    pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.m2"),
+]
 
 TS = "2026-03-22T12:00:00+00:00"
 

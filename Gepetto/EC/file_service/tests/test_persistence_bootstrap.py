@@ -42,6 +42,12 @@ from Gepetto.persistence.tests.test_state_root import (
     mark_state_root,
 )
 
+pytestmark = [
+    pytest.mark.gepetto_proof("s1.persistence_bootstrap.oracle"),
+    pytest.mark.gepetto_proof("m2.sessions.wiring"),
+    pytest.mark.gepetto_proof("cross.persistence_library_surface.wiring"),
+]
+
 
 def _build_min_config(workspace: Path) -> Path:
     """Create workspace/config and return it.

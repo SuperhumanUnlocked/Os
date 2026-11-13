@@ -18,6 +18,11 @@ from Gepetto.EC.workerbee.result_envelope import (
 )
 from Gepetto.M2.policy.governance_bundle import assemble_governance_bundle
 
+pytestmark = [
+    pytest.mark.gepetto_proof("m2.governance_bundle.wiring.workerbee"),
+    pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.workerbee"),
+]
+
 TS = "2026-08-12T12:00:00+00:00"
 
 WORKER_POLICY = {

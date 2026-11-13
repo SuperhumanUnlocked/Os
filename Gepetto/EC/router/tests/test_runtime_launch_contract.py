@@ -9,7 +9,10 @@ from pathlib import Path
 
 import pytest
 
-pytestmark = pytest.mark.tier_b
+pytestmark = [
+    pytest.mark.tier_b,
+    pytest.mark.gepetto_proof("ec_ui.router_launch.wiring"),
+]
 
 ROOT = Path(__file__).resolve().parents[4]
 UI = ROOT / "Gepetto" / "EC" / "ui"

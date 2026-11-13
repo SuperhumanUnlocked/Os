@@ -25,7 +25,10 @@ HOOK = Path(__file__).resolve().parents[4] / ".githooks" / "prepare-commit-msg"
 AUDIT_LOG = "gepetto-master-guard.audit.log"
 AUDIT_LINE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\thook=prepare-commit-msg\treason=(.*)$")
 
-pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
+pytestmark = [
+    pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed"),
+    pytest.mark.gepetto_proof("e3_devtools.master_guard_hooks.oracle"),
+]
 
 
 class Repo:

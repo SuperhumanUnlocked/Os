@@ -25,6 +25,12 @@ from Gepetto.MK.governance.tooling import GovernanceTooling
 
 from .conftest import approve_session_request, create_session
 
+pytestmark = [
+    pytest.mark.gepetto_proof("s1.pending_write_integrity.wiring"),
+    pytest.mark.gepetto_proof("governance.session_approval_poll.oracle"),
+    pytest.mark.gepetto_proof("m2.result_wire_contracts.wiring.file_service"),
+]
+
 
 class TestMCPAnchorResolution:
     """An external MCP client must present a process_anchor
@@ -238,6 +244,7 @@ class TestMCPMainEntry:
 
 
 @pytest.mark.tier_b
+@pytest.mark.gepetto_proof("cross.governance_diagnostics.non_vacuity")
 class TestMCPGovernanceInit:
     """Adapter initialization and basic enforcement."""
 
@@ -952,6 +959,7 @@ class TestSessionRequestDenyGrace:
 
 
 @pytest.mark.tier_b
+@pytest.mark.gepetto_proof("cross.governance_diagnostics.oracle.file_service")
 class TestMCPResponseDiagnostics:
     """Verify MCP tool responses carry the diagnostic fields.
     

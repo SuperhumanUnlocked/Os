@@ -39,7 +39,11 @@ from Gepetto.MK.governance.testing import SlotActivation, provision_test_governa
 
 from .conftest import create_session
 
-pytestmark = pytest.mark.tier_b
+pytestmark = [
+    pytest.mark.tier_b,
+    pytest.mark.gepetto_proof("s1.http_projection.oracle"),
+    pytest.mark.gepetto_proof("s1.mcp_projection.oracle"),
+]
 
 SHA = "a1" * 32
 

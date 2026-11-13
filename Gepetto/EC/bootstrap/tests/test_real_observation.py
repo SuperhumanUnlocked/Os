@@ -89,6 +89,7 @@ def _free_ephemeral_port() -> int:
 # S2 -- the usability proof, measured rather than stubbed
 # ---------------------------------------------------------------------------
 
+@pytest.mark.gepetto_proof("ec_bootstrap.real_observation_contract.oracle.tcp_state")
 class TestPortUsabilityIsMeasuredNotAsserted:
     """The bind really happens, and is really undone."""
 
@@ -138,6 +139,7 @@ class TestPortUsabilityIsMeasuredNotAsserted:
         assert "SO_REUSEADDR" not in body
 
 
+@pytest.mark.gepetto_proof("ec_bootstrap.real_observation_contract.non_vacuity.tcp_state")
 class TestPortUsabilityLive:
     """The cross-process half: the question the proof is actually asked.
 

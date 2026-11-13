@@ -9,6 +9,11 @@ import pytest
 from Gepetto.EC.file_service.file_ops import ClientLimits, FileOperations
 from Gepetto.EC.file_service.path_resolver import resolve as _resolve_path
 
+pytestmark = [
+    pytest.mark.gepetto_proof("s1.file_io_search_resource_bounds.oracle"),
+    pytest.mark.gepetto_proof("s1.workspace_path_containment.wiring"),
+]
+
 
 def _rp(root: Path, rel: str):
     resolved = _resolve_path(str(root), rel)

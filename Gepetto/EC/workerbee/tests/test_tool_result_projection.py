@@ -132,6 +132,7 @@ class TestGovernanceFieldStripping:
 # ============================================================================
 
 
+@pytest.mark.gepetto_proof("cross.failure_vocabulary.wiring.workerbee")
 class TestLeanErrorMessageAndRetryable:
     """The model gets a compact error message (no governance soup) plus a
     structured retryable hint so it stops retrying terminal rejects."""

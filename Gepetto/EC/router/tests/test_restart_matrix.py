@@ -32,6 +32,11 @@ from Gepetto.EC.router.core import runtime_manager as runtime_manager_module
 from Gepetto.EC.router.core._observation import ReadinessState, observe_runtime
 from Gepetto.EC.router.core.runtime_manager import RuntimeManager
 
+pytestmark = [
+    pytest.mark.gepetto_proof("ec_device_agents.target_launch_contract.wiring.router"),
+    pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.router"),
+]
+
 PROFILE = "vllm-restart"
 CONTAINER = "vllm_restart"
 ID_X = "a17c" + "0" * 60

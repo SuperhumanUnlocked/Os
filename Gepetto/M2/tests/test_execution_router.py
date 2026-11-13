@@ -33,6 +33,11 @@ from Gepetto.M2.flow.execution_router import (
 )
 from Gepetto.M2.service import app
 
+pytestmark = [
+    pytest.mark.gepetto_proof("m2.s5_forwarding.oracle"),
+    pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.m2"),
+]
+
 # Canonical UUIDv4 for /execute bodies (the contract now hard-rejects non-canonical).
 CANON = "11111111-1111-4111-8111-111111111111"
 
@@ -571,6 +576,7 @@ class TestForwardToS2Payload:
 
 
 @pytest.mark.tier_b
+@pytest.mark.gepetto_proof("m2.thin_boundary_sentinel.oracle")
 class TestThinRouterBoundary:
 
     def _scan_imports(self, filepath: Path) -> list[str]:

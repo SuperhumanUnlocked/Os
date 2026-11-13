@@ -16,7 +16,12 @@ from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.M2.policy.governance_bundle import resolve_context_limit
 from Gepetto.M2.service import _build_profiles_from_registry
 
-pytestmark = pytest.mark.tier_b
+pytestmark = [
+    pytest.mark.tier_b,
+    pytest.mark.gepetto_proof("m2.governance_bundle.wiring"),
+    pytest.mark.gepetto_proof("m2.profile_dto.oracle"),
+    pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.m2"),
+]
 
 
 def _ri(

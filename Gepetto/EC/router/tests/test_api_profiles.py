@@ -36,7 +36,10 @@ from Gepetto.EC.router.core.runtime_manager import RuntimeManager
 
 from ._inventory_seam import generatable
 
-pytestmark = pytest.mark.tier_b
+pytestmark = [
+    pytest.mark.tier_b,
+    pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.router"),
+]
 
 AGENT = "http://agent.invalid:8000"
 

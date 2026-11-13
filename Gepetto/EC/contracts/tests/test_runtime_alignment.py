@@ -17,6 +17,11 @@ from Gepetto.EC.file_service.adapters import http_endpoints_fileops as http_mode
 from Gepetto.EC.file_service.adapters import mcp_adapter
 from Gepetto.M2.flow import operation_params
 
+pytestmark = [
+    pytest.mark.gepetto_proof("shared.input_bound_parity.oracle.contracts"),
+    pytest.mark.gepetto_proof("cross.action_parameter_parity.wiring"),
+]
+
 REPO = pathlib.Path(tool_catalog.__file__).parents[3]
 
 # The four runtime seam files that previously carried duplicate literals.

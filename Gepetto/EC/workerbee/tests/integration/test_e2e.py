@@ -15,7 +15,12 @@ import pytest
 
 from Gepetto.M2.service import load_worker_policy
 
-pytestmark = pytest.mark.tier_b
+pytestmark = [
+    pytest.mark.tier_b,
+    pytest.mark.gepetto_proof("m2.component_journey.wiring.workerbee"),
+    pytest.mark.gepetto_proof("m2.governance_bundle.wiring.workerbee"),
+    pytest.mark.gepetto_proof("m2.worker_policy_actions.wiring.workerbee"),
+]
 
 
 class TestConfigIntegration:

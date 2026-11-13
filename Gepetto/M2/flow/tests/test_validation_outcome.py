@@ -10,6 +10,11 @@ import pytest
 
 from Gepetto.M2.flow.validation_outcome import ValidationOutcome
 
+pytestmark = [
+    pytest.mark.gepetto_proof("m2.result_wire_contracts.wiring"),
+    pytest.mark.gepetto_proof("m2.validation_outcome.oracle"),
+]
+
 # Construction
 
 @pytest.mark.tier_b

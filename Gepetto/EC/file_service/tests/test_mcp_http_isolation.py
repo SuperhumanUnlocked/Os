@@ -71,6 +71,7 @@ FAST_PATH = mcp_adapter.MCPAdapter.FAST_PATH_MAX_SECONDS
 pytestmark = [
     pytest.mark.skipif(sys.platform != "win32", reason="Windows process proofs"),
     pytest.mark.skipif(not PYTHON.is_file(), reason="needs the local interpreter"),
+    pytest.mark.gepetto_proof("s1.mcp_projection.oracle"),
 ]
 
 # Swaps only the JWKS transport for a local key set (no network); everything

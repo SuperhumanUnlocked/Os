@@ -578,6 +578,7 @@ class TestCliRecover:
         assert rc == 1
 
 
+@pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.persistence")
 class TestRegistrySeedWiring:
     @pytest.mark.parametrize("ok,detail", ((True, "restored"), (False, "FK refused")))
     def test_registry_result_and_paths_reach_the_recovery_callback(self, tmp_path, monkeypatch, ok, detail):

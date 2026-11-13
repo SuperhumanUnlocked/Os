@@ -1,3 +1,4 @@
+// @gepetto-proof ec_ui.completion.oracle
 // Runtime: Node's built-in test runner + assert. No npm, no package.json, no
 // build. Run from the repo root:
 //

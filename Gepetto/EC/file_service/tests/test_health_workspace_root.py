@@ -37,6 +37,11 @@ from Gepetto.EC.workerbee.approval_polling import ACCESS_CLIENT_ID
 from Gepetto.EC.workerbee.preflight import check_s1_health
 from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
 
+pytestmark = [
+    pytest.mark.gepetto_proof("s1.workspace_root_isolation.oracle"),
+    pytest.mark.gepetto_proof("m2.routing.wiring"),
+]
+
 # A root that is nothing like the repo root or a temp path, so an assertion
 # cannot pass on a coincidence.
 WORKSPACE_ROOT = r"D:\AP2F_Root"

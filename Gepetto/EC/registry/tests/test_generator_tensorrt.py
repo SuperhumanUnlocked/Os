@@ -24,6 +24,8 @@ from Gepetto.EC.registry.generator.tensorrt import (
 )
 from Gepetto.EC.registry.models import RuntimeInstance
 
+pytestmark = pytest.mark.gepetto_proof("ec_device_agents.target_launch_contract.wiring.registry")
+
 TS = "2026-09-06T00:00:00+00:00"
 
 # Fixture 1 — trt-qwen30b-moe-fp4 shape: both parsers, MoE via config.

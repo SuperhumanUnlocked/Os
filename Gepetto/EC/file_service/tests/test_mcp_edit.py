@@ -9,6 +9,8 @@ from Gepetto.EC.file_service.file_ops import is_sha256_hex
 
 from .conftest import create_session
 
+pytestmark = pytest.mark.gepetto_proof("s1.pending_write_integrity.oracle")
+
 
 class TestEditDryRun:
     """dry_run=True: preview flow (read governance)."""
