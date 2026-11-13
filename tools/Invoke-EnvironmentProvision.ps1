@@ -10,28 +10,11 @@
         Device      <RepoRoot>\Gepetto\EC\device_agents
         Assessment  <RepoRoot>\Gepetto\E3\assessment
 
-    The lane is named by -RepoRoot and never by this script's own location, so
-    one checkout of the tool serves every lane. Every path it touches is
-    canonicalized and must lie inside -RepoRoot, with no junction or symbolic
-    link on the way to a world's .venv.
-
-    Verify writes nothing into -RepoRoot. For each selected world it:
-      * runs the world's own interpreter isolated (-I -B) and compares the
-        executed version with .python-version, sys.prefix with the world's
-        .venv, and any installed `Gepetto` package with -RepoRoot;
-      * asks the Epoptis observer, run by the lane's Root interpreter, for the
-        world's lock currency, installed population and interpreter
-        conformity (UvWorldObserver.observe; see
-        Gepetto/Epoptis/dependency_reporting/FACT_SHEET.md, "Used By"). uv runs
-        there offline, frozen or locked, in a neutral temporary cwd and cache.
-
-    Provision, per world: the process guard, then the world's sync
-    (`uv sync --locked --managed-python` in the world directory) with
-    VIRTUAL_ENV, UV_PROJECT_ENVIRONMENT, UV_PROJECT, PYTHONPATH and PYTHONHOME
-    removed for the child and restored afterwards, also when uv fails, then
-    Verify. A failed or interrupted sync is never a pass: the world then
-    reports BLOCKED, and its next Verify judges whatever the sync left behind.
-    There is no retry, no rollback, no process kill and no service start.
+    The lane is named by -RepoRoot, never by this script's location, so one
+    checkout of the tool serves every lane. Verify writes nothing into
+    -RepoRoot; Provision is process guard, `uv sync --locked --managed-python`,
+    then Verify. No retry, rollback, process kill or service start.
+    Behaviour, refusals and limits: tools/Invoke-EnvironmentProvision.FACT_SHEET.md.
 
 .PARAMETER RepoRoot
     Absolute path of the lane root to provision or verify. Required.
@@ -52,25 +35,6 @@
     before it). setup.ps1 passes its per-world uv_sync*.log here.
 
 .NOTES
-    Refusals (per world, each reported as BLOCKED with its reason):
-      * -RepoRoot not absolute, absent, or without pyproject.toml;
-      * a world path outside -RepoRoot, or reached through a reparse point;
-      * a missing world directory or contract file (pyproject.toml, uv.lock,
-        .python-version), or a missing world interpreter;
-      * an executed interpreter version that differs from the pin;
-      * a sys.prefix that is not the world's .venv;
-      * a `Gepetto` package installed from outside -RepoRoot, or an observer
-        that imported Epoptis from outside -RepoRoot;
-      * an observer check (lock currency, environment, interpreter
-        conformity) whose verdict is not `conforms`;
-      * non-empty `projection_duplicates` evidence, even when the environment
-        verdict is `conforms`;
-      * Provision only: a running process whose ExecutablePath or CommandLine
-        lies inside the world's .venv (own ancestry excluded); an unreadable
-        process table; a process that may run from the world's .venv
-        (python*.exe, or an image name found in .venv\Scripts) whose path or
-        command line stays unreadable after three re-asks; a failed uv sync.
-
     Output: one line per world,
         WORLD=<world> RESULT=<PASS|BLOCKED> ROOT=<root> PYTHON=<interpreter>
         PIN=<pin> LOCK=sha256:<hex> INSTALLED=<verdict> REASON=<text>
@@ -149,7 +113,7 @@ def observe_world(repo_root, world_id, world_root, cache_dir):
     duplicates = list(state.environment.evidence.get('projection_duplicates') or [])
     if refusal is None and duplicates:
         refusal = 'projection_duplicates: ' + '; '.join(duplicates)
-    return {'installed': state.environment.verdict, 'groups': state.projection_groups, 'refusal': refusal}
+    return {'installed': state.environment.verdict, 'refusal': refusal}
 
 
 if __name__ == '__main__':
@@ -382,7 +346,6 @@ function Format-Field([string]$Value) {
     return ($Value -replace '[\r\n]+', ' ').Trim()
 }
 
-$rows = [System.Collections.Generic.List[object]]::new()
 $exitCode = $EXIT_OK
 try {
     if (-not [System.IO.Path]::IsPathRooted($RepoRoot)) { Stop-Refused "-RepoRoot must be absolute: $RepoRoot" }
@@ -431,7 +394,6 @@ try {
             if (Test-Path -LiteralPath $lock -PathType Leaf) { $row.Lock = 'sha256:' + (Get-Sha256Hex $lock) }
         }
         if ($row.Result -ne 'PASS') { $exitCode = $EXIT_REFUSED }
-        $rows.Add($row)
         Write-Output ('WORLD={0} RESULT={1} ROOT={2} PYTHON={3} PIN={4} LOCK={5} INSTALLED={6} REASON={7}' -f
             $row.World, $row.Result, $row.Root, $row.Python, $row.Pin, $row.Lock, (Format-Field $row.Installed), (Format-Field $row.Reason))
     }

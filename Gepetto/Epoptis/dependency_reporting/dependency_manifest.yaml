@@ -775,7 +775,7 @@ dependencies:
     # is that the reading is now evidence rather than an echo.
     version_scheme: "none"
     prerequisite_notes:
-      - "Synchronised by `uv sync --locked` (Gepetto/setup.ps1). The lock is authoritative; this row deliberately carries no package inventory."
+      - "Synchronised by tools/Invoke-EnvironmentProvision.ps1 (`uv sync --locked --managed-python`), which Gepetto/setup.ps1 step 9 calls. The lock is authoritative; this row deliberately carries no package inventory."
       - "One of the nine dependency-contract files enumerated at <gepetto.devinfraRoot>/gepetto_devinfra/devtools/dep_surface.py, the DevInfra declaration of the product world's dependency-contract inputs."
     aliases: ["gepetto-os", "world-1", "root world"]
     source_annotation: >
@@ -815,7 +815,7 @@ dependencies:
     # See uv-world-root: same reasoning, same scheme.
     version_scheme: "none"
     prerequisite_notes:
-      - "Synchronised on the host by `uv sync --locked` (Gepetto/setup.ps1), and on the deployment target by Gepetto/EC/device_agents/deploy/remote/activate.sh."
+      - "Synchronised on the host by tools/Invoke-EnvironmentProvision.ps1 (`uv sync --locked --managed-python`), which Gepetto/setup.ps1 step 10 calls, and on the deployment target by Gepetto/EC/device_agents/deploy/remote/activate.sh."
       - "The device-side uv binary path is a deploy-time input, not a host property: <state_root>/deployment_targets.yaml, key `uv_bin`."
       - "Three of the nine dependency-contract files at <gepetto.devinfraRoot>/gepetto_devinfra/devtools/dep_surface.py."
     aliases: ["gepetto-device-agent", "world-2", "device-agent world"]
@@ -856,7 +856,7 @@ dependencies:
     # See uv-world-root: same reasoning, same scheme.
     version_scheme: "none"
     prerequisite_notes:
-      - "The Assessment Center's own dependency world (BL-147 AP-1b). Synchronised on the host by `uv sync --locked` run in Gepetto/E3/assessment (Gepetto/setup.ps1 step 11). It runs no service."
+      - "The Assessment Center's own dependency world (BL-147 AP-1b). Synchronised on the host by tools/Invoke-EnvironmentProvision.ps1 (`uv sync --locked --managed-python` run in Gepetto/E3/assessment), which Gepetto/setup.ps1 step 11 calls. It runs no service."
       - "Gepetto itself is never installed into this world: it comes from PYTHONPATH, exactly as in the root world."
       - "Declares all eight root `[project].dependencies` with identical specifiers, so the lock-parity tripwire at Gepetto/E3/devtools/tests/test_dep_surface.py can compare the two worlds mechanically."
       - "The remaining three of the nine dependency-contract files at <gepetto.devinfraRoot>/gepetto_devinfra/devtools/dep_surface.py."
