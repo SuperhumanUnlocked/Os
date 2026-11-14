@@ -798,10 +798,13 @@ def cmd_export_baseline(
         )
         return 0
 
+    # LF on every platform: the baseline is tracked as `eol=lf`, and text-mode
+    # newline translation would write CRLF on Windows.
     spec.baseline_path.parent.mkdir(parents=True, exist_ok=True)
     spec.baseline_path.write_text(
         json.dumps(data, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
+        newline="\n",
     )
     print(
         f"{spec.name}: baseline exported -> {spec.baseline_path} "
