@@ -89,9 +89,41 @@ function Test-MinVersion([string]$Current, [string]$Minimum) {
 }
 
 function Request-UserApproval([string]$Prompt) {
+    # Only an explicit Y approves. A run that cannot read input (pwsh -NonInteractive
+    # makes Read-Host fail; closed stdin returns nothing) is a decline, never a hang.
     Write-Host "  $Prompt " -ForegroundColor Yellow -NoNewline
-    $response = Read-Host "[Y/N]"
+    try {
+        $response = Read-Host "[Y/N]" -ErrorAction Stop
+    } catch {
+        Write-Host ""
+        Write-Host "  [INFO] No input possible - treated as N." -ForegroundColor Yellow
+        Write-Log "approval: no input possible, declined: $Prompt"
+        return $false
+    }
     return ($response -match '^[Yy]')
+}
+
+function Confirm-GitLongPaths {
+    # core.longpaths lives in the current user's global Git config, outside the lane
+    # root: read it first, write only on approval.
+    $current = & git config --global --type=bool --get core.longpaths 2>$null
+    if ("$current".Trim() -eq 'true') {
+        Write-Host "  [OK] Git core.longpaths is true (global config)" -ForegroundColor Green
+        Write-Log "git core.longpaths: true (global), unchanged"
+        return
+    }
+    if (Request-UserApproval "Set core.longpaths=true in your global Git config so Git handles paths longer than 260 characters?") {
+        & git config --global core.longpaths true 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host "  [OK] Git core.longpaths set to true (global config)" -ForegroundColor Green
+            Write-Log "git config --global core.longpaths true (approved)"
+            return
+        }
+        Write-Log "git config --global core.longpaths true failed (exit $LASTEXITCODE)"
+    } else {
+        Write-Log "git core.longpaths: not set (declined)"
+    }
+    $script:Infos += "Git core.longpaths not set - to set it: git config --global core.longpaths true"
 }
 
 function Invoke-WingetInstall([string]$PackageId, [string]$Location, [string]$Version) {
@@ -331,8 +363,7 @@ if ($GitVersion) {
     Write-Log "Git: $GitVersion"
     $script:EnvReport["Git"] = $GitVersion
 
-    & git config --global core.longpaths true 2>$null
-    Write-Log "git config --global core.longpaths true"
+    Confirm-GitLongPaths
 } else {
     Write-Host "  [!!] Git not found." -ForegroundColor Red
     Write-Log "Git: not found"
@@ -349,7 +380,7 @@ if ($GitVersion) {
                         Write-Host "  [OK] Git $GitVersion installed successfully." -ForegroundColor Green
                         Write-Log "Git installed: $GitVersion"
                         $script:EnvReport["Git"] = $GitVersion
-                        & git config --global core.longpaths true 2>$null
+                        Confirm-GitLongPaths
                         $resolved = $true
                     }
                 } catch { }
