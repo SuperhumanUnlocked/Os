@@ -102,7 +102,7 @@ CONTAINER_NAME = {
     "vllm-gptoss120b": "vllm_gptoss120b",
     "vllm-llama70b-fp4": "vllm_llama70b",
     "vllm-nemotron-nano30b": "vllm_nemotron_nano30b",
-    "vllm-qwen32b-fp4": "vllm_qwen32b",
+    "vllm-qwen38-27b-nvfp4-nvidia": "vllm_qwen38_27b_nvfp4_nvidia",
 }
 
 # The generator never reads provenance timestamps; one fixed stamp keeps a

@@ -32,7 +32,7 @@ def _generated_specs(tmp_path_factory, monkeypatch):
 
     return bind_generated_specs(tmp_path_factory, monkeypatch)
 
-SHIPPED_PROFILES = ("vllm-qwen32b-fp4", "trt-gptoss120b")
+SHIPPED_PROFILES = ("vllm-qwen38-27b-nvfp4-nvidia", "trt-gptoss120b")
 
 
 class TestArgvProjection:
@@ -95,7 +95,7 @@ class TestFallbackReconstruction:
 
     def test_names_match_what_the_resolver_launched_with(self):
         """Same projection on both sides, so names cannot drift from values."""
-        spec = load_spec("vllm-qwen32b-fp4")
+        spec = load_spec("vllm-qwen38-27b-nvfp4-nvidia")
         order = argv_placeholder_order(spec["exec_template"])
 
         assert order == ["kv_cache_budget", "max_context", "kv_cache_dtype"]
@@ -110,7 +110,7 @@ class TestFallbackReconstruction:
         assert params["kv_cache_dtype"] == "fp8"
 
     def test_missing_trailing_argv_falls_back_to_spec_default(self):
-        spec = load_spec("vllm-qwen32b-fp4")
+        spec = load_spec("vllm-qwen38-27b-nvfp4-nvidia")
         params = _build_effective_params_from_argv(spec, [])
 
         # Only kv_cache_budget is defaulted by the spec contract, and its value

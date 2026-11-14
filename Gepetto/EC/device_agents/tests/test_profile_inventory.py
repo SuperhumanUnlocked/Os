@@ -93,7 +93,7 @@ def _issue_codes(payload: dict) -> list[str]:
     return [issue["code"] for issue in payload["issues"]]
 
 
-ONE = "vllm-qwen32b-fp4"
+ONE = "vllm-qwen38-27b-nvfp4-nvidia"
 TWO = "trt-qwen30b-moe-fp4"
 
 
