@@ -1,9 +1,9 @@
 # Persistence Framework — Fact Sheet
 
 **Component:** Gepetto.Persistence
-**Fact Sheet Version:** v1.5.0
-**Describes Code Version:** `a57b7eca`
-**Last Updated:** 2026-11-02
+**Fact Sheet Version:** v1.6.0
+**Describes Code Version:** `94414cf5` + BL-187 AP-1 `lane_reference`
+**Last Updated:** 2026-11-14
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -175,7 +175,33 @@ from Gepetto.persistence.adopt import adopt
 from Gepetto.persistence.seed import apply_seeds
 from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY, expected_version
 from Gepetto.persistence.recovery import restore_from_snapshot, RestoreReport, RestoreRefused
+from Gepetto.persistence.lane_reference import load_lane_reference, LaneReference, LaneReferenceRefused
 ```
+
+### Lane reference (`lane_reference.load_lane_reference`)
+
+`load_lane_reference(repo_root, machine_config_root, lane_root) -> LaneReference` composes a dev lane's provisioning input in memory: the tracked roster (`MK/governance/seeds/governance_baseline.json`, `EC/registry/seeds/registry_baseline.json`, `MK/governance/authz_manifest.json`) plus the machine input in `machine_config_root` (`client_topology.local.json`: `client_id`, `workspace_root`, `bindings[]`; `registry_placement.local.json`: the six seedable-local keys per profile). It opens no store, writes no file and adds no environment variable. No other persistence module imports it; it is the one persistence module that imports MK and EC at import time (BL-187 AP-1 ruling: MK and EC keep every rule, EC never imports MK for this).
+
+`LaneReference` (frozen): `governance_schema_version`, `registry_schema_version`, `client_ids`, `profile_ids`, `topology` (MK `ClientTopology`: kind, name, description and visibility from the roster, workspace root and bindings from the machine file), `topology_plan` (MK `build_topology_plan` of it), `registry_rows` (`RuntimeInstance`: baseline row + placement + one synthesized `last_updated`/`registered_at`), `authz_manifest` (read-only mapping), `topology_target` (`resolve_topology_path()`).
+
+Every refusal raises `LaneReferenceRefused(code, subject, detail)` before anything is returned; the first one stops it:
+
+| Code | Refused when | Owner check reused |
+|---|---|---|
+| `SOURCE_NOT_READY` | a baseline's role/owner, schema version (vs. `db_registry.expected_version` over the repo's migrations), table or column set (vs. the seedable-public set of its classification manifest) is off; the authz manifest does not load | `expected_version`, `classification.load_manifest`, MK `authz_manifest.load_manifest` |
+| `LANE_ROOT_MISMATCH` | `repo_root`, `lane_root` and the executing code root are not one canonical directory | `state_root.release_manifest_path` |
+| `TOPOLOGY_TARGET_OUTSIDE_LANE` | the MK topology path (incl. `GEPETTO_INSTANCE_DIR`) lies outside the lane, or the override is invalid | MK `resolve_topology_path` |
+| `MACHINE_CONFIG_NOT_ABSOLUTE` / `_MISSING` / `_INSIDE_LANE` | the machine root is relative, absent (or a machine file is), or inside the lane | — |
+| `MACHINE_CONFIG_IN_GIT_WORKTREE` / `_PRODUCTION_ROOT` / `_STATE_ROOT` | the machine root is in a checkout, in a production root (itself or an ancestor), or under a productive marker | `dev_checkout_refusal`, `is_production_root`, `productive_marker` (probed on a child, so the root's own marker counts) |
+| `MACHINE_INPUT_MALFORMED` | a machine file is not JSON or has a wrong type | — |
+| `TOPOLOGY_CLIENT_SET_MISMATCH` / `_UNKNOWN_KEY` / `_ROSTER_CONFLICT` | the client set is not the active roster; a key is unknown (`client_kind`, `display_name`, `description`, `visible_in_ui` are accepted only when equal to the roster) | — |
+| `TOPOLOGY_INVALID_BINDING` | a binding's kind/status is not an MK enum, its value is invalid, or the client fails the create invariant | MK `BindingKind`, `LifecycleStatus`, `is_valid_binding_value` (per binding), `check_atomic_create_invariant` |
+| `PLACEMENT_UNKNOWN_PROFILE` / `_MISSING_PROFILE` / `_UNKNOWN_KEY` / `_MISSING_KEY` | placement ids or keys differ from the baseline profiles and the seedable-local set | EC classification manifest |
+| `AUTHZ_CONFLICT` / `AUTHZ_FLAG_WITHOUT_ROLE` | a roster flag contradicts the plan's grant intent, or is set for a client the plan writes nothing for | MK `build_topology_plan` (`grants`); no copied role map |
+| `PROFILE_CLIENT_NOT_ACTIVE` | a profile's `client_id` is not an active roster client | — (the rule `RegistryTooling` checks against the store) |
+| `REGISTRY_ROW_INVALID` / `CONTAINER_NAME_COLLISION` / `NOT_GENERATABLE` | the composed row fails the write model, collides on `container_name`, or would not generate | EC `InstanceWriteModel`, `container_name_collisions`, `check_generatable` |
+
+Limits: the topology target is whatever MK resolves; with `GEPETTO_INSTANCE_DIR` unset it is the checkout's `MK/governance/config/` (inside the lane by the root rule). The required authz role of an absent client stays apply's runtime check.
 
 ### Restore — operator rollback (`recovery.restore_from_snapshot`)
 
@@ -312,6 +338,7 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 | `baseline.py` | `export_baseline()`, `project_curated()`. |
 | `seed_validation.py` | Export validation gate: `validate_export()`, `GateFault`, semantic-check protocol. |
 | `state_root.py` | State-root resolvers, release identity, `is_production_root()`, `dev_checkout_refusal()`, `productive_marker()`. |
+| `lane_reference.py` | `load_lane_reference()`, `LaneReference`, `LaneReferenceRefused`, `LaneRefusal` — read-only composition of a dev lane's roster + machine input (BL-187). |
 | `db_registry.py` | `DbSpec`, `DEFAULT_DB_REGISTRY`, `expected_version()`, `db_file_name()`, `make_auto_snapshot_hook()` — neutral library seam for domain/EC/MK consumers. |
 | `cli.py` | `main()`, per-command handlers (argparse `set_defaults` dispatch), productive-state guard; pure CLI adapter, no library surface. |
 
@@ -319,7 +346,7 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 
 ## Dependencies
 
-**Requires:** Python stdlib (`sqlite3`, `argparse`, `pathlib`, `json`, `re`, `difflib`, `tempfile`, `shutil`, `datetime`, `dataclasses`, `enum`, `contextlib`, `logging`, `ctypes` on Windows), PyYAML, and `Gepetto.config` (`loader`, `yaml_strict`). The CLI imports `EC/registry` (consistency scan, baseline restore) and `MK/governance` (consistency checks, reconstruction oracle) lazily, inside the semantic gate and seed-restore paths only.
+**Requires:** Python stdlib (`sqlite3`, `argparse`, `pathlib`, `json`, `re`, `difflib`, `tempfile`, `shutil`, `datetime`, `dataclasses`, `enum`, `contextlib`, `logging`, `ctypes` on Windows), PyYAML, and `Gepetto.config` (`loader`, `yaml_strict`). The CLI imports `EC/registry` (consistency scan, baseline restore) and `MK/governance` (consistency checks, reconstruction oracle) lazily, inside the semantic gate and seed-restore paths only. `lane_reference.py` imports `MK/governance` (`topology_local`, `topology_plan`, `identity`, `authz_manifest`) and `EC/registry` (`models`, `tooling`, `launch_schema`, `generator.core`) at module level; nothing else in persistence imports it.
 **Used By:**
 - `python -m Gepetto.persistence` CLI (operator-driven)
 - the bootstrap campaign (`Gepetto/EC/bootstrap`) runs `release-identity` and `preflight --dry-run` to inform the start plan, then `preflight` (`preflight --release` for `start/restart --release`) as the mutating pre-spawn step (all as subprocesses)
