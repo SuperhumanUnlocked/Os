@@ -97,7 +97,7 @@ $python = Join-Path $venvDir 'Scripts\python.exe'
 $module = 'Gepetto.Epoptis.dependency_reporting.report'
 
 if (-not (Test-Path -LiteralPath $venvDir -PathType Container)) {
-    Write-Error -Message "FAIL-CLOSED (64): no environment at $venvDir. The reporter has no interpreter to run in. Create the canonical environment in the primary worktree; this launcher will not create, sync or repair one." -ErrorAction Continue
+    Write-Error -Message "FAIL-CLOSED (64): no environment at $venvDir. The reporter has no interpreter to run in. Provision this lane's root world (tools/Invoke-EnvironmentProvision.ps1 or Gepetto/setup.ps1); this launcher will not create, sync or repair one." -ErrorAction Continue
     exit 64
 }
 

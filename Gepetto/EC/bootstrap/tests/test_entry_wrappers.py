@@ -157,6 +157,21 @@ WRAPPERS = [
 ]
 
 
+def _mark_foreign_checkout(root: Path) -> None:
+    """Make a synthetic root provably not anyone's ProdRoot (F190-05).
+
+    The release fence (`Get-RunningWriters` in tools/release/release-common.ps1)
+    reads the real process table, and this module's wrapper processes carry
+    adapter-shaped command lines (`gepetto-mcp.cmd`, `...mcp_adapter`) that name
+    these roots. A root with neither a `.git` entry nor a foreign `release.json`
+    is `unknown` to the fence, so a release test in the same xdist session saw
+    one of them as a running writer of its own ProdRoot and refused. Production
+    roots never carry `.git`, so an empty one makes the root `other`. The
+    wrappers never look at it.
+    """
+    (root / ".git").mkdir(parents=True, exist_ok=True)
+
+
 @pytest.fixture
 def sandbox(tmp_path: Path):
     """A wrapper transplanted into a synthetic root, for the failure branches.
@@ -168,6 +183,7 @@ def sandbox(tmp_path: Path):
     def build(wrapper: Path, *, root_marker: bool, interpreter: str | None) -> Path:
         root = tmp_path / "sandbox root"          # the space is the point
         (root / "Gepetto" / "bin").mkdir(parents=True, exist_ok=True)
+        _mark_foreign_checkout(root)
         if root_marker:
             (root / "pyproject.toml").write_text("[project]\nname='sandbox'\n")
         target = root / "Gepetto" / "bin" / wrapper.name
@@ -218,6 +234,7 @@ def shadowed(tmp_path_factory):
     release = base / "release"
     (release / "Gepetto" / "bin").mkdir(parents=True)
     (release / "pyproject.toml").write_text("[project]\nname='release'\n")
+    _mark_foreign_checkout(release)
     for wrapper in (OPERATOR_WRAPPER, MCP_WRAPPER):
         shutil.copyfile(wrapper, release / "Gepetto" / "bin" / wrapper.name)
     scripts = release / ".venv" / "Scripts"
@@ -227,6 +244,7 @@ def shadowed(tmp_path_factory):
     _plant(release, _RELEASE_STUB)
     cwd = base / "foreign"
     cwd.mkdir()
+    _mark_foreign_checkout(cwd)
     _plant(cwd, _SHADOW_STUB)
     return release, cwd
 

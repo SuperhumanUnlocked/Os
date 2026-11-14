@@ -7696,6 +7696,7 @@
    "tests": [
     "Gepetto/Epoptis/dependency_reporting/tests/test_adapters.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_declarations.py",
+    "Gepetto/Epoptis/dependency_reporting/tests/test_environment_provision_coupling.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_host_observation_cache.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_liveness_and_output.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_manifest_loader.py",
@@ -7888,6 +7889,11 @@
    "providers": [],
    "tests": []
   },
+  "Gepetto/Epoptis/dependency_reporting/tests/test_environment_provision_coupling.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
   "Gepetto/Epoptis/dependency_reporting/tests/test_host_observation_cache.py": {
    "production": [],
    "providers": [],
@@ -7942,6 +7948,7 @@
    "tests": [
     "Gepetto/Epoptis/dependency_reporting/tests/test_adapters.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_declarations.py",
+    "Gepetto/Epoptis/dependency_reporting/tests/test_environment_provision_coupling.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py"
    ]
   },
@@ -10080,6 +10087,7 @@
     "Gepetto/EC/workerbee/tests/test_worker_loop.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_adapters.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_declarations.py",
+    "Gepetto/Epoptis/dependency_reporting/tests/test_environment_provision_coupling.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_host_observation_cache.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_liveness_and_output.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_manifest_loader.py",
@@ -11990,6 +11998,7 @@
      "Gepetto/Epoptis/dependency_reporting/tests/conftest.py",
      "Gepetto/Epoptis/dependency_reporting/tests/test_adapters.py",
      "Gepetto/Epoptis/dependency_reporting/tests/test_declarations.py",
+     "Gepetto/Epoptis/dependency_reporting/tests/test_environment_provision_coupling.py",
      "Gepetto/Epoptis/dependency_reporting/tests/test_host_observation_cache.py",
      "Gepetto/Epoptis/dependency_reporting/tests/test_liveness_and_output.py",
      "Gepetto/Epoptis/dependency_reporting/tests/test_manifest_loader.py",

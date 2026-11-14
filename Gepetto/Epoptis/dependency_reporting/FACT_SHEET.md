@@ -185,7 +185,9 @@ A capability with no consumer import edge is **not probed at all** and carries `
 
 **Requires:** uv (`uv tree --frozen --format json` for the world projection; `uv export --locked` for lock currency) · winget (manager-native enumeration) · PyPI · GitHub Releases API (tunnel-client, cloudflared) · npm registry (git-mcp-server) · `packaging` (PEP 440 comparison)
 
-**Used By:** no code consumer. `latest.json` is the designated consumer surface for any future UI tab or local-model consumer.
+**Used By:**
+- `tools/Invoke-EnvironmentProvision.ps1` (its contract: `tools/Invoke-EnvironmentProvision.FACT_SHEET.md`). It runs one Python block on the lane's Root interpreter (`-I -B`, repo root first on `sys.path`). That block consumes exactly these parts of this package: `probes.child_envelope(cache_dir)`; `worlds.UvWorldObserver(origin_root=<RepoRoot>).observe(world_id, world_root)`; `WorldState.checks` and `.environment`; `WorldCheck.check`, `.verdict`, `.detail`; `worlds.CONFORMS`; and `environment.evidence["projection_duplicates"]`. It refuses a world when any check is not `conforms`, and also when that evidence key is non-empty under a `conforms` verdict. That refusal exists only in the tool. `tests/test_environment_provision_coupling.py` runs the tool's own block against this observer, so renaming any of these parts fails a test instead of silently removing the refusal.
+- No other code consumer. `latest.json` is the designated consumer surface for any future UI tab or local-model consumer.
 
 ---
 

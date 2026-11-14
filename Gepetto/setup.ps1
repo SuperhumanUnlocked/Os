@@ -1,7 +1,9 @@
 <#
-Purpose: Bootstrap for Gepetto Workbench (system checks, auto-install, uv sync, config, dirs).
+Purpose: Bootstrap for Gepetto Workbench (system checks, auto-install, world provisioning, config, dirs).
 Run: pwsh -ExecutionPolicy Bypass -File .\setup.ps1
 Flags: -CheckUpdates  — check for newer versions of installed tools (opt-in, requires winget)
+       -ConfigOnly    — the no-sync mode: config templates and runtime directories only;
+                        no prerequisite check, no world provisioning
 Requires: PowerShell 7.4+.
 #>
 
@@ -9,8 +11,6 @@ Requires: PowerShell 7.4+.
 
 param(
     [switch]$CheckUpdates,
-    # Linked (lane-2) worktrees own no .venv and must never run uv (D23). This
-    # skips every prerequisite/sync step and does only config templates + dirs.
     [switch]$ConfigOnly
 )
 
@@ -106,15 +106,13 @@ function Invoke-WingetInstall([string]$PackageId, [string]$Location, [string]$Ve
         "--silent"
     )
     # Portable packages (e.g. CaddyServer.Caddy) must land on the path Gepetto already
-    # resolves from runtime.json, not wherever winget would default to. Callers that
-    # pass no -Location keep the previous behaviour unchanged.
+    # resolves from runtime.json, not wherever winget would default to.
     if ($Location) {
         $wgArgs += @("--location", $Location)
         Write-Log "winget install location: $Location"
     }
-    # Pinning the version makes provisioning reproducible: a fresh machine gets the
-    # version this repo was verified against, not whatever is current that day.
-    # Callers that pass no -Version keep resolving to the package's latest.
+    # A pinned version reproduces what this repo was verified against; no -Version
+    # resolves to the package's latest.
     if ($Version) {
         $wgArgs += @("--version", $Version)
         Write-Log "winget install version: $Version"
@@ -139,8 +137,7 @@ function Invoke-WingetInstall([string]$PackageId, [string]$Location, [string]$Ve
 }
 
 function Show-AvailableUpdates {
-    # Run 'winget upgrade' once, filter output for tracked tool keywords, display to user.
-    # No automatic parsing/matching — just honest, transparent output.
+    # Shows the raw `winget upgrade` lines for tracked tools; nothing is upgraded.
     # Returns $true if winget ran successfully, $false otherwise.
     $trackedKeywords = @("Python.Python", "OpenJS.NodeJS", "Git.Git",
                          "Microsoft.WindowsTerminal", "Microsoft.PowerShell",
@@ -152,7 +149,6 @@ function Show-AvailableUpdates {
         $output = & winget upgrade --source winget 2>$null
         $wgExit = $LASTEXITCODE
 
-        # Save full output to log
         $wgLog = Join-Path $LogDir "winget_upgrade.log"
         $output | Out-File -FilePath $wgLog -Encoding UTF8
         Write-Log "winget upgrade output saved to $wgLog (exit $wgExit)"
@@ -162,7 +158,6 @@ function Show-AvailableUpdates {
             return $false
         }
 
-        # Filter lines matching tracked keywords
         $matchedLines = @()
         foreach ($line in $output) {
             foreach ($kw in $trackedKeywords) {
@@ -217,10 +212,9 @@ function Show-AvailableUpdates {
 $TotalSteps = 13
 
 if ($ConfigOnly) {
-    Write-Host "  [MODE] -ConfigOnly: steps 1-12 skipped (no prerequisite checks, no uv sync)." -ForegroundColor Yellow
-    Write-Host "         Use this in a linked worktree - it owns no .venv (D23)." -ForegroundColor Gray
-    Write-Log "MODE: -ConfigOnly (steps 1-12 skipped)"
-    $script:EnvReport["Mode"] = "ConfigOnly"
+    Write-Host "  [MODE] -ConfigOnly: steps 1-11 skipped (no prerequisite checks, no world provisioning)." -ForegroundColor Yellow
+    Write-Host "         Run setup.ps1 without -ConfigOnly to provision this lane's three worlds." -ForegroundColor Gray
+    Write-Log "MODE: -ConfigOnly (steps 1-11 skipped)"
 }
 
 if (-not $ConfigOnly) {
@@ -263,11 +257,9 @@ if ($ExecPolicy -eq "Restricted") {
 
 # --- Python -----------------------------------------------------------------
 #
-# There is no system-Python step (BL-132 AP-4, D13). uv owns interpreter
-# acquisition and each project's .python-version owns the patch; the syncs below
-# pass --managed-python so uv provisions the pinned interpreter itself. Nothing
-# in this script, and no productive Windows consumer, runs an interpreter other
-# than the canonical per-project .venv.
+# No system-Python step (BL-132/D13): uv owns interpreter acquisition and each
+# world's .python-version owns the patch; the provisioner's syncs pass
+# --managed-python so uv provisions the pinned interpreter itself.
 
 # --- [2/13] Node.js -------------------------------------------------------
 
@@ -339,7 +331,6 @@ if ($GitVersion) {
     Write-Log "Git: $GitVersion"
     $script:EnvReport["Git"] = $GitVersion
 
-    # Set core.longpaths while we're at it
     & git config --global core.longpaths true 2>$null
     Write-Log "git config --global core.longpaths true"
 } else {
@@ -439,7 +430,6 @@ $WtAvailable = $null -ne (Get-Command wt -ErrorAction SilentlyContinue)
 if ($WtAvailable) {
     Write-Host "  [OK] Windows Terminal available" -ForegroundColor Green
     Write-Log "Windows Terminal: available"
-    $script:EnvReport["WT"] = "available"
 } else {
     Write-Host "  [INFO] Windows Terminal not found (optional)." -ForegroundColor Yellow
     Write-Log "Windows Terminal: not found"
@@ -449,17 +439,13 @@ if ($WtAvailable) {
             $installed = Invoke-WingetInstall "Microsoft.WindowsTerminal"
             if ($installed -and (Get-Command wt -ErrorAction SilentlyContinue)) {
                 Write-Host "  [OK] Windows Terminal installed successfully." -ForegroundColor Green
-                $script:EnvReport["WT"] = "installed"
             } else {
-                $script:EnvReport["WT"] = "not installed"
                 $script:Infos += "Windows Terminal not installed (optional — Start script prefers it for tabbed layout)"
             }
         } else {
-            $script:EnvReport["WT"] = "not installed"
             $script:Infos += "Windows Terminal not installed (optional)"
         }
     } else {
-        $script:EnvReport["WT"] = "not installed"
         $script:Infos += "Windows Terminal not installed — Install: winget install Microsoft.WindowsTerminal"
     }
 }
@@ -486,7 +472,6 @@ if ($LongPathsEnabled) {
     if (Request-UserApproval "Enable Long Paths (requires Admin)?") {
         try {
             $null = reg add "HKLM\SYSTEM\CurrentControlSet\Control\FileSystem" /v LongPathsEnabled /t REG_DWORD /d 1 /f 2>&1
-            # Verify
             $regVal = Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" -Name "LongPathsEnabled" -ErrorAction Stop
             if ($regVal.LongPathsEnabled -eq 1) {
                 Write-Host "  [OK] Long Paths enabled successfully." -ForegroundColor Green
@@ -525,9 +510,9 @@ if ($CheckUpdates -and $WingetAvailable) {
 
 Write-Host "[7/$TotalSteps] Checking uv toolchain..." -ForegroundColor White
 
-# No setup-local uv floor (BL-132 AP-4, D13). The minimum lives in each
-# project's [tool.uv] required-version, and uv enforces it itself on every
-# project command below -- a second copy here could only drift from it.
+# No setup-local uv floor (BL-132/D13): each world's [tool.uv] required-version
+# is the minimum, and uv enforces it on every project command, failing closed and
+# naming the project that set the bound. A second copy here could only drift.
 $UvVersion = $null
 try {
     $uvOut = & uv --version 2>$null
@@ -559,23 +544,17 @@ if (-not $UvVersion) {
     }
 }
 
-# Version adequacy is NOT checked here. Every uv project command run below
-# validates [tool.uv] required-version and fails closed with uv's own message,
-# naming the project that set the bound.
 Write-Host "  [OK] uv $UvVersion" -ForegroundColor Green
 Write-Log "uv: $UvVersion"
-$script:EnvReport["uv"] = $UvVersion
 
 # --- [8/13] Project Files -------------------------------------------------
 
 Write-Host "[8/$TotalSteps] Checking project files..." -ForegroundColor White
 
-# All three dependency worlds must be complete BEFORE any sync: a missing lock or
-# interpreter pin makes `uv sync --locked` fail with a message that reads like
-# a network problem rather than a missing file.
-$DaRoot = Join-Path (Join-Path (Join-Path $BundleRoot "EC") "device_agents") ""
-# BL-147 AP-1b: the Assessment Center's own world.
-$AsRoot = Join-Path (Join-Path (Join-Path $BundleRoot "E3") "assessment") ""
+# All three worlds must be complete before the first is provisioned, so a partial
+# checkout never leaves one world synced and the next refused.
+$DaRoot = Join-Path (Join-Path $BundleRoot "EC") "device_agents"
+$AsRoot = Join-Path (Join-Path $BundleRoot "E3") "assessment"
 $RequiredProjectFiles = @(
     (Join-Path $RepoRoot "pyproject.toml"),
     (Join-Path $RepoRoot ".python-version"),
@@ -614,131 +593,60 @@ if ($missingProject.Count -gt 0) {
 $PinnedPython = (Get-Content -Path (Join-Path $RepoRoot ".python-version") -TotalCount 1).Trim()
 Write-Host "  [OK] All three dependency worlds present (pinned Python $PinnedPython)." -ForegroundColor Green
 Write-Log "Project files OK; .python-version = $PinnedPython"
-$script:EnvReport["PyPin"] = $PinnedPython
 
-# --- Interpreter conformity helper -----------------------------------------
+# --- World provisioning ------------------------------------------------------
 #
-# Asserts the version the venv's interpreter REPORTS, not the version its
-# pyvenv.cfg records. The two diverge: a system base upgraded in place under a
-# venv leaves version_info stale while the interpreter moves (observed on this
-# machine, BL-132 AP-4 WO-1A). Only the executed value is evidence.
-function Assert-VenvPython {
-    param(
-        [Parameter(Mandatory)][string]$VenvDir,
-        [Parameter(Mandatory)][string]$Pin,
-        [Parameter(Mandatory)][string]$Label
-    )
-    $venvPy = Join-Path (Join-Path $VenvDir "Scripts") "python.exe"
-    if (-not (Test-Path $venvPy -PathType Leaf)) {
-        Write-Host "  [FATAL] $Label - uv sync reported success but $venvPy is missing." -ForegroundColor Red
-        Write-Log "FATAL: $Label venv interpreter missing after successful sync"
+# The three worlds are independent uv projects, never workspace members, each
+# with its own pin. tools\Invoke-EnvironmentProvision.ps1 is their only sync path
+# (tools\Invoke-EnvironmentProvision.FACT_SHEET.md).
+$Provisioner = Join-Path (Join-Path $RepoRoot "tools") "Invoke-EnvironmentProvision.ps1"
+
+function Invoke-SetupWorld([string]$World, [string]$Label, [string]$LogName) {
+    $syncLog = Join-Path $LogDir $LogName
+    $rerun = "pwsh -NoProfile -File `"$Provisioner`" -RepoRoot `"$RepoRoot`" -Action Provision -Worlds $World"
+    if (-not (Test-Path $Provisioner -PathType Leaf)) {
+        Write-Host "  [FATAL] $Label world: provisioner missing: $Provisioner" -ForegroundColor Red
+        Write-Log "FATAL: provisioner missing: $Provisioner"
         exit 1
     }
 
-    $actual = & $venvPy -c "import sys; print('{}.{}.{}'.format(*sys.version_info[:3]))" 2>$null
-    if ($LASTEXITCODE -ne 0 -or -not $actual) {
-        Write-Host "  [FATAL] $Label - could not run $venvPy to read its version." -ForegroundColor Red
-        Write-Log "FATAL: $Label venv interpreter unrunnable"
+    $out = @(& ([System.Environment]::ProcessPath) -NoProfile -NonInteractive -File $Provisioner `
+        -RepoRoot $RepoRoot -Action Provision -Worlds $World -SyncLog $syncLog 2>&1 | ForEach-Object { "$_" })
+    $code = $LASTEXITCODE
+    foreach ($line in $out) { Write-Log "provisioner: $line" }
+
+    $row = $out | Where-Object { $_ -like "WORLD=$World *" } | Select-Object -Last 1
+    $result = if ($row -match ' RESULT=(\S+)') { $Matches[1] } else { $null }
+    $reason = if ($row -match ' REASON=(.*)$') { $Matches[1] } else { ($out | Select-Object -Last 3) -join ' ' }
+    if ($code -ne 0 -or $result -ne 'PASS') {
+        Write-Host "  [FATAL] $Label world refused (exit $code): $reason" -ForegroundColor Red
+        Write-Host "         uv output, when a sync ran: $syncLog" -ForegroundColor Gray
+        Write-Host "         Rerun this world only: $rerun" -ForegroundColor Yellow
+        Write-Log "FATAL: $Label world refused (exit $code): $reason"
         exit 1
     }
-    $actual = $actual.Trim()
 
-    if ($actual -ne $Pin) {
-        Write-Host "  [FATAL] $Label - venv Python $actual does not match .python-version $Pin." -ForegroundColor Red
-        Write-Host "         Recreate: Remove-Item -Recurse -Force `"$VenvDir`" then re-run setup.ps1" -ForegroundColor Gray
-        Write-Log "FATAL: $Label venv $actual != pin $Pin"
-        exit 1
-    }
-
-    Write-Host "  [OK] $Label venv Python $actual matches the pin." -ForegroundColor Green
-    Write-Log "$Label venv Python $actual matches .python-version"
-    return $actual
+    # Verify passed, so the executed interpreter version equals the pin.
+    $version = if ($row -match ' PIN=(\S+)') { $Matches[1] } else { 'unknown' }
+    Write-Host "  [OK] $Label world provisioned and verified (Python $version)." -ForegroundColor Green
+    Write-Log "$Label world provisioned and verified: Python $version; uv output in $syncLog"
+    return $version
 }
 
-# --- [9/13] Dependencies (root uv sync) -----------------------------------
+# --- [9/13] Root world ------------------------------------------------------
 
-Write-Host "[9/$TotalSteps] Syncing dependencies (uv sync)..." -ForegroundColor White
+Write-Host "[9/$TotalSteps] Provisioning the root world..." -ForegroundColor White
+$script:EnvReport["Venv"] = Invoke-SetupWorld "Root" "Root" "uv_sync.log"
 
-$syncLog = Join-Path $LogDir "uv_sync.log"
-Push-Location $RepoRoot
-# --managed-python: uv provisions the interpreter its .python-version pins,
-# downloading it if absent, instead of adopting whatever CPython happens to be
-# on PATH. One patch truth per project (D13).
-& uv sync --locked --managed-python 2>&1 | Out-File -FilePath $syncLog -Encoding UTF8
-$syncExit = $LASTEXITCODE
-Pop-Location
+# --- [10/13] Device-Agent world ---------------------------------------------
 
-if ($syncExit -ne 0) {
-    Write-Host "  [FATAL] uv sync failed. See: $syncLog" -ForegroundColor Red
-    Write-Host "         Or run manually from ${RepoRoot}: uv sync --locked --managed-python" -ForegroundColor Yellow
-    Write-Log "FATAL: uv sync failed (exit $syncExit) — details in $syncLog"
-    exit 1
-}
+Write-Host "[10/$TotalSteps] Provisioning the Device-Agent world..." -ForegroundColor White
+$script:EnvReport["DaVenv"] = Invoke-SetupWorld "Device" "Device-Agent" "uv_sync_device_agent.log"
 
-Write-Host "  [OK] Dependencies synced to .venv." -ForegroundColor Green
-Write-Log "uv sync completed successfully"
+# --- [11/13] Assessment world -----------------------------------------------
 
-# The env must match the pin, not merely exist: a .venv left over from an older
-# pin still imports, then fails at runtime on version-specific behavior.
-$VenvPyVersion = Assert-VenvPython -VenvDir (Join-Path $RepoRoot ".venv") -Pin $PinnedPython -Label "root"
-$script:EnvReport["Venv"] = $VenvPyVersion
-
-# --- [10/13] Device-Agent Dependencies -------------------------------------
-
-Write-Host "[10/$TotalSteps] Syncing Device-Agent dependencies (uv sync)..." -ForegroundColor White
-
-# Second canonical environment: the device-agent is its own uv project (own
-# pyproject + lock), never a workspace member of the root project.
-$daSyncLog = Join-Path $LogDir "uv_sync_device_agent.log"
-Push-Location $DaRoot
-& uv sync --locked --managed-python 2>&1 | Out-File -FilePath $daSyncLog -Encoding UTF8
-$daSyncExit = $LASTEXITCODE
-Pop-Location
-
-if ($daSyncExit -ne 0) {
-    Write-Host "  [FATAL] Device-Agent uv sync failed. See: $daSyncLog" -ForegroundColor Red
-    Write-Host "         Or run manually from ${DaRoot}: uv sync --locked --managed-python" -ForegroundColor Yellow
-    Write-Log "FATAL: device-agent uv sync failed (exit $daSyncExit) — details in $daSyncLog"
-    exit 1
-}
-
-Write-Host "  [OK] Device-Agent dependencies synced." -ForegroundColor Green
-Write-Log "device-agent uv sync completed successfully"
-
-# Same conformity gate as the root world. Its absence is why a stale device venv
-# went unnoticed until BL-132 AP-4 WO-1A; each project owns its own pin, so each
-# is read from its own .python-version.
-$DaPinnedPython = (Get-Content -Path (Join-Path $DaRoot ".python-version") -TotalCount 1).Trim()
-$DaVenvPyVersion = Assert-VenvPython -VenvDir (Join-Path $DaRoot ".venv") -Pin $DaPinnedPython -Label "Device-Agent"
-$script:EnvReport["DaVenv"] = $DaVenvPyVersion
-
-# --- [11/13] Assessment Dependencies ---------------------------------------
-
-Write-Host "[11/$TotalSteps] Syncing Assessment dependencies (uv sync)..." -ForegroundColor White
-
-# BL-147 AP-1b. Third canonical environment: the Assessment Center runs from its
-# own uv project (own pyproject + lock), never a workspace member and never
-# installed into the root venv. It runs no service. `Gepetto` itself is not
-# installed here either -- the Test Center puts the lane root on PYTHONPATH.
-$asSyncLog = Join-Path $LogDir "uv_sync_assessment.log"
-Push-Location $AsRoot
-& uv sync --locked --managed-python 2>&1 | Out-File -FilePath $asSyncLog -Encoding UTF8
-$asSyncExit = $LASTEXITCODE
-Pop-Location
-
-if ($asSyncExit -ne 0) {
-    Write-Host "  [FATAL] Assessment uv sync failed. See: $asSyncLog" -ForegroundColor Red
-    Write-Host "         Or run manually from ${AsRoot}: uv sync --locked --managed-python" -ForegroundColor Yellow
-    Write-Log "FATAL: assessment uv sync failed (exit $asSyncExit) — details in $asSyncLog"
-    exit 1
-}
-
-Write-Host "  [OK] Assessment dependencies synced." -ForegroundColor Green
-Write-Log "assessment uv sync completed successfully"
-
-$AsPinnedPython = (Get-Content -Path (Join-Path $AsRoot ".python-version") -TotalCount 1).Trim()
-$AsVenvPyVersion = Assert-VenvPython -VenvDir (Join-Path $AsRoot ".venv") -Pin $AsPinnedPython -Label "Assessment"
-$script:EnvReport["AsVenv"] = $AsVenvPyVersion
+Write-Host "[11/$TotalSteps] Provisioning the Assessment world..." -ForegroundColor White
+$script:EnvReport["AsVenv"] = Invoke-SetupWorld "Assessment" "Assessment" "uv_sync_assessment.log"
 
 }  # end if (-not $ConfigOnly)
 
@@ -763,7 +671,7 @@ if (Test-Path $LocalConfig) {
     $script:Warns += "runtime.local.template.json not found"
 }
 
-# BL-062 AP-3.5: machine-local governance topology (copy-if-absent, never overwrite).
+# Machine-local governance topology (copy-if-absent, never overwrite).
 $GovConfigDir = Join-Path (Join-Path (Join-Path $BundleRoot "MK") "governance") "config"
 $LocalTopology = Join-Path $GovConfigDir "client_topology.local.json"
 $TemplateTopology = Join-Path $GovConfigDir "client_topology.local.template.json"
@@ -789,7 +697,6 @@ if (Test-Path $LocalTopology) {
 
 Write-Host "[13/$TotalSteps] Runtime directories & prerequisites..." -ForegroundColor White
 
-# Runtime dirs
 # The dev state root var/data holds one directory per store role (BL-162):
 # exactly persistence.state_root.STORE_ROLES -- a test in
 # Gepetto/persistence/tests/test_state_root.py pins the two lists together.
@@ -814,7 +721,7 @@ Write-Host "  [OK] var/log/, var/data/ and var/data/<role>/ exist." -ForegroundC
 $RuntimeConfig   = Get-Content $MarkerFile -Raw | ConvertFrom-Json
 $CaddyBin        = Join-Path $BundleRoot $RuntimeConfig.paths.caddy_bin
 $CaddyRuntimeDir = Split-Path $CaddyBin
-# Version this repo is verified against (BL-132 AP-2). Bump deliberately, together
+# Version this repo is verified against. Bump deliberately, together
 # with Gepetto/EC/caddy/README.md and the Epoptis caddy row.
 $CaddyPinnedVersion = "2.11.7"
 if (Test-Path $CaddyBin) {
@@ -824,7 +731,7 @@ if (Test-Path $CaddyBin) {
     Write-Host "  [WARN] Caddy not found: $CaddyBin" -ForegroundColor Yellow
     Write-Log "WARN: Caddy binary not found at $CaddyBin"
 
-    # Caddy is a winget-managed portable package (BL-132 AP-2). The whole package
+    # Caddy is a winget-managed portable package. The whole package
     # payload is installed into paths.caddy_bin's directory (EC/caddy/runtime/), which
     # winget owns outright — the repo owns only Caddyfile and README.md one level up.
     # A portable install extracts the entire archive, so sharing that directory with
@@ -850,7 +757,6 @@ if (Test-Path $CaddyBin) {
     }
 }
 
-# Caddyfile
 $Caddyfile = Join-Path $BundleRoot $RuntimeConfig.paths.caddyfile
 if (Test-Path $Caddyfile) {
     Write-Host "  [OK] Caddyfile found." -ForegroundColor Green
@@ -882,10 +788,8 @@ Write-Host ""
 Write-Log "=== Setup completed ==="
 
 $PsVer = "$($PSVersionTable.PSVersion.Major).$($PSVersionTable.PSVersion.Minor).$($PSVersionTable.PSVersion.Patch)"
-$script:EnvReport["PS"] = $PsVer
 
-# Environment Report one-liner
-$envLine = "Python: $($script:EnvReport['Python'] ?? 'N/A') | " +
+$envLine = "Python: root $($script:EnvReport['Venv'] ?? 'N/A'), device $($script:EnvReport['DaVenv'] ?? 'N/A'), assessment $($script:EnvReport['AsVenv'] ?? 'N/A') | " +
            "Node: $($script:EnvReport['Node'] ?? 'N/A') | " +
            "Git: $($script:EnvReport['Git'] ?? 'N/A') | " +
            "SSH: $($script:EnvReport['SSH'] ?? 'N/A') | " +
@@ -897,17 +801,14 @@ $envLine = "Python: $($script:EnvReport['Python'] ?? 'N/A') | " +
 Write-Log "Environment: $envLine"
 
 if ($script:BlockingWarns.Count -eq 0 -and $script:Warns.Count -eq 0) {
-    # All clear
     Write-Host "========================================" -ForegroundColor Green
     Write-Host "  Setup complete!" -ForegroundColor Green
     Write-Host "========================================" -ForegroundColor Green
 } elseif ($script:BlockingWarns.Count -gt 0) {
-    # Has blocking warnings
     Write-Host "========================================" -ForegroundColor Red
     Write-Host "  Setup completed with BLOCKING warnings" -ForegroundColor Red
     Write-Host "========================================" -ForegroundColor Red
 } else {
-    # Warnings only
     Write-Host "========================================" -ForegroundColor Yellow
     Write-Host "  Setup completed with warnings" -ForegroundColor Yellow
     Write-Host "========================================" -ForegroundColor Yellow
