@@ -1028,13 +1028,15 @@ def cmd_lane_provision(
 
     The lane is the executing code root (the directory ``release-identity``
     reads). Load the lane reference, plan, then print (``--dry-run``) or
-    apply. Every rule is the lane modules' own: this handler only renders.
-    Exit 0 for a COMPLETE result or a refusal-free dry run; 1 for any
-    refusal or failed step.
+    apply; with ``--reset-state`` preview the reset, read the typed
+    confirmation and reset. Every rule is the lane modules' own: this handler
+    only renders and reads the one confirmation line. Exit 0 for a COMPLETE
+    result or a refusal-free dry run; 1 for any refusal or failed step.
     """
     from Gepetto.persistence.lane_provision import (
         LaneApplyRefused,
         LaneClass,
+        LaneResetRefused,
         LaneStateRefused,
         apply_lane_state,
         plan_lane_state,
@@ -1048,6 +1050,8 @@ def cmd_lane_provision(
     lane = release_manifest_path().parent
     try:
         reference = load_lane_reference(lane, Path(args.machine_config), lane)
+        if args.reset_state:
+            return _lane_reset(args, lane, reference)
         plan = plan_lane_state(lane, reference)
         print(f"{label} | PLAN | {plan.lane_class.value} | lane={plan.lane_root}")
         for step in plan.steps:
@@ -1056,18 +1060,73 @@ def cmd_lane_provision(
             print(f"{label} | DRY-RUN | nothing written")
             return 0
         result = apply_lane_state(plan, reference)
-    except (LaneReferenceRefused, LaneStateRefused, LaneApplyRefused) as refused:
-        step = getattr(refused, "step", None)
-        where = f" | step={step.value}" if step is not None else ""
-        print(
-            f"{label} | REFUSED | {refused.code.value}{where} | "
-            f"{refused.subject} | {refused.detail}",
-            file=sys.stderr,
-        )
+    except (LaneReferenceRefused, LaneStateRefused, LaneApplyRefused,
+            LaneResetRefused) as refused:
+        _print_lane_refusal(refused)
         return 1
     outcome = ("noop" if result.noop
                else "built" if result.initial_class is LaneClass.EMPTY else "resumed")
     print(f"{label} | APPLIED | {outcome} | {result.final.lane_class.value}")
+    return 0
+
+
+def _print_lane_refusal(refused) -> None:
+    label = LANE_PROVISION_LABEL
+    step = getattr(refused, "step", None)
+    where = f" | step={step.value}" if step is not None else ""
+    print(
+        f"{label} | REFUSED | {refused.code.value}{where} | "
+        f"{refused.subject} | {refused.detail}",
+        file=sys.stderr,
+    )
+    for point in getattr(refused, "restore_points", ()):
+        print(f"{label} | RESTORE-POINT | {point}", file=sys.stderr)
+
+
+def _lane_reset(args, lane: Path, reference) -> int:
+    """``lane-provision --reset-state``: preview, refusals, the typed line, reset.
+
+    Raises the lane modules' refusals to the caller, which renders them.
+    """
+    from Gepetto.persistence.lane_provision import plan_lane_reset, reset_lane_state
+
+    label = LANE_PROVISION_LABEL
+    plan = plan_lane_reset(lane, reference)
+    print(f"{label} | RESET-PLAN | lane={plan.lane_root}")
+    for store in plan.replaced:
+        state = "present" if store.present else "absent"
+        print(f"{label} | REPLACE | {store.role} | {store.db_path} | {state}")
+    topology = ("moved aside as .pre-reset.<UTC time>" if plan.topology_present
+                else "absent")
+    print(f"{label} | REPLACE | topology | {plan.topology_target} | {topology}")
+    print(f"{label} | KEEP | {', '.join(plan.kept)}")
+    print(f"{label} | DROPPED | clients | "
+          f"{', '.join(plan.dropped_client_ids) or 'none'}")
+    print(f"{label} | DROPPED | profiles | "
+          f"{', '.join(plan.dropped_profile_ids) or 'none'}")
+    for step in plan.rebuild_steps:
+        print(f"{label} | STEP | {step.kind.value} | {', '.join(step.targets)}")
+    print(f"{label} | NOTE | stop this lane first (gepetto stop)")
+    if plan.refusals:
+        for refused in plan.refusals:
+            _print_lane_refusal(refused)
+        return 1
+    if args.dry_run:
+        print(f"{label} | DRY-RUN | nothing written")
+        return 0
+    try:
+        line = input(f"{label} | CONFIRM | type '{plan.confirmation}' to replace "
+                     f"Registry and Governance: ")
+    except (EOFError, OSError):
+        line = ""
+    result = reset_lane_state(plan, reference, confirmation=line.rstrip("\r\n"))
+    for point in result.pre_reset:
+        print(f"{label} | SNAPSHOT | pre_reset | {point}")
+    if result.topology_aside is not None:
+        print(f"{label} | MOVED | topology | {result.topology_aside}")
+    print(f"{label} | APPLIED | reset | {result.applied.final.lane_class.value}")
+    for point in result.post_reset:
+        print(f"{label} | SNAPSHOT | post_reset | {point}")
     return 0
 
 
@@ -1616,6 +1675,10 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
     p_lane.add_argument(
         "--dry-run", action="store_true",
         help="Plan and print the due steps; write nothing.")
+    p_lane.add_argument(
+        "--reset-state", action="store_true",
+        help="Replace Registry and Governance of this lane and rebuild them "
+             "(preview, typed confirmation, pre/post_reset snapshots).")
 
     # --- snapshot ---------------------------------------------------------
     p_snapshot = subparsers.add_parser(

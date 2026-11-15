@@ -37,7 +37,12 @@ from Gepetto.persistence import state_root
 from Gepetto.persistence.cli import main
 from Gepetto.persistence.db_registry import DbSpec
 from Gepetto.persistence.runner import MigrationRunner
-from Gepetto.persistence.tests.test_lane_provision import _Lane, lane, world  # noqa: F401
+from Gepetto.persistence.tests.test_lane_provision import (  # noqa: F401
+    _Lane,
+    _own_complete,
+    lane,
+    world,
+)
 
 # ==========================================================================
 # Helpers
@@ -238,32 +243,43 @@ def _damaged_access(lane: _Lane) -> None:  # noqa: F811
 
 _EMPTY_STEPS = ("lane-provision | STEP | migrate | governance, registry, access, assessment",
                 "lane-provision | STEP | registry_import | registry")
-# (lane state, machine-config, dry run, calls (the last one is checked), exit,
+# (lane state, machine-config, options, calls (the last one is checked), exit,
 #  stream, lines, state root byte-identical across the checked call)
+_DRY = ("--dry-run",)
+_RESET = ("--reset-state",)
 _LANE_OUTCOMES = [
-    pytest.param(None, "machine", True, 1, 0, "out",
+    pytest.param(None, "machine", _DRY, 1, 0, "out",
                  ("lane-provision | PLAN | EMPTY | lane=", *_EMPTY_STEPS,
                   "lane-provision | DRY-RUN | nothing written"), True, id="dry-run-empty"),
-    pytest.param(None, "machine", False, 1, 0, "out",
+    pytest.param(None, "machine", (), 1, 0, "out",
                  ("lane-provision | PLAN | EMPTY", *_EMPTY_STEPS,
                   "lane-provision | APPLIED | built | COMPLETE"), False, id="apply-built"),
-    pytest.param(None, "machine", False, 2, 0, "out",
+    pytest.param(None, "machine", (), 2, 0, "out",
                  ("lane-provision | PLAN | COMPLETE", "lane-provision | APPLIED | noop | COMPLETE"),
                  True, id="second-call-noop"),
-    pytest.param(None, "absent", False, 1, 1, "err",
+    pytest.param(None, "absent", (), 1, 1, "err",
                  ("lane-provision | REFUSED | MACHINE_CONFIG_MISSING | ",), True,
                  id="reference-refusal"),
-    pytest.param(_damaged_access, "machine", False, 1, 1, "err",
+    pytest.param(_damaged_access, "machine", (), 1, 1, "err",
                  ("lane-provision | REFUSED | STORE_DAMAGED | ",), True, id="state-refusal"),
-    pytest.param(None, None, False, 1, 2, "err", ("--machine-config",), True,
+    pytest.param(None, None, (), 1, 2, "err", ("--machine-config",), True,
                  id="missing-machine-config"),
+    pytest.param(_own_complete, "machine", (*_RESET, *_DRY), 1, 0, "out",
+                 ("lane-provision | RESET-PLAN | lane=", "lane-provision | KEEP | access, assessment",
+                  "lane-provision | DROPPED | clients | none",
+                  "lane-provision | NOTE | stop this lane first (gepetto stop)",
+                  "lane-provision | DRY-RUN | nothing written"), True, id="reset-dry-run"),
+    # Under capture nothing can be typed: the reset is cancelled before any change.
+    pytest.param(_own_complete, "machine", _RESET, 1, 1, "err",
+                 ("lane-provision | REFUSED | RESET_NOT_CONFIRMED | ",), True,
+                 id="reset-without-input"),
 ]
 
 
-@pytest.mark.parametrize(("build", "machine", "dry_run", "runs", "exit_code", "stream", "lines",
+@pytest.mark.parametrize(("build", "machine", "options", "runs", "exit_code", "stream", "lines",
                           "kept"), _LANE_OUTCOMES)
 def test_lane_provision_renders_and_exits(lane: _Lane, monkeypatch, capsys,  # noqa: F811
-                                          build, machine, dry_run, runs, exit_code, stream,
+                                          build, machine, options, runs, exit_code, stream,
                                           lines, kept):
     # The CLI's own root (the directory release-identity reads) is the lane.
     monkeypatch.setattr(state_root, "_code_root", lambda: lane.root)
@@ -273,8 +289,7 @@ def test_lane_provision_renders_and_exits(lane: _Lane, monkeypatch, capsys,  # n
     if machine is not None:
         given = lane.w.machine_root if machine == "machine" else lane.root.parent / "no-machine-config"
         argv += ["--machine-config", str(given)]
-    if dry_run:
-        argv.append("--dry-run")
+    argv += options
     for _ in range(runs - 1):
         assert main(argv) == 0
     capsys.readouterr()

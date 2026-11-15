@@ -9266,7 +9266,8 @@
     "Gepetto/MK/governance/tests/test_identity.py",
     "Gepetto/MK/governance/tests/test_replace_bindings.py",
     "Gepetto/MK/governance/tests/test_tooling.py",
-    "Gepetto/MK/governance/tests/test_topology_plan.py"
+    "Gepetto/MK/governance/tests/test_topology_plan.py",
+    "Gepetto/persistence/tests/test_lane_provision.py"
    ]
   },
   "Gepetto/MK/governance/models.py": {
@@ -9344,7 +9345,8 @@
     "Gepetto/MK/governance/tests/test_store.py",
     "Gepetto/MK/governance/tests/test_testing.py",
     "Gepetto/MK/governance/tests/test_tooling.py",
-    "Gepetto/MK/governance/tests/test_topology_apply.py"
+    "Gepetto/MK/governance/tests/test_topology_apply.py",
+    "Gepetto/persistence/tests/test_lane_provision.py"
    ]
   },
   "Gepetto/MK/governance/testing.py": {
@@ -10771,6 +10773,7 @@
    "tests": [
     "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
     "Gepetto/persistence/tests/test_boot_semantic_emission.py",
+    "Gepetto/persistence/tests/test_lane_provision.py",
     "Gepetto/persistence/tests/test_recovery.py",
     "Gepetto/persistence/tests/test_restore.py"
    ]
@@ -10879,6 +10882,7 @@
    "providers": [],
    "tests": [
     "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
+    "Gepetto/persistence/tests/test_lane_provision.py",
     "Gepetto/persistence/tests/test_preflight.py",
     "Gepetto/persistence/tests/test_recovery.py",
     "Gepetto/persistence/tests/test_restore.py",
@@ -10888,7 +10892,8 @@
   "Gepetto/persistence/snapshot_producer.py": {
    "production": [
     "Gepetto/persistence/cli.py",
-    "Gepetto/persistence/db_registry.py"
+    "Gepetto/persistence/db_registry.py",
+    "Gepetto/persistence/lane_provision.py"
    ],
    "providers": [],
    "tests": [
