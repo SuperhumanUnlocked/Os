@@ -132,6 +132,41 @@ def _one_second_clock(lane: _Lane, mp: pytest.MonkeyPatch) -> Callable[[], None]
     return check
 
 
+def _older_asides(lane: _Lane, mp: pytest.MonkeyPatch) -> Callable[[], None]:
+    """More earlier resets' aside files than are retained, plus names the pruning
+    must not touch; removing the oldest aside fails."""
+    target = lane.reference.topology_target
+    older = [target.with_name(f"{target.name}.pre-reset.2020010{d}T00000{s}Z")
+             for d in range(1, 4) for s in range(10)][:rs.TOPOLOGY_ASIDE_KEEP + 2]
+    others = [target.with_name(f"{target.name}.pre-reset.old"),
+              target.with_name(f"{older[0].name}.bak"),
+              target.with_name("other.json.pre-reset.20200101T000000Z")]
+    for path in older + others:
+        path.write_text("{}", encoding="utf-8")
+    stuck = older[0]
+    real_unlink = type(stuck).unlink
+
+    def unlink(self: Any, *args: Any, **kwargs: Any) -> None:
+        if self == stuck:
+            raise PermissionError("injected")
+        real_unlink(self, *args, **kwargs)
+    mp.setattr(type(stuck), "unlink", unlink)
+    pruned: list[tuple] = []
+    real_prune = rs._prune_asides
+    mp.setattr(rs, "_prune_asides", lambda t: pruned.append(real_prune(t)) or pruned[-1])
+
+    def check() -> None:
+        mp.setattr(type(stuck), "unlink", real_unlink)
+        assert pruned == [(stuck,)]
+        left = sorted(p for p in target.parent.iterdir()
+                      if p.name.startswith(f"{target.name}.pre-reset.") and p not in others)
+        newest = sorted(set(older) | {max(left)})[-rs.TOPOLOGY_ASIDE_KEEP:]
+        assert left == sorted([stuck, *newest]), left
+        assert max(left).read_bytes() != b"{}"  # the reset's own aside is the newest
+        assert all(p.exists() for p in others)
+    return check
+
+
 def _kept_bytes(lane: _Lane) -> dict[str, str]:
     return {key: digest for key, digest in lane.listing().items()
             if key.split("\\")[0].split("/")[0] in rs.RESET_KEPT}
@@ -162,6 +197,7 @@ _RESETS = [
     ("apply-fails-after-removal", _own_complete, _apply_fails, None,
      rs.LaneResetRefusal.RESET_STEP_FAILED, "plain"),
     ("pre-and-post-share-a-second", _own_complete, _one_second_clock, None, None, None),
+    ("older-topology-asides-pruned", _own_complete, _older_asides, None, None, None),
 ]
 
 

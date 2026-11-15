@@ -7,7 +7,9 @@ imports this module, inside the function.
 from __future__ import annotations
 
 import dataclasses
+import logging
 import os
+import re
 import shutil
 import sqlite3
 import tempfile
@@ -45,7 +47,10 @@ from Gepetto.persistence.lane_provision import (
 from Gepetto.persistence.lane_reference import LaneReference
 from Gepetto.persistence.recovery import first_valid, scan_restore_candidates
 from Gepetto.persistence.resilience_policy import load_resilience_policy
+from Gepetto.persistence.snapshot import _DEFAULT_KEEP
 from Gepetto.persistence.snapshot_producer import produce_validated_snapshot
+
+logger = logging.getLogger(__name__)
 
 # Replaced in this order (snapshots and removal: Registry first, Governance second).
 RESET_STORES = ("registry", "governance")
@@ -72,6 +77,11 @@ _RUNBOOK_REBUILD = 'rebuild the lane per Runbook "Golden Path: Lane worlds"'
 # later second; bounded, the clock moves within a few attempts.
 _ORDER_ATTEMPTS = 12
 _ORDER_WAIT_SECONDS = 0.5
+
+# Moved-aside topology files kept: as many as the snapshot primitive keeps
+# pre_reset snapshots of Governance (the reset passes no ``keep``).
+TOPOLOGY_ASIDE_KEEP = _DEFAULT_KEEP
+_ASIDE_STAMP = r"\.pre-reset\.\d{8}T\d{6}Z"
 
 
 class LaneResetRefusal(StrEnum):
@@ -134,12 +144,14 @@ class LaneResetPlan:
 
 @dataclass(frozen=True)
 class LaneResetResult:
-    """``topology_aside`` is ``None`` when the lane had no topology file."""
+    """``topology_aside`` is ``None`` when the lane had no topology file;
+    ``prune_failed`` names older aside files that could not be removed."""
 
     pre_reset: tuple[Path, ...]
     topology_aside: Path | None
     applied: LaneApplyResult
     post_reset: tuple[Path, ...]
+    prune_failed: tuple[Path, ...] = ()
 
 
 def _reset_refuse(code: LaneResetRefusal, subject: object, detail: str,
@@ -373,7 +385,29 @@ def reset_lane_state(plan: LaneResetPlan, reference: LaneReference, *,
                             points) from refused
 
     post = tuple(_reset_snapshot(role, lane, POST_RESET_TAG, points) for role in RESET_STORES)
-    return LaneResetResult(pre_reset, aside, applied, post)
+    return LaneResetResult(pre_reset, aside, applied, post, _prune_asides(target))
+
+
+def _prune_asides(target: Path) -> tuple[Path, ...]:
+    """Remove all but the newest ``TOPOLOGY_ASIDE_KEEP`` files named exactly
+    ``<target name>.pre-reset.<UTC stamp>`` beside ``target`` (the stamp is
+    fixed-width, so the name sorts by time). Returns the files that stayed
+    although due; never raises, the reset is already COMPLETE."""
+    pattern = re.compile(re.escape(target.name) + _ASIDE_STAMP)
+    try:
+        asides = sorted(p for p in target.parent.iterdir()
+                        if pattern.fullmatch(p.name) and p.is_file())
+    except OSError as error:
+        logger.warning("topology aside pruning skipped in %s: %s", target.parent, error)
+        return (target.parent,)
+    failed = []
+    for old in asides[:-TOPOLOGY_ASIDE_KEEP]:
+        try:
+            old.unlink()
+        except OSError as error:
+            logger.warning("could not remove old topology aside file %s: %s", old, error)
+            failed.append(old)
+    return tuple(failed)
 
 
 __all__ = [
@@ -386,6 +420,7 @@ __all__ = [
     "RESET_KEPT",
     "RESET_REBUILD_STEPS",
     "RESET_STORES",
+    "TOPOLOGY_ASIDE_KEEP",
     "ResetStore",
     "plan_lane_reset",
     "reset_lane_state",

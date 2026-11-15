@@ -296,7 +296,7 @@ It never touches production or another lane: `load_lane_reference` refuses a lan
 
 `plan_lane_reset(lane_root, reference) -> LaneResetPlan` is the preview, write-free like `plan_lane_state` (copies only): `replaced` (`ResetStore(role, db_path, present)` for registry, governance), `kept` (access, assessment), `topology_target` / `topology_present`, the current `client_ids` (every governance row, inactive included) and `profile_ids`, `dropped_client_ids` / `dropped_profile_ids` (current minus the reference's), `rebuild_steps`, `refusals`, `confirmation` (`RESET <lane root folder name>`). It raises `LaneStateRefused` when it cannot judge the lane (root, scratch, `STORE_HELD`, a damaged / drifted / foreign Registry or Governance).
 
-`reset_lane_state(plan, reference, *, confirmation) -> LaneResetResult` (`pre_reset`, `topology_aside`, `applied`, `post_reset`). Order:
+`reset_lane_state(plan, reference, *, confirmation) -> LaneResetResult` (`pre_reset`, `topology_aside`, `applied`, `post_reset`, `prune_failed`). Order:
 
 1. Re-plan with `plan_lane_reset`: the first listed refusal raises; a lane that differs from the preview (stores present, topology file, ID sets, rebuild steps) is `RESET_STATE_CHANGED`.
 2. `confirmation` must equal `plan.confirmation` exactly (case-sensitive), else `RESET_NOT_CONFIRMED`. **Nothing is changed up to here.**
@@ -307,6 +307,8 @@ It never touches production or another lane: `load_lane_reference` refuses a lan
 7. `post_reset` snapshots, Registry then Governance, each of which must be recovery's first candidate (`recovery.scan_restore_candidates` + `first_valid`).
 
 **Recovery order.** Recovery restores the lexicographically last valid snapshot name (`<stem>.<UTC second>.v<n>.<tag>.snapshot.db`); inside one second `pre_reset` sorts after `post_reset`. A `post_reset` snapshot that is not recovery's first candidate is deleted and named again after a 0.5 s wait (at most 12 attempts, else `RESET_RECOVERY_ORDER`); a snapshot name already taken in this second (a repeated reset) is likewise named again later. No recovery code changes; the `pre_reset` snapshots stay.
+
+**Retention.** The reset retains the newest 10 `pre_reset` and 10 `post_reset` snapshots per store (the snapshot primitive's per-tag default) and, after a successful reset, the newest 10 `<name>.pre-reset.<ts>` topology files (`TOPOLOGY_ASIDE_KEEP`); an older one that cannot be removed leaves the reset COMPLETE, is logged as a warning and is named in `prune_failed`.
 
 | Code | When | Changed so far |
 |---|---|---|

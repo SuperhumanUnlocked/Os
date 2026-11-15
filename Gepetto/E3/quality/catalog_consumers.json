@@ -10907,6 +10907,7 @@
    "production": [
     "Gepetto/E3/assessment/assessment_db.py",
     "Gepetto/persistence/cli.py",
+    "Gepetto/persistence/lane_reset.py",
     "Gepetto/persistence/recovery.py",
     "Gepetto/persistence/snapshot_producer.py"
    ],
