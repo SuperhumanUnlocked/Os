@@ -215,6 +215,30 @@ def stamp_identity(
             raise
 
 
+def read_identity_origin(db_path: str | Path) -> str | None:
+    """The stamp's provenance (``created_from``), or ``None`` when unstamped.
+
+    Read-only in the same sense as ``verify_identity`` (a ``connect_read``
+    open). ``None`` also for a stamp written without ``created_from``.
+
+    Raises:
+        IdentityError:          ``db_path`` does not exist.
+        sqlite3.DatabaseError:  ``db_path`` is not a valid SQLite database.
+    """
+    db_path = Path(db_path)
+    if not db_path.exists():
+        raise IdentityError(
+            f"Cannot read identity origin: database file does not exist: {db_path}"
+        )
+    with closing(connect_read(db_path)) as conn:
+        if _read_stamp(conn) is None:
+            return None
+        row = conn.execute(
+            "SELECT created_from FROM _sys_metadata WHERE id = 1"
+        ).fetchone()
+    return row[0]
+
+
 def verify_identity(
     db_path: str | Path,
     *,

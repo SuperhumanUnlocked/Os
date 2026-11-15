@@ -835,7 +835,7 @@ def _sidecars(db_path: Path) -> list[Path]:
     ]
 
 
-def _held_by_a_process(path: Path) -> bool:
+def held_by_a_process(path: Path) -> bool:
     """Whether any process has ``path`` open (Windows) or holds an SQLite lock
     on it (every platform).
 
@@ -845,7 +845,8 @@ def _held_by_a_process(path: Path) -> bool:
     caller holds no handle at probe time, so a violation is someone else.
     Elsewhere: ``BEGIN EXCLUSIVE`` without a busy timeout fails while another
     connection reads or writes; a POSIX process holding an idle connection
-    takes no lock and is not detected.
+    takes no lock and is not detected. Public: ``lane_provision`` probes a
+    lane's stores with it.
     """
     if os.name == "nt":
         import ctypes
@@ -984,7 +985,7 @@ def restore_from_snapshot(
         + (" (downgrade allowed)" if downgrade else ""))
 
     for path in [db_path, *sidecars]:
-        if path.exists() and _held_by_a_process(path):
+        if path.exists() and held_by_a_process(path):
             raise RestoreRefused(f"{path.name} is held by a running process; stop it first")
     passed.append("no process holds the database")
 

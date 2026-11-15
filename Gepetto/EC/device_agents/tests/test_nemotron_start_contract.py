@@ -28,7 +28,7 @@ def _generated_specs(tmp_path_factory, monkeypatch):
 # request log for the three failed 2026-09-01 09:18–09:20 attempts.
 STALE_CLIENT_OVERRIDES = {"kv_cache_budget": 0.9, "max_context": 32768}
 
-VLLM_PROFILES = ("vllm-nemotron-nano30b", "vllm-qwen32b-fp4")
+VLLM_PROFILES = ("vllm-nemotron-nano30b", "vllm-qwen38-27b-nvfp4-nvidia")
 
 
 @pytest.fixture(autouse=True)

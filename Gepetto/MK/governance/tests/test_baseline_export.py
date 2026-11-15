@@ -28,10 +28,9 @@ PUBLIC = frozenset({"seedable-public"})
 
 PUBLIC_COLS = {
     "client_id", "display_name", "client_type", "client_kind", "visible_in_ui",
-    "max_lines", "max_bytes",
     "worker_authorized", "governance_authorized", "registry_authorized",
     "status", "description",
-}   # grants (BL-165, replaced the BL-079 flags) is runtime-never-seed
+}   # grants, max_lines and max_bytes are runtime-never-seed
 
 
 def _export(tmp_path) -> dict:

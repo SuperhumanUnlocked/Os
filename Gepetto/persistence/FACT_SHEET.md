@@ -1,9 +1,9 @@
 # Persistence Framework — Fact Sheet
 
 **Component:** Gepetto.Persistence
-**Fact Sheet Version:** v1.5.0
-**Describes Code Version:** `a57b7eca`
-**Last Updated:** 2026-11-02
+**Fact Sheet Version:** v1.11.0
+**Describes Code Version:** `2c1bd5f9`
+**Last Updated:** 2026-11-15
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -140,6 +140,7 @@ python -m Gepetto.persistence <command> [options]
 | `restore --db <n> --snapshot <path> [--allow-downgrade] [--dry-run] [--actor A]` | Operator rollback to a NAMED snapshot (any direction, healthy DB); see Restore below. Exit 0 success / dry run passed, 1 refused or failed. |
 | `preflight [--dry-run] [--release]` | Boot gate over every boot-gated DB (`assessment` observed only). No `--db`. First checks the release manifest (exit 1 on an INVALID manifest, before any DB is touched); then loads the resilience policy — on fallback a live run refuses with exit 3 without touching any DB, a `--dry-run` warns and plans with the fallback. Never resets the breaker. `--release` (the bootstrap's release-mode start) classifies and plans first and executes that same plan: a `restore_snapshot`/`restore_seed` plan is never executed — stderr `<db> \| REFUSED \| action=<a> \| …` plus `recovery: python -m Gepetto.persistence recover --db <db>`, the DB counts as not bootable (exit 1), nothing written; every other action as without the flag. |
 | `release-identity` | Read `release.json` beside the executing code. Exit 0 with an OK line on a release root, exit 0 with a DEV line on a checkout without a manifest, exit 1 with an INVALID line when a manifest exists and is not v1. The OK line is `release | OK | tag=… | commit=… | rehearsal=<bool> | root=… | production=<bool>`; `production` is `is_production_root()`, so beside the manifest it also resolves the state root (a config read). Touches no DB. The boot runs it before START/RESTART takes the lock (`EC/bootstrap` `probes.check_release_identity`, which reads only the `release | OK |` prefix) and again, lazily and only on a release root, for the pane-title label (`campaign.default_instance_label`: `production=True` → `PROD`, else `rehearsal=True` → `REHEARSAL`, anything else → `DEV <root folder>`). |
+| `lane-provision --machine-config <absolute-dir> [--dry-run] [--reset-state]` | Build or resume the four stores of the lane this code runs from; see Lane provision below. `--reset-state` replaces Registry and Governance; see Lane state reset. Exit 0 when the lane ends COMPLETE or a dry run plans without refusal, 1 on any refusal or failed step, 2 on a usage error (e.g. no `--machine-config`). |
 | `resilience-policy-check [--policy-path PATH]` | Validate the MK resilience policy (default: canonical MK path). Exit 0 loaded and valid, 3 fallback engaged. |
 
 Exit codes: `0` success, `1` operational failure (and the productive-state refusal below), `2` argparse usage error, `3` resilience-policy fallback engaged (`preflight` live run, `resilience-policy-check`).
@@ -175,7 +176,181 @@ from Gepetto.persistence.adopt import adopt
 from Gepetto.persistence.seed import apply_seeds
 from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY, expected_version
 from Gepetto.persistence.recovery import restore_from_snapshot, RestoreReport, RestoreRefused
+from Gepetto.persistence.lane_reference import load_lane_reference, LaneReference, LaneReferenceRefused
+from Gepetto.persistence.lane_provision import plan_lane_state, apply_lane_state, LanePlan, LaneStateRefused, LaneApplyRefused
+from Gepetto.persistence.lane_reset import plan_lane_reset, reset_lane_state, LaneResetPlan, LaneResetRefused
 ```
+
+### Lane reference (`lane_reference.load_lane_reference`)
+
+`load_lane_reference(repo_root, machine_config_root, lane_root) -> LaneReference` composes a dev lane's provisioning input in memory: the tracked roster (`MK/governance/seeds/governance_baseline.json`, `EC/registry/seeds/registry_baseline.json`, `MK/governance/authz_manifest.json`) plus the machine input in `machine_config_root` (`client_topology.local.json`: `client_id`, `workspace_root`, `bindings[]`; `registry_placement.local.json`: the six seedable-local keys per profile). It opens no store, writes no file and adds no environment variable. No other persistence module imports it except `lane_provision`; the two are the only persistence modules that import MK and EC at import time (MK and EC keep every rule; EC never imports MK for this).
+
+`LaneReference` (frozen): `governance_schema_version`, `registry_schema_version`, `client_ids`, `profile_ids`, `topology` (MK `ClientTopology`: kind, name, description and visibility from the roster, workspace root and bindings from the machine file), `topology_plan` (MK `build_topology_plan` of it), `registry_rows` (`RuntimeInstance`: baseline row + placement + one synthesized `last_updated`/`registered_at`), `authz_manifest` (read-only mapping), `topology_target` (`resolve_topology_path()`).
+
+Every refusal raises `LaneReferenceRefused(code, subject, detail)` before anything is returned; the first one stops it:
+
+| Code | Refused when | Owner check reused |
+|---|---|---|
+| `SOURCE_NOT_READY` | a baseline's role/owner, schema version (vs. `db_registry.expected_version` over the repo's migrations), table or column set (vs. the seedable-public set of its classification manifest) is off; the authz manifest does not load | `expected_version`, `classification.load_manifest`, MK `authz_manifest.load_manifest` |
+| `LANE_ROOT_MISMATCH` | `repo_root`, `lane_root` and the executing code root are not one canonical directory | `state_root.release_manifest_path` |
+| `TOPOLOGY_TARGET_OUTSIDE_LANE` | the MK topology path (incl. `GEPETTO_INSTANCE_DIR`) lies outside the lane, or the override is invalid | MK `resolve_topology_path` |
+| `MACHINE_CONFIG_NOT_ABSOLUTE` / `_MISSING` / `_INSIDE_LANE` | the machine root is relative, absent (or a machine file is), or inside the lane | — |
+| `MACHINE_CONFIG_IN_GIT_WORKTREE` / `_PRODUCTION_ROOT` / `_STATE_ROOT` | the machine root is in a checkout, in a production root (itself or an ancestor), or under a productive marker | `dev_checkout_refusal`, `is_production_root`, `productive_marker` (probed on a child, so the root's own marker counts) |
+| `MACHINE_INPUT_MALFORMED` | a machine file is not JSON or has a wrong type | — |
+| `TOPOLOGY_CLIENT_SET_MISMATCH` / `_UNKNOWN_KEY` / `_ROSTER_CONFLICT` | the client set is not the active roster; a key is unknown (`client_kind`, `display_name`, `description`, `visible_in_ui` are accepted only when equal to the roster) | — |
+| `TOPOLOGY_INVALID_BINDING` | a binding's kind/status is not an MK enum, its value is invalid, or the client fails the create invariant | MK `BindingKind`, `LifecycleStatus`, `is_valid_binding_value` (per binding), `check_atomic_create_invariant` |
+| `PLACEMENT_UNKNOWN_PROFILE` / `_MISSING_PROFILE` / `_UNKNOWN_KEY` / `_MISSING_KEY` | placement ids or keys differ from the baseline profiles and the seedable-local set | EC classification manifest |
+| `AUTHZ_REQUIRED_CLIENT_MISSING` | a manifest role with `required` true has no active roster client (subject: that client id); checked before the plan is built | the manifest's own `required` field |
+| `AUTHZ_CONFLICT` / `AUTHZ_FLAG_WITHOUT_ROLE` | a roster flag contradicts the plan's grant intent, or is set for a client the plan writes nothing for | MK `build_topology_plan` (`grants`); no copied role map |
+| `PROFILE_CLIENT_NOT_ACTIVE` | a profile's `client_id` is not an active roster client | — (the rule `RegistryTooling` checks against the store) |
+| `REGISTRY_ROW_INVALID` / `CONTAINER_NAME_COLLISION` / `NOT_GENERATABLE` | the composed row fails the write model, collides on `container_name`, or would not generate | EC `InstanceWriteModel`, `container_name_collisions`, `check_generatable` |
+
+Limits: the topology target is whatever MK resolves; with `GEPETTO_INSTANCE_DIR` unset it is the checkout's `MK/governance/config/` (inside the lane by the root rule).
+
+### Lane state plan (`lane_provision.plan_lane_state`)
+
+`plan_lane_state(lane_root, reference: LaneReference) -> LanePlan` classifies a dev lane's four stores (governance, registry, access, assessment) without writing the lane. Order: the state root (`state_root.resolve_state_root(bundle_root=<lane_root>/Gepetto)`, resolved canonically); a scratch directory from `tempfile.mkdtemp` that must lie outside the lane; `recovery.held_by_a_process` on every store file and sidecar (`-wal`, `-shm`, `-journal`) before any copy; byte copies of each store with its sidecars into the scratch directory; every reader opens only the copies. The lane's state root stays byte-identical (the only lane read besides the copies is the topology file, through MK `load_client_topology`). The scratch directory is removed on return.
+
+Per store, `startup_integrity.classify` on the copy decides schema, damage and identity. The identity origin is the stamp's `created_from`, read from the copy with `identity.read_identity_origin`. "Nothing beyond the seed" compares the copy's domain-table keys (primary key, else whole row) with a scratch `migrate_up` (+ `apply_seeds` for governance) of the same spec.
+
+Classes (`LaneClass`):
+
+| Class | When | Steps |
+|---|---|---|
+| `EMPTY` | all four stores absent or without schema | migrate, governance seed, stamp, topology file, apply topology, registry import |
+| `PARTIAL` | the registry has no rows and every existing store is this command's own unfinished build: stamped with origin `lane-provision`, or unstamped with nothing beyond its seed rows | the subset still to run, in the same order (seed only for a governance store with no domain rows, stamp only for unstamped stores, topology file only when absent) |
+| `COMPLETE` | the registry has rows; all four stores at code schema and stamped (any origin); the governance semantic family passes; every registry row passes the EC write model and generator | none |
+
+`LanePlan` (frozen): `lane_class`, `lane_root`, `state_root`, `stores` (one `StoreFinding` per store: `role`, `db_path`, `present`, `schema_ok`, `current_version`, `expected_version`, `stamped`, `origin`, `domain_rows`, `seed_only`), `registry_rows`, `topology_target`, `topology_file` (`absent` / `equal`; `not_compared` for COMPLETE), `steps` (`LaneStep(kind: LaneStepKind, targets)`). `apply_topology` covers roster, bindings and authz. COMPLETE is not compared with the reference's rows.
+
+Every refusal raises `LaneStateRefused(code, subject, detail)`; the first one stops it:
+
+| Code | Refused when | Owner check reused |
+|---|---|---|
+| `STATE_ROOT_OUTSIDE_LANE` | the resolved state root is not inside `lane_root` (`paths.data_dir` can point anywhere) | `config.loader` via `resolve_state_root` |
+| `STATE_ROOT_PRODUCTIVE` | the state root carries, or lies under, a productive-state-root marker | `state_root.productive_marker` (probed on a child) |
+| `SCRATCH_INSIDE_LANE` | the scratch directory would lie inside the lane | — |
+| `STORE_HELD` | a store file or sidecar is held by a process | `recovery.held_by_a_process` |
+| `STORE_NEEDS_MIGRATION` / `STORE_NEWER_THAN_CODE` | `schema_drift` below / above the code's version | `classify` (`bootstrap.check`) |
+| `STORE_DAMAGED` | `file_header_corruption` | `classify` (`PRAGMA integrity_check`) |
+| `STORE_FOREIGN_IDENTITY` | `non_authoritative_db` (stamp names another role or owner) | `classify` (`identity.verify_identity`) |
+| `TOPOLOGY_FILE_MISMATCH` | EMPTY or PARTIAL, and the existing topology file at `reference.topology_target` does not load or differs from `reference.topology` | MK `load_client_topology` |
+| `REGISTRY_NOT_COMPLETE` | the registry has rows, but a store is absent or unstamped, the semantic family finds a fault or cannot run, or a row fails | MK `RequiredRowCheck`, `ReconstructionDriftCheck`, `GrantsShapeCheck`, EC `CrossDbReferenceCheck` (through `classify`, wired as `cli._startup_semantic`, oracle from `reference.topology_target`); EC `InstanceWriteModel`, `check_generatable` |
+| `STATE_UNCLASSIFIED` | any other state: a registry without rows beside a store that is not this command's own build, a stamped governance store without its seed row, `needs_adoption`, an unresolvable state root, a failed copy | — |
+
+Limits: Assessment is judged with persistence checks only (no E3 import). The POSIX branch of the held probe takes an SQLite lock on the live file; on Windows it opens no SQLite connection. The `DbSpec` templates come from `DEFAULT_DB_REGISTRY`, which resolves the executing checkout's ambient state root as a path only.
+
+### Lane state apply (`lane_provision.apply_lane_state`)
+
+`apply_lane_state(plan: LanePlan, reference: LaneReference) -> LaneApplyResult` builds or resumes the lane `plan.lane_root`. Order:
+
+1. Re-plan with `plan_lane_state` (its refusals propagate); a different class or step list refuses `PLAN_CHANGED`. COMPLETE returns a NOOP result and writes nothing.
+2. Serialize `reference.topology` (every field MK's loader reads), write it to a scratch file, read it back through MK `load_client_topology` and compare `(version, clients)` in full: a mismatch refuses `TOPOLOGY_ROUNDTRIP_MISMATCH` before any database change.
+3. `recovery.held_by_a_process` on every store file and sidecar again.
+4. Exactly the plan's steps, in order, per target, through the owners' writers:
+
+| Step | Writer |
+|---|---|
+| `migrate` | `MigrationRunner(path, spec.migrations_dir).migrate_up()` (Assessment included, on its `DbSpec`) |
+| `governance_seed` | `apply_seeds(..., force=False)` |
+| `stamp` | `identity.stamp_identity(..., created_from=LANE_PROVISION_ORIGIN)` |
+| `topology_file` | atomic write (temp file + `os.replace`) at `reference.topology_target`, read back and compared as in 2; an existing equal file is kept (the plan then has no such step) |
+| `apply_topology` | MK `apply_topology(reference.topology, store=MKStore, tooling=GovernanceTooling, manifest=<reference manifest>, reset_grants=True)` |
+| `registry_import` | `RegistryTooling(RegistryStore, mk_store=MKStore(governance), reconcile_hook=None, snapshot_hook=make_auto_snapshot_hook("registry", path)).import_instances(reference.registry_rows, clear_first=True)` |
+
+5. Re-plan: anything but COMPLETE refuses `NOT_COMPLETE_AFTER_APPLY`.
+
+Topology file round trip: the same serialized text is checked twice through MK `load_client_topology` — once in scratch before any write (step 2), once at `reference.topology_target` after the atomic replace — and both must read back `(version, clients)` equal to `reference.topology` and not `template_only`. Apply never rewrites an existing file (only `--reset-state` moves it aside first): equal, the plan has no `topology_file` step; different, the plan refuses `TOPOLOGY_FILE_MISMATCH` and apply writes nothing.
+
+Resume rule: a failing writer refuses `STEP_FAILED` with the step (`LaneApplyRefused.step`) and the store (`subject`). No rollback, no cleanup. Every step boundary of the order migrate → seed → stamp → topology file → `apply_topology` → import leaves a state the planner classifies PARTIAL (stores this command built: stamped `lane-provision`, or unstamped and seed-only; topology file absent or equal), so the next `plan_lane_state` + `apply_lane_state` runs only the remaining steps. `apply_topology` and `registry_import` are always planned for PARTIAL (`reset_grants=True`, `clear_first=True` make them repeatable). Apply's actor and stamp origin are `lane-provision`.
+
+`LaneApplyResult` (frozen): `initial_class`, `steps_run` (empty for the NOOP), `final` (the COMPLETE re-plan), `noop`.
+
+Limits: `max_lines` and `max_bytes` are per-instance operating values, not provisioned state; apply writes none and the lane reference carries none.
+
+### Lane provision (`cli lane-provision`)
+
+`python -m Gepetto.persistence lane-provision --machine-config <absolute-dir> [--dry-run]`. The only other option is `--reset-state` (Lane state reset below); there is no `--force`.
+
+The lane is the executing code root, `state_root.release_manifest_path().parent` (the directory `release-identity` reads); no environment variable or flag selects it. The handler (`cli.cmd_lane_provision`) imports `lane_reference` and `lane_provision` inside the function, then runs `load_lane_reference(lane, <machine-config>, lane)` → `plan_lane_state` → (`--dry-run`: print and stop) → `apply_lane_state`. It holds no rule of its own: no state inspection, path check or retry. The productive-state guard of `main()` runs before it as for every command.
+
+Output, one plain-text line each (stdout; the refusal line on stderr):
+
+```
+lane-provision | PLAN | <EMPTY|PARTIAL|COMPLETE> | lane=<lane root>
+lane-provision | STEP | <kind> | <target>, <target>        (one per due step, in order)
+lane-provision | DRY-RUN | nothing written                 (--dry-run only)
+lane-provision | APPLIED | <built|resumed|noop> | COMPLETE   (built: from EMPTY; resumed: from PARTIAL; noop: COMPLETE before)
+lane-provision | REFUSED | <code>[ | step=<kind>] | <subject> | <detail>
+```
+
+`<code>` is the `LaneRefusal`, `LaneStateRefusal` or `LaneApplyRefusal` value; `step=` appears for an apply refusal after the first write (`STEP_FAILED`). No file contents are printed; the detail is the owner's refusal text.
+
+Exit: `0` APPLIED (always COMPLETE) or a refusal-free DRY-RUN; `1` any REFUSED line (reference, state or apply refusal, failed step); `2` argparse usage error.
+
+It never touches production or another lane: `load_lane_reference` refuses a lane root other than the executing code root and a machine-config directory inside the lane, in a Git worktree or under a production root; `plan_lane_state` refuses a state root outside the lane or under a productive-state-root marker, before apply writes anything.
+
+### Lane state reset (`lane-provision --reset-state`; `lane_reset.plan_lane_reset` / `reset_lane_state`)
+
+`python -m Gepetto.persistence lane-provision --machine-config <absolute-dir> --reset-state [--dry-run]` replaces **Registry and Governance** of the executing lane and rebuilds them through the existing `apply_lane_state`. Access, Assessment and logs are only ever read (copied for judging); the topology file is rewritten only here. There is no `--force` and no rollback; persistence verifies no service stop — stop the lane first (`gepetto stop`).
+
+`plan_lane_reset(lane_root, reference) -> LaneResetPlan` is the preview, write-free like `plan_lane_state` (copies only): `replaced` (`ResetStore(role, db_path, present)` for registry, governance), `kept` (access, assessment), `topology_target` / `topology_present`, the current `client_ids` (every governance row, inactive included) and `profile_ids`, `dropped_client_ids` / `dropped_profile_ids` (current minus the reference's), `rebuild_steps`, `refusals`, `confirmation` (`RESET <lane root folder name>`). It raises `LaneStateRefused` when it cannot judge the lane (root, scratch, `STORE_HELD`, a damaged / drifted / foreign Registry or Governance).
+
+`reset_lane_state(plan, reference, *, confirmation) -> LaneResetResult` (`pre_reset`, `topology_aside`, `applied`, `post_reset`, `prune_failed`). Order:
+
+1. Re-plan with `plan_lane_reset`: the first listed refusal raises; a lane that differs from the preview (stores present, topology file, ID sets, rebuild steps) is `RESET_STATE_CHANGED`.
+2. `confirmation` must equal `plan.confirmation` exactly (case-sensitive), else `RESET_NOT_CONFIRMED`. **Nothing is changed up to here.**
+3. `pre_reset` snapshots, Registry then Governance (present stores only), through `snapshot_producer.produce_validated_snapshot` (classify-gated, `integrity_check`-verified).
+4. The topology file is moved aside as `<name>.pre-reset.<UTC %Y%m%dT%H%M%SZ>` (`os.rename`, never overwrites).
+5. Registry, then Governance: the store file is removed first — while any connection holds it Windows refuses the removal (sharing violation, `PermissionError`), so **the removal is the exclusivity gate** and nothing of that store is removed — then its `-wal`/`-shm` through `_db.remove_wal_sidecars`; a sidecar left behind refuses.
+6. `plan_lane_state` on the lane must be PARTIAL with exactly `RESET_REBUILD_STEPS` (migrate governance+registry, governance_seed, stamp governance+registry, topology_file, apply_topology, registry_import); then the existing `apply_lane_state` runs (it re-plans and refuses a changed state).
+7. `post_reset` snapshots, Registry then Governance, each of which must be recovery's first candidate (`recovery.scan_restore_candidates` + `first_valid`).
+
+**Recovery order.** Recovery restores the lexicographically last valid snapshot name (`<stem>.<UTC second>.v<n>.<tag>.snapshot.db`); inside one second `pre_reset` sorts after `post_reset`. A `post_reset` snapshot that is not recovery's first candidate is deleted and named again after a 0.5 s wait (at most 12 attempts, else `RESET_RECOVERY_ORDER`); a snapshot name already taken in this second (a repeated reset) is likewise named again later. No recovery code changes; the `pre_reset` snapshots stay.
+
+**Retention.** The reset retains the newest 10 `pre_reset` and 10 `post_reset` snapshots per store (the snapshot primitive's per-tag default) and, after a successful reset, the newest 10 `<name>.pre-reset.<ts>` topology files (`TOPOLOGY_ASIDE_KEEP`); an older one that cannot be removed leaves the reset COMPLETE, is logged as a warning and is named in `prune_failed`.
+
+| Code | When | Changed so far |
+|---|---|---|
+| `RESET_DROPS_CLIENT` / `RESET_DROPS_PROFILE` | a current client ID (inactive included) / profile ID is not in the lane reference | nothing |
+| `RESET_REBUILD_NOT_OWN` | `plan_lane_state` on a scratch copy without Registry and Governance (the lane's bundle config, copies of Access and Assessment, no topology file) is refused or not PARTIAL with exactly the rebuild steps: a kept store is not this command's own build (a lane built by other means); the text points to the Runbook ("Golden Path: Lane worlds") | nothing |
+| `RESET_STORE_UNSTAMPED` | a replaced store has no identity stamp: its snapshot could not be restored (`restore` checks identity) | nothing |
+| `RESET_STORE_LEFTOVER` | a `-journal` beside a replaced store, or a sidecar without its store | nothing |
+| `STORE_HELD` (`LaneStateRefused`) | a process holds a store file or sidecar at the preview or the re-plan | nothing |
+| `RESET_STATE_CHANGED` | the lane differs from the preview; or after the removal it does not plan the rebuild | nothing / restore points |
+| `RESET_NOT_CONFIRMED` | the typed line is not the confirmation (no possible input = `""`) | nothing |
+| `RESET_SNAPSHOT_FAILED` | no verified `pre_reset` (nothing removed) or `post_reset` snapshot | restore points |
+| `RESET_STORE_HELD` | a store's removal failed because the file is held | restore points; Registry possibly removed |
+| `RESET_STEP_FAILED` | moving the topology file, a sidecar removal, or `apply_lane_state` failed (apply's code in the detail) | restore points |
+| `RESET_RECOVERY_ORDER` | a `post_reset` snapshot never became recovery's first candidate | the rebuilt lane is COMPLETE |
+
+`LaneResetRefused` carries `restore_points` (the `pre_reset` snapshots and the moved-aside topology file written before the stop); the CLI prints one `RESTORE-POINT` line each.
+
+**After a stop.** Every stop leaves a state a repeated `--reset-state` proceeds from (absent stores need no snapshot and are not removed again; an absent topology file is not moved), or a named refusal with the restore points intact. After a removal a plain `lane-provision` resumes the rebuild (PARTIAL; Access and Assessment are own builds). **Restore path** (attended): `python -m Gepetto.persistence restore --db registry|governance --snapshot <pre_reset path>` (works on an absent live store), and copy the `.pre-reset.<ts>` topology file back over the live name.
+
+CLI output (stdout; refusals and restore points on stderr):
+
+```
+lane-provision | RESET-PLAN | lane=<lane root>
+lane-provision | REPLACE | registry | <path> | present|absent
+lane-provision | REPLACE | governance | <path> | present|absent
+lane-provision | REPLACE | topology | <path> | moved aside as .pre-reset.<UTC time>|absent
+lane-provision | KEEP | access, assessment
+lane-provision | DROPPED | clients | <ids>|none
+lane-provision | DROPPED | profiles | <ids>|none
+lane-provision | STEP | <kind> | <targets>                  (the rebuild steps)
+lane-provision | NOTE | stop this lane first (gepetto stop)
+lane-provision | DRY-RUN | nothing written                 (--dry-run: stop here, exit 0)
+lane-provision | CONFIRM | type 'RESET <lane folder>' to replace Registry and Governance:
+lane-provision | SNAPSHOT | pre_reset | <path>
+lane-provision | MOVED | topology | <aside path>
+lane-provision | APPLIED | reset | COMPLETE
+lane-provision | SNAPSHOT | post_reset | <path>
+lane-provision | REFUSED | <code> | <subject> | <detail>
+lane-provision | RESTORE-POINT | <path>
+```
+
+Exit: `0` reset COMPLETE or a refusal-free dry run; `1` any refusal (a preview refusal prints after the preview, also with `--dry-run`); `2` usage error. The confirmation is one line read from stdin (`input()`); end of input or no readable stdin is `""`, i.e. cancelled.
 
 ### Restore — operator rollback (`recovery.restore_from_snapshot`)
 
@@ -302,24 +477,27 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 | `bootstrap.py` | `check()`, `BootstrapState`, `BootstrapResult`. |
 | `adopt.py` | `adopt()`, `AdoptResult`, `AdoptError`, `AdoptAlreadyError`, `AdoptFingerprintError`. |
 | `seed.py` | `apply_seeds()`, `SeedError`, `SeedVersionMismatchError`, `SeedNonEmptyError`. |
-| `identity.py` | L0 identity stamp: `stamp_identity()`, `verify_identity()`, `IdentityState`. |
+| `identity.py` | L0 identity stamp: `stamp_identity()`, `verify_identity()`, `read_identity_origin()` (the stamp's `created_from`, `None` when unstamped), `IdentityState`. |
 | `startup_integrity.py` | Policy-aware `classify()` above `bootstrap.check` (`IntegrityCategory`, `StartupIntegrityResult`). |
 | `resilience_policy.py` | `load_resilience_policy()` — MK policy loader with the fail-closed fallback. |
-| `recovery.py` | `plan_recovery`, `recover_database` (snapshot-first, breaker, panic marker), `restore_from_snapshot`. |
+| `recovery.py` | `plan_recovery`, `recover_database` (snapshot-first, breaker, panic marker), `restore_from_snapshot`, `held_by_a_process` (public held-store probe). |
 | `snapshot.py` | `snapshot_database()` (`VACUUM INTO`, verified), `list_snapshots`, `newest_snapshot_age`. |
 | `snapshot_producer.py` | `produce_validated_snapshot()` (refuses a non-OK DB), `produce_auto_snapshot()` (best-effort hook body, never raises). |
 | `classification.py` | DB classification manifest: `load_manifest`, `parse_manifest`, `validate_manifest`. |
 | `baseline.py` | `export_baseline()`, `project_curated()`. |
 | `seed_validation.py` | Export validation gate: `validate_export()`, `GateFault`, semantic-check protocol. |
 | `state_root.py` | State-root resolvers, release identity, `is_production_root()`, `dev_checkout_refusal()`, `productive_marker()`. |
+| `lane_reference.py` | `load_lane_reference()`, `LaneReference`, `LaneReferenceRefused`, `LaneRefusal` — read-only composition of a dev lane's roster + machine input. |
+| `lane_provision.py` | `plan_lane_state()`, `LanePlan`, `LaneStateRefused`, `LaneStateRefusal` — write-free classification of a dev lane's four stores; `apply_lane_state()`, `LaneApplyResult`, `LaneApplyRefused`, `LaneApplyRefusal` — build or resume it through the owners' writers. |
+| `lane_reset.py` | `plan_lane_reset()`, `reset_lane_state()`, `LaneResetPlan`, `LaneResetResult`, `LaneResetRefused`, `LaneResetRefusal` — replace Registry and Governance of a dev lane and rebuild them through `apply_lane_state`. |
 | `db_registry.py` | `DbSpec`, `DEFAULT_DB_REGISTRY`, `expected_version()`, `db_file_name()`, `make_auto_snapshot_hook()` — neutral library seam for domain/EC/MK consumers. |
-| `cli.py` | `main()`, per-command handlers (argparse `set_defaults` dispatch), productive-state guard; pure CLI adapter, no library surface. |
+| `cli.py` | `main()`, per-command handlers (argparse `set_defaults` dispatch), productive-state guard; pure CLI adapter, no library surface. `lane-provision` imports the lane modules inside its handler only. |
 
 ---
 
 ## Dependencies
 
-**Requires:** Python stdlib (`sqlite3`, `argparse`, `pathlib`, `json`, `re`, `difflib`, `tempfile`, `shutil`, `datetime`, `dataclasses`, `enum`, `contextlib`, `logging`, `ctypes` on Windows), PyYAML, and `Gepetto.config` (`loader`, `yaml_strict`). The CLI imports `EC/registry` (consistency scan, baseline restore) and `MK/governance` (consistency checks, reconstruction oracle) lazily, inside the semantic gate and seed-restore paths only.
+**Requires:** Python stdlib (`sqlite3`, `argparse`, `pathlib`, `json`, `re`, `difflib`, `tempfile`, `shutil`, `datetime`, `dataclasses`, `enum`, `contextlib`, `logging`, `ctypes` on Windows), PyYAML, and `Gepetto.config` (`loader`, `yaml_strict`). The CLI imports `EC/registry` (consistency scan, baseline restore) and `MK/governance` (consistency checks, reconstruction oracle) lazily, inside the semantic gate and seed-restore paths only. `lane_reference.py` imports `MK/governance` (`topology_local`, `topology_plan`, `identity`, `authz_manifest`) and `EC/registry` (`models`, `tooling`, `launch_schema`, `generator.core`) at module level; only `lane_provision.py` and `lane_reset.py` import it. `lane_provision.py` imports `MK/governance` (`consistency_checks`, `reconstruction_oracle`, `store`, `tooling`, `topology_apply`, `topology_local`) and `EC/registry` (`consistency_scan`, `store`, `tooling`, `generator.core`) at module level; only `lane_reset.py` and the `lane-provision` handler in `cli.py` (inside the function) import it. `lane_reset.py` imports `MK/governance` (`store`) at module level and builds on `lane_provision`'s planner and apply; only that handler imports it.
 **Used By:**
 - `python -m Gepetto.persistence` CLI (operator-driven)
 - the bootstrap campaign (`Gepetto/EC/bootstrap`) runs `release-identity` and `preflight --dry-run` to inform the start plan, then `preflight` (`preflight --release` for `start/restart --release`) as the mutating pre-spawn step (all as subprocesses)

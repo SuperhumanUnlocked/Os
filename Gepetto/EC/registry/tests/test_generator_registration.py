@@ -185,8 +185,8 @@ class TestThePackageOwnsRegistration:
 #:
 #: These four are inside `GENERATOR_RELEVANT_PROFILE_FIELDS`, so the digests
 #: pinned below are digests of THIS reconstruction, not of the productive
-#: release: the real rows carry their own container names (`vllm_qwen32b`,
-#: not `vllm_qwen32b_fp4`). What the pins hold is that emitting the six does
+#: release: the real rows carry their own container names (`vllm_llama70b`,
+#: not `vllm_llama70b_fp4`). What the pins hold is that emitting the six does
 #: not move unless an emitter does. The productive release itself is proven
 #: unchanged against a copy of the production Registry, outside the suite.
 def _host_facts(profile_id: str, index: int) -> dict:
@@ -224,10 +224,10 @@ def _tracked_rows() -> list[dict]:
 TRACKED_REVISIONS = {
     "trt-gptoss120b": "b925b4f3adb6897fc284212a283d6f5da4d155976c53117fa4566fac2a680557",
     "trt-qwen30b-moe-fp4": "a47c945870dab22b9e8c25e74616a5c8481834d71255a0904c71d150c2e948b4",
-    "vllm-gptoss120b": "17790da630f4999196d31428bcdacd0f18625f41f4f4f082ea95cef47fc541ed",
+    "vllm-gptoss120b": "2c50970cfc1e4cadc42ce34e46e3c65a03dd1ed698c8653e9c4887658eb07f02",
     "vllm-llama70b-fp4": "6debda139f20350e9a4c2287ca7b34c82de1ddca9a46a93144f2046afd1abecf",
     "vllm-nemotron-nano30b": "fd944f2afbae82198db59c59f1287647f138a1206c6b0fb21928f1546842baad",
-    "vllm-qwen32b-fp4": "a855cfbe7299d60e14c746111b8aed1fb56ac195fad9968fb341269e87445ef3",
+    "vllm-qwen38-27b-nvfp4-nvidia": "6000efcfc786cb971bbf78d26200ef4ab0c52d7b7cc4c85b73b67ff4567ce20c",
 }
 
 #: sha256 of every artefact the six rows emit, once the two host facts above
@@ -241,20 +241,20 @@ TRACKED_ARTEFACTS = {
     "trt_qwen30b_moe_fp4.llmargs.yaml": "de32be6e8d7c6d90906a254b8bb9c7c92642dd6a73a155e581070a9485173939",
     "trt_qwen30b_moe_fp4_start.sh": "6a176a3ea63c4389d049b5e8f4308a1858cd2a81b9e9bdf5b1198ee3602d88a0",
     "trt_stop.sh": "16a4fc51194cb242a7f51bf4079e54f74dd4fa6754fa412a028449048b99c228",
-    "vllm-gptoss120b.yaml": "b93ecaf4d01082b61b968f127fe7673a054174acc22ead3380eda99e622997d9",
+    "vllm-gptoss120b.yaml": "73dec44a227c037a6e47aec362e2aaf89993cf9b3d89c852dea7fbfde7ed276b",
     "vllm-llama70b-fp4.yaml": "df779327627a6fdd7389b36283a2267830b37f4c3d6fc058c4ea865e12720312",
     "vllm-nemotron-nano30b.yaml": "e1ecce9f937df8754fd792f2b2650e60a16c582d70b8abf42830ef23162af34b",
-    "vllm-qwen32b-fp4.yaml": "d548053571c4ec4627d572567c7e262aa923a921d9a1bba42d162c7ec82a367c",
-    "vllm_gptoss120b_start.sh": "d1d38df3f55ff372300092fa29400e6a9414a7f3679ff1c07e12e0ca26de8bda",
+    "vllm-qwen38-27b-nvfp4-nvidia.yaml": "a715a003112195cb59f4ba937538e3720b138e2365787e532471788bd6a160f0",
+    "vllm_gptoss120b_start.sh": "81bb068eebf2212e00c03bb8de9c1cb14a1f98c7423cd1dde242942c06e3e8b0",
     "vllm_llama70b_fp4_start.sh": "6ee791ab088afa6b5607d6dd448ccc0680280399086bb5025dc5564ec4793a69",
     "vllm_nemotron_nano30b_start.sh": "b688011af89d720a6884759f8769ba7be2dfe36a7e5852b013a9050ecc66206e",
-    "vllm_qwen32b_fp4_start.sh": "0a1b1773860fbe88de8c172b46f7dd9254dec4ca481fc410de74fdebe3df179d",
+    "vllm_qwen38_27b_nvfp4_nvidia_start.sh": "9bb55f51869d3b583757dcba661d23ae327c6436c4cfe3504d955164e26584fa",
     "vllm_stop.sh": "b2ee2b116e14f95c9dcbe3c6e8e744a590bc92eff90fce7c18d9775c30b60763",
 }
 
 #: The bundle identity the sixteen artefacts add up to.
 TRACKED_BUNDLE_ID = (
-    "4cd8b5cb0d13651b0c8328ae7565caab1aa0adf2f73180c530727c5b42b6ce55"
+    "2b09230f81778f5a66f38f49fbf9767fcc1cd7220d01f7e431259708289783e6"
 )
 
 

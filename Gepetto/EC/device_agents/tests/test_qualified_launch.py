@@ -8,16 +8,14 @@ Two facts shape the fixture:
 
 * the baseline carries only ``seedable-public`` columns, so `port`, `endpoint`,
   `health_url` and `container_name` are **absent** from it — they are
-  ``seedable-local`` deployment facts. They are supplied here as an explicit,
-  named local convention rather than derived, because deriving a container name
-  from a profile id would invent a rule the system does not have.
+  ``seedable-local`` deployment facts, supplied by the stated local convention
+  of ``_release_fixture`` (one map shared by every generated-release test).
 * `spec_loader.SPECS_DIR` is bound at import, so it is monkeypatched at the
   module object rather than through the environment.
 """
 
 from __future__ import annotations
 
-import json
 from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
@@ -35,73 +33,21 @@ from Gepetto.EC.device_agents.deploy.build import _stage_release
 # One import of the PACKAGE: it registers every emitter it ships, so a consumer
 # never names a concrete family (residue F152-12).
 from Gepetto.EC.registry.generator import generate_client_release
-from Gepetto.EC.registry.models import RuntimeInstance
+
+from ._release_fixture import (
+    CLIENT_ID,
+    FAMILY_PORT,
+    apply_local_convention,
+    baseline_instances,
+    baseline_rows,
+)
 
 pytestmark = pytest.mark.gepetto_proof("ec_registry.instance_lifecycle_authority.wiring.device_agents")
 
 ROOT = Path(__file__).resolve().parents[1]
-BASELINE = ROOT.parent / "registry" / "seeds" / "registry_baseline.json"
-
-CLIENT_ID = "internal_2"
-
-# --- local deployment convention (seedable-local; absent from the baseline) ---
-#
-# One LLM port per runtime family: a Heavy runtime is mutually exclusive on the
-# device, so the members of a family never listen at once.
-FAMILY_PORT = {"vllm": 8001, "tensorrt": 8002}
-
-# Container names are a deployment fact, not a derivable one: the quantization
-# suffix is dropped inconsistently across profiles, so a rule inferred from the
-# ids would be wrong for half of them. Stated, not guessed.
-CONTAINER_NAME = {
-    "trt-gptoss120b": "trt_gptoss120b",
-    "trt-qwen30b-moe-fp4": "trt_qwen30b",
-    "vllm-gptoss120b": "vllm_gptoss120b",
-    "vllm-llama70b-fp4": "vllm_llama70b",
-    "vllm-nemotron-nano30b": "vllm_nemotron_nano30b",
-    "vllm-qwen32b-fp4": "vllm_qwen32b",
-}
 
 
-def _baseline_rows() -> list[dict]:
-    baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
-    return baseline["tables"]["runtime_instances"]["rows"]
-
-
-def _apply_local_convention(row: dict) -> dict:
-    """Complete a public baseline row with the machine-local deployment facts."""
-    port = FAMILY_PORT[row["runtime"]]
-    endpoint = f"http://127.0.0.1:{port}"
-    return {
-        **row,
-        "port": port,
-        "endpoint": endpoint,
-        "health_url": f"{endpoint}/v1/models",
-        "container_name": CONTAINER_NAME[row["runtime_profile_id"]],
-        "start_script": f'{CONTAINER_NAME[row["runtime_profile_id"]]}_start.sh',
-        "stop_script": "vllm_stop.sh" if row["runtime"] == "vllm" else "trt_stop.sh",
-    }
-
-
-# Provenance timestamps are seedable-local too; the generator never reads them,
-# so one fixed stamp keeps the release byte-stable across runs.
-_STAMP = "2026-01-01T00:00:00+00:00"
-
-
-def _instances() -> list[RuntimeInstance]:
-    fields = set(RuntimeInstance.__dataclass_fields__)
-    out = []
-    for row in _baseline_rows():
-        complete = {
-            "last_updated": _STAMP,
-            "registered_at": _STAMP,
-            **_apply_local_convention(row),
-        }
-        out.append(RuntimeInstance(**{k: v for k, v in complete.items() if k in fields}))
-    return out
-
-
-ROWS = {row["runtime_profile_id"]: _apply_local_convention(row) for row in _baseline_rows()}
+ROWS = {row["runtime_profile_id"]: apply_local_convention(row) for row in baseline_rows()}
 PROFILE_IDS = tuple(sorted(ROWS))
 
 
@@ -109,7 +55,7 @@ PROFILE_IDS = tuple(sorted(ROWS))
 def release(tmp_path_factory):
     """Generate the release once, staged into specs/ + scripts/ as on device."""
     out = tmp_path_factory.mktemp("generated")
-    result = generate_client_release(_instances(), out, client_id=CLIENT_ID)
+    result = generate_client_release(baseline_instances(), out, client_id=CLIENT_ID)
     assert result.ok, [str(r) for r in result.refusals]
     assert len(result.generated_profiles) == 6
     return _stage_release(out, tmp_path_factory.mktemp("staged"))
@@ -298,7 +244,7 @@ def test_all_tracked_registry_contexts_conform_to_specs(specs):
     projects into `qualified.max_context`; `max_seq_len` has had no semantic
     reader since BL-050 AP-2 and is deliberately not asserted here.
     """
-    rows = _baseline_rows()
+    rows = baseline_rows()
     assert len(rows) == len(PROFILE_IDS) == 6
     assert {row["runtime_profile_id"] for row in rows} == set(PROFILE_IDS)
     for row in rows:

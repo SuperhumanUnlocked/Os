@@ -8,6 +8,12 @@ RESTART, guard, scope or exit classification.
 Dispatch is hand-written rather than `argparse`, which would add `-h` and its
 own usage conventions. There is no `--force`.
 
+`lane-provision` is not a lifecycle verb: it is dispatched before the verb
+parser and forwarded verbatim to `python -m Gepetto.persistence lane-provision`
+as a subprocess (no import edge on persistence). The child's streams are the
+operator's, its exit code is returned unchanged, and no start, status or stop
+step runs. The command and its rules are persistence's (persistence FACT_SHEET).
+
 **Exit codes** come from `OperationResult.exit_code` (D7). `2` stays on this
 side for usage/entry failure, matching `gepetto.cmd` AC6(a).
 
@@ -23,6 +29,7 @@ from __future__ import annotations
 import functools
 import inspect
 import os
+import subprocess
 import sys
 import tempfile
 import webbrowser
@@ -72,6 +79,8 @@ usage:
   gepetto stop [--service <id>]                  stop the requested MainHost scope
   gepetto restart [--service <id>] [--release]   verified stop then start
   gepetto --help                                 show this message
+  gepetto lane-provision <args>                  build this dev lane's state (forwarded to
+                                                 the persistence CLI; its exit code)
 
 Default scope is the five managed Workbench services. Unknown identities and
 invalid arguments exit 2. There is no --force. --release never restores a
@@ -348,6 +357,31 @@ def _adapt_start(
     return adapted
 
 
+LANE_PROVISION = "lane-provision"
+
+
+def forward_lane_provision(args: Sequence[str], err: TextIO) -> int:
+    """Run the persistence `lane-provision` subcommand; return its exit code.
+
+    A pure forwarder: every argument passes unchanged, nothing is parsed or
+    defaulted here, and the child writes to this process's own stdout and
+    stderr. Started like every persistence child of this package (this
+    interpreter, `-m`, cwd = the code root so the operator's cwd cannot shadow
+    the code). Only a child that cannot be started is this side's failure.
+    """
+    argv = [sys.executable, "-m", "Gepetto.persistence", LANE_PROVISION, *args]
+    try:
+        completed = subprocess.run(argv, cwd=probes._code_root(), check=False)  # noqa: S603
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(
+            f"gepetto: {LANE_PROVISION} could not start the persistence CLI: "
+            f"{type(exc).__name__}: {exc}",
+            file=err,
+        )
+        return EXIT_FAILED
+    return completed.returncode
+
+
 def parse_argv(
     args: Sequence[str],
 ) -> tuple[str | None, tuple[str, ...], bool, str | None]:
@@ -411,6 +445,10 @@ def main(
     args = list(sys.argv[1:] if argv is None else argv)
     out = sys.stdout if stdout is None else stdout
     err = sys.stderr if stderr is None else stderr
+
+    # Not a lifecycle verb: forwarded before the verb parser, no lifecycle step.
+    if args and args[0] == LANE_PROVISION:
+        return forward_lane_provision(args[1:], err)
 
     verb, scope, release, error = parse_argv(args)
     if error is not None:

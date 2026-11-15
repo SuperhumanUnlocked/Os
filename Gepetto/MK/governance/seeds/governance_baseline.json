@@ -1,11 +1,11 @@
 {
   "db_role": "governance",
   "schema_owner": "MK",
-  "schema_version": 6,
+  "schema_version": 7,
   "classes": [
     "seedable-public"
   ],
-  "exported_at": "2026-07-13T02:38:10.941067+00:00",
+  "exported_at": "2026-11-14T16:38:11.778420+00:00",
   "tables": {
     "clients": {
       "columns": [
@@ -14,8 +14,6 @@
         "client_type",
         "client_kind",
         "visible_in_ui",
-        "max_lines",
-        "max_bytes",
         "worker_authorized",
         "governance_authorized",
         "registry_authorized",
@@ -29,8 +27,6 @@
           "client_type": "external",
           "client_kind": "external",
           "visible_in_ui": 1,
-          "max_lines": 0,
-          "max_bytes": 0,
           "worker_authorized": 0,
           "governance_authorized": 0,
           "registry_authorized": 0,
@@ -43,8 +39,6 @@
           "client_type": "external",
           "client_kind": "external",
           "visible_in_ui": 1,
-          "max_lines": 0,
-          "max_bytes": 0,
           "worker_authorized": 0,
           "governance_authorized": 0,
           "registry_authorized": 0,
@@ -52,13 +46,23 @@
           "description": null
         },
         {
+          "client_id": "external_3",
+          "display_name": "Grok",
+          "client_type": "external",
+          "client_kind": "external",
+          "visible_in_ui": 1,
+          "worker_authorized": 0,
+          "governance_authorized": 0,
+          "registry_authorized": 0,
+          "status": "active",
+          "description": "Grok via MCP HTTP (xAI, Cloudflare)"
+        },
+        {
           "client_id": "internal_0",
           "display_name": "Gepetto_UI",
           "client_type": "internal",
           "client_kind": "internal",
           "visible_in_ui": 0,
-          "max_lines": 0,
-          "max_bytes": 0,
           "worker_authorized": 0,
           "governance_authorized": 1,
           "registry_authorized": 1,
@@ -71,8 +75,6 @@
           "client_type": "internal",
           "client_kind": "internal",
           "visible_in_ui": 1,
-          "max_lines": 0,
-          "max_bytes": 0,
           "worker_authorized": 1,
           "governance_authorized": 0,
           "registry_authorized": 0,

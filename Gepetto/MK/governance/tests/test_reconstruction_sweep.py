@@ -25,8 +25,6 @@ _SOURCE = {
     "worker_authorized":     "manifest",
     "governance_authorized": "manifest",
     "registry_authorized":   "manifest",
-    "max_lines":             "column-default",
-    "max_bytes":             "column-default",
     "status":                "column-default",
 }
 

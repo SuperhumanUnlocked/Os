@@ -10,7 +10,7 @@ Worktree: D:\Gepetto_Os_Worktrees\lane-2
 Method plan identity: sha256:0c3142585239b024b72d89a45405f2993bfc1a5778355c2be0443ca0dd69ee2d
 Reference execution identity: sha256:93a80dc36c2beb525c23efce689a4d703fdc38ee28542ffaef3e5064aed86875
 
-Canonical measurement and gate evidence: D:\Gepetto_Evidence\BL-151\wo1\.
+Canonical measurement and gate evidence: the raw evidence was not retained.
 The final gate result and delivery status belong to delivery.md / gate-validation.json there, so acceptance reporting never mutates the tested worktree snapshot.
 
 ## Constants and derivation
@@ -62,7 +62,7 @@ method_v2.py reproduces the measured tasks and emits a domain-separated canonica
 
 ## Evidence files
 
-All following files are under D:\Gepetto_Evidence\BL-151\wo1\:
+All following files were produced; the raw evidence was not retained:
 
 - readiness.json / readiness-receipt.json
 - calibration.json / calibration-receipt.json / context-task.json
