@@ -8,10 +8,13 @@ do not. `test_help_never_runs_a_campaign` proves help is not the start path.
 from __future__ import annotations
 
 import io
+import subprocess
+import sys
 
 import pytest
 
 from Gepetto.EC.bootstrap import __main__ as cli
+from Gepetto.EC.bootstrap import probes
 from Gepetto.EC.bootstrap.planning import CampaignCause, CampaignVerdict
 from Gepetto.EC.bootstrap.report import CampaignReport
 from Gepetto.EC.mainhost_lifecycle.models import LifecycleState, LifecycleVerb
@@ -361,6 +364,51 @@ class TestUsageErrors:
         assert out == ""
         assert calls == 0
         assert "usage:" in err
+
+# --------------------------------------------------------------------------- #
+# BL-187 -- lane-provision is forwarded, not a lifecycle verb
+# --------------------------------------------------------------------------- #
+
+_DRY_RUN = ("lane-provision", "--machine-config", "X", "--dry-run")
+
+
+class TestLaneProvisionForwarder:
+    # One row per dispatch: argv, the child's exit, and whether the child (not
+    # the lifecycle) runs. The child is the persistence CLI, started at the
+    # package's subprocess seam; its code comes back unchanged.
+    @pytest.mark.parametrize(("args", "child_exit", "forwarded"), [
+        pytest.param(_DRY_RUN, 0, True, id="child-0"),
+        pytest.param(_DRY_RUN, 1, True, id="child-1"),
+        pytest.param(_DRY_RUN, 2, True, id="child-2"),
+        pytest.param(("status",), None, False, id="status-reaches-the-verb-parser"),
+    ])
+    def test_lane_provision_runs_only_the_child(self, monkeypatch, args, child_exit, forwarded):
+        children: list[tuple] = []
+        steps: list[str] = []
+
+        def child(argv, **kwargs):
+            children.append((list(argv), kwargs.get("cwd")))
+            return subprocess.CompletedProcess(argv, child_exit)
+
+        def lifecycle(verb, scope=(), progress=None):
+            steps.append(verb)
+            return operation(verb, scope)
+
+        def campaign():
+            steps.append("campaign")
+            return report(CampaignVerdict.READY)
+
+        monkeypatch.setattr(cli.subprocess, "run", child)
+        code, _, _, _ = run(*args, lifecycle=lifecycle, campaign=campaign)
+        if forwarded:
+            assert children == [([sys.executable, "-m", "Gepetto.persistence", *args],
+                                 probes._code_root())]
+            assert code == child_exit
+            assert steps == []
+        else:
+            assert children == []
+            assert steps == ["status"]
+
 
 # --------------------------------------------------------------------------- #
 # M2 / D2 -- what the entry must never do

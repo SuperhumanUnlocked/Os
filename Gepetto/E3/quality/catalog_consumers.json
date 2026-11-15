@@ -3643,6 +3643,7 @@
    "providers": [],
    "tests": [
     "Gepetto/EC/bootstrap/tests/test_convergence_regression.py",
+    "Gepetto/EC/bootstrap/tests/test_main.py",
     "Gepetto/EC/bootstrap/tests/test_preflight.py",
     "Gepetto/EC/bootstrap/tests/test_real_observation.py",
     "Gepetto/EC/bootstrap/tests/test_release_stop.py",
@@ -10440,6 +10441,7 @@
     "Gepetto/E3/assessment/assessment_db.py",
     "Gepetto/E3/assessment/assessment_db_cli.py",
     "Gepetto/E3/comms_harness/capture.py",
+    "Gepetto/EC/bootstrap/__main__.py",
     "Gepetto/EC/bootstrap/campaign.py",
     "Gepetto/EC/bootstrap/probes.py",
     "Gepetto/EC/device_agents/deploy/binding.py",
@@ -10496,6 +10498,7 @@
     "Gepetto/E3/comms_harness/tests/test_run_battery.py",
     "Gepetto/E3/devtools/tests/test_release_activate.py",
     "Gepetto/E3/devtools/tests/test_release_materialize.py",
+    "Gepetto/EC/bootstrap/tests/test_main.py",
     "Gepetto/EC/bootstrap/tests/test_release_stop.py",
     "Gepetto/EC/bootstrap/tests/test_spawn.py",
     "Gepetto/EC/device_agents/tests/test_binding.py",
@@ -10551,12 +10554,14 @@
   },
   "Gepetto/persistence/__main__.py": {
    "production": [
+    "Gepetto/EC/bootstrap/__main__.py",
     "Gepetto/EC/bootstrap/campaign.py",
     "Gepetto/EC/bootstrap/probes.py"
    ],
    "providers": [],
    "tests": [
     "Gepetto/E3/devtools/tests/test_release_activate.py",
+    "Gepetto/EC/bootstrap/tests/test_main.py",
     "Gepetto/EC/bootstrap/tests/test_release_stop.py",
     "Gepetto/EC/bootstrap/tests/test_spawn.py"
    ]

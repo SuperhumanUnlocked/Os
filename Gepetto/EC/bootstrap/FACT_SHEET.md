@@ -1,9 +1,9 @@
 # MainHost Bootstrap — Fact Sheet
 
 **Component:** Gepetto.EC.Bootstrap
-**Fact Sheet Version:** v1.4.0
-**Describes Code Version:** `639b6272` (package `__version__` = `0.1.0-dev`)
-**Last Updated:** 2026-11-02
+**Fact Sheet Version:** v1.5.0
+**Describes Code Version:** `639b6272` + BL-187 `lane-provision` forwarder (package `__version__` = `0.1.0-dev`)
+**Last Updated:** 2026-11-15
 **Maintainer:** Mirko Kubin
 **Status:** Active
 
@@ -131,6 +131,7 @@ gepetto status [--service <id>]
 gepetto stop [--service <id>]
 gepetto restart [--service <id>] [--release]
 gepetto --help
+gepetto lane-provision <args>
 ```
 
 Default scope is the five managed services. Unknown identities and invalid
@@ -144,6 +145,19 @@ is reported with its `recover --db <n>` command and the start ends
 Dispatch is hand-written, deliberately
 **not** `argparse`. The CLI invokes `MainHostOperations` and returns
 `OperationResult.exit_code`.
+
+`lane-provision` (BL-187) is **not a lifecycle verb** and is a pure forwarder.
+`main()` dispatches it before `parse_argv`: `forward_lane_provision` runs
+`[sys.executable, "-m", "Gepetto.persistence", "lane-provision", <args>]` with
+`cwd` = the code root (the same subprocess seam as every persistence child of
+this package; no import), passes every argument unchanged, parses, validates
+or defaults none, lets the child write to this process's own stdout/stderr and
+returns the child's exit code unchanged (`0` / `1` / `2`). Only a child that
+cannot be started is this side's failure (exit `1`, one `gepetto:` line). No
+lifecycle step runs on this path: no release check, lock, preflight, service
+start, health probe or log rotation. The command — options, output, exit codes
+and the refusals that keep it off production and other lanes — is documented in
+the persistence FACT_SHEET (*Lane provision*).
 
 ### Exit codes
 
@@ -565,7 +579,7 @@ machine-facing half — the class of defect that lives in *observations*
 | Suite | Holds |
 |---|---|
 | `test_entry_wrappers.py` | wrapper single-place discipline, usability-check failure modes, MCP stdio purity, shell matrix, CWD independence (incl. a shadowing `Gepetto` package in the CWD), and that the wrapper actually reaches the interpreter |
-| `test_main.py` | exit-code mapping, public verbs, `--service`, `--release` threading, usage errors, entry discipline |
+| `test_main.py` | exit-code mapping, public verbs, `--service`, `--release` threading, usage errors, entry discipline, `lane-provision` forwarded verbatim with the child's exit code and no lifecycle step |
 | `test_smoke_regression.py` | wrapper exports BundleRoot; `logs_dir` is never relative; an uncreatable lock is honest and names its path |
 | `test_convergence_regression.py` | listener-state detection, the process-table parse, converged stack spawns nothing, held log is classified not crashed, internal-failure boundary, no traceback on the operator path, crash-abandoned lock |
 | `test_smoke_polish.py` | terminal plan answered before the lock, browser parity, progress visibility, observe cost |
@@ -858,7 +872,7 @@ belongs to the wrapper, not here.
 `Gepetto.config` (`loader`, `models`, `errors`, `env_registry`) and
 `Gepetto.EC.mainhost_lifecycle` (`guard`, `operations`, `report`).
 `Gepetto.persistence` (dry-run and release identity in probes, mutating
-preflight inside apply, pane label) and `Gepetto.EC.profiles` (reconcile) are
+preflight inside apply, pane label, the `lane-provision` forwarder) and `Gepetto.EC.profiles` (reconcile) are
 invoked as subprocesses, never imported.
 
 **Used by:** `Gepetto/bin/gepetto.cmd` — the operator entry, reached in
