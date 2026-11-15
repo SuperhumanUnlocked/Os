@@ -9320,7 +9320,8 @@
     "Gepetto/MK/governance/consistency_checks.py",
     "Gepetto/MK/governance/reconstruction_oracle.py",
     "Gepetto/MK/governance/tooling.py",
-    "Gepetto/MK/governance/topology_apply.py"
+    "Gepetto/MK/governance/topology_apply.py",
+    "Gepetto/persistence/lane_provision.py"
    ],
    "providers": [],
    "tests": [
@@ -9520,7 +9521,8 @@
     "Gepetto/MK/governance/bl062_ap2/capture_delta.py",
     "Gepetto/MK/governance/cli.py",
     "Gepetto/MK/governance/testing.py",
-    "Gepetto/MK/governance/topology_apply.py"
+    "Gepetto/MK/governance/topology_apply.py",
+    "Gepetto/persistence/lane_provision.py"
    ],
    "providers": [
     "Gepetto/EC/file_service/test_support.py",
@@ -9550,7 +9552,8 @@
   "Gepetto/MK/governance/topology_apply.py": {
    "production": [
     "Gepetto/MK/governance/cli.py",
-    "Gepetto/MK/governance/reconstruction_oracle.py"
+    "Gepetto/MK/governance/reconstruction_oracle.py",
+    "Gepetto/persistence/lane_provision.py"
    ],
    "providers": [],
    "tests": [
@@ -10708,6 +10711,7 @@
     "Gepetto/EC/registry/cli.py",
     "Gepetto/persistence/classification.py",
     "Gepetto/persistence/cli.py",
+    "Gepetto/persistence/lane_provision.py",
     "Gepetto/persistence/recovery.py",
     "Gepetto/persistence/startup_integrity.py"
    ],

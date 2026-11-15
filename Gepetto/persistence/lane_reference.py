@@ -130,14 +130,11 @@ class LaneReference:
     baseline rows completed with their six placement values and one synthesized
     ``last_updated``/``registered_at``. ``topology_target`` is the live topology
     path MK resolves for this lane (``resolve_topology_path()``).
-    ``client_limits`` maps each active client id to the roster's ``max_lines``
-    and ``max_bytes``, copied unchanged (``apply_topology`` writes no limits).
     """
 
     governance_schema_version: int
     registry_schema_version: int
     client_ids: tuple[str, ...]
-    client_limits: Mapping[str, Mapping[str, Any]]
     profile_ids: tuple[str, ...]
     topology: ClientTopology
     topology_plan: TopologyPlan
@@ -524,18 +521,6 @@ def _check_required_clients(manifest: Mapping[str, Any], client_ids: tuple[str, 
                           "required by the authz manifest, not an active roster client")
 
 
-_LIMIT_COLUMNS = ("max_lines", "max_bytes")
-
-
-def _client_limits(roster: tuple[dict[str, Any], ...], client_ids: tuple[str, ...]
-                   ) -> Mapping[str, Mapping[str, Any]]:
-    by_id = {row["client_id"]: row for row in roster}
-    return MappingProxyType({
-        client_id: MappingProxyType({col: by_id[client_id][col] for col in _LIMIT_COLUMNS})
-        for client_id in client_ids
-    })
-
-
 def _compose_rows(root: Path, baseline: _Baseline, active_ids: frozenset[str]
                   ) -> tuple[RuntimeInstance, ...]:
     data = _read_machine_file(
@@ -653,7 +638,6 @@ def load_lane_reference(
         governance_schema_version=governance.schema_version,
         registry_schema_version=registry.schema_version,
         client_ids=client_ids,
-        client_limits=_client_limits(governance.rows, client_ids),
         profile_ids=tuple(row.runtime_profile_id for row in rows),
         topology=topology,
         topology_plan=plan,

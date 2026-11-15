@@ -5,7 +5,12 @@ and mints sidecars (the lane's state changes under a read-only command); a
 planner that calls a foreign, damaged, drifted or held store EMPTY/PARTIAL lets
 apply build over it (lost or corrupted lane state); a planner that calls a
 lane COMPLETE without the owner checks hides a broken roster or registry. No
-other gate sees a whole lane before apply writes it.
+other gate sees a whole lane before apply writes it. On the write side: an
+apply that runs a stale plan, writes a topology file MK reads differently,
+rewrites a COMPLETE lane or an existing topology file, leaves a run interrupted
+at any step boundary unresumable or reports success short of COMPLETE corrupts
+or silently half-builds a lane. Interruptions are made by failing an owner call
+on a lane path (never inside a SQLite transaction).
 
 Every row builds a disposable lane from the tracked sources (the lane
 reference fixture), plans it and compares a byte listing of its state root
@@ -19,6 +24,7 @@ import json
 import shutil
 import sqlite3
 import tempfile
+import types
 from pathlib import Path
 from typing import Any, Callable
 
@@ -238,3 +244,170 @@ def test_refuses_without_writing(lane: _Lane, monkeypatch: pytest.MonkeyPatch,
     assert lane.listing() == before
     assert refused.value.code is code, str(refused.value)
     assert subject in refused.value.subject, str(refused.value)
+
+
+# ---------------------------------------------------------------------------
+# apply_lane_state
+# ---------------------------------------------------------------------------
+
+
+_BUILDS = [
+    ("EMPTY", lambda lane: None),
+    ("PARTIAL", _partial),
+]
+
+
+_ORIGINS = dict.fromkeys(lp.STORE_ORDER, lp.LANE_PROVISION_ORIGIN)
+
+
+def _origins(plan: lp.LanePlan) -> dict[str, str | None]:
+    return {s.role: s.origin for s in plan.stores}
+
+
+def _topology_bytes(lane: _Lane) -> bytes | None:
+    target = lane.reference.topology_target
+    return target.read_bytes() if target.exists() else None
+
+
+@pytest.mark.parametrize(("start", "build"), _BUILDS, ids=[b[0] for b in _BUILDS])
+def test_apply_builds_to_complete_and_a_second_call_is_a_noop(lane: _Lane, start: str,
+                                                              build) -> None:
+    build(lane)
+    kept = _topology_bytes(lane)
+    plan = lp.plan_lane_state(lane.root, lane.reference)
+    result = lp.apply_lane_state(plan, lane.reference)
+    assert result.steps_run == plan.steps
+    assert result.final.lane_class is lp.LaneClass.COMPLETE
+    assert _origins(result.final) == _ORIGINS
+    if kept is not None:  # an existing equal topology file is kept as it is
+        assert _topology_bytes(lane) == kept
+
+    before = lane.listing(), _topology_bytes(lane)
+    again = lp.apply_lane_state(result.final, lane.reference)
+    assert again.noop and again.final.lane_class is lp.LaneClass.COMPLETE
+    assert (lane.listing(), _topology_bytes(lane)) == before
+
+
+def test_apply_on_complete_writes_nothing(lane: _Lane) -> None:
+    lane.complete()
+    before = lane.listing(), _topology_bytes(lane)
+    result = lp.apply_lane_state(lp.plan_lane_state(lane.root, lane.reference), lane.reference)
+    assert result.noop and result.final.lane_class is lp.LaneClass.COMPLETE
+    assert (lane.listing(), _topology_bytes(lane)) == before
+
+
+def _fail_on_lane_call(lane: _Lane, real: Callable[..., Any], nth: int) -> Callable[..., Any]:
+    """``real``, except that its ``nth`` call on a lane path raises (the
+    planner's own scratch calls pass through)."""
+    calls = 0
+
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        if args and Path(args[0]).resolve().is_relative_to(lane.root.resolve()):
+            calls += 1
+            if calls == nth:
+                raise RuntimeError("injected")
+        return real(*args, **kwargs)
+    return wrapper
+
+
+def _break(name: str, nth: int = 1) -> Callable[[_Lane, pytest.MonkeyPatch], None]:
+    def install(lane: _Lane, mp: pytest.MonkeyPatch) -> None:
+        mp.setattr(lp, name, _fail_on_lane_call(lane, getattr(lp, name), nth))
+    return install
+
+
+def _break_topology_replace(lane: _Lane, mp: pytest.MonkeyPatch) -> None:
+    mp.setattr(lp, "os", types.SimpleNamespace(
+        getpid=lp.os.getpid, replace=_fail_on_lane_call(lane, lp.os.replace, 1)))
+
+
+def _break_import(lane: _Lane, mp: pytest.MonkeyPatch) -> None:
+    def broken(self: Any, rows: Any, **kwargs: Any) -> None:
+        raise RuntimeError("injected")
+    mp.setattr(lp.RegistryTooling, "import_instances", broken)
+
+
+_ALL = ("governance", "registry", "access", "assessment")
+_TAIL = (("topology_file", ("topology",)), ("apply_topology", ("governance",)),
+         ("registry_import", ("registry",)))
+# (failing step, subject, interruption, the resumed plan's steps)
+_INTERRUPTIONS = [
+    ("migrate", "registry", _break("MigrationRunner", nth=2),
+     (("migrate", _ALL[1:]), ("governance_seed", ("governance",)), ("stamp", _ALL)) + _TAIL),
+    ("governance_seed", "governance", _break("apply_seeds"),
+     (("governance_seed", ("governance",)), ("stamp", _ALL)) + _TAIL),
+    ("stamp", "registry", _break("stamp_identity", nth=2),
+     (("stamp", _ALL[1:]),) + _TAIL),
+    ("topology_file", "topology", _break_topology_replace, _TAIL),
+    ("apply_topology", "governance", _break("apply_topology"), _TAIL[1:]),
+    ("registry_import", "registry", _break_import, _TAIL[1:]),
+]
+
+
+@pytest.mark.parametrize(("step", "subject", "interrupt", "resumed_steps"), _INTERRUPTIONS,
+                         ids=[i[0] for i in _INTERRUPTIONS])
+def test_interrupted_apply_resumes_to_complete(lane: _Lane, monkeypatch: pytest.MonkeyPatch,
+                                               step: str, subject: str, interrupt,
+                                               resumed_steps) -> None:
+    interrupt(lane, monkeypatch)
+    with pytest.raises(lp.LaneApplyRefused) as refused:
+        lp.apply_lane_state(lp.plan_lane_state(lane.root, lane.reference), lane.reference)
+    assert (refused.value.code, refused.value.step, refused.value.subject) == (
+        lp.LaneApplyRefusal.STEP_FAILED, step, subject), str(refused.value)
+    monkeypatch.undo()
+    monkeypatch.setattr(state_root, "_CACHE", {None: lane.root.parent / "ambient-unused"})
+
+    resumed = lp.plan_lane_state(lane.root, lane.reference)
+    assert resumed.lane_class is lp.LaneClass.PARTIAL
+    assert tuple((s.kind.value, s.targets) for s in resumed.steps) == resumed_steps
+    result = lp.apply_lane_state(resumed, lane.reference)
+    assert result.final.lane_class is lp.LaneClass.COMPLETE
+    assert _origins(result.final) == _ORIGINS
+
+
+def _changed_after_plan(lane: _Lane, mp: pytest.MonkeyPatch) -> None:
+    lane.migrate("access")
+    lane.stamp("access")
+
+
+def _bad_serializer(lane: _Lane, mp: pytest.MonkeyPatch) -> None:
+    original = lp._serialize_topology
+
+    def wrong_name(topology: Any) -> str:
+        data = json.loads(original(topology))
+        data["clients"][0]["display_name"] = "not the reference"
+        return json.dumps(data)
+    mp.setattr(lp, "_serialize_topology", wrong_name)
+
+
+def _differing_topology_file(lane: _Lane, mp: pytest.MonkeyPatch) -> None:
+    lane.write_topology(lambda d: d["clients"][0].update(display_name="changed"))
+
+
+def _import_skipped(lane: _Lane, mp: pytest.MonkeyPatch) -> None:
+    mp.setattr(lp.RegistryTooling, "import_instances", lambda self, rows, **kw: None)
+
+
+_APPLY_REFUSALS = [
+    (lp.LaneApplyRefusal.PLAN_CHANGED, _changed_after_plan, True),
+    (lp.LaneApplyRefusal.TOPOLOGY_ROUNDTRIP_MISMATCH, _bad_serializer, True),
+    (lp.LaneStateRefusal.TOPOLOGY_FILE_MISMATCH, _differing_topology_file, True),
+    (lp.LaneApplyRefusal.NOT_COMPLETE_AFTER_APPLY, _import_skipped, False),
+]
+
+
+@pytest.mark.parametrize(("code", "after_plan", "writes_nothing"), _APPLY_REFUSALS,
+                         ids=[c.value for c, _, _ in _APPLY_REFUSALS])
+def test_apply_refuses(lane: _Lane, monkeypatch: pytest.MonkeyPatch,
+                       code: lp.LaneApplyRefusal | lp.LaneStateRefusal, after_plan,
+                       writes_nothing: bool) -> None:
+    plan = lp.plan_lane_state(lane.root, lane.reference)
+    after_plan(lane, monkeypatch)
+    before = lane.listing()
+    topology = _topology_bytes(lane)
+    with pytest.raises((lp.LaneApplyRefused, lp.LaneStateRefused)) as refused:
+        lp.apply_lane_state(plan, lane.reference)
+    assert refused.value.code is code, str(refused.value)
+    if writes_nothing:
+        assert (lane.listing(), _topology_bytes(lane)) == (before, topology)

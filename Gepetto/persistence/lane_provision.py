@@ -1,4 +1,4 @@
-"""Lane provisioning, read side: classify a dev lane's four stores, write-free.
+"""Lane provisioning: classify a dev lane's four stores write-free, then apply.
 
 ``plan_lane_state(lane_root, reference) -> LanePlan`` resolves the lane's state
 root, probes every store file and sidecar for a holding process, copies them
@@ -15,18 +15,27 @@ and EC ``CrossDbReferenceCheck``, wired as ``cli._startup_semantic`` wires
 them) and the EC row validators (``InstanceWriteModel``, ``check_generatable``).
 Assessment is judged with persistence checks only (no E3 import). No other
 persistence module imports this one.
+
+``apply_lane_state(plan, reference)`` is the write side: it re-plans, refuses a
+changed plan, round-trips the topology serialization through MK's loader, then
+runs exactly the plan's steps through the owners' writers and re-plans to
+COMPLETE. A failing step stops the run without rollback; the next call resumes
+through PARTIAL.
 """
 from __future__ import annotations
 
 import dataclasses
+import json
+import os
 import shutil
 import sqlite3
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import closing
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -34,14 +43,21 @@ from Gepetto.config.errors import ConfigSourceError
 from Gepetto.EC.registry.consistency_scan import CrossDbReferenceCheck
 from Gepetto.EC.registry.generator.core import check_generatable
 from Gepetto.EC.registry.store import RegistryStore
-from Gepetto.EC.registry.tooling import InstanceWriteModel
+from Gepetto.EC.registry.tooling import InstanceWriteModel, RegistryTooling
 from Gepetto.MK.governance.consistency_checks import (
     GrantsShapeCheck,
     ReconstructionDriftCheck,
     RequiredRowCheck,
 )
 from Gepetto.MK.governance.reconstruction_oracle import build_reconstruction_oracle
-from Gepetto.MK.governance.topology_local import TopologyFileError, load_client_topology
+from Gepetto.MK.governance.store import MKStore
+from Gepetto.MK.governance.tooling import GovernanceTooling
+from Gepetto.MK.governance.topology_apply import apply_topology
+from Gepetto.MK.governance.topology_local import (
+    ClientTopology,
+    TopologyFileError,
+    load_client_topology,
+)
 from Gepetto.persistence._db import connect_read
 from Gepetto.persistence.baseline import project_curated
 from Gepetto.persistence.classification import load_manifest as load_classification
@@ -50,7 +66,9 @@ from Gepetto.persistence.db_registry import (
     DbSpec,
     db_file_name,
     expected_version,
+    make_auto_snapshot_hook,
 )
+from Gepetto.persistence.identity import read_identity_origin, stamp_identity
 from Gepetto.persistence.lane_reference import LaneReference
 from Gepetto.persistence.recovery import held_by_a_process
 from Gepetto.persistence.resilience_policy import (
@@ -124,7 +142,7 @@ class LaneStepKind(StrEnum):
     GOVERNANCE_SEED = "governance_seed"
     STAMP = "stamp"
     TOPOLOGY_FILE = "topology_file"
-    APPLY_TOPOLOGY = "apply_topology"  # roster, bindings, authz and limits
+    APPLY_TOPOLOGY = "apply_topology"  # roster, bindings and authz
     REGISTRY_IMPORT = "registry_import"
 
 
@@ -164,6 +182,7 @@ class LanePlan:
     for COMPLETE."""
 
     lane_class: LaneClass
+    lane_root: Path
     state_root: Path
     stores: tuple[StoreFinding, ...]
     registry_rows: int
@@ -264,12 +283,6 @@ def _seed_reference(spec: DbSpec, version: int, scratch: Path) -> dict[str, set[
     return _domain_keys(ref)
 
 
-def _origin(copy: Path) -> str | None:
-    with closing(connect_read(copy)) as conn:
-        row = conn.execute("SELECT created_from FROM _sys_metadata WHERE id = 1").fetchone()
-    return None if row is None else row[0]
-
-
 def _judge_store(role: str, live: Path, scratch: Path, policy: ResiliencePolicy
                  ) -> tuple[StoreFinding, Path]:
     spec = dataclasses.replace(DEFAULT_DB_REGISTRY[role], db_path=live)
@@ -302,7 +315,7 @@ def _judge_store(role: str, live: Path, scratch: Path, policy: ResiliencePolicy
     return StoreFinding(
         role=role, db_path=live, present=True, schema_ok=True,
         current_version=result.current_version, expected_version=version,
-        stamped=stamped, origin=_origin(copy) if stamped else None,
+        stamped=stamped, origin=read_identity_origin(copy) if stamped else None,
         domain_rows=sum(len(rows) for rows in keys.values()), seed_only=seed_only,
     ), copy
 
@@ -472,7 +485,7 @@ def plan_lane_state(lane_root: Path, reference: LaneReference) -> LanePlan:
             topology_file = _topology_file(reference)
             steps = _steps(findings, topology_file)
         return LanePlan(
-            lane_class=lane_class, state_root=state_root,
+            lane_class=lane_class, lane_root=lane, state_root=state_root,
             stores=tuple(findings[role] for role in STORE_ORDER),
             registry_rows=len(rows), topology_target=reference.topology_target,
             topology_file=topology_file, steps=steps,
@@ -483,8 +496,179 @@ def plan_lane_state(lane_root: Path, reference: LaneReference) -> LanePlan:
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+# ---------------------------------------------------------------------------
+# Apply
+# ---------------------------------------------------------------------------
+
+# The actor apply writes as (GovernanceTooling audit columns).
+_APPLY_ACTOR = LANE_PROVISION_ORIGIN
+
+
+class LaneApplyRefusal(StrEnum):
+    """Why an apply stopped. ``STEP_FAILED`` may leave a partial lane: the next
+    call resumes it through PARTIAL."""
+
+    PLAN_CHANGED = "PLAN_CHANGED"
+    TOPOLOGY_ROUNDTRIP_MISMATCH = "TOPOLOGY_ROUNDTRIP_MISMATCH"
+    STEP_FAILED = "STEP_FAILED"
+    NOT_COMPLETE_AFTER_APPLY = "NOT_COMPLETE_AFTER_APPLY"
+
+
+class LaneApplyRefused(Exception):
+    """An apply stop: ``step`` is the step kind (``None`` before the first write),
+    ``subject`` the store, file or client it concerns."""
+
+    def __init__(self, code: LaneApplyRefusal, step: LaneStepKind | None, subject: str,
+                 detail: str) -> None:
+        where = f"{step.value}: " if step is not None else ""
+        super().__init__(f"{code.value}: {where}{subject}: {detail}")
+        self.code = code
+        self.step = step
+        self.subject = subject
+        self.detail = detail
+
+
+@dataclass(frozen=True)
+class LaneApplyResult:
+    """``steps_run`` are the steps executed (empty for a COMPLETE NOOP);
+    ``final`` is the re-plan after the last step (always COMPLETE)."""
+
+    initial_class: LaneClass
+    steps_run: tuple[LaneStep, ...]
+    final: LanePlan
+
+    @property
+    def noop(self) -> bool:
+        return not self.steps_run
+
+
+def _thaw(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {key: _thaw(item) for key, item in value.items()}
+    if isinstance(value, tuple):
+        return [_thaw(item) for item in value]
+    return value
+
+
+def _serialize_topology(topology: ClientTopology) -> str:
+    """The MK topology-file form of ``topology`` (every field MK's loader reads)."""
+    return json.dumps({
+        "version": topology.version,
+        "clients": [dataclasses.asdict(client) for client in topology.clients],
+    }, indent=2) + "\n"
+
+
+def _check_roundtrip(path: Path, expected: ClientTopology, step: LaneStepKind | None) -> None:
+    try:
+        loaded = load_client_topology(path)
+    except (TopologyFileError, OSError, ValueError) as error:
+        raise LaneApplyRefused(LaneApplyRefusal.TOPOLOGY_ROUNDTRIP_MISMATCH, step,
+                               str(path), str(error)) from error
+    if loaded.template_only or (loaded.version, loaded.clients) != (
+            expected.version, expected.clients):
+        raise LaneApplyRefused(LaneApplyRefusal.TOPOLOGY_ROUNDTRIP_MISMATCH, step, str(path),
+                               "MK's loader does not read back the lane reference topology")
+
+
+def _preflight_serialization(reference: LaneReference) -> str:
+    text = _serialize_topology(reference.topology)
+    scratch = Path(tempfile.mkdtemp(prefix="lane-apply-")).resolve()
+    try:
+        probe = scratch / reference.topology_target.name
+        probe.write_text(text, encoding="utf-8")
+        _check_roundtrip(probe, reference.topology, None)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    return text
+
+
+def _write_topology_file(reference: LaneReference, text: str) -> None:
+    target = reference.topology_target
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8", newline="\n")
+    os.replace(tmp, target)
+    _check_roundtrip(target, reference.topology, LaneStepKind.TOPOLOGY_FILE)
+
+
+def _run_step(step: LaneStep, target: str, lane: Path, reference: LaneReference,
+              topology_text: str) -> None:
+    spec = DEFAULT_DB_REGISTRY[target] if target in STORE_ORDER else None
+    path = _store_path(target, lane) if spec is not None else None
+    if step.kind is LaneStepKind.MIGRATE:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        MigrationRunner(path, spec.migrations_dir).migrate_up()
+    elif step.kind is LaneStepKind.GOVERNANCE_SEED:
+        apply_seeds(path, seeds_dir=spec.seeds_dir, expected_version=expected_version(spec),
+                    force=False, db_name=spec.name)
+    elif step.kind is LaneStepKind.STAMP:
+        stamp_identity(path, db_role=spec.db_role, schema_owner=spec.schema_owner,
+                       created_from=LANE_PROVISION_ORIGIN)
+    elif step.kind is LaneStepKind.TOPOLOGY_FILE:
+        _write_topology_file(reference, topology_text)
+    elif step.kind is LaneStepKind.APPLY_TOPOLOGY:
+        apply_topology(reference.topology, store=MKStore(path), tooling=GovernanceTooling(path),
+                       manifest=_thaw(reference.authz_manifest), reset_grants=True,
+                       actor=_APPLY_ACTOR)
+    elif step.kind is LaneStepKind.REGISTRY_IMPORT:
+        store = RegistryStore(path)
+        try:
+            RegistryTooling(
+                store, mk_store=MKStore(_store_path("governance", lane)), reconcile_hook=None,
+                snapshot_hook=make_auto_snapshot_hook("registry", path),
+            ).import_instances(list(reference.registry_rows), clear_first=True)
+        finally:
+            store.close()
+
+
+def apply_lane_state(plan: LanePlan, reference: LaneReference) -> LaneApplyResult:
+    """Build or resume the lane's state; return the result or raise.
+
+    Re-plans first (``LaneStateRefused`` propagates; a different class or step
+    list is ``PLAN_CHANGED``). COMPLETE is a NOOP. Otherwise: the topology
+    serialization round-trips through MK's loader in scratch, the held-store
+    probe runs again, then exactly the plan's steps run in order. A failing step
+    is ``STEP_FAILED`` (step and store named; no rollback). The re-plan after
+    the last step must be COMPLETE, else ``NOT_COMPLETE_AFTER_APPLY``.
+    """
+    lane = plan.lane_root
+    current = plan_lane_state(lane, reference)
+    if (current.lane_class, current.steps) != (plan.lane_class, plan.steps):
+        raise LaneApplyRefused(
+            LaneApplyRefusal.PLAN_CHANGED, None, str(lane),
+            f"planned {plan.lane_class.value} {[s.kind.value for s in plan.steps]}, "
+            f"now {current.lane_class.value} {[s.kind.value for s in current.steps]}")
+    if current.lane_class is LaneClass.COMPLETE:
+        return LaneApplyResult(LaneClass.COMPLETE, (), current)
+
+    topology_text = _preflight_serialization(reference)
+    _probe({role: _store_path(role, lane) for role in STORE_ORDER})
+    for step in current.steps:
+        for target in step.targets:
+            try:
+                _run_step(step, target, lane, reference, topology_text)
+            except LaneApplyRefused:
+                raise
+            except Exception as error:  # every writer's refusal stops the run
+                raise LaneApplyRefused(LaneApplyRefusal.STEP_FAILED, step.kind, target,
+                                       f"{type(error).__name__}: {error}") from error
+
+    try:
+        final = plan_lane_state(lane, reference)
+    except LaneStateRefused as refused:
+        raise LaneApplyRefused(LaneApplyRefusal.NOT_COMPLETE_AFTER_APPLY, None, refused.subject,
+                               str(refused)) from refused
+    if final.lane_class is not LaneClass.COMPLETE:
+        raise LaneApplyRefused(LaneApplyRefusal.NOT_COMPLETE_AFTER_APPLY, None, str(lane),
+                               f"re-plan is {final.lane_class.value}")
+    return LaneApplyResult(current.lane_class, current.steps, final)
+
+
 __all__ = [
     "LANE_PROVISION_ORIGIN",
+    "LaneApplyRefusal",
+    "LaneApplyRefused",
+    "LaneApplyResult",
     "LaneClass",
     "LanePlan",
     "LaneStateRefusal",
@@ -493,5 +677,6 @@ __all__ = [
     "LaneStepKind",
     "STORE_ORDER",
     "StoreFinding",
+    "apply_lane_state",
     "plan_lane_state",
 ]
