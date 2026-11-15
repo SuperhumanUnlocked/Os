@@ -32,6 +32,7 @@ import pytest
 
 from Gepetto.EC.registry.store import RegistryStore
 from Gepetto.MK.governance.reconstruction_oracle import build_reconstruction_oracle
+from Gepetto.MK.governance.tooling import GovernanceTooling
 from Gepetto.persistence import lane_provision as lp
 from Gepetto.persistence import state_root
 from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY, expected_version
@@ -190,11 +191,20 @@ def _partial(lane: _Lane) -> None:
     lane.write_topology()
 
 
+def _complete_with_limits(lane: _Lane) -> None:
+    """Limits are per-instance operating values: set after COMPLETE, not drift."""
+    lane.complete()
+    GovernanceTooling(lane.db("governance")).set_limits(
+        "internal_2", max_lines=500, max_bytes=65536, actor="operator")
+
+
 _CLASSES = [
     ("EMPTY", _do(lambda lane: None), _STEPS_EMPTY),
     ("PARTIAL", _do(_partial), _STEPS_PARTIAL),
     ("COMPLETE", _do(lambda lane: lane.complete()), ()),
+    ("COMPLETE", _do(_complete_with_limits), ()),
 ]
+_CLASS_IDS = ["EMPTY", "PARTIAL", "COMPLETE", "COMPLETE_WITH_LIMITS"]
 
 _REFUSALS: list[tuple[lp.LaneStateRefusal, Callable[[_Lane, pytest.MonkeyPatch], Any], str]] = [
     (lp.LaneStateRefusal.STATE_ROOT_OUTSIDE_LANE, _outside, "elsewhere"),
@@ -217,7 +227,7 @@ _REFUSALS: list[tuple[lp.LaneStateRefusal, Callable[[_Lane, pytest.MonkeyPatch],
 ]
 
 
-@pytest.mark.parametrize(("expected", "build", "steps"), _CLASSES, ids=[c[0] for c in _CLASSES])
+@pytest.mark.parametrize(("expected", "build", "steps"), _CLASSES, ids=_CLASS_IDS)
 def test_classifies_without_writing(lane: _Lane, monkeypatch: pytest.MonkeyPatch,
                                     expected: str, build, steps) -> None:
     build(lane, monkeypatch)

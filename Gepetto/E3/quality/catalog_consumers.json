@@ -9542,11 +9542,13 @@
     "Gepetto/MK/governance/tests/test_authz_manifest.py",
     "Gepetto/MK/governance/tests/test_capture_delta_apply.py",
     "Gepetto/MK/governance/tests/test_cli.py",
+    "Gepetto/MK/governance/tests/test_consistency_checks.py",
     "Gepetto/MK/governance/tests/test_d0_preservation.py",
     "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
     "Gepetto/MK/governance/tests/test_replace_bindings.py",
     "Gepetto/MK/governance/tests/test_tooling.py",
-    "Gepetto/MK/governance/tests/test_topology_apply.py"
+    "Gepetto/MK/governance/tests/test_topology_apply.py",
+    "Gepetto/persistence/tests/test_lane_provision.py"
    ]
   },
   "Gepetto/MK/governance/topology_apply.py": {

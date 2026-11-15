@@ -17,6 +17,7 @@ from Gepetto.MK.governance.consistency_checks import (
 from Gepetto.MK.governance.reconstruction_oracle import build_reconstruction_oracle
 from Gepetto.MK.governance.store import GovernanceSchemaMismatch, MKStore
 from Gepetto.MK.governance.testing import provision_test_governance_db
+from Gepetto.MK.governance.tooling import GovernanceTooling
 from Gepetto.persistence.baseline import project_curated
 from Gepetto.persistence.classification import load_manifest
 from Gepetto.persistence.runner import MigrationRunner
@@ -151,12 +152,29 @@ class TestReconstructionDrift:
         faults = ReconstructionDriftCheck().check(make(t))
         assert [f.code for f in faults] == [ExportGateFault.ROSTER_MEMBER_UNEXPECTED]
 
+    def test_a_limit_written_by_set_limits_is_not_drift(self, drift, tmp_path):
+        # Limits are per-instance operating values (BL-187 F187-02): a store
+        # built by the same chain, then given a non-zero limit, boots clean.
+        oracle, _, _ = drift
+        topo = tmp_path / "topo.json"
+        topo.write_text(json.dumps(_TOPOLOGY), encoding="utf-8")
+        live = build_reconstruction_oracle(tmp_path, topology_path=topo).db_path
+        GovernanceTooling(live).set_limits("internal_2", max_lines=500, max_bytes=65536,
+                                           actor="test")
+        assert (MKStore(live).get_client("internal_2").max_lines, ) == (500, )
+        ctx = SemanticValidationContext(
+            operation=SemanticOperation.STARTUP, target_db="governance",
+            subject={"tables": project_curated(
+                live, load_manifest(_CLASSIFICATION_MANIFEST), classes=_PROJECTION_CLASSES)},
+            oracle=oracle)
+        assert _run_semantic([ReconstructionDriftCheck()], ctx) is None
+
     def test_projection_excludes_runtime_never_seed_columns(self, drift):
-        # grants + audit triple are outside the projection -> cannot drift.
+        # grants, limits + audit triple are outside the projection -> cannot drift.
         _, tables, _ = drift
         cols = set(tables["clients"]["columns"])
         assert cols.isdisjoint(
-            {"grants", "created_at", "updated_at", "updated_by"})
+            {"grants", "max_lines", "max_bytes", "created_at", "updated_at", "updated_by"})
 
 
 # ---------------------------------------------------------------------------

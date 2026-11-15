@@ -11,8 +11,8 @@
 # Class vocabulary is the MK resilience policy's classification_vocabulary;
 # this file assigns columns to those names, it does not define them.
 #
-# clients partition (17 columns): 12 seedable-public, 1 seedable-local,
-# 4 runtime-never-seed, 0 secret-never-seed. clients holds no secrets (no
+# clients partition (17 columns): 10 seedable-public, 1 seedable-local,
+# 6 runtime-never-seed, 0 secret-never-seed. clients holds no secrets (no
 # tokens or credentials); the permission matrix is curated config,
 # intentionally part of the portable baseline. client_kind + status are
 # structural/curated -> seedable-public. workspace_root is a per-client
@@ -39,16 +39,14 @@ classification_manifest:
     - table: clients
       table_class: durable-curated
       columns:
-        # --- seedable-public (12): client config + permission matrix --------
-        # No secrets. The authz/limit matrix is the canonical client setup a
+        # --- seedable-public (10): client config + permission matrix --------
+        # No secrets. The authz matrix is the canonical client setup a
         # restore is meant to reinstate.
         - { column: client_id,             column_class: seedable-public }
         - { column: display_name,          column_class: seedable-public }
         - { column: client_type,           column_class: seedable-public }
         - { column: client_kind,           column_class: seedable-public }
         - { column: visible_in_ui,         column_class: seedable-public }
-        - { column: max_lines,             column_class: seedable-public }
-        - { column: max_bytes,             column_class: seedable-public }
         - { column: worker_authorized,     column_class: seedable-public }
         - { column: governance_authorized, column_class: seedable-public }
         - { column: registry_authorized,   column_class: seedable-public }
@@ -56,13 +54,18 @@ classification_manifest:
         - { column: description,           column_class: seedable-public }
         # --- seedable-local (1): per-client machine-specific path -----------
         - { column: workspace_root,        column_class: seedable-local }
-        # --- runtime-never-seed (4): audit triple + capability grants -------
+        # --- runtime-never-seed (6): audit triple + grants + limits --------
         # grants (BL-165, replaces the BL-079 auto-approval flags) is
         # operational state: operator-granted at runtime, reconstruction
         # writes the R3 default, so it is NOT durable-curated -- out of the
         # baseline projection and out of C3 drift comparison, like the audit
-        # triple.
+        # triple. max_lines / max_bytes (BL-187 F187-02) are per-instance
+        # operating values set by set_limits, not transferable base data;
+        # reconstruction leaves the column default 0 -- likewise out of the
+        # baseline and out of C3.
         - { column: grants,                column_class: runtime-never-seed }
+        - { column: max_lines,             column_class: runtime-never-seed }
+        - { column: max_bytes,             column_class: runtime-never-seed }
         - { column: created_at,            column_class: runtime-never-seed }
         - { column: updated_at,            column_class: runtime-never-seed }
         - { column: updated_by,            column_class: runtime-never-seed }
