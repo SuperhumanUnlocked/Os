@@ -178,7 +178,7 @@ from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY, expected_versio
 from Gepetto.persistence.recovery import restore_from_snapshot, RestoreReport, RestoreRefused
 from Gepetto.persistence.lane_reference import load_lane_reference, LaneReference, LaneReferenceRefused
 from Gepetto.persistence.lane_provision import plan_lane_state, apply_lane_state, LanePlan, LaneStateRefused, LaneApplyRefused
-from Gepetto.persistence.lane_provision import plan_lane_reset, reset_lane_state, LaneResetPlan, LaneResetRefused
+from Gepetto.persistence.lane_reset import plan_lane_reset, reset_lane_state, LaneResetPlan, LaneResetRefused
 ```
 
 ### Lane reference (`lane_reference.load_lane_reference`)
@@ -290,7 +290,7 @@ Exit: `0` APPLIED (always COMPLETE) or a refusal-free DRY-RUN; `1` any REFUSED l
 
 It never touches production or another lane: `load_lane_reference` refuses a lane root other than the executing code root and a machine-config directory inside the lane, in a Git worktree or under a production root; `plan_lane_state` refuses a state root outside the lane or under a productive-state-root marker, before apply writes anything.
 
-### Lane state reset (`lane-provision --reset-state`; `lane_provision.plan_lane_reset` / `reset_lane_state`)
+### Lane state reset (`lane-provision --reset-state`; `lane_reset.plan_lane_reset` / `reset_lane_state`)
 
 `python -m Gepetto.persistence lane-provision --machine-config <absolute-dir> --reset-state [--dry-run]` replaces **Registry and Governance** of the executing lane and rebuilds them through the existing `apply_lane_state`. Access, Assessment and logs are only ever read (copied for judging); the topology file is rewritten only here. There is no `--force` and no rollback; persistence verifies no service stop — stop the lane first (`gepetto stop`).
 
@@ -486,7 +486,8 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 | `seed_validation.py` | Export validation gate: `validate_export()`, `GateFault`, semantic-check protocol. |
 | `state_root.py` | State-root resolvers, release identity, `is_production_root()`, `dev_checkout_refusal()`, `productive_marker()`. |
 | `lane_reference.py` | `load_lane_reference()`, `LaneReference`, `LaneReferenceRefused`, `LaneRefusal` — read-only composition of a dev lane's roster + machine input. |
-| `lane_provision.py` | `plan_lane_state()`, `LanePlan`, `LaneStateRefused`, `LaneStateRefusal` — write-free classification of a dev lane's four stores; `apply_lane_state()`, `LaneApplyResult`, `LaneApplyRefused`, `LaneApplyRefusal` — build or resume it through the owners' writers; `plan_lane_reset()`, `reset_lane_state()`, `LaneResetPlan`, `LaneResetResult`, `LaneResetRefused`, `LaneResetRefusal` — replace Registry and Governance. |
+| `lane_provision.py` | `plan_lane_state()`, `LanePlan`, `LaneStateRefused`, `LaneStateRefusal` — write-free classification of a dev lane's four stores; `apply_lane_state()`, `LaneApplyResult`, `LaneApplyRefused`, `LaneApplyRefusal` — build or resume it through the owners' writers. |
+| `lane_reset.py` | `plan_lane_reset()`, `reset_lane_state()`, `LaneResetPlan`, `LaneResetResult`, `LaneResetRefused`, `LaneResetRefusal` — replace Registry and Governance of a dev lane and rebuild them through `apply_lane_state`. |
 | `db_registry.py` | `DbSpec`, `DEFAULT_DB_REGISTRY`, `expected_version()`, `db_file_name()`, `make_auto_snapshot_hook()` — neutral library seam for domain/EC/MK consumers. |
 | `cli.py` | `main()`, per-command handlers (argparse `set_defaults` dispatch), productive-state guard; pure CLI adapter, no library surface. `lane-provision` imports the lane modules inside its handler only. |
 
@@ -494,7 +495,7 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 
 ## Dependencies
 
-**Requires:** Python stdlib (`sqlite3`, `argparse`, `pathlib`, `json`, `re`, `difflib`, `tempfile`, `shutil`, `datetime`, `dataclasses`, `enum`, `contextlib`, `logging`, `ctypes` on Windows), PyYAML, and `Gepetto.config` (`loader`, `yaml_strict`). The CLI imports `EC/registry` (consistency scan, baseline restore) and `MK/governance` (consistency checks, reconstruction oracle) lazily, inside the semantic gate and seed-restore paths only. `lane_reference.py` imports `MK/governance` (`topology_local`, `topology_plan`, `identity`, `authz_manifest`) and `EC/registry` (`models`, `tooling`, `launch_schema`, `generator.core`) at module level; only `lane_provision.py` imports it. `lane_provision.py` imports `MK/governance` (`consistency_checks`, `reconstruction_oracle`, `store`, `tooling`, `topology_apply`, `topology_local`) and `EC/registry` (`consistency_scan`, `store`, `tooling`, `generator.core`) at module level; only the `lane-provision` handler in `cli.py` imports it, inside the function.
+**Requires:** Python stdlib (`sqlite3`, `argparse`, `pathlib`, `json`, `re`, `difflib`, `tempfile`, `shutil`, `datetime`, `dataclasses`, `enum`, `contextlib`, `logging`, `ctypes` on Windows), PyYAML, and `Gepetto.config` (`loader`, `yaml_strict`). The CLI imports `EC/registry` (consistency scan, baseline restore) and `MK/governance` (consistency checks, reconstruction oracle) lazily, inside the semantic gate and seed-restore paths only. `lane_reference.py` imports `MK/governance` (`topology_local`, `topology_plan`, `identity`, `authz_manifest`) and `EC/registry` (`models`, `tooling`, `launch_schema`, `generator.core`) at module level; only `lane_provision.py` and `lane_reset.py` import it. `lane_provision.py` imports `MK/governance` (`consistency_checks`, `reconstruction_oracle`, `store`, `tooling`, `topology_apply`, `topology_local`) and `EC/registry` (`consistency_scan`, `store`, `tooling`, `generator.core`) at module level; only `lane_reset.py` and the `lane-provision` handler in `cli.py` (inside the function) import it. `lane_reset.py` imports `MK/governance` (`store`) at module level and builds on `lane_provision`'s planner and apply; only that handler imports it.
 **Used By:**
 - `python -m Gepetto.persistence` CLI (operator-driven)
 - the bootstrap campaign (`Gepetto/EC/bootstrap`) runs `release-identity` and `preflight --dry-run` to inform the start plan, then `preflight` (`preflight --release` for `start/restart --release`) as the mutating pre-spawn step (all as subprocesses)

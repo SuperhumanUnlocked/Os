@@ -1,19 +1,13 @@
 """Lane reference: the validated, in-memory provisioning input of a dev lane.
 
-``load_lane_reference(repo_root, machine_config_root, lane_root)`` composes the
-tracked roster (governance + registry baselines, authz manifest) with the
-machine-local input (slim client topology, registry placement) and returns an
-immutable ``LaneReference``, or raises ``LaneReferenceRefused`` with a named
-code and the offending id or field. Nothing is returned on a refusal.
-
-Why it lives in ``persistence``: it is technical orchestration over MK and EC
+Nothing is returned on a refusal. Why it lives in ``persistence``: it is technical orchestration over MK and EC
 sources. MK and EC keep every rule; this module only
 calls their public validators, and EC never imports MK through it.
 
 Read-only by contract: it opens no store, writes no file and reads no
 environment variable of its own (``GEPETTO_INSTANCE_DIR`` reaches it only
 through ``config.loader.instance_dir_override``, via ``resolve_topology_path``).
-Only ``lane_provision`` imports it, so ``import Gepetto.persistence`` never
+Only ``lane_provision`` and ``lane_reset`` import it, so ``import Gepetto.persistence`` never
 pulls MK or EC in through this file.
 """
 from __future__ import annotations
@@ -123,14 +117,7 @@ class LaneReferenceRefused(Exception):
 
 @dataclass(frozen=True)
 class LaneReference:
-    """The validated composition. Every container is immutable.
-
-    ``topology`` carries the roster's kind, name, description and visibility
-    with the machine's workspace root and bindings; ``registry_rows`` are the
-    baseline rows completed with their six placement values and one synthesized
-    ``last_updated``/``registered_at``. ``topology_target`` is the live topology
-    path MK resolves for this lane (``resolve_topology_path()``).
-    """
+    """The validated composition. Every container is immutable."""
 
     governance_schema_version: int
     registry_schema_version: int
@@ -145,7 +132,6 @@ class LaneReference:
 
 @dataclass(frozen=True)
 class _Source:
-    """Where one tracked baseline and its owner's files sit below the repo root."""
 
     db_role: str
     schema_owner: str
@@ -175,17 +161,12 @@ def _refuse(code: LaneRefusal, subject: object, detail: str) -> LaneReferenceRef
 
 
 def _code_root() -> Path:
-    """The directory holding the executing ``Gepetto`` package (resolved)."""
     return release_manifest_path().parent
 
 
-# ---------------------------------------------------------------------------
-# Roots
-# ---------------------------------------------------------------------------
 
 
 def _check_lane_roots(repo_root: Path, lane_root: Path) -> Path:
-    """The one canonical lane directory, or a refusal."""
     code_root = _code_root()
     for name, value in (("repo_root", repo_root), ("lane_root", lane_root)):
         if not Path(value).is_absolute():
@@ -246,9 +227,6 @@ def _check_machine_config_root(machine_config_root: Path, lane: Path) -> Path:
     return root
 
 
-# ---------------------------------------------------------------------------
-# Tracked sources
-# ---------------------------------------------------------------------------
 
 
 def _read_json(path: Path, code: LaneRefusal) -> Any:
@@ -259,7 +237,6 @@ def _read_json(path: Path, code: LaneRefusal) -> Any:
 
 
 def _load_baseline(repo_root: Path, source: _Source) -> _Baseline:
-    """A baseline the code can seed from, or ``SOURCE_NOT_READY``."""
     not_ready = LaneRefusal.SOURCE_NOT_READY
     owner_dir = source.dir(repo_root)
     path = owner_dir / "seeds" / f"{source.db_role}_baseline.json"
@@ -344,9 +321,6 @@ def _load_manifest(repo_root: Path) -> dict:
         raise _refuse(LaneRefusal.SOURCE_NOT_READY, path, str(error)) from error
 
 
-# ---------------------------------------------------------------------------
-# Machine input
-# ---------------------------------------------------------------------------
 
 
 def _read_machine_file(root: Path, name: str, root_keys: frozenset[str],
@@ -601,21 +575,14 @@ def _freeze(value: Any) -> Any:
     return value
 
 
-# ---------------------------------------------------------------------------
-# Entry point
-# ---------------------------------------------------------------------------
 
 
 def load_lane_reference(
     repo_root: Path, machine_config_root: Path, lane_root: Path
 ) -> LaneReference:
-    """Compose and validate; return the reference or raise ``LaneReferenceRefused``.
-
-    ``repo_root``, ``lane_root`` and the executing code root must be one
+    """``repo_root``, ``lane_root`` and the executing code root must be one
     canonical directory, so the validators that judge the sources are the
-    sources' own code. Order: roots, tracked sources, machine input, authz,
-    registry rows. The first refusal stops it.
-    """
+    sources' own code. The first refusal stops it."""
     lane = _check_lane_roots(Path(repo_root), Path(lane_root))
     target = _check_topology_target(lane)
     machine_root = _check_machine_config_root(Path(machine_config_root), lane)

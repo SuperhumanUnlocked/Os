@@ -1036,7 +1036,6 @@ def cmd_lane_provision(
     from Gepetto.persistence.lane_provision import (
         LaneApplyRefused,
         LaneClass,
-        LaneResetRefused,
         LaneStateRefused,
         apply_lane_state,
         plan_lane_state,
@@ -1045,6 +1044,7 @@ def cmd_lane_provision(
         LaneReferenceRefused,
         load_lane_reference,
     )
+    from Gepetto.persistence.lane_reset import LaneResetRefused
 
     label = LANE_PROVISION_LABEL
     lane = release_manifest_path().parent
@@ -1088,7 +1088,7 @@ def _lane_reset(args, lane: Path, reference) -> int:
 
     Raises the lane modules' refusals to the caller, which renders them.
     """
-    from Gepetto.persistence.lane_provision import plan_lane_reset, reset_lane_state
+    from Gepetto.persistence.lane_reset import plan_lane_reset, reset_lane_state
 
     label = LANE_PROVISION_LABEL
     plan = plan_lane_reset(lane, reference)
