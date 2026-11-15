@@ -59,7 +59,7 @@ classification_manifest:
         # operational state: operator-granted at runtime, reconstruction
         # writes the R3 default, so it is NOT durable-curated -- out of the
         # baseline projection and out of C3 drift comparison, like the audit
-        # triple. max_lines / max_bytes (BL-187 F187-02) are per-instance
+        # triple. max_lines / max_bytes are per-instance
         # operating values set by set_limits, not transferable base data;
         # reconstruction leaves the column default 0 -- likewise out of the
         # baseline and out of C3.

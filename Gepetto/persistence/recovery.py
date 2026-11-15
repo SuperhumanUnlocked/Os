@@ -845,8 +845,8 @@ def held_by_a_process(path: Path) -> bool:
     caller holds no handle at probe time, so a violation is someone else.
     Elsewhere: ``BEGIN EXCLUSIVE`` without a busy timeout fails while another
     connection reads or writes; a POSIX process holding an idle connection
-    takes no lock and is not detected. Public since BL-187 AP-2a:
-    ``lane_provision.plan_lane_state`` probes a lane's stores with it.
+    takes no lock and is not detected. Public: ``lane_provision`` probes a
+    lane's stores with it.
     """
     if os.name == "nt":
         import ctypes

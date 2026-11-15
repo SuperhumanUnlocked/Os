@@ -29,11 +29,11 @@ import grimp  # noqa: E402
 # * total -- every cross-domain production edge: 27 in the pinned cells, 31 in the unpinned
 #   non-SHARED cells and 87 to or from SHARED (persistence/config, which 11.2 has not placed, so
 #   no SHARED cell is pinned). Only a rise fails: every new cross-domain import, SHARED included,
-#   needs a deliberate raise of this number. BL-187 AP-1 (127 -> 135): persistence.lane_reference
-#   composes the lane roster from MK and EC sources through their public validators, so EC never
-#   imports MK for it -- 4 edges SHARED->MK, 4 SHARED->EC. BL-187 AP-2a (135 -> 142):
-#   persistence.lane_provision runs the MK and EC owner checks on store copies -- 3 SHARED->MK, 4 SHARED->EC.
-#   BL-187 AP-2b (142 -> 145): its apply side writes through MK store/tooling/topology_apply -- 3 SHARED->MK.
+#   needs a deliberate raise of this number. 18 of the SHARED edges are the lane modules':
+#   persistence.lane_reference composes the lane roster from MK and EC sources through their
+#   public validators, so EC never imports MK for it (4 SHARED->MK, 4 SHARED->EC);
+#   persistence.lane_provision runs the MK and EC owner checks on store copies (3 SHARED->MK,
+#   4 SHARED->EC) and writes through MK store/tooling/topology_apply (3 SHARED->MK).
 # * cycles -- cross-domain cycles, printed against the baseline; never a failure.
 # `Gepetto/Epoptis` has no __init__.py, so grimp never scans it; Epoptis itself imports neither
 # persistence nor config (it reads its release manifest and paths locally).

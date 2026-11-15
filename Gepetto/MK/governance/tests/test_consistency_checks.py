@@ -153,7 +153,7 @@ class TestReconstructionDrift:
         assert [f.code for f in faults] == [ExportGateFault.ROSTER_MEMBER_UNEXPECTED]
 
     def test_a_limit_written_by_set_limits_is_not_drift(self, drift, tmp_path):
-        # Limits are per-instance operating values (BL-187 F187-02): a store
+        # Limits are per-instance operating values: a store
         # built by the same chain, then given a non-zero limit, boots clean.
         oracle, _, _ = drift
         topo = tmp_path / "topo.json"

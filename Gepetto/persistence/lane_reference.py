@@ -7,13 +7,13 @@ immutable ``LaneReference``, or raises ``LaneReferenceRefused`` with a named
 code and the offending id or field. Nothing is returned on a refusal.
 
 Why it lives in ``persistence``: it is technical orchestration over MK and EC
-sources (PL ruling, BL-187 AP-1). MK and EC keep every rule; this module only
+sources. MK and EC keep every rule; this module only
 calls their public validators, and EC never imports MK through it.
 
 Read-only by contract: it opens no store, writes no file and reads no
 environment variable of its own (``GEPETTO_INSTANCE_DIR`` reaches it only
 through ``config.loader.instance_dir_override``, via ``resolve_topology_path``).
-No other persistence module imports it, so ``import Gepetto.persistence`` never
+Only ``lane_provision`` imports it, so ``import Gepetto.persistence`` never
 pulls MK or EC in through this file.
 """
 from __future__ import annotations

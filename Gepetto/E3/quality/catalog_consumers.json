@@ -4786,7 +4786,8 @@
     "Gepetto/EC/device_agents/tests/test_manifests.py",
     "Gepetto/EC/device_agents/tests/test_nemotron_start_contract.py",
     "Gepetto/EC/device_agents/tests/test_override_value_contract.py",
-    "Gepetto/EC/device_agents/tests/test_profile_inventory.py"
+    "Gepetto/EC/device_agents/tests/test_profile_inventory.py",
+    "Gepetto/EC/device_agents/tests/test_qualified_launch.py"
    ]
   },
   "Gepetto/EC/device_agents/tests/_release_fixture.py": {
@@ -4804,7 +4805,8 @@
     "Gepetto/EC/device_agents/tests/test_manifests.py",
     "Gepetto/EC/device_agents/tests/test_nemotron_start_contract.py",
     "Gepetto/EC/device_agents/tests/test_override_value_contract.py",
-    "Gepetto/EC/device_agents/tests/test_profile_inventory.py"
+    "Gepetto/EC/device_agents/tests/test_profile_inventory.py",
+    "Gepetto/EC/device_agents/tests/test_qualified_launch.py"
    ]
   },
   "Gepetto/EC/device_agents/tests/_single_flight_holder.py": {
@@ -6284,7 +6286,6 @@
     "Gepetto/EC/profiles/tests/support.py"
    ],
    "tests": [
-    "Gepetto/EC/device_agents/tests/test_qualified_launch.py",
     "Gepetto/EC/registry/tests/test_cli.py",
     "Gepetto/EC/registry/tests/test_generator_registration.py",
     "Gepetto/EC/registry/tests/test_generator_tensorrt.py",

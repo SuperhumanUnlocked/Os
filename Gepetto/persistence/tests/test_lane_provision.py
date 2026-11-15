@@ -1,4 +1,4 @@
-"""plan_lane_state classifies a lane's stores, or refuses, without writing the lane.
+"""Lane state: plan without writing, apply to COMPLETE, reset Registry and Governance.
 
 Failure mechanisms protected: a planner that opens a lane store folds its WAL
 and mints sidecars (the lane's state changes under a read-only command); a
@@ -9,12 +9,15 @@ other gate sees a whole lane before apply writes it. On the write side: an
 apply that runs a stale plan, writes a topology file MK reads differently,
 rewrites a COMPLETE lane or an existing topology file, leaves a run interrupted
 at any step boundary unresumable or reports success short of COMPLETE corrupts
-or silently half-builds a lane. Interruptions are made by failing an owner call
-on a lane path (never inside a SQLite transaction).
+or silently half-builds a lane. A reset that drops an ID, replaces a lane it
+did not build, removes a held store, touches Access or Assessment, or leaves an
+older snapshot as recovery's first candidate loses lane state. Interruptions are
+made by failing an owner call on a lane path (never inside a SQLite
+transaction).
 
-Every row builds a disposable lane from the tracked sources (the lane
-reference fixture), plans it and compares a byte listing of its state root
-before and after: every row, refusals included, must leave it identical.
+Every row builds a disposable lane from the tracked sources (the lane reference
+fixture) and compares byte listings: a planner row and every refusal before a
+change must leave the state root identical; a write row keeps what it must keep.
 """
 from __future__ import annotations
 
@@ -543,10 +546,9 @@ def _reset(lane: _Lane, confirmation: str | None = None) -> lp.LaneResetResult:
         plan.confirmation if confirmation is None else confirmation))
 
 
-_NONE = None
 # (lane, interruption, confirmation, refusal, how the lane goes on)
 _RESETS = [
-    ("complete", _drifted_by_operator, None, None, _NONE, None),
+    ("complete", _drifted_by_operator, None, None, None, None),
     ("drops-inactive-client", _extra_inactive_client, None, None,
      lp.LaneResetRefusal.RESET_DROPS_CLIENT, None),
     ("drops-profile", _extra_profile, None, None, lp.LaneResetRefusal.RESET_DROPS_PROFILE, None),

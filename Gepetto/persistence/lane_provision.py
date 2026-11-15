@@ -13,8 +13,8 @@ Every judgement is an owner's: schema, damage and identity come from
 (MK ``RequiredRowCheck``, ``ReconstructionDriftCheck``, ``GrantsShapeCheck``
 and EC ``CrossDbReferenceCheck``, wired as ``cli._startup_semantic`` wires
 them) and the EC row validators (``InstanceWriteModel``, ``check_generatable``).
-Assessment is judged with persistence checks only (no E3 import). No other
-persistence module imports this one.
+Assessment is judged with persistence checks only (no E3 import). Only the
+CLI handler imports this module, inside the function.
 
 ``apply_lane_state(plan, reference)`` is the write side: it re-plans, refuses a
 changed plan, round-trips the topology serialization through MK's loader, then
@@ -689,7 +689,7 @@ PRE_RESET_TAG = "pre_reset"
 POST_RESET_TAG = "post_reset"
 
 # The plan a lane without Registry and Governance must have: anything else means
-# a kept store is not this command's own build (a pre-BL-187 lane).
+# a kept store is not this command's own build (a lane built by other means).
 RESET_REBUILD_STEPS = (
     LaneStep(LaneStepKind.MIGRATE, ("governance", "registry")),
     LaneStep(LaneStepKind.GOVERNANCE_SEED, ("governance",)),

@@ -67,7 +67,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 # recovery cannot find. Its execution trace (`events`) and the de-duplicated blob
 # store behind it (`attachments`) are stripped -- more than half the bytes, and
 # nothing the mapping reads. Everything else is verbatim. The unstripped original
-# is kept under D:\Gepetto_Evidence\BL-134.
+# is kept under D:\Gepetto_Local\BL-134.
 RECORDED_LOG = FIXTURES / "2026-09-11T20-06-58-00-00_gpqa-diamond_YwkDsPeFto9YajwwTwzaYJ.json"
 
 GPQA = "inspect_evals/gpqa_diamond"

@@ -1015,7 +1015,7 @@ def cmd_release_identity(
 
 
 # ==========================================================================
-# Command: lane-provision (BL-187 AP-2b)
+# Command: lane-provision
 # ==========================================================================
 
 LANE_PROVISION_LABEL = "lane-provision"
@@ -1659,7 +1659,7 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
     # --- lane-provision ---------------------------------------------------
     p_lane = subparsers.add_parser(
         LANE_PROVISION_LABEL,
-        help="Build or resume this dev lane's four stores (BL-187).",
+        help="Build or resume this dev lane's four stores.",
         description=(
             "Compose the lane reference from the tracked sources and "
             "--machine-config, plan the lane of the executing code root, then "

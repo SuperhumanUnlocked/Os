@@ -366,7 +366,7 @@ class TestUsageErrors:
         assert "usage:" in err
 
 # --------------------------------------------------------------------------- #
-# BL-187 -- lane-provision is forwarded, not a lifecycle verb
+# lane-provision is forwarded, not a lifecycle verb
 # --------------------------------------------------------------------------- #
 
 _DRY_RUN = ("lane-provision", "--machine-config", "X", "--dry-run")

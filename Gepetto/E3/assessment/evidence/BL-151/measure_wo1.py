@@ -9,9 +9,9 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 LANE = Path(r"D:\Gepetto_Os_Worktrees\lane-2")
-ROOT = Path(r"D:\Gepetto_Evidence\BL-151\wo1")
+ROOT = Path(r"D:\Gepetto_Local\BL-151\wo1")
 sys.path.insert(0, str(LANE))
-sys.path.insert(0, r"D:\Gepetto_Evidence\BL-134")
+sys.path.insert(0, r"D:\Gepetto_Local\BL-134")
 SUBJECT = "sha256:31a1bdb65e0d7becb3efa5e96e1bdf242a3aab5bda8bf691c1ccd07090d7a3db"
 ENDPOINT = "http://spark-509a:8001/v1"
 
@@ -37,10 +37,16 @@ def tokenize(prompt):
 
 def child(stage):
     import ap10_qualification as old
-    from Gepetto.E3.assessment.contracts import AssessmentSubject, AssessmentTask
+
+    from Gepetto.E3.assessment.contracts import AssessmentTask
     from Gepetto.E3.assessment.execution import AssessmentExecutionTarget
     from Gepetto.E3.assessment.inspect_adapter import InspectExecutionEngine
-    from Gepetto.E3.assessment.inventory import ContextScaleSpec, private_task_entries, scale_context_task, catalog_portfolio_entries
+    from Gepetto.E3.assessment.inventory import (
+        ContextScaleSpec,
+        catalog_portfolio_entries,
+        private_task_entries,
+        scale_context_task,
+    )
     from Gepetto.E3.assessment.observation import evaluate_provenance
     from Gepetto.E3.assessment.scoring import evaluate_task
 
@@ -77,7 +83,11 @@ def child(stage):
     run, pre, subject = old._observe(descriptor, endpoint=ENDPOINT, agent_url="http://spark-509a:8000", workload_name="assess_ocicek", started_at=datetime.now(timezone.utc).isoformat())
     assert subject.subject_identity == SUBJECT
     if stage.startswith("bfcl"):
-        from Gepetto.E3.assessment.catalog_engine import CatalogTaskSpec, CatalogExecutionEngine, catalog_assessment_task
+        from Gepetto.E3.assessment.catalog_engine import (
+            CatalogExecutionEngine,
+            CatalogTaskSpec,
+            catalog_assessment_task,
+        )
         entry = next(e for e in catalog_portfolio_entries() if e.task.task_id == "inspect_evals/bfcl")
         values = dict(entry.task.inputs["catalog_spec"])
         values.pop("schema_version")

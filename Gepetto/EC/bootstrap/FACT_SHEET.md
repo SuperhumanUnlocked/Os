@@ -2,7 +2,7 @@
 
 **Component:** Gepetto.EC.Bootstrap
 **Fact Sheet Version:** v1.5.0
-**Describes Code Version:** `639b6272` + BL-187 `lane-provision` forwarder (package `__version__` = `0.1.0-dev`)
+**Describes Code Version:** `2c1bd5f9` (package `__version__` = `0.1.0-dev`)
 **Last Updated:** 2026-11-15
 **Maintainer:** Mirko Kubin
 **Status:** Active
@@ -146,7 +146,7 @@ Dispatch is hand-written, deliberately
 **not** `argparse`. The CLI invokes `MainHostOperations` and returns
 `OperationResult.exit_code`.
 
-`lane-provision` (BL-187) is **not a lifecycle verb** and is a pure forwarder.
+`lane-provision` is **not a lifecycle verb** and is a pure forwarder.
 `main()` dispatches it before `parse_argv`: `forward_lane_provision` runs
 `[sys.executable, "-m", "Gepetto.persistence", "lane-provision", <args>]` with
 `cwd` = the code root (the same subprocess seam as every persistence child of

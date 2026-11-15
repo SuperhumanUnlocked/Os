@@ -30,7 +30,7 @@ PUBLIC_COLS = {
     "client_id", "display_name", "client_type", "client_kind", "visible_in_ui",
     "worker_authorized", "governance_authorized", "registry_authorized",
     "status", "description",
-}   # grants (BL-165) and max_lines/max_bytes (BL-187) are runtime-never-seed
+}   # grants, max_lines and max_bytes are runtime-never-seed
 
 
 def _export(tmp_path) -> dict:
