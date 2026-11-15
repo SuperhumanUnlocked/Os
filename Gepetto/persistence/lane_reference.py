@@ -104,6 +104,7 @@ class LaneRefusal(StrEnum):
     PLACEMENT_MISSING_KEY = "PLACEMENT_MISSING_KEY"
     AUTHZ_CONFLICT = "AUTHZ_CONFLICT"
     AUTHZ_FLAG_WITHOUT_ROLE = "AUTHZ_FLAG_WITHOUT_ROLE"
+    AUTHZ_REQUIRED_CLIENT_MISSING = "AUTHZ_REQUIRED_CLIENT_MISSING"
     PROFILE_CLIENT_NOT_ACTIVE = "PROFILE_CLIENT_NOT_ACTIVE"
     REGISTRY_ROW_INVALID = "REGISTRY_ROW_INVALID"
     CONTAINER_NAME_COLLISION = CONTAINER_NAME_COLLISION
@@ -129,11 +130,14 @@ class LaneReference:
     baseline rows completed with their six placement values and one synthesized
     ``last_updated``/``registered_at``. ``topology_target`` is the live topology
     path MK resolves for this lane (``resolve_topology_path()``).
+    ``client_limits`` maps each active client id to the roster's ``max_lines``
+    and ``max_bytes``, copied unchanged (``apply_topology`` writes no limits).
     """
 
     governance_schema_version: int
     registry_schema_version: int
     client_ids: tuple[str, ...]
+    client_limits: Mapping[str, Mapping[str, Any]]
     profile_ids: tuple[str, ...]
     topology: ClientTopology
     topology_plan: TopologyPlan
@@ -511,6 +515,27 @@ def _check_authz(roster: tuple[dict[str, Any], ...], plan: TopologyPlan) -> None
                 )
 
 
+def _check_required_clients(manifest: Mapping[str, Any], client_ids: tuple[str, ...]) -> None:
+    """Every manifest role marked ``required`` needs an active roster client;
+    ``apply_topology`` would otherwise refuse only after writing earlier clients."""
+    for client_id, role in manifest["roles"].items():
+        if role["required"] and client_id not in client_ids:
+            raise _refuse(LaneRefusal.AUTHZ_REQUIRED_CLIENT_MISSING, client_id,
+                          "required by the authz manifest, not an active roster client")
+
+
+_LIMIT_COLUMNS = ("max_lines", "max_bytes")
+
+
+def _client_limits(roster: tuple[dict[str, Any], ...], client_ids: tuple[str, ...]
+                   ) -> Mapping[str, Mapping[str, Any]]:
+    by_id = {row["client_id"]: row for row in roster}
+    return MappingProxyType({
+        client_id: MappingProxyType({col: by_id[client_id][col] for col in _LIMIT_COLUMNS})
+        for client_id in client_ids
+    })
+
+
 def _compose_rows(root: Path, baseline: _Baseline, active_ids: frozenset[str]
                   ) -> tuple[RuntimeInstance, ...]:
     data = _read_machine_file(
@@ -615,18 +640,20 @@ def load_lane_reference(
     manifest = _load_manifest(lane)
 
     topology = _compose_topology(machine_root, governance.rows)
+    client_ids = tuple(client.client_id for client in topology.clients)
+    _check_required_clients(manifest, client_ids)
     try:
         plan = build_topology_plan(topology, manifest)
     except ValueError as error:  # unreachable after _compose_bindings; kept loud
         raise _refuse(LaneRefusal.TOPOLOGY_INVALID_BINDING, TOPOLOGY_FILE, str(error)) from error
     _check_authz(governance.rows, plan)
 
-    client_ids = tuple(client.client_id for client in topology.clients)
     rows = _compose_rows(machine_root, registry, frozenset(client_ids))
     return LaneReference(
         governance_schema_version=governance.schema_version,
         registry_schema_version=registry.schema_version,
         client_ids=client_ids,
+        client_limits=_client_limits(governance.rows, client_ids),
         profile_ids=tuple(row.runtime_profile_id for row in rows),
         topology=topology,
         topology_plan=plan,

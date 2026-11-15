@@ -1,9 +1,9 @@
 # Persistence Framework — Fact Sheet
 
 **Component:** Gepetto.Persistence
-**Fact Sheet Version:** v1.6.0
-**Describes Code Version:** `94414cf5` + BL-187 AP-1 `lane_reference`
-**Last Updated:** 2026-11-14
+**Fact Sheet Version:** v1.7.0
+**Describes Code Version:** `94414cf5` + BL-187 AP-1 + AP-2a `lane_reference`
+**Last Updated:** 2026-11-15
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -182,7 +182,7 @@ from Gepetto.persistence.lane_reference import load_lane_reference, LaneReferenc
 
 `load_lane_reference(repo_root, machine_config_root, lane_root) -> LaneReference` composes a dev lane's provisioning input in memory: the tracked roster (`MK/governance/seeds/governance_baseline.json`, `EC/registry/seeds/registry_baseline.json`, `MK/governance/authz_manifest.json`) plus the machine input in `machine_config_root` (`client_topology.local.json`: `client_id`, `workspace_root`, `bindings[]`; `registry_placement.local.json`: the six seedable-local keys per profile). It opens no store, writes no file and adds no environment variable. No other persistence module imports it; it is the one persistence module that imports MK and EC at import time (BL-187 AP-1 ruling: MK and EC keep every rule, EC never imports MK for this).
 
-`LaneReference` (frozen): `governance_schema_version`, `registry_schema_version`, `client_ids`, `profile_ids`, `topology` (MK `ClientTopology`: kind, name, description and visibility from the roster, workspace root and bindings from the machine file), `topology_plan` (MK `build_topology_plan` of it), `registry_rows` (`RuntimeInstance`: baseline row + placement + one synthesized `last_updated`/`registered_at`), `authz_manifest` (read-only mapping), `topology_target` (`resolve_topology_path()`).
+`LaneReference` (frozen): `governance_schema_version`, `registry_schema_version`, `client_ids`, `client_limits` (read-only mapping: per active client the roster's `max_lines` and `max_bytes`, unchanged; `apply_topology` writes no limits), `profile_ids`, `topology` (MK `ClientTopology`: kind, name, description and visibility from the roster, workspace root and bindings from the machine file), `topology_plan` (MK `build_topology_plan` of it), `registry_rows` (`RuntimeInstance`: baseline row + placement + one synthesized `last_updated`/`registered_at`), `authz_manifest` (read-only mapping), `topology_target` (`resolve_topology_path()`).
 
 Every refusal raises `LaneReferenceRefused(code, subject, detail)` before anything is returned; the first one stops it:
 
@@ -197,11 +197,12 @@ Every refusal raises `LaneReferenceRefused(code, subject, detail)` before anythi
 | `TOPOLOGY_CLIENT_SET_MISMATCH` / `_UNKNOWN_KEY` / `_ROSTER_CONFLICT` | the client set is not the active roster; a key is unknown (`client_kind`, `display_name`, `description`, `visible_in_ui` are accepted only when equal to the roster) | — |
 | `TOPOLOGY_INVALID_BINDING` | a binding's kind/status is not an MK enum, its value is invalid, or the client fails the create invariant | MK `BindingKind`, `LifecycleStatus`, `is_valid_binding_value` (per binding), `check_atomic_create_invariant` |
 | `PLACEMENT_UNKNOWN_PROFILE` / `_MISSING_PROFILE` / `_UNKNOWN_KEY` / `_MISSING_KEY` | placement ids or keys differ from the baseline profiles and the seedable-local set | EC classification manifest |
+| `AUTHZ_REQUIRED_CLIENT_MISSING` | a manifest role with `required` true has no active roster client (subject: that client id); checked before the plan is built | the manifest's own `required` field |
 | `AUTHZ_CONFLICT` / `AUTHZ_FLAG_WITHOUT_ROLE` | a roster flag contradicts the plan's grant intent, or is set for a client the plan writes nothing for | MK `build_topology_plan` (`grants`); no copied role map |
 | `PROFILE_CLIENT_NOT_ACTIVE` | a profile's `client_id` is not an active roster client | — (the rule `RegistryTooling` checks against the store) |
 | `REGISTRY_ROW_INVALID` / `CONTAINER_NAME_COLLISION` / `NOT_GENERATABLE` | the composed row fails the write model, collides on `container_name`, or would not generate | EC `InstanceWriteModel`, `container_name_collisions`, `check_generatable` |
 
-Limits: the topology target is whatever MK resolves; with `GEPETTO_INSTANCE_DIR` unset it is the checkout's `MK/governance/config/` (inside the lane by the root rule). The required authz role of an absent client stays apply's runtime check.
+Limits: the topology target is whatever MK resolves; with `GEPETTO_INSTANCE_DIR` unset it is the checkout's `MK/governance/config/` (inside the lane by the root rule).
 
 ### Restore — operator rollback (`recovery.restore_from_snapshot`)
 

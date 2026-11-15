@@ -203,6 +203,9 @@ _CASES: list[tuple[lr.LaneRefusal, Callable[[_World, pytest.MonkeyPatch], None],
     (lr.LaneRefusal.AUTHZ_FLAG_WITHOUT_ROLE,
      _rewrite(lambda w: w.roster("external_1").update(registry_authorized=1)),
      "external_1.registry_authorized"),
+    (lr.LaneRefusal.AUTHZ_REQUIRED_CLIENT_MISSING,
+     _rewrite(lambda w: w.authz["roles"].update(
+         internal_9={**w.authz["roles"]["internal_2"], "required": True})), "internal_9"),
     (lr.LaneRefusal.PROFILE_CLIENT_NOT_ACTIVE,
      _rewrite(lambda w: w.reg["tables"]["runtime_instances"]["rows"][0].update(
          client_id="internal_9")), "client_id"),
