@@ -1,8 +1,8 @@
 # Persistence Framework — Fact Sheet
 
 **Component:** Gepetto.Persistence
-**Fact Sheet Version:** v1.9.0
-**Describes Code Version:** `94414cf5` + BL-187 AP-1 + AP-2a + AP-2b `lane_reference`, `lane_provision`
+**Fact Sheet Version:** v1.10.0
+**Describes Code Version:** `94414cf5` + BL-187 AP-1 + AP-2a + AP-2b `lane_reference`, `lane_provision`, CLI `lane-provision`
 **Last Updated:** 2026-11-15
 **Maintainer:** Mirko Kubin
 **Status:** Stable
@@ -140,6 +140,7 @@ python -m Gepetto.persistence <command> [options]
 | `restore --db <n> --snapshot <path> [--allow-downgrade] [--dry-run] [--actor A]` | Operator rollback to a NAMED snapshot (any direction, healthy DB); see Restore below. Exit 0 success / dry run passed, 1 refused or failed. |
 | `preflight [--dry-run] [--release]` | Boot gate over every boot-gated DB (`assessment` observed only). No `--db`. First checks the release manifest (exit 1 on an INVALID manifest, before any DB is touched); then loads the resilience policy — on fallback a live run refuses with exit 3 without touching any DB, a `--dry-run` warns and plans with the fallback. Never resets the breaker. `--release` (the bootstrap's release-mode start) classifies and plans first and executes that same plan: a `restore_snapshot`/`restore_seed` plan is never executed — stderr `<db> \| REFUSED \| action=<a> \| …` plus `recovery: python -m Gepetto.persistence recover --db <db>`, the DB counts as not bootable (exit 1), nothing written; every other action as without the flag. |
 | `release-identity` | Read `release.json` beside the executing code. Exit 0 with an OK line on a release root, exit 0 with a DEV line on a checkout without a manifest, exit 1 with an INVALID line when a manifest exists and is not v1. The OK line is `release | OK | tag=… | commit=… | rehearsal=<bool> | root=… | production=<bool>`; `production` is `is_production_root()`, so beside the manifest it also resolves the state root (a config read). Touches no DB. The boot runs it before START/RESTART takes the lock (`EC/bootstrap` `probes.check_release_identity`, which reads only the `release | OK |` prefix) and again, lazily and only on a release root, for the pane-title label (`campaign.default_instance_label`: `production=True` → `PROD`, else `rehearsal=True` → `REHEARSAL`, anything else → `DEV <root folder>`). |
+| `lane-provision --machine-config <absolute-dir> [--dry-run]` | Build or resume the four stores of the lane this code runs from; see Lane provision below. Exit 0 when the lane ends COMPLETE or a dry run plans without refusal, 1 on any refusal or failed step, 2 on a usage error (e.g. no `--machine-config`). |
 | `resilience-policy-check [--policy-path PATH]` | Validate the MK resilience policy (default: canonical MK path). Exit 0 loaded and valid, 3 fallback engaged. |
 
 Exit codes: `0` success, `1` operational failure (and the productive-state refusal below), `2` argparse usage error, `3` resilience-policy fallback engaged (`preflight` live run, `resilience-policy-check`).
@@ -265,6 +266,28 @@ Resume rule: a failing writer refuses `STEP_FAILED` with the step (`LaneApplyRef
 `LaneApplyResult` (frozen): `initial_class`, `steps_run` (empty for the NOOP), `final` (the COMPLETE re-plan), `noop`.
 
 Limits: `max_lines` and `max_bytes` are per-instance operating values, not provisioned state; apply writes none and the lane reference carries none.
+
+### Lane provision (`cli lane-provision`)
+
+`python -m Gepetto.persistence lane-provision --machine-config <absolute-dir> [--dry-run]` (BL-187 AP-2b). No other option (no reset, no force).
+
+The lane is the executing code root, `state_root.release_manifest_path().parent` (the directory `release-identity` reads); no environment variable or flag selects it. The handler (`cli.cmd_lane_provision`) imports `lane_reference` and `lane_provision` inside the function, then runs `load_lane_reference(lane, <machine-config>, lane)` → `plan_lane_state` → (`--dry-run`: print and stop) → `apply_lane_state`. It holds no rule of its own: no state inspection, path check or retry. The productive-state guard of `main()` runs before it as for every command.
+
+Output, one plain-text line each (stdout; the refusal line on stderr):
+
+```
+lane-provision | PLAN | <EMPTY|PARTIAL|COMPLETE> | lane=<lane root>
+lane-provision | STEP | <kind> | <target>, <target>        (one per due step, in order)
+lane-provision | DRY-RUN | nothing written                 (--dry-run only)
+lane-provision | APPLIED | <built|resumed|noop> | COMPLETE   (built: from EMPTY; resumed: from PARTIAL; noop: COMPLETE before)
+lane-provision | REFUSED | <code>[ | step=<kind>] | <subject> | <detail>
+```
+
+`<code>` is the `LaneRefusal`, `LaneStateRefusal` or `LaneApplyRefusal` value; `step=` appears for an apply refusal after the first write (`STEP_FAILED`). No file contents are printed; the detail is the owner's refusal text.
+
+Exit: `0` APPLIED (always COMPLETE) or a refusal-free DRY-RUN; `1` any REFUSED line (reference, state or apply refusal, failed step); `2` argparse usage error.
+
+It never touches production or another lane: `load_lane_reference` refuses a lane root other than the executing code root and a machine-config directory inside the lane, in a Git worktree or under a production root; `plan_lane_state` refuses a state root outside the lane or under a productive-state-root marker, before apply writes anything.
 
 ### Restore — operator rollback (`recovery.restore_from_snapshot`)
 
@@ -404,7 +427,7 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 | `lane_reference.py` | `load_lane_reference()`, `LaneReference`, `LaneReferenceRefused`, `LaneRefusal` — read-only composition of a dev lane's roster + machine input (BL-187). |
 | `lane_provision.py` | `plan_lane_state()`, `LanePlan`, `LaneStateRefused`, `LaneStateRefusal` — write-free classification of a dev lane's four stores (BL-187 AP-2a); `apply_lane_state()`, `LaneApplyResult`, `LaneApplyRefused`, `LaneApplyRefusal` — build or resume it through the owners' writers (AP-2b). |
 | `db_registry.py` | `DbSpec`, `DEFAULT_DB_REGISTRY`, `expected_version()`, `db_file_name()`, `make_auto_snapshot_hook()` — neutral library seam for domain/EC/MK consumers. |
-| `cli.py` | `main()`, per-command handlers (argparse `set_defaults` dispatch), productive-state guard; pure CLI adapter, no library surface. |
+| `cli.py` | `main()`, per-command handlers (argparse `set_defaults` dispatch), productive-state guard; pure CLI adapter, no library surface. `lane-provision` imports the lane modules inside its handler only. |
 
 ---
 

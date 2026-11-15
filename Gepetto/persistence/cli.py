@@ -92,6 +92,7 @@ from Gepetto.persistence.state_root import (
     is_production_root,
     productive_marker,
     release_identity,
+    release_manifest_path,
 )
 
 # ==========================================================================
@@ -1014,6 +1015,63 @@ def cmd_release_identity(
 
 
 # ==========================================================================
+# Command: lane-provision (BL-187 AP-2b)
+# ==========================================================================
+
+LANE_PROVISION_LABEL = "lane-provision"
+
+
+def cmd_lane_provision(
+    args: argparse.Namespace, db_registry: dict[str, DbSpec]
+) -> int:
+    """Build or resume this dev lane's state from its tracked sources.
+
+    The lane is the executing code root (the directory ``release-identity``
+    reads). Load the lane reference, plan, then print (``--dry-run``) or
+    apply. Every rule is the lane modules' own: this handler only renders.
+    Exit 0 for a COMPLETE result or a refusal-free dry run; 1 for any
+    refusal or failed step.
+    """
+    from Gepetto.persistence.lane_provision import (
+        LaneApplyRefused,
+        LaneClass,
+        LaneStateRefused,
+        apply_lane_state,
+        plan_lane_state,
+    )
+    from Gepetto.persistence.lane_reference import (
+        LaneReferenceRefused,
+        load_lane_reference,
+    )
+
+    label = LANE_PROVISION_LABEL
+    lane = release_manifest_path().parent
+    try:
+        reference = load_lane_reference(lane, Path(args.machine_config), lane)
+        plan = plan_lane_state(lane, reference)
+        print(f"{label} | PLAN | {plan.lane_class.value} | lane={plan.lane_root}")
+        for step in plan.steps:
+            print(f"{label} | STEP | {step.kind.value} | {', '.join(step.targets)}")
+        if args.dry_run:
+            print(f"{label} | DRY-RUN | nothing written")
+            return 0
+        result = apply_lane_state(plan, reference)
+    except (LaneReferenceRefused, LaneStateRefused, LaneApplyRefused) as refused:
+        step = getattr(refused, "step", None)
+        where = f" | step={step.value}" if step is not None else ""
+        print(
+            f"{label} | REFUSED | {refused.code.value}{where} | "
+            f"{refused.subject} | {refused.detail}",
+            file=sys.stderr,
+        )
+        return 1
+    outcome = ("noop" if result.noop
+               else "built" if result.initial_class is LaneClass.EMPTY else "resumed")
+    print(f"{label} | APPLIED | {outcome} | {result.final.lane_class.value}")
+    return 0
+
+
+# ==========================================================================
 # Command: preflight (boot-time auto-recovery automat)
 # ==========================================================================
 
@@ -1305,7 +1363,7 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
         description=(
             "Gepetto persistence CLI: status, migrate, adopt, seed, stamp, "
             "resilience-policy-check, export-baseline, recover, preflight, "
-            "release-identity, "
+            "release-identity, lane-provision, "
             "snapshot. "
             "Operates on system databases (Charter KR-18)."
         ),
@@ -1539,6 +1597,26 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
         ),
     )
 
+    # --- lane-provision ---------------------------------------------------
+    p_lane = subparsers.add_parser(
+        LANE_PROVISION_LABEL,
+        help="Build or resume this dev lane's four stores (BL-187).",
+        description=(
+            "Compose the lane reference from the tracked sources and "
+            "--machine-config, plan the lane of the executing code root, then "
+            "apply the plan (or only print it with --dry-run). Never touches a "
+            "production root or another lane. Exit 0 when the lane ends "
+            "COMPLETE or a dry run plans without refusal; 1 on any refusal "
+            "or failed step."
+        ),
+    )
+    p_lane.add_argument(
+        "--machine-config", required=True,
+        help="Absolute machine-config directory (topology + placement files).")
+    p_lane.add_argument(
+        "--dry-run", action="store_true",
+        help="Plan and print the due steps; write nothing.")
+
     # --- snapshot ---------------------------------------------------------
     p_snapshot = subparsers.add_parser(
         "snapshot",
@@ -1607,6 +1685,7 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
     p_recover.set_defaults(func=cmd_recover)
     p_preflight.set_defaults(func=cmd_preflight)
     p_release.set_defaults(func=cmd_release_identity)
+    p_lane.set_defaults(func=cmd_lane_provision)
     p_snapshot.set_defaults(func=cmd_snapshot)
     p_restore.set_defaults(func=cmd_restore)
 

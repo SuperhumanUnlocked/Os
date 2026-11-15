@@ -8,6 +8,10 @@ operator reads -- in two tables:
 
   test_a_command_outcome_maps_to_its_exit : exit 0/1 per command outcome
   test_a_usage_error_exits_two            : argparse usage (2) and --help (0)
+  test_lane_provision_renders_and_exits   : lane-provision output and exit per
+                                            outcome on a disposable lane (the
+                                            lane modules' own suites prove what
+                                            they decide; only rendering here)
 
 Dependency injection:
   Tests construct a ``DbSpec`` dict anchored at ``tmp_path`` and pass it
@@ -29,9 +33,11 @@ from pathlib import Path
 
 import pytest
 
+from Gepetto.persistence import state_root
 from Gepetto.persistence.cli import main
 from Gepetto.persistence.db_registry import DbSpec
 from Gepetto.persistence.runner import MigrationRunner
+from Gepetto.persistence.tests.test_lane_provision import _Lane, lane, world  # noqa: F401
 
 # ==========================================================================
 # Helpers
@@ -218,3 +224,73 @@ def test_a_usage_error_exits_two(tmp_path, capsys, argv, code):
         out, _ = capsys.readouterr()
         for subcommand in ("status", "migrate", "adopt", "seed"):
             assert subcommand in out
+
+
+# ==========================================================================
+# lane-provision
+# ==========================================================================
+
+
+def _damaged_access(lane: _Lane) -> None:  # noqa: F811
+    lane.db("access").parent.mkdir(parents=True)
+    lane.db("access").write_bytes(b"not a database" * 100)
+
+
+_EMPTY_STEPS = ("lane-provision | STEP | migrate | governance, registry, access, assessment",
+                "lane-provision | STEP | registry_import | registry")
+# (lane state, machine-config, dry run, calls (the last one is checked), exit,
+#  stream, lines, state root byte-identical across the checked call)
+_LANE_OUTCOMES = [
+    pytest.param(None, "machine", True, 1, 0, "out",
+                 ("lane-provision | PLAN | EMPTY | lane=", *_EMPTY_STEPS,
+                  "lane-provision | DRY-RUN | nothing written"), True, id="dry-run-empty"),
+    pytest.param(None, "machine", False, 1, 0, "out",
+                 ("lane-provision | PLAN | EMPTY", *_EMPTY_STEPS,
+                  "lane-provision | APPLIED | built | COMPLETE"), False, id="apply-built"),
+    pytest.param(None, "machine", False, 2, 0, "out",
+                 ("lane-provision | PLAN | COMPLETE", "lane-provision | APPLIED | noop | COMPLETE"),
+                 True, id="second-call-noop"),
+    pytest.param(None, "absent", False, 1, 1, "err",
+                 ("lane-provision | REFUSED | MACHINE_CONFIG_MISSING | ",), True,
+                 id="reference-refusal"),
+    pytest.param(_damaged_access, "machine", False, 1, 1, "err",
+                 ("lane-provision | REFUSED | STORE_DAMAGED | ",), True, id="state-refusal"),
+    pytest.param(None, None, False, 1, 2, "err", ("--machine-config",), True,
+                 id="missing-machine-config"),
+]
+
+
+@pytest.mark.parametrize(("build", "machine", "dry_run", "runs", "exit_code", "stream", "lines",
+                          "kept"), _LANE_OUTCOMES)
+def test_lane_provision_renders_and_exits(lane: _Lane, monkeypatch, capsys,  # noqa: F811
+                                          build, machine, dry_run, runs, exit_code, stream,
+                                          lines, kept):
+    # The CLI's own root (the directory release-identity reads) is the lane.
+    monkeypatch.setattr(state_root, "_code_root", lambda: lane.root)
+    if build is not None:
+        build(lane)
+    argv = ["lane-provision"]
+    if machine is not None:
+        given = lane.w.machine_root if machine == "machine" else lane.root.parent / "no-machine-config"
+        argv += ["--machine-config", str(given)]
+    if dry_run:
+        argv.append("--dry-run")
+    for _ in range(runs - 1):
+        assert main(argv) == 0
+    capsys.readouterr()
+    before = lane.listing()
+    if exit_code == 2:
+        with pytest.raises(SystemExit) as usage:
+            main(argv)
+        rc = usage.value.code
+    else:
+        rc = main(argv)
+    out, err = capsys.readouterr()
+    text = out if stream == "out" else err
+    assert rc == exit_code, out + err
+    for line in lines:
+        assert line in text, text
+    if kept:
+        assert lane.listing() == before
+    else:
+        assert lane.listing() != before

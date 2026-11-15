@@ -10739,7 +10739,9 @@
    ]
   },
   "Gepetto/persistence/lane_provision.py": {
-   "production": [],
+   "production": [
+    "Gepetto/persistence/cli.py"
+   ],
    "providers": [],
    "tests": [
     "Gepetto/persistence/tests/test_lane_provision.py"
@@ -10747,6 +10749,7 @@
   },
   "Gepetto/persistence/lane_reference.py": {
    "production": [
+    "Gepetto/persistence/cli.py",
     "Gepetto/persistence/lane_provision.py"
    ],
    "providers": [],
@@ -10953,6 +10956,7 @@
     "Gepetto/MK/governance/tests/test_tooling.py",
     "Gepetto/config/tests/test_loader.py",
     "Gepetto/persistence/tests/test_baseline.py",
+    "Gepetto/persistence/tests/test_cli.py",
     "Gepetto/persistence/tests/test_lane_provision.py",
     "Gepetto/persistence/tests/test_lane_reference.py",
     "Gepetto/persistence/tests/test_preflight.py",
@@ -10974,6 +10978,7 @@
     "Gepetto/MK/governance/tests/test_consistency_checks.py",
     "Gepetto/MK/governance/tests/test_store.py",
     "Gepetto/MK/governance/tests/test_tooling.py",
+    "Gepetto/persistence/tests/test_cli.py",
     "Gepetto/persistence/tests/test_lane_provision.py",
     "Gepetto/persistence/tests/test_preflight.py",
     "Gepetto/persistence/tests/test_state_admission.py"
@@ -11022,7 +11027,9 @@
   "Gepetto/persistence/tests/test_lane_provision.py": {
    "production": [],
    "providers": [],
-   "tests": []
+   "tests": [
+    "Gepetto/persistence/tests/test_cli.py"
+   ]
   },
   "Gepetto/persistence/tests/test_lane_reference.py": {
    "production": [],
