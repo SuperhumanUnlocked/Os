@@ -72,6 +72,7 @@ from Gepetto.persistence.recovery import (
     execute_recovery_plan,
     plan_recovery,
     recover_database,
+    refuse_under_release_lock,
     restore_from_snapshot,
 )
 from Gepetto.persistence.resilience_policy import (
@@ -888,7 +889,7 @@ def _registry_seed_restore(baseline_path: Path) -> SeedRestore:
     return _restore
 
 
-def _recovery_context(spec: DbSpec, expected: int) -> RecoveryContext:
+def _recovery_context(spec: DbSpec, expected: int, *, operator: bool = False) -> RecoveryContext:
     """Resolve a DbSpec into a RecoveryContext with its v1 capability arms.
 
     The capability matrix is keyed on the authoritative ``db_role`` (not the
@@ -897,9 +898,10 @@ def _recovery_context(spec: DbSpec, expected: int) -> RecoveryContext:
       governance -> snapshot only      (no seed in v1)
       access /…  -> neither            (identity stamp only -> fail-closed)
     The snapshot directory is the ``snapshots`` sibling of the DB file. A DB
-    under a marked productive state root carries ``productive_state``: its
-    missing store fails closed with the provisioning command instead of being
-    restored or rebuilt.
+    under a marked productive state root carries ``productive_state``: at
+    boot its missing store fails closed with the ``recover`` command; the
+    operator's ``recover`` (``operator=True``) plans it onto the role's arms,
+    which run only under a qualified-recovery authority.
     """
     snapshot_dir = spec.db_path.parent / "snapshots"
     productive = productive_marker(spec.db_path) is not None
@@ -907,7 +909,7 @@ def _recovery_context(spec: DbSpec, expected: int) -> RecoveryContext:
         has_seed = spec.baseline_path is not None
         cap = RecoveryCapability(
             spec.name, snapshot_restore=True, seed_restore=has_seed,
-            productive_state=productive,
+            productive_state=productive, operator=operator,
         )
         seed = (
             _registry_seed_restore(spec.baseline_path) if has_seed else None
@@ -915,13 +917,13 @@ def _recovery_context(spec: DbSpec, expected: int) -> RecoveryContext:
     elif spec.db_role == "governance":
         cap = RecoveryCapability(
             spec.name, snapshot_restore=True, seed_restore=False,
-            productive_state=productive,
+            productive_state=productive, operator=operator,
         )
         seed = None
     else:
         cap = RecoveryCapability(
             spec.name, snapshot_restore=False, seed_restore=False,
-            productive_state=productive,
+            productive_state=productive, operator=operator,
         )
         seed = None
     return RecoveryContext(
@@ -971,8 +973,12 @@ def cmd_recover(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int
     before any overwrite; a circuit breaker caps repeated attempts (clearable
     with ``--reset-breaker``). ``--dry-run`` renders the plan, mutating nothing.
     Exit 0 iff the DB is bootable afterwards; 1 on any non-bootable outcome.
+    A productive store: refused while a release holds the lock (dry run
+    included, before anything is read); a missing one is planned onto the
+    role's arms; any arm runs only under ``authorize_qualified_recovery``.
     """
     spec = db_registry[args.db]
+    refuse_under_release_lock(spec.db_path)
     try:
         expected = _expected_version(spec)
     except MigrationError as e:
@@ -981,7 +987,7 @@ def cmd_recover(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int
 
     policy_result = load_resilience_policy()
     policy = policy_result.policy
-    context = _recovery_context(spec, expected)
+    context = _recovery_context(spec, expected, operator=True)
 
     checks, ctx, cleanup = (), None, lambda: None
     if (spec.db_role == "governance" and policy_result.source != "fallback"

@@ -11,7 +11,11 @@ current-version snapshots:
     via an injected fake SeedRestore (the EC baseline import is EC's own test),
   - the circuit breaker bounds repeated failures and writes a panic marker;
     a present marker halts auto-recovery; --reset-breaker clears it,
-  - the recover CLI wiring (dry-run mutates nothing; exit 0 bootable / 1 not).
+  - the recover CLI wiring (dry-run mutates nothing; exit 0 bootable / 1 not),
+  - qualified recovery of a productive store (marked state, CURRENT identity):
+    authorized before anything is written, the seed arm built beside the live
+    store and swapped in only once it validates (F191-01), nothing for a
+    healthy or outdated store, nothing while a release holds the lock.
 
 Exact-version rule (v1): a snapshot restores only if its schema version
 equals the current code expectation; restore-then-migrate is a deferred topic.
@@ -27,7 +31,9 @@ from pathlib import Path
 
 import pytest
 
-from Gepetto.persistence.cli import cmd_recover
+from Gepetto.persistence import recovery as recovery_mod
+from Gepetto.persistence import state_root
+from Gepetto.persistence.cli import cmd_recover, main
 from Gepetto.persistence.db_registry import DbSpec
 from Gepetto.persistence.identity import stamp_identity
 from Gepetto.persistence.recovery import (
@@ -54,6 +60,7 @@ from Gepetto.persistence.startup_integrity import (
     StartupIntegrityResult,
     classify,
 )
+from Gepetto.persistence.tests.test_state_root import active_release, mark_state_root
 
 POLICY = load_resilience_policy().policy
 EXPECTED = 2  # matches _migrations() below: 001 + 002
@@ -109,9 +116,11 @@ def _context(
     seed: bool = False,
     seed_cb=None,
     expected: int = EXPECTED,
+    productive: bool = False,
 ) -> RecoveryContext:
     name = db.stem
-    cap = RecoveryCapability(name, snapshot_restore=snapshot, seed_restore=seed)
+    cap = RecoveryCapability(name, snapshot_restore=snapshot, seed_restore=seed,
+                             productive_state=productive)
     return RecoveryContext(
         db_path=db,
         db_name=name,
@@ -179,18 +188,28 @@ class TestPlanRecovery:
         assert plan.action is RecoveryAction.RESTORE_SNAPSHOT
         assert plan.boots
 
-    def test_a_missing_productive_store_plans_fail_closed_with_provisioning(
-        self, tmp_path
+    @pytest.mark.parametrize("arms, operator, action, command", [
+        ((True, True), False, RecoveryAction.FAIL_CLOSED,
+         "python -m Gepetto.persistence recover --db registry"),
+        ((False, False), False, RecoveryAction.FAIL_CLOSED,
+         "python -m Gepetto.persistence restore --db registry --snapshot <path>"),
+        ((True, True), True, RecoveryAction.RESTORE_SNAPSHOT, None),
+        ((False, False), True, RecoveryAction.FAIL_CLOSED,
+         "python -m Gepetto.persistence restore --db registry --snapshot <path>"),
+    ], ids=["boot-with-arms", "boot-without-arm", "operator-with-arms", "operator-without-arm"])
+    def test_a_missing_productive_store_is_never_provisioned_by_migration(
+        self, tmp_path, arms, operator, action, command
     ):
+        """At boot it fails closed with the operator command; the operator's
+        `recover` plans it onto the role's arms. Never `migrate up`."""
         gone = tmp_path / "gone.db"
         plan = plan_recovery(
             _classify(gone),
-            RecoveryCapability("registry", True, True, productive_state=True),
+            RecoveryCapability("registry", *arms, productive_state=True, operator=operator),
         )
-        assert plan.action is RecoveryAction.FAIL_CLOSED
-        assert not plan.boots
-        assert str(gone) in plan.reason and "migrate up --db" in plan.reason
-        assert plan.recovery_command.endswith("migrate up --db gone")
+        assert plan.action is action
+        assert plan.recovery_command == command
+        assert "migrate up" not in plan.reason + (plan.recovery_command or "")
 
     def test_a_corrupt_productive_store_keeps_its_restore_plan(self, tmp_path):
         db = _good_db(tmp_path, _migrations(tmp_path))
@@ -601,3 +620,134 @@ class TestRegistrySeedWiring:
         assert calls == [(database, baseline)]
         assert isinstance(result, SeedRestoreOutcome)
         assert (result.ok, result.detail) == (ok, detail)
+
+
+# ==========================================================================
+# Qualified recovery of a productive store (BL-191: F191-01, release lock)
+# ==========================================================================
+
+_CORRUPT = b"corrupt header garbage" + b"\x00" * 4000
+
+
+def _tree(root: Path) -> dict[str, bytes | None]:
+    return {p.relative_to(root).as_posix(): p.read_bytes() if p.is_file() else None
+            for p in sorted(root.rglob("*"))}
+
+
+class TestQualifiedRecovery:
+
+    @pytest.fixture(autouse=True)
+    def _production(self, tmp_path, monkeypatch):
+        """A marked state root this code (the active release) is configured for."""
+        self.state = tmp_path / "prod-state"
+        self.state.mkdir()
+        monkeypatch.setattr(state_root, "resolve_state_root", lambda **_: self.state)
+        self.prod = tmp_path / "prod"
+        active_release(self.prod)
+        monkeypatch.setattr(state_root, "_code_root", lambda: self.prod / "current")
+        assert state_root.is_production_root()
+        self.mig = _migrations(tmp_path)
+        self.snaps = self.state / "registry" / "snapshots"
+        self.tmp = tmp_path
+
+    def _store(self, *, target: int | None = None) -> Path:
+        """A healthy registry built unmarked, placed, then the root marked."""
+        built = _good_db(self.tmp / "build", self.mig, name="registry.db", target=target)
+        db = self.state / "registry" / "registry.db"
+        db.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(built, db)
+        mark_state_root(self.state)
+        return db
+
+    def _ctx(self, db: Path, seed_cb) -> RecoveryContext:
+        return _context(db, self.mig, self.snaps, snapshot=True, seed=True,
+                        seed_cb=seed_cb, productive=True)
+
+    def test_a_corrupt_store_is_rebuilt_beside_it_and_swapped_in_only_once_valid(
+        self, monkeypatch
+    ):
+        """F191-01: no valid snapshot, so the seed arm runs. It builds at the
+        authority's replacement path; the corrupt live file is still there,
+        unchanged, through the seed import and the revalidation of the build."""
+        db = self._store()
+        db.write_bytes(_CORRUPT)
+        live_during_build: list[tuple[str, bool]] = []
+
+        def seed(path: Path) -> SeedRestoreOutcome:
+            live_during_build.append((path.name, db.read_bytes() == _CORRUPT))
+            return _fake_seed(path)
+
+        real_revalidate = recovery_mod.revalidate_snapshot
+
+        def revalidate(path, **kwargs):
+            if path != db:
+                live_during_build.append((Path(path).name, db.read_bytes() == _CORRUPT))
+            return real_revalidate(path, **kwargs)
+
+        monkeypatch.setattr(recovery_mod, "revalidate_snapshot", revalidate)
+        result = recover_database(self._ctx(db, seed), POLICY)
+        assert result.success, result.detail
+        assert result.action_taken is RecoveryAction.RESTORE_SEED
+        assert [ok for _, ok in live_during_build] == [True, True]
+        assert {name for name, _ in live_during_build} == {live_during_build[0][0]}
+        assert live_during_build[0][0].startswith("registry.db.rebuild-tmp.")
+        assert _classify(db).category is IntegrityCategory.OK
+        assert result.preserved.read_bytes() == _CORRUPT
+        assert not list(db.parent.glob("registry.db.rebuild-tmp.*"))
+
+    def test_a_failed_rebuild_leaves_the_store_and_its_sidecars_untouched(self):
+        """Judged from the vetted plan on: the arm itself (authorization, build,
+        removal of the failed build) writes nothing to the store or its sidecars."""
+        db = self._store()
+        db.write_bytes(_CORRUPT)
+        plan = plan_recovery(_classify(db), self._ctx(db, _failing_seed).capability)
+        wal = db.with_name(db.name + "-wal")
+        wal.write_bytes(b"\x01" * 512)
+        result = execute_recovery_plan(plan, self._ctx(db, _failing_seed), POLICY)
+        assert not result.success
+        assert "seed import failed" in result.detail
+        assert db.read_bytes() == _CORRUPT and wal.read_bytes() == b"\x01" * 512
+        assert not list(db.parent.glob("registry.db.rebuild-tmp.*"))
+        assert not list(db.parent.glob("registry.db.corrupt.*"))
+
+    @pytest.mark.parametrize("target, failure_class", [
+        (None, "file_header_corruption"), (1, "schema_drift"),
+    ], ids=["healthy-claimed-corrupt", "outdated"])
+    def test_no_arm_runs_for_a_healthy_or_outdated_store(self, target, failure_class):
+        db = self._store(target=target)
+        breaker = recovery_mod._breaker_path(db, "registry")
+        breaker.write_text("{}", encoding="utf-8")  # a reset would delete it
+        before = _tree(self.state)
+        plan = RecoveryPlan(RecoveryAction.RESTORE_SNAPSHOT, failure_class, "forged", boots=True)
+        result = execute_recovery_plan(plan, self._ctx(db, _fake_seed), POLICY, reset_breaker=True)
+        assert result.action_taken is RecoveryAction.FAIL_CLOSED and not result.success
+        assert result.detail.startswith("RECOVERY_NOT_QUALIFIED:")
+        assert _tree(self.state) == before
+
+    @pytest.mark.parametrize("argv", [
+        ["recover", "--db", "registry"],
+        ["recover", "--db", "registry", "--dry-run"],
+        ["restore", "--db", "registry", "--snapshot", "{snap}"],
+        ["restore", "--db", "registry", "--snapshot", "{snap}", "--dry-run"],
+    ], ids=" ".join)
+    def test_recover_and_restore_refuse_while_a_release_holds_the_lock(self, argv, capsys):
+        db = self._store()
+        snap = _snapshot(_good_db(self.tmp / "other", self.mig), self.tmp / "unmarked-snaps")
+        # Committed rows that live only in the -wal: any open would fold them.
+        conn = sqlite3.connect(db)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA wal_autocheckpoint=0")
+        conn.execute("INSERT INTO widgets (name) VALUES ('held')")
+        conn.commit()
+        wal = db.with_name(db.name + "-wal")
+        shutil.copy2(wal, db.with_name("held"))
+        conn.close()
+        db.with_name("held").replace(wal)
+        (self.prod / "release.lock").write_text("{}", encoding="utf-8")
+        specs = {"registry": DbSpec(name="registry", db_path=db, migrations_dir=self.mig,
+                                    seeds_dir=None, db_role="registry", schema_owner="EC")}
+        before = _tree(self.state)
+        argv = [str(snap) if a == "{snap}" else a for a in argv]
+        assert main(argv, db_registry=specs) == 1
+        assert "| REFUSED | RECOVERY_UNDER_RELEASE_LOCK |" in capsys.readouterr().err
+        assert _tree(self.state) == before

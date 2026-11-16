@@ -10719,7 +10719,8 @@
     "Gepetto/persistence/lane_reference.py",
     "Gepetto/persistence/lane_reset.py",
     "Gepetto/persistence/migration_admission.py",
-    "Gepetto/persistence/migration_rehearsal.py"
+    "Gepetto/persistence/migration_rehearsal.py",
+    "Gepetto/persistence/recovery.py"
    ],
    "providers": [
     "Gepetto/EC/file_service/test_support.py",
@@ -10818,6 +10819,7 @@
   "Gepetto/persistence/migration_admission.py": {
    "production": [
     "Gepetto/persistence/cli.py",
+    "Gepetto/persistence/recovery.py",
     "Gepetto/persistence/runner.py"
    ],
    "providers": [],
@@ -11016,6 +11018,7 @@
     "Gepetto/persistence/lane_reference.py",
     "Gepetto/persistence/migration_admission.py",
     "Gepetto/persistence/migration_rehearsal.py",
+    "Gepetto/persistence/recovery.py",
     "Gepetto/persistence/runner.py",
     "Gepetto/persistence/store_compare.py",
     "tools/provision_mcp_http_candidate.py"
@@ -11055,6 +11058,7 @@
     "Gepetto/persistence/tests/test_migration_admission.py",
     "Gepetto/persistence/tests/test_migration_rehearsal.py",
     "Gepetto/persistence/tests/test_preflight.py",
+    "Gepetto/persistence/tests/test_recovery.py",
     "Gepetto/persistence/tests/test_state_admission.py",
     "Gepetto/persistence/tests/test_state_root.py",
     "Gepetto/persistence/tests/test_store_compare.py"
@@ -11090,6 +11094,7 @@
     "Gepetto/persistence/tests/test_lane_reset.py",
     "Gepetto/persistence/tests/test_migration_admission.py",
     "Gepetto/persistence/tests/test_preflight.py",
+    "Gepetto/persistence/tests/test_recovery.py",
     "Gepetto/persistence/tests/test_state_admission.py"
    ]
   },
@@ -11246,6 +11251,7 @@
     "Gepetto/MK/governance/tests/test_tooling.py",
     "Gepetto/persistence/tests/test_migration_admission.py",
     "Gepetto/persistence/tests/test_preflight.py",
+    "Gepetto/persistence/tests/test_recovery.py",
     "Gepetto/persistence/tests/test_state_admission.py"
    ]
   },

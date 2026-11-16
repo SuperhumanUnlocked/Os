@@ -949,13 +949,12 @@ class TestMarkedMissingStore:
 
     @pytest.mark.parametrize("argv", [
         ["preflight"], ["preflight", "--dry-run"], ["preflight", "--release"],
-        ["recover", "--db", "registry"],
     ], ids=" ".join)
-    def test_a_missing_marked_store_fails_with_the_provisioning_hint(
+    def test_a_missing_marked_store_fails_with_the_recover_hint(
         self, production_state, argv, capsys
     ):
         """A valid snapshot is there: the automat still neither restores nor
-        rebuilds a lost productive store."""
+        rebuilds a lost productive store; it names the operator's `recover`."""
         specs = _healthy(production_state)
         reg = specs["registry"]
         _snapshot(reg)
@@ -967,9 +966,32 @@ class TestMarkedMissingStore:
         captured = capsys.readouterr()
         lines = (captured.out + captured.err).splitlines()
         hint = [line for line in lines
-                if str(reg.db_path) in line and "migrate up --db registry" in line]
+                if str(reg.db_path) in line and "recover --db registry" in line]
         assert hint, lines
+        assert "migrate up" not in captured.out + captured.err
         assert "restore_snapshot" not in captured.out + captured.err
+
+    @pytest.mark.parametrize("argv, damage", [
+        (["recover", "--db", "registry"], "missing"),
+        (["preflight"], "corrupt"),
+    ], ids=["operator-recover-missing", "plain-preflight-corrupt"])
+    def test_a_lost_marked_store_is_restored_from_its_snapshot_outside_a_release(
+        self, production_state, argv, damage
+    ):
+        """The operator recovers a missing productive store; a plain preflight
+        still restores a corrupt one -- both through the qualified authority."""
+        specs = _healthy(production_state)
+        reg = specs["registry"]
+        _snapshot(reg)
+        if damage == "missing":
+            reg.db_path.unlink()
+        else:
+            reg.db_path.write_bytes(b"corrupt header garbage" + b"\x00" * 4000)
+        mark_state_root(production_state)
+        assert main(argv, db_registry=specs) == 0
+        assert _classify_spec(reg).category is IntegrityCategory.OK
+        assert not list(reg.db_path.parent.glob("registry.db.restore-tmp.*"))
+        assert not list(reg.db_path.parent.glob("registry.db.rebuild-tmp.*"))
 
     def test_an_unmarked_missing_store_is_still_restored(self, tmp_path):
         specs = _healthy(tmp_path)

@@ -49,7 +49,15 @@ from Gepetto.persistence._db import (
     connect_read,
     remove_wal_sidecars,
 )
+from Gepetto.persistence.db_registry import DbSpec
 from Gepetto.persistence.identity import stamp_identity, verify_identity
+from Gepetto.persistence.migration_admission import (
+    LOCK_NAME,
+    RECOVERY_UNDER_RELEASE_LOCK,
+    AdmissionRefused,
+    RecoveryAuthority,
+    authorize_qualified_recovery,
+)
 from Gepetto.persistence.resilience_policy import BootDecision, ResiliencePolicy
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.snapshot import (
@@ -62,6 +70,7 @@ from Gepetto.persistence.startup_integrity import (
     StartupIntegrityResult,
     classify,
 )
+from Gepetto.persistence.state_root import production_identity, productive_marker
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +104,9 @@ class RecoveryCapability:
     # The DB lies under a marked productive state root: a missing or empty
     # store there is lost, not new, and the automat never creates it.
     productive_state: bool = False
+    # The operator's ``recover``: a missing productive store is planned onto
+    # the role's arms (snapshot, then seed) instead of failing closed.
+    operator: bool = False
 
 
 @dataclass(frozen=True)
@@ -146,13 +158,21 @@ def plan_recovery(
         )
 
     # INTEGRITY_FAULT below.
-    if fc == "missing_empty" and capability.productive_state:
-        command = (result.recovery_command
-                   or f"python -m Gepetto.persistence migrate up --db {capability.db_name}")
+    has_arm = capability.snapshot_restore or capability.seed_restore
+    if fc == "missing_empty" and capability.productive_state and not (capability.operator and has_arm):
+        # A migration never creates a productive store; the boot never rebuilds
+        # one. The operator recovers it (arms) or restores a named snapshot.
+        if has_arm:
+            command = f"python -m Gepetto.persistence recover --db {capability.db_name}"
+            how = "recover it"
+        else:
+            command = (f"python -m Gepetto.persistence restore --db {capability.db_name} "
+                       "--snapshot <path>")
+            how = "this role has no recovery arm; restore a named snapshot"
         return RecoveryPlan(
             RecoveryAction.FAIL_CLOSED, fc,
             f"{result.db_path} is missing on a productive state root and is "
-            f"never created at start; provision it: {command}",
+            f"never created at start; {how}: {command}",
             boots=False, recovery_command=command,
         )
     if fc in _RESTORE_CLASSES:
@@ -491,6 +511,7 @@ def _safe_replace(
     expected_role: str,
     expected_owner: str,
     now: datetime,
+    staging: Path | None = None,
 ) -> Path | None:
     """Binary snapshot restore under the universal safety clause.
 
@@ -522,7 +543,8 @@ def _safe_replace(
         preserved = target.with_name(f"{target.name}.{suffix}.{_ts(now)}")
         shutil.copy2(target, preserved)
 
-    tmp = target.with_name(f"{target.name}.restore-tmp.{_ts(now)}")
+    # A productive store stages at its recovery authority's replacement path.
+    tmp = staging or target.with_name(f"{target.name}.restore-tmp.{_ts(now)}")
     try:
         shutil.copy2(source, tmp)
     except OSError as e:
@@ -557,11 +579,68 @@ def _safe_replace(
     return preserved
 
 
+def _seed_rebuild(
+    context: RecoveryContext, corruption: bool, now: datetime, authority: RecoveryAuthority,
+) -> Path | None:
+    """Seed restore of a productive store: build first, then replace.
+
+    The new store is built at the authority's replacement path beside the
+    live one -- migrate (the runner provisions exactly that path), stamp, seed
+    import, WAL fold, revalidation -- while the live file and its sidecars
+    stay untouched. Only a replacement that validates is put in place: the
+    live file is preserved (``.corrupt`` / ``.pre-recover``), the replacement
+    moved over it atomically, and the old sidecars dropped. A failed build
+    removes the replacement and leaves the live store as it was.
+    """
+    db_path = context.db_path
+    build = authority.replacement
+    try:
+        MigrationRunner(build, context.migrations_dir, authority=authority).migrate_up()
+        stamp_identity(build, db_role=context.db_role, schema_owner=context.schema_owner,
+                       created_from="recovery")
+        if context.seed_restore is None:  # defensive; caller gates on capability
+            raise RecoveryMechanicError("no seed-restore callback supplied")
+        outcome = context.seed_restore(build)
+        if not outcome.ok:
+            raise RecoveryMechanicError(f"seed import failed: {outcome.detail}")
+        if not checkpoint_wal(build):
+            raise RecoveryMechanicError("the rebuilt store's WAL could not be folded")
+        verdict = revalidate_snapshot(
+            build, expected_version=context.expected_version,
+            expected_role=context.db_role, expected_owner=context.schema_owner,
+        )
+        if not verdict.valid:
+            raise RecoveryMechanicError(f"the rebuilt store failed revalidation: {verdict.reason}")
+    except Exception as e:  # noqa: BLE001 - any build failure leaves the live store as it was
+        _safe_unlink(build)
+        remove_wal_sidecars(build)
+        if isinstance(e, RecoveryMechanicError):
+            raise
+        raise RecoveryMechanicError(f"schema rebuild (migrate) failed: {e}") from e
+    remove_wal_sidecars(build)
+
+    preserved: Path | None = None
+    if db_path.exists() and db_path.stat().st_size > 0:
+        if not checkpoint_wal(db_path):
+            logger.warning(
+                "WAL checkpoint incomplete before preserving %s; the "
+                "preserved copy may omit un-checkpointed transactions",
+                db_path,
+            )
+        suffix = "corrupt" if corruption else "pre-recover"
+        preserved = db_path.with_name(f"{db_path.name}.{suffix}.{_ts(now)}")
+        shutil.copy2(db_path, preserved)
+    os.replace(build, db_path)
+    remove_wal_sidecars(db_path)
+    return preserved
+
+
 def _seed_fallback(
     context: RecoveryContext, corruption: bool, now: datetime
 ) -> Path | None:
     """Two-stage seed restore: preserve+clear -> migrate (schema) -> stamp ->
-    seed import.
+    seed import. Unmarked stores only; a productive store is rebuilt by
+    ``_seed_rebuild`` (build first, then replace).
 
     A seed carries only curated data, so the schema is rebuilt first. A freshly
     migrated DB is unstamped and the seed import enforces L0 identity, so the
@@ -628,11 +707,31 @@ def execute_recovery_plan(
     newest valid snapshot -> seed fallback (if the DB has that arm) ->
     fail-closed + panic marker. ``reset_breaker`` clears a prior trip + marker
     first (the operator's 'I fixed the cause' override).
+
+    A productive store's restore first needs ``authorize_qualified_recovery``
+    (missing or corrupt, verified on a copy; production root; no release
+    lock). Without it the result is FAIL_CLOSED with the refusal code in its
+    detail, before the breaker reset or any write. With it the snapshot arm
+    stages at the authority's replacement path and the seed arm builds there
+    first (``_seed_rebuild``).
     """
     now = now or datetime.now(timezone.utc)
     db_path = context.db_path
     breaker_path = _breaker_path(db_path, context.db_name)
     panic_path = _panic_path(db_path, context.db_name)
+
+    # A productive store is restored only under a qualified-recovery
+    # authority, decided before the breaker or either arm writes anything.
+    authority: RecoveryAuthority | None = None
+    if context.capability.productive_state and plan.action is RecoveryAction.RESTORE_SNAPSHOT:
+        try:
+            authority = authorize_qualified_recovery(_spec_of(context), plan.failure_class)
+        except AdmissionRefused as refusal:
+            return RecoveryResult(
+                plan, success=False, action_taken=RecoveryAction.FAIL_CLOSED,
+                detail=f"{refusal.code}: {refusal.detail}",
+                recovery_command=plan.recovery_command,
+            )
 
     if reset_breaker:
         _reset_breaker(breaker_path, panic_path)
@@ -694,6 +793,7 @@ def execute_recovery_plan(
                     expected_version=context.expected_version,
                     expected_role=context.db_role,
                     expected_owner=context.schema_owner, now=now,
+                    staging=None if authority is None else authority.replacement,
                 )
             except RecoveryMechanicError as e:
                 return RecoveryResult(
@@ -712,7 +812,8 @@ def execute_recovery_plan(
     # Step 2: seed fallback (only if this DB has that arm).
     if context.capability.seed_restore and context.seed_restore is not None:
         try:
-            preserved = _seed_fallback(context, corruption, now)
+            preserved = (_seed_fallback(context, corruption, now) if authority is None
+                         else _seed_rebuild(context, corruption, now, authority))
         except RecoveryMechanicError as e:
             return RecoveryResult(
                 plan, success=False, action_taken=RecoveryAction.RESTORE_SEED,
@@ -737,6 +838,34 @@ def execute_recovery_plan(
         detail="no valid snapshot and no seed fallback; manual recovery required.",
         recovery_command=plan.recovery_command,
     )
+
+
+def _spec_of(context: RecoveryContext) -> DbSpec:
+    return DbSpec(
+        name=context.db_name, db_path=context.db_path, migrations_dir=context.migrations_dir,
+        seeds_dir=None, db_role=context.db_role, schema_owner=context.schema_owner,
+    )
+
+
+def refuse_under_release_lock(db_path: str | Path) -> None:
+    """Raise ``RECOVERY_UNDER_RELEASE_LOCK`` for a productive store while a release runs.
+
+    Checked first by ``recover`` and ``restore`` (dry runs included), before
+    any read that could fold a ``-wal``. Unmarked stores, and code that is not
+    the production root (the admission refuses it on its first open), pass.
+    """
+    path = Path(db_path)
+    if productive_marker(path) is None:
+        return
+    identity = production_identity()
+    if identity is None:
+        return
+    lock = identity.root.parent.parent / LOCK_NAME
+    if os.path.lexists(lock):
+        raise AdmissionRefused(
+            RECOVERY_UNDER_RELEASE_LOCK, path,
+            f"a release holds {lock}; recover and restore wait until it ends",
+        )
 
 
 def recover_database(
@@ -937,6 +1066,7 @@ def restore_from_snapshot(
     now = now or datetime.now(timezone.utc)
     spec = _resolve_spec(db, registry)
     db_path = Path(spec.db_path)
+    refuse_under_release_lock(db_path)  # before the first read of anything
     snapshot = Path(snapshot_path)
     passed: list[str] = [f"registered database {spec.name!r} ({db_path})"]
 

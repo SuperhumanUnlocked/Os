@@ -136,8 +136,8 @@ python -m Gepetto.persistence <command> [options]
 | `stamp [--db <n>]` | Write the `_sys_metadata` identity stamp (role + owner). Default: every boot-gated DB. Idempotent; refuses to overwrite a differing stamp. |
 | `snapshot --db <n>` | Take a restore-eligible curation snapshot beside the DB file. Refuses (exit 1) unless the DB classifies OK. |
 | `export-baseline --db <n> [--force-min-row-shrink]` | Manifest-validated curated export through the structural + semantic gate. **Dev checkout only:** it writes a tracked source file, so it refuses with `NOT_DEV_CHECKOUT` on a release root or anything without a `.git` (`dev_checkout_refusal()`). |
-| `recover --db <n> [--dry-run] [--reset-breaker]` | Snapshot-first recovery with the role's capability arms. `--dry-run` prints the plan and mutates nothing; `--reset-breaker` clears the circuit breaker first (operator action after the root cause is fixed). |
-| `restore --db <n> --snapshot <path> [--allow-downgrade] [--dry-run] [--actor A]` | Operator rollback to a NAMED snapshot (any direction, healthy DB); see Restore below. Exit 0 success / dry run passed, 1 refused or failed. |
+| `recover --db <n> [--dry-run] [--reset-breaker]` | Snapshot-first recovery with the role's capability arms. `--dry-run` prints the plan and mutates nothing; `--reset-breaker` clears the circuit breaker first (operator action after the root cause is fixed). On a productive store: refused `RECOVERY_UNDER_RELEASE_LOCK` while `<ProdRoot>\release.lock` exists (dry run included, before anything is read); a missing store is planned onto the role's arms; every arm runs only under a qualified-recovery authority (Qualified recovery below). |
+| `restore --db <n> --snapshot <path> [--allow-downgrade] [--dry-run] [--actor A]` | Operator rollback to a NAMED snapshot (any direction, healthy DB); see Restore below. Exit 0 success / dry run passed, 1 refused or failed. On a productive store refused `RECOVERY_UNDER_RELEASE_LOCK` while a release holds the lock, before its first side effect (dry run included). |
 | `preflight [--dry-run] [--release]` | Boot gate over every boot-gated DB (`assessment` observed only). No `--db`. First checks the release manifest (exit 1 on an INVALID manifest, before any DB is touched); then loads the resilience policy — on fallback a live run refuses with exit 3 without touching any DB, a `--dry-run` warns and plans with the fallback. Never resets the breaker. `--release` (the bootstrap's release-mode start) classifies and plans first and executes that same plan: a `restore_snapshot`/`restore_seed` plan is never executed — stderr `<db> \| REFUSED \| action=<a> \| …` plus `recovery: python -m Gepetto.persistence recover --db <db>`, the DB counts as not bootable (exit 1), nothing written; every other action as without the flag. |
 | `release-identity` | Read `release.json` beside the executing code. Exit 0 with an OK line on a release root, exit 0 with a DEV line on a checkout without a manifest, exit 1 with an INVALID line when a manifest exists and is not v1. The OK line is `release | OK | tag=… | commit=… | rehearsal=<bool> | root=… | production=<bool>`; `production` is `is_production_root()`, so beside the manifest it also resolves the state root (a config read). Touches no DB. The boot runs it before START/RESTART takes the lock (`EC/bootstrap` `probes.check_release_identity`, which reads only the `release | OK |` prefix) and again, lazily and only on a release root, for the pane-title label (`campaign.default_instance_label`: `production=True` → `PROD`, else `rehearsal=True` → `REHEARSAL`, anything else → `DEV <root folder>`). |
 | `release-migrate --release-lock <token>` | The release flow's one productive migration (Release migration below). It authorizes once for all registered stores, then migrates each pending store in registry order with its pre-migration snapshot, and stops at the first failure. Exit 0 when everything pending was applied, or nothing was pending (no lock read). Exit 1 on a refusal (nothing touched) or a failed store. |
@@ -404,7 +404,7 @@ The module persists nothing; the rehearsal directory is removed afterwards unles
 
 ### Migration admission (`migration_admission`)
 
-Decides whether productive stores may be migrated or rebuilt. `MigrationRunner` and `release-migrate` use it; `authorize_qualified_recovery` has no caller yet. It never opens a live store: every store read is a byte copy (db plus `-wal`, never `-shm`) in a temp directory outside any productive marker, so the live file and its sidecars stay byte-identical. Its only inputs are `<ProdRoot>\release.lock`, the receipt that lock names, and the executing code's identity. Here `ProdRoot = production_identity().root.parent.parent`. It persists nothing and reads no environment variable.
+Decides whether productive stores may be migrated or rebuilt. `MigrationRunner` and `release-migrate` use it, and `recovery.execute_recovery_plan` uses `authorize_qualified_recovery`. It never opens a live store: every store read is a byte copy (db plus `-wal`, never `-shm`) in a temp directory outside any productive marker, so the live file and its sidecars stay byte-identical. Its only inputs are `<ProdRoot>\release.lock`, the receipt that lock names, and the executing code's identity. Here `ProdRoot = production_identity().root.parent.parent`. It persists nothing and reads no environment variable.
 
 | Function | Behaviour |
 |---|---|
@@ -439,6 +439,29 @@ release-migrate | <db> | UNTOUCHED | v<from> | pending <NNN, ...> not started
 
 `v<reached>` is read from a byte copy after the failure (`v?` when unreadable). A store's own migrations stop at its first failing file, each file in its own transaction.
 
+### Qualified recovery of a productive store (`recovery.execute_recovery_plan`)
+
+A store under a productive-state-root marker (`RecoveryCapability.productive_state`) is restored only under a `RecoveryAuthority`:
+- **When:** `authorize_qualified_recovery` runs first for a restore plan, before the breaker reset and before any checkpoint, copy, unlink or replace of either arm.
+- **What it requires:** a missing store, or one whose byte copy fails `integrity_check`; the production root; no `release.lock`.
+- **Refused:** the result is `FAIL_CLOSED` with `<code>: <detail>` (`RECOVERY_NOT_QUALIFIED`, `RECOVERY_UNDER_RELEASE_LOCK`, `NOT_PRODUCTION_ROOT`) and nothing is written.
+- **Never reached:** a healthy store (NONE) or an outdated one (MIGRATE) reaches no arm, and a forged restore plan for either is refused.
+
+| Arm | Productive store | Unmarked store |
+|---|---|---|
+| snapshot (`_safe_replace`) | as below, but the newest valid snapshot is staged at the authority's replacement path (`<db>.rebuild-tmp.<hex>`) | preserve live → stage `<db>.restore-tmp.<ts>` → revalidate → atomic replace → drop sidecars → re-verify |
+| seed (registry) | `_seed_rebuild`, **build first**: migrate the replacement path (`MigrationRunner(authority=…)` provisions exactly it), stamp, seed import, fold its WAL, revalidate. Only then preserve live (`.corrupt` / `.pre-recover`), `os.replace` the build over it, and drop the old sidecars. A failed build removes the replacement and leaves the live store and its sidecars as they were | `_seed_fallback`, unchanged: preserve, unlink, migrate, stamp, seed import |
+
+**Missing productive store:**
+- The boot (`preflight`, all modes) fails it closed with `recover --db <n>`.
+- The operator's `recover --db <n>` (`RecoveryCapability.operator`) plans the role's arms: the snapshot first, then the seed where the role has one.
+- A role without an arm (access, assessment) stays `FAIL_CLOSED` with `restore --db <n> --snapshot <path>`.
+- A migration never creates the store.
+
+`refuse_under_release_lock(db_path)` raises `AdmissionRefused(RECOVERY_UNDER_RELEASE_LOCK)` for a productive store while a release runs; `recover` and `restore` call it first. A plain `preflight` outside a release keeps its automatic snapshot restore, through the same qualification.
+
+The diagnostic `classify` that precedes every plan opens the live store with `connect_read`. That is a read that may fold or drop its `-wal`, as for every preflight. It is not part of an arm and runs before the authorization.
+
 ### Restore — operator rollback (`recovery.restore_from_snapshot`)
 
 `recover` restores only damaged DBs, and only from a snapshot at the code's expected version (it never rolls a healthy DB back; a newer DB is `schema_drift` → MIGRATE). `restore` is the explicit operator path:
@@ -448,6 +471,7 @@ release-migrate | <db> | UNTOUCHED | v<from> | pending <NNN, ...> not started
 - `actor` must be non-empty (the CLI defaults it to `operator:<user>`).
 
 **Gates.** All run before any write; a failure raises `RestoreRefused` and nothing is written:
+0. On a productive store no release holds the lock (`refuse_under_release_lock`, raising `AdmissionRefused(RECOVERY_UNDER_RELEASE_LOCK)` before the snapshot is read and before the `pre_restore` snapshot or any fold).
 1. The DB is registered.
 2. The snapshot is a file and is not the live DB.
 3. The snapshot has the SQLite header.
@@ -570,7 +594,7 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 | `identity.py` | L0 identity stamp: `stamp_identity()`, `verify_identity()`, `read_identity_origin()` (the stamp's `created_from`, `None` when unstamped), `IdentityState`. |
 | `startup_integrity.py` | Policy-aware `classify()` above `bootstrap.check` (`IntegrityCategory`, `StartupIntegrityResult`). |
 | `resilience_policy.py` | `load_resilience_policy()` — MK policy loader with the fail-closed fallback. |
-| `recovery.py` | `plan_recovery`, `recover_database` (snapshot-first, breaker, panic marker), `restore_from_snapshot`, `held_by_a_process` (public held-store probe). |
+| `recovery.py` | `plan_recovery`, `recover_database` (snapshot-first, breaker, panic marker; qualified-recovery authority and build-first seed rebuild for productive stores), `refuse_under_release_lock`, `restore_from_snapshot`, `held_by_a_process` (public held-store probe). |
 | `snapshot.py` | `snapshot_database()` (`VACUUM INTO`, verified), `list_snapshots`, `newest_snapshot_age`. |
 | `snapshot_producer.py` | `produce_validated_snapshot()` (refuses a non-OK DB), `produce_auto_snapshot()` (best-effort hook body, never raises). |
 | `classification.py` | DB classification manifest: `load_manifest`, `parse_manifest`, `validate_manifest`. |
