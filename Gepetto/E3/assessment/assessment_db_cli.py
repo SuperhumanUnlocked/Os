@@ -152,9 +152,14 @@ from .instruments.judge.scope_pass import (
 )
 from .instruments.judge.selection import JudgeSpec, parse_judge_spec
 from .method_v2 import RunnerMode, intent_refusal, plan_identity
-from .method_v2_screen import METHOD_REVISION, SELECTIONS, selection_for
 from .method_v2_publish import PublishError, publish_method_v2_run
-from .method_v2_runner import QualificationReadySubject, refuse_userinfo, run_method_v2, task_catalog
+from .method_v2_runner import (
+    QualificationReadySubject,
+    refuse_userinfo,
+    run_method_v2,
+    task_catalog,
+)
+from .method_v2_screen import METHOD_REVISION, SELECTIONS, selection_for
 from .method_v2_selection import (
     StageSelectionError,
     parse_stage_list,
@@ -166,6 +171,7 @@ from .method_v2_selection import (
 )
 from .oracle_runtime import OracleConfigError, resolve_oracle_runtime
 from .subject_probe import DeviceAgentTarget
+
 
 def canonical_db_path() -> Path:
     """The canonical store: the assessment DbSpec on the configured state root.

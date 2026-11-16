@@ -35,7 +35,11 @@ from Gepetto.persistence.db_registry import (
     db_file_name,
     make_auto_snapshot_hook,
 )
-from Gepetto.persistence.state_root import MarkedStoreMissing, admit_state_path
+from Gepetto.persistence.state_root import (
+    MarkedStoreMissing,
+    admit_state_path,
+    productive_missing_hint,
+)
 
 from .file_action_executor import SPECIAL_ACTIONS, build_file_access_registry
 from .file_ops import FileOperations
@@ -105,7 +109,7 @@ def _admit_startup_paths(db_file: Path, mk_db_path: Path, payload_dir: Path) -> 
         raise MarkedStoreMissing(
             db_file, marker,
             "productive access store does not exist and is never created at "
-            "start; provision it with `python -m Gepetto.persistence migrate up --db access`",
+            "start; " + productive_missing_hint("access", recovery_arm=False),
         )
 
 

@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING, Any, Iterator, Mapping, Optional
 
 from Gepetto.persistence._db import applied_schema_version, connect_read
 from Gepetto.persistence.state_root import (
+    PRODUCTIVE_RELEASE_INSTRUCTION,
     STORE_MISSING,
     MarkedStateError,
     ProductiveMarker,
@@ -81,10 +82,7 @@ LIVE_SNAPSHOT_DIFFERENT = "LIVE_SNAPSHOT_DIFFERENT"
 RECOVERY_UNDER_RELEASE_LOCK = "RECOVERY_UNDER_RELEASE_LOCK"
 RECOVERY_NOT_QUALIFIED = "RECOVERY_NOT_QUALIFIED"
 
-RELEASE_INSTRUCTION = (
-    "pending migrations of a productive store run only inside a release: "
-    "gepetto.cmd release <tag> (Core/Runbook.md, Release with one command)"
-)
+RELEASE_INSTRUCTION = PRODUCTIVE_RELEASE_INSTRUCTION  # one wording source: state_root
 
 
 class AdmissionRefused(MarkedStateError):

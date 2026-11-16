@@ -113,7 +113,7 @@ Constraints:
 - Every setter that writes records `updated_at = datetime('now')` and `updated_by = actor` atomically.
 
 Opens and transactions: every governance.db open in MK (`MKStore`, `GovernanceTooling`, CLI `inspect-schema`) goes through the one guarded opener `store.open_governance`, the persistence framework open plus a schema check.
-- Admission runs on every open, uncached. A path under a marked productive state root that `state_root.admit_state_path` refuses raises `NOT_PRODUCTION_ROOT`, and an absent productive store is `STORE_MISSING` (never created; provision with `python -m Gepetto.persistence migrate up --db governance`).
+- Admission runs on every open, uncached. A path under a marked productive state root that `state_root.admit_state_path` refuses raises `NOT_PRODUCTION_ROOT`, and an absent productive store is `STORE_MISSING` (never created, not even by a migration; the hint is `recover it: python -m Gepetto.persistence recover --db governance`).
 - The applied schema version is compared with this code's highest governance migration as the first statement of every connection; older, unversioned or newer is `SCHEMA_VERSION_MISMATCH` (`GovernanceSchemaMismatch`).
 - Every write, single UPDATEs included, runs under `BEGIN IMMEDIATE` and re-checks the schema as its first statement inside that transaction, so no migration lands between check and write.
 - The CLI prints a refusal as `<group> [<command>] | REFUSED | <code> | <path> <detail>`, exit `1`.
@@ -179,7 +179,7 @@ Grant targets are classified **before any write** (`topology_apply.apply_topolog
 | `006_bl062_client_topology_and_bindings.sql` | `clients` rebuild (drop `ollama_authorized` + `allow_full_file`, add `client_kind` and `status`, 0/1 checks on the authz flags) and the new `client_bindings` table |
 | `007_client_grants.sql` | add `clients.grants` (JSON `{cluster: {kind: mode}}`), backfill it from the two auto-approve flags (`read`: auto/session, `write`: auto/confirmation), drop the flags |
 
-Expected governance version: 7. A store at an older version is `needs_migration` until the operator runs `python -m Gepetto.persistence migrate up --db governance` (snapshot first).
+Expected governance version: 7. A store at an older version is `needs_migration` until it is migrated: a lane store by `python -m Gepetto.persistence migrate up --db governance` (snapshot first), a productive one only by a release (`GovernanceSchemaMismatch` then names the release instruction instead of `migrate up`).
 
 Migrations are linear, no down-migrations. Runner is `Gepetto.persistence.runner.MigrationRunner` (see Persistence FS).
 

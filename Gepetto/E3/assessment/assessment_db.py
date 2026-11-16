@@ -56,16 +56,21 @@ from Gepetto.persistence.state_root import (
     MarkedStoreMissing,
     admit_state_path,
     productive_marker,
+    productive_missing_hint,
 )
 
 from .contracts import AssessmentSubject, ContractError, canonical_json
-from .provenance_snapshot import CALIBRATION_OVERRIDE, InstrumentSnapshot, run_markers  # noqa: F401 (re-export)
-# The productive source-origin check, for the CLI and the handoff.
+
+# Re-exports: the calibration markers, and the productive source-origin check
+# for the CLI and the handoff.
 from .provenance_snapshot import (  # noqa: F401 (re-export)
+    CALIBRATION_OVERRIDE,
+    InstrumentSnapshot,
     SourceOriginError,
     SourceRefusal,
     bound_child_argv,
     require_release_source,
+    run_markers,
     unbound_child,
 )
 from .records import AdoptionRuling
@@ -527,12 +532,8 @@ PRODUCTIVE_REFUSALS = (MarkedStateError,)
 
 #: A missing productive assessment store: nothing creates it (not first use, not a
 #: migration) and Assessment has no recovery arm, so the operator restores a named
-#: snapshot. The same instruction persistence gives every arm-less role
-#: (``recovery.plan_recovery``).
-MISSING_STORE_HINT = (
-    "this role has no recovery arm; restore a named snapshot: "
-    "python -m Gepetto.persistence restore --db assessment --snapshot <path>"
-)
+#: snapshot -- persistence's wording (``state_root``), not a copy.
+MISSING_STORE_HINT = productive_missing_hint("assessment", recovery_arm=False)
 
 
 def admit_paths(paths) -> None:

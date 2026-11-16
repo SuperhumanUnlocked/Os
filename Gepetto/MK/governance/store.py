@@ -24,9 +24,12 @@ from typing import Optional
 from Gepetto.persistence import applied_schema_version, connect_read, connect_write
 from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY, expected_version
 from Gepetto.persistence.state_root import (
+    PRODUCTIVE_RELEASE_INSTRUCTION,
     MarkedStateError,
     MarkedStoreMissing,
     admit_state_path,
+    productive_marker,
+    productive_missing_hint,
 )
 
 from .models import (
@@ -44,8 +47,7 @@ SCHEMA_VERSION_MISMATCH = "SCHEMA_VERSION_MISMATCH"
 
 _PROVISION_HINT = (
     "productive governance store does not exist and is never created by an "
-    "ordinary open; provision it with "
-    "`python -m Gepetto.persistence migrate up --db governance`"
+    "ordinary open; " + productive_missing_hint("governance", recovery_arm=True)
 )
 
 
@@ -63,11 +65,12 @@ class GovernanceSchemaMismatch(RuntimeError):
         self.path = db_path
         self.applied = applied
         self.expected = expected
-        self.detail = (
-            f"{state}, this code expects {expected}; run "
-            "`python -m Gepetto.persistence migrate up --db governance` with the "
-            "release that carries it"
+        advice = (
+            PRODUCTIVE_RELEASE_INSTRUCTION if productive_marker(db_path) is not None
+            else "run `python -m Gepetto.persistence migrate up --db governance` with "
+                 "the release that carries it"
         )
+        self.detail = f"{state}, this code expects {expected}; {advice}"
         super().__init__(f"{self.code}: governance store {db_path}: {self.detail}")
 
 

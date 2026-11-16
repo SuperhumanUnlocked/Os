@@ -37,7 +37,13 @@ from pathlib import Path
 
 from Gepetto.persistence import applied_schema_version
 from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY, expected_version
-from Gepetto.persistence.state_root import MarkedStoreMissing, admit_state_path
+from Gepetto.persistence.state_root import (
+    PRODUCTIVE_RELEASE_INSTRUCTION,
+    MarkedStoreMissing,
+    admit_state_path,
+    productive_marker,
+    productive_missing_hint,
+)
 
 SCHEMA_VERSION_MISMATCH = "SCHEMA_VERSION_MISMATCH"
 
@@ -55,10 +61,14 @@ class AccessSchemaMismatch(RuntimeError):
 
     def __init__(self, db_path: Path, applied: int | None, expected: int) -> None:
         state = "unversioned" if applied is None else f"at schema version {applied}"
+        advice = (
+            PRODUCTIVE_RELEASE_INSTRUCTION if productive_marker(db_path) is not None
+            else "run `python -m Gepetto.persistence migrate up --db access` "
+                 "with the release that carries it"
+        )
         super().__init__(
             f"{self.code}: access store {db_path}: {state}, this code expects "
-            f"{expected}; run `python -m Gepetto.persistence migrate up --db access` "
-            "with the release that carries it"
+            f"{expected}; {advice}"
         )
         self.db_path = db_path
         self.applied = applied
@@ -118,8 +128,7 @@ def _open(db_file: Path, **kwargs) -> _AccessConnection:
                 raise MarkedStoreMissing(
                     path, marker,
                     "productive access store does not exist and is never "
-                    "created at runtime; provision it with "
-                    "`python -m Gepetto.persistence migrate up --db access`",
+                    "created at runtime; " + productive_missing_hint("access", recovery_arm=False),
                 ) from None
             raise
     conn.db_path = Path(db_file)

@@ -330,7 +330,8 @@ class TestGuardedOpen:
         target = state / "governance" / "governance.db"
         with pytest.raises(state_root.MarkedStoreMissing) as exc:
             MKStore(target)
-        assert "migrate up --db governance" in exc.value.detail
+        assert "recover --db governance" in exc.value.detail
+        assert "migrate up" not in exc.value.detail
         with pytest.raises(state_root.MarkedStoreMissing):
             store_mod.open_governance(target)
         assert entries(state) == before

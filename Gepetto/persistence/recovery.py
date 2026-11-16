@@ -70,7 +70,13 @@ from Gepetto.persistence.startup_integrity import (
     StartupIntegrityResult,
     classify,
 )
-from Gepetto.persistence.state_root import production_identity, productive_marker
+from Gepetto.persistence.state_root import (
+    PRODUCTIVE_RELEASE_INSTRUCTION,
+    production_identity,
+    productive_marker,
+    productive_missing_command,
+    productive_missing_hint,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -162,18 +168,13 @@ def plan_recovery(
     if fc == "missing_empty" and capability.productive_state and not (capability.operator and has_arm):
         # A migration never creates a productive store; the boot never rebuilds
         # one. The operator recovers it (arms) or restores a named snapshot.
-        if has_arm:
-            command = f"python -m Gepetto.persistence recover --db {capability.db_name}"
-            how = "recover it"
-        else:
-            command = (f"python -m Gepetto.persistence restore --db {capability.db_name} "
-                       "--snapshot <path>")
-            how = "this role has no recovery arm; restore a named snapshot"
         return RecoveryPlan(
             RecoveryAction.FAIL_CLOSED, fc,
             f"{result.db_path} is missing on a productive state root and is "
-            f"never created at start; {how}: {command}",
-            boots=False, recovery_command=command,
+            f"never created at start; "
+            f"{productive_missing_hint(capability.db_name, recovery_arm=has_arm)}",
+            boots=False,
+            recovery_command=productive_missing_command(capability.db_name, recovery_arm=has_arm),
         )
     if fc in _RESTORE_CLASSES:
         if capability.snapshot_restore or capability.seed_restore:
@@ -192,11 +193,14 @@ def plan_recovery(
 
     if fc == "schema_drift":
         # A schema-drifted DB is recoverable by migration; restoring would
-        # discard live state. Route to the operator migration command.
+        # discard live state. Route to the operator migration command -- for a
+        # productive store that is a release, never `migrate up`.
         return RecoveryPlan(
             RecoveryAction.MIGRATE, fc,
             "schema drift — run the migration; restore is not the remedy.",
-            boots=False, recovery_command=result.recovery_command,
+            boots=False,
+            recovery_command=(PRODUCTIVE_RELEASE_INSTRUCTION if capability.productive_state
+                              else result.recovery_command),
         )
 
     if fc == "non_authoritative_db":

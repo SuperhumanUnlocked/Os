@@ -457,6 +457,8 @@ A store under a productive-state-root marker (`RecoveryCapability.productive_sta
 - The operator's `recover --db <n>` (`RecoveryCapability.operator`) plans the role's arms: the snapshot first, then the seed where the role has one.
 - A role without an arm (access, assessment) stays `FAIL_CLOSED` with `restore --db <n> --snapshot <path>`.
 - A migration never creates the store.
+- An outdated (or newer) productive store plans MIGRATE with the release instruction as its recovery line, never `migrate up`.
+- One wording source: `state_root.PRODUCTIVE_RELEASE_INSTRUCTION`, `productive_missing_hint(db, recovery_arm=…)` and `productive_missing_command(…)`. `recovery`, `migration_admission`, Assessment and the MK, EC and M2 stores use them on a productive path and keep their `migrate up` advice for unmarked stores.
 
 `refuse_under_release_lock(db_path)` raises `AdmissionRefused(RECOVERY_UNDER_RELEASE_LOCK)` for a productive store while a release runs; `recover` and `restore` call it first. A plain `preflight` outside a release keeps its automatic snapshot restore, through the same qualification.
 

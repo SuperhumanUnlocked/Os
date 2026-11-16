@@ -287,5 +287,6 @@ def test_a_missing_productive_access_store_is_never_created_at_start(tmp_path, m
     before = _entries(own)
     with pytest.raises(state_root.MarkedStoreMissing) as exc:
         AccessService(mk_db_path=own / "governance" / "governance.db", data_dir=own / "access")
-    assert "migrate up --db access" in exc.value.detail
+    assert "restore --db access --snapshot <path>" in exc.value.detail
+    assert "migrate up" not in exc.value.detail
     assert _entries(own) == before

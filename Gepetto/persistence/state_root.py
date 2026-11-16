@@ -504,6 +504,36 @@ NOT_PRODUCTION_ROOT = "NOT_PRODUCTION_ROOT"
 STORE_MISSING = "STORE_MISSING"
 
 
+# Operator wording for a productive store, the one source for persistence and
+# every domain store (they all import this module already). A productive store
+# is migrated only by a release and never created by a migration; an unmarked
+# (lane, test) store keeps its `migrate up` advice at each call site.
+
+#: An outdated (or newer) productive store: only a release migrates it.
+PRODUCTIVE_RELEASE_INSTRUCTION = (
+    "pending migrations of a productive store run only inside a release: "
+    "gepetto.cmd release <tag> (Core/Runbook.md, Release with one command)"
+)
+
+
+def productive_missing_command(db: str, *, recovery_arm: bool) -> str:
+    """The operator command for a missing productive store of role ``db``.
+
+    ``recovery_arm``: the role has a snapshot or seed arm (registry,
+    governance) and ``recover`` rebuilds it; otherwise (access, assessment) the
+    operator restores a named snapshot.
+    """
+    if recovery_arm:
+        return f"python -m Gepetto.persistence recover --db {db}"
+    return f"python -m Gepetto.persistence restore --db {db} --snapshot <path>"
+
+
+def productive_missing_hint(db: str, *, recovery_arm: bool) -> str:
+    """``<what to do>: <command>`` for a missing productive store of role ``db``."""
+    how = "recover it" if recovery_arm else "this role has no recovery arm; restore a named snapshot"
+    return f"{how}: {productive_missing_command(db, recovery_arm=recovery_arm)}"
+
+
 class MarkedStateReason(str, Enum):
     """Which admission condition a marked path failed."""
 
