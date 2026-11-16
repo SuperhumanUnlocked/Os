@@ -1039,28 +1039,34 @@ def _reached(spec: DbSpec) -> str:
 
 
 def cmd_release_migrate(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int:
-    """Authorize once for the whole release, then migrate every authorized role.
+    """Authorize once for the whole release, then migrate, then add references.
 
     ``authorize_release_migration`` decides for all registered stores at once
-    (lock, receipt, rehearsal records, live-vs-snapshot equivalence); a
-    refusal is raised before any store is touched and ``main`` prints it. The
-    roles then migrate in registry order with their authority and the
-    pre-migration snapshot; the first failure stops the run. One stdout line
-    per role says what happened, so a partial failure is legible. Exit 0 only
-    when nothing failed.
+    (lock, receipt, rehearsal records, targeted live re-checks, inputs,
+    live-vs-snapshot equivalence of the roles it writes); a refusal is raised
+    before any store is touched and ``main`` prints it. Only then are writable
+    toolings composed. Order: the migrations of every authorized role in
+    registry order (a role without versions skips the runner), then the
+    Governance ADDs, then the Registry ADDs (``reference_intake.run_reference_adds``,
+    production toolings, each ID guarded by its authority). The first failure
+    stops the run; every later migration and ID is reported UNTOUCHED. No
+    equivalence check runs after the first mutation. One stdout line per
+    role and per ID; exit 0 only when nothing failed.
     """
     label = RELEASE_MIGRATE_LABEL
     authorities = authorize_release_migration(db_registry, args.release_lock)
     if not authorities:
-        print(f"{label} | NO-OP | no productive store has pending migrations")
+        print(f"{label} | NO-OP | no productive store has pending migrations or reference ADDs")
         return 0
     failed = False
     for name in db_registry:
         spec = db_registry[name]
         authority = authorities.get(name)
         if authority is None:
-            print(f"{label} | {name} | NO-OP | no pending migrations")
+            print(f"{label} | {name} | NO-OP | no pending migrations and no reference ADDs")
             continue
+        if not authority.versions:
+            continue  # its change is ADDs only: they follow the migrations
         start = f"v{authority.versions[0] - 1}"
         planned = format_versions(authority.versions)
         if failed:
@@ -1078,7 +1084,39 @@ def cmd_release_migrate(args: argparse.Namespace, db_registry: dict[str, DbSpec]
                   f"{type(error).__name__}: {error}")
             continue
         print(f"{label} | {name} | APPLIED | {start} -> v{applied[-1]} | {format_versions(applied)}")
-    return 1 if failed else 0
+    return 1 if _release_adds(label, db_registry, authorities, failed) else 0
+
+
+def _release_adds(label: str, db_registry: Mapping[str, DbSpec],
+                  authorities: Mapping[str, object], failed: bool) -> bool:
+    """Governance ADDs, then Registry ADDs; returns whether anything failed."""
+    from Gepetto.persistence.reference_intake import (
+        PRODUCTION_TOOLINGS,
+        UNTOUCHED,
+        run_reference_adds,
+    )
+
+    for role in ("governance", "registry"):
+        authority = authorities.get(role)
+        added = getattr(authority, "added_ids", ())
+        if not added:
+            continue
+        if failed:
+            for item in added:
+                print(f"{label} | {role} | ADD | {item} | {UNTOUCHED}")
+            continue
+        step = run_reference_adds(
+            authority, added, governance_db=db_registry["governance"].db_path,
+            registry_db=db_registry["registry"].db_path, toolings=PRODUCTION_TOOLINGS,
+        )
+        for outcome in step.outcomes:
+            tail = f" | {outcome.code}: {outcome.text}" if outcome.code else ""
+            print(f"{label} | {role} | ADD | {outcome.id} | {outcome.status}{tail}")
+        if step.failed:
+            failed = True
+            if all(o.code is None for o in step.outcomes):  # every ID added, the check after failed
+                print(f"{label} | {role} | FAILED | {step.failure}")
+    return failed
 
 
 # ==========================================================================
@@ -1780,14 +1818,16 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
     # --- release-migrate --------------------------------------------------
     p_release_migrate = subparsers.add_parser(
         RELEASE_MIGRATE_LABEL,
-        help="Migrate the productive stores of this release (release flow only).",
+        help="Migrate the productive stores of this release and add its "
+             "reference IDs (release flow only).",
         description=(
             "Authorize once against the release lock, its receipt and the "
-            "rehearsal records, prove every affected live store equals its "
-            "snapshot, then migrate every pending store in registry order "
-            "with a pre-migration snapshot. Stops at the first failure; one "
-            "line per store. Exit 0 when everything pending was applied or "
-            "nothing was pending."
+            "rehearsal records, re-check what the release depends on and "
+            "prove every store it writes equals its snapshot; then migrate "
+            "every pending store in registry order with a pre-migration "
+            "snapshot, then add the release's Governance clients, then its "
+            "Registry profiles. Stops at the first failure; one line per "
+            "store and per added ID. Exit 0 when nothing failed."
         ),
     )
     p_release_migrate.add_argument(

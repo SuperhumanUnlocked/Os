@@ -39,6 +39,7 @@ from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.testing import provision_test_governance_db
 from Gepetto.MK.governance.tooling import GovernanceTooling
 from Gepetto.persistence import reference_intake as ri
+from Gepetto.persistence import state_root
 from Gepetto.persistence.lane_reference import compose_registry_row
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.state_root import PRODUCTIVE_MARKER_NAME
@@ -634,6 +635,24 @@ def test_registry_add(trees, tmp_path: Path, row_edit, placement_edit, step: str
         assert _rows_of(db, "runtime_instances") == before
     finally:
         store.close()
+
+
+def test_owner_tooling_configurations(trees, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Production: no reconcile hook, the registry auto-snapshot hook, the MK
+    store of the given Governance store. Rehearsal: no hook, no snapshot."""
+    monkeypatch.setattr(state_root, "_CACHE", {None: tmp_path / "ambient-unused"})
+    diff, _, store, _, place, _, reg = _reg_world(trees, tmp_path, _NO_ROW_EDIT)
+    store.close()
+    gov = tmp_path / "gov" / "governance.db"
+    with ri.PRODUCTION_TOOLINGS.registry(reg, gov) as tooling:
+        assert tooling._reconcile_hook is None and tooling._snapshot_hook is not None
+        assert tooling._mk.db_path == gov
+    with ri.REHEARSAL_TOOLINGS.registry(reg, gov) as tooling:
+        assert tooling._reconcile_hook is None and tooling._snapshot_hook is None
+        tooling.add_instance(compose_registry_row(diff.candidate_rows[_NEW_PROFILE],
+                                                  place[_NEW_PROFILE], "t"))
+    assert [p for p in tmp_path.rglob("*") if "snapshot" in p.name] == []
+    assert ri.REHEARSAL_TOOLINGS.governance(gov).db_path == gov
 
 
 def test_placement_entry_of_an_introduced_profile_not_added_is_accepted(trees, tmp_path: Path) -> None:

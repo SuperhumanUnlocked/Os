@@ -484,21 +484,38 @@ ADD through the owners (each refuses an ID the diff does not introduce or the in
 
 Every client a release introduces needs its own entry in the candidate authz manifest; a missing entry is refused, never replaced by a default. An explicitly declared role with every flag false and no extra grants is a role like any other and is judged by MK.
 
-Operator text names IDs, keys, portable values and placement values; binding values never appear. Imports: `reference_intake` imports `MK/governance/tooling` (`NewClient`, `ClientCreationRefused`) and reaches every other MK and EC rule through `lane_reference`.
+Operator text names IDs, keys, portable values and placement values; binding values never appear. Imports: `reference_intake` imports `MK/governance/tooling` (`NewClient`, `ClientCreationRefused`, `GovernanceTooling`), `MK/governance/store` (`MKStore`) and `EC/registry` `store` / `tooling` (`RegistryStore`, `RegistryTooling`) for `OwnerToolings`, and reaches every other MK and EC rule through `lane_reference`.
 
 ### Release migration (`cli release-migrate`)
 
-`python -m Gepetto.persistence release-migrate --release-lock <token>` is meant to run as a **direct child of the release flow's pwsh**: the lock's `pid` must be this process's parent. The productive-state guard first admits every registered store. Then `authorize_release_migration(DEFAULT_DB_REGISTRY, token)` decides once for all of them, because after the first store migrates its live store no longer equals its snapshot, so a second authorization would refuse. A refusal prints `release-migrate | REFUSED | <code> | <path> <detail>` to stderr, exits 1, and touches no store. Otherwise each authorized store runs `MigrationRunner(..., pre_migration_hook=<pre_migration snapshot>, authority=<its authority>)` in registry order. The first failure stops the run.
+`python -m Gepetto.persistence release-migrate --release-lock <token>` is meant to run as a **direct child of the release flow's pwsh**: the lock's `pid` must be this process's parent. The productive-state guard first admits every registered store. Then `authorize_release_migration(DEFAULT_DB_REGISTRY, token)` decides once for all of them, because after the first mutation a live store no longer equals its snapshot, so a second authorization would refuse; no equivalence check runs after the first mutation. A refusal prints `release-migrate | REFUSED | <code> | <path> <detail>` to stderr, exits 1, and touches no store. Writable toolings are composed only after that. Order:
 
-stdout, one line per store (exit 0 only when no line is FAILED):
+1. **Migrations** — each authorized store with versions runs `MigrationRunner(..., pre_migration_hook=<pre_migration snapshot>, authority=<its authority>)` in registry order; an authority with an empty version list (ADDs only) skips the runner.
+2. **Governance ADDs**, then 3. **Registry ADDs** — `reference_intake.run_reference_adds(authority, authority.added_ids, ..., toolings=PRODUCTION_TOOLINGS)`.
+
+The first failure stops the run; every later migration and every later ID is UNTOUCHED.
+
+**Guarded ADD step** (`run_reference_adds`): before anything is composed, the authority must be a `MigrationAuthority` whose `covers_ids` names exactly the IDs on the role's store, else `REFERENCE_ADD_NOT_AUTHORIZED` (raised, nothing written). It reads the diff of the authority's outgoing and executing trees and the productive input (the readers of rehearsal and admission), composes the owner tooling, and per ID runs `authority.recheck()` (lock, migration bytes, artifact sha256, input digest) and then the WO-3-D ADD (`add_governance_client` with actor `release-migrate`, `add_registry_profile`). The first failing ID stops the step, the rest are UNTOUCHED. After all IDs, `judge_store` on a byte copy of the live store must judge every added ID NOOP, else the role is FAILED (`REFERENCE_REPLAY_NOT_NOOP`).
+
+**Owner toolings** (`reference_intake.OwnerToolings`, composition only; `reconcile_hook` is always `None`, so an ADD triggers no device action; the Registry store handle is closed by its context manager):
+- `PRODUCTION_TOOLINGS`: `GovernanceTooling` on the productive Governance store (no hook); `RegistryTooling` on the productive Registry store with `MKStore` of the productive Governance store (client check) and the registry auto-snapshot hook (`db_registry.make_auto_snapshot_hook`).
+- `REHEARSAL_TOOLINGS`: the same on scratch stores without any hook, so nothing writes a snapshot; `REHEARSAL_TOOLINGS.governance` and `REHEARSAL_TOOLINGS.registry` fit `rehearse_release`'s two factory parameters.
+
+stdout, one line per store and per ADD ID (exit 0 only when nothing FAILED):
 
 ```
-release-migrate | NO-OP | no productive store has pending migrations      (nothing pending anywhere; no lock read)
+release-migrate | NO-OP | no productive store has pending migrations or reference ADDs
 release-migrate | <db> | APPLIED | v<from> -> v<to> | <NNN, ...>
-release-migrate | <db> | NO-OP | no pending migrations
+release-migrate | <db> | NO-OP | no pending migrations and no reference ADDs
 release-migrate | <db> | FAILED | v<from> -> v<reached> reached | <ErrorType>: <detail>
 release-migrate | <db> | UNTOUCHED | v<from> | pending <NNN, ...> not started
+release-migrate | <db> | ADD | <id> | ADDED
+release-migrate | <db> | ADD | <id> | FAILED | <code>: <text>
+release-migrate | <db> | ADD | <id> | UNTOUCHED
+release-migrate | <db> | FAILED | REFERENCE_REPLAY_NOT_NOOP: <ids>      (after every ID was added)
 ```
+
+`<text>` names IDs, keys and codes only: a Registry owner refusal is reduced to `<id>: <owner error class>` (its own text can carry placement values), a Governance refusal is MK's verdict (fields and reasons).
 
 `v<reached>` is read from a byte copy after the failure (`v?` when unreadable). A store's own migrations stop at its first failing file, each file in its own transaction.
 
@@ -667,7 +684,7 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 | `seed_validation.py` | Export validation gate: `validate_export()`, `GateFault`, semantic-check protocol. |
 | `state_root.py` | State-root resolvers, release identity, `is_production_root()`, `dev_checkout_refusal()`, `productive_marker()`. |
 | `lane_reference.py` | `load_lane_reference()`, `LaneReference`, `LaneReferenceRefused`, `LaneRefusal` — read-only composition of a dev lane's roster + machine input; public file-only loaders `load_reference_baseline()`, `load_reference_manifest()`, `ReferenceBaseline`, `ReferenceSource`. |
-| `reference_intake.py` | `diff_reference()`, `diff_authz()`, `judge_store()`, `typed_equal()`, `read_topology_inputs()`, `read_placement_inputs()`, `introduced_without_role()`, `add_governance_client()`, `add_registry_profile()`, `ReferenceDiff`, `AuthzDiff`, `RoleVerdicts`, `IdVerdict`, `Verdict`, `TopologyInput`, `PlacementInput`, `ReferenceRefused` — reference-artifact diff of two release trees, per-ID verdicts against a store copy, the productive inputs of the introduced IDs and their ADD through the owners. |
+| `reference_intake.py` | `diff_reference()`, `diff_authz()`, `judge_store()`, `typed_equal()`, `read_topology_inputs()`, `read_placement_inputs()`, `introduced_without_role()`, `add_governance_client()`, `add_registry_profile()`, `run_reference_adds()`, `OwnerToolings` (`PRODUCTION_TOOLINGS`, `REHEARSAL_TOOLINGS`), `ReferenceDiff`, `AuthzDiff`, `RoleVerdicts`, `IdVerdict`, `Verdict`, `TopologyInput`, `PlacementInput`, `ReferenceRefused` — reference-artifact diff of two release trees, per-ID verdicts against a store copy, the productive inputs of the introduced IDs and their ADD through the owners. |
 | `lane_provision.py` | `plan_lane_state()`, `LanePlan`, `LaneStateRefused`, `LaneStateRefusal` — write-free classification of a dev lane's four stores; `apply_lane_state()`, `LaneApplyResult`, `LaneApplyRefused`, `LaneApplyRefusal` — build or resume it through the owners' writers. |
 | `lane_reset.py` | `plan_lane_reset()`, `reset_lane_state()`, `LaneResetPlan`, `LaneResetResult`, `LaneResetRefused`, `LaneResetRefusal` — replace Registry and Governance of a dev lane and rebuild them through `apply_lane_state`. |
 | `db_registry.py` | `DbSpec`, `DEFAULT_DB_REGISTRY`, `expected_version()`, `db_file_name()`, `make_auto_snapshot_hook()` — neutral library seam for domain/EC/MK consumers. |
@@ -677,7 +694,7 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 
 ## Dependencies
 
-**Requires:** Python stdlib (`sqlite3`, `argparse`, `pathlib`, `json`, `re`, `difflib`, `tempfile`, `shutil`, `datetime`, `dataclasses`, `enum`, `contextlib`, `logging`, `ctypes` on Windows), PyYAML, and `Gepetto.config` (`loader`, `yaml_strict`). The CLI imports `EC/registry` (consistency scan, baseline restore) and `MK/governance` (consistency checks, reconstruction oracle) lazily, inside the semantic gate and seed-restore paths only. `lane_reference.py` imports `MK/governance` (`topology_local`, `topology_plan`, `identity`, `authz_manifest`) and `EC/registry` (`models`, `tooling`, `launch_schema`, `generator.core`) at module level; only `lane_provision.py`, `lane_reset.py` and `reference_intake.py` import it (the last imports one MK module itself, `MK/governance/tooling` for `NewClient`, and reaches every other MK and EC rule through `lane_reference`). `lane_provision.py` imports `MK/governance` (`consistency_checks`, `reconstruction_oracle`, `store`, `tooling`, `topology_apply`, `topology_local`) and `EC/registry` (`consistency_scan`, `store`, `tooling`, `generator.core`) at module level; only `lane_reset.py` and the `lane-provision` handler in `cli.py` (inside the function) import it. `lane_reset.py` imports `MK/governance` (`store`) at module level and builds on `lane_provision`'s planner and apply; only that handler imports it.
+**Requires:** Python stdlib (`sqlite3`, `argparse`, `pathlib`, `json`, `re`, `difflib`, `tempfile`, `shutil`, `datetime`, `dataclasses`, `enum`, `contextlib`, `logging`, `ctypes` on Windows), PyYAML, and `Gepetto.config` (`loader`, `yaml_strict`). The CLI imports `EC/registry` (consistency scan, baseline restore) and `MK/governance` (consistency checks, reconstruction oracle) lazily, inside the semantic gate and seed-restore paths only. `lane_reference.py` imports `MK/governance` (`topology_local`, `topology_plan`, `identity`, `authz_manifest`) and `EC/registry` (`models`, `tooling`, `launch_schema`, `generator.core`) at module level; only `lane_provision.py`, `lane_reset.py` and `reference_intake.py` import it (the last imports `MK/governance/tooling` for `NewClient` and `GovernanceTooling`, `MK/governance/store` and `EC/registry` `store` and `tooling` to compose the owners' write facades for the release ADDs, and reaches every other MK and EC rule through `lane_reference`). `lane_provision.py` imports `MK/governance` (`consistency_checks`, `reconstruction_oracle`, `store`, `tooling`, `topology_apply`, `topology_local`) and `EC/registry` (`consistency_scan`, `store`, `tooling`, `generator.core`) at module level; only `lane_reset.py` and the `lane-provision` handler in `cli.py` (inside the function) import it. `lane_reset.py` imports `MK/governance` (`store`) at module level and builds on `lane_provision`'s planner and apply; only that handler imports it.
 **Used By:**
 - `python -m Gepetto.persistence` CLI (operator-driven)
 - the bootstrap campaign (`Gepetto/EC/bootstrap`) runs `release-identity` and `preflight --dry-run` to inform the start plan, then `preflight` (`preflight --release` for `start/restart --release`) as the mutating pre-spawn step (all as subprocesses)

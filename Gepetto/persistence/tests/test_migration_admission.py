@@ -35,10 +35,12 @@ from typing import Any, Callable, Optional
 
 import pytest
 
+from Gepetto.EC.registry.tooling import ClientFKError, RegistryTooling
 from Gepetto.MK.governance.testing import provision_test_governance_db
 from Gepetto.persistence import cli as cli_mod
 from Gepetto.persistence import migration_admission as ma
 from Gepetto.persistence import migration_rehearsal as mr
+from Gepetto.persistence import reference_intake as ri
 from Gepetto.persistence import state_root as sr
 from Gepetto.persistence.cli import main
 from Gepetto.persistence.db_registry import DbSpec
@@ -62,6 +64,7 @@ from Gepetto.persistence.tests.test_lane_reference import (
     _placement,
 )
 from Gepetto.persistence.tests.test_migration_rehearsal import (
+    _REGISTRY_013,
     _gov_factory,
     _reg_factory,
 )
@@ -455,7 +458,7 @@ def test_release_migrate_without_pending_work_is_one_no_op(production, tmp_path,
     release.write()
     assert main(["release-migrate", "--release-lock", release.token], db_registry=specs) == 0
     assert _release_lines(capsys.readouterr().out) == [
-        "release-migrate | NO-OP | no productive store has pending migrations"]
+        "release-migrate | NO-OP | no productive store has pending migrations or reference ADDs"]
 
 
 # --------------------------------------------------------------------------
@@ -480,13 +483,17 @@ class _RefRelease:
         _edit_json(self.executing, _GOV_BASELINE, introduce)
         _declare_role(self.executing, _ALL_FALSE_ROLE)
 
-    def introduce_profile(self, client_id: str) -> dict:
+    def introduce_profile(self, client_id: str, *more: str) -> dict:
+        """Introduce ``probe-introduced`` (and ``more`` IDs) for ``client_id``,
+        with a placement entry each; returns the first one's entry."""
         def introduce(data: dict) -> None:
             _introduce_profile(data)
             _profiles(data)[-1]["client_id"] = client_id
+            for pid in more:
+                _profiles(data).append({**_profiles(data)[-1], "runtime_profile_id": pid})
         _edit_json(self.executing, _REG_BASELINE, introduce)
-        row = _profiles(json.loads(self.executing.joinpath(*_REG_BASELINE).read_text("utf-8")))[-1]
-        place = _placement([row])
+        rows = _profiles(json.loads(self.executing.joinpath(*_REG_BASELINE).read_text("utf-8")))
+        place = _placement(rows[-1 - len(more):])
         self.placement(place)
         return place[_NEW_PROFILE]
 
@@ -527,25 +534,31 @@ class _RefRelease:
             conn.commit()
 
 
-@pytest.fixture
-def ref(production, tmp_path) -> _RefRelease:
-    """Live Governance (internal_0, external_1, internal_2) and an empty Registry,
-    both current, in the marked state; the executing release r1 and its sibling
-    r0 (the outgoing release) carry copies of the tracked sources."""
+def _ref_release(production, tmp_path, *, registry_pending: bool = False) -> _RefRelease:
+    """Live Governance (internal_0, external_1, internal_2) and an empty Registry
+    (current, or at v12 with ``registry_pending`` and an owner declaration for
+    013 in a copied migrations dir) in the marked state; the executing release
+    r1 and its sibling r0 (the outgoing release) carry copies of the tracked
+    sources."""
     state, prod = production
     identity = sr.production_identity()
     build = tmp_path / "build"
     (build / "governance").mkdir(parents=True)
     gov = provision_test_governance_db(build / "governance", clients=["external_1", "internal_2"])
     stamp_identity(gov, db_role="governance", schema_owner="MK")
+    reg_migrations = _REAL_ROOT.joinpath(*_EC, "migrations")
+    if registry_pending:
+        reg_migrations = tmp_path / "reg-migrations"
+        shutil.copytree(_REAL_ROOT.joinpath(*_EC, "migrations"), reg_migrations)
+        (reg_migrations / DECLARATIONS_FILE).write_text(_REGISTRY_013, encoding="utf-8")
     reg = build / "registry" / "registry.db"
     reg.parent.mkdir()
-    MigrationRunner(reg, _REAL_ROOT.joinpath(*_EC, "migrations")).migrate_up()
+    MigrationRunner(reg, reg_migrations).migrate_up(target=12 if registry_pending else None)
     stamp_identity(reg, db_role="registry", schema_owner="EC")
     specs = {}
     for role, owner, source, migrations in (
             ("governance", "MK", gov, _REAL_ROOT.joinpath(*_MK, "migrations")),
-            ("registry", "EC", reg, _REAL_ROOT.joinpath(*_EC, "migrations"))):
+            ("registry", "EC", reg, reg_migrations)):
         db = state / role / f"{role}.db"
         db.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, db)
@@ -557,6 +570,11 @@ def ref(production, tmp_path) -> _RefRelease:
     _write_machine(instance, "client_topology.local.json",
                    {"version": 1, "clients": [_I2_ENTRY, _E9_ENTRY]})
     return _RefRelease(prod, executing, outgoing, instance, tmp_path / "scratch", specs)
+
+
+@pytest.fixture
+def ref(production, tmp_path) -> _RefRelease:
+    return _ref_release(production, tmp_path)
 
 
 def _with_production_e9(r: _RefRelease) -> None:
@@ -652,6 +670,111 @@ def test_a_reference_release_refuses_every_role(ref, setup, change, code, named)
         ref.authorize()
     assert refused.value.code == code, str(refused.value)
     assert named in str(refused.value) or refused.value.field == named, str(refused.value)
+
+
+# --------------------------------------------------------------------------
+# release-migrate runs the reference ADDs
+# --------------------------------------------------------------------------
+
+
+def _release_migrate(r: _RefRelease, capsys, monkeypatch) -> tuple[int, list[str]]:
+    monkeypatch.setenv("GEPETTO_INSTANCE_DIR", str(r.instance))
+    r.release.write()
+    code = main(["release-migrate", "--release-lock", r.release.token], db_registry=r.specs)
+    return code, _release_lines(capsys.readouterr().out)
+
+
+def _ids(r: _RefRelease, role: str) -> list[str]:
+    table, key = ("clients", "client_id") if role == "governance" else (
+        "runtime_instances", "runtime_profile_id")
+    with closing(sqlite3.connect(r.specs[role].db_path)) as conn:
+        return [row[0] for row in conn.execute(f"SELECT {key} FROM {table} ORDER BY {key}")]
+
+
+def test_a_reference_only_release_adds_the_client_then_the_profile(ref, capsys, monkeypatch):
+    ref.introduce_client()
+    ref.introduce_profile(_E9)
+    ref.rehearse()
+    code, lines = _release_migrate(ref, capsys, monkeypatch)
+    assert (code, lines) == (0, [
+        f"release-migrate | governance | ADD | {_E9} | ADDED",
+        f"release-migrate | registry | ADD | {_NEW_PROFILE} | ADDED",
+    ])
+    assert _E9 in _ids(ref, "governance") and _ids(ref, "registry") == [_NEW_PROFILE]
+
+
+def test_migrations_run_before_the_adds(production, tmp_path, capsys, monkeypatch):
+    ref = _ref_release(production, tmp_path, registry_pending=True)
+    ref.introduce_profile("internal_2")
+    ref.rehearse()
+    code, lines = _release_migrate(ref, capsys, monkeypatch)
+    assert (code, lines) == (0, [
+        "release-migrate | governance | NO-OP | no pending migrations and no reference ADDs",
+        "release-migrate | registry | APPLIED | v12 -> v13 | 013",
+        f"release-migrate | registry | ADD | {_NEW_PROFILE} | ADDED",
+    ])
+
+
+def test_an_owner_refusal_stops_the_run_and_keeps_the_governance_add(ref, capsys, monkeypatch):
+    ref.introduce_client()
+    ref.introduce_profile(_E9, "probe-second")
+    ref.rehearse()
+
+    def refused(self, inst):
+        raise ClientFKError(f"client_id='{inst.client_id}' refused (test)")
+    monkeypatch.setattr(RegistryTooling, "add_instance", refused)
+    code, lines = _release_migrate(ref, capsys, monkeypatch)
+    assert (code, lines) == (1, [
+        f"release-migrate | governance | ADD | {_E9} | ADDED",
+        f"release-migrate | registry | ADD | {_NEW_PROFILE} | FAILED | "
+        f"REFERENCE_ADD_REFUSED: {_NEW_PROFILE}: ClientFKError",
+        "release-migrate | registry | ADD | probe-second | UNTOUCHED",
+    ])
+    assert _E9 in _ids(ref, "governance") and _ids(ref, "registry") == []
+
+
+def test_a_failed_migration_leaves_every_add_untouched(production, tmp_path, capsys, monkeypatch):
+    ref = _ref_release(production, tmp_path, registry_pending=True)
+    ref.introduce_client()
+    ref.introduce_profile(_E9)
+    ref.rehearse()
+
+    def failing(db_path, *args, **kwargs):
+        raise SnapshotError("disk full (test)")
+    monkeypatch.setattr(cli_mod, "snapshot_database", failing)
+    code, lines = _release_migrate(ref, capsys, monkeypatch)
+    assert (code, lines) == (1, [
+        "release-migrate | registry | FAILED | v12 -> v12 reached | SnapshotError: disk full (test)",
+        f"release-migrate | governance | ADD | {_E9} | UNTOUCHED",
+        f"release-migrate | registry | ADD | {_NEW_PROFILE} | UNTOUCHED",
+    ])
+    assert _E9 not in _ids(ref, "governance")
+
+
+def test_an_add_without_covering_authority_writes_nothing(ref):
+    ref.introduce_profile("internal_2")
+    ref.rehearse()
+    authority = ref.authorize()["registry"]
+    before = ref.specs["registry"].db_path.read_bytes()
+    for wrong, ids in ((authority, ("probe-other",)), (None, (_NEW_PROFILE,))):
+        with pytest.raises(ri.ReferenceRefused) as refused:
+            ri.run_reference_adds(wrong, ids, governance_db=ref.specs["governance"].db_path,
+                                  registry_db=ref.specs["registry"].db_path)
+        assert refused.value.code is ri.ReferenceRefusal.ADD_NOT_AUTHORIZED
+    assert ref.specs["registry"].db_path.read_bytes() == before
+
+
+def test_an_input_change_after_authorization_refuses_before_the_add(ref):
+    place = ref.introduce_profile("internal_2")
+    ref.rehearse()
+    authority = ref.authorize()["registry"]
+    ref.placement({_NEW_PROFILE: {**place, "port": place["port"] + 1}})
+    step = ri.run_reference_adds(authority, authority.added_ids,
+                                 governance_db=ref.specs["governance"].db_path,
+                                 registry_db=ref.specs["registry"].db_path)
+    assert step.failed and [(o.id, o.status, o.code) for o in step.outcomes] == [
+        (_NEW_PROFILE, "FAILED", ma.REFERENCE_INPUT_CHANGED)]
+    assert _ids(ref, "registry") == []
 
 
 def test_an_input_change_after_authorization_fails_the_recheck(ref):

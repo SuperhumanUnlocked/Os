@@ -3174,6 +3174,7 @@
     "Gepetto/persistence/cli.py",
     "Gepetto/persistence/lane_provision.py",
     "Gepetto/persistence/lane_reference.py",
+    "Gepetto/persistence/reference_intake.py",
     "tools/provision_mcp_http_candidate.py"
    ],
    "providers": [
@@ -3414,6 +3415,7 @@
     "Gepetto/persistence/tests/test_lane_provision.py",
     "Gepetto/persistence/tests/test_lane_reference.py",
     "Gepetto/persistence/tests/test_lane_reset.py",
+    "Gepetto/persistence/tests/test_migration_admission.py",
     "Gepetto/persistence/tests/test_migration_rehearsal.py",
     "Gepetto/persistence/tests/test_recovery.py",
     "Gepetto/persistence/tests/test_reference_intake.py",
@@ -6036,7 +6038,8 @@
     "Gepetto/M2/service.py",
     "Gepetto/persistence/cli.py",
     "Gepetto/persistence/lane_provision.py",
-    "Gepetto/persistence/lane_reference.py"
+    "Gepetto/persistence/lane_reference.py",
+    "Gepetto/persistence/reference_intake.py"
    ],
    "providers": [
     "Gepetto/EC/device_agents/tests/_release_fixture.py",
@@ -6111,6 +6114,7 @@
     "Gepetto/persistence/tests/test_lane_provision.py",
     "Gepetto/persistence/tests/test_lane_reference.py",
     "Gepetto/persistence/tests/test_lane_reset.py",
+    "Gepetto/persistence/tests/test_migration_admission.py",
     "Gepetto/persistence/tests/test_migration_rehearsal.py",
     "Gepetto/persistence/tests/test_recovery.py",
     "Gepetto/persistence/tests/test_reference_intake.py",
@@ -6399,7 +6403,8 @@
     "Gepetto/EC/router/service.py",
     "Gepetto/M2/policy/governance_bundle.py",
     "Gepetto/M2/service.py",
-    "Gepetto/persistence/lane_provision.py"
+    "Gepetto/persistence/lane_provision.py",
+    "Gepetto/persistence/reference_intake.py"
    ],
    "providers": [
     "Gepetto/EC/profiles/tests/_fixtures.py",
@@ -6671,7 +6676,8 @@
     "Gepetto/E3/assessment/method_v2_summary.py",
     "Gepetto/EC/registry/cli.py",
     "Gepetto/persistence/lane_provision.py",
-    "Gepetto/persistence/lane_reference.py"
+    "Gepetto/persistence/lane_reference.py",
+    "Gepetto/persistence/reference_intake.py"
    ],
    "providers": [],
    "tests": [
@@ -6683,6 +6689,7 @@
     "Gepetto/EC/registry/tests/test_tooling_client_fk.py",
     "Gepetto/EC/registry/tests/test_tooling_reconcile_hook.py",
     "Gepetto/EC/registry/tests/test_tooling_snapshot_hook.py",
+    "Gepetto/persistence/tests/test_migration_admission.py",
     "Gepetto/persistence/tests/test_migration_rehearsal.py",
     "Gepetto/persistence/tests/test_reference_intake.py",
     "Gepetto/persistence/tests/test_state_root.py"
@@ -9356,7 +9363,8 @@
     "Gepetto/MK/governance/tooling.py",
     "Gepetto/MK/governance/topology_apply.py",
     "Gepetto/persistence/lane_provision.py",
-    "Gepetto/persistence/lane_reset.py"
+    "Gepetto/persistence/lane_reset.py",
+    "Gepetto/persistence/reference_intake.py"
    ],
    "providers": [],
    "tests": [
@@ -10775,7 +10783,8 @@
     "Gepetto/persistence/lane_reset.py",
     "Gepetto/persistence/migration_admission.py",
     "Gepetto/persistence/migration_rehearsal.py",
-    "Gepetto/persistence/recovery.py"
+    "Gepetto/persistence/recovery.py",
+    "Gepetto/persistence/reference_intake.py"
    ],
    "providers": [
     "Gepetto/EC/file_service/test_support.py",
@@ -10877,6 +10886,7 @@
    "production": [
     "Gepetto/persistence/cli.py",
     "Gepetto/persistence/recovery.py",
+    "Gepetto/persistence/reference_intake.py",
     "Gepetto/persistence/runner.py"
    ],
    "providers": [],
@@ -10912,11 +10922,13 @@
   },
   "Gepetto/persistence/reference_intake.py": {
    "production": [
+    "Gepetto/persistence/cli.py",
     "Gepetto/persistence/migration_admission.py",
     "Gepetto/persistence/migration_rehearsal.py"
    ],
    "providers": [],
    "tests": [
+    "Gepetto/persistence/tests/test_migration_admission.py",
     "Gepetto/persistence/tests/test_reference_intake.py"
    ]
   },

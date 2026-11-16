@@ -35,7 +35,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import sqlite3
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from enum import StrEnum
@@ -44,7 +48,14 @@ from types import MappingProxyType
 from typing import Any, Mapping, Optional
 
 from Gepetto.config.loader import resolve_instance_dir
-from Gepetto.MK.governance.tooling import ClientCreationRefused, NewClient
+from Gepetto.EC.registry.store import RegistryStore
+from Gepetto.EC.registry.tooling import RegistryTooling
+from Gepetto.MK.governance.store import MKStore
+from Gepetto.MK.governance.tooling import (
+    ClientCreationRefused,
+    GovernanceTooling,
+    NewClient,
+)
 from Gepetto.persistence.baseline import project_curated
 from Gepetto.persistence.classification import introspect_schema
 from Gepetto.persistence.lane_reference import (
@@ -90,6 +101,8 @@ class ReferenceRefusal(StrEnum):
     PLACEMENT_INVALID = "PLACEMENT_INVALID"
     ADD_NOT_GENERATABLE = "REFERENCE_ADD_NOT_GENERATABLE"
     ADD_REFUSED = "REFERENCE_ADD_REFUSED"
+    ADD_NOT_AUTHORIZED = "REFERENCE_ADD_NOT_AUTHORIZED"
+    REPLAY_NOT_NOOP = "REFERENCE_REPLAY_NOT_NOOP"
 
 
 class ReferenceRefused(Exception):
@@ -831,8 +844,190 @@ def add_registry_profile(diff: ReferenceDiff, profile_id: str, placement: Placem
                                f"{type(error).__name__}: {error}") from error
 
 
+# ==========================================================================
+# Owner toolings: the one composition, two configurations
+# ==========================================================================
+
+
+@dataclass(frozen=True)
+class OwnerToolings:
+    """How the owners' write facades are composed on store paths.
+
+    Composition only: no authorization, no mutation. ``reconcile_hook`` is
+    always ``None`` -- a reference ADD triggers no device action -- and the
+    Governance tooling never gets a hook. ``registry_snapshots`` gives the
+    Registry tooling the registry auto-snapshot hook (production); without it
+    no snapshot is written (rehearsal on scratch stores). ``registry`` is a
+    context manager, so its store handle is closed on every path.
+    """
+
+    name: str
+    registry_snapshots: bool
+
+    def governance(self, governance_db: Path) -> GovernanceTooling:
+        return GovernanceTooling(Path(governance_db))
+
+    @contextmanager
+    def registry(self, registry_db: Path, governance_db: Path) -> Iterator[RegistryTooling]:
+        hook = None
+        if self.registry_snapshots:
+            from Gepetto.persistence.db_registry import make_auto_snapshot_hook
+
+            hook = make_auto_snapshot_hook("registry", Path(registry_db))
+        store = RegistryStore(Path(registry_db))
+        try:
+            yield RegistryTooling(store, snapshot_hook=hook, reconcile_hook=None,
+                                  mk_store=MKStore(Path(governance_db)))
+        finally:
+            store.close()
+
+
+REHEARSAL_TOOLINGS = OwnerToolings("rehearsal", registry_snapshots=False)
+PRODUCTION_TOOLINGS = OwnerToolings("production", registry_snapshots=True)
+
+
+# ==========================================================================
+# The guarded ADD step of a release
+# ==========================================================================
+
+ADD_ACTOR = "release-migrate"
+ADDED, FAILED, UNTOUCHED = "ADDED", "FAILED", "UNTOUCHED"
+
+
+@dataclass(frozen=True)
+class AddOutcome:
+    """One ID of a guarded ADD step. ``text`` names IDs, keys and codes only."""
+
+    id: str
+    status: str
+    code: Optional[str] = None
+    text: str = ""
+
+
+@dataclass(frozen=True)
+class AddStep:
+    """A role's ADDs: one outcome per ID, and ``failure`` (``code: text``) when
+    the step failed -- at an ID, or afterwards when the live store did not
+    judge every added ID NOOP."""
+
+    role: str
+    outcomes: tuple[AddOutcome, ...]
+    failure: Optional[str] = None
+
+    @property
+    def failed(self) -> bool:
+        return self.failure is not None
+
+
+def _operator_text(role: str, refused: ReferenceRefused) -> str:
+    """A refusal as release output: the Registry owner's text can carry
+    placement values, so it is reduced to the subject and the owner's error
+    class; Governance texts are MK verdicts (fields and reasons only)."""
+    if role != GOVERNANCE_SOURCE.db_role:
+        if refused.code is ReferenceRefusal.ADD_REFUSED and ":" in refused.detail:
+            return f"{refused.subject}: {refused.detail.split(':', 1)[0]}"
+        return refused.subject
+    return refused.detail
+
+
+@contextmanager
+def _live_copy(db_path: Path) -> Iterator[Path]:
+    """A byte copy (db and ``-wal``) in a fresh temp directory; never ``-shm``."""
+    with tempfile.TemporaryDirectory(prefix="gepetto-add-check-") as tmp:
+        copy = Path(tmp) / Path(db_path).name
+        shutil.copyfile(db_path, copy)
+        wal = Path(db_path).with_name(Path(db_path).name + "-wal")
+        if wal.exists():
+            shutil.copyfile(wal, copy.with_name(copy.name + "-wal"))
+        yield copy
+
+
+def run_reference_adds(authority: Any, ids: Any, *, governance_db: Path, registry_db: Path,
+                       toolings: OwnerToolings = PRODUCTION_TOOLINGS,
+                       actor: str = ADD_ACTOR) -> AddStep:
+    """ADD ``ids`` of one reference role under its ``MigrationAuthority``.
+
+    Guard first, before anything is composed: ``authority`` must be a
+    ``MigrationAuthority`` whose ``covers_ids`` names exactly ``ids`` on the
+    role's store; otherwise ``REFERENCE_ADD_NOT_AUTHORIZED`` is raised and
+    nothing is written. Then the diff of the authority's outgoing and
+    executing trees and the productive input (the same readers as rehearsal
+    and admission) are read, the owner tooling is composed, and per ID:
+    ``authority.recheck()`` (lock, migration bytes, artifacts, input digest),
+    then the WO-3-D ADD. The first failing ID stops the step; the rest are
+    UNTOUCHED. After every ID is added, ``judge_store`` on a byte copy of the
+    live store must find each added ID NOOP, else the step fails
+    (``REFERENCE_REPLAY_NOT_NOOP``). Refusals of the step are outcomes, never
+    raised (except the guard).
+    """
+    from Gepetto.persistence.migration_admission import (
+        AdmissionRefused,
+        MigrationAuthority,
+    )
+
+    ids = tuple(ids)
+    role = getattr(authority, "role", None)
+    store = {GOVERNANCE_SOURCE.db_role: Path(governance_db),
+             REGISTRY_SOURCE.db_role: Path(registry_db)}.get(role)
+    if (not isinstance(authority, MigrationAuthority) or store is None or not ids
+            or not authority.covers_ids(store, ids)):
+        raise ReferenceRefused(ReferenceRefusal.ADD_NOT_AUTHORIZED, str(store or role),
+                               f"no authority of this release covers the ADD of {', '.join(ids)}")
+    outcomes: list[AddOutcome] = []
+
+    def fail(index: int, code: str, text: str) -> AddStep:
+        outcomes.append(AddOutcome(ids[index], FAILED, code, text))
+        outcomes.extend(AddOutcome(i, UNTOUCHED) for i in ids[index + 1:])
+        return AddStep(role, tuple(outcomes), f"{code}: {text}")
+
+    try:
+        diff = diff_reference(role, authority.outgoing_root, authority.candidate_root)
+        if role == GOVERNANCE_SOURCE.db_role:
+            topology = read_topology_inputs(diff.restricted_to(ids), authority.instance_dir)
+        else:
+            placement = read_placement_inputs(diff, authority.instance_dir, ids=ids)
+    except ReferenceRefused as refused:
+        return fail(0, refused.code.value, _operator_text(role, refused))
+
+    def each(add: Any) -> Optional[AddStep]:
+        for index, item in enumerate(ids):
+            try:
+                authority.recheck()
+                add(item)
+            except AdmissionRefused as refused:
+                return fail(index, refused.code, refused.detail)
+            except ReferenceRefused as refused:
+                return fail(index, refused.code.value, _operator_text(role, refused))
+            outcomes.append(AddOutcome(item, ADDED))
+        return None
+
+    if role == GOVERNANCE_SOURCE.db_role:
+        tooling = toolings.governance(store)
+        step = each(lambda item: add_governance_client(
+            diff, item, topology, authority.candidate_root, tooling, actor=actor))
+    else:
+        with toolings.registry(store, Path(governance_db)) as tooling:
+            step = each(lambda item: add_registry_profile(diff, item, placement, tooling))
+    if step is not None:
+        return step
+    with _live_copy(store) as copy:
+        verdicts = {v.id: v.verdict for v in judge_store(diff, copy).verdicts}
+    not_noop = [i for i in ids if verdicts.get(i) is not Verdict.NOOP]
+    if not_noop:
+        return AddStep(role, tuple(outcomes), f"{ReferenceRefusal.REPLAY_NOT_NOOP.value}: "
+                                              f"live {role} does not hold {', '.join(not_noop)} as added")
+    return AddStep(role, tuple(outcomes))
+
+
 __all__ = [
     "ABSENT",
+    "ADD_ACTOR",
+    "PRODUCTION_TOOLINGS",
+    "REHEARSAL_TOOLINGS",
+    "AddOutcome",
+    "AddStep",
+    "OwnerToolings",
+    "run_reference_adds",
     "AuthzDiff",
     "ColumnChange",
     "FieldDifference",
