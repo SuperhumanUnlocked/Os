@@ -10,16 +10,21 @@ identity -- no second authority, nothing persisted, no environment read.
   from a copy. An absent store refuses ``STORE_MISSING`` (a missing store of an
   existing role is never created by migration; recovery rules apply); an
   unreadable copy refuses ``PENDING_UNREADABLE``, never "no work".
-* ``authorize_release_migration`` -- all-or-nothing for one release. It checks
-  the lock (closed key set, ``op`` release, ``tag`` = identity, token equal,
-  ``pid == os.getppid()``), the receipt its ``attempt_id`` names (same tag and
-  commit, migration phase), and for every role with pending work the
-  rehearsal record (role/store, source sha256, candidate, migration and
-  declaration hashes, versions, ``record_digest``, verdict PASS). Only then are
-  copies of all affected live stores compared with their bound snapshots
-  (``compare_stores``, nothing declared); one difference refuses every role.
-  The result is one ``MigrationAuthority`` per affected role, or a refusal and
-  no authority at all.
+* ``authorize_release_migration`` -- all-or-nothing for one release. With a
+  token it checks the lock (closed key set, ``op`` release, ``tag`` = identity,
+  token equal, ``pid == os.getppid()``) and the receipt its ``attempt_id``
+  names (same tag and commit, migration phase). Then every marked role's
+  version-2 rehearsal record (role/store, source sha256, candidate, migration
+  and declaration hashes, versions, ``record_digest``, verdict PASS), its
+  reference block and role state, and the Registry's binding to the
+  Governance record. A changed reference artifact must be reproduced from the
+  outgoing and executing release trees; a role the release does not write
+  (not MUTATED) is re-checked on a live copy only where the release depends
+  on it; the productive input of every ADD must reproduce its digest. Only
+  then are copies of the MUTATED roles' live stores compared with their
+  bound snapshots (``compare_stores``, nothing declared). The result is one
+  ``MigrationAuthority`` per MUTATED role (its versions and ADD IDs), or a
+  refusal and no authority at all.
 * ``authorize_qualified_recovery`` -- a missing or corrupt productive store on
   the production root, never while ``release.lock`` exists. Its authority
   names exactly one replacement path beside that store.
@@ -79,6 +84,8 @@ REHEARSAL_RECORD_MISSING = "REHEARSAL_RECORD_MISSING"
 REHEARSAL_RECORD_MISMATCH = "REHEARSAL_RECORD_MISMATCH"
 REHEARSAL_NOT_PASS = "REHEARSAL_NOT_PASS"
 LIVE_SNAPSHOT_DIFFERENT = "LIVE_SNAPSHOT_DIFFERENT"
+REFERENCE_LIVE_DIFFERENT = "REFERENCE_LIVE_DIFFERENT"
+REFERENCE_INPUT_CHANGED = "REFERENCE_INPUT_CHANGED"
 RECOVERY_UNDER_RELEASE_LOCK = "RECOVERY_UNDER_RELEASE_LOCK"
 RECOVERY_NOT_QUALIFIED = "RECOVERY_NOT_QUALIFIED"
 
@@ -272,7 +279,13 @@ def _one(entries: list, role: str, path: Path, what: str) -> Optional[dict[str, 
 
 @dataclass(frozen=True)
 class MigrationAuthority:
-    """Leave to migrate exactly ``db_path`` through ``versions`` in this attempt."""
+    """Leave for one MUTATED role in this attempt: migrate exactly ``db_path``
+    through ``versions`` (possibly none) and ADD exactly ``added_ids``.
+
+    For a role with ADDs it also carries what keeps them bound: the record's
+    ``input_digest``, the artifact sha256 pair (outgoing, candidate) and the
+    two release trees and instance directory the input is re-read from.
+    """
 
     role: str
     db_path: Path
@@ -283,13 +296,25 @@ class MigrationAuthority:
     lock_path: Path
     lock_pid: int
     lock_token: str
+    added_ids: tuple[str, ...] = ()
+    input_digest: Optional[str] = None
+    artifact: Optional[tuple[str, str]] = None
+    outgoing_root: Optional[Path] = None
+    candidate_root: Optional[Path] = None
+    instance_dir: Optional[Path] = None
 
     def covers(self, db_path: str | Path, versions: tuple[int, ...]) -> bool:
         return (os.path.normcase(os.path.abspath(db_path)) == os.path.normcase(str(self.db_path))
                 and tuple(versions) == self.versions)
 
+    def covers_ids(self, db_path: str | Path, ids: Any) -> bool:
+        """True iff ``ids`` are exactly this authority's ADD IDs on ``db_path``."""
+        return (os.path.normcase(os.path.abspath(db_path)) == os.path.normcase(str(self.db_path))
+                and frozenset(ids) == frozenset(self.added_ids))
+
     def recheck(self) -> None:
-        """Cheap re-check right before use: same lock holder, same SQL bytes."""
+        """Cheap re-check right before use: same lock holder, same SQL bytes,
+        and for ADDs the same artifacts and the same productive input."""
         try:
             doc = _read_json(self.lock_path)
         except (OSError, UnicodeDecodeError, ValueError) as error:
@@ -306,6 +331,56 @@ class MigrationAuthority:
                     REHEARSAL_RECORD_MISMATCH, self.db_path,
                     f"migration {path.name} changed since authorization", field="migrations",
                 )
+        if self.added_ids:
+            diff = _reference_diff(self.role, self.db_path, self.outgoing_root, self.candidate_root)
+            if (diff.outgoing_sha256, diff.candidate_sha256) != self.artifact:
+                raise AdmissionRefused(
+                    REHEARSAL_RECORD_MISMATCH, self.db_path,
+                    "reference: an artifact changed since authorization", field="reference",
+                )
+            _require_input(self.role, self.db_path, diff, self.added_ids, self.instance_dir,
+                           self.input_digest)
+
+
+def _reference_diff(db_role: str, db_path: Path, outgoing: Optional[Path], candidate: Optional[Path]):
+    from Gepetto.persistence import reference_intake as ri
+
+    try:
+        return ri.diff_reference(db_role, Path(outgoing), Path(candidate))  # type: ignore[arg-type]
+    except ri.ReferenceRefused as refused:
+        raise AdmissionRefused(
+            REHEARSAL_RECORD_MISMATCH, db_path, f"reference: {refused.code.value}: {refused.detail}",
+            field="reference",
+        ) from refused
+
+
+def _input_digest(db_role: str, diff, added: tuple[str, ...], instance_dir: Optional[Path]) -> str:
+    """The digest the rehearsal recorded for the productive input of ``added``
+    (the same reader calls as ``migration_rehearsal``)."""
+    from Gepetto.persistence import reference_intake as ri
+
+    if db_role == "governance":
+        return ri.read_topology_inputs(diff.restricted_to(added), instance_dir).digest
+    return ri.read_placement_inputs(diff, instance_dir, ids=added).digest
+
+
+def _require_input(db_role: str, db_path: Path, diff, added: tuple[str, ...],
+                   instance_dir: Optional[Path], recorded: Optional[str]) -> None:
+    from Gepetto.persistence import reference_intake as ri
+
+    try:
+        digest = _input_digest(db_role, diff, added, instance_dir)
+    except ri.ReferenceRefused as refused:
+        raise AdmissionRefused(
+            REFERENCE_INPUT_CHANGED, db_path,
+            f"the productive input of {', '.join(added)} no longer reads: {refused.code.value}: "
+            f"{refused.subject}",
+        ) from refused
+    if digest != recorded:
+        raise AdmissionRefused(
+            REFERENCE_INPUT_CHANGED, db_path,
+            f"the productive input of {', '.join(added)} differs from the rehearsed one",
+        )
 
 
 def _mismatch(spec: "DbSpec", field: str, detail: str) -> AdmissionRefused:
@@ -407,15 +482,183 @@ def _equivalence(roles: Iterator[tuple["DbSpec", Path, str]], scratch_dir: Optio
                 )
 
 
+@dataclass
+class _Bound:
+    """One marked role as admission judges it."""
+
+    spec: "DbSpec"
+    record: dict[str, Any]
+    snapshot: dict[str, Any]
+    migrations: tuple[tuple[str, str], ...]
+    block: Optional[dict[str, Any]] = None
+    added: tuple[str, ...] = ()
+    state: str = ""
+    diff: Any = None  # ReferenceDiff for a reference role whose artifact changed
+
+
+def _check_states(bound: Mapping[str, _Bound], pending: Mapping[str, Pending]) -> None:
+    """Block presence, the role state against pending versions and added IDs,
+    and the Registry's binding to the Governance record."""
+    from Gepetto.persistence.migration_rehearsal import (
+        DEPENDENCY,
+        MUTATED,
+        OBSERVED,
+        REFERENCE_ROLES,
+    )
+
+    for b in bound.values():
+        block = b.record.get("reference")
+        if b.spec.db_role in REFERENCE_ROLES:
+            if not isinstance(block, dict):
+                raise _mismatch(b.spec, "reference", f"a {b.spec.db_role} record needs its reference block")
+            added = block.get("added")
+            if not isinstance(added, list) or not all(isinstance(i, str) for i in added):
+                raise _mismatch(b.spec, "reference", "added is not a list of IDs")
+            b.block, b.added = block, tuple(added)
+        elif block is not None:
+            raise _mismatch(b.spec, "reference", "a role without a reference artifact carries no block")
+    by_role = {b.spec.db_role: b for b in bound.values()}
+    registry_adds = bool(by_role["registry"].added) if "registry" in by_role else False
+    for b in bound.values():
+        if pending[b.spec.name].versions or b.added:
+            expected = MUTATED
+        elif b.spec.db_role == "governance" and registry_adds:
+            expected = DEPENDENCY
+        else:
+            expected = OBSERVED
+        if b.record.get("state") != expected:
+            raise _mismatch(b.spec, "state", f"{b.record.get('state')!r}, pending versions and added IDs say {expected}")
+        b.state = expected
+    registry = by_role.get("registry")
+    if registry is not None and registry.block is not None:
+        governance = by_role.get("governance")
+        expected_digest = None if governance is None else governance.record.get("record_digest")
+        if expected_digest is None or registry.block.get("governance_record_digest") != expected_digest:
+            raise _mismatch(registry.spec, "governance_record_digest",
+                            "does not name the Governance record of this receipt")
+
+
+def _check_artifacts(bound: Mapping[str, _Bound], identity, receipt: dict[str, Any],
+                     receipt_path: Path) -> tuple[Optional[Path], Path]:
+    """A changed artifact must be reproduced from the outgoing and executing
+    trees: both sha256 (and Governance's manifest sha256)."""
+    from Gepetto.persistence import reference_intake as ri
+
+    executing = identity.root
+    changed = [b for b in bound.values() if b.block is not None
+               and not (isinstance(b.block.get("artifact"), dict) and b.block["artifact"].get("unchanged"))]
+    if not changed:
+        return None, executing
+    tag = receipt.get("outgoing_tag")
+    if not isinstance(tag, str) or not _SAFE_ID.match(tag):
+        raise AdmissionRefused(RELEASE_RECEIPT_INVALID, receipt_path,
+                               f"outgoing_tag {tag!r} does not name the outgoing release")
+    outgoing = identity.root.parent / tag
+    for b in changed:
+        artifact = b.block.get("artifact")
+        if not isinstance(artifact, dict):
+            raise _mismatch(b.spec, "reference", "no artifact hashes")
+        b.diff = _reference_diff(b.spec.db_role, b.spec.db_path, outgoing, executing)
+        if (b.diff.outgoing_sha256, b.diff.candidate_sha256) != (
+                artifact.get("outgoing_sha256"), artifact.get("candidate_sha256")):
+            raise _mismatch(b.spec, "reference", "the artifact sha256 differ from the release trees'")
+        if b.spec.db_role == "governance":
+            manifest = ri.authz_manifest_path(executing)
+            sha = _sha256(manifest) if manifest.is_file() else None
+            if sha != b.block.get("manifest_sha256"):
+                raise _mismatch(b.spec, "reference", "the authz manifest sha256 differs from the executing tree's")
+    return outgoing, executing
+
+
+def _live_copy(stack: Any, spec: "DbSpec", scratch_dir: Optional[Path]) -> Path:
+    tmp = stack.enter_context(_scratch(scratch_dir))
+    try:
+        return _copy_store(Path(spec.db_path), Path(tmp) / "live")
+    except OSError as error:
+        raise AdmissionRefused(REFERENCE_LIVE_DIFFERENT, spec.db_path, f"copy failed: {error}") from error
+
+
+def _check_live(bound: Mapping[str, _Bound], executing: Path, scratch_dir: Optional[Path]) -> None:
+    """Targeted live re-checks of the roles the release does not write: the
+    judged IDs of a changed artifact, and the clients the Registry ADDs
+    depend on. Unrelated drift is not looked at."""
+    from contextlib import ExitStack
+
+    from Gepetto.persistence import reference_intake as ri
+    from Gepetto.persistence.migration_rehearsal import MUTATED, _differences_digest
+
+    by_role = {b.spec.db_role: b for b in bound.values()}
+    with ExitStack() as stack:
+        copies: dict[str, Path] = {}
+
+        def copy_of(b: _Bound) -> Path:
+            if b.spec.name not in copies:
+                copies[b.spec.name] = _live_copy(stack, b.spec, scratch_dir)
+            return copies[b.spec.name]
+
+        for b in bound.values():
+            if b.diff is None or b.state == MUTATED:
+                continue
+            recorded = {(e.get("id"), e.get("origin"), e.get("verdict"), e.get("differences_digest"))
+                        for e in b.block.get("ids") or [] if isinstance(e, dict)}
+            try:
+                live = {(v.id, v.origin, v.verdict.value, _differences_digest(v))
+                        for v in ri.judge_store(b.diff, copy_of(b)).verdicts}
+            except ri.ReferenceRefused as refused:
+                raise AdmissionRefused(REFERENCE_LIVE_DIFFERENT, b.spec.db_path,
+                                       f"{refused.code.value}: {refused.detail}") from refused
+            if live != recorded:
+                ids = sorted({str(e[0]) for e in live ^ recorded})
+                raise AdmissionRefused(
+                    REFERENCE_LIVE_DIFFERENT, b.spec.db_path,
+                    f"live {b.spec.db_role} no longer judges as rehearsed for {', '.join(ids)}",
+                )
+        registry, governance = by_role.get("registry"), by_role.get("governance")
+        if registry is None or registry.block is None or governance is None:
+            return
+        for dep in registry.block.get("dependencies") or []:
+            client_id = dep.get("client_id") if isinstance(dep, dict) else None
+            if client_id in governance.added or governance.state == MUTATED:
+                continue  # added by this release, or governance is compared in full
+            try:
+                digest = ri.public_row_digest(copy_of(governance), "governance", executing, client_id)
+            except ri.ReferenceRefused as refused:
+                raise AdmissionRefused(REFERENCE_LIVE_DIFFERENT, governance.spec.db_path,
+                                       f"{refused.code.value}: {refused.detail}") from refused
+            if digest is None or digest != dep.get("client_digest"):
+                raise AdmissionRefused(
+                    REFERENCE_LIVE_DIFFERENT, governance.spec.db_path,
+                    f"client {client_id}, a precondition of profile {dep.get('profile_id')}, "
+                    "differs live from the rehearsed state",
+                )
+
+
 def authorize_release_migration(
     specs: Mapping[str, "DbSpec"], release_lock: Optional[str], *,
-    scratch_dir: Optional[Path] = None,
+    scratch_dir: Optional[Path] = None, instance_dir: Optional[Path] = None,
 ) -> dict[str, MigrationAuthority]:
-    """One authority per role with pending work, or ``AdmissionRefused``.
+    """One authority per MUTATED role, or ``AdmissionRefused`` and none at all.
 
     ``specs`` are the roles of this release (``DEFAULT_DB_REGISTRY`` in
-    production); unmarked stores are not productive and are skipped. A role
-    without pending work gets no authority and needs none.
+    production); unmarked stores are not productive and are skipped.
+    ``instance_dir`` holds the productive input files (default
+    ``config.loader.resolve_instance_dir()``). Order, every refusal before any
+    authority exists:
+
+    1. Without a token: nothing pending → ``{}``; pending → refused. With a
+       token: the lock and the receipt are always read; a receipt without
+       rehearsals while nothing is pending → ``{}``.
+    2. Every marked role's version-2 record (``_check_record``: digest, role,
+       store, snapshot sha256, candidate, migrations = the pending ones,
+       versions, verdict PASS), then its block and state, and the Registry's
+       binding to the Governance record.
+    3. A changed artifact is reproduced from the outgoing (``outgoing_tag``,
+       the executing release's sibling) and executing trees.
+    4. Roles not MUTATED: targeted live re-checks (judged IDs, Registry ADD
+       clients) -- ``REFERENCE_LIVE_DIFFERENT``.
+    5. Roles with added IDs: the productive input reproduces ``input_digest``
+       -- ``REFERENCE_INPUT_CHANGED``.
+    6. MUTATED roles only: live store against its snapshot, nothing declared.
     """
     identity = _identity()
     prod_root = identity.root.parent.parent
@@ -426,20 +669,17 @@ def authorize_release_migration(
             marked.append(spec)
     pending = {spec.name: pending_from_copy(spec.db_path, spec.migrations_dir, scratch_dir=scratch_dir)
                for spec in marked}
-    affected = [spec for spec in marked if pending[spec.name].versions]
-    if not affected:
-        return {}  # no pending work: nothing to authorize, nothing needed
+    any_pending = any(p.versions for p in pending.values())
+    if not release_lock and not any_pending:
+        return {}  # no token, no pending work: nothing to authorize
     lock = _read_lock(prod_root, identity, release_lock)
     receipt_path = prod_root / RECEIPT_DIR / f"{lock['attempt_id']}.json"
     receipt = _read_receipt(prod_root, identity, lock["attempt_id"])
-    bound: dict[str, tuple[tuple[tuple[str, str], ...], dict[str, Any], dict[str, Any]]] = {}
+    if not receipt["rehearsals"] and not any_pending:
+        return {}  # the release changes no store
+    bound: dict[str, _Bound] = {}
     for spec in marked:
         rehearsal = _one(receipt["rehearsals"], spec.name, receipt_path, "rehearsal")
-        if spec not in affected:
-            record = (rehearsal or {}).get("record") or {}
-            if record.get("migrations"):
-                raise _mismatch(spec, "migrations", "the record rehearsed migrations the live store does not need")
-            continue
         if rehearsal is None:
             raise AdmissionRefused(
                 REHEARSAL_RECORD_MISSING, spec.db_path,
@@ -451,19 +691,34 @@ def authorize_release_migration(
             raise AdmissionRefused(RELEASE_RECEIPT_INVALID, receipt_path, f"no snapshot entry for {spec.name}")
         record = rehearsal.get("record")
         files = _check_record(spec, record, pending[spec.name], snapshot, identity)
-        bound[spec.name] = (files, record, snapshot)
-    _equivalence(
-        ((spec, Path(bound[spec.name][2]["path"]), bound[spec.name][2]["sha256"]) for spec in affected),
-        scratch_dir,
-    )
+        bound[spec.name] = _Bound(spec, record, snapshot, files)
+    _check_states(bound, pending)
+    outgoing, executing = _check_artifacts(bound, identity, receipt, receipt_path)
+    _check_live(bound, executing, scratch_dir)
+    for b in bound.values():
+        if b.added and b.diff is None:
+            raise _mismatch(b.spec, "reference", "added IDs over an artifact recorded as unchanged")
+        if b.added:
+            _require_input(b.spec.db_role, b.spec.db_path, b.diff, b.added, instance_dir,
+                           b.block.get("input_digest"))
+    from Gepetto.persistence.migration_rehearsal import MUTATED
+
+    mutated = [b for b in bound.values() if b.state == MUTATED]
+    _equivalence(((b.spec, Path(b.snapshot["path"]), b.snapshot["sha256"]) for b in mutated), scratch_dir)
     return {
-        spec.name: MigrationAuthority(
-            role=spec.name, db_path=Path(os.path.abspath(spec.db_path)),
-            versions=pending[spec.name].versions, migrations=bound[spec.name][0],
-            attempt_id=lock["attempt_id"], record_digest=bound[spec.name][1]["record_digest"],
+        b.spec.name: MigrationAuthority(
+            role=b.spec.name, db_path=Path(os.path.abspath(b.spec.db_path)),
+            versions=pending[b.spec.name].versions, migrations=b.migrations,
+            attempt_id=lock["attempt_id"], record_digest=b.record["record_digest"],
             lock_path=prod_root / LOCK_NAME, lock_pid=lock["pid"], lock_token=lock["token"],
+            added_ids=b.added,
+            input_digest=b.block.get("input_digest") if b.added else None,
+            artifact=(b.diff.outgoing_sha256, b.diff.candidate_sha256) if b.diff is not None else None,
+            outgoing_root=outgoing if b.added else None,
+            candidate_root=executing if b.added else None,
+            instance_dir=Path(instance_dir) if instance_dir is not None else None,
         )
-        for spec in affected
+        for b in mutated
     }
 
 

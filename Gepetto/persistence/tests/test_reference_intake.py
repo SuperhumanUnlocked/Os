@@ -636,6 +636,29 @@ def test_registry_add(trees, tmp_path: Path, row_edit, placement_edit, step: str
         store.close()
 
 
+def test_placement_entry_of_an_introduced_profile_not_added_is_accepted(trees, tmp_path: Path) -> None:
+    """One introduced profile already present in production (no ADD), one to add:
+    an entry for each passes, and only the added one is used."""
+    outgoing, candidate = trees
+
+    def introduce(data: dict) -> None:
+        _introduce_profile(data)
+        _profiles(data).append({**_profiles(data)[0], "runtime_profile_id": "probe-present"})
+    _edit_json(candidate, _REG_BASELINE, introduce)
+    diff = ri.diff_reference("registry", outgoing, candidate)
+    rows = [r for r in _profiles(json.loads(candidate.joinpath(*_REG_BASELINE).read_text("utf-8")))
+            if r["runtime_profile_id"] in diff.introduced]
+    place = _placement(rows)
+    instance = tmp_path / "instance"
+    _write_machine(instance, "registry_placement.local.json", {"version": 1, "profiles": place})
+
+    placement = ri.read_placement_inputs(diff, instance, ids=(_NEW_PROFILE,))
+
+    assert set(diff.introduced) == {_NEW_PROFILE, "probe-present"}
+    assert set(placement.entries) == {_NEW_PROFILE}
+    assert placement.digest == ri.entries_digest({_NEW_PROFILE: place[_NEW_PROFILE]})
+
+
 def test_digest_covers_exactly_the_used_entries(trees, tmp_path: Path) -> None:
     diff, _, instance, _ = _gov_world(trees, tmp_path)
     first = ri.read_topology_inputs(diff, instance).digest

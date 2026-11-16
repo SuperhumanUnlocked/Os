@@ -724,7 +724,8 @@ def _registry_adds(step: _Step, working: Path, migrated: Path, governance_workin
         return
     try:
         adds = step.diff.restricted_to(step.add_ids)
-        placement = ri.read_placement_inputs(adds, instance_dir)
+        # Entries are required for the ADD IDs and accepted for every introduced one.
+        placement = ri.read_placement_inputs(step.diff, instance_dir, ids=step.add_ids)
         step.input_digest = placement.digest
         with factory(working, governance_working) as tooling:
             for profile_id in step.add_ids:

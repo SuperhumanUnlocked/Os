@@ -644,20 +644,27 @@ def _placement_refusal(refused: LaneReferenceRefused, local: frozenset[str]) -> 
                             f"{refused.code.value}: {refused.detail}")
 
 
-def read_placement_inputs(diff: ReferenceDiff, instance_dir: Optional[Path] = None
-                          ) -> PlacementInput:
-    """The placement entry of each introduced profile, judged per entry.
+def read_placement_inputs(diff: ReferenceDiff, instance_dir: Optional[Path] = None,
+                          *, ids: Optional[Any] = None) -> PlacementInput:
+    """The placement entry of each profile to be added, judged per entry.
 
     Reads ``<instance_dir>/registry_placement.local.json`` (default
-    ``config.loader.resolve_instance_dir()``): an entry per introduced profile
-    with exactly the seedable-local keys (``check_placement_entry``), whose
-    values pass the EC write model on the candidate row
-    (``compose_registry_row``). Profiles that are not introduced need no
-    entry; an entry for one refuses. ``PLACEMENT_INPUT_MISSING``: no file or no
-    entry; ``PLACEMENT_INVALID``: bad content, naming ``<id>.<key>``.
+    ``config.loader.resolve_instance_dir()``). ``ids`` are the profiles to be
+    added (default: every introduced one; each must be introduced): each needs
+    an entry with exactly the seedable-local keys (``check_placement_entry``)
+    whose values pass the EC write model on the candidate row
+    (``compose_registry_row``). An entry of another introduced profile (one
+    already present in production, say) is accepted and not used; an entry
+    for a profile the release does not introduce refuses.
+    ``PLACEMENT_INPUT_MISSING``: no file or no entry; ``PLACEMENT_INVALID``:
+    bad content, naming ``<id>.<key>``. The digest covers the used entries.
     """
     _require_role(diff, REGISTRY_SOURCE.db_role)
-    if not diff.introduced:
+    used = diff.introduced if ids is None else tuple(i for i in diff.introduced if i in set(ids))
+    if ids is not None and set(ids) - set(used):
+        raise ReferenceRefused(ReferenceRefusal.ADD_REFUSED, sorted(set(ids) - set(used))[0],
+                               "not a profile this release introduces")
+    if not used:
         return PlacementInput(None, MappingProxyType({}), entries_digest({}))
     root = Path(instance_dir) if instance_dir is not None else resolve_instance_dir()
     path = root / PLACEMENT_FILE
@@ -678,7 +685,7 @@ def read_placement_inputs(diff: ReferenceDiff, instance_dir: Optional[Path] = No
                                "not a profile this release introduces")
     local = frozenset(diff._candidate.columns_by_class[_LOCAL])
     now = datetime.now(timezone.utc).isoformat()
-    for pid in diff.introduced:
+    for pid in used:
         if pid not in profiles:
             raise ReferenceRefused(ReferenceRefusal.PLACEMENT_INPUT_MISSING, pid,
                                    f"no entry in {PLACEMENT_FILE}")
@@ -687,8 +694,31 @@ def read_placement_inputs(diff: ReferenceDiff, instance_dir: Optional[Path] = No
             compose_registry_row(diff.candidate_rows[pid], profiles[pid], now)
         except LaneReferenceRefused as refused:
             raise _placement_refusal(refused, local) from refused
-    entries = {pid: profiles[pid] for pid in diff.introduced}
+    entries = {pid: profiles[pid] for pid in used}
     return PlacementInput(path, MappingProxyType(entries), entries_digest(entries))
+
+
+def public_row_digest(store_copy: Path, role: str, tree_root: Path, row_id: str) -> Optional[str]:
+    """sha256 of one row's public columns in ``store_copy`` under the contract of
+    ``tree_root`` (``entries_digest({"row": row})``), or ``None`` if absent.
+
+    The digest a release rehearsal records for a Registry ADD's client; the
+    copy must not lie under a productive marker (``REFERENCE_STORE_PRODUCTIVE``).
+    """
+    source = _source(role)
+    store_copy = Path(store_copy)
+    marker = productive_marker(store_copy)
+    if marker is not None:
+        raise ReferenceRefused(ReferenceRefusal.STORE_PRODUCTIVE, str(store_copy),
+                               f"lies under a productive state root ({marker.path})")
+    baseline = _load(Path(tree_root), source)
+    try:
+        tables = project_curated(store_copy, baseline.classification, classes=frozenset({_PUBLIC}))
+    except sqlite3.Error as error:
+        raise ReferenceRefused(ReferenceRefusal.STORE_INVALID, str(store_copy),
+                               f"unreadable store: {error}") from error
+    rows = {r[source.key]: r for r in tables.get(source.table, {}).get("rows", [])}
+    return entries_digest({"row": rows[row_id]}) if row_id in rows else None
 
 
 # ==========================================================================
@@ -821,6 +851,7 @@ __all__ = [
     "entries_digest",
     "introduced_without_role",
     "judge_store",
+    "public_row_digest",
     "read_placement_inputs",
     "read_topology_inputs",
     "render_value",

@@ -10,6 +10,13 @@ would let the release mutate production without the proof it requires. The
 authorities: it applies every authorized role, stops at the first failure and
 reports what was applied, what failed and what was never started.
 
+Reference releases: an ADD is admitted without a record that binds its input,
+its trees and the Governance record; a role the release does not write is
+compared in full (unrelated drift refuses) or not at all (a missing NOOP
+prerequisite or a changed dependency client goes unseen); a role that is not
+MUTATED gets an authority. Each lets a release write production on a state
+it never rehearsed.
+
 Scratch only: the marked state root, the ProdRoot with its active release, the
 lock and the receipt all live under the pytest temp dir. "Production" is the
 real predicate over that scratch release (``state_root._code_root``); the lock
@@ -28,8 +35,10 @@ from typing import Any, Callable, Optional
 
 import pytest
 
+from Gepetto.MK.governance.testing import provision_test_governance_db
 from Gepetto.persistence import cli as cli_mod
 from Gepetto.persistence import migration_admission as ma
+from Gepetto.persistence import migration_rehearsal as mr
 from Gepetto.persistence import state_root as sr
 from Gepetto.persistence.cli import main
 from Gepetto.persistence.db_registry import DbSpec
@@ -46,6 +55,33 @@ from Gepetto.persistence.migration_rehearsal import (
 )
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.snapshot import SnapshotError
+from Gepetto.persistence.tests.test_lane_reference import (
+    _EC,
+    _MK,
+    _REAL_ROOT,
+    _placement,
+)
+from Gepetto.persistence.tests.test_migration_rehearsal import (
+    _gov_factory,
+    _reg_factory,
+)
+from Gepetto.persistence.tests.test_reference_intake import (
+    _ALL_FALSE_ROLE,
+    _E9,
+    _E9_ENTRY,
+    _GOV_BASELINE,
+    _I2_ENTRY,
+    _NEW_PROFILE,
+    _REG_BASELINE,
+    _client,
+    _clients,
+    _declare_role,
+    _edit_json,
+    _introduce_profile,
+    _profiles,
+    _write_machine,
+)
+from Gepetto.persistence.tests.test_reference_intake import _tree as _copy_tree
 from Gepetto.persistence.tests.test_state_root import active_release, mark_state_root
 
 _INIT = "CREATE TABLE items (item_id TEXT PRIMARY KEY NOT NULL, label TEXT NOT NULL);"
@@ -147,19 +183,24 @@ class Release:
                 for role, spec in self.specs.items()}
 
 
-# Admission judges the migration part of a record; the reference block of a
-# Governance or Registry record is not its subject, so these toy stores carry
-# a placeholder (rehearse_release builds the real one on real schemas).
-_REFERENCE_PLACEHOLDER = {"artifact": None, "ids": [], "added": []}
+# The toy Governance and Registry stores below have no reference tables: their
+# records carry the block of an unchanged artifact (nothing to reproduce from
+# the trees, nothing added), which keeps these tests about the migration part.
+_UNCHANGED = {"artifact": {"outgoing_sha256": "0" * 64, "candidate_sha256": "0" * 64,
+                           "unchanged": True},
+              "columns": [], "ids": [], "added": [], "input_digest": None, "comparison": None,
+              "replay": [], "skipped": None}
 
 
-def _rehearse(spec: DbSpec, snapshot: Path, scratch: Path) -> dict:
+def _rehearse(spec: DbSpec, snapshot: Path, scratch: Path, governance_digest: Optional[str]) -> dict:
     if spec.db_role not in REFERENCE_ROLES:
         return rehearse_store(spec, snapshot, _sha(snapshot), scratch)
+    block = ({**_UNCHANGED, "manifest_sha256": None} if spec.db_role == "governance" else
+             {**_UNCHANGED, "governance_record_digest": governance_digest, "dependencies": []})
     prepared = prepare_rehearsal(spec, snapshot, _sha(snapshot), scratch)
     try:
         return inspect_rehearsal(apply_rehearsal(prepared), load_declarations(spec.migrations_dir),
-                                 reference=_REFERENCE_PLACEHOLDER)
+                                 reference=block)
     finally:
         shutil.rmtree(prepared.directory, ignore_errors=True)
 
@@ -176,7 +217,8 @@ def release(production, tmp_path) -> Release:
         snapshot.parent.mkdir()
         with closing(sqlite3.connect(spec.db_path)) as conn:
             conn.execute("VACUUM INTO ?", (str(snapshot),))
-        record = _rehearse(spec, snapshot, tmp_path / "scratch")
+        governance = next((r["record"]["record_digest"] for r in rehearsals if r["db"] == "governance"), None)
+        record = _rehearse(spec, snapshot, tmp_path / "scratch", governance)
         assert record["verdict"] == "PASS", record
         specs[role] = spec
         snapshots.append({"db": role, "path": str(snapshot), "integrity": "ok",
@@ -393,9 +435,230 @@ def test_a_refused_release_migrate_touches_no_store(release, capsys):
     assert _tree(state) == before
 
 
+def _lock_and_receipt(prod: Path, **receipt: Any) -> Release:
+    identity = sr.production_identity()
+    token = "f" * 32
+    lock = {"pid": os.getppid(), "op": "release", "tag": identity.tag, "host": "HOST",
+            "started_at": "2026-11-16T12:00:00Z", "token": token, "attempt_id": _ATTEMPT}
+    doc = {"receipt_version": 1, "attempt_id": _ATTEMPT, "tag": identity.tag,
+           "commit": identity.commit, "phase": "SWITCHED", "snapshots": [], "rehearsals": [],
+           **receipt}
+    return Release(prod, {}, lock, doc, token)
+
+
 def test_release_migrate_without_pending_work_is_one_no_op(production, tmp_path, capsys):
-    state, _ = production
+    # With a token the lock and the receipt are read; a receipt without
+    # rehearsals and nothing pending is the release that changes no store.
+    state, prod = production
     specs = {role: _store(state, tmp_path, role, owner, pending=False) for role, owner in _ROLES}
-    assert main(["release-migrate", "--release-lock", "unused"], db_registry=specs) == 0
+    release = _lock_and_receipt(prod)
+    release.write()
+    assert main(["release-migrate", "--release-lock", release.token], db_registry=specs) == 0
     assert _release_lines(capsys.readouterr().out) == [
         "release-migrate | NO-OP | no productive store has pending migrations"]
+
+
+# --------------------------------------------------------------------------
+# Reference releases: real schemas, real rehearsal records
+# --------------------------------------------------------------------------
+
+
+@dataclass
+class _RefRelease:
+    prod: Path
+    executing: Path
+    outgoing: Path
+    instance: Path
+    scratch: Path
+    specs: dict[str, DbSpec]
+    release: Optional[Release] = None
+
+    def introduce_client(self) -> None:
+        def introduce(data: dict) -> None:
+            _clients(data).append({**_client(data, "external_1"), "client_id": _E9,
+                                   "display_name": "Probe", "description": None})
+        _edit_json(self.executing, _GOV_BASELINE, introduce)
+        _declare_role(self.executing, _ALL_FALSE_ROLE)
+
+    def introduce_profile(self, client_id: str) -> dict:
+        def introduce(data: dict) -> None:
+            _introduce_profile(data)
+            _profiles(data)[-1]["client_id"] = client_id
+        _edit_json(self.executing, _REG_BASELINE, introduce)
+        row = _profiles(json.loads(self.executing.joinpath(*_REG_BASELINE).read_text("utf-8")))[-1]
+        place = _placement([row])
+        self.placement(place)
+        return place[_NEW_PROFILE]
+
+    def placement(self, profiles: dict) -> None:
+        _write_machine(self.instance, "registry_placement.local.json",
+                       {"version": 1, "profiles": profiles})
+
+    def rehearse(self) -> mr.ReleaseRehearsal:
+        """Snapshot the live stores, rehearse, and write lock + receipt."""
+        snapshots, entries = {}, []
+        for role, spec in self.specs.items():
+            snapshot = spec.db_path.parent / "snapshots" / f"{role}.20261116T120000Z.v1.manual.snapshot.db"
+            snapshot.parent.mkdir(exist_ok=True)
+            with closing(sqlite3.connect(spec.db_path)) as conn:
+                conn.execute("VACUUM INTO ?", (str(snapshot),))
+            snapshots[role] = (snapshot, _sha(snapshot))
+            entries.append({"db": role, "path": str(snapshot), "integrity": "ok",
+                            "bytes": snapshot.stat().st_size, "sha256": _sha(snapshot)})
+        result = mr.rehearse_release(
+            snapshots, self.scratch, outgoing_root=self.outgoing, candidate_root=self.executing,
+            instance_dir=self.instance, governance_tooling=_gov_factory,
+            registry_tooling=_reg_factory, specs=self.specs)
+        self.release = _lock_and_receipt(
+            self.prod, outgoing_tag=self.outgoing.name, snapshots=entries,
+            rehearsals=[{"db": role, "record": record} for role, record in result.records.items()])
+        self.release.specs = self.specs
+        return result
+
+    def authorize(self) -> dict[str, ma.MigrationAuthority]:
+        self.release.write()
+        return ma.authorize_release_migration(self.specs, self.release.token,
+                                              instance_dir=self.instance)
+
+    def live(self, role: str, *statements: str) -> None:
+        with closing(sqlite3.connect(self.specs[role].db_path)) as conn:
+            for statement in statements:
+                conn.execute(statement)
+            conn.commit()
+
+
+@pytest.fixture
+def ref(production, tmp_path) -> _RefRelease:
+    """Live Governance (internal_0, external_1, internal_2) and an empty Registry,
+    both current, in the marked state; the executing release r1 and its sibling
+    r0 (the outgoing release) carry copies of the tracked sources."""
+    state, prod = production
+    identity = sr.production_identity()
+    build = tmp_path / "build"
+    (build / "governance").mkdir(parents=True)
+    gov = provision_test_governance_db(build / "governance", clients=["external_1", "internal_2"])
+    stamp_identity(gov, db_role="governance", schema_owner="MK")
+    reg = build / "registry" / "registry.db"
+    reg.parent.mkdir()
+    MigrationRunner(reg, _REAL_ROOT.joinpath(*_EC, "migrations")).migrate_up()
+    stamp_identity(reg, db_role="registry", schema_owner="EC")
+    specs = {}
+    for role, owner, source, migrations in (
+            ("governance", "MK", gov, _REAL_ROOT.joinpath(*_MK, "migrations")),
+            ("registry", "EC", reg, _REAL_ROOT.joinpath(*_EC, "migrations"))):
+        db = state / role / f"{role}.db"
+        db.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, db)
+        specs[role] = DbSpec(name=role, db_path=db, migrations_dir=migrations, seeds_dir=None,
+                             db_role=role, schema_owner=owner)
+    executing = _copy_tree(identity.root)
+    outgoing = _copy_tree(identity.root.parent / "r0")
+    instance = tmp_path / "instance"
+    _write_machine(instance, "client_topology.local.json",
+                   {"version": 1, "clients": [_I2_ENTRY, _E9_ENTRY]})
+    return _RefRelease(prod, executing, outgoing, instance, tmp_path / "scratch", specs)
+
+
+def _with_production_e9(r: _RefRelease) -> None:
+    """Live Governance already holds external_9 exactly as the candidate will."""
+    r.live("governance",
+           "INSERT INTO clients (client_id, display_name, description, client_type, client_kind, "
+           "grants, status, created_at, updated_at, updated_by) VALUES ('external_9', 'Probe', NULL, "
+           "'external', 'external', '{}', 'active', 't', 't', 'test')",
+           "INSERT INTO client_bindings (client_id, binding_kind, binding_value, status) "
+           "VALUES ('external_9', 'process_anchor', 'a-prod', 'active')")
+
+
+# (case, Governance ADD, Registry profile client, expected authorities {role: added IDs})
+_AUTHORIZED = [
+    ("reference_only", False, "internal_2", {"registry": (_NEW_PROFILE,)}),
+    ("client_added_same_release", True, _E9,
+     {"governance": (_E9,), "registry": (_NEW_PROFILE,)}),
+]
+
+
+@pytest.mark.parametrize(("gov_add", "client", "expected"), [c[1:] for c in _AUTHORIZED],
+                         ids=[c[0] for c in _AUTHORIZED])
+def test_a_reference_release_authorizes_its_adds(ref, gov_add, client, expected):
+    if gov_add:
+        ref.introduce_client()
+    ref.introduce_profile(client)
+    result = ref.rehearse()
+    assert result.verdict == "PASS"
+    authorities = ref.authorize()
+    assert {role: a.added_ids for role, a in authorities.items()} == expected
+    for role, authority in authorities.items():
+        record = result.records[role]
+        assert authority.versions == () and authority.record_digest == record["record_digest"]
+        assert authority.input_digest == record["reference"]["input_digest"]
+        assert authority.artifact == (record["reference"]["artifact"]["outgoing_sha256"],
+                                      record["reference"]["artifact"]["candidate_sha256"])
+        assert authority.covers_ids(ref.specs[role].db_path, expected[role])
+        assert not authority.covers_ids(ref.specs[role].db_path, ())
+        authority.recheck()
+
+
+def test_an_observed_role_gets_no_authority_and_its_drift_is_ignored(ref):
+    ref.introduce_client()
+    assert ref.rehearse().records["registry"]["state"] == mr.OBSERVED
+    ref.live("registry", "CREATE TABLE unrelated_drift (x)")
+    assert {role: a.added_ids for role, a in ref.authorize().items()} == {"governance": (_E9,)}
+
+
+def _block(r: _RefRelease, role: str) -> dict:
+    return next(e["record"] for e in r.release.receipt["rehearsals"] if e["db"] == role)
+
+
+def _tamper(r: _RefRelease, role: str, edit) -> None:
+    record = _block(r, role)
+    edit(record["reference"])
+    record["record_digest"] = record_digest(record)
+
+
+# (case, setup before rehearsal, change after it, code, field or detail part)
+_REFUSED = [
+    ("noop_prerequisite_missing_live",
+     lambda r: (_with_production_e9(r), r.introduce_client(), r.introduce_profile(_E9)),
+     lambda r: r.live("governance", "DELETE FROM client_bindings WHERE client_id = 'external_9'",
+                      "DELETE FROM clients WHERE client_id = 'external_9'"),
+     ma.REFERENCE_LIVE_DIFFERENT, "external_9"),
+    ("dependency_client_changed_live", lambda r: r.introduce_profile("internal_2"),
+     lambda r: r.live("governance",
+                      "UPDATE clients SET display_name = 'Changed' WHERE client_id = 'internal_2'"),
+     ma.REFERENCE_LIVE_DIFFERENT, "internal_2"),
+    ("one_block_record", lambda r: (r.introduce_profile("internal_2"), r.placement({})),
+     lambda r: None, ma.REHEARSAL_NOT_PASS, "PLACEMENT_INPUT_MISSING"),
+    ("input_entry_changed", lambda r: r.introduce_profile("internal_2"),
+     lambda r: r.placement({_NEW_PROFILE: {**json.loads((r.instance / "registry_placement.local.json")
+                                                        .read_text("utf-8"))["profiles"][_NEW_PROFILE],
+                                           "port": 9999}}),
+     ma.REFERENCE_INPUT_CHANGED, _NEW_PROFILE),
+    ("governance_digest_tampered", lambda r: r.introduce_profile("internal_2"),
+     lambda r: _tamper(r, "registry", lambda b: b.update(governance_record_digest="0" * 64)),
+     ma.REHEARSAL_RECORD_MISMATCH, "governance_record_digest"),
+    ("artifact_sha_tampered", lambda r: r.introduce_profile("internal_2"),
+     lambda r: _tamper(r, "registry", lambda b: b["artifact"].update(candidate_sha256="0" * 64)),
+     ma.REHEARSAL_RECORD_MISMATCH, "reference"),
+]
+
+
+@pytest.mark.parametrize(("setup", "change", "code", "named"), [c[1:] for c in _REFUSED],
+                         ids=[c[0] for c in _REFUSED])
+def test_a_reference_release_refuses_every_role(ref, setup, change, code, named):
+    setup(ref)
+    ref.rehearse()
+    change(ref)
+    with pytest.raises(ma.AdmissionRefused) as refused:
+        ref.authorize()
+    assert refused.value.code == code, str(refused.value)
+    assert named in str(refused.value) or refused.value.field == named, str(refused.value)
+
+
+def test_an_input_change_after_authorization_fails_the_recheck(ref):
+    place = ref.introduce_profile("internal_2")
+    ref.rehearse()
+    authority = ref.authorize()["registry"]
+    ref.placement({_NEW_PROFILE: {**place, "port": place["port"] + 1}})
+    with pytest.raises(ma.AdmissionRefused) as refused:
+        authority.recheck()
+    assert refused.value.code == ma.REFERENCE_INPUT_CHANGED

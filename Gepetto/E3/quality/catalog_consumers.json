@@ -9106,6 +9106,7 @@
     "Gepetto/persistence/tests/test_boot_semantic_emission.py",
     "Gepetto/persistence/tests/test_lane_provision.py",
     "Gepetto/persistence/tests/test_lane_reset.py",
+    "Gepetto/persistence/tests/test_migration_admission.py",
     "Gepetto/persistence/tests/test_migration_rehearsal.py",
     "Gepetto/persistence/tests/test_preflight.py",
     "Gepetto/persistence/tests/test_reference_intake.py",
@@ -9210,6 +9211,7 @@
     "Gepetto/persistence/tests/test_boot_semantic_emission.py",
     "Gepetto/persistence/tests/test_lane_provision.py",
     "Gepetto/persistence/tests/test_lane_reset.py",
+    "Gepetto/persistence/tests/test_migration_admission.py",
     "Gepetto/persistence/tests/test_migration_rehearsal.py",
     "Gepetto/persistence/tests/test_preflight.py",
     "Gepetto/persistence/tests/test_reference_intake.py",
@@ -9432,6 +9434,7 @@
     "Gepetto/MK/governance/tests/test_store.py",
     "Gepetto/MK/governance/tests/test_testing.py",
     "Gepetto/persistence/tests/test_boot_semantic_emission.py",
+    "Gepetto/persistence/tests/test_migration_admission.py",
     "Gepetto/persistence/tests/test_migration_rehearsal.py",
     "Gepetto/persistence/tests/test_preflight.py",
     "Gepetto/persistence/tests/test_reference_intake.py",
@@ -10909,6 +10912,7 @@
   },
   "Gepetto/persistence/reference_intake.py": {
    "production": [
+    "Gepetto/persistence/migration_admission.py",
     "Gepetto/persistence/migration_rehearsal.py"
    ],
    "providers": [],
@@ -11221,6 +11225,7 @@
    "providers": [],
    "tests": [
     "Gepetto/persistence/tests/test_lane_provision.py",
+    "Gepetto/persistence/tests/test_migration_admission.py",
     "Gepetto/persistence/tests/test_migration_rehearsal.py",
     "Gepetto/persistence/tests/test_reference_intake.py"
    ]
@@ -11238,7 +11243,9 @@
   "Gepetto/persistence/tests/test_migration_rehearsal.py": {
    "production": [],
    "providers": [],
-   "tests": []
+   "tests": [
+    "Gepetto/persistence/tests/test_migration_admission.py"
+   ]
   },
   "Gepetto/persistence/tests/test_preflight.py": {
    "production": [],
@@ -11261,6 +11268,7 @@
    "production": [],
    "providers": [],
    "tests": [
+    "Gepetto/persistence/tests/test_migration_admission.py",
     "Gepetto/persistence/tests/test_migration_rehearsal.py"
    ]
   },
