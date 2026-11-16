@@ -9861,6 +9861,7 @@
     "Gepetto/persistence/snapshot_producer.py",
     "Gepetto/persistence/startup_integrity.py",
     "Gepetto/persistence/state_root.py",
+    "Gepetto/persistence/store_compare.py",
     "tools/provision_mcp_http_candidate.py"
    ],
    "providers": [
@@ -10239,7 +10240,8 @@
     "Gepetto/persistence/tests/test_sqlite_floor_and_wal.py",
     "Gepetto/persistence/tests/test_startup_integrity.py",
     "Gepetto/persistence/tests/test_state_admission.py",
-    "Gepetto/persistence/tests/test_state_root.py"
+    "Gepetto/persistence/tests/test_state_root.py",
+    "Gepetto/persistence/tests/test_store_compare.py"
    ]
   },
   "Gepetto/config/__init__.py": {
@@ -10497,6 +10499,7 @@
     "Gepetto/persistence/snapshot.py",
     "Gepetto/persistence/snapshot_producer.py",
     "Gepetto/persistence/startup_integrity.py",
+    "Gepetto/persistence/store_compare.py",
     "tools/provision_mcp_http_candidate.py"
    ],
    "providers": [
@@ -10565,7 +10568,8 @@
     "Gepetto/persistence/tests/test_sqlite_floor_and_wal.py",
     "Gepetto/persistence/tests/test_startup_integrity.py",
     "Gepetto/persistence/tests/test_state_admission.py",
-    "Gepetto/persistence/tests/test_state_root.py"
+    "Gepetto/persistence/tests/test_state_root.py",
+    "Gepetto/persistence/tests/test_store_compare.py"
    ]
   },
   "Gepetto/persistence/__main__.py": {
@@ -10967,6 +10971,7 @@
     "Gepetto/persistence/lane_provision.py",
     "Gepetto/persistence/lane_reference.py",
     "Gepetto/persistence/runner.py",
+    "Gepetto/persistence/store_compare.py",
     "tools/provision_mcp_http_candidate.py"
    ],
    "providers": [
@@ -11003,7 +11008,15 @@
     "Gepetto/persistence/tests/test_lane_reference.py",
     "Gepetto/persistence/tests/test_preflight.py",
     "Gepetto/persistence/tests/test_state_admission.py",
-    "Gepetto/persistence/tests/test_state_root.py"
+    "Gepetto/persistence/tests/test_state_root.py",
+    "Gepetto/persistence/tests/test_store_compare.py"
+   ]
+  },
+  "Gepetto/persistence/store_compare.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/persistence/tests/test_store_compare.py"
    ]
   },
   "Gepetto/persistence/tests/__init__.py": {
@@ -11171,6 +11184,11 @@
     "Gepetto/persistence/tests/test_preflight.py",
     "Gepetto/persistence/tests/test_state_admission.py"
    ]
+  },
+  "Gepetto/persistence/tests/test_store_compare.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
   },
   "Gepetto/tests/__init__.py": {
    "production": [],
@@ -12260,6 +12278,7 @@
      "Gepetto/persistence/tests/test_startup_integrity.py",
      "Gepetto/persistence/tests/test_state_admission.py",
      "Gepetto/persistence/tests/test_state_root.py",
+     "Gepetto/persistence/tests/test_store_compare.py",
      "Gepetto/tests/test_dto_discipline.py"
     ],
     "pyyaml": [

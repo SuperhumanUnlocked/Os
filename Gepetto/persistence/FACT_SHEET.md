@@ -179,6 +179,7 @@ from Gepetto.persistence.recovery import restore_from_snapshot, RestoreReport, R
 from Gepetto.persistence.lane_reference import load_lane_reference, LaneReference, LaneReferenceRefused
 from Gepetto.persistence.lane_provision import plan_lane_state, apply_lane_state, LanePlan, LaneStateRefused, LaneApplyRefused
 from Gepetto.persistence.lane_reset import plan_lane_reset, reset_lane_state, LaneResetPlan, LaneResetRefused
+from Gepetto.persistence.store_compare import compare_stores, ChangeDeclaration, DeclaredChange, StoreCompareRefused
 ```
 
 ### Lane reference (`lane_reference.load_lane_reference`)
@@ -351,6 +352,22 @@ lane-provision | RESTORE-POINT | <path>
 ```
 
 Exit: `0` reset COMPLETE or a refusal-free dry run; `1` any refusal (a preview refusal prints after the preview, also with `--dry-run`); `2` usage error. The confirmation is one line read from stdin (`input()`); end of input or no readable stdin is `""`, i.e. cancelled.
+
+### Store comparison (`store_compare.compare_stores`)
+
+`compare_stores(before, after, declaration=ChangeDeclaration(), *, example_cap=5) -> dict` checks what a migration of a scratch store copy preserved. It opens both files read-only (`mode=ro`, one read transaction each), writes nothing, and returns a deterministic JSON-serializable report: `verdict`, both sides' path, `encoding`, `user_version` and `application_id`, `counts`, `findings`, `changes` (one entry per declared change) and `tables` (`disposition`, stable `key`, row counts).
+
+| Rule | Behaviour |
+|---|---|
+| Default | Every table and schema object not declared is PRESERVE. Any difference is a finding; any finding is `BLOCK`. Findings name the code, the object, and the column where one applies; examples carry real values, capped per finding at `example_cap` (text/blob rendered to 512 characters). |
+| Rows | Matched on the schema's stable key: a primary key with NOT NULL columns or a single `INTEGER PRIMARY KEY`, else the narrowest non-partial UNIQUE index over NOT NULL columns. Never the implicit rowid. A keyless table, or a key that turns out not unique, is compared as a multiset of complete rows, so duplicate counts matter. |
+| Values | Storage class plus exact payload: `1`, `1.0` and `'1'` differ; reals compare bit-exactly; text and blob compare as bytes. |
+| Schema | Exact stored SQL of every table, index, view and trigger, plus each table's columns (type, NOT NULL, default, PK position, hidden), foreign keys and index key columns/flags. The file's `encoding`, `user_version` and `application_id` are compared too. `sqlite_stat*` is ignored. `sqlite_sequence` rows are compared per table. A virtual table is `UNSUPPORTED_OBJECT` (BLOCK). |
+| `_schema_version` | Append-only unless declared: existing rows are preserved, and added rows need a version above the highest before (`SCHEMA_VERSION_NOT_APPENDED`). |
+| Declared change | `DeclaredChange(objects, assertion, reason, intentional_loss)` names `sqlite_master` objects. A table covers its columns, rows, foreign keys, `sqlite_sequence` row and automatic indexes; named indexes, views and triggers are declared by name. It is exempt from PRESERVE only when the owner `assertion(before_conn, after_conn)` returns no violations. `DECLARED_WITHOUT_ASSERTION`, `ASSERTION_VIOLATED`, `ASSERTION_FAILED` (raised, or returned a non-iterable) and `DECLARED_OBJECT_UNKNOWN` are BLOCK. |
+| Loss | Rows removed, non-NULL values of dropped columns or tables, and values overwritten by NULL, measured per change. Loss in a change without `intentional_loss` is `UNDECLARED_LOSS` (BLOCK). Measured loss in an `intentional_loss` change makes the verdict `LOSS_CONSENT_REQUIRED` (no other finding); consent is not decided here. |
+
+`StoreCompareRefused.code`, raised before any open: `STORE_PRODUCTIVE` (a `productive_marker` above either path, valid or not), `STORE_NOT_A_FILE`, `SAME_STORE_FILE`, `DECLARATION_INVALID` (empty objects, an object declared twice, a non-callable assertion). Memory: per table, the before side of a keyed table is held in a dict and the after side streamed against it; keyless tables are held as two multisets. A read-only open of a WAL-mode file may leave empty `-wal`/`-shm` sidecars beside the scratch copy.
 
 ### Restore — operator rollback (`recovery.restore_from_snapshot`)
 

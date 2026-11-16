@@ -36,6 +36,7 @@ ALLOWED: dict[tuple[str, str], int] = {
     ("persistence/_db.py", "framework open: admitted marked path, mode=rw"): 1,
     ("persistence/_db.py", "explicit provisioning open (migrate up), mode=rwc"): 1,
     ("persistence/recovery.py", "POSIX holder probe (BEGIN EXCLUSIVE)"): 1,
+    ("persistence/store_compare.py", "rehearsal comparer: scratch copy, read-only (mode=ro), marked path refused"): 1,
 }
 
 
