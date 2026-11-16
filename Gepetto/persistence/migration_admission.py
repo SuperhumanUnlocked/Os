@@ -86,6 +86,11 @@ REHEARSAL_NOT_PASS = "REHEARSAL_NOT_PASS"
 LIVE_SNAPSHOT_DIFFERENT = "LIVE_SNAPSHOT_DIFFERENT"
 REFERENCE_LIVE_DIFFERENT = "REFERENCE_LIVE_DIFFERENT"
 REFERENCE_INPUT_CHANGED = "REFERENCE_INPUT_CHANGED"
+APPROVAL_MISSING = "APPROVAL_MISSING"
+APPROVAL_NOT_REQUIRED = "APPROVAL_NOT_REQUIRED"
+
+# What binds a receipt approval beyond the record's own required entry.
+APPROVAL_BINDING_KEYS = ("attempt_id", "tag", "commit", "record_digest")
 RECOVERY_UNDER_RELEASE_LOCK = "RECOVERY_UNDER_RELEASE_LOCK"
 RECOVERY_NOT_QUALIFIED = "RECOVERY_NOT_QUALIFIED"
 
@@ -440,12 +445,62 @@ def _check_record(
         raise _mismatch(spec, "from_version", f"{record.get('from_version')!r}, live v{pending.version}")
     if record.get("to_version") != pending.highest:
         raise _mismatch(spec, "to_version", f"{record.get('to_version')!r}, code v{pending.highest}")
-    if record.get("verdict") != PASS:
+    from Gepetto.persistence.migration_rehearsal import APPROVAL_REQUIRED
+
+    required = record.get("approvals_required")
+    if not isinstance(required, list) or not all(isinstance(a, dict) for a in required):
+        raise _mismatch(spec, "approvals_required", "not a list of approval entries")
+    verdict = record.get("verdict")
+    admissible = ((verdict == PASS and not required)
+                  or (verdict == APPROVAL_REQUIRED and required and not record.get("reasons")))
+    if not admissible:
         raise AdmissionRefused(
             REHEARSAL_NOT_PASS, spec.db_path,
-            f"rehearsal verdict {record.get('verdict')!r} ({', '.join(record.get('reasons') or [])})",
+            f"rehearsal verdict {verdict!r} ({', '.join(record.get('reasons') or [])})",
         )
     return tuple(bound)
+
+
+def approval_entry(required: Mapping[str, Any], record: Mapping[str, Any], *,
+                   attempt_id: str, tag: str, commit: str) -> dict[str, Any]:
+    """The receipt entry that approves one ``approvals_required`` item of
+    ``record`` in this release attempt: the item (kind, db and its binding)
+    plus ``attempt_id``, ``tag``, ``commit`` and the record's ``record_digest``."""
+    return {**dict(required), "attempt_id": attempt_id, "tag": tag, "commit": commit,
+            "record_digest": record["record_digest"]}
+
+
+def _approval_name(entry: Mapping[str, Any]) -> str:
+    what = entry.get("id", entry.get("version"))
+    return f"{entry.get('kind')} {entry.get('db')} {what}"
+
+
+def _check_approvals(bound: Mapping[str, Any], receipt: dict[str, Any], receipt_path: Path,
+                     attempt_id: str, identity) -> None:
+    """Every required approval needs exactly one receipt entry equal in every
+    bound field; an entry no record requires refuses too. One never covers
+    another; an approval never changes a record."""
+    given = receipt.get("approvals", [])
+    if not isinstance(given, list) or not all(isinstance(e, dict) for e in given):
+        raise AdmissionRefused(RELEASE_RECEIPT_INVALID, receipt_path, "approvals must be a list of objects")
+    expected = [
+        (b.spec, approval_entry(required, b.record, attempt_id=attempt_id, tag=identity.tag,
+                                commit=identity.commit))
+        for b in bound.values() for required in b.record["approvals_required"]
+    ]
+    for spec, entry in expected:
+        if sum(1 for e in given if e == entry) != 1:
+            raise AdmissionRefused(
+                APPROVAL_MISSING, spec.db_path,
+                f"{_approval_name(entry)} needs exactly one matching approval in the receipt",
+            )
+    wanted = [entry for _, entry in expected]
+    for entry in given:
+        if entry not in wanted or sum(1 for e in given if e == entry) != 1:
+            raise AdmissionRefused(
+                APPROVAL_NOT_REQUIRED, receipt_path,
+                f"approval {_approval_name(entry)} is not required by any record of this release",
+            )
 
 
 def _differences(report: dict[str, Any]) -> str:
@@ -676,6 +731,7 @@ def authorize_release_migration(
     receipt_path = prod_root / RECEIPT_DIR / f"{lock['attempt_id']}.json"
     receipt = _read_receipt(prod_root, identity, lock["attempt_id"])
     if not receipt["rehearsals"] and not any_pending:
+        _check_approvals({}, receipt, receipt_path, lock["attempt_id"], identity)
         return {}  # the release changes no store
     bound: dict[str, _Bound] = {}
     for spec in marked:
@@ -692,6 +748,7 @@ def authorize_release_migration(
         record = rehearsal.get("record")
         files = _check_record(spec, record, pending[spec.name], snapshot, identity)
         bound[spec.name] = _Bound(spec, record, snapshot, files)
+    _check_approvals(bound, receipt, receipt_path, lock["attempt_id"], identity)
     _check_states(bound, pending)
     outgoing, executing = _check_artifacts(bound, identity, receipt, receipt_path)
     _check_live(bound, executing, scratch_dir)

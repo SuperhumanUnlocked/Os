@@ -101,6 +101,12 @@ REFERENCE_ROLES = ("governance", "registry")
 MUTATED = "MUTATED"         # a migration is pending, or at least one ADD applies
 DEPENDENCY = "DEPENDENCY"   # its data is a precondition of another role's ADD
 OBSERVED = "OBSERVED"       # NOOP / REPORT only
+
+# A record with no reason but required approvals (``approvals_required``).
+APPROVAL_REQUIRED = "APPROVAL_REQUIRED"
+# The two approval kinds (PL rulings 2026-11-16).
+CONFLICT_EXCEPTION = "CONFLICT_EXCEPTION"   # a CONFLICT row the owner proves valid stays as stored
+INTENTIONAL_LOSS = "INTENTIONAL_LOSS"       # a declared, measured data loss of one migration
 _CHUNK = 1 << 20
 # The directory holding the ``Gepetto`` package this module runs from.
 _CODE_ROOT = Path(__file__).resolve().parents[2]
@@ -432,6 +438,7 @@ def inspect_rehearsal(
     applied: AppliedRehearsal, declarations: Declarations, *, example_cap: int = 5,
     reference: Optional[Mapping[str, Any]] = None, state: Optional[str] = None,
     migrated: Optional[Path] = None, extra_reasons: tuple[str, ...] = (),
+    approvals: tuple[Mapping[str, Any], ...] = (),
 ) -> dict[str, Any]:
     """Judge the applied copy; return the verdict record (see module docstring).
 
@@ -442,6 +449,12 @@ def inspect_rehearsal(
     reference step on the working copy is not mistaken for a migration's
     change. ``extra_reasons`` (the reference step's) make the record BLOCK.
     ``state`` defaults to MUTATED with pending migrations, else OBSERVED.
+
+    ``approvals_required`` lists every approval the record needs: one
+    INTENTIONAL_LOSS per declared change with measured loss (from a
+    LOSS_CONSENT_REQUIRED comparison), plus the reference step's
+    ``approvals`` (CONFLICT_EXCEPTION). Verdict: BLOCK with any reason, else
+    APPROVAL_REQUIRED while approvals are required, else PASS.
     """
     prepared = applied.prepared
     if reference is None and prepared.spec.db_role in REFERENCE_ROLES:
@@ -472,10 +485,11 @@ def inspect_rehearsal(
         if report["verdict"] == BLOCK:
             reasons.append(COMPARISON_BLOCK)
     reasons = list(dict.fromkeys([*reasons, *extra_reasons]))
+    required = [*_loss_approvals(prepared.spec.name, comparisons), *(dict(a) for a in approvals)]
     if reasons:
         verdict = BLOCK
-    elif any(c["verdict"] == LOSS_CONSENT_REQUIRED for c in comparisons):
-        verdict = LOSS_CONSENT_REQUIRED
+    elif required:
+        verdict = APPROVAL_REQUIRED
     else:
         verdict = PASS
     record: dict[str, Any] = {
@@ -493,11 +507,29 @@ def inspect_rehearsal(
         "comparisons": comparisons,
         "state": state if state is not None else (MUTATED if applied.migrations else OBSERVED),
         "reference": None if reference is None else dict(reference),
+        "approvals_required": required,
         "verdict": verdict,
         "reasons": reasons,
     }
     record["record_digest"] = record_digest(record)
     return record
+
+
+def _loss_approvals(role: str, comparisons: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One INTENTIONAL_LOSS per declared intentional-loss change with measured
+    loss: the role, the migration version, the change's objects and the loss
+    by kind and count, exactly as measured."""
+    approvals = []
+    for comparison in comparisons:
+        if comparison.get("verdict") != LOSS_CONSENT_REQUIRED:
+            continue
+        for change in comparison.get("changes") or []:
+            loss = change.get("loss") or {}
+            if change.get("intentional_loss") and sum(loss.values()):
+                approvals.append({"kind": INTENTIONAL_LOSS, "db": role,
+                                  "version": comparison["version"],
+                                  "objects": sorted(change["objects"]), "loss": dict(loss)})
+    return approvals
 
 
 def record_digest(record: Mapping[str, Any]) -> str:
@@ -575,10 +607,10 @@ class ReleaseRehearsal:
 
     @property
     def verdict(self) -> str:
-        """BLOCK if any role blocks, else LOSS_CONSENT_REQUIRED if any role
-        needs consent, else PASS."""
+        """BLOCK if any role blocks, else APPROVAL_REQUIRED if any role requires
+        an approval, else PASS."""
         verdicts = {r["verdict"] for r in self.records.values()}
-        for verdict in (BLOCK, LOSS_CONSENT_REQUIRED):
+        for verdict in (BLOCK, APPROVAL_REQUIRED):
             if verdict in verdicts:
                 return verdict
         return PASS
@@ -598,6 +630,8 @@ class _Step:
     comparison: Optional[dict[str, Any]] = None
     replay: list[dict[str, Any]] = field(default_factory=list)
     skipped: Optional[str] = None
+    conflicts: list[dict[str, Any]] = field(default_factory=list)
+    approvals: list[dict[str, Any]] = field(default_factory=list)
 
     def refuse(self, code: str) -> None:
         if code not in self.reasons:
@@ -620,10 +654,32 @@ def _plan(role: str, applied: AppliedRehearsal, outgoing_root: Path,
         step.refuse(refused.code.value)
         return step
     for verdict in step.verdicts:
-        if verdict.code is not None:  # BLOCK, and CONFLICT (no exception exists yet)
+        if verdict.verdict is ri.Verdict.CONFLICT:
+            _prove_conflict(step, verdict, applied.prepared.working, candidate_root)
+        elif verdict.code is not None:  # BLOCK is never excepted
             step.refuse(verdict.code.value)
     step.add_ids = tuple(v.id for v in step.verdicts if v.verdict is ri.Verdict.ADD)
     return step
+
+
+def _prove_conflict(step: _Step, verdict: ri.IdVerdict, working: Path, candidate_root: Path) -> None:
+    """A CONFLICT row the owner proves valid under candidate code is not BLOCK:
+    it stays as stored (never written), its ``ids`` entry stays CONFLICT, and
+    it requires one CONFLICT_EXCEPTION. Not proven: BLOCK as before."""
+    try:
+        proof, findings = ri.prove_conflict(step.diff, verdict, working, candidate_root)
+    except ri.ReferenceRefused as refused:
+        step.refuse(refused.code.value)
+        return
+    step.conflicts.append({"id": verdict.id, "proven": proof is not None, "findings": list(findings)})
+    if proof is None:
+        step.refuse(verdict.code.value)
+        return
+    step.approvals.append({
+        "kind": CONFLICT_EXCEPTION, "db": step.role, "id": verdict.id,
+        "fields": [d.field for d in verdict.differences],
+        "differences_digest": _differences_digest(verdict), "proof": proof,
+    })
 
 
 def _typed_rows(conn: sqlite3.Connection, table: str) -> tuple[list[str], collections.Counter]:
@@ -780,6 +836,7 @@ def _block(step: _Step) -> dict[str, Any]:
         "comparison": step.comparison,
         "replay": list(step.replay),
         "skipped": step.skipped,
+        "conflicts": list(step.conflicts),
     }
 
 
@@ -871,7 +928,7 @@ def rehearse_release(
         records["governance"] = inspect_rehearsal(
             applied["governance"], declarations["governance"], example_cap=example_cap,
             reference=gov_block, state=gov_state, migrated=migrated["governance"],
-            extra_reasons=tuple(gov.reasons))
+            extra_reasons=tuple(gov.reasons), approvals=tuple(gov.approvals))
 
         _registry_adds(reg, prepared["registry"].working, migrated["registry"], gov_working,
                        instance, registry_tooling, now,
@@ -890,7 +947,8 @@ def rehearse_release(
             applied["registry"], declarations["registry"], example_cap=example_cap,
             reference=reg_block,
             state=MUTATED if applied["registry"].migrations or reg.add_ids else OBSERVED,
-            migrated=migrated["registry"], extra_reasons=tuple(reg.reasons))
+            migrated=migrated["registry"], extra_reasons=tuple(reg.reasons),
+            approvals=tuple(reg.approvals))
 
         for role in snapshots:
             if role not in records:

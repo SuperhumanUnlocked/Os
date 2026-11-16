@@ -10666,6 +10666,7 @@
     "Gepetto/persistence/migration_admission.py",
     "Gepetto/persistence/migration_rehearsal.py",
     "Gepetto/persistence/recovery.py",
+    "Gepetto/persistence/reference_intake.py",
     "Gepetto/persistence/runner.py",
     "Gepetto/persistence/seed.py",
     "Gepetto/persistence/seed_validation.py",
@@ -11445,7 +11446,8 @@
      "Gepetto/EC/registry/tooling.py",
      "Gepetto/config/loader.py",
      "Gepetto/config/models.py",
-     "Gepetto/persistence/lane_reference.py"
+     "Gepetto/persistence/lane_reference.py",
+     "Gepetto/persistence/reference_intake.py"
     ],
     "pytest": [
      "Gepetto/E3/assessment/tests/_contract_cache.py",
@@ -12149,7 +12151,8 @@
      "Gepetto/config/loader.py",
      "Gepetto/config/models.py",
      "Gepetto/persistence/lane_provision.py",
-     "Gepetto/persistence/lane_reference.py"
+     "Gepetto/persistence/lane_reference.py",
+     "Gepetto/persistence/reference_intake.py"
     ],
     "pytest": [
      "Gepetto/E3/comms_harness/tests/test_comms_harness.py",

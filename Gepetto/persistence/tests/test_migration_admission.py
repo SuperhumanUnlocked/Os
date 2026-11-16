@@ -15,7 +15,10 @@ its trees and the Governance record; a role the release does not write is
 compared in full (unrelated drift refuses) or not at all (a missing NOOP
 prerequisite or a changed dependency client goes unseen); a role that is not
 MUTATED gets an authority. Each lets a release write production on a state
-it never rehearsed.
+it never rehearsed. Bound approvals: a conflict or a measured loss is let
+through without its exact PL approval, by an approval of another ID, other
+differences or another measure, or an unproven conflict is let through by an
+approval -- each accepts a production state nobody approved.
 
 Scratch only: the marked state root, the ProdRoot with its active release, the
 lock and the receipt all live under the pytest temp dir. "Production" is the
@@ -35,7 +38,7 @@ from typing import Any, Callable, Optional
 
 import pytest
 
-from Gepetto.EC.registry.tooling import ClientFKError, RegistryTooling
+from Gepetto.EC.registry.tooling import ContainerNameCollisionError, RegistryTooling
 from Gepetto.MK.governance.testing import provision_test_governance_db
 from Gepetto.persistence import cli as cli_mod
 from Gepetto.persistence import migration_admission as ma
@@ -544,7 +547,8 @@ def _ref_release(production, tmp_path, *, registry_pending: bool = False) -> _Re
     identity = sr.production_identity()
     build = tmp_path / "build"
     (build / "governance").mkdir(parents=True)
-    gov = provision_test_governance_db(build / "governance", clients=["external_1", "internal_2"])
+    gov = provision_test_governance_db(build / "governance",
+                                       clients=["external_1", "external_2", "internal_2"])
     stamp_identity(gov, db_role="governance", schema_owner="MK")
     reg_migrations = _REAL_ROOT.joinpath(*_EC, "migrations")
     if registry_pending:
@@ -720,16 +724,18 @@ def test_an_owner_refusal_stops_the_run_and_keeps_the_governance_add(ref, capsys
     ref.introduce_profile(_E9, "probe-second")
     ref.rehearse()
 
-    def refused(self, inst):
-        raise ClientFKError(f"client_id='{inst.client_id}' refused (test)")
+    def refused(self, inst):  # the owner's own collision refusal, raised as add_instance does
+        raise ContainerNameCollisionError(inst.runtime_profile_id, inst.container_name, ("other-profile",))
     monkeypatch.setattr(RegistryTooling, "add_instance", refused)
     code, lines = _release_migrate(ref, capsys, monkeypatch)
     assert (code, lines) == (1, [
         f"release-migrate | governance | ADD | {_E9} | ADDED",
         f"release-migrate | registry | ADD | {_NEW_PROFILE} | FAILED | "
-        f"REFERENCE_ADD_REFUSED: {_NEW_PROFILE}: ClientFKError",
+        f"REFERENCE_ADD_REFUSED: {_NEW_PROFILE}: CONTAINER_NAME_COLLISION: container_name "
+        f"'probe_introduced' is already used by ['other-profile']",
         "release-migrate | registry | ADD | probe-second | UNTOUCHED",
     ])
+    assert not any(_E9_ENTRY["bindings"][0]["binding_value"] in line for line in lines)
     assert _E9 in _ids(ref, "governance") and _ids(ref, "registry") == []
 
 
@@ -775,6 +781,179 @@ def test_an_input_change_after_authorization_refuses_before_the_add(ref):
     assert step.failed and [(o.id, o.status, o.code) for o in step.outcomes] == [
         (_NEW_PROFILE, "FAILED", ma.REFERENCE_INPUT_CHANGED)]
     assert _ids(ref, "registry") == []
+
+
+# --------------------------------------------------------------------------
+# Bound PL approvals: CONFLICT_EXCEPTION and INTENTIONAL_LOSS
+# --------------------------------------------------------------------------
+
+_LOSSY = '''
+from Gepetto.persistence.store_compare import DeclaredChange
+
+_IDS = "SELECT item_id FROM items ORDER BY item_id"
+
+
+def _ids_kept(before, after):
+    return [] if before.execute(_IDS).fetchall() == after.execute(_IDS).fetchall() else ["ids changed"]
+
+
+DECLARATIONS = {2: DeclaredChange(frozenset({"items"}), _ids_kept, "drop label", intentional_loss=True)}
+'''
+
+
+def _conflict_on_external_2(r: _RefRelease) -> None:
+    """Production holds external_2 as the outgoing release has it; the
+    candidate changes its display name."""
+    r.live("governance", "UPDATE clients SET display_name = 'ChatGPT', description = NULL, "
+                         "visible_in_ui = 1 WHERE client_id = 'external_2'")
+    _edit_json(r.executing, _GOV_BASELINE,
+               lambda d: _client(d, "external_2").update(display_name="ChatGPT Next"))
+
+
+def _lossy_access(r: _RefRelease, tmp_path: Path) -> None:
+    """A toy Access store whose pending 002 drops ``items.label`` (2 values),
+    declared as an intentional loss."""
+    spec = _store(r.specs["governance"].db_path.parent.parent, tmp_path, "access", "EC", pending=False)
+    (spec.migrations_dir / "002_drop_label.sql").write_text("ALTER TABLE items DROP COLUMN label;",
+                                                            encoding="utf-8")
+    (spec.migrations_dir / DECLARATIONS_FILE).write_text(_LOSSY, encoding="utf-8")
+    r.specs["access"] = spec
+
+
+def _approve(r: _RefRelease, result: mr.ReleaseRehearsal, pick=lambda a: True,
+             edit=lambda e: None, extra: Optional[dict] = None) -> None:
+    identity = sr.production_identity()
+    entries = []
+    for record in result.records.values():
+        for required in record["approvals_required"]:
+            if pick(required):
+                entry = ma.approval_entry(required, record, attempt_id=_ATTEMPT,
+                                          tag=identity.tag, commit=identity.commit)
+                edit(entry)
+                entries.append(entry)
+    r.release.receipt["approvals"] = entries + ([extra] if extra else [])
+
+
+def test_a_compatible_conflict_is_admitted_with_its_exact_approval(ref, capsys, monkeypatch):
+    _conflict_on_external_2(ref)
+    result = ref.rehearse()
+    record = result.records["governance"]
+    assert (record["verdict"], record["reasons"]) == (mr.APPROVAL_REQUIRED, [])
+    assert [(e["id"], e["verdict"]) for e in record["reference"]["ids"]] == [("external_2", "CONFLICT")]
+    [required] = record["approvals_required"]
+    assert (required["kind"], required["id"], required["fields"], required["proof"]) == (
+        mr.CONFLICT_EXCEPTION, "external_2", ["display_name"],
+        {"owner": "MK", "check": "judge_client", "verdict": "COMPATIBLE"})
+    _approve(ref, result)
+    code, lines = _release_migrate(ref, capsys, monkeypatch)
+    assert (code, lines) == (0, [
+        "release-migrate | NO-OP | no productive store has pending migrations or reference ADDs"])
+    with closing(sqlite3.connect(ref.specs["governance"].db_path)) as conn:
+        assert conn.execute("SELECT display_name FROM clients WHERE client_id = 'external_2'"
+                            ).fetchone() == ("ChatGPT",)
+
+
+_BAD_CONFLICT_APPROVALS = [
+    ("no_approval", lambda r, res: _approve(r, res, pick=lambda a: False), ma.APPROVAL_MISSING),
+    ("approval_for_another_id",
+     lambda r, res: _approve(r, res, edit=lambda e: e.update(id="external_1")), ma.APPROVAL_MISSING),
+    ("approval_for_other_differences",
+     lambda r, res: _approve(r, res, edit=lambda e: e.update(differences_digest="0" * 64)),
+     ma.APPROVAL_MISSING),
+    ("an_entry_no_record_requires",
+     lambda r, res: _approve(r, res, extra={"kind": mr.INTENTIONAL_LOSS, "db": "registry"}),
+     ma.APPROVAL_NOT_REQUIRED),
+]
+
+
+@pytest.mark.parametrize(("approve", "code"), [c[1:] for c in _BAD_CONFLICT_APPROVALS],
+                         ids=[c[0] for c in _BAD_CONFLICT_APPROVALS])
+def test_a_conflict_without_its_exact_approval_refuses_every_role(ref, approve, code):
+    _conflict_on_external_2(ref)
+    approve(ref, ref.rehearse())
+    with pytest.raises(ma.AdmissionRefused) as refused:
+        ref.authorize()
+    assert refused.value.code == code, str(refused.value)
+
+
+# (case, live change before rehearsal, candidate edit, finding named)
+_UNPROVEN = [
+    ("client_without_manifest_role", lambda r: None,
+     lambda r: _edit_json(r.executing, _GOV_BASELINE,
+                          lambda d: _client(d, "external_1").update(display_name="Claude Next")),
+     "role"),
+    ("authz_flag_mk_does_not_permit",
+     lambda r: r.live("governance", "UPDATE clients SET worker_authorized = 1 WHERE client_id = 'external_2'"),
+     _conflict_on_external_2, "worker_authorized"),
+]
+
+
+@pytest.mark.parametrize(("live", "edit", "finding"), [c[1:] for c in _UNPROVEN],
+                         ids=[c[0] for c in _UNPROVEN])
+def test_an_unproven_conflict_is_block_even_with_an_approval_entry(ref, live, edit, finding):
+    live(ref)
+    edit(ref)
+    record = ref.rehearse().records["governance"]
+    assert record["verdict"] == "BLOCK" and "REFERENCE_CHANGED_DIFFERENT" in record["reasons"]
+    [conflict] = record["reference"]["conflicts"]
+    assert not conflict["proven"] and any(f.startswith(finding) for f in conflict["findings"])
+    assert record["approvals_required"] == []
+    [entry] = record["reference"]["ids"]
+    identity = sr.production_identity()
+    ref.release.receipt["approvals"] = [ma.approval_entry(
+        {"kind": mr.CONFLICT_EXCEPTION, "db": "governance", "id": entry["id"],
+         "fields": [], "differences_digest": entry["differences_digest"],
+         "proof": {"owner": "MK", "check": "judge_client", "verdict": "COMPATIBLE"}},
+        record, attempt_id=_ATTEMPT, tag=identity.tag, commit=identity.commit)]
+    with pytest.raises(ma.AdmissionRefused) as refused:
+        ref.authorize()
+    assert refused.value.code == ma.REHEARSAL_NOT_PASS
+
+
+# (case, with a conflict, the approvals given, expected refusal or None)
+_LOSS_CASES = [
+    ("loss_exact", False, {}, None),
+    ("loss_without_approval", False, {"pick": lambda a: False}, ma.APPROVAL_MISSING),
+    ("loss_another_measure", False,
+     {"edit": lambda e: e.update(loss={**e["loss"], "dropped_non_null_values": 1})}, ma.APPROVAL_MISSING),
+    ("both_kinds_both_given", True, {}, None),
+    ("both_kinds_only_the_loss", True,
+     {"pick": lambda a: a["kind"] == mr.INTENTIONAL_LOSS}, ma.APPROVAL_MISSING),
+    ("both_kinds_only_the_conflict", True,
+     {"pick": lambda a: a["kind"] == mr.CONFLICT_EXCEPTION}, ma.APPROVAL_MISSING),
+]
+
+
+@pytest.mark.parametrize(("conflict", "approval", "code"), [c[1:] for c in _LOSS_CASES],
+                         ids=[c[0] for c in _LOSS_CASES])
+def test_an_intentional_loss_needs_its_exact_approval(ref, tmp_path, conflict, approval, code):
+    _lossy_access(ref, tmp_path)
+    if conflict:
+        _conflict_on_external_2(ref)
+    result = ref.rehearse()
+    access = result.records["access"]
+    assert access["verdict"] == mr.APPROVAL_REQUIRED
+    assert access["approvals_required"] == [{
+        "kind": mr.INTENTIONAL_LOSS, "db": "access", "version": 2, "objects": ["items"],
+        "loss": {"rows_removed": 0, "dropped_non_null_values": 2, "values_overwritten_by_null": 0}}]
+    _approve(ref, result, **approval)
+    if code is None:
+        authorities = ref.authorize()
+        assert sorted(authorities) == ["access"] and authorities["access"].versions == (2,)
+        return
+    with pytest.raises(ma.AdmissionRefused) as refused:
+        ref.authorize()
+    assert refused.value.code == code, str(refused.value)
+
+
+def test_the_excepted_row_changed_live_after_the_rehearsal_refuses(ref):
+    _conflict_on_external_2(ref)
+    result = ref.rehearse()
+    _approve(ref, result)
+    ref.live("governance", "UPDATE clients SET description = 'changed live' WHERE client_id = 'external_2'")
+    with pytest.raises(ma.AdmissionRefused) as refused:
+        ref.authorize()
+    assert refused.value.code == ma.REFERENCE_LIVE_DIFFERENT and "external_2" in refused.value.detail
 
 
 def test_an_input_change_after_authorization_fails_the_recheck(ref):

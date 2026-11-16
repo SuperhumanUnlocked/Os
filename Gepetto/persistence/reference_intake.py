@@ -74,6 +74,7 @@ from Gepetto.persistence.lane_reference import (
     compose_topology_client,
     load_reference_baseline,
     load_reference_manifest,
+    prove_registry_row,
     read_placement_file,
     read_topology_file,
 )
@@ -711,6 +712,53 @@ def read_placement_inputs(diff: ReferenceDiff, instance_dir: Optional[Path] = No
     return PlacementInput(path, MappingProxyType(entries), entries_digest(entries))
 
 
+REGISTRY_PROOF_CHECKS = ("InstanceWriteModel", "check_generatable", "container_name_collisions")
+
+
+def prove_conflict(diff: ReferenceDiff, verdict: IdVerdict, store_copy: Path,
+                   candidate_root: Path) -> tuple[Optional[dict[str, Any]], tuple[str, ...]]:
+    """The owner's proof that a CONFLICT row, as stored, is valid under candidate code.
+
+    Governance: MK ``judge_client`` on ``store_copy`` with the client's role in
+    the candidate tree's authz manifest (a missing role is MK's finding).
+    Registry: EC's write model, ``check_generatable`` and the container-name
+    check on the stored row (``lane_reference.prove_registry_row``). Returns
+    ``(proof, ())`` when proven, else ``(None, findings)``. Reads only; the copy
+    must not lie under a productive marker.
+    """
+    from Gepetto.MK.governance.tooling import judge_client
+    from Gepetto.persistence._db import connect_read
+
+    store_copy = Path(store_copy)
+    marker = productive_marker(store_copy)
+    if marker is not None:
+        raise ReferenceRefused(ReferenceRefusal.STORE_PRODUCTIVE, str(store_copy),
+                               f"lies under a productive state root ({marker.path})")
+    if diff.role == GOVERNANCE_SOURCE.db_role:
+        role = _manifest(Path(candidate_root))["roles"].get(verdict.id)
+        result = judge_client(MKStore(store_copy), verdict.id, role)
+        if result.ok:
+            return {"owner": "MK", "check": "judge_client", "verdict": result.verdict.value}, ()
+        return None, tuple(f"{f.field}: {f.reason}" for f in result.findings)
+    try:
+        conn = connect_read(store_copy)
+        try:
+            conn.row_factory = sqlite3.Row
+            rows = [dict(r) for r in conn.execute(f'SELECT * FROM "{diff.table}"')]
+        finally:
+            conn.close()
+    except sqlite3.Error as error:
+        raise ReferenceRefused(ReferenceRefusal.STORE_INVALID, str(store_copy),
+                               f"unreadable store: {error}") from error
+    row = next((r for r in rows if r.get(diff.key) == verdict.id), None)
+    if row is None:
+        return None, (f"{diff.key}: not stored",)
+    problems = prove_registry_row(row, rows)
+    if problems:
+        return None, tuple(problems)
+    return {"owner": "EC", "checks": list(REGISTRY_PROOF_CHECKS), "verdict": "PASS"}, ()
+
+
 def public_row_digest(store_copy: Path, role: str, tree_root: Path, row_id: str) -> Optional[str]:
     """sha256 of one row's public columns in ``store_copy`` under the contract of
     ``tree_root`` (``entries_digest({"row": row})``), or ``None`` if absent.
@@ -841,7 +889,43 @@ def add_registry_profile(diff: ReferenceDiff, profile_id: str, placement: Placem
         return tooling.add_instance(instance)
     except (ValueError, sqlite3.Error) as error:
         raise ReferenceRefused(ReferenceRefusal.ADD_REFUSED, profile_id,
-                               f"{type(error).__name__}: {error}") from error
+                               _owner_reason(instance, error)) from error
+
+
+def _owner_reason(instance: Any, error: BaseException) -> str:
+    """The Registry owner's refusal of ``add_instance`` as operator text.
+
+    Each refusal path of ``RegistryTooling.add_instance`` is named and
+    rendered from its typed facts -- IDs, fields, portable and placement
+    values (a registry row holds no binding value):
+
+    * ``pydantic.ValidationError`` (``InstanceWriteModel``): ``<field>: <msg>``
+      per error, without the offending input;
+    * ``ClientFKError`` (client unknown or not active in the MK store): its
+      own sentence, which names the client ID and its status only;
+    * ``ContainerNameCollisionError``: the container name and the profiles
+      already using it;
+    * ``sqlite3.IntegrityError`` (``RegistryStore.add_instance``: the profile
+      ID exists, or another constraint): SQLite's constraint text, which
+      names columns only;
+    * anything else: the error class only, never its text.
+    """
+    from pydantic import ValidationError
+
+    from Gepetto.EC.registry.tooling import ClientFKError, ContainerNameCollisionError
+
+    name = type(error).__name__
+    if isinstance(error, ValidationError):
+        parts = [f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in error.errors()]
+        return f"{name}: {'; '.join(parts)}"
+    if isinstance(error, ClientFKError):
+        return f"{name}: {error}"
+    if isinstance(error, ContainerNameCollisionError):
+        return (f"{error.code}: container_name {instance.container_name!r} is already used by "
+                f"{list(error.others)}")
+    if isinstance(error, sqlite3.IntegrityError):
+        return f"{name}: {error}"
+    return name
 
 
 # ==========================================================================
@@ -920,13 +1004,12 @@ class AddStep:
 
 
 def _operator_text(role: str, refused: ReferenceRefused) -> str:
-    """A refusal as release output: the Registry owner's text can carry
-    placement values, so it is reduced to the subject and the owner's error
-    class; Governance texts are MK verdicts (fields and reasons only)."""
+    """A refusal as release output. Registry: the subject and the reason the
+    owner path rendered (``_owner_reason``: IDs, fields, portable and placement
+    values; no binding exists in a registry row). Governance: MK's verdict
+    (fields and reasons), or the reader's subject and code for an input."""
     if role != GOVERNANCE_SOURCE.db_role:
-        if refused.code is ReferenceRefusal.ADD_REFUSED and ":" in refused.detail:
-            return f"{refused.subject}: {refused.detail.split(':', 1)[0]}"
-        return refused.subject
+        return f"{refused.subject}: {refused.detail}"
     return refused.detail
 
 
@@ -1046,6 +1129,7 @@ __all__ = [
     "entries_digest",
     "introduced_without_role",
     "judge_store",
+    "prove_conflict",
     "public_row_digest",
     "read_placement_inputs",
     "read_topology_inputs",

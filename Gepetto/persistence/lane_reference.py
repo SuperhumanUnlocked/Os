@@ -591,6 +591,31 @@ def compose_registry_row(row: Mapping[str, Any], placement: Mapping[str, Any],
     return instance
 
 
+def prove_registry_row(row: Mapping[str, Any], rows: Any) -> list[str]:
+    """EC's own proof that a stored registry row is valid under current code:
+    the write model, ``check_generatable`` and the container-name check against
+    ``rows`` (every stored row). Returns the failed checks (empty = proven);
+    reads and writes nothing itself."""
+    fields = {f.name for f in dataclasses.fields(RuntimeInstance)}
+    try:
+        instance = RuntimeInstance(**{k: v for k, v in row.items() if k in fields})
+        others = [RuntimeInstance(**{k: v for k, v in r.items() if k in fields}) for r in rows]
+    except TypeError as error:
+        return [f"{LaneRefusal.REGISTRY_ROW_INVALID.value}: {error}"]
+    problems: list[str] = []
+    try:
+        InstanceWriteModel.model_validate(dataclasses.asdict(instance))
+    except ValidationError as error:
+        first = error.errors()[0]
+        field = ".".join(str(part) for part in first["loc"])
+        problems.append(f"{LaneRefusal.REGISTRY_ROW_INVALID.value}: {field}: {first['msg']}")
+    for refusal in check_generatable(instance):
+        problems.append(f"{LaneRefusal.NOT_GENERATABLE.value}: {refusal.code} {list(refusal.missing_fields)}")
+    if container_name_collisions(instance.runtime_profile_id, instance.container_name, others):
+        problems.append(CONTAINER_NAME_COLLISION)
+    return problems
+
+
 def check_row_generatable(instance: RuntimeInstance) -> None:
     """EC ``check_generatable``: ``NOT_GENERATABLE`` with every refusal."""
     refusals = check_generatable(instance)
@@ -711,6 +736,7 @@ __all__ = [
     "load_lane_reference",
     "load_reference_baseline",
     "load_reference_manifest",
+    "prove_registry_row",
     "read_placement_file",
     "read_topology_file",
 ]
