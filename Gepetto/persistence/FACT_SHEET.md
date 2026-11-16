@@ -181,7 +181,7 @@ from Gepetto.persistence.lane_reference import load_lane_reference, LaneReferenc
 from Gepetto.persistence.lane_provision import plan_lane_state, apply_lane_state, LanePlan, LaneStateRefused, LaneApplyRefused
 from Gepetto.persistence.lane_reset import plan_lane_reset, reset_lane_state, LaneResetPlan, LaneResetRefused
 from Gepetto.persistence.store_compare import compare_stores, ChangeDeclaration, DeclaredChange, StoreCompareRefused
-from Gepetto.persistence.migration_rehearsal import rehearse_store, rehearse_role, prepare_rehearsal, apply_rehearsal, inspect_rehearsal, load_declarations, record_digest, RehearsalRefused
+from Gepetto.persistence.migration_rehearsal import rehearse_release, ReleaseRehearsal, rehearse_store, rehearse_role, prepare_rehearsal, apply_rehearsal, inspect_rehearsal, load_declarations, record_digest, RehearsalRefused
 from Gepetto.persistence.migration_admission import pending_from_copy, authorize_release_migration, authorize_qualified_recovery, MigrationAuthority, RecoveryAuthority, AdmissionRefused
 from Gepetto.persistence.reference_intake import diff_reference, diff_authz, judge_store, typed_equal, read_topology_inputs, read_placement_inputs, introduced_without_role, add_governance_client, add_registry_profile, ReferenceDiff, RoleVerdicts, Verdict, ReferenceRefused
 ```
@@ -375,23 +375,25 @@ Exit: `0` reset COMPLETE or a refusal-free dry run; `1` any refusal (a preview r
 
 ### Migration rehearsal (`migration_rehearsal.rehearse_store`)
 
-`rehearse_store(spec, snapshot, expected_sha256, scratch_dir, *, example_cap=5, keep_scratch=False) -> dict` rehearses one store's pending migrations on a copy of a snapshot and returns a verdict record. `rehearse_role(role, ...)` does the same for a `DEFAULT_DB_REGISTRY` role. The three steps are public:
+`rehearse_store(spec, snapshot, expected_sha256, scratch_dir, *, example_cap=5, keep_scratch=False) -> dict` rehearses one store's pending migrations on a copy of a snapshot and returns a verdict record. `rehearse_role(role, ...)` does the same for a `DEFAULT_DB_REGISTRY` role. Both refuse Governance and Registry (`REFERENCE_ROLE_REQUIRES_RELEASE`): those roles carry a reference artifact and are rehearsed only by `rehearse_release` (below). The three steps are public:
 
 | Step | Behaviour |
 |---|---|
 | `prepare_rehearsal` | Byte-copies the snapshot into the new directory `<scratch_dir>/rehearsal-<spec.name>/` as `reference.db` (pristine) and `working.db`, hashing the source while reading. The source is only read as bytes, never opened with SQLite and never written, so a snapshot under a productive marker may be named. On `working.db` it then runs `integrity_check`, `identity.verify_identity` (role/owner) and `applied_schema_version`. |
 | `apply_rehearsal` | Runs the pending migrations on `working.db` only, one `MigrationRunner.migrate_up(target=v)` per version, with no snapshot hook. Records `version`, `file`, `sha256` and `status` (`applied`/`failed`/`not_run`, plus `error`) in order. After each step it folds the WAL and keeps a byte copy `after-<v>.db` (the last step is `working.db`). The first failure stops the run (`MIGRATION_FAILED`, `to_version` = the version reached). A migration file whose bytes change during its step is `MIGRATION_FILE_CHANGED`. |
-| `inspect_rehearsal` | On `working.db`: `integrity_check`, `foreign_key_check`, and schema version = `expected_version(spec)`. Then `compare_stores(before, after, <that migration's declaration>)` for every applied step; with nothing pending, `reference.db` against `working.db` with no declaration. Any failed check or BLOCK comparison is BLOCK; a LOSS_CONSENT_REQUIRED comparison passes through. |
+| `inspect_rehearsal(applied, declarations, *, example_cap=5, reference=None, state=None, migrated=None, extra_reasons=())` | On `working.db`: `integrity_check`, `foreign_key_check`, and schema version = `expected_version(spec)`. Then `compare_stores(before, after, <that migration's declaration>)` for every applied step; with nothing pending, `reference.db` against `working.db` with no declaration. `migrated` (a byte copy taken right after the migrations) stands in for `working.db` in those comparisons, so a later reference step is never judged as a migration. Any failed check, BLOCK comparison or `extra_reasons` entry is BLOCK; a LOSS_CONSENT_REQUIRED comparison passes through. A Governance or Registry record without `reference` is refused (`REFERENCE_ROLE_REQUIRES_RELEASE`). |
 
 **Declarations.** An owner declares a migration's intended change in `<migrations_dir>/rehearsal_declarations.py`, as `DECLARATIONS = {version: DeclaredChange | (DeclaredChange, ...)}`. Runner discovery reads only `NNN_<desc>.sql`, so it ignores the file. A migration without an entry may change nothing but `_schema_version`. `load_declarations` executes the file from the bytes it hashes, writes no bytecode and runs in the caller's interpreter (owner assertions use stdlib and `Gepetto.persistence` only). An unloadable file, a missing `DECLARATIONS` mapping, a version without a migration file, or a value that is not a `DeclaredChange` is `DECLARATION_INVALID`.
 
-**Record** (`record_version` 1, JSON-serializable, no path and no time):
+**Record** (`record_version` 2, JSON-serializable, no path and no time):
 - `role`, `store` {db_role, schema_owner}
 - `source` {file, sha256, bytes, schema_version}
 - `candidate`: `{kind: release, commit, tag, rehearsal}` from `state_root.release_identity()`, or `{kind: dev}`
 - `declarations` {file, sha256}, `migrations[]`, `apply_error`, `from_version`, `to_version`
 - `checks[]`
 - `comparisons[]` {version, verdict, findings [code, object, column, count], changes [objects, assertion, blocked, intentional_loss, loss]}
+- `state`: `MUTATED` (a migration is pending, or at least one ADD applies), `DEPENDENCY` (no own change, but its data is a precondition of another role's ADD: Governance when Registry ADDs profiles), `OBSERVED` (NOOP / REPORT only)
+- `reference`: `null` for a role without a reference artifact (Access, Assessment); never `null` for Governance and Registry (see Release rehearsal)
 - `verdict` `PASS | BLOCK | LOSS_CONSENT_REQUIRED`, `reasons[]`
 - `record_digest`: sha256 over the canonical JSON (sorted keys, compact) of every other field, recomputable with `record_digest(record)`
 
@@ -402,6 +404,27 @@ The module persists nothing; the rehearsal directory is removed afterwards unles
 - `SCRATCH_PRODUCTIVE` (`productive_marker`, probed on a child), `SCRATCH_IN_CODE_ROOT`, `SCRATCH_OCCUPIED` (the rehearsal directory exists)
 - `COPY_DAMAGED`, `COPY_IDENTITY` (unstamped or divergent), `COPY_NO_SCHEMA_VERSION`
 - `DECLARATION_INVALID`, `CANDIDATE_IDENTITY_INVALID` (an unreadable `release.json`)
+- `REFERENCE_ROLE_REQUIRES_RELEASE` (Governance or Registry outside `rehearse_release`), `REFERENCE_ROLES_MISSING` (`rehearse_release` without both of them)
+
+### Release rehearsal (`migration_rehearsal.rehearse_release`)
+
+`rehearse_release(snapshots, scratch_dir, *, outgoing_root, candidate_root, instance_dir, governance_tooling, registry_tooling, actor="release-rehearsal", specs=None, example_cap=5, keep_scratch=False) -> ReleaseRehearsal` rehearses one release over every role in `snapshots` (`{role: (snapshot, sha256)}`, Governance and Registry required; `specs` overrides `DEFAULT_DB_REGISTRY` per role). `governance_tooling(<governance working copy>)` returns a `GovernanceTooling`; `registry_tooling(<registry working copy>, <governance working copy>)` is a context manager yielding a `RegistryTooling` whose MK store reads that Governance copy (`reconcile_hook=None`). Both are caller-supplied, so persistence adds no import of them.
+
+1. Every role: `prepare_rehearsal` and `apply_rehearsal`; the migrated working copies of Governance and Registry are byte-copied (`migrated.db`).
+2. Reference step, Governance first, on the working copy: `diff_reference` (unchanged → judges nothing), `judge_store`, `introduced_without_role` (any → `AUTHZ_ROLE_MISSING`), `read_topology_inputs` for the ADD IDs only, then each `ADD` through `add_governance_client`.
+3. Registry: `diff_reference`, `judge_store`, then (unless Governance is BLOCK → `GOVERNANCE_BLOCKED`) `read_placement_inputs` for the ADD IDs and each `ADD` through `add_registry_profile`; its client check therefore sees the Governance ADDs of the same rehearsal.
+4. After a role's ADDs: the store checks of `inspect_rehearsal`; `compare_stores(migrated.db, working.db)` with one declared change over the ADD tables (Governance `clients`, `client_bindings`; Registry `runtime_instances`) whose assertion holds only if every existing row is unchanged, every new row belongs to an added ID and every added ID has its row (else `REFERENCE_COMPARISON_BLOCK` / `_REFUSED`); a second `judge_store` in which every former ADD is NOOP (else `REPLAY_NOT_NOOP`).
+
+A `ReferenceRefused` records its code as the reason; a BLOCK or CONFLICT verdict records `REFERENCE_INTRODUCED_DIFFERENT` / `REFERENCE_CHANGED_DIFFERENT` (every CONFLICT blocks until exceptions exist). Any reason makes the role BLOCK; `LOSS_CONSENT_REQUIRED` keeps its meaning. A step after a blocked migration does not run (`skipped: MIGRATION_BLOCK`).
+
+`ReleaseRehearsal`: `records` (one version-2 record per role, in `snapshots` order), `verdicts` (`{"governance": (IdVerdict, …), "registry": (…)}` of the first judgement, for operator output, outside every digest), `verdict` (BLOCK if any role blocks, else LOSS_CONSENT_REQUIRED if any, else PASS).
+
+**Reference block** (value-free: hashes, IDs, field names, verdicts, digests):
+- `artifact` {outgoing_sha256, candidate_sha256, unchanged} (`null` if the diff was refused or did not run); `columns[]` {column, outgoing_class, candidate_class}
+- `ids[]` {id, origin, verdict, code, differences_digest (sha256 of the typed differing values, `null` without differences)}
+- `added[]`; `input_digest` (`entries_digest` of the topology or placement entries used; `null` without ADDs); `comparison` (the store comparison summary, as in `comparisons[]`; `null` without ADDs); `replay[]` {id, verdict}; `skipped`
+- Governance: `manifest_sha256` (the candidate `authz_manifest.json`)
+- Registry: `governance_record_digest`, `dependencies[]` {profile_id, client_id, client_digest (sha256 of that client's public row in the Governance working copy after the Governance ADDs)}
 
 ### Migration admission (`migration_admission`)
 
@@ -410,7 +433,7 @@ Decides whether productive stores may be migrated or rebuilt. `MigrationRunner` 
 | Function | Behaviour |
 |---|---|
 | `pending_from_copy(db_path, migrations_dir)` | `Pending(db_path, version, highest, versions)` from a copy. An absent or empty store refuses `STORE_MISSING` (migration never creates it; recovery applies). A copy that does not read, has no schema version, or meets non-contiguous migrations refuses `PENDING_UNREADABLE`, never "no work". |
-| `authorize_release_migration(specs, release_lock)` | All-or-nothing; returns `{role: MigrationAuthority}`. Marked roles without pending work get none and need none; no pending work at all returns `{}`. Otherwise it checks, in this order: (1) **lock** — closed key set `pid, op, tag, host, started_at, token, attempt_id`; `op == "release"`; `tag` = identity tag; `token` equal to the argument (a consistency binding, not a secret); `pid == os.getppid()`. (2) **Receipt** `<ProdRoot>\release-ops\<attempt_id>.json` — `receipt_version == 1`, same `attempt_id`, `tag` and `commit`, `phase` in `SWITCHED`/`MIGRATING`, lists `snapshots[{db, path, sha256}]` and `rehearsals[{db, record}]`. (3) **Per pending role, the record** — `record_version` 1, recomputed `record_digest`, `role`, `store`, `source.sha256` = the receipt's snapshot entry, `candidate` = `{kind: release, commit, tag, rehearsal: false}`, migration versions = pending, each file's `sha256` = disk, `declarations.sha256` = disk, `from_version` = live, `to_version` = code, `verdict == PASS`. (4) **Only then, equivalence** — for every affected role, a copy of the snapshot (sha256 re-checked) and a copy of the live store must `compare_stores` PASS with nothing declared. One difference refuses all roles. |
+| `authorize_release_migration(specs, release_lock)` | All-or-nothing; returns `{role: MigrationAuthority}`. Marked roles without pending work get none and need none; no pending work at all returns `{}`. Otherwise it checks, in this order: (1) **lock** — closed key set `pid, op, tag, host, started_at, token, attempt_id`; `op == "release"`; `tag` = identity tag; `token` equal to the argument (a consistency binding, not a secret); `pid == os.getppid()`. (2) **Receipt** `<ProdRoot>\release-ops\<attempt_id>.json` — `receipt_version == 1`, same `attempt_id`, `tag` and `commit`, `phase` in `SWITCHED`/`MIGRATING`, lists `snapshots[{db, path, sha256}]` and `rehearsals[{db, record}]`. (3) **Per pending role, the record** — `record_version` 2 (exactly), recomputed `record_digest`, `role`, `store`, `source.sha256` = the receipt's snapshot entry, `candidate` = `{kind: release, commit, tag, rehearsal: false}`, migration versions = pending, each file's `sha256` = disk, `declarations.sha256` = disk, `from_version` = live, `to_version` = code, `verdict == PASS`. (4) **Only then, equivalence** — for every affected role, a copy of the snapshot (sha256 re-checked) and a copy of the live store must `compare_stores` PASS with nothing declared. One difference refuses all roles. |
 | `MigrationAuthority` | Bound to `db_path`, `versions`, the migration files with their sha256, `attempt_id`, `record_digest` and the lock pid/token. `covers(db_path, versions)`; `recheck()` before use: the same lock holder and token, and unchanged migration bytes. |
 | `authorize_qualified_recovery(spec, failure_class)` | Only `missing_empty` (store absent or empty) or `file_header_corruption` (a copy fails `integrity_check`), only on the production root for an admitted marked store, never while `release.lock` exists. Returns a `RecoveryAuthority` whose `permits(path)` is true solely for its own not-yet-existing `<db>.rebuild-tmp.<hex>` beside the store. |
 
@@ -626,7 +649,7 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 | `_db.py` | `connect_read` / `connect_write`, SQLite floor, `checkpoint_wal` / `remove_wal_sidecars`, `applied_schema_version`. |
 | `runner.py` | `MigrationRunner` (`authority=` for marked paths), `Migration`, `MigrationError`, `select_versions`, `format_versions`, `_split_sql`, `_validate_sql`, `_SCHEMA_VERSION_DDL`. |
 | `store_compare.py` | `compare_stores()`, `ChangeDeclaration`, `DeclaredChange`, `StoreCompareRefused` — typed, read-only comparison of two store files. |
-| `migration_rehearsal.py` | `rehearse_store()`, `rehearse_role()`, the prepare/apply/inspect steps, `load_declarations()`, `record_digest()`, `RehearsalRefused` — snapshot-copy rehearsal and its verdict record. |
+| `migration_rehearsal.py` | `rehearse_release()`, `ReleaseRehearsal`, `rehearse_store()`, `rehearse_role()`, the prepare/apply/inspect steps, `load_declarations()`, `record_digest()`, `RehearsalRefused` — snapshot-copy rehearsal of a release (migrations, then Governance and Registry reference ADDs) and its version-2 verdict records. |
 | `migration_admission.py` | `pending_from_copy()`, `authorize_release_migration()`, `authorize_qualified_recovery()`, `MigrationAuthority`, `RecoveryAuthority`, `AdmissionRefused` — release-bound admission for productive migration and rebuild. |
 | `bootstrap.py` | `check()`, `BootstrapState`, `BootstrapResult`. |
 | `adopt.py` | `adopt()`, `AdoptResult`, `AdoptError`, `AdoptAlreadyError`, `AdoptFingerprintError`. |

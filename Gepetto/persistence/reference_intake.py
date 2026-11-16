@@ -36,7 +36,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from enum import StrEnum
 from pathlib import Path
@@ -204,6 +204,17 @@ class ReferenceDiff:
         caller may skip the production comparison for this role."""
         return (not self.introduced and not self.changed and not self.omitted
                 and not self.columns and self.outgoing_sha256 == self.candidate_sha256)
+
+    @property
+    def candidate_classification(self) -> Any:
+        """The candidate tree's parsed classification manifest of this role."""
+        return self._candidate.classification
+
+    def restricted_to(self, ids: Any) -> ReferenceDiff:
+        """The same diff with ``introduced`` narrowed to ``ids`` (diff order kept),
+        for the input readers of exactly the IDs a release adds."""
+        keep = set(ids)
+        return replace(self, introduced=tuple(i for i in self.introduced if i in keep))
 
 
 def _sha256(path: Path, tree: Path) -> str:

@@ -36,6 +36,11 @@ from Gepetto.persistence.db_registry import DbSpec
 from Gepetto.persistence.identity import stamp_identity
 from Gepetto.persistence.migration_rehearsal import (
     DECLARATIONS_FILE,
+    REFERENCE_ROLES,
+    apply_rehearsal,
+    inspect_rehearsal,
+    load_declarations,
+    prepare_rehearsal,
     record_digest,
     rehearse_store,
 )
@@ -142,6 +147,23 @@ class Release:
                 for role, spec in self.specs.items()}
 
 
+# Admission judges the migration part of a record; the reference block of a
+# Governance or Registry record is not its subject, so these toy stores carry
+# a placeholder (rehearse_release builds the real one on real schemas).
+_REFERENCE_PLACEHOLDER = {"artifact": None, "ids": [], "added": []}
+
+
+def _rehearse(spec: DbSpec, snapshot: Path, scratch: Path) -> dict:
+    if spec.db_role not in REFERENCE_ROLES:
+        return rehearse_store(spec, snapshot, _sha(snapshot), scratch)
+    prepared = prepare_rehearsal(spec, snapshot, _sha(snapshot), scratch)
+    try:
+        return inspect_rehearsal(apply_rehearsal(prepared), load_declarations(spec.migrations_dir),
+                                 reference=_REFERENCE_PLACEHOLDER)
+    finally:
+        shutil.rmtree(prepared.directory, ignore_errors=True)
+
+
 @pytest.fixture
 def release(production, tmp_path) -> Release:
     """A SWITCHED release: snapshots, PASS rehearsal records, held lock."""
@@ -154,7 +176,7 @@ def release(production, tmp_path) -> Release:
         snapshot.parent.mkdir()
         with closing(sqlite3.connect(spec.db_path)) as conn:
             conn.execute("VACUUM INTO ?", (str(snapshot),))
-        record = rehearse_store(spec, snapshot, _sha(snapshot), tmp_path / "scratch")
+        record = _rehearse(spec, snapshot, tmp_path / "scratch")
         assert record["verdict"] == "PASS", record
         specs[role] = spec
         snapshots.append({"db": role, "path": str(snapshot), "integrity": "ok",
@@ -209,7 +231,7 @@ MISMATCHES: list[tuple[str, Callable[[Release], None], str, Optional[str]]] = [
     ("no_rehearsal", lambda r: _drop(r, "rehearsals"), ma.REHEARSAL_RECORD_MISSING, None),
     ("record_tampered", lambda r: r.record("registry", redigest=False, to_version=3),
      ma.REHEARSAL_RECORD_MISMATCH, "record_digest"),
-    ("record_version", lambda r: r.record("registry", record_version=2), ma.REHEARSAL_RECORD_MISMATCH, "record_version"),
+    ("record_version", lambda r: r.record("registry", record_version=1), ma.REHEARSAL_RECORD_MISMATCH, "record_version"),
     ("role", lambda r: r.record("registry", role="governance"), ma.REHEARSAL_RECORD_MISMATCH, "role"),
     ("store", lambda r: r.record("registry", **{"store.schema_owner": "MK"}), ma.REHEARSAL_RECORD_MISMATCH, "store"),
     ("source", lambda r: r.record("registry", **{"source.sha256": "0" * 64}), ma.REHEARSAL_RECORD_MISMATCH, "source"),

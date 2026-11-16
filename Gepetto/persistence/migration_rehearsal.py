@@ -35,24 +35,39 @@ migration without an entry may change nothing but ``_schema_version``. The
 file is executed from the bytes it is hashed from, without writing bytecode,
 in the caller's interpreter.
 
-The record is JSON-serializable, carries no path and no time, and binds its
-identity-bearing content through ``record_digest`` (sha256 over the canonical
-JSON of every other field). The module persists nothing.
+The record (``record_version`` 2) is JSON-serializable, carries no path and no
+time, and binds its identity-bearing content through ``record_digest`` (sha256
+over the canonical JSON of every other field). Besides the migration part it
+holds the role's ``state`` (MUTATED / DEPENDENCY / OBSERVED) and its
+``reference`` block: ``None`` for a role without a reference artifact, always
+present for Governance and Registry, which therefore only ``rehearse_release``
+rehearses (``rehearse_store`` refuses them). The block is value-free: hashes,
+IDs, field names, verdicts and digests, never a binding, placement or other
+machine-local value. The module persists nothing.
+
+``rehearse_release`` rehearses a whole release: every role's migrations, then
+on the migrated working copies the reference step, Governance first, then
+Registry (``reference_intake``: diff, judgement, inputs, owner ADDs), each
+proven additive by ``store_compare`` and replayed to NOOP.
 """
 from __future__ import annotations
 
+import collections
 import dataclasses
 import hashlib
 import json
 import os
 import shutil
 import sqlite3
-from contextlib import closing
-from dataclasses import dataclass
+from contextlib import AbstractContextManager, closing
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional
 
+from Gepetto.persistence import reference_intake as ri
 from Gepetto.persistence._db import applied_schema_version, checkpoint_wal, connect_read
+from Gepetto.persistence.baseline import project_curated
 from Gepetto.persistence.db_registry import (
     DEFAULT_DB_REGISTRY,
     DbSpec,
@@ -75,8 +90,17 @@ from Gepetto.persistence.store_compare import (
     compare_stores,
 )
 
-RECORD_VERSION = 1
+RECORD_VERSION = 2
 DECLARATIONS_FILE = "rehearsal_declarations.py"
+
+# The roles whose tracked reference artifact a release rehearses (Governance
+# first: the Registry's client check reads the Governance working copy).
+REFERENCE_ROLES = ("governance", "registry")
+
+# Role states (PL ruling 2026-11-16).
+MUTATED = "MUTATED"         # a migration is pending, or at least one ADD applies
+DEPENDENCY = "DEPENDENCY"   # its data is a precondition of another role's ADD
+OBSERVED = "OBSERVED"       # NOOP / REPORT only
 _CHUNK = 1 << 20
 # The directory holding the ``Gepetto`` package this module runs from.
 _CODE_ROOT = Path(__file__).resolve().parents[2]
@@ -92,6 +116,8 @@ COPY_IDENTITY = "COPY_IDENTITY"
 COPY_NO_SCHEMA_VERSION = "COPY_NO_SCHEMA_VERSION"
 DECLARATION_INVALID = "DECLARATION_INVALID"
 CANDIDATE_IDENTITY_INVALID = "CANDIDATE_IDENTITY_INVALID"
+REFERENCE_ROLE_REQUIRES_RELEASE = "REFERENCE_ROLE_REQUIRES_RELEASE"
+REFERENCE_ROLES_MISSING = "REFERENCE_ROLES_MISSING"
 
 # Reasons in a BLOCK record.
 MIGRATION_FAILED = "MIGRATION_FAILED"
@@ -102,6 +128,15 @@ FOREIGN_KEY_VIOLATIONS = "FOREIGN_KEY_VIOLATIONS"
 SCHEMA_VERSION_MISMATCH = "SCHEMA_VERSION_MISMATCH"
 COMPARISON_BLOCK = "COMPARISON_BLOCK"
 COMPARISON_REFUSED = "COMPARISON_REFUSED"
+# ... of the reference step (besides the ReferenceRefusal / IdVerdict codes,
+# which are recorded as they are).
+AUTHZ_ROLE_MISSING = "AUTHZ_ROLE_MISSING"
+GOVERNANCE_BLOCKED = "GOVERNANCE_BLOCKED"
+REFERENCE_COMPARISON_BLOCK = "REFERENCE_COMPARISON_BLOCK"
+REFERENCE_COMPARISON_REFUSED = "REFERENCE_COMPARISON_REFUSED"
+REPLAY_NOT_NOOP = "REPLAY_NOT_NOOP"
+# Why a reference step did not run (``reference.skipped``).
+SKIPPED_MIGRATION_BLOCK = "MIGRATION_BLOCK"
 
 
 class RehearsalRefused(RuntimeError):
@@ -395,16 +430,34 @@ def _summary(version: Optional[int], report: dict[str, Any]) -> dict[str, Any]:
 
 def inspect_rehearsal(
     applied: AppliedRehearsal, declarations: Declarations, *, example_cap: int = 5,
+    reference: Optional[Mapping[str, Any]] = None, state: Optional[str] = None,
+    migrated: Optional[Path] = None, extra_reasons: tuple[str, ...] = (),
 ) -> dict[str, Any]:
-    """Judge the applied copy; return the verdict record (see module docstring)."""
+    """Judge the applied copy; return the verdict record (see module docstring).
+
+    ``reference`` is the value-free reference block (``None`` for a role
+    without a reference artifact; a Governance or Registry record always has
+    one). ``migrated`` is a byte copy of the working copy taken right after
+    the migrations: the migration steps are judged on it, so a later
+    reference step on the working copy is not mistaken for a migration's
+    change. ``extra_reasons`` (the reference step's) make the record BLOCK.
+    ``state`` defaults to MUTATED with pending migrations, else OBSERVED.
+    """
     prepared = applied.prepared
+    if reference is None and prepared.spec.db_role in REFERENCE_ROLES:
+        raise RehearsalRefused(
+            REFERENCE_ROLE_REQUIRES_RELEASE,
+            f"a {prepared.spec.db_role} record needs its reference block (rehearse_release)",
+        )
     candidate = _candidate()
     checks, reasons = _store_checks(applied)
     reasons = list(applied.reasons) + reasons
     comparisons = []
-    pairs = list(zip(applied.states, applied.states[1:], applied.versions))
+    working = migrated if migrated is not None else prepared.working
+    states = tuple(working if s == prepared.working else s for s in applied.states)
+    pairs = list(zip(states, states[1:], applied.versions))
     if not applied.migrations:
-        pairs = [(prepared.reference, prepared.working, None)]
+        pairs = [(prepared.reference, working, None)]
     for before, after, version in pairs:
         declaration = (ChangeDeclaration() if version is None
                        else declarations.for_version(version))
@@ -418,7 +471,7 @@ def inspect_rehearsal(
         comparisons.append(_summary(version, report))
         if report["verdict"] == BLOCK:
             reasons.append(COMPARISON_BLOCK)
-    reasons = list(dict.fromkeys(reasons))
+    reasons = list(dict.fromkeys([*reasons, *extra_reasons]))
     if reasons:
         verdict = BLOCK
     elif any(c["verdict"] == LOSS_CONSENT_REQUIRED for c in comparisons):
@@ -438,6 +491,8 @@ def inspect_rehearsal(
         "to_version": applied.reached_version,
         "checks": checks,
         "comparisons": comparisons,
+        "state": state if state is not None else (MUTATED if applied.migrations else OBSERVED),
+        "reference": None if reference is None else dict(reference),
         "verdict": verdict,
         "reasons": reasons,
     }
@@ -464,8 +519,16 @@ def rehearse_store(
     """Prepare, apply and inspect one store; return the verdict record.
 
     Raises ``RehearsalRefused`` for a refusal (nothing left behind). The
-    rehearsal directory is removed afterwards unless ``keep_scratch``.
+    rehearsal directory is removed afterwards unless ``keep_scratch``. A role
+    with a reference artifact (Governance, Registry) is refused
+    (``REFERENCE_ROLE_REQUIRES_RELEASE``): it is rehearsed only by
+    ``rehearse_release``, whose record always carries its reference block.
     """
+    if spec.db_role in REFERENCE_ROLES:
+        raise RehearsalRefused(
+            REFERENCE_ROLE_REQUIRES_RELEASE,
+            f"{spec.name}: a {spec.db_role} store is rehearsed by rehearse_release",
+        )
     declarations = load_declarations(spec.migrations_dir)
     _candidate()  # refuse an unreadable manifest before copying anything
     prepared = prepare_rehearsal(spec, snapshot, expected_sha256, scratch_dir)
@@ -484,3 +547,359 @@ def rehearse_role(
     """``rehearse_store`` for a registered role (its migrations and stamp)."""
     return rehearse_store(DEFAULT_DB_REGISTRY[role], snapshot, expected_sha256, scratch_dir,
                           example_cap=example_cap, keep_scratch=keep_scratch)
+
+
+# ==========================================================================
+# Release rehearsal: migrations, then Governance ADDs, then Registry ADDs
+# ==========================================================================
+
+# The tables a reference ADD writes, each with its ID column; the first is the
+# role's ID table.
+_ADD_TABLES: Mapping[str, Mapping[str, str]] = {
+    "governance": {"clients": "client_id", "client_bindings": "client_id"},
+    "registry": {"runtime_instances": "runtime_profile_id"},
+}
+_PUBLIC = frozenset({"seedable-public"})
+
+GovernanceToolingFactory = Callable[[Path], Any]
+RegistryToolingFactory = Callable[[Path, Path], AbstractContextManager[Any]]
+
+
+@dataclass(frozen=True)
+class ReleaseRehearsal:
+    """One release rehearsal: a version-2 record per role, and the per-ID
+    verdicts of the reference roles for operator output (outside any digest)."""
+
+    records: Mapping[str, dict[str, Any]]
+    verdicts: Mapping[str, tuple[ri.IdVerdict, ...]]
+
+    @property
+    def verdict(self) -> str:
+        """BLOCK if any role blocks, else LOSS_CONSENT_REQUIRED if any role
+        needs consent, else PASS."""
+        verdicts = {r["verdict"] for r in self.records.values()}
+        for verdict in (BLOCK, LOSS_CONSENT_REQUIRED):
+            if verdict in verdicts:
+                return verdict
+        return PASS
+
+
+@dataclass
+class _Step:
+    """The reference step of one role, as it runs."""
+
+    role: str
+    diff: Optional[ri.ReferenceDiff] = None
+    verdicts: tuple[ri.IdVerdict, ...] = ()
+    reasons: list[str] = field(default_factory=list)
+    add_ids: tuple[str, ...] = ()
+    added: list[str] = field(default_factory=list)
+    input_digest: Optional[str] = None
+    comparison: Optional[dict[str, Any]] = None
+    replay: list[dict[str, Any]] = field(default_factory=list)
+    skipped: Optional[str] = None
+
+    def refuse(self, code: str) -> None:
+        if code not in self.reasons:
+            self.reasons.append(code)
+
+
+def _plan(role: str, applied: AppliedRehearsal, outgoing_root: Path,
+          candidate_root: Path) -> _Step:
+    """Diff the artifacts and judge the migrated working copy; no write."""
+    step = _Step(role)
+    if applied.reasons:
+        step.skipped = SKIPPED_MIGRATION_BLOCK
+        return step
+    try:
+        step.diff = ri.diff_reference(role, outgoing_root, candidate_root)
+        if step.diff.unchanged:
+            return step
+        step.verdicts = ri.judge_store(step.diff, applied.prepared.working).verdicts
+    except ri.ReferenceRefused as refused:
+        step.refuse(refused.code.value)
+        return step
+    for verdict in step.verdicts:
+        if verdict.code is not None:  # BLOCK, and CONFLICT (no exception exists yet)
+            step.refuse(verdict.code.value)
+    step.add_ids = tuple(v.id for v in step.verdicts if v.verdict is ri.Verdict.ADD)
+    return step
+
+
+def _typed_rows(conn: sqlite3.Connection, table: str) -> tuple[list[str], collections.Counter]:
+    columns = [str(r[1]) for r in conn.execute(f'PRAGMA table_info("{table}")')]
+    select = ", ".join(f'"{c}"' for c in columns)
+    rows = collections.Counter(
+        tuple((type(v).__name__, v) for v in row)
+        for row in conn.execute(f'SELECT {select} FROM "{table}"')
+    )
+    return columns, rows
+
+
+def _additions_only(tables: Mapping[str, str], added: frozenset[str]):
+    """Owner assertion of a reference ADD: every existing row of ``tables``
+    is still there unchanged, every new row belongs to an added ID, and every
+    added ID has its row in the ID table. Violations name tables and IDs only."""
+    def assertion(before: sqlite3.Connection, after: sqlite3.Connection) -> list[str]:
+        violations: list[str] = []
+        for index, (table, key) in enumerate(tables.items()):
+            columns, old = _typed_rows(before, table)
+            _, new = _typed_rows(after, table)
+            gone = old - new
+            if gone:
+                violations.append(f"{table}: {sum(gone.values())} existing rows altered or removed")
+            at = columns.index(key)
+            keys = {row[at][1] for row in new - old}
+            if keys - added:
+                violations.append(f"{table}: rows added for IDs not added: {sorted(keys - added)}")
+            if index == 0 and added - keys:
+                violations.append(f"{table}: no row for added IDs {sorted(added - keys)}")
+        return violations
+    return assertion
+
+
+def _prove(step: _Step, working: Path, migrated: Path, example_cap: int) -> None:
+    """After the ADDs: the comparer proves only rows were added, and a second
+    judgement finds every former ADD a NOOP."""
+    if not checkpoint_wal(working) or _wal_bytes(working):
+        step.refuse(WAL_NOT_FOLDED)
+        return
+    tables = _ADD_TABLES[step.role]
+    change = DeclaredChange(frozenset(tables), _additions_only(tables, frozenset(step.added)),
+                            f"reference ADD of {', '.join(step.added)}")
+    try:
+        report = compare_stores(migrated, working, ChangeDeclaration((change,)),
+                                example_cap=example_cap)
+    except StoreCompareRefused as error:
+        step.comparison = {"version": None, "verdict": BLOCK, "refused": error.code}
+        step.refuse(REFERENCE_COMPARISON_REFUSED)
+    else:
+        step.comparison = _summary(None, report)
+        if report["verdict"] != PASS:
+            step.refuse(REFERENCE_COMPARISON_BLOCK)
+    try:
+        replay = {v.id: v for v in ri.judge_store(step.diff, working).verdicts}
+    except ri.ReferenceRefused as refused:
+        step.refuse(refused.code.value)
+        return
+    for client_id in step.added:
+        verdict = replay[client_id].verdict
+        step.replay.append({"id": client_id, "verdict": verdict.value})
+        if verdict is not ri.Verdict.NOOP:
+            step.refuse(REPLAY_NOT_NOOP)
+
+
+def _governance_adds(step: _Step, working: Path, migrated: Path, candidate_root: Path,
+                     instance_dir: Path, factory: GovernanceToolingFactory, actor: str,
+                     example_cap: int) -> None:
+    if step.reasons or step.skipped or step.diff is None:
+        return
+    try:
+        if ri.introduced_without_role(step.diff, candidate_root):
+            step.refuse(AUTHZ_ROLE_MISSING)
+            return
+        if not step.add_ids:
+            return
+        adds = step.diff.restricted_to(step.add_ids)
+        topology = ri.read_topology_inputs(adds, instance_dir)
+        step.input_digest = topology.digest
+        tooling = factory(working)
+        for client_id in step.add_ids:
+            ri.add_governance_client(adds, client_id, topology, candidate_root, tooling,
+                                     actor=actor)
+            step.added.append(client_id)
+    except ri.ReferenceRefused as refused:
+        step.refuse(refused.code.value)
+        return
+    _prove(step, working, migrated, example_cap)
+
+
+def _registry_adds(step: _Step, working: Path, migrated: Path, governance_working: Path,
+                   instance_dir: Path, factory: RegistryToolingFactory, now: str,
+                   governance_blocked: bool, example_cap: int) -> None:
+    if step.reasons or step.skipped or not step.add_ids:
+        return
+    if governance_blocked:
+        step.refuse(GOVERNANCE_BLOCKED)
+        return
+    try:
+        adds = step.diff.restricted_to(step.add_ids)
+        placement = ri.read_placement_inputs(adds, instance_dir)
+        step.input_digest = placement.digest
+        with factory(working, governance_working) as tooling:
+            for profile_id in step.add_ids:
+                ri.add_registry_profile(adds, profile_id, placement, tooling, now=now)
+                step.added.append(profile_id)
+    except ri.ReferenceRefused as refused:
+        step.refuse(refused.code.value)
+        return
+    _prove(step, working, migrated, example_cap)
+
+
+def _portable(value: Any) -> Any:
+    if value is ri.ABSENT:
+        return {"absent": True}
+    if isinstance(value, bytes):
+        return {"blob": value.hex()}
+    return [type(value).__name__, value]
+
+
+def _differences_digest(verdict: ri.IdVerdict) -> Optional[str]:
+    if not verdict.differences:
+        return None
+    return ri.entries_digest({"differences": [
+        [d.field, _portable(d.store), _portable(d.candidate)] for d in verdict.differences
+    ]})
+
+
+def _file_sha256(path: Path) -> Optional[str]:
+    return _sha256_file(path) if path.is_file() else None
+
+
+def _block(step: _Step) -> dict[str, Any]:
+    """The value-free part every reference block shares."""
+    diff = step.diff
+    return {
+        "artifact": None if diff is None else {
+            "outgoing_sha256": diff.outgoing_sha256, "candidate_sha256": diff.candidate_sha256,
+            "unchanged": diff.unchanged,
+        },
+        "columns": [] if diff is None else [
+            {"column": c.column, "outgoing_class": c.outgoing_class,
+             "candidate_class": c.candidate_class} for c in diff.columns
+        ],
+        "ids": [
+            {"id": v.id, "origin": v.origin, "verdict": v.verdict.value,
+             "code": None if v.code is None else v.code.value,
+             "differences_digest": _differences_digest(v)}
+            for v in step.verdicts
+        ],
+        "added": list(step.added),
+        "input_digest": step.input_digest,
+        "comparison": step.comparison,
+        "replay": list(step.replay),
+        "skipped": step.skipped,
+    }
+
+
+def _client_digests(governance: _Step, governance_working: Path,
+                    client_ids: set[str]) -> dict[str, Optional[str]]:
+    """sha256 of each client's public row (candidate contract) in the
+    Governance working copy, as the Registry ADDs found it."""
+    if not client_ids or governance.diff is None:
+        return {client_id: None for client_id in client_ids}
+    tables = project_curated(governance_working, governance.diff.candidate_classification,
+                             classes=_PUBLIC)
+    rows = {r["client_id"]: r for r in tables.get("clients", {}).get("rows", [])}
+    return {client_id: (ri.entries_digest({"row": rows[client_id]}) if client_id in rows else None)
+            for client_id in client_ids}
+
+
+def rehearse_release(
+    snapshots: Mapping[str, tuple[str | Path, str]],
+    scratch_dir: str | Path,
+    *,
+    outgoing_root: str | Path,
+    candidate_root: str | Path,
+    instance_dir: str | Path,
+    governance_tooling: GovernanceToolingFactory,
+    registry_tooling: RegistryToolingFactory,
+    actor: str = "release-rehearsal",
+    specs: Optional[Mapping[str, DbSpec]] = None,
+    example_cap: int = 5,
+    keep_scratch: bool = False,
+) -> ReleaseRehearsal:
+    """Rehearse a release over every role in ``snapshots`` (``{role: (path, sha256)}``).
+
+    Every role is prepared and migrated as in ``rehearse_store``. Then, on the
+    migrated working copies, the reference step: Governance first (diff,
+    ``judge_store``, ``introduced_without_role``, the topology input, each ADD
+    through ``add_governance_client`` on ``governance_tooling(<working copy>)``),
+    then Registry (diff, judge, the placement input, each ADD through
+    ``add_registry_profile`` on ``registry_tooling(<registry working copy>,
+    <governance working copy>)``, a context manager, so the client check sees
+    the Governance ADDs). An unchanged diff judges nothing. After a role's
+    ADDs: the store checks, ``compare_stores`` against the migrated copy under
+    an additions-only declaration, and a second ``judge_store`` in which every
+    former ADD must be NOOP. A ``ReferenceRefused``, a BLOCK or a CONFLICT
+    verdict (no exception exists yet) makes that role BLOCK with the code as
+    reason; a blocked Governance stops the Registry ADDs.
+
+    ``specs`` overrides ``DEFAULT_DB_REGISTRY`` per role. ``instance_dir``
+    holds ``client_topology.local.json`` and ``registry_placement.local.json``.
+    Raises ``RehearsalRefused`` as ``rehearse_store`` does, and
+    ``REFERENCE_ROLES_MISSING`` without a Governance and a Registry snapshot.
+    Scratch is removed afterwards unless ``keep_scratch``.
+    """
+    missing = [role for role in REFERENCE_ROLES if role not in snapshots]
+    if missing:
+        raise RehearsalRefused(REFERENCE_ROLES_MISSING, f"no snapshot for {missing}")
+    overrides = dict(specs or {})
+    chosen = {role: overrides.get(role) or DEFAULT_DB_REGISTRY[role] for role in snapshots}
+    declarations = {role: load_declarations(spec.migrations_dir) for role, spec in chosen.items()}
+    _candidate()
+    outgoing, candidate = Path(outgoing_root), Path(candidate_root)
+    instance = Path(instance_dir)
+    prepared: dict[str, PreparedRehearsal] = {}
+    try:
+        for role, (snapshot, sha256) in snapshots.items():
+            prepared[role] = prepare_rehearsal(chosen[role], snapshot, sha256, scratch_dir)
+        applied = {role: apply_rehearsal(p) for role, p in prepared.items()}
+        migrated = {}
+        for role in REFERENCE_ROLES:
+            p = prepared[role]
+            checkpoint_wal(p.working)
+            migrated[role] = p.directory / "migrated.db"
+            shutil.copyfile(p.working, migrated[role])
+        gov_working = prepared["governance"].working
+        now = datetime.now(timezone.utc).isoformat()
+
+        gov = _plan("governance", applied["governance"], outgoing, candidate)
+        _governance_adds(gov, gov_working, migrated["governance"], candidate, instance,
+                         governance_tooling, actor, example_cap)
+        reg = _plan("registry", applied["registry"], outgoing, candidate)
+
+        if applied["governance"].migrations or gov.add_ids:
+            gov_state = MUTATED
+        elif reg.add_ids:
+            gov_state = DEPENDENCY
+        else:
+            gov_state = OBSERVED
+        gov_block = {**_block(gov), "manifest_sha256": _file_sha256(ri.authz_manifest_path(candidate))}
+        records: dict[str, dict[str, Any]] = {}
+        records["governance"] = inspect_rehearsal(
+            applied["governance"], declarations["governance"], example_cap=example_cap,
+            reference=gov_block, state=gov_state, migrated=migrated["governance"],
+            extra_reasons=tuple(gov.reasons))
+
+        _registry_adds(reg, prepared["registry"].working, migrated["registry"], gov_working,
+                       instance, registry_tooling, now,
+                       records["governance"]["verdict"] == BLOCK, example_cap)
+        clients = {pid: reg.diff.candidate_rows[pid]["client_id"] for pid in reg.added}
+        digests = _client_digests(gov, gov_working, set(clients.values()))
+        reg_block = {
+            **_block(reg),
+            "governance_record_digest": records["governance"]["record_digest"],
+            "dependencies": [
+                {"profile_id": pid, "client_id": cid, "client_digest": digests[cid]}
+                for pid, cid in clients.items()
+            ],
+        }
+        records["registry"] = inspect_rehearsal(
+            applied["registry"], declarations["registry"], example_cap=example_cap,
+            reference=reg_block,
+            state=MUTATED if applied["registry"].migrations or reg.add_ids else OBSERVED,
+            migrated=migrated["registry"], extra_reasons=tuple(reg.reasons))
+
+        for role in snapshots:
+            if role not in records:
+                records[role] = inspect_rehearsal(applied[role], declarations[role],
+                                                  example_cap=example_cap)
+        return ReleaseRehearsal(
+            records={role: records[role] for role in snapshots},
+            verdicts={"governance": gov.verdicts, "registry": reg.verdicts},
+        )
+    finally:
+        if not keep_scratch:
+            for p in prepared.values():
+                shutil.rmtree(p.directory, ignore_errors=True)

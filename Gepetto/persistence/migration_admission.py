@@ -65,7 +65,7 @@ LOCK_OP = "release"
 RECEIPT_VERSION = 1
 # Receipt phases in which the flow migrates: after the cut-over, before start.
 MIGRATION_PHASES = frozenset({"SWITCHED", "MIGRATING"})
-RECORD_VERSION = 1
+RECORD_VERSION = 2
 QUALIFIED_FAILURE_CLASSES = frozenset({"missing_empty", "file_header_corruption"})
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
