@@ -130,7 +130,7 @@ python -m Gepetto.persistence <command> [options]
 | Command | Purpose |
 |---------|---------|
 | `status [--db <n>]` | Report per-DB schema version vs. expected. Exit 0 iff every listed DB is OK — `assessment` included (its line carries `NOT_BOOT_GATED`; `unstamped` counts as OK). |
-| `migrate up --db <n> [--target N] [--dry-run]` | Apply pending migrations. A real apply with pending work takes a verified `pre_migration` snapshot first; a snapshot failure aborts the migration. Dry runs and fresh DBs take none. |
+| `migrate up --db <n> [--target N] [--dry-run]` | Apply pending migrations to an **unmarked** (dev, lane, test) store. A real apply with pending work takes a verified `pre_migration` snapshot first; a snapshot failure aborts the migration. Dry runs and fresh DBs take none. On a **marked** (productive) store it never migrates and never opens the live file: version, `CODE_TOO_OLD` and `--dry-run` come from a byte copy (`migration_admission.pending_from_copy`). No pending work → `no pending migrations`, exit 0. Pending work → stderr `migrate up \| REFUSED \| RELEASE_MIGRATION_REQUIRED \| <path> pending migrations NNN, … (vA -> vB); pending migrations of a productive store run only inside a release: gepetto.cmd release <tag> (Core/Runbook.md, Release with one command)`, exit 1. An absent marked store → `REFUSED \| STORE_MISSING`, exit 1: a migration never creates one. |
 | `adopt --db <n> --as-version N` | One-shot adoption of pre-existing DB with fingerprint verification. |
 | `seed --db <n> [--force]` | Apply ordered seed files. Refuses on non-empty target unless `--force`. |
 | `stamp [--db <n>]` | Write the `_sys_metadata` identity stamp (role + owner). Default: every boot-gated DB. Idempotent; refuses to overwrite a differing stamp. |
@@ -140,6 +140,7 @@ python -m Gepetto.persistence <command> [options]
 | `restore --db <n> --snapshot <path> [--allow-downgrade] [--dry-run] [--actor A]` | Operator rollback to a NAMED snapshot (any direction, healthy DB); see Restore below. Exit 0 success / dry run passed, 1 refused or failed. |
 | `preflight [--dry-run] [--release]` | Boot gate over every boot-gated DB (`assessment` observed only). No `--db`. First checks the release manifest (exit 1 on an INVALID manifest, before any DB is touched); then loads the resilience policy — on fallback a live run refuses with exit 3 without touching any DB, a `--dry-run` warns and plans with the fallback. Never resets the breaker. `--release` (the bootstrap's release-mode start) classifies and plans first and executes that same plan: a `restore_snapshot`/`restore_seed` plan is never executed — stderr `<db> \| REFUSED \| action=<a> \| …` plus `recovery: python -m Gepetto.persistence recover --db <db>`, the DB counts as not bootable (exit 1), nothing written; every other action as without the flag. |
 | `release-identity` | Read `release.json` beside the executing code. Exit 0 with an OK line on a release root, exit 0 with a DEV line on a checkout without a manifest, exit 1 with an INVALID line when a manifest exists and is not v1. The OK line is `release | OK | tag=… | commit=… | rehearsal=<bool> | root=… | production=<bool>`; `production` is `is_production_root()`, so beside the manifest it also resolves the state root (a config read). Touches no DB. The boot runs it before START/RESTART takes the lock (`EC/bootstrap` `probes.check_release_identity`, which reads only the `release | OK |` prefix) and again, lazily and only on a release root, for the pane-title label (`campaign.default_instance_label`: `production=True` → `PROD`, else `rehearsal=True` → `REHEARSAL`, anything else → `DEV <root folder>`). |
+| `release-migrate --release-lock <token>` | The release flow's one productive migration (Release migration below). It authorizes once for all registered stores, then migrates each pending store in registry order with its pre-migration snapshot, and stops at the first failure. Exit 0 when everything pending was applied, or nothing was pending (no lock read). Exit 1 on a refusal (nothing touched) or a failed store. |
 | `lane-provision --machine-config <absolute-dir> [--dry-run] [--reset-state]` | Build or resume the four stores of the lane this code runs from; see Lane provision below. `--reset-state` replaces Registry and Governance; see Lane state reset. Exit 0 when the lane ends COMPLETE or a dry run plans without refusal, 1 on any refusal or failed step, 2 on a usage error (e.g. no `--machine-config`). |
 | `resilience-policy-check [--policy-path PATH]` | Validate the MK resilience policy (default: canonical MK path). Exit 0 loaded and valid, 3 fallback engaged. |
 
@@ -157,14 +158,14 @@ If `admit_state_path` refuses any of those paths (invalid marker, executing code
 
 | Commands | Guard |
 |---|---|
-| `status`, `migrate up` (incl. `--dry-run`), `adopt`, `seed`, `stamp`, `export-baseline`, `recover` (incl. `--dry-run`), `preflight` (incl. `--dry-run`), `snapshot`, `restore` (incl. `--dry-run`) | guarded |
+| `status`, `migrate up` (incl. `--dry-run`), `adopt`, `seed`, `stamp`, `export-baseline`, `recover` (incl. `--dry-run`), `preflight` (incl. `--dry-run`), `snapshot`, `restore` (incl. `--dry-run`), `release-migrate` (every registered store) | guarded |
 | `release-identity`, `resilience-policy-check` | not guarded: they open no store |
 
 The read paths are guarded too, because none of them is write-free. `connect_read` is a plain `sqlite3.connect` with no `mode=ro`. The last connection to a WAL DB folds the `-wal` into the file and deletes the sidecars on close, and an open in an existing directory creates a missing DB file. `connect_read` is shared across MK, M2 and E3, so it is not made read-only here.
 
 **Limits:**
-- Direct library calls outside the CLI are not guarded (`recover_database`, `MigrationRunner`, `restore_from_snapshot`, `stamp_identity`, ...).
-- There is no exception for pre-activation migrations: a `migrate up` against the marked root runs only from the active CURRENT. Migration authority is BL-170.
+- Library calls outside the CLI meet the same admission at every framework open (`_db._open` → `admit_state_path`). The guard adds only that a refusal happens before any handler.
+- Admission alone does not let a CURRENT migrate its marked stores. `MigrationRunner.migrate_up` on a marked path reads its pending work from a byte copy. It applies nothing without a `MigrationAuthority` from `migration_admission.authorize_release_migration` (re-checked before the hook), so only `release-migrate` inside a release migrates a productive store. A marked store is never created by a migration; the one exception is a `RecoveryAuthority` building its own replacement path.
 - Only marked roots are protected. A missing marker is no proof of a non-productive root.
 
 ### Library
@@ -403,7 +404,7 @@ The module persists nothing; the rehearsal directory is removed afterwards unles
 
 ### Migration admission (`migration_admission`)
 
-Decides whether productive stores may be migrated or rebuilt. No caller wires it in yet. It never opens a live store: every store read is a byte copy (db plus `-wal`, never `-shm`) in a temp directory outside any productive marker, so the live file and its sidecars stay byte-identical. Its only inputs are `<ProdRoot>\release.lock`, the receipt that lock names, and the executing code's identity. Here `ProdRoot = production_identity().root.parent.parent`. It persists nothing and reads no environment variable.
+Decides whether productive stores may be migrated or rebuilt. `MigrationRunner` and `release-migrate` use it; `authorize_qualified_recovery` has no caller yet. It never opens a live store: every store read is a byte copy (db plus `-wal`, never `-shm`) in a temp directory outside any productive marker, so the live file and its sidecars stay byte-identical. Its only inputs are `<ProdRoot>\release.lock`, the receipt that lock names, and the executing code's identity. Here `ProdRoot = production_identity().root.parent.parent`. It persists nothing and reads no environment variable.
 
 | Function | Behaviour |
 |---|---|
@@ -420,7 +421,23 @@ Decides whether productive stores may be migrated or rebuilt. No caller wires it
 - `LIVE_SNAPSHOT_DIFFERENT` (the detail lists up to five findings with an example)
 - `RECOVERY_UNDER_RELEASE_LOCK`, `RECOVERY_NOT_QUALIFIED`
 
-The runner, the rehearsal and the registry are imported lazily, so the runner can import this module.
+The runner, the rehearsal and the registry are imported lazily, so the runner imports this module.
+
+### Release migration (`cli release-migrate`)
+
+`python -m Gepetto.persistence release-migrate --release-lock <token>` is meant to run as a **direct child of the release flow's pwsh**: the lock's `pid` must be this process's parent. The productive-state guard first admits every registered store. Then `authorize_release_migration(DEFAULT_DB_REGISTRY, token)` decides once for all of them, because after the first store migrates its live store no longer equals its snapshot, so a second authorization would refuse. A refusal prints `release-migrate | REFUSED | <code> | <path> <detail>` to stderr, exits 1, and touches no store. Otherwise each authorized store runs `MigrationRunner(..., pre_migration_hook=<pre_migration snapshot>, authority=<its authority>)` in registry order. The first failure stops the run.
+
+stdout, one line per store (exit 0 only when no line is FAILED):
+
+```
+release-migrate | NO-OP | no productive store has pending migrations      (nothing pending anywhere; no lock read)
+release-migrate | <db> | APPLIED | v<from> -> v<to> | <NNN, ...>
+release-migrate | <db> | NO-OP | no pending migrations
+release-migrate | <db> | FAILED | v<from> -> v<reached> reached | <ErrorType>: <detail>
+release-migrate | <db> | UNTOUCHED | v<from> | pending <NNN, ...> not started
+```
+
+`v<reached>` is read from a byte copy after the failure (`v?` when unreadable). A store's own migrations stop at its first failing file, each file in its own transaction.
 
 ### Restore — operator rollback (`recovery.restore_from_snapshot`)
 
@@ -543,7 +560,10 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 | `__init__.py` | Package docstring. |
 | `__main__.py` | `python -m Gepetto.persistence` entry; delegates to `cli.main()`. |
 | `_db.py` | `connect_read` / `connect_write`, SQLite floor, `checkpoint_wal` / `remove_wal_sidecars`, `applied_schema_version`. |
-| `runner.py` | `MigrationRunner`, `Migration`, `MigrationError`, `_split_sql`, `_validate_sql`, `_SCHEMA_VERSION_DDL`. |
+| `runner.py` | `MigrationRunner` (`authority=` for marked paths), `Migration`, `MigrationError`, `select_versions`, `format_versions`, `_split_sql`, `_validate_sql`, `_SCHEMA_VERSION_DDL`. |
+| `store_compare.py` | `compare_stores()`, `ChangeDeclaration`, `DeclaredChange`, `StoreCompareRefused` — typed, read-only comparison of two store files. |
+| `migration_rehearsal.py` | `rehearse_store()`, `rehearse_role()`, the prepare/apply/inspect steps, `load_declarations()`, `record_digest()`, `RehearsalRefused` — snapshot-copy rehearsal and its verdict record. |
+| `migration_admission.py` | `pending_from_copy()`, `authorize_release_migration()`, `authorize_qualified_recovery()`, `MigrationAuthority`, `RecoveryAuthority`, `AdmissionRefused` — release-bound admission for productive migration and rebuild. |
 | `bootstrap.py` | `check()`, `BootstrapState`, `BootstrapResult`. |
 | `adopt.py` | `adopt()`, `AdoptResult`, `AdoptError`, `AdoptAlreadyError`, `AdoptFingerprintError`. |
 | `seed.py` | `apply_seeds()`, `SeedError`, `SeedVersionMismatchError`, `SeedNonEmptyError`. |

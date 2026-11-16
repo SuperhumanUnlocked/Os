@@ -24,6 +24,17 @@ Read/write split:
   they never create ``_schema_version`` and never create the DB file. This
   lets ``bootstrap`` reuse them without violating its read-only contract.
 
+Productive stores (a path under a productive-state-root marker):
+  ``migrate_up`` reads the pending work from a byte copy
+  (``migration_admission.pending_from_copy``) before it opens the live store.
+  No pending work is a no-op that opens nothing. Pending work needs a
+  ``MigrationAuthority`` bound to this path and these versions (issued once per
+  release by ``authorize_release_migration``), re-checked right before the
+  hook; without it the runner refuses with nothing created, written,
+  snapshotted or folded. An absent marked store is never created by a
+  migration; the one exception is a ``RecoveryAuthority`` building its own
+  not-yet-existing replacement path. Unmarked stores are unchanged.
+
 Migration format restrictions:
   - Plain DDL/DML only. No transaction control (``BEGIN``, ``COMMIT``,
     ``ROLLBACK``, ``SAVEPOINT``, ``RELEASE``, ``END``); the runner wraps
@@ -52,7 +63,21 @@ from Gepetto.persistence._db import (
     remove_wal_sidecars,
     require_sqlite_floor,
 )
-from Gepetto.persistence.state_root import MarkedStoreMissing, admit_state_path
+from Gepetto.persistence.migration_admission import (
+    RECOVERY_NOT_QUALIFIED,
+    RELEASE_INSTRUCTION,
+    RELEASE_MIGRATION_REQUIRED,
+    AdmissionRefused,
+    MigrationAuthority,
+    Pending,
+    RecoveryAuthority,
+    pending_from_copy,
+)
+from Gepetto.persistence.state_root import (
+    MarkedStoreMissing,
+    admit_state_path,
+    productive_marker,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -158,6 +183,28 @@ def _validate_sql(
             )
 
 
+def select_versions(pending: Pending, target: int | None) -> tuple[int, ...]:
+    """The pending versions up to ``target``, with ``pending_migrations``' rules.
+
+    ``target <= current`` is a no-op; ``target`` above the highest migration
+    raises ``MigrationError``. A store newer than the code has nothing pending.
+    """
+    if target is None:
+        return pending.versions
+    if target <= pending.version:
+        return ()
+    if target > pending.highest:
+        raise MigrationError(
+            f"Target version {target} exceeds highest available "
+            f"migration ({pending.highest})."
+        )
+    return tuple(v for v in pending.versions if v <= target)
+
+
+def format_versions(versions: tuple[int, ...] | list[int]) -> str:
+    return ", ".join(f"{v:03d}" for v in versions)
+
+
 class MigrationRunner:
     """Discovers and applies SQL migrations against a SQLite database.
 
@@ -177,7 +224,7 @@ class MigrationRunner:
         migrations_dir: str | Path,
         *,
         pre_migration_hook: Callable[[], None] | None = None,
-        provision: bool = False,
+        authority: MigrationAuthority | RecoveryAuthority | None = None,
     ):
         """``pre_migration_hook``: optional callable fired once inside
         ``migrate_up``, after pending migrations are confirmed and before any
@@ -185,16 +232,17 @@ class MigrationRunner:
         it only knows there is a lifecycle point. If the hook raises, no
         migration runs. Not fired on dry-run or when nothing is pending.
 
-        ``provision``: this runner may create an absent store on a marked
-        productive state root (``connect_provision``). Only the operator's
-        ``migrate up`` sets it; every other runner -- recovery's rebuild
-        included -- refuses an absent marked store and creates nothing there.
-        Unmarked stores are created either way.
+        ``authority``: consulted only for a marked path (see the module
+        docstring). A ``MigrationAuthority`` admits migrating this existing
+        store through exactly its versions; a ``RecoveryAuthority`` admits
+        building its own replacement path (``connect_provision``). Unmarked
+        stores ignore it and are created and migrated as before.
         """
         self._db_path = Path(db_path)
         self._migrations_dir = Path(migrations_dir)
         self._pre_migration_hook = pre_migration_hook
-        self._provision = provision
+        self._authority = authority
+        self._provision = False
 
     # ------------------------------------------------------------------
     # Properties
@@ -367,21 +415,59 @@ class MigrationRunner:
         """
         require_sqlite_floor("MigrationRunner.migrate_up")
 
+        # Classification only (no open): a marked store's pending work is read
+        # from a copy, so nothing touches it before the admission decides.
+        if productive_marker(self._db_path) is not None:
+            return self._migrate_marked(target, dry_run)
+
         pending = self.pending_migrations(target=target)
         if dry_run or not pending:
             return [m.version for m in pending]
 
-        # Before the hook and the mkdir: a marked store this runner may not
-        # create must leave no directory or snapshot behind either.
-        marker = admit_state_path(self._db_path)
-        created = not self._db_path.exists()
-        if marker is not None and created and not self._provision:
+        # A marker placed since the classification: fail closed the same way.
+        if admit_state_path(self._db_path) is not None:
+            return self._migrate_marked(target, dry_run)
+        return self._apply_pending(pending, marker=None, created=not self._db_path.exists())
+
+    def _migrate_marked(self, target: int | None, dry_run: bool) -> list[int]:
+        """``migrate_up`` for a path under a productive-state-root marker."""
+        marker = admit_state_path(self._db_path)  # dev or foreign code refuses here
+        authority = self._authority
+        if isinstance(authority, RecoveryAuthority):
+            if not authority.permits(self._db_path):
+                raise AdmissionRefused(
+                    RECOVERY_NOT_QUALIFIED, self._db_path,
+                    "a recovery authority admits only its own absent replacement "
+                    f"{authority.replacement}", marker=marker,
+                )
+            pending = self.pending_migrations(target=target)  # absent file: opens nothing
+            if dry_run or not pending:
+                return [m.version for m in pending]
+            self._provision = True
+            return self._apply_pending(pending, marker=marker, created=True)
+        if not self._db_path.exists():
             raise MarkedStoreMissing(
                 self._db_path, marker,
-                "productive store does not exist; provision it with "
-                "`python -m Gepetto.persistence migrate up`",
+                "productive store does not exist; a migration never creates it "
+                "(`python -m Gepetto.persistence recover --db <name>`)",
             )
+        versions = select_versions(
+            pending_from_copy(self._db_path, self._migrations_dir), target,
+        )
+        if dry_run or not versions:
+            return list(versions)
+        if not isinstance(authority, MigrationAuthority) or not authority.covers(self._db_path, versions):
+            raise AdmissionRefused(
+                RELEASE_MIGRATION_REQUIRED, self._db_path,
+                f"pending migrations {format_versions(versions)}; {RELEASE_INSTRUCTION}",
+                marker=marker,
+            )
+        authority.recheck()
+        by_version = {m.version: m for m in self.discover_migrations()}
+        return self._apply_pending([by_version[v] for v in versions], marker=marker, created=False)
 
+    def _apply_pending(self, pending: list[Migration], *, marker, created: bool) -> list[int]:
+        """Hook, mkdir, then one transaction per migration (admission decided)."""
         # Pre-migration lifecycle hook: fired only for a real apply with
         # pending work, before any write. A raising hook aborts the migration
         # (fail-closed: no migration without a rollback point).
@@ -451,8 +537,9 @@ class MigrationRunner:
 
         Autocommit mode (so ``_apply_one`` can control
         ``BEGIN``/``COMMIT``/``ROLLBACK`` explicitly) with FK
-        enforcement ON. See ``Gepetto.persistence._db.connect_write``; a
-        provisioning runner uses ``connect_provision`` (same profile, creates).
+        enforcement ON. See ``Gepetto.persistence._db.connect_write``; only a
+        recovery rebuild of its own replacement path uses ``connect_provision``
+        (same profile, creates).
         """
         if self._provision:
             return connect_provision(self._db_path)

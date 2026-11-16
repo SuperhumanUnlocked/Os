@@ -28,7 +28,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from Gepetto.persistence._db import connect_read
@@ -53,6 +53,13 @@ from Gepetto.persistence.identity import (
     IdentityStampRefused,
     stamp_identity,
 )
+from Gepetto.persistence.migration_admission import (
+    RELEASE_INSTRUCTION,
+    RELEASE_MIGRATION_REQUIRED,
+    AdmissionRefused,
+    authorize_release_migration,
+    pending_from_copy,
+)
 from Gepetto.persistence.recovery import (
     RecoveryAction,
     RecoveryCapability,
@@ -71,7 +78,12 @@ from Gepetto.persistence.resilience_policy import (
     ResiliencePolicy,
     load_resilience_policy,
 )
-from Gepetto.persistence.runner import MigrationError, MigrationRunner
+from Gepetto.persistence.runner import (
+    MigrationError,
+    MigrationRunner,
+    format_versions,
+    select_versions,
+)
 from Gepetto.persistence.seed import SeedError, apply_seeds
 from Gepetto.persistence.seed_validation import (
     ExportGateFault,
@@ -237,6 +249,60 @@ def _status_one(spec: DbSpec) -> bool:
 # ==========================================================================
 
 
+def _pre_migration_snapshot(spec: DbSpec) -> Callable[[], None]:
+    """The verified ``pre_migration`` snapshot a real apply takes first."""
+
+    def _hook() -> None:
+        snap = snapshot_database(
+            spec.db_path,
+            spec.db_path.parent / "snapshots",
+            tag="pre_migration",
+            schema_version=MigrationRunner(spec.db_path, spec.migrations_dir).current_version(),
+        )
+        if snap is not None:
+            print(f"{spec.name}: pre-migration snapshot -> {snap}")
+
+    return _hook
+
+
+def _migrate_up_marked(spec: DbSpec, args: argparse.Namespace) -> int:
+    """``migrate up`` on a productive store: judged from a byte copy, never applied.
+
+    Version, ``CODE_TOO_OLD`` and ``--dry-run`` come from
+    ``pending_from_copy``; the live store is not opened. Pending work refuses
+    with the release instruction (only ``release-migrate`` migrates a
+    productive store). An absent store refuses ``STORE_MISSING`` through the
+    copy read, which ``main`` prints as a refusal line.
+    """
+    pending = pending_from_copy(spec.db_path, spec.migrations_dir)
+    if pending.version > pending.highest:
+        print(
+            f"{spec.name} | REFUSED | CODE_TOO_OLD | schema version "
+            f"{pending.version} exceeds this code's highest migration "
+            f"{pending.highest}; run a release that carries it",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        versions = select_versions(pending, args.target)
+    except MigrationError as e:
+        print(f"{spec.name}: migration failed: {e}", file=sys.stderr)
+        return 1
+    if not versions:
+        print(f"{spec.name}: no pending migrations")
+        return 0
+    if args.dry_run:
+        print(f"{spec.name}: would apply {format_versions(versions)}")
+        return 0
+    print(
+        f"migrate up | REFUSED | {RELEASE_MIGRATION_REQUIRED} | {spec.db_path} "
+        f"pending migrations {format_versions(versions)} (v{pending.version} -> "
+        f"v{versions[-1]}); {RELEASE_INSTRUCTION}",
+        file=sys.stderr,
+    )
+    return 1
+
+
 def cmd_migrate_up(
     args: argparse.Namespace, db_registry: dict[str, DbSpec]
 ) -> int:
@@ -244,25 +310,17 @@ def cmd_migrate_up(
 
     A verified pre-migration snapshot is taken before the first apply;
     snapshot failure aborts the migration. Dry-runs and fresh DBs take none.
+    A productive (marked) store is never migrated here: see
+    ``_migrate_up_marked``.
     """
     spec = db_registry[args.db]
-    snapshot_dir = spec.db_path.parent / "snapshots"
-
-    def _pre_migration_snapshot() -> None:
-        snap = snapshot_database(
-            spec.db_path,
-            snapshot_dir,
-            tag="pre_migration",
-            schema_version=runner.current_version(),
-        )
-        if snap is not None:
-            print(f"{spec.name}: pre-migration snapshot -> {snap}")
+    if productive_marker(spec.db_path) is not None:
+        return _migrate_up_marked(spec, args)
 
     runner = MigrationRunner(
         spec.db_path,
         spec.migrations_dir,
-        pre_migration_hook=_pre_migration_snapshot,
-        provision=True,
+        pre_migration_hook=_pre_migration_snapshot(spec),
     )
 
     try:
@@ -961,6 +1019,63 @@ def cmd_recover(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int
 
 
 # ==========================================================================
+# Command: release-migrate (the release flow's one productive migration)
+# ==========================================================================
+
+RELEASE_MIGRATE_LABEL = "release-migrate"
+
+
+def _reached(spec: DbSpec) -> str:
+    try:
+        return f"v{pending_from_copy(spec.db_path, spec.migrations_dir).version}"
+    except AdmissionRefused:
+        return "v?"
+
+
+def cmd_release_migrate(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int:
+    """Authorize once for the whole release, then migrate every authorized role.
+
+    ``authorize_release_migration`` decides for all registered stores at once
+    (lock, receipt, rehearsal records, live-vs-snapshot equivalence); a
+    refusal is raised before any store is touched and ``main`` prints it. The
+    roles then migrate in registry order with their authority and the
+    pre-migration snapshot; the first failure stops the run. One stdout line
+    per role says what happened, so a partial failure is legible. Exit 0 only
+    when nothing failed.
+    """
+    label = RELEASE_MIGRATE_LABEL
+    authorities = authorize_release_migration(db_registry, args.release_lock)
+    if not authorities:
+        print(f"{label} | NO-OP | no productive store has pending migrations")
+        return 0
+    failed = False
+    for name in db_registry:
+        spec = db_registry[name]
+        authority = authorities.get(name)
+        if authority is None:
+            print(f"{label} | {name} | NO-OP | no pending migrations")
+            continue
+        start = f"v{authority.versions[0] - 1}"
+        planned = format_versions(authority.versions)
+        if failed:
+            print(f"{label} | {name} | UNTOUCHED | {start} | pending {planned} not started")
+            continue
+        runner = MigrationRunner(
+            spec.db_path, spec.migrations_dir,
+            pre_migration_hook=_pre_migration_snapshot(spec), authority=authority,
+        )
+        try:
+            applied = runner.migrate_up()
+        except (MigrationError, SnapshotError, MarkedStateError, sqlite3.DatabaseError) as error:
+            failed = True
+            print(f"{label} | {name} | FAILED | {start} -> {_reached(spec)} reached | "
+                  f"{type(error).__name__}: {error}")
+            continue
+        print(f"{label} | {name} | APPLIED | {start} -> v{applied[-1]} | {format_versions(applied)}")
+    return 1 if failed else 0
+
+
+# ==========================================================================
 # Command: release-identity (R-3 boot check)
 # ==========================================================================
 
@@ -1422,7 +1537,7 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
         description=(
             "Gepetto persistence CLI: status, migrate, adopt, seed, stamp, "
             "resilience-policy-check, export-baseline, recover, preflight, "
-            "release-identity, lane-provision, "
+            "release-identity, release-migrate, lane-provision, "
             "snapshot. "
             "Operates on system databases (Charter KR-18)."
         ),
@@ -1656,6 +1771,24 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
         ),
     )
 
+    # --- release-migrate --------------------------------------------------
+    p_release_migrate = subparsers.add_parser(
+        RELEASE_MIGRATE_LABEL,
+        help="Migrate the productive stores of this release (release flow only).",
+        description=(
+            "Authorize once against the release lock, its receipt and the "
+            "rehearsal records, prove every affected live store equals its "
+            "snapshot, then migrate every pending store in registry order "
+            "with a pre-migration snapshot. Stops at the first failure; one "
+            "line per store. Exit 0 when everything pending was applied or "
+            "nothing was pending."
+        ),
+    )
+    p_release_migrate.add_argument(
+        "--release-lock", required=True, metavar="TOKEN",
+        help="The token of the release lock this run belongs to.",
+    )
+
     # --- lane-provision ---------------------------------------------------
     p_lane = subparsers.add_parser(
         LANE_PROVISION_LABEL,
@@ -1748,6 +1881,7 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
     p_recover.set_defaults(func=cmd_recover)
     p_preflight.set_defaults(func=cmd_preflight)
     p_release.set_defaults(func=cmd_release_identity)
+    p_release_migrate.set_defaults(func=cmd_release_migrate)
     p_lane.set_defaults(func=cmd_lane_provision)
     p_snapshot.set_defaults(func=cmd_snapshot)
     p_restore.set_defaults(func=cmd_restore)

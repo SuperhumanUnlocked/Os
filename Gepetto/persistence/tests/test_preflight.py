@@ -43,8 +43,9 @@ from Gepetto.persistence.cli import (
 )
 from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY, DbSpec
 from Gepetto.persistence.identity import stamp_identity
+from Gepetto.persistence.migration_admission import MigrationAuthority
 from Gepetto.persistence.resilience_policy import load_resilience_policy
-from Gepetto.persistence.runner import MigrationError, MigrationRunner
+from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.snapshot import snapshot_database
 from Gepetto.persistence.startup_integrity import IntegrityCategory, classify
 from Gepetto.persistence.state_root import MarkedStoreMissing
@@ -569,6 +570,7 @@ _GUARDED_ARGV = [
     ["snapshot", "--db", "registry"],
     ["restore", "--db", "registry", "--snapshot", "{snap}"],
     ["restore", "--db", "registry", "--snapshot", "{snap}", "--dry-run"],
+    ["release-migrate", "--release-lock", "token"],
 ]
 # The guard is one `admit_state_path` check in `main()`: what varies per command is
 # only the collected paths (every row of `_GUARDED_ARGV`), while the predicate's
@@ -579,6 +581,7 @@ _HANDLERS = (
     "cmd_status", "cmd_migrate_up", "cmd_adopt", "cmd_seed", "cmd_stamp",
     "cmd_resilience_policy_check", "cmd_export_baseline", "cmd_recover",
     "cmd_preflight", "cmd_release_identity", "cmd_snapshot", "cmd_restore",
+    "cmd_release_migrate",
 )
 
 
@@ -977,6 +980,22 @@ class TestMarkedMissingStore:
         assert _classify_spec(reg).category is IntegrityCategory.OK
 
 
+def _hold_in_wal(db: Path, sql: str) -> None:
+    """Commit ``sql`` so that it lives only in the ``-wal`` beside ``db``."""
+    import sqlite3
+
+    conn = sqlite3.connect(db)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA wal_autocheckpoint=0")
+    conn.execute(sql)
+    conn.commit()
+    wal = db.with_name(db.name + "-wal")
+    held = db.with_name(db.name + ".held-wal")
+    shutil.copy2(wal, held)
+    conn.close()
+    held.replace(wal)
+
+
 def _migrations_to(tmp_path: Path, top: int) -> Path:
     """``_migrations`` plus 003, for a store newer than the 001-002 code."""
     d = tmp_path / f"migrations-{top}"
@@ -1003,12 +1022,51 @@ class TestMigrateUpProvisioning:
         assert "registry | REFUSED | CODE_TOO_OLD |" in capsys.readouterr().err
         assert _entries(tmp_path) == before
 
-    def test_migrate_up_provisions_an_absent_marked_store(self, productive):
+    def test_migrate_up_never_provisions_an_absent_marked_store(self, productive, capsys):
         specs = _registry(productive)
-        assert not specs["registry"].db_path.exists()
-        assert main(["migrate", "up", "--db", "registry"], db_registry=specs) == 0
-        runner = MigrationRunner(specs["registry"].db_path, specs["registry"].migrations_dir)
-        assert runner.current_version() == EXPECTED
+        before = _entries(productive)
+        assert main(["migrate", "up", "--db", "registry"], db_registry=specs) == 1
+        assert "migrate up | REFUSED | STORE_MISSING |" in capsys.readouterr().err
+        assert _entries(productive) == before
+
+    @pytest.mark.parametrize("store_at, extra, exit_code, text", [
+        (1, [], 1, "migrate up | REFUSED | RELEASE_MIGRATION_REQUIRED |"),
+        (1, ["--dry-run"], 0, "registry: would apply 002"),
+        (2, [], 0, "registry: no pending migrations"),
+        (3, [], 1, "registry | REFUSED | CODE_TOO_OLD |"),
+    ], ids=["pending", "dry-run", "no-op", "code-too-old"])
+    def test_migrate_up_on_a_marked_store_decides_from_a_copy(
+        self, production_state, capsys, store_at, extra, exit_code, text
+    ):
+        """Operator `migrate up` never migrates a productive store: pending work
+        refuses with the release instruction; dry run, no-op and CODE_TOO_OLD
+        come from a byte copy. The store (its committed rows held in the
+        `-wal`) is never opened: no fold, no snapshot, no new directory."""
+        specs = _registry(production_state)
+        reg = specs["registry"]
+        MigrationRunner(reg.db_path, _migrations_to(production_state, 3)).migrate_up(target=store_at)
+        stamp_identity(reg.db_path, db_role="registry", schema_owner="EC")
+        _hold_in_wal(reg.db_path, "INSERT INTO widgets (name) VALUES ('held')")
+        mark_state_root(production_state)
+        before = _entries(production_state)
+        assert main(["migrate", "up", "--db", "registry", *extra], db_registry=specs) == exit_code
+        captured = capsys.readouterr()
+        assert text in captured.out + captured.err
+        if store_at == 1 and not extra:
+            assert "pending migrations 002" in captured.err and "gepetto.cmd release" in captured.err
+        assert _entries(production_state) == before
+
+    @pytest.mark.parametrize("granted", [False, True], ids=["no-authority", "migration-authority"])
+    def test_no_migration_creates_an_absent_marked_store(self, productive, granted):
+        target = productive / "registry" / "registry.db"
+        authority = MigrationAuthority(
+            role="registry", db_path=target, versions=(1, 2), migrations=(),
+            attempt_id="a", record_digest="d", lock_path=productive / "release.lock",
+            lock_pid=0, lock_token="t",
+        ) if granted else None
+        with pytest.raises(MarkedStoreMissing):
+            MigrationRunner(target, _migrations(productive.parent), authority=authority).migrate_up()
+        assert not (productive / "registry").exists()
 
     def test_dev_code_cannot_provision_a_marked_store(self, tmp_path, monkeypatch, capsys):
         state = tmp_path / "prod-state"
@@ -1021,21 +1079,6 @@ class TestMigrateUpProvisioning:
         assert "| REFUSED | NOT_PRODUCTION_ROOT |" in capsys.readouterr().err
         assert _entries(state) == before
 
-    def test_an_ordinary_runner_never_creates_on_a_marked_root(self, productive):
-        target = productive / "registry" / "registry.db"
-        with pytest.raises(MarkedStoreMissing):
-            MigrationRunner(target, _migrations(productive.parent)).migrate_up()
-        assert not (productive / "registry").exists()
-
-    def test_a_failed_first_migration_leaves_no_marked_file(self, productive):
-        bad = productive.parent / "bad-migrations"
-        bad.mkdir()
-        (bad / "001_bad.sql").write_text("DROP TABLE no_such_table;", encoding="utf-8")
-        target = productive / "registry.db"
-        with pytest.raises(MigrationError):
-            MigrationRunner(target, bad, provision=True).migrate_up()
-        assert sorted(p.name for p in productive.iterdir()) == [
-            state_root.PRODUCTIVE_MARKER_NAME]
 
 
 class TestAdmissionRefusalLine:

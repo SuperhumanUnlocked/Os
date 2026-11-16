@@ -5,7 +5,10 @@ release, by another holder of the lock, against a receipt or rehearsal record
 that does not bind this release, its snapshot or the SQL on disk, or while the
 live store differs from what was rehearsed; a store's pending work is misread
 (or read by a write); a healthy, outdated or locked store is "recovered". Each
-would let the release mutate production without the proof it requires.
+would let the release mutate production without the proof it requires. The
+`release-migrate` command is the one caller that migrates with those
+authorities: it applies every authorized role, stops at the first failure and
+reports what was applied, what failed and what was never started.
 
 Scratch only: the marked state root, the ProdRoot with its active release, the
 lock and the receipt all live under the pytest temp dir. "Production" is the
@@ -25,8 +28,10 @@ from typing import Any, Callable, Optional
 
 import pytest
 
+from Gepetto.persistence import cli as cli_mod
 from Gepetto.persistence import migration_admission as ma
 from Gepetto.persistence import state_root as sr
+from Gepetto.persistence.cli import main
 from Gepetto.persistence.db_registry import DbSpec
 from Gepetto.persistence.identity import stamp_identity
 from Gepetto.persistence.migration_rehearsal import (
@@ -35,6 +40,7 @@ from Gepetto.persistence.migration_rehearsal import (
     rehearse_store,
 )
 from Gepetto.persistence.runner import MigrationRunner
+from Gepetto.persistence.snapshot import SnapshotError
 from Gepetto.persistence.tests.test_state_root import active_release, mark_state_root
 
 _INIT = "CREATE TABLE items (item_id TEXT PRIMARY KEY NOT NULL, label TEXT NOT NULL);"
@@ -51,7 +57,7 @@ def _held(before, after):
 
 DECLARATIONS = {2: DeclaredChange(frozenset({"items"}), _held, "add items.extra")}
 '''
-_ROLES = (("governance", "MK"), ("registry", "EC"))
+_ROLES = (("governance", "MK"), ("registry", "EC"), ("access", "EC"))
 _ATTEMPT = "20261116T120000Z-v2026.10.13-0a1b2c3d"
 
 
@@ -81,12 +87,16 @@ def _store(state: Path, tmp_path: Path, role: str, owner: str, *, pending: bool)
     mig = tmp_path / f"mig-{role}"
     mig.mkdir()
     (mig / "001_init.sql").write_text(_INIT, encoding="utf-8")
-    db = state / role / f"{role}.db"
-    MigrationRunner(db, mig, provision=True).migrate_up()
-    with closing(sqlite3.connect(db)) as conn:
+    # Built unmarked, then placed: no migration ever provisions a marked store.
+    build = tmp_path / "build" / f"{role}.db"
+    MigrationRunner(build, mig).migrate_up()
+    with closing(sqlite3.connect(build)) as conn:
         conn.executemany("INSERT INTO items VALUES (?, ?)", [("a", "A"), ("b", "B")])
         conn.commit()
-    stamp_identity(db, db_role=role, schema_owner=owner)
+    stamp_identity(build, db_role=role, schema_owner=owner)
+    db = state / role / f"{role}.db"
+    db.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(build, db)
     if pending:
         (mig / "002_add_extra.sql").write_text(_ADD, encoding="utf-8")
         (mig / DECLARATIONS_FILE).write_text(_DECLARATIONS, encoding="utf-8")
@@ -115,14 +125,21 @@ class Release:
         if redigest:
             record["record_digest"] = record_digest(record)
 
-    def authorize(self) -> dict[str, ma.MigrationAuthority]:
+    def write(self) -> None:
         lock = self.prod / ma.LOCK_NAME
         if self.write_lock:
             lock.write_text(json.dumps(self.lock), encoding="utf-8")
         ops = self.prod / ma.RECEIPT_DIR
         ops.mkdir(exist_ok=True)
         (ops / f"{_ATTEMPT}.json").write_text(json.dumps(self.receipt), encoding="utf-8")
+
+    def authorize(self) -> dict[str, ma.MigrationAuthority]:
+        self.write()
         return ma.authorize_release_migration(self.specs, self.token)
+
+    def versions(self) -> dict[str, int]:
+        return {role: ma.pending_from_copy(spec.db_path, spec.migrations_dir).version
+                for role, spec in self.specs.items()}
 
 
 @pytest.fixture
@@ -154,7 +171,7 @@ def release(production, tmp_path) -> Release:
 
 def test_a_fully_bound_release_authorizes_every_pending_role(release):
     authorities = release.authorize()
-    assert sorted(authorities) == ["governance", "registry"]
+    assert sorted(authorities) == ["access", "governance", "registry"]
     for role, authority in authorities.items():
         assert authority.covers(release.specs[role].db_path, (2,))
         assert not authority.covers(release.specs[role].db_path, (2, 3))
@@ -304,3 +321,59 @@ def test_qualified_recovery_only_for_a_missing_or_corrupt_unlocked_store(
     assert authority.permits(authority.replacement)
     assert not authority.permits(spec.db_path)
     assert not authority.permits(state / "governance" / "governance.db")
+
+
+# --------------------------------------------------------------------------
+# release-migrate: the one command that migrates productive stores
+# --------------------------------------------------------------------------
+
+
+def _release_lines(text: str) -> list[str]:
+    return [line for line in text.splitlines() if line.startswith("release-migrate |")]
+
+
+def test_release_migrate_applies_every_authorized_role(release, capsys):
+    release.write()
+    assert main(["release-migrate", "--release-lock", release.token], db_registry=release.specs) == 0
+    assert _release_lines(capsys.readouterr().out) == [
+        f"release-migrate | {role} | APPLIED | v1 -> v2 | 002" for role in release.specs]
+    assert release.versions() == {role: 2 for role in release.specs}
+    for spec in release.specs.values():  # the pre-migration snapshot stays
+        assert list((spec.db_path.parent / "snapshots").glob(f"{spec.name}.*.pre_migration.snapshot.db"))
+
+
+def test_a_failure_stops_the_run_and_names_every_store_state(release, capsys, monkeypatch):
+    real = cli_mod.snapshot_database
+
+    def failing(db_path, *args, **kwargs):
+        if Path(db_path).name == "registry.db":
+            raise SnapshotError("disk full (test)")
+        return real(db_path, *args, **kwargs)
+
+    monkeypatch.setattr(cli_mod, "snapshot_database", failing)
+    release.write()
+    assert main(["release-migrate", "--release-lock", release.token], db_registry=release.specs) == 1
+    assert _release_lines(capsys.readouterr().out) == [
+        "release-migrate | governance | APPLIED | v1 -> v2 | 002",
+        "release-migrate | registry | FAILED | v1 -> v1 reached | SnapshotError: disk full (test)",
+        "release-migrate | access | UNTOUCHED | v1 | pending 002 not started",
+    ]
+    assert release.versions() == {"governance": 2, "registry": 1, "access": 1}
+
+
+def test_a_refused_release_migrate_touches_no_store(release, capsys):
+    release.token = "e" * 32
+    release.write()
+    state = release.specs["registry"].db_path.parent.parent
+    before = _tree(state)
+    assert main(["release-migrate", "--release-lock", release.token], db_registry=release.specs) == 1
+    assert "release-migrate | REFUSED | RELEASE_LOCK_NOT_HELD |" in capsys.readouterr().err
+    assert _tree(state) == before
+
+
+def test_release_migrate_without_pending_work_is_one_no_op(production, tmp_path, capsys):
+    state, _ = production
+    specs = {role: _store(state, tmp_path, role, owner, pending=False) for role, owner in _ROLES}
+    assert main(["release-migrate", "--release-lock", "unused"], db_registry=specs) == 0
+    assert _release_lines(capsys.readouterr().out) == [
+        "release-migrate | NO-OP | no productive store has pending migrations"]
