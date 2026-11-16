@@ -39,6 +39,7 @@ from Gepetto.persistence.runner import (
     Migration,
     MigrationRunner,
 )
+from Gepetto.persistence.state_root import productive_marker
 
 
 class AdoptError(RuntimeError):
@@ -102,11 +103,22 @@ def adopt(
 
     # Adoption cannot create a DB — must pre-exist.
     if not db_path.exists():
+        if productive_marker(db_path) is not None:
+            # A migration never creates a productive store: it is recovered.
+            advice = (
+                f"A missing productive store is never created by a migration; "
+                f"recover it: `python -m Gepetto.persistence recover --db {db_name}` "
+                f"(a role without a recovery arm: `python -m Gepetto.persistence "
+                f"restore --db {db_name} --snapshot <path>`)."
+            )
+        else:
+            advice = (
+                f"Run `python -m Gepetto.persistence migrate up --db {db_name}` "
+                f"to create a fresh DB instead."
+            )
         raise AdoptError(
             f"Database file does not exist: {db_path}. "
-            f"Adoption requires a pre-existing database. "
-            f"Run `python -m Gepetto.persistence migrate up --db {db_name}` "
-            f"to create a fresh DB instead."
+            f"Adoption requires a pre-existing database. {advice}"
         )
 
     runner = MigrationRunner(db_path, migrations_dir)

@@ -125,7 +125,9 @@ with exit 1 and `refused: <SourceRefusal>: ...`, nothing written. A proven run
 says so on one stderr line and binds every EC child of a handoff to that
 release. A command on development paths only runs unchanged.
 
-**Migrate on first use.** `qualify`, `publish`, `rule`, `handoff --apply`, `ledger`, `snapshot`, `derive`, `benchmark`, `disposition` and `retire` first apply pending migrations when the store's schema is behind the code (`assessment_db.migrate`, pre-migration snapshot as ever) and say so on one stderr line. A `handoff` without `--apply` never migrates: a store behind the code refuses with `NEEDS_MIGRATION` (exit 1). A missing store is still refused; `status` only reports; `migrate` stays the explicit form.
+**Migrate on first use (lane stores).** `qualify`, `publish`, `rule`, `handoff --apply`, `ledger`, `snapshot`, `derive`, `benchmark`, `disposition` and `retire` first apply pending migrations when the store's schema is behind the code (`assessment_db.migrate`, pre-migration snapshot as ever) and say so on one stderr line. A `handoff` without `--apply` never migrates: a store behind the code refuses with `NEEDS_MIGRATION` (exit 1). A missing store is still refused; `status` only reports; `migrate` stays the explicit form.
+
+**A productive store is migrated only by a release.** On a store under a productive state root every store command and `migrate` read its pending work from a byte copy (the live store is not opened): pending migrations refuse with `<command> | REFUSED | RELEASE_MIGRATION_REQUIRED | <path> pending migrations NNN; ... gepetto.cmd release <tag> ...` (exit 1, nothing written), no pending work carries on. A missing productive store refuses `STORE_MISSING` with the instruction to restore a named snapshot (Assessment has no recovery arm).
 """
 from __future__ import annotations
 
@@ -850,7 +852,8 @@ def build_parser() -> argparse.ArgumentParser:
     retire = add("retire", help="plan the retention of run detail evidence; --apply deletes it")
     retire.add_argument("--apply", action="store_true", help="delete the planned scopes (default: dry run)")
     add("status", help="classify the store; integrity first, never writes")
-    add("migrate", help="create or advance the schema (snapshot first)")
+    add("migrate", help="create or advance the schema (snapshot first); a productive store only "
+                        "through a release (refused here while migrations are pending)")
     snapshot = add("snapshot", help="verified VACUUM INTO copy of an OK store")
     snapshot.add_argument("--dest", type=Path, default=None,
                           help="destination directory (default: <db dir>/snapshots)")
@@ -868,6 +871,12 @@ _STORE_COMMANDS = frozenset({"qualify", "publish", "rule", "handoff", "ledger", 
 
 def _migrate_on_first_use(args) -> None:
     if args.command not in _STORE_COMMANDS:
+        return
+    if assessment_db.productive_marker(args.db) is not None:
+        # A productive store is migrated only by a release: judged from a byte copy,
+        # refused while migrations are pending, never opened here (a status read
+        # would fold its -wal).
+        assessment_db.migrate(args.db)
         return
     current = assessment_db.status(args.db)
     if current.state is assessment_db.StoreState.NEEDS_MIGRATION:

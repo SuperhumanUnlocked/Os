@@ -1331,7 +1331,7 @@ def test_the_cli_names_every_path_a_command_may_touch(tmp_path):
                                      "--out", "o"])) == [Path("o")]
 
 
-# --- a productive store is provisioned by the operator, never by first use ---------------
+# --- a productive store is migrated only by a release, never created by first use -------
 
 def _production_state(tmp_path, monkeypatch):
     """A marked state root this code -- as the active release of a scratch ProdRoot -- is
@@ -1354,7 +1354,7 @@ def _production_state(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("command", [["migrate"], ["ledger", "--run", "method-v2-0001"]])
-def test_a_missing_productive_store_is_refused_with_the_provisioning_hint(
+def test_a_missing_productive_store_is_refused_with_the_restore_hint(
         tmp_path, monkeypatch, capsys, command):
     state = _production_state(tmp_path, monkeypatch)
     before = _tree(state)
@@ -1362,8 +1362,40 @@ def test_a_missing_productive_store_is_refused_with_the_provisioning_hint(
     assert cli.main(["--db", str(store), *command]) == cli.EXIT_REFUSED
     err = capsys.readouterr().err
     assert f"{command[0]} | REFUSED | STORE_MISSING | {store} " in err
-    assert "persistence migrate up --db assessment" in err
+    assert "persistence restore --db assessment --snapshot <path>" in err
+    assert "migrate up" not in err
     assert "Traceback" not in err
+    assert _tree(state) == before
+
+
+@pytest.mark.parametrize("command", [
+    ["migrate"], ["ledger", "--run", "method-v2-0001"], ["snapshot"],
+], ids=["migrate", "ledger", "snapshot"])
+def test_a_productive_store_behind_the_code_is_migrated_only_by_a_release(
+        tmp_path, monkeypatch, capsys, command):
+    """First use and `migrate` refuse with the release instruction; the store -- its
+    committed rows held in the `-wal` -- is not opened, so not even folded."""
+    state = _production_state(tmp_path, monkeypatch)
+    store = state / "assessment" / "assessment.db"
+    expected = db.MigrationRunner(store, db.MIGRATIONS_DIR).discover_migrations()[-1].version
+    build = tmp_path / "build.db"  # unmarked: a migration never creates a productive store
+    db.MigrationRunner(build, db.MIGRATIONS_DIR).migrate_up(target=expected - 1)
+    shutil.copyfile(build, store)
+    conn = sqlite3.connect(store)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA wal_autocheckpoint=0")
+    conn.execute("INSERT INTO _schema_version VALUES (999, 't', 'held in the wal')")
+    conn.execute("DELETE FROM _schema_version WHERE version = 999")
+    conn.commit()
+    wal = store.with_name(store.name + "-wal")
+    shutil.copy2(wal, store.with_name("held"))
+    conn.close()
+    store.with_name("held").replace(wal)
+    before = _tree(state)
+    assert cli.main(["--db", str(store), *command]) == cli.EXIT_REFUSED
+    refusal = capsys.readouterr().err.strip().splitlines()[-1]
+    assert refusal.startswith(f"{command[0]} | REFUSED | RELEASE_MIGRATION_REQUIRED | {store} ")
+    assert f"pending migrations {expected:03d}" in refusal and "gepetto.cmd release <tag>" in refusal
     assert _tree(state) == before
 
 

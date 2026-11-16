@@ -32,7 +32,7 @@ The DB registry lives in `db_registry.py` as `_DEFAULT_DB_REGISTRY: Mapping[str,
 - `preflight` (incl. `--dry-run`) only observes it and never lets it move the exit code — it is never part of the boot decision;
 - `stamp` without `--db` skips it; it is stamped only when named.
 
-The assessment CLI migrates it on first use. A store without an identity stamp (`observed=unstamped`, e.g. one copied in from elsewhere): stamp it with `stamp --db assessment`, then take `snapshot --db assessment` — a snapshot without the identity stamp is never restore-eligible.
+The assessment CLI migrates a lane store on first use; a productive one is migrated only by a release (`release-migrate`), and the Assessment CLI refuses it with `RELEASE_MIGRATION_REQUIRED` while migrations are pending. A store without an identity stamp (`observed=unstamped`, e.g. one copied in from elsewhere): stamp it with `stamp --db assessment`, then take `snapshot --db assessment` — a snapshot without the identity stamp is never restore-eligible.
 
 ### Configuration Boundary
 

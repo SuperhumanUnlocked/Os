@@ -11012,6 +11012,7 @@
     "Gepetto/M2/identity/stores/_sqlite_conn.py",
     "Gepetto/MK/governance/store.py",
     "Gepetto/persistence/_db.py",
+    "Gepetto/persistence/adopt.py",
     "Gepetto/persistence/cli.py",
     "Gepetto/persistence/db_registry.py",
     "Gepetto/persistence/lane_provision.py",
