@@ -180,6 +180,7 @@ from Gepetto.persistence.lane_reference import load_lane_reference, LaneReferenc
 from Gepetto.persistence.lane_provision import plan_lane_state, apply_lane_state, LanePlan, LaneStateRefused, LaneApplyRefused
 from Gepetto.persistence.lane_reset import plan_lane_reset, reset_lane_state, LaneResetPlan, LaneResetRefused
 from Gepetto.persistence.store_compare import compare_stores, ChangeDeclaration, DeclaredChange, StoreCompareRefused
+from Gepetto.persistence.migration_rehearsal import rehearse_store, rehearse_role, prepare_rehearsal, apply_rehearsal, inspect_rehearsal, load_declarations, record_digest, RehearsalRefused
 ```
 
 ### Lane reference (`lane_reference.load_lane_reference`)
@@ -368,6 +369,36 @@ Exit: `0` reset COMPLETE or a refusal-free dry run; `1` any refusal (a preview r
 | Loss | Rows removed, non-NULL values of dropped columns or tables, and values overwritten by NULL, measured per change. Loss in a change without `intentional_loss` is `UNDECLARED_LOSS` (BLOCK). Measured loss in an `intentional_loss` change makes the verdict `LOSS_CONSENT_REQUIRED` (no other finding); consent is not decided here. |
 
 `StoreCompareRefused.code`, raised before any open: `STORE_PRODUCTIVE` (a `productive_marker` above either path, valid or not), `STORE_NOT_A_FILE`, `SAME_STORE_FILE`, `DECLARATION_INVALID` (empty objects, an object declared twice, a non-callable assertion). Memory: per table, the before side of a keyed table is held in a dict and the after side streamed against it; keyless tables are held as two multisets. A read-only open of a WAL-mode file may leave empty `-wal`/`-shm` sidecars beside the scratch copy.
+
+### Migration rehearsal (`migration_rehearsal.rehearse_store`)
+
+`rehearse_store(spec, snapshot, expected_sha256, scratch_dir, *, example_cap=5, keep_scratch=False) -> dict` rehearses one store's pending migrations on a copy of a snapshot and returns a verdict record. `rehearse_role(role, ...)` does the same for a `DEFAULT_DB_REGISTRY` role. The three steps are public:
+
+| Step | Behaviour |
+|---|---|
+| `prepare_rehearsal` | Byte-copies the snapshot into the new directory `<scratch_dir>/rehearsal-<spec.name>/` as `reference.db` (pristine) and `working.db`, hashing the source while reading. The source is only read as bytes, never opened with SQLite and never written, so a snapshot under a productive marker may be named. On `working.db` it then runs `integrity_check`, `identity.verify_identity` (role/owner) and `applied_schema_version`. |
+| `apply_rehearsal` | Runs the pending migrations on `working.db` only, one `MigrationRunner.migrate_up(target=v)` per version, with no snapshot hook. Records `version`, `file`, `sha256` and `status` (`applied`/`failed`/`not_run`, plus `error`) in order. After each step it folds the WAL and keeps a byte copy `after-<v>.db` (the last step is `working.db`). The first failure stops the run (`MIGRATION_FAILED`, `to_version` = the version reached). A migration file whose bytes change during its step is `MIGRATION_FILE_CHANGED`. |
+| `inspect_rehearsal` | On `working.db`: `integrity_check`, `foreign_key_check`, and schema version = `expected_version(spec)`. Then `compare_stores(before, after, <that migration's declaration>)` for every applied step; with nothing pending, `reference.db` against `working.db` with no declaration. Any failed check or BLOCK comparison is BLOCK; a LOSS_CONSENT_REQUIRED comparison passes through. |
+
+**Declarations.** An owner declares a migration's intended change in `<migrations_dir>/rehearsal_declarations.py`, as `DECLARATIONS = {version: DeclaredChange | (DeclaredChange, ...)}`. Runner discovery reads only `NNN_<desc>.sql`, so it ignores the file. A migration without an entry may change nothing but `_schema_version`. `load_declarations` executes the file from the bytes it hashes, writes no bytecode and runs in the caller's interpreter (owner assertions use stdlib and `Gepetto.persistence` only). An unloadable file, a missing `DECLARATIONS` mapping, a version without a migration file, or a value that is not a `DeclaredChange` is `DECLARATION_INVALID`.
+
+**Record** (`record_version` 1, JSON-serializable, no path and no time):
+- `role`, `store` {db_role, schema_owner}
+- `source` {file, sha256, bytes, schema_version}
+- `candidate`: `{kind: release, commit, tag, rehearsal}` from `state_root.release_identity()`, or `{kind: dev}`
+- `declarations` {file, sha256}, `migrations[]`, `apply_error`, `from_version`, `to_version`
+- `checks[]`
+- `comparisons[]` {version, verdict, findings [code, object, column, count], changes [objects, assertion, blocked, intentional_loss, loss]}
+- `verdict` `PASS | BLOCK | LOSS_CONSENT_REQUIRED`, `reasons[]`
+- `record_digest`: sha256 over the canonical JSON (sorted keys, compact) of every other field, recomputable with `record_digest(record)`
+
+The module persists nothing; the rehearsal directory is removed afterwards unless `keep_scratch`.
+
+`RehearsalRefused.code`, raised before any migration, with the rehearsal directory removed:
+- `SOURCE_NOT_A_FILE`, `SOURCE_HASH_MISMATCH`
+- `SCRATCH_PRODUCTIVE` (`productive_marker`, probed on a child), `SCRATCH_IN_CODE_ROOT`, `SCRATCH_OCCUPIED` (the rehearsal directory exists)
+- `COPY_DAMAGED`, `COPY_IDENTITY` (unstamped or divergent), `COPY_NO_SCHEMA_VERSION`
+- `DECLARATION_INVALID`, `CANDIDATE_IDENTITY_INVALID` (an unreadable `release.json`)
 
 ### Restore — operator rollback (`recovery.restore_from_snapshot`)
 
