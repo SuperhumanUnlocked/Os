@@ -1,0 +1,306 @@
+"""Regression: productive migration and rebuild are admitted only as the rule says.
+
+Failure mechanisms guarded: a productive store is migrated outside its
+release, by another holder of the lock, against a receipt or rehearsal record
+that does not bind this release, its snapshot or the SQL on disk, or while the
+live store differs from what was rehearsed; a store's pending work is misread
+(or read by a write); a healthy, outdated or locked store is "recovered". Each
+would let the release mutate production without the proof it requires.
+
+Scratch only: the marked state root, the ProdRoot with its active release, the
+lock and the receipt all live under the pytest temp dir. "Production" is the
+real predicate over that scratch release (``state_root._code_root``); the lock
+holder is this process's real parent pid.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sqlite3
+from contextlib import closing
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+import pytest
+
+from Gepetto.persistence import migration_admission as ma
+from Gepetto.persistence import state_root as sr
+from Gepetto.persistence.db_registry import DbSpec
+from Gepetto.persistence.identity import stamp_identity
+from Gepetto.persistence.migration_rehearsal import (
+    DECLARATIONS_FILE,
+    record_digest,
+    rehearse_store,
+)
+from Gepetto.persistence.runner import MigrationRunner
+from Gepetto.persistence.tests.test_state_root import active_release, mark_state_root
+
+_INIT = "CREATE TABLE items (item_id TEXT PRIMARY KEY NOT NULL, label TEXT NOT NULL);"
+_ADD = "ALTER TABLE items ADD COLUMN extra TEXT NOT NULL DEFAULT 'x';"
+_DECLARATIONS = '''
+from Gepetto.persistence.store_compare import DeclaredChange
+
+_KEPT = "SELECT item_id, label FROM items ORDER BY item_id"
+
+
+def _held(before, after):
+    return [] if before.execute(_KEPT).fetchall() == after.execute(_KEPT).fetchall() else ["changed"]
+
+
+DECLARATIONS = {2: DeclaredChange(frozenset({"items"}), _held, "add items.extra")}
+'''
+_ROLES = (("governance", "MK"), ("registry", "EC"))
+_ATTEMPT = "20261116T120000Z-v2026.10.13-0a1b2c3d"
+
+
+def _sha(path: Path) -> str:
+    import hashlib
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _tree(root: Path) -> dict[str, tuple[int, int, str]]:
+    return {p.relative_to(root).as_posix(): (p.stat().st_size, p.stat().st_mtime_ns, _sha(p))
+            for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+@pytest.fixture
+def production(tmp_path, monkeypatch):
+    state = tmp_path / "prod-state"
+    mark_state_root(state)
+    monkeypatch.setattr(sr, "resolve_state_root", lambda **_: state)
+    prod = tmp_path / "prod"
+    active_release(prod)
+    monkeypatch.setattr(sr, "_code_root", lambda: prod / "current")
+    assert sr.is_production_root()
+    return state, prod
+
+
+def _store(state: Path, tmp_path: Path, role: str, owner: str, *, pending: bool) -> DbSpec:
+    mig = tmp_path / f"mig-{role}"
+    mig.mkdir()
+    (mig / "001_init.sql").write_text(_INIT, encoding="utf-8")
+    db = state / role / f"{role}.db"
+    MigrationRunner(db, mig, provision=True).migrate_up()
+    with closing(sqlite3.connect(db)) as conn:
+        conn.executemany("INSERT INTO items VALUES (?, ?)", [("a", "A"), ("b", "B")])
+        conn.commit()
+    stamp_identity(db, db_role=role, schema_owner=owner)
+    if pending:
+        (mig / "002_add_extra.sql").write_text(_ADD, encoding="utf-8")
+        (mig / DECLARATIONS_FILE).write_text(_DECLARATIONS, encoding="utf-8")
+    return DbSpec(name=role, db_path=db, migrations_dir=mig, seeds_dir=None,
+                  db_role=role, schema_owner=owner)
+
+
+@dataclass
+class Release:
+    prod: Path
+    specs: dict[str, DbSpec]
+    lock: dict[str, Any]
+    receipt: dict[str, Any]
+    token: Optional[str]
+    write_lock: bool = True
+    records: dict[str, dict] = field(default_factory=dict)
+
+    def record(self, db: str, /, *, redigest: bool = True, **changes: Any) -> None:
+        record = next(r["record"] for r in self.receipt["rehearsals"] if r["db"] == db)
+        for key, value in changes.items():
+            if "." in key:
+                outer, inner = key.split(".")
+                record[outer] = {**record[outer], inner: value}
+            else:
+                record[key] = value
+        if redigest:
+            record["record_digest"] = record_digest(record)
+
+    def authorize(self) -> dict[str, ma.MigrationAuthority]:
+        lock = self.prod / ma.LOCK_NAME
+        if self.write_lock:
+            lock.write_text(json.dumps(self.lock), encoding="utf-8")
+        ops = self.prod / ma.RECEIPT_DIR
+        ops.mkdir(exist_ok=True)
+        (ops / f"{_ATTEMPT}.json").write_text(json.dumps(self.receipt), encoding="utf-8")
+        return ma.authorize_release_migration(self.specs, self.token)
+
+
+@pytest.fixture
+def release(production, tmp_path) -> Release:
+    """A SWITCHED release: snapshots, PASS rehearsal records, held lock."""
+    state, prod = production
+    identity = sr.production_identity()
+    specs, snapshots, rehearsals = {}, [], []
+    for role, owner in _ROLES:
+        spec = _store(state, tmp_path, role, owner, pending=True)
+        snapshot = state / role / "snapshots" / f"{role}.20261116T120000Z.v1.manual.snapshot.db"
+        snapshot.parent.mkdir()
+        with closing(sqlite3.connect(spec.db_path)) as conn:
+            conn.execute("VACUUM INTO ?", (str(snapshot),))
+        record = rehearse_store(spec, snapshot, _sha(snapshot), tmp_path / "scratch")
+        assert record["verdict"] == "PASS", record
+        specs[role] = spec
+        snapshots.append({"db": role, "path": str(snapshot), "integrity": "ok",
+                          "bytes": snapshot.stat().st_size, "sha256": _sha(snapshot)})
+        rehearsals.append({"db": role, "record": record})
+    token = "f" * 32
+    lock = {"pid": os.getppid(), "op": "release", "tag": identity.tag, "host": "HOST",
+            "started_at": "2026-11-16T12:00:00Z", "token": token, "attempt_id": _ATTEMPT}
+    receipt = {"receipt_version": 1, "attempt_id": _ATTEMPT, "tag": identity.tag,
+               "commit": identity.commit, "phase": "SWITCHED", "snapshots": snapshots,
+               "rehearsals": rehearsals}
+    return Release(prod, specs, lock, receipt, token)
+
+
+def test_a_fully_bound_release_authorizes_every_pending_role(release):
+    authorities = release.authorize()
+    assert sorted(authorities) == ["governance", "registry"]
+    for role, authority in authorities.items():
+        assert authority.covers(release.specs[role].db_path, (2,))
+        assert not authority.covers(release.specs[role].db_path, (2, 3))
+        authority.recheck()
+    lock = release.prod / ma.LOCK_NAME
+    lock.write_text(json.dumps({**release.lock, "token": "0" * 32}), encoding="utf-8")
+    with pytest.raises(ma.AdmissionRefused) as refused:
+        authorities["registry"].recheck()
+    assert refused.value.code == ma.RELEASE_LOCK_NOT_HELD
+
+
+def _edit_migration(r: Release) -> None:
+    path = r.specs["registry"].migrations_dir / "002_add_extra.sql"
+    path.write_text(_ADD + "\n-- edited after the rehearsal\n", encoding="utf-8")
+
+
+def _drop(r: Release, key: str, role: str = "registry") -> None:
+    r.receipt[key] = [e for e in r.receipt[key] if e["db"] != role]
+
+
+MISMATCHES: list[tuple[str, Callable[[Release], None], str, Optional[str]]] = [
+    ("no_token", lambda r: setattr(r, "token", None), ma.RELEASE_MIGRATION_REQUIRED, None),
+    ("no_lock_file", lambda r: setattr(r, "write_lock", False), ma.RELEASE_LOCK_NOT_HELD, None),
+    ("lock_token", lambda r: r.lock.update(token="e" * 32), ma.RELEASE_LOCK_NOT_HELD, None),
+    ("lock_pid_not_parent", lambda r: r.lock.update(pid=os.getpid()), ma.RELEASE_LOCK_NOT_HELD, None),
+    ("lock_op", lambda r: r.lock.update(op="activate"), ma.RELEASE_LOCK_NOT_HELD, None),
+    ("lock_tag", lambda r: r.lock.update(tag="v0"), ma.RELEASE_LOCK_NOT_HELD, None),
+    ("lock_extra_key", lambda r: r.lock.update(extra=1), ma.RELEASE_LOCK_NOT_HELD, None),
+    ("lock_without_attempt", lambda r: r.lock.pop("attempt_id"), ma.RELEASE_LOCK_NOT_HELD, None),
+    ("receipt_of_another_attempt", lambda r: r.lock.update(attempt_id="other"), ma.RELEASE_RECEIPT_INVALID, None),
+    ("receipt_commit", lambda r: r.receipt.update(commit="0" * 40), ma.RELEASE_RECEIPT_INVALID, None),
+    ("receipt_phase", lambda r: r.receipt.update(phase="SNAPSHOTTED"), ma.RELEASE_RECEIPT_INVALID, None),
+    ("receipt_version", lambda r: r.receipt.pop("receipt_version"), ma.RELEASE_RECEIPT_INVALID, None),
+    ("no_snapshot_entry", lambda r: _drop(r, "snapshots"), ma.RELEASE_RECEIPT_INVALID, None),
+    ("no_rehearsal", lambda r: _drop(r, "rehearsals"), ma.REHEARSAL_RECORD_MISSING, None),
+    ("record_tampered", lambda r: r.record("registry", redigest=False, to_version=3),
+     ma.REHEARSAL_RECORD_MISMATCH, "record_digest"),
+    ("record_version", lambda r: r.record("registry", record_version=2), ma.REHEARSAL_RECORD_MISMATCH, "record_version"),
+    ("role", lambda r: r.record("registry", role="governance"), ma.REHEARSAL_RECORD_MISMATCH, "role"),
+    ("store", lambda r: r.record("registry", **{"store.schema_owner": "MK"}), ma.REHEARSAL_RECORD_MISMATCH, "store"),
+    ("source", lambda r: r.record("registry", **{"source.sha256": "0" * 64}), ma.REHEARSAL_RECORD_MISMATCH, "source"),
+    ("candidate", lambda r: r.record("registry", **{"candidate.commit": "0" * 40}),
+     ma.REHEARSAL_RECORD_MISMATCH, "candidate"),
+    ("migration_on_disk", _edit_migration, ma.REHEARSAL_RECORD_MISMATCH, "migrations"),
+    ("declarations", lambda r: r.record("registry", **{"declarations.sha256": "0" * 64}),
+     ma.REHEARSAL_RECORD_MISMATCH, "declarations"),
+    ("from_version", lambda r: r.record("registry", from_version=0), ma.REHEARSAL_RECORD_MISMATCH, "from_version"),
+    ("to_version", lambda r: r.record("registry", to_version=3), ma.REHEARSAL_RECORD_MISMATCH, "to_version"),
+    ("verdict_block", lambda r: r.record("registry", verdict="BLOCK"), ma.REHEARSAL_NOT_PASS, None),
+    ("verdict_loss_consent", lambda r: r.record("registry", verdict="LOSS_CONSENT_REQUIRED"),
+     ma.REHEARSAL_NOT_PASS, None),
+]
+
+
+@pytest.mark.parametrize("mutate, code, field_name", [m[1:] for m in MISMATCHES], ids=[m[0] for m in MISMATCHES])
+def test_any_single_mismatch_refuses_every_role(release, mutate, code, field_name):
+    mutate(release)
+    with pytest.raises(ma.AdmissionRefused) as refused:
+        release.authorize()
+    assert refused.value.code == code, str(refused.value)
+    assert refused.value.field == field_name
+
+
+def test_a_live_store_differing_from_its_snapshot_refuses_all_roles(release):
+    with closing(sqlite3.connect(release.specs["governance"].db_path)) as conn:
+        conn.execute("UPDATE items SET label = 'changed' WHERE item_id = 'b'")
+        conn.commit()
+    with pytest.raises(ma.AdmissionRefused) as refused:
+        release.authorize()
+    assert refused.value.code == ma.LIVE_SNAPSHOT_DIFFERENT
+    assert "VALUE_CHANGED items.label" in refused.value.detail and "changed" in refused.value.detail
+
+
+def _hold_in_wal(db: Path, sql: str) -> None:
+    """Commit ``sql`` so that it lives only in the ``-wal`` beside ``db``."""
+    conn = sqlite3.connect(db)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA wal_autocheckpoint=0")
+    conn.execute(sql)
+    conn.commit()
+    wal = db.with_name(db.name + "-wal")
+    held = db.with_name(db.name + ".held")
+    shutil.copy2(wal, held)
+    conn.close()
+    held.replace(wal)
+
+
+def test_pending_work_is_read_from_a_copy_without_touching_the_live_files(production, tmp_path):
+    state, _ = production
+    spec = _store(state, tmp_path, "registry", "EC", pending=False)
+    (spec.migrations_dir / "002_a.sql").write_text(_ADD, encoding="utf-8")
+    (spec.migrations_dir / "003_b.sql").write_text("CREATE TABLE b (x);", encoding="utf-8")
+    _hold_in_wal(spec.db_path, "INSERT INTO _schema_version VALUES (2, 't', 'only in the wal')")
+    before = _tree(state)
+    pending = ma.pending_from_copy(spec.db_path, spec.migrations_dir)
+    assert _tree(state) == before  # no fold, no new sidecar, same bytes
+    assert (pending.version, pending.versions) == (2, (3,))  # the -wal was read
+
+
+def test_no_pending_work_needs_no_authority(production, tmp_path):
+    state, _ = production
+    specs = {role: _store(state, tmp_path, role, owner, pending=False) for role, owner in _ROLES}
+    assert ma.pending_from_copy(specs["registry"].db_path, specs["registry"].migrations_dir).versions == ()
+    assert ma.authorize_release_migration(specs, None) == {}
+
+
+@pytest.mark.parametrize("content, code", [(None, ma.STORE_MISSING), (b"not a database" * 99, ma.PENDING_UNREADABLE)],
+                         ids=["missing_store", "unreadable_copy"])
+def test_an_unreadable_or_missing_store_never_reads_as_no_work(production, tmp_path, content, code):
+    state, _ = production
+    db = state / "registry" / "registry.db"
+    db.parent.mkdir()
+    if content is not None:
+        db.write_bytes(content)
+    with pytest.raises(ma.AdmissionRefused) as refused:
+        ma.pending_from_copy(db, tmp_path)
+    assert refused.value.code == code
+
+
+@pytest.mark.parametrize("damage, failure_class, locked, code", [
+    (None, None, False, ma.RECOVERY_NOT_QUALIFIED),
+    (None, "schema_drift", False, ma.RECOVERY_NOT_QUALIFIED),
+    (None, "missing_empty", False, ma.RECOVERY_NOT_QUALIFIED),
+    (None, "file_header_corruption", False, ma.RECOVERY_NOT_QUALIFIED),
+    ("delete", "missing_empty", True, ma.RECOVERY_UNDER_RELEASE_LOCK),
+    ("delete", "missing_empty", False, None),
+    ("garble", "file_header_corruption", False, None),
+], ids=["healthy", "outdated", "present_claimed_missing", "healthy_claimed_corrupt",
+        "under_release_lock", "missing", "corrupt"])
+def test_qualified_recovery_only_for_a_missing_or_corrupt_unlocked_store(
+        production, tmp_path, damage, failure_class, locked, code):
+    state, prod = production
+    spec = _store(state, tmp_path, "registry", "EC", pending=False)
+    if damage == "delete":
+        spec.db_path.unlink()
+    elif damage == "garble":
+        spec.db_path.write_bytes(b"\0garbage" * 512)
+    if locked:
+        (prod / ma.LOCK_NAME).write_text("{}", encoding="utf-8")
+    if code is not None:
+        with pytest.raises(ma.AdmissionRefused) as refused:
+            ma.authorize_qualified_recovery(spec, failure_class)
+        assert refused.value.code == code
+        return
+    authority = ma.authorize_qualified_recovery(spec, failure_class)
+    assert authority.replacement.parent == spec.db_path.parent
+    assert authority.permits(authority.replacement)
+    assert not authority.permits(spec.db_path)
+    assert not authority.permits(state / "governance" / "governance.db")

@@ -181,6 +181,7 @@ from Gepetto.persistence.lane_provision import plan_lane_state, apply_lane_state
 from Gepetto.persistence.lane_reset import plan_lane_reset, reset_lane_state, LaneResetPlan, LaneResetRefused
 from Gepetto.persistence.store_compare import compare_stores, ChangeDeclaration, DeclaredChange, StoreCompareRefused
 from Gepetto.persistence.migration_rehearsal import rehearse_store, rehearse_role, prepare_rehearsal, apply_rehearsal, inspect_rehearsal, load_declarations, record_digest, RehearsalRefused
+from Gepetto.persistence.migration_admission import pending_from_copy, authorize_release_migration, authorize_qualified_recovery, MigrationAuthority, RecoveryAuthority, AdmissionRefused
 ```
 
 ### Lane reference (`lane_reference.load_lane_reference`)
@@ -399,6 +400,27 @@ The module persists nothing; the rehearsal directory is removed afterwards unles
 - `SCRATCH_PRODUCTIVE` (`productive_marker`, probed on a child), `SCRATCH_IN_CODE_ROOT`, `SCRATCH_OCCUPIED` (the rehearsal directory exists)
 - `COPY_DAMAGED`, `COPY_IDENTITY` (unstamped or divergent), `COPY_NO_SCHEMA_VERSION`
 - `DECLARATION_INVALID`, `CANDIDATE_IDENTITY_INVALID` (an unreadable `release.json`)
+
+### Migration admission (`migration_admission`)
+
+Decides whether productive stores may be migrated or rebuilt. No caller wires it in yet. It never opens a live store: every store read is a byte copy (db plus `-wal`, never `-shm`) in a temp directory outside any productive marker, so the live file and its sidecars stay byte-identical. Its only inputs are `<ProdRoot>\release.lock`, the receipt that lock names, and the executing code's identity. Here `ProdRoot = production_identity().root.parent.parent`. It persists nothing and reads no environment variable.
+
+| Function | Behaviour |
+|---|---|
+| `pending_from_copy(db_path, migrations_dir)` | `Pending(db_path, version, highest, versions)` from a copy. An absent or empty store refuses `STORE_MISSING` (migration never creates it; recovery applies). A copy that does not read, has no schema version, or meets non-contiguous migrations refuses `PENDING_UNREADABLE`, never "no work". |
+| `authorize_release_migration(specs, release_lock)` | All-or-nothing; returns `{role: MigrationAuthority}`. Marked roles without pending work get none and need none; no pending work at all returns `{}`. Otherwise it checks, in this order: (1) **lock** — closed key set `pid, op, tag, host, started_at, token, attempt_id`; `op == "release"`; `tag` = identity tag; `token` equal to the argument (a consistency binding, not a secret); `pid == os.getppid()`. (2) **Receipt** `<ProdRoot>\release-ops\<attempt_id>.json` — `receipt_version == 1`, same `attempt_id`, `tag` and `commit`, `phase` in `SWITCHED`/`MIGRATING`, lists `snapshots[{db, path, sha256}]` and `rehearsals[{db, record}]`. (3) **Per pending role, the record** — `record_version` 1, recomputed `record_digest`, `role`, `store`, `source.sha256` = the receipt's snapshot entry, `candidate` = `{kind: release, commit, tag, rehearsal: false}`, migration versions = pending, each file's `sha256` = disk, `declarations.sha256` = disk, `from_version` = live, `to_version` = code, `verdict == PASS`. (4) **Only then, equivalence** — for every affected role, a copy of the snapshot (sha256 re-checked) and a copy of the live store must `compare_stores` PASS with nothing declared. One difference refuses all roles. |
+| `MigrationAuthority` | Bound to `db_path`, `versions`, the migration files with their sha256, `attempt_id`, `record_digest` and the lock pid/token. `covers(db_path, versions)`; `recheck()` before use: the same lock holder and token, and unchanged migration bytes. |
+| `authorize_qualified_recovery(spec, failure_class)` | Only `missing_empty` (store absent or empty) or `file_header_corruption` (a copy fails `integrity_check`), only on the production root for an admitted marked store, never while `release.lock` exists. Returns a `RecoveryAuthority` whose `permits(path)` is true solely for its own not-yet-existing `<db>.rebuild-tmp.<hex>` beside the store. |
+
+`AdmissionRefused` (a `MarkedStateError`) carries `code` and, for a record mismatch, `field`:
+- `NOT_PRODUCTION_ROOT`, `STORE_MISSING`
+- `RELEASE_MIGRATION_REQUIRED` (no token, with the release instruction), `RELEASE_LOCK_NOT_HELD`, `RELEASE_RECEIPT_INVALID`
+- `PENDING_UNREADABLE`
+- `REHEARSAL_RECORD_MISSING`, `REHEARSAL_RECORD_MISMATCH` (`field` = `record_version`, `record_digest`, `role`, `store`, `source`, `candidate`, `migrations`, `declarations`, `from_version` or `to_version`), `REHEARSAL_NOT_PASS` (LOSS_CONSENT_REQUIRED included)
+- `LIVE_SNAPSHOT_DIFFERENT` (the detail lists up to five findings with an example)
+- `RECOVERY_UNDER_RELEASE_LOCK`, `RECOVERY_NOT_QUALIFIED`
+
+The runner, the rehearsal and the registry are imported lazily, so the runner can import this module.
 
 ### Restore — operator rollback (`recovery.restore_from_snapshot`)
 
