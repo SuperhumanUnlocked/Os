@@ -7,8 +7,10 @@ calls their public validators, and EC never imports MK through it.
 Read-only by contract: it opens no store, writes no file and reads no
 environment variable of its own (``GEPETTO_INSTANCE_DIR`` reaches it only
 through ``config.loader.instance_dir_override``, via ``resolve_topology_path``).
-Only ``lane_provision`` and ``lane_reset`` import it, so ``import Gepetto.persistence`` never
-pulls MK or EC in through this file.
+Only ``lane_provision``, ``lane_reset`` and ``reference_intake`` import it, so
+``import Gepetto.persistence`` never pulls MK or EC in through this file. The
+baseline and authz loaders are public for ``reference_intake``, which points
+them at another release tree.
 """
 from __future__ import annotations
 
@@ -50,7 +52,10 @@ from Gepetto.MK.governance.topology_local import (
     resolve_topology_path,
 )
 from Gepetto.MK.governance.topology_plan import TopologyPlan, build_topology_plan
-from Gepetto.persistence.classification import ManifestParseError
+from Gepetto.persistence.classification import (
+    DbClassificationManifest,
+    ManifestParseError,
+)
 from Gepetto.persistence.classification import load_manifest as load_classification
 from Gepetto.persistence.db_registry import DbSpec, expected_version
 from Gepetto.persistence.runner import MigrationError
@@ -131,7 +136,8 @@ class LaneReference:
 
 
 @dataclass(frozen=True)
-class _Source:
+class ReferenceSource:
+    """Where one role's tracked reference artifact lives in a release tree."""
 
     db_role: str
     schema_owner: str
@@ -142,18 +148,32 @@ class _Source:
     def dir(self, repo_root: Path) -> Path:
         return repo_root.joinpath("Gepetto", *self.package)
 
+    def baseline_path(self, repo_root: Path) -> Path:
+        return self.dir(repo_root) / "seeds" / f"{self.db_role}_baseline.json"
 
-_GOVERNANCE = _Source("governance", "MK", "clients", "client_id", ("MK", "governance"))
-_REGISTRY = _Source(
+
+GOVERNANCE_SOURCE = ReferenceSource(
+    "governance", "MK", "clients", "client_id", ("MK", "governance")
+)
+REGISTRY_SOURCE = ReferenceSource(
     "registry", "EC", "runtime_instances", "runtime_profile_id", ("EC", "registry")
 )
 
 
 @dataclass(frozen=True)
-class _Baseline:
+class ReferenceBaseline:
+    """A baseline validated against its own tree's migrations and manifest.
+
+    ``column_classes`` is the full class map of the ID table (every classified
+    column, not only public and local); ``classification`` the tree's parsed
+    manifest, for a projection under that tree's contract.
+    """
+
     schema_version: int
     rows: tuple[dict[str, Any], ...]
     columns_by_class: Mapping[str, tuple[str, ...]]
+    column_classes: Mapping[str, str]
+    classification: DbClassificationManifest
 
 
 def _refuse(code: LaneRefusal, subject: object, detail: str) -> LaneReferenceRefused:
@@ -236,10 +256,16 @@ def _read_json(path: Path, code: LaneRefusal) -> Any:
         raise _refuse(code, path, f"unreadable or not JSON: {error}") from error
 
 
-def _load_baseline(repo_root: Path, source: _Source) -> _Baseline:
+def load_reference_baseline(repo_root: Path, source: ReferenceSource) -> ReferenceBaseline:
+    """Read and validate ``source``'s baseline of the tree at ``repo_root``.
+
+    File reads only: the tree's migrations are listed, its classification
+    manifest and baseline parsed; no code of that tree is imported or run.
+    Refuses ``SOURCE_NOT_READY`` on any unreadable or invalid input.
+    """
     not_ready = LaneRefusal.SOURCE_NOT_READY
     owner_dir = source.dir(repo_root)
-    path = owner_dir / "seeds" / f"{source.db_role}_baseline.json"
+    path = source.baseline_path(repo_root)
     spec = DbSpec(
         name=source.db_role,
         db_path=Path(os.devnull),  # never opened: only migrations_dir is listed
@@ -310,11 +336,17 @@ def _load_baseline(repo_root: Path, source: _Source) -> _Baseline:
         cls: tuple(c.column for c in classified.columns if c.column_class == cls)
         for cls in (_PUBLIC, _LOCAL)
     })
-    return _Baseline(version, rows, columns_by_class)
+    column_classes = MappingProxyType({c.column: c.column_class for c in classified.columns})
+    return ReferenceBaseline(version, rows, columns_by_class, column_classes, manifest)
 
 
-def _load_manifest(repo_root: Path) -> dict:
-    path = _GOVERNANCE.dir(repo_root) / "authz_manifest.json"
+def authz_manifest_path(repo_root: Path) -> Path:
+    return GOVERNANCE_SOURCE.dir(repo_root) / "authz_manifest.json"
+
+
+def load_reference_manifest(repo_root: Path) -> dict:
+    """The tree's authz manifest, shape-checked by MK; ``SOURCE_NOT_READY`` if not."""
+    path = authz_manifest_path(repo_root)
     try:
         return load_authz_manifest(path)
     except ManifestError as error:
@@ -495,7 +527,7 @@ def _check_required_clients(manifest: Mapping[str, Any], client_ids: tuple[str, 
                           "required by the authz manifest, not an active roster client")
 
 
-def _compose_rows(root: Path, baseline: _Baseline, active_ids: frozenset[str]
+def _compose_rows(root: Path, baseline: ReferenceBaseline, active_ids: frozenset[str]
                   ) -> tuple[RuntimeInstance, ...]:
     data = _read_machine_file(
         root, PLACEMENT_FILE, _PLACEMENT_ROOT_KEYS, LaneRefusal.PLACEMENT_UNKNOWN_KEY
@@ -504,7 +536,7 @@ def _compose_rows(root: Path, baseline: _Baseline, active_ids: frozenset[str]
     if not isinstance(profiles, dict):
         raise _refuse(LaneRefusal.MACHINE_INPUT_MALFORMED, f"{PLACEMENT_FILE}:profiles",
                       "must be an object")
-    ids = [row[_REGISTRY.key] for row in baseline.rows]
+    ids = [row[REGISTRY_SOURCE.key] for row in baseline.rows]
     unknown = sorted(set(profiles) - set(ids))
     if unknown:
         raise _refuse(LaneRefusal.PLACEMENT_UNKNOWN_PROFILE, unknown[0], "not a baseline profile")
@@ -528,7 +560,7 @@ def _compose_rows(root: Path, baseline: _Baseline, active_ids: frozenset[str]
     now = datetime.now(timezone.utc).isoformat()
     instances: list[RuntimeInstance] = []
     for row in baseline.rows:
-        pid = row[_REGISTRY.key]
+        pid = row[REGISTRY_SOURCE.key]
         if row["client_id"] not in active_ids:
             raise _refuse(LaneRefusal.PROFILE_CLIENT_NOT_ACTIVE, f"{pid}.client_id",
                           f"{row['client_id']!r} is not an active roster client")
@@ -587,9 +619,9 @@ def load_lane_reference(
     target = _check_topology_target(lane)
     machine_root = _check_machine_config_root(Path(machine_config_root), lane)
 
-    governance = _load_baseline(lane, _GOVERNANCE)
-    registry = _load_baseline(lane, _REGISTRY)
-    manifest = _load_manifest(lane)
+    governance = load_reference_baseline(lane, GOVERNANCE_SOURCE)
+    registry = load_reference_baseline(lane, REGISTRY_SOURCE)
+    manifest = load_reference_manifest(lane)
 
     topology = _compose_topology(machine_root, governance.rows)
     client_ids = tuple(client.client_id for client in topology.clients)
@@ -615,10 +647,17 @@ def load_lane_reference(
 
 
 __all__ = [
+    "GOVERNANCE_SOURCE",
+    "REGISTRY_SOURCE",
     "LaneReference",
     "LaneReferenceRefused",
     "LaneRefusal",
     "PLACEMENT_FILE",
+    "ReferenceBaseline",
+    "ReferenceSource",
     "TOPOLOGY_FILE",
+    "authz_manifest_path",
     "load_lane_reference",
+    "load_reference_baseline",
+    "load_reference_manifest",
 ]
