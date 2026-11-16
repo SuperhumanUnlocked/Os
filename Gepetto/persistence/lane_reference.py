@@ -10,7 +10,11 @@ through ``config.loader.instance_dir_override``, via ``resolve_topology_path``).
 Only ``lane_provision``, ``lane_reset`` and ``reference_intake`` import it, so
 ``import Gepetto.persistence`` never pulls MK or EC in through this file. The
 baseline and authz loaders are public for ``reference_intake``, which points
-them at another release tree.
+them at another release tree, and so are the per-entry topology and placement
+rules (``compose_topology_client``, ``check_placement_entry``,
+``compose_registry_row``, ``check_row_generatable``) and the two file readers,
+which the lane composition runs for every entry and ``reference_intake`` for
+the introduced ones only.
 """
 from __future__ import annotations
 
@@ -372,12 +376,30 @@ def _read_machine_file(root: Path, name: str, root_keys: frozenset[str],
     return data
 
 
+def read_topology_file(root: Path) -> dict:
+    """``<root>/client_topology.local.json``: an object of ``version`` (int) and
+    ``clients`` only. ``MACHINE_CONFIG_MISSING``, ``MACHINE_INPUT_MALFORMED`` or
+    ``TOPOLOGY_UNKNOWN_KEY`` otherwise; the entries are not judged here."""
+    return _read_machine_file(
+        root, TOPOLOGY_FILE, _TOPOLOGY_ROOT_KEYS, LaneRefusal.TOPOLOGY_UNKNOWN_KEY
+    )
+
+
+def read_placement_file(root: Path) -> dict:
+    """``<root>/registry_placement.local.json``: an object of ``version`` (int)
+    and ``profiles`` only, refused like ``read_topology_file``
+    (``PLACEMENT_UNKNOWN_KEY`` for an unknown root key)."""
+    return _read_machine_file(
+        root, PLACEMENT_FILE, _PLACEMENT_ROOT_KEYS, LaneRefusal.PLACEMENT_UNKNOWN_KEY
+    )
+
+
 def _roster_value(row: Mapping[str, Any], key: str) -> Any:
     return bool(row[key]) if key == "visible_in_ui" else row[key]
 
 
 def _compose_bindings(client_id: str, kind: ClientKind, raw: Any
-                      ) -> tuple[TopologyBinding, ...]:
+                      ) -> tuple[tuple[TopologyBinding, ...], tuple[BindingSpec, ...]]:
     where = f"{TOPOLOGY_FILE}:{client_id}.bindings"
     if not isinstance(raw, list):
         raise _refuse(LaneRefusal.MACHINE_INPUT_MALFORMED, where, "must be a list")
@@ -412,13 +434,58 @@ def _compose_bindings(client_id: str, kind: ClientKind, raw: Any
     failure = check_atomic_create_invariant(client_id, kind, specs)
     if failure is not None:
         raise _refuse(LaneRefusal.TOPOLOGY_INVALID_BINDING, where, failure.value)
-    return tuple(bindings)
+    return tuple(bindings), tuple(specs)
+
+
+def compose_topology_client(entry: Mapping[str, Any], row: Mapping[str, Any]
+                            ) -> tuple[TopologyClient, ClientKind, tuple[BindingSpec, ...]]:
+    """Judge one topology entry against its roster row (a governance baseline row).
+
+    The per-entry rules of a lane topology: only the machine keys and the
+    roster echo keys; an echoed display field equals the row (type
+    included); ``workspace_root`` a string or null; every binding valid and
+    the atomic-create invariant held. Returns the ``TopologyClient``, the
+    row's ``ClientKind`` and the bindings as MK ``BindingSpec``s. Raises
+    ``LaneReferenceRefused``.
+    """
+    client_id = row["client_id"]
+    extra = sorted(set(entry) - _MACHINE_CLIENT_KEYS - set(_ROSTER_ECHO_KEYS))
+    if extra:
+        raise _refuse(LaneRefusal.TOPOLOGY_UNKNOWN_KEY, f"{client_id}.{extra[0]}",
+                      "unknown key")
+    for key in _ROSTER_ECHO_KEYS:
+        if key not in entry:
+            continue
+        expected = _roster_value(row, key)
+        value = entry[key]
+        if value != expected or type(value) is not type(expected):
+            raise _refuse(
+                LaneRefusal.TOPOLOGY_ROSTER_CONFLICT, f"{client_id}.{key}",
+                f"machine file says {value!r}, roster says {expected!r}",
+            )
+    workspace_root = entry.get("workspace_root")
+    if workspace_root is not None and not isinstance(workspace_root, str):
+        raise _refuse(LaneRefusal.MACHINE_INPUT_MALFORMED, f"{client_id}.workspace_root",
+                      "must be a string or null")
+    try:
+        kind = ClientKind(row["client_kind"])
+    except ValueError as error:
+        raise _refuse(LaneRefusal.SOURCE_NOT_READY, f"{client_id}.client_kind",
+                      str(error)) from error
+    bindings, specs = _compose_bindings(client_id, kind, entry.get("bindings"))
+    return TopologyClient(
+        client_id=client_id,
+        client_kind=row["client_kind"],
+        workspace_root=workspace_root,
+        bindings=bindings,
+        visible_in_ui=bool(row["visible_in_ui"]),
+        display_name=row["display_name"],
+        description=row["description"],
+    ), kind, specs
 
 
 def _compose_topology(root: Path, roster: tuple[dict[str, Any], ...]) -> ClientTopology:
-    data = _read_machine_file(
-        root, TOPOLOGY_FILE, _TOPOLOGY_ROOT_KEYS, LaneRefusal.TOPOLOGY_UNKNOWN_KEY
-    )
+    data = read_topology_file(root)
     raw_clients = data.get("clients")
     if not isinstance(raw_clients, list):
         raise _refuse(LaneRefusal.MACHINE_INPUT_MALFORMED, f"{TOPOLOGY_FILE}:clients",
@@ -443,42 +510,7 @@ def _compose_topology(root: Path, roster: tuple[dict[str, Any], ...]) -> ClientT
             f"missing: {sorted(active_ids - set(declared))}",
         )
 
-    clients: list[TopologyClient] = []
-    for row in active:
-        client_id = row["client_id"]
-        entry = declared[client_id]
-        extra = sorted(set(entry) - _MACHINE_CLIENT_KEYS - set(_ROSTER_ECHO_KEYS))
-        if extra:
-            raise _refuse(LaneRefusal.TOPOLOGY_UNKNOWN_KEY, f"{client_id}.{extra[0]}",
-                          "unknown key")
-        for key in _ROSTER_ECHO_KEYS:
-            if key not in entry:
-                continue
-            expected = _roster_value(row, key)
-            value = entry[key]
-            if value != expected or type(value) is not type(expected):
-                raise _refuse(
-                    LaneRefusal.TOPOLOGY_ROSTER_CONFLICT, f"{client_id}.{key}",
-                    f"machine file says {value!r}, roster says {expected!r}",
-                )
-        workspace_root = entry.get("workspace_root")
-        if workspace_root is not None and not isinstance(workspace_root, str):
-            raise _refuse(LaneRefusal.MACHINE_INPUT_MALFORMED, f"{client_id}.workspace_root",
-                          "must be a string or null")
-        try:
-            kind = ClientKind(row["client_kind"])
-        except ValueError as error:
-            raise _refuse(LaneRefusal.SOURCE_NOT_READY, f"{client_id}.client_kind",
-                          str(error)) from error
-        clients.append(TopologyClient(
-            client_id=client_id,
-            client_kind=row["client_kind"],
-            workspace_root=workspace_root,
-            bindings=_compose_bindings(client_id, kind, entry.get("bindings")),
-            visible_in_ui=bool(row["visible_in_ui"]),
-            display_name=row["display_name"],
-            description=row["description"],
-        ))
+    clients = [compose_topology_client(declared[row["client_id"]], row)[0] for row in active]
     return ClientTopology(
         version=data["version"],
         clients=tuple(clients),
@@ -527,11 +559,52 @@ def _check_required_clients(manifest: Mapping[str, Any], client_ids: tuple[str, 
                           "required by the authz manifest, not an active roster client")
 
 
+def check_placement_entry(pid: str, entry: Any, local: frozenset[str] | set[str]) -> None:
+    """One placement entry: an object holding exactly the seedable-local keys."""
+    if not isinstance(entry, dict):
+        raise _refuse(LaneRefusal.MACHINE_INPUT_MALFORMED, pid, "must be an object")
+    extra = sorted(set(entry) - local)
+    if extra:
+        raise _refuse(LaneRefusal.PLACEMENT_UNKNOWN_KEY, f"{pid}.{extra[0]}", "unknown key")
+    absent = sorted(local - set(entry))
+    if absent:
+        raise _refuse(LaneRefusal.PLACEMENT_MISSING_KEY, f"{pid}.{absent[0]}", "missing key")
+
+
+def compose_registry_row(row: Mapping[str, Any], placement: Mapping[str, Any],
+                         now: str) -> RuntimeInstance:
+    """Baseline row + placement + ``now`` for both required timestamps, judged
+    by the EC write model (``REGISTRY_ROW_INVALID`` naming ``<id>.<field>``)."""
+    pid = row[REGISTRY_SOURCE.key]
+    try:
+        instance = RuntimeInstance(
+            **row, **placement, last_updated=now, registered_at=now
+        )
+        InstanceWriteModel.model_validate(dataclasses.asdict(instance))
+    except TypeError as error:
+        raise _refuse(LaneRefusal.REGISTRY_ROW_INVALID, pid, str(error)) from error
+    except ValidationError as error:
+        first = error.errors()[0]
+        field = ".".join(str(part) for part in first["loc"])
+        raise _refuse(LaneRefusal.REGISTRY_ROW_INVALID, f"{pid}.{field}",
+                      first["msg"]) from error
+    return instance
+
+
+def check_row_generatable(instance: RuntimeInstance) -> None:
+    """EC ``check_generatable``: ``NOT_GENERATABLE`` with every refusal."""
+    refusals = check_generatable(instance)
+    if refusals:
+        raise _refuse(
+            LaneRefusal.NOT_GENERATABLE, instance.runtime_profile_id,
+            "; ".join(f"{r.code} {list(r.missing_fields)} {r.detail or ''}".strip()
+                      for r in refusals),
+        )
+
+
 def _compose_rows(root: Path, baseline: ReferenceBaseline, active_ids: frozenset[str]
                   ) -> tuple[RuntimeInstance, ...]:
-    data = _read_machine_file(
-        root, PLACEMENT_FILE, _PLACEMENT_ROOT_KEYS, LaneRefusal.PLACEMENT_UNKNOWN_KEY
-    )
+    data = read_placement_file(root)
     profiles = data.get("profiles")
     if not isinstance(profiles, dict):
         raise _refuse(LaneRefusal.MACHINE_INPUT_MALFORMED, f"{PLACEMENT_FILE}:profiles",
@@ -545,15 +618,7 @@ def _compose_rows(root: Path, baseline: ReferenceBaseline, active_ids: frozenset
         raise _refuse(LaneRefusal.PLACEMENT_MISSING_PROFILE, missing[0], "no placement")
     local = set(baseline.columns_by_class[_LOCAL])
     for pid in ids:
-        entry = profiles[pid]
-        if not isinstance(entry, dict):
-            raise _refuse(LaneRefusal.MACHINE_INPUT_MALFORMED, pid, "must be an object")
-        extra = sorted(set(entry) - local)
-        if extra:
-            raise _refuse(LaneRefusal.PLACEMENT_UNKNOWN_KEY, f"{pid}.{extra[0]}", "unknown key")
-        absent = sorted(local - set(entry))
-        if absent:
-            raise _refuse(LaneRefusal.PLACEMENT_MISSING_KEY, f"{pid}.{absent[0]}", "missing key")
+        check_placement_entry(pid, profiles[pid], local)
 
     # One UTC value for both required runtime-never-seed timestamps, as the
     # registry baseline restore synthesizes them (EC/registry/cli.py).
@@ -564,19 +629,7 @@ def _compose_rows(root: Path, baseline: ReferenceBaseline, active_ids: frozenset
         if row["client_id"] not in active_ids:
             raise _refuse(LaneRefusal.PROFILE_CLIENT_NOT_ACTIVE, f"{pid}.client_id",
                           f"{row['client_id']!r} is not an active roster client")
-        try:
-            instance = RuntimeInstance(
-                **row, **profiles[pid], last_updated=now, registered_at=now
-            )
-            InstanceWriteModel.model_validate(dataclasses.asdict(instance))
-        except TypeError as error:
-            raise _refuse(LaneRefusal.REGISTRY_ROW_INVALID, pid, str(error)) from error
-        except ValidationError as error:
-            first = error.errors()[0]
-            field = ".".join(str(part) for part in first["loc"])
-            raise _refuse(LaneRefusal.REGISTRY_ROW_INVALID, f"{pid}.{field}",
-                          first["msg"]) from error
-        instances.append(instance)
+        instances.append(compose_registry_row(row, profiles[pid], now))
 
     for instance in instances:
         others = container_name_collisions(
@@ -589,13 +642,7 @@ def _compose_rows(root: Path, baseline: ReferenceBaseline, active_ids: frozenset
                 f"{instance.container_name!r} also used by {list(others)}",
             )
     for instance in instances:
-        refusals = check_generatable(instance)
-        if refusals:
-            raise _refuse(
-                LaneRefusal.NOT_GENERATABLE, instance.runtime_profile_id,
-                "; ".join(f"{r.code} {list(r.missing_fields)} {r.detail or ''}".strip()
-                          for r in refusals),
-            )
+        check_row_generatable(instance)
     return tuple(instances)
 
 
@@ -657,7 +704,13 @@ __all__ = [
     "ReferenceSource",
     "TOPOLOGY_FILE",
     "authz_manifest_path",
+    "check_placement_entry",
+    "check_row_generatable",
+    "compose_registry_row",
+    "compose_topology_client",
     "load_lane_reference",
     "load_reference_baseline",
     "load_reference_manifest",
+    "read_placement_file",
+    "read_topology_file",
 ]

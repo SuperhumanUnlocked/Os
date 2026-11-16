@@ -19,9 +19,17 @@ to anything, an int never equals a float, NULL is not "absent", JSON-text
 columns compare as exact strings. Plain ``==`` would let ``1``, ``1.0`` and
 ``true`` stand for one another.
 
-Only seedable-public columns are read or rendered, so operator text carries
-IDs, fields and portable values, never a machine-local value. Nothing here
-writes; ADDs, rehearsal and admission build on it elsewhere.
+``read_topology_inputs`` / ``read_placement_inputs`` read the two productive
+machine inputs (file reads only) for the introduced IDs alone, judged per
+entry with the lane rules, each with a digest of exactly the entries used.
+``add_governance_client`` / ``add_registry_profile`` write one introduced ID
+through the owners (``GovernanceTooling.create_new_client``,
+``RegistryTooling.add_instance``) on the stores the caller supplies; nothing
+else here writes.
+
+The diff and verdicts read only seedable-public columns. Operator text
+carries IDs, keys, portable values and placement values, never a binding
+value.
 """
 from __future__ import annotations
 
@@ -29,22 +37,34 @@ import hashlib
 import json
 import sqlite3
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Mapping, Optional
 
+from Gepetto.config.loader import resolve_instance_dir
+from Gepetto.MK.governance.tooling import ClientCreationRefused, NewClient
 from Gepetto.persistence.baseline import project_curated
 from Gepetto.persistence.classification import introspect_schema
 from Gepetto.persistence.lane_reference import (
     GOVERNANCE_SOURCE,
+    PLACEMENT_FILE,
     REGISTRY_SOURCE,
+    TOPOLOGY_FILE,
     LaneReferenceRefused,
+    LaneRefusal,
     ReferenceBaseline,
     ReferenceSource,
     authz_manifest_path,
+    check_placement_entry,
+    check_row_generatable,
+    compose_registry_row,
+    compose_topology_client,
     load_reference_baseline,
     load_reference_manifest,
+    read_placement_file,
+    read_topology_file,
 )
 from Gepetto.persistence.state_root import productive_marker
 
@@ -64,6 +84,12 @@ class ReferenceRefusal(StrEnum):
     STORE_INVALID = "REFERENCE_STORE_INVALID"
     INTRODUCED_DIFFERENT = "REFERENCE_INTRODUCED_DIFFERENT"
     CHANGED_DIFFERENT = "REFERENCE_CHANGED_DIFFERENT"
+    TOPOLOGY_ENTRY_MISSING = "TOPOLOGY_ENTRY_MISSING"
+    TOPOLOGY_ENTRY_INVALID = "TOPOLOGY_ENTRY_INVALID"
+    PLACEMENT_INPUT_MISSING = "PLACEMENT_INPUT_MISSING"
+    PLACEMENT_INVALID = "PLACEMENT_INVALID"
+    ADD_NOT_GENERATABLE = "REFERENCE_ADD_NOT_GENERATABLE"
+    ADD_REFUSED = "REFERENCE_ADD_REFUSED"
 
 
 class ReferenceRefused(Exception):
@@ -470,20 +496,322 @@ def judge_store(diff: ReferenceDiff, store_copy: Path) -> RoleVerdicts:
     return RoleVerdicts(diff.role, tuple(verdicts))
 
 
+# ==========================================================================
+# Productive inputs of the introduced IDs (file reads only)
+# ==========================================================================
+
+_LOCAL = "seedable-local"
+_AUTHZ_ROLE_MISSING = "AUTHZ_ROLE_MISSING"
+
+
+def _manifest_relative(candidate_root: Path) -> str:
+    return authz_manifest_path(candidate_root).relative_to(candidate_root).as_posix()
+
+
+def introduced_without_role(diff: ReferenceDiff, candidate_root: Path) -> tuple[str, ...]:
+    """The introduced client IDs that have no entry in the candidate tree's
+    authz manifest, in diff order.
+
+    Every client a release introduces needs its own ``roles[<id>]``; a missing
+    one is never replaced by a default. Reads only the candidate tree (its
+    manifest, shape-checked by the existing loader): no store, no instance
+    directory, so it can run before production is stopped.
+    """
+    _require_role(diff, GOVERNANCE_SOURCE.db_role)
+    roles = _manifest(Path(candidate_root))["roles"]
+    return tuple(client_id for client_id in diff.introduced if client_id not in roles)
+
+
+@dataclass(frozen=True)
+class TopologyInput:
+    """The productive topology entries of a governance diff's introduced IDs.
+
+    ``entries`` maps each introduced ``client_id`` to its entry as read;
+    ``digest`` is the sha256 of their canonical JSON. Empty (no file read)
+    when nothing is introduced.
+    """
+
+    path: Optional[Path]
+    entries: Mapping[str, Mapping[str, Any]]
+    digest: str
+    _composed: Mapping[str, tuple[Any, Any, tuple[Any, ...]]] = field(repr=False, compare=False)
+
+
+@dataclass(frozen=True)
+class PlacementInput:
+    """The productive placement entries of a registry diff's introduced IDs,
+    with the digest of exactly those entries."""
+
+    path: Optional[Path]
+    entries: Mapping[str, Mapping[str, Any]]
+    digest: str
+
+
+def entries_digest(entries: Mapping[str, Mapping[str, Any]]) -> str:
+    """sha256 over the canonical JSON (sorted keys, no whitespace) of ``entries``."""
+    text = json.dumps(entries, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _require_role(diff: ReferenceDiff, role: str) -> None:
+    if diff.role != role:
+        raise ReferenceRefused(ReferenceRefusal.SOURCE_INVALID, diff.role,
+                               f"a {role} diff is required")
+
+
+def _operator_detail(refused: LaneReferenceRefused) -> str:
+    # A binding value is deployment-local: its refusal is named, never quoted.
+    if refused.subject.endswith(".binding_value"):
+        return "not a valid binding value"
+    return refused.detail
+
+
+def read_topology_inputs(diff: ReferenceDiff, instance_dir: Optional[Path] = None
+                         ) -> TopologyInput:
+    """The topology entry of each introduced client, judged per entry.
+
+    Reads ``<instance_dir>/client_topology.local.json`` (default
+    ``config.loader.resolve_instance_dir()``) and judges each introduced
+    client's entry with the lane per-entry rules
+    (``lane_reference.compose_topology_client``) against the candidate artifact
+    row, so an echoed display field must equal it. Entries of other clients
+    are neither required nor judged. ``TOPOLOGY_ENTRY_MISSING``: no file, or
+    no entry for an introduced ID. ``TOPOLOGY_ENTRY_INVALID``: an unreadable
+    file, an entry declared twice, or an entry the rules refuse.
+    """
+    _require_role(diff, GOVERNANCE_SOURCE.db_role)
+    if not diff.introduced:
+        return TopologyInput(None, MappingProxyType({}), entries_digest({}), MappingProxyType({}))
+    root = Path(instance_dir) if instance_dir is not None else resolve_instance_dir()
+    path = root / TOPOLOGY_FILE
+    try:
+        data = read_topology_file(root)
+    except LaneReferenceRefused as refused:
+        code = (ReferenceRefusal.TOPOLOGY_ENTRY_MISSING
+                if refused.code is LaneRefusal.MACHINE_CONFIG_MISSING
+                else ReferenceRefusal.TOPOLOGY_ENTRY_INVALID)
+        raise ReferenceRefused(code, refused.subject, refused.detail) from refused
+    clients = data.get("clients")
+    if not isinstance(clients, list):
+        raise ReferenceRefused(ReferenceRefusal.TOPOLOGY_ENTRY_INVALID,
+                               f"{TOPOLOGY_FILE}:clients", "must be a list")
+    wanted = set(diff.introduced)
+    found: dict[str, Mapping[str, Any]] = {}
+    for entry in clients:
+        client_id = entry.get("client_id") if isinstance(entry, dict) else None
+        if client_id not in wanted:
+            continue
+        if client_id in found:
+            raise ReferenceRefused(ReferenceRefusal.TOPOLOGY_ENTRY_INVALID, client_id,
+                                   f"declared twice in {TOPOLOGY_FILE}")
+        found[client_id] = entry
+    composed: dict[str, tuple[Any, Any, tuple[Any, ...]]] = {}
+    for client_id in diff.introduced:
+        entry = found.get(client_id)
+        if entry is None:
+            raise ReferenceRefused(ReferenceRefusal.TOPOLOGY_ENTRY_MISSING, client_id,
+                                   f"no entry in {TOPOLOGY_FILE}")
+        try:
+            composed[client_id] = compose_topology_client(entry, diff.candidate_rows[client_id])
+        except LaneReferenceRefused as refused:
+            raise ReferenceRefused(ReferenceRefusal.TOPOLOGY_ENTRY_INVALID, refused.subject,
+                                   f"{refused.code.value}: {_operator_detail(refused)}"
+                                   ) from refused
+    entries = {client_id: found[client_id] for client_id in diff.introduced}
+    return TopologyInput(path, MappingProxyType(entries), entries_digest(entries),
+                         MappingProxyType(composed))
+
+
+def _placement_refusal(refused: LaneReferenceRefused, local: frozenset[str]) -> ReferenceRefused:
+    """A write-model refusal of a placement key is the placement's; any other
+    field is the artifact row's."""
+    field_name = refused.subject.partition(".")[2]
+    if refused.code is LaneRefusal.REGISTRY_ROW_INVALID and field_name not in local:
+        return ReferenceRefused(ReferenceRefusal.ADD_REFUSED, refused.subject,
+                                f"{refused.code.value}: {refused.detail}")
+    return ReferenceRefused(ReferenceRefusal.PLACEMENT_INVALID, refused.subject,
+                            f"{refused.code.value}: {refused.detail}")
+
+
+def read_placement_inputs(diff: ReferenceDiff, instance_dir: Optional[Path] = None
+                          ) -> PlacementInput:
+    """The placement entry of each introduced profile, judged per entry.
+
+    Reads ``<instance_dir>/registry_placement.local.json`` (default
+    ``config.loader.resolve_instance_dir()``): an entry per introduced profile
+    with exactly the seedable-local keys (``check_placement_entry``), whose
+    values pass the EC write model on the candidate row
+    (``compose_registry_row``). Profiles that are not introduced need no
+    entry; an entry for one refuses. ``PLACEMENT_INPUT_MISSING``: no file or no
+    entry; ``PLACEMENT_INVALID``: bad content, naming ``<id>.<key>``.
+    """
+    _require_role(diff, REGISTRY_SOURCE.db_role)
+    if not diff.introduced:
+        return PlacementInput(None, MappingProxyType({}), entries_digest({}))
+    root = Path(instance_dir) if instance_dir is not None else resolve_instance_dir()
+    path = root / PLACEMENT_FILE
+    try:
+        data = read_placement_file(root)
+    except LaneReferenceRefused as refused:
+        code = (ReferenceRefusal.PLACEMENT_INPUT_MISSING
+                if refused.code is LaneRefusal.MACHINE_CONFIG_MISSING
+                else ReferenceRefusal.PLACEMENT_INVALID)
+        raise ReferenceRefused(code, refused.subject, refused.detail) from refused
+    profiles = data.get("profiles")
+    if not isinstance(profiles, dict):
+        raise ReferenceRefused(ReferenceRefusal.PLACEMENT_INVALID,
+                               f"{PLACEMENT_FILE}:profiles", "must be an object")
+    extra = sorted(set(profiles) - set(diff.introduced))
+    if extra:
+        raise ReferenceRefused(ReferenceRefusal.PLACEMENT_INVALID, extra[0],
+                               "not a profile this release introduces")
+    local = frozenset(diff._candidate.columns_by_class[_LOCAL])
+    now = datetime.now(timezone.utc).isoformat()
+    for pid in diff.introduced:
+        if pid not in profiles:
+            raise ReferenceRefused(ReferenceRefusal.PLACEMENT_INPUT_MISSING, pid,
+                                   f"no entry in {PLACEMENT_FILE}")
+        try:
+            check_placement_entry(pid, profiles[pid], local)
+            compose_registry_row(diff.candidate_rows[pid], profiles[pid], now)
+        except LaneReferenceRefused as refused:
+            raise _placement_refusal(refused, local) from refused
+    entries = {pid: profiles[pid] for pid in diff.introduced}
+    return PlacementInput(path, MappingProxyType(entries), entries_digest(entries))
+
+
+# ==========================================================================
+# ADD through the owners
+# ==========================================================================
+
+
+def _introduced(diff: ReferenceDiff, key: str, entries: Mapping[str, Any],
+                missing: ReferenceRefusal) -> Mapping[str, Any]:
+    if key not in diff.introduced:
+        raise ReferenceRefused(ReferenceRefusal.ADD_REFUSED, key,
+                               f"not a {diff.role} ID this release introduces")
+    if key not in entries:
+        raise ReferenceRefused(missing, key, "no productive input entry was read for it")
+    return diff.candidate_rows[key]
+
+
+def _flag(value: Any) -> Any:
+    """A stored 0/1 flag as a bool; anything else unchanged, for MK to refuse."""
+    return bool(value) if type(value) is int and value in (0, 1) else value
+
+
+def add_governance_client(diff: ReferenceDiff, client_id: str, topology: TopologyInput,
+                          candidate_root: Path, tooling: Any, *, actor: str) -> None:
+    """Create one introduced client through ``GovernanceTooling.create_new_client``.
+
+    The client is the candidate artifact row (display fields, visibility,
+    authz flags), its judged topology entry (workspace root, bindings) and
+    its own role in the candidate tree's authz manifest (``roles[<id>]``).
+    Nothing is reconciled here: MK judges the three together, and its verdict
+    text is the refusal (``REFERENCE_ADD_REFUSED``). Refused before any MK
+    call: a row that is not ``active`` or whose ``client_type`` is not its
+    kind (``REFERENCE_ADD_REFUSED``; a create writes both), and a client
+    without a manifest role (``REFERENCE_SOURCE_INVALID``, detail
+    ``AUTHZ_ROLE_MISSING: …``; see ``introduced_without_role``). ``tooling``
+    is a ``GovernanceTooling`` on the store the caller chose.
+    """
+    _require_role(diff, GOVERNANCE_SOURCE.db_role)
+    row = _introduced(diff, client_id, topology.entries,
+                      ReferenceRefusal.TOPOLOGY_ENTRY_MISSING)
+    for column, expected in (("status", "active"), ("client_type", row["client_kind"])):
+        if row[column] != expected:
+            raise ReferenceRefused(
+                ReferenceRefusal.ADD_REFUSED, f"{client_id}.{column}",
+                f"artifact {render_value(row[column])}; a created client has "
+                f"{render_value(expected)}",
+            )
+    roles = _manifest(Path(candidate_root))["roles"]
+    if client_id not in roles:
+        raise ReferenceRefused(
+            ReferenceRefusal.SOURCE_INVALID, f"{candidate_root}: {client_id}",
+            f"{_AUTHZ_ROLE_MISSING}: introduced client {client_id} has no entry in "
+            f"{_manifest_relative(Path(candidate_root))}; every introduced client "
+            f"needs its own role",
+        )
+    role = roles[client_id]
+    entry, kind, specs = topology._composed[client_id]
+    client = NewClient(
+        client_id=client_id,
+        client_kind=kind,
+        bindings=specs,
+        display_name=row["display_name"],
+        description=row["description"],
+        workspace_root=entry.workspace_root,
+        visible_in_ui=_flag(row["visible_in_ui"]),
+        worker_authorized=_flag(row["worker_authorized"]),
+        governance_authorized=_flag(row["governance_authorized"]),
+        registry_authorized=_flag(row["registry_authorized"]),
+    )
+    try:
+        tooling.create_new_client(client, dict(role), actor=actor)
+    except ClientCreationRefused as refused:
+        raise ReferenceRefused(ReferenceRefusal.ADD_REFUSED, client_id,
+                               refused.verdict.describe()) from refused
+
+
+def add_registry_profile(diff: ReferenceDiff, profile_id: str, placement: PlacementInput,
+                         tooling: Any, *, now: Optional[str] = None) -> Any:
+    """Add one introduced profile through ``RegistryTooling.add_instance``.
+
+    The row is the candidate artifact row plus its placement entry, with
+    ``now`` (default: the current UTC time, ISO) as ``last_updated`` and
+    ``registered_at``; it passes the EC write model and ``check_generatable``
+    first (``REFERENCE_ADD_NOT_GENERATABLE``). ``add_instance`` then runs the
+    write model again, the client FK against the tooling's MK store and the
+    container-name check against its registry store, so a client or profile
+    added earlier in the same release counts. The caller supplies the tooling,
+    with ``reconcile_hook=None`` (nothing converges during a release). An owner
+    refusal is ``REFERENCE_ADD_REFUSED`` with the owner's text. Returns the
+    owner's ``WriteResult``.
+    """
+    _require_role(diff, REGISTRY_SOURCE.db_role)
+    row = _introduced(diff, profile_id, placement.entries,
+                      ReferenceRefusal.PLACEMENT_INPUT_MISSING)
+    local = frozenset(diff._candidate.columns_by_class[_LOCAL])
+    stamp = now if now is not None else datetime.now(timezone.utc).isoformat()
+    try:
+        instance = compose_registry_row(row, placement.entries[profile_id], stamp)
+    except LaneReferenceRefused as refused:
+        raise _placement_refusal(refused, local) from refused
+    try:
+        check_row_generatable(instance)
+    except LaneReferenceRefused as refused:
+        raise ReferenceRefused(ReferenceRefusal.ADD_NOT_GENERATABLE, profile_id,
+                               refused.detail) from refused
+    try:
+        return tooling.add_instance(instance)
+    except (ValueError, sqlite3.Error) as error:
+        raise ReferenceRefused(ReferenceRefusal.ADD_REFUSED, profile_id,
+                               f"{type(error).__name__}: {error}") from error
+
+
 __all__ = [
     "ABSENT",
     "AuthzDiff",
     "ColumnChange",
     "FieldDifference",
     "IdVerdict",
+    "PlacementInput",
     "ReferenceDiff",
     "ReferenceRefusal",
     "ReferenceRefused",
     "RoleVerdicts",
+    "TopologyInput",
     "Verdict",
+    "add_governance_client",
+    "add_registry_profile",
     "diff_authz",
     "diff_reference",
+    "entries_digest",
+    "introduced_without_role",
     "judge_store",
+    "read_placement_inputs",
+    "read_topology_inputs",
     "render_value",
     "typed_equal",
 ]

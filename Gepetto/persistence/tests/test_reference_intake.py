@@ -11,7 +11,13 @@ productive store):
   column as NULL;
 - an introduced ID that already exists differently in production is judged
   ADD or NOOP instead of BLOCK, or an omitted ID becomes a refusal;
-- an invalid artifact of either tree is diffed instead of refused.
+- an invalid artifact of either tree is diffed instead of refused;
+- an ADD silently reconciles disagreeing sources, writes beside its one ID,
+  leaves a partial row behind, or accepts a missing, foreign or invalid
+  productive input entry (a wrong client or an unstartable profile in
+  production);
+- an input digest misses a change of a used entry, so admission would accept
+  an input that changed after the rehearsal.
 
 Trees are temporary copies of the tracked sources (the lane_reference test
 world's file set); stores are scratch SQLite files under ``tmp_path``.
@@ -27,9 +33,22 @@ from typing import Any, Callable
 
 import pytest
 
+from Gepetto.EC.registry.store import RegistryStore
+from Gepetto.EC.registry.tooling import RegistryTooling
+from Gepetto.MK.governance.store import MKStore
+from Gepetto.MK.governance.testing import provision_test_governance_db
+from Gepetto.MK.governance.tooling import GovernanceTooling
 from Gepetto.persistence import reference_intake as ri
+from Gepetto.persistence.lane_reference import compose_registry_row
+from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.state_root import PRODUCTIVE_MARKER_NAME
-from Gepetto.persistence.tests.test_lane_reference import _COPIES, _EC, _MK, _REAL_ROOT
+from Gepetto.persistence.tests.test_lane_reference import (
+    _COPIES,
+    _EC,
+    _MK,
+    _REAL_ROOT,
+    _placement,
+)
 
 _PUBLIC, _LOCAL = "seedable-public", "seedable-local"
 _GOV_BASELINE = (*_MK, "seeds", "governance_baseline.json")
@@ -352,3 +371,281 @@ def test_store_refused(trees: tuple[Path, Path], tmp_path: Path, make, code) -> 
     assert refused.value.code is code
     if code is ri.ReferenceRefusal.STORE_PRODUCTIVE:
         assert store.read_bytes() == before
+
+
+# ---------------------------------------------------------------------------
+# Productive inputs and ADD through the owners
+# ---------------------------------------------------------------------------
+
+_E9 = "external_9"
+_E9_ENTRY = {"client_id": _E9, "workspace_root": "D:/ws/probe", "display_name": "Probe",
+             "bindings": [{"binding_kind": "process_anchor", "binding_value": "a-e9",
+                           "status": "active"}]}
+_I2_ENTRY = {"client_id": "internal_2", "workspace_root": None,
+             "bindings": [{"binding_kind": "ip_allowlist", "binding_value": "127.0.0.2",
+                           "status": "active"}]}
+_NEW_PROFILE = "probe-introduced"
+
+
+def _rows_of(db: Path, *tables: str) -> dict[str, list[tuple]]:
+    with closing(sqlite3.connect(db)) as conn:
+        return {t: conn.execute(f"SELECT * FROM {t} ORDER BY 1, 2").fetchall() for t in tables}
+
+
+def _write_machine(instance: Path, name: str, data: dict) -> None:
+    instance.mkdir(parents=True, exist_ok=True)
+    (instance / name).write_text(json.dumps(data), encoding="utf-8")
+
+
+def _gov_world(trees: tuple[Path, Path], tmp_path: Path,
+               edit: Callable[[dict], None] = lambda d: None):
+    outgoing, candidate = trees
+
+    def introduce(data: dict) -> None:
+        _clients(data).append({**_client(data, "external_1"), "client_id": _E9,
+                               "display_name": "Probe", "description": None})
+        edit(_client(data, _E9))
+    _edit_json(candidate, _GOV_BASELINE, introduce)
+    instance = tmp_path / "instance"
+    _write_machine(instance, "client_topology.local.json",
+                   {"version": 1, "clients": [_I2_ENTRY, _E9_ENTRY]})
+    (tmp_path / "gov").mkdir()
+    db = provision_test_governance_db(tmp_path / "gov", clients=["external_1", "internal_2"])
+    return ri.diff_reference("governance", outgoing, candidate), candidate, instance, db
+
+
+_ALL_FALSE_ROLE = {"required": False, "worker": False, "governance": False, "registry": False,
+                   "grants": {}}
+
+
+def _declare_role(candidate: Path, role: dict) -> None:
+    _edit_json(candidate, _AUTHZ, lambda d: d["roles"].update({_E9: role}))
+
+
+def test_declared_all_false_role_writes_exactly_that_client(trees, tmp_path: Path) -> None:
+    _declare_role(trees[1], _ALL_FALSE_ROLE)
+    diff, candidate, instance, db = _gov_world(trees, tmp_path)
+    assert ri.introduced_without_role(diff, candidate) == ()
+    topology = ri.read_topology_inputs(diff, instance)
+    assert set(topology.entries) == {_E9}
+    before = _rows_of(db, "clients", "client_bindings")
+
+    ri.add_governance_client(diff, _E9, topology, candidate, GovernanceTooling(db), actor="release")
+
+    after = _rows_of(db, "clients", "client_bindings")
+    for table, rows in before.items():
+        assert [r for r in after[table] if r[0] != _E9] == rows
+    client = MKStore(db).get_client(_E9)
+    assert (client.display_name, client.description, client.workspace_root, client.status,
+            client.visible_in_ui, client.worker_authorized, client.registry_authorized) == (
+        "Probe", None, "D:/ws/probe", "active", True, False, False)
+    assert [(b.binding_kind, b.binding_value) for b in MKStore(db).list_bindings(_E9)] == [
+        ("process_anchor", "a-e9")]
+
+
+class _SpyTooling:
+    def __init__(self) -> None:
+        self.calls: list[Any] = []
+
+    def create_new_client(self, *args: Any, **kwargs: Any) -> None:
+        self.calls.append((args, kwargs))
+
+
+def test_client_without_manifest_role_refused_before_mk(trees, tmp_path: Path) -> None:
+    diff, candidate, instance, db = _gov_world(trees, tmp_path)
+    topology = ri.read_topology_inputs(diff, instance)
+    spy, before = _SpyTooling(), db.read_bytes()
+
+    with pytest.raises(ri.ReferenceRefused) as refused:
+        ri.add_governance_client(diff, _E9, topology, candidate, spy, actor="release")
+
+    assert refused.value.code is ri.ReferenceRefusal.SOURCE_INVALID
+    assert refused.value.detail.startswith("AUTHZ_ROLE_MISSING")
+    assert _E9 in refused.value.detail
+    assert "Gepetto/MK/governance/authz_manifest.json" in refused.value.detail
+    assert spy.calls == [] and db.read_bytes() == before
+
+
+def test_introduced_without_role_from_the_trees_alone(trees) -> None:
+    outgoing, candidate = trees
+
+    def introduce(data: dict) -> None:
+        for client_id in (_E9, "external_8"):
+            _clients(data).append({**_client(data, "external_1"), "client_id": client_id})
+    _edit_json(candidate, _GOV_BASELINE, introduce)
+    _edit_json(candidate, _AUTHZ, lambda d: d["roles"].update({"external_8": _ALL_FALSE_ROLE}))
+    diff = ri.diff_reference("governance", outgoing, candidate)
+    assert ri.introduced_without_role(diff, candidate) == (_E9,)
+
+
+def _topology_clients(clients: list[dict]) -> Callable[[Path], None]:
+    return lambda instance: _write_machine(instance, "client_topology.local.json",
+                                           {"version": 1, "clients": clients})
+
+
+_TOPOLOGY_REFUSALS: list[tuple[str, Callable[[Path], None], ri.ReferenceRefusal, str]] = [
+    ("entry_missing", _topology_clients([_I2_ENTRY]), ri.ReferenceRefusal.TOPOLOGY_ENTRY_MISSING,
+     _E9),
+    ("file_missing", lambda instance: (instance / "client_topology.local.json").unlink(),
+     ri.ReferenceRefusal.TOPOLOGY_ENTRY_MISSING, "client_topology.local.json"),
+    ("echo_deviates", _topology_clients([{**_E9_ENTRY, "display_name": "Other"}]),
+     ri.ReferenceRefusal.TOPOLOGY_ENTRY_INVALID, f"{_E9}.display_name"),
+    ("binding_value_invalid", _topology_clients([{**_E9_ENTRY, "bindings": [
+        {**_E9_ENTRY["bindings"][0], "binding_value": "has space"}]}]),
+     ri.ReferenceRefusal.TOPOLOGY_ENTRY_INVALID, "binding_value"),
+    ("declared_twice", _topology_clients([_E9_ENTRY, _E9_ENTRY]),
+     ri.ReferenceRefusal.TOPOLOGY_ENTRY_INVALID, _E9),
+]
+
+
+@pytest.mark.parametrize(("edit", "code", "subject"), [c[1:] for c in _TOPOLOGY_REFUSALS],
+                         ids=[c[0] for c in _TOPOLOGY_REFUSALS])
+def test_topology_entry_refused_with_nothing_written(trees, tmp_path: Path, edit, code,
+                                                    subject: str) -> None:
+    diff, _, instance, db = _gov_world(trees, tmp_path)
+    edit(instance)
+    before = db.read_bytes()
+    with pytest.raises(ri.ReferenceRefused) as refused:
+        ri.read_topology_inputs(diff, instance)
+    assert refused.value.code is code and subject in refused.value.subject, str(refused.value)
+    assert "has space" not in str(refused.value)
+    assert db.read_bytes() == before
+
+
+_GOV_ADD_REFUSALS: list[tuple[str, Callable[[dict], None], Callable[[Path], None], str]] = [
+    ("manifest_role_disagrees", lambda row: None,
+     lambda root: _edit_json(root, _AUTHZ, lambda d: d["roles"].update({_E9: {
+         "required": False, "worker": True, "governance": False, "registry": False,
+         "grants": {}}})), "worker_authorized"),
+    ("row_not_active", lambda row: row.update(status="inactive"), lambda root: None,
+     f"{_E9}.status"),
+]
+
+
+@pytest.mark.parametrize(("row_edit", "tree_edit", "named"), [c[1:] for c in _GOV_ADD_REFUSALS],
+                         ids=[c[0] for c in _GOV_ADD_REFUSALS])
+def test_governance_add_never_reconciles(trees, tmp_path: Path, row_edit, tree_edit,
+                                         named: str) -> None:
+    tree_edit(trees[1])
+    diff, candidate, instance, db = _gov_world(trees, tmp_path, row_edit)
+    topology = ri.read_topology_inputs(diff, instance)
+    before = _rows_of(db, "clients", "client_bindings")
+    with pytest.raises(ri.ReferenceRefused) as refused:
+        ri.add_governance_client(diff, _E9, topology, candidate, GovernanceTooling(db),
+                                 actor="release")
+    assert refused.value.code is ri.ReferenceRefusal.ADD_REFUSED
+    assert named in str(refused.value)
+    assert _rows_of(db, "clients", "client_bindings") == before
+
+
+def _reg_world(trees: tuple[Path, Path], tmp_path: Path, row_edit: Callable[[dict], None]):
+    outgoing, candidate = trees
+
+    def introduce(data: dict) -> None:
+        _introduce_profile(data)
+        row_edit(_profiles(data)[-1])
+    _edit_json(candidate, _REG_BASELINE, introduce)
+    diff = ri.diff_reference("registry", outgoing, candidate)
+    rows = _profiles(json.loads(candidate.joinpath(*_REG_BASELINE).read_text(encoding="utf-8")))
+    existing, introduced = rows[0], rows[-1]
+    place = _placement([existing, {**introduced, "client_id": "internal_2"}])
+    (tmp_path / "gov").mkdir(parents=True)
+    gov = provision_test_governance_db(tmp_path / "gov", clients=["internal_2", "internal_3"])
+    GovernanceTooling(gov).deactivate_client("internal_3", actor="test")
+    reg = tmp_path / "reg" / "registry.db"
+    reg.parent.mkdir()
+    MigrationRunner(reg, _REAL_ROOT.joinpath(*_EC, "migrations")).migrate_up()
+    store = RegistryStore(reg)
+    store.add_instance(compose_registry_row(existing, place[existing["runtime_profile_id"]], "t0"))
+    instance = tmp_path / "instance"
+    _write_machine(instance, "registry_placement.local.json",
+                   {"version": 1, "profiles": {_NEW_PROFILE: place[_NEW_PROFILE]}})
+    return diff, instance, store, RegistryTooling(store, mk_store=MKStore(gov)), place, existing, reg
+
+
+def _placement_edit(edit: Callable[[dict, dict], None]) -> Callable[[Path, dict, dict], None]:
+    def apply(instance: Path, place: dict, existing: dict) -> None:
+        path = instance / "registry_placement.local.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        edit(data["profiles"], {"place": place, "existing": existing})
+        path.write_text(json.dumps(data), encoding="utf-8")
+    return apply
+
+
+_NO_ROW_EDIT: Callable[[dict], None] = lambda row: None  # noqa: E731
+_NO_PLACEMENT_EDIT: Callable[[Path, dict, dict], None] = lambda instance, place, existing: None  # noqa: E731
+
+# (case, candidate row edit, placement edit, refusing step, code, subject part)
+_REGISTRY_CASES: list[tuple[str, Callable, Callable, str, Any, str]] = [
+    ("valid", _NO_ROW_EDIT, _NO_PLACEMENT_EDIT, "", None, ""),
+    ("file_missing", _NO_ROW_EDIT,
+     lambda instance, place, existing: (instance / "registry_placement.local.json").unlink(),
+     "read", ri.ReferenceRefusal.PLACEMENT_INPUT_MISSING, "registry_placement.local.json"),
+    ("entry_missing", _NO_ROW_EDIT, _placement_edit(lambda p, ctx: p.clear()),
+     "read", ri.ReferenceRefusal.PLACEMENT_INPUT_MISSING, _NEW_PROFILE),
+    ("unknown_key", _NO_ROW_EDIT,
+     _placement_edit(lambda p, ctx: p[_NEW_PROFILE].update(runtime_status="running")),
+     "read", ri.ReferenceRefusal.PLACEMENT_INVALID, f"{_NEW_PROFILE}.runtime_status"),
+    ("bad_value", _NO_ROW_EDIT, _placement_edit(lambda p, ctx: p[_NEW_PROFILE].update(port=0)),
+     "read", ri.ReferenceRefusal.PLACEMENT_INVALID, f"{_NEW_PROFILE}.port"),
+    ("entry_not_introduced", _NO_ROW_EDIT, _placement_edit(lambda p, ctx: p.update({
+        ctx["existing"]["runtime_profile_id"]: ctx["place"][ctx["existing"]["runtime_profile_id"]]})),
+     "read", ri.ReferenceRefusal.PLACEMENT_INVALID, "trt-"),
+    # The script names follow the container name, so all three are taken over.
+    ("container_name_collision", _NO_ROW_EDIT, _placement_edit(lambda p, ctx: p[_NEW_PROFILE].update(
+        {key: ctx["place"][ctx["existing"]["runtime_profile_id"]][key]
+         for key in ("container_name", "start_script", "stop_script")})),
+     "add", ri.ReferenceRefusal.ADD_REFUSED, "CONTAINER_NAME_COLLISION"),
+    ("client_unknown", lambda row: row.update(client_id="internal_8"), _NO_PLACEMENT_EDIT,
+     "add", ri.ReferenceRefusal.ADD_REFUSED, "'internal_8' not found"),
+    ("client_inactive", lambda row: row.update(client_id="internal_3"), _NO_PLACEMENT_EDIT,
+     "add", ri.ReferenceRefusal.ADD_REFUSED, "'internal_3' is 'inactive'"),
+    ("not_generatable", _NO_ROW_EDIT,
+     _placement_edit(lambda p, ctx: p[_NEW_PROFILE].update(start_script="wrong.sh")),
+     "add", ri.ReferenceRefusal.ADD_NOT_GENERATABLE, _NEW_PROFILE),
+]
+
+
+@pytest.mark.parametrize(("row_edit", "placement_edit", "step", "code", "subject"),
+                         [c[1:] for c in _REGISTRY_CASES], ids=[c[0] for c in _REGISTRY_CASES])
+def test_registry_add(trees, tmp_path: Path, row_edit, placement_edit, step: str, code,
+                      subject: str) -> None:
+    diff, instance, store, tooling, place, existing, db = _reg_world(trees, tmp_path, row_edit)
+    placement_edit(instance, place, existing)
+    before = _rows_of(db, "runtime_instances")
+    try:
+        if step == "read":
+            with pytest.raises(ri.ReferenceRefused) as refused:
+                ri.read_placement_inputs(diff, instance)
+        else:
+            placement = ri.read_placement_inputs(diff, instance)
+            if step == "add":
+                with pytest.raises(ri.ReferenceRefused) as refused:
+                    ri.add_registry_profile(diff, _NEW_PROFILE, placement, tooling, now="t1")
+            else:
+                assert ri.add_registry_profile(diff, _NEW_PROFILE, placement, tooling, now="t1")
+                added = store.get_instance(_NEW_PROFILE)
+                assert (added.port, added.container_name, added.registered_at) == (
+                    place[_NEW_PROFILE]["port"], place[_NEW_PROFILE]["container_name"], "t1")
+                assert [r for r in _rows_of(db, "runtime_instances")["runtime_instances"]
+                        if r[0] != _NEW_PROFILE] == before["runtime_instances"]
+                return
+        assert refused.value.code is code and subject in str(refused.value), str(refused.value)
+        assert _rows_of(db, "runtime_instances") == before
+    finally:
+        store.close()
+
+
+def test_digest_covers_exactly_the_used_entries(trees, tmp_path: Path) -> None:
+    diff, _, instance, _ = _gov_world(trees, tmp_path)
+    first = ri.read_topology_inputs(diff, instance).digest
+    _topology_clients([{**_I2_ENTRY, "workspace_root": "D:/ws/other"}, _E9_ENTRY])(instance)
+    assert ri.read_topology_inputs(diff, instance).digest == first
+    _topology_clients([_I2_ENTRY, {**_E9_ENTRY, "workspace_root": "D:/ws/moved"}])(instance)
+    assert ri.read_topology_inputs(diff, instance).digest != first
+
+    reg_diff, reg_instance, store, *_ = _reg_world(trees, tmp_path / "r", _NO_ROW_EDIT)
+    store.close()
+    before = ri.read_placement_inputs(reg_diff, reg_instance).digest
+    _placement_edit(lambda p, ctx: p[_NEW_PROFILE].update(port=9999))(reg_instance, {}, {})
+    assert ri.read_placement_inputs(reg_diff, reg_instance).digest != before
