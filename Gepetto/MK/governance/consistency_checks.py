@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Optional
 
 from Gepetto.persistence.baseline import project_curated
 from Gepetto.persistence.classification import (
@@ -184,3 +185,32 @@ class GrantsShapeCheck:
                 actual=actual, expected_source=_GRANTS_SOURCE,
             ),
         )
+
+
+# C4's table-level fault (column absent) concerns every client.
+_EVERY_CLIENT = "*"
+
+
+def client_findings(
+    client_id: str,
+    ctx: SemanticValidationContext,
+    checks: Optional[Sequence[object]] = None,
+) -> list[GateFault]:
+    """The faults of C2, C3 and C4 that concern ``client_id``.
+
+    Runs the unchanged checks (default: ``RequiredRowCheck``,
+    ``ReconstructionDriftCheck``, ``GrantsShapeCheck``, in that order) on
+    ``ctx`` and keeps the faults whose ``row_id`` is ``client_id``, plus a
+    table-level C4 fault (``row_id='*'``). A check that cannot run raises, as
+    it does at boot (C4 needs ``ctx.counterparts['governance']``, C3
+    ``ctx.oracle``).
+    """
+    if checks is None:
+        checks = (RequiredRowCheck(), ReconstructionDriftCheck(), GrantsShapeCheck())
+    return [
+        fault
+        for check in checks
+        for fault in check.check(ctx)  # type: ignore[attr-defined]
+        if fault.structured is not None
+        and fault.structured.row_id in (client_id, _EVERY_CLIENT)
+    ]

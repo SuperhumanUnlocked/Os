@@ -99,24 +99,44 @@ def load_manifest(path: Path = DEFAULT_MANIFEST_PATH) -> dict:
         raise ManifestError("authz manifest 'roles' must be an object")
 
     for client_id, role in roles.items():
-        if not isinstance(role, dict):
-            raise ManifestError(f"role for {client_id!r} must be an object")
-        if not isinstance(role.get("required"), bool):
-            raise ManifestError(
-                f"role for {client_id!r} missing boolean 'required'"
-            )
-        for key in _ROLE_TO_COLUMN:
-            if not isinstance(role.get(key), bool):
-                raise ManifestError(
-                    f"role for {client_id!r} missing boolean {key!r}"
-                )
-        try:
-            parse_grants(json.dumps(role.get(_GRANTS_KEY)))
-        except GrantsParseError as e:
-            raise ManifestError(
-                f"role for {client_id!r} has invalid {_GRANTS_KEY!r}: {e}"
-            ) from e
+        validate_role(client_id, role)
     return raw
+
+
+def validate_role(client_id: str, role: object) -> None:
+    """The shape rule of one manifest role (the per-role part of ``load_manifest``).
+
+    ``required`` and the three role keys are booleans; ``grants`` has the
+    ``clients.grants`` shape. Raises ``ManifestError`` naming the client.
+    """
+    if not isinstance(role, dict):
+        raise ManifestError(f"role for {client_id!r} must be an object")
+    if not isinstance(role.get("required"), bool):
+        raise ManifestError(
+            f"role for {client_id!r} missing boolean 'required'"
+        )
+    for key in _ROLE_TO_COLUMN:
+        if not isinstance(role.get(key), bool):
+            raise ManifestError(
+                f"role for {client_id!r} missing boolean {key!r}"
+            )
+    try:
+        parse_grants(json.dumps(role.get(_GRANTS_KEY)))
+    except GrantsParseError as e:
+        raise ManifestError(
+            f"role for {client_id!r} has invalid {_GRANTS_KEY!r}: {e}"
+        ) from e
+
+
+def role_columns(role: Mapping[str, object]) -> dict[str, bool]:
+    """The authz column values a valid ``role`` declares (the C2 expectation:
+    ``consistency_checks.RequiredRowCheck`` compares each column to it)."""
+    return {column: bool(role[role_key]) for role_key, column in _ROLE_TO_COLUMN.items()}
+
+
+def is_bootstrap_protected(client_id: str, role_key: str) -> bool:
+    """True iff the manifest may never strip this role flag of this client."""
+    return client_id == _BOOTSTRAP_CLIENT and role_key in _BOOTSTRAP_PROTECTED
 
 
 class SlotState(Enum):
@@ -211,11 +231,7 @@ def apply_authz_manifest(
 
         for role_key, column in _ROLE_TO_COLUMN.items():
             value: bool = role[role_key]
-            if (
-                client_id == _BOOTSTRAP_CLIENT
-                and role_key in _BOOTSTRAP_PROTECTED
-                and not value
-            ):
+            if is_bootstrap_protected(client_id, role_key) and not value:
                 warnings.append(
                     f"refusing to strip {_BOOTSTRAP_CLIENT} {role_key!r} "
                     f"(bootstrap-protected); left enabled"
