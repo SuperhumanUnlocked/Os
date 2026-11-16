@@ -604,11 +604,11 @@ def _check_artifacts(bound: Mapping[str, _Bound], identity, receipt: dict[str, A
                and not (isinstance(b.block.get("artifact"), dict) and b.block["artifact"].get("unchanged"))]
     if not changed:
         return None, executing
-    tag = receipt.get("outgoing_tag")
-    if not isinstance(tag, str) or not _SAFE_ID.match(tag):
+    release_id = receipt.get("outgoing_release_id")
+    if not isinstance(release_id, str) or not _SAFE_ID.match(release_id):
         raise AdmissionRefused(RELEASE_RECEIPT_INVALID, receipt_path,
-                               f"outgoing_tag {tag!r} does not name the outgoing release")
-    outgoing = identity.root.parent / tag
+                               f"outgoing_release_id {release_id!r} does not name the outgoing release")
+    outgoing = identity.root.parent / release_id
     for b in changed:
         artifact = b.block.get("artifact")
         if not isinstance(artifact, dict):
@@ -707,8 +707,9 @@ def authorize_release_migration(
        store, snapshot sha256, candidate, migrations = the pending ones,
        versions, verdict PASS), then its block and state, and the Registry's
        binding to the Governance record.
-    3. A changed artifact is reproduced from the outgoing (``outgoing_tag``,
-       the executing release's sibling) and executing trees.
+    3. A changed artifact is reproduced from the outgoing
+       (``outgoing_release_id``, the directory id of the executing release's
+       sibling in the ``releases`` directory) and executing trees.
     4. Roles not MUTATED: targeted live re-checks (judged IDs, Registry ADD
        clients) -- ``REFERENCE_LIVE_DIFFERENT``.
     5. Roles with added IDs: the productive input reproduces ``input_digest``

@@ -535,14 +535,26 @@ function Set-ReleaseJunction([string]$ProdRootFull, [string]$Name, [string]$Id) 
 # The release fence
 # --------------------------------------------------------------------------- #
 
-function Enter-ReleaseLock([string]$ProdRootFull, [string]$Op, [string]$Tag) {
+function New-AttemptId([string]$Name) {
+    <# `<yyyyMMddTHHmmssZ>-<name>-<8 hex>`: the release flow's receipt name, and
+       the attempt a lock without a receipt names. #>
+    $stamp = [DateTime]::UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", [System.Globalization.CultureInfo]::InvariantCulture)
+    return "$stamp-$Name-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+}
+
+function Enter-ReleaseLock([string]$ProdRootFull, [string]$Op, [string]$Tag, [string]$AttemptId = '') {
     <# CreateNew is the exclusion. A lock left by a crash is never broken here:
        only the PL can tell it from a running operation. Returns @{Path;
-       Token}; the token hands the lock to a child tool (activate -ReleaseLock). #>
+       Token; AttemptId}; the token hands the lock to a child tool (activate
+       -ReleaseLock). Keys: pid, op, tag, host, started_at, token, attempt_id
+       (the closed set persistence's release admission reads). The release
+       flow passes its receipt's attempt id; a tool without a receipt
+       (activate, switch-back) gets `<stamp>-<op>-<8 hex>`, naming no receipt. #>
     $path = Join-Path $ProdRootFull $RELEASE_LOCK_NAME
     $token = [guid]::NewGuid().ToString('N')
+    if (-not $AttemptId) { $AttemptId = New-AttemptId $Op }
     $doc = [ordered]@{ pid = $PID; op = $Op; tag = $Tag; host = [Environment]::MachineName
-                       started_at = (Get-UtcStamp); token = $token }
+                       started_at = (Get-UtcStamp); token = $token; attempt_id = $AttemptId }
     try {
         $stream = [System.IO.File]::Open($path, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::Read)
     } catch [System.IO.IOException] {
@@ -557,7 +569,7 @@ function Enter-ReleaseLock([string]$ProdRootFull, [string]$Op, [string]$Tag) {
     } finally {
         $stream.Dispose()
     }
-    return @{ Path = $path; Token = $token }
+    return @{ Path = $path; Token = $token; AttemptId = $AttemptId }
 }
 
 function Assert-ReleaseLockHeld([string]$ProdRootFull, [string]$Token) {

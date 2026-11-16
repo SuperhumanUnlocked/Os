@@ -262,7 +262,7 @@ its own interpreter (`-I`, its root first on `sys.path`, `GEPETTO_INSTANCE_DIR=<
 | Step | Does | Ends with |
 |---|---|---|
 | confirm | PREPARED lists every restore point retention will delete (`prunes`); the PL types the tag, or exactly `<tag> prune` when that list is not empty | anything else or end of input → CANCELLED (2), nothing changed |
-| lock | `<ProdRoot>\release.lock` created exclusively (`{pid, tag, host, started_at}`), removed on every end | an existing lock → refusal (2) naming its holder; never broken automatically, the PL deletes it after checking |
+| lock | `<ProdRoot>\release.lock` created exclusively, one JSON line `{pid, op, tag, host, started_at, token, attempt_id}` — `pid` the flow's pwsh, `op` `release`, `token` the one it hands to `activate -ReleaseLock`, `attempt_id` this attempt's receipt name (exactly the key set persistence's release admission reads); removed on every end | an existing lock → refusal (2) naming its holder; never broken automatically, the PL deletes it after checking |
 | writers | process table: every MCP adapter (`adapters.mcp_adapter`, `gepetto-mcp`, `gepetto.cmd mcp`) and tunnel (`tunnel-client.exe`, `start_chatgpt_mcp`) process is a writer — bound (its path or command line names this ProdRoot) or not — unless it, or its nearest ancestor that names any root (`<root>\.venv\`, `\Gepetto\bin\`, `\tools\OpenAITunnelclient\`, `\gepetto[-mcp].cmd`), names only provably **different** roots: a git checkout, or a release / ProdRoot none of whose `release.json` is this ProdRoot's (content compared, so a path alias still counts as this root). An unreadable command line, a missing parent or a reused pid ends the walk unproven. **Any** `python*.exe` / `tunnel-client.exe` with an unreadable command line is `unknown` unless it has exited. Listed, **never ended** — a tunnel line shows `taskkill /PID <pid> /T /F` for the PL to run; Enter re-checks, 3 checks | `abort`/end of input → CANCELLED (2); still listed after 3, or the process table unreadable → BLOCKED (2) |
 | stop | `"<ProdRoot>\gepetto.cmd" stop` with the outgoing root as cwd (the wrapper's `python -m` puts the cwd ahead of `PYTHONPATH`), then the bootstrap's port/lock proof on the outgoing code | non-zero exit or proof failed → 1, state ATTEMPTED |
 | quiet | after STOPPED, immediately before the first snapshot: the writer listing once more (no prompt, no retry), then every DbSpec file and its `-wal`/`-shm`/`-journal` opened exclusively (no SQLite connection, no WAL fold): FREE / HELD (sharing or lock violation) / ABSENT (sidecars only) / UNKNOWN (any other error, e.g. access denied) | any writer, or anything but FREE/ABSENT → BLOCKED (1), no snapshot taken |
@@ -331,9 +331,17 @@ each transition: `attempt_id`, `tag`, `commit`, `prod_root`, `candidate`, `outgo
 `confirmed_at` (PL confirmation), `phase` (BOUND → PREPARED → CONFIRMED → STOP_ISSUED → STOPPED →
 SNAPSHOTTED → SWITCHED → STARTED → VERIFIED), `terminal`, `current` / `previous` (read from the
 junctions at each write), `snapshots`, `last_command` (command, cwd, exit), `start` (exit, verdict,
-refused, recovery), `identity` (answer, proven, problem), `manual_actions`, `observations`. Every
+refused, recovery), `identity` (answer, proven, problem), `manual_actions`, `observations`, and — the
+fields persistence's release admission reads beside `attempt_id`, `tag`, `commit`, `phase` and
+`snapshots[{db, path, sha256, …}]` — `receipt_version` (`1`), `outgoing_release_id` (the outgoing
+release's **directory id** under `releases\`, the `current` id prepare resolved; not a tag),
+`rehearsals` and `approvals` (both empty lists today). Every
 observation carries `source` and `at` (UTC). A write that fails is a stderr warning, and the outcome can
 no longer be PASS. It is a receipt of this attempt, not an activation record or a last-good marker.
+
+The lock of `activate` and `switch-back` run on their own has the same keys, with `op` `activate` /
+`switch-back`, `tag` the target (empty for switch-back and a resume) and an `attempt_id`
+`<yyyyMMddTHHmmssZ>-<op>-<8 hex>` that names no receipt (they write none).
 
 **Operator pin** `<ProdRoot>\instance\gepetto.cmd.sha256`: written only by the PL, one ASCII line
 `<sha256 of <ProdRoot>\gepetto.cmd, 64 lowercase hex>  gepetto.cmd` and a LF. It is independent of

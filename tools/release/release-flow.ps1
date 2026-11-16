@@ -360,7 +360,11 @@ function Invoke-ReleaseFlow {
             Stop-Refused "current no longer names the outgoing release $($script:OutgoingFull) (current: $(if ($script:CurrentId) { "releases\$($script:CurrentId)" } else { 'none' }))"
         }
         Write-Host "[flow] $PSCommandPath"
-        $attempt = "$([DateTime]::UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", [System.Globalization.CultureInfo]::InvariantCulture))-$Tag-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+        $attempt = New-AttemptId $Tag
+        # receipt_version, outgoing_release_id, rehearsals and approvals are
+        # the fields persistence's release admission reads (with attempt_id,
+        # tag, commit, phase and snapshots); outgoing_release_id is the
+        # outgoing release's directory id under releases\, not a tag.
         $script:Receipt = [ordered]@{
             attempt_id = $attempt; tag = $Tag; commit = $Commit; prod_root = $script:ProdFull
             candidate = $candidateFull; outgoing = $script:OutgoingFull; started_at = (Get-UtcStamp)
@@ -369,6 +373,10 @@ function Invoke-ReleaseFlow {
             snapshots = [System.Collections.Generic.List[object]]::new()
             start = $null; identity = $null; manual_actions = @()
             observations = [System.Collections.Generic.List[object]]::new()
+            receipt_version = 1
+            outgoing_release_id = $script:CurrentId
+            rehearsals = [System.Collections.Generic.List[object]]::new()
+            approvals = [System.Collections.Generic.List[object]]::new()
         }
         Save-Receipt
 
@@ -406,7 +414,7 @@ function Invoke-ReleaseFlow {
         $script:Receipt.confirmed_at = Get-UtcStamp
         Add-Observation 'PL confirmation' $token 'typed at the console'
         Set-Phase 'CONFIRMED'
-        $lock = Enter-ReleaseLock $script:ProdFull 'release' $Tag
+        $lock = Enter-ReleaseLock $script:ProdFull 'release' $Tag $script:Receipt.attempt_id
         Write-Host "[window] release lock $($lock.Path)"
         Write-Host '[window] close Claude Desktop and every other MCP client of this production now'
         $script:WindowOpened = $true

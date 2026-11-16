@@ -176,13 +176,17 @@ def mirror_zip(base: Path) -> Path:
 
 # Stands in for an entry module (`-m` target of a wrapper) inside a fixture
 # release: reports what it was started with and exits as told. The parents
-# index climbs from the module file to the release root.
+# index climbs from the module file to the release root. `release_lock` is
+# the text of `<ProdRoot>\\release.lock` at that moment (`None` when absent):
+# the lock a release flow holds while it stops and starts.
 _ENTRY_STUB = """\
 import json
 import os
 import sys
 from pathlib import Path
 
+root = Path(__file__).resolve().parents[%d]
+lock = root.parent.parent / "release.lock"
 report = {
     "entry": %r,
     "argv": sys.argv[1:],
@@ -191,7 +195,8 @@ report = {
         "GEPETTO_ROOT", "GEPETTO_REPO", "GEPETTO_FORWARD_ARGS",
     )},
     "dont_write_bytecode": sys.flags.dont_write_bytecode,
-    "code_root": str(Path(__file__).resolve().parents[%d]),
+    "code_root": str(root),
+    "release_lock": lock.read_text(encoding="utf-8") if lock.exists() else None,
 }
 Path(os.environ["GEPETTO_FIXTURE_REPORT"]).write_text(json.dumps(report), encoding="utf-8")
 sys.stdout.buffer.write(os.environ.get("GEPETTO_FIXTURE_STDOUT", "").encode("utf-8"))  # bytes, no newline translation
@@ -210,8 +215,8 @@ def entry_files() -> dict[str, str | bytes]:
     for package in ("Gepetto/EC", "Gepetto/EC/bootstrap", "Gepetto/EC/file_service",
                     "Gepetto/EC/file_service/adapters"):
         files[f"{package}/__init__.py"] = ""
-    files["Gepetto/EC/bootstrap/__main__.py"] = _ENTRY_STUB % ("bootstrap", 3)
-    files["Gepetto/EC/file_service/adapters/mcp_adapter.py"] = _ENTRY_STUB % ("mcp", 4)
+    files["Gepetto/EC/bootstrap/__main__.py"] = _ENTRY_STUB % (3, "bootstrap")
+    files["Gepetto/EC/file_service/adapters/mcp_adapter.py"] = _ENTRY_STUB % (4, "mcp")
     return files
 
 

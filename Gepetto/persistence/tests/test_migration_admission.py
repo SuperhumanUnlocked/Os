@@ -452,6 +452,40 @@ def _lock_and_receipt(prod: Path, **receipt: Any) -> Release:
     return Release(prod, {}, lock, doc, token)
 
 
+# Every key of the receipt the release flow writes (tools/release/release-flow.ps1,
+# from its first write). The flow's own test asserts a real run's receipt has
+# exactly these keys and its lock exactly `ma.LOCK_KEYS`; the shape test below
+# feeds admission exactly these keys -- one definition, read on both sides.
+FLOW_RECEIPT_KEYS = frozenset({
+    "attempt_id", "tag", "commit", "prod_root", "candidate", "outgoing", "started_at",
+    "confirmed_at", "phase", "terminal", "current", "previous", "last_command", "snapshots",
+    "start", "identity", "manual_actions", "observations",
+    "receipt_version", "outgoing_release_id", "rehearsals", "approvals",
+})
+
+
+def test_the_flow_s_lock_and_receipt_shape_is_admitted_as_no_change(production, tmp_path):
+    """A lock and a receipt with exactly the release flow's key sets, no
+    rehearsal and nothing pending: admission reads both and finds nothing to
+    authorize."""
+    state, prod = production
+    specs = {role: _store(state, tmp_path, role, owner, pending=False) for role, owner in _ROLES}
+    identity = sr.production_identity()
+    lock = {"pid": os.getppid(), "op": "release", "tag": identity.tag, "host": "HOST",
+            "started_at": "2026-11-16T12:00:00.000Z", "token": "f" * 32, "attempt_id": _ATTEMPT}
+    receipt = {
+        "attempt_id": _ATTEMPT, "tag": identity.tag, "commit": identity.commit,
+        "prod_root": str(prod), "candidate": str(identity.root), "outgoing": str(identity.root.parent / "r0"),
+        "started_at": "2026-11-16T12:00:00.000Z", "confirmed_at": "2026-11-16T12:00:01.000Z",
+        "phase": "SWITCHED", "terminal": None, "current": None, "previous": None, "last_command": None,
+        "snapshots": [], "start": None, "identity": None, "manual_actions": [], "observations": [],
+        "receipt_version": 1, "outgoing_release_id": "r0", "rehearsals": [], "approvals": [],
+    }
+    assert set(lock) == ma.LOCK_KEYS and set(receipt) == FLOW_RECEIPT_KEYS
+    release = Release(prod, specs, lock, receipt, lock["token"])
+    assert release.authorize() == {}
+
+
 def test_release_migrate_without_pending_work_is_one_no_op(production, tmp_path, capsys):
     # With a token the lock and the receipt are read; a receipt without
     # rehearsals and nothing pending is the release that changes no store.
@@ -520,7 +554,7 @@ class _RefRelease:
             instance_dir=self.instance, governance_tooling=_gov_factory,
             registry_tooling=_reg_factory, specs=self.specs)
         self.release = _lock_and_receipt(
-            self.prod, outgoing_tag=self.outgoing.name, snapshots=entries,
+            self.prod, outgoing_release_id=self.outgoing.name, snapshots=entries,
             rehearsals=[{"db": role, "record": record} for role, record in result.records.items()])
         self.release.specs = self.specs
         return result

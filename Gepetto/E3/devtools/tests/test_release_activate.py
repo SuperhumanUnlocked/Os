@@ -67,6 +67,8 @@ from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse
     write,
 )
 from Gepetto.persistence import state_root as sr
+from Gepetto.persistence.migration_admission import LOCK_KEYS
+from Gepetto.persistence.tests.test_migration_admission import FLOW_RECEIPT_KEYS
 
 pytestmark = SKIP_UNLESS_TOOLING
 
@@ -314,7 +316,8 @@ def _flow_lock(prod: Prod, token: str = "f" * 32, pid: int | None = None) -> byt
     """release.lock as the release flow holds it for the activate it starts:
     this test process stands in for the flow (activate's parent)."""
     doc = {"pid": os.getpid() if pid is None else pid, "op": "release", "tag": "r2", "host": "here",
-           "started_at": "2026-10-18T00:00:00.000Z", "token": token}
+           "started_at": "2026-10-18T00:00:00.000Z", "token": token,
+           "attempt_id": "20261018T000000Z-r2-0a1b2c3d"}
     write(prod.release_lock, json.dumps(doc) + "\n")
     return prod.release_lock.read_bytes()
 
@@ -1084,6 +1087,15 @@ class TestActivationCycle:
         assert re.fullmatch(r"\d{8}T\d{6}Z-v2\.0\.0-[0-9a-f]{8}", receipt["attempt_id"])
         assert (receipt["tag"], receipt["commit"], receipt["terminal"], receipt["phase"]) == (
             "v2.0.0", commit_id, "PASS", "VERIFIED")
+        # The admission contract, as a real run writes it: the lock the flow
+        # held during the start (read by the start's entry stub) has exactly
+        # persistence's lock keys and names this receipt; the receipt has
+        # exactly the key set persistence's shape test feeds admission.
+        lock = json.loads(started["release_lock"])
+        assert set(lock) == LOCK_KEYS and (lock["op"], lock["attempt_id"]) == ("release", receipt["attempt_id"])
+        assert set(receipt) == FLOW_RECEIPT_KEYS
+        assert (receipt["receipt_version"], receipt["outgoing_release_id"], receipt["rehearsals"],
+                receipt["approvals"]) == (1, "r1", [], [])
         assert receipt["confirmed_at"] and receipt["started_at"] <= receipt["confirmed_at"]
         assert sorted(item["db"] for item in receipt["snapshots"]) == sorted(_DB_NAMES)
         assert {item["path"] for item in receipt["snapshots"]} == {str(path) for path in _snapshots(prod)}
