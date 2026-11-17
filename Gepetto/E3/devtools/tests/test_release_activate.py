@@ -399,6 +399,42 @@ def _identity_line(prod: Prod, code_root: Path, cwd: Path) -> str:
     return lines[0]
 
 
+# Appended to the case's own copy of r1's bootstrap probes, which the flow runs
+# for its port/lock proof right after the cut-over and before writing
+# SWITCHED: once the journal says the cut-over is done, the store files'
+# sha256 are recorded beside the ProdRoot and the receipt is made read-only,
+# so the flow's next atomic replace of it fails. Nothing in the flow and
+# nothing in a production run carries this.
+_RECEIPT_FAULT_AFTER_CUTOVER = """
+
+def _fault_after_cutover():
+    import hashlib, json, os, stat
+    from pathlib import Path
+    prod = Path(__file__).resolve().parents[5]
+    journal = prod / "activation.json"
+    if not journal.is_file() or json.loads(journal.read_text(encoding="utf-8")).get("step") != "done":
+        return
+    state = prod.parent / "state"
+    stores = {p.relative_to(state).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+              for p in sorted(state.glob("*/*.db"))}
+    (prod.parent / "stores-at-the-fault.json").write_text(json.dumps(stores), encoding="utf-8")
+    for receipt in (prod / "release-ops").glob("*.json"):
+        os.chmod(receipt, stat.S_IREAD)
+
+
+_fault_after_cutover()
+"""
+
+
+def _read_only_receipt(prod: Prod) -> None:
+    for receipt in (prod.root / "release-ops").glob("*.json"):
+        os.chmod(receipt, 0o444)
+
+
+def _store_hashes(prod: Prod) -> dict[str, str]:
+    return {path.relative_to(prod.state).as_posix(): sha(path) for path in sorted(prod.state.glob("*/*.db"))}
+
+
 # Stands in for the stage the release entry hands over to. It
 # reports how it was called and exits as told; it prints nothing.
 _STAGE_STUB = """\
@@ -620,8 +656,9 @@ def _flow_answering(prod: Prod, candidate: Path, commit_id: str, temp: Path,
                     steps: list[tuple[str, object, str]]) -> subprocess.CompletedProcess:
     """The candidate's flow as `_run_leg4` runs it, answered step by step:
     for each (prompt, action, answer) it waits until stdout shows `prompt`,
-    runs `action` (None: nothing), then types `answer`. Real processes; the
-    action is what the operator's world does while the flow waits."""
+    runs `action` (None: nothing), then types `answer` (None: nothing, the
+    flow goes on by itself). Real processes; the action is what the
+    operator's world does while the flow waits or works."""
     args = ["-Tag", "v2.0.0", "-Commit", commit_id, "-ProdRoot", str(prod.root), "-Candidate", str(candidate),
             "-Outgoing", str(prod.root / "releases" / "r1")]
     temp.mkdir(exist_ok=True)
@@ -652,8 +689,9 @@ def _flow_answering(prod: Prod, candidate: Path, commit_id: str, temp: Path,
                 break
             if action is not None:
                 action()
-            process.stdin.write((answer + "\n").encode())
-            process.stdin.flush()
+            if answer is not None:
+                process.stdin.write((answer + "\n").encode())
+                process.stdin.flush()
         process.stdin.close()
         process.wait(timeout=600)
     finally:
@@ -2481,24 +2519,102 @@ class TestCutoverRefusals:
         assert _RECOVER in receipt["manual_actions"]
         assert f'"{forwarder}" start --release' in receipt["manual_actions"]
 
-    def test_a_receipt_that_cannot_be_written_is_never_pass(self, prod, store, source, prepared, tmp_path):
-        """release-ops is a file: every receipt write fails and is reported.
-        The final rehearsal, the receipt check and the migration's admission
-        read the receipt file, so the attempt ends at the rehearsal, before
-        the cut-over: current unchanged, services stopped, restart line."""
+    def test_a_receipt_that_cannot_be_written_from_the_start_stops_nothing(
+            self, prod, store, source, prepared, tmp_path):
+        """release-ops is a file: the receipt's first write fails. The receipt
+        is part of the release authorization, so the attempt ends there,
+        before the preview and the confirmation: nothing stopped, no lock,
+        no snapshot, no pointer moved."""
         write(prod.root / "release-ops", "in the way\n")
         commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
-        result, _ = _run_leg4(prod, store, prepared, commit_id, tmp_path / "t")
+        temp = tmp_path / "t"
+        result, _ = _run_leg4(prod, store, prepared, commit_id, temp)
         assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
+        out = result.stdout
         assert f"release: WARNING: the receipt {prod.root / 'release-ops'}\\" in result.stderr
-        assert "release-rehearse | REFUSED | RECEIPT_UNREADABLE | " in result.stderr
-        assert ("[FAILED_AFTER_STOP] the final rehearsal of releases\\v2.0.0 was refused; production is stopped on "
-                "the unchanged release releases\\r1; nothing was switched") in result.stdout
-        assert f'    restart    "{prod.root / "gepetto.cmd"}" start   (current is unchanged: releases\\r1)' in result.stdout
-        assert "(NOT completely written, see the warnings)" in result.stdout
-        assert "[cutover]" not in result.stdout and "[PASS]" not in result.stdout
-        assert prod.junctions() == ("r1", None)
+        assert (f"release: FAILED: the receipt {prod.root / 'release-ops'}\\" in result.stderr
+                and "could not be written (see the warnings); nothing was stopped, snapshotted or re-pointed"
+                in result.stderr)
+        assert "[preview]" not in out and "[confirm]" not in out and "[PREPARED]" not in out
+        assert "    services   NOT_RUN (not stopped by this run)" in out and "[FAILED] " in out
+        assert not (temp / "stop-r1.json").exists() and not (temp / "stop.json").exists()
+        assert not prod.release_lock.exists() and not _snapshots(prod)
+        assert prod.junctions() == ("r1", None) and not prod.journal.exists()
         assert (prod.root / "release-ops").read_text(encoding="utf-8") == "in the way\n"
+
+    def test_a_receipt_write_failure_after_the_cut_over_starts_no_migration(
+            self, prod, store, source, prepared, tmp_path):
+        """Production one Access migration behind, so release-migrate would
+        change a store. Right after the cut-over the receipt can no longer be
+        replaced (the outgoing fixture's own probe makes it read-only once
+        the journal is done): SWITCHED and MIGRATING are not written, so
+        release-migrate is not started. Every store stays byte-identical to
+        its state at that moment; the end block says current is the new
+        release and no store was changed, points to the recovery and offers
+        no start."""
+        _governance_with(prod, tmp_path, ["external_1", "internal_2"])
+        _access_behind(prod, tmp_path)
+        probes = prod.root / "releases" / "r1" / "Gepetto" / "EC" / "bootstrap" / "probes.py"
+        write(probes, probes.read_text(encoding="utf-8") + _RECEIPT_FAULT_AFTER_CUTOVER)
+        _productive(prod)
+        temp = tmp_path / "t"
+        result, _ = _run_leg4(prod, store, prepared, git(source, "rev-parse", "v2.0.0^{commit}"), temp)
+        assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
+        out = result.stdout
+        assert "[SWITCHED] current -> releases\\v2.0.0" in out
+        assert "[migrate]" not in out and "| release-migrate |" not in out and "[start]" not in out
+        assert not (temp / "stop.json").exists()
+        assert "release: WARNING: the receipt " in result.stderr
+        end = out[out.rindex("    services   "):]
+        assert "    receipt    not written at SWITCHED / MIGRATING (see the warnings): release-migrate was not started" in end
+        assert ("    stores     unchanged: no store was changed by releases\\v2.0.0; current is the new release, "
+                "not started") in end
+        assert ("    recovery   D:\\Gepetto_PM\\Core\\Runbook.md, Golden Path: Database Resilience -- Schema "
+                "migration and its rollback") in end
+        assert "start --release" not in end and "switch-back" not in end and "    back " not in end, end
+        assert ("[FAILED_AFTER_STOP] the receipt could not be written after the cut-over; current is the new "
+                "release, release-migrate was not started, no store was changed") in out
+        at_the_fault = json.loads((prod.root.parent / "stores-at-the-fault.json").read_text(encoding="utf-8"))
+        assert at_the_fault and _store_hashes(prod) == at_the_fault, "a store changed after the failed write"
+        assert "destination_path" not in {row[1] for row in _live(prod, "access", "PRAGMA table_info(pending_writes)")}
+        assert _receipt(prod)["phase"] == "REHEARSED", "the last receipt on disk is the one before the cut-over"
+        assert prod.junctions() == ("v2.0.0", "r1") and not prod.release_lock.exists()
+
+    def test_a_receipt_write_failure_after_the_migration_starts_nothing(
+            self, prod, store, source, prepared, tmp_path):
+        """release-migrate runs (MIGRATING was written) and applies the
+        pending Access migration; while it runs, the receipt becomes
+        read-only, so neither its record nor MIGRATED can be written. The
+        release is not started: the end block lists what release-migrate
+        reported, says the stores are at the new release's state and the
+        receipt incomplete, and names start --release as the next action."""
+        _governance_with(prod, tmp_path, ["external_1", "internal_2"])
+        newest = _access_behind(prod, tmp_path)
+        _productive(prod)
+        candidate = _candidate(prod, store, prepared)
+        write(prod.root / "releases" / "r1" / "Gepetto" / "EC" / "bootstrap" / "__main__.py", _OUTGOING_STOP)
+        temp = tmp_path / "t"
+        result = _flow_answering(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), temp, [
+            ("[confirm] type 'v2.0.0'", None, "v2.0.0"),
+            ("[migrate] ", lambda: _read_only_receipt(prod), None)])
+        assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
+        out = result.stdout
+        applied = f"access | APPLIED | v{newest - 1} -> v{newest} | {newest:03d}"
+        assert f"    | release-migrate | {applied}" in out
+        assert "[MIGRATED]" not in out and "[start]" not in out and not (temp / "stop.json").exists()
+        end = out[out.rindex("    services   "):]
+        assert f"    migration  {applied}" in end
+        assert "    stores     at the state of releases\\v2.0.0: release-migrate returned 0" in end
+        assert "    receipt    incomplete: its writes after release-migrate failed (see the warnings)" in end
+        forwarder = prod.root / "gepetto.cmd"
+        assert (f'    start      "{forwarder}" start --release   (the operator\'s next action: starts the NEW '
+                "release releases\\v2.0.0)") in end
+        assert "switch-back" not in end and "    back " not in end, end
+        assert ("[FAILED_AFTER_STOP] release-migrate of releases\\v2.0.0 succeeded, but the receipt could not be "
+                "written; the release was not started") in out
+        assert "destination_path" in {row[1] for row in _live(prod, "access", "PRAGMA table_info(pending_writes)")}
+        assert _receipt(prod)["phase"] == "MIGRATING", "the last receipt on disk is the one release-migrate read"
+        assert prod.junctions() == ("v2.0.0", "r1") and not prod.release_lock.exists()
 
     def test_a_pruning_snapshot_needs_the_prune_token(self, prod, store, source, prepared, tmp_path):
         candidate = _candidate(prod, store, prepared)

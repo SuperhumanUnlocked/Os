@@ -24,7 +24,10 @@
       migrations, Governance ADDs and Registry ADDs, run as a direct child
       of this pwsh (the lock holder); the first failure stops it, and then
       nothing is started.
-    * The flow is the only writer of the receipt.
+    * The flow is the only writer of the receipt, and the receipt is part of
+      the release authorization: a write that failed stops the flow at the
+      next boundary (before the confirmation, before the snapshots, before
+      the cut-over, before release-migrate, before the start).
     * Nothing is restarted, retried, restored or switched back.
 
     Dot-sourced (`. release-flow.ps1 <args>`) it only defines its functions;
@@ -274,6 +277,15 @@ function Save-Receipt {
     }
 }
 
+function Assert-ReceiptWritten([string]$Boundary) {
+    <# The receipt is part of the release authorization: once a write of it
+       failed (Save-Receipt only warns and remembers), the flow does not
+       cross the next boundary. $Boundary says what is therefore not done. #>
+    if (-not $script:ReceiptFailed) { return }
+    $path = Join-Path (Join-Path $script:ProdFull $RECEIPT_DIR) "$($script:Receipt.attempt_id).json"
+    throw "the receipt $path could not be written (see the warnings); $Boundary"
+}
+
 function Set-Phase([string]$Phase) {
     if (-not $script:Receipt) { return }
     $script:Receipt.phase = $Phase
@@ -330,6 +342,24 @@ function Write-StateBlock {
     $tools = Join-Path $script:CandidateFull 'tools\release'
     $root = "-ProdRoot `"$($script:ProdFull)`""
     $switched = $current -ceq $Tag -and $previous -ceq $script:CurrentId -and $null -ne $journal -and $journal.step -ceq 'done'
+    $runbook = 'D:\Gepetto_PM\Core\Runbook.md, Golden Path: Database Resilience -- Schema migration and its rollback'
+    if ($switched -and $script:ReceiptHalt -ceq 'BEFORE_MIGRATE') {
+        Write-Host "    receipt    not written at SWITCHED / MIGRATING (see the warnings): release-migrate was not started"
+        Write-Host "    stores     unchanged: no store was changed by releases\$Tag; current is the new release, not started"
+        Write-Host "    recovery   $runbook   (attended; nothing is started, retried, restored or switched back)"
+        $actions.Add("attended recovery before any start (the receipt could not be written; release-migrate did not run): $runbook")
+        return , $actions
+    }
+    if ($switched -and $script:ReceiptHalt -ceq 'AFTER_MIGRATE') {
+        foreach ($line in @($script:Receipt.migration.lines)) {
+            if ($line -match $MIGRATE_LINE) { Write-Host "    migration  $($Matches['what'])" }
+        }
+        Write-Host "    stores     at the state of releases\${Tag}: release-migrate returned 0"
+        Write-Host "    receipt    incomplete: its writes after release-migrate failed (see the warnings); the migration is recorded only in this output"
+        Write-Host "    start      $forwarder start --release   (the operator's next action: starts the NEW release releases\$Tag)"
+        $actions.Add("$forwarder start --release")
+        return , $actions
+    }
     if ($switched -and $script:MigrationFailed) {
         # Neither release is started on stores the migration may have left
         # half-way, and switching back would put the old code on them.
@@ -342,7 +372,6 @@ function Write-StateBlock {
             if ($item) { Write-Host "    snapshot   $($item.db): $($item.path) (pre-migration restore point)" }
         }
         Write-Host "    stores     may be partly changed: each store as the migration lines above leave it; start nothing, switch nothing back"
-        $runbook = 'D:\Gepetto_PM\Core\Runbook.md, Golden Path: Database Resilience -- Schema migration and its rollback'
         Write-Host "    recovery   $runbook   (attended; nothing is started, retried, restored or switched back)"
         $actions.Add("attended recovery of the stores before any start: $runbook")
         return , $actions
@@ -424,6 +453,7 @@ function Invoke-ReleaseFlow {
     $script:IdentityProven = $false
     $script:Diagnosis = $null
     $script:MigrationFailed = $false
+    $script:ReceiptHalt = $null
     $script:ProdFull = $null
     try {
         # == leg 1: PREPARED =========================================================
@@ -466,6 +496,7 @@ function Invoke-ReleaseFlow {
             approvals = [System.Collections.Generic.List[object]]::new()
         }
         Save-Receipt
+        Assert-ReceiptWritten 'nothing was stopped, snapshotted or re-pointed'
 
         $manifest = Read-ReleaseManifest $candidateFull
         if ($manifest.tag -cne $Tag -or $manifest.commit -cne $Commit) {
@@ -509,7 +540,8 @@ function Invoke-ReleaseFlow {
         Write-Host "[PREVIEWED] $($counts['WARN']) WARN, $($counts['INFO']) INFO, no BLOCK; changes expected: $($preview.Result['changes_expected'])"
 
         # == leg 2: confirmation, window, quiescence, snapshots ======================
-        $token = if ($prune.Count -gt 0) { "$Tag prune" } else { $Tag }
+        Assert-ReceiptWritten 'the confirmation is not asked; nothing was stopped, snapshotted or re-pointed'
+        $token =if ($prune.Count -gt 0) { "$Tag prune" } else { $Tag }
         $answer = Read-Answer "[confirm] type '$token' to stop production at $($script:ProdFull) and snapshot its databases$(if ($prune.Count -gt 0) { ', deleting the restore points listed under prunes' }) (anything else cancels): "
         if ($answer -cne $token) {
             exit (Complete-Attempt 'CANCELLED' "not confirmed with '$token'; nothing was stopped, snapshotted, pruned or re-pointed")
@@ -577,6 +609,9 @@ function Invoke-ReleaseFlow {
         if ($problems.Count -gt 0) { throw "BLOCKED: not provably free: $($problems -join '; '); no snapshot was taken" }
         Write-Host "[quiet] every file of $(@($confirmed.Keys) -join ', ') opens exclusively; no sidecar is held"
 
+        # Every write since the confirmation (STOP_ISSUED, STOPPED) must have
+        # landed before a restore point is made or pruned.
+        Assert-ReceiptWritten 'no snapshot was taken, nothing was pruned or re-pointed'
         $made = "^(?<name>\S+): snapshot -> (?<path>.+) \(v\d+, restore-eligible\)$"
         $done = [System.Collections.Generic.HashSet[string]]::new()
         foreach ($name in $confirmed.Keys) {
@@ -692,6 +727,9 @@ function Invoke-ReleaseFlow {
         }
 
         # == leg 3: the cut-over ===================================================
+        # Every write of this stretch (each snapshot, SNAPSHOTTED, the
+        # rehearsal's records and approvals, REHEARSED) must have landed.
+        Assert-ReceiptWritten 'nothing was switched'
         # The candidate's own activate is the only junction writer; it runs the
         # shared fence under the lock this flow hands it, by absolute path and
         # with the candidate as cwd (the pointer it moves is under `current`).
@@ -729,12 +767,20 @@ function Invoke-ReleaseFlow {
         # for its migrations, Governance ADDs and Registry ADDs; the first
         # failure stops it. Its admission requires this pwsh, the lock holder,
         # as its parent: the base interpreter runs as a direct child (-Direct).
-        Set-Phase 'MIGRATING'
-        $script:MigrationFailed = $true  # until it returns 0: any end from here is the migration's
-        $migrate ="$(Join-Path $candidateFull '.venv\Scripts\python.exe') -m Gepetto.persistence release-migrate --release-lock <the flow's lock token>"
-        Write-Host "[migrate] $migrate"
+        $migrate = "$(Join-Path $candidateFull '.venv\Scripts\python.exe') -m Gepetto.persistence release-migrate --release-lock <the flow's lock token>"
         Set-LastCommand $migrate $candidateFull $null
-        Save-Receipt
+        Set-Phase 'MIGRATING'
+        # Admission reads the phase from disk and would accept a SWITCHED that
+        # is still there: unless SWITCHED and MIGRATING were both written,
+        # release-migrate is not started.
+        if ($script:ReceiptFailed) {
+            $script:ReceiptHalt = 'BEFORE_MIGRATE'
+            $script:Diagnosis = "the receipt could not be written at SWITCHED or MIGRATING; release-migrate was not started"
+            [Console]::Error.WriteLine("release: FAILED: the receipt of releases\$Tag could not be written after the cut-over; release-migrate was not started, nothing is started, retried, restored or switched back")
+            exit (Complete-Attempt 'FAILED_AFTER_STOP' "the receipt could not be written after the cut-over; current is the new release, release-migrate was not started, no store was changed")
+        }
+        $script:MigrationFailed = $true  # until it returns 0: any end from here is the migration's
+        Write-Host "[migrate] $migrate"
         $run = Invoke-RootPython $candidateFull $script:InstanceDir $CLI_SNIPPET @('release-migrate', '--release-lock', $lock.Token) -Direct -MergeErrors
         $migrated = @($run.Lines)
         foreach ($line in $migrated) { Write-Host "    | $line" }
@@ -752,6 +798,14 @@ function Invoke-ReleaseFlow {
         }
         $script:MigrationFailed = $false
         Set-Phase 'MIGRATED'
+        if ($script:ReceiptFailed) {
+            # The stores are at the new release's state; what is missing is
+            # the record of it. The start is the operator's, after reading.
+            $script:ReceiptHalt = 'AFTER_MIGRATE'
+            $script:Diagnosis = "release-migrate returned 0, but the receipt could not be written afterwards"
+            [Console]::Error.WriteLine("release: FAILED: the receipt of releases\$Tag could not be written after release-migrate; the release is not started")
+            exit (Complete-Attempt 'FAILED_AFTER_STOP' "release-migrate of releases\$Tag succeeded, but the receipt could not be written; the release was not started")
+        }
         Write-Host "[MIGRATED] release-migrate exit 0"
 
         # == leg 4: start once, verify once ========================================
