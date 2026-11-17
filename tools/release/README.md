@@ -322,16 +322,23 @@ never from the exit code or the terminal alone:
 | `UNKNOWN` | anything else: no line it owns, a traceback, a line for an unknown role, a `REFUSED` line beside role lines, exit 0 beside a failure, or launched and left no record | treated as changed |
 
 `receipt.migration.roles` = per role `{db, from, reached, changed, added_ids}` (versions as integers,
-`null` where no line names them; `changed` `null` where nothing proves it either way).
+`null` where no line names them; `changed` `null` where nothing proves it either way — also for a role
+whose migration FAILED at `v<n> -> v<n>`: the runner's write connection sets `journal_mode=WAL`, a
+persistent header change, before the failed transaction begins, so its file is not proven unwritten).
 
 **The way back per state** (the production operator shell, `$GP` = `<ProdRoot>\current\.venv\Scripts\python.exe`,
 which names the new release until the switch-back and the outgoing one after it):
 
 | State | Printed, in this order |
 |---|---|
-| `NOT_STARTED`, `REFUSED_BEFORE_WRITE` | `switch-back.ps1 -ProdRoot …`; `& $GP -m Gepetto.persistence status`; `… preflight --dry-run`; `"<ProdRoot>\gepetto.cmd" start --release`. No restore. |
-| `CHANGED`, `UNKNOWN` | the full way back: `"<ProdRoot>\gepetto.cmd" stop`; `release-store-check --receipt <receipt> --sources` (all four must pass, else restore nothing); `restore --db <db> --snapshot <stop-state snapshot>` for all four roles **as the current (new) release**, `--allow-downgrade` where the role's version moved, is unknown, or nothing is proven; `release-store-check … --restored` (each must pass, else no switch-back, no start); `switch-back.ps1 -ProdRoot …`; `status`; `preflight --dry-run`; `start --release` |
-| `COMPLETED` (a failed start, an unproven identity, or the receipt not written after `release-migrate`) | **option A**: diagnose, then (`stop` if anything may run) `start --release` of the new release again; **option B**: the full way back above. Never a lone switch-back. |
+| `NOT_STARTED`, `REFUSED_BEFORE_WRITE` | `pwsh -NoProfile -File "<candidate>\tools\release\switch-back.ps1" -ProdRoot "<ProdRoot>"`; `& $GP -m Gepetto.persistence status`; `… preflight --dry-run`; `& "<ProdRoot>\gepetto.cmd" start --release`. No restore. |
+| `CHANGED`, `UNKNOWN` | the full way back: `& "<ProdRoot>\gepetto.cmd" stop`; `release-store-check --receipt <receipt> --sources` (all four must pass, else restore nothing); `restore --db <db> --snapshot <stop-state snapshot>` for all four roles **as the current (new) release**, `--allow-downgrade` where the role's version moved, is unknown, or nothing is proven; `release-store-check … --restored` (each must pass, else no switch-back, no start); `switch-back.ps1 -ProdRoot …`; `status`; `preflight --dry-run`; `start --release` |
+| `COMPLETED` (a failed start, an unproven identity, or the receipt not written after `release-migrate`) | **option A**: diagnose, then (`& "<ProdRoot>\gepetto.cmd" stop` if anything may run) `& "<ProdRoot>\gepetto.cmd" start --release` of the new release again; **option B**: the full way back above. Never a lone switch-back. |
+
+Every printed line runs as printed in the production operator shell (PowerShell, `$GP` set as there):
+the forwarder is called with `&`, every path is quoted. `test_release_activate.py` executes the printed
+lines of a changed and of an unchanged end state on scratch ProdRoots and starts the outgoing release on
+the result.
 
 Every state ends with two notes: after the way back `previous` names the failed release, which is not
 a safe fallback, and the next attempt takes a new tag; and no manual snapshot is taken until the way back

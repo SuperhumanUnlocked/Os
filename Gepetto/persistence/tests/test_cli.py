@@ -308,6 +308,49 @@ def test_release_store_check_proves_sources_and_restored_stores(tmp_path, capsys
         assert named in rows[failing]
 
 
+def test_a_restore_one_migration_back_on_a_marked_root_passes_the_restored_check(
+        production, tmp_path, capsys):  # noqa: F811
+    """The way back's restore on a productive root: the live store is one
+    migration ahead of its stop-state snapshot (the release migrated it);
+    `restore --allow-downgrade` puts the snapshot back and `release-store-check
+    --restored` proves the live file is the snapshot's bytes. A source
+    damaged after the receipt was written fails `--sources`."""
+    import hashlib
+    import json
+    import shutil
+
+    from Gepetto.persistence.identity import stamp_identity
+
+    state, _ = production
+    built = _migrated(tmp_path / "build")["registry"]             # built unmarked at v1
+    stamp_identity(built.db_path, db_role="registry", schema_owner="EC")
+    snapshot = state / "registry" / "snapshots" / "registry.20261117T000000Z.v1.manual.snapshot.db"
+    snapshot.parent.mkdir(parents=True)
+    shutil.copyfile(built.db_path, snapshot)
+    _write_sql_file(built.migrations_dir, 2, "more", "CREATE TABLE more (x INT);")
+    MigrationRunner(built.db_path, built.migrations_dir).migrate_up()   # the release's migration, unmarked
+    live = state / "registry" / "registry.db"
+    shutil.copyfile(built.db_path, live)
+    specs = _registry(_spec("registry", live, built.migrations_dir, db_role="registry", schema_owner="EC"))
+    receipt = tmp_path / "receipt.json"
+    receipt.write_text(json.dumps({"snapshots": [{"db": "registry", "path": str(snapshot),
+                                                  "sha256": hashlib.sha256(snapshot.read_bytes()).hexdigest()}]}),
+                       encoding="utf-8")
+    assert main(["release-store-check", "--receipt", str(receipt), "--restored"], db_registry=specs) == 1
+
+    assert main(["restore", "--db", "registry", "--snapshot", str(snapshot), "--allow-downgrade"],
+                db_registry=specs) == 0
+    assert "registry | restore restored | v2 -> v1 (downgrade) | " in capsys.readouterr().out
+    assert main(["release-store-check", "--receipt", str(receipt), "--restored"], db_registry=specs) == 0
+    assert "release-store-check | VERDICT | PASS | restored" in capsys.readouterr().out
+
+    snapshot.write_bytes(snapshot.read_bytes()[:-1] + b"\x01")    # damaged after the receipt was written
+    assert main(["release-store-check", "--receipt", str(receipt), "--sources"], db_registry=specs) == 1
+    out = capsys.readouterr().out
+    assert "release-store-check | registry | FAIL | " in out
+    assert "release-store-check | VERDICT | FAIL | sources" in out
+
+
 @pytest.mark.tier_b
 @pytest.mark.parametrize(("argv", "code"), [
     pytest.param(["no_such_command"], 2, id="unknown-command"),

@@ -55,6 +55,7 @@ from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse
     default_root_state,
     digest_text,
     entry_files,
+    expected_tree_listing,
     expected_venv_listing,
     git,
     materialize,
@@ -139,15 +140,17 @@ def source(tmp_path_factory) -> Path:
     Caddy archive that does not exist (its materialization fails at step 6),
     v2.1.0 on a side branch outside origin/master. origin/master is a local
     ref at v2.0.1 -- nothing is ever fetched. The candidate carries the real
-    code its flow runs before SWITCH (`_CANDIDATE_ROOTS`) and locks what it
-    imports (PyYAML, pydantic), so its own venv lets its state_root resolve
+    code its flow and its way back run (`_CANDIDATE_ROOTS`) and locks what it
+    imports (PyYAML, pydantic, psutil), so its own venv lets its state_root resolve
     the state root and answer production, and runs its release-preview and
     release-rehearse. The worktree is left dirty: neither change may
     reach a release.
     """
     base = tmp_path_factory.mktemp("prepare-source")
-    repo = build_repo(base, extra=entry_files() | _tracked(*_CANDIDATE_ROOTS) | _CANDIDATE_DECLARATIONS,
-                      dependencies=("pydantic", "pyyaml"))
+    # The real code first, then the stub entry modules over it (the start must
+    # stay a stub), then the owner declarations.
+    repo = build_repo(base, extra=_tracked(*_CANDIDATE_ROOTS) | entry_files() | _CANDIDATE_DECLARATIONS,
+                      dependencies=("pydantic", "pyyaml", "psutil"))
     write(repo / "Gepetto" / "core.py", "VALUE = 3\n")
     commit(repo, "approved", tag="v2.0.0")
     lock_path = repo / "tools" / "release" / "caddy.lock"
@@ -361,8 +364,10 @@ def _tracked(*roots: str) -> dict[str, bytes]:
 # (release-preview, release-rehearse) import and read: persistence and config,
 # MK governance and EC registry (their tooling, reference artifacts,
 # classification and authz manifests), the profile contracts EC registry
-# imports, and the migration trees of all four stores. Its imports outside the
-# standard library are PyYAML and pydantic, which the candidate locks.
+# imports, and the migration trees of all four stores -- plus the bootstrap
+# probes and lifecycle guard switch-back's fence runs on it after a failed
+# attempt. Its imports outside the standard library are PyYAML, pydantic and
+# psutil, which the candidate locks.
 _REFERENCE_ROOTS = ("Gepetto/MK/governance", "Gepetto/EC/registry")
 # The real migration trees carry no owner declarations yet; the candidate
 # declares Access 006 (BL-084: nullable Move columns added to pending_writes,
@@ -387,7 +392,11 @@ _CANDIDATE_DECLARATIONS = {"Gepetto/EC/file_service/migrations/rehearsal_declara
                            "Gepetto/E3/assessment/migrations/rehearsal_declarations.py": _ASSESSMENT_007}
 _CANDIDATE_ROOTS = ("Gepetto/persistence", "Gepetto/config", *_REFERENCE_ROOTS, "Gepetto/EC/profiles",
                     "Gepetto/EC/file_service/migrations", "Gepetto/E3/assessment/migrations",
-                    "Gepetto/MK/policies/resilience_policy.yaml")
+                    "Gepetto/MK/policies/resilience_policy.yaml",
+                    # The bootstrap's port/lock probes and the lifecycle guard
+                    # (psutil): switch-back's fence runs them on the release
+                    # that is current, which after a failed attempt is this one.
+                    "Gepetto/EC/bootstrap", "Gepetto/EC/mainhost_lifecycle")
 
 
 def _identity_line(prod: Prod, code_root: Path, cwd: Path) -> str:
@@ -522,10 +531,13 @@ def _outgoing_files() -> dict[str, bytes]:
     persistence (snapshot CLI, holder check, DbSpecs), config, the bootstrap's
     port/lock probes and the lifecycle guard, the four migration trees and the
     resilience policy -- and the reference artifacts the candidate's preview
-    and rehearsal read from the outgoing tree (MK governance, EC registry).
+    and rehearsal read from the outgoing tree (MK governance, EC registry),
+    with the profile contracts EC registry imports (the outgoing preflight
+    of an executed way back reaches them).
     The fixture wrappers and stub entry modules still win."""
     return _tracked("Gepetto/persistence", "Gepetto/config", "Gepetto/EC/bootstrap", "Gepetto/EC/mainhost_lifecycle",
-                    *_REFERENCE_ROOTS, "Gepetto/EC/file_service/migrations", "Gepetto/E3/assessment/migrations",
+                    *_REFERENCE_ROOTS, "Gepetto/EC/profiles",
+                    "Gepetto/EC/file_service/migrations", "Gepetto/E3/assessment/migrations",
                     "Gepetto/MK/policies/resilience_policy.yaml")
 
 
@@ -712,6 +724,64 @@ def _way_back(out: str) -> list[tuple[str, str]]:
                 else "start" if command.endswith("start --release") else "stop" if command.endswith(" stop") else command)
         steps.append((kind, command))
     return steps
+
+
+def _reseal_inventory(release: Path) -> None:
+    """A case's own copy of r1 after the case edited files in it: its
+    inventory and tree_digest recomputed, so switch-back (which re-verifies
+    its target in full) verifies it as a release again."""
+    listing = release / "release.files.sha256"
+    listing.write_bytes(expected_tree_listing(release).encode("utf-8"))
+    _rewrite_manifest(release, tree_digest="sha256:" + sha(listing))
+
+
+def _run_way_back(prod: Prod, out: str, temp: Path, steps: list[tuple[str, str]] | None = None,
+                  ) -> list[tuple[str, str, subprocess.CompletedProcess]]:
+    """Run the way back the end block printed, line by line in its printed
+    order and exactly as printed, in the production operator shell the
+    lines name (pwsh, `$GP` from the header line, the shell's environment,
+    a neutral cwd). The only additions are the fixture stubs' report paths.
+    Stops at the first line that does not exit 0."""
+    header = next(line for line in reversed(out.splitlines()) if line.startswith("    way back   "))
+    gp = re.search(r'\$GP = "([^"]+)"', header).group(1)
+    temp.mkdir(exist_ok=True)
+    env = child_env(temp, GEPETTO_INSTANCE_DIR=str(prod.root / "instance"), PYTHONPATH=str(prod.root / "current"),
+                    GEPETTO_ROOT=str(prod.root / "current" / "Gepetto"), PYTHONDONTWRITEBYTECODE="1",
+                    GEPETTO_FIXTURE_REPORT=str(temp / "way-back-stub.json"), GEPETTO_FIXTURE_EXIT="0",
+                    GEPETTO_STOP_REPORT=str(temp / "way-back-outgoing.json"))
+    ran = []
+    for kind, command in (steps if steps is not None else _way_back(out)):
+        script = f"$GP = '{gp}'; Set-Location $env:TEMP; {command}; exit $LASTEXITCODE"
+        result = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True,
+                                text=True, env=env, timeout=600, creationflags=NO_WINDOW)
+        ran.append((kind, command, result))
+        assert result.returncode == 0, (kind, command, result.stdout + result.stderr)
+    return ran
+
+
+def _outgoing_identity(prod: Prod, temp: Path) -> str:
+    """The active release's own `release-identity` line, asked the way the
+    operator shell asks it."""
+    gp = prod.root / "current" / ".venv" / "Scripts" / "python.exe"
+    [(_, _, result)] = _run_way_back(prod, f'    way back   x ($GP = "{gp}")\n', temp,
+                                     steps=[("identity", "& $GP -m Gepetto.persistence release-identity")])
+    return result.stdout.strip().splitlines()[-1]
+
+
+def _assert_outgoing_started(prod: Prod, temp: Path) -> None:
+    """After an executed way back: `current` names r1 (previous the failed
+    candidate), r1's lifecycle entry was called as `start --release`, r1
+    answers its own identity with production=True, and no release.lock
+    remains."""
+    assert prod.junctions() == ("r1", "v2.0.0")
+    started = json.loads((temp / "way-back" / "way-back-outgoing.json").read_text(encoding="utf-8"))
+    assert started["argv"] == ["start", "--release"]
+    r1 = prod.root / "releases" / "r1"
+    manifest = json.loads((r1 / "release.json").read_text(encoding="utf-8"))
+    identity = _outgoing_identity(prod, temp / "identity")
+    assert identity.startswith(f"release | OK | tag={manifest['tag']} | commit={manifest['commit']} |"), identity
+    assert identity.endswith(" | production=True"), identity
+    assert not prod.release_lock.exists()
 
 
 def _assert_way_back_notes(out: str) -> None:
@@ -1495,7 +1565,7 @@ class TestActivationCycle:
         assert ("[CANCELLED] approval 1/1 (CONFLICT_EXCEPTION governance) declined; no approval written, production "
                 "is stopped on the unchanged release releases\\r1; nothing was switched") in out
         assert "    services   STOPPED (proven stopped; not restarted by this tool)" in out
-        assert f'    restart    "{prod.root / "gepetto.cmd"}" start   (current is unchanged: releases\\r1)' in out
+        assert f'    restart    & "{prod.root / "gepetto.cmd"}" start   (current is unchanged: releases\\r1)' in out
         assert "[cutover]" not in out and "[REHEARSED]" not in out and not (temp / "stop.json").exists()
         assert (receipt["terminal"], receipt["phase"], receipt["approvals"], receipt["rehearsals"]) == (
             "CANCELLED", "SNAPSHOTTED", [], [])
@@ -1564,17 +1634,25 @@ class TestActivationCycle:
         re-checks the excepted row and refuses before any write. No start: the
         end block names the migration's lines, says the stores may be partly
         changed, offers neither a start nor a switch-back and points to the
-        Runbook's recovery; the receipt keeps the lines."""
+        Runbook's recovery; the receipt keeps the lines.
+
+        Then the printed way back, executed as printed (switch-back, status,
+        preflight --dry-run, start): the four store files stay byte-equal to
+        what they were when the flow refused -- the hashes are taken right
+        after the test's own live change, which is the world the flow saw --
+        current is the outgoing release and it starts with proven identity."""
         _conflicting_governance(prod, tmp_path)
         _productive(prod)
         candidate = _candidate(prod, store, prepared)
         write(prod.root / "releases" / "r1" / "Gepetto" / "EC" / "bootstrap" / "__main__.py", _OUTGOING_STOP)
         db = prod.state / "governance" / db_file_name("governance")
+        before: dict[str, str] = {}
 
         def change_the_excepted_row() -> None:
             with closing(sqlite3.connect(db)) as conn:
                 conn.execute("UPDATE clients SET description = 'changed live' WHERE client_id = 'external_2'")
                 conn.commit()
+            before.update(_store_hashes(prod))
 
         temp = tmp_path / "t"
         result = _flow_answering(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), temp, [
@@ -1604,6 +1682,14 @@ class TestActivationCycle:
         assert any(line.startswith("release-migrate | REFUSED | REFERENCE_LIVE_DIFFERENT") for line in migration["lines"])
         assert any(action.startswith("way back 1: pwsh -NoProfile -File ") for action in receipt["manual_actions"])
         assert prod.junctions() == ("v2.0.0", "r1") and not prod.release_lock.exists()
+        assert _store_hashes(prod) == before and len(before) == 4
+
+        # -- the way back, executed exactly as printed ------------------------
+        _reseal_inventory(prod.root / "releases" / "r1")     # the case's own edits of its r1 copy
+        ran = _run_way_back(prod, out, temp / "way-back")
+        assert [kind for kind, _, _ in ran] == ["switch-back", "status", "preflight", "start"]
+        assert _store_hashes(prod) == before, "the way back of an unchanged end state writes no store file"
+        _assert_outgoing_started(prod, temp)
 
     def test_an_adapter_whose_ancestor_names_a_foreign_dev_root_is_cleared(self, prod, store, source, prepared, tmp_path):
         """The same root-less adapter process as in the writer case, but its
@@ -2302,7 +2388,7 @@ class TestCutoverRefusals:
         assert (stop["argv"], stop["code_root"]) == (["stop"], str((prod.root / "releases" / "r1").resolve()))
         assert not _snapshots(prod)
         assert "    services   STOPPED (proven stopped; not restarted by this tool)" in result.stdout
-        assert f'    restart    "{prod.root / "gepetto.cmd"}" start   (current is unchanged: releases\\r1)' in result.stdout
+        assert f'    restart    & "{prod.root / "gepetto.cmd"}" start   (current is unchanged: releases\\r1)' in result.stdout
         assert "[reopen]" not in result.stdout, "stopped: nothing serves the clients until the restart"
         assert prod.junctions() == ("r1", None) and not prod.journal.exists()
         assert not (prod.root / "release.lock").exists()
@@ -2354,7 +2440,7 @@ class TestCutoverRefusals:
         assert "release: FAILED: the candidate's activate.ps1 returned exit 2" in result.stderr
         assert len(_snapshots(prod)) == 4
         assert "    services   STOPPED (proven stopped; not restarted by this tool)" in result.stdout
-        assert f'    restart    "{prod.root / "gepetto.cmd"}" start   (current is unchanged: releases\\r1)' in result.stdout
+        assert f'    restart    & "{prod.root / "gepetto.cmd"}" start   (current is unchanged: releases\\r1)' in result.stdout
         assert prod.junctions() == ("r1", None) and not prod.journal.exists()
         assert not (prod.root / "release.lock").exists()
 
@@ -2374,7 +2460,7 @@ class TestCutoverRefusals:
         assert f"release: FAILED: BLOCKED: not provably free: {denied} UNKNOWN:" in result.stderr
         assert not _snapshots(prod)
         assert "    services   STOPPED (proven stopped; not restarted by this tool)" in result.stdout
-        assert f'    restart    "{prod.root / "gepetto.cmd"}" start' in result.stdout
+        assert f'    restart    & "{prod.root / "gepetto.cmd"}" start' in result.stdout
 
     @pytest.mark.parametrize("table,answers,named", [
         ("@([pscustomobject]@{ ProcessId = 4242; ParentProcessId = 4; Name = 'python.exe'; "
@@ -2473,7 +2559,7 @@ class TestCutoverRefusals:
         assert "[stop] services stopped (ports " in result.stdout
         assert not _snapshots(prod)
         assert "    services   STOPPED (proven stopped; not restarted by this tool)" in result.stdout
-        assert f'    restart    "{prod.root / "gepetto.cmd"}" start' in result.stdout
+        assert f'    restart    & "{prod.root / "gepetto.cmd"}" start' in result.stdout
         assert not (prod.root / "release.lock").exists()
 
     @pytest.mark.parametrize("stop_exit,listen,named", [
@@ -2492,7 +2578,7 @@ class TestCutoverRefusals:
         assert f"release: FAILED: {named}" in result.stderr
         assert "    services   ATTEMPTED (stop issued but NOT proven: some services may still run)" in result.stdout
         assert "STOPPED" not in result.stdout and "[reopen]" not in result.stdout
-        assert f'    restart    "{prod.root / "gepetto.cmd"}" start' in result.stdout
+        assert f'    restart    & "{prod.root / "gepetto.cmd"}" start' in result.stdout
         assert not _snapshots(prod) and not (prod.root / "release.lock").exists()
         assert _receipt(prod)["terminal"] == "FAILED_AFTER_STOP"
 
@@ -2544,7 +2630,7 @@ class TestCutoverRefusals:
         assert "    current    releases\\v2.0.0\n    previous   releases\\r1\n" in out
         # Started but unproven: the start may have written, so no lone
         # switch-back -- stop and start again, or the full way back.
-        assert f'    A1         "{forwarder}" stop' in out
+        assert f'    A1         & "{forwarder}" stop' in out
         assert [kind for kind, _ in _way_back(out)][:2] == ["stop", "sources"]
         assert "    back       " not in out
         assert f"    runbook    {candidate / 'tools' / 'release' / 'README.md'}" in out
@@ -2555,7 +2641,7 @@ class TestCutoverRefusals:
         receipt = _receipt(prod)
         assert (receipt["terminal"], receipt["identity"]["proven"]) == (terminal, False)
         assert not any("Claude Desktop" in line for line in receipt["manual_actions"])
-        assert f'option A: "{forwarder}" stop' in receipt["manual_actions"]
+        assert f'option A: & "{forwarder}" stop' in receipt["manual_actions"]
 
     def test_a_refused_restore_ends_failed_after_stop_with_its_recovery_command(self, prod, store, source,
                                                                               prepared, tmp_path):
@@ -2582,7 +2668,7 @@ class TestCutoverRefusals:
         # start again after diagnosis or the full way back; no lone switch-back.
         assert ("    stores     COMPLETED (at the state of releases\\v2.0.0: release-migrate completed; the start may "
                 "have written too)") in out
-        assert f'    A1         "{forwarder}" stop' in out and f'    A2         "{forwarder}" start --release' in out
+        assert f'    A1         & "{forwarder}" stop' in out and f'    A2         & "{forwarder}" start --release' in out
         assert out.index("    option A   ") < out.index("    option B   the full way back") < out.index("    way back   ")
         steps = _way_back(out)
         assert [kind for kind, _ in steps] == [
@@ -2604,7 +2690,7 @@ class TestCutoverRefusals:
             "exit": 1, "verdict": "FAILED (exit 1)", "refused": ["registry | REFUSED | action=restore_snapshot"],
             "recovery": [_RECOVER], "source": f'exit code and output of "{forwarder}" start --release', "at": ""}
         assert _RECOVER in receipt["manual_actions"]
-        assert f'option A: "{forwarder}" start --release' in receipt["manual_actions"]
+        assert f'option A: & "{forwarder}" start --release' in receipt["manual_actions"]
         assert receipt["migration"]["store_state"] == "COMPLETED"
 
     def test_a_receipt_that_cannot_be_written_from_the_start_stops_nothing(
@@ -2693,7 +2779,7 @@ class TestCutoverRefusals:
         assert "    stores     COMPLETED (at the state of releases\\v2.0.0: release-migrate completed)" in end
         assert "    receipt    incomplete: its writes after release-migrate failed (see the warnings)" in end
         forwarder = prod.root / "gepetto.cmd"
-        assert f'    A1         "{forwarder}" start --release' in end
+        assert f'    A1         & "{forwarder}" start --release' in end
         assert [kind for kind, _ in _way_back(out)] == [
             "stop", "sources", *(f"restore:{name}" for name in _DB_NAMES), "restored",
             "switch-back", "status", "preflight", "start"]
@@ -2711,7 +2797,14 @@ class TestCutoverRefusals:
         passed. The stores are CHANGED: the end block prints stop, the source
         check, four restores (Access across its version), the after-check,
         switch-back and the outgoing checks and start, in that order; the
-        receipt records each role."""
+        receipt records each role.
+
+        Then the way back itself, executed: the fault is lifted (PL ruling),
+        and every printed line runs as printed, in its printed order. Every
+        line exits 0, both store checks PASS, each live store file has its
+        stop-state snapshot's sha256, `current` names the outgoing release,
+        whose status and preflight --dry-run pass and which starts with its
+        identity proven; no release.lock remains."""
         newest = _access_behind(prod, tmp_path)
         assessment = _role_behind(prod, tmp_path, "assessment")
         _productive(prod)
@@ -2746,9 +2839,30 @@ class TestCutoverRefusals:
         roles = {r["db"]: r for r in migration["roles"]}
         assert (roles["access"]["from"], roles["access"]["reached"], roles["access"]["changed"]) == (
             newest - 1, newest, True)
+        # A failed migration is not proven unwritten (the write connection set
+        # journal_mode first): changed=null, its restore within one version.
         assert (roles["assessment"]["from"], roles["assessment"]["reached"], roles["assessment"]["changed"]) == (
-            assessment - 1, assessment - 1, False)
+            assessment - 1, assessment - 1, None)
         assert prod.junctions() == ("v2.0.0", "r1") and not prod.release_lock.exists()
+
+        # -- the way back, executed exactly as printed ------------------------
+        os.chmod(db, 0o666)                                  # the fault is lifted first
+        _reseal_inventory(prod.root / "releases" / "r1")     # the case's own edits of its r1 copy
+        ran = _run_way_back(prod, out, temp / "way-back")
+        outputs = {kind: result.stdout for kind, _, result in ran}
+        assert "release-store-check | VERDICT | PASS | sources" in outputs["sources"]
+        assert "release-store-check | VERDICT | PASS | restored" in outputs["restored"]
+        assert "access | restore restored | " in outputs["restore:access"] and "(downgrade)" in outputs["restore:access"]
+        live = {path.parent.name: sha(path) for path in prod.state.glob("*/*.db")}
+        assert {entry["db"]: entry["sha256"] for entry in receipt["snapshots"]} == {
+            name: live[name] for name in _DB_NAMES}, "every store is its stop-state snapshot's bytes"
+        assert prod.junctions() == ("r1", "v2.0.0")
+        assert f"access | ok | current={newest - 1} | expected={newest - 1}" in outputs["status"], outputs["status"]
+        # Assessment is not boot-gated: status observes it and counts it.
+        assert (f"assessment | NOT_BOOT_GATED | observed=ok | current={assessment - 1} | expected={assessment - 1}"
+                in outputs["status"]), outputs["status"]
+        assert "boots=False" not in outputs["preflight"] and "boots=True" in outputs["preflight"], outputs["preflight"]
+        _assert_outgoing_started(prod, temp)
 
     def test_release_migrate_output_that_cannot_be_read_is_unknown(self, prod, store, source, prepared, tmp_path):
         """release-migrate crashes before it prints a single line it owns (the
@@ -2841,7 +2955,7 @@ class TestCutoverRefusals:
         assert "    snapshot   registry: " in result.stdout and "    snapshot   governance: " in result.stdout
         assert "[SNAPSHOTTED]" not in result.stdout and "[cutover]" not in result.stdout
         assert "    services   STOPPED (proven stopped; not restarted by this tool)" in result.stdout
-        assert f'    restart    "{prod.root / "gepetto.cmd"}" start   (current is unchanged: releases\\r1)' in result.stdout
+        assert f'    restart    & "{prod.root / "gepetto.cmd"}" start   (current is unchanged: releases\\r1)' in result.stdout
         receipt = _receipt(prod)
         assert (receipt["terminal"], receipt["phase"]) == ("FAILED_AFTER_STOP", "STOPPED")
         assert sorted(item["db"] for item in receipt["snapshots"]) == ["governance", "registry"]
@@ -2889,7 +3003,7 @@ class TestCutoverRefusals:
         assert "[REHEARSED]" not in out and "[cutover]" not in out and not (temp / "stop.json").exists()
         assert "    diagnosis  the final rehearsal blocks releases\\v2.0.0: verdict BLOCK" in out
         assert "    services   STOPPED (proven stopped; not restarted by this tool)" in out
-        assert f'    restart    "{prod.root / "gepetto.cmd"}" start   (current is unchanged: releases\\r1)' in out
+        assert f'    restart    & "{prod.root / "gepetto.cmd"}" start   (current is unchanged: releases\\r1)' in out
         assert ("[FAILED_AFTER_STOP] the final rehearsal of releases\\v2.0.0 blocks; production is stopped on the "
                 "unchanged release releases\\r1; nothing was switched") in out
         receipt = _receipt(prod)

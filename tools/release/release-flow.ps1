@@ -352,7 +352,11 @@ function Get-MigrationEvidence([string[]]$Lines, $Code, [string[]]$Roles) {
                     $role.from = [int]$Matches['from']
                     if ($Matches['to'] -ceq '?') { $role.changed = $null } else {
                         $role.reached = [int]$Matches['to']
-                        if ($role.reached -ne $role.from) { $role.changed = $true }
+                        # Even v<n> -> v<n> is not proven unwritten: the runner's
+                        # write connection sets journal_mode=WAL, a persistent
+                        # header change, before the failed transaction begins
+                        # (persistence _db.connect_write).
+                        $role.changed = if ($role.reached -ne $role.from) { $true } else { $null }
                     }
                 } else { $role.changed = $true }   # its IDs were added, the check after them failed
             }
@@ -406,7 +410,9 @@ function Write-WayBack([System.Collections.Generic.List[string]]$Actions, [switc
        stop, prove the four sources, restore all four as the current (new)
        release, prove each restored store, then switch-back, the outgoing
        checks and start. Nothing here is run by the flow. #>
-    $forwarder = "`"$(Join-Path $script:ProdFull 'gepetto.cmd')`""
+    # `& "<path>"`: the production operator shell is PowerShell, where a quoted
+    # path alone is a string, not a call.
+    $forwarder = "& `"$(Join-Path $script:ProdFull 'gepetto.cmd')`""
     $gp = Join-Path $script:ProdFull 'current\.venv\Scripts\python.exe'
     $receiptPath = Join-Path (Join-Path $script:ProdFull $RECEIPT_DIR) "$($script:Receipt.attempt_id).json"
     $state = $script:Receipt.migration.store_state
@@ -460,7 +466,8 @@ function Write-StateBlock {
     if ($state -eq 'NOT_RUN') { return , $actions }
     # Read from disk, not from what this run meant to do: the end block must
     # stay true when the cut-over refused, failed half-way or never ran.
-    $forwarder = "`"$(Join-Path $script:ProdFull 'gepetto.cmd')`""
+    # `& "<path>"`: the production operator shell is PowerShell (see Write-WayBack).
+    $forwarder = "& `"$(Join-Path $script:ProdFull 'gepetto.cmd')`""
     try {
         $current = Get-ReleaseJunction $script:ProdFull 'current'
         $previous = Get-ReleaseJunction $script:ProdFull 'previous'
