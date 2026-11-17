@@ -440,16 +440,45 @@ function Read-ReleaseManifest([string]$ReleaseDir) {
     return $answer.manifest
 }
 
-function Invoke-RootPython([string]$Root, [string]$InstanceDir, [string]$Snippet, [string[]]$Arguments) {
+function Get-VenvBaseInterpreter([string]$Root) {
+    <# The base interpreter behind <Root>\.venv (pyvenv.cfg `home`). #>
+    $cfg = Join-Path $Root '.venv\pyvenv.cfg'
+    if (-not (Test-Path -LiteralPath $cfg -PathType Leaf)) { throw "no venv configuration at $cfg" }
+    $homeLine = @(Get-Content -LiteralPath $cfg | Where-Object { $_ -match '^\s*home\s*=' }) | Select-Object -First 1
+    if (-not $homeLine) { throw "$cfg names no home interpreter" }
+    $base = Join-Path ([System.IO.Path]::GetFullPath(($homeLine -split '=', 2)[1].Trim())) 'python.exe'
+    if (-not (Test-Path -LiteralPath $base -PathType Leaf)) { throw "the venv's base interpreter is missing: $base" }
+    return $base
+}
+
+function Invoke-RootPython([string]$Root, [string]$InstanceDir, [string]$Snippet, [string[]]$Arguments,
+                           [switch]$Direct, [switch]$MergeErrors) {
     <# A release's code on its own interpreter: -I with the root first on
        sys.path and the root as cwd, GEPETTO_ROOT removed so only the instance
-       dir places configuration. Returns @{Code; Lines}. #>
+       dir places configuration. Returns @{Code; Lines}.
+       -Direct: the interpreter is this pwsh's own child. A venv's
+       Scripts\python.exe is a launcher that starts the base interpreter as
+       ITS child, so the code's parent would be the launcher; -Direct starts
+       the base interpreter itself with __PYVENV_LAUNCHER__ naming the venv's
+       python.exe, exactly what the launcher passes it (release admission
+       requires the lock holder as the parent). -MergeErrors: stderr lines
+       are returned with the stdout lines, in order. #>
     $python = Join-Path $Root '.venv\Scripts\python.exe'
     if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw "no interpreter at $python" }
-    $saved = Set-ProcessEnvironment @{ GEPETTO_INSTANCE_DIR = $InstanceDir; GEPETTO_ROOT = $null }
+    $exe = $python
+    $environment = @{ GEPETTO_INSTANCE_DIR = $InstanceDir; GEPETTO_ROOT = $null }
+    if ($Direct) {
+        $exe = Get-VenvBaseInterpreter $Root
+        $environment['__PYVENV_LAUNCHER__'] = $python
+    }
+    $saved = Set-ProcessEnvironment $environment
     Push-Location -LiteralPath $Root
     try {
-        $lines = @(& $python -I -B -c $Snippet $Root @Arguments)
+        if ($MergeErrors) {
+            $lines = @(& $exe -I -B -c $Snippet $Root @Arguments 2>&1 | ForEach-Object { "$_" })
+        } else {
+            $lines = @(& $exe -I -B -c $Snippet $Root @Arguments)
+        }
         $code = $LASTEXITCODE
     } finally {
         Pop-Location

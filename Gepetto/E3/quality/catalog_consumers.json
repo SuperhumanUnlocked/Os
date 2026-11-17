@@ -10988,6 +10988,7 @@
     "Gepetto/EC/registry/test_support.py"
    ],
    "tests": [
+    "Gepetto/E3/devtools/tests/test_release_activate.py",
     "Gepetto/EC/registry/tests/test_migration_012.py",
     "Gepetto/EC/registry/tests/test_migration_013.py",
     "Gepetto/M2/flow/tests/test_bl084_ap3_move_flow.py",
@@ -11248,6 +11249,7 @@
    "production": [],
    "providers": [],
    "tests": [
+    "Gepetto/E3/devtools/tests/test_release_activate.py",
     "Gepetto/persistence/tests/test_lane_provision.py",
     "Gepetto/persistence/tests/test_migration_admission.py",
     "Gepetto/persistence/tests/test_migration_rehearsal.py",
@@ -11356,6 +11358,7 @@
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
     "Gepetto/E3/assessment/tests/test_opbind.py",
     "Gepetto/E3/comms_harness/tests/test_run_battery.py",
+    "Gepetto/E3/devtools/tests/test_release_activate.py",
     "Gepetto/EC/file_service/tests/test_persistence_bootstrap.py",
     "Gepetto/M2/identity/tests/test_session_request_store.py",
     "Gepetto/M2/tests/test_bl063_ap5_caller_gate.py",

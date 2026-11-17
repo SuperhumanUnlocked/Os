@@ -72,13 +72,20 @@ from Gepetto.persistence.db_registry import db_file_name
 from Gepetto.persistence.identity import stamp_identity
 from Gepetto.persistence.migration_admission import LOCK_KEYS
 from Gepetto.persistence.migration_rehearsal import record_digest
+from Gepetto.persistence.runner import MigrationRunner
+from Gepetto.persistence.tests.test_lane_reference import _placement
 from Gepetto.persistence.tests.test_migration_admission import FLOW_RECEIPT_KEYS
 from Gepetto.persistence.tests.test_reference_intake import (
     _GOV_BASELINE,
+    _I2_ENTRY,
+    _REG_BASELINE,
     _client,
     _clients,
     _edit_json,
+    _profiles,
+    _write_machine,
 )
+from Gepetto.persistence.tests.test_state_root import mark_state_root
 
 pytestmark = SKIP_UNLESS_TOOLING
 
@@ -139,7 +146,8 @@ def source(tmp_path_factory) -> Path:
     reach a release.
     """
     base = tmp_path_factory.mktemp("prepare-source")
-    repo = build_repo(base, extra=entry_files() | _tracked(*_CANDIDATE_ROOTS), dependencies=("pydantic", "pyyaml"))
+    repo = build_repo(base, extra=entry_files() | _tracked(*_CANDIDATE_ROOTS) | _CANDIDATE_DECLARATIONS,
+                      dependencies=("pydantic", "pyyaml"))
     write(repo / "Gepetto" / "core.py", "VALUE = 3\n")
     commit(repo, "approved", tag="v2.0.0")
     lock_path = repo / "tools" / "release" / "caddy.lock"
@@ -356,6 +364,17 @@ def _tracked(*roots: str) -> dict[str, bytes]:
 # imports, and the migration trees of all four stores. Its imports outside the
 # standard library are PyYAML and pydantic, which the candidate locks.
 _REFERENCE_ROOTS = ("Gepetto/MK/governance", "Gepetto/EC/registry")
+# The real migration trees carry no owner declarations yet; the candidate
+# declares Access 006 (BL-084: nullable Move columns added to pending_writes,
+# no backfill) so a production still at v5 has a declared pending migration
+# to rehearse and apply.
+_ACCESS_006 = '''
+from Gepetto.persistence.store_compare import DeclaredChange
+
+DECLARATIONS = {6: DeclaredChange(frozenset({"pending_writes"}), lambda before, after: [],
+                                  "006_pending_move: nullable Move columns, no backfill")}
+'''
+_CANDIDATE_DECLARATIONS = {"Gepetto/EC/file_service/migrations/rehearsal_declarations.py": _ACCESS_006}
 _CANDIDATE_ROOTS = ("Gepetto/persistence", "Gepetto/config", *_REFERENCE_ROOTS, "Gepetto/EC/profiles",
                     "Gepetto/EC/file_service/migrations", "Gepetto/E3/assessment/migrations",
                     "Gepetto/MK/policies/resilience_policy.yaml")
@@ -530,22 +549,121 @@ def _edit_outgoing_governance(prod: Prod, edit) -> None:
     _edit_json(prod.root / "releases" / "r1", _GOV_BASELINE, edit)
 
 
+def _place_store(prod: Prod, role: str, built: Path) -> None:
+    """A store built unmarked elsewhere replaces the case's `role` store (no
+    migration ever provisions a marked store)."""
+    target = prod.state / role / db_file_name(role)
+    assert target.is_file() and not list(built.parent.glob("*-wal"))
+    shutil.copyfile(built, target)
+
+
+def _governance_with(prod: Prod, tmp_path: Path, clients: list[str], *statements: str) -> None:
+    build = tmp_path / "gov-build"
+    build.mkdir()
+    gov = provision_test_governance_db(build, clients=clients)
+    stamp_identity(gov, db_role="governance", schema_owner="MK")
+    with closing(sqlite3.connect(gov)) as conn:
+        for statement in statements:
+            conn.execute(statement)
+        conn.commit()
+    _place_store(prod, "governance", gov)
+
+
 def _conflicting_governance(prod: Prod, tmp_path: Path) -> None:
     """Production's Governance store holds external_2 as the outgoing
     release's reference has it ("ChatGPT Old"); the candidate's reference
     names it "ChatGPT": a CONFLICT whose stored row MK proves valid."""
-    build = tmp_path / "gov-build"
-    build.mkdir()
-    gov = provision_test_governance_db(build, clients=["external_1", "external_2", "internal_2"])
-    stamp_identity(gov, db_role="governance", schema_owner="MK")
-    with closing(sqlite3.connect(gov)) as conn:
-        conn.execute("UPDATE clients SET display_name = 'ChatGPT Old', description = NULL, visible_in_ui = 1 "
+    _governance_with(prod, tmp_path, ["external_1", "external_2", "internal_2"],
+                     "UPDATE clients SET display_name = 'ChatGPT Old', description = NULL, visible_in_ui = 1 "
                      "WHERE client_id = 'external_2'")
-        conn.commit()
-    target = prod.state / "governance" / db_file_name("governance")
-    assert target.is_file() and not list(build.glob("*-wal"))
-    shutil.copyfile(gov, target)
     _edit_outgoing_governance(prod, lambda d: _client(d, "external_2").update(display_name="ChatGPT Old"))
+
+
+def _access_behind(prod: Prod, tmp_path: Path) -> int:
+    """Production one Access migration behind the candidate: the store at
+    v<n-1>, and the outgoing r1 copy's code without migration <n> (an
+    outgoing release snapshots only a store at its own version). Returns n."""
+    migrations = REPO_ROOT / "Gepetto" / "EC" / "file_service" / "migrations"
+    newest = max(int(path.name[:3]) for path in migrations.glob("[0-9][0-9][0-9]_*.sql"))
+    build = tmp_path / "access-build" / db_file_name("access")
+    build.parent.mkdir()
+    MigrationRunner(build, migrations).migrate_up(target=newest - 1)
+    stamp_identity(build, db_role="access", schema_owner="EC")
+    _place_store(prod, "access", build)
+    for path in (prod.root / "releases" / "r1" / "Gepetto" / "EC" / "file_service" / "migrations").glob(f"{newest:03d}_*.sql"):
+        path.unlink()
+    return newest
+
+
+def _productive(prod: Prod) -> None:
+    """Production as the release admission requires it: the outgoing r1
+    copy is a production release (`rehearsal` is a manifest field outside
+    tree_digest), so it is the active production until the cut-over and the
+    candidate after it; the scratch state root carries the productive
+    marker, placed last, after every store was built and copied in."""
+    _rewrite_manifest(prod.root / "releases" / "r1", rehearsal=False)
+    mark_state_root(prod.state)
+
+
+def _live(prod: Prod, role: str, sql: str) -> list[tuple]:
+    """Rows of a live store, read from a byte copy (a read open of the store
+    itself could fold its WAL)."""
+    copy = prod.temp / f"read-{role}"
+    copy.mkdir(parents=True, exist_ok=True)
+    for path in (prod.state / role).glob(f"{db_file_name(role)}*"):
+        shutil.copyfile(path, copy / path.name)
+    with closing(sqlite3.connect(copy / db_file_name(role))) as conn:
+        return conn.execute(sql).fetchall()
+
+
+def _flow_answering(prod: Prod, candidate: Path, commit_id: str, temp: Path,
+                    steps: list[tuple[str, object, str]]) -> subprocess.CompletedProcess:
+    """The candidate's flow as `_run_leg4` runs it, answered step by step:
+    for each (prompt, action, answer) it waits until stdout shows `prompt`,
+    runs `action` (None: nothing), then types `answer`. Real processes; the
+    action is what the operator's world does while the flow waits."""
+    args = ["-Tag", "v2.0.0", "-Commit", commit_id, "-ProdRoot", str(prod.root), "-Candidate", str(candidate),
+            "-Outgoing", str(prod.root / "releases" / "r1")]
+    temp.mkdir(exist_ok=True)
+    command = [PWSH, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+               str(candidate / "tools" / "release" / "release-flow.ps1"), *args]
+    process = subprocess.Popen(
+        command, cwd=REPO_ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        creationflags=NO_WINDOW,
+        env=child_env(temp, GEPETTO_FIXTURE_REPORT=str(temp / "stop.json"), GEPETTO_FIXTURE_EXIT="0",
+                      GEPETTO_STOP_REPORT=str(temp / "stop-r1.json")))
+    out, err = bytearray(), bytearray()
+
+    def pump(stream, sink: bytearray) -> None:
+        while chunk := stream.read1(65536):
+            sink.extend(chunk)
+
+    readers = [threading.Thread(target=pump, args=(process.stdout, out)),
+               threading.Thread(target=pump, args=(process.stderr, err))]
+    for reader in readers:
+        reader.start()
+    try:
+        deadline = time.monotonic() + 600
+        for prompt, action, answer in steps:
+            while prompt.encode() not in out and process.poll() is None:
+                assert time.monotonic() < deadline, f"no prompt {prompt!r}: {out.decode(errors='replace')}"
+                time.sleep(0.05)
+            if process.poll() is not None:
+                break
+            if action is not None:
+                action()
+            process.stdin.write((answer + "\n").encode())
+            process.stdin.flush()
+        process.stdin.close()
+        process.wait(timeout=600)
+    finally:
+        if process.poll() is None:
+            process.kill()
+        for reader in readers:
+            reader.join(timeout=60)
+    text = (bytes(out).decode(errors="replace").replace("\r\n", "\n"),
+            bytes(err).decode(errors="replace").replace("\r\n", "\n"))
+    return subprocess.CompletedProcess(command, process.returncode, *text)
 
 
 def _receipt(prod: Prod) -> dict:
@@ -1132,8 +1250,11 @@ class TestActivationCycle:
         assert "[PREVIEWED] 0 WARN, 4 INFO, no BLOCK; changes expected: False" in out
         assert "    | release-rehearse | NO-CHANGE | " in out
         assert "[REHEARSED] NO-CHANGE: nothing to rehearse; rehearsals stay empty" in out
+        assert "    | release-receipt-check | OK | 0 record(s) and 0 approval(s) as the rehearsal returned them" in out
+        assert "    | release-migrate | NO-OP | no productive store has pending migrations or reference ADDs" in out
         assert out.index("[PREVIEWED]") < out.index("[confirm]") < out.index("[SNAPSHOTTED]") < out.index(
-            "[REHEARSED]") < out.index("[cutover]")
+            "[REHEARSED]") < out.index("[receipt check]") < out.index("[cutover]") < out.index(
+            "[SWITCHED]") < out.index("[migrate]") < out.index("[MIGRATED]") < out.index("[start]")
         assert not list(temp.glob("gepetto-release-rehearse-*")), "the rehearsal scratch was left behind"
         forwarder = prod.root / "gepetto.cmd"
         assert json.loads((temp / "stop-r1.json").read_text(encoding="utf-8"))["argv"] == ["stop"]
@@ -1184,6 +1305,11 @@ class TestActivationCycle:
         seen = {item["what"]: item["value"] for item in receipt["observations"]}
         assert (seen["release preview"]["exit"], seen["release preview"]["result"]["changes_expected"]) == (0, False)
         assert (seen["final rehearsal"]["exit"], seen["final rehearsal"]["verdict"]) == (0, "NO-CHANGE")
+        assert (seen["receipt check"]["exit"], seen["receipt check"]["ok"]) == (0, True)
+        migration = receipt["migration"]
+        assert (migration["exit"], migration["pre_migration_snapshots"]) == (0, [])
+        assert migration["lines"] == ["release-migrate | NO-OP | no productive store has pending migrations or "
+                                      "reference ADDs"] and migration["at"].endswith("Z") and migration["source"]
 
     def test_a_rehearsal_that_passes_a_real_difference_puts_its_records_in_the_receipt(
             self, prod, store, source, prepared, tmp_path):
@@ -1222,11 +1348,14 @@ class TestActivationCycle:
         candidate renames it: a CONFLICT the owner proves, so the final
         rehearsal requires one CONFLICT_EXCEPTION. The flow shows its text
         and asks once. `y` / `yes` in any case: the returned entry and the
-        records go into the receipt and the release passes. Anything else
+        records go into the receipt, the real admission of release-migrate
+        accepts the exception on the marked state root (nothing to write:
+        NO-OP), the release passes and production keeps its row. Anything else
         (`n`, an empty line): no approval and no
         record written, no cut-over, production stopped on the unchanged
         release with its restart line."""
         _conflicting_governance(prod, tmp_path)
+        _productive(prod)
         commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
         temp = tmp_path / "t"
         result, _ = _run_leg4(prod, store, prepared, commit_id, temp, answers=f"v2.0.0\n{reply}\n")
@@ -1249,7 +1378,11 @@ class TestActivationCycle:
             [governance] = [item["record"] for item in receipt["rehearsals"] if item["db"] == "governance"]
             assert (entry["kind"], entry["db"], entry["id"]) == ("CONFLICT_EXCEPTION", "governance", "external_2")
             assert (entry["attempt_id"], entry["record_digest"]) == (receipt["attempt_id"], governance["record_digest"])
-            assert (receipt["terminal"], prod.junctions()) == ("PASS", ("v2.0.0", "r1"))
+            assert "    | release-receipt-check | OK | 4 record(s) and 1 approval(s) as the rehearsal returned them" in out
+            assert "    | release-migrate | NO-OP | no productive store has pending migrations or reference ADDs" in out
+            assert (receipt["terminal"], receipt["migration"]["exit"], prod.junctions()) == ("PASS", 0, ("v2.0.0", "r1"))
+            assert _live(prod, "governance", "SELECT display_name FROM clients WHERE client_id = 'external_2'") == [
+                ("ChatGPT Old",)], "production keeps its row as stored"
             return
         assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
         assert ("[CANCELLED] approval 1/1 (CONFLICT_EXCEPTION governance) declined; no approval written, production "
@@ -1260,6 +1393,108 @@ class TestActivationCycle:
         assert (receipt["terminal"], receipt["phase"], receipt["approvals"], receipt["rehearsals"]) == (
             "CANCELLED", "SNAPSHOTTED", [], [])
         assert prod.junctions() == ("r1", None) and not prod.journal.exists() and not prod.release_lock.exists()
+
+    def test_the_whole_chain_migrates_and_adds_between_the_cut_over_and_the_start(
+            self, prod, store, source, prepared, tmp_path):
+        """One release, preview to start, on a marked scratch state root with
+        production code on both sides: production's Access store and code are
+        one migration behind (declared by the candidate), and the candidate's
+        references introduce the client external_2 and the profile
+        trt-gptoss120b. The preview expects the migration, the rehearsal
+        records all three, the receipt check holds, the cut-over runs, then
+        release-migrate -- the real admission, a direct child of the flow's
+        pwsh -- applies the migration behind its pre-migration snapshot, adds
+        the client, then the profile; only then the start. Both rows are in
+        the live stores afterwards."""
+        profile = "trt-gptoss120b"
+        _governance_with(prod, tmp_path, ["external_1", "internal_2"])
+        newest = _access_behind(prod, tmp_path)
+        _edit_outgoing_governance(prod, lambda d: _clients(d).remove(_client(d, "external_2")))
+        rows = _profiles(json.loads((REPO_ROOT.joinpath(*_REG_BASELINE)).read_text(encoding="utf-8")))
+        _edit_json(prod.root / "releases" / "r1", _REG_BASELINE, lambda d: _profiles(d).remove(
+            next(r for r in _profiles(d) if r["runtime_profile_id"] == profile)))
+        instance = prod.root / "instance"
+        external_2 = {"client_id": "external_2", "workspace_root": "D:/ws/probe", "display_name": "ChatGPT",
+                      "bindings": [{"binding_kind": "process_anchor", "binding_value": "a-e2", "status": "active"}]}
+        _write_machine(instance, "client_topology.local.json", {"version": 1, "clients": [_I2_ENTRY, external_2]})
+        _write_machine(instance, "registry_placement.local.json", {"version": 1, "profiles": _placement(
+            [r for r in rows if r["runtime_profile_id"] == profile])})
+        _productive(prod)
+        commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
+        temp = tmp_path / "t"
+        result, _ = _run_leg4(prod, store, prepared, commit_id, temp)
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        out = result.stdout
+        assert (f"    | release-preview | INFO | access | expected migrations: {newest:03d} "
+                f"(v{newest - 1} -> v{newest})") in out
+        assert "    | release-preview | INFO | governance | introduced: external_2" in out
+        assert f"    | release-preview | INFO | registry | introduced: {profile}" in out
+        for role in ("access", "governance", "registry"):
+            assert f"    | release-rehearse | {role} | PASS | state=MUTATED | reasons=-" in out, role
+        assert "    | release-receipt-check | OK | 4 record(s) and 0 approval(s) as the rehearsal returned them" in out
+        assert f"    | release-migrate | access | APPLIED | v{newest - 1} -> v{newest} | " in out
+        assert "    | release-migrate | governance | ADD | external_2 | ADDED" in out
+        assert f"    | release-migrate | registry | ADD | {profile} | ADDED" in out
+        assert out.index("[SWITCHED]") < out.index("| release-migrate | access | APPLIED") < out.index(
+            "| release-migrate | governance | ADD") < out.index("| release-migrate | registry | ADD") < out.index(
+            "[MIGRATED]") < out.index("[start]")
+        assert "[PASS] releases\\v2.0.0 is current, READY and production=True" in out
+        assert "a-e2" not in out + result.stderr, "a binding value reached a line"
+        receipt = _receipt(prod)
+        assert (receipt["terminal"], receipt["phase"], receipt["migration"]["exit"]) == ("PASS", "VERIFIED", 0)
+        [snapshot] = receipt["migration"]["pre_migration_snapshots"]
+        assert snapshot["db"] == "access" and Path(snapshot["path"]).is_file()
+        assert "destination_path" in {row[1] for row in _live(prod, "access", "PRAGMA table_info(pending_writes)")}
+        assert _live(prod, "governance", "SELECT client_id FROM clients WHERE client_id = 'external_2'") == [
+            ("external_2",)]
+        assert _live(prod, "registry", f"SELECT client_id FROM runtime_instances WHERE runtime_profile_id = "
+                                       f"'{profile}'") == [("internal_2",)]
+
+    def test_a_refused_migration_after_the_cut_over_starts_nothing(self, prod, store, source, prepared, tmp_path):
+        """The approved conflict exception of the approval case, but while the
+        flow waits for the answer the live row changes. Before the cut-over
+        nothing reads production again; after it, release-migrate's admission
+        re-checks the excepted row and refuses before any write. No start: the
+        end block names the migration's lines, says the stores may be partly
+        changed, offers neither a start nor a switch-back and points to the
+        Runbook's recovery; the receipt keeps the lines."""
+        _conflicting_governance(prod, tmp_path)
+        _productive(prod)
+        candidate = _candidate(prod, store, prepared)
+        write(prod.root / "releases" / "r1" / "Gepetto" / "EC" / "bootstrap" / "__main__.py", _OUTGOING_STOP)
+        db = prod.state / "governance" / db_file_name("governance")
+
+        def change_the_excepted_row() -> None:
+            with closing(sqlite3.connect(db)) as conn:
+                conn.execute("UPDATE clients SET description = 'changed live' WHERE client_id = 'external_2'")
+                conn.commit()
+
+        temp = tmp_path / "t"
+        result = _flow_answering(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), temp, [
+            ("[confirm] type 'v2.0.0'", None, "v2.0.0"),
+            ("[approval 1/1] approve this", change_the_excepted_row, "y")])
+        assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
+        out = result.stdout
+        assert "[SWITCHED] current -> releases\\v2.0.0" in out
+        assert "    | release-migrate | REFUSED | REFERENCE_LIVE_DIFFERENT | " in out
+        assert "    migration  REFUSED | REFERENCE_LIVE_DIFFERENT | " in out
+        assert ("    stores     may be partly changed: each store as the migration lines above leave it; "
+                "start nothing, switch nothing back") in out
+        assert ("    recovery   D:\\Gepetto_PM\\Core\\Runbook.md, Golden Path: Database Resilience -- Schema "
+                "migration and its rollback   (attended; nothing is started, retried, restored or switched back)") in out
+        assert "    diagnosis  release-migrate refused before writing any store: release-migrate | REFUSED | " in out
+        assert ("[FAILED_AFTER_STOP] release-migrate of releases\\v2.0.0 failed (exit 1); current is the new "
+                "release, it was not started") in out
+        assert "[MIGRATED]" not in out and "[start]" not in out and not (temp / "stop.json").exists()
+        end = out[out.rindex("    services   "):]
+        assert "start --release" not in end and "switch-back" not in end and "    back " not in end, end
+        receipt = _receipt(prod)
+        assert (receipt["terminal"], receipt["phase"], receipt["start"]) == ("FAILED_AFTER_STOP", "MIGRATING", None)
+        assert receipt["migration"]["exit"] == 1
+        assert any(line.startswith("release-migrate | REFUSED | REFERENCE_LIVE_DIFFERENT")
+                   for line in receipt["migration"]["lines"])
+        assert any("Schema migration and its rollback" in action for action in receipt["manual_actions"])
+        assert prod.junctions() == ("v2.0.0", "r1") and not prod.release_lock.exists()
 
     def test_an_adapter_whose_ancestor_names_a_foreign_dev_root_is_cleared(self, prod, store, source, prepared, tmp_path):
         """The same root-less adapter process as in the writer case, but its
@@ -2247,18 +2482,22 @@ class TestCutoverRefusals:
         assert f'"{forwarder}" start --release' in receipt["manual_actions"]
 
     def test_a_receipt_that_cannot_be_written_is_never_pass(self, prod, store, source, prepared, tmp_path):
-        """READY and production=True, but release-ops is a file: every write
-        fails, each is reported, and the outcome is DEGRADED."""
+        """release-ops is a file: every receipt write fails and is reported.
+        The final rehearsal, the receipt check and the migration's admission
+        read the receipt file, so the attempt ends at the rehearsal, before
+        the cut-over: current unchanged, services stopped, restart line."""
         write(prod.root / "release-ops", "in the way\n")
         commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
         result, _ = _run_leg4(prod, store, prepared, commit_id, tmp_path / "t")
-        assert result.returncode == 3, result.stdout + result.stderr
+        assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
         assert f"release: WARNING: the receipt {prod.root / 'release-ops'}\\" in result.stderr
-        assert f"[verify] release | OK | tag=v2.0.0 | commit={commit_id} | production=True" in result.stdout
-        assert ("[DEGRADED] releases\\v2.0.0 is current, READY and production=True; the receipt is incomplete, "
-                "so this is not PASS") in result.stdout
+        assert "release-rehearse | REFUSED | RECEIPT_UNREADABLE | " in result.stderr
+        assert ("[FAILED_AFTER_STOP] the final rehearsal of releases\\v2.0.0 was refused; production is stopped on "
+                "the unchanged release releases\\r1; nothing was switched") in result.stdout
+        assert f'    restart    "{prod.root / "gepetto.cmd"}" start   (current is unchanged: releases\\r1)' in result.stdout
         assert "(NOT completely written, see the warnings)" in result.stdout
-        assert "[PASS]" not in result.stdout
+        assert "[cutover]" not in result.stdout and "[PASS]" not in result.stdout
+        assert prod.junctions() == ("r1", None)
         assert (prod.root / "release-ops").read_text(encoding="utf-8") == "in the way\n"
 
     def test_a_pruning_snapshot_needs_the_prune_token(self, prod, store, source, prepared, tmp_path):

@@ -1462,6 +1462,68 @@ def cmd_release_rehearse(args: argparse.Namespace, db_registry: Mapping[str, DbS
     return RELEASE_BLOCK if result.verdict == BLOCK else RELEASE_CLEAN
 
 
+RELEASE_RECEIPT_CHECK_LABEL = "release-receipt-check"
+
+
+def _canonical(value: object) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def cmd_release_receipt_check(args: argparse.Namespace, db_registry: Mapping[str, DbSpec]) -> int:
+    """The receipt the flow wrote still carries what the rehearsal returned.
+
+    Reads the receipt (``--receipt``) and the rehearsal's own JSON result
+    (``--rehearsal-result``, the last line ``release-rehearse`` printed, kept
+    by the flow). Every record must still match its ``record_digest``; the
+    receipt's ``rehearsals`` must equal the result's, and its ``approvals``
+    the result's approval entries, as canonical JSON (a value changed on the
+    way -- a type, a date, a float -- is a difference). Lines
+    ``release-receipt-check | OK|MISMATCH | <what>``, then one JSON line.
+    Opens no store, writes nothing. Exit 0 equal, 1 a mismatch, 3 refused.
+    """
+    from Gepetto.persistence.migration_rehearsal import record_digest
+
+    label = RELEASE_RECEIPT_CHECK_LABEL
+    documents = {}
+    for name, value in (("receipt", args.receipt), ("rehearsal result", args.rehearsal_result)):
+        try:
+            documents[name] = json.loads(Path(value).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError) as error:
+            return _release_refusal(label, "RECEIPT_CHECK_INPUT_UNREADABLE", f"{name} {value}: {error}")
+        if not isinstance(documents[name], dict):
+            return _release_refusal(label, "RECEIPT_CHECK_INPUT_UNREADABLE", f"{name} {value}: not a JSON object")
+    receipt, result = documents["receipt"], documents["rehearsal result"]
+    try:
+        identity = release_identity()
+    except ReleaseManifestError as error:
+        return _release_refusal(label, "CANDIDATE_UNREADABLE", str(error))
+    if identity is None or (receipt.get("tag"), receipt.get("commit")) != (identity.tag, identity.commit):
+        return _release_refusal(label, "RECEIPT_OF_ANOTHER_RELEASE",
+                                f"the receipt names {receipt.get('tag')!r} @ {receipt.get('commit')!r}")
+    if result.get("command") != RELEASE_REHEARSE_LABEL or "refused" in result:
+        return _release_refusal(label, "RECEIPT_CHECK_INPUT_UNREADABLE", "not a release-rehearse result")
+
+    mismatches: list[str] = []
+    rehearsals = receipt.get("rehearsals")
+    for entry in rehearsals if isinstance(rehearsals, list) else []:
+        record = entry.get("record") if isinstance(entry, dict) else None
+        name = entry.get("db") if isinstance(entry, dict) else None
+        if not isinstance(record, dict) or record_digest(record) != record.get("record_digest"):
+            mismatches.append(f"RECORD_DIGEST: the {name} record does not match its record_digest")
+    if _canonical(rehearsals) != _canonical(result.get("rehearsals")):
+        mismatches.append("REHEARSALS_DIFFER: the receipt's rehearsals are not the ones the rehearsal returned")
+    returned = [a.get("entry") for a in result.get("approvals") or [] if isinstance(a, dict)]
+    if _canonical(receipt.get("approvals")) != _canonical(returned):
+        mismatches.append("APPROVALS_DIFFER: the receipt's approvals are not the entries the rehearsal returned")
+    for item in mismatches:
+        print(f"{label} | MISMATCH | {item}")
+    if not mismatches:
+        print(f"{label} | OK | {len(rehearsals or [])} record(s) and {len(receipt.get('approvals') or [])} "
+              "approval(s) as the rehearsal returned them")
+    _emit_result({"command": label, "ok": not mismatches, "mismatches": mismatches})
+    return RELEASE_BLOCK if mismatches else RELEASE_CLEAN
+
+
 # ==========================================================================
 # Command: release-identity (R-3 boot check)
 # ==========================================================================
@@ -1924,7 +1986,8 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
         description=(
             "Gepetto persistence CLI: status, migrate, adopt, seed, stamp, "
             "resilience-policy-check, export-baseline, recover, preflight, "
-            "release-identity, release-migrate, release-preview, release-rehearse, lane-provision, "
+            "release-identity, release-migrate, release-preview, release-rehearse, "
+            "release-receipt-check, lane-provision, "
             "snapshot. "
             "Operates on system databases (Charter KR-18)."
         ),
@@ -2209,6 +2272,18 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
                             help="Absolute scratch directory outside the code root and any productive state root.")
     p_rehearse.add_argument("--instance-dir", metavar="DIR",
                             help="The instance directory (default: resolve_instance_dir()).")
+    p_receipt_check = subparsers.add_parser(
+        RELEASE_RECEIPT_CHECK_LABEL,
+        help="Prove the receipt carries the rehearsal's records and approvals unchanged.",
+        description=(
+            "Every record in the receipt matches its record_digest, and the receipt's "
+            "rehearsals and approvals equal the rehearsal's own result; one line per "
+            "mismatch, then one JSON line. Opens no store. Exit 0 equal, 1 mismatch, 3 refused."
+        ),
+    )
+    p_receipt_check.add_argument("--receipt", required=True, metavar="FILE", help="The release receipt.")
+    p_receipt_check.add_argument("--rehearsal-result", required=True, metavar="FILE",
+                                 help="The JSON line release-rehearse printed last.")
 
     # --- lane-provision ---------------------------------------------------
     p_lane = subparsers.add_parser(
@@ -2305,6 +2380,7 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
     p_release_migrate.set_defaults(func=cmd_release_migrate)
     p_preview.set_defaults(func=cmd_release_preview)
     p_rehearse.set_defaults(func=cmd_release_rehearse)
+    p_receipt_check.set_defaults(func=cmd_release_receipt_check)
     p_lane.set_defaults(func=cmd_lane_provision)
     p_snapshot.set_defaults(func=cmd_snapshot)
     p_restore.set_defaults(func=cmd_restore)
@@ -2329,6 +2405,7 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
 # productive marker by the rehearsal itself).
 WRITE_FREE_COMMANDS = frozenset({
     "release-identity", "resilience-policy-check", RELEASE_PREVIEW_LABEL, RELEASE_REHEARSE_LABEL,
+    RELEASE_RECEIPT_CHECK_LABEL,
 })
 
 

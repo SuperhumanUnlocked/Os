@@ -461,7 +461,7 @@ def _lock_and_receipt(prod: Path, **receipt: Any) -> Release:
 FLOW_RECEIPT_KEYS = frozenset({
     "attempt_id", "tag", "commit", "prod_root", "candidate", "outgoing", "started_at",
     "confirmed_at", "phase", "terminal", "current", "previous", "last_command", "snapshots",
-    "start", "identity", "manual_actions", "observations",
+    "start", "identity", "manual_actions", "observations", "migration",
     "receipt_version", "outgoing_release_id", "rehearsals", "approvals",
 })
 
@@ -481,7 +481,7 @@ def test_the_flow_s_lock_and_receipt_shape_is_admitted_as_no_change(production, 
         "started_at": "2026-11-16T12:00:00.000Z", "confirmed_at": "2026-11-16T12:00:01.000Z",
         "phase": "SWITCHED", "terminal": None, "current": None, "previous": None, "last_command": None,
         "snapshots": [], "start": None, "identity": None, "manual_actions": [], "observations": [],
-        "receipt_version": 1, "outgoing_release_id": "r0", "rehearsals": [], "approvals": [],
+        "migration": None, "receipt_version": 1, "outgoing_release_id": "r0", "rehearsals": [], "approvals": [],
     }
     assert set(lock) == ma.LOCK_KEYS and set(receipt) == FLOW_RECEIPT_KEYS
     release = Release(prod, specs, lock, receipt, lock["token"])
@@ -1166,6 +1166,41 @@ def test_release_rehearse_conflict_yields_the_approval_text_and_entry(ref, tmp_p
     ref.release.receipt["rehearsals"] = result["rehearsals"]
     ref.release.receipt["approvals"] = [approval["entry"]]
     assert ref.authorize() == {}
+
+
+_RECEIPT_EDITS = [
+    ("as_returned", lambda receipt: None, []),
+    ("record_value_changed",
+     lambda receipt: receipt["rehearsals"][0]["record"].update(state="EDITED"),
+     ["RECORD_DIGEST", "REHEARSALS_DIFFER"]),
+    ("approval_changed",
+     lambda receipt: receipt["approvals"][0].update(fields=["description"]),
+     ["APPROVALS_DIFFER"]),
+]
+
+
+@pytest.mark.parametrize(("edit", "codes"), [c[1:] for c in _RECEIPT_EDITS], ids=[c[0] for c in _RECEIPT_EDITS])
+def test_release_receipt_check_refuses_what_the_rehearsal_did_not_return(ref, tmp_path, capsys, edit, codes):
+    """The flow re-serializes the rehearsal's records and approval entries
+    into its receipt before the cut-over; admission would notice a changed
+    value only after it. The check reads the receipt file against the
+    rehearsal's own result line: equal passes, any changed value refuses."""
+    _conflict_on_external_2(ref)
+    ref.snapshot()
+    _, _, result, _ = _rehearse_command(ref, tmp_path, capsys)
+    assert result["verdict"] == "APPROVAL_REQUIRED"
+    ref.release.receipt["rehearsals"] = json.loads(json.dumps(result["rehearsals"]))
+    ref.release.receipt["approvals"] = [json.loads(json.dumps(a["entry"])) for a in result["approvals"]]
+    edit(ref.release.receipt)
+    ref.release.write()
+    returned = tmp_path / "rehearsal-result.json"
+    returned.write_text(json.dumps(result), encoding="utf-8")
+    code, lines, outcome, _ = _command(
+        ["release-receipt-check", "--receipt", str(ref.prod / ma.RECEIPT_DIR / f"{_ATTEMPT}.json"),
+         "--rehearsal-result", str(returned)], ref.specs, capsys)
+    assert (code, outcome["ok"]) == ((1, False) if codes else (0, True)), lines
+    assert [m.split(":")[0] for m in outcome["mismatches"]] == codes
+    assert all(line.startswith("release-receipt-check | MISMATCH | ") for line in lines) == bool(codes)
 
 
 def test_release_rehearse_refuses_a_receipt_of_another_release(ref, tmp_path, capsys):
