@@ -296,14 +296,52 @@ parent, so the flow starts the venv's base interpreter itself, as its direct chi
 authorization covers its migrations, Governance ADDs and Registry ADDs; the first failure stops the run
 (persistence FACT_SHEET, "release-migrate"). Its stdout and stderr lines are echoed and kept in the
 receipt's `migration` (`exit`, `lines`, `pre_migration_snapshots` = each
-`<db>: pre-migration snapshot -> <path>` line). A release without work prints
-`release-migrate | NO-OP | …`. Exit 0 → phase `MIGRATED`, then the start. Any other exit (a failure, or
-a refusal `release-migrate | REFUSED | …` before any write) → FAILED_AFTER_STOP and **no start**. The end
-block shows `current`, `previous`, one `migration` line per role and per ID as release-migrate printed
-it (APPLIED, FAILED, UNTOUCHED, NO-OP, `ADD <id> ADDED|FAILED|UNTOUCHED`), each pre-migration
-`snapshot`, `stores  may be partly changed …` and `recovery  D:\Gepetto_PM\Core\Runbook.md, Golden
-Path: Database Resilience -- Schema migration and its rollback`. It offers neither a start nor a
-switch-back: either would run code on stores the migration may have left half-way.
+`<db>: pre-migration snapshot -> <path>` line), plus what those lines prove: `roles` and `store_state`
+(*The way back* below). A release without work prints `release-migrate | NO-OP | …`. Exit 0 → phase
+`MIGRATED`, then the start. Any other exit (a failure, or a refusal `release-migrate | REFUSED | …`
+before any write) → FAILED_AFTER_STOP and **no start**. The end block shows `current`, `previous`, one
+`migration` line per role and per ID as release-migrate printed it (APPLIED, FAILED, UNTOUCHED, NO-OP,
+`ADD <id> ADDED|FAILED|UNTOUCHED`), each pre-migration `snapshot`, one `store` line per role, the proven
+`stores` state and the way back for it.
+
+### The way back
+
+After any end between the cut-over and a proven start, the end block states the **proven store state**
+and prints the attended way back for it, numbered and complete with paths and flags (PL rulings
+2026-11-17). The flow itself restarts, retries, restores and switches back nothing.
+
+**The store state** (`receipt.migration.store_state`) is read from `release-migrate`'s own lines,
+never from the exit code or the terminal alone:
+
+| State | Proven by | Stores |
+|---|---|---|
+| `NOT_STARTED` | `release-migrate` was never launched (a failure before it, or the receipt not written at SWITCHED / MIGRATING) | unchanged |
+| `REFUSED_BEFORE_WRITE` | a `release-migrate \| REFUSED \| …` line and no role or ID line | unchanged |
+| `COMPLETED` | exit 0 and only `APPLIED` / `NO-OP` / `ADD … ADDED` lines | at the new release's state (a start after it may have written too) |
+| `CHANGED` | a non-zero exit after role or ID lines | as the lines leave them |
+| `UNKNOWN` | anything else: no line it owns, a traceback, a line for an unknown role, a `REFUSED` line beside role lines, exit 0 beside a failure, or launched and left no record | treated as changed |
+
+`receipt.migration.roles` = per role `{db, from, reached, changed, added_ids}` (versions as integers,
+`null` where no line names them; `changed` `null` where nothing proves it either way).
+
+**The way back per state** (the production operator shell, `$GP` = `<ProdRoot>\current\.venv\Scripts\python.exe`,
+which names the new release until the switch-back and the outgoing one after it):
+
+| State | Printed, in this order |
+|---|---|
+| `NOT_STARTED`, `REFUSED_BEFORE_WRITE` | `switch-back.ps1 -ProdRoot …`; `& $GP -m Gepetto.persistence status`; `… preflight --dry-run`; `"<ProdRoot>\gepetto.cmd" start --release`. No restore. |
+| `CHANGED`, `UNKNOWN` | the full way back: `"<ProdRoot>\gepetto.cmd" stop`; `release-store-check --receipt <receipt> --sources` (all four must pass, else restore nothing); `restore --db <db> --snapshot <stop-state snapshot>` for all four roles **as the current (new) release**, `--allow-downgrade` where the role's version moved, is unknown, or nothing is proven; `release-store-check … --restored` (each must pass, else no switch-back, no start); `switch-back.ps1 -ProdRoot …`; `status`; `preflight --dry-run`; `start --release` |
+| `COMPLETED` (a failed start, an unproven identity, or the receipt not written after `release-migrate`) | **option A**: diagnose, then (`stop` if anything may run) `start --release` of the new release again; **option B**: the full way back above. Never a lone switch-back. |
+
+Every state ends with two notes: after the way back `previous` names the failed release, which is not
+a safe fallback, and the next attempt takes a new tag; and no manual snapshot is taken until the way back
+is complete (retention could delete a stop-state restore point). The commands also go into the
+receipt's `manual_actions` (`way back <n>: …`, `option A: …`).
+
+**`release-store-check`** (persistence FACT_SHEET): `--sources` proves each receipt snapshot present,
+with the receipt's sha256, intact and stamped for its role (on a byte copy); `--restored` proves each
+live store file is its snapshot's bytes (no SQLite open, no `-wal` / `-journal` beside it). One line per
+role, a verdict, exit 0 / 1 / 3.
 
 **Flow, leg 4 — start and verify, once.** `"<ProdRoot>\gepetto.cmd" start --release` with the
 candidate root as cwd; its output is shown and kept. Its exit is the MainHost verdict (0 READY, 3
@@ -334,10 +372,8 @@ lines, and the commands true for the pointers read from disk at that moment:
 | Pointers at the end | Printed |
 |---|---|
 | current unchanged | `restart  "<ProdRoot>\gepetto.cmd" start` (the outgoing release) |
-| switched, `release-migrate` failed or refused | `current`, `previous`, the `migration` lines, pre-migration `snapshot` lines, `stores  may be partly changed …`, `recovery  <Runbook, Database Resilience -- Schema migration and its rollback>`; no start, no switch-back |
-| switched, not (successfully) started | `current`, `previous`; `start` / `start again  "<ProdRoot>\gepetto.cmd" start --release` (the **new** release); `back  pwsh -NoProfile -File "<ProdRoot>\releases\<tag>\tools\release\switch-back.ps1" -ProdRoot "<ProdRoot>"` (re-points only); `runbook` (this file) |
+| switched, not a proven start (release-migrate refused, failed or not started; the receipt not written; a failed start; an unproven identity) | `current`, `previous`, the `migration`, pre-migration `snapshot` and per-role `store` lines, `stores  <state> (…)` and the way back for that state (*The way back*); `runbook` (this file) |
 | switched, started, identity proven | `current`, `previous` |
-| switched, started, identity unproven | `current`, `previous`; `stop  "<ProdRoot>\gepetto.cmd" stop` (switch-back's fence needs the services stopped); `back …`; `runbook` |
 | anything else | `current`, `previous`, the journal step and `resume  … activate.ps1 -Resume -ProdRoot …` |
 
 `[reopen]` — Claude Desktop and every other MCP client, the tunnel if it ran, the writers the window
@@ -346,17 +382,17 @@ PL was told to close the clients) and either the identity is proven (PASS, DEGRA
 ran (`NOT_RUN`: a CANCELLED, BLOCKED or FAILED end at the writer check; the old release still serves).
 Never after a stop was issued without a proven identity: INCOMPLETE and FAILED_AFTER_STOP print
 `diagnosis  expected <tag> @ <commit>, production=True; answered …` (or the start's exit and refusal)
-with the pointers, `stop` / switch-back and runbook lines; an end with services `STOPPED` or
+with the pointers, the way back and runbook lines; an end with services `STOPPED` or
 `ATTEMPTED` and current unchanged prints `restart` first. The reopen lines also go into the receipt's
 `manual_actions`.
 
 | Diagnosis | Means | Next |
 |---|---|---|
-| `answered nothing (the state root does not resolve …)` | the candidate's own interpreter cannot import its config (venv) or find `instance\runtime.local.json` | `stop`, then `back`; inspect the candidate's `.venv` and the instance dir |
-| `answered nothing (no release.json …` / `the manifest is unreadable …)` | the candidate tree is not a release | `stop`, `back`; unseal and delete the candidate |
-| `answered <other tag> @ <commit>` | the candidate's own `release.json` no longer names what leg 1 read | `stop`, `back`; the running release is not the approved one |
-| `production=False` | the state root resolved, but the release is a rehearsal, sits under a `.git`, is not what `<release>\..\..\current` resolves to, or holds the state root itself | `stop`, `back` |
-| `start --release exited <n>` with `refused` / `recovery` lines | a planned restore was refused (never run unattended) | the attended `recover --db` from the new release, then `start --release` again — or `back` |
+| `answered nothing (the state root does not resolve …)` | the candidate's own interpreter cannot import its config (venv) or find `instance\runtime.local.json` | the printed way back (option B); inspect the candidate's `.venv` and the instance dir |
+| `answered nothing (no release.json …` / `the manifest is unreadable …)` | the candidate tree is not a release | the printed way back (option B); the candidate is `previous` afterwards — the next attempt takes a new tag |
+| `answered <other tag> @ <commit>` | the candidate's own `release.json` no longer names what leg 1 read | the printed way back (option B); the running release is not the approved one |
+| `production=False` | the state root resolved, but the release is a rehearsal, sits under a `.git`, is not what `<release>\..\..\current` resolves to, or holds the state root itself | the printed way back (option B) |
+| `start --release exited <n>` with `refused` / `recovery` lines | a planned restore was refused (never run unattended) | option A: the attended `recover --db` from the new release, then `start --release` again — or option B, the full way back |
 
 **Receipt** `<ProdRoot>\release-ops\<yyyyMMddTHHmmssZ>-<tag>-<8 hex>.json`, outside `releases\` and the
 state root, rewritten atomically (temporary + rename) from the moment leg 1 bound the flow and after
@@ -365,7 +401,9 @@ each transition: `attempt_id`, `tag`, `commit`, `prod_root`, `candidate`, `outgo
 STOPPED → SNAPSHOTTED → REHEARSED → SWITCHED → MIGRATING → MIGRATED → STARTED → VERIFIED), `terminal`, `current` / `previous` (read from the
 junctions at each write), `snapshots`, `last_command` (command, cwd, exit), `start` (exit, verdict,
 refused, recovery), `identity` (answer, proven, problem), `migration` (exit, lines,
-pre_migration_snapshots of `release-migrate`; `null` until it ran), `manual_actions`, `observations`, and — the
+pre_migration_snapshots of `release-migrate`, its `roles` `[{db, from, reached, changed, added_ids}]`
+and `store_state`; `null` until the release-migrate stage or an end after the cut-over sets it),
+`manual_actions`, `observations`, and — the
 fields persistence's release admission reads beside `attempt_id`, `tag`, `commit`, `phase` and
 `snapshots[{db, path, sha256, …}]` — `receipt_version` (`1`), `outgoing_release_id` (the outgoing
 release's **directory id** under `releases\`, the `current` id prepare resolved; not a tag),
@@ -382,9 +420,11 @@ boundary:
 |---|---|---|
 | its first write, or any before the confirmation | before the confirmation is asked | FAILED (1); services `NOT_RUN`, nothing stopped |
 | after the stop, before the cut-over (STOP_ISSUED, STOPPED, each snapshot, SNAPSHOTTED, the rehearsal's records and approvals, REHEARSED) | before the snapshots / before the cut-over (the rehearsal, the receipt check and admission also read the file) | FAILED_AFTER_STOP (1); current unchanged, `restart` line |
-| SWITCHED or MIGRATING | before `release-migrate` (admission would accept a SWITCHED still on disk) | FAILED_AFTER_STOP (1); `receipt  not written …`, `stores  unchanged: no store was changed …; current is the new release, not started`, `recovery  <Runbook, Database Resilience -- Schema migration and its rollback>`; no start, no switch-back |
-| after `release-migrate` returned 0 (its record, MIGRATED) | before the start | FAILED_AFTER_STOP (1); the `migration` lines, `stores  at the state of releases\<tag>`, `receipt  incomplete …`, `start  "<ProdRoot>\gepetto.cmd" start --release` as the operator's next action |
-| after the start | — (nothing is left to authorize) | never PASS: a PASS becomes DEGRADED (3) | It is a receipt of this attempt, not an activation record or a last-good marker.
+| SWITCHED or MIGRATING | before `release-migrate` (admission would accept a SWITCHED still on disk) | FAILED_AFTER_STOP (1); `receipt  not written …`, `stores  NOT_STARTED (…)` and its way back (switch-back only, no restore) |
+| after `release-migrate` returned 0 (its record, MIGRATED) | before the start | FAILED_AFTER_STOP (1); the `migration` lines, `receipt  incomplete …`, `stores  COMPLETED (…)` and both options: `start --release` again, or the full way back |
+| after the start | — (nothing is left to authorize) | never PASS: a PASS becomes DEGRADED (3) |
+
+It is a receipt of this attempt, not an activation record or a last-good marker.
 
 The lock of `activate` and `switch-back` run on their own has the same keys, with `op` `activate` /
 `switch-back`, `tag` the target (empty for switch-back and a resume) and an `attempt_id`

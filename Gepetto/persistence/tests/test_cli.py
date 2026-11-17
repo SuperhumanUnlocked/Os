@@ -240,6 +240,74 @@ def test_status_of_a_productive_store_gives_the_productive_instruction(productio
     assert "  recovery: python -m Gepetto.persistence restore --db access --snapshot <path>" in out
 
 
+def _store_check_world(tmp_path: Path) -> tuple[dict[str, DbSpec], Path]:
+    """Two stamped stores with a byte-copy snapshot each, and a receipt naming them."""
+    import hashlib
+    import json
+
+    from Gepetto.persistence.identity import stamp_identity
+
+    specs, entries = {}, []
+    for name, owner in (("registry", "EC"), ("access", "EC")):
+        built = _migrated(tmp_path / name)["registry"]
+        stamp_identity(built.db_path, db_role=name, schema_owner=owner)
+        snapshot = tmp_path / name / "snapshots" / f"{name}.20261117T000000Z.v1.manual.snapshot.db"
+        snapshot.parent.mkdir()
+        snapshot.write_bytes(built.db_path.read_bytes())
+        specs[name] = _spec(name, built.db_path, built.migrations_dir, db_role=name, schema_owner=owner)
+        entries.append({"db": name, "path": str(snapshot), "sha256": hashlib.sha256(snapshot.read_bytes()).hexdigest()})
+    receipt = tmp_path / "receipt.json"
+    receipt.write_text(json.dumps({"snapshots": entries}), encoding="utf-8")
+    return specs, receipt
+
+
+def _break_source_missing(specs, receipt):
+    Path(json_entry(receipt, "access")["path"]).unlink()
+
+
+def _break_source_sha(specs, receipt):
+    import json
+    doc = json.loads(receipt.read_text(encoding="utf-8"))
+    doc["snapshots"][1]["sha256"] = "0" * 64
+    receipt.write_text(json.dumps(doc), encoding="utf-8")
+
+
+def _break_restored(specs, receipt):
+    with closing(sqlite3.connect(str(specs["access"].db_path))) as conn:
+        conn.execute("INSERT INTO models(model_id) VALUES ('after the snapshot')")
+        conn.commit()
+
+
+def json_entry(receipt: Path, db: str) -> dict:
+    import json
+    return next(e for e in json.loads(receipt.read_text(encoding="utf-8"))["snapshots"] if e["db"] == db)
+
+
+@pytest.mark.parametrize(("phase", "breaks", "code", "failing", "named"), [
+    pytest.param("--sources", None, 0, None, "", id="sources-pass"),
+    pytest.param("--sources", _break_source_missing, 1, "access", "is missing", id="source-missing"),
+    pytest.param("--sources", _break_source_sha, 1, "access", "the receipt names " + "0" * 64, id="source-other-sha"),
+    pytest.param("--restored", None, 0, None, "", id="restored-equal"),
+    pytest.param("--restored", _break_restored, 1, "access", "its snapshot", id="restored-differs"),
+])
+def test_release_store_check_proves_sources_and_restored_stores(tmp_path, capsys, phase, breaks, code, failing, named):
+    """The way back's two proofs: every source snapshot is present, has the
+    receipt's sha256, is intact and stamped; every restored live file is its
+    snapshot's bytes. One line per role, a verdict, exit 0 only when all pass."""
+    specs, receipt = _store_check_world(tmp_path)
+    if breaks is not None:
+        breaks(specs, receipt)
+    assert main(["release-store-check", "--receipt", str(receipt), phase], db_registry=specs) == code
+    lines = capsys.readouterr().out.splitlines()
+    rows = {line.split(" | ")[1]: line for line in lines[:-1] if line.startswith("release-store-check | ")}
+    assert set(rows) == {"registry", "access", "VERDICT"}
+    assert rows["VERDICT"] == f"release-store-check | VERDICT | {'PASS' if code == 0 else 'FAIL'} | {phase[2:]}"
+    for name in ("registry", "access"):
+        assert (" | FAIL | " in rows[name]) == (name == failing), rows[name]
+    if failing:
+        assert named in rows[failing]
+
+
 @pytest.mark.tier_b
 @pytest.mark.parametrize(("argv", "code"), [
     pytest.param(["no_such_command"], 2, id="unknown-command"),

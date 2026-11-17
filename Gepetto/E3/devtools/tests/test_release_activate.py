@@ -374,7 +374,17 @@ from Gepetto.persistence.store_compare import DeclaredChange
 DECLARATIONS = {6: DeclaredChange(frozenset({"pending_writes"}), lambda before, after: [],
                                   "006_pending_move: nullable Move columns, no backfill")}
 '''
-_CANDIDATE_DECLARATIONS = {"Gepetto/EC/file_service/migrations/rehearsal_declarations.py": _ACCESS_006}
+# Assessment 007 (two new tables and one named index, no data): declared so a
+# case can hold Assessment one migration behind as well.
+_ASSESSMENT_007 = '''
+from Gepetto.persistence.store_compare import DeclaredChange
+
+DECLARATIONS = {7: DeclaredChange(frozenset({"benchmark_rulings", "benchmark_handoffs",
+                                             "benchmark_handoffs_by_profile"}),
+                                  lambda before, after: [], "007_benchmark_rulings: new tables, no data")}
+'''
+_CANDIDATE_DECLARATIONS = {"Gepetto/EC/file_service/migrations/rehearsal_declarations.py": _ACCESS_006,
+                           "Gepetto/E3/assessment/migrations/rehearsal_declarations.py": _ASSESSMENT_007}
 _CANDIDATE_ROOTS = ("Gepetto/persistence", "Gepetto/config", *_REFERENCE_ROOTS, "Gepetto/EC/profiles",
                     "Gepetto/EC/file_service/migrations", "Gepetto/E3/assessment/migrations",
                     "Gepetto/MK/policies/resilience_policy.yaml")
@@ -420,6 +430,27 @@ def _fault_after_cutover():
     (prod.parent / "stores-at-the-fault.json").write_text(json.dumps(stores), encoding="utf-8")
     for receipt in (prod / "release-ops").glob("*.json"):
         os.chmod(receipt, stat.S_IREAD)
+
+
+_fault_after_cutover()
+"""
+
+
+# The same seat as _RECEIPT_FAULT_AFTER_CUTOVER, but at the probe's exit: once
+# its port/lock proof after the cut-over has been printed, the instance
+# configuration is made unreadable, so the next program that loads it --
+# release-migrate -- crashes before it writes anything.
+_CONFIG_FAULT_AFTER_CUTOVER = """
+
+def _fault_after_cutover():
+    import atexit, json
+    from pathlib import Path
+    prod = Path(__file__).resolve().parents[5]
+    journal = prod / "activation.json"
+    if not journal.is_file() or json.loads(journal.read_text(encoding="utf-8")).get("step") != "done":
+        return
+    config = prod / "instance" / "runtime.local.json"
+    atexit.register(lambda: config.write_text("{ not json", encoding="utf-8"))
 
 
 _fault_after_cutover()
@@ -615,20 +646,30 @@ def _conflicting_governance(prod: Prod, tmp_path: Path) -> None:
     _edit_outgoing_governance(prod, lambda d: _client(d, "external_2").update(display_name="ChatGPT Old"))
 
 
-def _access_behind(prod: Prod, tmp_path: Path) -> int:
-    """Production one Access migration behind the candidate: the store at
+# Per role: its migrations directory (relative to a release root) and owner.
+_ROLE_MIGRATIONS = {"access": ("Gepetto/EC/file_service/migrations", "EC"),
+                    "assessment": ("Gepetto/E3/assessment/migrations", "E3")}
+
+
+def _role_behind(prod: Prod, tmp_path: Path, role: str) -> int:
+    """Production one migration of `role` behind the candidate: the store at
     v<n-1>, and the outgoing r1 copy's code without migration <n> (an
     outgoing release snapshots only a store at its own version). Returns n."""
-    migrations = REPO_ROOT / "Gepetto" / "EC" / "file_service" / "migrations"
+    relative, owner = _ROLE_MIGRATIONS[role]
+    migrations = REPO_ROOT / relative
     newest = max(int(path.name[:3]) for path in migrations.glob("[0-9][0-9][0-9]_*.sql"))
-    build = tmp_path / "access-build" / db_file_name("access")
+    build = tmp_path / f"{role}-build" / db_file_name(role)
     build.parent.mkdir()
     MigrationRunner(build, migrations).migrate_up(target=newest - 1)
-    stamp_identity(build, db_role="access", schema_owner="EC")
-    _place_store(prod, "access", build)
-    for path in (prod.root / "releases" / "r1" / "Gepetto" / "EC" / "file_service" / "migrations").glob(f"{newest:03d}_*.sql"):
+    stamp_identity(build, db_role=role, schema_owner=owner)
+    _place_store(prod, role, build)
+    for path in (prod.root / "releases" / "r1" / relative).glob(f"{newest:03d}_*.sql"):
         path.unlink()
     return newest
+
+
+def _access_behind(prod: Prod, tmp_path: Path) -> int:
+    return _role_behind(prod, tmp_path, "access")
 
 
 def _productive(prod: Prod) -> None:
@@ -650,6 +691,34 @@ def _live(prod: Prod, role: str, sql: str) -> list[tuple]:
         shutil.copyfile(path, copy / path.name)
     with closing(sqlite3.connect(copy / db_file_name(role))) as conn:
         return conn.execute(sql).fetchall()
+
+
+def _way_back(out: str) -> list[tuple[str, str]]:
+    """The numbered steps of the last way-back block the end block printed,
+    each as (kind, command): stop, sources, restore:<db>, restored,
+    switch-back, status, preflight, start."""
+    lines = out.splitlines()
+    first = max(i for i, line in enumerate(lines) if line.startswith("    way back   "))
+    steps = []
+    for line in lines[first + 1:]:
+        found = re.match(r"^    (\d+)\s+(.+?)   \((.+)\)$", line)
+        if not found:
+            break
+        command = found.group(2)
+        restore = re.search(r" restore --db (\S+) ", command)
+        kind = ("sources" if "--sources" in command else "restored" if "--restored" in command
+                else f"restore:{restore.group(1)}" if restore else "switch-back" if "switch-back.ps1" in command
+                else "preflight" if "preflight --dry-run" in command else "status" if command.endswith(" status")
+                else "start" if command.endswith("start --release") else "stop" if command.endswith(" stop") else command)
+        steps.append((kind, command))
+    return steps
+
+
+def _assert_way_back_notes(out: str) -> None:
+    assert ("    note       after the way back, previous names the failed release releases\\v2.0.0: it is not a "
+            "safe fallback; the next attempt takes a new tag") in out
+    assert ("    note       take no manual snapshot until the way back is complete (retention could delete a "
+            "stop-state restore point)") in out
 
 
 def _flow_answering(prod: Prod, candidate: Path, commit_id: str, temp: Path,
@@ -1516,22 +1585,24 @@ class TestActivationCycle:
         assert "[SWITCHED] current -> releases\\v2.0.0" in out
         assert "    | release-migrate | REFUSED | REFERENCE_LIVE_DIFFERENT | " in out
         assert "    migration  REFUSED | REFERENCE_LIVE_DIFFERENT | " in out
-        assert ("    stores     may be partly changed: each store as the migration lines above leave it; "
-                "start nothing, switch nothing back") in out
-        assert ("    recovery   D:\\Gepetto_PM\\Core\\Runbook.md, Golden Path: Database Resilience -- Schema "
-                "migration and its rollback   (attended; nothing is started, retried, restored or switched back)") in out
         assert "    diagnosis  release-migrate refused before writing any store: release-migrate | REFUSED | " in out
         assert ("[FAILED_AFTER_STOP] release-migrate of releases\\v2.0.0 failed (exit 1); current is the new "
                 "release, it was not started") in out
         assert "[MIGRATED]" not in out and "[start]" not in out and not (temp / "stop.json").exists()
-        end = out[out.rindex("    services   "):]
-        assert "start --release" not in end and "switch-back" not in end and "    back " not in end, end
+        # Refused before any write: the stores are proven unchanged, so the
+        # way back is switch-back only -- no restore line.
+        assert "    stores     REFUSED_BEFORE_WRITE (unchanged: release-migrate refused before any write)" in out
+        assert [kind for kind, _ in _way_back(out)] == ["switch-back", "status", "preflight", "start"]
+        assert "release-store-check" not in out and " restore --db " not in out
+        _assert_way_back_notes(out)
         receipt = _receipt(prod)
         assert (receipt["terminal"], receipt["phase"], receipt["start"]) == ("FAILED_AFTER_STOP", "MIGRATING", None)
-        assert receipt["migration"]["exit"] == 1
-        assert any(line.startswith("release-migrate | REFUSED | REFERENCE_LIVE_DIFFERENT")
-                   for line in receipt["migration"]["lines"])
-        assert any("Schema migration and its rollback" in action for action in receipt["manual_actions"])
+        migration = receipt["migration"]
+        assert (migration["exit"], migration["store_state"]) == (1, "REFUSED_BEFORE_WRITE")
+        assert [(r["db"], r["changed"], r["added_ids"]) for r in migration["roles"]] == [
+            (name, False, []) for name in _DB_NAMES]
+        assert any(line.startswith("release-migrate | REFUSED | REFERENCE_LIVE_DIFFERENT") for line in migration["lines"])
+        assert any(action.startswith("way back 1: pwsh -NoProfile -File ") for action in receipt["manual_actions"])
         assert prod.junctions() == ("v2.0.0", "r1") and not prod.release_lock.exists()
 
     def test_an_adapter_whose_ancestor_names_a_foreign_dev_root_is_cleared(self, prod, store, source, prepared, tmp_path):
@@ -2456,8 +2527,9 @@ class TestCutoverRefusals:
         """After a READY start: another tag or commit, or production=False, is
         a wrong production (FAILED_AFTER_STOP, exit 1); no answer at all is an
         incomplete proof (INCOMPLETE, exit 3). Neither prints [reopen]; both
-        name what was expected and answered, the pointers, how to stop and
-        switch back, and the runbook. Seam: the identity answer."""
+        name what was expected and answered, the pointers, the two options
+        (stop and start again, or the full way back) and the runbook. Seam:
+        the identity answer."""
         candidate = _candidate(prod, store, prepared)
         commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
         names = {"c": commit_id, "f": "f" * 40}
@@ -2470,9 +2542,11 @@ class TestCutoverRefusals:
         assert f"    diagnosis  expected v2.0.0 @ {commit_id}, production=True; {answered.format(**names)}" in out
         assert "    services   READY (started by start --release: READY; the release identity is NOT proven)" in out
         assert "    current    releases\\v2.0.0\n    previous   releases\\r1\n" in out
-        assert f'    stop       "{forwarder}" stop   (before switching back' in out
-        assert (f'    back       pwsh -NoProfile -File "{candidate / "tools" / "release" / "switch-back.ps1"}" '
-                f'-ProdRoot "{prod.root}"') in out
+        # Started but unproven: the start may have written, so no lone
+        # switch-back -- stop and start again, or the full way back.
+        assert f'    A1         "{forwarder}" stop' in out
+        assert [kind for kind, _ in _way_back(out)][:2] == ["stop", "sources"]
+        assert "    back       " not in out
         assert f"    runbook    {candidate / 'tools' / 'release' / 'README.md'}" in out
         assert "[reopen]" not in out and "reopen Claude Desktop" not in out and "start again" not in out
         if terminal == "FAILED_AFTER_STOP":
@@ -2481,7 +2555,7 @@ class TestCutoverRefusals:
         receipt = _receipt(prod)
         assert (receipt["terminal"], receipt["identity"]["proven"]) == (terminal, False)
         assert not any("Claude Desktop" in line for line in receipt["manual_actions"])
-        assert f'"{forwarder}" stop' in receipt["manual_actions"]
+        assert f'option A: "{forwarder}" stop' in receipt["manual_actions"]
 
     def test_a_refused_restore_ends_failed_after_stop_with_its_recovery_command(self, prod, store, source,
                                                                               prepared, tmp_path):
@@ -2504,9 +2578,22 @@ class TestCutoverRefusals:
         assert "    refused    registry | REFUSED | action=restore_snapshot" in out
         assert f"    recovery   {_RECOVER}   (attended restore of that store; then start again)" in out
         assert "    current    releases\\v2.0.0\n    previous   releases\\r1\n" in out
-        assert f'    start again  "{forwarder}" start --release   (starts the NEW release releases\\v2.0.0)' in out
-        assert (f'    back       pwsh -NoProfile -File "{candidate / "tools" / "release" / "switch-back.ps1"}" '
-                f'-ProdRoot "{prod.root}"') in out
+        # release-migrate returned 0 and the start failed: both options, the
+        # start again after diagnosis or the full way back; no lone switch-back.
+        assert ("    stores     COMPLETED (at the state of releases\\v2.0.0: release-migrate completed; the start may "
+                "have written too)") in out
+        assert f'    A1         "{forwarder}" stop' in out and f'    A2         "{forwarder}" start --release' in out
+        assert out.index("    option A   ") < out.index("    option B   the full way back") < out.index("    way back   ")
+        steps = _way_back(out)
+        assert [kind for kind, _ in steps] == [
+            "stop", "sources", *(f"restore:{name}" for name in _DB_NAMES), "restored",
+            "switch-back", "status", "preflight", "start"]
+        assert dict(steps)["switch-back"] == (f'pwsh -NoProfile -File "{candidate / "tools" / "release" / "switch-back.ps1"}" '
+                                             f'-ProdRoot "{prod.root}"')
+        assert all(not command.endswith("--allow-downgrade") for kind, command in steps if kind.startswith("restore:")), \
+            "no role changed its version: no restore crosses one"
+        assert "    back       " not in out
+        _assert_way_back_notes(out)
         assert f"    runbook    {candidate / 'tools' / 'release' / 'README.md'}" in out
         assert out.count("[start] ") == 1 and "[verify] release | OK" not in out and "[verify] NOT" not in out
         assert prod.junctions() == ("v2.0.0", "r1") and len(_snapshots(prod)) == 4
@@ -2517,7 +2604,8 @@ class TestCutoverRefusals:
             "exit": 1, "verdict": "FAILED (exit 1)", "refused": ["registry | REFUSED | action=restore_snapshot"],
             "recovery": [_RECOVER], "source": f'exit code and output of "{forwarder}" start --release', "at": ""}
         assert _RECOVER in receipt["manual_actions"]
-        assert f'"{forwarder}" start --release' in receipt["manual_actions"]
+        assert f'option A: "{forwarder}" start --release' in receipt["manual_actions"]
+        assert receipt["migration"]["store_state"] == "COMPLETED"
 
     def test_a_receipt_that_cannot_be_written_from_the_start_stops_nothing(
             self, prod, store, source, prepared, tmp_path):
@@ -2549,9 +2637,8 @@ class TestCutoverRefusals:
         replaced (the outgoing fixture's own probe makes it read-only once
         the journal is done): SWITCHED and MIGRATING are not written, so
         release-migrate is not started. Every store stays byte-identical to
-        its state at that moment; the end block says current is the new
-        release and no store was changed, points to the recovery and offers
-        no start."""
+        its state at that moment; the stores are proven unchanged
+        (NOT_STARTED), so the way back is switch-back only, no restore."""
         _governance_with(prod, tmp_path, ["external_1", "internal_2"])
         _access_behind(prod, tmp_path)
         probes = prod.root / "releases" / "r1" / "Gepetto" / "EC" / "bootstrap" / "probes.py"
@@ -2567,11 +2654,9 @@ class TestCutoverRefusals:
         assert "release: WARNING: the receipt " in result.stderr
         end = out[out.rindex("    services   "):]
         assert "    receipt    not written at SWITCHED / MIGRATING (see the warnings): release-migrate was not started" in end
-        assert ("    stores     unchanged: no store was changed by releases\\v2.0.0; current is the new release, "
-                "not started") in end
-        assert ("    recovery   D:\\Gepetto_PM\\Core\\Runbook.md, Golden Path: Database Resilience -- Schema "
-                "migration and its rollback") in end
-        assert "start --release" not in end and "switch-back" not in end and "    back " not in end, end
+        assert "    stores     NOT_STARTED (unchanged: release-migrate was never started)" in end
+        assert [kind for kind, _ in _way_back(out)] == ["switch-back", "status", "preflight", "start"]
+        assert " restore --db " not in end and "release-store-check" not in end
         assert ("[FAILED_AFTER_STOP] the receipt could not be written after the cut-over; current is the new "
                 "release, release-migrate was not started, no store was changed") in out
         at_the_fault = json.loads((prod.root.parent / "stores-at-the-fault.json").read_text(encoding="utf-8"))
@@ -2587,7 +2672,8 @@ class TestCutoverRefusals:
         read-only, so neither its record nor MIGRATED can be written. The
         release is not started: the end block lists what release-migrate
         reported, says the stores are at the new release's state and the
-        receipt incomplete, and names start --release as the next action."""
+        receipt incomplete, and gives both options: start --release again, or
+        the full way back -- never a lone switch-back."""
         _governance_with(prod, tmp_path, ["external_1", "internal_2"])
         newest = _access_behind(prod, tmp_path)
         _productive(prod)
@@ -2604,17 +2690,90 @@ class TestCutoverRefusals:
         assert "[MIGRATED]" not in out and "[start]" not in out and not (temp / "stop.json").exists()
         end = out[out.rindex("    services   "):]
         assert f"    migration  {applied}" in end
-        assert "    stores     at the state of releases\\v2.0.0: release-migrate returned 0" in end
+        assert "    stores     COMPLETED (at the state of releases\\v2.0.0: release-migrate completed)" in end
         assert "    receipt    incomplete: its writes after release-migrate failed (see the warnings)" in end
         forwarder = prod.root / "gepetto.cmd"
-        assert (f'    start      "{forwarder}" start --release   (the operator\'s next action: starts the NEW '
-                "release releases\\v2.0.0)") in end
-        assert "switch-back" not in end and "    back " not in end, end
+        assert f'    A1         "{forwarder}" start --release' in end
+        assert [kind for kind, _ in _way_back(out)] == [
+            "stop", "sources", *(f"restore:{name}" for name in _DB_NAMES), "restored",
+            "switch-back", "status", "preflight", "start"]
         assert ("[FAILED_AFTER_STOP] release-migrate of releases\\v2.0.0 succeeded, but the receipt could not be "
                 "written; the release was not started") in out
         assert "destination_path" in {row[1] for row in _live(prod, "access", "PRAGMA table_info(pending_writes)")}
         assert _receipt(prod)["phase"] == "MIGRATING", "the last receipt on disk is the one release-migrate read"
         assert prod.junctions() == ("v2.0.0", "r1") and not prod.release_lock.exists()
+
+    def test_a_migration_that_failed_after_a_change_gets_the_full_way_back(
+            self, prod, store, source, prepared, tmp_path):
+        """Access and Assessment are one migration behind. release-migrate
+        applies Access, then Assessment's write fails: the test makes its
+        store file read-only while release-migrate runs, after the rehearsal
+        passed. The stores are CHANGED: the end block prints stop, the source
+        check, four restores (Access across its version), the after-check,
+        switch-back and the outgoing checks and start, in that order; the
+        receipt records each role."""
+        newest = _access_behind(prod, tmp_path)
+        assessment = _role_behind(prod, tmp_path, "assessment")
+        _productive(prod)
+        candidate = _candidate(prod, store, prepared)
+        write(prod.root / "releases" / "r1" / "Gepetto" / "EC" / "bootstrap" / "__main__.py", _OUTGOING_STOP)
+        db = prod.state / "assessment" / db_file_name("assessment")
+        temp = tmp_path / "t"
+        result = _flow_answering(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), temp, [
+            ("[confirm] type 'v2.0.0'", None, "v2.0.0"),
+            ("[migrate] ", lambda: os.chmod(db, 0o444), None)])
+        assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
+        out = result.stdout
+        assert f"    | release-migrate | access | APPLIED | v{newest - 1} -> v{newest} | {newest:03d}" in out
+        assert f"    | release-migrate | assessment | FAILED | v{assessment - 1} -> v{assessment - 1} reached | " in out
+        assert ("    stores     CHANGED (changed: release-migrate failed after it began; the stores stand as the "
+                "lines above leave them)") in out
+        assert "[MIGRATED]" not in out and "[start]" not in out and not (temp / "stop.json").exists()
+        steps = _way_back(out)
+        assert [kind for kind, _ in steps] == [
+            "stop", "sources", *(f"restore:{name}" for name in _DB_NAMES), "restored",
+            "switch-back", "status", "preflight", "start"]
+        receipt = _receipt(prod)
+        for entry in receipt["snapshots"]:
+            command = dict(steps)[f"restore:{entry['db']}"]
+            assert f'--snapshot "{entry["path"]}"' in command
+            assert command.endswith(" --allow-downgrade") == (entry["db"] == "access"), command
+        assert dict(steps)["sources"].endswith(
+            f'release-store-check --receipt "{prod.root / "release-ops" / (receipt["attempt_id"] + ".json")}" --sources')
+        _assert_way_back_notes(out)
+        migration = receipt["migration"]
+        assert (migration["exit"], migration["store_state"]) == (1, "CHANGED")
+        roles = {r["db"]: r for r in migration["roles"]}
+        assert (roles["access"]["from"], roles["access"]["reached"], roles["access"]["changed"]) == (
+            newest - 1, newest, True)
+        assert (roles["assessment"]["from"], roles["assessment"]["reached"], roles["assessment"]["changed"]) == (
+            assessment - 1, assessment - 1, False)
+        assert prod.junctions() == ("v2.0.0", "r1") and not prod.release_lock.exists()
+
+    def test_release_migrate_output_that_cannot_be_read_is_unknown(self, prod, store, source, prepared, tmp_path):
+        """release-migrate crashes before it prints a single line it owns (the
+        instance configuration became unreadable after the cut-over): its
+        output proves nothing. The stores are UNKNOWN, treated as changed: the
+        full way back, every restore with --allow-downgrade."""
+        probes = prod.root / "releases" / "r1" / "Gepetto" / "EC" / "bootstrap" / "probes.py"
+        write(probes, probes.read_text(encoding="utf-8") + _CONFIG_FAULT_AFTER_CUTOVER)
+        temp = tmp_path / "t"
+        result, _ = _run_leg4(prod, store, prepared, git(source, "rev-parse", "v2.0.0^{commit}"), temp)
+        assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
+        out = result.stdout
+        assert "[SWITCHED] current -> releases\\v2.0.0" in out and "[migrate]" in out
+        assert "    | Traceback (most recent call last):" in out
+        assert ("    stores     UNKNOWN (unknown: the evidence of release-migrate is incomplete or contradictory; "
+                "treated as changed)") in out
+        steps = _way_back(out)
+        assert [kind for kind, _ in steps] == [
+            "stop", "sources", *(f"restore:{name}" for name in _DB_NAMES), "restored",
+            "switch-back", "status", "preflight", "start"]
+        assert all(command.endswith(" --allow-downgrade") for kind, command in steps if kind.startswith("restore:"))
+        receipt = _receipt(prod)
+        assert receipt["migration"]["store_state"] == "UNKNOWN"
+        assert {r["changed"] for r in receipt["migration"]["roles"]} == {None}
+        assert "[start]" not in out and prod.junctions() == ("v2.0.0", "r1")
 
     def test_a_pruning_snapshot_needs_the_prune_token(self, prod, store, source, prepared, tmp_path):
         candidate = _candidate(prod, store, prepared)

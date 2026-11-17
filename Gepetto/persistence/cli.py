@@ -1552,6 +1552,113 @@ def cmd_release_receipt_check(args: argparse.Namespace, db_registry: Mapping[str
     return RELEASE_BLOCK if mismatches else RELEASE_CLEAN
 
 
+RELEASE_STORE_CHECK_LABEL = "release-store-check"
+
+
+def _file_sha256(path: Path) -> str:
+    import hashlib
+
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _snapshot_source_problem(spec: DbSpec, snapshot: Path, sha256: str) -> str | None:
+    """Why ``snapshot`` cannot be the restore source of ``spec``, or ``None``:
+    present, the receipt's sha256, ``integrity_check`` and the role's identity
+    stamp -- the last two on a byte copy outside the state root, so the
+    snapshot itself is never opened with SQLite."""
+    import shutil
+    import tempfile
+    from contextlib import closing
+
+    from Gepetto.persistence.identity import verify_identity
+
+    if not snapshot.is_file():
+        return f"snapshot {snapshot} is missing"
+    actual = _file_sha256(snapshot)
+    if actual != sha256:
+        return f"snapshot {snapshot.name} has sha256 {actual}, the receipt names {sha256}"
+    with tempfile.TemporaryDirectory(prefix="gepetto-store-check-") as tmp:
+        copy = Path(tmp) / snapshot.name
+        shutil.copyfile(snapshot, copy)
+        try:
+            with closing(sqlite3.connect(copy.as_uri() + "?mode=ro", uri=True)) as conn:
+                integrity = [str(r[0]) for r in conn.execute("PRAGMA integrity_check").fetchall()]
+        except sqlite3.DatabaseError as error:
+            return f"snapshot {snapshot.name} is not readable: {error}"
+        if integrity != ["ok"]:
+            return f"snapshot {snapshot.name} fails integrity_check: {'; '.join(integrity[:3])}"
+        identity = verify_identity(copy, expected_role=spec.db_role, expected_owner=spec.schema_owner)
+        if not identity.ok:
+            return (f"snapshot {snapshot.name} is not a {spec.db_role}/{spec.schema_owner} store "
+                    f"({identity.state.value}: {identity.reason})")
+    return None
+
+
+def _restored_store_problem(spec: DbSpec, sha256: str) -> str | None:
+    """Why the live store of ``spec`` is not its snapshot's bytes, or ``None``.
+    Reads the file's bytes only: no SQLite open, and a WAL beside it means the
+    file alone is not the store's content."""
+    db = Path(spec.db_path)
+    if not db.is_file():
+        return f"{db} is missing"
+    for suffix in ("-wal", "-journal"):
+        if db.with_name(db.name + suffix).exists():
+            return f"{db.name}{suffix} exists beside the store; its file bytes are not its content"
+    actual = _file_sha256(db)
+    if actual != sha256:
+        return f"{db.name} has sha256 {actual}, its snapshot {sha256}"
+    return None
+
+
+def cmd_release_store_check(args: argparse.Namespace, db_registry: Mapping[str, DbSpec]) -> int:
+    """The way back's two proofs over a release receipt's stop-state snapshots.
+
+    ``--sources`` (before the first restore): every registered role has one
+    snapshot in the receipt, present, with the receipt's sha256, passing
+    ``integrity_check`` and carrying the role's identity stamp (both on a byte
+    copy). ``--restored`` (after the restores): every live store file equals
+    its snapshot's sha256, with no ``-wal``/``-journal`` beside it. Opens no
+    live store with SQLite, writes nothing. One line
+    ``release-store-check | <db> | OK|FAIL | <detail>`` per role, a verdict
+    line, then one JSON line. Exit 0 every role passes, 1 one fails, 3 refused.
+    """
+    label = RELEASE_STORE_CHECK_LABEL
+    phase = "sources" if args.sources else "restored"
+    try:
+        receipt = json.loads(Path(args.receipt).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as error:
+        return _release_refusal(label, "RECEIPT_UNREADABLE", f"{args.receipt}: {error}")
+    entries = receipt.get("snapshots") if isinstance(receipt, dict) else None
+    if not isinstance(entries, list):
+        return _release_refusal(label, "RECEIPT_UNREADABLE", f"{args.receipt}: no snapshots list")
+    by_db: dict[str, list[dict]] = {}
+    for entry in entries:
+        if isinstance(entry, dict) and isinstance(entry.get("db"), str):
+            by_db.setdefault(entry["db"], []).append(entry)
+    roles = []
+    for name in db_registry:
+        found = by_db.get(name, [])
+        entry = found[0] if len(found) == 1 else None
+        if entry is None or not isinstance(entry.get("path"), str) or not isinstance(entry.get("sha256"), str):
+            problem = f"the receipt names {len(found)} usable snapshot(s) for {name}, expected one"
+        elif phase == "sources":
+            problem = _snapshot_source_problem(db_registry[name], Path(entry["path"]), entry["sha256"])
+        else:
+            problem = _restored_store_problem(db_registry[name], entry["sha256"])
+        ok = problem is None
+        detail = (f"{entry['path']} sha256 {entry['sha256']}" if ok else problem)
+        print(f"{label} | {name} | {'OK' if ok else 'FAIL'} | {detail}")
+        roles.append({"db": name, "ok": ok, "detail": detail})
+    passed = all(r["ok"] for r in roles)
+    print(f"{label} | VERDICT | {'PASS' if passed else 'FAIL'} | {phase}")
+    _emit_result({"command": label, "phase": phase, "passed": passed, "roles": roles})
+    return RELEASE_CLEAN if passed else RELEASE_BLOCK
+
+
 # ==========================================================================
 # Command: release-identity (R-3 boot check)
 # ==========================================================================
@@ -2015,7 +2122,7 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
             "Gepetto persistence CLI: status, migrate, adopt, seed, stamp, "
             "resilience-policy-check, export-baseline, recover, preflight, "
             "release-identity, release-migrate, release-preview, release-rehearse, "
-            "release-receipt-check, lane-provision, "
+            "release-receipt-check, release-store-check, lane-provision, "
             "snapshot. "
             "Operates on system databases (Charter KR-18)."
         ),
@@ -2312,6 +2419,20 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
     p_receipt_check.add_argument("--receipt", required=True, metavar="FILE", help="The release receipt.")
     p_receipt_check.add_argument("--rehearsal-result", required=True, metavar="FILE",
                                  help="The JSON line release-rehearse printed last.")
+    p_store_check = subparsers.add_parser(
+        RELEASE_STORE_CHECK_LABEL,
+        help="The way back's proofs over a release receipt's stop-state snapshots.",
+        description=(
+            "--sources: every registered role's snapshot in the receipt is present, has "
+            "the receipt's sha256, passes integrity_check and carries the role's stamp. "
+            "--restored: every live store file equals its snapshot's sha256. Opens no "
+            "live store with SQLite, writes nothing. Exit 0 pass, 1 fail, 3 refused."
+        ),
+    )
+    p_store_check.add_argument("--receipt", required=True, metavar="FILE", help="The release receipt.")
+    phase = p_store_check.add_mutually_exclusive_group(required=True)
+    phase.add_argument("--sources", action="store_true", help="Prove the snapshots before the first restore.")
+    phase.add_argument("--restored", action="store_true", help="Prove each live store equals its snapshot.")
 
     # --- lane-provision ---------------------------------------------------
     p_lane = subparsers.add_parser(
@@ -2409,6 +2530,7 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
     p_preview.set_defaults(func=cmd_release_preview)
     p_rehearse.set_defaults(func=cmd_release_rehearse)
     p_receipt_check.set_defaults(func=cmd_release_receipt_check)
+    p_store_check.set_defaults(func=cmd_release_store_check)
     p_lane.set_defaults(func=cmd_lane_provision)
     p_snapshot.set_defaults(func=cmd_snapshot)
     p_restore.set_defaults(func=cmd_restore)
@@ -2433,7 +2555,7 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
 # productive marker by the rehearsal itself).
 WRITE_FREE_COMMANDS = frozenset({
     "release-identity", "resilience-policy-check", RELEASE_PREVIEW_LABEL, RELEASE_REHEARSE_LABEL,
-    RELEASE_RECEIPT_CHECK_LABEL,
+    RELEASE_RECEIPT_CHECK_LABEL, RELEASE_STORE_CHECK_LABEL,
 })
 
 

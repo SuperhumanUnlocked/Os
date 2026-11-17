@@ -24,6 +24,10 @@
       migrations, Governance ADDs and Registry ADDs, run as a direct child
       of this pwsh (the lock holder); the first failure stops it, and then
       nothing is started.
+    * After any end between the cut-over and a proven start, the end block
+      states the proven store state (receipt.migration.store_state, from
+      release-migrate's own lines) and the attended way back for it, complete
+      with paths and flags (README, "The way back"); the flow runs none of it.
     * The flow is the only writer of the receipt, and the receipt is part of
       the release authorization: a write that failed stops the flow at the
       next boundary (before the confirmation, before the snapshots, before
@@ -82,6 +86,11 @@ $RECOVERY_COMMAND = 'python -m Gepetto\.persistence recover --db [A-Za-z0-9_.-]+
 $PRE_MIGRATION_LINE = '^(?<db>[A-Za-z0-9_.-]+): pre-migration snapshot -> (?<path>.+)$'
 # One role or one ID of release-migrate: APPLIED / FAILED / UNTOUCHED / NO-OP, or ADD <id> <status>.
 $MIGRATE_LINE = '^release-migrate \| (?<what>.+)$'
+# The shapes persistence cli.cmd_release_migrate prints (its FACT_SHEET, "release-migrate").
+$MIGRATE_REFUSED_LINE = '^release-migrate \| REFUSED \| '
+$MIGRATE_NOOP_LINE = '^release-migrate \| NO-OP \| '
+$MIGRATE_ROLE_LINE = '^release-migrate \| (?<db>[A-Za-z0-9_.-]+) \| (?<what>APPLIED|FAILED|UNTOUCHED|NO-OP) \| (?<rest>.*)$'
+$MIGRATE_ADD_LINE = '^release-migrate \| (?<db>[A-Za-z0-9_.-]+) \| ADD \| (?<id>[^|]+?) \| (?<status>ADDED|FAILED|UNTOUCHED)(?: \| .*)?$'
 $PIN_NAME = 'gepetto.cmd.sha256'
 $PIN_LINE = '\A(?<sha>[0-9a-f]{64})  gepetto\.cmd\n\z'
 $WRITER_CHECKS = 3
@@ -297,6 +306,135 @@ function Set-LastCommand([string]$Command, [string]$Cwd, $Code) {
     $script:Receipt.last_command = [ordered]@{ command = $Command; cwd = $Cwd; exit = $Code; at = (Get-UtcStamp) }
 }
 
+function Get-MigrationEvidence([string[]]$Lines, $Code, [string[]]$Roles) {
+    <# What release-migrate's own lines prove, per role and as one store state
+       (PL ruling 2026-11-17). Unchanged is proven only by a REFUSED line with
+       no role or ID line; exit 0 with only successful lines is COMPLETED; a
+       failure after role or ID lines is CHANGED; anything else -- no
+       structured line, a traceback, a line for an unknown role, a REFUSED
+       line beside role lines, exit 0 beside a failure -- is UNKNOWN and is
+       treated as changed. #>
+    $byRole = [ordered]@{}
+    foreach ($db in $Roles) {
+        $byRole[$db] = [ordered]@{ db = $db; from = $null; reached = $null; changed = $false
+                                   added_ids = [System.Collections.Generic.List[string]]::new() }
+    }
+    $structured = 0; $refused = 0; $noop = 0; $failed = 0; $contradiction = $false
+    $evidenced = [System.Collections.Generic.HashSet[string]]::new()
+    foreach ($line in @($Lines)) {
+        if ($line -match $MIGRATE_REFUSED_LINE) { $refused++; continue }
+        if ($line -match $MIGRATE_NOOP_LINE) { $noop++; continue }
+        if ($line -match $PRE_MIGRATION_LINE) { continue }
+        if ($line -match '^Traceback \(most recent call last\)') { $contradiction = $true; continue }
+        $add = $line -match $MIGRATE_ADD_LINE
+        if (-not $add -and $line -notmatch $MIGRATE_ROLE_LINE) { continue }   # foreign text decides nothing
+        $structured++
+        $role = $byRole[$Matches['db']]
+        if ($null -eq $role) { $contradiction = $true; continue }
+        [void]$evidenced.Add($role.db)
+        if ($add) {
+            switch ($Matches['status']) {
+                'ADDED' { $role.added_ids.Add($Matches['id'].Trim()); $role.changed = $true }
+                'FAILED' { $failed++ }
+            }
+            continue
+        }
+        $rest = $Matches['rest']
+        switch ($Matches['what']) {
+            'APPLIED' {
+                if ($rest -match '^v(?<from>\d+) -> v(?<to>\d+)') {
+                    $role.from = [int]$Matches['from']; $role.reached = [int]$Matches['to']; $role.changed = $true
+                } else { $contradiction = $true }
+            }
+            'FAILED' {
+                $failed++
+                if ($rest -match '^v(?<from>\d+) -> v(?<to>\d+|\?) reached') {
+                    $role.from = [int]$Matches['from']
+                    if ($Matches['to'] -ceq '?') { $role.changed = $null } else {
+                        $role.reached = [int]$Matches['to']
+                        if ($role.reached -ne $role.from) { $role.changed = $true }
+                    }
+                } else { $role.changed = $true }   # its IDs were added, the check after them failed
+            }
+            'UNTOUCHED' {
+                if ($rest -match '^v(?<from>\d+)') { $role.from = [int]$Matches['from']; $role.reached = $role.from }
+            }
+        }
+    }
+    $state = if ($contradiction) { 'UNKNOWN' }
+             elseif ($refused -gt 0) { if ($structured -eq 0 -and $noop -eq 0 -and $Code -ne 0) { 'REFUSED_BEFORE_WRITE' } else { 'UNKNOWN' } }
+             elseif ($Code -eq 0) { if ($failed -eq 0 -and ($structured -gt 0 -or $noop -gt 0)) { 'COMPLETED' } else { 'UNKNOWN' } }
+             elseif ($structured -gt 0) { 'CHANGED' }
+             else { 'UNKNOWN' }
+    if ($state -ceq 'UNKNOWN') {
+        foreach ($role in $byRole.Values) { if (-not $evidenced.Contains($role.db) -and -not $role.changed) { $role.changed = $null } }
+    }
+    return [ordered]@{ store_state = $state; roles = @($byRole.Values) }
+}
+
+function Resolve-StoreState {
+    <# The proven store state of an attempt that reached the cut-over, written
+       into receipt.migration (its roles and store_state) and returned. With no
+       release-migrate record: NOT_STARTED when it was never launched, UNKNOWN
+       when it was launched and left no record. #>
+    $roles = @($script:Receipt.snapshots | ForEach-Object { $_.db })
+    if ($null -eq $script:Receipt.migration) {
+        $state = if ($script:MigrationFailed) { 'UNKNOWN' } else { 'NOT_STARTED' }
+        $evidence = Get-MigrationEvidence @() $null $roles
+        if ($state -ceq 'UNKNOWN') { foreach ($role in $evidence.roles) { $role.changed = $null } }
+        $script:Receipt.migration = [ordered]@{
+            exit = $null; lines = @(); pre_migration_snapshots = @(); roles = $evidence.roles; store_state = $state
+            source = $(if ($state -ceq 'UNKNOWN') { 'release-migrate was launched and left no output' } else { 'release-migrate was never launched' })
+            at = (Get-UtcStamp)
+        }
+    }
+    return $script:Receipt.migration.store_state
+}
+
+function Test-NeedsDowngrade($Role, [string]$State) {
+    <# Whether a restore of this role crosses a version: its from/reached are
+       known and differ, its reached version is unknown, or nothing is proven. #>
+    if ($null -ne $Role.from -and $null -ne $Role.reached) { return [int]$Role.reached -gt [int]$Role.from }
+    if ($null -ne $Role.from) { return $true }
+    return $State -ceq 'UNKNOWN' -or $null -eq $Role.changed
+}
+
+function Write-WayBack([System.Collections.Generic.List[string]]$Actions, [switch]$Unchanged) {
+    <# The attended way back to the outgoing release, in the order of the PL
+       ruling (2026-11-17), complete with paths and flags. Unchanged stores:
+       switch-back, then the outgoing checks and start. Changed or unknown:
+       stop, prove the four sources, restore all four as the current (new)
+       release, prove each restored store, then switch-back, the outgoing
+       checks and start. Nothing here is run by the flow. #>
+    $forwarder = "`"$(Join-Path $script:ProdFull 'gepetto.cmd')`""
+    $gp = Join-Path $script:ProdFull 'current\.venv\Scripts\python.exe'
+    $receiptPath = Join-Path (Join-Path $script:ProdFull $RECEIPT_DIR) "$($script:Receipt.attempt_id).json"
+    $state = $script:Receipt.migration.store_state
+    $steps = [System.Collections.Generic.List[object]]::new()
+    if (-not $Unchanged) {
+        $steps.Add(@("$forwarder stop", 'whatever may run'))
+        $steps.Add(@("& `$GP -m Gepetto.persistence release-store-check --receipt `"$receiptPath`" --sources", 'all four must pass; if one fails, restore nothing'))
+        foreach ($snapshot in @($script:Receipt.snapshots)) {
+            $role = @($script:Receipt.migration.roles | Where-Object { $_.db -ceq $snapshot.db }) | Select-Object -First 1
+            $flag = if (Test-NeedsDowngrade $role $state) { ' --allow-downgrade' } else { '' }
+            $steps.Add(@("& `$GP -m Gepetto.persistence restore --db $($snapshot.db) --snapshot `"$($snapshot.path)`"$flag", "as the current release releases\$Tag"))
+        }
+        $steps.Add(@("& `$GP -m Gepetto.persistence release-store-check --receipt `"$receiptPath`" --restored", 'each must pass; if one fails: no switch-back, no start'))
+    }
+    $steps.Add(@("pwsh -NoProfile -File `"$(Join-Path $script:CandidateFull 'tools\release\switch-back.ps1')`" -ProdRoot `"$($script:ProdFull)`"", "current -> releases\$($script:CurrentId)"))
+    $steps.Add(@("& `$GP -m Gepetto.persistence status", "now the outgoing release releases\$($script:CurrentId)"))
+    $steps.Add(@("& `$GP -m Gepetto.persistence preflight --dry-run", 'every boot-gated store action=none'))
+    $steps.Add(@("$forwarder start --release", "starts the outgoing release releases\$($script:CurrentId)"))
+    Write-Host "    way back   in the production operator shell (Runbook, Golden Path: Production operator shell; `$GP = `"$gp`")$(if ($Unchanged) { ': the stores are unchanged, no restore' })"
+    for ($index = 0; $index -lt $steps.Count; $index++) {
+        $number = "$($index + 1)".PadRight(10)
+        Write-Host "    $number $($steps[$index][0])   ($($steps[$index][1]))"
+        $Actions.Add("way back $($index + 1): $($steps[$index][0])")
+    }
+    Write-Host "    note       after the way back, previous names the failed release releases\${Tag}: it is not a safe fallback; the next attempt takes a new tag"
+    Write-Host '    note       take no manual snapshot until the way back is complete (retention could delete a stop-state restore point)'
+}
+
 function Write-StateBlock {
     <# The truth about the services, snapshots and pointers, printed on every
        end; returns the manual actions it named. #>
@@ -342,57 +480,56 @@ function Write-StateBlock {
     $tools = Join-Path $script:CandidateFull 'tools\release'
     $root = "-ProdRoot `"$($script:ProdFull)`""
     $switched = $current -ceq $Tag -and $previous -ceq $script:CurrentId -and $null -ne $journal -and $journal.step -ceq 'done'
-    $runbook = 'D:\Gepetto_PM\Core\Runbook.md, Golden Path: Database Resilience -- Schema migration and its rollback'
-    if ($switched -and $script:ReceiptHalt -ceq 'BEFORE_MIGRATE') {
-        Write-Host "    receipt    not written at SWITCHED / MIGRATING (see the warnings): release-migrate was not started"
-        Write-Host "    stores     unchanged: no store was changed by releases\$Tag; current is the new release, not started"
-        Write-Host "    recovery   $runbook   (attended; nothing is started, retried, restored or switched back)"
-        $actions.Add("attended recovery before any start (the receipt could not be written; release-migrate did not run): $runbook")
-        return , $actions
-    }
-    if ($switched -and $script:ReceiptHalt -ceq 'AFTER_MIGRATE') {
-        foreach ($line in @($script:Receipt.migration.lines)) {
-            if ($line -match $MIGRATE_LINE) { Write-Host "    migration  $($Matches['what'])" }
-        }
-        Write-Host "    stores     at the state of releases\${Tag}: release-migrate returned 0"
-        Write-Host "    receipt    incomplete: its writes after release-migrate failed (see the warnings); the migration is recorded only in this output"
-        Write-Host "    start      $forwarder start --release   (the operator's next action: starts the NEW release releases\$Tag)"
-        $actions.Add("$forwarder start --release")
-        return , $actions
-    }
-    if ($switched -and $script:MigrationFailed) {
-        # Neither release is started on stores the migration may have left
-        # half-way, and switching back would put the old code on them.
-        $ran = $script:Receipt -and $script:Receipt.migration
-        if (-not $ran) { Write-Host '    migration  release-migrate did not run to its end (see the error above)' }
-        foreach ($line in $(if ($ran) { @($script:Receipt.migration.lines) } else { @() })) {
-            if ($line -match $MIGRATE_LINE) { Write-Host "    migration  $($Matches['what'])" }
-        }
-        foreach ($item in $(if ($ran) { @($script:Receipt.migration.pre_migration_snapshots) } else { @() })) {
-            if ($item) { Write-Host "    snapshot   $($item.db): $($item.path) (pre-migration restore point)" }
-        }
-        Write-Host "    stores     may be partly changed: each store as the migration lines above leave it; start nothing, switch nothing back"
-        Write-Host "    recovery   $runbook   (attended; nothing is started, retried, restored or switched back)"
-        $actions.Add("attended recovery of the stores before any start: $runbook")
-        return , $actions
-    }
     if ($switched) {
         $started = $state -in 'READY', 'DEGRADED_USABLE'
         if ($started -and $script:IdentityProven) { return , $actions }
-        $back = "pwsh -NoProfile -File `"$(Join-Path $tools 'switch-back.ps1')`" $root"
-        if ($started) {
-            # Running but unproven: switch-back's fence needs the services stopped.
-            Write-Host "    stop       $forwarder stop   (before switching back; nothing reconnects to an unproven release)"
-            $actions.Add("$forwarder stop")
-            $actions.Add("then switch back: $back")
-        } else {
-            $label = if ($state -eq 'STOPPED') { 'start    ' } else { 'start again' }
-            Write-Host "    $label  $forwarder start --release   (starts the NEW release releases\$Tag)"
-            $actions.Add("$forwarder start --release")
-            $actions.Add("or switch back: $back")
+        # The way back is chosen from what is proven about the stores, never
+        # from the exit code or the terminal alone (PL ruling 2026-11-17).
+        $evidence = Resolve-StoreState
+        $ran = $null -ne $script:Receipt.migration.exit
+        foreach ($line in $(if ($ran) { @($script:Receipt.migration.lines) } else { @() })) {
+            if ($line -match $MIGRATE_LINE) { Write-Host "    migration  $($Matches['what'])" }
         }
-        Write-Host "    back       $back   (current -> releases\$($script:CurrentId); re-points only, the stores stay as they are)"
-        Write-Host "    runbook    $(Join-Path $tools 'README.md')   (release: the host entry; nothing is retried automatically)"
+        foreach ($item in @($script:Receipt.migration.pre_migration_snapshots | Where-Object { $_ })) {
+            Write-Host "    snapshot   $($item.db): $($item.path) (pre-migration restore point)"
+        }
+        foreach ($role in @($script:Receipt.migration.roles)) {
+            $from = if ($null -ne $role.from) { "v$($role.from)" } else { '-' }
+            $reached = if ($null -ne $role.reached) { "v$($role.reached)" } else { '-' }
+            $changed = if ($null -eq $role.changed) { 'unknown' } else { "$($role.changed)".ToLowerInvariant() }
+            $added = if (@($role.added_ids).Count) { " | added $(@($role.added_ids) -join ', ')" } else { '' }
+            Write-Host "    store      $($role.db) | $from -> $reached | changed=$changed$added"
+        }
+        if ($script:ReceiptHalt -ceq 'BEFORE_MIGRATE') {
+            Write-Host "    receipt    not written at SWITCHED / MIGRATING (see the warnings): release-migrate was not started"
+        }
+        if ($script:ReceiptHalt -ceq 'AFTER_MIGRATE') {
+            Write-Host "    receipt    incomplete: its writes after release-migrate failed (see the warnings); the migration is recorded only in this output"
+        }
+        $meaning = switch ($evidence) {
+            'NOT_STARTED' { 'unchanged: release-migrate was never started' }
+            'REFUSED_BEFORE_WRITE' { 'unchanged: release-migrate refused before any write' }
+            'COMPLETED' { "at the state of releases\${Tag}: release-migrate completed$(if ($state -ne 'STOPPED') { '; the start may have written too' })" }
+            'CHANGED' { 'changed: release-migrate failed after it began; the stores stand as the lines above leave them' }
+            default { 'unknown: the evidence of release-migrate is incomplete or contradictory; treated as changed' }
+        }
+        Write-Host "    stores     $evidence ($meaning)"
+        if ($evidence -cin 'NOT_STARTED', 'REFUSED_BEFORE_WRITE') {
+            Write-WayBack -Unchanged $actions
+        } elseif ($evidence -ceq 'COMPLETED') {
+            Write-Host "    option A   diagnose (the output above), then start the NEW release releases\$Tag again:"
+            if ($state -ne 'STOPPED') {
+                Write-Host "    A1         $forwarder stop"
+                $actions.Add("option A: $forwarder stop")
+            }
+            Write-Host "    A$(if ($state -ne 'STOPPED') { 2 } else { 1 })         $forwarder start --release"
+            $actions.Add("option A: $forwarder start --release")
+            Write-Host '    option B   the full way back to the outgoing release:'
+            Write-WayBack $actions
+        } else {
+            Write-WayBack $actions
+        }
+        Write-Host "    runbook    $(Join-Path $tools 'README.md')   (release: the way back; nothing is retried automatically)"
     } else {
         $resume = "pwsh -NoProfile -File `"$(Join-Path $tools 'activate.ps1')`" -Resume $root"
         Write-Host "    journal    $(if ($journal) { "$($journal.op) -> $($journal.target) at step $($journal.step)" } else { '(none)' })"
@@ -785,9 +922,11 @@ function Invoke-ReleaseFlow {
         $migrated = @($run.Lines)
         foreach ($line in $migrated) { Write-Host "    | $line" }
         Set-LastCommand $migrate $candidateFull $run.Code
+        $evidence = Get-MigrationEvidence $migrated $run.Code @($script:Receipt.snapshots | ForEach-Object { $_.db })
         $script:Receipt.migration = [ordered]@{
             exit = $run.Code; lines = $migrated
             pre_migration_snapshots = @($migrated | ForEach-Object { if ($_ -match $PRE_MIGRATION_LINE) { [ordered]@{ db = $Matches['db']; path = $Matches['path'] } } })
+            roles = $evidence.roles; store_state = $evidence.store_state
             source = "exit code and output of the candidate's release-migrate"; at = (Get-UtcStamp)
         }
         if ($run.Code -ne 0) {

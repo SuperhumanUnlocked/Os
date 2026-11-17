@@ -10846,6 +10846,7 @@
     "Gepetto/persistence/tests/test_baseline.py",
     "Gepetto/persistence/tests/test_boot_semantic_emission.py",
     "Gepetto/persistence/tests/test_classification.py",
+    "Gepetto/persistence/tests/test_cli.py",
     "Gepetto/persistence/tests/test_identity.py",
     "Gepetto/persistence/tests/test_lane_provision.py",
     "Gepetto/persistence/tests/test_migration_admission.py",
