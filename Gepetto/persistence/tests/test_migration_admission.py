@@ -1149,12 +1149,35 @@ def test_release_rehearse_block_gives_the_code_and_the_block_exit(ref, tmp_path,
                for line in lines), lines
 
 
-def test_a_comparison_block_shows_public_values_and_withholds_bindings(ref, tmp_path, capsys):
-    """An undeclared Governance migration renames a client (a seedable-public
-    column) and rewrites its binding (seedable-local): the comparison blocks.
-    The operator sees the renamed client's before/after values; the binding
-    finding carries its count but no value. The record is unchanged by this
-    output: value-free and still matching its digest."""
+def test_a_comparison_block_shows_values_by_role_and_withholds_bindings(ref, tmp_path, capsys):
+    """Undeclared migrations change data in three roles, so each comparison
+    blocks. Governance renames a client (seedable-public) and rewrites its
+    binding (seedable-local): the name is shown, the binding withheld. The
+    Registry moves a profile's port (a placement key): shown. Access changes
+    a row: its key and both values are shown. The records are unchanged by
+    this output: value-free and still matching their digests."""
+    # Registry: one placed profile, and an undeclared migration moving its port.
+    profile = _profiles(json.loads(_REAL_ROOT.joinpath(*_REG_BASELINE).read_text(encoding="utf-8")))[0]
+    placed = {**profile, **_placement([profile])[profile["runtime_profile_id"]],
+              "last_updated": "t", "registered_at": "t"}
+    with closing(sqlite3.connect(ref.specs["registry"].db_path)) as conn:
+        columns = [r[1] for r in conn.execute("PRAGMA table_info(runtime_instances)") if r[1] in placed]
+        conn.execute(f"INSERT INTO runtime_instances ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
+                     [placed[c] if not isinstance(placed[c], (dict, list)) else json.dumps(placed[c]) for c in columns])
+        conn.commit()
+    reg_migrations = tmp_path / "reg-migrations-probe"
+    shutil.copytree(_REAL_ROOT.joinpath(*_EC, "migrations"), reg_migrations)
+    reg_newest = max(int(p.name[:3]) for p in reg_migrations.glob("[0-9][0-9][0-9]_*.sql"))
+    (reg_migrations / f"{reg_newest + 1:03d}_probe.sql").write_text(
+        "UPDATE runtime_instances SET port = port + 1;\n", encoding="utf-8")
+    ref.specs["registry"] = dataclasses.replace(
+        ref.specs["registry"], migrations_dir=reg_migrations,
+        manifest_path=_REAL_ROOT.joinpath(*_EC, "classification_manifest.yaml"))
+    # Access: a store whose undeclared 002 rewrites one label.
+    access = _store(ref.specs["governance"].db_path.parent.parent, tmp_path, "access", "EC", pending=False)
+    (access.migrations_dir / "002_relabel.sql").write_text(
+        "UPDATE items SET label = 'A2' WHERE item_id = 'a';", encoding="utf-8")
+    ref.specs["access"] = access
     migrations = tmp_path / "gov-migrations"
     shutil.copytree(_REAL_ROOT.joinpath(*_MK, "migrations"), migrations)
     newest = max(int(p.name[:3]) for p in migrations.glob("[0-9][0-9][0-9]_*.sql"))
@@ -1173,42 +1196,56 @@ def test_a_comparison_block_shows_public_values_and_withholds_bindings(ref, tmp_
     ref.snapshot()
     code, lines, result, text = _rehearse_command(ref, tmp_path, capsys)
     assert (code, result["verdict"]) == (1, "BLOCK"), text
-    step = f"migration {newest + 1:03d}"
-
-    # Each FINDING line is followed by its EXAMPLE lines; collect them per table.
-    examples: dict[str, list[dict]] = {}
-    table = None
+    # Each FINDING line is followed by its EXAMPLE lines; collect them per
+    # (role, table), with the finding's column.
+    examples: dict[tuple[str, str], list[tuple[Optional[str], dict]]] = {}
+    where = None
     for line in lines:
-        if line.startswith(f"release-rehearse | governance | FINDING | {step} | "):
-            table = line.split(" | ")[5].split(".")[0]
-        elif line.startswith("release-rehearse | governance | EXAMPLE | ") and table:
-            examples.setdefault(table, []).append(json.loads(line.split(" | EXAMPLE | ", 1)[1]))
+        parts = line.split(" | ")
+        if len(parts) > 5 and parts[2] == "FINDING":
+            table, _, column = parts[5].partition(".")
+            where = (parts[1], table, column or None)
+        elif len(parts) > 3 and parts[2] == "EXAMPLE" and where:
+            examples.setdefault(where[:2], []).append((where[2], json.loads(line.split(" | EXAMPLE | ", 1)[1])))
         else:
-            table = None
-    assert set(examples) >= {"clients", "client_bindings"}, lines
+            where = None
+    assert set(examples) >= {("governance", "clients"), ("governance", "client_bindings"),
+                             ("registry", "runtime_instances"), ("access", "items")}, lines
 
-    def values(example: dict, column: str) -> list:
-        """Every value `column` takes in one example, whatever its shape
-        (keyed row, multiset row, or a single before/after change)."""
-        return [part[column] for part in (example.get("key"), example.get("row")) if isinstance(part, dict)
-                and column in part]
+    def values(found: list, column: str) -> list:
+        """Every value `column` takes in the examples of one table, whatever
+        their shape (keyed row, multiset row, or a before/after change)."""
+        out = [part[column] for _, e in found for part in (e.get("key"), e.get("row"))
+               if isinstance(part, dict) and column in part]
+        return out + [e[side] for col, e in found if col == column for side in ("before", "after") if side in e]
 
-    # The renamed client is visible: its public name before and after, by its ID.
-    shown = [v for e in examples["clients"] for v in values(e, "display_name")]
-    shown += [e[side] for e in examples["clients"] for side in ("before", "after") if side in e]
-    assert {"type": "text", "value": "Claude Renamed"} in shown, examples["clients"]
-    assert named is None or {"type": "text", "value": named} in shown
-    assert {"type": "text", "value": "external_1"} in [v for e in examples["clients"] for v in values(e, "client_id")]
-    # The rewritten binding is not: every value of binding_value is withheld.
-    bindings = [v for e in examples["client_bindings"] for v in values(e, "binding_value")]
-    bindings += [e[side] for e in examples["client_bindings"] for side in ("before", "after") if side in e]
-    assert bindings and set(map(str, bindings)) == {"<withheld>"}, examples["client_bindings"]
+    def text_value(value: str) -> dict:
+        return {"type": "text", "value": value}
+
+    # Governance: the renamed client is visible by its ID, the rewritten binding is not.
+    clients = examples[("governance", "clients")]
+    assert text_value("Claude Renamed") in values(clients, "display_name"), clients
+    assert named is None or text_value(named) in values(clients, "display_name")
+    assert text_value("external_1") in values(clients, "client_id")
+    bindings = values(examples[("governance", "client_bindings")], "binding_value")
+    assert bindings and set(map(str, bindings)) == {"<withheld>"}, examples[("governance", "client_bindings")]
     for value in [*bound, "a-changed", *_BINDINGS]:
         assert value not in text, value
-    [record] = [r["record"] for r in result["rehearsals"] if r["db"] == "governance"]
-    assert record["record_digest"] == record_digest(record)
-    assert "Claude Renamed" not in json.dumps(record)
-    assert all("examples" not in f for c in record["comparisons"] for f in c.get("findings", []))
+    # Registry: the moved port, a placement value, is shown with its profile ID.
+    instances = examples[("registry", "runtime_instances")]
+    port = placed["port"]
+    assert {"type": "integer", "value": port + 1} in values(instances, "port"), instances
+    assert {"type": "integer", "value": port} in values(instances, "port")
+    assert text_value(profile["runtime_profile_id"]) in values(instances, "runtime_profile_id")
+    # Access: the row's key and both values are shown.
+    items = examples[("access", "items")]
+    assert text_value("a") in values(items, "item_id"), items
+    assert text_value("A") in values(items, "label") and text_value("A2") in values(items, "label"), items
+    for role in ("governance", "registry", "access"):
+        [record] = [r["record"] for r in result["rehearsals"] if r["db"] == role]
+        assert record["verdict"] == "BLOCK" and record["record_digest"] == record_digest(record)
+        assert all("examples" not in f for c in record["comparisons"] for f in c.get("findings", []))
+    assert not any(v in json.dumps(result["rehearsals"]) for v in ("Claude Renamed", "A2"))
 
 
 def test_release_rehearse_conflict_yields_the_approval_text_and_entry(ref, tmp_path, capsys):

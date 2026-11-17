@@ -458,7 +458,7 @@ def inspect_rehearsal(
     APPROVAL_REQUIRED while approvals are required, else PASS.
 
     ``findings``, when given, receives each comparison's ``operator_findings``
-    (capped example values, withheld unless public); the record itself keeps
+    (capped example values under the role's value rule); the record itself keeps
     code, object, column and count only and stays value-free.
     """
     prepared = applied.prepared
@@ -545,43 +545,64 @@ def _loss_approvals(role: str, comparisons: list[dict[str, Any]]) -> list[dict[s
 
 #: What an operator finding shows in place of a value it may not show.
 WITHHELD = "<withheld>"
-#: The one column class whose values an operator finding shows.
-_SHOWN_CLASS = "seedable-public"
+
+# The value rule of the operator findings (PL rulings 2026-11-17: IDs, keys,
+# portable and placement values may be shown, binding values never; Access
+# and Assessment values are shown). Per role:
+#   governance -- the owner manifest's seedable-public columns only: its
+#                 seedable-local class holds client_bindings.binding_value;
+#   registry   -- seedable-public and seedable-local (its seedable-local
+#                 columns are the six placement keys: endpoint, health_url,
+#                 port, container_name, start_script, stop_script);
+#   access     -- every column but the ones below;
+#   assessment -- every column (no binding, no credential: the execution
+#                 target's api_key is connection material, never stored);
+#   any other  -- nothing.
+_MANIFEST_CLASSES: Mapping[str, frozenset[str]] = {
+    "governance": frozenset({"seedable-public"}),
+    "registry": frozenset({"seedable-public", "seedable-local"}),
+}
+_ALL_COLUMNS_ROLES = frozenset({"access", "assessment"})
+#: Withheld although their role shows every column: a client's network
+#: address, the same kind of value an ip_allowlist binding holds.
+_WITHHELD_COLUMNS: Mapping[str, frozenset[tuple[str, str]]] = {
+    "access": frozenset({("session_requests", "source_ip")}),
+}
 
 
-def _shown_columns(spec: DbSpec) -> Mapping[str, frozenset[str]]:
-    """Per table, the columns the role's owner classification manifest marks
-    ``seedable-public`` -- the portable reference data. Every other column
-    (``seedable-local`` holds bindings and placement alike, runtime and secret
-    classes, anything unclassified) and every column of a role without a
-    manifest (``spec.manifest_path`` is ``None``) or with an unreadable one is
-    withheld."""
+def _value_rule(spec: DbSpec) -> Callable[[str, Optional[str]], bool]:
+    """``shown(table, column)`` for the role of ``spec``. A manifest-ruled
+    role without a readable manifest (``spec.manifest_path``) shows nothing."""
+    role = spec.db_role
+    if role in _ALL_COLUMNS_ROLES:
+        withheld = _WITHHELD_COLUMNS.get(role, frozenset())
+        return lambda table, column: column is not None and (table, column) not in withheld
+    classes = _MANIFEST_CLASSES.get(role)
+    if classes is None or getattr(spec, "manifest_path", None) is None:
+        return lambda table, column: False
     from Gepetto.persistence.classification import load_manifest
 
-    if getattr(spec, "manifest_path", None) is None:
-        return {}
     try:
         manifest = load_manifest(spec.manifest_path)
     except Exception:  # noqa: BLE001 - an unreadable manifest shows nothing
-        return {}
-    return {t.table: frozenset(c.column for c in t.columns if c.column_class == _SHOWN_CLASS)
-            for t in manifest.tables}
+        return lambda table, column: False
+    shown = {(t.table, c.column) for t in manifest.tables for c in t.columns if c.column_class in classes}
+    return lambda table, column: (table, column) in shown
 
 
 def _shown_example(example: Any, table: str, column: Optional[str],
-                   shown: Mapping[str, frozenset[str]]) -> Any:
-    """``store_compare``'s example with every value of a column not shown
+                   shown: Callable[[str, Optional[str]], bool]) -> Any:
+    """``store_compare``'s example with every value the rule does not show
     replaced by ``WITHHELD``: ``key`` / ``row`` per column, ``before`` /
     ``after`` by the finding's column, counts kept; any other field withheld."""
-    columns = shown.get(table, frozenset())
     if not isinstance(example, dict):
         return WITHHELD
     out: dict[str, Any] = {}
     for name, value in example.items():
         if name in ("key", "row") and isinstance(value, dict):
-            out[name] = {c: (v if c in columns else WITHHELD) for c, v in value.items()}
+            out[name] = {c: (v if shown(table, c) else WITHHELD) for c, v in value.items()}
         elif name in ("before", "after"):
-            out[name] = value if column is not None and column in columns else WITHHELD
+            out[name] = value if shown(table, column) else WITHHELD
         elif name in ("before_count", "after_count") and type(value) is int:
             out[name] = value
         else:
@@ -592,10 +613,10 @@ def _shown_example(example: Any, table: str, column: Optional[str],
 def operator_findings(spec: DbSpec, findings: list[Mapping[str, Any]],
                       version: Optional[int]) -> list[dict[str, Any]]:
     """The findings of one comparison for the operator: code, object, column,
-    count and ``store_compare``'s capped examples, each value shown only for a
-    ``seedable-public`` column of the role's owner manifest (``_shown_columns``).
-    ``version`` is the migration compared, ``None`` for a reference ADD step."""
-    shown = _shown_columns(spec)
+    count and ``store_compare``'s capped examples, each value shown by the
+    role's value rule (``_value_rule``). ``version`` is the migration
+    compared, ``None`` for a reference ADD step."""
+    shown = _value_rule(spec)
     return [{"version": version, "code": f.get("code"), "object": f.get("object"),
              "column": f.get("column"), "count": f.get("count"),
              "examples": [_shown_example(e, str(f.get("object")), f.get("column"), shown)
