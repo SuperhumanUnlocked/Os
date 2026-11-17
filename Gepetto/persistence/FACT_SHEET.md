@@ -140,6 +140,8 @@ python -m Gepetto.persistence <command> [options]
 | `restore --db <n> --snapshot <path> [--allow-downgrade] [--dry-run] [--actor A]` | Operator rollback to a NAMED snapshot (any direction, healthy DB); see Restore below. Exit 0 success / dry run passed, 1 refused or failed. On a productive store refused `RECOVERY_UNDER_RELEASE_LOCK` while a release holds the lock, before its first side effect (dry run included). |
 | `preflight [--dry-run] [--release]` | Boot gate over every boot-gated DB (`assessment` observed only). No `--db`. First checks the release manifest (exit 1 on an INVALID manifest, before any DB is touched); then loads the resilience policy — on fallback a live run refuses with exit 3 without touching any DB, a `--dry-run` warns and plans with the fallback. Never resets the breaker. `--release` (the bootstrap's release-mode start) classifies and plans first and executes that same plan: a `restore_snapshot`/`restore_seed` plan is never executed — stderr `<db> \| REFUSED \| action=<a> \| …` plus `recovery: python -m Gepetto.persistence recover --db <db>`, the DB counts as not bootable (exit 1), nothing written; every other action as without the flag. |
 | `release-identity` | Read `release.json` beside the executing code. Exit 0 with an OK line on a release root, exit 0 with a DEV line on a checkout without a manifest, exit 1 with an INVALID line when a manifest exists and is not v1. The OK line is `release | OK | tag=… | commit=… | rehearsal=<bool> | root=… | production=<bool>`; `production` is `is_production_root()`, so beside the manifest it also resolves the state root (a config read). Touches no DB. The boot runs it before START/RESTART takes the lock (`EC/bootstrap` `probes.check_release_identity`, which reads only the `release | OK |` prefix) and again, lazily and only on a release root, for the pane-title label (`campaign.default_instance_label`: `production=True` → `PROD`, else `rehearsal=True` → `REHEARSAL`, anything else → `DEV <root folder>`). |
+| `release-preview --outgoing-root <dir> [--instance-dir <dir>]` | The candidate's store-free preview before STOP (Release preview and rehearsal below). Exit 0 / 1 BLOCK / 3 refused. |
+| `release-rehearse --receipt <file> --outgoing-root <dir> --scratch-dir <dir> [--instance-dir <dir>]` | The candidate's final rehearsal over the receipt's snapshots (below). Exit 0 / 1 BLOCK / 3 refused. |
 | `release-migrate --release-lock <token>` | The release flow's one productive migration (Release migration below). It authorizes once for all registered stores, then migrates each pending store in registry order with its pre-migration snapshot, and stops at the first failure. Exit 0 when everything pending was applied, or nothing was pending (no lock read). Exit 1 on a refusal (nothing touched) or a failed store. |
 | `lane-provision --machine-config <absolute-dir> [--dry-run] [--reset-state]` | Build or resume the four stores of the lane this code runs from; see Lane provision below. `--reset-state` replaces Registry and Governance; see Lane state reset. Exit 0 when the lane ends COMPLETE or a dry run plans without refusal, 1 on any refusal or failed step, 2 on a usage error (e.g. no `--machine-config`). |
 | `resilience-policy-check [--policy-path PATH]` | Validate the MK resilience policy (default: canonical MK path). Exit 0 loaded and valid, 3 fallback engaged. |
@@ -159,7 +161,7 @@ If `admit_state_path` refuses any of those paths (invalid marker, executing code
 | Commands | Guard |
 |---|---|
 | `status`, `migrate up` (incl. `--dry-run`), `adopt`, `seed`, `stamp`, `export-baseline`, `recover` (incl. `--dry-run`), `preflight` (incl. `--dry-run`), `snapshot`, `restore` (incl. `--dry-run`), `release-migrate` (every registered store) | guarded |
-| `release-identity`, `resilience-policy-check` | not guarded: they open no store |
+| `release-identity`, `resilience-policy-check`, `release-preview`, `release-rehearse` | not guarded: they open no live store (the two release commands read release trees, instance files and the receipt's snapshots as files; the rehearsal opens only its scratch copies) |
 
 The read paths are guarded too, because none of them is write-free. `connect_read` is a plain `sqlite3.connect` with no `mode=ro`. The last connection to a WAL DB folds the `-wal` into the file and deletes the sidecars on close, and an open in an existing directory creates a missing DB file. `connect_read` is shared across MK, M2 and E3, so it is not made read-only here.
 
@@ -523,6 +525,35 @@ release-migrate | <db> | FAILED | REFERENCE_REPLAY_NOT_NOOP: <ids>      (after e
 `<text>` names IDs, fields, portable and placement values, never a binding value. A Registry ADD shows `<id>: <reason>`, rendered from the owner's typed refusal path (`reference_intake._owner_reason`), never passed-through text: `ValidationError: <field>: <msg>` (write model, without the input), `ClientFKError: <its sentence naming the client and its status>`, `CONTAINER_NAME_COLLISION: container_name '<name>' is already used by [<ids>]`, `IntegrityError: <SQLite constraint, columns only>`, otherwise the error class alone; before `add_instance`: `PLACEMENT_INVALID` / `REFERENCE_ADD_REFUSED` (`<id>.<field>: <msg>`) and `REFERENCE_ADD_NOT_GENERATABLE` (the generator's refusal with script names). A Governance refusal is MK's verdict (fields and reasons).
 
 `v<reached>` is read from a byte copy after the failure (`v?` when unreadable). A store's own migrations stop at its first failing file, each file in its own transaction.
+
+### Release preview and rehearsal (`cli release-preview` / `release-rehearse`)
+
+Both run on the **candidate's** code before SWITCH, as plain child processes of the release flow; neither opens a live store and neither writes the receipt (the flow is its only writer). The candidate tree is the executing code's own (`release.json`'s directory); `--outgoing-root` is the outgoing release tree, absolute. Every stdout line but the last is operator text (IDs, keys, portable and placement values; never a binding value); the **last stdout line is one JSON object**, the machine result. A refusal of the command prints `<label> | REFUSED | <code> | <detail>` to stderr and the JSON `{"command", "refused", "detail"}`. Exit codes (both): **0** nothing blocks, **1** a definite block / a BLOCK record, **3** refused (bad input; codes `CANDIDATE_UNREADABLE`, `OUTGOING_ROOT_INVALID`, `MIGRATIONS_OUTSIDE_CANDIDATE`, `RECEIPT_UNREADABLE`, `RECEIPT_OF_ANOTHER_RELEASE`, `RECEIPT_SNAPSHOTS_INVALID`, `SCRATCH_INVALID`, `SCRATCH_PRODUCTIVE`, or a `RehearsalRefused` code).
+
+**`release-preview`** reads the two trees and the instance files (`--instance-dir`, default `resolve_instance_dir()`); it opens no store and writes nothing. Lines `release-preview | <CLASS> | <role> | <text>`:
+
+| Class | Causes |
+|---|---|
+| BLOCK | `AUTHZ_ROLE_MISSING` (an introduced client without its own role in the candidate authz manifest); a `ReferenceRefused` of either artifact (`REFERENCE_SOURCE_INVALID: <tree>: <file> …`); `CONTRACT_UNEXPLAINED` (column changes of a role with no expected migration); `MIGRATION_UNDECLARED` (an expected migration without an entry in its `rehearsal_declarations.py`); `DECLARATION_INVALID`; `MIGRATIONS_UNREADABLE`; `CODE_OLDER_THAN_PRODUCTION` |
+| WARN | a topology (`TOPOLOGY_ENTRY_*`) or placement (`PLACEMENT_*`) refusal of an introduced ID, per ID — needed only if production needs the ADD; `POSSIBLE_CONFLICT` (a changed existing ID); `INTENTIONAL_LOSS` (an expected migration declares one; its approval is asked after the rehearsal) |
+| INFO | `expected migrations: <NNN…> (v<outgoing> -> v<candidate>)` per registered role (the candidate's migrations against the same directory in the outgoing tree: production runs at the outgoing version); `introduced` / `changed` / `omitted` IDs per reference role; contract changes covered by expected migrations; `DEVICE` (a newly added profile is deployed to its device by the start after the release) |
+
+Result: `{"command": "release-preview", "counts": {BLOCK, WARN, INFO}, "changes_expected": bool, "expected_migrations": {role: [versions]}, "reference": {role: {introduced, changed, omitted, unchanged}}}`; `changes_expected` is false only with no expected migration and both artifacts unchanged.
+
+**`release-rehearse`** reads the receipt (`--receipt`), refuses one of another tag or commit than the executing release, and takes the receipt's `snapshots[{db, path, sha256}]`. **NO-CHANGE** (no record, line `release-rehearse | NO-CHANGE | …`): both reference artifacts unchanged and no snapshot below its role's expected version (probed on a verified copy). Otherwise `rehearse_release` with `REHEARSAL_TOOLINGS` on copies in `<scratch-dir>\release-rehearse-<hex>\` (removed on every path; refused under a productive marker). Lines: per role `release-rehearse | <role> | <verdict> | state=<state> | reasons=<…>`, per judged ID `release-rehearse | <role> | <IdVerdict.line()>`, per required approval `release-rehearse | APPROVAL <n> | <text line>`:
+
+```
+CONFLICT_EXCEPTION <db> <id>
+  <field>: production=<value> candidate=<value>        (each differing field)
+  production keeps its row as stored; the candidate's reference row is not written
+  owner proof: <owner> <check>: <verdict>
+
+INTENTIONAL_LOSS <db> migration <NNN>
+  objects: <objects>
+  measured loss: dropped_non_null_values=<n>, rows_removed=<n>, values_overwritten_by_null=<n>
+```
+
+Result: `{"command": "release-rehearse", "verdict": "NO-CHANGE" | "PASS" | "APPROVAL_REQUIRED" | "BLOCK", "rehearsals": [{"db", "record"}] (exactly as the receipt carries them), "approvals": [{"kind", "db", "text": [lines], "entry": <approval_entry(…)>}]}`. Exit 1 for BLOCK, else 0 (APPROVAL_REQUIRED included: the flow asks per approval and adds the accepted `entry` to the receipt's `approvals`).
 
 ### Qualified recovery of a productive store (`recovery.execute_recovery_plan`)
 

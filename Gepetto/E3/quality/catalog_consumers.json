@@ -10321,6 +10321,7 @@
     "Gepetto/config/loader.py",
     "Gepetto/config/models.py",
     "Gepetto/persistence/classification.py",
+    "Gepetto/persistence/cli.py",
     "Gepetto/persistence/lane_provision.py",
     "Gepetto/persistence/lane_reference.py",
     "Gepetto/persistence/reference_intake.py",
@@ -10411,6 +10412,7 @@
     "Gepetto/EC/workerbee/http_adapter.py",
     "Gepetto/M2/service.py",
     "Gepetto/MK/governance/topology_local.py",
+    "Gepetto/persistence/cli.py",
     "Gepetto/persistence/reference_intake.py",
     "Gepetto/persistence/state_root.py"
    ],
@@ -10899,6 +10901,7 @@
   },
   "Gepetto/persistence/migration_rehearsal.py": {
    "production": [
+    "Gepetto/persistence/cli.py",
     "Gepetto/persistence/migration_admission.py"
    ],
    "providers": [],

@@ -27,6 +27,7 @@ holder is this process's real parent pid.
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import shutil
@@ -538,8 +539,9 @@ class _RefRelease:
         _write_machine(self.instance, "registry_placement.local.json",
                        {"version": 1, "profiles": profiles})
 
-    def rehearse(self) -> mr.ReleaseRehearsal:
-        """Snapshot the live stores, rehearse, and write lock + receipt."""
+    def snapshot(self) -> tuple[dict, list]:
+        """Snapshot the live stores (as the flow's leg 2 does) and write lock
+        + receipt carrying them, without rehearsals."""
         snapshots, entries = {}, []
         for role, spec in self.specs.items():
             snapshot = spec.db_path.parent / "snapshots" / f"{role}.20261116T120000Z.v1.manual.snapshot.db"
@@ -549,14 +551,20 @@ class _RefRelease:
             snapshots[role] = (snapshot, _sha(snapshot))
             entries.append({"db": role, "path": str(snapshot), "integrity": "ok",
                             "bytes": snapshot.stat().st_size, "sha256": _sha(snapshot)})
+        self.release = _lock_and_receipt(
+            self.prod, outgoing_release_id=self.outgoing.name, snapshots=entries)
+        self.release.specs = self.specs
+        return snapshots, entries
+
+    def rehearse(self) -> mr.ReleaseRehearsal:
+        """Snapshot the live stores, rehearse, and write lock + receipt."""
+        snapshots, _ = self.snapshot()
         result = mr.rehearse_release(
             snapshots, self.scratch, outgoing_root=self.outgoing, candidate_root=self.executing,
             instance_dir=self.instance, governance_tooling=_gov_factory,
             registry_tooling=_reg_factory, specs=self.specs)
-        self.release = _lock_and_receipt(
-            self.prod, outgoing_release_id=self.outgoing.name, snapshots=entries,
-            rehearsals=[{"db": role, "record": record} for role, record in result.records.items()])
-        self.release.specs = self.specs
+        self.release.receipt["rehearsals"] = [
+            {"db": role, "record": record} for role, record in result.records.items()]
         return result
 
     def authorize(self) -> dict[str, ma.MigrationAuthority]:
@@ -988,6 +996,180 @@ def test_the_excepted_row_changed_live_after_the_rehearsal_refuses(ref):
     with pytest.raises(ma.AdmissionRefused) as refused:
         ref.authorize()
     assert refused.value.code == ma.REFERENCE_LIVE_DIFFERENT and "external_2" in refused.value.detail
+
+
+# --------------------------------------------------------------------------
+# release-preview / release-rehearse: the candidate's commands before SWITCH
+# --------------------------------------------------------------------------
+
+_BINDINGS = ("a-e9", "a-prod", "127.0.0.2")
+_UNDECLARED_014 = "SELECT 1;\n"
+_LOSSY_014 = '''
+from Gepetto.persistence.store_compare import DeclaredChange
+
+DECLARATIONS = {14: DeclaredChange(frozenset({"runtime_instances"}), lambda before, after: [],
+                                   "probe", intentional_loss=True)}
+'''
+
+
+def _command(argv: list[str], specs: dict, capsys) -> tuple[int, list[str], dict, str]:
+    code = main(argv, db_registry=specs)
+    captured = capsys.readouterr()
+    lines = captured.out.splitlines()
+    return code, lines[:-1], json.loads(lines[-1]), captured.out + captured.err
+
+
+def _tree_specs(r: _RefRelease) -> dict[str, DbSpec]:
+    """The two reference roles with their migrations in the candidate tree
+    (r1), as the executing release's own DbSpecs have them."""
+    return {
+        "governance": dataclasses.replace(r.specs["governance"],
+                                          migrations_dir=r.executing.joinpath(*_MK, "migrations")),
+        "registry": dataclasses.replace(r.specs["registry"],
+                                        migrations_dir=r.executing.joinpath(*_EC, "migrations")),
+    }
+
+
+def _candidate_registry_migration(r: _RefRelease, declarations: Optional[str], *, baseline: bool) -> None:
+    """A registry migration 014 only the candidate tree has; optionally its
+    owner declaration and the candidate baseline at v14."""
+    migrations = r.executing.joinpath(*_EC, "migrations")
+    (migrations / "014_probe.sql").write_text(_UNDECLARED_014, encoding="utf-8")
+    if declarations is not None:
+        (migrations / DECLARATIONS_FILE).write_text(declarations, encoding="utf-8")
+    if baseline:
+        _edit_json(r.executing, _REG_BASELINE, lambda d: d.update(schema_version=14))
+
+
+def _preview_blocks(r: _RefRelease) -> None:
+    _edit_json(r.executing, _GOV_BASELINE, lambda d: _clients(d).append(
+        {**_client(d, "external_1"), "client_id": _E9, "display_name": "Probe", "description": None}))
+    _candidate_registry_migration(r, None, baseline=False)  # undeclared, and the artifact is still v13
+
+
+def _preview_warnings(r: _RefRelease) -> None:
+    r.introduce_client()
+    _write_machine(r.instance, "client_topology.local.json", {"version": 1, "clients": [_I2_ENTRY]})
+    _edit_json(r.executing, _REG_BASELINE, _introduce_profile)  # no placement file at all
+    _conflict_on_external_2(r)
+    _candidate_registry_migration(r, _LOSSY_014, baseline=True)
+
+
+# (case, candidate setup, expected (class, role, code) lines, exit code)
+_PREVIEWS = [
+    ("blocks", _preview_blocks, [
+        ("BLOCK", "governance", "AUTHZ_ROLE_MISSING"),
+        ("BLOCK", "registry", "REFERENCE_SOURCE_INVALID"),
+        ("BLOCK", "registry", "MIGRATION_UNDECLARED"),
+    ], 1),
+    ("warnings", _preview_warnings, [
+        ("WARN", "governance", "TOPOLOGY_ENTRY_MISSING"),
+        ("WARN", "registry", "PLACEMENT_INPUT_MISSING"),
+        ("WARN", "governance", "POSSIBLE_CONFLICT"),
+        ("WARN", "registry", "INTENTIONAL_LOSS"),
+        ("INFO", "registry", "DEVICE"),
+    ], 0),
+]
+
+
+@pytest.mark.parametrize(("setup", "expected", "exit_code"), [c[1:] for c in _PREVIEWS],
+                         ids=[c[0] for c in _PREVIEWS])
+def test_release_preview_classes_and_opens_no_store(ref, capsys, setup, expected, exit_code):
+    setup(ref)
+    state = ref.specs["governance"].db_path.parent.parent
+    before = _tree(state)
+    code, lines, result, text = _command(
+        ["release-preview", "--outgoing-root", str(ref.outgoing), "--instance-dir", str(ref.instance)],
+        _tree_specs(ref), capsys)
+    assert code == exit_code, text
+    for cls, role, item in expected:
+        assert any(line.startswith(f"release-preview | {cls} | {role} | {item}") for line in lines), (item, lines)
+    if exit_code == 0:
+        assert not any(" | BLOCK | " in line for line in lines), lines
+    assert result["changes_expected"] is True and result["counts"]["BLOCK"] == (exit_code and 3)
+    assert _tree(state) == before  # no store opened, nothing written
+    assert not any(value in text for value in _BINDINGS)
+
+
+def test_release_preview_of_identical_trees_expects_nothing(ref, capsys):
+    code, lines, result, _ = _command(
+        ["release-preview", "--outgoing-root", str(ref.outgoing), "--instance-dir", str(ref.instance)],
+        _tree_specs(ref), capsys)
+    assert code == 0 and result["changes_expected"] is False
+    assert result["counts"] == {"BLOCK": 0, "WARN": 0, "INFO": 2}  # one "expected migrations: none" per role
+    assert result["expected_migrations"] == {"governance": [], "registry": []}
+
+
+def _rehearse_command(r: _RefRelease, tmp_path: Path, capsys) -> tuple[int, list[str], dict, str]:
+    r.release.write()
+    receipt = r.prod / ma.RECEIPT_DIR / f"{_ATTEMPT}.json"
+    scratch = tmp_path / "command-scratch"
+    result = _command(
+        ["release-rehearse", "--receipt", str(receipt), "--outgoing-root", str(r.outgoing),
+         "--scratch-dir", str(scratch), "--instance-dir", str(r.instance)], r.specs, capsys)
+    assert not scratch.exists() or not any(p.is_file() for p in scratch.rglob("*")), "scratch left behind"
+    return result
+
+
+def test_release_rehearse_of_an_unchanged_release_is_no_change(ref, tmp_path, capsys):
+    ref.snapshot()
+    code, lines, result, _ = _rehearse_command(ref, tmp_path, capsys)
+    assert (code, result["verdict"], result["rehearsals"], result["approvals"]) == (0, "NO-CHANGE", [], [])
+    assert [line.split(" | ")[1] for line in lines] == ["NO-CHANGE"]
+
+
+def test_release_rehearse_with_a_migration_and_adds_returns_admissible_records(production, tmp_path, capsys):
+    ref = _ref_release(production, tmp_path, registry_pending=True)
+    ref.introduce_client()
+    ref.introduce_profile(_E9)
+    ref.snapshot()
+    code, lines, result, text = _rehearse_command(ref, tmp_path, capsys)
+    assert (code, result["verdict"]) == (0, "PASS"), text
+    assert "release-rehearse | registry | PASS | state=MUTATED | reasons=-" in lines
+    assert "release-rehearse | governance | PASS | state=MUTATED | reasons=-" in lines
+    assert f"release-rehearse | governance | ADD: governance {_E9} (introduced)" in lines
+    assert f"release-rehearse | registry | ADD: registry {_NEW_PROFILE} (introduced)" in lines
+    assert not any(value in text for value in _BINDINGS)
+    ref.release.receipt["rehearsals"] = result["rehearsals"]
+    authorities = ref.authorize()
+    assert {role: (a.versions, a.added_ids) for role, a in authorities.items()} == {
+        "governance": ((), (_E9,)), "registry": ((13,), (_NEW_PROFILE,))}
+
+
+def test_release_rehearse_block_gives_the_code_and_the_block_exit(ref, tmp_path, capsys):
+    ref.introduce_profile("internal_2")
+    ref.placement({})
+    ref.snapshot()
+    code, lines, result, _ = _rehearse_command(ref, tmp_path, capsys)
+    assert (code, result["verdict"]) == (1, "BLOCK")
+    assert any(line.startswith("release-rehearse | registry | BLOCK |") and "PLACEMENT_INPUT_MISSING" in line
+               for line in lines), lines
+
+
+def test_release_rehearse_conflict_yields_the_approval_text_and_entry(ref, tmp_path, capsys):
+    _conflict_on_external_2(ref)
+    ref.snapshot()
+    code, lines, result, text = _rehearse_command(ref, tmp_path, capsys)
+    assert (code, result["verdict"]) == (0, "APPROVAL_REQUIRED")
+    [approval] = result["approvals"]
+    assert approval["text"] == [
+        "CONFLICT_EXCEPTION governance external_2",
+        '  display_name: production="ChatGPT" candidate="ChatGPT Next"',
+        "  production keeps its row as stored; the candidate's reference row is not written",
+        "  owner proof: MK judge_client: COMPATIBLE",
+    ]
+    assert f"release-rehearse | APPROVAL 1 | {approval['text'][1]}" in lines
+    assert not any(value in text for value in _BINDINGS)
+    ref.release.receipt["rehearsals"] = result["rehearsals"]
+    ref.release.receipt["approvals"] = [approval["entry"]]
+    assert ref.authorize() == {}
+
+
+def test_release_rehearse_refuses_a_receipt_of_another_release(ref, tmp_path, capsys):
+    ref.snapshot()
+    ref.release.receipt["tag"] = "v0.0.0-other"
+    code, lines, result, _ = _rehearse_command(ref, tmp_path, capsys)
+    assert (code, result["refused"]) == (3, "RECEIPT_OF_ANOTHER_RELEASE")
 
 
 def test_an_input_change_after_authorization_fails_the_recheck(ref):
