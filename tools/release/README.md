@@ -17,7 +17,7 @@ new release once. Operator Golden Paths (cutover, abort, emergency restart):
 | `release-common.ps1` | shared verification, release fence, journal and junction code (dot-sourced) |
 | `release-entry.ps1` | host entry of `<ProdRoot>\gepetto.cmd release <tag> --source <worktree>`: binds ProdRoot and source, hands over to the next stage |
 | `release-prepare.ps1` | the outgoing release's prepare stage: tag → approved commit → clone → the tag's own `materialize.ps1` → the candidate's flow |
-| `release-flow.ps1` | the candidate's flow, run from `releases\<tag>` by absolute path: PREPARED (manifest, pin, `production=False`), SNAPSHOTTED (confirmation, lock, writers, stop, holder proof, snapshots), SWITCHED (the candidate's `activate.ps1`), then `start --release` and the identity: PASS / DEGRADED / INCOMPLETE / FAILED_AFTER_STOP, receipt in `release-ops\` |
+| `release-flow.ps1` | the candidate's flow, run from `releases\<tag>` by absolute path: PREPARED (manifest, pin, `production=False`), PREVIEWED (the candidate's `release-preview`), SNAPSHOTTED (confirmation, lock, writers, stop, holder proof, snapshots), REHEARSED (the candidate's `release-rehearse`, one y/n per required approval), SWITCHED (the candidate's `activate.ps1`), then `start --release` and the identity: PASS / DEGRADED / INCOMPLETE / FAILED_AFTER_STOP, receipt in `release-ops\` |
 | `gepetto.cmd` | forwarder template, installed as `<ProdRoot>\gepetto.cmd` |
 | `caddy.lock` | the Caddy every release carries: `{version, url, zip_sha256, exe_sha256}` |
 
@@ -256,8 +256,21 @@ CLI's imports; one file read, no store opened). It then prints `[PREPARED]` with
 current (and the outgoing path) and previous. It also refuses when `current` no longer names the
 outgoing release prepare resolved.
 
-**Flow, leg 2 — SNAPSHOTTED.** Productive data is touched only by the **outgoing** release's code on
-its own interpreter (`-I`, its root first on `sys.path`, `GEPETTO_INSTANCE_DIR=<ProdRoot>\instance`).
+**Invariant until SWITCH.** Only the **outgoing** release's code, on its own interpreter (`-I`, its root
+first on `sys.path`, `GEPETTO_INSTANCE_DIR=<ProdRoot>\instance`), opens live productive stores. The
+candidate's code (the same way, on its own `.venv`, a direct child of the flow's pwsh) may read the
+verified snapshots as files, work on copies outside the productive state root, and read release trees
+and local input files; it writes no productive store and triggers no device action before SWITCH. The
+flow is the only writer of the receipt.
+
+**Flow, preview — PREVIEWED** (after PREPARED, before the confirmation): the candidate's
+`python -m Gepetto.persistence release-preview --outgoing-root <outgoing> --instance-dir <ProdRoot>\instance`
+(classes and lines: `Gepetto/persistence/FACT_SHEET.md`, "Release preview and rehearsal"). Its lines are
+echoed as `    | …`, its JSON result is kept as the observation `release preview`. Exit 1 (a BLOCK) or 3
+(refused) → BLOCKED (2), nothing stopped; any other exit or no JSON result → FAILED (1). Exit 0 prints
+`[PREVIEWED] <n> WARN, <n> INFO, no BLOCK; changes expected: <bool>`.
+
+**Flow, leg 2 — SNAPSHOTTED.**
 
 | Step | Does | Ends with |
 |---|---|---|
@@ -267,6 +280,7 @@ its own interpreter (`-I`, its root first on `sys.path`, `GEPETTO_INSTANCE_DIR=<
 | stop | `"<ProdRoot>\gepetto.cmd" stop` with the outgoing root as cwd (the wrapper's `python -m` puts the cwd ahead of `PYTHONPATH`), then the bootstrap's port/lock proof on the outgoing code | non-zero exit or proof failed → 1, state ATTEMPTED |
 | quiet | after STOPPED, immediately before the first snapshot: the writer listing once more (no prompt, no retry), then every DbSpec file and its `-wal`/`-shm`/`-journal` opened exclusively (no SQLite connection, no WAL fold): FREE / HELD (sharing or lock violation) / ABSENT (sidecars only) / UNKNOWN (any other error, e.g. access denied) | any writer, or anything but FREE/ABSENT → BLOCKED (1), no snapshot taken |
 | snapshot | before **each** one the prune lists are re-read and must equal the confirmed ones; then `persistence snapshot --db <name>`, `PRAGMA integrity_check` (read-only) + sha256 of the file it names | a moved prune list or a failure → 1, no further snapshot or deletion |
+| rehearse | the candidate's `release-rehearse --receipt <receipt> --outgoing-root <outgoing> --scratch-dir <scratch> --instance-dir <ProdRoot>\instance`; `<scratch>` = `%TEMP%\gepetto-release-rehearse-<attempt_id>`, created fresh, refused inside the ProdRoot or the state root, removed afterwards (a failed removal is a stderr warning); a receipt that could not be written is passed as the flow's own copy in that scratch. Lines echoed; observation `final rehearsal`. **NO-CHANGE** → `rehearsals` stay empty; **PASS** → the returned `rehearsals` go into the receipt; **APPROVAL_REQUIRED** → per approval its text block and one question: `y` or `yes`, in any case, approves; anything else declines, an empty line and end of input included (observation `PL approval <n>/<N>` with the answer); after the last approval the approval entries go into `approvals` and the rehearsals into `rehearsals` | exit 1 (BLOCK) or 3 (refused) → FAILED_AFTER_STOP (1); a declined approval → CANCELLED (2), no approval and no rehearsal written; both: no cut-over, services STOPPED on the unchanged release, `restart` line; any other exit or no JSON result → FAILED_AFTER_STOP |
 | cut-over | the candidate's own `releases\<tag>\tools\release\activate.ps1 -Tag -Commit -ReleaseLock` by absolute path, the candidate as cwd: the fence (above), then the journaled re-point; then the flow proves current = candidate, previous = outgoing, journal `activate → <tag>` `done`, and the port/lock proof once more | activate refused or failed, or any of it unproven → 1; the end block shows the pointers as they are |
 
 Retention: `snapshot` keeps the newest 10 `manual` snapshots per DB; when 10 exist the next one
@@ -291,8 +305,8 @@ OFF are part of the MainHost verdict, never a failure of their own.
 | DEGRADED | DEGRADED_USABLE + expected identity; or PASS whose receipt write failed | 3 |
 | INCOMPLETE | READY or DEGRADED_USABLE, the identity unanswerable | 3 |
 | FAILED | a workflow failure before the stop was issued | 1 |
-| FAILED_AFTER_STOP | any failure once the stop was issued: a failed start, an identity naming another tag or commit, `production=False` | 1 |
-| BLOCKED / CANCELLED | refused / not confirmed or aborted; nothing changed | 2 |
+| FAILED_AFTER_STOP | any failure once the stop was issued: a blocking or refused final rehearsal, a failed start, an identity naming another tag or commit, `production=False` | 1 |
+| BLOCKED / CANCELLED | refused (a blocking preview included) / not confirmed or aborted: nothing changed; or CANCELLED after the stop by a declined approval: services stopped on the unchanged release, nothing switched | 2 |
 
 Nothing is restarted, retried, restored or switched back automatically. Every end prints the services
 state — `NOT_RUN`, `ATTEMPTED` (stop issued, not proven), `STOPPED` (exit 0 and port/lock proof),
@@ -328,14 +342,15 @@ with the pointers, `stop` / switch-back and runbook lines; an end with services 
 **Receipt** `<ProdRoot>\release-ops\<yyyyMMddTHHmmssZ>-<tag>-<8 hex>.json`, outside `releases\` and the
 state root, rewritten atomically (temporary + rename) from the moment leg 1 bound the flow and after
 each transition: `attempt_id`, `tag`, `commit`, `prod_root`, `candidate`, `outgoing`, `started_at`,
-`confirmed_at` (PL confirmation), `phase` (BOUND → PREPARED → CONFIRMED → STOP_ISSUED → STOPPED →
-SNAPSHOTTED → SWITCHED → STARTED → VERIFIED), `terminal`, `current` / `previous` (read from the
+`confirmed_at` (PL confirmation), `phase` (BOUND → PREPARED → PREVIEWED → CONFIRMED → STOP_ISSUED →
+STOPPED → SNAPSHOTTED → REHEARSED → SWITCHED → STARTED → VERIFIED), `terminal`, `current` / `previous` (read from the
 junctions at each write), `snapshots`, `last_command` (command, cwd, exit), `start` (exit, verdict,
 refused, recovery), `identity` (answer, proven, problem), `manual_actions`, `observations`, and — the
 fields persistence's release admission reads beside `attempt_id`, `tag`, `commit`, `phase` and
 `snapshots[{db, path, sha256, …}]` — `receipt_version` (`1`), `outgoing_release_id` (the outgoing
 release's **directory id** under `releases\`, the `current` id prepare resolved; not a tag),
-`rehearsals` and `approvals` (both empty lists today). Every
+`rehearsals` (`[{db, record}]` exactly as `release-rehearse` returns them; empty for NO-CHANGE) and
+`approvals` (the returned approval entries the PL answered `y`). The flow is their only writer. Every
 observation carries `source` and `at` (UTC). A write that fails is a stderr warning, and the outcome can
 no longer be PASS. It is a receipt of this attempt, not an activation record or a last-good marker.
 
@@ -438,7 +453,7 @@ executing release), so:
 
 | When | From which code | Allowed |
 |---|---|---|
-| candidate materialized, `current` still the old release | the **candidate** `releases\<tag>\.venv` (`PYTHONPATH=releases\<tag>`, instance dir, neutral cwd) | `python -m Gepetto.persistence release-identity` only — expected `release \| OK \| tag=<tag> \| … \| production=False` |
+| candidate materialized, `current` still the old release | the **candidate** `releases\<tag>\.venv` (`PYTHONPATH=releases\<tag>`, instance dir, neutral cwd) | `python -m Gepetto.persistence release-identity` — expected `release \| OK \| tag=<tag> \| … \| production=False`; inside the release flow also `release-preview` and `release-rehearse` (no live store opened; the invariant above) |
 | productive DB check and restore points before activation | the **previous active CURRENT** (`current\.venv`, the production operator shell) | `persistence status`, `persistence snapshot --db <role>` |
 | after activation | the **new CURRENT** | `persistence status` (and the post-start checks) |
 
@@ -470,4 +485,8 @@ for tests only and needs `-Rehearsal`.
 materialize → confirm → stop → snapshots → activate → start → identity → receipt) ends PASS on a candidate
 whose venv the materializer synced from its own `uv.lock` (PyYAML, pydantic, pinned as this repository
 locks them, from uv's local cache — a `uv sync` of this worktree fills it). Only the MainHost entry
-modules are stubs; the outgoing fixture releases borrow the suite's site-packages for the probes.
+modules are stubs; the outgoing fixture releases borrow the suite's site-packages for the probes. Both
+the candidate and the outgoing releases carry this worktree's persistence, config, MK governance and EC
+registry code with their reference artifacts, so the preview and the final rehearsal run for real; a
+case makes its difference by editing the outgoing release's reference artifact (the candidate stays
+sealed-identical) and, for an approval, by placing a Governance store that holds the conflicting row.

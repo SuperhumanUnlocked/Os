@@ -10,9 +10,14 @@
 
     Invariants:
     * Fail-closed: whatever cannot be proven blocks.
-    * Productive data is touched only by the OUTGOING release's code on its
-      own interpreter until the cut-over; the candidate reads only its own
-      manifest and identity.
+    * Until SWITCH only the OUTGOING release's code, on its own interpreter,
+      opens live productive stores. The candidate's code may read the
+      verified snapshots as files, work on copies outside the productive
+      state root, and read release trees and local input files
+      (release-preview before the confirmation, release-rehearse after the
+      snapshots); it writes no productive store and triggers no device
+      action before SWITCH.
+    * The flow is the only writer of the receipt.
     * Nothing is restarted, retried, restored or switched back.
 
     Dot-sourced (`. release-flow.ps1 <args>`) it only defines its functions;
@@ -38,7 +43,8 @@
 
 .NOTES
     Exit: 0 PASS · 3 DEGRADED / INCOMPLETE · 1 FAILED / FAILED_AFTER_STOP ·
-    2 BLOCKED / CANCELLED (meanings: README).
+    2 BLOCKED / CANCELLED (meanings: README; a declined approval is CANCELLED
+    after the stop, a blocking or refused final rehearsal FAILED_AFTER_STOP).
 #>
 
 param(
@@ -107,8 +113,9 @@ print(json.dumps({"tag": ident.tag, "commit": ident.commit, "rehearsal": ident.r
                   "state_root": str(state), "production": state_root.is_production_root()}))
 '@
 
-# `python -m <persistence> snapshot --db <name>` under -I: the outgoing root,
-# never the cwd, must be first on sys.path.
+# `python -m <persistence> <command> ...` under -I: the code root (the outgoing
+# release for `snapshot`, the candidate for `release-preview` and
+# `release-rehearse`), never the cwd, must be first on sys.path.
 $CLI_SNIPPET = @'
 import runpy, sys
 sys.path.insert(0, sys.argv[1])
@@ -170,6 +177,47 @@ function Read-OutgoingJson([string]$What, [string]$Snippet, [string[]]$Arguments
     return ($answer.Lines | Select-Object -Last 1) | ConvertFrom-Json -AsHashtable
 }
 
+function Invoke-CandidateCommand([string]$Label, [string[]]$Arguments) {
+    <# One persistence command on the CANDIDATE's code and interpreter, a
+       direct child of this pwsh: every stdout line but the last is echoed as
+       operator text, the last is the command's JSON result. Returns @{Code;
+       Result}. Exit 0 / 1 / 3 are answers (clean / block / refused); anything
+       else, or no JSON object, is a failure of the stage. #>
+    Write-Host "[$Label] $(Join-Path $script:CandidateFull '.venv\Scripts\python.exe') -m Gepetto.persistence $($Arguments -join ' ')"
+    $run = Invoke-RootPython $script:CandidateFull $script:InstanceDir $CLI_SNIPPET $Arguments
+    $lines = @($run.Lines)
+    if ($lines.Count -gt 1) { foreach ($line in $lines[0..($lines.Count - 2)]) { Write-Host "    | $line" } }
+    $result = $null
+    # Strings stay strings (-DateKind, PowerShell 7.5+): the returned records
+    # go into the receipt and must still match their record_digest there.
+    $dates = if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) { @{ DateKind = 'String' } } else { @{} }
+    if ($lines.Count -gt 0) { $result = try { $lines[-1] | ConvertFrom-Json -AsHashtable @dates } catch { $null } }
+    if ($run.Code -notin 0, 1, 3 -or $result -isnot [System.Collections.IDictionary]) {
+        throw "the candidate's $Label did not answer (exit $($run.Code)$(if ($null -eq $result) { ', no JSON result' }))"
+    }
+    return @{ Code = $run.Code; Result = $result }
+}
+
+function Get-RehearsalScratch($Stores) {
+    <# A fresh scratch directory for the final rehearsal under the system
+       temp directory: never inside the ProdRoot or the state root (the
+       command itself also refuses one under a productive marker). #>
+    $scratch = Join-Path ([System.IO.Path]::GetTempPath()) "gepetto-release-rehearse-$($script:Receipt.attempt_id)"
+    $scratch = [System.IO.Path]::GetFullPath($scratch).TrimEnd('\')
+    $roots = @($script:ProdFull) + @(foreach ($name in $Stores.Keys) {
+        [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetDirectoryName($Stores[$name].db))
+    })
+    foreach ($root in $roots | Select-Object -Unique) {
+        $full = [System.IO.Path]::GetFullPath($root).TrimEnd('\')
+        if ($scratch -ieq $full -or $scratch.StartsWith("$full\", [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "the rehearsal scratch $scratch lies inside $full; set TEMP outside the ProdRoot and the state root"
+        }
+    }
+    if (Test-Path -LiteralPath $scratch) { throw "the rehearsal scratch $scratch already exists" }
+    New-Item -ItemType Directory -Path $scratch | Out-Null
+    return $scratch
+}
+
 function Get-ProductionAnswer {
     <# The candidate's own answer after the start; a probe that cannot run is
        no answer. The test seam for answers a fixture cannot produce. #>
@@ -199,7 +247,9 @@ function Save-Receipt {
     $path = Join-Path $dir "$($script:Receipt.attempt_id).json"
     try {
         if (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-Item -ItemType Directory -Path $dir | Out-Null }
-        Write-DurableFile $path (($script:Receipt | ConvertTo-Json -Depth 8) + "`n") -Replace
+        # Depth 32: the rehearsal records nest deeper than 8 levels, and a
+        # truncated record would no longer match its record_digest.
+        Write-DurableFile $path (($script:Receipt | ConvertTo-Json -Depth 32) + "`n") -Replace
     } catch {
         $script:ReceiptFailed = $true
         [Console]::Error.WriteLine("release: WARNING: the receipt $path was not written ($($_.Exception.Message))")
@@ -405,6 +455,22 @@ function Invoke-ReleaseFlow {
         if ($prune.Count -eq 0) { Write-Host '    prunes     (none: no existing restore point is deleted)' }
         foreach ($item in $prune) { Write-Host "    prunes     $item (oldest manual restore point; the snapshot retention deletes it)" }
 
+        # The candidate's preview: release trees and instance files only, no
+        # store opened. A block or a refused command ends here, nothing stopped.
+        $preview = Invoke-CandidateCommand 'preview' @('release-preview', '--outgoing-root', $script:OutgoingFull,
+                                                        '--instance-dir', $script:InstanceDir)
+        Add-Observation 'release preview' ([ordered]@{ exit = $preview.Code; result = $preview.Result }) "candidate release-preview on $(Join-Path $candidateFull '.venv\Scripts\python.exe')"
+        if ($preview.Code -eq 3) {
+            Stop-Refused "the candidate's release-preview refused: $($preview.Result['refused']): $($preview.Result['detail']); nothing was stopped"
+        }
+        $counts = $preview.Result['counts']
+        if ($counts -isnot [System.Collections.IDictionary]) { throw "the candidate's release-preview answered no counts" }
+        if ($preview.Code -eq 1) {
+            Stop-Refused "the candidate's release-preview blocks this release ($($counts['BLOCK']) BLOCK line(s) above); nothing was stopped"
+        }
+        Set-Phase 'PREVIEWED'
+        Write-Host "[PREVIEWED] $($counts['WARN']) WARN, $($counts['INFO']) INFO, no BLOCK; changes expected: $($preview.Result['changes_expected'])"
+
         # == leg 2: confirmation, window, quiescence, snapshots ======================
         $token = if ($prune.Count -gt 0) { "$Tag prune" } else { $Tag }
         $answer = Read-Answer "[confirm] type '$token' to stop production at $($script:ProdFull) and snapshot its databases$(if ($prune.Count -gt 0) { ', deleting the restore points listed under prunes' }) (anything else cancels): "
@@ -506,6 +572,73 @@ function Invoke-ReleaseFlow {
 
         Set-Phase 'SNAPSHOTTED'
         Write-Host "[SNAPSHOTTED] tag=$Tag commit=$Commit"
+
+        # == the final rehearsal and the PL approvals, before the cut-over =========
+        # The candidate's release-rehearse reads the receipt's snapshots as
+        # files and works on copies in a scratch directory outside the ProdRoot
+        # and the state root, which is removed afterwards. Only what it returns
+        # is written, and only by this flow.
+        $unchanged = "production is stopped on the unchanged release releases\$($script:CurrentId); nothing was switched"
+        $scratch = Get-RehearsalScratch $confirmed
+        try {
+            $receiptPath = Join-Path (Join-Path $script:ProdFull $RECEIPT_DIR) "$($script:Receipt.attempt_id).json"
+            if ($script:ReceiptFailed) {
+                # The attempt's receipt is not on disk: the rehearsal reads this
+                # flow's own copy of it, in the scratch directory.
+                $receiptPath = Join-Path $scratch 'receipt.json'
+                Write-DurableFile $receiptPath (($script:Receipt | ConvertTo-Json -Depth 32) + "`n")
+            }
+            $rehearsal = Invoke-CandidateCommand 'rehearse' @('release-rehearse', '--receipt', $receiptPath,
+                '--outgoing-root', $script:OutgoingFull, '--scratch-dir', $scratch, '--instance-dir', $script:InstanceDir)
+        } finally {
+            Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $scratch) {
+                [Console]::Error.WriteLine("release: WARNING: the rehearsal scratch $scratch was not removed")
+            }
+        }
+        # Keys by index: a refusal's result carries no verdict, and StrictMode
+        # turns a missing key read by property into an error.
+        $verdict = $rehearsal.Result['verdict']
+        $approvals = @($rehearsal.Result['approvals'] | Where-Object { $null -ne $_ })
+        Add-Observation 'final rehearsal' ([ordered]@{ exit = $rehearsal.Code; verdict = $verdict; refused = $rehearsal.Result['refused']; approvals = $approvals.Count }) "candidate release-rehearse on $(Join-Path $candidateFull '.venv\Scripts\python.exe')"
+        if ($rehearsal.Code -eq 3) {
+            $script:Diagnosis = "the candidate's release-rehearse refused: $($rehearsal.Result['refused']): $($rehearsal.Result['detail'])"
+            exit (Complete-Attempt 'FAILED_AFTER_STOP' "the final rehearsal of releases\$Tag was refused; $unchanged")
+        }
+        if ($rehearsal.Code -eq 1) {
+            $script:Diagnosis = "the final rehearsal blocks releases\${Tag}: verdict $verdict (the BLOCK record lines above)"
+            exit (Complete-Attempt 'FAILED_AFTER_STOP' "the final rehearsal of releases\$Tag blocks; $unchanged")
+        }
+        if ($verdict -ceq 'NO-CHANGE') {
+            Write-Host '[REHEARSED] NO-CHANGE: nothing to rehearse; rehearsals stay empty'
+        } elseif ($verdict -cin 'PASS', 'APPROVAL_REQUIRED') {
+            if (($verdict -ceq 'APPROVAL_REQUIRED') -ne ($approvals.Count -gt 0)) {
+                throw "the final rehearsal answered $verdict with $($approvals.Count) approval(s)"
+            }
+            # Each approval is one y/n question; `y` or `yes` (any case)
+            # approves, anything else declines (an empty line and end of input
+            # included). Nothing is written before the last one is approved.
+            $accepted = [System.Collections.Generic.List[object]]::new()
+            for ($index = 0; $index -lt $approvals.Count; $index++) {
+                $approval = $approvals[$index]
+                $number = "$($index + 1)/$($approvals.Count)"
+                Write-Host "[approval $number] $($approval.kind) $($approval.db)"
+                foreach ($line in @($approval.text)) { Write-Host "    $line" }
+                $reply = Read-Answer "[approval $number] approve this $($approval.kind) for $($approval.db)? y/yes approves, anything else declines: "
+                $answer = if ($null -ne $reply -and $reply -in 'y', 'yes') { 'y' } else { 'declined' }
+                Add-Observation "PL approval $number" ([ordered]@{ kind = $approval.kind; db = $approval.db; answer = $answer }) 'typed at the console'
+                if ($answer -cne 'y') {
+                    exit (Complete-Attempt 'CANCELLED' "approval $number ($($approval.kind) $($approval.db)) declined; no approval written, $unchanged")
+                }
+                $accepted.Add($approval.entry)
+            }
+            foreach ($entry in $accepted) { $script:Receipt.approvals.Add($entry) }
+            foreach ($item in @($rehearsal.Result['rehearsals'] | Where-Object { $null -ne $_ })) { $script:Receipt.rehearsals.Add($item) }
+            Write-Host "[REHEARSED] $verdict`: $($script:Receipt.rehearsals.Count) record(s) and $($accepted.Count) approval(s) in the receipt"
+        } else {
+            throw "the final rehearsal answered an unknown verdict '$verdict'"
+        }
+        Set-Phase 'REHEARSED'
 
         # == leg 3: the cut-over ===================================================
         # The candidate's own activate is the only junction writer; it runs the

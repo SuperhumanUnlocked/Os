@@ -1267,13 +1267,23 @@ def cmd_release_preview(args: argparse.Namespace, db_registry: Mapping[str, DbSp
                           ("omitted", diff.omitted)):
             if ids:
                 emit("INFO", role, f"{kind}: {', '.join(ids)}")
-        if diff.columns:
-            columns = ", ".join(f"{c.column} ({c.kind}: {c.outgoing_class} -> {c.candidate_class})"
-                                for c in diff.columns)
-            if expected.get(spec_name):
-                emit("INFO", role, f"contract changes with the expected migrations: {columns}")
-            else:
-                emit("BLOCK", role, f"CONTRACT_UNEXPLAINED: column changes without an expected migration: {columns}")
+        def described(changes) -> str:
+            return ", ".join(f"{c.column} ({c.kind}: {c.outgoing_class} -> {c.candidate_class})" for c in changes)
+
+        if diff.columns and expected.get(spec_name):
+            emit("INFO", role, f"contract changes with the expected migrations: {described(diff.columns)}")
+        elif diff.columns:
+            # PL ruling 2026-11-17: a column only reclassified between two
+            # classes is a WARN (the rehearsal judges its data per ID); a
+            # column new or gone on one side without a migration blocks.
+            shape = [c for c in diff.columns if c.kind != "reclassified"]
+            if shape:
+                emit("BLOCK", role, f"CONTRACT_UNEXPLAINED: column changes without an expected migration: "
+                                    f"{described(shape)}")
+            for change in diff.columns:
+                if change.kind == "reclassified":
+                    emit("WARN", role, f"COLUMN_RECLASSIFIED: {described([change])} without an expected "
+                                       "migration; the rehearsal judges its data per ID")
         for item, fields in diff.changed.items():
             emit("WARN", role, f"POSSIBLE_CONFLICT: {item} changed ({', '.join(fields)}); a CONFLICT "
                                "if production differs from the candidate, judged by the rehearsal")

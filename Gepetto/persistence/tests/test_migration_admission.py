@@ -86,6 +86,7 @@ from Gepetto.persistence.tests.test_reference_intake import (
     _edit_json,
     _introduce_profile,
     _profiles,
+    _reclassify,
     _write_machine,
 )
 from Gepetto.persistence.tests.test_reference_intake import _tree as _copy_tree
@@ -1053,6 +1054,7 @@ def _preview_warnings(r: _RefRelease) -> None:
     _edit_json(r.executing, _REG_BASELINE, _introduce_profile)  # no placement file at all
     _conflict_on_external_2(r)
     _candidate_registry_migration(r, _LOSSY_014, baseline=True)
+    _reclassify(r.executing)  # governance has no expected migration: a WARN, not a BLOCK
 
 
 # (case, candidate setup, expected (class, role, code) lines, exit code)
@@ -1067,6 +1069,7 @@ _PREVIEWS = [
         ("WARN", "registry", "PLACEMENT_INPUT_MISSING"),
         ("WARN", "governance", "POSSIBLE_CONFLICT"),
         ("WARN", "registry", "INTENTIONAL_LOSS"),
+        ("WARN", "governance", "COLUMN_RECLASSIFIED: description (reclassified: "),
         ("INFO", "registry", "DEVICE"),
     ], 0),
 ]
