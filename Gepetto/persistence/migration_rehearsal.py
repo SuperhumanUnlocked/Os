@@ -439,6 +439,7 @@ def inspect_rehearsal(
     reference: Optional[Mapping[str, Any]] = None, state: Optional[str] = None,
     migrated: Optional[Path] = None, extra_reasons: tuple[str, ...] = (),
     approvals: tuple[Mapping[str, Any], ...] = (),
+    findings: Optional[list[dict[str, Any]]] = None,
 ) -> dict[str, Any]:
     """Judge the applied copy; return the verdict record (see module docstring).
 
@@ -455,6 +456,10 @@ def inspect_rehearsal(
     LOSS_CONSENT_REQUIRED comparison), plus the reference step's
     ``approvals`` (CONFLICT_EXCEPTION). Verdict: BLOCK with any reason, else
     APPROVAL_REQUIRED while approvals are required, else PASS.
+
+    ``findings``, when given, receives each comparison's ``operator_findings``
+    (capped example values, withheld unless public); the record itself keeps
+    code, object, column and count only and stays value-free.
     """
     prepared = applied.prepared
     if reference is None and prepared.spec.db_role in REFERENCE_ROLES:
@@ -482,6 +487,8 @@ def inspect_rehearsal(
             reasons.append(COMPARISON_REFUSED)
             continue
         comparisons.append(_summary(version, report))
+        if findings is not None:
+            findings.extend(operator_findings(prepared.spec, report["findings"], version))
         if report["verdict"] == BLOCK:
             reasons.append(COMPARISON_BLOCK)
     reasons = list(dict.fromkeys([*reasons, *extra_reasons]))
@@ -530,6 +537,70 @@ def _loss_approvals(role: str, comparisons: list[dict[str, Any]]) -> list[dict[s
                                   "version": comparison["version"],
                                   "objects": sorted(change["objects"]), "loss": dict(loss)})
     return approvals
+
+
+# ==========================================================================
+# Operator findings (outside the record and every digest)
+# ==========================================================================
+
+#: What an operator finding shows in place of a value it may not show.
+WITHHELD = "<withheld>"
+#: The one column class whose values an operator finding shows.
+_SHOWN_CLASS = "seedable-public"
+
+
+def _shown_columns(spec: DbSpec) -> Mapping[str, frozenset[str]]:
+    """Per table, the columns the role's owner classification manifest marks
+    ``seedable-public`` -- the portable reference data. Every other column
+    (``seedable-local`` holds bindings and placement alike, runtime and secret
+    classes, anything unclassified) and every column of a role without a
+    manifest (``spec.manifest_path`` is ``None``) or with an unreadable one is
+    withheld."""
+    from Gepetto.persistence.classification import load_manifest
+
+    if getattr(spec, "manifest_path", None) is None:
+        return {}
+    try:
+        manifest = load_manifest(spec.manifest_path)
+    except Exception:  # noqa: BLE001 - an unreadable manifest shows nothing
+        return {}
+    return {t.table: frozenset(c.column for c in t.columns if c.column_class == _SHOWN_CLASS)
+            for t in manifest.tables}
+
+
+def _shown_example(example: Any, table: str, column: Optional[str],
+                   shown: Mapping[str, frozenset[str]]) -> Any:
+    """``store_compare``'s example with every value of a column not shown
+    replaced by ``WITHHELD``: ``key`` / ``row`` per column, ``before`` /
+    ``after`` by the finding's column, counts kept; any other field withheld."""
+    columns = shown.get(table, frozenset())
+    if not isinstance(example, dict):
+        return WITHHELD
+    out: dict[str, Any] = {}
+    for name, value in example.items():
+        if name in ("key", "row") and isinstance(value, dict):
+            out[name] = {c: (v if c in columns else WITHHELD) for c, v in value.items()}
+        elif name in ("before", "after"):
+            out[name] = value if column is not None and column in columns else WITHHELD
+        elif name in ("before_count", "after_count") and type(value) is int:
+            out[name] = value
+        else:
+            out[name] = WITHHELD
+    return out
+
+
+def operator_findings(spec: DbSpec, findings: list[Mapping[str, Any]],
+                      version: Optional[int]) -> list[dict[str, Any]]:
+    """The findings of one comparison for the operator: code, object, column,
+    count and ``store_compare``'s capped examples, each value shown only for a
+    ``seedable-public`` column of the role's owner manifest (``_shown_columns``).
+    ``version`` is the migration compared, ``None`` for a reference ADD step."""
+    shown = _shown_columns(spec)
+    return [{"version": version, "code": f.get("code"), "object": f.get("object"),
+             "column": f.get("column"), "count": f.get("count"),
+             "examples": [_shown_example(e, str(f.get("object")), f.get("column"), shown)
+                          for e in f.get("examples") or ()]}
+            for f in findings]
 
 
 def record_digest(record: Mapping[str, Any]) -> str:
@@ -599,11 +670,14 @@ RegistryToolingFactory = Callable[[Path, Path], AbstractContextManager[Any]]
 
 @dataclass(frozen=True)
 class ReleaseRehearsal:
-    """One release rehearsal: a version-2 record per role, and the per-ID
-    verdicts of the reference roles for operator output (outside any digest)."""
+    """One release rehearsal: a version-2 record per role, and for operator
+    output (outside the records and every digest) the per-ID verdicts of the
+    reference roles and the comparison findings with their shown example
+    values per role (``operator_findings``)."""
 
     records: Mapping[str, dict[str, Any]]
     verdicts: Mapping[str, tuple[ri.IdVerdict, ...]]
+    findings: Mapping[str, tuple[dict[str, Any], ...]] = field(default_factory=dict)
 
     @property
     def verdict(self) -> str:
@@ -628,6 +702,7 @@ class _Step:
     added: list[str] = field(default_factory=list)
     input_digest: Optional[str] = None
     comparison: Optional[dict[str, Any]] = None
+    raw_findings: list[dict[str, Any]] = field(default_factory=list)  # the ADD comparison's, for the operator
     replay: list[dict[str, Any]] = field(default_factory=list)
     skipped: Optional[str] = None
     conflicts: list[dict[str, Any]] = field(default_factory=list)
@@ -731,6 +806,7 @@ def _prove(step: _Step, working: Path, migrated: Path, example_cap: int) -> None
         step.refuse(REFERENCE_COMPARISON_REFUSED)
     else:
         step.comparison = _summary(None, report)
+        step.raw_findings = list(report["findings"])
         if report["verdict"] != PASS:
             step.refuse(REFERENCE_COMPARISON_BLOCK)
     try:
@@ -925,10 +1001,12 @@ def rehearse_release(
             gov_state = OBSERVED
         gov_block = {**_block(gov), "manifest_sha256": _file_sha256(ri.authz_manifest_path(candidate))}
         records: dict[str, dict[str, Any]] = {}
+        findings: dict[str, list[dict[str, Any]]] = {role: [] for role in snapshots}
         records["governance"] = inspect_rehearsal(
             applied["governance"], declarations["governance"], example_cap=example_cap,
             reference=gov_block, state=gov_state, migrated=migrated["governance"],
-            extra_reasons=tuple(gov.reasons), approvals=tuple(gov.approvals))
+            extra_reasons=tuple(gov.reasons), approvals=tuple(gov.approvals),
+            findings=findings["governance"])
 
         _registry_adds(reg, prepared["registry"].working, migrated["registry"], gov_working,
                        instance, registry_tooling, now,
@@ -948,15 +1026,18 @@ def rehearse_release(
             reference=reg_block,
             state=MUTATED if applied["registry"].migrations or reg.add_ids else OBSERVED,
             migrated=migrated["registry"], extra_reasons=tuple(reg.reasons),
-            approvals=tuple(reg.approvals))
+            approvals=tuple(reg.approvals), findings=findings["registry"])
 
         for role in snapshots:
             if role not in records:
                 records[role] = inspect_rehearsal(applied[role], declarations[role],
-                                                  example_cap=example_cap)
+                                                  example_cap=example_cap, findings=findings[role])
+        for step in (gov, reg):  # each reference ADD step's own comparison
+            findings[step.role].extend(operator_findings(chosen[step.role], step.raw_findings, None))
         return ReleaseRehearsal(
             records={role: records[role] for role in snapshots},
             verdicts={"governance": gov.verdicts, "registry": reg.verdicts},
+            findings={role: tuple(items) for role, items in findings.items()},
         )
     finally:
         if not keep_scratch:

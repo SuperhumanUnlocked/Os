@@ -957,25 +957,29 @@ is_production_root()   -> True   (from the sealed, non-rehearsal release `curren
 
 Contract and the full truth table: `Gepetto/config/FACT_SHEET.md` § *State root*.
 A productive state root also carries the marker `gepetto-productive-state-root.json`
-(`persistence.state_root.productive_marker`; operator-created, never by code — provisioning in
-`Core/Runbook.md`). It classifies the root as productive so that no code other than the
-active CURRENT can open its stores; it grants no authority by itself.
+(`persistence.state_root.productive_marker`; operator-created, never by code). It classifies
+the root as productive so that no code other than the active CURRENT can open its stores; it
+grants no authority by itself, and under it no migration ever creates or migrates a store.
 
-**2 — Classify.** `python -m Gepetto.persistence status` names the gap and its
-own recovery command; there is no auto-create and no auto-migrate at boot.
-Shape for a missing registry (expected = the migration head):
+**2 — Which case** (PL ruling 2026-11-17). A registry comes to exist in exactly one of three
+ways; none of them is `migrate up` on a productive root:
 
-```
-registry | missing_empty | current=- | expected=13
-  failure_class: missing_empty | boot: yes
-  recovery: python -m Gepetto.persistence migrate up --db registry
-```
+| Case | How |
+|---|---|
+| **A new production** (no productive state yet) | **INITIAL BOOTSTRAP**, once, on the **unmarked** state root: steps 3–5 below build and fill the store; the productive marker is created **last**, after every store exists. Procedure: `Core/Runbook.md`, the initial bootstrap Golden Path |
+| **A new role in a running production** | only by a **release** (`gepetto.cmd release <tag>`; its `release-migrate` after the cut-over) |
+| **A lost store in a running production** | only by **recovery** (`python -m Gepetto.persistence recover --db registry`, the qualified recovery of the persistence FACT_SHEET) |
 
-**3 — Create the schema.** `python -m Gepetto.persistence migrate up --db registry`
-→ `registry: applied 001, 002, …, 013`. The parent directory is created; the
-state root does not have to exist beforehand.
+`python -m Gepetto.persistence status` names the gap; there is no auto-create and no
+auto-migrate at boot. On an unmarked root a missing store's recovery line is `migrate up --db
+registry` (the bootstrap step below); under the marker it is the productive instruction:
+`recover --db registry` for a missing store, `gepetto.cmd release <tag>` for an outdated one.
 
-**4 — Stamp identity.** `python -m Gepetto.persistence stamp --db registry`.
+**3 — Create the schema** (INITIAL BOOTSTRAP, unmarked root only).
+`python -m Gepetto.persistence migrate up --db registry` → `registry: applied 001, 002, …, 013`.
+The parent directory is created; the state root does not have to exist beforehand.
+
+**4 — Stamp identity** (INITIAL BOOTSTRAP, unmarked root only). `python -m Gepetto.persistence stamp --db registry`.
 Without it the next step refuses:
 
 ```
@@ -1103,21 +1107,34 @@ External imports of registry classes:
 Test-prep helper: `test_support.apply_registry_migrations(db_path)` runs all migrations idempotently via `MigrationRunner`. Migrations live in `Gepetto/EC/registry/migrations/` as numbered SQL files. Head is **013**; a live registry at 13 has 54 columns on `runtime_instances`.
 
 Version drift is refused by the boot gate, not by the services:
-- code ahead of the DB → `persistence status`/`preflight` classify `needs_migration` → `schema_drift`; `preflight` exits 1 naming `migrate up --db registry` and changes nothing, so the launcher refuses to start services;
+- code ahead of the DB → `persistence status`/`preflight` classify `needs_migration` → `schema_drift`; `preflight` exits 1 and changes nothing, so the launcher refuses to start services. The recovery line names `migrate up --db registry` for an unmarked (lane) store and the release instruction for a productive one;
 - code behind the DB → `code_too_old`, also refused by `preflight`;
 - the services themselves do not check the version — one started outside the launcher runs against whatever schema it finds.
 
-Productive application is an OPERATOR step, never an executor one, in the production
-operator shell (`Core/Runbook.md`) — from any other code the persistence CLI refuses every
-command on the marked state root, `--dry-run` included (`NOT_PRODUCTION_ROOT`, exit 1):
+**Productive application happens only inside a release:** the release flow runs the new
+release's `release-migrate` after the cut-over and before the start, under one authorization
+for its migrations and reference ADDs (`tools/release/README.md`, *Flow, migration*; persistence
+FACT_SHEET, *Release migration*). `migrate up` refuses a pending migration of a productive store
+(`RELEASE_MIGRATION_REQUIRED`), and from code other than the active CURRENT the persistence CLI
+refuses every command on the marked state root (`NOT_PRODUCTION_ROOT`, exit 1).
 
-```powershell
-& $GP -m Gepetto.persistence migrate up --db registry --dry-run
-& $GP -m Gepetto.persistence migrate up --db registry
-```
+In a dev lane `migrate up --db registry [--dry-run]` runs on the lane interpreter
+(`.\.venv\Scripts\python.exe`) against the lane's dev store.
 
-In a dev lane the same two lines run on the lane interpreter (`.\.venv\Scripts\python.exe`)
-against the lane's dev store.
+**Every new migration needs its owner declaration.** Beside the SQL files,
+`migrations/rehearsal_declarations.py` defines `DECLARATIONS = {<version>: DeclaredChange |
+(DeclaredChange, …)}` (persistence `store_compare.DeclaredChange`). An entry declares:
+- the **objects** the migration may change: tables, and every index or trigger it creates, drops or alters;
+- the **assertion** `(before, after) -> [problems]` that must hold over them;
+- a **description**;
+- `intentional_loss=True` when it drops data on purpose (the release then asks a PL approval of the measured loss).
+
+A `DROP COLUMN` rebuilds the table's named indexes and renumbers their column ids, so each
+named index on that table (e.g. the `idx_ri_*` of `runtime_instances`) must be among the
+declared objects too. A migration without an entry may change nothing but `_schema_version`:
+`release-preview` blocks every expected migration without an entry (`MIGRATION_UNDECLARED`), and
+the final rehearsal blocks the comparison of an undeclared change. Today this directory holds
+no `rehearsal_declarations.py`, so the next registry migration must bring one.
 
 `--db` takes a LOGICAL name resolved through the db registry, so there is no
 way to point it at a scratch file; that is the point. A verified

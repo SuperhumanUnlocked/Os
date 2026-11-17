@@ -21,7 +21,9 @@ The ``check()`` function:
 On success returns ``BootstrapResult(ok=True, state=OK, ...)``. On failure
 returns a result with ``ok=False`` plus a human-readable reason and, where
 applicable, a ``recovery_command`` string the caller can display to the
-operator.
+operator. That command is the unmarked store's (``migrate up`` for missing,
+empty and outdated); for a store under a productive marker the caller shows
+``productive_recovery_command`` instead (``check`` reads no marker).
 
 Errors outside the 6-state table (for example, a file that exists but is
 not a valid SQLite database) propagate as ``sqlite3.DatabaseError``. The
@@ -36,6 +38,10 @@ from enum import StrEnum
 from pathlib import Path
 
 from Gepetto.persistence._db import connect_read
+from Gepetto.persistence.state_root import (
+    PRODUCTIVE_RELEASE_INSTRUCTION,
+    productive_missing_command,
+)
 
 # Prefix for recovery commands embedded in the result. Kept central so
 # that a CLI rename would only need to be changed here.
@@ -183,6 +189,28 @@ def check(
         db_path=db_path,
         db_name=db_name,
     )
+
+
+# The states whose recovery ``check`` gives as ``migrate up``: right for an
+# unmarked (lane, test) store, refused for a store under a productive marker.
+MIGRATE_UP_STATES = frozenset({BootstrapState.DB_MISSING, BootstrapState.DB_EMPTY,
+                               BootstrapState.NEEDS_MIGRATION})
+
+
+def productive_recovery_command(state: str, db_name: str, *, recovery_arm: bool) -> str | None:
+    """The shared productive instruction (``state_root``) in place of ``migrate
+    up`` for a store under a productive marker; ``None`` for any other state.
+
+    Outdated: only a release migrates it. Missing or empty: a migration never
+    creates a productive store; a lost one comes back by recovery
+    (``recover``, or ``restore`` of a named snapshot for a role without a
+    recovery arm), a new role only by a release.
+    """
+    if state == BootstrapState.NEEDS_MIGRATION:
+        return PRODUCTIVE_RELEASE_INSTRUCTION
+    if state in (BootstrapState.DB_MISSING, BootstrapState.DB_EMPTY):
+        return productive_missing_command(db_name, recovery_arm=recovery_arm)
+    return None
 
 
 def _fail(

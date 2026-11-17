@@ -10714,6 +10714,7 @@
   "Gepetto/persistence/bootstrap.py": {
    "production": [
     "Gepetto/E3/assessment/assessment_db.py",
+    "Gepetto/persistence/cli.py",
     "Gepetto/persistence/seed.py",
     "Gepetto/persistence/startup_integrity.py"
    ],
@@ -10732,6 +10733,7 @@
     "Gepetto/persistence/cli.py",
     "Gepetto/persistence/lane_provision.py",
     "Gepetto/persistence/lane_reference.py",
+    "Gepetto/persistence/migration_rehearsal.py",
     "Gepetto/persistence/reference_intake.py"
    ],
    "providers": [],
@@ -11106,6 +11108,7 @@
     "Gepetto/MK/governance/store.py",
     "Gepetto/persistence/_db.py",
     "Gepetto/persistence/adopt.py",
+    "Gepetto/persistence/bootstrap.py",
     "Gepetto/persistence/cli.py",
     "Gepetto/persistence/db_registry.py",
     "Gepetto/persistence/lane_provision.py",
@@ -11265,7 +11268,8 @@
    "production": [],
    "providers": [],
    "tests": [
-    "Gepetto/E3/devtools/tests/test_release_activate.py"
+    "Gepetto/E3/devtools/tests/test_release_activate.py",
+    "Gepetto/persistence/tests/test_cli.py"
    ]
   },
   "Gepetto/persistence/tests/test_migration_rehearsal.py": {

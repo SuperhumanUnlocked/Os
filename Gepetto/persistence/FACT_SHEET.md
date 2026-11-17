@@ -129,7 +129,7 @@ python -m Gepetto.persistence <command> [options]
 
 | Command | Purpose |
 |---------|---------|
-| `status [--db <n>]` | Report per-DB schema version vs. expected. Exit 0 iff every listed DB is OK — `assessment` included (its line carries `NOT_BOOT_GATED`; `unstamped` counts as OK). |
+| `status [--db <n>]` | Report per-DB schema version vs. expected. Exit 0 iff every listed DB is OK — `assessment` included (its line carries `NOT_BOOT_GATED`; `unstamped` counts as OK). A store under a productive marker never gets `migrate up` as its `recovery:` line (Bootstrap Check below). |
 | `migrate up --db <n> [--target N] [--dry-run]` | Apply pending migrations to an **unmarked** (dev, lane, test) store. A real apply with pending work takes a verified `pre_migration` snapshot first; a snapshot failure aborts the migration. Dry runs and fresh DBs take none. On a **marked** (productive) store it never migrates and never opens the live file: version, `CODE_TOO_OLD` and `--dry-run` come from a byte copy (`migration_admission.pending_from_copy`). No pending work → `no pending migrations`, exit 0. Pending work → stderr `migrate up \| REFUSED \| RELEASE_MIGRATION_REQUIRED \| <path> pending migrations NNN, … (vA -> vB); pending migrations of a productive store run only inside a release: gepetto.cmd release <tag> (Core/Runbook.md, Release with one command)`, exit 1. An absent marked store → `REFUSED \| STORE_MISSING`, exit 1: a migration never creates one. |
 | `adopt --db <n> --as-version N` | One-shot adoption of pre-existing DB with fingerprint verification. |
 | `seed --db <n> [--force]` | Apply ordered seed files. Refuses on non-empty target unless `--force`. |
@@ -541,7 +541,7 @@ Both run on the **candidate's** code before SWITCH, as plain child processes of 
 
 Result: `{"command": "release-preview", "counts": {BLOCK, WARN, INFO}, "changes_expected": bool, "expected_migrations": {role: [versions]}, "reference": {role: {introduced, changed, omitted, unchanged}}}`; `changes_expected` is false only with no expected migration and both artifacts unchanged.
 
-**`release-rehearse`** reads the receipt (`--receipt`), refuses one of another tag or commit than the executing release, and takes the receipt's `snapshots[{db, path, sha256}]`. **NO-CHANGE** (no record, line `release-rehearse | NO-CHANGE | …`): both reference artifacts unchanged and no snapshot below its role's expected version (probed on a verified copy). Otherwise `rehearse_release` with `REHEARSAL_TOOLINGS` on copies in `<scratch-dir>\release-rehearse-<hex>\` (removed on every path; refused under a productive marker). Lines: per role `release-rehearse | <role> | <verdict> | state=<state> | reasons=<…>`, per judged ID `release-rehearse | <role> | <IdVerdict.line()>`, per required approval `release-rehearse | APPROVAL <n> | <text line>`:
+**`release-rehearse`** reads the receipt (`--receipt`), refuses one of another tag or commit than the executing release, and takes the receipt's `snapshots[{db, path, sha256}]`. **NO-CHANGE** (no record, line `release-rehearse | NO-CHANGE | …`): both reference artifacts unchanged and no snapshot below its role's expected version (probed on a verified copy). Otherwise `rehearse_release` with `REHEARSAL_TOOLINGS` on copies in `<scratch-dir>\release-rehearse-<hex>\` (removed on every path; refused under a productive marker). Lines: per role `release-rehearse | <role> | <verdict> | state=<state> | reasons=<…>`, per judged ID `release-rehearse | <role> | <IdVerdict.line()>`; for a role whose record is BLOCK or APPROVAL_REQUIRED each comparison finding `release-rehearse | <role> | FINDING | migration <NNN>|reference ADD | <code> | <table>[.<column>] | count=<n>` followed by its capped examples `release-rehearse | <role> | EXAMPLE | <json>` (see *Operator findings* below); per required approval `release-rehearse | APPROVAL <n> | <text line>`:
 
 ```
 CONFLICT_EXCEPTION <db> <id>
@@ -555,6 +555,8 @@ INTENTIONAL_LOSS <db> migration <NNN>
 ```
 
 Result: `{"command": "release-rehearse", "verdict": "NO-CHANGE" | "PASS" | "APPROVAL_REQUIRED" | "BLOCK", "rehearsals": [{"db", "record"}] (exactly as the receipt carries them), "approvals": [{"kind", "db", "text": [lines], "entry": <approval_entry(…)>}]}`. Exit 1 for BLOCK, else 0 (APPROVAL_REQUIRED included: the flow asks per approval and adds the accepted `entry` to the receipt's `approvals`).
+
+**Operator findings** (F191-03). The verdict record keeps of each comparison finding only code, object, column and count, and stays value-free. Beside the records, outside every digest, `rehearse_release` returns `ReleaseRehearsal.findings[role]`: per comparison (each migration step, and each reference ADD step) `migration_rehearsal.operator_findings` = `{version, code, object, column, count, examples}`, the examples being `store_compare`'s (capped by `example_cap`, default 5). **Binding rule:** a value is shown only for a column the role's owner classification manifest (`DbSpec.manifest_path`) classifies `seedable-public`; every other value is `<withheld>` — `seedable-local` (it holds bindings such as `client_bindings.binding_value` and placement alike, and the class cannot tell them apart), runtime and secret classes, unclassified columns, every column of a role without a manifest (access, assessment) or with an unreadable one, and any example field other than `key` / `row` (per column), `before` / `after` (by the finding's column) and the `before_count` / `after_count` integers. A binding value therefore never reaches a line, whatever the finding.
 
 **`release-receipt-check`** (`--receipt`, `--rehearsal-result` = a file holding the last line `release-rehearse` printed) proves, before the cut-over, that the receipt file the flow wrote carries what the rehearsal returned: every `rehearsals[].record` matches its `record_digest` (`RECORD_DIGEST`), `rehearsals` equals the result's `rehearsals` (`REHEARSALS_DIFFER`) and `approvals` equals the result's approval `entry` list (`APPROVALS_DIFFER`), each compared as canonical JSON, so a changed type, date or float is a difference. Refuses (3) unreadable inputs, a result that is not a `release-rehearse` answer, and a receipt of another tag or commit. Lines `release-receipt-check | OK | …` or `| MISMATCH | <code>: …`; result `{"command", "ok", "mismatches"}`; exit 0 equal, 1 a mismatch. Opens no store (write-free).
 
@@ -636,6 +638,15 @@ It never migrates. If step 1 or 2 cannot complete it raises `RestoreRefused` bef
 | exists, version | present | `> expected` | `CODE_TOO_OLD` | manual investigation |
 
 Outside the table: a file that exists but is not a valid SQLite DB raises `sqlite3.DatabaseError` to the caller.
+
+The Recovery column is an **unmarked** (lane, test) store's: `check` reads no marker. For a store under a productive marker `migrate up` is refused, so `status` prints `bootstrap.productive_recovery_command` in its place for the three `migrate up` states (`MIGRATE_UP_STATES`), with the shared wording of `state_root`:
+
+| State | Recovery under a productive marker |
+|---|---|
+| `NEEDS_MIGRATION` | `PRODUCTIVE_RELEASE_INSTRUCTION` (only a release migrates it) |
+| `DB_MISSING`, `DB_EMPTY` | `productive_missing_command`: `recover --db <n>` for a role with a recovery arm (registry, governance: `_recovery_context`), else `restore --db <n> --snapshot <path>` — a lost store comes back by recovery, a new role only by a release |
+
+`preflight` and the boot already plan the same commands (`recovery.plan_recovery`).
 
 ---
 

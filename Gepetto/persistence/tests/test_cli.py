@@ -43,6 +43,7 @@ from Gepetto.persistence.tests.test_lane_provision import (  # noqa: F401
     lane,
     world,
 )
+from Gepetto.persistence.tests.test_migration_admission import production  # noqa: F401 - fixture
 
 # ==========================================================================
 # Helpers
@@ -211,6 +212,32 @@ def test_a_command_outcome_maps_to_its_exit(tmp_path, capsys, build, argv, exit_
     out, err = capsys.readouterr()
     assert rc == exit_code
     assert text in (out if stream == "out" else err)
+
+
+def test_status_of_a_productive_store_gives_the_productive_instruction(production, tmp_path, capsys):  # noqa: F811
+    """Under a productive marker `migrate up` is refused, so status never
+    advises it: an outdated store gets the release instruction, a missing one
+    the recovery of its role (recover with an arm, restore without). The
+    unmarked cases above keep `migrate up`."""
+    state, _ = production
+    build = tmp_path / "build"
+    outdated = _migrated(build, "CREATE TABLE more (x INT);")["registry"]
+    target = state / "registry" / "registry.db"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(outdated.db_path.read_bytes())  # built unmarked, then placed
+    specs = _registry(
+        _spec("registry", target, outdated.migrations_dir, db_role="registry", schema_owner="EC"),
+        _spec("governance", state / "governance" / "governance.db", outdated.migrations_dir,
+              db_role="governance", schema_owner="MK"),
+        _spec("access", state / "access" / "access.db", outdated.migrations_dir,
+              db_role="access", schema_owner="EC"),
+    )
+    assert main(["status"], db_registry=specs) == 1
+    out = capsys.readouterr().out
+    assert "migrate up" not in out
+    assert f"  recovery: {state_root.PRODUCTIVE_RELEASE_INSTRUCTION}" in out
+    assert "  recovery: python -m Gepetto.persistence recover --db governance" in out
+    assert "  recovery: python -m Gepetto.persistence restore --db access --snapshot <path>" in out
 
 
 @pytest.mark.tier_b

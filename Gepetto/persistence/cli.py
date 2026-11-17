@@ -39,6 +39,7 @@ from Gepetto.persistence.adopt import (
     adopt,
 )
 from Gepetto.persistence.baseline import export_baseline
+from Gepetto.persistence.bootstrap import MIGRATE_UP_STATES, productive_recovery_command
 from Gepetto.persistence.classification import (
     ClassificationError,
     ManifestParseError,
@@ -240,8 +241,17 @@ def _status_one(spec: DbSpec) -> bool:
         )
         if result.detail:
             print(f"  detail: {result.detail}")
-    if result.recovery_command:
-        print(f"  recovery: {result.recovery_command}")
+    recovery = result.recovery_command
+    if (recovery and result.raw_state in MIGRATE_UP_STATES
+            and productive_marker(spec.db_path) is not None):
+        # `migrate up` is refused for a productive store: the shared productive
+        # instruction instead, with the role's recovery arm for a missing one.
+        capability = _recovery_context(spec, expected).capability
+        recovery = productive_recovery_command(
+            result.raw_state, spec.name,
+            recovery_arm=capability.snapshot_restore or capability.seed_restore)
+    if recovery:
+        print(f"  recovery: {recovery}")
 
     return result.category is IntegrityCategory.OK
 
@@ -1350,8 +1360,12 @@ def cmd_release_rehearse(args: argparse.Namespace, db_registry: Mapping[str, DbS
     NO-CHANGE (no record) when both reference artifacts are unchanged and no
     snapshot has a pending migration; otherwise ``rehearse_release`` with
     ``REHEARSAL_TOOLINGS``: per role ``release-rehearse | <role> | <verdict> |
-    state=<state> | reasons=<…>``, per judged ID its ``IdVerdict.line()``, per
-    required approval its text block and its ready receipt entry. Last line:
+    state=<state> | reasons=<…>``, per judged ID its ``IdVerdict.line()``; for
+    a role that is BLOCK or APPROVAL_REQUIRED each comparison finding
+    (``FINDING | migration <NNN>|reference ADD | <code> | <table>[.<column>] |
+    count=<n>``) and its capped examples (``EXAMPLE | <json>``, a value shown
+    only for a seedable-public column, else ``<withheld>``); per required
+    approval its text block and its ready receipt entry. Last line:
     the JSON result (``verdict``, ``rehearsals`` exactly as the receipt
     carries them, ``approvals``). Exit 0 / 1 (a BLOCK record) / 3 (refused).
     No scratch is left behind.
@@ -1363,6 +1377,7 @@ def cmd_release_rehearse(args: argparse.Namespace, db_registry: Mapping[str, DbS
     from Gepetto.persistence import reference_intake as ri
     from Gepetto.persistence.migration_admission import approval_entry
     from Gepetto.persistence.migration_rehearsal import (
+        APPROVAL_REQUIRED,
         BLOCK,
         REFERENCE_ROLES,
         RehearsalRefused,
@@ -1446,6 +1461,19 @@ def cmd_release_rehearse(args: argparse.Namespace, db_registry: Mapping[str, DbS
         print(f"{label} | {name} | {record['verdict']} | state={record['state']} | reasons={reasons}")
         for verdict in result.verdicts.get(name, ()):
             print(f"{label} | {name} | {verdict.line()}")
+        if record["verdict"] in (BLOCK, APPROVAL_REQUIRED):
+            # The operator's own data at a block or an approval: the comparison
+            # findings with their capped examples, a value shown only for a
+            # seedable-public column (migration_rehearsal.operator_findings).
+            for finding in result.findings.get(name, ()):
+                where = f"{finding['object']}.{finding['column']}" if finding["column"] else finding["object"]
+                step = (f"migration {int(finding['version']):03d}" if finding["version"] is not None
+                        else "reference ADD")
+                print(f"{label} | {name} | FINDING | {step} | {finding['code']} | {where} | "
+                      f"count={finding['count']}")
+                for example in finding["examples"]:
+                    print(f"{label} | {name} | EXAMPLE | "
+                          f"{json.dumps(example, sort_keys=True, ensure_ascii=False)}")
         for required in record["approvals_required"]:
             text = _approval_text(required, verdicts)
             number = len(approvals) + 1

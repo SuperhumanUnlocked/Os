@@ -195,7 +195,15 @@ Grant targets are classified **before any write** (`topology_apply.apply_topolog
 
 Expected governance version: 7. A store at an older version is `needs_migration` until it is migrated: a lane store by `python -m Gepetto.persistence migrate up --db governance` (snapshot first), a productive one only by a release (`GovernanceSchemaMismatch` then names the release instruction instead of `migrate up`).
 
-Migrations are linear, no down-migrations. Runner is `Gepetto.persistence.runner.MigrationRunner` (see Persistence FS).
+Migrations are linear, no down-migrations. Runner is `Gepetto.persistence.runner.MigrationRunner` (see Persistence FS). A productive store is migrated only by a release: its `release-migrate`, after the cut-over and before the start (`tools/release/README.md`, *Flow, migration*).
+
+**Every new migration needs its owner declaration.** Beside the SQL files, `migrations/rehearsal_declarations.py` defines `DECLARATIONS = {<version>: DeclaredChange | (DeclaredChange, …)}` (persistence `store_compare.DeclaredChange`). An entry declares:
+- the **objects** the migration may change: tables, and every index or trigger it creates, drops or alters;
+- the **assertion** `(before, after) -> [problems]` that must hold over them;
+- a **description**;
+- `intentional_loss=True` when it drops data on purpose (the release then asks a PL approval of the measured loss).
+
+A `DROP COLUMN` (and a table rebuild such as 006's) rebuilds the table's named indexes and renumbers their column ids, so each named index of that table must be declared too. A migration without an entry may change nothing but `_schema_version`: `release-preview` blocks every expected migration without an entry (`MIGRATION_UNDECLARED`), and the final rehearsal blocks the comparison of an undeclared change. Today this directory holds no `rehearsal_declarations.py`, so the next governance migration must bring one.
 
 Seed: `seeds/001_all_slots.sql` inserts only `internal_0` (Client Roster above). `seeds/governance_baseline.json` is the store's baseline export (`DbSpec.baseline_path`), not seed SQL.
 
