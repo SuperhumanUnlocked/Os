@@ -313,7 +313,12 @@ def test_a_restore_one_migration_back_on_a_marked_root_passes_the_restored_check
     """The way back's restore on a productive root: the live store is one
     migration ahead of its stop-state snapshot (the release migrated it);
     `restore --allow-downgrade` puts the snapshot back and `release-store-check
-    --restored` proves the live file is the snapshot's bytes. A source
+    --restored` proves the live file is the snapshot's bytes. Then the
+    form the UNKNOWN way back prints for a role whose version did not move:
+    the live store, still at the snapshot's version, was written after it;
+    `restore --allow-downgrade` puts the snapshot back (no downgrade) and
+    `--restored` passes. The stop-state snapshot outlives both restores
+    (their `pre_restore` snapshots prune only their own tag). A source
     damaged after the receipt was written fails `--sources`."""
     import hashlib
     import json
@@ -343,6 +348,23 @@ def test_a_restore_one_migration_back_on_a_marked_root_passes_the_restored_check
     assert "registry | restore restored | v2 -> v1 (downgrade) | " in capsys.readouterr().out
     assert main(["release-store-check", "--receipt", str(receipt), "--restored"], db_registry=specs) == 0
     assert "release-store-check | VERDICT | PASS | restored" in capsys.readouterr().out
+
+    # The same version: written after the snapshot, version unmoved (v1).
+    with closing(sqlite3.connect(str(live))) as conn:
+        conn.execute("INSERT INTO models(model_id) VALUES ('after the snapshot')")
+        conn.commit()
+    assert main(["release-store-check", "--receipt", str(receipt), "--restored"], db_registry=specs) == 1
+    capsys.readouterr()
+    assert main(["restore", "--db", "registry", "--snapshot", str(snapshot), "--allow-downgrade"],
+                db_registry=specs) == 0
+    out = capsys.readouterr().out
+    assert "registry | restore restored | v1 -> v1 | " in out and "(downgrade)" not in out, out
+    assert hashlib.sha256(live.read_bytes()).hexdigest() == json_entry(receipt, "registry")["sha256"]
+    assert main(["release-store-check", "--receipt", str(receipt), "--restored"], db_registry=specs) == 0
+    assert "release-store-check | VERDICT | PASS | restored" in capsys.readouterr().out
+    assert hashlib.sha256(snapshot.read_bytes()).hexdigest() == json_entry(receipt, "registry")["sha256"]
+    assert sorted(p.name.split(".")[2] for p in snapshot.parent.glob("registry.*.pre_restore.snapshot.db")) == [
+        "v1", "v2"], "one pre_restore snapshot per restore, the stop-state snapshot untouched"
 
     snapshot.write_bytes(snapshot.read_bytes()[:-1] + b"\x01")    # damaged after the receipt was written
     assert main(["release-store-check", "--receipt", str(receipt), "--sources"], db_registry=specs) == 1
