@@ -175,7 +175,7 @@ immediately before every new cut-over; any failure = exit 2, no junction and no 
 |---|---|
 | release lock | missing, or not this operation's |
 | instance | `instance\runtime.local.json` missing |
-| services | a listener on any port the instance configures, or a live / unverifiable lifecycle lock |
+| services | a listener on any port the instance configures, or a live / unverifiable lifecycle lock; or a port observation that was not made (`the port observation was not made (<by>: <reason>)`) — the TCP table could not be run, exited non-zero or had no readable row. When the release that answers has a probe without that signal (older than F191-12), a witness read of the TCP table through psutil decides whether the observation was made, and its listeners on those ports count too |
 | writers | any MCP adapter, tunnel or uninspectable python of this ProdRoot (the flow's writer rules below); one check, no prompt; never ended |
 | stores | any DbSpec file or sidecar HELD or UNKNOWN (the flow's holder probe below); an absent store is held by nobody and is printed `ABSENT` — the tools never create or restore one, and a switch says nothing about instance readiness (the flow's snapshot stage still needs all four present) |
 

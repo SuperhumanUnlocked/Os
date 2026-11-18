@@ -746,7 +746,7 @@ answer a different question than the service's own bind.
 | `internal_failure(exc, *, runtime=None, stage="campaign")` | **impure** | Crash → classified `FAILED(INTERNAL)` | `CampaignReport` |
 | `probes.load_config_safely()` | **impure** | `load_config()` without raising | `(config, error)` |
 | `probes.observe_environment(config, *, interpreter=None)` | **impure** | Filesystem/PATH facts | `EnvironmentObservation` |
-| `probes.observe_ports(ports)` | **impure** | Listeners + TIME_WAIT, tree-aware | `dict[int, PortObservation]` |
+| `probes.observe_ports(ports)` | **impure** | Listeners + TIME_WAIT, tree-aware; fail-closed: a TCP table (netstat) that cannot run, exits non-zero or has no readable row gives every port `unobserved=<reason>`; a process table (Win32_Process) that fails the same ways gives every listener `owner_unknown=<reason>` (F191-12) | `dict[int, PortObservation]` |
 | `probes.prove_port_usable(port, host="127.0.0.1", *, attempts=3, timeout=0.25)` | **impure** | Bounded bind proof | `PortUsabilityProof` |
 | `probes.probe_startup_evidence(fact, context)` | **impure** | Declared evidence, read-only | `(bool, str)` |
 | `probes.collect_persistence_dry_run(interpreter=None, *, timeout=120.0)` | **impure** | Run `preflight --dry-run` | `PersistenceDryRun` |
@@ -805,11 +805,17 @@ remains independently bootstrap-required with its own `URL /health`.
 
 | Class | Condition | Final? |
 |---|---|---|
+| `UNOBSERVED` | the observation carries `unobserved` (the TCP table could not be read) | yes |
+| `OWNER_UNKNOWN` | a listener carries `owner_unknown` (the process table could not be read) — neither ours nor foreign | yes |
 | `OWNED_BY_EXPECTED` | listener present AND signature matches listener or an ancestor | yes |
 | `FOREIGN_CONFLICT` | listener present, no signature match | yes |
 | `TRANSIENT_CANDIDATE` | TIME_WAIT > 0, no listener, no proof | **no** |
 | `FREE` | no listener + no TIME_WAIT, or a candidate with `proof.usable=True` | yes |
 | `TEMPORARILY_UNAVAILABLE` | proof failed, or observation absent | yes |
+
+The lifecycle projection reads `UNOBSERVED` as INDETERMINATE and `OWNER_UNKNOWN`
+as ALIVE + UNVERIFIED: STATUS reports `UNKNOWN` (exit 1), STOP and RESTART
+refuse, and the refusal line carries the failed read's reason.
 
 Owner match folds path case and slash direction, and walks `command_line` then
 `ancestor_command_lines` — under a uv trampoline the socket owner is the
@@ -824,6 +830,8 @@ proof reintroduces the TIME_WAIT race the proof exists to close.
 | `TRANSIENT_CANDIDATE` | — | `WAIT_PORT` |
 | `TEMPORARILY_UNAVAILABLE` | — | `BLOCKED` / `PORT_STILL_UNAVAILABLE` |
 | `FOREIGN_CONFLICT` | — | `CONFLICT` / `FOREIGN_OWNER` |
+| `UNOBSERVED` | — | `BLOCKED` / `PORT_UNOBSERVED` |
+| `OWNER_UNKNOWN` | — | `BLOCKED` / `OWNER_UNKNOWN` |
 | `OWNED_BY_EXPECTED` | evidence satisfied AND `evidence_requires` all `ALREADY_RUNNING` | `ALREADY_RUNNING` |
 | `OWNED_BY_EXPECTED` | evidence failed or absent | `BLOCKED` / `OWNED_BUT_EVIDENCE_FAILED` |
 | `OWNED_BY_EXPECTED` | `evidence_requires` not evaluable | `BLOCKED` / `EVIDENCE_NOT_EVALUABLE` |

@@ -565,7 +565,9 @@ class TestHelperProcessesCreateNoWindow:
         "call",
         [
             pytest.param(lambda: probes.collect_persistence_dry_run("py"), id="persistence"),
-            pytest.param(lambda: probes._tcp_rows(), id="netstat"),
+            # The recorded run answers nothing readable, which _tcp_rows reports
+            # as an observation not made; only the spawn flags are under test.
+            pytest.param(lambda: probes.observe_ports([1]), id="netstat"),
             pytest.param(lambda: probes._process_table.__wrapped__(), id="cim"),
         ],
     )

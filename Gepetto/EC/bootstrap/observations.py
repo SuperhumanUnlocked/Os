@@ -26,11 +26,16 @@ class ProcessObservation:
     trampoline splits every `.venv` python launch into two processes and the
     socket owner is the lower one (F4); matching only the direct PID would
     classify a correctly-owned port as foreign.
+
+    `owner_unknown` is the reason the process table could not be read (empty
+    when it was). Such a process has no command line and no ancestry: its
+    owner is unknown -- never "foreign" and never "ours" (F191-12).
     """
 
     pid: int
     command_line: str
     ancestor_command_lines: tuple[str, ...] = ()
+    owner_unknown: str = ""
 
     def __post_init__(self) -> None:
         if not isinstance(self.pid, int) or isinstance(self.pid, bool) or self.pid < 0:
@@ -39,6 +44,10 @@ class ProcessObservation:
             raise ValueError("process.command_line must be a string")
         if not isinstance(self.ancestor_command_lines, tuple):
             raise ValueError("process.ancestor_command_lines must be a tuple")
+        if not isinstance(self.owner_unknown, str):
+            raise ValueError("process.owner_unknown must be a string")
+        if self.owner_unknown and (self.command_line or self.ancestor_command_lines):
+            raise ValueError("a process whose owner is unknown carries no command lines")
 
     def chain(self) -> tuple[str, ...]:
         """Own command line first, then ancestors parent-upward."""
@@ -53,11 +62,17 @@ class PortObservation:
     TIME_WAIT. It is a separate field rather than a derived one because the
     listen-state query that the legacy launcher used cannot see them at all --
     that blind spot is the evidenced F5 restart race.
+
+    `unobserved` is the reason the TCP table could not be read (empty when it
+    was). A port observed that way has no listeners and no TIME_WAIT because
+    nobody looked, not because there are none: every consumer reads it as
+    "not observed", never as free (F191-12).
     """
 
     port: int
     listeners: tuple[ProcessObservation, ...] = ()
     time_wait: int = 0
+    unobserved: str = ""
 
     def __post_init__(self) -> None:
         if not isinstance(self.port, int) or isinstance(self.port, bool):
@@ -70,6 +85,10 @@ class PortObservation:
             raise ValueError("port observation.time_wait must be an int")
         if self.time_wait < 0:
             raise ValueError("port observation.time_wait must not be negative")
+        if not isinstance(self.unobserved, str):
+            raise ValueError("port observation.unobserved must be a string")
+        if self.unobserved and (self.listeners or self.time_wait):
+            raise ValueError("an unobserved port carries no listeners and no TIME_WAIT")
 
 
 @dataclass(frozen=True, slots=True)

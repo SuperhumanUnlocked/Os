@@ -78,6 +78,7 @@ class BlockReason(StrEnum):
     DEPENDENCY_NOT_SATISFIED = "DEPENDENCY_NOT_SATISFIED"
     DEPENDENCY_CYCLE = "DEPENDENCY_CYCLE"
     FOREIGN_OWNER = "FOREIGN_OWNER"
+    OWNER_UNKNOWN = "OWNER_UNKNOWN"
     UNRESOLVABLE_FACT = "UNRESOLVABLE_FACT"
 
 
@@ -346,6 +347,24 @@ def _base_action(
                 action=PlanAction.CONFLICT,
                 detail=classification.detail,
                 reason=BlockReason.FOREIGN_OWNER,
+                **common,
+            )
+        case PortClass.UNOBSERVED:
+            return _Base(
+                action=PlanAction.BLOCKED,
+                detail=classification.detail,
+                reason=BlockReason.PORT_UNOBSERVED,
+                **common,
+            )
+        case PortClass.OWNER_UNKNOWN:
+            # Not a CONFLICT: nobody proved the owner foreign. Not convergent
+            # either: nobody proved it ours. Blocked, with the failed read named.
+            return _Base(
+                action=PlanAction.BLOCKED,
+                detail=(
+                    f"{classification.detail}; not started, not adopted"
+                ),
+                reason=BlockReason.OWNER_UNKNOWN,
                 **common,
             )
 

@@ -297,6 +297,24 @@ def probe_startup_evidence(
 # accepted because the classifier must not depend on one tool's vocabulary.
 _LISTEN_STATES = frozenset({"LISTENING", "LISTEN"})
 
+# The two OS reads behind every port and owner answer. Module constants so a
+# release-tools case can make the real call fail on a copy of this file.
+_NETSTAT_ARGV = ("netstat", "-ano", "-p", "TCP")
+_PROCESS_SHELLS = ("pwsh", "powershell")
+
+
+class ObservationNotMade(RuntimeError):
+    """A read-only observation that could not be made; `reason` names it.
+
+    F191-12: "netstat could not run" and "no listener" used to be the same
+    empty answer. The reason travels on the observation instead, so no caller
+    can mistake an observation nobody made for a quiet port.
+    """
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
 
 def observe_ports(ports: Sequence[int]) -> dict[int, PortObservation]:
     """Observe listeners and server-side TIME_WAIT for each port. Read-only.
@@ -305,16 +323,27 @@ def observe_ports(ports: Sequence[int]) -> dict[int, PortObservation]:
     process holding the socket is the spawn's grandchild, so each listener
     carries its ancestor command lines and the classifier matches against the
     whole chain rather than one pid.
+
+    Fail-closed (F191-12): a TCP table that could not be read gives every port
+    an `unobserved` reason and no listener; a process table that could not be
+    read gives every listener an `owner_unknown` reason and no command line.
     """
     wanted = {int(port) for port in ports}
+    try:
+        rows = _tcp_rows()
+    except ObservationNotMade as exc:
+        return {port: PortObservation(port=port, unobserved=exc.reason) for port in sorted(wanted)}
+
     listeners: dict[int, list[ProcessObservation]] = {port: [] for port in wanted}
     time_wait: dict[int, int] = dict.fromkeys(wanted, 0)
-
-    for local_port, state, pid in _tcp_rows():
+    for local_port, state, pid in rows:
         if local_port not in wanted:
             continue
         if state in _LISTEN_STATES and pid:
-            listeners[local_port].append(_process_observation(pid))
+            # The process table is read only once a listener needs an owner.
+            listeners[local_port].append(
+                _process_observation(pid, owner_unknown=_process_table_failure())
+            )
         elif state == "TIME_WAIT":
             time_wait[local_port] += 1
 
@@ -329,15 +358,30 @@ def observe_ports(ports: Sequence[int]) -> dict[int, PortObservation]:
 
 
 def _tcp_rows() -> list[tuple[int, str, int]]:
-    """(local_port, state, pid) for every IPv4/IPv6 TCP row `netstat` reports."""
+    """(local_port, state, pid) for every IPv4/IPv6 TCP row `netstat` reports.
+
+    Raises `ObservationNotMade` when netstat cannot be run, exits non-zero, or
+    answers without one readable TCP row. A Windows host always has listening
+    TCP sockets of its own, so an empty table is unreadable output, never an
+    idle machine.
+    """
     try:
         completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
-            ["netstat", "-ano", "-p", "TCP"],
+            list(_NETSTAT_ARGV),
             capture_output=True, text=True, timeout=30.0, check=False,
             creationflags=NO_WINDOW,
         )
-    except (OSError, subprocess.SubprocessError):
-        return []
+    except subprocess.TimeoutExpired:
+        raise ObservationNotMade("the TCP table (netstat) gave no answer within 30 s") from None
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ObservationNotMade(
+            f"the TCP table (netstat) could not be run: {type(exc).__name__}: {exc}"
+        ) from None
+    if completed.returncode != 0:
+        raise ObservationNotMade(
+            f"the TCP table (netstat) exited {completed.returncode}"
+            + _tail(completed.stderr or completed.stdout)
+        )
     rows: list[tuple[int, str, int]] = []
     for line in completed.stdout.splitlines():
         parts = line.split()
@@ -349,10 +393,25 @@ def _tcp_rows() -> list[tuple[int, str, int]]:
         if not port_text.isdigit():
             continue
         rows.append((int(port_text), state, pid))
+    if not rows:
+        raise ObservationNotMade(
+            "the TCP table (netstat) answered without a readable TCP row"
+            + _tail(completed.stdout)
+        )
     return rows
 
 
-def _process_observation(pid: int) -> ProcessObservation:
+def _tail(text: str) -> str:
+    """The last non-empty line of a tool's output, for a failure reason."""
+    lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
+    return f" ({lines[-1][:160]})" if lines else ""
+
+
+def _process_observation(pid: int, *, owner_unknown: str = "") -> ProcessObservation:
+    """The listener `pid` with its ancestry, or with `owner_unknown` and no
+    command line when the process table could not be read."""
+    if owner_unknown:
+        return ProcessObservation(pid=pid, command_line="", owner_unknown=owner_unknown)
     command_lines = _command_lines()
     parents = _parent_map()
     chain: list[str] = []
@@ -370,8 +429,15 @@ def _process_observation(pid: int) -> ProcessObservation:
 
 
 @functools.lru_cache(maxsize=1)
-def _process_table() -> tuple[dict[int, str], dict[int, int]]:
-    """One CIM query for every process: command line and parent pid."""
+def _process_table() -> tuple[dict[int, str], dict[int, int], str]:
+    """One CIM query for every process: command line, parent pid, and the
+    reason the query failed ("" when it answered).
+
+    The failure is returned, not raised, because the answer is cached for the
+    process: an exception would re-run the query for every listener. It fails
+    when no pwsh/powershell is found or it cannot be run, exits non-zero, or
+    answers without one readable row (a running host always lists itself).
+    """
     # The separator is a REAL tab, written as `\t` in this Python literal and
     # therefore already a tab byte by the time PowerShell sees it. It used to be
     # written as a PowerShell escape inside a SINGLE-quoted string, where `t is
@@ -386,17 +452,30 @@ def _process_table() -> tuple[dict[int, str], dict[int, int]]:
     )
     command_lines: dict[int, str] = {}
     parents: dict[int, int] = {}
-    shell = shutil.which("pwsh") or shutil.which("powershell")
+    shell = next((found for name in _PROCESS_SHELLS if (found := shutil.which(name))), None)
     if shell is None:
-        return command_lines, parents
+        return command_lines, parents, (
+            "the process table (Win32_Process) could not be run: no pwsh or powershell found"
+        )
     try:
         completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
             [shell, "-NoProfile", "-NonInteractive", "-Command", script],
             capture_output=True, text=True, timeout=60.0, check=False,
             creationflags=NO_WINDOW,
         )
-    except (OSError, subprocess.SubprocessError):
-        return command_lines, parents
+    except subprocess.TimeoutExpired:
+        return command_lines, parents, (
+            "the process table (Win32_Process) gave no answer within 60 s"
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return command_lines, parents, (
+            f"the process table (Win32_Process) could not be run: {type(exc).__name__}: {exc}"
+        )
+    if completed.returncode != 0:
+        return command_lines, parents, (
+            f"the process table (Win32_Process) exited {completed.returncode}"
+            + _tail(completed.stderr or completed.stdout)
+        )
     for line in completed.stdout.splitlines():
         pid_text, _, rest = line.partition("\t")
         parent_text, _, cmdline = rest.partition("\t")
@@ -406,7 +485,12 @@ def _process_table() -> tuple[dict[int, str], dict[int, int]]:
         command_lines[pid] = cmdline.strip()
         if parent_text.strip().isdigit():
             parents[pid] = int(parent_text.strip())
-    return command_lines, parents
+    if not command_lines:
+        return command_lines, parents, (
+            "the process table (Win32_Process) answered without a readable row"
+            + _tail(completed.stderr or completed.stdout)
+        )
+    return command_lines, parents, ""
 
 
 def _command_lines() -> dict[int, str]:
@@ -415,3 +499,8 @@ def _command_lines() -> dict[int, str]:
 
 def _parent_map() -> dict[int, int]:
     return _process_table()[1]
+
+
+def _process_table_failure() -> str:
+    """Why the process table could not be read, or "" when it was."""
+    return _process_table()[2]

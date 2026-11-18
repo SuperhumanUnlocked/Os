@@ -33,6 +33,12 @@ class PortClass(StrEnum):
     TRANSIENT_CANDIDATE = "TRANSIENT_CANDIDATE"
     TEMPORARILY_UNAVAILABLE = "TEMPORARILY_UNAVAILABLE"
     FOREIGN_CONFLICT = "FOREIGN_CONFLICT"
+    # F191-12: the TCP table could not be read -- nothing is known about the
+    # port, least of all that it is free.
+    UNOBSERVED = "UNOBSERVED"
+    # F191-12: a listener whose process could not be read -- neither ours nor
+    # foreign, and never stopped, adopted or reported healthy.
+    OWNER_UNKNOWN = "OWNER_UNKNOWN"
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,7 +97,9 @@ def classify_port(
 
     Pure. `observation is None` means the port could not be observed at all,
     which is a classification failure and not an implicit FREE -- an unobserved
-    port must never be spawned into.
+    port must never be spawned into. An observation carrying `unobserved` is
+    UNOBSERVED with its reason; a listener carrying `owner_unknown` is
+    OWNER_UNKNOWN -- never FOREIGN_CONFLICT, never OWNED_BY_EXPECTED.
     """
     if observation is None:
         return PortClassification(
@@ -102,7 +110,30 @@ def classify_port(
 
     port = observation.port
 
+    if observation.unobserved:
+        return PortClassification(
+            port=port,
+            port_class=PortClass.UNOBSERVED,
+            detail=(
+                f"port {port} was not observed: {observation.unobserved}; "
+                "refusing to treat it as free"
+            ),
+        )
+
     if observation.listeners:
+        unknown = [item for item in observation.listeners if item.owner_unknown]
+        if unknown:
+            # Checked before any match: a listener without a command line
+            # matches no signature, and calling it foreign would be a guess.
+            return PortClassification(
+                port=port,
+                port_class=PortClass.OWNER_UNKNOWN,
+                detail=(
+                    f"listening, owner unknown (pid {unknown[0].pid}): "
+                    f"{unknown[0].owner_unknown}"
+                ),
+                owner_pid=unknown[0].pid,
+            )
         matched = [item for item in observation.listeners if _matches(item, signature)]
         if matched:
             # L2: listen + owner match against the declared execution identity.

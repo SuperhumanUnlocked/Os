@@ -466,6 +466,35 @@ _fault_after_cutover()
 """
 
 
+# Appended to a case's copy of an older probe (no `unobserved` signal): its
+# netstat cannot run, which that probe reads as "no listener" -- the witness
+# read of the fence snippet must still see the listener.
+_OLD_NETSTAT_FAULT = """
+_real_run = subprocess.run
+
+
+def _netstat_missing(argv, *args, **kwargs):
+    if list(argv)[:1] == ["netstat"]:
+        raise FileNotFoundError(2, "netstat")
+    return _real_run(argv, *args, **kwargs)
+
+
+subprocess.run = _netstat_missing
+"""
+
+# The same seat: the witness read itself cannot read the TCP table.
+_OLD_WITNESS_FAULT = """
+import psutil
+
+
+def _denied(*args, **kwargs):
+    raise psutil.AccessDenied()
+
+
+psutil.net_connections = _denied
+"""
+
+
 def _read_only_receipt(prod: Prod) -> None:
     for receipt in (prod.root / "release-ops").glob("*.json"):
         os.chmod(receipt, 0o444)
@@ -2063,6 +2092,44 @@ class TestCutoverRefusals:
             result = prod.activate("r1")
         _refused_untouched(prod, result, (None, None))
         assert f"services are running: listener on port {prod.ports['router']} (pid {os.getpid()})" in result.stderr
+
+    @pytest.mark.parametrize("probe,fault,listen,named", [
+        ("this", '_NETSTAT_ARGV = ("gepetto-no-such-netstat",)', False,
+         "the port observation was not made (probe: the TCP table (netstat) could not be run: FileNotFoundError"),
+        ("this", '_NETSTAT_ARGV = (sys.executable, "-c", "raise SystemExit(7)")', False,
+         "the port observation was not made (probe: the TCP table (netstat) exited 7"),
+        ("v1.5.0", _OLD_NETSTAT_FAULT, True, "services are running: listener on port {router} (pid {pid})"),
+        ("v1.5.0", _OLD_WITNESS_FAULT, False,
+         "the port observation was not made (witness: the witness TCP table (psutil) could not be read: AccessDenied"),
+        ("v1.5.0", "", False, None),
+    ], ids=["netstat-not-executable", "netstat-non-zero-exit", "old-probe-blind-witness-sees",
+            "old-probe-witness-fails", "old-probe-quiet-passes"])
+    def test_a_port_observation_not_made_is_refused(self, prod, probe, fault, listen, named):
+        """F191-12 at the fence: the outgoing release's probe answers. Its
+        netstat failing is a refusal naming it, never "no listener". A probe
+        older than the signal (production's v1.5.0, read from its tag) is
+        judged by the witness read: a listener its blind netstat missed still
+        blocks, a witness that cannot read refuses, a quiet host passes."""
+        bootstrap = prod.root / "releases" / "r1" / "Gepetto" / "EC" / "bootstrap"
+        if probe != "this":
+            for name in ("probes.py", "observations.py"):
+                write(bootstrap / name, subprocess.run(
+                    [GIT, "-C", str(REPO_ROOT), "show", f"{probe}:Gepetto/EC/bootstrap/{name}"],
+                    capture_output=True, check=True, creationflags=NO_WINDOW).stdout)
+        if fault:
+            write(bootstrap / "probes.py", (bootstrap / "probes.py").read_text(encoding="utf-8") + "\n" + fault + "\n")
+        prod.link("current", "r1")
+        with socket.socket() as listener:
+            if listen:
+                listener.bind(("127.0.0.1", prod.ports["router"]))
+                listener.listen()
+            result = prod.activate("r2")
+        if named is None:
+            assert result.returncode == EXIT_OK, result.stdout + result.stderr
+            assert "[fence] port observation made (by the witness)" in result.stdout
+            return
+        _refused_untouched(prod, result, ("r1", None))
+        assert named.format(router=prod.ports["router"], pid=os.getpid()) in result.stderr
 
     @pytest.mark.parametrize("holder,verdict", [
         (lambda: {"pid": os.getpid(), "run_id": "campaign:live", "started_at": "x"}, "UNKNOWN"),

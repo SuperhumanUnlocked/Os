@@ -3577,6 +3577,7 @@
    ],
    "tests": [
     "Gepetto/EC/bootstrap/tests/test_config_snapshot.py",
+    "Gepetto/EC/bootstrap/tests/test_convergence_regression.py",
     "Gepetto/EC/bootstrap/tests/test_plan.py",
     "Gepetto/EC/bootstrap/tests/test_ports.py",
     "Gepetto/EC/bootstrap/tests/test_preflight.py",
@@ -3713,6 +3714,7 @@
    "providers": [],
    "tests": [
     "Gepetto/EC/bootstrap/tests/test_campaign.py",
+    "Gepetto/EC/bootstrap/tests/test_convergence_regression.py",
     "Gepetto/EC/bootstrap/tests/test_facts.py",
     "Gepetto/EC/bootstrap/tests/test_plan.py",
     "Gepetto/EC/bootstrap/tests/test_ports.py",
@@ -5742,6 +5744,7 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/EC/bootstrap/tests/test_convergence_regression.py",
     "Gepetto/EC/bootstrap/tests/test_lock.py",
     "Gepetto/EC/bootstrap/tests/test_main.py",
     "Gepetto/EC/mainhost_lifecycle/tests/test_controller.py",
@@ -5791,6 +5794,7 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/EC/bootstrap/tests/test_convergence_regression.py",
     "Gepetto/EC/bootstrap/tests/test_main.py",
     "Gepetto/EC/mainhost_lifecycle/tests/test_controller.py",
     "Gepetto/EC/mainhost_lifecycle/tests/test_models.py",
@@ -5805,6 +5809,7 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/EC/bootstrap/tests/test_convergence_regression.py",
     "Gepetto/EC/bootstrap/tests/test_main.py",
     "Gepetto/EC/mainhost_lifecycle/tests/test_operations.py"
    ]

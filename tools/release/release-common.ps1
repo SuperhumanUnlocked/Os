@@ -347,11 +347,18 @@ print(json.dumps({"manifest": doc, "root": str(ident.root)}))
 # managed services, and no lifecycle lock held by a live or unverifiable owner.
 # The bootstrap's own config loader, port resolution, port observation and
 # holder classification -- read-only, as the bootstrap uses them.
+# `observation` says whether the port observation was made (F191-12): from the
+# probe's own signal (`unobserved`), or -- for an older release whose probe has
+# no signal and reads a TCP table it could not read as "no listener" -- from a
+# witness read of the TCP table through psutil (the guard's own dependency),
+# whose listeners on these ports count as well. A witness that cannot read
+# the table is an observation not made.
 $SERVICES_SNIPPET = @'
 import json, sys
 sys.path.insert(0, sys.argv[1])
 from Gepetto.EC.bootstrap import probes
 from Gepetto.EC.bootstrap.facts import SERVICE_FACTS
+from Gepetto.EC.bootstrap.observations import PortObservation
 from Gepetto.EC.bootstrap.ports import expected_port
 from Gepetto.EC.mainhost_lifecycle.guard import (
     LOCK_FILENAME, HolderVerdict, LockHolder, classify_holder, process_is_live,
@@ -364,6 +371,27 @@ context = config.as_context()
 ports = sorted({expected_port(fact, context) for fact in SERVICE_FACTS})
 observed = probes.observe_ports(ports)
 busy = {str(port): [item.pid for item in seen.listeners] for port, seen in observed.items() if seen.listeners}
+owner_unknown = []
+if "unobserved" in PortObservation.__dataclass_fields__:
+    failed = sorted({seen.unobserved for seen in observed.values() if seen.unobserved})
+    observation = {"made": not failed, "by": "probe", "reason": "; ".join(failed)}
+    owner_unknown = sorted({item.owner_unknown for seen in observed.values()
+                            for item in seen.listeners if item.owner_unknown})
+else:
+    import psutil
+    try:
+        table = psutil.net_connections(kind="tcp")
+    except Exception as exc:
+        table = None
+        reason = f"the witness TCP table (psutil) could not be read: {type(exc).__name__}: {exc}"
+    else:
+        reason = "" if table else "the witness TCP table (psutil) answered without a row"
+    observation = {"made": not reason, "by": "witness", "reason": reason}
+    for conn in table or ():
+        if conn.status == psutil.CONN_LISTEN and conn.laddr and conn.laddr.port in ports:
+            pids = busy.setdefault(str(conn.laddr.port), [])
+            if conn.pid and conn.pid not in pids:
+                pids.append(conn.pid)
 lock_path = config.paths.logs_dir.resolve() / LOCK_FILENAME
 lock = "absent"
 if lock_path.exists():
@@ -376,7 +404,8 @@ if lock_path.exists():
     else:
         lock = classify_holder(holder, process_is_live).value
 print(json.dumps({"ports": ports, "busy": busy, "lock": lock, "lock_path": str(lock_path),
-                  "stale_ok": lock == HolderVerdict.STALE.value}))
+                  "stale_ok": lock == HolderVerdict.STALE.value,
+                  "observation": observation, "owner_unknown": owner_unknown}))
 '@
 
 # The DbSpec paths and what the next `snapshot` will prune (snapshot._prune
@@ -488,11 +517,21 @@ function Invoke-RootPython([string]$Root, [string]$InstanceDir, [string]$Snippet
 }
 
 function Get-ServicesProblem($Answer) {
-    <# $null when the $SERVICES_SNIPPET answer proves the services stopped. #>
+    <# $null when the $SERVICES_SNIPPET answer proves the services stopped.
+       A port observation that was not made, or an answer that does not say
+       whether it was, proves nothing (F191-12). #>
     if ($Answer.ContainsKey('error')) { return "cannot prove the services stopped: configuration did not load ($($Answer.error))" }
+    if (-not $Answer.ContainsKey('observation') -or $Answer.observation -isnot [System.Collections.IDictionary]) {
+        return 'cannot prove the services stopped: the port observation does not say whether it was made'
+    }
+    if ($Answer.observation.made -isnot [bool] -or -not $Answer.observation.made) {
+        return "cannot prove the services stopped: the port observation was not made ($($Answer.observation.by): $($Answer.observation.reason))"
+    }
     if ($Answer.busy.Count -gt 0) {
         $ports = ($Answer.busy.Keys | Sort-Object | ForEach-Object { "$_ (pid $($Answer.busy[$_] -join ','))" }) -join ', '
-        return "services are running: listener on port $ports"
+        $unknown = @($Answer.owner_unknown | Where-Object { $_ })
+        $owner = if ($unknown.Count -gt 0) { "; owner unknown: $($unknown -join '; ')" } else { '' }
+        return "services are running: listener on port $ports$owner"
     }
     if ($Answer.lock -ne 'absent' -and -not $Answer.stale_ok) {
         return "a lifecycle lock is held ($($Answer.lock)): $($Answer.lock_path)"
@@ -828,6 +867,7 @@ function Assert-CutoverFence([string]$ProdRootFull, [string]$CodeRoot, [string]$
     $held = @(Get-HolderProblems $stores -AbsentIsFree)
     if ($held.Count -gt 0) { Stop-Refused "BLOCKED: not provably free: $($held -join '; ')" }
     Write-Host "[fence] services stopped (ports $($services.ports -join ', '); lock $($services.lock)); no writer (probes on $CodeRoot)"
+    Write-Host "[fence] port observation made (by the $($services.observation.by))"
     foreach ($name in $stores.Keys) {
         $state = if (-not (Test-Path -LiteralPath $stores[$name].db)) { 'ABSENT (not created here; a switch proves nothing about readiness)' } else { 'FREE' }
         Write-Host "[fence] store $name $($stores[$name].db) $state"

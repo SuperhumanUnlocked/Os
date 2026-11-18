@@ -14,7 +14,10 @@ Two silent probe defects, each sufficient on its own to break L2 convergence:
   which alone makes owner matching impossible.
 
 With both fixed, a live stack plans `ALREADY_RUNNING`/`OWNED_BY_EXPECTED` and
-nothing is spawned. The remaining classes here are the belts: even if a future
+nothing is spawned. A third shape of the same silence (F191-12): a netstat or
+process query that could not run answered exactly like an idle port or a
+foreign owner; it now travels as an observation not made, and every consumer
+refuses on it. The remaining classes here are the belts: even if a future
 classifier bug plans `START` against a live service again, the campaign must
 classify rather than crash.
 
@@ -26,6 +29,7 @@ from __future__ import annotations
 
 import os
 import socket
+import subprocess
 
 import pytest
 
@@ -33,13 +37,23 @@ from Gepetto.EC.bootstrap import probes
 from Gepetto.EC.bootstrap.campaign import apply, internal_failure
 from Gepetto.EC.bootstrap.capture import CaptureStore
 from Gepetto.EC.bootstrap.lock import CampaignLock
-from Gepetto.EC.bootstrap.planning import CampaignCause, CampaignVerdict, PlanAction
+from Gepetto.EC.bootstrap.observations import CampaignObservations
+from Gepetto.EC.bootstrap.planning import (
+    BlockReason,
+    CampaignCause,
+    CampaignVerdict,
+    PlanAction,
+    plan,
+)
+from Gepetto.EC.bootstrap.tests.support import make_config, passing_preflight
 from Gepetto.EC.bootstrap.tests.test_campaign import (
     PORTS,
     RecordingSpawner,
     runtime_for,
     start_plan,
 )
+from Gepetto.EC.mainhost_lifecycle.models import LifecycleState
+from Gepetto.EC.mainhost_lifecycle.operations import ExitClass, MainHostOperations
 
 WINDOWS_ONLY = pytest.mark.skipif(
     os.name != "nt", reason="the probe reads Windows netstat/CIM output"
@@ -450,3 +464,95 @@ class TestCrashAbandonedLock:
             runtime_for(tmp_path, lock=CampaignLock(path)),
         )
         assert any("cleared a stale campaign lock" in item for item in report.warnings)
+
+
+# --------------------------------------------------------------------------- #
+# F191-12 -- an observation that could not be made is not "nothing there"
+# --------------------------------------------------------------------------- #
+
+_NETSTAT_OK = (
+    "\nActive Connections\n\n"
+    "  Proto  Local Address          Foreign Address        State           PID\n"
+    f"  TCP    127.0.0.1:{PORTS['access']}         0.0.0.0:0              LISTENING       4242\n"
+)
+
+
+def _fault_netstat_not_executable(argv):
+    raise FileNotFoundError(2, "The system cannot find the file specified")
+
+
+def _fault_netstat_exit(argv):
+    return subprocess.CompletedProcess(argv, 1, "", "The requested operation requires elevation.\n")
+
+
+def _fault_process_query(argv):
+    if argv[0] == "netstat":
+        return subprocess.CompletedProcess(argv, 0, _NETSTAT_OK, "")
+    return subprocess.CompletedProcess(argv, 1, "", "Get-CimInstance: Access denied\n")
+
+
+class TestAnObservationNotMadeRefuses:
+    """F191-12: netstat that could not run read as "no listener", and a process
+    table that could not be read made every listener foreign. Both answers
+    reached STOP and START as a normal port state: STOP saw every service
+    ABSENT and reported the scope STOPPED without stopping anything; START
+    would spawn onto ports nobody looked at.
+
+    The real probes run against a faked OS answer, and the real consumers
+    decide on what they return: the start plan refuses, STOP refuses without
+    a stop call, STATUS reports UNKNOWN -- each naming the failed read.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _fresh_process_table(self):
+        # The table is cached for the process; a faked failure must not leak.
+        probes._process_table.cache_clear()
+        yield
+        probes._process_table.cache_clear()
+
+    @pytest.mark.parametrize(
+        "fault,reason,block",
+        [
+            pytest.param(_fault_netstat_not_executable,
+                         "the TCP table (netstat) could not be run: FileNotFoundError",
+                         BlockReason.PORT_UNOBSERVED, id="netstat-not-executable"),
+            pytest.param(_fault_netstat_exit,
+                         "the TCP table (netstat) exited 1 (The requested operation requires elevation.)",
+                         BlockReason.PORT_UNOBSERVED, id="netstat-non-zero-exit"),
+            pytest.param(_fault_process_query,
+                         "the process table (Win32_Process) exited 1 (Get-CimInstance: Access denied)",
+                         BlockReason.OWNER_UNKNOWN, id="process-query-failing"),
+        ],
+    )
+    def test_start_stop_and_status_refuse_naming_the_failed_read(
+        self, monkeypatch, tmp_path, fault, reason, block
+    ):
+        monkeypatch.setattr(probes.subprocess, "run", lambda argv, **kwargs: fault(argv))
+        monkeypatch.setattr(probes.shutil, "which", lambda name: "pwsh")
+
+        def observe(context=None, facts=None):
+            return CampaignObservations(ports=probes.observe_ports(sorted(PORTS.values())))
+
+        start = plan(preflight=passing_preflight(), observations=observe())
+        access = start.for_service("access")
+        assert start.verdict is CampaignVerdict.FAILED
+        assert access.action is PlanAction.BLOCKED and access.reason is block
+        assert reason in access.detail
+
+        stops: list[int] = []
+        ops = MainHostOperations(
+            logs_dir=tmp_path,
+            load_config=lambda: (make_config(), ""),
+            observe=observe,
+            stop_leaf=lambda port, signature, **kwargs: stops.append(port),
+        )
+        stopped = ops.stop()
+        assert stopped.exit_class is ExitClass.FAILED and stopped.cause == "REFUSED"
+        assert stops == []
+        assert "access is UNKNOWN and forbids mutation" in stopped.detail
+        assert reason in stopped.detail
+
+        status = ops.status(("access",))
+        assert status.exit_class is ExitClass.FAILED and status.cause == "UNKNOWN"
+        assert status.services[0].state is LifecycleState.UNKNOWN
+        assert reason in status.services[0].detail
