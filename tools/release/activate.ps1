@@ -79,6 +79,10 @@ try {
     $current = Get-ReleaseJunction $prodFull 'current'
     [void](Get-ReleaseJunction $prodFull 'previous')   # refuses a foreign previous
     if ($current -ceq $Tag) { Stop-Refused "release $Tag is already current" }
+    # F191-11: a proven-failed release, or one no receipt lets us judge, is
+    # not made current by a new cut-over (a -Resume never gets here).
+    $guard = Get-CutoverTargetProblem $prodFull $Tag
+    if ($guard) { Stop-Refused $guard }
     $manifest = Assert-CutoverPreconditions $prodFull $Tag
     if ($Commit -and ($manifest.tag -cne $Tag -or $manifest.commit -cne $Commit)) {
         Stop-Refused "release $Tag names $($manifest.tag) @ $($manifest.commit), expected $Tag @ $Commit"

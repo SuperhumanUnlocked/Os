@@ -1172,6 +1172,53 @@ function Assert-EmergencyFence([string]$ProdRootFull, $Case, [string]$LockToken)
 }
 
 # --------------------------------------------------------------------------- #
+# A failed release is never a cut-over target (F191-11). Receipts read as
+# data: one proves a failure; a missing one proves nothing, not a success.
+# --------------------------------------------------------------------------- #
+
+function Get-CutoverTargetProblem([string]$ProdRootFull, [string]$Target, [string]$Current = '',
+                                  [switch]$SwitchBack, [string]$ExcludeAttempt = '') {
+    <# Why a NEW cut-over to $Target is refused, or $null (never asked on a
+       -Resume). Proven failed: the newest readable receipt naming $Target
+       has its manifest's tag and commit, reached SWITCHED or later and ended
+       FAILED_AFTER_STOP or INCOMPLETE. Not judgeable: any receipt that
+       cannot be read -- except the return from a completed activation (a
+       switch-back whose journal is `activate`, target = $Current,
+       old_current = $Target, done), whose journal is its independent proof.
+       $ExcludeAttempt: the release flow's own attempt, not yet a verdict. #>
+    $dir = Join-Path $ProdRootFull $RECEIPT_DIR
+    $unreadable = [System.Collections.Generic.List[string]]::new()
+    $newest = $null
+    foreach ($file in @(Get-ChildItem -LiteralPath $dir -Filter '*.json' -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
+        if ($ExcludeAttempt -and [System.IO.Path]::GetFileNameWithoutExtension($file.Name) -ceq $ExcludeAttempt) { continue }
+        $doc = Read-JsonData $file.FullName
+        if ($null -eq $doc) { $unreadable.Add($file.FullName); continue }
+        if ((Test-Text $doc['candidate']) -and [System.IO.Path]::GetFileName(([string]$doc['candidate']).TrimEnd('\')) -ieq $Target) {
+            $newest = @{ Path = $file.FullName; Doc = $doc }
+        }
+    }
+    if ($null -ne $newest) {
+        $manifest = Read-JsonData (Join-Path (Join-Path (Join-Path $ProdRootFull 'releases') $Target) $MANIFEST_NAME)
+        $doc = $newest.Doc
+        if ($null -ne $manifest -and (Test-Text $manifest['tag']) -and $doc['tag'] -ceq $manifest['tag'] -and
+                $doc['commit'] -ceq $manifest['commit'] -and $SWITCHED_PHASES -ccontains $doc['phase'] -and
+                $FAILED_TERMINALS -ccontains $doc['terminal']) {
+            return "release $Target is a failed release attempt: its receipt $($newest.Path) ended $($doc['terminal']) after the cut-over (phase $($doc['phase'])); a failed release is never made current again; release a new tag instead"
+        }
+    }
+    if ($unreadable.Count -eq 0) { return $null }
+    if ($SwitchBack -and $Current) {
+        $journal = Read-Journal $ProdRootFull
+        if ($null -ne $journal -and $journal.op -ceq 'activate' -and $journal.target -ceq $Current -and
+                $journal.old_current -ceq $Target -and $journal.step -ceq 'done') {
+            Write-Host "[guard] $($unreadable.Count) receipt(s) cannot be read; this is the return from the completed activation $Target -> $Current (the journal), and no readable receipt proves releases\$Target failed"
+            return $null
+        }
+    }
+    return "the receipt $($unreadable[0]) cannot be read; whether release $Target failed cannot be judged, so it is not made current$(if ($unreadable.Count -gt 1) { " ($($unreadable.Count) unreadable receipts)" })"
+}
+
+# --------------------------------------------------------------------------- #
 # The activation journal
 # --------------------------------------------------------------------------- #
 

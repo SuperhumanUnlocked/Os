@@ -226,6 +226,33 @@ listener, a held lock, a store), they refuse as always and the second way is nev
   exercise`, counts only). If it cannot run: BLOCKED (2), `release: refused: the emergency proof cannot
   run before the stop: …; nothing was stopped`.
 
+**A failed release is never a cut-over target** (F191-11). After a way back `previous` names the
+failed release, so a second switch-back — or an `activate` naming it — would start the original
+fault again. Every **new** cut-over of `activate` and `switch-back` (never a `-Resume`, which only
+finishes what the journal says) reads `release-ops\*.json` as data before its preconditions, and the
+release flow applies the same rules to its candidate before the stop (its own attempt's receipt is
+not yet a verdict), so a refusal comes while production still runs:
+
+- **Proven failed** → refused, journal and pointers unchanged: the newest readable receipt naming the
+  target has the target's manifest tag and commit, reached `SWITCHED` or later and ended
+  `FAILED_AFTER_STOP` or `INCOMPLETE` — `release <id> is a failed release attempt: its receipt <path>
+  ended <terminal> after the cut-over (phase <phase>); a failed release is never made current again;
+  release a new tag instead`.
+- **Not judgeable** → refused: any receipt that cannot be read — `the receipt <path> cannot be read;
+  whether release <id> failed cannot be judged, so it is not made current`. One exception: the return
+  from a completed activation, a switch-back whose journal is `activate`, target = `current`,
+  old_current = the switch-back's target, `done`, and whose target no readable receipt proves
+  failed (`[guard] … this is the return from the completed activation …`). The journal is that
+  return's independent proof; after a switch-back it is no longer an activation, so the exception
+  cannot carry a failed release back in.
+- **Passes:** a release without any receipt and a receipt before `SWITCHED` prove nothing and do not
+  refuse; a missing receipt is never read as a success — it is simply no proof of a failure.
+- **What it does not cover:** a receipt removed, or frozen before `SWITCHED` (no proof is left); a
+  release activated by hand, which writes no receipt; an edited receipt (receipts are not signed).
+- **Binding entry:** the tools of the newest release on disk (Runbook rule). A sealed older release's
+  own tools do not carry the guard. There is no override: who wants the failed code back releases a
+  new tag.
+
 **Journal** `<ProdRoot>\activation.json` =
 `{op, target, old_current, step, started_at, updated_at}` (closed: sealed releases read it with
 their own tools), op `activate` | `switch-back`, steps `intent → previous_done → current_done →

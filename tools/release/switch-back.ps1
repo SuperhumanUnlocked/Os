@@ -53,6 +53,10 @@ try {
     $previous = Get-ReleaseJunction $prodFull 'previous'
     if (-not $previous) { Stop-Refused "there is no previous release to switch back to ($(Join-Path $prodFull 'previous') is absent)" }
     if ($previous -ceq $current) { Stop-Refused "previous and current are the same release ($previous)" }
+    # F191-11: previous names the failed release after a way back; it is
+    # never switched back into (a -Resume never gets here).
+    $guard = Get-CutoverTargetProblem $prodFull $previous $current -SwitchBack
+    if ($guard) { Stop-Refused $guard }
     # The normal proof first. Only a probe that did not run to an answer, in
     # a failed attempt proven on disk, opens the emergency proof (F191-10):
     # the same facts from the attempt's binding, by PowerShell and OS reads,

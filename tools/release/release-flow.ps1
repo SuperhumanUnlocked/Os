@@ -778,6 +778,12 @@ function Invoke-ReleaseFlow {
             processes = @($exercise.Processes).Count; not_free = @($exercise.Held).Count
         }) "release-common emergency proof on $candidateFull and $($script:OutgoingFull)"
         Save-Receipt
+        # F191-11 for the candidate, while production still runs: a release
+        # an earlier attempt proved failed, or one a receipt that cannot be
+        # read leaves unjudgeable, ends here (this attempt's own receipt is
+        # no verdict yet).
+        $guard = Get-CutoverTargetProblem $script:ProdFull $Tag -ExcludeAttempt $script:Receipt.attempt_id
+        if ($guard) { Stop-Refused "$guard; nothing was stopped" }
         Write-Host "[probes] the emergency proof runs: the outgoing release's own manifest reader answered; $(@($exercise.Listeners).Count) listener(s) on bound ports, lifecycle lock $lockClass, $(@($exercise.Processes).Count) process(es) of the release or current, $(@($exercise.Held).Count) store file(s) not free; not judged before the stop"
 
         # == leg 2: confirmation, window, quiescence, snapshots ======================

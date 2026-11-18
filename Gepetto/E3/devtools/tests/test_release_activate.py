@@ -382,6 +382,25 @@ def _failed_attempt(prod: Prod, *, phase: str = "MIGRATED", terminal: str = "FAI
     return path
 
 
+def _attempt_receipt(prod: Prod, rid: str, phase: str, terminal: str | None, stamp: str = "20261118T000000Z") -> Path:
+    """A release flow receipt of an attempt of `rid` (the fields the guard
+    reads: candidate, tag and commit of rid's manifest, phase, terminal)."""
+    manifest = json.loads((prod.root / "releases" / rid / "release.json").read_text(encoding="utf-8"))
+    attempt = f"{stamp}-{manifest['tag']}-0a1b2c3d"
+    doc = {"attempt_id": attempt, "tag": manifest["tag"], "commit": manifest["commit"], "prod_root": str(prod.root),
+           "candidate": str(prod.root / "releases" / rid), "phase": phase, "terminal": terminal,
+           "receipt_version": 1, "outgoing_release_id": "r1", "observations": []}
+    path = prod.root / "release-ops" / f"{attempt}.json"
+    write(path, json.dumps(doc))
+    return path
+
+
+def _unreadable_receipt(prod: Prod) -> Path:
+    path = prod.root / "release-ops" / "20261117T000000Z-v0.9.9-00000000.json"
+    write(path, "{ cut off")
+    return path
+
+
 def _switch_back_from(prod: Prod, rid: str = "r2", seam: str = "") -> subprocess.CompletedProcess:
     """switch-back as the printed way back runs it: the failed release's own
     copy of the tool. `seam`: function definitions made before it runs."""
@@ -2147,6 +2166,83 @@ class TestEmergencyProof:
         assert "emergency" not in result.stdout + result.stderr
 
 
+@pytest.mark.gepetto_proof("dev.release_tooling.oracle.refusal")
+class TestFailedReleaseGuard:
+    """F191-11 with the newest release's tools: a release a receipt proves
+    failed is never made current again by a new cut-over, and a receipt that
+    cannot be read refuses a new cut-over -- except the return from a
+    completed activation, which its journal proves."""
+
+    @staticmethod
+    def _after_way_back(prod: Prod) -> Path:
+        """The pointers and journal a way back leaves (current r1, previous
+        the failed r2, journal switch-back done) and r2's failed receipt."""
+        prod.link("current", "r1")
+        prod.link("previous", "r2")
+        prod.write_journal(op="switch-back", target="r1", old_current="r2", step="done")
+        return _attempt_receipt(prod, "r2", "STARTED", "FAILED_AFTER_STOP")
+
+    @staticmethod
+    def _untouched(prod: Prod, result, journal: bytes, pointers, named: str) -> None:
+        assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
+        assert named in result.stderr, result.stdout + result.stderr
+        assert prod.junctions() == pointers and prod.journal.read_bytes() == journal
+        assert not prod.release_lock.exists()
+
+    @pytest.mark.parametrize("tool", ["switch-back", "activate"])
+    def test_a_failed_release_is_never_made_current_again(self, prod, tool):
+        receipt = self._after_way_back(prod)
+        journal = prod.journal.read_bytes()
+        result = prod.run(SWITCH_BACK) if tool == "switch-back" else prod.activate("r2")
+        self._untouched(prod, result, journal, ("r1", "r2"),
+                        f"refused: release r2 is a failed release attempt: its receipt {receipt} ended "
+                        "FAILED_AFTER_STOP after the cut-over (phase STARTED); a failed release is never made "
+                        "current again; release a new tag instead")
+
+    @pytest.mark.parametrize("tool", ["switch-back", "activate"])
+    def test_an_unreadable_receipt_refuses_a_cut_over_it_cannot_judge(self, prod, tool):
+        """After a way back the journal is a switch-back, not an activation:
+        no exception carries the failed release back in."""
+        prod.link("current", "r1")
+        prod.link("previous", "r2")
+        prod.write_journal(op="switch-back", target="r1", old_current="r2", step="done")
+        bad = _unreadable_receipt(prod)
+        journal = prod.journal.read_bytes()
+        result = prod.run(SWITCH_BACK) if tool == "switch-back" else prod.activate("r2")
+        self._untouched(prod, result, journal, ("r1", "r2"),
+                        f"refused: the receipt {bad} cannot be read; whether release r2 failed cannot be judged, "
+                        "so it is not made current")
+
+    @pytest.mark.parametrize("receipt", ["unreadable", "pass", "before-switched"])
+    def test_the_return_from_a_completed_activation_still_switches(self, prod, receipt):
+        """current r2 activated from r1 (journal activate done): with a
+        receipt that cannot be read the journal proves the return; after a
+        PASS of r2 (a back-out) and beside a receipt of r1 frozen before
+        SWITCHED nothing is proven failed."""
+        prod.link("current", "r2")
+        prod.link("previous", "r1")
+        prod.write_journal(op="activate", target="r2", old_current="r1", step="done")
+        if receipt == "unreadable":
+            _unreadable_receipt(prod)
+        elif receipt == "pass":
+            _attempt_receipt(prod, "r2", "VERIFIED", "PASS")
+        else:
+            _attempt_receipt(prod, "r1", "SNAPSHOTTED", "FAILED_AFTER_STOP")
+        result = prod.run(SWITCH_BACK)
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        assert prod.junctions() == ("r1", "r2")
+        assert ("[guard] 1 receipt(s) cannot be read; this is the return from the completed activation r1 -> r2"
+                in result.stdout) == (receipt == "unreadable")
+
+    def test_a_pending_journal_resumes_beside_an_unreadable_receipt(self, prod):
+        prod.link("current", "r1")
+        prod.write_journal(op="activate", target="r2", old_current="r1", step="intent")
+        _unreadable_receipt(prod)
+        result = prod.run(ACTIVATE, "-Resume")
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        assert prod.junctions() == ("r2", "r1") and prod.journal_doc()["step"] == "done"
+
+
 # --------------------------------------------------------------------------- #
 # Refusals: exit 2, nothing re-pointed, no journal written
 # --------------------------------------------------------------------------- #
@@ -3312,6 +3408,22 @@ class TestCutoverRefusals:
         assert not (temp / "stop.json").exists() and not prod.release_lock.exists() and not _snapshots(prod)
         receipt = _receipt(prod)
         assert (receipt["terminal"], receipt["phase"], receipt["confirmed_at"]) == ("BLOCKED", "PREVIEWED", None)
+
+    def test_an_unreadable_receipt_refuses_the_release_before_the_stop(self, prod, store, source, prepared, tmp_path):
+        """F191-11 for the candidate while production still runs: a receipt
+        beside this attempt's own cannot be read, so whether v2.0.0 failed
+        before cannot be judged; BLOCKED before the confirmation, nothing
+        stopped, the pointers as they were."""
+        candidate = _candidate(prod, store, prepared)
+        bad = _unreadable_receipt(prod)
+        temp = tmp_path / "t"
+        result = _run_flow(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), temp, "v2.0.0\n")
+        _refused_untouched(prod, result, ("r1", None))
+        assert (f"release: refused: the receipt {bad} cannot be read; whether release v2.0.0 failed cannot be "
+                "judged, so it is not made current; nothing was stopped") in result.stderr
+        assert "[probes] releases\\v2.0.0 answers its fence probes" in result.stdout
+        assert "[confirm]" not in result.stdout
+        assert not (temp / "stop.json").exists() and not prod.release_lock.exists() and not _snapshots(prod)
 
     def test_a_blocking_final_rehearsal_leaves_current_unchanged(self, prod, store, source, prepared, tmp_path):
         """The outgoing reference names external_1 differently from the
