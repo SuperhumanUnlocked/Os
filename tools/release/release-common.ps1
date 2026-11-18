@@ -55,6 +55,8 @@ $TREE_EXCLUDED_FILES = @(
 $VENV_DIGEST_DIRS = @('Lib/site-packages', 'Scripts')
 
 $RELEASE_LOCK_NAME = 'release.lock'
+# The release flow's receipts beside releases\ (release-flow.ps1 writes them).
+$RECEIPT_DIR = 'release-ops'
 $SIDECARS = @('-wal', '-shm', '-journal')
 # Real command lines: start_tunnel.cmd runs `tunnel-client.exe run --mcp.command
 # "command=<ProdRoot>/tools/OpenAITunnelclient/start_chatgpt_mcp.cmd"`; MCP
@@ -465,8 +467,36 @@ function Invoke-ToolPython([string]$Snippet, [string[]]$Arguments, [hashtable]$E
     return ($out | Select-Object -Last 1) | ConvertFrom-Json -AsHashtable
 }
 
-function Read-ReleaseManifest([string]$ReleaseDir) {
-    $answer = Invoke-ToolPython $READER_SNIPPET @($ReleaseDir)
+function Set-ProbeNotRun($ErrorRecord) {
+    <# Marks a probe that could not run or failed to run (no interpreter, a
+       non-zero exit, no answer that parses) -- never one that ran and
+       answered. Only switch-back's emergency proof reads the mark; the
+       exception, its message and its refusal class stay what they were. #>
+    $ErrorRecord.Exception.Data['GepettoProbeNotRun'] = $true
+}
+
+function Test-ProbeNotRun($ErrorRecord) {
+    return [bool]($ErrorRecord.Exception.Data -and $ErrorRecord.Exception.Data.Contains('GepettoProbeNotRun'))
+}
+
+function Read-ReleaseManifest([string]$ReleaseDir, [switch]$OwnInterpreter) {
+    <# The strict manifest reader on the tool root's interpreter and code, or
+       -OwnInterpreter: on the release's own interpreter and code, as activate
+       reads its target when it runs from that target (switch-back's
+       emergency proof, F191-10: no Python of the failed current release). #>
+    try {
+        if ($OwnInterpreter) {
+            $run = Invoke-RootPython $ReleaseDir (Join-Path ([System.IO.Path]::GetDirectoryName([System.IO.Path]::GetDirectoryName($ReleaseDir))) 'instance') $READER_SNIPPET @($ReleaseDir)
+            if ($run.Code -ne 0 -or $run.Lines.Count -eq 0) { throw "the manifest reader failed on $ReleaseDir (exit $($run.Code))" }
+            $answer = ($run.Lines | Select-Object -Last 1) | ConvertFrom-Json -AsHashtable
+        } else {
+            $answer = Invoke-ToolPython $READER_SNIPPET @($ReleaseDir)
+        }
+        if ($answer -isnot [System.Collections.IDictionary]) { throw "the manifest reader answered no JSON object" }
+    } catch {
+        Set-ProbeNotRun $_
+        throw
+    }
     if ($answer.ContainsKey('error')) { Stop-Refused "${ReleaseDir}\${MANIFEST_NAME}: $($answer.error)" }
     return $answer.manifest
 }
@@ -837,13 +867,21 @@ function Get-OutgoingRoot([string]$ProdRootFull, $Journal) {
 }
 
 function Read-FenceJson([string]$What, [string]$CodeRoot, [string]$InstanceDir, [string]$Snippet) {
+    <# Every way this fails is a probe that did not run to an answer, marked
+       for switch-back's emergency proof (Set-ProbeNotRun); an answer, even
+       one that reports a problem, is returned as it is. #>
     try {
-        $answer = Invoke-RootPython $CodeRoot $InstanceDir $Snippet @()
+        try {
+            $answer = Invoke-RootPython $CodeRoot $InstanceDir $Snippet @()
+        } catch {
+            Stop-Refused "BLOCKED: $What cannot run on ${CodeRoot}: $($_.Exception.Message)"
+        }
+        if ($answer.Code -ne 0 -or $answer.Lines.Count -eq 0) { Stop-Refused "BLOCKED: $What failed on $CodeRoot (exit $($answer.Code))" }
+        return ($answer.Lines | Select-Object -Last 1) | ConvertFrom-Json -AsHashtable
     } catch {
-        Stop-Refused "BLOCKED: $What cannot run on ${CodeRoot}: $($_.Exception.Message)"
+        Set-ProbeNotRun $_
+        throw
     }
-    if ($answer.Code -ne 0 -or $answer.Lines.Count -eq 0) { Stop-Refused "BLOCKED: $What failed on $CodeRoot (exit $($answer.Code))" }
-    return ($answer.Lines | Select-Object -Last 1) | ConvertFrom-Json -AsHashtable
 }
 
 function Assert-CutoverFence([string]$ProdRootFull, [string]$CodeRoot, [string]$LockToken) {
@@ -873,6 +911,263 @@ function Assert-CutoverFence([string]$ProdRootFull, [string]$CodeRoot, [string]$
     foreach ($name in $stores.Keys) {
         $state = if (-not (Test-Path -LiteralPath $stores[$name].db)) { 'ABSENT (not created here; a switch proves nothing about readiness)' } else { 'FREE' }
         Write-Host "[fence] store $name $($stores[$name].db) $state"
+    }
+}
+
+# --------------------------------------------------------------------------- #
+# The emergency fence proof (F191-10 part 1): a failed attempt whose current
+# release cannot run its probes. Data and OS reads only, no Python of it.
+# --------------------------------------------------------------------------- #
+
+$BINDING_WHAT = 'candidate probes before the stop'
+$SWITCHED_PHASES = @('SWITCHED', 'MIGRATING', 'MIGRATED', 'STARTED', 'VERIFIED')
+$FAILED_TERMINALS = @('FAILED_AFTER_STOP', 'INCOMPLETE')
+
+function Test-Text($Value) { return $Value -is [string] -and $Value.Length -gt 0 }
+
+function Read-JsonData([string]$Path) {
+    <# A JSON object read as data (no code), or $null when it is not one. #>
+    try {
+        $doc = [System.IO.File]::ReadAllText($Path, $script:UTF8) | ConvertFrom-Json -AsHashtable
+    } catch {
+        return $null
+    }
+    if ($doc -isnot [System.Collections.IDictionary]) { return $null }
+    return $doc
+}
+
+function Get-BindingProblem($Binding, [string]$ReleaseId) {
+    <# Why a receipt's binding cannot stand in for the probes of $ReleaseId,
+       or $null. The shape is the one the release flow writes. #>
+    if ($Binding -isnot [System.Collections.IDictionary]) { return 'the binding is not an object' }
+    if ($Binding['release_id'] -cne $ReleaseId) { return "the binding is for release '$($Binding['release_id'])', not $ReleaseId" }
+    $services = $Binding['services']
+    if ($services -isnot [System.Collections.IDictionary] -or $services.Count -eq 0) { return 'the binding names no service ports' }
+    foreach ($key in $services.Keys) {
+        $port = $services[$key]
+        if (($port -isnot [long] -and $port -isnot [int]) -or $port -lt 1 -or $port -gt 65535) { return "the binding has no valid port for $key" }
+    }
+    $lock = $Binding['lifecycle_lock']
+    if (-not (Test-Text $lock) -or -not [System.IO.Path]::IsPathFullyQualified($lock)) { return 'the binding names no lifecycle lock path' }
+    $stores = $Binding['stores']
+    if ($stores -isnot [System.Collections.IDictionary] -or $stores.Count -eq 0) { return 'the binding names no stores' }
+    foreach ($role in $stores.Keys) {
+        $entry = $stores[$role]
+        $db = if ($entry -is [System.Collections.IDictionary]) { $entry['db'] } else { $null }
+        if (-not (Test-Text $db) -or -not [System.IO.Path]::IsPathFullyQualified($db)) { return "the binding names no store path for $role" }
+        $expected = @($SIDECARS | ForEach-Object { "$db$_" }) -join '|'
+        if ((@($entry['sidecars']) -join '|') -cne $expected) { return "the binding's sidecars of $role are not this tool's sidecar rule" }
+    }
+    return $null
+}
+
+function Get-FailedAttemptCase([string]$ProdRootFull, $Current, $Previous) {
+    <# The qualified case, read as data only: `current` is release X whose
+       manifest tag and commit equal the newest receipt R naming X; R reached
+       SWITCHED or later and ended FAILED_AFTER_STOP or INCOMPLETE; `previous`
+       is R's outgoing release; the journal is that activation, done; R binds
+       X's probes. Returns @{ Problem } or @{ Receipt; Binding; ReleaseDir }. #>
+    $no = { param($Why) return @{ Problem = $Why } }
+    if (-not $Current) { return & $no 'there is no current release' }
+    $releaseDir = Join-Path (Join-Path $ProdRootFull 'releases') $Current
+    $manifest = Read-JsonData (Join-Path $releaseDir $MANIFEST_NAME)
+    if ($null -eq $manifest -or -not (Test-Text $manifest['tag']) -or -not (Test-Text $manifest['commit'])) {
+        return & $no "releases\$Current\$MANIFEST_NAME names no tag and commit"
+    }
+    $dir = Join-Path $ProdRootFull $RECEIPT_DIR
+    $files = @(Get-ChildItem -LiteralPath $dir -Filter '*.json' -File -ErrorAction SilentlyContinue | Sort-Object Name)
+    $naming = @()
+    foreach ($file in $files) {
+        $doc = Read-JsonData $file.FullName
+        if ($null -eq $doc) { return & $no "the receipt $($file.FullName) is not readable as JSON; which receipt is newest is unknown" }
+        if ((Test-Text $doc['candidate']) -and [System.IO.Path]::GetFileName(([string]$doc['candidate']).TrimEnd('\')) -ieq $Current) {
+            $naming += , @{ Path = $file.FullName; Doc = $doc }
+        }
+    }
+    if ($naming.Count -eq 0) { return & $no "no receipt in $dir names releases\$Current" }
+    $newest = $naming[-1]
+    $doc = $newest.Doc
+    $where = "the newest receipt naming releases\$Current ($($newest.Path))"
+    if ([System.IO.Path]::GetFileNameWithoutExtension($newest.Path) -cne $doc['attempt_id']) { return & $no "$where is not named by its attempt_id" }
+    if ($doc['prod_root'] -ine $ProdRootFull) { return & $no "$where is for another ProdRoot" }
+    if ($doc['tag'] -cne $manifest['tag'] -or $doc['commit'] -cne $manifest['commit']) {
+        return & $no "$where names $($doc['tag']) @ $($doc['commit']), releases\$Current is $($manifest['tag']) @ $($manifest['commit'])"
+    }
+    if ($SWITCHED_PHASES -cnotcontains $doc['phase']) { return & $no "$where is at phase $($doc['phase']), not SWITCHED or later" }
+    if ($FAILED_TERMINALS -cnotcontains $doc['terminal']) { return & $no "$where ended $(if ($doc['terminal']) { $doc['terminal'] } else { 'without a terminal' }), not FAILED_AFTER_STOP or INCOMPLETE" }
+    if (-not $Previous -or $doc['outgoing_release_id'] -cne $Previous) {
+        return & $no "previous is $(Format-Pointer $Previous), $where names outgoing $($doc['outgoing_release_id'])"
+    }
+    $journal = Read-Journal $ProdRootFull
+    if ($null -eq $journal -or $journal.op -cne 'activate' -or $journal.target -cne $Current -or
+            $journal.old_current -cne $Previous -or $journal.step -cne 'done') {
+        return & $no "the journal is not the activation $Previous -> $Current, done"
+    }
+    $bindings = @(@($doc['observations']) | Where-Object { $_ -is [System.Collections.IDictionary] -and $_['what'] -ceq $BINDING_WHAT })
+    if ($bindings.Count -ne 1) { return & $no "$where holds $($bindings.Count) binding(s) '$BINDING_WHAT', not exactly one" }
+    $problem = Get-BindingProblem $bindings[0]['value'] $Current
+    if ($problem) { return & $no "${where}: $problem" }
+    return @{ Problem = $null; Receipt = $newest.Path; Binding = $bindings[0]['value']; ReleaseDir = $releaseDir }
+}
+
+function Get-ProcessModulePaths([uint32]$Id) {
+    <# The file names of a process's loaded modules, or $null when they
+       cannot be read (no access, exited). #>
+    try {
+        $process = [System.Diagnostics.Process]::GetProcessById([int]$Id)
+    } catch {
+        return $null
+    }
+    try {
+        return , @($process.Modules | ForEach-Object { [string]$_.FileName })
+    } catch {
+        return $null
+    } finally {
+        $process.Dispose()
+    }
+}
+
+function Get-EmergencyObservation($Binding, [string]$ReleaseDir, [string]$CurrentLink) {
+    <# The emergency proof's four OS observations against a binding: bound
+       listeners, the bound lifecycle lock, processes of the release (image,
+       command line or a loaded module under $ReleaseDir or $CurrentLink), and
+       the holder test of every bound store and sidecar. Judges nothing.
+       Throws when an observation cannot be made: an OS query that errors or
+       answers nothing readable. #>
+    try {
+        $tcp = @(Get-NetTCPConnection -State Listen -ErrorAction Stop)
+    } catch {
+        throw "the TCP listener table cannot be read ($($_.Exception.Message))"
+    }
+    if ($tcp.Count -eq 0) { throw 'the TCP listener table came back empty' }
+    $bound = @{}
+    foreach ($key in $Binding['services'].Keys) { $bound[[int]$Binding['services'][$key]] = $key }
+    $listeners = @(foreach ($row in $tcp) {
+        if ($bound.ContainsKey([int]$row.LocalPort)) { [pscustomobject]@{ Port = [int]$row.LocalPort; Key = $bound[[int]$row.LocalPort]; Pid = [uint32]$row.OwningProcess } }
+    })
+
+    $lockPath = [string]$Binding['lifecycle_lock']
+    # Absent only when the file system says so; any other failure to look is unreadable.
+    $lock = try { [void](Get-Item -LiteralPath $lockPath -Force -ErrorAction Stop); $null } catch [System.Management.Automation.ItemNotFoundException] {
+        'absent'
+    } catch {
+        "unreadable: $($_.Exception.Message)"
+    }
+    if ($null -eq $lock) {
+        $holder = Read-JsonData $lockPath
+        $holderPid = if ($null -ne $holder) { $holder['pid'] } else { $null }
+        $lock = if (($holderPid -isnot [long] -and $holderPid -isnot [int]) -or $holderPid -le 0 -or $holderPid -gt [uint32]::MaxValue) {
+            'unreadable: no holder pid'
+        } elseif (Test-ProcessGone ([uint32]$holderPid)) { "holder pid $holderPid gone" } else { "held by live pid $holderPid" }
+    }
+
+    try {
+        $table = @(Get-CimInstance Win32_Process -ErrorAction Stop)
+    } catch {
+        throw "BLOCKED: the process table cannot be read ($($_.Exception.Message))"
+    }
+    if ($table.Count -eq 0) { throw 'BLOCKED: the process table came back empty' }
+    $byId = @{}
+    foreach ($process in $table) { $byId[[uint32]$process.ProcessId] = $process }
+    $own = [System.Collections.Generic.HashSet[uint32]]::new()
+    $id = [uint32]$PID
+    while ($byId.ContainsKey($id) -and $own.Add($id)) { $id = [uint32]$byId[$id].ParentProcessId }
+    $roots = @(foreach ($root in @($ReleaseDir, $CurrentLink)) {
+        $full = [System.IO.Path]::GetFullPath($root).TrimEnd('\')
+        "$full\"; "$($full.Replace('\', '/'))/"
+    })
+    $under = { param($Text) foreach ($root in $roots) { if ($Text -and $Text.IndexOf($root, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true } }; return $false }
+    $judge = {
+        param($Process)
+        $line = [string]$Process.CommandLine
+        $modules = Get-ProcessModulePaths ([uint32]$Process.ProcessId)
+        if (& $under "$($Process.ExecutablePath) $line") { return 'release' }
+        if ($null -ne $modules -and @($modules | Where-Object { & $under $_ }).Count -gt 0) { return 'release' }
+        # As the writer check: a python or tunnel-client that cannot be read cannot be cleared.
+        if ([string]$Process.Name -match $WRITER_IMAGE -and ([string]::IsNullOrWhiteSpace($line) -or $null -eq $modules)) { return 'unreadable' }
+        return $null
+    }
+    $found = @(foreach ($process in $table) {
+        if ($own.Contains([uint32]$process.ProcessId)) { continue }
+        $kind = & $judge $process
+        if ($kind) { [pscustomobject]@{ Kind = $kind; Pid = [uint32]$process.ProcessId; Name = [string]$process.Name } }
+    })
+    for ($round = 0; $round -lt 3 -and @($found | Where-Object Kind -eq 'unreadable').Count -gt 0; $round++) {
+        Start-Sleep -Milliseconds 300
+        $found = @(foreach ($item in $found) {
+            if ($item.Kind -ne 'unreadable') { $item; continue }
+            if (Test-ProcessGone $item.Pid) { continue }
+            $now = @(Get-CimInstance Win32_Process -Filter "ProcessId=$($item.Pid)" -ErrorAction SilentlyContinue |
+                Where-Object { [uint32]$_.ProcessId -eq $item.Pid }) | Select-Object -First 1
+            if ($null -eq $now) { $item; continue }
+            $kind = & $judge $now
+            if ($kind) { [pscustomobject]@{ Kind = $kind; Pid = $item.Pid; Name = [string]$now.Name } }
+        })
+    }
+
+    $stores = [ordered]@{}
+    foreach ($role in $Binding['stores'].Keys) { $stores[$role] = @{ db = [string]$Binding['stores'][$role]['db'] } }
+    return [pscustomobject]@{
+        Listeners = $listeners; Lock = $lock; LockPath = $lockPath; Processes = $found
+        Held = @(Get-HolderProblems $stores -AbsentIsFree); Stores = $stores
+    }
+}
+
+function Get-EmergencyProblem($Observation, [string]$ReleaseName) {
+    <# The first refusal an emergency observation proves, in today's shapes,
+       or $null when every fact holds. #>
+    if ($Observation.Listeners.Count -gt 0) {
+        $ports = ($Observation.Listeners | Sort-Object Port | ForEach-Object { "$($_.Port) (pid $($_.Pid))" }) -join ', '
+        return "services are running: listener on port $ports"
+    }
+    if ($Observation.Lock -ne 'absent' -and $Observation.Lock -notlike 'holder pid * gone') {
+        return "a lifecycle lock is held ($($Observation.Lock)): $($Observation.LockPath)"
+    }
+    $running = @($Observation.Processes | Where-Object Kind -eq 'release')
+    if ($running.Count -gt 0) {
+        $named = ($running | ForEach-Object { "$($_.Name) pid $($_.Pid)" }) -join '; '
+        return "BLOCKED: processes of $ReleaseName are running: $named; this tool never ends a process"
+    }
+    $unreadable = @($Observation.Processes | Where-Object Kind -eq 'unreadable')
+    if ($unreadable.Count -gt 0) {
+        $named = ($unreadable | ForEach-Object { "$($_.Name) pid $($_.Pid)" }) -join '; '
+        return "BLOCKED: processes that cannot be read cannot be cleared: $named; this tool never ends a process"
+    }
+    if ($Observation.Held.Count -gt 0) { return "BLOCKED: not provably free: $($Observation.Held -join '; ')" }
+    return $null
+}
+
+function Assert-EmergencyFence([string]$ProdRootFull, $Case, [string]$LockToken) {
+    <# The fence's facts proven from the failed attempt's binding with
+       PowerShell and OS means only: the release lock is this operation's,
+       the instance is configured, no listener on a bound port, the bound
+       lifecycle lock absent or its holder gone, no process of the failed
+       release, no writer of this ProdRoot (as today), every bound store and
+       sidecar free (absent counts as free). Each failure a refusal. #>
+    Assert-ReleaseLockHeld $ProdRootFull $LockToken
+    $instance = Join-Path $ProdRootFull 'instance'
+    if (-not (Test-Path -LiteralPath (Join-Path $instance 'runtime.local.json') -PathType Leaf)) {
+        Stop-Refused "no instance configuration: $(Join-Path $instance 'runtime.local.json')"
+    }
+    $name = "releases\$([System.IO.Path]::GetFileName($Case.ReleaseDir))"
+    try {
+        $observation = Get-EmergencyObservation $Case.Binding $Case.ReleaseDir (Join-Path $ProdRootFull 'current')
+    } catch {
+        $message = $_.Exception.Message
+        Stop-Refused $(if ($message.StartsWith('BLOCKED: ')) { $message } else { "BLOCKED: the emergency proof cannot observe: $message" })
+    }
+    $problem = Get-EmergencyProblem $observation $name
+    if ($problem) { Stop-Refused $problem }
+    $writers = @(Get-RunningWriters $ProdRootFull)
+    if ($writers.Count -gt 0) {
+        $named = ($writers | ForEach-Object { "$($_.Kind) $($_.Name) pid $($_.Pid)" }) -join '; '
+        Stop-Refused "BLOCKED: writers of this ProdRoot are running: $named; this tool never ends a process"
+    }
+    Write-Host "[fence] emergency proof (receipt $($Case.Receipt)): no listener on $($Case.Binding['services'].Count) bound port(s) ($(@($Case.Binding['services'].Keys | Sort-Object) -join ', ')); lifecycle lock $($observation.Lock); no process of $name or current; no writer"
+    foreach ($role in $observation.Stores.Keys) {
+        $db = $observation.Stores[$role].db
+        $state = if (-not (Test-Path -LiteralPath $db)) { 'ABSENT (not created here; a switch proves nothing about readiness)' } else { 'FREE' }
+        Write-Host "[fence] store $role $db $state"
     }
 }
 
@@ -1040,19 +1335,21 @@ function Start-Cutover([string]$ProdRootFull, [string]$Op, [string]$Target, $Old
 # The cut-over both tools run
 # --------------------------------------------------------------------------- #
 
-function Assert-CutoverPreconditions([string]$ProdRootFull, [string]$Id) {
+function Assert-CutoverPreconditions([string]$ProdRootFull, [string]$Id, [switch]$OwnReader) {
     <# Everything a release must pass to become current, in order; each
        failure is a refusal. Run for a new cut-over's target and for the
        target of every pending journal before it is finished. Needs
        $script:Uv. The state of production is the fence's, run after this.
-       Returns the verified manifest. #>
+       -OwnReader: the manifest is read by the target's own interpreter and
+       code (Read-ReleaseManifest -OwnInterpreter); every other check is the
+       same PowerShell. Returns the verified manifest. #>
     $releaseDir = Join-Path (Join-Path $ProdRootFull 'releases') $Id
     $attributes = Get-LinkAttributes $releaseDir
     if ($null -eq $attributes -or ($attributes -band [System.IO.FileAttributes]::Directory) -eq 0) {
         Stop-Refused "no release $Id at $releaseDir"
     }
     if (($attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { Stop-Refused "$releaseDir is a reparse point, not a release" }
-    $manifest = Read-ReleaseManifest $releaseDir
+    $manifest = Read-ReleaseManifest $releaseDir -OwnInterpreter:$OwnReader
     Assert-NotRehearsalOnDefault ([bool]$manifest.rehearsal) $ProdRootFull
     try {
         $problem = Get-ReleaseIntegrityProblem $releaseDir $manifest.tree_digest $manifest.venv_digest $manifest.caddy.sha256

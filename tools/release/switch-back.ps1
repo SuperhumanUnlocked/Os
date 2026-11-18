@@ -6,6 +6,10 @@
     The same journaled cut-over as activate.ps1 (op switch-back), with target
     = the release `previous` points at, under the same lock, journal resume,
     target checks and fence. Refused when there is no previous release.
+    When the current release's probes cannot run and current is a failed
+    release attempt proven by its receipt and the journal, the fence's facts
+    are proven from that attempt's bound data with PowerShell and OS reads
+    instead (the emergency proof, README); otherwise the refusal stands.
     Every refusal exits 2 before anything is changed. Never starts a service;
     prints the start command.
 
@@ -49,8 +53,37 @@ try {
     $previous = Get-ReleaseJunction $prodFull 'previous'
     if (-not $previous) { Stop-Refused "there is no previous release to switch back to ($(Join-Path $prodFull 'previous') is absent)" }
     if ($previous -ceq $current) { Stop-Refused "previous and current are the same release ($previous)" }
-    [void](Assert-CutoverPreconditions $prodFull $previous)
-    Assert-CutoverFence $prodFull (Get-OutgoingRoot $prodFull $null) $lock.Token
+    # The normal proof first. Only a probe that did not run to an answer, in
+    # a failed attempt proven on disk, opens the emergency proof (F191-10):
+    # the same facts from the attempt's binding, by PowerShell and OS reads,
+    # no Python of the failed release. A probe that answered a problem
+    # refuses as always; anything not qualified refuses with the reason.
+    $verified = $false
+    try {
+        [void](Assert-CutoverPreconditions $prodFull $previous)
+        $verified = $true
+        Assert-CutoverFence $prodFull (Get-OutgoingRoot $prodFull $null) $lock.Token
+    } catch {
+        if (-not (Test-ProbeNotRun $_)) { throw }
+        $failure = $_.Exception.Message
+        $case = Get-FailedAttemptCase $prodFull $current $previous
+        if ($case.Problem) {
+            $detail = "$failure (no emergency proof: $($case.Problem))"
+            if (Test-Refused $_) { Stop-Refused $detail }
+            throw $detail
+        }
+        Write-Host "[fence] the probes of releases\$current did not run: $failure"
+        Write-Host "[fence] emergency proof: the failed attempt of releases\$current, from its receipt $($case.Receipt)"
+        if (-not $verified) {
+            try {
+                [void](Assert-CutoverPreconditions $prodFull $previous -OwnReader)
+            } catch {
+                if (Test-Refused $_) { throw }
+                Stop-Refused "release $previous cannot be verified on its own interpreter: $($_.Exception.Message)"
+            }
+        }
+        Assert-EmergencyFence $prodFull $case $lock.Token
+    }
 
     try {
         Start-Cutover $prodFull 'switch-back' $previous $current

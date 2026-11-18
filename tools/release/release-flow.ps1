@@ -760,6 +760,25 @@ function Invoke-ReleaseFlow {
         Save-Receipt
         Write-Host "[probes] releases\$Tag answers its fence probes: $($probes.services.Count) service port(s) ($($probes.services.Keys -join ', ')), the lifecycle lock, $($probes.stores.Count) store(s) ($($probes.stores.Keys -join ', ')) with $($SIDECARS.Count) sidecar(s) each; port observation made (by the $($probes.port_observation))"
         Write-Host '[probes] listeners and the lifecycle lock are production''s and not judged here; an early warning, not a proof that this code still runs after the cut-over'
+        # Switch-back's emergency proof, exercised once against this binding
+        # and the future target (the outgoing release, read on its own
+        # interpreter): it must run to an answer; what it sees of a running
+        # production is not judged.
+        try {
+            [void](Read-ReleaseManifest $script:OutgoingFull -OwnInterpreter)
+            $exercise = Get-EmergencyObservation $probes $candidateFull (Join-Path $script:ProdFull 'current')
+        } catch {
+            Stop-Refused "the emergency proof cannot run before the stop: $($_.Exception.Message); nothing was stopped"
+        }
+        $lockClass = switch -Wildcard ($exercise.Lock) {
+            'absent' { 'absent' } 'holder pid * gone' { 'holder gone' } 'held by live pid *' { 'held' } default { 'unreadable' }
+        }
+        Add-Observation 'emergency proof exercise' ([ordered]@{
+            listeners = @($exercise.Listeners).Count; lock = $lockClass
+            processes = @($exercise.Processes).Count; not_free = @($exercise.Held).Count
+        }) "release-common emergency proof on $candidateFull and $($script:OutgoingFull)"
+        Save-Receipt
+        Write-Host "[probes] the emergency proof runs: the outgoing release's own manifest reader answered; $(@($exercise.Listeners).Count) listener(s) on bound ports, lifecycle lock $lockClass, $(@($exercise.Processes).Count) process(es) of the release or current, $(@($exercise.Held).Count) store file(s) not free; not judged before the stop"
 
         # == leg 2: confirmation, window, quiescence, snapshots ======================
         Assert-ReceiptWritten 'the confirmation is not asked; nothing was stopped, snapshotted or re-pointed'

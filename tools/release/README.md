@@ -182,6 +182,50 @@ immediately before every new cut-over; any failure = exit 2, no junction and no 
 The probes run on the release production last ran on (a pending journal's `old_current`, else
 `current`; the tool's own root only on a first cut-over), never on the target.
 
+**Switch-back's emergency proof** (F191-10). After a failed release, `current` is that release, and
+switch-back's probes (and, run from it as the way back runs it, its manifest reader) are its code on
+its interpreter. When one of them **does not run to an answer** — no interpreter, a non-zero exit, no
+JSON — switch-back may prove the same facts a second way; when they run and answer a problem (a
+listener, a held lock, a store), they refuse as always and the second way is never tried.
+
+- **When it applies** (read as data, no Python of any release): `current` is release X; X's
+  `release.json` tag and commit equal the newest receipt in `release-ops\` naming X (every receipt
+  there must parse, else which is newest is unknown); that receipt is named by its `attempt_id`, is
+  for this ProdRoot, reached `SWITCHED` or later and ended `FAILED_AFTER_STOP` or `INCOMPLETE`;
+  `previous` is its `outgoing_release_id`; the journal is `activate` `previous → X`, `done`; and it
+  holds exactly one well-formed binding `candidate probes before the stop` for X (the WO-5-I step,
+  below). Anything missing or contradictory: today's refusal, with `(no emergency proof: <reason>)`.
+- **What it proves**, from the binding, with PowerShell and OS reads only; every read fails closed
+  (an error or an empty answer refuses): the release lock is this operation's and the instance is
+  configured (as today); no listener on any bound port (`Get-NetTCPConnection`); the bound lifecycle
+  lock absent, or its holder pid gone (a live pid, even a reused one, refuses; an unreadable lock
+  refuses); no process — other than this tool's own ancestry — whose image, command line or loaded
+  modules lie under `releases\X` or `current` (a python or tunnel-client whose command line or modules
+  cannot be read refuses after the writer check's three re-asks); no writer (the writer check as
+  today); every bound store and sidecar passes the holder test (absent counts as free).
+- **The target** is verified with nothing weakened: when the failed release's manifest reader did not
+  run, the target's manifest is read by the target's own interpreter and code — as `activate` reads
+  its target when it runs from it — and the full PowerShell verification and interpreter check follow
+  unchanged. The journal and the re-point are the normal ones.
+- **It prints** `[fence] the probes of releases\X did not run: <why>`, `[fence] emergency proof: the
+  failed attempt of releases\X, from its receipt <path>`, then `[fence] emergency proof (receipt
+  <path>): no listener on <n> bound port(s) (<keys>); lifecycle lock <state>; no process of releases\X
+  or current; no writer` and the store lines; refusals keep today's shapes (`services are running:
+  listener on port …`, `a lifecycle lock is held (…)`, `BLOCKED: the process table cannot be read …`,
+  `BLOCKED: not provably free: …`), plus `BLOCKED: processes of releases\X are running: …`.
+- **What it cannot see:** ports moved by an environment variable at the failed start (it knows the
+  ports the binding read before the stop); an orphaned process that names nothing of the release and
+  has loaded none of its modules (a base interpreter started outside it); a process whose module list
+  cannot be read when its image is not python or tunnel-client; a receipt that is not signed — any
+  writer of `release-ops\` could forge one; a receipt frozen before `SWITCHED` (the receipt rule stops
+  the flow, so no such attempt qualifies and the refusal stands).
+- **Exercised before the stop:** right after the candidate's own fence probes the flow runs the
+  proof's observations once against that fresh binding, and the outgoing release's manifest through
+  its own interpreter (the future target). It must run to an answer; what it sees of the running
+  production is not judged (`[probes] the emergency proof runs: …`, observation `emergency proof
+  exercise`, counts only). If it cannot run: BLOCKED (2), `release: refused: the emergency proof cannot
+  run before the stop: …; nothing was stopped`.
+
 **Journal** `<ProdRoot>\activation.json` =
 `{op, target, old_current, step, started_at, updated_at}` (closed: sealed releases read it with
 their own tools), op `activate` | `switch-back`, steps `intent → previous_done → current_done →
@@ -286,7 +330,8 @@ and counts only, never values: `[probes] releases\<tag> answers its fence probes
 `release_id`, `read_at`, `services` (key → effective port), `lifecycle_lock`, `stores` (role → `{db,
 sidecars}`), `sidecar_rule` and `port_observation` — what the way back reads as data (WO-5-J). It is an
 early warning only: it proves that this code answered before the stop, not that the same code still runs
-after the cut-over.
+after the cut-over. Then switch-back's emergency proof is exercised once against that binding and the
+outgoing release (*Switch-back's emergency proof* above); if it cannot run, BLOCKED (2) before the stop.
 
 **Flow, leg 2 — SNAPSHOTTED.**
 

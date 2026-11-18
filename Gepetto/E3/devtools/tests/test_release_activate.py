@@ -347,6 +347,54 @@ def _flow_lock(prod: Prod, token: str = "f" * 32, pid: int | None = None) -> byt
     return prod.release_lock.read_bytes()
 
 
+_BROKEN_PROBES = "\nraise RuntimeError('this release cannot run its probes')\n"
+
+
+def _failed_attempt(prod: Prod, *, phase: str = "MIGRATED", terminal: str = "FAILED_AFTER_STOP",
+                    bound: str | None = "r2", receipt: bool = True) -> Path:
+    """On disk, the state a release attempt of r2 leaves when it failed after
+    its cut-over: current -> r2, previous -> r1, the journal `activate r1 ->
+    r2` done, and r2's receipt (as the flow writes it, the fields this proof
+    reads) binding r2's probes as the flow read them before its stop. r2's
+    own bootstrap probes cannot be imported. Returns the receipt path."""
+    prod.link("current", "r2")
+    prod.link("previous", "r1")
+    prod.write_journal(op="activate", target="r2", old_current="r1", step="done")
+    r2 = prod.root / "releases" / "r2"
+    probes = r2 / "Gepetto" / "EC" / "bootstrap" / "probes.py"
+    write(probes, probes.read_text(encoding="utf-8") + _BROKEN_PROBES)
+    manifest = json.loads((r2 / "release.json").read_text(encoding="utf-8"))
+    attempt = f"20261118T000000Z-{manifest['tag']}-0a1b2c3d"
+    binding = {"release_id": bound, "read_at": "2026-11-18T00:00:00.000Z",
+               "services": dict(sorted(prod.ports.items())), "lifecycle_lock": str(prod.lock),
+               "stores": {name: {"db": str(prod.state / name / f"{name}.db"),
+                                 "sidecars": [str(prod.state / name / f"{name}.db{s}") for s in ("-wal", "-shm", "-journal")]}
+                          for name in _DB_NAMES},
+               "sidecar_rule": "as the fence", "port_observation": "probe"}
+    doc = {"attempt_id": attempt, "tag": manifest["tag"], "commit": manifest["commit"], "prod_root": str(prod.root),
+           "candidate": str(r2), "outgoing": str(prod.root / "releases" / "r1"), "phase": phase,
+           "terminal": terminal, "receipt_version": 1, "outgoing_release_id": "r1",
+           "observations": [{"what": "candidate probes before the stop", "value": binding, "source": "fence probes",
+                             "at": "2026-11-18T00:00:00.000Z"}] if bound else []}
+    path = prod.root / "release-ops" / f"{attempt}.json"
+    if receipt:
+        write(path, json.dumps(doc))
+    return path
+
+
+def _switch_back_from(prod: Prod, rid: str = "r2", seam: str = "") -> subprocess.CompletedProcess:
+    """switch-back as the printed way back runs it: the failed release's own
+    copy of the tool. `seam`: function definitions made before it runs."""
+    script = prod.root / "releases" / rid / "tools" / "release" / "switch-back.ps1"
+    if not seam:
+        return prod.run(script)
+    prod.temp.mkdir(exist_ok=True)
+    command = f"{seam}; & '{script}' -ProdRoot '{prod.root}'; exit $LASTEXITCODE"
+    return subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command],
+                          capture_output=True,
+                          text=True, timeout=600, creationflags=NO_WINDOW, env=child_env(prod.temp))
+
+
 def _release_identity_files() -> dict[str, bytes]:
     """The code `python -m Gepetto.persistence release-identity` runs, for a
     fixture release: this worktree's tracked `persistence` and `config`
@@ -821,12 +869,13 @@ def _assert_way_back_notes(out: str) -> None:
 
 
 def _flow_answering(prod: Prod, candidate: Path, commit_id: str, temp: Path,
-                    steps: list[tuple[str, object, str]]) -> subprocess.CompletedProcess:
+                    steps: list[tuple[str, object, str]], start_exit: str = "0") -> subprocess.CompletedProcess:
     """The candidate's flow as `_run_leg4` runs it, answered step by step:
     for each (prompt, action, answer) it waits until stdout shows `prompt`,
     runs `action` (None: nothing), then types `answer` (None: nothing, the
     flow goes on by itself). Real processes; the action is what the
-    operator's world does while the flow waits or works."""
+    operator's world does while the flow waits or works. The candidate's
+    start stub exits `start_exit`."""
     args = ["-Tag", "v2.0.0", "-Commit", commit_id, "-ProdRoot", str(prod.root), "-Candidate", str(candidate),
             "-Outgoing", str(prod.root / "releases" / "r1")]
     temp.mkdir(exist_ok=True)
@@ -835,7 +884,7 @@ def _flow_answering(prod: Prod, candidate: Path, commit_id: str, temp: Path,
     process = subprocess.Popen(
         command, cwd=REPO_ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         creationflags=NO_WINDOW,
-        env=child_env(temp, GEPETTO_FIXTURE_REPORT=str(temp / "stop.json"), GEPETTO_FIXTURE_EXIT="0",
+        env=child_env(temp, GEPETTO_FIXTURE_REPORT=str(temp / "stop.json"), GEPETTO_FIXTURE_EXIT=start_exit,
                       GEPETTO_STOP_REPORT=str(temp / "stop-r1.json")))
     out, err = bytearray(), bytearray()
 
@@ -1530,6 +1579,10 @@ class TestActivationCycle:
                             f"({', '.join(sorted(prod.ports))}), the lifecycle lock, 4 store(s) "
                             f"({', '.join(probes['stores'])}) with 3 sidecar(s) each; port observation made (by the probe)")
         assert "an early warning, not a proof that this code still runs after the cut-over" in lines[1]
+        assert lines[2].startswith("[probes] the emergency proof runs: the outgoing release's own manifest reader "
+                                   "answered; 0 listener(s) on bound ports, lifecycle lock absent, ")
+        assert lines[2].endswith(" not judged before the stop")
+        assert seen["emergency proof exercise"]["listeners"] == 0
         migration = receipt["migration"]
         assert (migration["exit"], migration["pre_migration_snapshots"]) == (0, [])
         assert migration["lines"] == ["release-migrate | NO-OP | no productive store has pending migrations or "
@@ -1991,6 +2044,107 @@ class TestInterruptedCutover:
             assert "never finishes another's cut-over" in result.stderr
             assert prod.junctions() == pointers and prod.journal.read_bytes() == before
             assert prod.release_lock.read_bytes() == lock, "a handed-over lock belongs to the flow"
+
+
+@pytest.mark.gepetto_proof("dev.release_tooling.oracle.recovery")
+class TestEmergencyProof:
+    """F191-10 part 1: after a failed attempt of r2 whose own probes cannot
+    run, switch-back (r2's own copy, as the way back runs it) proves the
+    fence's facts from the attempt's binding with PowerShell and OS reads,
+    or refuses. Prod level, no flow run: the attempt's disk state is written
+    as the flow leaves it (`_failed_attempt`)."""
+
+    @pytest.mark.parametrize("interpreter", [True, False], ids=["probes-broken", "interpreter-removed"])
+    def test_a_quiet_host_switches_back_on_the_emergency_proof(self, prod, interpreter):
+        receipt = _failed_attempt(prod)
+        r2 = prod.root / "releases" / "r2"
+        if not interpreter:
+            (r2 / ".venv" / "Scripts" / "python.exe").unlink()
+        result = _switch_back_from(prod)
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        out = result.stdout
+        why = (f"BLOCKED: the port/lock proof failed on {r2} (exit 1)" if interpreter else
+               f"the release tools need their root's interpreter: {r2 / '.venv' / 'Scripts' / 'python.exe'} is missing")
+        assert f"[fence] the probes of releases\\r2 did not run: {why}" in out
+        assert f"[fence] emergency proof: the failed attempt of releases\\r2, from its receipt {receipt}" in out
+        assert (f"[fence] emergency proof (receipt {receipt}): no listener on 5 bound port(s) "
+                f"({', '.join(sorted(prod.ports))}); lifecycle lock absent; no process of releases\\r2 or current; "
+                "no writer") in out
+        r1 = json.loads((prod.root / "releases" / "r1" / "release.json").read_text(encoding="utf-8"))
+        assert f"[verify] release r1 intact ({r1['tag']} @ {r1['commit']})" in out
+        assert "[fence] services stopped" not in out
+        assert prod.junctions() == ("r1", "r2")
+        doc = prod.journal_doc()
+        assert (doc["op"], doc["target"], doc["old_current"], doc["step"]) == ("switch-back", "r1", "r2", "done")
+        assert not prod.release_lock.exists()
+
+    def _refused(self, prod, result, named: str) -> None:
+        assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
+        assert f"switch-back: refused: {named}" in result.stderr, result.stdout + result.stderr
+        assert prod.junctions() == ("r2", "r1")
+        doc = prod.journal_doc()
+        assert (doc["op"], doc["target"], doc["step"]) == ("activate", "r2", "done")
+        assert not prod.release_lock.exists()
+
+    def test_what_the_emergency_proof_sees_refuses(self, prod, tmp_path):
+        """A listener on a bound port, a live process naming the failed
+        release, a held store; and a process table that cannot be read
+        (seam: Get-CimInstance throws, as an access failure does)."""
+        _failed_attempt(prod)
+        r2 = prod.root / "releases" / "r2"
+        port = prod.ports["router"]
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", port))
+            listener.listen()
+            result = _switch_back_from(prod)
+        self._refused(prod, result, f"services are running: listener on port {port} (pid {os.getpid()})")
+        assert "[fence] emergency proof: the failed attempt of releases\\r2" in result.stdout
+
+        base = Path(sys.base_prefix) / "python.exe"
+        child = subprocess.Popen([str(base), "-I", "-c", "import time; time.sleep(120)", str(r2 / "Gepetto")],
+                                 creationflags=NO_WINDOW)
+        try:
+            result = _switch_back_from(prod)
+        finally:
+            child.kill()
+            child.wait(timeout=30)
+        self._refused(prod, result, "BLOCKED: processes of releases\\r2 are running: ")
+        assert f"python.exe pid {child.pid}" in result.stderr
+
+        db = prod.state / "registry" / "registry.db"
+        with _held(db):
+            result = _switch_back_from(prod)
+        self._refused(prod, result, f"BLOCKED: not provably free: {db} HELD")
+
+        result = _switch_back_from(prod, seam="function global:Get-CimInstance { throw 'Access denied (seam)' }")
+        self._refused(prod, result, "BLOCKED: the process table cannot be read (Access denied (seam))")
+
+    @pytest.mark.parametrize("attempt,named", [
+        ({"receipt": False}, "no receipt in "),
+        ({"phase": "SNAPSHOTTED"}, "is at phase SNAPSHOTTED, not SWITCHED or later"),
+        ({"terminal": "PASS"}, "ended PASS, not FAILED_AFTER_STOP or INCOMPLETE"),
+        ({"bound": None}, "holds 0 binding(s) 'candidate probes before the stop', not exactly one"),
+        ({"bound": "r1"}, "the binding is for release 'r1', not r2"),
+    ], ids=["no-receipt", "before-switched", "terminal-pass", "binding-missing", "binding-of-another-release"])
+    def test_an_attempt_that_is_not_qualified_keeps_todays_refusal(self, prod, attempt, named):
+        _failed_attempt(prod, **attempt)
+        result = _switch_back_from(prod)
+        r2 = prod.root / "releases" / "r2"
+        self._refused(prod, result, f"BLOCKED: the port/lock proof failed on {r2} (exit 1) (no emergency proof: ")
+        assert named in result.stderr
+        assert "[fence] emergency proof" not in result.stdout
+
+    def test_probes_that_run_and_report_a_listener_never_reach_the_emergency_proof(self, prod):
+        _failed_attempt(prod)
+        probes = prod.root / "releases" / "r2" / "Gepetto" / "EC" / "bootstrap" / "probes.py"
+        write(probes, probes.read_text(encoding="utf-8").replace(_BROKEN_PROBES, ""))
+        port = prod.ports["router"]
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", port))
+            listener.listen()
+            result = _switch_back_from(prod)
+        self._refused(prod, result, f"services are running: listener on port {port} (pid {os.getpid()})")
+        assert "emergency" not in result.stdout + result.stderr
 
 
 # --------------------------------------------------------------------------- #
@@ -2949,6 +3103,43 @@ class TestCutoverRefusals:
         assert "boots=False" not in outputs["preflight"] and "boots=True" in outputs["preflight"], outputs["preflight"]
         _assert_outgoing_started(prod, temp)
 
+    def test_a_failed_start_whose_probes_cannot_run_goes_back_on_the_emergency_proof(
+            self, prod, store, source, prepared, tmp_path):
+        """The whole chain: the candidate's probes answer before the stop;
+        once it is current its bootstrap probes break (written into its copy
+        at the start, after the cut-over verified it) and its start fails.
+        The printed way back -- run as printed -- reaches switch-back, whose
+        normal probes cannot run on the failed release; the receipt and the
+        journal qualify it, the emergency proof answers from the bound data,
+        and the outgoing release is current again and started."""
+        _productive(prod)
+        candidate = _candidate(prod, store, prepared)
+        write(prod.root / "releases" / "r1" / "Gepetto" / "EC" / "bootstrap" / "__main__.py", _OUTGOING_STOP)
+        probes = candidate / "Gepetto" / "EC" / "bootstrap" / "probes.py"
+        temp = tmp_path / "t"
+        result = _flow_answering(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), temp, [
+            ("[confirm] type 'v2.0.0'", None, "v2.0.0"),
+            ("[start] ", lambda: write(probes, probes.read_text(encoding="utf-8") + _BROKEN_PROBES), None)],
+            start_exit="1")
+        assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
+        out = result.stdout
+        assert "[probes] the emergency proof runs: " in out and "[SWITCHED]" in out
+        receipt = _receipt(prod)
+        assert (receipt["terminal"], receipt["phase"]) == ("FAILED_AFTER_STOP", "STARTED")
+        steps = _way_back(out)
+        assert [kind for kind, _ in steps] == [
+            "stop", "sources", *(f"restore:{name}" for name in _DB_NAMES), "restored",
+            "switch-back", "status", "preflight", "start"]
+
+        _reseal_inventory(prod.root / "releases" / "r1")     # the case's own edit of its r1 copy
+        ran = _run_way_back(prod, out, temp / "way-back")
+        back = {kind: result.stdout for kind, _, result in ran}["switch-back"]
+        path = prod.root / "release-ops" / f"{receipt['attempt_id']}.json"
+        assert f"[fence] the probes of releases\\v2.0.0 did not run: BLOCKED: the port/lock proof failed on {candidate}" in back
+        assert f"[fence] emergency proof: the failed attempt of releases\\v2.0.0, from its receipt {path}" in back
+        assert f"[fence] emergency proof (receipt {path}): no listener on 5 bound port(s)" in back
+        _assert_outgoing_started(prod, temp)
+
     def test_release_migrate_output_that_cannot_be_read_is_unknown(self, prod, store, source, prepared, tmp_path):
         """release-migrate crashes before it prints a single line it owns (the
         instance configuration became unreadable after the cut-over): its
@@ -3101,6 +3292,26 @@ class TestCutoverRefusals:
         receipt = _receipt(prod)
         assert (receipt["terminal"], receipt["phase"], receipt["confirmed_at"]) == ("BLOCKED", "PREVIEWED", None)
         assert "candidate probes before the stop" not in {item["what"] for item in receipt["observations"]}
+
+    def test_an_emergency_proof_that_cannot_run_stops_nothing(self, prod, store, source, prepared, tmp_path):
+        """The proof switch-back would need after a failed attempt is
+        exercised before the stop: its listener table cannot be read (seam:
+        Get-NetTCPConnection throws, as an access failure does), so the flow
+        ends BLOCKED after the candidate's own probes, before the
+        confirmation: no lock, no stop, no snapshot."""
+        candidate = _candidate(prod, store, prepared)
+        temp = tmp_path / "t"
+        idle = _ps_table({"ProcessId": 4100, "Name": "notepad.exe", "CommandLine": "notepad.exe"})
+        result = _run_seamed_flow(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), temp, "v2.0.0\n", idle,
+                                  "function Get-NetTCPConnection { throw 'listener table denied (seam)' };")
+        _refused_untouched(prod, result, ("r1", None))
+        assert ("release: refused: the emergency proof cannot run before the stop: the TCP listener table cannot be "
+                "read (listener table denied (seam)); nothing was stopped") in result.stderr
+        out = result.stdout
+        assert "[probes] releases\\v2.0.0 answers its fence probes" in out and "[confirm]" not in out
+        assert not (temp / "stop.json").exists() and not prod.release_lock.exists() and not _snapshots(prod)
+        receipt = _receipt(prod)
+        assert (receipt["terminal"], receipt["phase"], receipt["confirmed_at"]) == ("BLOCKED", "PREVIEWED", None)
 
     def test_a_blocking_final_rehearsal_leaves_current_unchanged(self, prod, store, source, prepared, tmp_path):
         """The outgoing reference names external_1 differently from the
