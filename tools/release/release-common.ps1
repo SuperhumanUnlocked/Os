@@ -352,7 +352,8 @@ print(json.dumps({"manifest": doc, "root": str(ident.root)}))
 # no signal and reads a TCP table it could not read as "no listener" -- from a
 # witness read of the TCP table through psutil (the guard's own dependency),
 # whose listeners on these ports count as well. A witness that cannot read
-# the table is an observation not made.
+# the table is an observation not made. `services` (identity -> effective
+# port) is data for the release flow's receipt; no judgement reads it.
 $SERVICES_SNIPPET = @'
 import json, sys
 sys.path.insert(0, sys.argv[1])
@@ -368,7 +369,8 @@ if config is None:
     print(json.dumps({"error": error}))
     raise SystemExit(0)
 context = config.as_context()
-ports = sorted({expected_port(fact, context) for fact in SERVICE_FACTS})
+services = {fact.identity: expected_port(fact, context) for fact in SERVICE_FACTS}
+ports = sorted(set(services.values()))
 observed = probes.observe_ports(ports)
 busy = {str(port): [item.pid for item in seen.listeners] for port, seen in observed.items() if seen.listeners}
 owner_unknown = []
@@ -403,7 +405,7 @@ if lock_path.exists():
         lock = "malformed"
     else:
         lock = classify_holder(holder, process_is_live).value
-print(json.dumps({"ports": ports, "busy": busy, "lock": lock, "lock_path": str(lock_path),
+print(json.dumps({"ports": ports, "services": services, "busy": busy, "lock": lock, "lock_path": str(lock_path),
                   "stale_ok": lock == HolderVerdict.STALE.value,
                   "observation": observation, "owner_unknown": owner_unknown}))
 '@

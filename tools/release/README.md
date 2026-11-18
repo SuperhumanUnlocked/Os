@@ -17,7 +17,7 @@ new release once. Operator Golden Paths (cutover, abort, emergency restart):
 | `release-common.ps1` | shared verification, release fence, journal and junction code (dot-sourced) |
 | `release-entry.ps1` | host entry of `<ProdRoot>\gepetto.cmd release <tag> --source <worktree>`: binds ProdRoot and source, hands over to the next stage |
 | `release-prepare.ps1` | the outgoing release's prepare stage: tag → approved commit → clone → the tag's own `materialize.ps1` → the candidate's flow |
-| `release-flow.ps1` | the candidate's flow, run from `releases\<tag>` by absolute path: PREPARED (manifest, pin, `production=False`), PREVIEWED (the candidate's `release-preview`), SNAPSHOTTED (confirmation, lock, writers, stop, holder proof, snapshots), REHEARSED (the candidate's `release-rehearse`, one y/n per required approval, then `release-receipt-check`), SWITCHED, MIGRATED (the new release's `release-migrate`) (the candidate's `activate.ps1`), then `start --release` and the identity: PASS / DEGRADED / INCOMPLETE / FAILED_AFTER_STOP, receipt in `release-ops\` |
+| `release-flow.ps1` | the candidate's flow, run from `releases\<tag>` by absolute path: PREPARED (manifest, pin, `production=False`), PREVIEWED (the candidate's `release-preview`, then its own fence probes), SNAPSHOTTED (confirmation, lock, writers, stop, holder proof, snapshots), REHEARSED (the candidate's `release-rehearse`, one y/n per required approval, then `release-receipt-check`), SWITCHED, MIGRATED (the new release's `release-migrate`) (the candidate's `activate.ps1`), then `start --release` and the identity: PASS / DEGRADED / INCOMPLETE / FAILED_AFTER_STOP, receipt in `release-ops\` |
 | `gepetto.cmd` | forwarder template, installed as `<ProdRoot>\gepetto.cmd` |
 | `caddy.lock` | the Caddy every release carries: `{version, url, zip_sha256, exe_sha256}` |
 
@@ -270,6 +270,24 @@ echoed as `    | …`, its JSON result is kept as the observation `release previ
 (refused) → BLOCKED (2), nothing stopped; any other exit or no JSON result → FAILED (1). Exit 0 prints
 `[PREVIEWED] <n> WARN, <n> INFO, no BLOCK; changes expected: <bool>`.
 
+**Flow, the candidate's own fence probes** (after PREVIEWED, before the confirmation; no phase of its
+own): the fence's two probes — the port/lock proof (`$SERVICES_SNIPPET`) and the store listing
+(`$STORES_SNIPPET`) — run on the **candidate's** code exactly as the fence runs them (`Read-FenceJson`:
+its interpreter, `-I -B`, the candidate as cwd and first on `sys.path`, the instance dir). They read
+configuration, the lifecycle lock file and the TCP and process tables and resolve store paths; neither
+opens a store or acts on a device. The step passes when both run, both answer well-formed (service
+ports, the lock path, a store path per role) and the port observation was made; what they say about
+listeners or the lock is not judged (production runs at this moment, so both are expected). Anything
+else → BLOCKED (2), one line `release: refused: the candidate's probe <the port/lock proof | the store
+listing> …` naming why, nothing stopped, snapshotted or switched, phase PREVIEWED. A pass prints the keys
+and counts only, never values: `[probes] releases\<tag> answers its fence probes: <n> service port(s)
+(<keys>), the lifecycle lock, <n> store(s) (<roles>) with <n> sidecar(s) each; port observation made
+(by the probe)`, and the observation `candidate probes before the stop` binds for this attempt
+`release_id`, `read_at`, `services` (key → effective port), `lifecycle_lock`, `stores` (role → `{db,
+sidecars}`), `sidecar_rule` and `port_observation` — what the way back reads as data (WO-5-J). It is an
+early warning only: it proves that this code answered before the stop, not that the same code still runs
+after the cut-over.
+
 **Flow, leg 2 — SNAPSHOTTED.**
 
 | Step | Does | Ends with |
@@ -416,7 +434,8 @@ fields persistence's release admission reads beside `attempt_id`, `tag`, `commit
 release's **directory id** under `releases\`, the `current` id prepare resolved; not a tag),
 `rehearsals` (`[{db, record}]` exactly as `release-rehearse` returns them; empty for NO-CHANGE) and
 `approvals` (the returned approval entries the PL answered `y`). The flow is their only writer. Every
-observation carries `source` and `at` (UTC). A write that fails is a stderr warning, and the outcome can
+observation carries `source` and `at` (UTC). Admission does not read `observations`, so the binding
+`candidate probes before the stop` changes nothing it accepts or refuses. A write that fails is a stderr warning, and the outcome can
 no longer be PASS.
 
 **The receipt is part of the release authorization** (PL ruling 2026-11-17): without a written receipt

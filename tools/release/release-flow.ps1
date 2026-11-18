@@ -201,6 +201,75 @@ function Read-OutgoingJson([string]$What, [string]$Snippet, [string[]]$Arguments
     return ($answer.Lines | Select-Object -Last 1) | ConvertFrom-Json -AsHashtable
 }
 
+function Read-CandidateProbes {
+    <# The fence's own two probes ($SERVICES_SNIPPET, $STORES_SNIPPET) on the
+       CANDIDATE's code, through the fence's own invocation (Read-FenceJson),
+       before the confirmation and before anything is stopped (F191-10). They
+       read config, the lifecycle lock file and the OS tables and resolve
+       store paths; neither opens a store or acts on a device. Only that both
+       run, answer well-formed and the port observation was made is checked:
+       at this moment production runs, so its listeners and its live lock are
+       the expected answer and are not judged. Any failure is a refusal
+       naming the probe; nothing has been stopped. Returns the binding the
+       receipt keeps for the way back. An early warning, not a proof that
+       the same code still runs after the cut-over. #>
+    $answers = @{}
+    foreach ($name in 'the port/lock proof', 'the store listing') {
+        $snippet = if ($name -eq 'the port/lock proof') { $SERVICES_SNIPPET } else { $STORES_SNIPPET }
+        try {
+            $answers[$name] = Read-FenceJson $name $script:CandidateFull $script:InstanceDir $snippet
+        } catch {
+            Stop-Refused "the candidate's probe $name did not answer: $($_.Exception.Message); nothing was stopped"
+        }
+    }
+    $services = $answers['the port/lock proof']
+    $stores = $answers['the store listing']
+    $bad = { param($What) Stop-Refused "the candidate's probe the port/lock proof answered $What; nothing was stopped" }
+    if ($services -isnot [System.Collections.IDictionary]) { & $bad 'no object' }
+    if ($services.ContainsKey('error')) { & $bad "no ports: configuration did not load ($($services.error))" }
+    $map = $services['services']
+    if ($map -isnot [System.Collections.IDictionary] -or $map.Count -eq 0) { & $bad 'no service ports' }
+    foreach ($key in $map.Keys) {
+        $port = $map[$key]
+        if (($port -isnot [long] -and $port -isnot [int]) -or $port -lt 1 -or $port -gt 65535) { & $bad "no valid port for $key" }
+    }
+    $listed = @($services['ports'] | Sort-Object)
+    $mapped = @($map.Values | Sort-Object -Unique)
+    if (($listed -join ',') -cne ($mapped -join ',')) { & $bad 'ports that do not match its service ports' }
+    if ($services['lock_path'] -isnot [string] -or -not $services['lock_path'] -or $services['lock'] -isnot [string]) {
+        & $bad 'no lifecycle lock path'
+    }
+    $observation = $services['observation']
+    if ($observation -isnot [System.Collections.IDictionary] -or $observation['made'] -isnot [bool]) {
+        & $bad 'no port observation outcome'
+    }
+    if (-not $observation['made']) {
+        Stop-Refused "the candidate's probe the port/lock proof could not observe the ports ($($observation['by']): $($observation['reason'])); nothing was stopped"
+    }
+    if ($stores -isnot [System.Collections.IDictionary] -or $stores.Count -eq 0) {
+        Stop-Refused "the candidate's probe the store listing answered no stores; nothing was stopped"
+    }
+    $bound = [ordered]@{}
+    foreach ($role in $stores.Keys) {
+        $db = if ($stores[$role] -is [System.Collections.IDictionary]) { $stores[$role]['db'] } else { $null }
+        if ($db -isnot [string] -or -not [System.IO.Path]::IsPathFullyQualified($db)) {
+            Stop-Refused "the candidate's probe the store listing answered no absolute path for $role; nothing was stopped"
+        }
+        $bound[$role] = [ordered]@{ db = $db; sidecars = @($SIDECARS | ForEach-Object { "$db$_" }) }
+    }
+    $ports = [ordered]@{}
+    foreach ($key in $map.Keys | Sort-Object) { $ports[$key] = $map[$key] }
+    return [ordered]@{
+        release_id = $Tag
+        read_at = Get-UtcStamp
+        services = $ports
+        lifecycle_lock = $services['lock_path']
+        stores = $bound
+        sidecar_rule = "each store's db FREE (ABSENT only at a pointer switch); each sidecar <db>$($SIDECARS -join ', <db>') FREE or ABSENT"
+        port_observation = $observation['by']
+    }
+}
+
 function Invoke-CandidateCommand([string]$Label, [string[]]$Arguments) {
     <# One persistence command on the CANDIDATE's code and interpreter, a
        direct child of this pwsh: every stdout line but the last is echoed as
@@ -682,6 +751,15 @@ function Invoke-ReleaseFlow {
         }
         Set-Phase 'PREVIEWED'
         Write-Host "[PREVIEWED] $($counts['WARN']) WARN, $($counts['INFO']) INFO, no BLOCK; changes expected: $($preview.Result['changes_expected'])"
+
+        # The candidate's own fence probes, before anything is stopped: a
+        # release whose code cannot answer them would leave switch-back no
+        # probe to run after a failed attempt (F191-10). Keys and counts only.
+        $probes = Read-CandidateProbes
+        Add-Observation 'candidate probes before the stop' $probes "fence probes on $candidateFull"
+        Save-Receipt
+        Write-Host "[probes] releases\$Tag answers its fence probes: $($probes.services.Count) service port(s) ($($probes.services.Keys -join ', ')), the lifecycle lock, $($probes.stores.Count) store(s) ($($probes.stores.Keys -join ', ')) with $($SIDECARS.Count) sidecar(s) each; port observation made (by the $($probes.port_observation))"
+        Write-Host '[probes] listeners and the lifecycle lock are production''s and not judged here; an early warning, not a proof that this code still runs after the cut-over'
 
         # == leg 2: confirmation, window, quiescence, snapshots ======================
         Assert-ReceiptWritten 'the confirmation is not asked; nothing was stopped, snapshotted or re-pointed'

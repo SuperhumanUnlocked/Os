@@ -1512,6 +1512,24 @@ class TestActivationCycle:
         assert (seen["release preview"]["exit"], seen["release preview"]["result"]["changes_expected"]) == (0, False)
         assert (seen["final rehearsal"]["exit"], seen["final rehearsal"]["verdict"]) == (0, "NO-CHANGE")
         assert (seen["receipt check"]["exit"], seen["receipt check"]["ok"]) == (0, True)
+        # The candidate's own fence probes answered before the confirmation;
+        # what they read is bound for the way back, the operator line names
+        # only keys and counts.
+        assert out.index("[PREVIEWED]") < out.index("[probes] ") < out.index("[confirm]")
+        probes = seen["candidate probes before the stop"]
+        assert (probes["release_id"], probes["port_observation"]) == ("v2.0.0", "probe")
+        assert probes["read_at"].endswith("Z") and probes["services"] == dict(sorted(prod.ports.items()))
+        assert Path(probes["lifecycle_lock"]) == prod.lock.resolve()
+        assert probes["stores"] == {name: {"db": str(prod.state / name / f"{name}.db"),
+                                           "sidecars": [str(prod.state / name / f"{name}.db{suffix}")
+                                                        for suffix in ("-wal", "-shm", "-journal")]}
+                                    for name in _DB_NAMES}
+        assert "-wal" in probes["sidecar_rule"] and "FREE or ABSENT" in probes["sidecar_rule"]
+        lines = [line for line in out.splitlines() if line.startswith("[probes] ")]
+        assert lines[0] == (f"[probes] releases\\v2.0.0 answers its fence probes: 5 service port(s) "
+                            f"({', '.join(sorted(prod.ports))}), the lifecycle lock, 4 store(s) "
+                            f"({', '.join(probes['stores'])}) with 3 sidecar(s) each; port observation made (by the probe)")
+        assert "an early warning, not a proof that this code still runs after the cut-over" in lines[1]
         migration = receipt["migration"]
         assert (migration["exit"], migration["pre_migration_snapshots"]) == (0, [])
         assert migration["lines"] == ["release-migrate | NO-OP | no productive store has pending migrations or "
@@ -3051,6 +3069,38 @@ class TestCutoverRefusals:
         receipt = _receipt(prod)
         assert (receipt["terminal"], receipt["phase"], receipt["confirmed_at"]) == ("BLOCKED", "PREPARED", None)
         assert [item["value"]["exit"] for item in receipt["observations"] if item["what"] == "release preview"] == [1]
+
+    @pytest.mark.parametrize("fault,named", [
+        ("\nraise RuntimeError('this release cannot run its probes')\n",
+         "release: refused: the candidate's probe the port/lock proof did not answer: BLOCKED: "
+         "the port/lock proof failed on {candidate} (exit 1); nothing was stopped"),
+        ('\n_NETSTAT_ARGV = ("gepetto-no-such-netstat",)\n',
+         "release: refused: the candidate's probe the port/lock proof could not observe the ports "
+         "(probe: the TCP table (netstat) could not be run: FileNotFoundError"),
+    ], ids=["probe-cannot-run", "port-observation-not-made"])
+    def test_a_candidate_that_cannot_answer_its_fence_probes_stops_nothing(self, prod, store, source, prepared,
+                                                                          tmp_path, fault, named):
+        """F191-10: the probes switch-back would run on this release after a
+        failed attempt are the candidate's own. Its copy of the bootstrap
+        probes is made unable to answer -- it cannot be imported, or its
+        netstat cannot run -- and the flow ends BLOCKED after the preview,
+        before the typed confirmation: no lock, no stop call, no snapshot,
+        stores and pointers byte for byte as they were."""
+        candidate = _candidate(prod, store, prepared)
+        probes = candidate / "Gepetto" / "EC" / "bootstrap" / "probes.py"
+        write(probes, probes.read_text(encoding="utf-8") + fault)
+        stores = _store_hashes(prod)
+        temp = tmp_path / "t"
+        result = _run_flow(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), temp, "v2.0.0\n")
+        _refused_untouched(prod, result, ("r1", None))
+        assert named.format(candidate=candidate) in result.stderr
+        out = result.stdout
+        assert "[PREVIEWED]" in out and "[probes] " not in out and "[confirm]" not in out
+        assert not (temp / "stop.json").exists() and not prod.release_lock.exists() and not _snapshots(prod)
+        assert _store_hashes(prod) == stores
+        receipt = _receipt(prod)
+        assert (receipt["terminal"], receipt["phase"], receipt["confirmed_at"]) == ("BLOCKED", "PREVIEWED", None)
+        assert "candidate probes before the stop" not in {item["what"] for item in receipt["observations"]}
 
     def test_a_blocking_final_rehearsal_leaves_current_unchanged(self, prod, store, source, prepared, tmp_path):
         """The outgoing reference names external_1 differently from the
