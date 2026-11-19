@@ -1585,7 +1585,7 @@ def _snapshot_source_problem(spec: DbSpec, snapshot: Path, sha256: str) -> str |
         copy = Path(tmp) / snapshot.name
         shutil.copyfile(snapshot, copy)
         try:
-            with closing(sqlite3.connect(copy.as_uri() + "?mode=ro", uri=True)) as conn:
+            with closing(connect_read(copy)) as conn:
                 integrity = [str(r[0]) for r in conn.execute("PRAGMA integrity_check").fetchall()]
         except sqlite3.DatabaseError as error:
             return f"snapshot {snapshot.name} is not readable: {error}"
