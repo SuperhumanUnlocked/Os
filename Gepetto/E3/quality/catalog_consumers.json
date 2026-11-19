@@ -10685,6 +10685,7 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/persistence/tests/test_recovery.py",
     "Gepetto/persistence/tests/test_restore.py",
     "Gepetto/persistence/tests/test_state_admission.py"
    ]

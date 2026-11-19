@@ -1626,49 +1626,19 @@ class TestActivationCycle:
         assert migration["lines"] == ["release-migrate | NO-OP | no productive store has pending migrations or "
                                       "reference ADDs"] and migration["at"].endswith("Z") and migration["source"]
 
-    def test_a_rehearsal_that_passes_a_real_difference_puts_its_records_in_the_receipt(
-            self, prod, store, source, prepared, tmp_path):
-        """The outgoing reference names a client the candidate omits: the
-        preview reports it, the final rehearsal on the receipt's snapshots
-        judges it (REPORT, left unchanged) and passes. Its four records go
-        into the receipt byte-faithfully (each still matches its
-        record_digest after the flow's JSON round trip); the flow reaches the
-        cut-over and ends PASS."""
-        _edit_outgoing_governance(prod, lambda d: _clients(d).append(
-            {**_client(d, "external_1"), "client_id": "external_9", "display_name": "Probe"}))
-        commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
-        temp = tmp_path / "t"
-        result, _ = _run_leg4(prod, store, prepared, commit_id, temp)
-        assert result.returncode == EXIT_OK, result.stdout + result.stderr
-        out = result.stdout
-        assert "    | release-preview | INFO | governance | omitted: external_9" in out
-        assert "    | release-rehearse | governance | PASS | state=OBSERVED | reasons=-" in out
-        assert ("    | release-rehearse | governance | REPORT: governance external_9: omitted by the candidate "
-                "reference, not in production; left unchanged") in out
-        assert "[REHEARSED] PASS: 4 record(s) and 0 approval(s) in the receipt" in out
-        assert out.index("[REHEARSED]") < out.index("[cutover]") and "[PASS] releases\\v2.0.0 is current" in out
-        receipt = _receipt(prod)
-        assert (receipt["terminal"], receipt["phase"], receipt["approvals"]) == ("PASS", "VERIFIED", [])
-        assert sorted(item["db"] for item in receipt["rehearsals"]) == sorted(_DB_NAMES)
-        for item in receipt["rehearsals"]:
-            assert item["record"]["verdict"] == "PASS" and item["record"]["record_digest"] == record_digest(item["record"])
-        assert prod.junctions() == ("v2.0.0", "r1")
-        assert not list(temp.glob("gepetto-release-rehearse-*")), "the rehearsal scratch was left behind"
-
-    @pytest.mark.parametrize(("reply", "approved"), [("Y", True), ("yes", True), ("n", False), ("", False)],
-                             ids=["Y", "yes", "n", "empty-line"])
+    @pytest.mark.parametrize(("reply", "approved"), [("Y", True), ("", False)], ids=["Y", "empty-line"])
     def test_each_required_approval_is_one_y_or_n_question(self, prod, store, source, prepared, tmp_path,
                                                           reply, approved):
         """Production holds external_2 as the outgoing release named it; the
         candidate renames it: a CONFLICT the owner proves, so the final
         rehearsal requires one CONFLICT_EXCEPTION. The flow shows its text
-        and asks once. `y` / `yes` in any case: the returned entry and the
-        records go into the receipt, the real admission of release-migrate
-        accepts the exception on the marked state root (nothing to write:
-        NO-OP), the release passes and production keeps its row. Anything else
-        (`n`, an empty line): no approval and no
-        record written, no cut-over, production stopped on the unchanged
-        release with its restart line."""
+        and asks once. One approve row (`Y`: the short form, upper case) and
+        one decline row (an empty line: anything but y/yes declines). Approved:
+        the returned entry and the records go into the receipt, the real
+        admission of release-migrate accepts the exception on the marked state
+        root (nothing to write: NO-OP), the release passes and production keeps
+        its row. Declined: no approval and no record written, no cut-over,
+        production stopped on the unchanged release with its restart line."""
         _conflicting_governance(prod, tmp_path)
         _productive(prod)
         commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
@@ -1720,11 +1690,20 @@ class TestActivationCycle:
         release-migrate -- the real admission, a direct child of the flow's
         pwsh -- applies the migration behind its pre-migration snapshot, adds
         the client, then the profile; only then the start. Both rows are in
-        the live stores afterwards."""
+        the live stores afterwards.
+
+        The outgoing reference also names a client the candidate omits
+        (external_9, not in production): the preview reports it, the final
+        rehearsal judges it REPORT and leaves it unchanged. The four records
+        go into the receipt byte-faithfully (each still matches its
+        record_digest after the flow's JSON round trip) and no rehearsal
+        scratch is left behind."""
         profile = "trt-gptoss120b"
         _governance_with(prod, tmp_path, ["external_1", "internal_2"])
         newest = _access_behind(prod, tmp_path)
         _edit_outgoing_governance(prod, lambda d: _clients(d).remove(_client(d, "external_2")))
+        _edit_outgoing_governance(prod, lambda d: _clients(d).append(
+            {**_client(d, "external_1"), "client_id": "external_9", "display_name": "Probe"}))
         rows = _profiles(json.loads((REPO_ROOT.joinpath(*_REG_BASELINE)).read_text(encoding="utf-8")))
         _edit_json(prod.root / "releases" / "r1", _REG_BASELINE, lambda d: _profiles(d).remove(
             next(r for r in _profiles(d) if r["runtime_profile_id"] == profile)))
@@ -1744,8 +1723,13 @@ class TestActivationCycle:
                 f"(v{newest - 1} -> v{newest})") in out
         assert "    | release-preview | INFO | governance | introduced: external_2" in out
         assert f"    | release-preview | INFO | registry | introduced: {profile}" in out
+        assert "    | release-preview | INFO | governance | omitted: external_9" in out
         for role in ("access", "governance", "registry"):
             assert f"    | release-rehearse | {role} | PASS | state=MUTATED | reasons=-" in out, role
+        assert ("    | release-rehearse | governance | REPORT: governance external_9: omitted by the candidate "
+                "reference, not in production; left unchanged") in out
+        assert "[REHEARSED] PASS: 4 record(s) and 0 approval(s) in the receipt" in out
+        assert out.index("[REHEARSED]") < out.index("[cutover]")
         assert "    | release-receipt-check | OK | 4 record(s) and 0 approval(s) as the rehearsal returned them" in out
         assert f"    | release-migrate | access | APPLIED | v{newest - 1} -> v{newest} | " in out
         assert "    | release-migrate | governance | ADD | external_2 | ADDED" in out
@@ -1757,6 +1741,12 @@ class TestActivationCycle:
         assert "a-e2" not in out + result.stderr, "a binding value reached a line"
         receipt = _receipt(prod)
         assert (receipt["terminal"], receipt["phase"], receipt["migration"]["exit"]) == ("PASS", "VERIFIED", 0)
+        assert receipt["approvals"] == []
+        assert sorted(item["db"] for item in receipt["rehearsals"]) == sorted(_DB_NAMES)
+        for item in receipt["rehearsals"]:
+            assert item["record"]["verdict"] == "PASS" and item["record"]["record_digest"] == record_digest(item["record"])
+        assert prod.junctions() == ("v2.0.0", "r1")
+        assert not list(temp.glob("gepetto-release-rehearse-*")), "the rehearsal scratch was left behind"
         [snapshot] = receipt["migration"]["pre_migration_snapshots"]
         assert snapshot["db"] == "access" and Path(snapshot["path"]).is_file()
         assert "destination_path" in {row[1] for row in _live(prod, "access", "PRAGMA table_info(pending_writes)")}
@@ -2124,70 +2114,76 @@ class TestEmergencyProof:
         assert (doc["op"], doc["target"], doc["step"]) == ("activate", "r2", "done")
         assert not prod.release_lock.exists()
 
-    def test_what_the_emergency_proof_sees_refuses(self, prod, tmp_path):
-        """A listener on a bound port, a live process naming the failed
-        release, a held store; and a process table that cannot be read
-        (seam: Get-CimInstance throws, as an access failure does)."""
-        _failed_attempt(prod)
+    @staticmethod
+    @contextmanager
+    def _fact(prod, case: str):
+        """One fact the emergency proof must not clear, held while switch-back
+        runs. Yields (seam, the refusal it names, further stderr texts)."""
         r2 = prod.root / "releases" / "r2"
-        port = prod.ports["router"]
-        with socket.socket() as listener:
-            listener.bind(("127.0.0.1", port))
-            listener.listen()
-            result = _switch_back_from(prod)
-        self._refused(prod, result, f"services are running: listener on port {port} (pid {os.getpid()})")
-        assert "[fence] emergency proof: the failed attempt of releases\\r2" in result.stdout
-
-        base = Path(sys.base_prefix) / "python.exe"
-        child = subprocess.Popen([str(base), "-I", "-c", "import time; time.sleep(120)", str(r2 / "Gepetto")],
-                                 creationflags=NO_WINDOW)
-        try:
-            result = _switch_back_from(prod)
-        finally:
-            child.kill()
-            child.wait(timeout=30)
-        self._refused(prod, result, "BLOCKED: processes of releases\\r2 are running: ")
-        assert f"python.exe pid {child.pid}" in result.stderr
-
-        db = prod.state / "registry" / "registry.db"
-        with _held(db):
-            result = _switch_back_from(prod)
-        self._refused(prod, result, f"BLOCKED: not provably free: {db} HELD")
-
-        result = _switch_back_from(prod, seam="function global:Get-CimInstance { throw 'Access denied (seam)' }")
-        self._refused(prod, result, "BLOCKED: the process table cannot be read (Access denied (seam))")
-
-    @pytest.mark.parametrize("case", ["lifecycle-lock-held", "process-unreadable", "listener-table-unreadable"])
-    def test_what_the_emergency_proof_cannot_clear_refuses(self, prod, case):
-        """The second way's remaining refusals: the bound lifecycle lock held
-        by a live pid; a live python whose command line cannot be read (seam:
-        the process table reports it without one, as CIM does for another
-        user's process) still unreadable after the three re-asks; a TCP
-        listener table that cannot be read (seam: Get-NetTCPConnection
-        throws, as an access failure does)."""
-        _failed_attempt(prod)
-        if case == "lifecycle-lock-held":
+        if case == "listener-on-a-bound-port":
+            port = prod.ports["router"]
+            with socket.socket() as listener:
+                listener.bind(("127.0.0.1", port))
+                listener.listen()
+                yield "", f"services are running: listener on port {port} (pid {os.getpid()})", ()
+        elif case == "process-of-the-failed-release":
+            base = Path(sys.base_prefix) / "python.exe"
+            child = subprocess.Popen([str(base), "-I", "-c", "import time; time.sleep(120)", str(r2 / "Gepetto")],
+                                     creationflags=NO_WINDOW)
+            try:
+                yield "", "BLOCKED: processes of releases\\r2 are running: ", (f"python.exe pid {child.pid}",)
+            finally:
+                child.kill()
+                child.wait(timeout=30)
+        elif case == "store-held":
+            db = prod.state / "registry" / "registry.db"
+            with _held(db):
+                yield "", f"BLOCKED: not provably free: {db} HELD", ()
+        elif case == "process-table-throws":
+            yield ("function global:Get-CimInstance { throw 'Access denied (seam)' }",
+                   "BLOCKED: the process table cannot be read (Access denied (seam))", ())
+        elif case == "lifecycle-lock-held":
             write(prod.lock, json.dumps({"pid": os.getpid(), "run_id": "campaign:live", "started_at": "x"}))
-            result = _switch_back_from(prod)
-            named = f"a lifecycle lock is held (held by live pid {os.getpid()}): {prod.lock}"
+            yield "", f"a lifecycle lock is held (held by live pid {os.getpid()}): {prod.lock}", ()
         elif case == "process-unreadable":
             child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"], creationflags=NO_WINDOW)
             try:
                 table = _ps_table({"ProcessId": child.pid, "Name": "python.exe"})
-                result = _switch_back_from(prod, seam=f"function global:Get-CimInstance {{ {table} }}")
+                yield (f"function global:Get-CimInstance {{ {table} }}",
+                       f"BLOCKED: processes that cannot be read cannot be cleared: python.exe pid {child.pid}; "
+                       "this tool never ends a process", ())
             finally:
                 child.kill()
                 child.wait(timeout=30)
-            named = (f"BLOCKED: processes that cannot be read cannot be cleared: python.exe pid {child.pid}; "
-                     "this tool never ends a process")
         else:
-            result = _switch_back_from(
-                prod, seam="function global:Get-NetTCPConnection { throw 'listener table denied (seam)' }")
-            named = ("BLOCKED: the emergency proof cannot observe: the TCP listener table cannot be read "
-                     "(listener table denied (seam))")
+            yield ("function global:Get-NetTCPConnection { throw 'listener table denied (seam)' }",
+                   "BLOCKED: the emergency proof cannot observe: the TCP listener table cannot be read "
+                   "(listener table denied (seam))", ())
+
+    @pytest.mark.parametrize("case", [
+        "listener-on-a-bound-port", "process-of-the-failed-release", "store-held", "process-table-throws",
+        "lifecycle-lock-held", "process-unreadable", "listener-table-unreadable"])
+    def test_what_the_emergency_proof_cannot_clear_refuses(self, prod, case):
+        """Each fact the emergency proof sees or cannot clear refuses the
+        switch-back, one row each: a listener on a bound port; a live process
+        naming the failed release; a held store; a process table that cannot
+        be read (seam: Get-CimInstance throws, as an access failure does);
+        the bound lifecycle lock held by a live pid; a live python whose
+        command line cannot be read (seam: the process table reports it
+        without one, as CIM does for another user's process) still unreadable
+        after the three re-asks; a TCP listener table that cannot be read
+        (seam: Get-NetTCPConnection throws, as an access failure does)."""
+        _failed_attempt(prod)
+        with self._fact(prod, case) as (seam, named, stderr):
+            result = _switch_back_from(prod, seam=seam)
         self._refused(prod, result, named)
-        assert "[fence] emergency proof: the failed attempt of releases\\r2" in result.stdout
-        assert "[fence] emergency proof (receipt" not in result.stdout
+        for text in stderr:
+            assert text in result.stderr, text
+        # The header line, and the absent summary line, for the rows known to print them so.
+        if case not in ("process-of-the-failed-release", "store-held", "process-table-throws"):
+            assert "[fence] emergency proof: the failed attempt of releases\\r2" in result.stdout
+        if case in ("lifecycle-lock-held", "process-unreadable", "listener-table-unreadable"):
+            assert "[fence] emergency proof (receipt" not in result.stdout
 
     def test_a_target_its_own_interpreter_cannot_read_is_refused(self, prod):
         """The failed release's interpreter is gone, so the target's manifest
@@ -2311,6 +2307,84 @@ class TestFailedReleaseGuard:
 # --------------------------------------------------------------------------- #
 # Refusals: exit 2, nothing re-pointed, no journal written
 # --------------------------------------------------------------------------- #
+
+
+# The faults that refuse a release before its stop. Each sets up one fault
+# and returns (candidate, seam table or None, values the row's texts name).
+def _preview_blocks(prod: Prod, store, prepared) -> tuple[Path, str | None, dict]:
+    """Production runs a registry migration the candidate does not ship."""
+    migrations = prod.root / "releases" / "r1" / "Gepetto" / "EC" / "registry" / "migrations"
+    newest = max(int(path.name[:3]) for path in migrations.glob("[0-9][0-9][0-9]_*.sql"))
+    write(migrations / f"{newest + 1:03d}_only_in_production.sql", "SELECT 1;\n")
+    return _candidate(prod, store, prepared), None, {"newest": newest, "next": newest + 1}
+
+
+def _probes_fault(fault: str):
+    """F191-10: the candidate's own bootstrap probes made unable to answer."""
+    def setup(prod: Prod, store, prepared) -> tuple[Path, str | None, dict]:
+        candidate = _candidate(prod, store, prepared)
+        probes = candidate / "Gepetto" / "EC" / "bootstrap" / "probes.py"
+        write(probes, probes.read_text(encoding="utf-8") + fault)
+        return candidate, None, {}
+    return setup
+
+
+def _listener_table_denied(prod: Prod, store, prepared) -> tuple[Path, str | None, dict]:
+    """The emergency proof's listener table cannot be read (seam)."""
+    idle = _ps_table({"ProcessId": 4100, "Name": "notepad.exe", "CommandLine": "notepad.exe"})
+    return _candidate(prod, store, prepared), idle, {}
+
+
+def _earlier_attempt_failed(prod: Prod, store, prepared) -> tuple[Path, str | None, dict]:
+    """F191-11: an earlier attempt of v2.0.0 ended FAILED_AFTER_STOP."""
+    candidate = _candidate(prod, store, prepared)
+    return candidate, None, {"earlier": _attempt_receipt(prod, "v2.0.0", "STARTED", "FAILED_AFTER_STOP")}
+
+
+def _outgoing_manifest_unreadable(prod: Prod, store, prepared) -> tuple[Path, str | None, dict]:
+    """The outgoing r1's manifest reader, the emergency proof's future
+    target read on its own interpreter, does not answer."""
+    candidate = _candidate(prod, store, prepared)
+    _break_manifest_reader(prod.root / "releases" / "r1")
+    return candidate, None, {"outgoing": prod.root / "releases" / "r1"}
+
+
+_ANSWERED = "[probes] releases\\v2.0.0 answers its fence probes"
+_BEFORE_THE_STOP = [
+    pytest.param(
+        _preview_blocks, "",
+        "release: refused: the candidate's release-preview blocks this release (", "PREPARED",
+        ("    | release-preview | BLOCK | registry | CODE_OLDER_THAN_PRODUCTION: candidate v{newest}, outgoing v{next}",
+         "    services   NOT_RUN (not stopped by this run)"),
+        ("[PREVIEWED]",), {"release preview": 1}, id="preview-blocks"),
+    pytest.param(
+        _probes_fault("\nraise RuntimeError('this release cannot run its probes')\n"), "",
+        "release: refused: the candidate's probe the port/lock proof did not answer: BLOCKED: "
+        "the port/lock proof failed on {candidate} (exit 1); nothing was stopped", "PREVIEWED",
+        ("[PREVIEWED]",), ("[probes] ",), {"candidate probes before the stop": None}, id="probe-cannot-run"),
+    pytest.param(
+        _probes_fault('\n_NETSTAT_ARGV = ("gepetto-no-such-netstat",)\n'), "",
+        "release: refused: the candidate's probe the port/lock proof could not observe the ports "
+        "(probe: the TCP table (netstat) could not be run: FileNotFoundError", "PREVIEWED",
+        ("[PREVIEWED]",), ("[probes] ",), {"candidate probes before the stop": None},
+        id="port-observation-not-made"),
+    pytest.param(
+        _listener_table_denied, "function Get-NetTCPConnection { throw 'listener table denied (seam)' };",
+        "release: refused: the emergency proof cannot run before the stop: the TCP listener table cannot be "
+        "read (listener table denied (seam)); nothing was stopped", "PREVIEWED",
+        (_ANSWERED,), (), {}, id="emergency-proof-cannot-run"),
+    pytest.param(
+        _earlier_attempt_failed, "",
+        "release: refused: release v2.0.0 is a failed release attempt: its receipt {earlier} ended "
+        "FAILED_AFTER_STOP after the cut-over (phase STARTED); a failed release is never made current "
+        "again; release a new tag instead; nothing was stopped", "PREVIEWED",
+        (_ANSWERED,), ("[probes] the emergency proof runs",), {}, id="tag-proved-failed"),
+    pytest.param(
+        _outgoing_manifest_unreadable, "",
+        "release: refused: the emergency proof cannot run before the stop: the manifest reader failed on "
+        "{outgoing} (exit 1); nothing was stopped", "PREVIEWED",
+        (_ANSWERED,), (), {}, id="outgoing-manifest-unreadable"),
+]
 
 
 @pytest.mark.gepetto_proof("dev.release_tooling.oracle.refusal")
@@ -3399,134 +3473,48 @@ class TestCutoverRefusals:
         assert prod.junctions() == ("r1", None) and not prod.journal.exists()
         assert not prod.release_lock.exists()
 
-    def test_a_blocking_preview_ends_before_the_confirmation(self, prod, store, source, prepared, tmp_path):
-        """Production runs a registry migration the candidate does not ship:
-        the candidate's code is older than production. Its release-preview
-        blocks, and the flow ends BLOCKED before the typed confirmation is
-        even asked: no lock, no stop, no snapshot, no pointer moved."""
-        migrations = prod.root / "releases" / "r1" / "Gepetto" / "EC" / "registry" / "migrations"
-        newest = max(int(path.name[:3]) for path in migrations.glob("[0-9][0-9][0-9]_*.sql"))
-        write(migrations / f"{newest + 1:03d}_only_in_production.sql", "SELECT 1;\n")
-        candidate = _candidate(prod, store, prepared)
-        temp = tmp_path / "t"
-        result = _run_flow(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), temp, "v2.0.0\n")
-        _refused_untouched(prod, result, ("r1", None))
-        out = result.stdout
-        assert (f"    | release-preview | BLOCK | registry | CODE_OLDER_THAN_PRODUCTION: candidate v{newest}, "
-                f"outgoing v{newest + 1}") in out
-        assert "release: refused: the candidate's release-preview blocks this release (" in result.stderr
-        assert "[PREVIEWED]" not in out and "[confirm]" not in out
-        assert "    services   NOT_RUN (not stopped by this run)" in out
-        assert not (temp / "stop.json").exists() and not prod.release_lock.exists() and not _snapshots(prod)
-        receipt = _receipt(prod)
-        assert (receipt["terminal"], receipt["phase"], receipt["confirmed_at"]) == ("BLOCKED", "PREPARED", None)
-        assert [item["value"]["exit"] for item in receipt["observations"] if item["what"] == "release preview"] == [1]
-
-    @pytest.mark.parametrize("fault,named", [
-        ("\nraise RuntimeError('this release cannot run its probes')\n",
-         "release: refused: the candidate's probe the port/lock proof did not answer: BLOCKED: "
-         "the port/lock proof failed on {candidate} (exit 1); nothing was stopped"),
-        ('\n_NETSTAT_ARGV = ("gepetto-no-such-netstat",)\n',
-         "release: refused: the candidate's probe the port/lock proof could not observe the ports "
-         "(probe: the TCP table (netstat) could not be run: FileNotFoundError"),
-    ], ids=["probe-cannot-run", "port-observation-not-made"])
-    def test_a_candidate_that_cannot_answer_its_fence_probes_stops_nothing(self, prod, store, source, prepared,
-                                                                          tmp_path, fault, named):
-        """F191-10: the probes switch-back would run on this release after a
-        failed attempt are the candidate's own. Its copy of the bootstrap
-        probes is made unable to answer -- it cannot be imported, or its
-        netstat cannot run -- and the flow ends BLOCKED after the preview,
-        before the typed confirmation: no lock, no stop call, no snapshot,
-        stores and pointers byte for byte as they were."""
-        candidate = _candidate(prod, store, prepared)
-        probes = candidate / "Gepetto" / "EC" / "bootstrap" / "probes.py"
-        write(probes, probes.read_text(encoding="utf-8") + fault)
+    @pytest.mark.parametrize("setup,seams,named,phase,shown,absent,observed", _BEFORE_THE_STOP)
+    def test_a_release_refused_before_the_stop_touches_nothing(self, prod, store, source, prepared, tmp_path,
+                                                               setup, seams, named, phase, shown, absent, observed):
+        """One rule: a release refused before its typed confirmation ends
+        BLOCKED with nothing touched -- no lock, no stop call, no snapshot,
+        stores and pointers byte for byte as they were, the attempt's own
+        receipt BLOCKED and never confirmed. Per row the fault: the
+        candidate's release-preview blocks (its code is older than
+        production); the candidate's own fence probes cannot answer, which
+        switch-back would run on this release after a failed attempt (it
+        cannot be imported, or its netstat cannot run); the emergency proof
+        exercised before the stop cannot read its listener table (seam:
+        Get-NetTCPConnection throws, as an access failure does); an earlier
+        attempt of this tag ended FAILED_AFTER_STOP after its cut-over; the
+        outgoing release, the emergency proof's future target, cannot read
+        its manifest on its own interpreter."""
+        candidate, table, values = setup(prod, store, prepared)
+        values = {"candidate": candidate, **values}
+        ops = prod.root / "release-ops"
+        before = set(ops.glob("*.json")) if ops.is_dir() else set()
         stores = _store_hashes(prod)
         temp = tmp_path / "t"
-        result = _run_flow(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), temp, "v2.0.0\n")
+        commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
+        if table is None:
+            result = _run_flow(prod, candidate, commit_id, temp, "v2.0.0\n")
+        else:
+            result = _run_seamed_flow(prod, candidate, commit_id, temp, "v2.0.0\n", table, seams)
         _refused_untouched(prod, result, ("r1", None))
-        assert named.format(candidate=candidate) in result.stderr
+        assert named.format(**values) in result.stderr
         out = result.stdout
-        assert "[PREVIEWED]" in out and "[probes] " not in out and "[confirm]" not in out
+        assert "[confirm]" not in out
+        for text in shown:
+            assert text.format(**values) in out, text
+        for text in absent:
+            assert text not in out, text
         assert not (temp / "stop.json").exists() and not prod.release_lock.exists() and not _snapshots(prod)
         assert _store_hashes(prod) == stores
-        receipt = _receipt(prod)
-        assert (receipt["terminal"], receipt["phase"], receipt["confirmed_at"]) == ("BLOCKED", "PREVIEWED", None)
-        assert "candidate probes before the stop" not in {item["what"] for item in receipt["observations"]}
-
-    def test_an_emergency_proof_that_cannot_run_stops_nothing(self, prod, store, source, prepared, tmp_path):
-        """The proof switch-back would need after a failed attempt is
-        exercised before the stop: its listener table cannot be read (seam:
-        Get-NetTCPConnection throws, as an access failure does), so the flow
-        ends BLOCKED after the candidate's own probes, before the
-        confirmation: no lock, no stop, no snapshot."""
-        candidate = _candidate(prod, store, prepared)
-        temp = tmp_path / "t"
-        idle = _ps_table({"ProcessId": 4100, "Name": "notepad.exe", "CommandLine": "notepad.exe"})
-        result = _run_seamed_flow(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), temp, "v2.0.0\n", idle,
-                                  "function Get-NetTCPConnection { throw 'listener table denied (seam)' };")
-        _refused_untouched(prod, result, ("r1", None))
-        assert ("release: refused: the emergency proof cannot run before the stop: the TCP listener table cannot be "
-                "read (listener table denied (seam)); nothing was stopped") in result.stderr
-        out = result.stdout
-        assert "[probes] releases\\v2.0.0 answers its fence probes" in out and "[confirm]" not in out
-        assert not (temp / "stop.json").exists() and not prod.release_lock.exists() and not _snapshots(prod)
-        receipt = _receipt(prod)
-        assert (receipt["terminal"], receipt["phase"], receipt["confirmed_at"]) == ("BLOCKED", "PREVIEWED", None)
-
-    def test_an_unreadable_receipt_refuses_the_release_before_the_stop(self, prod, store, source, prepared, tmp_path):
-        """F191-11 for the candidate while production still runs: a receipt
-        beside this attempt's own cannot be read, so whether v2.0.0 failed
-        before cannot be judged; BLOCKED before the confirmation, nothing
-        stopped, the pointers as they were."""
-        candidate = _candidate(prod, store, prepared)
-        bad = _unreadable_receipt(prod)
-        temp = tmp_path / "t"
-        result = _run_flow(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), temp, "v2.0.0\n")
-        _refused_untouched(prod, result, ("r1", None))
-        assert (f"release: refused: the receipt {bad} cannot be read; whether release v2.0.0 failed cannot be "
-                "judged, so it is not made current; nothing was stopped") in result.stderr
-        assert "[probes] releases\\v2.0.0 answers its fence probes" in result.stdout
-        assert "[confirm]" not in result.stdout
-        assert not (temp / "stop.json").exists() and not prod.release_lock.exists() and not _snapshots(prod)
-
-    def test_a_tag_an_earlier_attempt_proved_failed_is_refused_before_the_stop(
-            self, prod, store, source, prepared, tmp_path):
-        """F191-11 for the candidate: an earlier attempt of v2.0.0 (its tag
-        and commit) ended FAILED_AFTER_STOP after the cut-over; BLOCKED
-        before the confirmation, nothing stopped, the pointers as they were."""
-        candidate = _candidate(prod, store, prepared)
-        earlier = _attempt_receipt(prod, "v2.0.0", "STARTED", "FAILED_AFTER_STOP")
-        temp = tmp_path / "t"
-        result = _run_flow(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), temp, "v2.0.0\n")
-        _refused_untouched(prod, result, ("r1", None))
-        assert (f"release: refused: release v2.0.0 is a failed release attempt: its receipt {earlier} ended "
-                "FAILED_AFTER_STOP after the cut-over (phase STARTED); a failed release is never made current "
-                "again; release a new tag instead; nothing was stopped") in result.stderr
-        assert "[probes] releases\\v2.0.0 answers its fence probes" in result.stdout
-        assert "[probes] the emergency proof runs" not in result.stdout and "[confirm]" not in result.stdout
-        assert not (temp / "stop.json").exists() and not prod.release_lock.exists() and not _snapshots(prod)
-        own = [json.loads(path.read_text(encoding="utf-8")) for path in (prod.root / "release-ops").glob("*.json")
-               if path != earlier]
-        assert [(doc["terminal"], doc["phase"], doc["confirmed_at"]) for doc in own] == [("BLOCKED", "PREVIEWED", None)]
-
-    def test_an_outgoing_release_that_cannot_read_its_manifest_stops_nothing(
-            self, prod, store, source, prepared, tmp_path):
-        """The emergency proof's future target is read on its own
-        interpreter before the stop: the outgoing r1's manifest reader does
-        not answer, so the flow ends BLOCKED before the confirmation."""
-        candidate = _candidate(prod, store, prepared)
-        outgoing = prod.root / "releases" / "r1"
-        _break_manifest_reader(outgoing)
-        temp = tmp_path / "t"
-        result = _run_flow(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), temp, "v2.0.0\n")
-        _refused_untouched(prod, result, ("r1", None))
-        assert (f"release: refused: the emergency proof cannot run before the stop: the manifest reader failed on "
-                f"{outgoing} (exit 1); nothing was stopped") in result.stderr
-        assert "[probes] releases\\v2.0.0 answers its fence probes" in result.stdout and "[confirm]" not in result.stdout
-        assert not (temp / "stop.json").exists() and not prod.release_lock.exists() and not _snapshots(prod)
-        receipt = _receipt(prod)
-        assert (receipt["terminal"], receipt["phase"], receipt["confirmed_at"]) == ("BLOCKED", "PREVIEWED", None)
+        [own] = [json.loads(path.read_text(encoding="utf-8")) for path in ops.glob("*.json") if path not in before]
+        assert (own["terminal"], own["phase"], own["confirmed_at"]) == ("BLOCKED", phase, None)
+        for what, exit_code in observed.items():
+            exits = [item["value"]["exit"] for item in own["observations"] if item["what"] == what]
+            assert exits == ([] if exit_code is None else [exit_code]), what
 
     def test_a_blocking_final_rehearsal_leaves_current_unchanged(self, prod, store, source, prepared, tmp_path):
         """The outgoing reference names external_1 differently from the

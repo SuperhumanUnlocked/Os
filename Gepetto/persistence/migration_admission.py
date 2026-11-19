@@ -466,9 +466,10 @@ def approval_entry(required: Mapping[str, Any], record: Mapping[str, Any], *,
                    attempt_id: str, tag: str, commit: str) -> dict[str, Any]:
     """The receipt entry that approves one ``approvals_required`` item of
     ``record`` in this release attempt: the item (kind, db and its binding)
-    plus ``attempt_id``, ``tag``, ``commit`` and the record's ``record_digest``."""
-    return {**dict(required), "attempt_id": attempt_id, "tag": tag, "commit": commit,
-            "record_digest": record["record_digest"]}
+    plus ``attempt_id``, ``tag``, ``commit`` and the record's ``record_digest``
+    (``APPROVAL_BINDING_KEYS``, in that order)."""
+    binding = (attempt_id, tag, commit, record["record_digest"])
+    return {**dict(required), **dict(zip(APPROVAL_BINDING_KEYS, binding, strict=True))}
 
 
 def _approval_name(entry: Mapping[str, Any]) -> str:

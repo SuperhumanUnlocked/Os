@@ -818,6 +818,9 @@ def test_an_input_change_after_authorization_refuses_before_the_add(ref):
     ref.rehearse()
     authority = ref.authorize()["registry"]
     ref.placement({_NEW_PROFILE: {**place, "port": place["port"] + 1}})
+    with pytest.raises(ma.AdmissionRefused) as refused:
+        authority.recheck()
+    assert refused.value.code == ma.REFERENCE_INPUT_CHANGED
     step = ri.run_reference_adds(authority, authority.added_ids,
                                  governance_db=ref.specs["governance"].db_path,
                                  registry_db=ref.specs["registry"].db_path)
@@ -1307,13 +1310,3 @@ def test_release_rehearse_refuses_a_receipt_of_another_release(ref, tmp_path, ca
     ref.release.receipt["tag"] = "v0.0.0-other"
     code, lines, result, _ = _rehearse_command(ref, tmp_path, capsys)
     assert (code, result["refused"]) == (3, "RECEIPT_OF_ANOTHER_RELEASE")
-
-
-def test_an_input_change_after_authorization_fails_the_recheck(ref):
-    place = ref.introduce_profile("internal_2")
-    ref.rehearse()
-    authority = ref.authorize()["registry"]
-    ref.placement({_NEW_PROFILE: {**place, "port": place["port"] + 1}})
-    with pytest.raises(ma.AdmissionRefused) as refused:
-        authority.recheck()
-    assert refused.value.code == ma.REFERENCE_INPUT_CHANGED

@@ -620,7 +620,7 @@ def _seed_rebuild(
         remove_wal_sidecars(build)
         if isinstance(e, RecoveryMechanicError):
             raise
-        raise RecoveryMechanicError(f"schema rebuild (migrate) failed: {e}") from e
+        raise RecoveryMechanicError(f"seed rebuild failed: {e}") from e
     remove_wal_sidecars(build)
 
     preserved: Path | None = None

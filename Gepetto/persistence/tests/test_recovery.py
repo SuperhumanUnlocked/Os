@@ -724,6 +724,47 @@ class TestQualifiedRecovery:
         assert result.detail.startswith("RECOVERY_NOT_QUALIFIED:")
         assert _tree(self.state) == before
 
+    @pytest.mark.parametrize("production", [True, False], ids=["qualified", "not-the-production-root"])
+    def test_recover_rebuilds_a_missing_productive_store_from_its_seed(self, monkeypatch, capsys, production):
+        """The operator's `recover` on a missing productive registry with no
+        snapshot: under the qualified-recovery authority the seed arm builds
+        it beside the absent path and puts it in place -- present, stamped,
+        at the expected version, the seed's row in it. Code that is not the
+        active production release holds no such authority: refused, nothing
+        written to the state root."""
+        from Gepetto.persistence import cli as cli_mod
+        from Gepetto.persistence._db import applied_schema_version
+        from Gepetto.persistence.identity import verify_identity
+
+        db = self._store()
+        db.unlink()
+        monkeypatch.setattr(cli_mod, "_registry_seed_restore", lambda baseline: _fake_seed)
+        if not production:
+            lane = self.tmp / "lane"
+            lane.mkdir()
+            monkeypatch.setattr(state_root, "_code_root", lambda: lane)
+            assert not state_root.is_production_root()
+        specs = {"registry": DbSpec(name="registry", db_path=db, migrations_dir=self.mig, seeds_dir=None,
+                                    db_role="registry", schema_owner="EC",
+                                    baseline_path=self.tmp / "registry_baseline.json")}
+        before = _tree(self.state)
+        code = main(["recover", "--db", "registry"], db_registry=specs)
+        out, err = capsys.readouterr()
+        if not production:
+            assert code == 1, out + err
+            assert "recover | REFUSED | NOT_PRODUCTION_ROOT | " in err, err
+            assert "recovery restore_seed" not in out
+            assert not db.exists() and _tree(self.state) == before
+            return
+        assert code == 0, out
+        assert "registry | recovery restore_seed | success=True" in out
+        assert _classify(db).category is IntegrityCategory.OK
+        assert verify_identity(db, expected_role="registry", expected_owner="EC").ok
+        with closing(sqlite3.connect(db)) as conn:
+            assert applied_schema_version(conn) == EXPECTED
+            assert conn.execute("SELECT name FROM widgets").fetchall() == [("seeded",)]
+        assert not list(db.parent.glob("registry.db.rebuild-tmp.*"))
+
     @pytest.mark.parametrize("argv", [
         ["recover", "--db", "registry"],
         ["recover", "--db", "registry", "--dry-run"],
