@@ -583,8 +583,14 @@ A store under a productive-state-root marker (`RecoveryCapability.productive_sta
 
 | Arm | Productive store | Unmarked store |
 |---|---|---|
-| snapshot (`_safe_replace`) | as below, but the newest valid snapshot is staged at the authority's replacement path (`<db>.rebuild-tmp.<hex>`) | preserve live → stage `<db>.restore-tmp.<ts>` → revalidate → atomic replace → drop sidecars → re-verify |
-| seed (registry) | `_seed_rebuild`, **build first**: migrate the replacement path (`MigrationRunner(authority=…)` provisions exactly it), stamp, seed import, fold its WAL, revalidate. Only then preserve live (`.corrupt` / `.pre-recover`), `os.replace` the build over it, and drop the old sidecars. A failed build removes the replacement and leaves the live store and its sidecars as they were | `_seed_fallback`, unchanged: preserve, unlink, migrate, stamp, seed import |
+| snapshot (`_safe_replace`) | as below, but the newest valid snapshot is staged at the authority's replacement path (`<db>.rebuild-tmp.<hex>`) | raw preserve → stage `<db>.restore-tmp.<ts>` → revalidate → atomic replace → drop sidecars → re-verify |
+| seed (registry) | `_seed_rebuild`, **build first**: migrate the replacement path (`MigrationRunner(authority=…)` provisions exactly it), stamp, seed import, fold its WAL, revalidate. The build never touches the live files. Only then the raw preserve, `os.replace` the build over it, and drop the old sidecars. A failed build or an incomplete preserve removes the replacement and leaves the live store and its sidecars as they were | `_seed_fallback`: raw preserve, unlink, migrate, stamp, seed import |
+
+**Raw preserve** (`_preserve_raw`), the first step of every arm and of `restore` that touches the live files:
+- **What:** the main file and every sidecar present, copied byte for byte with no SQLite open, so no `-wal` is folded or dropped. The main file is kept as `<db>.corrupt.<ts>` (corruption) or `<db>.pre-recover.<ts>`, as before. Its sidecars sit beside it as `<that name>-wal`, `-shm` and `-journal`, the names SQLite pairs, so the preserved set opens as the store was. A store without sidecars still gets one preserved file.
+- **Incomplete:** a sidecar present but not copied, a copy error or a size mismatch removes every copy just made and raises `PreserveIncomplete`. The arm then ends as a failure naming the preserve (`… could not be preserved (…); nothing was replaced`), and `restore` refuses with the same text. Nothing is replaced, unlinked or rebuilt.
+- **No retention:** preserve files are never pruned, and nothing reads them.
+- **Not covered:** the diagnostic open before a plan (below).
 
 **Missing productive store:**
 - The boot (`preflight`, all modes) fails it closed with `recover --db <n>`.
@@ -596,7 +602,7 @@ A store under a productive-state-root marker (`RecoveryCapability.productive_sta
 
 `refuse_under_release_lock(db_path)` raises `AdmissionRefused(RECOVERY_UNDER_RELEASE_LOCK)` for a productive store while a release runs; `recover` and `restore` call it first. A plain `preflight` outside a release keeps its automatic snapshot restore, through the same qualification.
 
-The diagnostic `classify` that precedes every plan opens the live store with `connect_read`. That is a read that may fold or drop its `-wal`, as for every preflight. It is not part of an arm and runs before the authorization.
+The diagnostic `classify` that precedes every plan opens the live store with `connect_read`. That is a read that may fold or drop its `-wal`, as for every preflight. It is not part of an arm and runs before the authorization and before the raw preserve, so what that preserve keeps is the state after the diagnostic.
 
 ### Restore — operator rollback (`recovery.restore_from_snapshot`)
 
@@ -622,12 +628,13 @@ The diagnostic `classify` that precedes every plan opens the live store with `co
 The live version is read from a temporary copy of the DB and its `-wal`, so no gate (and no dry run) folds the live WAL into the file.
 
 **Writes**, in order:
+0. The raw preserve of the live file and its sidecars (`.pre-recover.<ts>` plus `-wal`/`-shm`/`-journal`, see *Raw preserve* above). It comes before anything opens the live file; the `pre_restore` snapshot's open can fold the `-wal` on close.
 1. A verified `VACUUM INTO` snapshot of the live DB, tag `pre_restore`, in `snapshots/`.
 2. Fold and remove `-wal`/`-shm`; refuse if they cannot be removed.
-3. `_safe_replace`: raw `.pre-recover.<ts>` copy, staged copy revalidated, atomic replace, sidecars dropped, target re-verified.
+3. `_safe_replace` without a second preserve: staged copy revalidated, atomic replace, sidecars dropped, target re-verified.
 4. A final `integrity_check` and version read.
 
-It never migrates. If step 1 or 2 cannot complete it raises `RestoreRefused` before the replace; a failure in step 3 or 4 raises `RecoveryMechanicError`, with the live state saved first. `RestoreReport` carries:
+It never migrates. If step 0, 1 or 2 cannot complete it raises `RestoreRefused` before the replace. An incomplete step 0 leaves no copy. After step 0 the preserve set stays when step 1 or 2 refuses. A failure in step 3 or 4 raises `RecoveryMechanicError`, with the live state saved first. `RestoreReport` carries:
 - the DB and snapshot;
 - `live_version` → `snapshot_version`, plus `downgrade`;
 - `validations` (passed gates, in order);

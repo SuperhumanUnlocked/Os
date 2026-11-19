@@ -23,6 +23,7 @@ equals the current code expectation; restore-then-migrate is a deferred topic.
 from __future__ import annotations
 
 import argparse
+import re
 import shutil
 import sqlite3
 from contextlib import closing
@@ -41,11 +42,13 @@ from Gepetto.persistence.recovery import (
     RecoveryCapability,
     RecoveryContext,
     RecoveryPlan,
+    RestoreRefused,
     SeedRestoreOutcome,
     execute_recovery_plan,
     first_valid,
     plan_recovery,
     recover_database,
+    restore_from_snapshot,
     revalidate_snapshot,
     scan_restore_candidates,
 )
@@ -723,6 +726,100 @@ class TestQualifiedRecovery:
         assert result.action_taken is RecoveryAction.FAIL_CLOSED and not result.success
         assert result.detail.startswith("RECOVERY_NOT_QUALIFIED:")
         assert _tree(self.state) == before
+
+    # -- the raw preserve: every path that replaces or rebuilds a store -------
+
+    _WAL = b"frames the damaged file never received " * 100
+    _PATHS = ["snapshot-arm", "seed-rebuild", "seed-fallback", "restore"]
+
+    def _damaged(self, path: str) -> Path:
+        """A garbage-header registry with a -wal of known bytes. The seed
+        rebuild runs on the marked state root; the others on a plain dir."""
+        if path == "seed-rebuild":
+            db = self._store()
+        else:
+            built = _good_db(self.tmp / "plain-build", self.mig, name="registry.db")
+            (self.tmp / "plain").mkdir()
+            db = self.tmp / "plain" / "registry.db"
+            shutil.copyfile(built, db)
+        db.write_bytes(_CORRUPT)
+        return db
+
+    def _through(self, path: str, db: Path):
+        """Run one path from the moment it may act (the arms from their vetted
+        plan on: the diagnostic open before a plan is not this rule's
+        subject). Returns the RecoveryResult, or the restore's refusal text."""
+        snaps = db.parent / "snapshots"
+        if path in ("snapshot-arm", "restore"):
+            source = _good_db(self.tmp / "snap-src", self.mig, name="registry.db")
+            snap = _snapshot(source, snaps if path == "snapshot-arm" else self.tmp / "pick")
+        ctx = {
+            "snapshot-arm": lambda: _context(db, self.mig, snaps),
+            "seed-fallback": lambda: _context(db, self.mig, snaps, snapshot=False, seed=True,
+                                              seed_cb=_fake_seed),
+            "seed-rebuild": lambda: self._ctx(db, _fake_seed),
+            "restore": lambda: None,
+        }[path]()
+        plan = None if ctx is None else plan_recovery(_classify(db), ctx.capability)
+        db.with_name(db.name + "-wal").write_bytes(self._WAL)
+        if ctx is not None:
+            return execute_recovery_plan(plan, ctx, POLICY)
+        spec = DbSpec(name="registry", db_path=db, migrations_dir=self.mig, seeds_dir=None,
+                      db_role="registry", schema_owner="EC")
+        try:
+            restore_from_snapshot("registry", snap, actor="test:recovery", registry={"registry": spec})
+        except RestoreRefused as refused:
+            return str(refused)
+        raise AssertionError("a restore over a garbage-header store must refuse at its pre_restore snapshot")
+
+    @staticmethod
+    def _preserve_set(db: Path) -> list[Path]:
+        shape = re.compile(re.escape(db.name) + r"\.(corrupt|pre-recover)\.\d{8}T\d{6}Z(-wal|-shm|-journal)?")
+        return sorted(p for p in db.parent.iterdir() if shape.fullmatch(p.name))
+
+    @pytest.mark.parametrize("path", _PATHS)
+    def test_a_corrupt_stores_wal_is_preserved_byte_for_byte(self, path):
+        """The raw preserve is each path's first touch of the live files: the
+        garbage-header main file and its -wal are kept as they were (the
+        restore keeps them, then refuses at its pre_restore snapshot)."""
+        db = self._damaged(path)
+        outcome = self._through(path, db)
+        if path != "restore":
+            assert outcome.success, outcome.detail
+        else:
+            assert "no pre-restore snapshot" in outcome, outcome
+        main, wal = self._preserve_set(db)
+        assert (main.read_bytes(), wal.read_bytes()) == (_CORRUPT, self._WAL)
+        assert wal.name == main.name + "-wal"
+        assert (".corrupt." if path != "restore" else ".pre-recover.") in main.name
+
+    @pytest.mark.parametrize("fault", ["copy-raises", "copy-short"])
+    @pytest.mark.parametrize("path", _PATHS)
+    def test_an_incomplete_preserve_refuses_before_any_replace(self, monkeypatch, path, fault):
+        """The -wal copy fails or comes out short: the path ends as a refusal
+        naming the preserve, the live files are byte-identical, nothing was
+        replaced or rebuilt, and no partial preserve set is left."""
+        real = recovery_mod._copy_raw
+
+        def copy(source: Path, target: Path) -> None:
+            if not target.name.endswith("-wal"):
+                return real(source, target)
+            if fault == "copy-raises":
+                raise PermissionError(13, "denied (seam)", str(target))
+            target.write_bytes(source.read_bytes()[:-1])
+
+        monkeypatch.setattr(recovery_mod, "_copy_raw", copy)
+        db = self._damaged(path)
+        outcome = self._through(path, db)
+        detail = outcome if isinstance(outcome, str) else outcome.detail
+        if path != "restore":
+            assert not outcome.success
+        assert "could not be preserved" in detail and "nothing was replaced" in detail, detail
+        assert (fault == "copy-short") == ("has " in detail), detail
+        assert db.read_bytes() == _CORRUPT
+        assert db.with_name(db.name + "-wal").read_bytes() == self._WAL
+        assert self._preserve_set(db) == []
+        assert not [p for p in db.parent.iterdir() if "-tmp." in p.name]
 
     @pytest.mark.parametrize("production", [True, False], ids=["qualified", "not-the-production-root"])
     def test_recover_rebuilds_a_missing_productive_store_from_its_seed(self, monkeypatch, capsys, production):

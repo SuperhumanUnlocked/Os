@@ -102,6 +102,8 @@ def test_same_version_restore_replaces_preserves_and_verifies(world):
     assert report.pre_restore_snapshot.parent == live.parent / "snapshots"
     assert _names(report.pre_restore_snapshot) == ["kept", "later"]
     assert report.preserved is not None and _names(report.preserved) == ["kept", "later"]
+    # A store without sidecars: one preserved file, as before the raw preserve.
+    assert sorted(live.parent.glob("x.db.pre-recover.*")) == [report.preserved]
     assert {
         "snapshot SQLite header", "snapshot integrity_check ok",
         "snapshot identity registry/EC", "no process holds the database",
@@ -209,6 +211,28 @@ def test_the_old_wal_does_not_survive_into_the_restored_file(world):
     assert _names(live) == ["kept"]
     assert "wal-only" in _names(report.pre_restore_snapshot)
     assert not wal.exists()
+
+
+def test_the_raw_preserve_keeps_the_unfolded_wal_as_it_was(world):
+    """Before the pre_restore snapshot opens the live file (its close can
+    fold the -wal), the main file and its -wal are copied byte for byte:
+    the preserved set is the state before the command."""
+    root, live, v2, _v1, registry, _mig = world
+    wal = live.with_name(live.name + "-wal")
+    stash = root / "stash-wal"
+    with closing(connect_write(live)) as conn:
+        conn.execute("PRAGMA wal_autocheckpoint=0")
+        conn.execute("INSERT INTO widgets (name) VALUES ('wal-only')")
+        shutil.copy2(wal, stash)
+    shutil.copy2(stash, wal)
+    before = (live.read_bytes(), wal.read_bytes())
+
+    report = restore_from_snapshot("x", v2, actor=ACTOR, registry=registry)
+
+    preserved_wal = report.preserved.with_name(report.preserved.name + "-wal")
+    assert (report.preserved.read_bytes(), preserved_wal.read_bytes()) == before
+    assert sorted(live.parent.glob("x.db.pre-recover.*")) == [report.preserved, preserved_wal]
+    assert _names(live) == ["kept"]
 
 
 def test_a_dry_run_validates_and_writes_nothing(world):

@@ -327,6 +327,11 @@ class RecoveryMechanicError(RuntimeError):
     """A restore mechanic (copy/replace/migrate/import) failed mid-operation."""
 
 
+class PreserveIncomplete(RecoveryMechanicError):
+    """The raw preserve of a live store could not be taken completely: the
+    replace or rebuild it guards does not begin, and no copy is left."""
+
+
 @dataclass(frozen=True)
 class SeedRestoreOutcome:
     """Result of an owner seed import: ``ok`` + a sachliche ``detail``."""
@@ -506,6 +511,56 @@ def _write_panic(
 # ==========================================================================
 
 
+#: The sidecars a raw preserve keeps beside the main file, when present.
+_PRESERVED_SIDECARS = ("-wal", "-shm", "-journal")
+
+
+def _copy_raw(source: Path, target: Path) -> None:
+    """One file, byte for byte. No SQLite open, so nothing is folded."""
+    shutil.copy2(source, target)
+
+
+def _preserve_raw(db_path: Path, *, corruption: bool, now: datetime) -> Path | None:
+    """Keep a live store as it is, before anything can change it.
+
+    The main file and every sidecar present (``-wal``, ``-shm``,
+    ``-journal``) are copied byte for byte -- no SQLite open, so no WAL is
+    folded and no sidecar dropped -- to ``<db>.corrupt.<ts>`` (on corruption,
+    else ``<db>.pre-recover.<ts>``) and ``<that name>-wal`` / ``-shm`` /
+    ``-journal`` beside it: the names SQLite itself pairs, so the preserved
+    set opens as the store was. Every copy must have its source's size.
+    Otherwise every copy made here is removed and ``PreserveIncomplete``
+    names the file: the caller does not begin its replace or rebuild. A
+    missing or empty main file preserves nothing (``None``).
+    """
+    if not db_path.exists() or db_path.stat().st_size == 0:
+        return None
+    suffix = "corrupt" if corruption else "pre-recover"
+    preserved = db_path.with_name(f"{db_path.name}.{suffix}.{_ts(now)}")
+    members = [(db_path, preserved)] + [
+        (db_path.with_name(db_path.name + side), preserved.with_name(preserved.name + side))
+        for side in _PRESERVED_SIDECARS
+        if db_path.with_name(db_path.name + side).exists()
+    ]
+    made: list[Path] = []
+    try:
+        for source, target in members:
+            made.append(target)
+            _copy_raw(source, target)
+            copied, expected = target.stat().st_size, source.stat().st_size
+            if copied != expected:
+                raise PreserveIncomplete(
+                    f"{target.name} has {copied} bytes, {source.name} has {expected}")
+    except (OSError, PreserveIncomplete) as error:
+        for path in made:
+            _safe_unlink(path)
+        detail = error if isinstance(error, PreserveIncomplete) else f"{type(error).__name__}: {error}"
+        raise PreserveIncomplete(
+            f"the live store and its sidecars could not be preserved ({detail}); "
+            "nothing was replaced") from error
+    return preserved
+
+
 def _safe_replace(
     target: Path,
     source: Path,
@@ -516,36 +571,27 @@ def _safe_replace(
     expected_owner: str,
     now: datetime,
     staging: Path | None = None,
+    preserve: bool = True,
 ) -> Path | None:
     """Binary snapshot restore under the universal safety clause.
 
-    Preserve the live file (``.corrupt.<ts>`` on corruption, else
-    ``.pre-recover.<ts>``) -> copy the source into a temp in the target dir ->
+    Preserve the live store raw (``_preserve_raw``: the main file as
+    ``.corrupt.<ts>`` on corruption, else ``.pre-recover.<ts>``, and every
+    sidecar beside it) -> copy the source into a temp in the target dir ->
     revalidate the temp -> atomically replace the target -> re-verify the
-    target. Returns the preserved path (``None`` if nothing live to preserve).
-    Raises ``RecoveryMechanicError`` on any failure, live file already saved.
+    target. Returns the preserved path (``None`` if nothing live to preserve,
+    or ``preserve=False``: the caller took the raw preserve itself, before
+    its own first access). Raises ``PreserveIncomplete`` before anything is
+    replaced when the preserve is incomplete, ``RecoveryMechanicError`` on
+    any later failure, live store already saved.
 
-    WAL awareness: the preserve step is a single-file ``copy2``, so the live
-    ``-wal`` is checkpointed into the main file first — otherwise the
-    preserved copy silently loses every transaction still sitting in the WAL.
-    Not fatal when the checkpoint cannot complete (a concurrent reader can
-    block it): the preserved file is a best-effort forensic artefact, and
-    failing recovery because a rollback point is slightly short would be the
-    worse outcome. It is logged. The ``source`` copy needs no such care:
+    The preserve is the first step that touches the live files and opens no
+    SQLite connection: a corrupt store's ``-wal`` is kept as it was (a fold
+    would need a readable file). The ``source`` copy needs no such care:
     snapshots are produced by ``VACUUM INTO``, which always writes a
     standalone, fully-checkpointed file with no sidecars.
     """
-    preserved: Path | None = None
-    if target.exists() and target.stat().st_size > 0:
-        if not checkpoint_wal(target):
-            logger.warning(
-                "WAL checkpoint incomplete before preserving %s; the "
-                "preserved copy may omit un-checkpointed transactions",
-                target,
-            )
-        suffix = "corrupt" if corruption else "pre-recover"
-        preserved = target.with_name(f"{target.name}.{suffix}.{_ts(now)}")
-        shutil.copy2(target, preserved)
+    preserved = _preserve_raw(target, corruption=corruption, now=now) if preserve else None
 
     # A productive store stages at its recovery authority's replacement path.
     tmp = staging or target.with_name(f"{target.name}.restore-tmp.{_ts(now)}")
@@ -592,8 +638,9 @@ def _seed_rebuild(
     live one -- migrate (the runner provisions exactly that path), stamp, seed
     import, WAL fold, revalidation -- while the live file and its sidecars
     stay untouched. Only a replacement that validates is put in place: the
-    live file is preserved (``.corrupt`` / ``.pre-recover``), the replacement
-    moved over it atomically, and the old sidecars dropped. A failed build
+    live store is preserved raw (``.corrupt`` / ``.pre-recover`` and its
+    sidecars, ``_preserve_raw``), the replacement moved over it atomically,
+    and the old sidecars dropped. A failed build, or an incomplete preserve,
     removes the replacement and leaves the live store as it was.
     """
     db_path = context.db_path
@@ -623,17 +670,14 @@ def _seed_rebuild(
         raise RecoveryMechanicError(f"seed rebuild failed: {e}") from e
     remove_wal_sidecars(build)
 
-    preserved: Path | None = None
-    if db_path.exists() and db_path.stat().st_size > 0:
-        if not checkpoint_wal(db_path):
-            logger.warning(
-                "WAL checkpoint incomplete before preserving %s; the "
-                "preserved copy may omit un-checkpointed transactions",
-                db_path,
-            )
-        suffix = "corrupt" if corruption else "pre-recover"
-        preserved = db_path.with_name(f"{db_path.name}.{suffix}.{_ts(now)}")
-        shutil.copy2(db_path, preserved)
+    # The build never touched the live files; the raw preserve is the first
+    # step that does. An incomplete preserve drops the build: no replace.
+    try:
+        preserved = _preserve_raw(db_path, corruption=corruption, now=now)
+    except PreserveIncomplete:
+        _safe_unlink(build)
+        remove_wal_sidecars(build)
+        raise
     os.replace(build, db_path)
     remove_wal_sidecars(db_path)
     return preserved
@@ -651,22 +695,13 @@ def _seed_fallback(
     DB is stamped before the import. Raises ``RecoveryMechanicError`` on any
     stage failure (live file already preserved).
 
-    WAL awareness: same as ``_safe_replace`` — checkpoint before the
-    single-file preserve copy, and clear the sidecars after unlinking the main
-    file so ``migrate_up`` builds the fresh DB with no stale WAL beside it.
+    WAL awareness: same as ``_safe_replace`` — the raw preserve of the main
+    file and its sidecars comes first (an incomplete one unlinks nothing), and
+    the sidecars are cleared after unlinking the main file so ``migrate_up``
+    builds the fresh DB with no stale WAL beside it.
     """
     db_path = context.db_path
-    preserved: Path | None = None
-    if db_path.exists() and db_path.stat().st_size > 0:
-        if not checkpoint_wal(db_path):
-            logger.warning(
-                "WAL checkpoint incomplete before preserving %s; the "
-                "preserved copy may omit un-checkpointed transactions",
-                db_path,
-            )
-        suffix = "corrupt" if corruption else "pre-recover"
-        preserved = db_path.with_name(f"{db_path.name}.{suffix}.{_ts(now)}")
-        shutil.copy2(db_path, preserved)
+    preserved = _preserve_raw(db_path, corruption=corruption, now=now)
     _safe_unlink(db_path)  # fresh start so migrate builds a clean schema
     remove_wal_sidecars(db_path)
 
@@ -1056,14 +1091,17 @@ def restore_from_snapshot(
     the snapshot is a file with the SQLite header, passes ``integrity_check``,
     carries a readable schema version and the DB's L0 identity (role/owner);
     it is not older than the live DB unless ``allow_downgrade``; no process
-    holds the DB or its sidecars. Then: a verified ``pre_restore`` snapshot of
-    the live DB, the ``-wal``/``-shm`` sidecars folded and removed (the WAL
-    of the old file must not replay into the restored one), ``_safe_replace``
-    (raw ``.pre-recover`` copy, staged copy revalidated, atomic replace,
-    sidecars dropped, target re-verified), and a final read of integrity and
-    version. Never migrates. Raises ``RestoreRefused`` when a gate fails
-    (nothing written) and ``RecoveryMechanicError`` when a write step fails
-    (the live state was saved first).
+    holds the DB or its sidecars. Then: the raw ``.pre-recover`` preserve of
+    the live file and its sidecars (``_preserve_raw``, before anything opens
+    the live file; an incomplete one is a refusal and leaves no copy), a
+    verified ``pre_restore`` snapshot of the live DB, the ``-wal``/``-shm``
+    sidecars folded and removed (the WAL of the old file must not replay
+    into the restored one), ``_safe_replace`` (staged copy revalidated,
+    atomic replace, sidecars dropped, target re-verified), and a final read
+    of integrity and version. Never migrates. Raises ``RestoreRefused`` when
+    a gate or the preserve fails (nothing replaced; a gate failure writes
+    nothing) and ``RecoveryMechanicError`` when a later write step fails (the
+    live state was saved first).
     """
     if not actor or not actor.strip():
         raise RestoreRefused("an actor is required")
@@ -1133,6 +1171,12 @@ def restore_from_snapshot(
         return planned
 
     # --- write: preserve, clear the sidecars, replace, verify ------------
+    # The raw preserve comes before the pre_restore snapshot: that snapshot's
+    # open of the live file can fold its -wal on close.
+    try:
+        preserved = _preserve_raw(db_path, corruption=False, now=now)
+    except PreserveIncomplete as e:
+        raise RestoreRefused(str(e)) from e
     pre_restore = None
     if live_exists:
         try:
@@ -1153,9 +1197,10 @@ def restore_from_snapshot(
     logger.warning(
         "restore %s from %s (v%s -> v%s) by %s", spec.name, snapshot.name,
         live_version, snap_version, actor.strip())
-    preserved = _safe_replace(
+    _safe_replace(
         db_path, snapshot, corruption=False, expected_version=snap_version,
         expected_role=spec.db_role, expected_owner=spec.schema_owner, now=now,
+        preserve=False,
     )
     rows, final_version = _read_version(db_path)
     if rows != [("ok",)] or final_version != snap_version:
