@@ -73,6 +73,7 @@ from Gepetto.persistence.recovery import (
     SeedRestoreOutcome,
     execute_recovery_plan,
     plan_recovery,
+    qualify_restore_source,
     recover_database,
     refuse_under_release_lock,
     restore_from_snapshot,
@@ -1043,11 +1044,12 @@ def cmd_recover(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int
                 semantic_context=ctx,
             )
             plan = plan_recovery(result, context.capability)
+            boots, reason = _dry_run_verdict(plan, context)
             print(
                 f"{spec.name} | DRY-RUN | action={plan.action.value} "
-                f"| boots={plan.boots}"
+                f"| boots={boots}"
             )
-            print(f"  reason: {plan.reason}")
+            print(f"  reason: {reason}")
             if plan.recovery_command:
                 print(f"  recovery: {plan.recovery_command}")
             return 0
@@ -1959,6 +1961,15 @@ _RESTORE_ACTIONS = frozenset(
 )
 
 
+def _dry_run_verdict(plan, context: RecoveryContext) -> tuple[bool, str]:
+    """What a dry run prints for ``plan``: a RESTORE_SNAPSHOT plan boots only
+    with a source the live run would find (``qualify_restore_source``, read
+    only); every other plan as planned."""
+    if plan.action is RecoveryAction.RESTORE_SNAPSHOT:
+        return qualify_restore_source(context)
+    return plan.boots, plan.reason
+
+
 def _preflight_one(
     spec: DbSpec, policy: ResiliencePolicy, *, dry_run: bool,
     release: bool = False, semantic_checks=(), semantic_context=None,
@@ -2010,14 +2021,15 @@ def _preflight_one(
         )
         return 1
     if dry_run:
+        boots, reason = _dry_run_verdict(plan, context)
         print(
             f"{spec.name} | DRY-RUN | action={plan.action.value} "
-            f"| boots={plan.boots}"
+            f"| boots={boots}"
         )
-        print(f"  reason: {plan.reason}")
+        print(f"  reason: {reason}")
         if plan.recovery_command:
             print(f"  recovery: {plan.recovery_command}")
-        return 0 if plan.boots else 1
+        return 0 if boots else 1
     return _render_recovery_result(
         spec.name, execute_recovery_plan(plan, context, policy)
     )

@@ -713,8 +713,82 @@ class TestAStoreWithoutItsDirectory:
         spec = DbSpec(name="registry", db_path=state / "registry" / "registry.db", migrations_dir=mig,
                       seeds_dir=None, db_role="registry", schema_owner="EC")
         assert main(["recover", "--db", "registry", "--dry-run"], db_registry={"registry": spec}) == 0
-        assert "registry | DRY-RUN | action=restore_snapshot | boots=True" in capsys.readouterr().out
+        assert "registry | DRY-RUN | action=restore_snapshot | boots=False" in capsys.readouterr().out
         assert _entries(state) == []
+
+
+class TestADryRunBootsOnlyWithASource:
+    """`preflight --dry-run` and `recover --dry-run` qualify a RESTORE_SNAPSHOT
+    plan read-only, in the live run's order: panic marker, newest valid
+    snapshot, seed arm, nothing. The state tree is unchanged by each."""
+
+    def _world(self, tmp_path, *, seeded: bool = False):
+        mig = _migrations(tmp_path)
+        state = tmp_path / "state"
+        (state / "registry").mkdir(parents=True)
+        db = state / "registry" / "registry.db"  # missing file: missing_empty -> RESTORE_SNAPSHOT
+        spec = DbSpec(name="registry", db_path=db, migrations_dir=mig, seeds_dir=None,
+                      db_role="registry", schema_owner="EC",
+                      baseline_path=(tmp_path / "registry_baseline.json") if seeded else None)
+        return state, db, {"registry": spec}, mig
+
+    def _dry(self, argv, specs, state, capsys):
+        before = _tree(state)
+        code = main(argv, db_registry=specs)
+        out = capsys.readouterr().out
+        assert _tree(state) == before, "a dry run writes nothing"
+        return code, out
+
+    def test_a_panic_marker_is_not_bootable(self, tmp_path, capsys):
+        state, db, specs, _ = self._world(tmp_path)
+        marker = recovery_mod._panic_path(db, "registry")
+        marker.write_text("{}", encoding="utf-8")
+        code, out = self._dry(["preflight", "--dry-run"], specs, state, capsys)
+        assert code == 1, out
+        assert "registry | DRY-RUN | action=restore_snapshot | boots=False" in out
+        assert f"  reason: panic marker {marker} present; auto-recovery halted" in out
+
+    def test_a_valid_snapshot_is_bootable_and_named(self, tmp_path, capsys):
+        state, db, specs, mig = self._world(tmp_path)
+        snap = _snapshot(_good_db(tmp_path / "src", mig, name="registry.db"), db.parent / "snapshots")
+        code, out = self._dry(["preflight", "--dry-run"], specs, state, capsys)
+        assert code == 0, out
+        assert "registry | DRY-RUN | action=restore_snapshot | boots=True" in out
+        assert f"  reason: newest valid snapshot {snap.name}" in out
+
+    def test_a_wired_seed_arm_is_bootable(self, tmp_path, capsys, monkeypatch):
+        from Gepetto.persistence import cli as cli_mod
+
+        monkeypatch.setattr(cli_mod, "_registry_seed_restore", lambda baseline: _fake_seed)
+        state, _db, specs, _ = self._world(tmp_path, seeded=True)
+        code, out = self._dry(["preflight", "--dry-run"], specs, state, capsys)
+        assert code == 0, out
+        assert "registry | DRY-RUN | action=restore_snapshot | boots=True" in out
+        assert "  reason: seed fallback, no valid snapshot" in out
+
+    def test_no_source_is_not_bootable(self, tmp_path, capsys):
+        state, _db, specs, _ = self._world(tmp_path)
+        code, out = self._dry(["preflight", "--dry-run"], specs, state, capsys)
+        assert code == 1, out
+        assert "registry | DRY-RUN | action=restore_snapshot | boots=False" in out
+        assert "  reason: no valid snapshot and no seed fallback" in out
+
+    def test_recover_dry_run_reports_the_same_qualification(self, tmp_path, capsys):
+        state, _db, specs, _ = self._world(tmp_path)
+        code, out = self._dry(["recover", "--db", "registry", "--dry-run"], specs, state, capsys)
+        assert code == 0, out  # recover --dry-run renders the plan; its exit is unchanged
+        assert "registry | DRY-RUN | action=restore_snapshot | boots=False" in out
+        assert "  reason: no valid snapshot and no seed fallback" in out
+
+    def test_without_a_source_the_dry_run_and_the_live_run_both_refuse(self, tmp_path, capsys):
+        state, _db, specs, _ = self._world(tmp_path)
+        dry, out = self._dry(["preflight", "--dry-run"], specs, state, capsys)
+        live = main(["preflight"], db_registry=specs)
+        live_out = capsys.readouterr().out
+        assert (dry, live) == (1, 1), (out, live_out)
+        assert "registry | DRY-RUN | action=restore_snapshot | boots=False" in out
+        assert "registry | recovery fail_closed | success=False" in live_out
+        assert "  detail: no valid snapshot and no seed fallback; manual recovery required." in live_out
 
 
 # ==========================================================================

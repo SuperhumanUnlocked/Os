@@ -749,6 +749,32 @@ def _seed_fallback(
 # ==========================================================================
 
 
+def qualify_restore_source(context: RecoveryContext) -> tuple[bool, str]:
+    """Whether a RESTORE_SNAPSHOT plan would find a source, for a dry run.
+
+    Read-only, in ``execute_recovery_plan``'s order: a panic marker halts;
+    the newest valid snapshot (the same scan and revalidation, on snapshot
+    files only); then a wired seed arm; else nothing to restore from. It
+    creates and changes nothing and opens no live store. Not evaluated: the
+    breaker counter, a productive store's ``authorize_qualified_recovery``,
+    and whether a seed import would succeed. Returns ``(boots, reason)``.
+    """
+    panic = _panic_path(context.db_path, context.db_name)
+    if panic.exists():
+        return False, f"panic marker {panic} present; auto-recovery halted"
+    if context.capability.snapshot_restore:
+        valid = first_valid(scan_restore_candidates(
+            context.snapshot_dir, context.db_path.stem,
+            expected_version=context.expected_version,
+            expected_role=context.db_role, expected_owner=context.schema_owner,
+        ))
+        if valid is not None:
+            return True, f"newest valid snapshot {valid.path.name}"
+    if context.capability.seed_restore and context.seed_restore is not None:
+        return True, "seed fallback, no valid snapshot"
+    return False, "no valid snapshot and no seed fallback"
+
+
 def execute_recovery_plan(
     plan: RecoveryPlan,
     context: RecoveryContext,

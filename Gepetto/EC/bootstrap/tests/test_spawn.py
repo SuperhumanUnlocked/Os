@@ -836,9 +836,10 @@ class TestBootPreflightOnAMarkedStateRoot:
         `needs_adoption`, so no arm and no boot -- and no refusal. The stores
         at rest are diagnosed on a copy: their files stay as they were. The
         missing governance store gets its own verdict in both reports: the
-        dry run plans the restore, the live run finds nothing to restore from
-        and fails closed (its directory made for the breaker) -- no traceback,
-        so registry after it is still reached."""
+        dry run finds no restore source and reports it not bootable, the live
+        run finds nothing to restore from and fails closed (its directory made
+        for the breaker) -- no traceback, so registry after it is still
+        reached."""
         before = {k: v for k, v in self._tree(state).items() if k.startswith(self._STORES)}
         (_, dry), (_, live) = self._runs()
         for report in (dry, live):
@@ -851,9 +852,8 @@ class TestBootPreflightOnAMarkedStateRoot:
             assert self._verdicts(live, name) == [
                 (f"{name} | recovery fail_closed | success=False", f"detail: {reason}")], live
         assert self._verdicts(dry, "governance") == [(
-            "governance | DRY-RUN | action=restore_snapshot | boots=True",
-            "reason: restore precedence: newest valid snapshot, then seed fallback if available "
-            "(snapshot=True, seed=False).")], dry
+            "governance | DRY-RUN | action=restore_snapshot | boots=False",
+            "reason: no valid snapshot and no seed fallback")], dry
         assert self._verdicts(live, "governance") == [(
             "governance | recovery fail_closed | success=False",
             "detail: no valid snapshot and no seed fallback; manual recovery required.")], live
