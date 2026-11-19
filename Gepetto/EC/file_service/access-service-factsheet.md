@@ -2,8 +2,8 @@
 
 **Component:** Gepetto.EC.FileService  
 **Fact Sheet Version:** v6.3.0
-**Describes Code Version:** `7d9eb78f`
-**Last Updated:** 2026-11-09
+**Describes Code Version:** `fa212594`
+**Last Updated:** 2026-11-19
 **Maintainer:** Mirko Kubin  
 **Status:** Production-Ready
 
@@ -238,7 +238,7 @@ Preview mode routes each path as `read_preview`. `full=true` runs a fail-fast ba
 
 **DB:** SQLite `<data_dir>\access\access.db` on the state root (`state_root.store_dir("access")`; productive `D:\Gepetto_State\access\`, dev lane `<BundleRoot>\var\data\access\`), resolved via `DEFAULT_DB_REGISTRY["access"].db_path` (ACID, multi-process safe). `AccessService(data_dir=...)` is the one override; it redirects `access.db` and `pending_payloads/` together  
 **Writers:** the Access HTTP service, every MCP adapter process (one per MCP client, unmanaged; the `--http` origin included) and M2 (`execution_results`, through `caller_gate.access_db_path()`). Startup pending-store maintenance (stale-approved reconciliation, orphan-payload sweep) runs only in the HTTP service (`run_startup_maintenance=True`), never in an MCP adapter, so the payload directory has one maintenance owner  
-**No productive-state guard yet:** the access store does not check the productive-state marker (`persistence.state_root.productive_marker`) — dev code whose instance config points at the productive state root would open and write `D:\Gepetto_State\access\access.db` (open: BL-170). Keeping the productive store to the production stack and the production-forwarder MCP adapter is an operating rule, not an enforced one  
+**Productive-state guard:** every state path (access.db, governance.db, `pending_payloads/`) is admitted through `persistence.state_root.admit_state_path` before anything is written, and every access connection is opened the same way. Code other than the active production release is refused `NOT_PRODUCTION_ROOT`; an absent productive access.db is `STORE_MISSING`, never created at start (`restore --db access --snapshot <path>`; Access has no recovery arm)  
 **Governance DB:** SQLite `<data_dir>\governance\governance.db` (productive `D:\Gepetto_State\governance\`) — single source of truth for client slots, identity, capability grants (`grants`), workspace_root, governance_authorized, visible_in_ui.  
 **Sessions:** SQLite-backed in `access.db` (active sessions + workspace_root_revision)  
 **Session Requests:** SQLite-backed in `access.db` (pending approval requests from external clients)  

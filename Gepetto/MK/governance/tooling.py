@@ -20,16 +20,21 @@ threads.
 from __future__ import annotations
 
 import ipaddress
+import json
 import logging
+from collections.abc import Mapping
 from contextlib import closing
+from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
-from typing import Callable, Optional, Sequence
+from typing import Callable, Optional, Sequence, cast
 
 from .identity import (
     BindingKind,
     BindingSpec,
     ClientKind,
     IdentityFailure,
+    LifecycleStatus,
     check_atomic_create_invariant,
     is_valid_binding_value,
     validate_client_id_format,
@@ -42,6 +47,7 @@ from .models import (
     parse_grants,
 )
 from .store import (
+    MKStore,
     open_governance,
     require_existing_governance,
     require_governance_schema,
@@ -61,6 +67,226 @@ class TopologyError(ValueError):
     def __init__(self, message: str, *, failure: Optional[IdentityFailure] = None):
         super().__init__(message)
         self.failure = failure
+
+
+class ClientVerdictKind(str, Enum):
+    """MK's verdict on one client: a creation input, or a stored client."""
+
+    CREATE_VALID = "CREATE_VALID"
+    CREATE_INVALID = "CREATE_INVALID"
+    COMPATIBLE = "COMPATIBLE"
+    INCOMPATIBLE = "INCOMPATIBLE"
+
+
+@dataclass(frozen=True)
+class ClientFinding:
+    """One violated rule: the field it concerns and why. No binding value is
+    ever rendered (bindings are deployment-local); a binding is named by index."""
+
+    field: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class ClientVerdict:
+    client_id: str
+    verdict: ClientVerdictKind
+    findings: tuple[ClientFinding, ...] = ()
+
+    @property
+    def ok(self) -> bool:
+        return self.verdict in (ClientVerdictKind.CREATE_VALID, ClientVerdictKind.COMPATIBLE)
+
+    def describe(self) -> str:
+        if not self.findings:
+            return f"{self.client_id}: {self.verdict.value}"
+        return f"{self.client_id}: {self.verdict.value}: " + "; ".join(
+            f"{f.field}: {f.reason}" for f in self.findings
+        )
+
+
+@dataclass(frozen=True)
+class NewClient:
+    """The complete configuration of one client to create.
+
+    The three authz flags must equal the role handed in beside it; the grants
+    are the role's. ``client_type`` is the kind and ``status`` is ``active``,
+    as ``create_client`` writes them.
+    """
+
+    client_id: str
+    client_kind: ClientKind
+    bindings: tuple[BindingSpec, ...]
+    display_name: Optional[str] = None
+    description: Optional[str] = None
+    workspace_root: Optional[str] = None
+    visible_in_ui: bool = True
+    worker_authorized: bool = False
+    governance_authorized: bool = False
+    registry_authorized: bool = False
+
+
+class ClientCreationRefused(TopologyError):
+    """``create_new_client`` wrote nothing; ``verdict`` names every finding."""
+
+    def __init__(self, verdict: ClientVerdict, *, failure: Optional[IdentityFailure] = None):
+        super().__init__(f"create_new_client rejected: {verdict.describe()}", failure=failure)
+        self.verdict = verdict
+
+
+# The Bootstrap-Admin slot: never created, cleared, deactivated or made visible
+# by the tooling (``clear_slot``, ``deactivate_client``, ``set_visible``).
+_BOOTSTRAP_SLOT = "internal_0"
+
+_TEXT_FIELDS = ("display_name", "description", "workspace_root")
+
+
+def _identity_field(failure: IdentityFailure) -> str:
+    return "client_id" if failure is IdentityFailure.INVALID_CLIENT_ID_FORMAT else "bindings"
+
+
+def _text_findings(values: Mapping[str, object]) -> list[ClientFinding]:
+    findings: list[ClientFinding] = []
+    for name in _TEXT_FIELDS:
+        value = values[name]
+        if value is not None and not isinstance(value, str):
+            findings.append(ClientFinding(name, "must be a string or None"))
+        elif _is_blank(value):
+            findings.append(ClientFinding(name, "empty or whitespace-only; use None to clear"))
+    return findings
+
+
+def _role_findings(client_id: str, role: object,
+                   flags: Mapping[str, object]) -> list[ClientFinding]:
+    """The role's shape (``authz_manifest.validate_role``) and each authz column
+    against it (``authz_manifest.role_columns``, the C2 expectation)."""
+    # authz_manifest imports this module; the rule is read at call time.
+    from .authz_manifest import ManifestError, role_columns, validate_role
+
+    try:
+        validate_role(client_id, role)
+    except ManifestError as e:
+        return [ClientFinding("role", str(e))]
+    # validate_role refused anything but a dict.
+    return [
+        ClientFinding(column, f"client {flags[column]!r}, role {expected}")
+        for column, expected in role_columns(cast(dict, role)).items()
+        if flags[column] is not expected
+    ]
+
+
+def validate_new_client(client: NewClient, role: object) -> ClientVerdict:
+    """MK's verdict on a creation input, before any write. ``CREATE_VALID`` iff
+    no finding; nothing is read or written.
+
+    The rules are the existing ones: the binding-value rule and the
+    atomic-create invariant of ``create_client`` (``identity``), the setters'
+    text rule, the role shape of ``authz_manifest.load_manifest``, and the
+    flags against the role as C2 compares them. The Bootstrap-Admin slot is
+    never created here (it is the tooling's protected slot).
+    """
+    cid = client.client_id
+    findings: list[ClientFinding] = []
+    if not isinstance(cid, str):
+        return ClientVerdict(str(cid), ClientVerdictKind.CREATE_INVALID,
+                             (ClientFinding("client_id", "must be a string"),))
+    if cid == _BOOTSTRAP_SLOT:
+        findings.append(ClientFinding("client_id", IdentityFailure.BOOTSTRAP_PROTECTED.value))
+    if not isinstance(client.client_kind, ClientKind):
+        findings.append(ClientFinding("client_kind", f"not a ClientKind: {client.client_kind!r}"))
+    typed = True
+    for index, b in enumerate(client.bindings):
+        if not (isinstance(b, BindingSpec) and isinstance(b.binding_kind, BindingKind)
+                and isinstance(b.status, LifecycleStatus) and isinstance(b.binding_value, str)):
+            findings.append(ClientFinding(f"bindings[{index}]", "not a typed BindingSpec"))
+            typed = False
+        elif not is_valid_binding_value(b.binding_kind, b.binding_value):
+            findings.append(ClientFinding(f"bindings[{index}].binding_value",
+                                          f"invalid for {b.binding_kind.value}"))
+    if typed and isinstance(client.client_kind, ClientKind):
+        failure = check_atomic_create_invariant(cid, client.client_kind, client.bindings)
+        if failure is not None:
+            findings.append(ClientFinding(_identity_field(failure), failure.value))
+    findings += _text_findings({name: getattr(client, name) for name in _TEXT_FIELDS})
+    flags = {
+        "visible_in_ui": client.visible_in_ui,
+        "worker_authorized": client.worker_authorized,
+        "governance_authorized": client.governance_authorized,
+        "registry_authorized": client.registry_authorized,
+    }
+    for name, value in flags.items():
+        if not isinstance(value, bool):
+            findings.append(ClientFinding(name, f"must be a bool, got {value!r}"))
+    findings += _role_findings(cid, role, flags)
+    verdict = ClientVerdictKind.CREATE_INVALID if findings else ClientVerdictKind.CREATE_VALID
+    return ClientVerdict(cid, verdict, tuple(findings))
+
+
+def judge_client(store: MKStore, client_id: str, role: object) -> ClientVerdict:
+    """MK's verdict on one stored client under current code; reads only.
+
+    ``COMPATIBLE`` iff it violates no rule of ``validate_new_client`` that
+    applies to a stored client: identity (format, prefix = kind), bindings
+    (every value valid; an active client holds the atomic-create invariant),
+    authorization (each flag equals ``role``, C2's comparison) and runtime
+    contract (grants parse as C4 reads them, the setters' text rule, the
+    Bootstrap-Admin slot invisible). An inactive client needs no binding.
+    Grants are shape-checked only: their content is operator-owned runtime
+    state, never compared with a role. ``store`` must be at this code's
+    schema version (``MKStore`` refuses otherwise).
+    """
+    client = store.get_client(client_id)
+    if client is None:
+        return ClientVerdict(client_id, ClientVerdictKind.INCOMPATIBLE,
+                             (ClientFinding("client_id", IdentityFailure.UNKNOWN_CLIENT.value),))
+    findings: list[ClientFinding] = []
+    kind: Optional[ClientKind] = None
+    fmt = validate_client_id_format(client_id)
+    if fmt is not None:
+        findings.append(ClientFinding("client_id", fmt.value))
+    try:
+        kind = ClientKind(client.client_kind)
+    except ValueError:
+        findings.append(ClientFinding("client_kind", f"unknown kind {client.client_kind!r}"))
+    try:
+        status = LifecycleStatus(client.status)
+    except ValueError:
+        status = None
+        findings.append(ClientFinding("status", f"unknown status {client.status!r}"))
+
+    specs: list[BindingSpec] = []
+    for index, row in enumerate(store.list_bindings(client_id)):
+        try:
+            spec = BindingSpec(BindingKind(row.binding_kind), row.binding_value,
+                               LifecycleStatus(row.status))
+        except ValueError:
+            findings.append(ClientFinding(f"bindings[{index}]", "unknown kind or status"))
+            continue
+        if not is_valid_binding_value(spec.binding_kind, spec.binding_value):
+            findings.append(ClientFinding(f"bindings[{index}].binding_value",
+                                          f"invalid for {spec.binding_kind.value}"))
+        specs.append(spec)
+    if kind is not None and fmt is None:
+        failure = check_atomic_create_invariant(client_id, kind, specs)
+        if failure is IdentityFailure.INVALID_CLIENT_ID_FORMAT or (
+                failure is not None and status is LifecycleStatus.ACTIVE):
+            findings.append(ClientFinding(_identity_field(failure), failure.value))
+
+    findings += _role_findings(client_id, role, {
+        "worker_authorized": client.worker_authorized,
+        "governance_authorized": client.governance_authorized,
+        "registry_authorized": client.registry_authorized,
+    })
+    raw = dict(store.list_raw_grants() or ())
+    try:
+        parse_grants(raw.get(client_id))
+    except GrantsParseError as e:
+        findings.append(ClientFinding("grants", e.reason))
+    findings += _text_findings({name: getattr(client, name) for name in _TEXT_FIELDS})
+    if client_id == _BOOTSTRAP_SLOT and client.visible_in_ui:
+        findings.append(ClientFinding("visible_in_ui", "the Bootstrap-Admin slot stays invisible"))
+    verdict = ClientVerdictKind.INCOMPATIBLE if findings else ClientVerdictKind.COMPATIBLE
+    return ClientVerdict(client_id, verdict, tuple(findings))
 
 
 # Whitelist of columns writable via ``set_authz_flag``. SQL identifiers
@@ -84,6 +310,13 @@ def _require_id(value: str, what: str) -> None:
         raise ValueError(
             f"{what} must be a non-empty, unpadded string, got {value!r}"
         )
+
+
+def _is_blank(value: Optional[str]) -> bool:
+    """The text-field rule of the setters: ``None`` clears, a non-empty string
+    is a value, an empty or whitespace-only string is refused (ambiguous
+    between "unset" and "typo")."""
+    return value is not None and not value.strip()
 
 
 def _is_loopback_binding_value(binding_value: str) -> bool:
@@ -164,7 +397,7 @@ class GovernanceTooling:
         "typo" and must not silently reach the DB.
         """
         self._require_nonempty_actor(actor)
-        if name is not None and not name.strip():
+        if _is_blank(name):
             raise ValueError(
                 "display_name must be a non-empty, non-whitespace string; "
                 "use None to clear"
@@ -188,7 +421,7 @@ class GovernanceTooling:
         """Set the ``description`` for a slot. ``None`` clears it; empty /
         whitespace-only is rejected (ambiguous unset/typo)."""
         self._require_nonempty_actor(actor)
-        if description is not None and not description.strip():
+        if _is_blank(description):
             raise ValueError(
                 "description must be a non-empty, non-whitespace string; "
                 "use None to clear"
@@ -224,7 +457,7 @@ class GovernanceTooling:
         operator string unchanged.
         """
         self._require_nonempty_actor(actor)
-        if root is not None and not root.strip():
+        if _is_blank(root):
             raise ValueError(
                 "workspace_root must be a non-empty, non-whitespace "
                 "string; use None to clear"
@@ -536,6 +769,81 @@ class GovernanceTooling:
                 conn.execute("ROLLBACK")
                 raise
         self._fire_snapshot_hook("create_client")
+
+    def create_new_client(self, client: NewClient, role: object, *, actor: str) -> None:
+        """Create one client with its complete configuration in one transaction.
+
+        ``role`` is the client's authz-manifest role (``roles[<client_id>]``).
+        Before any write ``validate_new_client`` must return ``CREATE_VALID``.
+        Inside one ``BEGIN IMMEDIATE`` the schema is checked, the ID must not
+        exist and the input is judged again, then the row -- display fields,
+        workspace root, visibility, the three authz flags, grants (the R3
+        default with each role grant written over it, as ``create_client`` plus
+        the manifest's ``set_grant`` leave them), ``status='active'`` -- and
+        every binding are written; the binding count is read back. Any
+        failure rolls the whole transaction back: no client row, no binding. Raises ``ClientCreationRefused`` for a refused input or
+        an existing ID; any other error propagates after the rollback. No other
+        client is read or written. The snapshot hook fires after ``COMMIT``.
+        """
+        self._require_nonempty_actor(actor)
+        verdict = validate_new_client(client, role)
+        if not verdict.ok:
+            raise ClientCreationRefused(verdict)
+        grants = {cluster: dict(kinds) for cluster, kinds in DEFAULT_GRANTS.items()}
+        for cluster, kinds in parse_grants(json.dumps(cast(dict, role)["grants"])).items():
+            grants.setdefault(cluster, {}).update(kinds)
+        grants_json = grants_to_json(grants)
+        cid = client.client_id
+        kind = client.client_kind.value
+
+        with closing(open_governance(self._db_path, write=True)) as conn:
+            conn.execute("PRAGMA foreign_keys=ON")
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                require_governance_schema(conn, self._db_path)
+                if conn.execute(
+                    "SELECT 1 FROM clients WHERE client_id = ?", (cid,)
+                ).fetchone() is not None:
+                    raise ClientCreationRefused(ClientVerdict(
+                        cid, ClientVerdictKind.CREATE_INVALID,
+                        (ClientFinding("client_id", "already exists"),)))
+                again = validate_new_client(client, role)
+                if not again.ok:
+                    raise ClientCreationRefused(again)
+                conn.execute(
+                    "INSERT INTO clients "
+                    "(client_id, display_name, description, client_type, "
+                    "client_kind, visible_in_ui, worker_authorized, "
+                    "governance_authorized, registry_authorized, workspace_root, "
+                    "grants, status, created_at, updated_at, updated_by) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', "
+                    "datetime('now'), datetime('now'), ?)",
+                    (cid, client.display_name, client.description, kind, kind,
+                     int(client.visible_in_ui), int(client.worker_authorized),
+                     int(client.governance_authorized), int(client.registry_authorized),
+                     client.workspace_root, grants_json, actor),
+                )
+                for b in client.bindings:
+                    conn.execute(
+                        "INSERT INTO client_bindings "
+                        "(client_id, binding_kind, binding_value, status) "
+                        "VALUES (?, ?, ?, ?)",
+                        (cid, b.binding_kind.value, b.binding_value, b.status.value),
+                    )
+                written = conn.execute(
+                    "SELECT COUNT(*) FROM client_bindings WHERE client_id = ?", (cid,)
+                ).fetchone()[0]
+                if written != len(client.bindings):
+                    raise RuntimeError(
+                        f"create_new_client {cid!r}: {written} bindings written, "
+                        f"{len(client.bindings)} given"
+                    )
+                conn.execute("COMMIT")
+            except BaseException:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
+        self._fire_snapshot_hook("create_new_client")
 
     def deactivate_client(self, client_id: str, *, actor: str) -> None:
         """Soft-delete: flip ``status`` to ``inactive``. Never removes the row

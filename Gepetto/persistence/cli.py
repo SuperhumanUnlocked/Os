@@ -22,13 +22,14 @@ Exit-code contract (the startup PowerShell preflight keys on this):
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import getpass
 import json
 import shutil
 import sqlite3
 import sys
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from Gepetto.persistence._db import connect_read
@@ -38,6 +39,7 @@ from Gepetto.persistence.adopt import (
     adopt,
 )
 from Gepetto.persistence.baseline import export_baseline
+from Gepetto.persistence.bootstrap import MIGRATE_UP_STATES, productive_recovery_command
 from Gepetto.persistence.classification import (
     ClassificationError,
     ManifestParseError,
@@ -53,6 +55,13 @@ from Gepetto.persistence.identity import (
     IdentityStampRefused,
     stamp_identity,
 )
+from Gepetto.persistence.migration_admission import (
+    RELEASE_INSTRUCTION,
+    RELEASE_MIGRATION_REQUIRED,
+    AdmissionRefused,
+    authorize_release_migration,
+    pending_from_copy,
+)
 from Gepetto.persistence.recovery import (
     RecoveryAction,
     RecoveryCapability,
@@ -64,14 +73,21 @@ from Gepetto.persistence.recovery import (
     SeedRestoreOutcome,
     execute_recovery_plan,
     plan_recovery,
+    qualify_restore_source,
     recover_database,
+    refuse_under_release_lock,
     restore_from_snapshot,
 )
 from Gepetto.persistence.resilience_policy import (
     ResiliencePolicy,
     load_resilience_policy,
 )
-from Gepetto.persistence.runner import MigrationError, MigrationRunner
+from Gepetto.persistence.runner import (
+    MigrationError,
+    MigrationRunner,
+    format_versions,
+    select_versions,
+)
 from Gepetto.persistence.seed import SeedError, apply_seeds
 from Gepetto.persistence.seed_validation import (
     ExportGateFault,
@@ -226,8 +242,17 @@ def _status_one(spec: DbSpec) -> bool:
         )
         if result.detail:
             print(f"  detail: {result.detail}")
-    if result.recovery_command:
-        print(f"  recovery: {result.recovery_command}")
+    recovery = result.recovery_command
+    if (recovery and result.raw_state in MIGRATE_UP_STATES
+            and productive_marker(spec.db_path) is not None):
+        # `migrate up` is refused for a productive store: the shared productive
+        # instruction instead, with the role's recovery arm for a missing one.
+        capability = _recovery_context(spec, expected).capability
+        recovery = productive_recovery_command(
+            result.raw_state, spec.name,
+            recovery_arm=capability.snapshot_restore or capability.seed_restore)
+    if recovery:
+        print(f"  recovery: {recovery}")
 
     return result.category is IntegrityCategory.OK
 
@@ -237,6 +262,60 @@ def _status_one(spec: DbSpec) -> bool:
 # ==========================================================================
 
 
+def _pre_migration_snapshot(spec: DbSpec) -> Callable[[], None]:
+    """The verified ``pre_migration`` snapshot a real apply takes first."""
+
+    def _hook() -> None:
+        snap = snapshot_database(
+            spec.db_path,
+            spec.db_path.parent / "snapshots",
+            tag="pre_migration",
+            schema_version=MigrationRunner(spec.db_path, spec.migrations_dir).current_version(),
+        )
+        if snap is not None:
+            print(f"{spec.name}: pre-migration snapshot -> {snap}")
+
+    return _hook
+
+
+def _migrate_up_marked(spec: DbSpec, args: argparse.Namespace) -> int:
+    """``migrate up`` on a productive store: judged from a byte copy, never applied.
+
+    Version, ``CODE_TOO_OLD`` and ``--dry-run`` come from
+    ``pending_from_copy``; the live store is not opened. Pending work refuses
+    with the release instruction (only ``release-migrate`` migrates a
+    productive store). An absent store refuses ``STORE_MISSING`` through the
+    copy read, which ``main`` prints as a refusal line.
+    """
+    pending = pending_from_copy(spec.db_path, spec.migrations_dir)
+    if pending.version > pending.highest:
+        print(
+            f"{spec.name} | REFUSED | CODE_TOO_OLD | schema version "
+            f"{pending.version} exceeds this code's highest migration "
+            f"{pending.highest}; run a release that carries it",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        versions = select_versions(pending, args.target)
+    except MigrationError as e:
+        print(f"{spec.name}: migration failed: {e}", file=sys.stderr)
+        return 1
+    if not versions:
+        print(f"{spec.name}: no pending migrations")
+        return 0
+    if args.dry_run:
+        print(f"{spec.name}: would apply {format_versions(versions)}")
+        return 0
+    print(
+        f"migrate up | REFUSED | {RELEASE_MIGRATION_REQUIRED} | {spec.db_path} "
+        f"pending migrations {format_versions(versions)} (v{pending.version} -> "
+        f"v{versions[-1]}); {RELEASE_INSTRUCTION}",
+        file=sys.stderr,
+    )
+    return 1
+
+
 def cmd_migrate_up(
     args: argparse.Namespace, db_registry: dict[str, DbSpec]
 ) -> int:
@@ -244,25 +323,17 @@ def cmd_migrate_up(
 
     A verified pre-migration snapshot is taken before the first apply;
     snapshot failure aborts the migration. Dry-runs and fresh DBs take none.
+    A productive (marked) store is never migrated here: see
+    ``_migrate_up_marked``.
     """
     spec = db_registry[args.db]
-    snapshot_dir = spec.db_path.parent / "snapshots"
-
-    def _pre_migration_snapshot() -> None:
-        snap = snapshot_database(
-            spec.db_path,
-            snapshot_dir,
-            tag="pre_migration",
-            schema_version=runner.current_version(),
-        )
-        if snap is not None:
-            print(f"{spec.name}: pre-migration snapshot -> {snap}")
+    if productive_marker(spec.db_path) is not None:
+        return _migrate_up_marked(spec, args)
 
     runner = MigrationRunner(
         spec.db_path,
         spec.migrations_dir,
-        pre_migration_hook=_pre_migration_snapshot,
-        provision=True,
+        pre_migration_hook=_pre_migration_snapshot(spec),
     )
 
     try:
@@ -605,14 +676,48 @@ def _is_nonempty_file(path: Path) -> bool:
         return False
 
 
+@dataclasses.dataclass(frozen=True)
+class _StartupSemanticBinder:
+    """The governance STARTUP context, bound by ``classify`` to the governance
+    file it reads: the live store, or its byte copy when the store is at rest
+    with sidecars (``startup_integrity``, case C). The projection is built
+    there, so nothing opens the live governance store before the diagnosis
+    decides where to read."""
+    manifest: object
+    governance_path: Path
+    registry_path: Path | None
+    oracle: object
+    operation: SemanticOperation = SemanticOperation.STARTUP
+
+    def counterparts_for(self, db_path: Path) -> dict[str, Path]:
+        return {**({"registry": self.registry_path} if self.registry_path is not None else {}),
+                "governance": db_path}
+
+    @property
+    def counterparts(self) -> dict[str, Path]:
+        """The counterparts of a live diagnosis (case A or B)."""
+        return self.counterparts_for(self.governance_path)
+
+    def bind(self, db_path: Path) -> SemanticValidationContext:
+        from Gepetto.persistence.baseline import project_curated
+
+        subject = {"tables": project_curated(
+            db_path, self.manifest, classes=frozenset({"seedable-public"}))}
+        return SemanticValidationContext(
+            operation=self.operation, target_db="governance", subject=subject,
+            counterparts=self.counterparts_for(db_path), oracle=self.oracle,
+        )
+
+
 def _startup_semantic(spec: DbSpec, db_registry: dict[str, DbSpec]):
     """Build the STARTUP semantic run for the governance leg: C1+C2+C3 over the
-    LIVE governance projection vs live registry + reconstruction oracle, plus C4
-    (grants shape) over the live governance DB itself, passed as the
-    ``governance`` counterpart because ``grants`` is outside the projection. Boot is
+    governance projection vs live registry + reconstruction oracle, plus C4
+    (grants shape) over the governance DB itself, passed as the ``governance``
+    counterpart because ``grants`` is outside the projection. The governance
+    side is the file ``classify`` reads (``_StartupSemanticBinder``). Boot is
     quiescent (pre-service) -> no quiescence guard. A missing counterpart / failed
     oracle surfaces as a raising check -> semantic_validation_unavailable.
-    Returns (checks, ctx, cleanup).
+    Returns (checks, binder, cleanup).
     """
     from Gepetto.EC.registry.consistency_scan import CrossDbReferenceCheck
     from Gepetto.MK.governance.consistency_checks import (
@@ -623,7 +728,6 @@ def _startup_semantic(spec: DbSpec, db_registry: dict[str, DbSpec]):
     from Gepetto.MK.governance.reconstruction_oracle import (
         build_reconstruction_oracle,
     )
-    from Gepetto.persistence.baseline import project_curated
 
     # Projection and counterpart opens are ordinary SQLite opens, which create
     # an absent file: an absent or empty governance DB is classified without
@@ -633,8 +737,6 @@ def _startup_semantic(spec: DbSpec, db_registry: dict[str, DbSpec]):
     if not _is_nonempty_file(spec.db_path):
         return (), None, lambda: None
     manifest = load_manifest(spec.manifest_path)
-    subject = {"tables": project_curated(
-        spec.db_path, manifest, classes=frozenset({"seedable-public"}))}
     workdir = Path(tempfile.mkdtemp(prefix="bl079-boot-"))
     def cleanup():
         shutil.rmtree(workdir, ignore_errors=True)
@@ -644,20 +746,15 @@ def _startup_semantic(spec: DbSpec, db_registry: dict[str, DbSpec]):
     except Exception:
         oracle = None
     registry_path = db_registry["registry"].db_path
-    ctx = SemanticValidationContext(
-        operation=SemanticOperation.STARTUP, target_db="governance",
-        subject=subject,
-        counterparts={
-            **({"registry": registry_path} if registry_path.exists() else {}),
-            "governance": spec.db_path,
-        },
-        oracle=oracle,
+    binder = _StartupSemanticBinder(
+        manifest=manifest, governance_path=spec.db_path,
+        registry_path=registry_path if registry_path.exists() else None, oracle=oracle,
     )
     checks = [
         CrossDbReferenceCheck(), RequiredRowCheck(), ReconstructionDriftCheck(),
         GrantsShapeCheck(),
     ]
-    return checks, ctx, cleanup
+    return checks, binder, cleanup
 
 
 def cmd_export_baseline(
@@ -830,7 +927,7 @@ def _registry_seed_restore(baseline_path: Path) -> SeedRestore:
     return _restore
 
 
-def _recovery_context(spec: DbSpec, expected: int) -> RecoveryContext:
+def _recovery_context(spec: DbSpec, expected: int, *, operator: bool = False) -> RecoveryContext:
     """Resolve a DbSpec into a RecoveryContext with its v1 capability arms.
 
     The capability matrix is keyed on the authoritative ``db_role`` (not the
@@ -839,9 +936,10 @@ def _recovery_context(spec: DbSpec, expected: int) -> RecoveryContext:
       governance -> snapshot only      (no seed in v1)
       access /…  -> neither            (identity stamp only -> fail-closed)
     The snapshot directory is the ``snapshots`` sibling of the DB file. A DB
-    under a marked productive state root carries ``productive_state``: its
-    missing store fails closed with the provisioning command instead of being
-    restored or rebuilt.
+    under a marked productive state root carries ``productive_state``: at
+    boot its missing store fails closed with the ``recover`` command; the
+    operator's ``recover`` (``operator=True``) plans it onto the role's arms,
+    which run only under a qualified-recovery authority.
     """
     snapshot_dir = spec.db_path.parent / "snapshots"
     productive = productive_marker(spec.db_path) is not None
@@ -849,7 +947,7 @@ def _recovery_context(spec: DbSpec, expected: int) -> RecoveryContext:
         has_seed = spec.baseline_path is not None
         cap = RecoveryCapability(
             spec.name, snapshot_restore=True, seed_restore=has_seed,
-            productive_state=productive,
+            productive_state=productive, operator=operator,
         )
         seed = (
             _registry_seed_restore(spec.baseline_path) if has_seed else None
@@ -857,13 +955,13 @@ def _recovery_context(spec: DbSpec, expected: int) -> RecoveryContext:
     elif spec.db_role == "governance":
         cap = RecoveryCapability(
             spec.name, snapshot_restore=True, seed_restore=False,
-            productive_state=productive,
+            productive_state=productive, operator=operator,
         )
         seed = None
     else:
         cap = RecoveryCapability(
             spec.name, snapshot_restore=False, seed_restore=False,
-            productive_state=productive,
+            productive_state=productive, operator=operator,
         )
         seed = None
     return RecoveryContext(
@@ -913,8 +1011,12 @@ def cmd_recover(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int
     before any overwrite; a circuit breaker caps repeated attempts (clearable
     with ``--reset-breaker``). ``--dry-run`` renders the plan, mutating nothing.
     Exit 0 iff the DB is bootable afterwards; 1 on any non-bootable outcome.
+    A productive store: refused while a release holds the lock (dry run
+    included, before anything is read); a missing one is planned onto the
+    role's arms; any arm runs only under ``authorize_qualified_recovery``.
     """
     spec = db_registry[args.db]
+    refuse_under_release_lock(spec.db_path)
     try:
         expected = _expected_version(spec)
     except MigrationError as e:
@@ -923,7 +1025,7 @@ def cmd_recover(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int
 
     policy_result = load_resilience_policy()
     policy = policy_result.policy
-    context = _recovery_context(spec, expected)
+    context = _recovery_context(spec, expected, operator=True)
 
     checks, ctx, cleanup = (), None, lambda: None
     if (spec.db_role == "governance" and policy_result.source != "fallback"
@@ -942,11 +1044,12 @@ def cmd_recover(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int
                 semantic_context=ctx,
             )
             plan = plan_recovery(result, context.capability)
+            boots, reason = _dry_run_verdict(plan, context)
             print(
                 f"{spec.name} | DRY-RUN | action={plan.action.value} "
-                f"| boots={plan.boots}"
+                f"| boots={boots}"
             )
-            print(f"  reason: {plan.reason}")
+            print(f"  reason: {reason}")
             if plan.recovery_command:
                 print(f"  recovery: {plan.recovery_command}")
             return 0
@@ -958,6 +1061,629 @@ def cmd_recover(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int
         return _render_recovery_result(spec.name, result)
     finally:
         cleanup()
+
+
+# ==========================================================================
+# Command: release-migrate (the release flow's one productive migration)
+# ==========================================================================
+
+RELEASE_MIGRATE_LABEL = "release-migrate"
+
+
+def _reached(spec: DbSpec) -> str:
+    try:
+        return f"v{pending_from_copy(spec.db_path, spec.migrations_dir).version}"
+    except AdmissionRefused:
+        return "v?"
+
+
+def cmd_release_migrate(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int:
+    """Authorize once for the whole release, then migrate, then add references.
+
+    ``authorize_release_migration`` decides for all registered stores at once
+    (lock, receipt, rehearsal records, targeted live re-checks, inputs,
+    live-vs-snapshot equivalence of the roles it writes); a refusal is raised
+    before any store is touched and ``main`` prints it. Only then are writable
+    toolings composed. Order: the migrations of every authorized role in
+    registry order (a role without versions skips the runner), then the
+    Governance ADDs, then the Registry ADDs (``reference_intake.run_reference_adds``,
+    production toolings, each ID guarded by its authority). The first failure
+    stops the run; every later migration and ID is reported UNTOUCHED. No
+    equivalence check runs after the first mutation. One stdout line per
+    role and per ID; exit 0 only when nothing failed.
+    """
+    label = RELEASE_MIGRATE_LABEL
+    authorities = authorize_release_migration(db_registry, args.release_lock)
+    if not authorities:
+        print(f"{label} | NO-OP | no productive store has pending migrations or reference ADDs")
+        return 0
+    failed = False
+    for name in db_registry:
+        spec = db_registry[name]
+        authority = authorities.get(name)
+        if authority is None:
+            print(f"{label} | {name} | NO-OP | no pending migrations and no reference ADDs")
+            continue
+        if not authority.versions:
+            continue  # its change is ADDs only: they follow the migrations
+        start = f"v{authority.versions[0] - 1}"
+        planned = format_versions(authority.versions)
+        if failed:
+            print(f"{label} | {name} | UNTOUCHED | {start} | pending {planned} not started")
+            continue
+        runner = MigrationRunner(
+            spec.db_path, spec.migrations_dir,
+            pre_migration_hook=_pre_migration_snapshot(spec), authority=authority,
+        )
+        try:
+            applied = runner.migrate_up()
+        except (MigrationError, SnapshotError, MarkedStateError, sqlite3.DatabaseError) as error:
+            failed = True
+            print(f"{label} | {name} | FAILED | {start} -> {_reached(spec)} reached | "
+                  f"{type(error).__name__}: {error}")
+            continue
+        print(f"{label} | {name} | APPLIED | {start} -> v{applied[-1]} | {format_versions(applied)}")
+    return 1 if _release_adds(label, db_registry, authorities, failed) else 0
+
+
+def _release_adds(label: str, db_registry: Mapping[str, DbSpec],
+                  authorities: Mapping[str, object], failed: bool) -> bool:
+    """Governance ADDs, then Registry ADDs; returns whether anything failed."""
+    from Gepetto.persistence.reference_intake import (
+        PRODUCTION_TOOLINGS,
+        UNTOUCHED,
+        run_reference_adds,
+    )
+
+    for role in ("governance", "registry"):
+        authority = authorities.get(role)
+        added = getattr(authority, "added_ids", ())
+        if not added:
+            continue
+        if failed:
+            for item in added:
+                print(f"{label} | {role} | ADD | {item} | {UNTOUCHED}")
+            continue
+        step = run_reference_adds(
+            authority, added, governance_db=db_registry["governance"].db_path,
+            registry_db=db_registry["registry"].db_path, toolings=PRODUCTION_TOOLINGS,
+        )
+        for outcome in step.outcomes:
+            tail = f" | {outcome.code}: {outcome.text}" if outcome.code else ""
+            print(f"{label} | {role} | ADD | {outcome.id} | {outcome.status}{tail}")
+        if step.failed:
+            failed = True
+            if all(o.code is None for o in step.outcomes):  # every ID added, the check after failed
+                print(f"{label} | {role} | FAILED | {step.failure}")
+    return failed
+
+
+# ==========================================================================
+# Commands: release-preview / release-rehearse (the candidate, before SWITCH)
+# ==========================================================================
+#
+# Both run on the candidate's code while production still runs on the
+# outgoing release, so neither opens a live store: the preview reads only
+# the two release trees and the instance files; the rehearsal reads the
+# receipt's snapshots as files and works on copies in scratch. The last
+# stdout line is the machine result (one JSON object); every other line is
+# operator text: IDs, keys, portable and placement values, never a binding.
+# `release-receipt-check` (the candidate, before SWITCH) and
+# `release-store-check` (the way back), further below, share the exit codes.
+
+RELEASE_PREVIEW_LABEL = "release-preview"
+RELEASE_REHEARSE_LABEL = "release-rehearse"
+# Exit codes of the release-preview, -rehearse, -receipt-check and -store-check commands.
+RELEASE_CLEAN = 0      # nothing blocks (preview: WARN/INFO only; rehearse: PASS, APPROVAL_REQUIRED, NO-CHANGE)
+RELEASE_BLOCK = 1      # a definite block (preview) or a BLOCK record (rehearse)
+RELEASE_REFUSED = 3    # the command itself refused (bad input); no result but the refusal
+NO_CHANGE = "NO-CHANGE"
+
+
+def _emit_result(document: dict) -> None:
+    print(_canonical(document))
+
+
+def _release_refusal(label: str, code: str, detail: str) -> int:
+    print(f"{label} | REFUSED | {code} | {detail}", file=sys.stderr)
+    _emit_result({"command": label, "refused": code, "detail": detail})
+    return RELEASE_REFUSED
+
+
+def _executing_tree() -> Path:
+    """The candidate: the release tree the executing code is (``release.json``'s directory)."""
+    return release_manifest_path().parent.resolve()
+
+
+def _outgoing_tree(value: str) -> Path | None:
+    path = Path(value)
+    if not path.is_absolute() or not path.is_dir():
+        return None
+    return path.resolve()
+
+
+def _expected_migrations(spec: DbSpec, candidate: Path, outgoing: Path) -> tuple[int, int]:
+    """(outgoing highest, candidate highest) migration version of ``spec``'s
+    role, read from the migration files of both trees (production runs at the
+    outgoing version: every open checks the schema)."""
+    candidate_dir = Path(spec.migrations_dir).resolve()
+    relative = candidate_dir.relative_to(candidate)  # ValueError: not in the candidate tree
+    outgoing_dir = outgoing / relative
+    old = _expected_version(dataclasses.replace(spec, migrations_dir=outgoing_dir)) if outgoing_dir.is_dir() else 0
+    return old, _expected_version(spec)
+
+
+def cmd_release_preview(args: argparse.Namespace, db_registry: Mapping[str, DbSpec]) -> int:
+    """What a release would change, before STOP, from files alone.
+
+    Lines ``release-preview | BLOCK|WARN|INFO | <role> | <text>``:
+    BLOCK -- an introduced client without authz role, an invalid reference
+    artifact, a contract change without an expected migration, an expected
+    migration without an owner declaration (or code older than production);
+    WARN -- a missing or invalid topology or placement entry of an introduced
+    ID (needed only if production needs the ADD), a changed existing ID (a
+    possible CONFLICT), a declared intentional loss (asked after the
+    rehearsal); INFO -- introduced, changed and omitted IDs, the expected
+    migrations per role, the device deployment of new profiles at the start.
+    Opens no store, writes nothing. Exit 0 / 1 (a BLOCK) / 3 (refused).
+    """
+    from Gepetto.config.loader import resolve_instance_dir
+    from Gepetto.persistence import reference_intake as ri
+    from Gepetto.persistence.migration_rehearsal import (
+        DECLARATIONS_FILE,
+        REFERENCE_ROLES,
+        RehearsalRefused,
+        load_declarations,
+    )
+
+    label = RELEASE_PREVIEW_LABEL
+    counts = {"BLOCK": 0, "WARN": 0, "INFO": 0}
+    seen: set[str] = set()
+
+    def emit(cls: str, role: str, text: str) -> None:
+        line = f"{label} | {cls} | {role} | {text}"
+        if line in seen:
+            return
+        seen.add(line)
+        counts[cls] += 1
+        print(line)
+
+    try:
+        candidate = _executing_tree()
+    except ReleaseManifestError as error:
+        return _release_refusal(label, "CANDIDATE_UNREADABLE", str(error))
+    outgoing = _outgoing_tree(args.outgoing_root)
+    if outgoing is None:
+        return _release_refusal(label, "OUTGOING_ROOT_INVALID",
+                                f"{args.outgoing_root} is not an absolute release directory")
+    instance = Path(args.instance_dir) if args.instance_dir else resolve_instance_dir()
+
+    expected: dict[str, list[int]] = {}
+    for name in db_registry:
+        spec = db_registry[name]
+        try:
+            old, new = _expected_migrations(spec, candidate, outgoing)
+        except ValueError:
+            return _release_refusal(label, "MIGRATIONS_OUTSIDE_CANDIDATE",
+                                    f"{name}: {spec.migrations_dir} is not in the candidate tree {candidate}")
+        except MigrationError as error:
+            emit("BLOCK", name, f"MIGRATIONS_UNREADABLE: {error}")
+            continue
+        if new < old:
+            emit("BLOCK", name, f"CODE_OLDER_THAN_PRODUCTION: candidate v{new}, outgoing v{old}")
+            continue
+        versions = list(range(old + 1, new + 1))
+        expected[name] = versions
+        emit("INFO", name, f"expected migrations: {format_versions(tuple(versions)) if versions else 'none'} "
+                           f"(v{old} -> v{new})")
+        if not versions:
+            continue
+        try:
+            declarations = load_declarations(spec.migrations_dir)
+        except RehearsalRefused as refused:
+            emit("BLOCK", name, f"{refused.code}: {refused.detail}")
+            continue
+        for version in versions:
+            changes = declarations.by_version.get(version, ())
+            if not changes:
+                emit("BLOCK", name, f"MIGRATION_UNDECLARED: {version:03d} has no owner declaration "
+                                    f"in {DECLARATIONS_FILE}")
+            elif any(change.intentional_loss for change in changes):
+                objects = sorted({o for change in changes if change.intentional_loss for o in change.objects})
+                emit("WARN", name, f"INTENTIONAL_LOSS: {version:03d} declares an intentional loss of "
+                                   f"{', '.join(objects)}; its approval is asked after the rehearsal")
+
+    references: dict[str, dict] = {}
+    for role in REFERENCE_ROLES:
+        spec_name = next((n for n, s in db_registry.items() if s.db_role == role), role)
+        try:
+            diff = ri.diff_reference(role, outgoing, candidate)
+        except ri.ReferenceRefused as refused:
+            emit("BLOCK", role, f"{refused.code.value}: {refused.subject}: {refused.detail}")
+            continue
+        references[role] = {"introduced": list(diff.introduced), "changed": sorted(diff.changed),
+                            "omitted": list(diff.omitted), "unchanged": diff.unchanged}
+        for kind, ids in (("introduced", diff.introduced), ("changed", tuple(diff.changed)),
+                          ("omitted", diff.omitted)):
+            if ids:
+                emit("INFO", role, f"{kind}: {', '.join(ids)}")
+        def described(changes) -> str:
+            return ", ".join(f"{c.column} ({c.kind}: {c.outgoing_class} -> {c.candidate_class})" for c in changes)
+
+        if diff.columns and expected.get(spec_name):
+            emit("INFO", role, f"contract changes with the expected migrations: {described(diff.columns)}")
+        elif diff.columns:
+            # PL ruling 2026-11-17: a column only reclassified between two
+            # classes is a WARN (the rehearsal judges its data per ID); a
+            # column new or gone on one side without a migration blocks.
+            shape = [c for c in diff.columns if c.kind != "reclassified"]
+            if shape:
+                emit("BLOCK", role, f"CONTRACT_UNEXPLAINED: column changes without an expected migration: "
+                                    f"{described(shape)}")
+            for change in diff.columns:
+                if change.kind == "reclassified":
+                    emit("WARN", role, f"COLUMN_RECLASSIFIED: {described([change])} without an expected "
+                                       "migration; the rehearsal judges its data per ID")
+        for item, fields in diff.changed.items():
+            emit("WARN", role, f"POSSIBLE_CONFLICT: {item} changed ({', '.join(fields)}); a CONFLICT "
+                               "if production differs from the candidate, judged by the rehearsal")
+        if role == "governance":
+            try:
+                missing = ri.introduced_without_role(diff, candidate)
+            except ri.ReferenceRefused as refused:
+                emit("BLOCK", role, f"{refused.code.value}: {refused.subject}: {refused.detail}")
+                missing = ()
+            for item in missing:
+                emit("BLOCK", role, f"AUTHZ_ROLE_MISSING: introduced client {item} has no entry in "
+                                    "the candidate authz manifest")
+            readers = [(item, lambda i: ri.read_topology_inputs(diff.restricted_to([i]), instance))
+                       for item in diff.introduced]
+        else:
+            readers = [(item, lambda i: ri.read_placement_inputs(diff, instance, ids=[i]))
+                       for item in diff.introduced]
+            if diff.introduced:
+                emit("INFO", role, f"DEVICE: {', '.join(diff.introduced)}, once added, is deployed to its "
+                                   "device by the start after the release")
+        for item, read in readers:
+            try:
+                read(item)
+            except ri.ReferenceRefused as refused:
+                emit("WARN", role, f"{refused.code.value}: {refused.subject}: {refused.detail} "
+                                   "(needed only if production needs the ADD)")
+
+    changes_expected = (any(expected.values())
+                        or any(not r["unchanged"] for r in references.values())
+                        or len(references) < len(REFERENCE_ROLES))
+    _emit_result({"command": label, "counts": counts, "changes_expected": changes_expected,
+                  "expected_migrations": expected, "reference": references})
+    return RELEASE_BLOCK if counts["BLOCK"] else RELEASE_CLEAN
+
+
+def _approval_text(required: Mapping, verdicts: Mapping[tuple[str, str], object]) -> list[str]:
+    """The plain text the flow shows before its y/n question for one approval."""
+    from Gepetto.persistence import reference_intake as ri
+    from Gepetto.persistence.migration_rehearsal import CONFLICT_EXCEPTION
+
+    if required.get("kind") == CONFLICT_EXCEPTION:
+        lines = [f"CONFLICT_EXCEPTION {required['db']} {required['id']}"]
+        verdict = verdicts.get((required["db"], required["id"]))
+        for difference in getattr(verdict, "differences", ()):
+            lines.append(f"  {difference.field}: production={ri.render_value(difference.store)} "
+                         f"candidate={ri.render_value(difference.candidate)}")
+        lines.append("  production keeps its row as stored; the candidate's reference row is not written")
+        proof = required.get("proof") or {}
+        check = proof.get("check") or ", ".join(proof.get("checks") or [])
+        lines.append(f"  owner proof: {proof.get('owner')} {check}: {proof.get('verdict')}")
+        return lines
+    loss = required.get("loss") or {}
+    return [
+        f"INTENTIONAL_LOSS {required['db']} migration {int(required['version']):03d}",
+        f"  objects: {', '.join(required.get('objects') or [])}",
+        "  measured loss: " + ", ".join(f"{k}={v}" for k, v in sorted(loss.items())),
+    ]
+
+
+def cmd_release_rehearse(args: argparse.Namespace, db_registry: Mapping[str, DbSpec]) -> int:
+    """The final rehearsal over the receipt's snapshots, on scratch copies.
+
+    Refuses a receipt of another tag or commit than the executing release.
+    NO-CHANGE (no record) when both reference artifacts are unchanged and no
+    snapshot has a pending migration; otherwise ``rehearse_release`` with
+    ``REHEARSAL_TOOLINGS``: per role ``release-rehearse | <role> | <verdict> |
+    state=<state> | reasons=<…>``, per judged ID its ``IdVerdict.line()``; for
+    a role that is BLOCK or APPROVAL_REQUIRED each comparison finding
+    (``FINDING | migration <NNN>|reference ADD | <code> | <table>[.<column>] |
+    count=<n>``) and its capped examples (``EXAMPLE | <json>``, a value shown
+    only where the role's value rule allows, else ``<withheld>``); per required
+    approval its text block and its ready receipt entry. Last line:
+    the JSON result (``verdict``, ``rehearsals`` exactly as the receipt
+    carries them, ``approvals``). Exit 0 / 1 (a BLOCK record) / 3 (refused).
+    No scratch is left behind.
+    """
+    import uuid
+
+    from Gepetto.config.loader import resolve_instance_dir
+    from Gepetto.persistence import reference_intake as ri
+    from Gepetto.persistence.migration_admission import approval_entry
+    from Gepetto.persistence.migration_rehearsal import (
+        APPROVAL_REQUIRED,
+        BLOCK,
+        REFERENCE_ROLES,
+        RehearsalRefused,
+        prepare_rehearsal,
+        rehearse_release,
+    )
+
+    label = RELEASE_REHEARSE_LABEL
+    try:
+        receipt = json.loads(Path(args.receipt).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as error:
+        return _release_refusal(label, "RECEIPT_UNREADABLE", f"{args.receipt}: {error}")
+    if not isinstance(receipt, dict):
+        return _release_refusal(label, "RECEIPT_UNREADABLE", f"{args.receipt}: not a JSON object")
+    try:
+        identity = release_identity()
+    except ReleaseManifestError as error:
+        return _release_refusal(label, "CANDIDATE_UNREADABLE", str(error))
+    if identity is None:
+        return _release_refusal(label, "CANDIDATE_UNREADABLE", "the executing code is not a release")
+    if (receipt.get("tag"), receipt.get("commit")) != (identity.tag, identity.commit):
+        return _release_refusal(
+            label, "RECEIPT_OF_ANOTHER_RELEASE",
+            f"the receipt names {receipt.get('tag')!r} @ {receipt.get('commit')!r}, "
+            f"this release is {identity.tag!r} @ {identity.commit!r}")
+    snapshots: dict[str, tuple[Path, str]] = {}
+    for entry in receipt.get("snapshots") or []:
+        name = entry.get("db") if isinstance(entry, dict) else None
+        if name not in db_registry or not isinstance(entry.get("path"), str) \
+                or not isinstance(entry.get("sha256"), str) or name in snapshots:
+            return _release_refusal(label, "RECEIPT_SNAPSHOTS_INVALID", f"snapshot entry {entry!r}")
+        snapshots[name] = (Path(entry["path"]), entry["sha256"])
+    outgoing = _outgoing_tree(args.outgoing_root)
+    if outgoing is None:
+        return _release_refusal(label, "OUTGOING_ROOT_INVALID",
+                                f"{args.outgoing_root} is not an absolute release directory")
+    candidate = Path(identity.root).resolve()
+    instance = Path(args.instance_dir) if args.instance_dir else resolve_instance_dir()
+    scratch = Path(args.scratch_dir)
+    if not scratch.is_absolute():
+        return _release_refusal(label, "SCRATCH_INVALID", f"{scratch} is not absolute")
+    work = scratch / f"release-rehearse-{uuid.uuid4().hex[:12]}"
+    if productive_marker(work) is not None:
+        return _release_refusal(label, "SCRATCH_PRODUCTIVE", f"{scratch} lies under a productive state root")
+
+    try:
+        unchanged = True
+        for role in REFERENCE_ROLES:
+            try:
+                unchanged = unchanged and ri.diff_reference(role, outgoing, candidate).unchanged
+            except ri.ReferenceRefused:
+                unchanged = False
+        pending = not unchanged
+        for name, (snapshot, sha256) in snapshots.items():
+            if pending:
+                break
+            prepared = prepare_rehearsal(db_registry[name], snapshot, sha256, work / "probe")
+            try:
+                pending = prepared.source["schema_version"] != _expected_version(db_registry[name])
+            finally:
+                shutil.rmtree(prepared.directory, ignore_errors=True)
+        if not pending:
+            print(f"{label} | {NO_CHANGE} | no snapshot has a pending migration and both reference "
+                  "artifacts are unchanged; nothing to rehearse")
+            _emit_result({"command": label, "verdict": NO_CHANGE, "rehearsals": [], "approvals": []})
+            return RELEASE_CLEAN
+        result = rehearse_release(
+            snapshots, work / "rehearsal", outgoing_root=outgoing, candidate_root=candidate,
+            instance_dir=instance, governance_tooling=ri.REHEARSAL_TOOLINGS.governance,
+            registry_tooling=ri.REHEARSAL_TOOLINGS.registry, specs=db_registry,
+        )
+    except RehearsalRefused as refused:
+        return _release_refusal(label, refused.code, refused.detail)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+    verdicts = {(role, v.id): v for role, items in result.verdicts.items() for v in items}
+    approvals = []
+    for name, record in result.records.items():
+        reasons = ",".join(record["reasons"]) or "-"
+        print(f"{label} | {name} | {record['verdict']} | state={record['state']} | reasons={reasons}")
+        for verdict in result.verdicts.get(name, ()):
+            print(f"{label} | {name} | {verdict.line()}")
+        if record["verdict"] in (BLOCK, APPROVAL_REQUIRED):
+            # The operator's own data at a block or an approval: the comparison
+            # findings with their capped examples, each value shown only under
+            # the role's value rule (migration_rehearsal.operator_findings).
+            for finding in result.findings.get(name, ()):
+                where = f"{finding['object']}.{finding['column']}" if finding["column"] else finding["object"]
+                step = (f"migration {int(finding['version']):03d}" if finding["version"] is not None
+                        else "reference ADD")
+                print(f"{label} | {name} | FINDING | {step} | {finding['code']} | {where} | "
+                      f"count={finding['count']}")
+                for example in finding["examples"]:
+                    print(f"{label} | {name} | EXAMPLE | "
+                          f"{json.dumps(example, sort_keys=True, ensure_ascii=False)}")
+        for required in record["approvals_required"]:
+            text = _approval_text(required, verdicts)
+            number = len(approvals) + 1
+            for line in text:
+                print(f"{label} | APPROVAL {number} | {line}")
+            approvals.append({"kind": required["kind"], "db": required["db"], "text": text,
+                              "entry": approval_entry(required, record, attempt_id=receipt.get("attempt_id"),
+                                                      tag=identity.tag, commit=identity.commit)})
+    _emit_result({
+        "command": label, "verdict": result.verdict,
+        "rehearsals": [{"db": name, "record": record} for name, record in result.records.items()],
+        "approvals": approvals,
+    })
+    return RELEASE_BLOCK if result.verdict == BLOCK else RELEASE_CLEAN
+
+
+RELEASE_RECEIPT_CHECK_LABEL = "release-receipt-check"
+
+
+def _canonical(value: object) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def cmd_release_receipt_check(args: argparse.Namespace, db_registry: Mapping[str, DbSpec]) -> int:
+    """The receipt the flow wrote still carries what the rehearsal returned.
+
+    Reads the receipt (``--receipt``) and the rehearsal's own JSON result
+    (``--rehearsal-result``, the last line ``release-rehearse`` printed, kept
+    by the flow). Every record must still match its ``record_digest``; the
+    receipt's ``rehearsals`` must equal the result's, and its ``approvals``
+    the result's approval entries, as canonical JSON (a value changed on the
+    way -- a type, a date, a float -- is a difference). Lines
+    ``release-receipt-check | OK|MISMATCH | <what>``, then one JSON line.
+    Opens no store, writes nothing. Exit 0 equal, 1 a mismatch, 3 refused.
+    """
+    from Gepetto.persistence.migration_rehearsal import record_digest
+
+    label = RELEASE_RECEIPT_CHECK_LABEL
+    documents = {}
+    for name, value in (("receipt", args.receipt), ("rehearsal result", args.rehearsal_result)):
+        try:
+            documents[name] = json.loads(Path(value).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError) as error:
+            return _release_refusal(label, "RECEIPT_CHECK_INPUT_UNREADABLE", f"{name} {value}: {error}")
+        if not isinstance(documents[name], dict):
+            return _release_refusal(label, "RECEIPT_CHECK_INPUT_UNREADABLE", f"{name} {value}: not a JSON object")
+    receipt, result = documents["receipt"], documents["rehearsal result"]
+    try:
+        identity = release_identity()
+    except ReleaseManifestError as error:
+        return _release_refusal(label, "CANDIDATE_UNREADABLE", str(error))
+    if identity is None or (receipt.get("tag"), receipt.get("commit")) != (identity.tag, identity.commit):
+        return _release_refusal(label, "RECEIPT_OF_ANOTHER_RELEASE",
+                                f"the receipt names {receipt.get('tag')!r} @ {receipt.get('commit')!r}")
+    if result.get("command") != RELEASE_REHEARSE_LABEL or "refused" in result:
+        return _release_refusal(label, "RECEIPT_CHECK_INPUT_UNREADABLE", "not a release-rehearse result")
+
+    mismatches: list[str] = []
+    rehearsals = receipt.get("rehearsals")
+    for entry in rehearsals if isinstance(rehearsals, list) else []:
+        record = entry.get("record") if isinstance(entry, dict) else None
+        name = entry.get("db") if isinstance(entry, dict) else None
+        if not isinstance(record, dict) or record_digest(record) != record.get("record_digest"):
+            mismatches.append(f"RECORD_DIGEST: the {name} record does not match its record_digest")
+    if _canonical(rehearsals) != _canonical(result.get("rehearsals")):
+        mismatches.append("REHEARSALS_DIFFER: the receipt's rehearsals are not the ones the rehearsal returned")
+    returned = [a.get("entry") for a in result.get("approvals") or [] if isinstance(a, dict)]
+    if _canonical(receipt.get("approvals")) != _canonical(returned):
+        mismatches.append("APPROVALS_DIFFER: the receipt's approvals are not the entries the rehearsal returned")
+    for item in mismatches:
+        print(f"{label} | MISMATCH | {item}")
+    if not mismatches:
+        print(f"{label} | OK | {len(rehearsals or [])} record(s) and {len(receipt.get('approvals') or [])} "
+              "approval(s) as the rehearsal returned them")
+    _emit_result({"command": label, "ok": not mismatches, "mismatches": mismatches})
+    return RELEASE_BLOCK if mismatches else RELEASE_CLEAN
+
+
+RELEASE_STORE_CHECK_LABEL = "release-store-check"
+
+
+def _file_sha256(path: Path) -> str:
+    import hashlib
+
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _snapshot_source_problem(spec: DbSpec, snapshot: Path, sha256: str) -> str | None:
+    """Why ``snapshot`` cannot be the restore source of ``spec``, or ``None``:
+    present, the receipt's sha256, ``integrity_check`` and the role's identity
+    stamp -- the last two on a byte copy outside the state root, so the
+    snapshot itself is never opened with SQLite."""
+    from contextlib import closing
+
+    from Gepetto.persistence.identity import verify_identity
+
+    if not snapshot.is_file():
+        return f"snapshot {snapshot} is missing"
+    actual = _file_sha256(snapshot)
+    if actual != sha256:
+        return f"snapshot {snapshot.name} has sha256 {actual}, the receipt names {sha256}"
+    with tempfile.TemporaryDirectory(prefix="gepetto-store-check-") as tmp:
+        copy = Path(tmp) / snapshot.name
+        shutil.copyfile(snapshot, copy)
+        try:
+            with closing(connect_read(copy)) as conn:
+                integrity = [str(r[0]) for r in conn.execute("PRAGMA integrity_check").fetchall()]
+        except sqlite3.DatabaseError as error:
+            return f"snapshot {snapshot.name} is not readable: {error}"
+        if integrity != ["ok"]:
+            return f"snapshot {snapshot.name} fails integrity_check: {'; '.join(integrity[:3])}"
+        identity = verify_identity(copy, expected_role=spec.db_role, expected_owner=spec.schema_owner)
+        if not identity.ok:
+            return (f"snapshot {snapshot.name} is not a {spec.db_role}/{spec.schema_owner} store "
+                    f"({identity.state.value}: {identity.reason})")
+    return None
+
+
+def _restored_store_problem(spec: DbSpec, sha256: str) -> str | None:
+    """Why the live store of ``spec`` is not its snapshot's bytes, or ``None``.
+    Reads the file's bytes only: no SQLite open, and a WAL beside it means the
+    file alone is not the store's content."""
+    db = Path(spec.db_path)
+    if not db.is_file():
+        return f"{db} is missing"
+    for suffix in ("-wal", "-journal"):
+        if db.with_name(db.name + suffix).exists():
+            return f"{db.name}{suffix} exists beside the store; its file bytes are not its content"
+    actual = _file_sha256(db)
+    if actual != sha256:
+        return f"{db.name} has sha256 {actual}, its snapshot {sha256}"
+    return None
+
+
+def cmd_release_store_check(args: argparse.Namespace, db_registry: Mapping[str, DbSpec]) -> int:
+    """The way back's two proofs over a release receipt's stop-state snapshots.
+
+    ``--sources`` (before the first restore): every registered role has one
+    snapshot in the receipt, present, with the receipt's sha256, passing
+    ``integrity_check`` and carrying the role's identity stamp (both on a byte
+    copy). ``--restored`` (after the restores): every live store file equals
+    its snapshot's sha256, with no ``-wal``/``-journal`` beside it. Opens no
+    live store with SQLite, writes nothing. One line
+    ``release-store-check | <db> | OK|FAIL | <detail>`` per role, a verdict
+    line, then one JSON line. Exit 0 every role passes, 1 one fails, 3 refused.
+    """
+    label = RELEASE_STORE_CHECK_LABEL
+    phase = "sources" if args.sources else "restored"
+    try:
+        receipt = json.loads(Path(args.receipt).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as error:
+        return _release_refusal(label, "RECEIPT_UNREADABLE", f"{args.receipt}: {error}")
+    entries = receipt.get("snapshots") if isinstance(receipt, dict) else None
+    if not isinstance(entries, list):
+        return _release_refusal(label, "RECEIPT_UNREADABLE", f"{args.receipt}: no snapshots list")
+    by_db: dict[str, list[dict]] = {}
+    for entry in entries:
+        if isinstance(entry, dict) and isinstance(entry.get("db"), str):
+            by_db.setdefault(entry["db"], []).append(entry)
+    roles = []
+    for name in db_registry:
+        found = by_db.get(name, [])
+        entry = found[0] if len(found) == 1 else None
+        if entry is None or not isinstance(entry.get("path"), str) or not isinstance(entry.get("sha256"), str):
+            problem = f"the receipt names {len(found)} usable snapshot(s) for {name}, expected one"
+        elif phase == "sources":
+            problem = _snapshot_source_problem(db_registry[name], Path(entry["path"]), entry["sha256"])
+        else:
+            problem = _restored_store_problem(db_registry[name], entry["sha256"])
+        ok = problem is None
+        detail = (f"{entry['path']} sha256 {entry['sha256']}" if ok else problem)
+        print(f"{label} | {name} | {'OK' if ok else 'FAIL'} | {detail}")
+        roles.append({"db": name, "ok": ok, "detail": detail})
+    passed = all(r["ok"] for r in roles)
+    print(f"{label} | VERDICT | {'PASS' if passed else 'FAIL'} | {phase}")
+    _emit_result({"command": label, "phase": phase, "passed": passed, "roles": roles})
+    return RELEASE_CLEAN if passed else RELEASE_BLOCK
 
 
 # ==========================================================================
@@ -1235,6 +1961,15 @@ _RESTORE_ACTIONS = frozenset(
 )
 
 
+def _dry_run_verdict(plan, context: RecoveryContext) -> tuple[bool, str]:
+    """What a dry run prints for ``plan``: a RESTORE_SNAPSHOT plan boots only
+    with a source the live run would find (``qualify_restore_source``, read
+    only); every other plan as planned."""
+    if plan.action is RecoveryAction.RESTORE_SNAPSHOT:
+        return qualify_restore_source(context)
+    return plan.boots, plan.reason
+
+
 def _preflight_one(
     spec: DbSpec, policy: ResiliencePolicy, *, dry_run: bool,
     release: bool = False, semantic_checks=(), semantic_context=None,
@@ -1286,14 +2021,15 @@ def _preflight_one(
         )
         return 1
     if dry_run:
+        boots, reason = _dry_run_verdict(plan, context)
         print(
             f"{spec.name} | DRY-RUN | action={plan.action.value} "
-            f"| boots={plan.boots}"
+            f"| boots={boots}"
         )
-        print(f"  reason: {plan.reason}")
+        print(f"  reason: {reason}")
         if plan.recovery_command:
             print(f"  recovery: {plan.recovery_command}")
-        return 0 if plan.boots else 1
+        return 0 if boots else 1
     return _render_recovery_result(
         spec.name, execute_recovery_plan(plan, context, policy)
     )
@@ -1422,7 +2158,8 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
         description=(
             "Gepetto persistence CLI: status, migrate, adopt, seed, stamp, "
             "resilience-policy-check, export-baseline, recover, preflight, "
-            "release-identity, lane-provision, "
+            "release-identity, release-migrate, release-preview, release-rehearse, "
+            "release-receipt-check, release-store-check, lane-provision, "
             "snapshot. "
             "Operates on system databases (Charter KR-18)."
         ),
@@ -1656,6 +2393,84 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
         ),
     )
 
+    # --- release-migrate --------------------------------------------------
+    p_release_migrate = subparsers.add_parser(
+        RELEASE_MIGRATE_LABEL,
+        help="Migrate the productive stores of this release and add its "
+             "reference IDs (release flow only).",
+        description=(
+            "Authorize once against the release lock, its receipt and the "
+            "rehearsal records, re-check what the release depends on and "
+            "prove every store it writes equals its snapshot; then migrate "
+            "every pending store in registry order with a pre-migration "
+            "snapshot, then add the release's Governance clients, then its "
+            "Registry profiles. Stops at the first failure; one line per "
+            "store and per added ID. Exit 0 when nothing failed."
+        ),
+    )
+    p_release_migrate.add_argument(
+        "--release-lock", required=True, metavar="TOKEN",
+        help="The token of the release lock this run belongs to.",
+    )
+
+    # --- release-preview / -rehearse / -receipt-check / -store-check -------
+    p_preview = subparsers.add_parser(
+        RELEASE_PREVIEW_LABEL,
+        help="What this release would change, from the two release trees and the instance files.",
+        description=(
+            "Store-free preview before STOP: BLOCK / WARN / INFO lines per role, "
+            "then one JSON line. Opens no store, writes nothing. Exit 0 nothing "
+            "blocks, 1 a definite block, 3 refused."
+        ),
+    )
+    p_preview.add_argument("--outgoing-root", required=True, metavar="DIR",
+                           help="The outgoing release tree (<ProdRoot>\\releases\\<id>), absolute.")
+    p_preview.add_argument("--instance-dir", metavar="DIR",
+                           help="The instance directory (default: resolve_instance_dir()).")
+    p_rehearse = subparsers.add_parser(
+        RELEASE_REHEARSE_LABEL,
+        help="The final rehearsal over the receipt's snapshots, on scratch copies.",
+        description=(
+            "Rehearse migrations and reference ADDs of every role on copies of the "
+            "receipt's snapshots; per role and per ID one line, per required "
+            "approval its text and receipt entry, then one JSON line. Opens no live "
+            "store. Exit 0 PASS / APPROVAL_REQUIRED / NO-CHANGE, 1 BLOCK, 3 refused."
+        ),
+    )
+    p_rehearse.add_argument("--receipt", required=True, metavar="FILE", help="The release receipt.")
+    p_rehearse.add_argument("--outgoing-root", required=True, metavar="DIR",
+                            help="The outgoing release tree, absolute.")
+    p_rehearse.add_argument("--scratch-dir", required=True, metavar="DIR",
+                            help="Absolute scratch directory outside the code root and any productive state root.")
+    p_rehearse.add_argument("--instance-dir", metavar="DIR",
+                            help="The instance directory (default: resolve_instance_dir()).")
+    p_receipt_check = subparsers.add_parser(
+        RELEASE_RECEIPT_CHECK_LABEL,
+        help="Prove the receipt carries the rehearsal's records and approvals unchanged.",
+        description=(
+            "Every record in the receipt matches its record_digest, and the receipt's "
+            "rehearsals and approvals equal the rehearsal's own result; one line per "
+            "mismatch, then one JSON line. Opens no store. Exit 0 equal, 1 mismatch, 3 refused."
+        ),
+    )
+    p_receipt_check.add_argument("--receipt", required=True, metavar="FILE", help="The release receipt.")
+    p_receipt_check.add_argument("--rehearsal-result", required=True, metavar="FILE",
+                                 help="The JSON line release-rehearse printed last.")
+    p_store_check = subparsers.add_parser(
+        RELEASE_STORE_CHECK_LABEL,
+        help="The way back's proofs over a release receipt's stop-state snapshots.",
+        description=(
+            "--sources: every registered role's snapshot in the receipt is present, has "
+            "the receipt's sha256, passes integrity_check and carries the role's stamp. "
+            "--restored: every live store file equals its snapshot's sha256. Opens no "
+            "live store with SQLite, writes nothing. Exit 0 pass, 1 fail, 3 refused."
+        ),
+    )
+    p_store_check.add_argument("--receipt", required=True, metavar="FILE", help="The release receipt.")
+    phase = p_store_check.add_mutually_exclusive_group(required=True)
+    phase.add_argument("--sources", action="store_true", help="Prove the snapshots before the first restore.")
+    phase.add_argument("--restored", action="store_true", help="Prove each live store equals its snapshot.")
+
     # --- lane-provision ---------------------------------------------------
     p_lane = subparsers.add_parser(
         LANE_PROVISION_LABEL,
@@ -1748,6 +2563,11 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
     p_recover.set_defaults(func=cmd_recover)
     p_preflight.set_defaults(func=cmd_preflight)
     p_release.set_defaults(func=cmd_release_identity)
+    p_release_migrate.set_defaults(func=cmd_release_migrate)
+    p_preview.set_defaults(func=cmd_release_preview)
+    p_rehearse.set_defaults(func=cmd_release_rehearse)
+    p_receipt_check.set_defaults(func=cmd_release_receipt_check)
+    p_store_check.set_defaults(func=cmd_release_store_check)
     p_lane.set_defaults(func=cmd_lane_provision)
     p_snapshot.set_defaults(func=cmd_snapshot)
     p_restore.set_defaults(func=cmd_restore)
@@ -1765,8 +2585,17 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
 # write-free: `connect_read` is an ordinary `sqlite3.connect` (no `mode=ro`),
 # and the last connection to a WAL DB folds the `-wal` into the file and
 # deletes the sidecars on close. `status` and every `--dry-run` are guarded
-# for that reason, not only the commands that mean to write.
-WRITE_FREE_COMMANDS = frozenset({"release-identity", "resilience-policy-check"})
+# for that reason, not only the commands that mean to write. The four release
+# commands open no live store either: `release-preview` reads two release
+# trees and the instance files, `release-rehearse` reads the receipt's
+# snapshots as bytes and opens only its own copies in scratch (refused under a
+# productive marker by the rehearsal itself), `release-receipt-check` reads
+# JSON files, and `release-store-check` hashes store bytes and opens only byte
+# copies of the snapshots with SQLite.
+WRITE_FREE_COMMANDS = frozenset({
+    "release-identity", "resilience-policy-check", RELEASE_PREVIEW_LABEL, RELEASE_REHEARSE_LABEL,
+    RELEASE_RECEIPT_CHECK_LABEL, RELEASE_STORE_CHECK_LABEL,
+})
 
 
 def touched_store_paths(

@@ -43,6 +43,7 @@ from Gepetto.persistence.tests.test_lane_provision import (  # noqa: F401
     lane,
     world,
 )
+from Gepetto.persistence.tests.test_migration_admission import production  # noqa: F401 - fixture
 
 # ==========================================================================
 # Helpers
@@ -211,6 +212,165 @@ def test_a_command_outcome_maps_to_its_exit(tmp_path, capsys, build, argv, exit_
     out, err = capsys.readouterr()
     assert rc == exit_code
     assert text in (out if stream == "out" else err)
+
+
+def test_status_of_a_productive_store_gives_the_productive_instruction(production, tmp_path, capsys):  # noqa: F811
+    """Under a productive marker `migrate up` is refused, so status never
+    advises it: an outdated store gets the release instruction, a missing one
+    the recovery of its role (recover with an arm, restore without). The
+    unmarked cases above keep `migrate up`."""
+    state, _ = production
+    build = tmp_path / "build"
+    outdated = _migrated(build, "CREATE TABLE more (x INT);")["registry"]
+    target = state / "registry" / "registry.db"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(outdated.db_path.read_bytes())  # built unmarked, then placed
+    specs = _registry(
+        _spec("registry", target, outdated.migrations_dir, db_role="registry", schema_owner="EC"),
+        _spec("governance", state / "governance" / "governance.db", outdated.migrations_dir,
+              db_role="governance", schema_owner="MK"),
+        _spec("access", state / "access" / "access.db", outdated.migrations_dir,
+              db_role="access", schema_owner="EC"),
+    )
+    assert main(["status"], db_registry=specs) == 1
+    out = capsys.readouterr().out
+    assert "migrate up" not in out
+    assert f"  recovery: {state_root.PRODUCTIVE_RELEASE_INSTRUCTION}" in out
+    assert "  recovery: python -m Gepetto.persistence recover --db governance" in out
+    assert "  recovery: python -m Gepetto.persistence restore --db access --snapshot <path>" in out
+
+
+def _store_check_world(tmp_path: Path) -> tuple[dict[str, DbSpec], Path]:
+    """Two stamped stores with a byte-copy snapshot each, and a receipt naming them."""
+    import hashlib
+    import json
+
+    from Gepetto.persistence.identity import stamp_identity
+
+    specs, entries = {}, []
+    for name, owner in (("registry", "EC"), ("access", "EC")):
+        built = _migrated(tmp_path / name)["registry"]
+        stamp_identity(built.db_path, db_role=name, schema_owner=owner)
+        snapshot = tmp_path / name / "snapshots" / f"{name}.20261117T000000Z.v1.manual.snapshot.db"
+        snapshot.parent.mkdir()
+        snapshot.write_bytes(built.db_path.read_bytes())
+        specs[name] = _spec(name, built.db_path, built.migrations_dir, db_role=name, schema_owner=owner)
+        entries.append({"db": name, "path": str(snapshot), "sha256": hashlib.sha256(snapshot.read_bytes()).hexdigest()})
+    receipt = tmp_path / "receipt.json"
+    receipt.write_text(json.dumps({"snapshots": entries}), encoding="utf-8")
+    return specs, receipt
+
+
+def _break_source_missing(specs, receipt):
+    Path(json_entry(receipt, "access")["path"]).unlink()
+
+
+def _break_source_sha(specs, receipt):
+    import json
+    doc = json.loads(receipt.read_text(encoding="utf-8"))
+    doc["snapshots"][1]["sha256"] = "0" * 64
+    receipt.write_text(json.dumps(doc), encoding="utf-8")
+
+
+def _break_restored(specs, receipt):
+    with closing(sqlite3.connect(str(specs["access"].db_path))) as conn:
+        conn.execute("INSERT INTO models(model_id) VALUES ('after the snapshot')")
+        conn.commit()
+
+
+def json_entry(receipt: Path, db: str) -> dict:
+    import json
+    return next(e for e in json.loads(receipt.read_text(encoding="utf-8"))["snapshots"] if e["db"] == db)
+
+
+@pytest.mark.parametrize(("phase", "breaks", "code", "failing", "named"), [
+    pytest.param("--sources", None, 0, None, "", id="sources-pass"),
+    pytest.param("--sources", _break_source_missing, 1, "access", "is missing", id="source-missing"),
+    pytest.param("--sources", _break_source_sha, 1, "access", "the receipt names " + "0" * 64, id="source-other-sha"),
+    pytest.param("--restored", None, 0, None, "", id="restored-equal"),
+    pytest.param("--restored", _break_restored, 1, "access", "its snapshot", id="restored-differs"),
+])
+def test_release_store_check_proves_sources_and_restored_stores(tmp_path, capsys, phase, breaks, code, failing, named):
+    """The way back's two proofs: every source snapshot is present, has the
+    receipt's sha256, is intact and stamped; every restored live file is its
+    snapshot's bytes. One line per role, a verdict, exit 0 only when all pass."""
+    specs, receipt = _store_check_world(tmp_path)
+    if breaks is not None:
+        breaks(specs, receipt)
+    assert main(["release-store-check", "--receipt", str(receipt), phase], db_registry=specs) == code
+    lines = capsys.readouterr().out.splitlines()
+    rows = {line.split(" | ")[1]: line for line in lines[:-1] if line.startswith("release-store-check | ")}
+    assert set(rows) == {"registry", "access", "VERDICT"}
+    assert rows["VERDICT"] == f"release-store-check | VERDICT | {'PASS' if code == 0 else 'FAIL'} | {phase[2:]}"
+    for name in ("registry", "access"):
+        assert (" | FAIL | " in rows[name]) == (name == failing), rows[name]
+    if failing:
+        assert named in rows[failing]
+
+
+def test_a_restore_one_migration_back_on_a_marked_root_passes_the_restored_check(
+        production, tmp_path, capsys):  # noqa: F811
+    """The way back's restore on a productive root: the live store is one
+    migration ahead of its stop-state snapshot (the release migrated it);
+    `restore --allow-downgrade` puts the snapshot back and `release-store-check
+    --restored` proves the live file is the snapshot's bytes. Then the
+    form the UNKNOWN way back prints for a role whose version did not move:
+    the live store, still at the snapshot's version, was written after it;
+    `restore --allow-downgrade` puts the snapshot back (no downgrade) and
+    `--restored` passes. The stop-state snapshot outlives both restores
+    (their `pre_restore` snapshots prune only their own tag). A source
+    damaged after the receipt was written fails `--sources`."""
+    import hashlib
+    import json
+    import shutil
+
+    from Gepetto.persistence.identity import stamp_identity
+
+    state, _ = production
+    built = _migrated(tmp_path / "build")["registry"]             # built unmarked at v1
+    stamp_identity(built.db_path, db_role="registry", schema_owner="EC")
+    snapshot = state / "registry" / "snapshots" / "registry.20261117T000000Z.v1.manual.snapshot.db"
+    snapshot.parent.mkdir(parents=True)
+    shutil.copyfile(built.db_path, snapshot)
+    _write_sql_file(built.migrations_dir, 2, "more", "CREATE TABLE more (x INT);")
+    MigrationRunner(built.db_path, built.migrations_dir).migrate_up()   # the release's migration, unmarked
+    live = state / "registry" / "registry.db"
+    shutil.copyfile(built.db_path, live)
+    specs = _registry(_spec("registry", live, built.migrations_dir, db_role="registry", schema_owner="EC"))
+    receipt = tmp_path / "receipt.json"
+    receipt.write_text(json.dumps({"snapshots": [{"db": "registry", "path": str(snapshot),
+                                                  "sha256": hashlib.sha256(snapshot.read_bytes()).hexdigest()}]}),
+                       encoding="utf-8")
+    assert main(["release-store-check", "--receipt", str(receipt), "--restored"], db_registry=specs) == 1
+
+    assert main(["restore", "--db", "registry", "--snapshot", str(snapshot), "--allow-downgrade"],
+                db_registry=specs) == 0
+    assert "registry | restore restored | v2 -> v1 (downgrade) | " in capsys.readouterr().out
+    assert main(["release-store-check", "--receipt", str(receipt), "--restored"], db_registry=specs) == 0
+    assert "release-store-check | VERDICT | PASS | restored" in capsys.readouterr().out
+
+    # The same version: written after the snapshot, version unmoved (v1).
+    with closing(sqlite3.connect(str(live))) as conn:
+        conn.execute("INSERT INTO models(model_id) VALUES ('after the snapshot')")
+        conn.commit()
+    assert main(["release-store-check", "--receipt", str(receipt), "--restored"], db_registry=specs) == 1
+    capsys.readouterr()
+    assert main(["restore", "--db", "registry", "--snapshot", str(snapshot), "--allow-downgrade"],
+                db_registry=specs) == 0
+    out = capsys.readouterr().out
+    assert "registry | restore restored | v1 -> v1 | " in out and "(downgrade)" not in out, out
+    assert hashlib.sha256(live.read_bytes()).hexdigest() == json_entry(receipt, "registry")["sha256"]
+    assert main(["release-store-check", "--receipt", str(receipt), "--restored"], db_registry=specs) == 0
+    assert "release-store-check | VERDICT | PASS | restored" in capsys.readouterr().out
+    assert hashlib.sha256(snapshot.read_bytes()).hexdigest() == json_entry(receipt, "registry")["sha256"]
+    assert sorted(p.name.split(".")[2] for p in snapshot.parent.glob("registry.*.pre_restore.snapshot.db")) == [
+        "v1", "v2"], "one pre_restore snapshot per restore, the stop-state snapshot untouched"
+
+    snapshot.write_bytes(snapshot.read_bytes()[:-1] + b"\x01")    # damaged after the receipt was written
+    assert main(["release-store-check", "--receipt", str(receipt), "--sources"], db_registry=specs) == 1
+    out = capsys.readouterr().out
+    assert "release-store-check | registry | FAIL | " in out
+    assert "release-store-check | VERDICT | FAIL | sources" in out
 
 
 @pytest.mark.tier_b

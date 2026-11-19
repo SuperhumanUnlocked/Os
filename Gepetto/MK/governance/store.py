@@ -24,9 +24,12 @@ from typing import Optional
 from Gepetto.persistence import applied_schema_version, connect_read, connect_write
 from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY, expected_version
 from Gepetto.persistence.state_root import (
+    PRODUCTIVE_RELEASE_INSTRUCTION,
     MarkedStateError,
     MarkedStoreMissing,
     admit_state_path,
+    productive_marker,
+    productive_missing_hint,
 )
 
 from .models import (
@@ -42,10 +45,9 @@ logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION_MISMATCH = "SCHEMA_VERSION_MISMATCH"
 
-_PROVISION_HINT = (
+_MISSING_STORE_HINT = (
     "productive governance store does not exist and is never created by an "
-    "ordinary open; provision it with "
-    "`python -m Gepetto.persistence migrate up --db governance`"
+    "ordinary open; " + productive_missing_hint("governance", recovery_arm=True)
 )
 
 
@@ -63,11 +65,12 @@ class GovernanceSchemaMismatch(RuntimeError):
         self.path = db_path
         self.applied = applied
         self.expected = expected
-        self.detail = (
-            f"{state}, this code expects {expected}; run "
-            "`python -m Gepetto.persistence migrate up --db governance` with the "
-            "release that carries it"
+        advice = (
+            PRODUCTIVE_RELEASE_INSTRUCTION if productive_marker(db_path) is not None
+            else "run `python -m Gepetto.persistence migrate up --db governance` with "
+                 "the release that carries it"
         )
+        self.detail = f"{state}, this code expects {expected}; {advice}"
         super().__init__(f"{self.code}: governance store {db_path}: {self.detail}")
 
 
@@ -98,7 +101,7 @@ def open_governance(db_path: Path, *, write: bool = False) -> sqlite3.Connection
     try:
         conn = (connect_write if write else connect_read)(db_path)
     except MarkedStoreMissing as missing:
-        raise MarkedStoreMissing(missing.path, missing.marker, _PROVISION_HINT) from None
+        raise MarkedStoreMissing(missing.path, missing.marker, _MISSING_STORE_HINT) from None
     try:
         require_governance_schema(conn, db_path)
     except BaseException:
@@ -118,7 +121,7 @@ def require_existing_governance(path: Path) -> None:
     if path.exists():
         return
     if marker is not None:
-        raise MarkedStoreMissing(path, marker, _PROVISION_HINT)
+        raise MarkedStoreMissing(path, marker, _MISSING_STORE_HINT)
     raise FileNotFoundError(
         f"MK governance DB not found at {path}. "
         f"Bootstrap with: "

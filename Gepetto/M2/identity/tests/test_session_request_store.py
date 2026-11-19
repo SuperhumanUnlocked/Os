@@ -339,7 +339,8 @@ class TestAccessConnection:
             with _sqlite_conn.connect(state / "access" / "access.db"):
                 pass
         assert exc.value.code == "STORE_MISSING"
-        assert "migrate up --db access" in exc.value.detail
+        assert "restore --db access --snapshot <path>" in exc.value.detail
+        assert "migrate up" not in exc.value.detail
         assert _entries(state) == before
 
     def test_production_code_reads_and_writes_its_own_store(self, tmp_path, monkeypatch):

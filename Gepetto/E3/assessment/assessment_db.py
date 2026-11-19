@@ -9,7 +9,9 @@ operator's database by omission.
 the bootstrap state, the WAL connection helpers and `VACUUM INTO` snapshots.
 The DB is a `DEFAULT_DB_REGISTRY` member with `boot_gate=False`: persistence
 only observes it (`NOT_BOOT_GATED`), the boot never waits on it, and the
-assessment CLI migrates it on first use.
+assessment CLI migrates a lane store on first use. A productive store is
+migrated only by a release (`persistence release-migrate`): here it is judged
+from a byte copy and refused while migrations are pending.
 
 **Opening fails closed.** Every write first requires that:
 - the integrity check passes;
@@ -53,16 +55,22 @@ from Gepetto.persistence.state_root import (
     MarkedStateError,
     MarkedStoreMissing,
     admit_state_path,
+    productive_marker,
+    productive_missing_hint,
 )
 
 from .contracts import AssessmentSubject, ContractError, canonical_json
-from .provenance_snapshot import CALIBRATION_OVERRIDE, InstrumentSnapshot, run_markers  # noqa: F401 (re-export)
-# The productive source-origin check, for the CLI and the handoff.
+
+# Re-exports: the calibration markers, and the productive source-origin check
+# for the CLI and the handoff.
 from .provenance_snapshot import (  # noqa: F401 (re-export)
+    CALIBRATION_OVERRIDE,
+    InstrumentSnapshot,
     SourceOriginError,
     SourceRefusal,
     bound_child_argv,
     require_release_source,
+    run_markers,
     unbound_child,
 )
 from .records import AdoptionRuling
@@ -522,8 +530,10 @@ def status(db_path: str | Path) -> StoreStatus:
 #: ``.path`` and ``.detail``.
 PRODUCTIVE_REFUSALS = (MarkedStateError,)
 
-#: The one creation path for a productive assessment store: the operator's.
-PROVISION_HINT = "provision it with `python -m Gepetto.persistence migrate up --db assessment`"
+#: A missing productive assessment store: nothing creates it (not first use, not a
+#: migration) and Assessment has no recovery arm, so the operator restores a named
+#: snapshot -- persistence's wording (``state_root``), not a copy.
+MISSING_STORE_HINT = productive_missing_hint("assessment", recovery_arm=False)
 
 
 def admit_paths(paths) -> None:
@@ -538,13 +548,20 @@ def admit_paths(paths) -> None:
 
 def refusal_line(command: str, refusal: MarkedStateError) -> str:
     """``<command> | REFUSED | <code> | <path> <hint>`` for a productive refusal."""
-    hint = PROVISION_HINT if refusal.code == STORE_MISSING else refusal.detail
+    hint = MISSING_STORE_HINT if refusal.code == STORE_MISSING else refusal.detail
     return f"{command} | REFUSED | {refusal.code} | {refusal.path} {hint}"
 
 
 def migrate(db_path: str | Path) -> list[int]:
-    """Create or advance the schema. An existing DB is snapshotted first."""
+    """Create or advance the schema. An existing DB is snapshotted first.
+
+    A productive store is never migrated here: the runner reads its pending work
+    from a byte copy and refuses (``RELEASE_MIGRATION_REQUIRED``) or returns no
+    work, without opening it -- so no status read may open it first.
+    """
     path = _require_path(db_path)
+    if productive_marker(path) is not None:
+        return MigrationRunner(path, MIGRATIONS_DIR).migrate_up()
     current = status(path)
     if current.state in (StoreState.CORRUPT, StoreState.CODE_TOO_OLD, StoreState.NEEDS_ADOPTION):
         raise AssessmentStoreError(f"refusing to migrate {path}: {current.state.value} {current.detail}")
@@ -579,9 +596,9 @@ def _require_ok(path: Path) -> StoreStatus:
     if current.state is StoreState.DB_MISSING:
         marker = admit_state_path(path)
         if marker is not None:
-            # "run `migrate`" would be wrong advice here: an ordinary open never
-            # creates a productive store, the operator provisions it.
-            raise MarkedStoreMissing(path, marker, PROVISION_HINT)
+            # "run `migrate`" would be wrong advice here: nothing creates a
+            # productive store; the operator restores a named snapshot.
+            raise MarkedStoreMissing(path, marker, MISSING_STORE_HINT)
     if not current.ok:
         raise AssessmentStoreError(
             f"assessment store {path} is not usable: {current.state.value}"

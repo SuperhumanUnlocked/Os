@@ -10,9 +10,28 @@
 
     Invariants:
     * Fail-closed: whatever cannot be proven blocks.
-    * Productive data is touched only by the OUTGOING release's code on its
-      own interpreter until the cut-over; the candidate reads only its own
-      manifest and identity.
+    * Until SWITCH only the OUTGOING release's code, on its own interpreter,
+      opens live productive stores. The candidate's code may read the
+      verified snapshots as files, work on copies outside the productive
+      state root, and read release trees and local input files
+      (release-preview before the confirmation, release-rehearse after the
+      snapshots); it writes no productive store and triggers no device
+      action before SWITCH. Before SWITCH the candidate also proves that the
+      receipt file carries the rehearsal's records and approvals unchanged
+      (release-receipt-check).
+    * After SWITCH and before the start, the new release's release-migrate
+      is the one writer of the stores: one authorization for its
+      migrations, Governance ADDs and Registry ADDs, run as a direct child
+      of this pwsh (the lock holder); the first failure stops it, and then
+      nothing is started.
+    * After any end between the cut-over and a proven start, the end block
+      states the proven store state (receipt.migration.store_state, from
+      release-migrate's own lines) and the attended way back for it, complete
+      with paths and flags (README, "The way back"); the flow runs none of it.
+    * The flow is the only writer of the receipt, and the receipt is part of
+      the release authorization: a write that failed stops the flow at the
+      next boundary (before the confirmation, before the snapshots, before
+      the cut-over, before release-migrate, before the start).
     * Nothing is restarted, retried, restored or switched back.
 
     Dot-sourced (`. release-flow.ps1 <args>`) it only defines its functions;
@@ -38,7 +57,9 @@
 
 .NOTES
     Exit: 0 PASS · 3 DEGRADED / INCOMPLETE · 1 FAILED / FAILED_AFTER_STOP ·
-    2 BLOCKED / CANCELLED (meanings: README).
+    2 BLOCKED / CANCELLED (meanings: README; a declined approval is CANCELLED
+    after the stop; a blocking or refused final rehearsal, a failed receipt
+    check and a failed or refused release-migrate are FAILED_AFTER_STOP).
 #>
 
 param(
@@ -56,11 +77,19 @@ $ErrorActionPreference = 'Stop'
 
 $EXIT_DEGRADED = 3
 $START_VERDICTS = @{ 0 = 'READY'; 3 = 'DEGRADED_USABLE' }
-$RECEIPT_DIR = 'release-ops'
 # What the start's output carries for a refused store: the persistence
 # report line, possibly joined into the campaign detail with ' | '.
 $REFUSED_LINE = '(?<db>[A-Za-z0-9_.-]+) \| REFUSED \| (?<what>[^|]*[^|\s])'
 $RECOVERY_COMMAND = 'python -m Gepetto\.persistence recover --db [A-Za-z0-9_.-]+'
+# The path of each pre-migration snapshot release-migrate takes (persistence cli._pre_migration_snapshot).
+$PRE_MIGRATION_LINE = '^(?<db>[A-Za-z0-9_.-]+): pre-migration snapshot -> (?<path>.+)$'
+# One role or one ID of release-migrate: APPLIED / FAILED / UNTOUCHED / NO-OP, or ADD <id> <status>.
+$MIGRATE_LINE = '^release-migrate \| (?<what>.+)$'
+# The shapes persistence cli.cmd_release_migrate prints (its FACT_SHEET, "release-migrate").
+$MIGRATE_REFUSED_LINE = '^release-migrate \| REFUSED \| '
+$MIGRATE_NOOP_LINE = '^release-migrate \| NO-OP \| '
+$MIGRATE_ROLE_LINE = '^release-migrate \| (?<db>[A-Za-z0-9_.-]+) \| (?<what>APPLIED|FAILED|UNTOUCHED|NO-OP) \| (?<rest>.*)$'
+$MIGRATE_ADD_LINE = '^release-migrate \| (?<db>[A-Za-z0-9_.-]+) \| ADD \| (?<id>[^|]+?) \| (?<status>ADDED|FAILED|UNTOUCHED)(?: \| .*)?$'
 $PIN_NAME = 'gepetto.cmd.sha256'
 $PIN_LINE = '\A(?<sha>[0-9a-f]{64})  gepetto\.cmd\n\z'
 $WRITER_CHECKS = 3
@@ -107,8 +136,10 @@ print(json.dumps({"tag": ident.tag, "commit": ident.commit, "rehearsal": ident.r
                   "state_root": str(state), "production": state_root.is_production_root()}))
 '@
 
-# `python -m <persistence> snapshot --db <name>` under -I: the outgoing root,
-# never the cwd, must be first on sys.path.
+# `python -m <persistence> <command> ...` under -I: the code root (the outgoing
+# release for `snapshot`, the candidate for `release-preview`,
+# `release-rehearse`, `release-receipt-check` and `release-migrate`), never
+# the cwd, must be first on sys.path.
 $CLI_SNIPPET = @'
 import runpy, sys
 sys.path.insert(0, sys.argv[1])
@@ -170,6 +201,122 @@ function Read-OutgoingJson([string]$What, [string]$Snippet, [string[]]$Arguments
     return ($answer.Lines | Select-Object -Last 1) | ConvertFrom-Json -AsHashtable
 }
 
+function Read-CandidateProbes {
+    <# The fence's own two probes ($SERVICES_SNIPPET, $STORES_SNIPPET) on the
+       CANDIDATE's code, through the fence's own invocation (Read-FenceJson),
+       before the confirmation and before anything is stopped (F191-10). They
+       read config, the lifecycle lock file and the OS tables and resolve
+       store paths; neither opens a store or acts on a device. Only that both
+       run, answer well-formed and the port observation was made is checked:
+       at this moment production runs, so its listeners and its live lock are
+       the expected answer and are not judged. Any failure is a refusal
+       naming the probe; nothing has been stopped. Returns the binding the
+       receipt keeps for the way back. An early warning, not a proof that
+       the same code still runs after the cut-over. #>
+    $answers = @{}
+    foreach ($name in 'the port/lock proof', 'the store listing') {
+        $snippet = if ($name -eq 'the port/lock proof') { $SERVICES_SNIPPET } else { $STORES_SNIPPET }
+        try {
+            $answers[$name] = Read-FenceJson $name $script:CandidateFull $script:InstanceDir $snippet
+        } catch {
+            Stop-Refused "the candidate's probe $name did not answer: $($_.Exception.Message); nothing was stopped"
+        }
+    }
+    $services = $answers['the port/lock proof']
+    $stores = $answers['the store listing']
+    $bad = { param($What) Stop-Refused "the candidate's probe the port/lock proof answered $What; nothing was stopped" }
+    if ($services -isnot [System.Collections.IDictionary]) { & $bad 'no object' }
+    if ($services.ContainsKey('error')) { & $bad "no ports: configuration did not load ($($services.error))" }
+    $map = $services['services']
+    if ($map -isnot [System.Collections.IDictionary] -or $map.Count -eq 0) { & $bad 'no service ports' }
+    foreach ($key in $map.Keys) {
+        $port = $map[$key]
+        if (($port -isnot [long] -and $port -isnot [int]) -or $port -lt 1 -or $port -gt 65535) { & $bad "no valid port for $key" }
+    }
+    $listed = @($services['ports'] | Sort-Object)
+    $mapped = @($map.Values | Sort-Object -Unique)
+    if (($listed -join ',') -cne ($mapped -join ',')) { & $bad 'ports that do not match its service ports' }
+    if ($services['lock_path'] -isnot [string] -or -not $services['lock_path'] -or $services['lock'] -isnot [string]) {
+        & $bad 'no lifecycle lock path'
+    }
+    $observation = $services['observation']
+    if ($observation -isnot [System.Collections.IDictionary] -or $observation['made'] -isnot [bool]) {
+        & $bad 'no port observation outcome'
+    }
+    if (-not $observation['made']) {
+        Stop-Refused "the candidate's probe the port/lock proof could not observe the ports ($($observation['by']): $($observation['reason'])); nothing was stopped"
+    }
+    if ($stores -isnot [System.Collections.IDictionary] -or $stores.Count -eq 0) {
+        Stop-Refused "the candidate's probe the store listing answered no stores; nothing was stopped"
+    }
+    $bound = [ordered]@{}
+    foreach ($role in $stores.Keys) {
+        $db = if ($stores[$role] -is [System.Collections.IDictionary]) { $stores[$role]['db'] } else { $null }
+        if ($db -isnot [string] -or -not [System.IO.Path]::IsPathFullyQualified($db)) {
+            Stop-Refused "the candidate's probe the store listing answered no absolute path for $role; nothing was stopped"
+        }
+        $bound[$role] = [ordered]@{ db = $db; sidecars = @($SIDECARS | ForEach-Object { "$db$_" }) }
+    }
+    $ports = [ordered]@{}
+    foreach ($key in $map.Keys | Sort-Object) { $ports[$key] = $map[$key] }
+    return [ordered]@{
+        release_id = $Tag
+        read_at = Get-UtcStamp
+        services = $ports
+        lifecycle_lock = $services['lock_path']
+        stores = $bound
+        sidecar_rule = "each store's db FREE (ABSENT only at a pointer switch); each sidecar <db>$($SIDECARS -join ', <db>') FREE or ABSENT"
+        port_observation = $observation['by']
+    }
+}
+
+function Invoke-CandidateCommand([string]$Label, [string[]]$Arguments) {
+    <# One persistence command on the CANDIDATE's code and interpreter, a
+       direct child of this pwsh: every stdout line but the last is echoed as
+       operator text, the last is the command's JSON result. Returns @{Code;
+       Result; Raw} (Raw: that last line as printed). Exit 0 / 1 / 3 are answers (clean / block / refused); anything
+       else, or no JSON object, is a failure of the stage. #>
+    Write-Host "[$Label] $(Join-Path $script:CandidateFull '.venv\Scripts\python.exe') -m Gepetto.persistence $($Arguments -join ' ')"
+    $run = Invoke-RootPython $script:CandidateFull $script:InstanceDir $CLI_SNIPPET $Arguments
+    $lines = @($run.Lines)
+    if ($lines.Count -gt 1) { foreach ($line in $lines[0..($lines.Count - 2)]) { Write-Host "    | $line" } }
+    $result = $null
+    # Strings stay strings (-DateKind, PowerShell 7.5+): the returned records
+    # go into the receipt and must still match their record_digest there.
+    $dates = if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) { @{ DateKind = 'String' } } else { @{} }
+    if ($lines.Count -gt 0) { $result = try { $lines[-1] | ConvertFrom-Json -AsHashtable @dates } catch { $null } }
+    if ($run.Code -notin 0, 1, 3 -or $result -isnot [System.Collections.IDictionary]) {
+        throw "the candidate's $Label did not answer (exit $($run.Code)$(if ($null -eq $result) { ', no JSON result' }))"
+    }
+    return @{ Code = $run.Code; Result = $result; Raw = [string]$lines[-1] }
+}
+
+function Get-RehearsalScratch($Stores, [string]$Name) {
+    <# A fresh scratch directory for a candidate command (`rehearse`, `check`)
+       under the system temp directory: never inside the ProdRoot or the
+       state root (release-rehearse also refuses one under a productive
+       marker). #>
+    $scratch = Join-Path ([System.IO.Path]::GetTempPath()) "gepetto-release-$Name-$($script:Receipt.attempt_id)"
+    $scratch = [System.IO.Path]::GetFullPath($scratch).TrimEnd('\')
+    $roots = @($script:ProdFull) + @(foreach ($role in $Stores.Keys) {
+        [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetDirectoryName($Stores[$role].db))
+    })
+    foreach ($root in $roots | Select-Object -Unique) {
+        $full = [System.IO.Path]::GetFullPath($root).TrimEnd('\')
+        if ($scratch -ieq $full -or $scratch.StartsWith("$full\", [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "the rehearsal scratch $scratch lies inside $full; set TEMP outside the ProdRoot and the state root"
+        }
+    }
+    if (Test-Path -LiteralPath $scratch) { throw "the rehearsal scratch $scratch already exists" }
+    New-Item -ItemType Directory -Path $scratch | Out-Null
+    return $scratch
+}
+
+function Remove-Scratch([string]$Scratch) {
+    Remove-Item -LiteralPath $Scratch -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $Scratch) { [Console]::Error.WriteLine("release: WARNING: the scratch $Scratch was not removed") }
+}
+
 function Get-ProductionAnswer {
     <# The candidate's own answer after the start; a probe that cannot run is
        no answer. The test seam for answers a fixture cannot produce. #>
@@ -199,11 +346,22 @@ function Save-Receipt {
     $path = Join-Path $dir "$($script:Receipt.attempt_id).json"
     try {
         if (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-Item -ItemType Directory -Path $dir | Out-Null }
-        Write-DurableFile $path (($script:Receipt | ConvertTo-Json -Depth 8) + "`n") -Replace
+        # Depth 32: the rehearsal records nest deeper than 8 levels, and a
+        # truncated record would no longer match its record_digest.
+        Write-DurableFile $path (($script:Receipt | ConvertTo-Json -Depth 32) + "`n") -Replace
     } catch {
         $script:ReceiptFailed = $true
         [Console]::Error.WriteLine("release: WARNING: the receipt $path was not written ($($_.Exception.Message))")
     }
+}
+
+function Assert-ReceiptWritten([string]$Boundary) {
+    <# The receipt is part of the release authorization: once a write of it
+       failed (Save-Receipt only warns and remembers), the flow does not
+       cross the next boundary. $Boundary says what is therefore not done. #>
+    if (-not $script:ReceiptFailed) { return }
+    $path = Join-Path (Join-Path $script:ProdFull $RECEIPT_DIR) "$($script:Receipt.attempt_id).json"
+    throw "the receipt $path could not be written (see the warnings); $Boundary"
 }
 
 function Set-Phase([string]$Phase) {
@@ -215,6 +373,141 @@ function Set-Phase([string]$Phase) {
 function Set-LastCommand([string]$Command, [string]$Cwd, $Code) {
     if (-not $script:Receipt) { return }
     $script:Receipt.last_command = [ordered]@{ command = $Command; cwd = $Cwd; exit = $Code; at = (Get-UtcStamp) }
+}
+
+function Get-MigrationEvidence([string[]]$Lines, $Code, [string[]]$Roles) {
+    <# What release-migrate's own lines prove, per role and as one store state
+       (PL ruling 2026-11-17). Unchanged is proven only by a REFUSED line with
+       no role or ID line; exit 0 with only successful lines is COMPLETED; a
+       failure after role or ID lines is CHANGED; anything else -- no
+       structured line, a traceback, a line for an unknown role, a REFUSED
+       line beside role lines, exit 0 beside a failure -- is UNKNOWN and is
+       treated as changed. #>
+    $byRole = [ordered]@{}
+    foreach ($db in $Roles) {
+        $byRole[$db] = [ordered]@{ db = $db; from = $null; reached = $null; changed = $false
+                                   added_ids = [System.Collections.Generic.List[string]]::new() }
+    }
+    $structured = 0; $refused = 0; $noop = 0; $failed = 0; $contradiction = $false
+    $evidenced = [System.Collections.Generic.HashSet[string]]::new()
+    foreach ($line in @($Lines)) {
+        if ($line -match $MIGRATE_REFUSED_LINE) { $refused++; continue }
+        if ($line -match $MIGRATE_NOOP_LINE) { $noop++; continue }
+        if ($line -match $PRE_MIGRATION_LINE) { continue }
+        if ($line -match '^Traceback \(most recent call last\)') { $contradiction = $true; continue }
+        $add = $line -match $MIGRATE_ADD_LINE
+        if (-not $add -and $line -notmatch $MIGRATE_ROLE_LINE) { continue }   # foreign text decides nothing
+        $structured++
+        $role = $byRole[$Matches['db']]
+        if ($null -eq $role) { $contradiction = $true; continue }
+        [void]$evidenced.Add($role.db)
+        if ($add) {
+            switch ($Matches['status']) {
+                'ADDED' { $role.added_ids.Add($Matches['id'].Trim()); $role.changed = $true }
+                'FAILED' { $failed++ }
+            }
+            continue
+        }
+        $rest = $Matches['rest']
+        switch ($Matches['what']) {
+            'APPLIED' {
+                if ($rest -match '^v(?<from>\d+) -> v(?<to>\d+)') {
+                    $role.from = [int]$Matches['from']; $role.reached = [int]$Matches['to']; $role.changed = $true
+                } else { $contradiction = $true }
+            }
+            'FAILED' {
+                $failed++
+                if ($rest -match '^v(?<from>\d+) -> v(?<to>\d+|\?) reached') {
+                    $role.from = [int]$Matches['from']
+                    if ($Matches['to'] -ceq '?') { $role.changed = $null } else {
+                        $role.reached = [int]$Matches['to']
+                        # Even v<n> -> v<n> is not proven unwritten: the runner's
+                        # write connection sets journal_mode=WAL, a persistent
+                        # header change, before the failed transaction begins
+                        # (persistence _db.connect_write).
+                        $role.changed = if ($role.reached -ne $role.from) { $true } else { $null }
+                    }
+                } else { $role.changed = $true }   # its IDs were added, the check after them failed
+            }
+            'UNTOUCHED' {
+                if ($rest -match '^v(?<from>\d+)') { $role.from = [int]$Matches['from']; $role.reached = $role.from }
+            }
+        }
+    }
+    $state = if ($contradiction) { 'UNKNOWN' }
+             elseif ($refused -gt 0) { if ($structured -eq 0 -and $noop -eq 0 -and $Code -ne 0) { 'REFUSED_BEFORE_WRITE' } else { 'UNKNOWN' } }
+             elseif ($Code -eq 0) { if ($failed -eq 0 -and ($structured -gt 0 -or $noop -gt 0)) { 'COMPLETED' } else { 'UNKNOWN' } }
+             elseif ($structured -gt 0) { 'CHANGED' }
+             else { 'UNKNOWN' }
+    if ($state -ceq 'UNKNOWN') {
+        foreach ($role in $byRole.Values) { if (-not $evidenced.Contains($role.db) -and -not $role.changed) { $role.changed = $null } }
+    }
+    return [ordered]@{ store_state = $state; roles = @($byRole.Values) }
+}
+
+function Resolve-StoreState {
+    <# The proven store state of an attempt that reached the cut-over, written
+       into receipt.migration (its roles and store_state) and returned. With no
+       release-migrate record: NOT_STARTED when it was never launched, UNKNOWN
+       when it was launched and left no record. #>
+    $roles = @($script:Receipt.snapshots | ForEach-Object { $_.db })
+    if ($null -eq $script:Receipt.migration) {
+        $state = if ($script:MigrationFailed) { 'UNKNOWN' } else { 'NOT_STARTED' }
+        $evidence = Get-MigrationEvidence @() $null $roles
+        if ($state -ceq 'UNKNOWN') { foreach ($role in $evidence.roles) { $role.changed = $null } }
+        $script:Receipt.migration = [ordered]@{
+            exit = $null; lines = @(); pre_migration_snapshots = @(); roles = $evidence.roles; store_state = $state
+            source = $(if ($state -ceq 'UNKNOWN') { 'release-migrate was launched and left no output' } else { 'release-migrate was never launched' })
+            at = (Get-UtcStamp)
+        }
+    }
+    return $script:Receipt.migration.store_state
+}
+
+function Test-NeedsDowngrade($Role, [string]$State) {
+    <# Whether a restore of this role crosses a version: its from/reached are
+       known and differ, its reached version is unknown, or nothing is proven. #>
+    if ($null -ne $Role.from -and $null -ne $Role.reached) { return [int]$Role.reached -gt [int]$Role.from }
+    if ($null -ne $Role.from) { return $true }
+    return $State -ceq 'UNKNOWN' -or $null -eq $Role.changed
+}
+
+function Write-WayBack([System.Collections.Generic.List[string]]$Actions, [switch]$Unchanged) {
+    <# The attended way back to the outgoing release, in the order of the PL
+       ruling (2026-11-17), complete with paths and flags. Unchanged stores:
+       switch-back, then the outgoing checks and start. Changed or unknown:
+       stop, prove the four sources, restore all four as the current (new)
+       release, prove each restored store, then switch-back, the outgoing
+       checks and start. Nothing here is run by the flow. #>
+    # `& "<path>"`: the production operator shell is PowerShell, where a quoted
+    # path alone is a string, not a call.
+    $forwarder = "& `"$(Join-Path $script:ProdFull 'gepetto.cmd')`""
+    $gp = Join-Path $script:ProdFull 'current\.venv\Scripts\python.exe'
+    $receiptPath = Join-Path (Join-Path $script:ProdFull $RECEIPT_DIR) "$($script:Receipt.attempt_id).json"
+    $state = $script:Receipt.migration.store_state
+    $steps = [System.Collections.Generic.List[object]]::new()
+    if (-not $Unchanged) {
+        $steps.Add(@("$forwarder stop", 'whatever may run'))
+        $steps.Add(@("& `$GP -m Gepetto.persistence release-store-check --receipt `"$receiptPath`" --sources", 'all four must pass; if one fails, restore nothing'))
+        foreach ($snapshot in @($script:Receipt.snapshots)) {
+            $role = @($script:Receipt.migration.roles | Where-Object { $_.db -ceq $snapshot.db }) | Select-Object -First 1
+            $flag = if (Test-NeedsDowngrade $role $state) { ' --allow-downgrade' } else { '' }
+            $steps.Add(@("& `$GP -m Gepetto.persistence restore --db $($snapshot.db) --snapshot `"$($snapshot.path)`"$flag", "as the current release releases\$Tag"))
+        }
+        $steps.Add(@("& `$GP -m Gepetto.persistence release-store-check --receipt `"$receiptPath`" --restored", 'each must pass; if one fails: no switch-back, no start'))
+    }
+    $steps.Add(@("pwsh -NoProfile -File `"$(Join-Path $script:CandidateFull 'tools\release\switch-back.ps1')`" -ProdRoot `"$($script:ProdFull)`"", "current -> releases\$($script:CurrentId)"))
+    $steps.Add(@("& `$GP -m Gepetto.persistence status", "now the outgoing release releases\$($script:CurrentId)"))
+    $steps.Add(@("& `$GP -m Gepetto.persistence preflight --dry-run", 'every boot-gated store action=none'))
+    $steps.Add(@("$forwarder start --release", "starts the outgoing release releases\$($script:CurrentId)"))
+    Write-Host "    way back   in the production operator shell (Runbook, Golden Path: Production operator shell; `$GP = `"$gp`")$(if ($Unchanged) { ': the stores are unchanged, no restore' })"
+    for ($index = 0; $index -lt $steps.Count; $index++) {
+        $number = "$($index + 1)".PadRight(10)
+        Write-Host "    $number $($steps[$index][0])   ($($steps[$index][1]))"
+        $Actions.Add("way back $($index + 1): $($steps[$index][0])")
+    }
+    Write-Host "    note       after the way back, previous names the failed release releases\${Tag}: it is not a safe fallback; the next attempt takes a new tag"
+    Write-Host "    note       the stop-state restore points carry the tag $RESTORE_POINT_TAG<attempt hex>, outside the manual pool: no manual snapshot's retention deletes them; they accumulate until BL-195 decides retention"
 }
 
 function Write-StateBlock {
@@ -242,7 +535,8 @@ function Write-StateBlock {
     if ($state -eq 'NOT_RUN') { return , $actions }
     # Read from disk, not from what this run meant to do: the end block must
     # stay true when the cut-over refused, failed half-way or never ran.
-    $forwarder = "`"$(Join-Path $script:ProdFull 'gepetto.cmd')`""
+    # `& "<path>"`: the production operator shell is PowerShell (see Write-WayBack).
+    $forwarder = "& `"$(Join-Path $script:ProdFull 'gepetto.cmd')`""
     try {
         $current = Get-ReleaseJunction $script:ProdFull 'current'
         $previous = Get-ReleaseJunction $script:ProdFull 'previous'
@@ -261,23 +555,57 @@ function Write-StateBlock {
     Write-Host "    previous   $(Format-Pointer $previous)"
     $tools = Join-Path $script:CandidateFull 'tools\release'
     $root = "-ProdRoot `"$($script:ProdFull)`""
-    if ($current -ceq $Tag -and $previous -ceq $script:CurrentId -and $null -ne $journal -and $journal.step -ceq 'done') {
+    $switched = $current -ceq $Tag -and $previous -ceq $script:CurrentId -and $null -ne $journal -and $journal.step -ceq 'done'
+    if ($switched) {
         $started = $state -in 'READY', 'DEGRADED_USABLE'
         if ($started -and $script:IdentityProven) { return , $actions }
-        $back = "pwsh -NoProfile -File `"$(Join-Path $tools 'switch-back.ps1')`" $root"
-        if ($started) {
-            # Running but unproven: switch-back's fence needs the services stopped.
-            Write-Host "    stop       $forwarder stop   (before switching back; nothing reconnects to an unproven release)"
-            $actions.Add("$forwarder stop")
-            $actions.Add("then switch back: $back")
-        } else {
-            $label = if ($state -eq 'STOPPED') { 'start    ' } else { 'start again' }
-            Write-Host "    $label  $forwarder start --release   (starts the NEW release releases\$Tag)"
-            $actions.Add("$forwarder start --release")
-            $actions.Add("or switch back: $back")
+        # The way back is chosen from what is proven about the stores, never
+        # from the exit code or the terminal alone (PL ruling 2026-11-17).
+        $evidence = Resolve-StoreState
+        $ran = $null -ne $script:Receipt.migration.exit
+        foreach ($line in $(if ($ran) { @($script:Receipt.migration.lines) } else { @() })) {
+            if ($line -match $MIGRATE_LINE) { Write-Host "    migration  $($Matches['what'])" }
         }
-        Write-Host "    back       $back   (current -> releases\$($script:CurrentId); re-points only, the stores stay as they are)"
-        Write-Host "    runbook    $(Join-Path $tools 'README.md')   (release: the host entry; nothing is retried automatically)"
+        foreach ($item in @($script:Receipt.migration.pre_migration_snapshots | Where-Object { $_ })) {
+            Write-Host "    snapshot   $($item.db): $($item.path) (pre-migration restore point)"
+        }
+        foreach ($role in @($script:Receipt.migration.roles)) {
+            $from = if ($null -ne $role.from) { "v$($role.from)" } else { '-' }
+            $reached = if ($null -ne $role.reached) { "v$($role.reached)" } else { '-' }
+            $changed = if ($null -eq $role.changed) { 'unknown' } else { "$($role.changed)".ToLowerInvariant() }
+            $added = if (@($role.added_ids).Count) { " | added $(@($role.added_ids) -join ', ')" } else { '' }
+            Write-Host "    store      $($role.db) | $from -> $reached | changed=$changed$added"
+        }
+        if ($script:ReceiptHalt -ceq 'BEFORE_MIGRATE') {
+            Write-Host "    receipt    not written at SWITCHED / MIGRATING (see the warnings): release-migrate was not started"
+        }
+        if ($script:ReceiptHalt -ceq 'AFTER_MIGRATE') {
+            Write-Host "    receipt    incomplete: its writes after release-migrate failed (see the warnings); the migration is recorded only in this output"
+        }
+        $meaning = switch ($evidence) {
+            'NOT_STARTED' { 'unchanged: release-migrate was never started' }
+            'REFUSED_BEFORE_WRITE' { 'unchanged: release-migrate refused before any write' }
+            'COMPLETED' { "at the state of releases\${Tag}: release-migrate completed$(if ($state -ne 'STOPPED') { '; the start may have written too' })" }
+            'CHANGED' { 'changed: release-migrate failed after it began; the stores stand as the lines above leave them' }
+            default { 'unknown: the evidence of release-migrate is incomplete or contradictory; treated as changed' }
+        }
+        Write-Host "    stores     $evidence ($meaning)"
+        if ($evidence -cin 'NOT_STARTED', 'REFUSED_BEFORE_WRITE') {
+            Write-WayBack -Unchanged $actions
+        } elseif ($evidence -ceq 'COMPLETED') {
+            Write-Host "    option A   diagnose (the output above), then start the NEW release releases\$Tag again:"
+            if ($state -ne 'STOPPED') {
+                Write-Host "    A1         $forwarder stop"
+                $actions.Add("option A: $forwarder stop")
+            }
+            Write-Host "    A$(if ($state -ne 'STOPPED') { 2 } else { 1 })         $forwarder start --release"
+            $actions.Add("option A: $forwarder start --release")
+            Write-Host '    option B   the full way back to the outgoing release:'
+            Write-WayBack $actions
+        } else {
+            Write-WayBack $actions
+        }
+        Write-Host "    runbook    $(Join-Path $tools 'README.md')   (release: the way back; nothing is retried automatically)"
     } else {
         $resume = "pwsh -NoProfile -File `"$(Join-Path $tools 'activate.ps1')`" -Resume $root"
         Write-Host "    journal    $(if ($journal) { "$($journal.op) -> $($journal.target) at step $($journal.step)" } else { '(none)' })"
@@ -337,6 +665,8 @@ function Invoke-ReleaseFlow {
     $script:ReceiptFailed = $false
     $script:IdentityProven = $false
     $script:Diagnosis = $null
+    $script:MigrationFailed = $false
+    $script:ReceiptHalt = $null
     $script:ProdFull = $null
     try {
         # == leg 1: PREPARED =========================================================
@@ -360,17 +690,26 @@ function Invoke-ReleaseFlow {
             Stop-Refused "current no longer names the outgoing release $($script:OutgoingFull) (current: $(if ($script:CurrentId) { "releases\$($script:CurrentId)" } else { 'none' }))"
         }
         Write-Host "[flow] $PSCommandPath"
-        $attempt = "$([DateTime]::UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", [System.Globalization.CultureInfo]::InvariantCulture))-$Tag-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+        $attempt = New-AttemptId $Tag
+        # receipt_version, outgoing_release_id, rehearsals and approvals are
+        # the fields persistence's release admission reads (with attempt_id,
+        # tag, commit, phase and snapshots); outgoing_release_id is the
+        # outgoing release's directory id under releases\, not a tag.
         $script:Receipt = [ordered]@{
             attempt_id = $attempt; tag = $Tag; commit = $Commit; prod_root = $script:ProdFull
             candidate = $candidateFull; outgoing = $script:OutgoingFull; started_at = (Get-UtcStamp)
             confirmed_at = $null; phase = 'BOUND'; terminal = $null
             current = $null; previous = $null; last_command = $null
             snapshots = [System.Collections.Generic.List[object]]::new()
-            start = $null; identity = $null; manual_actions = @()
+            start = $null; identity = $null; manual_actions = @(); migration = $null
             observations = [System.Collections.Generic.List[object]]::new()
+            receipt_version = 1
+            outgoing_release_id = $script:CurrentId
+            rehearsals = [System.Collections.Generic.List[object]]::new()
+            approvals = [System.Collections.Generic.List[object]]::new()
         }
         Save-Receipt
+        Assert-ReceiptWritten 'nothing was stopped, snapshotted or re-pointed'
 
         $manifest = Read-ReleaseManifest $candidateFull
         if ($manifest.tag -cne $Tag -or $manifest.commit -cne $Commit) {
@@ -396,8 +735,63 @@ function Invoke-ReleaseFlow {
         Write-Host "    previous   $(if ($previous) { "releases\$previous" } else { '(none)' })"
         if ($prune.Count -eq 0) { Write-Host '    prunes     (none: no existing restore point is deleted)' }
         foreach ($item in $prune) { Write-Host "    prunes     $item (oldest manual restore point; the snapshot retention deletes it)" }
+        foreach ($store in $confirmed.Keys) {
+            Write-Host "    kept       ${store}: $([int]$confirmed[$store].release_points) release restore point(s), $([long]$confirmed[$store].release_bytes) bytes (outside the manual pool; never pruned until BL-195 decides retention)"
+        }
+
+        # The candidate's preview: release trees and instance files only, no
+        # store opened. A block or a refused command ends here, nothing stopped.
+        $preview = Invoke-CandidateCommand 'preview' @('release-preview', '--outgoing-root', $script:OutgoingFull,
+                                                        '--instance-dir', $script:InstanceDir)
+        Add-Observation 'release preview' ([ordered]@{ exit = $preview.Code; result = $preview.Result }) "candidate release-preview on $(Join-Path $candidateFull '.venv\Scripts\python.exe')"
+        if ($preview.Code -eq 3) {
+            Stop-Refused "the candidate's release-preview refused: $($preview.Result['refused']): $($preview.Result['detail']); nothing was stopped"
+        }
+        $counts = $preview.Result['counts']
+        if ($counts -isnot [System.Collections.IDictionary]) { throw "the candidate's release-preview answered no counts" }
+        if ($preview.Code -eq 1) {
+            Stop-Refused "the candidate's release-preview blocks this release ($($counts['BLOCK']) BLOCK line(s) above); nothing was stopped"
+        }
+        Set-Phase 'PREVIEWED'
+        Write-Host "[PREVIEWED] $($counts['WARN']) WARN, $($counts['INFO']) INFO, no BLOCK; changes expected: $($preview.Result['changes_expected'])"
+
+        # The candidate's own fence probes, before anything is stopped: a
+        # release whose code cannot answer them would leave switch-back no
+        # probe to run after a failed attempt (F191-10). The printed line shows
+        # keys and counts only; the receipt keeps the full binding.
+        $probes = Read-CandidateProbes
+        Add-Observation $BINDING_WHAT $probes "fence probes on $candidateFull"
+        Save-Receipt
+        Write-Host "[probes] releases\$Tag answers its fence probes: $($probes.services.Count) service port(s) ($($probes.services.Keys -join ', ')), the lifecycle lock, $($probes.stores.Count) store(s) ($($probes.stores.Keys -join ', ')) with $($SIDECARS.Count) sidecar(s) each; port observation made (by the $($probes.port_observation))"
+        Write-Host '[probes] listeners and the lifecycle lock are production''s and not judged here; an early warning, not a proof that this code still runs after the cut-over'
+        # Switch-back's emergency proof, exercised once against this binding
+        # and the future target (the outgoing release, read on its own
+        # interpreter): it must run to an answer; what it sees of a running
+        # production is not judged.
+        try {
+            [void](Read-ReleaseManifest $script:OutgoingFull -OwnInterpreter)
+            $exercise = Get-EmergencyObservation $probes $candidateFull (Join-Path $script:ProdFull 'current')
+        } catch {
+            Stop-Refused "the emergency proof cannot run before the stop: $($_.Exception.Message); nothing was stopped"
+        }
+        $lockClass = switch -Wildcard ($exercise.Lock) {
+            'absent' { 'absent' } 'holder pid * gone' { 'holder gone' } 'held by live pid *' { 'held' } default { 'unreadable' }
+        }
+        Add-Observation 'emergency proof exercise' ([ordered]@{
+            listeners = @($exercise.Listeners).Count; lock = $lockClass
+            processes = @($exercise.Processes).Count; not_free = @($exercise.Held).Count
+        }) "release-common emergency proof on $candidateFull and $($script:OutgoingFull)"
+        Save-Receipt
+        # F191-11 for the candidate, while production still runs: a release
+        # an earlier attempt proved failed, or one a receipt that cannot be
+        # read leaves unjudgeable, ends here (this attempt's own receipt is
+        # no verdict yet).
+        $guard = Get-CutoverTargetProblem $script:ProdFull $Tag -ExcludeAttempt $script:Receipt.attempt_id
+        if ($guard) { Stop-Refused "$guard; nothing was stopped" }
+        Write-Host "[probes] the emergency proof runs: the outgoing release's own manifest reader answered; $(@($exercise.Listeners).Count) listener(s) on bound ports, lifecycle lock $lockClass, $(@($exercise.Processes).Count) process(es) of the release or current, $(@($exercise.Held).Count) store file(s) not free; not judged before the stop"
 
         # == leg 2: confirmation, window, quiescence, snapshots ======================
+        Assert-ReceiptWritten 'the confirmation is not asked; nothing was stopped, snapshotted or re-pointed'
         $token = if ($prune.Count -gt 0) { "$Tag prune" } else { $Tag }
         $answer = Read-Answer "[confirm] type '$token' to stop production at $($script:ProdFull) and snapshot its databases$(if ($prune.Count -gt 0) { ', deleting the restore points listed under prunes' }) (anything else cancels): "
         if ($answer -cne $token) {
@@ -406,7 +800,7 @@ function Invoke-ReleaseFlow {
         $script:Receipt.confirmed_at = Get-UtcStamp
         Add-Observation 'PL confirmation' $token 'typed at the console'
         Set-Phase 'CONFIRMED'
-        $lock = Enter-ReleaseLock $script:ProdFull 'release' $Tag
+        $lock = Enter-ReleaseLock $script:ProdFull 'release' $Tag $script:Receipt.attempt_id
         Write-Host "[window] release lock $($lock.Path)"
         Write-Host '[window] close Claude Desktop and every other MCP client of this production now'
         $script:WindowOpened = $true
@@ -466,6 +860,9 @@ function Invoke-ReleaseFlow {
         if ($problems.Count -gt 0) { throw "BLOCKED: not provably free: $($problems -join '; '); no snapshot was taken" }
         Write-Host "[quiet] every file of $(@($confirmed.Keys) -join ', ') opens exclusively; no sidecar is held"
 
+        # Every write since the confirmation (STOP_ISSUED, STOPPED) must have
+        # landed before a restore point is made or pruned.
+        Assert-ReceiptWritten 'no snapshot was taken, nothing was pruned or re-pointed'
         $made = "^(?<name>\S+): snapshot -> (?<path>.+) \(v\d+, restore-eligible\)$"
         $done = [System.Collections.Generic.HashSet[string]]::new()
         foreach ($name in $confirmed.Keys) {
@@ -486,11 +883,31 @@ function Invoke-ReleaseFlow {
             $path = $Matches['path']
             $verified = Read-OutgoingJson "the verification of $path" $VERIFY_SNIPPET @($path)
             if ($verified.integrity -cne 'ok') { throw "snapshot $path failed integrity_check: $($verified.integrity)" }
+            # The verified snapshot leaves the manual pool, so no later manual
+            # snapshot's retention can delete it. The rename never overwrites;
+            # only the renamed file, proven again, goes into the receipt.
+            $point = Get-RestorePointPath $path $script:Receipt.attempt_id
+            $beside = @('-wal', '-shm', '-journal' | ForEach-Object { "$path$_" } | Where-Object { Test-Path -LiteralPath $_ })
+            if ($beside.Count -gt 0) {
+                throw "the snapshot $path has sidecars ($($beside -join ', ')); it stays in the manual pool and is not recorded; no later step runs"
+            }
+            if (Test-Path -LiteralPath $point) {
+                throw "the restore point $point already exists; nothing was overwritten, $path stays in the manual pool and is not recorded; no later step runs"
+            }
+            try { [System.IO.File]::Move($path, $point, $false) } catch {
+                throw "the snapshot $path could not leave the manual pool ($($_.Exception.Message)); it is not recorded; no later step runs"
+            }
+            $kept = try { Read-OutgoingJson "the verification of $point" $VERIFY_SNIPPET @($point) } catch {
+                throw "the restore point $point was renamed but could not be verified ($($_.Exception.Message)); it is not recorded; no later step runs"
+            }
+            if ($kept.integrity -cne 'ok' -or $kept.sha256 -cne $verified.sha256) {
+                throw "the restore point $point does not match the snapshot it was renamed from; it is not recorded; no later step runs"
+            }
             [void]$done.Add($name)
-            $script:Taken.Add("${name}: $path (integrity ok, $($verified.bytes) bytes, sha256 $($verified.sha256))")
+            $script:Taken.Add("${name}: $point (integrity ok, $($kept.bytes) bytes, sha256 $($kept.sha256))")
             $script:Receipt.snapshots.Add([ordered]@{
-                db = $name; path = $path; integrity = $verified.integrity; bytes = $verified.bytes; sha256 = $verified.sha256
-                source = "persistence snapshot + PRAGMA integrity_check on $($script:OutgoingFull)"; at = (Get-UtcStamp)
+                db = $name; path = $point; integrity = $kept.integrity; bytes = $kept.bytes; sha256 = $kept.sha256
+                source = "persistence snapshot + PRAGMA integrity_check on $($script:OutgoingFull); renamed out of the manual pool"; at = (Get-UtcStamp)
             })
             Save-Receipt
             Write-Host "[snapshot] $($script:Taken[-1])"
@@ -499,7 +916,91 @@ function Invoke-ReleaseFlow {
         Set-Phase 'SNAPSHOTTED'
         Write-Host "[SNAPSHOTTED] tag=$Tag commit=$Commit"
 
+        # == the final rehearsal and the PL approvals, before the cut-over =========
+        # The candidate's release-rehearse reads the receipt's snapshots as
+        # files and works on copies in a scratch directory outside the ProdRoot
+        # and the state root, which is removed afterwards. Only what it returns
+        # is written, and only by this flow.
+        $unchanged = "production is stopped on the unchanged release releases\$($script:CurrentId); nothing was switched"
+        # The receipt file is what the rehearsal, the receipt check and the
+        # migration's admission read: one that could not be written ends the
+        # attempt here (the rehearsal refuses it), before the cut-over.
+        $receiptPath = Join-Path (Join-Path $script:ProdFull $RECEIPT_DIR) "$($script:Receipt.attempt_id).json"
+        $scratch = Get-RehearsalScratch $confirmed 'rehearse'
+        try {
+            $rehearsal = Invoke-CandidateCommand 'rehearse' @('release-rehearse', '--receipt', $receiptPath,
+                '--outgoing-root', $script:OutgoingFull, '--scratch-dir', $scratch, '--instance-dir', $script:InstanceDir)
+        } finally {
+            Remove-Scratch $scratch
+        }
+        # Keys by index: a refusal's result carries no verdict, and StrictMode
+        # turns a missing key read by property into an error.
+        $verdict = $rehearsal.Result['verdict']
+        $approvals = @($rehearsal.Result['approvals'] | Where-Object { $null -ne $_ })
+        Add-Observation 'final rehearsal' ([ordered]@{ exit = $rehearsal.Code; verdict = $verdict; refused = $rehearsal.Result['refused']; approvals = $approvals.Count }) "candidate release-rehearse on $(Join-Path $candidateFull '.venv\Scripts\python.exe')"
+        if ($rehearsal.Code -eq 3) {
+            $script:Diagnosis = "the candidate's release-rehearse refused: $($rehearsal.Result['refused']): $($rehearsal.Result['detail'])"
+            exit (Complete-Attempt 'FAILED_AFTER_STOP' "the final rehearsal of releases\$Tag was refused; $unchanged")
+        }
+        if ($rehearsal.Code -eq 1) {
+            $script:Diagnosis = "the final rehearsal blocks releases\${Tag}: verdict $verdict (the BLOCK record lines above)"
+            exit (Complete-Attempt 'FAILED_AFTER_STOP' "the final rehearsal of releases\$Tag blocks; $unchanged")
+        }
+        if ($verdict -ceq 'NO-CHANGE') {
+            Write-Host '[REHEARSED] NO-CHANGE: nothing to rehearse; rehearsals stay empty'
+        } elseif ($verdict -cin 'PASS', 'APPROVAL_REQUIRED') {
+            if (($verdict -ceq 'APPROVAL_REQUIRED') -ne ($approvals.Count -gt 0)) {
+                throw "the final rehearsal answered $verdict with $($approvals.Count) approval(s)"
+            }
+            # Each approval is one y/n question; `y` or `yes` (any case)
+            # approves, anything else declines (an empty line and end of input
+            # included). Nothing is written before the last one is approved.
+            $accepted = [System.Collections.Generic.List[object]]::new()
+            for ($index = 0; $index -lt $approvals.Count; $index++) {
+                $approval = $approvals[$index]
+                $number = "$($index + 1)/$($approvals.Count)"
+                Write-Host "[approval $number] $($approval.kind) $($approval.db)"
+                foreach ($line in @($approval.text)) { Write-Host "    $line" }
+                $reply = Read-Answer "[approval $number] approve this $($approval.kind) for $($approval.db)? y/yes approves, anything else declines: "
+                $answer = if ($null -ne $reply -and $reply -in 'y', 'yes') { 'y' } else { 'declined' }
+                Add-Observation "PL approval $number" ([ordered]@{ kind = $approval.kind; db = $approval.db; answer = $answer }) 'typed at the console'
+                if ($answer -cne 'y') {
+                    exit (Complete-Attempt 'CANCELLED' "approval $number ($($approval.kind) $($approval.db)) declined; no approval written, $unchanged")
+                }
+                $accepted.Add($approval.entry)
+            }
+            foreach ($entry in $accepted) { $script:Receipt.approvals.Add($entry) }
+            foreach ($item in @($rehearsal.Result['rehearsals'] | Where-Object { $null -ne $_ })) { $script:Receipt.rehearsals.Add($item) }
+            Write-Host "[REHEARSED] $verdict`: $($script:Receipt.rehearsals.Count) record(s) and $($accepted.Count) approval(s) in the receipt"
+        } else {
+            throw "the final rehearsal answered an unknown verdict '$verdict'"
+        }
+        Set-Phase 'REHEARSED'
+
+        # The receipt check: the candidate reads the receipt file just written
+        # against the rehearsal's own result line. A value this flow's JSON
+        # round trip changed would otherwise surface only in the admission,
+        # after the cut-over.
+        $scratch = Get-RehearsalScratch $confirmed 'check'
+        try {
+            $returned = Join-Path $scratch 'rehearsal-result.json'
+            Write-DurableFile $returned ($rehearsal.Raw + "`n")
+            $check = Invoke-CandidateCommand 'receipt check' @('release-receipt-check', '--receipt', $receiptPath,
+                                                               '--rehearsal-result', $returned)
+        } finally {
+            Remove-Scratch $scratch
+        }
+        Add-Observation 'receipt check' ([ordered]@{ exit = $check.Code; ok = $check.Result['ok']; mismatches = $check.Result['mismatches']; refused = $check.Result['refused'] }) "candidate release-receipt-check on $(Join-Path $candidateFull '.venv\Scripts\python.exe')"
+        if ($check.Code -ne 0) {
+            $what = if ($check.Code -eq 3) { "refused: $($check.Result['refused']): $($check.Result['detail'])" } else { "found: $(@($check.Result['mismatches']) -join '; ')" }
+            $script:Diagnosis = "the receipt check of releases\$Tag $what"
+            exit (Complete-Attempt 'FAILED_AFTER_STOP' "the receipt does not carry what the final rehearsal returned; $unchanged")
+        }
+
         # == leg 3: the cut-over ===================================================
+        # Every write of this stretch (each snapshot, SNAPSHOTTED, the
+        # rehearsal's records and approvals, REHEARSED) must have landed.
+        Assert-ReceiptWritten 'nothing was switched'
         # The candidate's own activate is the only junction writer; it runs the
         # shared fence under the lock this flow hands it, by absolute path and
         # with the candidate as cwd (the pointer it moves is under `current`).
@@ -531,6 +1032,54 @@ function Invoke-ReleaseFlow {
         if ($problem) { throw "after the cut-over: $problem" }
         Set-Phase 'SWITCHED'
         Write-Host "[SWITCHED] current -> releases\$Tag; previous -> releases\$($script:CurrentId); journal done"
+
+        # == the migration: the new release's release-migrate, once ================
+        # One authorization (lock, receipt, rehearsal records, live re-checks)
+        # for its migrations, Governance ADDs and Registry ADDs; the first
+        # failure stops it. Its admission requires this pwsh, the lock holder,
+        # as its parent: the base interpreter runs as a direct child (-Direct).
+        $migrate = "$(Join-Path $candidateFull '.venv\Scripts\python.exe') -m Gepetto.persistence release-migrate --release-lock <the flow's lock token>"
+        Set-LastCommand $migrate $candidateFull $null
+        Set-Phase 'MIGRATING'
+        # Admission reads the phase from disk and would accept a SWITCHED that
+        # is still there: unless SWITCHED and MIGRATING were both written,
+        # release-migrate is not started.
+        if ($script:ReceiptFailed) {
+            $script:ReceiptHalt = 'BEFORE_MIGRATE'
+            $script:Diagnosis = "the receipt could not be written at SWITCHED or MIGRATING; release-migrate was not started"
+            [Console]::Error.WriteLine("release: FAILED: the receipt of releases\$Tag could not be written after the cut-over; release-migrate was not started, nothing is started, retried, restored or switched back")
+            exit (Complete-Attempt 'FAILED_AFTER_STOP' "the receipt could not be written after the cut-over; current is the new release, release-migrate was not started, no store was changed")
+        }
+        $script:MigrationFailed = $true  # until it returns 0: any end from here is the migration's
+        Write-Host "[migrate] $migrate"
+        $run = Invoke-RootPython $candidateFull $script:InstanceDir $CLI_SNIPPET @('release-migrate', '--release-lock', $lock.Token) -Direct -MergeErrors
+        $migrated = @($run.Lines)
+        foreach ($line in $migrated) { Write-Host "    | $line" }
+        Set-LastCommand $migrate $candidateFull $run.Code
+        $evidence = Get-MigrationEvidence $migrated $run.Code @($script:Receipt.snapshots | ForEach-Object { $_.db })
+        $script:Receipt.migration = [ordered]@{
+            exit = $run.Code; lines = $migrated
+            pre_migration_snapshots = @($migrated | ForEach-Object { if ($_ -match $PRE_MIGRATION_LINE) { [ordered]@{ db = $Matches['db']; path = $Matches['path'] } } })
+            roles = $evidence.roles; store_state = $evidence.store_state
+            source = "exit code and output of the candidate's release-migrate"; at = (Get-UtcStamp)
+        }
+        if ($run.Code -ne 0) {
+            $refused = @($migrated | Where-Object { $_ -match $MIGRATE_REFUSED_LINE })
+            $script:Diagnosis = if ($refused.Count -gt 0) { "release-migrate refused before writing any store: $($refused[0])" } else { "release-migrate failed (exit $($run.Code)); see the migration lines" }
+            [Console]::Error.WriteLine("release: FAILED: release-migrate of releases\$Tag returned exit $($run.Code); nothing is started, retried, restored or switched back")
+            exit (Complete-Attempt 'FAILED_AFTER_STOP' "release-migrate of releases\$Tag failed (exit $($run.Code)); current is the new release, it was not started")
+        }
+        $script:MigrationFailed = $false
+        Set-Phase 'MIGRATED'
+        if ($script:ReceiptFailed) {
+            # The stores are at the new release's state; what is missing is
+            # the record of it. The start is the operator's, after reading.
+            $script:ReceiptHalt = 'AFTER_MIGRATE'
+            $script:Diagnosis = "release-migrate returned 0, but the receipt could not be written afterwards"
+            [Console]::Error.WriteLine("release: FAILED: the receipt of releases\$Tag could not be written after release-migrate; the release is not started")
+            exit (Complete-Attempt 'FAILED_AFTER_STOP' "release-migrate of releases\$Tag succeeded, but the receipt could not be written; the release was not started")
+        }
+        Write-Host "[MIGRATED] release-migrate exit 0"
 
         # == leg 4: start once, verify once ========================================
         # The start's own verdict is the evidence for the services (preflight,

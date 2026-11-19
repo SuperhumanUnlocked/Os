@@ -12,11 +12,16 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from Gepetto.EC.bootstrap.facts import SERVICE_FACTS, ServiceFact, fact_for, managed_identities
+from Gepetto.EC.bootstrap.facts import (
+    SERVICE_FACTS,
+    ServiceFact,
+    fact_for,
+    managed_identities,
+)
 from Gepetto.EC.bootstrap.observations import PortObservation
 from Gepetto.EC.bootstrap.ports import PortClass, classify_port, owner_signature
 
-from .guard import GuardReason, LockOutcome
+from .guard import LockOutcome
 from .models import (
     OPERATION_LOCAL_STATES,
     STATUS_STATES,
@@ -128,7 +133,20 @@ def project_observation(
             diagnostic=classification.detail,
             facts=facts,
         )
-    if classification.port_class is PortClass.TEMPORARILY_UNAVAILABLE:
+    if classification.port_class is PortClass.OWNER_UNKNOWN:
+        # F191-12: something listens, but whose it is could not be read.
+        # UNVERIFIED keeps it UNKNOWN for STATUS and forbids every mutation.
+        return new_observation(
+            fact.identity,
+            PresenceState.ALIVE,
+            ownership=OwnershipState.UNVERIFIED,
+            observed_at=observed_at,
+            diagnostic=classification.detail,
+            facts=facts,
+        )
+    if classification.port_class in (PortClass.TEMPORARILY_UNAVAILABLE, PortClass.UNOBSERVED):
+        # UNOBSERVED (F191-12): the TCP table could not be read; its reason
+        # stays the diagnostic, and absence is not inferred.
         return new_observation(
             fact.identity,
             PresenceState.INDETERMINATE,
@@ -294,12 +312,16 @@ def decide_mutation(
     ]
     if blocked:
         first = blocked[0]
+        # The diagnostic names what could not be observed (F191-12), so the
+        # refusal line says which read failed, not only that one did.
+        why = first.evidence.diagnostic or ""
         return MutationDecision(
             allowed=False,
             reason=(
                 f"{first.service_id} is "
                 f"{standalone_status(first, evidence_satisfied=satisfied.get(first.service_id)).value} "
                 "and forbids mutation"
+                + (f": {why}" if why else "")
             ),
             requires_reobservation=False,
             observations=tuple(working),

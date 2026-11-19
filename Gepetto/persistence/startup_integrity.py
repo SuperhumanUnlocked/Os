@@ -25,15 +25,34 @@ identity is a fault (non_authoritative_db). needs_adoption blocks; unstamped doe
 Scope note (v1): ``PRAGMA integrity_check`` scans the whole file. registry.db and
 governance.db are KB-sized, so a synchronous full scan at status/boot is fine.
 A future MB/GB store (e.g. CORDIS) would need an async or cached integrity check.
+
+Where the diagnosis reads (every open below is ``connect_read``, whose last close
+folds a WAL store's ``-wal`` into the file and deletes its sidecars):
+
+  A. no sidecar beside the store: the live file, as always (nothing to fold);
+  B. sidecars, and the store or a sidecar provably held by a process: the live
+     file (a running system; its own connections fold anyway);
+  C. sidecars, and every file provably not held: a byte copy of the store with
+     its ``-wal`` / ``-journal`` in a scratch directory outside any productive
+     marker. The live files stay byte-identical; the result names the live path.
+  If it cannot be established whether the store is held, or the copy is not
+  complete and stable, there is no verdict on a guess: ``OPERATOR_SETUP`` /
+  ``setup_state="not_diagnosed"``, which boots nothing and recovers nothing.
+  "Held" is a Windows exclusive-open probe. Elsewhere it cannot be established
+  without an SQLite open (itself a fold), so the diagnosis stays live there.
 """
 from __future__ import annotations
 
+import os
+import shutil
 import sqlite3
+import tempfile
 from collections.abc import Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import Protocol, runtime_checkable
 
 from Gepetto.persistence._db import connect_read
 from Gepetto.persistence.bootstrap import BootstrapState
@@ -45,6 +64,7 @@ from Gepetto.persistence.seed_validation import (
     SemanticCheck,
     SemanticValidationContext,
 )
+from Gepetto.persistence.state_root import productive_marker
 
 # Slice-2 emission map: export-gate subcode -> startup failure_class.
 _SUBCODE_TO_STARTUP_CLASS: dict[ExportGateFault, str] = {
@@ -146,6 +166,88 @@ def _probe_integrity(db_path: Path) -> str | None:
     return "; ".join(str(r[0]) for r in rows[:5])
 
 
+#: Sidecars that decide case A vs B/C. A copy takes ``-wal`` and ``-journal``
+#: (the content); ``-shm`` is only the WAL index, rebuilt on open.
+_SIDECARS = ("-wal", "-shm", "-journal")
+_COPIED_SIDECARS = ("-wal", "-journal")
+NOT_DIAGNOSED = "not_diagnosed"
+
+
+@runtime_checkable
+class SemanticBinder(Protocol):
+    """A semantic context bound late, to the file the diagnosis actually reads
+    (the live store, or its copy in case C)."""
+
+    def bind(self, db_path: Path) -> SemanticValidationContext: ...
+
+
+def _sidecars(db_path: Path) -> list[Path]:
+    return [db_path.with_name(db_path.name + s) for s in _SIDECARS
+            if db_path.with_name(db_path.name + s).exists()]
+
+
+def _held(path: Path) -> bool | None:
+    """Whether a process has ``path`` open: an exclusive ``CreateFileW`` (share
+    mode 0) fails with a sharing violation while any handle is open. It opens
+    no SQLite connection. ``None`` when it cannot be established: any other
+    error, or a platform without this probe (an SQLite lock probe would itself
+    fold the WAL)."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel32.CreateFileW
+    create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                       wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    create.restype = wintypes.HANDLE
+    generic_read, open_existing, sharing_violation = 0x80000000, 3, 32
+    handle = create(str(path), generic_read, 0, None, open_existing, 0, None)
+    if handle in (None, wintypes.HANDLE(-1).value):
+        return True if ctypes.get_last_error() == sharing_violation else None
+    kernel32.CloseHandle(handle)
+    return False
+
+
+def _copy_raw(source: Path, target: Path) -> None:
+    """One file, byte for byte; no SQLite open."""
+    shutil.copy2(source, target)
+
+
+def _fingerprint(files: Sequence[Path]) -> tuple[tuple[str, int, int], ...] | None:
+    try:
+        return tuple((p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in files)
+    except OSError:
+        return None
+
+
+def _copy_at_rest(db_path: Path, scratch: Path) -> tuple[Path | None, str]:
+    """Copy a store at rest with its content sidecars into ``scratch``. Stable
+    means: the set of files, each size and mtime are the same before and after
+    the copy, every copy has its source's size, and nothing holds the store
+    afterwards. Returns (copy, "") or (None, why not)."""
+    if productive_marker(scratch / db_path.name) is not None:
+        return None, f"the scratch directory {scratch} lies under a productive marker"
+    members = [db_path, *_sidecars(db_path)]
+    before = _fingerprint(members)
+    copy = scratch / db_path.name
+    try:
+        for source in [db_path, *(m for m in members[1:] if m.name.endswith(_COPIED_SIDECARS))]:
+            target = scratch / source.name
+            _copy_raw(source, target)
+            if target.stat().st_size != source.stat().st_size:
+                return None, f"the copy of {source.name} is incomplete"
+    except OSError as error:
+        return None, f"the store could not be copied ({type(error).__name__}: {error})"
+    after = [db_path, *_sidecars(db_path)]
+    if before is None or _fingerprint(after) != before:
+        return None, "the store changed while it was copied"
+    if any(_held(p) is not False for p in after):
+        return None, "the store was opened while it was copied"
+    return copy, ""
+
+
 def classify(
     db_path: str | Path,
     *,
@@ -155,7 +257,7 @@ def classify(
     policy: ResiliencePolicy,
     db_name: str = "db",
     semantic_checks: Sequence[SemanticCheck] = (),
-    semantic_context: SemanticValidationContext | None = None,
+    semantic_context: SemanticValidationContext | SemanticBinder | None = None,
 ) -> StartupIntegrityResult:
     """Classify a DB's startup integrity against the resilience policy. Read-only.
 
@@ -164,8 +266,66 @@ def classify(
     the CLI (today) and service-boot wiring (it takes primitives, not DbSpec).
     ``semantic_checks`` (optional) run only on an otherwise-OK DB and emit the
     Slice-2 owner-semantic class; a raising check fails closed to unavailable.
+    A ``SemanticBinder`` context is bound to the file actually read.
+
+    Where it reads -- the live store (cases A, B) or a byte copy of a store at
+    rest (case C), or no verdict -- is the module docstring's rule.
     """
     db_path = Path(db_path)
+    sidecars = _sidecars(db_path) if db_path.exists() else []
+    held = [_held(p) for p in [db_path, *sidecars]] if sidecars else []
+    if not sidecars or True in held or os.name != "nt":
+        return _classify_at(  # A, B, or no probe on this platform: live, as always
+            db_path, db_path, expected_version=expected_version, db_role=db_role,
+            schema_owner=schema_owner, policy=policy, db_name=db_name,
+            semantic_checks=semantic_checks, semantic_context=semantic_context)
+
+    def not_diagnosed(why: str) -> StartupIntegrityResult:
+        return StartupIntegrityResult(
+            category=IntegrityCategory.OPERATOR_SETUP, failure_class=None, rule=None,
+            setup_state=NOT_DIAGNOSED, raw_state=None, recovery_command=None,
+            detail=f"the diagnosis could not be made: {why}; nothing is booted or "
+                   "recovered on a guess",
+            current_version=None, expected_version=expected_version,
+            db_name=db_name, db_path=db_path,
+        )
+
+    if None in held:
+        return not_diagnosed("whether a process holds the store cannot be established")
+    with tempfile.TemporaryDirectory(prefix="gepetto-diagnose-") as tmp:
+        copy, why = _copy_at_rest(db_path, Path(tmp).resolve())
+        if copy is None:
+            return not_diagnosed(why)
+        result = _classify_at(
+            copy, db_path, expected_version=expected_version, db_role=db_role,
+            schema_owner=schema_owner, policy=policy, db_name=db_name,
+            semantic_checks=semantic_checks, semantic_context=semantic_context)
+
+    def live(text: str | None) -> str | None:
+        return None if text is None else text.replace(str(copy), str(db_path))
+
+    return StartupIntegrityResult(
+        category=result.category, failure_class=result.failure_class, rule=result.rule,
+        setup_state=result.setup_state, raw_state=result.raw_state,
+        recovery_command=live(result.recovery_command), detail=live(result.detail),
+        current_version=result.current_version, expected_version=expected_version,
+        db_name=db_name, db_path=db_path,
+    )
+
+
+def _classify_at(
+    db_path: Path,
+    reported: Path,
+    *,
+    expected_version: int,
+    db_role: str,
+    schema_owner: str,
+    policy: ResiliencePolicy,
+    db_name: str,
+    semantic_checks: Sequence[SemanticCheck],
+    semantic_context: SemanticValidationContext | SemanticBinder | None,
+) -> StartupIntegrityResult:
+    """The diagnosis itself, reading ``db_path`` and naming ``reported``."""
 
     def fault(fc: str, *, raw_state, recovery, detail, current) -> StartupIntegrityResult:
         return StartupIntegrityResult(
@@ -173,7 +333,7 @@ def classify(
             failure_class=fc, rule=_rule(policy, fc), setup_state=None,
             raw_state=raw_state, recovery_command=recovery, detail=detail,
             current_version=current, expected_version=expected_version,
-            db_name=db_name, db_path=db_path,
+            db_name=db_name, db_path=reported,
         )
 
     # 1. Missing or zero-byte file: missing_empty. bootstrap.check returns
@@ -228,7 +388,7 @@ def classify(
             failure_class=None, rule=None, setup_state="needs_adoption",
             raw_state=state.value, recovery_command=boot.recovery_command,
             detail=boot.reason, current_version=boot.current_version,
-            expected_version=expected_version, db_name=db_name, db_path=db_path,
+            expected_version=expected_version, db_name=db_name, db_path=reported,
         )
     if state in (BootstrapState.NEEDS_MIGRATION, BootstrapState.CODE_TOO_OLD):
         return fault(
@@ -249,7 +409,9 @@ def classify(
 
     # 5. Structurally OK: run the owner-semantic family (once, governance leg).
     if semantic_checks:
-        semantic = _run_semantic(semantic_checks, semantic_context)
+        context = (semantic_context.bind(db_path) if isinstance(semantic_context, SemanticBinder)
+                   else semantic_context)
+        semantic = _run_semantic(semantic_checks, context)
         if semantic is not None:
             fc, summary = semantic
             return fault(
@@ -266,5 +428,5 @@ def classify(
         failure_class="ok", rule=_rule(policy, "ok"), setup_state=setup,
         raw_state=state.value, recovery_command=None, detail=boot.reason,
         current_version=boot.current_version, expected_version=expected_version,
-        db_name=db_name, db_path=db_path,
+        db_name=db_name, db_path=reported,
     )

@@ -176,9 +176,11 @@ def connect_provision(db_path: str | Path) -> sqlite3.Connection:
     """The explicit provisioning open: ``connect_write``'s profile, creating.
 
     The one framework open allowed to create a store on a marked productive
-    state root, so it is reached only from the operator's ``migrate up``
-    (``MigrationRunner(provision=True)``). Admission still decides first: a
-    refused path is never created, whatever the caller intends.
+    state root. A migration never creates a productive store: it is reached
+    only from ``MigrationRunner`` holding a ``RecoveryAuthority``, building
+    that authority's own replacement path beside a missing or corrupt store
+    (``recovery`` seed rebuild). Admission still decides first: a refused
+    path is never created, whatever the caller intends.
     """
     require_sqlite_floor()
     admit_state_path(db_path)

@@ -27,7 +27,7 @@ import grimp  # noqa: E402
 # * forbidden -- edges in the two FORBIDDEN directions (MK<->EC, Target_Architecture 11.2 last
 #   row); only a rise fails.
 # * total -- every cross-domain production edge: 27 in the pinned cells, 31 in the unpinned
-#   non-SHARED cells and 88 to or from SHARED (persistence/config, which 11.2 has not placed, so
+#   non-SHARED cells and 92 to or from SHARED (persistence/config, which 11.2 has not placed, so
 #   no SHARED cell is pinned). Only a rise fails: every new cross-domain import, SHARED included,
 #   needs a deliberate raise of this number. 19 of the SHARED edges are the lane modules':
 #   persistence.lane_reference composes the lane roster from MK and EC sources through their
@@ -35,10 +35,15 @@ import grimp  # noqa: E402
 #   persistence.lane_provision runs the MK and EC owner checks on store copies (3 SHARED->MK,
 #   4 SHARED->EC) and writes through MK store/tooling/topology_apply (3 SHARED->MK);
 #   persistence.lane_reset reads the current client IDs through MK store (1 SHARED->MK).
+#   Four more, not among those 19 (PL-certified 2026-11-16, BL-191): persistence.reference_intake,
+#   the release reference intake, hands MK's own NewClient to MK tooling's create_new_client and
+#   composes the owners' write facades for the release ADDs -- MK store for the Registry's client
+#   check (2 SHARED->MK with tooling), EC registry store and registry tooling (2 SHARED->EC); every
+#   other MK/EC rule it applies comes through lane_reference.
 # * cycles -- cross-domain cycles, printed against the baseline; never a failure.
 # `Gepetto/Epoptis` has no __init__.py, so grimp never scans it; Epoptis itself imports neither
 # persistence nor config (it reads its release manifest and paths locally).
-BASELINE = {"total": 146, "forbidden": 9, "cycles": 6,
+BASELINE = {"total": 150, "forbidden": 9, "cycles": 6,
             "cells": {("EC", "MK"): 9, ("MK", "EC"): 0, ("E3", "M2"): 1,
                       ("EC", "M2"): 16, ("M2", "MK"): 1}}
 FORBIDDEN, DEV_AGENTS = (("MK", "EC"), ("EC", "MK")), "Gepetto.EC.device_agents"

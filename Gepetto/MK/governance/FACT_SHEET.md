@@ -2,8 +2,8 @@
 
 **Component:** Gepetto.MK.Governance
 **Fact Sheet Version:** v1.3.0
-**Describes Code Version:** `931aa501`
-**Last Updated:** 2026-11-02
+**Describes Code Version:** `fa212594`
+**Last Updated:** 2026-11-19
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -98,6 +98,7 @@ t.clear_slot(slot, actor="op")
 t.create_client(client_id, client_kind, bindings, display_name=None, description=None, actor="op")   # atomic: row + bindings
 t.deactivate_client(client_id, actor="op")                                       # soft-delete
 t.replace_active_client_bindings(client_id, bindings, actor="op")
+t.create_new_client(new_client, role, actor="op")                                # one transaction: complete client
 ```
 
 Constraints:
@@ -113,10 +114,23 @@ Constraints:
 - Every setter that writes records `updated_at = datetime('now')` and `updated_by = actor` atomically.
 
 Opens and transactions: every governance.db open in MK (`MKStore`, `GovernanceTooling`, CLI `inspect-schema`) goes through the one guarded opener `store.open_governance`, the persistence framework open plus a schema check.
-- Admission runs on every open, uncached. A path under a marked productive state root that `state_root.admit_state_path` refuses raises `NOT_PRODUCTION_ROOT`, and an absent productive store is `STORE_MISSING` (never created; provision with `python -m Gepetto.persistence migrate up --db governance`).
+- Admission runs on every open, uncached. A path under a marked productive state root that `state_root.admit_state_path` refuses raises `NOT_PRODUCTION_ROOT`, and an absent productive store is `STORE_MISSING` (never created, not even by a migration; the hint is `recover it: python -m Gepetto.persistence recover --db governance`).
 - The applied schema version is compared with this code's highest governance migration as the first statement of every connection; older, unversioned or newer is `SCHEMA_VERSION_MISMATCH` (`GovernanceSchemaMismatch`).
 - Every write, single UPDATEs included, runs under `BEGIN IMMEDIATE` and re-checks the schema as its first statement inside that transaction, so no migration lands between check and write.
 - The CLI prints a refusal as `<group> [<command>] | REFUSED | <code> | <path> <detail>`, exit `1`.
+
+### One complete client, and client verdicts
+
+Called by the release reference intake (`persistence.reference_intake.add_governance_client`). `role` is the client's authz-manifest role (`roles[<client_id>]`: `required`, `worker`, `governance`, `registry`, `grants`).
+
+| Function | Behaviour |
+|---|---|
+| `validate_new_client(new_client, role) -> ClientVerdict` | Pure; `CREATE_VALID` iff no finding, else `CREATE_INVALID` with every finding (`ClientFinding(field, reason)`). Rules reused: `is_valid_binding_value` per binding (`bindings[<i>].binding_value`), `check_atomic_create_invariant` (`client_id` or `bindings`, reason the `IdentityFailure`), the setters' text rule for `display_name`/`description`/`workspace_root` (`None` or non-blank string), bool flags, `authz_manifest.validate_role` (`role`), and each authz flag against `authz_manifest.role_columns(role)` (C2's expectation). `internal_0` is never created here (`BOOTSTRAP_PROTECTED`). |
+| `GovernanceTooling.create_new_client(new_client, role, *, actor)` | `NewClient(client_id, client_kind, bindings, display_name, description, workspace_root, visible_in_ui=True, worker_authorized, governance_authorized, registry_authorized)`. Refuses `ClientCreationRefused` (a `TopologyError` carrying `.verdict`) unless `CREATE_VALID`. One `BEGIN IMMEDIATE`: schema check, ID absent (else `client_id: already exists`), the verdict again, one `clients` row (`client_type` = kind, `status='active'`, grants = the R3 default with each role grant written over it, as `create_client` plus the manifest's `set_grant` leave them) and every binding, binding count read back. Any failure rolls back all of it: no row, no binding. Touches no other client; the snapshot hook (`create_new_client`) fires after `COMMIT`. `create_client`, the setters, `apply_topology` and `apply_authz_manifest` are unchanged. |
+| `judge_client(store, client_id, role) -> ClientVerdict` | Reads one client of an `MKStore` (current schema only). `COMPATIBLE` iff no finding, else `INCOMPATIBLE`: unknown client; ID format / prefix = kind; unknown kind or status; any invalid binding value (named by index, never by value); an active client failing the atomic-create invariant; an authz flag other than `role_columns(role)`; a malformed role; grants that do not parse (C4's rule); a blank text field; a visible `internal_0`. Grant content is runtime state and is never compared with the role. |
+| `consistency_checks.client_findings(client_id, ctx, checks=None) -> list[GateFault]` | Runs the unchanged C2, C3 and C4 on `ctx` and keeps the faults whose `row_id` is `client_id`, plus C4's table-level `*` fault. C3 needs `ctx.oracle`, C4 `ctx.counterparts['governance']`; a check that cannot run raises. |
+
+A client created by `create_new_client` with a matching topology entry and role has no C2–C4 finding for its ID.
 
 ---
 
@@ -179,9 +193,17 @@ Grant targets are classified **before any write** (`topology_apply.apply_topolog
 | `006_bl062_client_topology_and_bindings.sql` | `clients` rebuild (drop `ollama_authorized` + `allow_full_file`, add `client_kind` and `status`, 0/1 checks on the authz flags) and the new `client_bindings` table |
 | `007_client_grants.sql` | add `clients.grants` (JSON `{cluster: {kind: mode}}`), backfill it from the two auto-approve flags (`read`: auto/session, `write`: auto/confirmation), drop the flags |
 
-Expected governance version: 7. A store at an older version is `needs_migration` until the operator runs `python -m Gepetto.persistence migrate up --db governance` (snapshot first).
+Expected governance version: 7. A store at an older version is `needs_migration` until it is migrated: a lane store by `python -m Gepetto.persistence migrate up --db governance` (snapshot first), a productive one only by a release (`GovernanceSchemaMismatch` then names the release instruction instead of `migrate up`).
 
-Migrations are linear, no down-migrations. Runner is `Gepetto.persistence.runner.MigrationRunner` (see Persistence FS).
+Migrations are linear, no down-migrations. Runner is `Gepetto.persistence.runner.MigrationRunner` (see Persistence FS). A productive store is migrated only by a release: its `release-migrate`, after the cut-over and before the start (`tools/release/README.md`, *Flow, migration*).
+
+**Every new migration needs its owner declaration.** Beside the SQL files, `migrations/rehearsal_declarations.py` defines `DECLARATIONS = {<version>: DeclaredChange | (DeclaredChange, …)}` (persistence `store_compare.DeclaredChange`). An entry declares:
+- the **objects** the migration may change: tables, and every index or trigger it creates, drops or alters;
+- the **assertion** `(before, after) -> [problems]` that must hold over them;
+- a **description**;
+- `intentional_loss=True` when it drops data on purpose (the release then asks a PL approval of the measured loss).
+
+A `DROP COLUMN` (and a table rebuild such as 006's) rebuilds the table's named indexes and renumbers their column ids, so each named index of that table must be declared too. A migration without an entry may change nothing but `_schema_version`: `release-preview` blocks every expected migration without an entry (`MIGRATION_UNDECLARED`), and the final rehearsal blocks the comparison of an undeclared change. Today this directory holds no `rehearsal_declarations.py`, so the next governance migration must bring one.
 
 Seed: `seeds/001_all_slots.sql` inserts only `internal_0` (Client Roster above). `seeds/governance_baseline.json` is the store's baseline export (`DbSpec.baseline_path`), not seed SQL.
 
@@ -238,7 +260,7 @@ db = make_test_governance_db(
 
 - **`workspace_root IS NULL`** means "no boundary assigned"; the M² capability gate's precheck denies every call of such a client `no_workspace_assigned` (`M2/policy/capability_gate.py`). NULL is the safe default, not "unrestricted".
 - **`clear_slot` resets `workspace_root` to NULL** — re-populated slots do not inherit prior occupant's filesystem root.
-- **`internal_0` is locked against `clear_slot`, `deactivate_client` and `set_visible`** — the privileged identity must not end up in a half-empty or hidden state. Use individual setters for targeted changes.
+- **`internal_0` is locked against `clear_slot`, `deactivate_client`, `set_visible` and `create_new_client`** — the privileged identity must not end up in a half-empty or hidden state. Use individual setters for targeted changes.
 - **The manifest comes with the code, the topology with the instance.** A release applies its own `authz_manifest.json` to the instance's `client_topology.local.json`.
 
 ---

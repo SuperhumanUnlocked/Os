@@ -23,6 +23,8 @@ from Gepetto.persistence.state_root import (
     MarkedStateReason,
     MarkedStateRefused,
     admit_state_path,
+    productive_marker,
+    productive_missing_hint,
     registry_db_path,
 )
 
@@ -491,11 +493,12 @@ class RegistryStore:
             )
         except sqlite3.OperationalError:
             if not create and not os.path.lexists(self._db_path):
-                raise RegistryMissingError(
-                    self._db_path,
-                    "does not exist; provision it explicitly "
-                    "(persistence CLI: `migrate up --db registry`)",
-                ) from None
+                advice = (
+                    productive_missing_hint("registry", recovery_arm=True)
+                    if productive_marker(self._db_path) is not None
+                    else "provision it explicitly (persistence CLI: `migrate up --db registry`)"
+                )
+                raise RegistryMissingError(self._db_path, f"does not exist; {advice}") from None
             raise
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
