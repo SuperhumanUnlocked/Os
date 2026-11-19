@@ -484,6 +484,24 @@ def _reset_breaker(breaker_path: Path, panic_path: Path) -> None:
     _safe_unlink(panic_path)
 
 
+def _store_directory_problem(db_path: Path) -> str | None:
+    """Make a missing store directory -- the one directory ``<state root>/<role>``,
+    never its parents -- or say why not. ``None`` when the directory is there."""
+    directory = db_path.parent
+    if directory.is_dir():
+        return None
+    root = directory.parent
+    if not root.is_dir():
+        return (f"the state root {root} of {db_path.name} does not exist; nothing was "
+                "created and nothing restored")
+    try:
+        directory.mkdir()
+    except OSError as error:
+        return (f"the store directory {directory} could not be created "
+                f"({type(error).__name__}: {error}); nothing was restored")
+    return None
+
+
 def _write_panic(
     path: Path,
     *,
@@ -799,15 +817,36 @@ def execute_recovery_plan(
             detail="panic marker present; auto-recovery halted. Fix the cause, "
                    "then `recover --reset-breaker`.",
         )
-    breaker = _tick_breaker(_load_breaker(breaker_path), policy, now)
-    _save_breaker(breaker_path, breaker)
-    if breaker.tripped:
-        _write_panic(
-            panic_path, db_name=context.db_name,
-            failure_class=plan.failure_class,
-            detail="circuit breaker exhausted; recovery attempts bounded.",
-            recovery_command=plan.recovery_command, now=now,
+
+    def cannot_write(detail: str) -> RecoveryResult:
+        return RecoveryResult(
+            plan, success=False, action_taken=RecoveryAction.FAIL_CLOSED,
+            detail=detail, recovery_command=plan.recovery_command,
         )
+
+    # The breaker, the panic marker and every arm write beside the store: a
+    # missing store directory is made here -- after the authority decided,
+    # this one directory only, inside a state root that exists.
+    directory_problem = _store_directory_problem(db_path)
+    if directory_problem is not None:
+        return cannot_write(directory_problem)
+    breaker = _tick_breaker(_load_breaker(breaker_path), policy, now)
+    try:
+        _save_breaker(breaker_path, breaker)
+    except OSError as error:
+        return cannot_write(f"the breaker sidecar {breaker_path} could not be written "
+                            f"({type(error).__name__}: {error}); nothing was restored")
+    if breaker.tripped:
+        try:
+            _write_panic(
+                panic_path, db_name=context.db_name,
+                failure_class=plan.failure_class,
+                detail="circuit breaker exhausted; recovery attempts bounded.",
+                recovery_command=plan.recovery_command, now=now,
+            )
+        except OSError as error:
+            return cannot_write(f"circuit breaker exhausted; the panic marker {panic_path} could not "
+                                f"be written ({type(error).__name__}: {error})")
         return RecoveryResult(
             plan, success=False, action_taken=RecoveryAction.FAIL_CLOSED,
             panic_marker=panic_path, breaker=breaker,
@@ -866,11 +905,15 @@ def execute_recovery_plan(
         )
 
     # Step 3: nothing to restore from -> fail-closed + panic.
-    _write_panic(
-        panic_path, db_name=context.db_name, failure_class=plan.failure_class,
-        detail="no valid snapshot and no seed fallback available.",
-        recovery_command=plan.recovery_command, now=now,
-    )
+    try:
+        _write_panic(
+            panic_path, db_name=context.db_name, failure_class=plan.failure_class,
+            detail="no valid snapshot and no seed fallback available.",
+            recovery_command=plan.recovery_command, now=now,
+        )
+    except OSError as error:
+        return cannot_write(f"no valid snapshot and no seed fallback; the panic marker {panic_path} "
+                            f"could not be written ({type(error).__name__}: {error})")
     return RecoveryResult(
         plan, success=False, action_taken=RecoveryAction.FAIL_CLOSED,
         panic_marker=panic_path, breaker=breaker,

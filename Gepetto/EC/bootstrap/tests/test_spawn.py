@@ -753,8 +753,11 @@ class TestBootPreflightOnAMarkedStateRoot:
 
     The campaign's own seams spawn the real `python -m Gepetto.persistence
     preflight [--dry-run]` from this checkout (dev code). The state root is
-    scratch; its DBs carry a stale `-wal` that any SQLite open would fold and
-    delete, so an unchanged tree means nothing opened them.
+    scratch; its DBs are stores at rest with a stale `-wal`. The diagnosis
+    reads such a store from a byte copy, so neither a changed nor an unchanged
+    tree tells whether a spawn reached the stores: the proof of reach is the
+    report (a verdict per store, or none), and the tree is asserted unchanged
+    on both roots.
     """
 
     _MARKER = '{"kind": "gepetto.productive-state-root", "schema_version": 1}'
@@ -799,23 +802,60 @@ class TestBootPreflightOnAMarkedStateRoot:
         monkeypatch.setenv("PYTHONPATH", str(Path(__file__).resolve().parents[4]))
         return state
 
+    _STORES = ("access", "registry")
+
     def _runs(self):
         dry = probes.collect_persistence_dry_run(sys.executable)
         live = campaign_module.default_persistence(sys.executable)()
         return [(dry.exit_code, dry.report), live]
 
+    @staticmethod
+    def _verdicts(report, name: str) -> list[tuple[str, str]]:
+        """Each block the report gives store ``name``: its `<name> | …` line
+        and the line under it (the reason or detail)."""
+        lines = [line.strip() for line in report]
+        return [(line, lines[i + 1] if i + 1 < len(lines) else "")
+                for i, line in enumerate(lines) if line.startswith(f"{name} | ")]
+
     def test_both_preflight_calls_refuse_and_touch_nothing(self, state):
+        """The refusal comes first: exit 1, the NOT_PRODUCTION_ROOT line, no
+        verdict for any store, the tree unchanged."""
         (state / "gepetto-productive-state-root.json").write_text(
             self._MARKER, encoding="utf-8")
         before = self._tree(state)
         for code, report in self._runs():
             assert code == 1, report
             assert any("| REFUSED | NOT_PRODUCTION_ROOT |" in line for line in report)
+            for name in self._STORES:
+                assert self._verdicts(report, name) == [], report
         assert self._tree(state) == before
 
-    def test_unmarked_the_same_calls_open_the_state(self, state):
-        """Non-vacuity: without the marker the very same spawns reach the DBs."""
-        before = self._tree(state)
-        for _code, report in self._runs():
-            assert not any("NOT_PRODUCTION_ROOT" in line for line in report)
-        assert self._tree(state) != before
+    def test_unmarked_both_calls_diagnose_each_store_and_leave_it_at_rest(self, state):
+        """Non-vacuity by the report: without the marker the very same spawns
+        give access and registry a verdict -- tables without the framework,
+        `needs_adoption`, so no arm and no boot -- and no refusal. The stores
+        at rest are diagnosed on a copy: their files stay as they were. The
+        missing governance store gets its own verdict in both reports: the
+        dry run plans the restore, the live run finds nothing to restore from
+        and fails closed (its directory made for the breaker) -- no traceback,
+        so registry after it is still reached."""
+        before = {k: v for k, v in self._tree(state).items() if k.startswith(self._STORES)}
+        (_, dry), (_, live) = self._runs()
+        for report in (dry, live):
+            assert not any("NOT_PRODUCTION_ROOT" in line for line in report), report
+            assert not any("Traceback" in line for line in report), report
+        reason = "operator setup required (needs_adoption); not auto-recoverable."
+        for name in self._STORES:
+            assert self._verdicts(dry, name) == [
+                (f"{name} | DRY-RUN | action=fail_closed | boots=False", f"reason: {reason}")], dry
+            assert self._verdicts(live, name) == [
+                (f"{name} | recovery fail_closed | success=False", f"detail: {reason}")], live
+        assert self._verdicts(dry, "governance") == [(
+            "governance | DRY-RUN | action=restore_snapshot | boots=True",
+            "reason: restore precedence: newest valid snapshot, then seed fallback if available "
+            "(snapshot=True, seed=False).")], dry
+        assert self._verdicts(live, "governance") == [(
+            "governance | recovery fail_closed | success=False",
+            "detail: no valid snapshot and no seed fallback; manual recovery required.")], live
+        after = {k: v for k, v in self._tree(state).items() if k.startswith(self._STORES)}
+        assert after == before

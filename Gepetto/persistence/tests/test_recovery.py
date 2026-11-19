@@ -626,6 +626,98 @@ class TestRegistrySeedWiring:
 
 
 # ==========================================================================
+# A store without its directory: a verdict, never a traceback
+# ==========================================================================
+
+
+def _entries(root: Path) -> list[str]:
+    return sorted(p.relative_to(root).as_posix() for p in root.rglob("*")) if root.exists() else []
+
+
+class TestAStoreWithoutItsDirectory:
+    """The breaker, the panic marker and the arms write beside the store. A
+    missing `<state root>/<role>` directory is made once, on the restore path
+    only, inside a state root that exists; a write that fails is FAIL_CLOSED."""
+
+    def _seeded(self, db: Path, mig: Path) -> RecoveryContext:
+        return _context(db, mig, db.parent / "snapshots", snapshot=True, seed=True, seed_cb=_fake_seed)
+
+    def _run(self, db: Path, ctx: RecoveryContext):
+        return execute_recovery_plan(plan_recovery(_classify(db), ctx.capability), ctx, POLICY)
+
+    def test_a_missing_file_in_its_directory_is_recovered_as_before(self, tmp_path):
+        mig = _migrations(tmp_path)
+        db = tmp_path / "state" / "registry" / "registry.db"
+        db.parent.mkdir(parents=True)
+        result = self._run(db, self._seeded(db, mig))
+        assert (result.success, result.action_taken) == (True, RecoveryAction.RESTORE_SEED), result.detail
+        assert _classify(db).category is IntegrityCategory.OK
+
+    def test_a_missing_directory_is_made_once_and_recovered_as_a_missing_file(self, tmp_path):
+        mig = _migrations(tmp_path)
+        state = tmp_path / "state"
+        state.mkdir()
+        db = state / "registry" / "registry.db"
+        result = self._run(db, self._seeded(db, mig))
+        assert (result.success, result.action_taken, result.detail) == (
+            True, RecoveryAction.RESTORE_SEED, "restored from committed seed baseline.")
+        assert [p for p in _entries(state) if "/" not in p] == ["registry"], "exactly one directory made"
+        assert _classify(db).category is IntegrityCategory.OK
+
+    def test_a_missing_state_root_fails_closed_and_creates_nothing(self, tmp_path):
+        mig = _migrations(tmp_path)
+        db = tmp_path / "no-state-root" / "registry" / "registry.db"
+        result = self._run(db, self._seeded(db, mig))
+        assert (result.success, result.action_taken) == (False, RecoveryAction.FAIL_CLOSED)
+        assert f"the state root {db.parent.parent} of registry.db does not exist" in result.detail
+        assert not (tmp_path / "no-state-root").exists()
+
+    def test_a_breaker_that_cannot_be_written_fails_closed_before_any_arm(self, tmp_path, monkeypatch):
+        mig = _migrations(tmp_path)
+        db = tmp_path / "state" / "registry" / "registry.db"
+        db.parent.mkdir(parents=True)
+        seeded: list[Path] = []
+
+        def denied(path, state):
+            raise PermissionError(13, "denied (seam)", str(path))
+
+        monkeypatch.setattr(recovery_mod, "_save_breaker", denied)
+        ctx = _context(db, mig, db.parent / "snapshots", snapshot=True, seed=True,
+                       seed_cb=lambda path: seeded.append(path) or _fake_seed(path))
+        result = self._run(db, ctx)
+        breaker = recovery_mod._breaker_path(db, ctx.db_name)
+        assert (result.success, result.action_taken) == (False, RecoveryAction.FAIL_CLOSED)
+        assert f"the breaker sidecar {breaker} could not be written (PermissionError" in result.detail
+        assert seeded == [] and not db.exists(), "no arm ran"
+
+    def test_a_panic_marker_that_cannot_be_written_fails_closed(self, tmp_path, monkeypatch):
+        mig = _migrations(tmp_path)
+        db = tmp_path / "state" / "registry" / "registry.db"
+        db.parent.mkdir(parents=True)
+
+        def denied(path, **_):
+            raise PermissionError(13, "denied (seam)", str(path))
+
+        monkeypatch.setattr(recovery_mod, "_write_panic", denied)
+        ctx = _context(db, mig, db.parent / "snapshots", snapshot=True, seed=False)
+        result = self._run(db, ctx)
+        panic = recovery_mod._panic_path(db, ctx.db_name)
+        assert (result.success, result.action_taken) == (False, RecoveryAction.FAIL_CLOSED)
+        assert f"the panic marker {panic} could not be written (PermissionError" in result.detail
+        assert result.recovery_command == plan_recovery(_classify(db), ctx.capability).recovery_command
+
+    def test_a_dry_run_reports_the_plan_and_creates_nothing(self, tmp_path, capsys):
+        mig = _migrations(tmp_path)
+        state = tmp_path / "state"
+        state.mkdir()
+        spec = DbSpec(name="registry", db_path=state / "registry" / "registry.db", migrations_dir=mig,
+                      seeds_dir=None, db_role="registry", schema_owner="EC")
+        assert main(["recover", "--db", "registry", "--dry-run"], db_registry={"registry": spec}) == 0
+        assert "registry | DRY-RUN | action=restore_snapshot | boots=True" in capsys.readouterr().out
+        assert _entries(state) == []
+
+
+# ==========================================================================
 # Qualified recovery of a productive store (BL-191: F191-01, release lock)
 # ==========================================================================
 
@@ -820,6 +912,42 @@ class TestQualifiedRecovery:
         assert db.with_name(db.name + "-wal").read_bytes() == self._WAL
         assert self._preserve_set(db) == []
         assert not [p for p in db.parent.iterdir() if "-tmp." in p.name]
+
+    def _missing_directory(self) -> Path:
+        """A productive registry whose `<state root>/registry` directory is gone."""
+        db = self._store()
+        shutil.rmtree(db.parent)
+        return db
+
+    def test_a_missing_productive_directory_is_made_only_under_a_granted_authority(self, monkeypatch, capsys):
+        """As the qualified missing-store case: the operator's `recover`
+        rebuilds the store from its seed, the directory made after the
+        authority decided."""
+        from Gepetto.persistence import cli as cli_mod
+        from Gepetto.persistence._db import applied_schema_version
+        from Gepetto.persistence.identity import verify_identity
+
+        db = self._missing_directory()
+        monkeypatch.setattr(cli_mod, "_registry_seed_restore", lambda baseline: _fake_seed)
+        specs = {"registry": DbSpec(name="registry", db_path=db, migrations_dir=self.mig, seeds_dir=None,
+                                    db_role="registry", schema_owner="EC",
+                                    baseline_path=self.tmp / "registry_baseline.json")}
+        assert main(["recover", "--db", "registry"], db_registry=specs) == 0, capsys.readouterr()
+        assert "registry | recovery restore_seed | success=True" in capsys.readouterr().out
+        assert _classify(db).category is IntegrityCategory.OK
+        assert verify_identity(db, expected_role="registry", expected_owner="EC").ok
+        with closing(sqlite3.connect(db)) as conn:
+            assert applied_schema_version(conn) == EXPECTED
+        assert not list(db.parent.glob("registry.db.rebuild-tmp.*"))
+
+    def test_a_refused_authority_creates_no_directory(self):
+        db = self._missing_directory()
+        (self.prod / "release.lock").write_text("{}", encoding="utf-8")
+        plan = RecoveryPlan(RecoveryAction.RESTORE_SNAPSHOT, "missing_empty", "operator", boots=True)
+        result = execute_recovery_plan(plan, self._ctx(db, _fake_seed), POLICY)
+        assert (result.success, result.action_taken) == (False, RecoveryAction.FAIL_CLOSED)
+        assert result.detail.startswith("RECOVERY_UNDER_RELEASE_LOCK:"), result.detail
+        assert not db.parent.exists()
 
     @pytest.mark.parametrize("production", [True, False], ids=["qualified", "not-the-production-root"])
     def test_recover_rebuilds_a_missing_productive_store_from_its_seed(self, monkeypatch, capsys, production):
