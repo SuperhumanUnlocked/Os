@@ -1,0 +1,85 @@
+{
+  "db_role": "governance",
+  "schema_owner": "MK",
+  "schema_version": 6,
+  "classes": [
+    "seedable-public"
+  ],
+  "exported_at": "2026-07-13T02:38:10.941067+00:00",
+  "tables": {
+    "clients": {
+      "columns": [
+        "client_id",
+        "display_name",
+        "client_type",
+        "client_kind",
+        "visible_in_ui",
+        "max_lines",
+        "max_bytes",
+        "worker_authorized",
+        "governance_authorized",
+        "registry_authorized",
+        "status",
+        "description"
+      ],
+      "rows": [
+        {
+          "client_id": "external_1",
+          "display_name": "Claude",
+          "client_type": "external",
+          "client_kind": "external",
+          "visible_in_ui": 1,
+          "max_lines": 0,
+          "max_bytes": 0,
+          "worker_authorized": 0,
+          "governance_authorized": 0,
+          "registry_authorized": 0,
+          "status": "active",
+          "description": "Claude via MCP (Anthropic)"
+        },
+        {
+          "client_id": "external_2",
+          "display_name": "ChatGPT",
+          "client_type": "external",
+          "client_kind": "external",
+          "visible_in_ui": 1,
+          "max_lines": 0,
+          "max_bytes": 0,
+          "worker_authorized": 0,
+          "governance_authorized": 0,
+          "registry_authorized": 0,
+          "status": "active",
+          "description": null
+        },
+        {
+          "client_id": "internal_0",
+          "display_name": "Gepetto_UI",
+          "client_type": "internal",
+          "client_kind": "internal",
+          "visible_in_ui": 0,
+          "max_lines": 0,
+          "max_bytes": 0,
+          "worker_authorized": 0,
+          "governance_authorized": 1,
+          "registry_authorized": 1,
+          "status": "active",
+          "description": "Gepetto Workbench UI (Admin)"
+        },
+        {
+          "client_id": "internal_2",
+          "display_name": "Spark",
+          "client_type": "internal",
+          "client_kind": "internal",
+          "visible_in_ui": 1,
+          "max_lines": 0,
+          "max_bytes": 0,
+          "worker_authorized": 1,
+          "governance_authorized": 0,
+          "registry_authorized": 0,
+          "status": "active",
+          "description": "Local LLMs on Spark via HTTP"
+        }
+      ]
+    }
+  }
+}

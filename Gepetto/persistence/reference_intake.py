@@ -211,6 +211,9 @@ class ReferenceDiff:
     candidate_public: tuple[str, ...]
     candidate_rows: Mapping[str, Mapping[str, Any]] = field(repr=False)
     _candidate: ReferenceBaseline = field(repr=False, compare=False)
+    # Set when the outgoing artifact is an accepted shipped one whose version
+    # label was waived (``ACCEPTED_OUTGOING_ARTIFACTS``); ``None`` otherwise.
+    outgoing_label_accepted: Optional[AcceptedOutgoingArtifact] = None
 
     @property
     def unchanged(self) -> bool:
@@ -247,9 +250,66 @@ def _source(role: str) -> ReferenceSource:
     return source
 
 
-def _load(tree: Path, source: ReferenceSource) -> ReferenceBaseline:
+@dataclass(frozen=True)
+class AcceptedOutgoingArtifact:
+    """A shipped outgoing artifact whose ``schema_version`` label is behind its
+    own tree's migration head while its columns and rows are valid there.
+
+    Matched byte for byte (``sha256``) with ``declared_version`` and
+    ``tree_head``; only the version check is waived, and only for the
+    outgoing side of a diff.
+    """
+
+    role: str
+    sha256: str
+    declared_version: int
+    tree_head: int
+    label: str
+
+
+# One narrowly bound exception: v1.5.0 shipped its governance baseline at
+# schema_version 6 beside migration head 7. Temporary: remove the entry once
+# v1.5.0 is neither ``current`` nor ``previous`` in production.
+ACCEPTED_OUTGOING_ARTIFACTS: tuple[AcceptedOutgoingArtifact, ...] = (
+    AcceptedOutgoingArtifact(
+        role="governance",
+        sha256="2051a7b749a910ffdd28d29ec416deb62d31a73aa941c99e5a67607a1f5b555f",
+        declared_version=6, tree_head=7, label="v1.5.0",
+    ),
+)
+
+
+def _accepted_entry(tree: Path, source: ReferenceSource) -> Optional[AcceptedOutgoingArtifact]:
+    """The accepted-artifact entry whose role and sha256 match ``tree``'s
+    artifact, or ``None``. The declared version and the tree head are
+    checked by ``load_reference_baseline`` itself."""
     try:
-        baseline = load_reference_baseline(tree, source)
+        sha = hashlib.sha256(source.baseline_path(tree).read_bytes()).hexdigest()
+    except OSError:
+        return None
+    return next((e for e in ACCEPTED_OUTGOING_ARTIFACTS
+                 if e.role == source.db_role and e.sha256 == sha), None)
+
+
+def _load_outgoing(tree: Path, source: ReferenceSource
+                   ) -> tuple[ReferenceBaseline, Optional[AcceptedOutgoingArtifact]]:
+    """The outgoing artifact, strictly; failing that, once more with the
+    version check waived when the file is an accepted shipped artifact.
+    Any other refusal, and a mismatch of its declared version or tree
+    head, stays ``REFERENCE_SOURCE_INVALID``."""
+    try:
+        return _load(tree, source), None
+    except ReferenceRefused:
+        entry = _accepted_entry(tree, source)
+        if entry is None:
+            raise
+    return _load(tree, source, accepted_label=(entry.declared_version, entry.tree_head)), entry
+
+
+def _load(tree: Path, source: ReferenceSource, *,
+          accepted_label: Optional[tuple[int, int]] = None) -> ReferenceBaseline:
+    try:
+        baseline = load_reference_baseline(tree, source, accepted_label=accepted_label)
     except LaneReferenceRefused as refused:
         raise ReferenceRefused(ReferenceRefusal.SOURCE_INVALID, f"{tree}: {refused.subject}",
                                refused.detail) from refused
@@ -278,11 +338,13 @@ def diff_reference(role: str, outgoing_root: Path, candidate_root: Path) -> Refe
     contract change (a column added, dropped or reclassified by a schema step)
     is named in ``columns`` and never marks an ID changed. Refuses
     ``REFERENCE_SOURCE_INVALID`` when either artifact is unreadable or invalid
-    against its own tree.
+    against its own tree; the one exception is an outgoing artifact listed in
+    ``ACCEPTED_OUTGOING_ARTIFACTS`` (its version label only), named in
+    ``outgoing_label_accepted``. The candidate side is never waived.
     """
     source = _source(role)
     outgoing_root, candidate_root = Path(outgoing_root), Path(candidate_root)
-    outgoing = _load(outgoing_root, source)
+    outgoing, accepted = _load_outgoing(outgoing_root, source)
     candidate = _load(candidate_root, source)
     outgoing_sha = _sha256(source.baseline_path(outgoing_root), outgoing_root)
     candidate_sha = _sha256(source.baseline_path(candidate_root), candidate_root)
@@ -318,6 +380,7 @@ def diff_reference(role: str, outgoing_root: Path, candidate_root: Path) -> Refe
         candidate_rows=MappingProxyType(
             {key: MappingProxyType(dict(new_rows[key])) for key in affected}),
         _candidate=candidate,
+        outgoing_label_accepted=accepted,
     )
 
 
@@ -1105,7 +1168,9 @@ def run_reference_adds(authority: Any, ids: Any, *, governance_db: Path, registr
 
 __all__ = [
     "ABSENT",
+    "ACCEPTED_OUTGOING_ARTIFACTS",
     "ADD_ACTOR",
+    "AcceptedOutgoingArtifact",
     "PRODUCTION_TOOLINGS",
     "REHEARSAL_TOOLINGS",
     "AddOutcome",
