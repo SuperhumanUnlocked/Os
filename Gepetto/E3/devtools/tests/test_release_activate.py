@@ -349,6 +349,25 @@ def _flow_lock(prod: Prod, token: str = "f" * 32, pid: int | None = None) -> byt
 
 _BROKEN_PROBES = "\nraise RuntimeError('this release cannot run its probes')\n"
 
+# A release whose own manifest reader cannot answer: `release_identity` asked
+# for an explicit root (the reader's call) raises; the default-root calls the
+# rest of this code makes (`is_production_root`) are passed through.
+_BROKEN_MANIFEST_READER = """
+
+_release_identity_unbroken = release_identity
+
+
+def release_identity(*args, **kwargs):
+    if kwargs.get("root") is not None:
+        raise RuntimeError("this release cannot read a manifest")
+    return _release_identity_unbroken(*args, **kwargs)
+"""
+
+
+def _break_manifest_reader(release: Path) -> None:
+    state_root = release / "Gepetto" / "persistence" / "state_root.py"
+    write(state_root, state_root.read_text(encoding="utf-8") + _BROKEN_MANIFEST_READER)
+
 
 def _failed_attempt(prod: Prod, *, phase: str = "MIGRATED", terminal: str = "FAILED_AFTER_STOP",
                     bound: str | None = "r2", receipt: bool = True) -> Path:
@@ -2138,6 +2157,52 @@ class TestEmergencyProof:
         result = _switch_back_from(prod, seam="function global:Get-CimInstance { throw 'Access denied (seam)' }")
         self._refused(prod, result, "BLOCKED: the process table cannot be read (Access denied (seam))")
 
+    @pytest.mark.parametrize("case", ["lifecycle-lock-held", "process-unreadable", "listener-table-unreadable"])
+    def test_what_the_emergency_proof_cannot_clear_refuses(self, prod, case):
+        """The second way's remaining refusals: the bound lifecycle lock held
+        by a live pid; a live python whose command line cannot be read (seam:
+        the process table reports it without one, as CIM does for another
+        user's process) still unreadable after the three re-asks; a TCP
+        listener table that cannot be read (seam: Get-NetTCPConnection
+        throws, as an access failure does)."""
+        _failed_attempt(prod)
+        if case == "lifecycle-lock-held":
+            write(prod.lock, json.dumps({"pid": os.getpid(), "run_id": "campaign:live", "started_at": "x"}))
+            result = _switch_back_from(prod)
+            named = f"a lifecycle lock is held (held by live pid {os.getpid()}): {prod.lock}"
+        elif case == "process-unreadable":
+            child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"], creationflags=NO_WINDOW)
+            try:
+                table = _ps_table({"ProcessId": child.pid, "Name": "python.exe"})
+                result = _switch_back_from(prod, seam=f"function global:Get-CimInstance {{ {table} }}")
+            finally:
+                child.kill()
+                child.wait(timeout=30)
+            named = (f"BLOCKED: processes that cannot be read cannot be cleared: python.exe pid {child.pid}; "
+                     "this tool never ends a process")
+        else:
+            result = _switch_back_from(
+                prod, seam="function global:Get-NetTCPConnection { throw 'listener table denied (seam)' }")
+            named = ("BLOCKED: the emergency proof cannot observe: the TCP listener table cannot be read "
+                     "(listener table denied (seam))")
+        self._refused(prod, result, named)
+        assert "[fence] emergency proof: the failed attempt of releases\\r2" in result.stdout
+        assert "[fence] emergency proof (receipt" not in result.stdout
+
+    def test_a_target_its_own_interpreter_cannot_read_is_refused(self, prod):
+        """The failed release's interpreter is gone, so the target's manifest
+        was not read on it either; the second way reads it on the target's
+        own interpreter, whose manifest reader does not answer: refused."""
+        _failed_attempt(prod)
+        r1 = prod.root / "releases" / "r1"
+        (prod.root / "releases" / "r2" / ".venv" / "Scripts" / "python.exe").unlink()
+        _break_manifest_reader(r1)
+        result = _switch_back_from(prod)
+        self._refused(prod, result, f"release r1 cannot be verified on its own interpreter: the manifest reader "
+                                    f"failed on {r1} (exit 1)")
+        assert "[fence] emergency proof: the failed attempt of releases\\r2" in result.stdout
+        assert "[verify] release r1 intact" not in result.stdout
+
     @pytest.mark.parametrize("attempt,named", [
         ({"receipt": False}, "no receipt in "),
         ({"phase": "SNAPSHOTTED"}, "is at phase SNAPSHOTTED, not SWITCHED or later"),
@@ -3424,6 +3489,44 @@ class TestCutoverRefusals:
         assert "[probes] releases\\v2.0.0 answers its fence probes" in result.stdout
         assert "[confirm]" not in result.stdout
         assert not (temp / "stop.json").exists() and not prod.release_lock.exists() and not _snapshots(prod)
+
+    def test_a_tag_an_earlier_attempt_proved_failed_is_refused_before_the_stop(
+            self, prod, store, source, prepared, tmp_path):
+        """F191-11 for the candidate: an earlier attempt of v2.0.0 (its tag
+        and commit) ended FAILED_AFTER_STOP after the cut-over; BLOCKED
+        before the confirmation, nothing stopped, the pointers as they were."""
+        candidate = _candidate(prod, store, prepared)
+        earlier = _attempt_receipt(prod, "v2.0.0", "STARTED", "FAILED_AFTER_STOP")
+        temp = tmp_path / "t"
+        result = _run_flow(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), temp, "v2.0.0\n")
+        _refused_untouched(prod, result, ("r1", None))
+        assert (f"release: refused: release v2.0.0 is a failed release attempt: its receipt {earlier} ended "
+                "FAILED_AFTER_STOP after the cut-over (phase STARTED); a failed release is never made current "
+                "again; release a new tag instead; nothing was stopped") in result.stderr
+        assert "[probes] releases\\v2.0.0 answers its fence probes" in result.stdout
+        assert "[probes] the emergency proof runs" not in result.stdout and "[confirm]" not in result.stdout
+        assert not (temp / "stop.json").exists() and not prod.release_lock.exists() and not _snapshots(prod)
+        own = [json.loads(path.read_text(encoding="utf-8")) for path in (prod.root / "release-ops").glob("*.json")
+               if path != earlier]
+        assert [(doc["terminal"], doc["phase"], doc["confirmed_at"]) for doc in own] == [("BLOCKED", "PREVIEWED", None)]
+
+    def test_an_outgoing_release_that_cannot_read_its_manifest_stops_nothing(
+            self, prod, store, source, prepared, tmp_path):
+        """The emergency proof's future target is read on its own
+        interpreter before the stop: the outgoing r1's manifest reader does
+        not answer, so the flow ends BLOCKED before the confirmation."""
+        candidate = _candidate(prod, store, prepared)
+        outgoing = prod.root / "releases" / "r1"
+        _break_manifest_reader(outgoing)
+        temp = tmp_path / "t"
+        result = _run_flow(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), temp, "v2.0.0\n")
+        _refused_untouched(prod, result, ("r1", None))
+        assert (f"release: refused: the emergency proof cannot run before the stop: the manifest reader failed on "
+                f"{outgoing} (exit 1); nothing was stopped") in result.stderr
+        assert "[probes] releases\\v2.0.0 answers its fence probes" in result.stdout and "[confirm]" not in result.stdout
+        assert not (temp / "stop.json").exists() and not prod.release_lock.exists() and not _snapshots(prod)
+        receipt = _receipt(prod)
+        assert (receipt["terminal"], receipt["phase"], receipt["confirmed_at"]) == ("BLOCKED", "PREVIEWED", None)
 
     def test_a_blocking_final_rehearsal_leaves_current_unchanged(self, prod, store, source, prepared, tmp_path):
         """The outgoing reference names external_1 differently from the

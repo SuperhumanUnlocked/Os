@@ -252,6 +252,13 @@ not yet a verdict), so a refusal comes while production still runs:
 - **Binding entry:** the tools of the newest release on disk (Runbook rule). A sealed older release's
   own tools do not carry the guard. There is no override: who wants the failed code back releases a
   new tag.
+- **The newest release on disk** is the release under `<ProdRoot>\releases\` whose `release.json`
+  carries the latest `materialized_at` (UTC, written by materialize; the only order the tools record)
+  — not the highest tag, and not the one `current` or `previous` names. After a way back it is the
+  failed release, whose tools carry this guard. Read it from the manifests only (no tool runs):
+  `Get-ChildItem <ProdRoot>\releases -Directory | % { $m = Get-Content -Raw -LiteralPath (Join-Path $_.FullName 'release.json') | ConvertFrom-Json; [pscustomobject]@{ id = $_.Name; tag = $m.tag; materialized_at = $m.materialized_at } } | Sort-Object materialized_at | Select-Object -Last 1`.
+  A release whose `release.json` does not parse is never taken for the newest; its tools need their
+  own interpreter (the target's manifest is read on it, except on switch-back's emergency proof).
 
 **Journal** `<ProdRoot>\activation.json` =
 `{op, target, old_current, step, started_at, updated_at}` (closed: sealed releases read it with
@@ -439,6 +446,15 @@ receipt's `manual_actions` (`way back <n>: …`, `option A: …`).
 with the receipt's sha256, intact and stamped for its role (on a byte copy); `--restored` proves each
 live store file is its snapshot's bytes (no SQLite open, no `-wal` / `-journal` beside it). One line per
 role, a verdict, exit 0 / 1 / 3.
+
+**A restore or store check that cannot run.** The two `release-store-check` lines and the four `restore`
+lines run as the current release — after a failed attempt the failed release's code on its interpreter
+(a limit of BL-191: switch-back is proven without that code, the restores are not; BL-195, store
+generations, removes it). When one of them cannot run — no interpreter, a traceback, no verdict line, an
+exit other than 0 / 1 / 3 — **stop**: start nothing, re-point nothing (no switch-back, no `activate`, no
+junction by hand), restore nothing by hand (no file copy, no `restore` from another release's
+interpreter); leave the stores and the receipt as they are and take the output and the receipt to the
+PL.
 
 **Flow, leg 4 — start and verify, once.** `"<ProdRoot>\gepetto.cmd" start --release` with the
 candidate root as cwd; its output is shown and kept. Its exit is the MainHost verdict (0 READY, 3

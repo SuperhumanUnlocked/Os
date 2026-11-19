@@ -556,3 +556,72 @@ class TestAnObservationNotMadeRefuses:
         assert status.exit_class is ExitClass.FAILED and status.cause == "UNKNOWN"
         assert status.services[0].state is LifecycleState.UNKNOWN
         assert reason in status.services[0].detail
+
+    @pytest.mark.parametrize(
+        "fault,reason",
+        [
+            pytest.param(_fault_netstat_exit,
+                         "the TCP table (netstat) exited 1 (The requested operation requires elevation.)",
+                         id="netstat-non-zero-exit"),
+            pytest.param(_fault_process_query,
+                         "the process table (Win32_Process) exited 1 (Get-CimInstance: Access denied)",
+                         id="process-query-failing"),
+        ],
+    )
+    def test_restart_refuses_before_its_stop_and_its_start(self, monkeypatch, tmp_path, fault, reason):
+        monkeypatch.setattr(probes.subprocess, "run", lambda argv, **kwargs: fault(argv))
+        monkeypatch.setattr(probes.shutil, "which", lambda name: "pwsh")
+        stops: list[int] = []
+        starts: list[dict] = []
+        ops = MainHostOperations(
+            logs_dir=tmp_path,
+            load_config=lambda: (make_config(), ""),
+            observe=lambda context=None, facts=None: CampaignObservations(
+                ports=probes.observe_ports(sorted(PORTS.values()))
+            ),
+            stop_leaf=lambda port, signature, **kwargs: stops.append(port),
+            start_campaign=lambda *args, **kwargs: starts.append(kwargs),
+        )
+        restarted = ops.restart()
+        assert restarted.exit_class is ExitClass.FAILED and restarted.cause == "REFUSED"
+        assert restarted.exit_code == 1
+        assert stops == [] and starts == []
+        assert "access is UNKNOWN and forbids mutation" in restarted.detail
+        assert reason in restarted.detail
+
+    @pytest.mark.parametrize(
+        "fault,reason",
+        [
+            pytest.param(_fault_netstat_not_executable,
+                         "the TCP table (netstat) could not be run: FileNotFoundError",
+                         id="netstat-not-executable"),
+            pytest.param(_fault_netstat_exit,
+                         "the TCP table (netstat) exited 1 (The requested operation requires elevation.)",
+                         id="netstat-non-zero-exit"),
+        ],
+    )
+    def test_the_start_entry_spawns_nothing_and_exits_one(self, monkeypatch, tmp_path, fault, reason):
+        """`gepetto start` through the bootstrap entry (`main`) and
+        MainHostOperations.start: the real observe -> plan -> apply chain on
+        the faulted probes; only configuration, preflight and the OS spawn
+        are the test's (a passing preflight, a recording spawner)."""
+        import io
+
+        from Gepetto.EC.bootstrap import __main__ as cli
+
+        monkeypatch.setattr(probes.subprocess, "run", lambda argv, **kwargs: fault(argv))
+        monkeypatch.setattr(probes.shutil, "which", lambda name: "pwsh")
+        spawner = RecordingSpawner()
+
+        def campaign(progress=None, *, facts=None, lock=None):
+            preflight = passing_preflight()
+            start = plan(preflight=preflight, observations=cli.observe(preflight.context, facts), facts=facts)
+            return apply(start, runtime_for(tmp_path, spawner=spawner, lock=lock), facts=facts)
+
+        out, err = io.StringIO(), io.StringIO()
+        code = cli.main(["start"], stdout=out, stderr=err, campaign=campaign, open_ui=lambda: "")
+        text = out.getvalue()
+        assert code == cli.EXIT_FAILED, text + err.getvalue()
+        assert spawner.calls == [], "a start spawned onto ports nobody observed"
+        assert "FAILED(BLOCKED)" in text
+        assert reason in text
