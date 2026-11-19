@@ -2,8 +2,8 @@
 
 **Component:** Gepetto.MK.Governance
 **Fact Sheet Version:** v1.3.0
-**Describes Code Version:** `931aa501`
-**Last Updated:** 2026-11-02
+**Describes Code Version:** `fa212594`
+**Last Updated:** 2026-11-19
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 

@@ -2,7 +2,7 @@
 
 **Component:** `Gepetto.EC.Registry`
 **Path:** `Gepetto/EC/registry/`
-**Describes Code Version:** `1cf03522` · **Last Updated:** 2026-10-17
+**Describes Code Version:** `fa212594` · **Last Updated:** 2026-11-19
 
 ---
 
@@ -42,12 +42,12 @@ path: `state_root.registry_db_path()`) refuses with a `RegistryOpenRefused`
 | Code | Class | When |
 |------|-------|------|
 | `NOT_PRODUCTION_ROOT` | `ProductiveRegistryRefused` | the DB lies under a productive-state-root marker (`state_root.productive_marker`, via any spelling incl. instance config, explicit path, junction alias) and the code is not `is_production_root()`. Checked **before** `sqlite3.connect`; marker first, so an unmarked path never reads a release manifest; not cached. `create=True` does not lift it |
-| `REGISTRY_MISSING` | `RegistryMissingError` | the DB does not exist — default or explicit path, production or dev. The ordinary open is **one** SQLite connect with `mode=rw`, which never creates a file; when it fails and the path does not exist, the failure is `REGISTRY_MISSING`. No race between a check and the open can create a file |
+| `REGISTRY_MISSING` | `RegistryMissingError` | the DB does not exist — default or explicit path, production or dev. The ordinary open is **one** SQLite connect with `mode=rw`, which never creates a file; when it fails and the path does not exist, the failure is `REGISTRY_MISSING`. No race between a check and the open can create a file. The detail names the next step: under a productive marker `recover it: python -m Gepetto.persistence recover --db registry`; otherwise `provision it explicitly (persistence CLI: migrate up --db registry)` |
 
 `create=True` is the explicit provisioning intent (`mode=rwc`: directory and
 empty DB created when absent); it never bypasses the marker guard. No
 production code passes it. The legitimate creators work outside
-`RegistryStore`: `persistence migrate up` and recovery (snapshot restore; the
+`RegistryStore`: `persistence migrate up` on an unmarked root only, and recovery (on a productive root only under a qualified-recovery authority; snapshot restore; the
 seed fallback migrates and stamps the fresh file through the persistence runner
 before the baseline import opens the store), `seed` and `adopt`. Tests create
 through `test_support.apply_registry_migrations` or `create=True`.
@@ -961,13 +961,12 @@ A productive state root also carries the marker `gepetto-productive-state-root.j
 the root as productive so that no code other than the active CURRENT can open its stores; it
 grants no authority by itself, and under it no migration ever creates or migrates a store.
 
-**2 — Which case** (PL ruling 2026-11-17). A registry comes to exist in exactly one of three
-ways; none of them is `migrate up` on a productive root:
+**2 — Which case.** A registry comes to exist in exactly one of two
+ways; neither is `migrate up` on a productive root:
 
 | Case | How |
 |---|---|
 | **A new production** (no productive state yet) | **INITIAL BOOTSTRAP**, once, on the **unmarked** state root: steps 3–5 below build and fill the store; the productive marker is created **last**, after every store exists. Procedure: `Core/Runbook.md`, the initial bootstrap Golden Path |
-| **A new role in a running production** | only by a **release** (`gepetto.cmd release <tag>`; its `release-migrate` after the cut-over) |
 | **A lost store in a running production** | only by **recovery** (`python -m Gepetto.persistence recover --db registry`, the qualified recovery of the persistence FACT_SHEET) |
 
 `python -m Gepetto.persistence status` names the gap; there is no auto-create and no

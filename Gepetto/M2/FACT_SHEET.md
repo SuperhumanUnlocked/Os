@@ -2,8 +2,8 @@
 
 **Component:** Gepetto.M2  
 **Fact Sheet Version:** v1.3.0
-**Describes Code Version:** `86eef0fa`
-**Last Updated:** 2026-11-02
+**Describes Code Version:** `fa212594`
+**Last Updated:** 2026-11-19
 **Maintainer:** Mirko Kubin  
 **Status:** Production-Ready
 
@@ -148,7 +148,7 @@ configuration failure.
 |------------|---------|--------------|
 | S0 Registry DB (local SQLite) | Profile lookup, endpoint resolution | FATAL at startup; at runtime `/health` 503 `unhealthy` + `registry_error`, `/execute` 503 `registry_unavailable`, `/api/profiles` 503 |
 | MK governance DB (`DEFAULT_DB_REGISTRY["governance"]`) | Caller gate roster/bindings; Worker capability projection | Caller gate 403 `CALLER_GATE_STORE_UNAVAILABLE`; an unreadable projection fails the Worker bundle closed |
-| Access DB (`DEFAULT_DB_REGISTRY["access"]`) | `execution_results` capture/rehydration | Capture no-ops (fail-open) |
+| Access DB (`DEFAULT_DB_REGISTRY["access"]`) | `execution_results` capture/rehydration | Capture no-ops (fail-open); the opener (`identity/stores/_sqlite_conn.py`) never creates a productive `access.db` (`STORE_MISSING`, advice `restore --db access --snapshot <path>`) and refuses a schema mismatch with `SCHEMA_VERSION_MISMATCH` (productive: the release instruction; lane: `migrate up --db access`) |
 | S5 Worker (localhost `services.workerbee.port`: prod 8300 / L1 18300 / L2 28300) | Worker execution (`/run`) | Degraded: `worker_ready=false` on `/api/profiles` and `/api/worker/models`; a worker-capable model's `/execute` answers 503 (no chat fallback); non-worker models keep chat |
 | S2 Router (localhost `services.router.port`: prod 8000 / L1 18000 / L2 28000) | Chat passthrough | Chat execution fails |
 | Agent (Spark) | Live Ollama model list | Best-effort (Ollama profiles empty if unreachable) |

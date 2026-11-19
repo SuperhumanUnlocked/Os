@@ -1,9 +1,9 @@
 # Persistence Framework — Fact Sheet
 
 **Component:** Gepetto.Persistence
-**Fact Sheet Version:** v1.11.0
-**Describes Code Version:** `2c1bd5f9`
-**Last Updated:** 2026-11-15
+**Fact Sheet Version:** v1.12.0
+**Describes Code Version:** `fa212594`
+**Last Updated:** 2026-11-19
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -130,15 +130,15 @@ python -m Gepetto.persistence <command> [options]
 | Command | Purpose |
 |---------|---------|
 | `status [--db <n>]` | Report per-DB schema version vs. expected. Exit 0 iff every listed DB is OK — `assessment` included (its line carries `NOT_BOOT_GATED`; `unstamped` counts as OK). A store under a productive marker never gets `migrate up` as its `recovery:` line (Bootstrap Check below). |
-| `migrate up --db <n> [--target N] [--dry-run]` | Apply pending migrations to an **unmarked** (dev, lane, test) store. A real apply with pending work takes a verified `pre_migration` snapshot first; a snapshot failure aborts the migration. Dry runs and fresh DBs take none. On a **marked** (productive) store it never migrates and never opens the live file: version, `CODE_TOO_OLD` and `--dry-run` come from a byte copy (`migration_admission.pending_from_copy`). No pending work → `no pending migrations`, exit 0. Pending work → stderr `migrate up \| REFUSED \| RELEASE_MIGRATION_REQUIRED \| <path> pending migrations NNN, … (vA -> vB); pending migrations of a productive store run only inside a release: gepetto.cmd release <tag> (Core/Runbook.md, Release with one command)`, exit 1. An absent marked store → `REFUSED \| STORE_MISSING`, exit 1: a migration never creates one. |
-| `adopt --db <n> --as-version N` | One-shot adoption of pre-existing DB with fingerprint verification. |
+| `migrate up --db <n> [--target N] [--dry-run]` | Apply pending migrations to an **unmarked** (dev, lane, test) store. A real apply with pending work takes a verified `pre_migration` snapshot first; a snapshot failure aborts the migration. Dry runs and fresh DBs take none. On a **marked** (productive) store it never migrates and never opens the live file: version, `CODE_TOO_OLD` and `--dry-run` come from a byte copy (`migration_admission.pending_from_copy`). No pending work → `no pending migrations`, exit 0. Pending work → stderr `migrate up \| REFUSED \| RELEASE_MIGRATION_REQUIRED \| <path> pending migrations NNN, … (vA -> vB); pending migrations of a productive store run only inside a release: gepetto.cmd release <tag> (Core/Runbook.md, Release with one command)`, exit 1. An absent marked store → `REFUSED \| STORE_MISSING`, exit 1: a migration never creates one. A store newer than the code → stderr `<db> \| REFUSED \| CODE_TOO_OLD \| schema version N exceeds this code's highest migration M; run a release that carries it`, exit 1 (marked and unmarked). |
+| `adopt --db <n> --as-version N` | One-shot adoption of a pre-existing DB with fingerprint verification. A missing store is refused (exit 1); on a productive store the advice is `recover --db <n>` (a role without a recovery arm: `restore --db <n> --snapshot <path>`), never `migrate up`. |
 | `seed --db <n> [--force]` | Apply ordered seed files. Refuses on non-empty target unless `--force`. |
 | `stamp [--db <n>]` | Write the `_sys_metadata` identity stamp (role + owner). Default: every boot-gated DB. Idempotent; refuses to overwrite a differing stamp. |
 | `snapshot --db <n>` | Take a restore-eligible curation snapshot beside the DB file. Refuses (exit 1) unless the DB classifies OK. |
 | `export-baseline --db <n> [--force-min-row-shrink]` | Manifest-validated curated export through the structural + semantic gate. **Dev checkout only:** it writes a tracked source file, so it refuses with `NOT_DEV_CHECKOUT` on a release root or anything without a `.git` (`dev_checkout_refusal()`). |
-| `recover --db <n> [--dry-run] [--reset-breaker]` | Snapshot-first recovery with the role's capability arms. `--dry-run` prints the plan and mutates nothing; `--reset-breaker` clears the circuit breaker first (operator action after the root cause is fixed). On a productive store: refused `RECOVERY_UNDER_RELEASE_LOCK` while `<ProdRoot>\release.lock` exists (dry run included, before anything is read); a missing store is planned onto the role's arms; every arm runs only under a qualified-recovery authority (Qualified recovery below). |
+| `recover --db <n> [--dry-run] [--reset-breaker]` | Snapshot-first recovery with the role's capability arms. `--dry-run` prints `<db> \| DRY-RUN \| action=<a> \| boots=<bool>`, `reason:` and `recovery:`, mutates nothing and exits 0; for a restore plan `boots` is true only with a source a live run would find (*Dry-run readiness* below); `--reset-breaker` clears the circuit breaker first (operator action after the root cause is fixed). On a productive store: refused `RECOVERY_UNDER_RELEASE_LOCK` while `<ProdRoot>\release.lock` exists (dry run included, before anything is read); a missing store is planned onto the role's arms; every arm runs only under a qualified-recovery authority (Qualified recovery below). |
 | `restore --db <n> --snapshot <path> [--allow-downgrade] [--dry-run] [--actor A]` | Operator rollback to a NAMED snapshot (any direction, healthy DB); see Restore below. Exit 0 success / dry run passed, 1 refused or failed. On a productive store refused `RECOVERY_UNDER_RELEASE_LOCK` while a release holds the lock, before its first side effect (dry run included). |
-| `preflight [--dry-run] [--release]` | Boot gate over every boot-gated DB (`assessment` observed only). No `--db`. First checks the release manifest (exit 1 on an INVALID manifest, before any DB is touched); then loads the resilience policy — on fallback a live run refuses with exit 3 without touching any DB, a `--dry-run` warns and plans with the fallback. Never resets the breaker. `--release` (the bootstrap's release-mode start) classifies and plans first and executes that same plan: a `restore_snapshot`/`restore_seed` plan is never executed — stderr `<db> \| REFUSED \| action=<a> \| …` plus `recovery: python -m Gepetto.persistence recover --db <db>`, the DB counts as not bootable (exit 1), nothing written; every other action as without the flag. |
+| `preflight [--dry-run] [--release]` | Boot gate over every boot-gated DB (`assessment` observed only). No `--db`. First checks the release manifest (exit 1 on an INVALID manifest, before any DB is touched); then loads the resilience policy — on fallback a live run refuses with exit 3 without touching any DB, a `--dry-run` warns and plans with the fallback. `--dry-run` exits 0 iff every boot-gated DB would boot, else 1 (also under the fallback); a restore plan counts as bootable only with a restore source (*Dry-run readiness* below). Never resets the breaker. `--release` (the bootstrap's release-mode start) classifies and plans first and executes that same plan: a `restore_snapshot`/`restore_seed` plan is never executed — stderr `<db> \| REFUSED \| action=<a> \| …` plus `recovery: python -m Gepetto.persistence recover --db <db>`, the DB counts as not bootable (exit 1), nothing written; every other action as without the flag. |
 | `release-identity` | Read `release.json` beside the executing code. Exit 0 with an OK line on a release root, exit 0 with a DEV line on a checkout without a manifest, exit 1 with an INVALID line when a manifest exists and is not v1. The OK line is `release | OK | tag=… | commit=… | rehearsal=<bool> | root=… | production=<bool>`; `production` is `is_production_root()`, so beside the manifest it also resolves the state root (a config read). Touches no DB. The boot runs it before START/RESTART takes the lock (`EC/bootstrap` `probes.check_release_identity`, which reads only the `release | OK |` prefix) and again, lazily and only on a release root, for the pane-title label (`campaign.default_instance_label`: `production=True` → `PROD`, else `rehearsal=True` → `REHEARSAL`, anything else → `DEV <root folder>`). |
 | `release-preview --outgoing-root <dir> [--instance-dir <dir>]` | The candidate's store-free preview before STOP (Release preview, rehearsal and receipt check below). Exit 0 / 1 BLOCK / 3 refused. |
 | `release-rehearse --receipt <file> --outgoing-root <dir> --scratch-dir <dir> [--instance-dir <dir>]` | The candidate's final rehearsal over the receipt's snapshots (below). Exit 0 / 1 BLOCK / 3 refused. |
@@ -148,24 +148,24 @@ python -m Gepetto.persistence <command> [options]
 | `lane-provision --machine-config <absolute-dir> [--dry-run] [--reset-state]` | Build or resume the four stores of the lane this code runs from; see Lane provision below. `--reset-state` replaces Registry and Governance; see Lane state reset. Exit 0 when the lane ends COMPLETE or a dry run plans without refusal, 1 on any refusal or failed step, 2 on a usage error (e.g. no `--machine-config`). |
 | `resilience-policy-check [--policy-path PATH]` | Validate the MK resilience policy (default: canonical MK path). Exit 0 loaded and valid, 3 fallback engaged. |
 
-Exit codes: `0` success, `1` operational failure (and the productive-state refusal below), `2` argparse usage error, `3` resilience-policy fallback engaged (`preflight` live run, `resilience-policy-check`).
+Exit codes: `0` success, `1` operational failure (and the productive-state refusal below), `2` argparse usage error, `3` resilience-policy fallback engaged (`preflight` live run, `resilience-policy-check`) or a refused release command (`release-preview`, `release-rehearse`, `release-receipt-check`, `release-store-check`).
 
 **Productive-state guard (`cli.admission_refusal`).** One check in `main()` runs after parsing and before any handler. The verdict is `state_root.admit_state_path`, the same predicate every framework open applies; the CLI only collects every store path the command may open (`touched_store_paths`):
-- the `--db` spec, or every registered DB when the command is given none (`status`, `stamp`, `preflight`);
+- the `--db` spec, or every registered DB when the command is given none (`status`, `stamp`, `preflight`, `release-migrate`, `lane-provision`);
 - the registry, when a governance DB is in scope (its semantic gate reads the registry);
 - the `restore --snapshot` file.
 
-If `admit_state_path` refuses any of those paths (invalid marker, executing code not `is_production_root()` i.e. not the active CURRENT, or a marked root that is not this release's configured state root), the command prints `<command> | REFUSED | NOT_PRODUCTION_ROOT | <path> <detail>` to stderr and exits `1`. No handler runs and no file is touched, not even preflight's release-manifest check. An admitted store a handler finds absent ends with `<command> | REFUSED | STORE_MISSING | <path> <detail>`, exit `1`; only `migrate up` provisions one.
+If `admit_state_path` refuses any of those paths (invalid marker, executing code not `is_production_root()` i.e. not the active CURRENT, or a marked root that is not this release's configured state root), the command prints `<command> | REFUSED | NOT_PRODUCTION_ROOT | <path> <detail>` to stderr and exits `1`. No handler runs and no file is touched, not even preflight's release-manifest check. An admitted store a handler finds absent ends with `<command> | REFUSED | STORE_MISSING | <path> <detail>`, exit `1`; a marked store is created only by a qualified recovery's own replacement path (`recover`), and `migrate up` creates only unmarked stores.
 - An invalid or unreadable marker still marks (fail closed).
 - The marker is checked first, so an unmarked dev or test root never reads a release manifest.
 - Nothing is cached.
 
 | Commands | Guard |
 |---|---|
-| `status`, `migrate up` (incl. `--dry-run`), `adopt`, `seed`, `stamp`, `export-baseline`, `recover` (incl. `--dry-run`), `preflight` (incl. `--dry-run`), `snapshot`, `restore` (incl. `--dry-run`), `release-migrate` (every registered store) | guarded |
+| `status`, `migrate up` (incl. `--dry-run`), `adopt`, `seed`, `stamp`, `export-baseline`, `recover` (incl. `--dry-run`), `preflight` (incl. `--dry-run`), `snapshot`, `restore` (incl. `--dry-run`), `release-migrate` (every registered store), `lane-provision` (every registered store) | guarded |
 | `release-identity`, `resilience-policy-check`, `release-preview`, `release-rehearse`, `release-receipt-check`, `release-store-check` | not guarded: they open no live store (the release commands read release trees, instance files, receipts and store files as files; the rehearsal opens only its scratch copies, the store check only byte copies of the snapshots) |
 
-The read paths are guarded too, because none of them is write-free on every store. Their diagnosis of a store at rest with sidecars reads a copy (*Startup diagnosis*); every other read is a live open. `connect_read` is a plain `sqlite3.connect` with no `mode=ro`. The last connection to a WAL DB folds the `-wal` into the file and deletes the sidecars on close, and an open in an existing directory creates a missing DB file. `connect_read` is shared across MK, M2 and E3, so it is not made read-only here.
+The read paths are guarded too, because none of them is write-free on every store. On Windows their diagnosis of a store at rest with sidecars reads a copy (*Startup diagnosis*); on POSIX, and for every other read, it is a live open. `connect_read` is a plain `sqlite3.connect` with no `mode=ro`. The last connection to a WAL DB folds the `-wal` into the file and deletes the sidecars on close, and an open in an existing directory creates a missing DB file. `connect_read` is shared across MK, M2 and E3, so it is not made read-only here.
 
 **Limits:**
 - Library calls outside the CLI meet the same admission at every framework open (`_db._open` → `admit_state_path`). The guard adds only that a refusal happens before any handler.
@@ -247,7 +247,7 @@ Every refusal raises `LaneStateRefused(code, subject, detail)`; the first one st
 | `REGISTRY_NOT_COMPLETE` | the registry has rows, but a store is absent or unstamped, the semantic family finds a fault or cannot run, or a row fails | MK `RequiredRowCheck`, `ReconstructionDriftCheck`, `GrantsShapeCheck`, EC `CrossDbReferenceCheck` (through `classify`, wired as `cli._startup_semantic`, oracle from `reference.topology_target`); EC `InstanceWriteModel`, `check_generatable` |
 | `STATE_UNCLASSIFIED` | any other state: a registry without rows beside a store that is not this command's own build, a stamped governance store without its seed row, `needs_adoption`, an unresolvable state root, a failed copy | — |
 
-Limits: Assessment is judged with persistence checks only (no E3 import). The POSIX branch of the held probe takes an SQLite lock on the live file; on Windows it opens no SQLite connection. The `DbSpec` templates come from `DEFAULT_DB_REGISTRY`, which resolves the executing checkout's ambient state root as a path only.
+Limits: Assessment is judged with persistence checks only (no E3 import). The held probe is side-effect free on Windows only (exclusive `CreateFileW`, no SQLite connection); on POSIX it opens the store file with SQLite (`BEGIN EXCLUSIVE`, whose close can fold its WAL) and does not probe `-wal`/`-shm`. The `DbSpec` templates come from `DEFAULT_DB_REGISTRY`, which resolves the executing checkout's ambient state root as a path only.
 
 ### Lane state apply (`lane_provision.apply_lane_state`)
 
@@ -335,7 +335,7 @@ It never touches production or another lane: `load_lane_reference` refuses a lan
 
 `LaneResetRefused` carries `restore_points` (the `pre_reset` snapshots and the moved-aside topology file written before the stop); the CLI prints one `RESTORE-POINT` line each.
 
-**After a stop.** Every stop leaves a state a repeated `--reset-state` proceeds from (absent stores need no snapshot and are not removed again; an absent topology file is not moved), or a named refusal with the restore points intact. After a removal a plain `lane-provision` resumes the rebuild (PARTIAL; Access and Assessment are own builds). **Restore path** (attended): `python -m Gepetto.persistence restore --db registry|governance --snapshot <pre_reset path>` (works on an absent live store), and copy the `.pre-reset.<ts>` topology file back over the live name.
+**After a stop.** Every stop leaves a state a repeated `--reset-state` proceeds from (absent stores need no snapshot and are not removed again; an absent topology file is not moved), or a named refusal with the restore points intact. After a removal a plain `lane-provision` resumes the rebuild (PARTIAL; Access and Assessment are own builds). **Restore path** (attended): `python -m Gepetto.persistence restore --db registry|governance --snapshot <pre_reset path>` (works on an absent live store whose store directory exists; `restore` never creates the directory), and copy the `.pre-reset.<ts>` topology file back over the live name.
 
 CLI output (stdout; refusals and restore points on stderr):
 
@@ -530,14 +530,14 @@ release-migrate | <db> | FAILED | REFERENCE_REPLAY_NOT_NOOP: <ids>      (after e
 
 ### Release preview, rehearsal and receipt check (`cli release-preview` / `release-rehearse` / `release-receipt-check`)
 
-All three run on the **candidate's** code before SWITCH, as plain child processes of the release flow; none opens a live store and none writes the receipt (the flow is its only writer). The candidate tree is the executing code's own (`release.json`'s directory); `--outgoing-root` is the outgoing release tree, absolute. Every stdout line but the last is operator text (IDs, keys, portable and placement values; never a binding value); the **last stdout line is one JSON object**, the machine result. A refusal of the command prints `<label> | REFUSED | <code> | <detail>` to stderr and the JSON `{"command", "refused", "detail"}`. Exit codes (all three): **0** nothing blocks, **1** a definite block / a BLOCK record / a mismatch, **3** refused (bad input; codes `CANDIDATE_UNREADABLE`, `OUTGOING_ROOT_INVALID`, `MIGRATIONS_OUTSIDE_CANDIDATE`, `RECEIPT_UNREADABLE`, `RECEIPT_OF_ANOTHER_RELEASE`, `RECEIPT_SNAPSHOTS_INVALID`, `SCRATCH_INVALID`, `SCRATCH_PRODUCTIVE`, or a `RehearsalRefused` code).
+All three run on the **candidate's** code before SWITCH, as plain child processes of the release flow; none opens a live store and none writes the receipt (the flow is its only writer). The candidate tree is the executing code's own (`release.json`'s directory); `--outgoing-root` is the outgoing release tree, absolute. Every stdout line but the last is operator text (IDs, keys, portable and placement values; never a binding value); the **last stdout line is one JSON object**, the machine result. A refusal of the command prints `<label> | REFUSED | <code> | <detail>` to stderr and the JSON `{"command", "refused", "detail"}`. Exit codes (all three): **0** nothing blocks, **1** a definite block / a BLOCK record / a mismatch, **3** refused (bad input; codes `CANDIDATE_UNREADABLE`, `OUTGOING_ROOT_INVALID`, `MIGRATIONS_OUTSIDE_CANDIDATE`, `RECEIPT_UNREADABLE`, `RECEIPT_OF_ANOTHER_RELEASE`, `RECEIPT_SNAPSHOTS_INVALID`, `RECEIPT_CHECK_INPUT_UNREADABLE`, `SCRATCH_INVALID`, `SCRATCH_PRODUCTIVE`, or a `RehearsalRefused` code).
 
 **`release-preview`** reads the two trees and the instance files (`--instance-dir`, default `resolve_instance_dir()`); it opens no store and writes nothing. Lines `release-preview | <CLASS> | <role> | <text>`:
 
 | Class | Causes |
 |---|---|
 | BLOCK | `AUTHZ_ROLE_MISSING` (an introduced client without its own role in the candidate authz manifest); a `ReferenceRefused` of either artifact (`REFERENCE_SOURCE_INVALID: <tree>: <file> …`); `CONTRACT_UNEXPLAINED` (a column new or gone on one side, for a role with no expected migration); `MIGRATION_UNDECLARED` (an expected migration without an entry in its `rehearsal_declarations.py`); `DECLARATION_INVALID`; `MIGRATIONS_UNREADABLE`; `CODE_OLDER_THAN_PRODUCTION` |
-| WARN | a topology (`TOPOLOGY_ENTRY_*`) or placement (`PLACEMENT_*`) refusal of an introduced ID, per ID — needed only if production needs the ADD; `POSSIBLE_CONFLICT` (a changed existing ID); `COLUMN_RECLASSIFIED` (a column only reclassified between two classes with no expected migration; the rehearsal judges its data per ID — PL ruling 2026-11-17); `INTENTIONAL_LOSS` (an expected migration declares one; its approval is asked after the rehearsal) |
+| WARN | a topology (`TOPOLOGY_ENTRY_*`) or placement (`PLACEMENT_*`) refusal of an introduced ID, per ID — needed only if production needs the ADD; `POSSIBLE_CONFLICT` (a changed existing ID); `COLUMN_RECLASSIFIED` (a column only reclassified between two classes with no expected migration; the rehearsal judges its data per ID); `INTENTIONAL_LOSS` (an expected migration declares one; its approval is asked after the rehearsal) |
 | INFO | `expected migrations: <NNN…> (v<outgoing> -> v<candidate>)` per registered role (the candidate's migrations against the same directory in the outgoing tree: production runs at the outgoing version); `introduced` / `changed` / `omitted` IDs per reference role; contract changes covered by expected migrations; `DEVICE` (a newly added profile is deployed to its device by the start after the release) |
 
 Result: `{"command": "release-preview", "counts": {BLOCK, WARN, INFO}, "changes_expected": bool, "expected_migrations": {role: [versions]}, "reference": {role: {introduced, changed, omitted, unchanged}}}`; `changes_expected` is false only with no expected migration and both artifacts unchanged.
@@ -557,7 +557,7 @@ INTENTIONAL_LOSS <db> migration <NNN>
 
 Result: `{"command": "release-rehearse", "verdict": "NO-CHANGE" | "PASS" | "APPROVAL_REQUIRED" | "BLOCK", "rehearsals": [{"db", "record"}] (exactly as the receipt carries them), "approvals": [{"kind", "db", "text": [lines], "entry": <approval_entry(…)>}]}`. Exit 1 for BLOCK, else 0 (APPROVAL_REQUIRED included: the flow asks per approval and adds the accepted `entry` to the receipt's `approvals`).
 
-**Operator findings** (F191-03). The verdict record keeps of each comparison finding only code, object, column and count, and stays value-free. Beside the records, outside every digest, `rehearse_release` returns `ReleaseRehearsal.findings[role]`: per comparison (each migration step, and each reference ADD step) `migration_rehearsal.operator_findings` = `{version, code, object, column, count, examples}`, the examples being `store_compare`'s (capped by `example_cap`, default 5). **Value rule** (PL rulings 2026-11-17: these lines are system messages for the operator and later the system; IDs, keys, portable and placement values may be shown, binding values never), per role (`migration_rehearsal._value_rule`), applied per column to `key` / `row`, and by the finding's column to `before` / `after`:
+**Operator findings.** The verdict record keeps of each comparison finding only code, object, column and count, and stays value-free. Beside the records, outside every digest, `rehearse_release` returns `ReleaseRehearsal.findings[role]`: per comparison (each migration step, and each reference ADD step) `migration_rehearsal.operator_findings` = `{version, code, object, column, count, examples}`, the examples being `store_compare`'s (capped by `example_cap`, default 5). **Value rule** (these lines are system messages for the operator and later the system; IDs, keys, portable and placement values may be shown, binding values never), per role (`migration_rehearsal._value_rule`), applied per column to `key` / `row`, and by the finding's column to `before` / `after`:
 
 | Role | Values shown | Withheld |
 |---|---|---|
@@ -569,7 +569,7 @@ Result: `{"command": "release-rehearse", "verdict": "NO-CHANGE" | "PASS" | "APPR
 
 Withheld values print as `<withheld>`; any example field other than `key`, `row`, `before`, `after` and the `before_count` / `after_count` integers is withheld too. Session identifiers are shown (they are IDs, not credentials). Access's `pending_writes.preview` and `result_json` and `execution_results.payload_json` carry user content and are shown as such.
 
-**`release-store-check`** (`--receipt <file>` and exactly one of `--sources` / `--restored`) is the operator's proof on the way back after a release failed between the cut-over and a proven start (`tools/release/README.md`, *The way back*). Per registered role the receipt must name exactly one `snapshots[{db, path, sha256}]` entry. `--sources`, before the first restore: the snapshot file is present, has the receipt's sha256, and a byte copy of it (in the system temp, never the snapshot itself) passes `integrity_check` and carries the role's identity stamp. `--restored`, after the restores: the role's live store file (`DbSpec.db_path`) has the snapshot's sha256 and no `-wal` / `-journal` beside it; the live store is read as bytes only, never opened with SQLite. Lines `release-store-check | <db> | OK|FAIL | <detail>`, then `release-store-check | VERDICT | PASS|FAIL | sources|restored`, then the JSON `{"command", "phase", "passed", "roles"}`. Exit 0 every role passes, 1 one fails, 3 refused (`RECEIPT_UNREADABLE`). Write-free (`WRITE_FREE_COMMANDS`).
+**`release-store-check`** (`--receipt <file>` and exactly one of `--sources` / `--restored`) is the operator's proof on the way back after a release failed between the cut-over and a proven start (`tools/release/README.md`, *The way back*). Per registered role the receipt must name exactly one `snapshots[{db, path, sha256}]` entry. `--sources`, before the first restore: the snapshot file is present, has the receipt's sha256, and a byte copy of it (in the system temp, never the snapshot itself) passes `integrity_check` and carries the role's identity stamp. `--restored`, after the restores: the role's live store file (`DbSpec.db_path`) has the snapshot's sha256 and no `-wal` / `-journal` beside it; the live store is read as bytes only, never opened with SQLite. Lines `release-store-check | <db> | OK|FAIL | <detail>`, then `release-store-check | VERDICT | PASS|FAIL | sources|restored`, then the JSON `{"command", "phase", "passed", "roles"}`. Exit 0 every role passes, 1 one fails, 3 refused (`RECEIPT_UNREADABLE`: the receipt is unreadable or has no `snapshots` list; stderr `release-store-check | REFUSED | <code> | <detail>` plus the JSON refusal line). Not guarded (`WRITE_FREE_COMMANDS`); it writes nothing. It runs on the code of `current`: on the way back after a failed attempt that is the failed release's code (`tools/release/README.md`, *The way back*).
 
 **`release-receipt-check`** (`--receipt`, `--rehearsal-result` = a file holding the last line `release-rehearse` printed) proves, before the cut-over, that the receipt file the flow wrote carries what the rehearsal returned: every `rehearsals[].record` matches its `record_digest` (`RECORD_DIGEST`), `rehearsals` equals the result's `rehearsals` (`REHEARSALS_DIFFER`) and `approvals` equals the result's approval `entry` list (`APPROVALS_DIFFER`), each compared as canonical JSON, so a changed type, date or float is a difference. Refuses (3) unreadable inputs, a result that is not a `release-rehearse` answer, and a receipt of another tag or commit. Lines `release-receipt-check | OK | …` or `| MISMATCH | <code>: …`; result `{"command", "ok", "mismatches"}`; exit 0 equal, 1 a mismatch. Opens no store (write-free).
 
@@ -582,18 +582,19 @@ Withheld values print as `<withheld>`; any example field other than `key`, `row`
 | A | no sidecar beside the store | the live file, unchanged; no copy (nothing to fold) |
 | B | sidecars, and the store or a sidecar provably held by a process | the live file, unchanged (a running system; its own connections fold anyway) |
 | C | sidecars, and every file provably not held | a byte copy of the store with its `-wal` and `-journal`. `-shm` is the WAL index and is rebuilt on open. The copy sits in `tempfile.TemporaryDirectory(prefix="gepetto-diagnose-")`, refused under a productive marker and removed on every exit. The live files stay byte-identical |
-| none | held-ness cannot be established, or the copy is incomplete or not stable | no verdict |
+| none (Windows) | held-ness cannot be established for a file (and none is provably held), the scratch directory lies under a productive marker, or the copy fails, is incomplete or is not stable | no verdict (`NOT_DIAGNOSED`) |
 
 - **Held:** on Windows, an exclusive `CreateFileW` (share mode 0, `GENERIC_READ`) on the store and each sidecar. It opens no SQLite connection. A sharing violation means held; success means not held; any other error means "cannot be established".
-- **Elsewhere:** the only probe is an SQLite lock (`recovery.held_by_a_process`: `sqlite3.connect` plus `BEGIN EXCLUSIVE`), which is itself a fold. So **on POSIX a store with sidecars is still diagnosed live (platform limit)**.
+- **Elsewhere:** `classify` runs no holder probe; an SQLite lock probe would itself fold. So **case C exists on Windows only; on POSIX a store with sidecars is always diagnosed live and may be folded (platform limit)**.
 - **Stable copy:**
   - the file set, and each file's size and `mtime_ns`, are identical before and after the copy;
   - every copy has its source's size;
   - no file is held after the copy.
 - **Case C result:** it names the live path. Any copy path in `detail` or `recovery_command` is replaced by the live path, so verdicts and lines are those of a live diagnosis of the same content.
-- **The governance semantic checks** judge the same file. `cli._startup_semantic` returns a binder (`_StartupSemanticBinder`); `classify` binds it to the file it reads, and only then is the projection built and the `governance` counterpart named. So nothing opens the live governance store before the case is decided. The registry counterpart stays the live registry, read `mode=ro` (`EC/registry/consistency_scan.py`).
+- **The governance semantic checks** judge the same file. `cli._startup_semantic` returns a `_StartupSemanticBinder` (the `startup_integrity.SemanticBinder` protocol, `bind(db_path)`); `classify` binds it to the file it reads, only for a structurally OK store, and only then is the projection built and the `governance` counterpart named. An absent or empty governance file gets no binder; an absent registry is left out of the counterparts (the cross-DB check then fails as `semantic_validation_unavailable`). So nothing opens the live governance store before the case is decided. The registry counterpart stays the live registry, read `mode=ro` (`EC/registry/consistency_scan.py`).
 - **No verdict:**
   - The existing outcome `OPERATOR_SETUP`, `setup_state="not_diagnosed"`, `detail="the diagnosis could not be made: <why>; nothing is booted or recovered on a guess"`.
+  - `status` prints the label `not_diagnosed` (assessment: `observed=not_diagnosed`) and exits 1.
   - `plan_recovery` maps it to `FAIL_CLOSED`: "operator setup required (not_diagnosed); not auto-recoverable." and `boots=False`. No arm runs, and `preflight` refuses the boot.
   - `snapshot` refuses ("not a known-good … restore point").
 - **Outside this rule:**
@@ -614,13 +615,40 @@ A store under a productive-state-root marker (`RecoveryCapability.productive_sta
 | Arm | Productive store | Unmarked store |
 |---|---|---|
 | snapshot (`_safe_replace`) | as below, but the newest valid snapshot is staged at the authority's replacement path (`<db>.rebuild-tmp.<hex>`) | raw preserve → stage `<db>.restore-tmp.<ts>` → revalidate → atomic replace → drop sidecars → re-verify |
-| seed (registry) | `_seed_rebuild`, **build first**: migrate the replacement path (`MigrationRunner(authority=…)` provisions exactly it), stamp, seed import, fold its WAL, revalidate. The build never touches the live files. Only then the raw preserve, `os.replace` the build over it, and drop the old sidecars. A failed build or an incomplete preserve removes the replacement and leaves the live store and its sidecars as they were | `_seed_fallback`: raw preserve, unlink, migrate, stamp, seed import |
+| seed (registry) | `_seed_rebuild`, **build first**: migrate the replacement path (`MigrationRunner(authority=…)` provisions exactly it), stamp, seed import, fold its WAL, revalidate. The build never touches the live files. Only then the raw preserve, `os.replace` the build over it, and drop the old sidecars. A failed build or an incomplete preserve removes the replacement and leaves the live store and its sidecars as they were | `_seed_fallback`: raw preserve (incomplete → nothing unlinked), unlink, drop `-wal`/`-shm`, migrate, stamp, seed import |
 
 **Raw preserve** (`_preserve_raw`), the first step of every arm and of `restore` that touches the live files:
-- **What:** the main file and every sidecar present, copied byte for byte with no SQLite open, so no `-wal` is folded or dropped. The main file is kept as `<db>.corrupt.<ts>` (corruption) or `<db>.pre-recover.<ts>`, as before. Its sidecars sit beside it as `<that name>-wal`, `-shm` and `-journal`, the names SQLite pairs, so the preserved set opens as the store was. A store without sidecars still gets one preserved file.
+- **What:** the main file and every sidecar present, copied byte for byte with no SQLite open, so no `-wal` is folded or dropped. The main file is kept as `<db>.corrupt.<ts>` (corruption) or `<db>.pre-recover.<ts>`. Its sidecars sit beside it as `<that name>-wal`, `-shm` and `-journal`, the names SQLite pairs, so the preserved set opens as the store was. A store without sidecars gets one preserved file; a missing or empty store preserves nothing.
 - **Incomplete:** a sidecar present but not copied, a copy error or a size mismatch removes every copy just made and raises `PreserveIncomplete`. The arm then ends as a failure naming the preserve (`… could not be preserved (…); nothing was replaced`), and `restore` refuses with the same text. Nothing is replaced, unlinked or rebuilt.
 - **No retention:** preserve files are never pruned, and nothing reads them.
 - **Not covered:** the diagnostic open before a plan (below).
+
+**Order of a restore plan** (`execute_recovery_plan`):
+
+| # | Step | Ends as |
+|---|---|---|
+| 1 | authority (productive only) | refused: `FAIL_CLOSED` `<code>: <detail>`, nothing written (no breaker reset either) |
+| 2 | `--reset-breaker` | — |
+| 3 | panic marker present | `FAIL_CLOSED` "panic marker present; auto-recovery halted. …" |
+| 4 | store directory: a missing `<state root>/<role>` is created, that one directory only | state root missing: `FAIL_CLOSED` "the state root … does not exist; nothing was created and nothing restored"; `mkdir` fails: `FAIL_CLOSED` "the store directory … could not be created (…); nothing was restored" |
+| 5 | breaker tick and save | `OSError`: `FAIL_CLOSED` "the breaker sidecar … could not be written (…); nothing was restored" |
+| 6 | breaker tripped | panic marker, `FAIL_CLOSED` (marker write `OSError`: `FAIL_CLOSED` naming the marker) |
+| 7 | newest valid snapshot | `_safe_replace` |
+| 8 | seed arm | `_seed_rebuild` / `_seed_fallback` |
+| 9 | nothing to restore from | panic marker, `FAIL_CLOSED` "no valid snapshot and no seed fallback; manual recovery required." (marker write `OSError`: `FAIL_CLOSED` naming the marker) |
+
+Every `FAIL_CLOSED` above keeps the plan's `recovery_command`; none raises, so `preflight` goes on to its next store.
+
+**Dry-run readiness** (`qualify_restore_source`, used by `preflight --dry-run` and `recover --dry-run` for a restore plan; every other plan prints as planned):
+
+| Condition, in step order 3, 7, 8 | `boots` | `reason:` |
+|---|---|---|
+| panic marker present | False | `panic marker <path> present; auto-recovery halted` |
+| newest valid snapshot (the same scan and revalidation, on snapshot files only) | True | `newest valid snapshot <file>` |
+| else a wired seed arm (`seed_restore` capability and callback) | True | `seed fallback, no valid snapshot` |
+| else | False | `no valid snapshot and no seed fallback` |
+
+Read-only: it creates nothing and opens no live store. **Not evaluated** (a dry run's `boots=True` is no guarantee): the breaker counter, a productive store's `authorize_qualified_recovery`, and whether a seed import would succeed.
 
 **Missing productive store:**
 - The boot (`preflight`, all modes) fails it closed with `recover --db <n>`.
@@ -643,19 +671,19 @@ The diagnostic `classify` that precedes every plan reads as *Startup diagnosis* 
 - `actor` must be non-empty (the CLI defaults it to `operator:<user>`).
 
 **Gates.** All run before any write; a failure raises `RestoreRefused` and nothing is written:
-0. On a productive store no release holds the lock (`refuse_under_release_lock`, raising `AdmissionRefused(RECOVERY_UNDER_RELEASE_LOCK)` before the snapshot is read and before the `pre_restore` snapshot or any fold).
-1. The DB is registered.
+0. `actor` is non-empty, and the DB is registered.
+1. On a productive store no release holds the lock (`refuse_under_release_lock`, raising `AdmissionRefused(RECOVERY_UNDER_RELEASE_LOCK)` before the snapshot is read and before the `pre_restore` snapshot or any fold; the CLI prints `restore | REFUSED | RECOVERY_UNDER_RELEASE_LOCK | <path> <detail>`).
 2. The snapshot is a file and is not the live DB.
 3. The snapshot has the SQLite header.
 4. The snapshot passes `integrity_check`.
 5. The snapshot carries a readable schema version.
 6. The snapshot carries the DB's L0 identity (role/owner).
 7. The snapshot is not older than the live DB unless `allow_downgrade`. Upgrade and same version need no flag.
-8. No process holds the DB or its sidecars:
-   - Windows: an exclusive `CreateFileW` probe, which catches any open handle;
-   - elsewhere: `BEGIN EXCLUSIVE` without a timeout (an idle connection holds no lock and is not detected).
+8. No process holds the DB or its `-wal`/`-shm`:
+   - Windows: an exclusive `CreateFileW` probe on each, which catches any open handle and opens no SQLite connection;
+   - elsewhere: the main file only, by `sqlite3.connect` + `BEGIN EXCLUSIVE` without a timeout. That is an SQLite open of the live file, and an idle connection holds no lock and is not detected.
 
-The live version is read from a temporary copy of the DB and its `-wal`, so no gate (and no dry run) folds the live WAL into the file.
+The live version is read from a temporary copy of the DB and its `-wal`. On Windows no gate (and no dry run) folds the live WAL; on POSIX the holder probe of gate 8 opens the live file with SQLite and can fold it (platform limit).
 
 **Writes**, in order:
 0. The raw preserve of the live file and its sidecars (`.pre-recover.<ts>` plus `-wal`/`-shm`/`-journal`, see *Raw preserve* above). It comes before anything opens the live file; the `pre_restore` snapshot's open can fold the `-wal` on close.
@@ -753,7 +781,7 @@ Two helpers, distinct intent. Both autocommit (`isolation_level=None`), `timeout
 
 `checkpoint_wal` / `remove_wal_sidecars` are the two operations a file-copy backup path needs against a WAL DB.
 
-One raw opener remains in the package: on POSIX, `recovery.py`'s held-database probe opens `sqlite3.connect(..., timeout=0)` and runs `BEGIN EXCLUSIVE` / `ROLLBACK` to tell whether another process holds the file (Windows asks for an exclusive file handle instead). It is classified in `tests/test_raw_sqlite_openers.py`.
+On POSIX, `recovery.py`'s held-database probe opens `sqlite3.connect(..., timeout=0)` and runs `BEGIN EXCLUSIVE` / `ROLLBACK` to tell whether another process holds the file (Windows asks for an exclusive file handle instead). So the probe (used by `restore`, `lane-provision` and `lane-provision --reset-state`) is side-effect free on Windows only; on POSIX its close can fold the probed store's WAL. Every raw opener of the package is classified in `tests/test_raw_sqlite_openers.py`.
 
 Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect` calls — they simulate foreign DB states (pre-framework schemas, legacy `_schema_meta` rows) and must not be insulated by the helpers under test.
 
@@ -774,9 +802,9 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 | `adopt.py` | `adopt()`, `AdoptResult`, `AdoptError`, `AdoptAlreadyError`, `AdoptFingerprintError`. |
 | `seed.py` | `apply_seeds()`, `SeedError`, `SeedVersionMismatchError`, `SeedNonEmptyError`. |
 | `identity.py` | L0 identity stamp: `stamp_identity()`, `verify_identity()`, `read_identity_origin()` (the stamp's `created_from`, `None` when unstamped), `IdentityState`. |
-| `startup_integrity.py` | Policy-aware `classify()` above `bootstrap.check` (`IntegrityCategory`, `StartupIntegrityResult`). |
+| `startup_integrity.py` | Policy-aware `classify()` above `bootstrap.check` (`IntegrityCategory`, `StartupIntegrityResult`, `SemanticBinder`, `NOT_DIAGNOSED`); cases A/B/C, with the Windows copy diagnosis of a store at rest (*Startup diagnosis*). |
 | `resilience_policy.py` | `load_resilience_policy()` — MK policy loader with the fail-closed fallback. |
-| `recovery.py` | `plan_recovery`, `recover_database` (snapshot-first, breaker, panic marker; qualified-recovery authority and build-first seed rebuild for productive stores), `refuse_under_release_lock`, `restore_from_snapshot`, `held_by_a_process` (public held-store probe). |
+| `recovery.py` | `plan_recovery`, `recover_database` (snapshot-first, breaker, panic marker; qualified-recovery authority and build-first seed rebuild for productive stores), `execute_recovery_plan`, `qualify_restore_source` (read-only dry-run source check), `PreserveIncomplete`, `refuse_under_release_lock`, `restore_from_snapshot`, `held_by_a_process` (public held-store probe). |
 | `snapshot.py` | `snapshot_database()` (`VACUUM INTO`, verified), `list_snapshots`, `newest_snapshot_age`. |
 | `snapshot_producer.py` | `produce_validated_snapshot()` (refuses a non-OK DB), `produce_auto_snapshot()` (best-effort hook body, never raises). |
 | `classification.py` | DB classification manifest: `load_manifest`, `parse_manifest`, `validate_manifest`. |
@@ -797,7 +825,7 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 **Requires:** Python stdlib (`sqlite3`, `argparse`, `pathlib`, `json`, `re`, `difflib`, `tempfile`, `shutil`, `datetime`, `dataclasses`, `enum`, `contextlib`, `logging`, `ctypes` on Windows), PyYAML, and `Gepetto.config` (`loader`, `yaml_strict`). The CLI imports `EC/registry` (consistency scan, baseline restore) and `MK/governance` (consistency checks, reconstruction oracle) lazily, inside the semantic gate and seed-restore paths only. `lane_reference.py` imports `MK/governance` (`topology_local`, `topology_plan`, `identity`, `authz_manifest`) and `EC/registry` (`models`, `tooling`, `launch_schema`, `generator.core`) at module level; only `lane_provision.py`, `lane_reset.py` and `reference_intake.py` import it (the last imports `MK/governance/tooling` for `NewClient` and `GovernanceTooling`, `MK/governance/store` and `EC/registry` `store` and `tooling` to compose the owners' write facades for the release ADDs, and reaches every other MK and EC rule through `lane_reference`). `lane_provision.py` imports `MK/governance` (`consistency_checks`, `reconstruction_oracle`, `store`, `tooling`, `topology_apply`, `topology_local`) and `EC/registry` (`consistency_scan`, `store`, `tooling`, `generator.core`) at module level; only `lane_reset.py` and the `lane-provision` handler in `cli.py` (inside the function) import it. `lane_reset.py` imports `MK/governance` (`store`) at module level and builds on `lane_provision`'s planner and apply; only that handler imports it.
 **Used By:**
 - `python -m Gepetto.persistence` CLI (operator-driven)
-- the bootstrap campaign (`Gepetto/EC/bootstrap`) runs `release-identity` and `preflight --dry-run` to inform the start plan, then `preflight` (`preflight --release` for `start/restart --release`) as the mutating pre-spawn step (all as subprocesses)
+- the bootstrap campaign (`Gepetto/EC/bootstrap`) runs `release-identity` and `preflight --dry-run` to inform the start plan (exit 1 when a boot-gated DB would not boot; a restore plan counts as bootable only with a restore source, *Dry-run readiness*), then `preflight` (`preflight --release` for `start/restart --release`) as the mutating pre-spawn step (all as subprocesses)
 - library consumers in EC (registry, profiles, device_agents, file_service, router), MK/governance, M2 and E3 (state-root resolvers, `DEFAULT_DB_REGISTRY`, connection helpers, snapshot hooks)
 - test fixtures across EC, MK and E3 consume `DEFAULT_DB_REGISTRY` + `expected_version()` to avoid hardcoded version literals.
 

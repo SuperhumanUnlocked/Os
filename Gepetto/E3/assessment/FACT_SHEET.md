@@ -2,7 +2,7 @@
 
 Current operating truth for `Gepetto.E3.assessment`. Code wins on implementation detail; `E3_Assessment_Center_Concept.md` owns stable semantics.
 
-**Describes Code Version:** `9b56f11b` · **Last Updated:** 2026-10-17
+**Describes Code Version:** `fa212594` · **Last Updated:** 2026-11-19
 
 ---
 
@@ -1367,7 +1367,7 @@ A runtime flag survives only as a lower snake_case key whose value is `true`, a 
 
 ### Plan (always, also before `--apply`): isolated
 
-The plan opens no live database for writing. The Assessment store, the target Registry and the governance database are copied **as bytes** (with `-wal`/`-shm`) into a scratch directory, never opened in place; opening a WAL database can fold its `-wal`, which is a write. A productive handoff copies them with the SQLite backup API instead and binds every EC child to its release (§8f). Before the plan, the CLI's schema probe (`status`, as for every store command) reads the live store: a store behind the code refuses `NEEDS_MIGRATION` without `--apply` and is never migrated by a plan (§8f Limits); the library `handoff()` refuses an outdated store copy as well. Then:
+The plan opens no live database for writing. The Assessment store, the target Registry and the governance database are copied **as bytes** (with `-wal`/`-shm`) into a scratch directory, never opened in place; opening a WAL database can fold its `-wal`, which is a write. A productive handoff copies them with the SQLite backup API instead and binds every EC child to its release (§8f). Before the plan, the CLI's schema probe reads the store: on a lane store `status` reads it live, and a store behind the code refuses `NEEDS_MIGRATION` without `--apply` and is never migrated by a plan (§8f Limits); a productive store is judged from a byte copy and refuses `RELEASE_MIGRATION_REQUIRED` while migrations are pending; the library `handoff()` refuses an outdated store copy as well. Then:
 
 1. The ruling is read from the store copy and its run's (or benchmark's) Subject is projected (§8c).
 2. The Registry copy is exported. The presence of a row with the projected `runtime_profile_id` decides the class:
@@ -1622,7 +1622,7 @@ Development keeps the byte copies (§8d).
 - Direct library calls outside the CLI are not guarded.
 - `opbind` and `instruments.sandbox.provision` are outside the check: they never open the store, a scope or the Registry. `opbind --out` appends to any writable path without the check (open: BL-170), so keep `--out` off the state root.
 - The lock reader accepts only `<variable> ==|!= '<literal>'` markers joined by `and`/`or` (all this lock uses). Any other form refuses, so a lock with new marker forms blocks productive runs until the reader learns them.
-- A non-writing handoff writes nothing to EC or the store and never migrates: a store whose schema is behind the code refuses with `refused: NEEDS_MIGRATION: ...` (exit 1) and is not migrated (no snapshot; a quiescent store stays byte-identical); run `migrate` first. `handoff --apply` and every other store command still migrate on first use. The CLI's store read before the handoff still opens the store as `status` does (`persistence._db.connect_read`): sidecars, a possible `-wal` fold, logical content unchanged.
+- A non-writing handoff writes nothing to EC or the store and never migrates. On a lane store, a schema behind the code refuses with `refused: NEEDS_MIGRATION: ...` (exit 1) and is not migrated (no snapshot; a quiescent store stays byte-identical); run `migrate` first. There `handoff --apply` and every other store command migrate on first use, and the CLI's store read before the handoff opens the store as `status` does (`persistence._db.connect_read`): sidecars, a possible `-wal` fold, logical content unchanged. On a productive store no command migrates: pending work is read from a byte copy and refuses `RELEASE_MIGRATION_REQUIRED` (exit 1, store and sidecars unchanged); only a release migrates it.
 
 ---
 

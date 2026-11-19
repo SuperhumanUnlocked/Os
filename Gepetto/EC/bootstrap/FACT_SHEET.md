@@ -1,9 +1,9 @@
 # MainHost Bootstrap — Fact Sheet
 
 **Component:** Gepetto.EC.Bootstrap
-**Fact Sheet Version:** v1.5.0
-**Describes Code Version:** `2c1bd5f9` (package `__version__` = `0.1.0-dev`)
-**Last Updated:** 2026-11-15
+**Fact Sheet Version:** v1.5.1
+**Describes Code Version:** `fa212594` (package `__version__` = `0.1.0-dev`)
+**Last Updated:** 2026-11-19
 **Maintainer:** Mirko Kubin
 **Status:** Active
 
@@ -271,8 +271,15 @@ keeps its own independent `/health` evidence. A terminally-failed plan is
 answered **before** the lock is taken.
 
 The two persistence runs are distinct steps and must stay so: the dry-run
-(`probes.collect_persistence_dry_run`, 120 s) only informs the plan and mutates
-nothing; the mutating `preflight` (`campaign.default_persistence`, 300 s) runs
+(`probes.collect_persistence_dry_run`, 120 s) only informs the plan: it
+recovers, snapshots and writes nothing of its own. A store at rest with sidecars
+is diagnosed from a byte copy; without the Windows open-handle probe a store with
+sidecars is read live, and that read can fold its `-wal`. Its exit 0 means every
+boot-gated DB would boot (a restore plan only with a restore source).
+`preflight.py` reports exit 0 as "all managed DBs bootable (dry-run, nothing
+mutated)"; "nothing mutated" holds for the dry run's own writes, not for the live
+read without the Windows probe. The dry run proves neither a seed rebuild, nor a
+productive store's recovery authority, nor the breaker counter. The mutating `preflight` (`campaign.default_persistence`, 300 s) runs
 under the lock. A non-zero exit of the mutating run (a timeout or an
 unrunnable step is `-1`) is `FAILED(cause=PREFLIGHT_FAILED)`, nothing spawned.
 
@@ -328,6 +335,14 @@ contract, and a JSON change is not worth failing a startup over.
 Whatever survives runs concurrently in a `ThreadPoolExecutor`, so the phase
 costs one timeout rather than the sum. Concurrency changes when answers arrive,
 never what they say.
+
+| Read | Command, limit | Read when | Fails closed as |
+|---|---|---|---|
+| TCP table | `netstat -ano -p TCP`, 30 s | once per observation | every port `unobserved=<reason>` |
+| process table | one `Win32_Process` CIM query via pwsh/powershell, 60 s, cached per process | only when a listener needs an owner | every listener `owner_unknown=<reason>` |
+
+The reason names the failure: the command could not run, gave no answer within
+its limit, exited non-zero, or answered without a readable row.
 
 ### The campaign lock
 
@@ -581,7 +596,7 @@ machine-facing half — the class of defect that lives in *observations*
 | `test_entry_wrappers.py` | wrapper single-place discipline, usability-check failure modes, MCP stdio purity, shell matrix, CWD independence (incl. a shadowing `Gepetto` package in the CWD), and that the wrapper actually reaches the interpreter |
 | `test_main.py` | exit-code mapping, public verbs, `--service`, `--release` threading, usage errors, entry discipline, `lane-provision` forwarded verbatim with the child's exit code and no lifecycle step |
 | `test_smoke_regression.py` | wrapper exports BundleRoot; `logs_dir` is never relative; an uncreatable lock is honest and names its path |
-| `test_convergence_regression.py` | listener-state detection, the process-table parse, converged stack spawns nothing, held log is classified not crashed, internal-failure boundary, no traceback on the operator path, crash-abandoned lock |
+| `test_convergence_regression.py` | listener-state detection, the process-table parse, fail-closed TCP and process-table reads (`UNOBSERVED` / `OWNER_UNKNOWN`), converged stack spawns nothing, held log is classified not crashed, internal-failure boundary, no traceback on the operator path, crash-abandoned lock |
 | `test_smoke_polish.py` | terminal plan answered before the lock, browser parity, progress visibility, observe cost |
 | `test_terminal_launch.py` | terminal resolution, argv stays a list, missing-pane detail, **pane shell is never an alias** |
 
@@ -746,7 +761,7 @@ answer a different question than the service's own bind.
 | `internal_failure(exc, *, runtime=None, stage="campaign")` | **impure** | Crash → classified `FAILED(INTERNAL)` | `CampaignReport` |
 | `probes.load_config_safely()` | **impure** | `load_config()` without raising | `(config, error)` |
 | `probes.observe_environment(config, *, interpreter=None)` | **impure** | Filesystem/PATH facts | `EnvironmentObservation` |
-| `probes.observe_ports(ports)` | **impure** | Listeners + TIME_WAIT, tree-aware; fail-closed: a TCP table (netstat) that cannot run, exits non-zero or has no readable row gives every port `unobserved=<reason>`; a process table (Win32_Process) that fails the same ways gives every listener `owner_unknown=<reason>` (F191-12) | `dict[int, PortObservation]` |
+| `probes.observe_ports(ports)` | **impure** | Listeners + TIME_WAIT, tree-aware; fail-closed: a TCP table (netstat) that cannot run, exits non-zero or has no readable row gives every port `unobserved=<reason>`; a process table (Win32_Process) that fails the same ways gives every listener `owner_unknown=<reason>` | `dict[int, PortObservation]` |
 | `probes.prove_port_usable(port, host="127.0.0.1", *, attempts=3, timeout=0.25)` | **impure** | Bounded bind proof | `PortUsabilityProof` |
 | `probes.probe_startup_evidence(fact, context)` | **impure** | Declared evidence, read-only | `(bool, str)` |
 | `probes.collect_persistence_dry_run(interpreter=None, *, timeout=120.0)` | **impure** | Run `preflight --dry-run` | `PersistenceDryRun` |
@@ -839,6 +854,11 @@ proof reintroduces the TIME_WAIT race the proof exists to close.
 
 **Absent evidence is not success:** `OWNED_BY_EXPECTED` without an evidence
 observation is `BLOCKED`, never `ALREADY_RUNNING`.
+
+**An observation not made is not a free port:** `UNOBSERVED` and `OWNER_UNKNOWN`
+spawn into, stop and adopt nothing on that port. A required service ends START /
+RESTART `FAILED(cause=BLOCKED)` (exit 1), a non-required one `DEGRADED_USABLE`
+(exit 3).
 
 ### Verdict precedence (evaluated in order)
 
