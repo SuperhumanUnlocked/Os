@@ -98,7 +98,8 @@ def _admit_startup_paths(db_file: Path, mk_db_path: Path, payload_dir: Path) -> 
 
     ``MarkedStateRefused`` for a path ``state_root.admit_state_path`` refuses;
     ``MarkedStoreMissing`` for an admitted productive access.db that does not
-    exist -- it is provisioned by the operator, never created at start.
+    exist -- it is never created at start; the refusal names the operator's
+    restore of a named snapshot (Access has no recovery arm).
     """
     marker = None
     for path in (db_file, mk_db_path, payload_dir):

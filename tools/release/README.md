@@ -252,13 +252,16 @@ BLOCKED (2)):
 - **Binding entry:** the tools of the newest release on disk (Runbook rule). A sealed older release's
   own tools do not carry the guard. There is no override: who wants the failed code back releases a
   new tag.
-- **The newest release on disk** is the release under `<ProdRoot>\releases\` whose `release.json`
-  carries the latest `materialized_at` (UTC, written by materialize; the only order the tools record)
-  — not the highest tag, and not the one `current` or `previous` names. After a way back it is the
-  failed release, whose tools carry this guard. Read it from the manifests only (no tool runs):
-  `Get-ChildItem <ProdRoot>\releases -Directory | % { $m = Get-Content -Raw -LiteralPath (Join-Path $_.FullName 'release.json') | ConvertFrom-Json; [pscustomobject]@{ id = $_.Name; tag = $m.tag; materialized_at = $m.materialized_at } } | Sort-Object materialized_at | Select-Object -Last 1`.
-  A release whose `release.json` does not parse is never taken for the newest; its tools need their
-  own interpreter (the target's manifest is read on it, except on switch-back's emergency proof).
+- **The newest release on disk** is the release under `<ProdRoot>\releases\` whose readable
+  `release.json` carries the latest `materialized_at` (fixed-width UTC, written by materialize; the
+  only order the tools record) — not the highest tag, and not the one `current` or `previous` names.
+  After a way back it is the failed release, whose tools carry this guard. Read it from the manifests
+  only (no tool runs; PowerShell 7.5+ for `-DateKind String`). The command names every release it
+  skips (no `release.json`, unreadable, or no `materialized_at`) and gives no result when no manifest
+  is readable or two share the latest `materialized_at` — then stop, to the PL:
+  `$found = @(@(foreach ($d in Get-ChildItem -LiteralPath <ProdRoot>\releases -Directory) { $f = Join-Path $d.FullName 'release.json'; try { $m = Get-Content -Raw -LiteralPath $f -ErrorAction Stop | ConvertFrom-Json -DateKind String -ErrorAction Stop; if ([string]::IsNullOrEmpty($m.materialized_at)) { throw 'no materialized_at' }; [pscustomobject]@{ id = $d.Name; tag = $m.tag; materialized_at = $m.materialized_at } } catch { Write-Host "skipped $($d.Name): $($_.Exception.Message)" } }) | Sort-Object materialized_at); if ($found.Count -eq 0) { Write-Host 'no newest release: no release.json is readable' } elseif ($found.Count -gt 1 -and $found[-1].materialized_at -ceq $found[-2].materialized_at) { Write-Host "no newest release: $($found[-2].id) and $($found[-1].id) share materialized_at $($found[-1].materialized_at)" } else { $found[-1] }`.
+  Its tools need their own interpreter (the target's manifest is read on it, except on switch-back's
+  emergency proof).
 
 **Journal** `<ProdRoot>\activation.json` =
 `{op, target, old_current, step, started_at, updated_at}` (closed: sealed releases read it with
