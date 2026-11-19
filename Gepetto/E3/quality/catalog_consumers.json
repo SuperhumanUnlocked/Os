@@ -10937,7 +10937,8 @@
     "Gepetto/persistence/tests/test_boot_semantic_emission.py",
     "Gepetto/persistence/tests/test_lane_reset.py",
     "Gepetto/persistence/tests/test_recovery.py",
-    "Gepetto/persistence/tests/test_restore.py"
+    "Gepetto/persistence/tests/test_restore.py",
+    "Gepetto/persistence/tests/test_startup_integrity.py"
    ]
   },
   "Gepetto/persistence/reference_intake.py": {
@@ -11125,6 +11126,7 @@
     "Gepetto/persistence/recovery.py",
     "Gepetto/persistence/reference_intake.py",
     "Gepetto/persistence/runner.py",
+    "Gepetto/persistence/startup_integrity.py",
     "Gepetto/persistence/store_compare.py",
     "tools/provision_mcp_http_candidate.py"
    ],

@@ -102,9 +102,14 @@ def collect_persistence_dry_run(
 ) -> PersistenceDryRun:
     """Run `Gepetto.persistence preflight --dry-run` and capture it (F3).
 
-    The dry-run mutates nothing -- that is the entire reason the bootstrap
-    consumes it in the fact phase. The mutating run belongs to apply and is
-    never invoked from this package.
+    The dry-run recovers, snapshots and writes nothing of its own -- that is
+    why the bootstrap consumes it in the fact phase. Its diagnosis reads a
+    store at rest that has sidecars from a byte copy, so its write-ahead log
+    is not folded; a store without sidecars is read live, which changes
+    nothing; a store a process holds is read live (its own connections fold
+    it anyway). On a host without the Windows open-handle probe a store with
+    sidecars is still read live, and that read can fold its `-wal`. The
+    mutating run belongs to apply and is never invoked from this package.
     """
     argv = [
         interpreter or sys.executable,

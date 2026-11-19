@@ -165,7 +165,7 @@ If `admit_state_path` refuses any of those paths (invalid marker, executing code
 | `status`, `migrate up` (incl. `--dry-run`), `adopt`, `seed`, `stamp`, `export-baseline`, `recover` (incl. `--dry-run`), `preflight` (incl. `--dry-run`), `snapshot`, `restore` (incl. `--dry-run`), `release-migrate` (every registered store) | guarded |
 | `release-identity`, `resilience-policy-check`, `release-preview`, `release-rehearse`, `release-receipt-check`, `release-store-check` | not guarded: they open no live store (the release commands read release trees, instance files, receipts and store files as files; the rehearsal opens only its scratch copies, the store check only byte copies of the snapshots) |
 
-The read paths are guarded too, because none of them is write-free. `connect_read` is a plain `sqlite3.connect` with no `mode=ro`. The last connection to a WAL DB folds the `-wal` into the file and deletes the sidecars on close, and an open in an existing directory creates a missing DB file. `connect_read` is shared across MK, M2 and E3, so it is not made read-only here.
+The read paths are guarded too, because none of them is write-free on every store. Their diagnosis of a store at rest with sidecars reads a copy (*Startup diagnosis*); every other read is a live open. `connect_read` is a plain `sqlite3.connect` with no `mode=ro`. The last connection to a WAL DB folds the `-wal` into the file and deletes the sidecars on close, and an open in an existing directory creates a missing DB file. `connect_read` is shared across MK, M2 and E3, so it is not made read-only here.
 
 **Limits:**
 - Library calls outside the CLI meet the same admission at every framework open (`_db._open` → `admit_state_path`). The guard adds only that a refusal happens before any handler.
@@ -573,6 +573,36 @@ Withheld values print as `<withheld>`; any example field other than `key`, `row`
 
 **`release-receipt-check`** (`--receipt`, `--rehearsal-result` = a file holding the last line `release-rehearse` printed) proves, before the cut-over, that the receipt file the flow wrote carries what the rehearsal returned: every `rehearsals[].record` matches its `record_digest` (`RECORD_DIGEST`), `rehearsals` equals the result's `rehearsals` (`REHEARSALS_DIFFER`) and `approvals` equals the result's approval `entry` list (`APPROVALS_DIFFER`), each compared as canonical JSON, so a changed type, date or float is a difference. Refuses (3) unreadable inputs, a result that is not a `release-rehearse` answer, and a receipt of another tag or commit. Lines `release-receipt-check | OK | …` or `| MISMATCH | <code>: …`; result `{"command", "ok", "mismatches"}`; exit 0 equal, 1 a mismatch. Opens no store (write-free).
 
+### Startup diagnosis: where `classify` reads (`startup_integrity.classify`)
+
+`classify` serves `status`, `recover` (and `--dry-run`), `preflight` (all modes), `snapshot` and the lane plan. Each `connect_read` close of a WAL store folds its `-wal`, so the file it reads is chosen first, from the store's sidecars (`-wal`, `-shm`, `-journal`):
+
+| Case | Condition | Read |
+|---|---|---|
+| A | no sidecar beside the store | the live file, unchanged; no copy (nothing to fold) |
+| B | sidecars, and the store or a sidecar provably held by a process | the live file, unchanged (a running system; its own connections fold anyway) |
+| C | sidecars, and every file provably not held | a byte copy of the store with its `-wal` and `-journal`. `-shm` is the WAL index and is rebuilt on open. The copy sits in `tempfile.TemporaryDirectory(prefix="gepetto-diagnose-")`, refused under a productive marker and removed on every exit. The live files stay byte-identical |
+| none | held-ness cannot be established, or the copy is incomplete or not stable | no verdict |
+
+- **Held:** on Windows, an exclusive `CreateFileW` (share mode 0, `GENERIC_READ`) on the store and each sidecar. It opens no SQLite connection. A sharing violation means held; success means not held; any other error means "cannot be established".
+- **Elsewhere:** the only probe is an SQLite lock (`recovery.held_by_a_process`: `sqlite3.connect` plus `BEGIN EXCLUSIVE`), which is itself a fold. So **on POSIX a store with sidecars is still diagnosed live (platform limit)**.
+- **Stable copy:**
+  - the file set, and each file's size and `mtime_ns`, are identical before and after the copy;
+  - every copy has its source's size;
+  - no file is held after the copy.
+- **Case C result:** it names the live path. Any copy path in `detail` or `recovery_command` is replaced by the live path, so verdicts and lines are those of a live diagnosis of the same content.
+- **The governance semantic checks** judge the same file. `cli._startup_semantic` returns a binder (`_StartupSemanticBinder`); `classify` binds it to the file it reads, and only then is the projection built and the `governance` counterpart named. So nothing opens the live governance store before the case is decided. The registry counterpart stays the live registry, read `mode=ro` (`EC/registry/consistency_scan.py`).
+- **No verdict:**
+  - The existing outcome `OPERATOR_SETUP`, `setup_state="not_diagnosed"`, `detail="the diagnosis could not be made: <why>; nothing is booted or recovered on a guess"`.
+  - `plan_recovery` maps it to `FAIL_CLOSED`: "operator setup required (not_diagnosed); not auto-recoverable." and `boots=False`. No arm runs, and `preflight` refuses the boot.
+  - `snapshot` refuses ("not a known-good … restore point").
+- **Outside this rule:**
+  - the services' own opens after a start (they fold their stores as they run);
+  - `snapshot_database`'s live `VACUUM INTO`;
+  - `export-baseline`'s semantic gate (`_prepare_semantic_gate`, with its own quiescence guard);
+  - a migration's own reads (`migrate up --dry-run` on an unmarked store still opens it live);
+  - the POSIX limit above.
+
 ### Qualified recovery of a productive store (`recovery.execute_recovery_plan`)
 
 A store under a productive-state-root marker (`RecoveryCapability.productive_state`) is restored only under a `RecoveryAuthority`:
@@ -602,7 +632,7 @@ A store under a productive-state-root marker (`RecoveryCapability.productive_sta
 
 `refuse_under_release_lock(db_path)` raises `AdmissionRefused(RECOVERY_UNDER_RELEASE_LOCK)` for a productive store while a release runs; `recover` and `restore` call it first. A plain `preflight` outside a release keeps its automatic snapshot restore, through the same qualification.
 
-The diagnostic `classify` that precedes every plan opens the live store with `connect_read`. That is a read that may fold or drop its `-wal`, as for every preflight. It is not part of an arm and runs before the authorization and before the raw preserve, so what that preserve keeps is the state after the diagnostic.
+The diagnostic `classify` that precedes every plan reads as *Startup diagnosis* above. A store at rest with sidecars is read from a copy; a store without sidecars is read live, with nothing to fold. A held store, or any store on POSIX, is still read live, and there the read may fold its `-wal`. It is not part of an arm and runs before the authorization and before the raw preserve, so in those live cases what that preserve keeps is the state after the diagnostic.
 
 ### Restore — operator rollback (`recovery.restore_from_snapshot`)
 

@@ -675,14 +675,48 @@ def _is_nonempty_file(path: Path) -> bool:
         return False
 
 
+@dataclasses.dataclass(frozen=True)
+class _StartupSemanticBinder:
+    """The governance STARTUP context, bound by ``classify`` to the governance
+    file it reads: the live store, or its byte copy when the store is at rest
+    with sidecars (``startup_integrity``, case C). The projection is built
+    there, so nothing opens the live governance store before the diagnosis
+    decides where to read."""
+    manifest: object
+    governance_path: Path
+    registry_path: Path | None
+    oracle: object
+    operation: SemanticOperation = SemanticOperation.STARTUP
+
+    def counterparts_for(self, db_path: Path) -> dict[str, Path]:
+        return {**({"registry": self.registry_path} if self.registry_path is not None else {}),
+                "governance": db_path}
+
+    @property
+    def counterparts(self) -> dict[str, Path]:
+        """The counterparts of a live diagnosis (case A or B)."""
+        return self.counterparts_for(self.governance_path)
+
+    def bind(self, db_path: Path) -> SemanticValidationContext:
+        from Gepetto.persistence.baseline import project_curated
+
+        subject = {"tables": project_curated(
+            db_path, self.manifest, classes=frozenset({"seedable-public"}))}
+        return SemanticValidationContext(
+            operation=self.operation, target_db="governance", subject=subject,
+            counterparts=self.counterparts_for(db_path), oracle=self.oracle,
+        )
+
+
 def _startup_semantic(spec: DbSpec, db_registry: dict[str, DbSpec]):
     """Build the STARTUP semantic run for the governance leg: C1+C2+C3 over the
-    LIVE governance projection vs live registry + reconstruction oracle, plus C4
-    (grants shape) over the live governance DB itself, passed as the
-    ``governance`` counterpart because ``grants`` is outside the projection. Boot is
+    governance projection vs live registry + reconstruction oracle, plus C4
+    (grants shape) over the governance DB itself, passed as the ``governance``
+    counterpart because ``grants`` is outside the projection. The governance
+    side is the file ``classify`` reads (``_StartupSemanticBinder``). Boot is
     quiescent (pre-service) -> no quiescence guard. A missing counterpart / failed
     oracle surfaces as a raising check -> semantic_validation_unavailable.
-    Returns (checks, ctx, cleanup).
+    Returns (checks, binder, cleanup).
     """
     from Gepetto.EC.registry.consistency_scan import CrossDbReferenceCheck
     from Gepetto.MK.governance.consistency_checks import (
@@ -693,7 +727,6 @@ def _startup_semantic(spec: DbSpec, db_registry: dict[str, DbSpec]):
     from Gepetto.MK.governance.reconstruction_oracle import (
         build_reconstruction_oracle,
     )
-    from Gepetto.persistence.baseline import project_curated
 
     # Projection and counterpart opens are ordinary SQLite opens, which create
     # an absent file: an absent or empty governance DB is classified without
@@ -703,8 +736,6 @@ def _startup_semantic(spec: DbSpec, db_registry: dict[str, DbSpec]):
     if not _is_nonempty_file(spec.db_path):
         return (), None, lambda: None
     manifest = load_manifest(spec.manifest_path)
-    subject = {"tables": project_curated(
-        spec.db_path, manifest, classes=frozenset({"seedable-public"}))}
     workdir = Path(tempfile.mkdtemp(prefix="bl079-boot-"))
     def cleanup():
         shutil.rmtree(workdir, ignore_errors=True)
@@ -714,20 +745,15 @@ def _startup_semantic(spec: DbSpec, db_registry: dict[str, DbSpec]):
     except Exception:
         oracle = None
     registry_path = db_registry["registry"].db_path
-    ctx = SemanticValidationContext(
-        operation=SemanticOperation.STARTUP, target_db="governance",
-        subject=subject,
-        counterparts={
-            **({"registry": registry_path} if registry_path.exists() else {}),
-            "governance": spec.db_path,
-        },
-        oracle=oracle,
+    binder = _StartupSemanticBinder(
+        manifest=manifest, governance_path=spec.db_path,
+        registry_path=registry_path if registry_path.exists() else None, oracle=oracle,
     )
     checks = [
         CrossDbReferenceCheck(), RequiredRowCheck(), ReconstructionDriftCheck(),
         GrantsShapeCheck(),
     ]
-    return checks, ctx, cleanup
+    return checks, binder, cleanup
 
 
 def cmd_export_baseline(

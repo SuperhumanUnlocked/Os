@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 from dataclasses import replace
 from pathlib import Path
@@ -792,20 +793,62 @@ class TestProductiveStateGuard:
 
 
 class TestProductiveStateGuardRealHandlers:
-    """Non-vacuity: the same stale-WAL state IS changed by the real handlers
-    when nothing refuses -- so an unchanged tree above means the guard."""
+    """Non-vacuity: a real handler that still opens a store live DOES change
+    the same stale-WAL state when nothing refuses -- so an unchanged tree above
+    means the guard. The diagnosis paths no longer write on a store at rest
+    (`startup_integrity`, case C: they read a copy)."""
 
     @pytest.mark.parametrize("argv", [
-        ["status"], ["preflight"], ["preflight", "--dry-run"],
         ["migrate", "up", "--db", "registry", "--dry-run"],
     ], ids=" ".join)
-    def test_unmarked_the_read_paths_write(self, tmp_path, argv, monkeypatch):
+    def test_unmarked_a_live_read_path_writes(self, tmp_path, argv, monkeypatch):
+        """`migrate up --dry-run` reads its pending work through the runner on
+        the live store, outside the diagnosis: it still folds the WAL."""
         state = tmp_path / "state"
         monkeypatch.setattr(state_root, "resolve_state_root", lambda **_: state)
         specs = _state_specs(state, _migrations(tmp_path))
         before = _state_tree(state)
         main(argv, db_registry=specs)
         assert _state_tree(state) != before
+
+    @pytest.mark.skipif(os.name != "nt", reason="case C needs the Windows open-handle probe")
+    @pytest.mark.parametrize("argv", [
+        ["status"], ["preflight"], ["preflight", "--dry-run"],
+        ["recover", "--db", "registry", "--dry-run"],
+    ], ids=" ".join)
+    def test_unmarked_the_diagnosis_paths_leave_a_store_at_rest_alone(
+        self, tmp_path, argv, monkeypatch, capsys
+    ):
+        """Stale-WAL stores nobody holds: the whole tree stays byte for byte
+        (size and mtime), and the verdict is the one a live read gives --
+        tables without the framework, `needs_adoption`."""
+        state = tmp_path / "state"
+        monkeypatch.setattr(state_root, "resolve_state_root", lambda **_: state)
+        specs = _state_specs(state, _migrations(tmp_path))
+        before = _state_tree(state)
+        main(argv, db_registry=specs)
+        out = capsys.readouterr().out
+        assert _state_tree(state) == before
+        assert "needs_adoption" in out and "not_diagnosed" not in out, out
+
+    @pytest.mark.skipif(os.name != "nt", reason="case C needs the Windows open-handle probe")
+    def test_unmarked_a_store_that_cannot_be_copied_boots_nothing(self, tmp_path, monkeypatch, capsys):
+        """No verdict on a guess: the boot gate refuses, nothing is recovered
+        and the tree is unchanged."""
+        from Gepetto.persistence import startup_integrity
+
+        def denied(source, target):
+            raise PermissionError(13, "denied (seam)", str(source))
+
+        state = tmp_path / "state"
+        monkeypatch.setattr(state_root, "resolve_state_root", lambda **_: state)
+        monkeypatch.setattr(startup_integrity, "_copy_raw", denied)
+        specs = _state_specs(state, _migrations(tmp_path))
+        before = _state_tree(state)
+        assert main(["preflight"], db_registry=specs) != 0
+        out = capsys.readouterr().out
+        assert "not_diagnosed" in out, out
+        assert _state_tree(state) == before
 
     @pytest.mark.parametrize("argv", [["preflight"], ["preflight", "--dry-run"]],
                              ids=" ".join)
