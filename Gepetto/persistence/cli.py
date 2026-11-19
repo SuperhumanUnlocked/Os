@@ -1140,10 +1140,12 @@ def _release_adds(label: str, db_registry: Mapping[str, DbSpec],
 # receipt's snapshots as files and works on copies in scratch. The last
 # stdout line is the machine result (one JSON object); every other line is
 # operator text: IDs, keys, portable and placement values, never a binding.
+# `release-receipt-check` (the candidate, before SWITCH) and
+# `release-store-check` (the way back), further below, share the exit codes.
 
 RELEASE_PREVIEW_LABEL = "release-preview"
 RELEASE_REHEARSE_LABEL = "release-rehearse"
-# Exit codes of both commands.
+# Exit codes of the release-preview, -rehearse, -receipt-check and -store-check commands.
 RELEASE_CLEAN = 0      # nothing blocks (preview: WARN/INFO only; rehearse: PASS, APPROVAL_REQUIRED, NO-CHANGE)
 RELEASE_BLOCK = 1      # a definite block (preview) or a BLOCK record (rehearse)
 RELEASE_REFUSED = 3    # the command itself refused (bad input); no result but the refusal
@@ -1151,7 +1153,7 @@ NO_CHANGE = "NO-CHANGE"
 
 
 def _emit_result(document: dict) -> None:
-    print(json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False))
+    print(_canonical(document))
 
 
 def _release_refusal(label: str, code: str, detail: str) -> int:
@@ -1364,13 +1366,12 @@ def cmd_release_rehearse(args: argparse.Namespace, db_registry: Mapping[str, DbS
     a role that is BLOCK or APPROVAL_REQUIRED each comparison finding
     (``FINDING | migration <NNN>|reference ADD | <code> | <table>[.<column>] |
     count=<n>``) and its capped examples (``EXAMPLE | <json>``, a value shown
-    only for a seedable-public column, else ``<withheld>``); per required
+    only where the role's value rule allows, else ``<withheld>``); per required
     approval its text block and its ready receipt entry. Last line:
     the JSON result (``verdict``, ``rehearsals`` exactly as the receipt
     carries them, ``approvals``). Exit 0 / 1 (a BLOCK record) / 3 (refused).
     No scratch is left behind.
     """
-    import shutil
     import uuid
 
     from Gepetto.config.loader import resolve_instance_dir
@@ -1463,8 +1464,8 @@ def cmd_release_rehearse(args: argparse.Namespace, db_registry: Mapping[str, DbS
             print(f"{label} | {name} | {verdict.line()}")
         if record["verdict"] in (BLOCK, APPROVAL_REQUIRED):
             # The operator's own data at a block or an approval: the comparison
-            # findings with their capped examples, a value shown only for a
-            # seedable-public column (migration_rehearsal.operator_findings).
+            # findings with their capped examples, each value shown only under
+            # the role's value rule (migration_rehearsal.operator_findings).
             for finding in result.findings.get(name, ()):
                 where = f"{finding['object']}.{finding['column']}" if finding["column"] else finding["object"]
                 step = (f"migration {int(finding['version']):03d}" if finding["version"] is not None
@@ -1570,8 +1571,6 @@ def _snapshot_source_problem(spec: DbSpec, snapshot: Path, sha256: str) -> str |
     present, the receipt's sha256, ``integrity_check`` and the role's identity
     stamp -- the last two on a byte copy outside the state root, so the
     snapshot itself is never opened with SQLite."""
-    import shutil
-    import tempfile
     from contextlib import closing
 
     from Gepetto.persistence.identity import verify_identity
@@ -2376,7 +2375,7 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
         help="The token of the release lock this run belongs to.",
     )
 
-    # --- release-preview / release-rehearse (the candidate, before SWITCH) -
+    # --- release-preview / -rehearse / -receipt-check / -store-check -------
     p_preview = subparsers.add_parser(
         RELEASE_PREVIEW_LABEL,
         help="What this release would change, from the two release trees and the instance files.",
@@ -2548,11 +2547,13 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
 # write-free: `connect_read` is an ordinary `sqlite3.connect` (no `mode=ro`),
 # and the last connection to a WAL DB folds the `-wal` into the file and
 # deletes the sidecars on close. `status` and every `--dry-run` are guarded
-# for that reason, not only the commands that mean to write. The candidate's
-# two release commands open no live store either: `release-preview` reads two
-# release trees and the instance files, `release-rehearse` reads the receipt's
+# for that reason, not only the commands that mean to write. The four release
+# commands open no live store either: `release-preview` reads two release
+# trees and the instance files, `release-rehearse` reads the receipt's
 # snapshots as bytes and opens only its own copies in scratch (refused under a
-# productive marker by the rehearsal itself).
+# productive marker by the rehearsal itself), `release-receipt-check` reads
+# JSON files, and `release-store-check` hashes store bytes and opens only byte
+# copies of the snapshots with SQLite.
 WRITE_FREE_COMMANDS = frozenset({
     "release-identity", "resilience-policy-check", RELEASE_PREVIEW_LABEL, RELEASE_REHEARSE_LABEL,
     RELEASE_RECEIPT_CHECK_LABEL, RELEASE_STORE_CHECK_LABEL,

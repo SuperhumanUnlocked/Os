@@ -1,6 +1,6 @@
 """Reference intake: what a release changes in the tracked reference artifacts.
 
-Two steps, both read-only:
+The read-only steps first:
 
 ``diff_reference(role, outgoing_root, candidate_root)`` compares one role's
 baseline artifact (``registry_baseline.json`` by ``runtime_profile_id``,
@@ -1037,8 +1037,9 @@ def run_reference_adds(authority: Any, ids: Any, *, governance_db: Path, registr
     executing trees and the productive input (the same readers as rehearsal
     and admission) are read, the owner tooling is composed, and per ID:
     ``authority.recheck()`` (lock, migration bytes, artifacts, input digest),
-    then the WO-3-D ADD. The first failing ID stops the step; the rest are
-    UNTOUCHED. After every ID is added, ``judge_store`` on a byte copy of the
+    then the owner ADD (``add_governance_client`` / ``add_registry_profile``).
+    The first failing ID stops the step; the rest are UNTOUCHED. After every
+    ID is added, ``judge_store`` on a byte copy of the
     live store must find each added ID NOOP, else the step fails
     (``REFERENCE_REPLAY_NOT_NOOP``). Refusals of the step are outcomes, never
     raised (except the guard).

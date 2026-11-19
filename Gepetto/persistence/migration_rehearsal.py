@@ -24,8 +24,8 @@ Steps (``rehearse_store`` runs all three):
 * ``inspect_rehearsal`` checks the working copy (``integrity_check``,
   ``foreign_key_check``, schema version = the code's expected version) and
   compares every step's before/after pair with ``store_compare`` under that
-  migration's declaration. Any failure is BLOCK; LOSS_CONSENT_REQUIRED passes
-  through.
+  migration's declaration. Any failure is BLOCK; a LOSS_CONSENT_REQUIRED
+  comparison becomes an INTENTIONAL_LOSS approval (verdict APPROVAL_REQUIRED).
 
 Declarations: the owner states what a migration intends to change in
 ``<migrations_dir>/rehearsal_declarations.py`` (runner discovery reads only
@@ -97,14 +97,14 @@ DECLARATIONS_FILE = "rehearsal_declarations.py"
 # first: the Registry's client check reads the Governance working copy).
 REFERENCE_ROLES = ("governance", "registry")
 
-# Role states (PL ruling 2026-11-16).
+# Role states.
 MUTATED = "MUTATED"         # a migration is pending, or at least one ADD applies
 DEPENDENCY = "DEPENDENCY"   # its data is a precondition of another role's ADD
 OBSERVED = "OBSERVED"       # NOOP / REPORT only
 
 # A record with no reason but required approvals (``approvals_required``).
 APPROVAL_REQUIRED = "APPROVAL_REQUIRED"
-# The two approval kinds (PL rulings 2026-11-16).
+# The two approval kinds.
 CONFLICT_EXCEPTION = "CONFLICT_EXCEPTION"   # a CONFLICT row the owner proves valid stays as stored
 INTENTIONAL_LOSS = "INTENTIONAL_LOSS"       # a declared, measured data loss of one migration
 _CHUNK = 1 << 20

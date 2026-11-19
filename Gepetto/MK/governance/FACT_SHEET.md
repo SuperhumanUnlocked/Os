@@ -121,7 +121,7 @@ Opens and transactions: every governance.db open in MK (`MKStore`, `GovernanceTo
 
 ### One complete client, and client verdicts
 
-No caller yet; built for the release reference intake. `role` is the client's authz-manifest role (`roles[<client_id>]`: `required`, `worker`, `governance`, `registry`, `grants`).
+Called by the release reference intake (`persistence.reference_intake.add_governance_client`). `role` is the client's authz-manifest role (`roles[<client_id>]`: `required`, `worker`, `governance`, `registry`, `grants`).
 
 | Function | Behaviour |
 |---|---|

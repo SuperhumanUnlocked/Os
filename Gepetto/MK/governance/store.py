@@ -45,7 +45,7 @@ logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION_MISMATCH = "SCHEMA_VERSION_MISMATCH"
 
-_PROVISION_HINT = (
+_MISSING_STORE_HINT = (
     "productive governance store does not exist and is never created by an "
     "ordinary open; " + productive_missing_hint("governance", recovery_arm=True)
 )
@@ -101,7 +101,7 @@ def open_governance(db_path: Path, *, write: bool = False) -> sqlite3.Connection
     try:
         conn = (connect_write if write else connect_read)(db_path)
     except MarkedStoreMissing as missing:
-        raise MarkedStoreMissing(missing.path, missing.marker, _PROVISION_HINT) from None
+        raise MarkedStoreMissing(missing.path, missing.marker, _MISSING_STORE_HINT) from None
     try:
         require_governance_schema(conn, db_path)
     except BaseException:
@@ -121,7 +121,7 @@ def require_existing_governance(path: Path) -> None:
     if path.exists():
         return
     if marker is not None:
-        raise MarkedStoreMissing(path, marker, _PROVISION_HINT)
+        raise MarkedStoreMissing(path, marker, _MISSING_STORE_HINT)
     raise FileNotFoundError(
         f"MK governance DB not found at {path}. "
         f"Bootstrap with: "

@@ -77,7 +77,6 @@ $ErrorActionPreference = 'Stop'
 
 $EXIT_DEGRADED = 3
 $START_VERDICTS = @{ 0 = 'READY'; 3 = 'DEGRADED_USABLE' }
-$RECEIPT_DIR = 'release-ops'
 # What the start's output carries for a refused store: the persistence
 # report line, possibly joined into the campaign detail with ' | '.
 $REFUSED_LINE = '(?<db>[A-Za-z0-9_.-]+) \| REFUSED \| (?<what>[^|]*[^|\s])'
@@ -138,8 +137,9 @@ print(json.dumps({"tag": ident.tag, "commit": ident.commit, "rehearsal": ident.r
 '@
 
 # `python -m <persistence> <command> ...` under -I: the code root (the outgoing
-# release for `snapshot`, the candidate for `release-preview` and
-# `release-rehearse`), never the cwd, must be first on sys.path.
+# release for `snapshot`, the candidate for `release-preview`,
+# `release-rehearse`, `release-receipt-check` and `release-migrate`), never
+# the cwd, must be first on sys.path.
 $CLI_SNIPPET = @'
 import runpy, sys
 sys.path.insert(0, sys.argv[1])
@@ -274,7 +274,7 @@ function Invoke-CandidateCommand([string]$Label, [string[]]$Arguments) {
     <# One persistence command on the CANDIDATE's code and interpreter, a
        direct child of this pwsh: every stdout line but the last is echoed as
        operator text, the last is the command's JSON result. Returns @{Code;
-       Result}. Exit 0 / 1 / 3 are answers (clean / block / refused); anything
+       Result; Raw} (Raw: that last line as printed). Exit 0 / 1 / 3 are answers (clean / block / refused); anything
        else, or no JSON object, is a failure of the stage. #>
     Write-Host "[$Label] $(Join-Path $script:CandidateFull '.venv\Scripts\python.exe') -m Gepetto.persistence $($Arguments -join ' ')"
     $run = Invoke-RootPython $script:CandidateFull $script:InstanceDir $CLI_SNIPPET $Arguments
@@ -298,8 +298,8 @@ function Get-RehearsalScratch($Stores, [string]$Name) {
        marker). #>
     $scratch = Join-Path ([System.IO.Path]::GetTempPath()) "gepetto-release-$Name-$($script:Receipt.attempt_id)"
     $scratch = [System.IO.Path]::GetFullPath($scratch).TrimEnd('\')
-    $roots = @($script:ProdFull) + @(foreach ($name in $Stores.Keys) {
-        [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetDirectoryName($Stores[$name].db))
+    $roots = @($script:ProdFull) + @(foreach ($role in $Stores.Keys) {
+        [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetDirectoryName($Stores[$role].db))
     })
     foreach ($root in $roots | Select-Object -Unique) {
         $full = [System.IO.Path]::GetFullPath($root).TrimEnd('\')
@@ -754,9 +754,10 @@ function Invoke-ReleaseFlow {
 
         # The candidate's own fence probes, before anything is stopped: a
         # release whose code cannot answer them would leave switch-back no
-        # probe to run after a failed attempt (F191-10). Keys and counts only.
+        # probe to run after a failed attempt (F191-10). The printed line shows
+        # keys and counts only; the receipt keeps the full binding.
         $probes = Read-CandidateProbes
-        Add-Observation 'candidate probes before the stop' $probes "fence probes on $candidateFull"
+        Add-Observation $BINDING_WHAT $probes "fence probes on $candidateFull"
         Save-Receipt
         Write-Host "[probes] releases\$Tag answers its fence probes: $($probes.services.Count) service port(s) ($($probes.services.Keys -join ', ')), the lifecycle lock, $($probes.stores.Count) store(s) ($($probes.stores.Keys -join ', ')) with $($SIDECARS.Count) sidecar(s) each; port observation made (by the $($probes.port_observation))"
         Write-Host '[probes] listeners and the lifecycle lock are production''s and not judged here; an early warning, not a proof that this code still runs after the cut-over'
@@ -788,7 +789,7 @@ function Invoke-ReleaseFlow {
 
         # == leg 2: confirmation, window, quiescence, snapshots ======================
         Assert-ReceiptWritten 'the confirmation is not asked; nothing was stopped, snapshotted or re-pointed'
-        $token =if ($prune.Count -gt 0) { "$Tag prune" } else { $Tag }
+        $token = if ($prune.Count -gt 0) { "$Tag prune" } else { $Tag }
         $answer = Read-Answer "[confirm] type '$token' to stop production at $($script:ProdFull) and snapshot its databases$(if ($prune.Count -gt 0) { ', deleting the restore points listed under prunes' }) (anything else cancels): "
         if ($answer -cne $token) {
             exit (Complete-Attempt 'CANCELLED' "not confirmed with '$token'; nothing was stopped, snapshotted, pruned or re-pointed")
@@ -1040,7 +1041,7 @@ function Invoke-ReleaseFlow {
             source = "exit code and output of the candidate's release-migrate"; at = (Get-UtcStamp)
         }
         if ($run.Code -ne 0) {
-            $refused = @($migrated | Where-Object { $_ -like 'release-migrate | REFUSED | *' })
+            $refused = @($migrated | Where-Object { $_ -match $MIGRATE_REFUSED_LINE })
             $script:Diagnosis = if ($refused.Count -gt 0) { "release-migrate refused before writing any store: $($refused[0])" } else { "release-migrate failed (exit $($run.Code)); see the migration lines" }
             [Console]::Error.WriteLine("release: FAILED: release-migrate of releases\$Tag returned exit $($run.Code); nothing is started, retried, restored or switched back")
             exit (Complete-Attempt 'FAILED_AFTER_STOP' "release-migrate of releases\$Tag failed (exit $($run.Code)); current is the new release, it was not started")

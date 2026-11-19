@@ -780,9 +780,8 @@ class GovernanceTooling:
         workspace root, visibility, the three authz flags, grants (the R3
         default with each role grant written over it, as ``create_client`` plus
         the manifest's ``set_grant`` leave them), ``status='active'`` -- and
-        every binding are written; the binding count
-        is read back. Any failure rolls the whole transaction back: no client
-        row, no binding. Raises ``ClientCreationRefused`` for a refused input or
+        every binding are written; the binding count is read back. Any
+        failure rolls the whole transaction back: no client row, no binding. Raises ``ClientCreationRefused`` for a refused input or
         an existing ID; any other error propagates after the rollback. No other
         client is read or written. The snapshot hook fires after ``COMMIT``.
         """
@@ -790,8 +789,6 @@ class GovernanceTooling:
         verdict = validate_new_client(client, role)
         if not verdict.ok:
             raise ClientCreationRefused(verdict)
-        # The grants create_client + the manifest's set_grant per entry leave
-        # behind: the R3 default, each role entry written over it.
         grants = {cluster: dict(kinds) for cluster, kinds in DEFAULT_GRANTS.items()}
         for cluster, kinds in parse_grants(json.dumps(cast(dict, role)["grants"])).items():
             grants.setdefault(cluster, {}).update(kinds)

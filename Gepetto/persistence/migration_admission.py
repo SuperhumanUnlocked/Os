@@ -15,7 +15,8 @@ identity -- no second authority, nothing persisted, no environment read.
   token equal, ``pid == os.getppid()``) and the receipt its ``attempt_id``
   names (same tag and commit, migration phase). Then every marked role's
   version-2 rehearsal record (role/store, source sha256, candidate, migration
-  and declaration hashes, versions, ``record_digest``, verdict PASS), its
+  and declaration hashes, versions, ``record_digest``, verdict PASS, or
+  APPROVAL_REQUIRED with each required approval matched once in the receipt), its
   reference block and role state, and the Registry's binding to the
   Governance record. A changed reference artifact must be reproduced from the
   outgoing and executing release trees; a role the release does not write

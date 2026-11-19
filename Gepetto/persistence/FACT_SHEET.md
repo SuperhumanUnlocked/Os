@@ -163,7 +163,7 @@ If `admit_state_path` refuses any of those paths (invalid marker, executing code
 | Commands | Guard |
 |---|---|
 | `status`, `migrate up` (incl. `--dry-run`), `adopt`, `seed`, `stamp`, `export-baseline`, `recover` (incl. `--dry-run`), `preflight` (incl. `--dry-run`), `snapshot`, `restore` (incl. `--dry-run`), `release-migrate` (every registered store) | guarded |
-| `release-identity`, `resilience-policy-check`, `release-preview`, `release-rehearse` | not guarded: they open no live store (the two release commands read release trees, instance files and the receipt's snapshots as files; the rehearsal opens only its scratch copies) |
+| `release-identity`, `resilience-policy-check`, `release-preview`, `release-rehearse`, `release-receipt-check`, `release-store-check` | not guarded: they open no live store (the release commands read release trees, instance files, receipts and store files as files; the rehearsal opens only its scratch copies, the store check only byte copies of the snapshots) |
 
 The read paths are guarded too, because none of them is write-free. `connect_read` is a plain `sqlite3.connect` with no `mode=ro`. The last connection to a WAL DB folds the `-wal` into the file and deletes the sidecars on close, and an open in an existing directory creates a missing DB file. `connect_read` is shared across MK, M2 and E3, so it is not made read-only here.
 
@@ -459,7 +459,7 @@ The runner, the rehearsal and the registry are imported lazily, so the runner im
 
 ### Reference intake (`reference_intake`)
 
-Nothing calls it yet. It answers what a release changes in the tracked reference artifacts and how each touched ID stands in production, reads the productive machine inputs of the introduced IDs, and adds one introduced ID through its owner. Only the two ADD functions write, and only through the tooling the caller passes.
+Called by `migration_rehearsal`, `migration_admission` and the `cli` release commands. It answers what a release changes in the tracked reference artifacts and how each touched ID stands in production, reads the productive machine inputs of the introduced IDs, and adds one introduced ID through its owner. Only the two ADD functions write, and only through the tooling the caller passes.
 
 | Step | Behaviour |
 |---|---|
@@ -504,7 +504,7 @@ Operator text names IDs, keys, portable values and placement values; binding val
 
 The first failure stops the run; every later migration and every later ID is UNTOUCHED.
 
-**Guarded ADD step** (`run_reference_adds`): before anything is composed, the authority must be a `MigrationAuthority` whose `covers_ids` names exactly the IDs on the role's store, else `REFERENCE_ADD_NOT_AUTHORIZED` (raised, nothing written). It reads the diff of the authority's outgoing and executing trees and the productive input (the readers of rehearsal and admission), composes the owner tooling, and per ID runs `authority.recheck()` (lock, migration bytes, artifact sha256, input digest) and then the WO-3-D ADD (`add_governance_client` with actor `release-migrate`, `add_registry_profile`). The first failing ID stops the step, the rest are UNTOUCHED. After all IDs, `judge_store` on a byte copy of the live store must judge every added ID NOOP, else the role is FAILED (`REFERENCE_REPLAY_NOT_NOOP`).
+**Guarded ADD step** (`run_reference_adds`): before anything is composed, the authority must be a `MigrationAuthority` whose `covers_ids` names exactly the IDs on the role's store, else `REFERENCE_ADD_NOT_AUTHORIZED` (raised, nothing written). It reads the diff of the authority's outgoing and executing trees and the productive input (the readers of rehearsal and admission), composes the owner tooling, and per ID runs `authority.recheck()` (lock, migration bytes, artifact sha256, input digest) and then the owner ADD (`add_governance_client` with actor `release-migrate`, `add_registry_profile`). The first failing ID stops the step, the rest are UNTOUCHED. After all IDs, `judge_store` on a byte copy of the live store must judge every added ID NOOP, else the role is FAILED (`REFERENCE_REPLAY_NOT_NOOP`).
 
 **Owner toolings** (`reference_intake.OwnerToolings`, composition only; `reconcile_hook` is always `None`, so an ADD triggers no device action; the Registry store handle is closed by its context manager):
 - `PRODUCTION_TOOLINGS`: `GovernanceTooling` on the productive Governance store (no hook); `RegistryTooling` on the productive Registry store with `MKStore` of the productive Governance store (client check) and the registry auto-snapshot hook (`db_registry.make_auto_snapshot_hook`).
@@ -530,7 +530,7 @@ release-migrate | <db> | FAILED | REFERENCE_REPLAY_NOT_NOOP: <ids>      (after e
 
 ### Release preview, rehearsal and receipt check (`cli release-preview` / `release-rehearse` / `release-receipt-check`)
 
-Both run on the **candidate's** code before SWITCH, as plain child processes of the release flow; neither opens a live store and neither writes the receipt (the flow is its only writer). The candidate tree is the executing code's own (`release.json`'s directory); `--outgoing-root` is the outgoing release tree, absolute. Every stdout line but the last is operator text (IDs, keys, portable and placement values; never a binding value); the **last stdout line is one JSON object**, the machine result. A refusal of the command prints `<label> | REFUSED | <code> | <detail>` to stderr and the JSON `{"command", "refused", "detail"}`. Exit codes (both): **0** nothing blocks, **1** a definite block / a BLOCK record, **3** refused (bad input; codes `CANDIDATE_UNREADABLE`, `OUTGOING_ROOT_INVALID`, `MIGRATIONS_OUTSIDE_CANDIDATE`, `RECEIPT_UNREADABLE`, `RECEIPT_OF_ANOTHER_RELEASE`, `RECEIPT_SNAPSHOTS_INVALID`, `SCRATCH_INVALID`, `SCRATCH_PRODUCTIVE`, or a `RehearsalRefused` code).
+All three run on the **candidate's** code before SWITCH, as plain child processes of the release flow; none opens a live store and none writes the receipt (the flow is its only writer). The candidate tree is the executing code's own (`release.json`'s directory); `--outgoing-root` is the outgoing release tree, absolute. Every stdout line but the last is operator text (IDs, keys, portable and placement values; never a binding value); the **last stdout line is one JSON object**, the machine result. A refusal of the command prints `<label> | REFUSED | <code> | <detail>` to stderr and the JSON `{"command", "refused", "detail"}`. Exit codes (all three): **0** nothing blocks, **1** a definite block / a BLOCK record / a mismatch, **3** refused (bad input; codes `CANDIDATE_UNREADABLE`, `OUTGOING_ROOT_INVALID`, `MIGRATIONS_OUTSIDE_CANDIDATE`, `RECEIPT_UNREADABLE`, `RECEIPT_OF_ANOTHER_RELEASE`, `RECEIPT_SNAPSHOTS_INVALID`, `SCRATCH_INVALID`, `SCRATCH_PRODUCTIVE`, or a `RehearsalRefused` code).
 
 **`release-preview`** reads the two trees and the instance files (`--instance-dir`, default `resolve_instance_dir()`); it opens no store and writes nothing. Lines `release-preview | <CLASS> | <role> | <text>`:
 

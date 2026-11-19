@@ -17,7 +17,7 @@ new release once. Operator Golden Paths (cutover, abort, emergency restart):
 | `release-common.ps1` | shared verification, release fence, journal and junction code (dot-sourced) |
 | `release-entry.ps1` | host entry of `<ProdRoot>\gepetto.cmd release <tag> --source <worktree>`: binds ProdRoot and source, hands over to the next stage |
 | `release-prepare.ps1` | the outgoing release's prepare stage: tag → approved commit → clone → the tag's own `materialize.ps1` → the candidate's flow |
-| `release-flow.ps1` | the candidate's flow, run from `releases\<tag>` by absolute path: PREPARED (manifest, pin, `production=False`), PREVIEWED (the candidate's `release-preview`, then its own fence probes), SNAPSHOTTED (confirmation, lock, writers, stop, holder proof, snapshots), REHEARSED (the candidate's `release-rehearse`, one y/n per required approval, then `release-receipt-check`), SWITCHED, MIGRATED (the new release's `release-migrate`) (the candidate's `activate.ps1`), then `start --release` and the identity: PASS / DEGRADED / INCOMPLETE / FAILED_AFTER_STOP, receipt in `release-ops\` |
+| `release-flow.ps1` | the candidate's flow, run from `releases\<tag>` by absolute path: PREPARED (manifest, pin, `production=False`), PREVIEWED (the candidate's `release-preview`, then its own fence probes), SNAPSHOTTED (confirmation, lock, writers, stop, holder proof, snapshots), REHEARSED (the candidate's `release-rehearse`, one y/n per required approval, then `release-receipt-check`), SWITCHED (the candidate's `activate.ps1`), MIGRATED (the new release's `release-migrate`), then `start --release` and the identity: PASS / DEGRADED / INCOMPLETE / FAILED_AFTER_STOP, receipt in `release-ops\` |
 | `gepetto.cmd` | forwarder template, installed as `<ProdRoot>\gepetto.cmd` |
 | `caddy.lock` | the Caddy every release carries: `{version, url, zip_sha256, exe_sha256}` |
 
@@ -193,8 +193,8 @@ listener, a held lock, a store), they refuse as always and the second way is nev
   there must parse, else which is newest is unknown); that receipt is named by its `attempt_id`, is
   for this ProdRoot, reached `SWITCHED` or later and ended `FAILED_AFTER_STOP` or `INCOMPLETE`;
   `previous` is its `outgoing_release_id`; the journal is `activate` `previous → X`, `done`; and it
-  holds exactly one well-formed binding `candidate probes before the stop` for X (the WO-5-I step,
-  below). Anything missing or contradictory: today's refusal, with `(no emergency proof: <reason>)`.
+  holds exactly one well-formed binding `candidate probes before the stop` for X (the candidate's
+  fence probes before the stop, below). Anything missing or contradictory: today's refusal, with `(no emergency proof: <reason>)`.
 - **What it proves**, from the binding, with PowerShell and OS reads only; every read fails closed
   (an error or an empty answer refuses): the release lock is this operation's and the instance is
   configured (as today); no listener on any bound port (`Get-NetTCPConnection`); the bound lifecycle
@@ -362,7 +362,7 @@ and counts only, never values: `[probes] releases\<tag> answers its fence probes
 (<keys>), the lifecycle lock, <n> store(s) (<roles>) with <n> sidecar(s) each; port observation made
 (by the probe)`, and the observation `candidate probes before the stop` binds for this attempt
 `release_id`, `read_at`, `services` (key → effective port), `lifecycle_lock`, `stores` (role → `{db,
-sidecars}`), `sidecar_rule` and `port_observation` — what the way back reads as data (WO-5-J). It is an
+sidecars}`), `sidecar_rule` and `port_observation` — what the way back reads as data. It is an
 early warning only: it proves that this code answered before the stop, not that the same code still runs
 after the cut-over. Then switch-back's emergency proof is exercised once against that binding and the
 outgoing release (*Switch-back's emergency proof* above); if it cannot run, BLOCKED (2) before the stop.
@@ -414,7 +414,7 @@ never from the exit code or the terminal alone:
 |---|---|---|
 | `NOT_STARTED` | `release-migrate` was never launched (a failure before it, or the receipt not written at SWITCHED / MIGRATING) | unchanged |
 | `REFUSED_BEFORE_WRITE` | a `release-migrate \| REFUSED \| …` line and no role or ID line | unchanged |
-| `COMPLETED` | exit 0 and only `APPLIED` / `NO-OP` / `ADD … ADDED` lines | at the new release's state (a start after it may have written too) |
+| `COMPLETED` | exit 0, no `FAILED` line and at least one role, ID or `NO-OP` line | at the new release's state (a start after it may have written too) |
 | `CHANGED` | a non-zero exit after role or ID lines | as the lines leave them |
 | `UNKNOWN` | anything else: no line it owns, a traceback, a line for an unknown role, a `REFUSED` line beside role lines, exit 0 beside a failure, or launched and left no record | treated as changed |
 

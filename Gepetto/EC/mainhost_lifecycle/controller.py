@@ -12,11 +12,16 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from Gepetto.EC.bootstrap.facts import SERVICE_FACTS, ServiceFact, fact_for, managed_identities
+from Gepetto.EC.bootstrap.facts import (
+    SERVICE_FACTS,
+    ServiceFact,
+    fact_for,
+    managed_identities,
+)
 from Gepetto.EC.bootstrap.observations import PortObservation
 from Gepetto.EC.bootstrap.ports import PortClass, classify_port, owner_signature
 
-from .guard import GuardReason, LockOutcome
+from .guard import LockOutcome
 from .models import (
     OPERATION_LOCAL_STATES,
     STATUS_STATES,

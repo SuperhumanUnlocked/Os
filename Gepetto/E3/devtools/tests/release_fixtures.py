@@ -177,7 +177,7 @@ def mirror_zip(base: Path) -> Path:
 # Stands in for an entry module (`-m` target of a wrapper) inside a fixture
 # release: reports what it was started with and exits as told. The parents
 # index climbs from the module file to the release root. `release_lock` is
-# the text of `<ProdRoot>\\release.lock` at that moment (`None` when absent):
+# the text of `<ProdRoot>\release.lock` at that moment (`None` when absent):
 # the lock a release flow holds while it stops and starts.
 _ENTRY_STUB = """\
 import json

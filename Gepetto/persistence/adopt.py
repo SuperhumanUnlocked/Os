@@ -104,7 +104,6 @@ def adopt(
     # Adoption cannot create a DB — must pre-exist.
     if not db_path.exists():
         if productive_marker(db_path) is not None:
-            # A migration never creates a productive store: it is recovered.
             advice = (
                 f"A missing productive store is never created by a migration; "
                 f"recover it: `python -m Gepetto.persistence recover --db {db_name}` "

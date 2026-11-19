@@ -35,12 +35,11 @@ import grimp  # noqa: E402
 #   persistence.lane_provision runs the MK and EC owner checks on store copies (3 SHARED->MK,
 #   4 SHARED->EC) and writes through MK store/tooling/topology_apply (3 SHARED->MK);
 #   persistence.lane_reset reads the current client IDs through MK store (1 SHARED->MK).
-#   One more, not among those 19 (PL-certified 2026-11-16, BL-191): persistence.reference_intake,
-#   the release reference intake, hands MK's own NewClient to MK tooling's create_new_client
-#   (1 SHARED->MK); every other MK/EC rule it applies comes through lane_reference.
-#   Three more, also not among the 19 (PL-certified 2026-11-16, BL-191): the same module
-#   composes the owners' write facades for the release ADDs -- MK store for the Registry's
-#   client check (1 SHARED->MK), EC registry store and registry tooling (2 SHARED->EC).
+#   Four more, not among those 19 (PL-certified 2026-11-16, BL-191): persistence.reference_intake,
+#   the release reference intake, hands MK's own NewClient to MK tooling's create_new_client and
+#   composes the owners' write facades for the release ADDs -- MK store for the Registry's client
+#   check (2 SHARED->MK with tooling), EC registry store and registry tooling (2 SHARED->EC); every
+#   other MK/EC rule it applies comes through lane_reference.
 # * cycles -- cross-domain cycles, printed against the baseline; never a failure.
 # `Gepetto/Epoptis` has no __init__.py, so grimp never scans it; Epoptis itself imports neither
 # persistence nor config (it reads its release manifest and paths locally).
