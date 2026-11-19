@@ -74,6 +74,7 @@ from Gepetto.persistence.identity import stamp_identity
 from Gepetto.persistence.migration_admission import LOCK_KEYS
 from Gepetto.persistence.migration_rehearsal import record_digest
 from Gepetto.persistence.runner import MigrationRunner
+from Gepetto.persistence.snapshot import _prune as snapshot_prune
 from Gepetto.persistence.tests.test_lane_reference import _placement
 from Gepetto.persistence.tests.test_migration_admission import FLOW_RECEIPT_KEYS
 from Gepetto.persistence.tests.test_reference_intake import (
@@ -902,8 +903,8 @@ def _assert_outgoing_started(prod: Prod, temp: Path) -> None:
 def _assert_way_back_notes(out: str) -> None:
     assert ("    note       after the way back, previous names the failed release releases\\v2.0.0: it is not a "
             "safe fallback; the next attempt takes a new tag") in out
-    assert ("    note       take no manual snapshot until the way back is complete (retention could delete a "
-            "stop-state restore point)") in out
+    assert ("    note       the stop-state restore points carry the tag release_<attempt hex>, outside the manual "
+            "pool: no manual snapshot's retention deletes them; they accumulate until BL-195 decides retention") in out
 
 
 def _flow_answering(prod: Prod, candidate: Path, commit_id: str, temp: Path,
@@ -1010,7 +1011,9 @@ def _end_own_process(pid: int, marker: str) -> None:
 
 
 def _snapshots(prod: Prod) -> list[Path]:
-    return sorted(prod.state.glob("*/snapshots/*.manual.snapshot.db"))
+    """The release restore points: stop-state snapshots renamed out of the
+    manual pool (`<stem>.<ts>.v<n>.release_<hex>.snapshot.db`)."""
+    return sorted(prod.state.glob("*/snapshots/*.release_*.snapshot.db"))
 
 
 def _deny_read(path: Path, *, remove: bool = False) -> None:
@@ -1481,12 +1484,30 @@ class TestActivationCycle:
         assert not (old / "registry.20200101T000000Z.v13.manual.snapshot.db").exists()
         assert (old / "registry.20200102T000000Z.v13.manual.snapshot.db").exists()
         for name in _DB_NAMES:
-            made = [path for path in (prod.state / name / "snapshots").glob(f"{name}.*.manual.snapshot.db")
-                    if not path.name.startswith(f"{name}.2020")]
+            assert f"    kept       {name}: 0 release restore point(s), 0 bytes (outside the manual pool" in out
+        receipt_paths = {item["db"]: (item["path"], item["sha256"]) for item in _receipt(prod)["snapshots"]}
+        hexes = set()
+        for name in _DB_NAMES:
+            # The stop-state snapshot entered the manual pool (its prune ran) and left it.
+            assert not [path for path in (prod.state / name / "snapshots").glob(f"{name}.*.manual.snapshot.db")
+                        if not path.name.startswith(f"{name}.2020")], name
+            made = list((prod.state / name / "snapshots").glob(f"{name}.*.release_*.snapshot.db"))
             assert len(made) == 1, name
+            hexes.add(made[0].name.split(".release_", 1)[1].split(".", 1)[0])
+            assert receipt_paths[name] == (str(made[0]), sha(made[0])), name
             assert f"[snapshot] {name}: {made[0]} (integrity ok, {made[0].stat().st_size} bytes, sha256 {sha(made[0])})" in out
             with closing(sqlite3.connect(made[0].as_uri() + "?mode=ro", uri=True)) as con:
                 assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert len(hexes) == 1 and _receipt(prod)["attempt_id"].endswith("-" + hexes.pop())
+        # Ten later manual snapshots of the registry: the retention a manual
+        # snapshot runs (`snapshot._prune`, keep 10 per tag) keeps the release
+        # restore point; it removes only manual files.
+        [point] = (prod.state / "registry" / "snapshots").glob("registry.*.release_*.snapshot.db")
+        for day in range(1, 11):
+            write(old / f"registry.209901{day:02d}T000000Z.v13.manual.snapshot.db", "a later restore point")
+        snapshot_prune(old, "registry", "manual", 10)
+        assert point.exists() and sha(point) == receipt_paths["registry"][1]
+        assert len(list(old.glob("registry.*.manual.snapshot.db"))) == 10
         assert "[SNAPSHOTTED] tag=v2.0.0" in out
         assert f"[cutover] {candidate / 'tools' / 'release' / 'activate.ps1'} -Tag v2.0.0 -Commit " in out
         assert "[fence] services stopped (ports " in out and f"(probes on {prod.root / 'releases' / 'r1'})" in out
@@ -2893,7 +2914,7 @@ class TestCutoverRefusals:
         def hold_after_the_last_snapshot():
             deadline = time.monotonic() + 300
             while time.monotonic() < deadline and not done.is_set():
-                if last.is_dir() and any(last.glob("assessment.*.manual.snapshot.db")):
+                if last.is_dir() and any(last.glob("assessment.*.snapshot.db")):
                     with _held(held):
                         opened.append(True)
                         done.wait(300)
@@ -3428,7 +3449,7 @@ class TestCutoverRefusals:
         def tenth_after_the_registry_snapshot():
             deadline = time.monotonic() + 300
             while time.monotonic() < deadline and not done.is_set():
-                if registry.is_dir() and any(registry.glob("registry.*.manual.snapshot.db")):
+                if registry.is_dir() and any(registry.glob("registry.*.snapshot.db")):
                     write(governance / "governance.20200110T000000Z.v7.manual.snapshot.db", "appeared late")
                     return
                 time.sleep(0.01)
@@ -3445,7 +3466,7 @@ class TestCutoverRefusals:
         assert ("release: FAILED: retention of governance changed since the confirmation "
                 "([] -> [governance.20200101T000000Z.v7.manual.snapshot.db]); no further snapshot or deletion"
                 in result.stderr)
-        taken = list(registry.glob("registry.*.manual.snapshot.db"))
+        taken = list(registry.glob("registry.*.release_*.snapshot.db"))
         assert len(taken) == 1
         assert f"    snapshot   registry: {taken[0]} (integrity ok," in result.stdout
         assert len(list(governance.iterdir())) == 10, "nothing of governance was snapshotted or deleted"
@@ -3515,6 +3536,46 @@ class TestCutoverRefusals:
         for what, exit_code in observed.items():
             exits = [item["value"]["exit"] for item in own["observations"] if item["what"] == what]
             assert exits == ([] if exit_code is None else [exit_code]), what
+
+    @pytest.mark.parametrize("fault", ["target-exists", "move-fails"])
+    def test_a_restore_point_that_cannot_leave_the_manual_pool_ends_before_the_cut_over(
+            self, prod, store, source, prepared, tmp_path, fault):
+        """Seam: access's restore point name is fixed -- an existing file
+        (never overwritten) or a directory that does not exist (the move
+        fails). The flow ends before the cut-over: `current` unchanged, the
+        receipt names only restore points that exist under their name with
+        their sha256, and access's snapshot stays in the manual pool."""
+        candidate = _candidate(prod, store, prepared)
+        snaps = prod.state / "access" / "snapshots"
+        target = (snaps / "access.20990101T000000Z.v1.release_0a0b0c0d.snapshot.db" if fault == "target-exists"
+                  else prod.state / "access" / "no-such-dir" / "access.release.snapshot.db")
+        if fault == "target-exists":
+            write(target, "occupied")
+        seams = ("function Get-RestorePointPath([string]$Path, [string]$AttemptId) { "
+                 "if ($Path -like '*\\access\\snapshots\\*') { return '<target>' } "
+                 "return ($Path -replace '\\.manual\\.snapshot\\.db$', '.release_0a0b0c0d.snapshot.db') };"
+                 ).replace("<target>", str(target))
+        idle = _ps_table({"ProcessId": 4100, "Name": "notepad.exe", "CommandLine": "notepad.exe"})
+        result = _run_seamed_flow(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), tmp_path / "t",
+                                  "v2.0.0\n", idle, seams)
+        assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
+        [manual] = list(snaps.glob("access.*.manual.snapshot.db"))
+        if fault == "target-exists":
+            assert (f"release: FAILED: the restore point {target} already exists; nothing was overwritten, "
+                    f"{manual} stays in the manual pool and is not recorded; no later step runs") in result.stderr
+            assert target.read_text(encoding="utf-8") == "occupied"
+        else:
+            assert f"release: FAILED: the snapshot {manual} could not leave the manual pool (" in result.stderr
+            assert "it is not recorded; no later step runs" in result.stderr and not target.exists()
+        out = result.stdout
+        assert "[SNAPSHOTTED]" not in out and "[cutover]" not in out
+        assert prod.junctions() == ("r1", None) and not prod.journal.exists() and not prod.release_lock.exists()
+        receipt = _receipt(prod)
+        assert (receipt["terminal"], receipt["phase"]) == ("FAILED_AFTER_STOP", "STOPPED")
+        assert "access" not in {item["db"] for item in receipt["snapshots"]} and receipt["snapshots"]
+        for item in receipt["snapshots"]:
+            path = Path(item["path"])
+            assert ".release_0a0b0c0d." in path.name and path.is_file() and sha(path) == item["sha256"], item
 
     def test_a_blocking_final_rehearsal_leaves_current_unchanged(self, prod, store, source, prepared, tmp_path):
         """The outgoing reference names external_1 differently from the

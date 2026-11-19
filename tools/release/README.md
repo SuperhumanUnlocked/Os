@@ -376,14 +376,26 @@ outgoing release (*Switch-back's emergency proof* above); if it cannot run, BLOC
 | writers | process table: every MCP adapter (`adapters.mcp_adapter`, `gepetto-mcp`, `gepetto.cmd mcp`) and tunnel (`tunnel-client.exe`, `start_chatgpt_mcp`) process is a writer — bound (its path or command line names this ProdRoot) or not — unless it, or its nearest ancestor that names any root (`<root>\.venv\`, `\Gepetto\bin\`, `\tools\OpenAITunnelclient\`, `\gepetto[-mcp].cmd`), names only provably **different** roots: a git checkout, or a release / ProdRoot none of whose `release.json` is this ProdRoot's (content compared, so a path alias still counts as this root). An unreadable command line, a missing parent or a reused pid ends the walk unproven. **Any** `python*.exe` / `tunnel-client.exe` with an unreadable command line is `unknown` unless it has exited. Listed, **never ended** — a tunnel line shows `taskkill /PID <pid> /T /F` for the PL to run; Enter re-checks, 3 checks | `abort`/end of input → CANCELLED (2); still listed after 3, or the process table unreadable → BLOCKED (2) |
 | stop | `"<ProdRoot>\gepetto.cmd" stop` with the outgoing root as cwd (the wrapper's `python -m` puts the cwd ahead of `PYTHONPATH`), then the bootstrap's port/lock proof on the outgoing code | non-zero exit or proof failed → 1, state ATTEMPTED |
 | quiet | after STOPPED, immediately before the first snapshot: the writer listing once more (no prompt, no retry), then every DbSpec file and its `-wal`/`-shm`/`-journal` opened exclusively (no SQLite connection, no WAL fold): FREE / HELD (sharing or lock violation) / ABSENT (sidecars only) / UNKNOWN (any other error, e.g. access denied) | any writer, or anything but FREE/ABSENT → BLOCKED (1), no snapshot taken |
-| snapshot | before **each** one the prune lists are re-read and must equal the confirmed ones; then `persistence snapshot --db <name>`, `PRAGMA integrity_check` (read-only) + sha256 of the file it names | a moved prune list or a failure → 1, no further snapshot or deletion |
+| snapshot | before **each** one the prune lists are re-read and must equal the confirmed ones; then `persistence snapshot --db <name>`, `PRAGMA integrity_check` (read-only) + sha256 of the file it names; then the rename out of the manual pool (*Release restore points*) and the same check on the renamed file | a moved prune list, a failure, an existing rename target or a failed rename → 1, no further snapshot or deletion, no cut-over |
 | rehearse | the candidate's `release-rehearse --receipt <receipt> --outgoing-root <outgoing> --scratch-dir <scratch> --instance-dir <ProdRoot>\instance`; `<scratch>` = `%TEMP%\gepetto-release-rehearse-<attempt_id>`, created fresh, refused inside the ProdRoot or the state root, removed afterwards (a failed removal is a stderr warning); it reads the receipt file (a receipt that could not be written never gets here: the receipt rule below). Lines echoed; observation `final rehearsal`. **NO-CHANGE** → `rehearsals` stay empty; **PASS** → the returned `rehearsals` go into the receipt; **APPROVAL_REQUIRED** → per approval its text block and one question: `y` or `yes`, in any case, approves; anything else declines, an empty line and end of input included (observation `PL approval <n>/<N>` with the answer); after the last approval the approval entries go into `approvals` and the rehearsals into `rehearsals` | exit 1 (BLOCK) or 3 (refused) → FAILED_AFTER_STOP (1); a declined approval → CANCELLED (2), no approval and no rehearsal written; both: no cut-over, services STOPPED on the unchanged release, `restart` line; any other exit or no JSON result → FAILED_AFTER_STOP |
 | receipt check | after REHEARSED, on every release: the candidate's `release-receipt-check --receipt <receipt> --rehearsal-result <file>`, the file holding the JSON line `release-rehearse` printed last (in `%TEMP%\gepetto-release-check-<attempt_id>`, removed afterwards). It proves every record in the written receipt still matches its `record_digest` and that `rehearsals` and `approvals` equal the rehearsal's result as canonical JSON: a value the flow's own JSON round trip changed is caught before the cut-over. Observation `receipt check` | exit 1 (a mismatch) or 3 (refused) → FAILED_AFTER_STOP (1) as a blocking rehearsal: no cut-over, current unchanged, `restart` line |
 | cut-over | the candidate's own `releases\<tag>\tools\release\activate.ps1 -Tag -Commit -ReleaseLock` by absolute path, the candidate as cwd: the fence (above), then the journaled re-point; then the flow proves current = candidate, previous = outgoing, journal `activate → <tag>` `done`, and the port/lock proof once more | activate refused or failed, or any of it unproven → 1; the end block shows the pointers as they are |
 
 Retention: `snapshot` keeps the newest 10 `manual` snapshots per DB; when 10 exist the next one
 **deletes the oldest manual restore point**. `auto`, `pre_migration` and `pre_restore` snapshots are never
-pruned by it.
+pruned by it (each of those tags prunes only itself, at 10).
+
+**Release restore points.** Each stop-state snapshot is first written by the outgoing release's
+`persistence snapshot` as `manual` (it enters the manual pool, so the PREPARED prune prediction holds),
+verified, and then renamed by the candidate's flow to `<stem>.<ts>.v<n>.release_<hex>.snapshot.db`,
+where `<hex>` is the attempt id's last 8 hex. The rename never overwrites: an existing target, a sidecar
+beside the snapshot or a failed move ends the flow before the cut-over (exit 1). The renamed file is
+verified again, and only it goes into the receipt, with that sha256. A file renamed but not recorded is
+named in the failure line. No producer prunes the `release_` tag, so no manual snapshot can delete a
+restore point a receipt names. Restore, recover, `release-store-check` and the way back find snapshots by
+path or by `<stem>.*.snapshot.db`, so they read these files as before. PREPARED prints, per store, how
+many release restore points are kept and their size (`kept`). **These files accumulate until BL-195
+decides retention.**
 
 **Flow, migration — MIGRATED** (after SWITCHED, before the start, on every release): phase `MIGRATING`
 is saved, then the new release's `python -m Gepetto.persistence release-migrate --release-lock <token>`
@@ -438,8 +450,9 @@ lines of a changed and of an unchanged end state on scratch ProdRoots and starts
 the result.
 
 Every state ends with two notes: after the way back `previous` names the failed release, which is not
-a safe fallback, and the next attempt takes a new tag; and no manual snapshot is taken until the way back
-is complete (retention could delete a stop-state restore point). The commands also go into the
+a safe fallback, and the next attempt takes a new tag; and the stop-state restore points carry the tag
+`release_<attempt hex>`, outside the manual pool, so no manual snapshot's retention deletes them, and they
+accumulate until BL-195 decides retention. The commands also go into the
 receipt's `manual_actions` (`way back <n>: …`, `option A: …`).
 
 **`release-store-check`** (persistence FACT_SHEET): `--sources` proves each receipt snapshot present,

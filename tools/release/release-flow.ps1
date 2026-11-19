@@ -507,7 +507,7 @@ function Write-WayBack([System.Collections.Generic.List[string]]$Actions, [switc
         $Actions.Add("way back $($index + 1): $($steps[$index][0])")
     }
     Write-Host "    note       after the way back, previous names the failed release releases\${Tag}: it is not a safe fallback; the next attempt takes a new tag"
-    Write-Host '    note       take no manual snapshot until the way back is complete (retention could delete a stop-state restore point)'
+    Write-Host "    note       the stop-state restore points carry the tag $RESTORE_POINT_TAG<attempt hex>, outside the manual pool: no manual snapshot's retention deletes them; they accumulate until BL-195 decides retention"
 }
 
 function Write-StateBlock {
@@ -735,6 +735,9 @@ function Invoke-ReleaseFlow {
         Write-Host "    previous   $(if ($previous) { "releases\$previous" } else { '(none)' })"
         if ($prune.Count -eq 0) { Write-Host '    prunes     (none: no existing restore point is deleted)' }
         foreach ($item in $prune) { Write-Host "    prunes     $item (oldest manual restore point; the snapshot retention deletes it)" }
+        foreach ($store in $confirmed.Keys) {
+            Write-Host "    kept       ${store}: $([int]$confirmed[$store].release_points) release restore point(s), $([long]$confirmed[$store].release_bytes) bytes (outside the manual pool; never pruned until BL-195 decides retention)"
+        }
 
         # The candidate's preview: release trees and instance files only, no
         # store opened. A block or a refused command ends here, nothing stopped.
@@ -880,11 +883,31 @@ function Invoke-ReleaseFlow {
             $path = $Matches['path']
             $verified = Read-OutgoingJson "the verification of $path" $VERIFY_SNIPPET @($path)
             if ($verified.integrity -cne 'ok') { throw "snapshot $path failed integrity_check: $($verified.integrity)" }
+            # The verified snapshot leaves the manual pool, so no later manual
+            # snapshot's retention can delete it. The rename never overwrites;
+            # only the renamed file, proven again, goes into the receipt.
+            $point = Get-RestorePointPath $path $script:Receipt.attempt_id
+            $beside = @('-wal', '-shm', '-journal' | ForEach-Object { "$path$_" } | Where-Object { Test-Path -LiteralPath $_ })
+            if ($beside.Count -gt 0) {
+                throw "the snapshot $path has sidecars ($($beside -join ', ')); it stays in the manual pool and is not recorded; no later step runs"
+            }
+            if (Test-Path -LiteralPath $point) {
+                throw "the restore point $point already exists; nothing was overwritten, $path stays in the manual pool and is not recorded; no later step runs"
+            }
+            try { [System.IO.File]::Move($path, $point, $false) } catch {
+                throw "the snapshot $path could not leave the manual pool ($($_.Exception.Message)); it is not recorded; no later step runs"
+            }
+            $kept = try { Read-OutgoingJson "the verification of $point" $VERIFY_SNIPPET @($point) } catch {
+                throw "the restore point $point was renamed but could not be verified ($($_.Exception.Message)); it is not recorded; no later step runs"
+            }
+            if ($kept.integrity -cne 'ok' -or $kept.sha256 -cne $verified.sha256) {
+                throw "the restore point $point does not match the snapshot it was renamed from; it is not recorded; no later step runs"
+            }
             [void]$done.Add($name)
-            $script:Taken.Add("${name}: $path (integrity ok, $($verified.bytes) bytes, sha256 $($verified.sha256))")
+            $script:Taken.Add("${name}: $point (integrity ok, $($kept.bytes) bytes, sha256 $($kept.sha256))")
             $script:Receipt.snapshots.Add([ordered]@{
-                db = $name; path = $path; integrity = $verified.integrity; bytes = $verified.bytes; sha256 = $verified.sha256
-                source = "persistence snapshot + PRAGMA integrity_check on $($script:OutgoingFull)"; at = (Get-UtcStamp)
+                db = $name; path = $point; integrity = $kept.integrity; bytes = $kept.bytes; sha256 = $kept.sha256
+                source = "persistence snapshot + PRAGMA integrity_check on $($script:OutgoingFull); renamed out of the manual pool"; at = (Get-UtcStamp)
             })
             Save-Receipt
             Write-Host "[snapshot] $($script:Taken[-1])"
