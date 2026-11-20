@@ -382,8 +382,8 @@ def _altered(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
                 continue
             changes.append({
                 "column": name,
-                "before": dict(zip(fields, old[name][1:])) if name in old else None,
-                "after": dict(zip(fields, new[name][1:])) if name in new else None,
+                "before": dict(zip(fields, old[name][1:], strict=True)) if name in old else None,
+                "after": dict(zip(fields, new[name][1:], strict=True)) if name in new else None,
             })
         detail["columns"] = changes
     return detail
@@ -443,7 +443,7 @@ def _data_columns(facts: dict[str, Any]) -> list[str]:
 
 
 def _render_row(columns: list[str], row: tuple[Cell, ...], codec: str) -> dict[str, Any]:
-    return {c: _render(v, codec) for c, v in zip(columns, row)}
+    return {c: _render(v, codec) for c, v in zip(columns, row, strict=True)}
 
 
 def _compare_multiset(

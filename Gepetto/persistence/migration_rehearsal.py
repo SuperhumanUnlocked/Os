@@ -473,7 +473,7 @@ def inspect_rehearsal(
     comparisons = []
     working = migrated if migrated is not None else prepared.working
     states = tuple(working if s == prepared.working else s for s in applied.states)
-    pairs = list(zip(states, states[1:], applied.versions))
+    pairs = list(zip(states, states[1:], applied.versions, strict=False))
     if not applied.migrations:
         pairs = [(prepared.reference, working, None)]
     for before, after, version in pairs:
