@@ -113,19 +113,43 @@ function Get-ChildEnvironment {
     return $environment
 }
 
+function Set-ProcessVariable([string]$Name, $Value) {
+    <# $null removes the variable. PowerShell binds a bare $null to a .NET string
+       parameter as '', and SetEnvironmentVariable(name, '') leaves the name
+       present and empty in every child (cargo reads an empty
+       CARGO_BUILD_TARGET as build.target = "" and fails with "target was
+       empty"); [NullString]::Value passes a real null. #>
+    $text = if ($null -eq $Value) { [NullString]::Value } else { [string]$Value }
+    [Environment]::SetEnvironmentVariable($Name, $text, 'Process')
+}
+
+function Assert-ProcessEnvironment([hashtable]$Environment) {
+    <# Every name is exactly as the child must see it: absent for $null. #>
+    foreach ($name in $Environment.Keys) {
+        $actual = [Environment]::GetEnvironmentVariable($name, 'Process')
+        if ($null -eq $Environment[$name]) {
+            if ($null -ne $actual) { Stop-Refused "child environment: $name is present ('$actual'), must be absent" }
+        } elseif ($actual -cne $Environment[$name]) {
+            Stop-Refused "child environment: $name is '$actual', must be '$($Environment[$name])'"
+        }
+    }
+}
+
 function Invoke-Child([string]$Exe, [string[]]$Arguments, [switch]$Stream) {
     <# Runs one child in a directory that names no toolchain override, with the
-       child environment set process-locally and restored afterwards. #>
+       child environment set process-locally, checked before the start and
+       restored afterwards (an absent name is restored as absent). #>
     $environment = Get-ChildEnvironment
     $saved = @{}
     foreach ($name in $environment.Keys) {
         $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
-        [Environment]::SetEnvironmentVariable($name, $environment[$name], 'Process')
+        Set-ProcessVariable $name $environment[$name]
     }
     $output = [System.Collections.Generic.List[string]]::new()
     $code = $null
     Push-Location -LiteralPath ([Environment]::SystemDirectory)
     try {
+        Assert-ProcessEnvironment $environment
         & $Exe @Arguments 2>&1 | ForEach-Object {
             $line = "$_"
             $output.Add($line)
@@ -134,10 +158,11 @@ function Invoke-Child([string]$Exe, [string[]]$Arguments, [switch]$Stream) {
         $code = $LASTEXITCODE
     } catch {
         $output.Add($_.Exception.Message)
+        if ($Stream) { Write-Output "  | $($_.Exception.Message)" }
         $code = -1
     } finally {
         Pop-Location
-        foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process') }
+        foreach ($name in $saved.Keys) { Set-ProcessVariable $name $saved[$name] }
     }
     $script:LastChild = [pscustomobject]@{ Code = $code; Output = @($output) }
 }
