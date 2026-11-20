@@ -59,6 +59,9 @@ omit = [
 [tool.ruff]
 target-version = "py314"
 preview = false
+# Frozen coding fixtures are shown to assessed models; their bytes define case identity, so never lint them.
+extend-exclude = ["Gepetto/E3/assessment/instruments/coding/cases"]
+force-exclude = true
 
 [tool.ruff.lint]
 select = ["F", "E4", "E7", "E9", "I"]
