@@ -33,10 +33,11 @@ features = []
 bins = ["cargo-deny"]
 checksum = "8372c38eace236d1fa34511ae7eb2ce28595cc50be63430d0bea8a833ad51446"
 
+# Built without `self-update`: a self-updated binary would bypass this pin and its checksum.
 [tool.cargo-nextest]
 version = "0.9.152"
-default_features = true
-features = []
+default_features = false
+features = ["default-no-update"]
 bins = ["cargo-nextest"]
 checksum = "19ce45bd1581333c6775e906763f3ad6facb99289c42d233163e69cb8693503f"
 
