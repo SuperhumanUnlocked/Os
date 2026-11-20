@@ -652,9 +652,12 @@ function Write-Plan($Steps) {
         if ($step.Kind -eq 'cargo') {
             $tool = $step.Tool
             $number++; Write-Output "PLAN=$number READ $(Get-IndexUrl $tool.Crate) (cksum of $($tool.Version) must be $($tool.Checksum))"
-            $number++; Write-Output "PLAN=$number FETCH $(Get-CrateUrl $tool) (SHA-256 must be $($tool.Checksum); its Cargo.lock is hashed)"
+            $number++; Write-Output "PLAN=$number FETCH $(Get-CrateUrl $tool) (SHA-256 must be $($tool.Checksum); it must carry Cargo.lock)"
         }
         $number++; Write-Output "PLAN=$number RUN $(Format-Command $step.Exe $step.Arguments)"
+        if ($step.Kind -eq 'cargo') {
+            $number++; Write-Output "PLAN=$number CHECK cached .crate and unpacked Cargo.lock under $(Join-Path $script:CargoHome 'registry') are the verified bytes"
+        }
     }
 }
 
@@ -669,51 +672,76 @@ function Invoke-Download([string]$Url, [string]$OutFile) {
     return (Invoke-WebRequest @arguments).Content
 }
 
+function Write-Check([string]$Check, $Tool, [string]$Expected, [string]$Found, [string]$Result) {
+    Write-Output ('CHECK={0} CRATE={1}@{2} EXPECTED={3} FOUND={4} RESULT={5}' -f
+        $Check, $Tool.Crate, $Tool.Version, (Format-Field $Expected), (Format-Field $Found), $Result)
+}
+
 function Assert-CrateSource($Tool, [string]$Scratch) {
-    <# Index checksum and downloaded bytes against the pin; returns the SHA-256
-       of the packaged Cargo.lock. Refuses before anything is built. #>
+    <# Before the build, in this order: the crates.io index cksum, the SHA-256 of
+       the downloaded .crate, and the Cargo.lock packaged in it. Writes one
+       CHECK= line each and refuses (throws) at the first failure, so nothing is
+       built. Leaves the packaged Cargo.lock's SHA-256 in $script:LockSha. #>
+    $script:LockSha = ''
     $label = "$($Tool.Crate)@$($Tool.Version)"
+
     $content = Invoke-Download (Get-IndexUrl $Tool.Crate) ''
     $text = if ($content -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($content) } else { "$content" }
     $entry = @($text -split "`n" | Where-Object { $_.Trim() } | ForEach-Object { $_ | ConvertFrom-Json } |
             Where-Object { "$($_.vers)" -ceq $Tool.Version }) | Select-Object -First 1
-    if ($null -eq $entry) { Stop-Refused "${label}: the crates.io index has no such version" }
-    if ($entry.yanked) { Stop-Refused "${label}: yanked on crates.io" }
-    if ("$($entry.cksum)" -cne $Tool.Checksum) { Stop-Refused "${label}: index checksum $($entry.cksum) differs from pin $($Tool.Checksum)" }
+    $found = if ($null -eq $entry) { 'version not in the index' } elseif ($entry.yanked) { "$($entry.cksum) (yanked)" } else { "$($entry.cksum)" }
+    $pass = $null -ne $entry -and -not $entry.yanked -and "$($entry.cksum)" -ceq $Tool.Checksum
+    Write-Check 'index-cksum' $Tool $Tool.Checksum $found $(if ($pass) { 'PASS' } else { 'REFUSED' })
+    if (-not $pass) { Stop-Refused "${label}: crates.io index cksum $found, pin $($Tool.Checksum); nothing built" }
+
     $crateFile = Join-Path $Scratch "$($Tool.Crate)-$($Tool.Version).crate"
     Invoke-Download (Get-CrateUrl $Tool) $crateFile | Out-Null
     $actual = Get-Sha256Hex $crateFile
-    if ($actual -cne $Tool.Checksum) { Stop-Refused "${label}: downloaded .crate SHA-256 $actual differs from pin $($Tool.Checksum)" }
+    $pass = $actual -ceq $Tool.Checksum
+    Write-Check 'crate-sha256' $Tool $Tool.Checksum $actual $(if ($pass) { 'PASS' } else { 'REFUSED' })
+    if (-not $pass) { Stop-Refused "${label}: downloaded .crate SHA-256 $actual, pin $($Tool.Checksum); nothing built" }
+
     $extract = Join-Path $Scratch "$($Tool.Crate)-src"
     New-Item -ItemType Directory -Path $extract | Out-Null
     $tar = Join-Path ([Environment]::SystemDirectory) 'tar.exe'
     $member = "$($Tool.Crate)-$($Tool.Version)/Cargo.lock"
     $null = & $tar -xzf $crateFile -C $extract $member 2>&1
     $lock = Join-Path $extract ($member.Replace('/', '\'))
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $lock -PathType Leaf)) { Stop-Refused "${label}: the .crate carries no Cargo.lock ($member)" }
-    return Get-Sha256Hex $lock
+    $pass = $LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $lock -PathType Leaf)
+    $found = if ($pass) { 'sha256:' + (Get-Sha256Hex $lock) } else { 'absent' }
+    Write-Check 'cargo-lock' $Tool "packaged $member" $found $(if ($pass) { 'PASS' } else { 'REFUSED' })
+    if (-not $pass) { Stop-Refused "${label}: the .crate carries no $member; nothing built" }
+    $script:LockSha = Get-Sha256Hex $lock
 }
 
-function Get-BuiltSourceProblem($Tool, [string]$LockSha) {
+function Test-BuiltSource($Tool, [string]$LockSha) {
     <# After the install: the .crate cargo cached and the Cargo.lock it unpacked
-       are the verified ones. #>
+       are the verified bytes. Writes one CHECK= line each; leaves the first
+       problem in $script:BuildProblem. #>
+    $script:BuildProblem = ''
     $registry = Join-Path $script:CargoHome 'registry'
     $name = "$($Tool.Crate)-$($Tool.Version)"
     $cached = @(Get-ChildItem -LiteralPath (Join-Path $registry 'cache') -Directory -Filter 'index.crates.io-*' -ErrorAction SilentlyContinue |
             ForEach-Object { Join-Path $_.FullName "$name.crate" } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
-    if ($cached.Count -eq 0) { return "no cached $name.crate under $registry\cache" }
-    foreach ($file in $cached) { if ((Get-Sha256Hex $file) -cne $Tool.Checksum) { return "cached $file differs from pin $($Tool.Checksum)" } }
+    $hashes = @($cached | ForEach-Object { Get-Sha256Hex $_ })
+    $pass = $hashes.Count -gt 0 -and @($hashes | Where-Object { $_ -cne $Tool.Checksum }).Count -eq 0
+    $found = if ($hashes.Count -gt 0) { ($hashes -join ',') + " ($($cached -join ', '))" } else { "no $name.crate under $registry\cache" }
+    Write-Check 'cached-crate' $Tool $Tool.Checksum $found $(if ($pass) { 'PASS' } else { 'BLOCKED' })
+    if (-not $pass) { $script:BuildProblem = "cached .crate: $found, pin $($Tool.Checksum)"; return }
     $locks = @(Get-ChildItem -LiteralPath (Join-Path $registry 'src') -Directory -Filter 'index.crates.io-*' -ErrorAction SilentlyContinue |
             ForEach-Object { Join-Path $_.FullName "$name\Cargo.lock" } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
-    if ($locks.Count -eq 0) { return "no unpacked $name\Cargo.lock under $registry\src" }
-    foreach ($file in $locks) { if ((Get-Sha256Hex $file) -cne $LockSha) { return "unpacked $file differs from the packaged Cargo.lock" } }
-    return ''
+    $hashes = @($locks | ForEach-Object { Get-Sha256Hex $_ })
+    $pass = $hashes.Count -gt 0 -and @($hashes | Where-Object { $_ -cne $LockSha }).Count -eq 0
+    $found = if ($hashes.Count -gt 0) { (($hashes | ForEach-Object { "sha256:$_" }) -join ',') + " ($($locks -join ', '))" } else { "no $name\Cargo.lock under $registry\src" }
+    Write-Check 'unpacked-lock' $Tool "sha256:$LockSha" $found $(if ($pass) { 'PASS' } else { 'BLOCKED' })
+    if (-not $pass) { $script:BuildProblem = "unpacked Cargo.lock: $found, packaged sha256:$LockSha" }
 }
 
 function Invoke-Provision($Pins, $Steps) {
     <# Runs the steps in order, writing their lines, and stops at the first
        failure or refusal, which it records in $script:Problems; the caller
-       runs the full Verify either way. #>
+       runs the full Verify either way. A cargo step runs only after its three
+       source checks passed. #>
     $problems = $script:Problems
     $scratch = Join-Path ([System.IO.Path]::GetTempPath()) ('gepetto-rust-provision-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $scratch | Out-Null
@@ -721,10 +749,9 @@ function Invoke-Provision($Pins, $Steps) {
         $number = 0
         foreach ($step in $Steps) {
             $number++
-            $lockSha = ''
             if ($step.Kind -eq 'cargo') {
                 try {
-                    $lockSha = Assert-CrateSource $step.Tool $scratch
+                    Assert-CrateSource $step.Tool $scratch
                 } catch {
                     $problems.Add("step ${number} refused: $($_.Exception.Message)")
                     break
@@ -736,9 +763,10 @@ function Invoke-Provision($Pins, $Steps) {
             if ($script:LastChild.Code -ne 0) { $problems.Add("step $number exited $($script:LastChild.Code)"); break }
             if ($step.Kind -eq 'cargo') {
                 $tool = $step.Tool
+                $lockSha = $script:LockSha
+                Test-BuiltSource $tool $lockSha
+                if ($script:BuildProblem) { $problems.Add("$($tool.Crate): $($script:BuildProblem)"); break }
                 Write-Output "CRATE=$($tool.Crate)@$($tool.Version) CHECKSUM=sha256:$($tool.Checksum) CARGO_LOCK=sha256:$lockSha"
-                $problem = Get-BuiltSourceProblem $tool $lockSha
-                if ($problem) { $problems.Add("$($tool.Crate): $problem"); break }
             }
         }
     } finally {
