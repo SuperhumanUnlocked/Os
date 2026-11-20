@@ -20,6 +20,8 @@ contains no Rust project files.
 
 Pinned tools: `cargo-audit`, `cargo-deny`, `cargo-nextest`, `cargo-llvm-cov`, `cargo-expand`,
 `sccache` (built without default features: the local disk cache is its only storage backend).
+`cargo-nextest` is built without default features plus `default-no-update`, so it has no
+`self-update`: a self-updated binary would bypass the pin and its checksum.
 
 The file is a closed TOML subset: `[table]` headers and one-line `key = value` pairs (string,
 `true`/`false`, integer, array of strings). Any other line, a missing or extra key, a repeated
@@ -43,7 +45,7 @@ pwsh -NoProfile -File tools\Invoke-RustProvision.ps1 -RepoRoot <abs repo root> `
 
 Output: `PINS=<file> SHA256=<hex>`, `HOMES=...`, one `ITEM=` line per item
 (`RESULT=PASS|BLOCKED PATH= FOUND= EXPECTED= OWNER= REASON=`), Plan's `PLAN=<n>` lines or
-Provision's `STEP=`/`CRATE=`/`PROBLEM=` lines, then `RESULT=PASS|BLOCKED|PLAN` and
+Provision's `CHECK=`/`STEP=`/`CRATE=`/`PROBLEM=` lines, then `RESULT=PASS|BLOCKED|PLAN` and
 `EXIT_CODE=<n>`. Exit 0: every item passes (Plan: a plan was made); 2: an item is BLOCKED or the
 invocation is refused; 1: PowerShell could not bind the parameters.
 
@@ -64,9 +66,11 @@ Items in order; each is judged on its own:
 What Verify runs: `rustup --version`, the toolchain's `rustc.exe --version` addressed inside its
 directory, each recorded tool's `--version`, and `vswhere`. Every child runs in the system
 directory (no toolchain override file), with `RUSTUP_AUTO_INSTALL=0`, explicit `CARGO_HOME` and
-`RUSTUP_HOME`, and without `RUSTUP_TOOLCHAIN`, `CARGO_INSTALL_ROOT`, `RUSTC`, `RUSTC_WRAPPER`,
-`CARGO_BUILD_RUSTC`, `CARGO_BUILD_RUSTC_WRAPPER`, `CARGO_BUILD_TARGET`; all set process-locally
-and restored. Verify never runs `cargo install --list`, which writes `.crates.toml` and
+`RUSTUP_HOME`, and with `RUSTUP_TOOLCHAIN`, `CARGO_INSTALL_ROOT`, `RUSTC`, `RUSTC_WRAPPER`,
+`CARGO_BUILD_RUSTC`, `CARGO_BUILD_RUSTC_WRAPPER`, `CARGO_BUILD_TARGET` absent, not empty: Cargo
+reads an empty `CARGO_BUILD_TARGET` as `build.target = ""` and fails with `target was empty`.
+The names are set process-locally, checked before the child starts (a mismatch refuses the
+child), and restored afterwards, a previously absent name as absent. Verify never runs `cargo install --list`, which writes `.crates.toml` and
 `.crates2.json` even when nothing is installed; it reads `.crates2.json` as a file. Missing
 prerequisites (rustup, MSVC x64 toolset, Windows SDK) are named, never installed.
 
@@ -83,15 +87,23 @@ Refused without `-PlAuthorized`. Then:
    --component <components> --target <target> --no-self-update`. When present:
    `rustup target add` / `rustup component add ... --toolchain <version>-<target>` for what is
    missing. The default toolchain is not changed.
-3. Each missing or differing tool, in pin order: read its crates.io index line
-   (`https://index.crates.io/...`; refuse if absent, yanked or `cksum` ≠ pin), download its `.crate`
-   from `https://static.crates.io/crates/...` into a temporary directory (refuse if its SHA-256 ≠
-   pin or it carries no `Cargo.lock`), then `cargo +<version>-<target> install <crate>@<version>`
-   with the pinned features. Since Cargo 1.100 `cargo install` builds with the packaged
-   `Cargo.lock` by default; `--locked` is not passed. Prints
-   `CRATE=<crate>@<version> CHECKSUM=sha256:<pin> CARGO_LOCK=sha256:<packaged lock>` and checks that
-   the `.crate` Cargo cached under `registry\cache\index.crates.io-*` and the `Cargo.lock` it
-   unpacked under `registry\src\index.crates.io-*` are those bytes.
+3. Each missing or differing tool, in pin order, runs three source checks before the build. Each
+   writes `CHECK=<check> CRATE=<crate>@<version> EXPECTED=<value> FOUND=<value> RESULT=PASS|REFUSED`;
+   the first `REFUSED` stops Provision before `cargo` starts, so nothing is built:
+
+   | Check | Expected → found |
+   |---|---|
+   | `index-cksum` | pin → `cksum` of the version's line in `https://index.crates.io/...` (refused also when the version is absent or yanked) |
+   | `crate-sha256` | pin → SHA-256 of the `.crate` downloaded from `https://static.crates.io/crates/...` into a temporary directory |
+   | `cargo-lock` | the packaged `<crate>-<version>/Cargo.lock` → its SHA-256, or `absent` |
+
+   Then `cargo +<version>-<target> install <crate>@<version>` with the pinned features. Since
+   Cargo 1.100 `cargo install` builds with the packaged `Cargo.lock` by default; `--locked` is
+   not passed. After the install two checks write `CHECK=` lines with `RESULT=PASS|BLOCKED`:
+   `cached-crate` (the `.crate` under `registry\cache\index.crates.io-*` has the pinned SHA-256)
+   and `unpacked-lock` (the `Cargo.lock` under `registry\src\index.crates.io-*` is the packaged
+   one). When both pass, Provision prints
+   `CRATE=<crate>@<version> CHECKSUM=sha256:<pin> CARGO_LOCK=sha256:<packaged lock>`.
 4. Stop at the first failing or refused step (no retry, rollback, fallback version or update
    beyond the pins), then run the full Verify. Network requests are paced one per second with a
    fixed User-Agent.
@@ -107,6 +119,9 @@ Refused without `-PlAuthorized`. Then:
   installs nothing.
 - Provision's download, checksum, install and post-install checks run only under
   `-PlAuthorized`; the `-Plan` output names them without executing them.
+- The checks cover the tool's own `.crate`. Dependencies are pinned by its packaged `Cargo.lock`
+  and verified by Cargo against the index; a yanked dependency in that lock is a Cargo
+  warning in the streamed output, not a refusal.
 
 ## Operator commands
 
