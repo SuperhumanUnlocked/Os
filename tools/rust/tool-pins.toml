@@ -1,0 +1,64 @@
+# Gepetto Rust pins: the single owner of the Rust toolchain and cargo tool versions.
+# Read by tools/Invoke-RustProvision.ps1 (Verify, Provision); see tools/rust/FACT_SHEET.md.
+# Syntax is a closed TOML subset: [table] headers and one-line key = value pairs
+# (string, true/false, integer, array of strings). Any other line is refused.
+#
+# [tool.<crate>]
+#   version          exact crates.io version, installed as `cargo install <crate>@<version>`
+#   default_features false adds --no-default-features
+#   features         added as --features <a,b>
+#   bins             binary names (without .exe) the install must place in CARGO_HOME\bin
+#   checksum         SHA-256 of the published .crate, as crates.io serves it at
+#                    https://crates.io/api/v1/crates/<crate>/<version> (read 2026-11-20)
+
+schema = 1
+
+[toolchain]
+version = "1.100.0"
+target = "x86_64-pc-windows-msvc"
+profile = "minimal"
+components = ["rustfmt", "clippy", "llvm-tools"]
+
+[tool.cargo-audit]
+version = "0.23.0"
+default_features = true
+features = []
+bins = ["cargo-audit"]
+checksum = "956f85aedfb64db887ec38466f982fc2b1ae55de726d4a12f2fddd5b812c6446"
+
+[tool.cargo-deny]
+version = "0.22.0"
+default_features = true
+features = []
+bins = ["cargo-deny"]
+checksum = "8372c38eace236d1fa34511ae7eb2ce28595cc50be63430d0bea8a833ad51446"
+
+[tool.cargo-nextest]
+version = "0.9.152"
+default_features = true
+features = []
+bins = ["cargo-nextest"]
+checksum = "19ce45bd1581333c6775e906763f3ad6facb99289c42d233163e69cb8693503f"
+
+[tool.cargo-llvm-cov]
+version = "0.9.1"
+default_features = true
+features = []
+bins = ["cargo-llvm-cov"]
+checksum = "5e00647cc92940c4dd82249c480fe08fd3809767e89f056bcec46d8a7962ea5b"
+
+[tool.cargo-expand]
+version = "1.0.127"
+default_features = true
+features = []
+bins = ["cargo-expand"]
+checksum = "c72c8589dbf5399e67fd6dc66710490ea7ca2c2b898961131dbb7e42c0f3dd9c"
+
+# Candidate build: without default features (the crate's `all`), none of the
+# remote storage backends is compiled in; the local disk cache is the only one.
+[tool.sccache]
+version = "0.19.0"
+default_features = false
+features = []
+bins = ["sccache"]
+checksum = "2c73f2a91ac28f4dd75250a693ae62eec64ab0f932df54c7c4a652853aa0dbe6"

@@ -1,0 +1,117 @@
+# Invoke-RustProvision.ps1 — governed Rust toolchain and tool provisioner
+
+## Purpose and boundary
+
+Verifies, and on PL authorization provisions, the host's Rust toolchain and cargo tools against
+one pin file. The installs land in the user's rustup and Cargo homes (`RUSTUP_HOME`, `CARGO_HOME`;
+default `%USERPROFILE%\.rustup` and `%USERPROFILE%\.cargo`), never in a repository. The tool
+changes no default toolchain, no `setup.ps1`, no Python world and no Cargo configuration, and
+contains no Rust project files.
+
+## Pin owner
+
+`tools/rust/tool-pins.toml` is the single owner of every Rust pin; nothing else pins these.
+
+| Table | Keys |
+|---|---|
+| root | `schema = 1` |
+| `[toolchain]` | `version` (exact, e.g. `1.100.0`), `target` (`x86_64-pc-windows-msvc`, also the host triple), `profile` (`minimal`), `components` (`rustfmt`, `clippy`, `llvm-tools`) |
+| `[tool.<crate>]` | `version` (exact crates.io version), `default_features` (`false` → `--no-default-features`), `features` (→ `--features a,b`), `bins` (binaries without `.exe` the install must place in `CARGO_HOME\bin`), `checksum` (SHA-256 of the published `.crate`, from `https://crates.io/api/v1/crates/<crate>/<version>`) |
+
+Pinned tools: `cargo-audit`, `cargo-deny`, `cargo-nextest`, `cargo-llvm-cov`, `cargo-expand`,
+`sccache` (built without default features: the local disk cache is its only storage backend).
+
+The file is a closed TOML subset: `[table]` headers and one-line `key = value` pairs (string,
+`true`/`false`, integer, array of strings). Any other line, a missing or extra key, a repeated
+key or table, an unknown table or a malformed version or checksum refuses the invocation.
+A pin change is an edit of this file only; the next Verify reports every item that no longer
+matches.
+
+## Entry point
+
+```powershell
+pwsh -NoProfile -File tools\Invoke-RustProvision.ps1 -RepoRoot <abs repo root> `
+    -Action Verify|Provision [-Plan] [-PlAuthorized]
+```
+
+| Parameter | Contract |
+|---|---|
+| `-RepoRoot` | Required, absolute. Its `tools\rust\tool-pins.toml` is read; nothing is written into it. |
+| `-Action` | Required. `Verify` or `Provision`. |
+| `-Plan` | Only with `-Action Provision`. Prints the commands and downloads Provision would run against the current state and runs none. |
+| `-PlAuthorized` | Only with `-Action Provision` and without `-Plan`: the explicit PL authorization to install. |
+
+Output: `PINS=<file> SHA256=<hex>`, `HOMES=...`, one `ITEM=` line per item
+(`RESULT=PASS|BLOCKED PATH= FOUND= EXPECTED= OWNER= REASON=`), Plan's `PLAN=<n>` lines or
+Provision's `STEP=`/`CRATE=`/`PROBLEM=` lines, then `RESULT=PASS|BLOCKED|PLAN` and
+`EXIT_CODE=<n>`. Exit 0: every item passes (Plan: a plan was made); 2: an item is BLOCKED or the
+invocation is refused; 1: PowerShell could not bind the parameters.
+
+## Verify (read-only everywhere)
+
+Items in order; each is judged on its own:
+
+| Item | PASS when |
+|---|---|
+| `rustup` | `CARGO_HOME\bin\rustup.exe` exists and `rustup --version` answers. |
+| `toolchain:<version>-<target>` | `RUSTUP_HOME\toolchains\<version>-<target>` is a real directory (no reparse point) with rustup's `lib\rustlib\multirust-config.toml`, and its own `bin\rustc.exe --version` reports the pinned version. |
+| `target:<target>` | `rust-std-<target>` is listed in `lib\rustlib\components` and its `lib` directory exists. |
+| `component:<name>` | listed in `lib\rustlib\components` under its name or the rename the toolchain's channel manifest gives (`clippy-preview`, `rustfmt-preview`, `llvm-tools-preview`), and its files exist: `rustfmt.exe`/`cargo-fmt.exe`, `cargo-clippy.exe`/`clippy-driver.exe`, `lib\rustlib\<target>\bin\llvm-profdata.exe`/`llvm-cov.exe`. FOUND is the component's manifest version. |
+| `tool:<crate>` | exactly one entry in Cargo's install record `CARGO_HOME\.crates2.json`, from crates.io, with the pinned version, features and binaries, built by `rustc <pinned version>`; every binary exists and its `--version` (a `cargo-<x>` binary as `cargo-<x> <x> --version`) names the pinned version. |
+| `msvc:cl`, `msvc:link` | vswhere finds an instance with `Microsoft.VisualStudio.Component.VC.Tools.x86.x64`, and `cl.exe`/`link.exe` exist under its default toolset's `bin\Hostx64\x64`. FOUND is the file version (read, not executed). |
+| `sdk:windows` | `KitsRoot10` (HKLM `Windows Kits\Installed Roots`) has a `Lib\10.*` version with `um\x64\kernel32.lib` and `ucrt\x64\ucrt.lib`; the highest such version is reported. |
+
+What Verify runs: `rustup --version`, the toolchain's `rustc.exe --version` addressed inside its
+directory, each recorded tool's `--version`, and `vswhere`. Every child runs in the system
+directory (no toolchain override file), with `RUSTUP_AUTO_INSTALL=0`, explicit `CARGO_HOME` and
+`RUSTUP_HOME`, and without `RUSTUP_TOOLCHAIN`, `CARGO_INSTALL_ROOT`, `RUSTC`, `RUSTC_WRAPPER`,
+`CARGO_BUILD_RUSTC`, `CARGO_BUILD_RUSTC_WRAPPER`, `CARGO_BUILD_TARGET`; all set process-locally
+and restored. Verify never runs `cargo install --list`, which writes `.crates.toml` and
+`.crates2.json` even when nothing is installed; it reads `.crates2.json` as a file. Missing
+prerequisites (rustup, MSVC x64 toolset, Windows SDK) are named, never installed.
+
+## Provision
+
+Refused without `-PlAuthorized`. Then:
+
+1. Observe as Verify does. Refuse if an item cannot be fixed by an install: a missing
+   prerequisite, a toolchain that is linked, not rustup's or reports another version, a component
+   listed without its files, a tool binary without an install record, a tool installed from
+   another source or several times, a binary that answers another version than its record. Refuse
+   if `CARGO_HOME\config.toml` (or `config`) replaces a source or sets the install root.
+2. Toolchain, when missing: `rustup toolchain install <version>-<target> --profile <profile>
+   --component <components> --target <target> --no-self-update`. When present:
+   `rustup target add` / `rustup component add ... --toolchain <version>-<target>` for what is
+   missing. The default toolchain is not changed.
+3. Each missing or differing tool, in pin order: read its crates.io index line
+   (`https://index.crates.io/...`; refuse if absent, yanked or `cksum` ≠ pin), download its `.crate`
+   from `https://static.crates.io/crates/...` into a temporary directory (refuse if its SHA-256 ≠
+   pin or it carries no `Cargo.lock`), then `cargo +<version>-<target> install <crate>@<version>`
+   with the pinned features. Since Cargo 1.100 `cargo install` builds with the packaged
+   `Cargo.lock` by default; `--locked` is not passed. Prints
+   `CRATE=<crate>@<version> CHECKSUM=sha256:<pin> CARGO_LOCK=sha256:<packaged lock>` and checks that
+   the `.crate` Cargo cached under `registry\cache\index.crates.io-*` and the `Cargo.lock` it
+   unpacked under `registry\src\index.crates.io-*` are those bytes.
+4. Stop at the first failing or refused step (no retry, rollback, fallback version or update
+   beyond the pins), then run the full Verify. Network requests are paced one per second with a
+   fixed User-Agent.
+
+## Verification limits
+
+- A tool's provenance is Cargo's install record plus the binary's own `--version`; binary bytes
+  are not hashed against a published digest (crates.io publishes none for built binaries).
+- The checksum guards the source package; the build itself uses the host's MSVC toolset and
+  the pinned toolchain, so binaries are not reproducible across hosts.
+- Verify checks MSVC and SDK presence, not their versions; no MSVC or SDK version is pinned.
+- `rustup --version` resolves the active toolchain to print it; with `RUSTUP_AUTO_INSTALL=0` it
+  installs nothing.
+- Provision's download, checksum, install and post-install checks run only under
+  `-PlAuthorized`; the `-Plan` output names them without executing them.
+
+## Operator commands
+
+```powershell
+pwsh -NoProfile -File D:\Gepetto_Os\tools\Invoke-RustProvision.ps1 -RepoRoot D:\Gepetto_Os -Action Verify
+pwsh -NoProfile -File D:\Gepetto_Os\tools\Invoke-RustProvision.ps1 -RepoRoot D:\Gepetto_Os -Action Provision -Plan
+pwsh -NoProfile -File D:\Gepetto_Os\tools\Invoke-RustProvision.ps1 -RepoRoot D:\Gepetto_Os -Action Provision -PlAuthorized
+```
