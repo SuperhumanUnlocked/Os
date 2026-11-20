@@ -847,13 +847,16 @@ def _governance_adds(step: _Step, working: Path, migrated: Path, candidate_root:
                      example_cap: int) -> None:
     if step.reasons or step.skipped or step.diff is None:
         return
+    if not step.add_ids:
+        return
     try:
-        if ri.introduced_without_role(step.diff, candidate_root):
+        adds = step.diff.restricted_to(step.add_ids)
+        # A role is required only for an ID that needs the ADD (an introduced
+        # ID already in production is NOOP and needs none); refused before
+        # any input is read or anything is written.
+        if ri.introduced_without_role(adds, candidate_root):
             step.refuse(AUTHZ_ROLE_MISSING)
             return
-        if not step.add_ids:
-            return
-        adds = step.diff.restricted_to(step.add_ids)
         topology = ri.read_topology_inputs(adds, instance_dir)
         step.input_digest = topology.digest
         tooling = factory(working)
@@ -968,7 +971,7 @@ def rehearse_release(
 
     Every role is prepared and migrated as in ``rehearse_store``. Then, on the
     migrated working copies, the reference step: Governance first (diff,
-    ``judge_store``, ``introduced_without_role``, the topology input, each ADD
+    ``judge_store``, ``introduced_without_role`` over the ADD IDs, the topology input, each ADD
     through ``add_governance_client`` on ``governance_tooling(<working copy>)``),
     then Registry (diff, judge, the placement input, each ADD through
     ``add_registry_profile`` on ``registry_tooling(<registry working copy>,

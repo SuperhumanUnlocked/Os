@@ -77,9 +77,12 @@ from Gepetto.persistence.tests.test_reference_intake import (
     _E9,
     _E9_ENTRY,
     _GOV_BASELINE,
+    _GOV_MANIFEST,
     _I2_ENTRY,
     _NEW_PROFILE,
     _REG_BASELINE,
+    _V150,
+    _V150_SHA,
     _client,
     _clients,
     _declare_role,
@@ -1060,10 +1063,42 @@ def _preview_warnings(r: _RefRelease) -> None:
     _reclassify(r.executing)  # governance has no expected migration: a WARN, not a BLOCK
 
 
-# (case, candidate setup, expected (class, role, code) lines, exit code)
+def _ship_v150(r: _RefRelease, tree: Optional[Path] = None) -> None:
+    """The real v1.5.0 governance artifact and classification manifest in
+    ``tree`` (the outgoing tree by default); its migrations stay at head 7."""
+    tree = r.outgoing if tree is None else tree
+    shutil.copyfile(_V150 / "governance_baseline.json", tree.joinpath(*_GOV_BASELINE))
+    shutil.copyfile(_V150 / "classification_manifest.yaml", tree.joinpath(*_GOV_MANIFEST))
+
+
+def _with_production_external_3(r: _RefRelease) -> None:
+    """Live Governance already holds external_3 exactly as the candidate artifact."""
+    row = _client(json.loads(r.executing.joinpath(*_GOV_BASELINE).read_text("utf-8")), "external_3")
+    columns = list(row)
+    with closing(sqlite3.connect(r.specs["governance"].db_path)) as conn:
+        conn.execute(
+            f"INSERT INTO clients ({', '.join(columns)}, grants, created_at, updated_at, updated_by) "
+            f"VALUES ({', '.join('?' * len(columns))}, '{{}}', 't', 't', 'test')",
+            [row[c] for c in columns])
+        conn.commit()
+
+
+_SHIPPED_V150_LINES = [
+    ("WARN", "governance", "OUTGOING_VERSION_LABEL_ACCEPTED: the shipped v1.5.0 artifact declares "
+                           "schema_version 6, its tree's migration head is 7 (sha256 " + _V150_SHA + ")"),
+    ("WARN", "governance", "AUTHZ_ROLE_MISSING: introduced client external_3 has no entry in the "
+                           "candidate authz manifest (BLOCK in the rehearsal if production needs the ADD)"),
+    ("WARN", "governance", "COLUMN_RECLASSIFIED: max_lines (reclassified: "),
+    ("WARN", "governance", "COLUMN_RECLASSIFIED: max_bytes (reclassified: "),
+    ("INFO", "governance", "introduced: external_3"),
+]
+
+
+# (case, candidate setup, expected (class, role, code) lines -- every BLOCK
+# line listed --, exit code)
 _PREVIEWS = [
     ("blocks", _preview_blocks, [
-        ("BLOCK", "governance", "AUTHZ_ROLE_MISSING"),
+        ("WARN", "governance", "AUTHZ_ROLE_MISSING"),
         ("BLOCK", "registry", "REFERENCE_SOURCE_INVALID"),
         ("BLOCK", "registry", "MIGRATION_UNDECLARED"),
     ], 1),
@@ -1075,6 +1110,12 @@ _PREVIEWS = [
         ("WARN", "governance", "COLUMN_RECLASSIFIED: description (reclassified: "),
         ("INFO", "registry", "DEVICE"),
     ], 0),
+    ("shipped_v150_outgoing", _ship_v150, _SHIPPED_V150_LINES, 0),
+    ("shipped_v150_outgoing_client_in_production",
+     lambda r: (_ship_v150(r), _with_production_external_3(r)), _SHIPPED_V150_LINES, 0),
+    ("stale_label_on_the_candidate", lambda r: _ship_v150(r, r.executing), [
+        ("BLOCK", "governance", "REFERENCE_SOURCE_INVALID"),
+    ], 1),
 ]
 
 
@@ -1092,9 +1133,39 @@ def test_release_preview_classes_and_opens_no_store(ref, capsys, setup, expected
         assert any(line.startswith(f"release-preview | {cls} | {role} | {item}") for line in lines), (item, lines)
     if exit_code == 0:
         assert not any(" | BLOCK | " in line for line in lines), lines
-    assert result["changes_expected"] is True and result["counts"]["BLOCK"] == (exit_code and 3)
+    assert result["changes_expected"] is True
+    assert result["counts"]["BLOCK"] == sum(cls == "BLOCK" for cls, _, _ in expected), lines
     assert _tree(state) == before  # no store opened, nothing written
     assert not any(value in text for value in _BINDINGS)
+
+
+def test_an_introduced_client_already_in_production_needs_no_role(ref):
+    """The shipped v1.5.0 outgoing artifact; external_3 is introduced, has no
+    manifest role and is live exactly as the candidate: NOOP, no refusal."""
+    _ship_v150(ref)
+    _with_production_external_3(ref)
+    result = ref.rehearse()
+    record = result.records["governance"]
+    assert record["reasons"] == [] and record["verdict"] != "BLOCK", record
+    assert [(e["id"], e["verdict"]) for e in record["reference"]["ids"]] == [("external_3", "NOOP")]
+    assert record["reference"]["added"] == []
+    assert result.verdict != "BLOCK"
+    assert ref.authorize() == {}  # authorization reads the same diff: nothing to authorize
+
+
+def test_an_introduced_client_production_lacks_is_refused_without_its_role(ref):
+    """The same release while production lacks external_3: the ADD needs a
+    manifest role, refused before any input is read or anything written."""
+    _ship_v150(ref)
+    live = ref.specs["governance"].db_path
+    before = live.read_bytes()
+    result = ref.rehearse()
+    record = result.records["governance"]
+    assert (record["verdict"], record["reasons"]) == ("BLOCK", [mr.AUTHZ_ROLE_MISSING]), record
+    assert [(e["id"], e["verdict"]) for e in record["reference"]["ids"]] == [("external_3", "ADD")]
+    assert record["reference"]["added"] == []
+    assert result.verdict == "BLOCK"
+    assert live.read_bytes() == before
 
 
 def test_release_preview_of_identical_trees_expects_nothing(ref, capsys):

@@ -354,6 +354,21 @@ echoed as `    | …`, its JSON result is kept as the observation `release previ
 (refused) → BLOCKED (2), nothing stopped; any other exit or no JSON result → FAILED (1). Exit 0 prints
 `[PREVIEWED] <n> WARN, <n> INFO, no BLOCK; changes expected: <bool>`.
 
+Two rules of the reference judgement, as delivered:
+
+- **The shipped v1.5.0 governance baseline.** v1.5.0 shipped it at `schema_version` 6 beside its
+  own migration head 7. As the **outgoing** artifact it is accepted only byte for byte (its sha256,
+  declared version 6 and tree head 7 all match the one entry in `reference_intake`); only the version
+  label is waived, every other check stays, and the preview prints
+  `WARN governance OUTGOING_VERSION_LABEL_ACCEPTED: …` with label, versions and sha256. Any other
+  stale or invalid artifact, and a candidate with a stale label, stays `BLOCK … REFERENCE_SOURCE_INVALID`.
+  Temporary: removed once v1.5.0 is neither `current` nor `previous`.
+- **A manifest role only for an ADD.** An introduced client without its own role in the candidate's
+  `authz_manifest.json` is a preview WARN (`AUTHZ_ROLE_MISSING … (BLOCK in the rehearsal if
+  production needs the ADD)`). The rehearsal refuses `AUTHZ_ROLE_MISSING` only for an ID production
+  lacks (an ADD), before SWITCH and before anything is written; an introduced ID already present
+  identically in production is NOOP and needs no role.
+
 **Flow, the candidate's own fence probes** (after PREVIEWED, before the confirmation; no phase of its
 own): the fence's two probes — the port/lock proof (`$SERVICES_SNIPPET`) and the store listing
 (`$STORES_SNIPPET`) — run on the **candidate's** code exactly as the fence runs them (`Read-FenceJson`:

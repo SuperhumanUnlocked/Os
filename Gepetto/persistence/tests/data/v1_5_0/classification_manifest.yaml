@@ -1,0 +1,80 @@
+# ============================================================================
+# Governance classification manifest (MK-owned, BL-054 AP-4)
+#
+# Every live domain column of governance.db is classified here. The domain
+# tables are `clients` (the 7-slot client universe + permission matrix) and
+# `client_bindings` (per-client network/anchor bindings, BL-062). The
+# persistence classification engine hard-aborts on any unclassified table or
+# column, so a future migration adding either MUST add it here before it can
+# be exported.
+#
+# Class vocabulary is the MK resilience policy's classification_vocabulary;
+# this file assigns columns to those names, it does not define them.
+#
+# clients partition (17 columns): 12 seedable-public, 1 seedable-local,
+# 4 runtime-never-seed, 0 secret-never-seed. clients holds no secrets (no
+# tokens or credentials); the permission matrix is curated config,
+# intentionally part of the portable baseline. client_kind + status are
+# structural/curated -> seedable-public. workspace_root is a per-client
+# absolute filesystem path -> machine-specific, so seedable-local (NOT public:
+# a public baseline must stay portable; a machine path would be wrong on any
+# other host). created_at/updated_at/updated_by are the mutable write-internal
+# audit triple -> runtime-never-seed (a restored row's last-writer/timestamps
+# would be stale if frozen into the seed).
+#
+# client_bindings table_class = transient-runtime: NOT because the data is
+# short-lived (bindings are durable authorization state) but because its
+# meaningful column (binding_value) is deployment-local IPs/anchors that must
+# NOT enter the portable public baseline. export_baseline only emits
+# durable-curated tables, so transient-runtime cleanly excludes the whole
+# table from the shared baseline. Durability of live bindings is via the
+# BL-062 captured delta + binary snapshot restore (governance recovery is
+# snapshot-only), NOT this git-tracked baseline. See BL-062 AP-2 diff notes.
+# ============================================================================
+
+classification_manifest:
+  db_role: governance
+  schema_owner: MK
+  tables:
+    - table: clients
+      table_class: durable-curated
+      columns:
+        # --- seedable-public (12): client config + permission matrix --------
+        # No secrets. The authz/limit matrix is the canonical client setup a
+        # restore is meant to reinstate.
+        - { column: client_id,             column_class: seedable-public }
+        - { column: display_name,          column_class: seedable-public }
+        - { column: client_type,           column_class: seedable-public }
+        - { column: client_kind,           column_class: seedable-public }
+        - { column: visible_in_ui,         column_class: seedable-public }
+        - { column: max_lines,             column_class: seedable-public }
+        - { column: max_bytes,             column_class: seedable-public }
+        - { column: worker_authorized,     column_class: seedable-public }
+        - { column: governance_authorized, column_class: seedable-public }
+        - { column: registry_authorized,   column_class: seedable-public }
+        - { column: status,                column_class: seedable-public }
+        - { column: description,           column_class: seedable-public }
+        # --- seedable-local (1): per-client machine-specific path -----------
+        - { column: workspace_root,        column_class: seedable-local }
+        # --- runtime-never-seed (4): audit triple + capability grants -------
+        # grants (BL-165, replaces the BL-079 auto-approval flags) is
+        # operational state: operator-granted at runtime, reconstruction
+        # writes the R3 default, so it is NOT durable-curated -- out of the
+        # baseline projection and out of C3 drift comparison, like the audit
+        # triple.
+        - { column: grants,                column_class: runtime-never-seed }
+        - { column: created_at,            column_class: runtime-never-seed }
+        - { column: updated_at,            column_class: runtime-never-seed }
+        - { column: updated_by,            column_class: runtime-never-seed }
+    # ------------------------------------------------------------------------
+    # client_bindings (BL-062): per-client network/anchor bindings. Excluded
+    # from the portable baseline via transient-runtime (see header). Columns
+    # still classified for coverage; binding_value is deployment-local.
+    # ------------------------------------------------------------------------
+    - table: client_bindings
+      table_class: transient-runtime
+      columns:
+        - { column: client_id,             column_class: seedable-public }
+        - { column: binding_kind,          column_class: seedable-public }
+        - { column: binding_value,         column_class: seedable-local }
+        - { column: status,                column_class: seedable-public }

@@ -1217,13 +1217,15 @@ def cmd_release_preview(args: argparse.Namespace, db_registry: Mapping[str, DbSp
     """What a release would change, before STOP, from files alone.
 
     Lines ``release-preview | BLOCK|WARN|INFO | <role> | <text>``:
-    BLOCK -- an introduced client without authz role, an invalid reference
-    artifact, a contract change without an expected migration, an expected
-    migration without an owner declaration (or code older than production);
-    WARN -- a missing or invalid topology or placement entry of an introduced
-    ID (needed only if production needs the ADD), a changed existing ID (a
-    possible CONFLICT), a declared intentional loss (asked after the
-    rehearsal); INFO -- introduced, changed and omitted IDs, the expected
+    BLOCK -- an invalid reference artifact, a contract change without an
+    expected migration, an expected migration without an owner declaration
+    (or code older than production); WARN -- a missing or invalid topology or
+    placement entry of an introduced ID, or an introduced client without
+    authz role (each needed only if production needs the ADD; the rehearsal
+    blocks then), a changed existing ID (a possible CONFLICT), a declared
+    intentional loss (asked after the rehearsal), an accepted shipped
+    outgoing artifact whose version label was waived; INFO -- introduced,
+    changed and omitted IDs, the expected
     migrations per role, the device deployment of new profiles at the start.
     Opens no store, writes nothing. Exit 0 / 1 (a BLOCK) / 3 (refused).
     """
@@ -1307,6 +1309,12 @@ def cmd_release_preview(args: argparse.Namespace, db_registry: Mapping[str, DbSp
                           ("omitted", diff.omitted)):
             if ids:
                 emit("INFO", role, f"{kind}: {', '.join(ids)}")
+        accepted = diff.outgoing_label_accepted
+        if accepted is not None:
+            emit("WARN", role, f"OUTGOING_VERSION_LABEL_ACCEPTED: the shipped {accepted.label} artifact "
+                               f"declares schema_version {accepted.declared_version}, its tree's migration "
+                               f"head is {accepted.tree_head} (sha256 {accepted.sha256}); only the version "
+                               "label is waived")
         def described(changes) -> str:
             return ", ".join(f"{c.column} ({c.kind}: {c.outgoing_class} -> {c.candidate_class})" for c in changes)
 
@@ -1334,8 +1342,9 @@ def cmd_release_preview(args: argparse.Namespace, db_registry: Mapping[str, DbSp
                 emit("BLOCK", role, f"{refused.code.value}: {refused.subject}: {refused.detail}")
                 missing = ()
             for item in missing:
-                emit("BLOCK", role, f"AUTHZ_ROLE_MISSING: introduced client {item} has no entry in "
-                                    "the candidate authz manifest")
+                emit("WARN", role, f"AUTHZ_ROLE_MISSING: introduced client {item} has no entry in "
+                                   "the candidate authz manifest (BLOCK in the rehearsal if production "
+                                   "needs the ADD)")
             readers = [(item, lambda i: ri.read_topology_inputs(diff.restricted_to([i]), instance))
                        for item in diff.introduced]
         else:
