@@ -110,12 +110,12 @@ class Observation:
     # this world's DIRECT declarations only. Transitive packages are absent by
     # design, not unknown — see :mod:`.declarations`.
     direct_declarations: list[dict[str, Any]] | None = None
-    # Present only on cargo-world rows; None everywhere else (BL-183 AP-5). What
+    # Present only on cargo-world rows; None everywhere else. What
     # the project's three declaration files declare, or why they could not be
     # read — see :func:`cargo_state`. ``world_state`` is not reused: a Cargo
     # world is read, never synced or projected.
     cargo_state: dict[str, Any] | None = None
-    # crates.io rows only (BL-183 AP-6): ``license`` and ``yanked`` of the
+    # crates.io rows only: ``license`` and ``yanked`` of the
     # installed version, as the registry states them. None everywhere else.
     # Value-neutral: nothing here feeds a status, comparison or coverage entry.
     crate_facts: dict[str, Any] | None = None
@@ -125,19 +125,19 @@ class Observation:
 
 
 # --------------------------------------------------------------------------
-# cargo worlds (BL-183 AP-5)
+# cargo worlds
 # --------------------------------------------------------------------------
 
 CARGO_APPLICABLE = "applicable"
 CARGO_NOT_APPLICABLE = "not-applicable"
 
 # The seed is a cache reserve (BL-183 concept §3.2): its row reports cache
-# population and is never compared with upstream (PL ruling, AP-6). Every other
+# population and is never compared with upstream (PL ruling). Every other
 # cargo-world row looks up its direct crates. Named here rather than flagged in
 # the manifest, whose vocabulary AP-5 fixed (classes and acquisition kinds).
 SEED_ROWS = frozenset({"cargo-world-seed"})
 
-# Per direct crate of a non-seed world (BL-183 AP-6). New values of a new field;
+# Per direct crate of a non-seed world. New values of a new field;
 # no existing status or comparison enum is touched.
 CRATE_OK = "ok"
 CRATE_UNKNOWN = "unknown"

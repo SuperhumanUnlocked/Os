@@ -1,4 +1,4 @@
-//! Epoptis Observer: behaviour-free skeleton (BL-183 AP-3). No behaviour until BL-192.
+//! Epoptis Observer: behaviour-free skeleton. No behaviour until BL-192.
 //!
 //! `--version` prints the package name and version and exits 0; any other
 //! invocation prints one usage line and exits 2. No dependency is used.

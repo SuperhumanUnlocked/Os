@@ -65,7 +65,7 @@ Version drift is NOT an exit condition. The launcher starts, the reporter record
 
 ## State
 
-**Manifest:** `dependency_manifest.yaml` — 22 observation rows (13, plus the nine Rust rows of BL-183 AP-5). It identifies observation subjects and stores facts only where no machine-readable authoritative source exists. Declared values (including `runtime.json` keys) are resolved live through durable anchors; the reporter observes them and never becomes their runtime authority.
+**Manifest:** `dependency_manifest.yaml` — 22 observation rows. It identifies observation subjects and stores facts only where no machine-readable authoritative source exists. Declared values (including `runtime.json` keys) are resolved live through durable anchors; the reporter observes them and never becomes their runtime authority.
 
 **Output:** both replaced atomically per run (temp file, then rename). `reports/` is gitignored. Production writes to `D:\Gepetto_State\epoptis\reports`, passed explicitly; no output directory may lie inside a release (exit 4).
 | File | Role |
@@ -181,7 +181,7 @@ A capability with no consumer import edge is **not probed at all** and carries `
 | Transitive packages | no — resolved, not independently upgradable |
 | Toolchain rows | yes, per row adapter |
 
-### Rust Rows (BL-183 AP-5)
+### Rust Rows
 Nine ordinary rows on the existing mechanism, no second one. Vocabulary added by the approved concept and nothing else: classes `cargo-world`, `cargo-tool`; acquisition kinds `rustup`, `cargo`.
 
 | Row | Class / kind | Installed reading | Declared constraints |
@@ -190,11 +190,11 @@ Nine ordinary rows on the existing mechanism, no second one. Vocabulary added by
 | `cargo-audit`, `cargo-deny`, `cargo-nextest`, `cargo-llvm-cov`, `cargo-expand`, `sccache` | `cargo-tool` / `cargo`; `manager_ref: rust-toolchain` | `%USERPROFILE%/.cargo/bin/<tool>.exe <sub> --version` (`cargo-<x> <x> --version`, the form cargo and the provisioner use; `cargo-llvm-cov` refuses a bare `--version`); `sccache --version` | `tools/rust/tool-pins.toml` `tool.<crate>.version` |
 | `cargo-world-observer`, `cargo-world-seed` | `cargo-world` / `cargo`; `manager_ref: rust-toolchain`; scheme `none` | the same toolchain rustc (the reading the world's pin names) | the world's `Cargo.toml` (whole block), `Cargo.lock` `version`, `rust-toolchain.toml` `toolchain.channel` |
 
-`rust-toolchain` is the third manager hub (8 edges). All seven binaries answered with `.cargo\bin` removed from `PATH` (checked once at AP-5), so no probe needs the proxy.
+`rust-toolchain` is the third manager hub (8 edges). All seven binaries answer with `.cargo\bin` removed from `PATH`, so no probe needs the proxy.
 
 **Renewal.** The toolchain directory names the pinned version, so `tools/rust/tool-pins.toml`, both `rust-toolchain.toml` files and the toolchain directory in the manifest (`rust-toolchain` `install_location` and the three `rustc.exe` paths) move in one change. A path left behind reads the old toolchain, and the pin anchors report `violates`, or the probe reports `binary not found`.
 
-**Upstream (BL-183 AP-6).** Sources and client rules were verified against the live services on 2026-11-21:
+**Upstream.** Sources and client rules, as verified against the live services on 2026-11-21:
 
 | `latest_source` | Adapter | Source | Client rules |
 |---|---|---|---|

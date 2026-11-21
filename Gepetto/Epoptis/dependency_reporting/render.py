@@ -713,7 +713,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     # --- uv world state ---------------------------------------------------
     out.extend(_world_section(obs))
 
-    # --- cargo worlds and the Rust rows (BL-183 AP-6) ----------------------
+    # --- cargo worlds and the Rust rows ------------------------------------
     out.extend(_cargo_section(obs))
 
     # --- runtime context: governed vs host, and what rides inside ---------

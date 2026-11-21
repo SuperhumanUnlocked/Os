@@ -314,7 +314,7 @@ def test_release_selection_rules(rule, run_rule):
 
 
 # --------------------------------------------------------------------------
-# BL-183 AP-5: Rust rows through the real reporter path
+# Rust rows through the real reporter path
 # --------------------------------------------------------------------------
 
 _CARGO_FILES = {
@@ -498,7 +498,7 @@ def test_seed_cache_population_is_file_existence_or_unknown(good_doc, manifest_f
 
 
 # --------------------------------------------------------------------------
-# BL-183 AP-6: crates.io and rust-dist adapters (recorded responses, no network)
+# crates.io and rust-dist adapters (recorded responses, no network)
 # --------------------------------------------------------------------------
 
 

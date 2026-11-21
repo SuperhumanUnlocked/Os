@@ -173,14 +173,10 @@ cargo metadata --format-version 1 --filter-platform x86_64-pc-windows-msvc --fro
 Run from `tools/rust/seed` with `RUSTC_WRAPPER` unset and no other cargo process running. A
 counter-proof with `CARGO_HOME` pointing to an empty directory must refuse without downloading.
 
-**Refresh of 2026-11-21 (PL ruling, BL-183 WO-R-A).** The one post-freeze refresh moved exactly
-two seed crates: toml 1.2.1 → 1.2.2+spec-1.1.0 and notify 8.2.2 → 9.0.0, which adds
-`xxhash-rust` 0.8.21. All other locked versions are unchanged, and so are all dependency edges.
-For a moved existing crate, update one crate per `cargo update -p <crate> --precise <version>`,
+**Moving an existing crate.** Update one crate per `cargo update -p <crate> --precise <version>`,
 and change a `Cargo.toml` requirement only where the old one excludes the new version (notify's
 `^8.2.2`). A requirement that still admits the new version (toml's `^1.2.1`) is raised only
-after the lock is updated. Changing both requirements and then running one update re-resolved
-the duplicate `windows-sys` 0.52/0.61 edges of six crates (errno, quinn-udp, rustix,
-rustls-platform-verifier, tempfile, winapi-util) onto 0.52.0, with no version change. That
-lock was discarded. The same change of tool pin: `cargo-llvm-cov` 0.9.1 → 0.9.2 in
-`tool-pins.toml`.
+after the lock is updated. Trap: changing several requirements and then running one update
+re-resolved the duplicate `windows-sys` 0.52/0.61 edges of six crates (errno, quinn-udp,
+rustix, rustls-platform-verifier, tempfile, winapi-util) onto 0.52.0 with no version change,
+so diff the lock's dependency edges, not only its versions.

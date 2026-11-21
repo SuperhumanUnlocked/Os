@@ -74,11 +74,11 @@ STATUS_MANAGER_FAILED = "manager-failed"
 
 OBSERVATION_STATUSES = (STATUS_OK, STATUS_SOURCE_UNAVAILABLE, STATUS_PARSE_FAILED, STATUS_MANAGER_FAILED)
 
-# The manifest class of Cargo project rows (BL-183 AP-5). Like a uv world, a
+# The manifest class of Cargo project rows. Like a uv world, a
 # Cargo world has no upstream release channel of its own.
 CARGO_WORLD_CLASS = "cargo-world"
 
-# latest_source schemes of the Rust rows (BL-183 AP-6).
+# latest_source schemes of the Rust rows.
 CRATES_IO_SCHEME = "crates-io"
 RUST_DIST_SCHEME = "rust-dist"
 
@@ -96,7 +96,7 @@ class UpstreamResult:
     # Only a package channel can answer these. None everywhere else, which is
     # exactly what the report should show for a row that has no such channel.
     liveness: dict[str, Any] | None = None
-    # crates.io only (BL-183 AP-6): `license` and `yanked` of the INSTALLED
+    # crates.io only: `license` and `yanked` of the INSTALLED
     # version. Value-neutral facts; nothing reads them into a status or verdict.
     crate_facts: dict[str, Any] | None = None
 
@@ -556,7 +556,7 @@ class PyPIAdapter:
 
 
 # --------------------------------------------------------------------------
-# crates.io and the Rust release channel (BL-183 AP-6)
+# crates.io and the Rust release channel
 # --------------------------------------------------------------------------
 
 # Verified against the live services on 2026-11-21 (crates.io/data-access):
@@ -1110,7 +1110,7 @@ class AdapterSet:
     uv_world: UvWorldAdapter
     os_layer: OsAdapter
     pypi: PyPIAdapter | None = None
-    # BL-183 AP-6. Optional like pypi, so an adapter set built without them
+    # Optional like pypi, so an adapter set built without them
     # answers "not installed" instead of reaching the network.
     crates: CratesIoAdapter | None = None
     rust_dist: RustDistAdapter | None = None

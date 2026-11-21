@@ -34,9 +34,9 @@
 #   and updates this one, or null when nothing does. Three rows are manager hubs:
 #     winget         -> uv, python, powershell-7, git            (4 edges)
 #     uv             -> the three uv-world rows                  (3 edges)
-#     rust-toolchain -> the six cargo-tool and two cargo-world rows (8 edges;
-#                       BL-183 AP-5: `cargo install` and Cargo itself come
-#                       with the pinned toolchain)
+#     rust-toolchain -> the six cargo-tool and two cargo-world rows (8 edges:
+#                       `cargo install` and Cargo itself come with the
+#                       pinned toolchain)
 #   A null `manager_ref` is a positive statement, not a gap. It says this
 #   dependency has no managing row — and because a null row says it for more
 #   than one reason, every null row MUST also carry `unmanaged_reason`, and
@@ -408,7 +408,7 @@ dependencies:
       publisher "The Git Development Community", homepage gitforwindows.org.
       winget-managed acquisition confirmed, matching the installed build.
 
-  # BL-183 AP-5. The Rust toolchain is read at its own directory, never through
+  # The Rust toolchain is read at its own directory, never through
   # the rustup proxy in %USERPROFILE%/.cargo/bin: the proxy resolves a toolchain
   # from the caller's cwd and override files, so its answer would follow the
   # launching shell rather than the host (the same trap as the bare `python`,
@@ -445,7 +445,7 @@ dependencies:
     prerequisite_notes:
       - "Provisioned and verified by tools/Invoke-RustProvision.ps1 against tools/rust/tool-pins.toml; the provisioner never changes the default toolchain."
       - "Manages the six cargo-tool rows (built with `cargo install` by this toolchain) and the two cargo-world rows (resolved and fetched by its Cargo)."
-      - "Upstream (the Rust stable channel) is observed from BL-183 AP-6; until then the row states that no upstream channel exists yet."
+      - "Upstream: the Rust stable channel manifest, static.rust-lang.org dist/channel-rust-stable.toml."
     aliases: ["rustc", "rust toolchain"]
     source_annotation: >
       The probe binary is rustc inside the toolchain directory, not the
@@ -479,7 +479,7 @@ dependencies:
       - source: "Gepetto/config/runtime.json"
         anchor: {key: "paths.caddy_bin"}
         field: "paths.caddy_bin (location contract, not a version constraint)"
-      # BL-183 AP-5. JSON content under a .lock suffix, which the key reader
+      # JSON content under a .lock suffix, which the key reader
       # parses as TOML, so the version line is located by text instead.
       - source: "tools/release/caddy.lock"
         anchor: {text: "\"version\":"}
@@ -931,7 +931,7 @@ dependencies:
       are all ancestors of tag v3.10.4 (5c41fc04).
 
   # --------------------------------------------------------------------
-  # cargo-tool (BL-183 AP-5: governed cargo tools, ordinary cli_regex rows)
+  # cargo-tool (governed cargo tools, ordinary cli_regex rows)
   #
   # Each binary is addressed in %USERPROFILE%/.cargo/bin by absolute token
   # path. They are real binaries, not rustup proxies, and each answers
@@ -957,8 +957,8 @@ dependencies:
     latest_source: "crates-io:cargo-audit"
     version_scheme: semver
     prerequisite_notes:
-      - "Advisory scan of Cargo.lock files against the RustSec database (BL-183 AP-1)."
-      - "Installed by tools/Invoke-RustProvision.ps1 as `cargo install cargo-audit@<pin>` after its index, crate and lock checks; crates.io upstream is observed from BL-183 AP-6."
+      - "Advisory scan of Cargo.lock files against the RustSec database."
+      - "Installed by tools/Invoke-RustProvision.ps1 as `cargo install cargo-audit@<pin>` after its index, crate and lock checks. Upstream: latest stable from the crates.io sparse index; license and yanked of the installed version."
     aliases: ["cargo-audit.exe"]
     source_annotation: >
       Pinned in tools/rust/tool-pins.toml with the published .crate checksum;
@@ -982,7 +982,7 @@ dependencies:
     version_scheme: semver
     prerequisite_notes:
       - "Dependency policy checks (licenses, bans, sources, advisories)."
-      - "Installed by tools/Invoke-RustProvision.ps1 as `cargo install cargo-deny@<pin>` after its index, crate and lock checks; crates.io upstream is observed from BL-183 AP-6."
+      - "Installed by tools/Invoke-RustProvision.ps1 as `cargo install cargo-deny@<pin>` after its index, crate and lock checks. Upstream: latest stable from the crates.io sparse index; license and yanked of the installed version."
     aliases: ["cargo-deny.exe"]
     source_annotation: >
       Pinned in tools/rust/tool-pins.toml with the published .crate checksum;
@@ -1006,7 +1006,7 @@ dependencies:
     version_scheme: semver
     prerequisite_notes:
       - "Test runner. Built without self-update (feature default-no-update), so the pin cannot be bypassed."
-      - "Installed by tools/Invoke-RustProvision.ps1 as `cargo install cargo-nextest@<pin>` after its index, crate and lock checks; crates.io upstream is observed from BL-183 AP-6."
+      - "Installed by tools/Invoke-RustProvision.ps1 as `cargo install cargo-nextest@<pin>` after its index, crate and lock checks. Upstream: latest stable from the crates.io sparse index; license and yanked of the installed version."
     aliases: ["cargo-nextest.exe"]
     source_annotation: >
       Pinned in tools/rust/tool-pins.toml with the published .crate checksum;
@@ -1030,7 +1030,7 @@ dependencies:
     version_scheme: semver
     prerequisite_notes:
       - "Coverage via the toolchain's llvm-tools component. It refuses a bare `--version`; the subcommand form is the one cargo invokes."
-      - "Installed by tools/Invoke-RustProvision.ps1 as `cargo install cargo-llvm-cov@<pin>` after its index, crate and lock checks; crates.io upstream is observed from BL-183 AP-6."
+      - "Installed by tools/Invoke-RustProvision.ps1 as `cargo install cargo-llvm-cov@<pin>` after its index, crate and lock checks. Upstream: latest stable from the crates.io sparse index; license and yanked of the installed version."
     aliases: ["cargo-llvm-cov.exe"]
     source_annotation: >
       Pinned in tools/rust/tool-pins.toml with the published .crate checksum;
@@ -1054,7 +1054,7 @@ dependencies:
     version_scheme: semver
     prerequisite_notes:
       - "Macro expansion for review."
-      - "Installed by tools/Invoke-RustProvision.ps1 as `cargo install cargo-expand@<pin>` after its index, crate and lock checks; crates.io upstream is observed from BL-183 AP-6."
+      - "Installed by tools/Invoke-RustProvision.ps1 as `cargo install cargo-expand@<pin>` after its index, crate and lock checks. Upstream: latest stable from the crates.io sparse index; license and yanked of the installed version."
     aliases: ["cargo-expand.exe"]
     source_annotation: >
       Pinned in tools/rust/tool-pins.toml with the published .crate checksum;
@@ -1078,14 +1078,14 @@ dependencies:
     version_scheme: semver
     prerequisite_notes:
       - "Compiler cache, built without default features: the local disk cache is its only backend. BL-183 builds run with RUSTC_WRAPPER unset; it is inventoried, not wired."
-      - "Installed by tools/Invoke-RustProvision.ps1 as `cargo install sccache@<pin>` after its index, crate and lock checks; crates.io upstream is observed from BL-183 AP-6."
+      - "Installed by tools/Invoke-RustProvision.ps1 as `cargo install sccache@<pin>` after its index, crate and lock checks. Upstream: latest stable from the crates.io sparse index; license and yanked of the installed version."
     aliases: ["sccache.exe"]
     source_annotation: >
       Pinned in tools/rust/tool-pins.toml with the published .crate checksum;
       the provisioner's Verify reads the same binary the same way.
 
   # --------------------------------------------------------------------
-  # cargo-world (BL-183 AP-5; version_scheme "none"; NO package rows)
+  # cargo-world (version_scheme "none"; NO package rows)
   #
   # A Cargo project is a world row like a uv world. Its declarations are read
   # by cargo_world.observe into the observation's cargo_state block: toolchain
@@ -1155,7 +1155,7 @@ dependencies:
     aliases: ["gepetto-rust-seed"]
     source_annotation: >
       Same no-package-rows rule as the uv worlds. The cache proof with
-      checksums is a Maintenance qualification (BL-183 AP-2), not this row.
+      checksums is a Maintenance qualification, not this row.
 
   # --------------------------------------------------------------------
   # pm-tooling

@@ -1,4 +1,4 @@
-//! Compile-only API probes for the frozen Observer dependency graph (BL-183 AP-3).
+//! Compile-only API probes for the frozen Observer dependency graph.
 //!
 //! Each probe is a plain function that names the real types, functions and
 //! feature-gated items BL-192 will need, so a missing feature or a changed API in

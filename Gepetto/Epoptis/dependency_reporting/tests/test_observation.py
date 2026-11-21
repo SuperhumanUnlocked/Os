@@ -300,5 +300,5 @@ def test_declared_constraint_rules(rule, run_rule):
     ],
 )
 def test_crate_versions_with_build_metadata_and_zero_x_compare_by_core(installed, latest, expected):
-    """BL-183 AP-6: SemVer build metadata never orders; 0.x orders numerically, not as text."""
+    """SemVer build metadata never orders; 0.x orders numerically, not as text."""
     assert compare_upstream(installed, latest, "semver", SEMVER_CAPS) == expected

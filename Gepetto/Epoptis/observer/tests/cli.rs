@@ -1,5 +1,5 @@
 //! The Observer skeleton's command-line contract, run against the built binary.
-//! These are the only executed tests of the skeleton (BL-183 AP-3).
+//! These are the only executed tests of the skeleton.
 
 use std::process::{Command, Output};
 

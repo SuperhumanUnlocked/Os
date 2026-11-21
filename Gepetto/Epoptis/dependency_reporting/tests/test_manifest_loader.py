@@ -207,7 +207,7 @@ def test_manifest_check_rules(rule, run_rule):
     run_rule(rule)
 
 
-# === BL-183 AP-5: the Rust vocabulary is declared, and only what is declared ===
+# === the Rust vocabulary is declared, and only what is declared ===
 
 _RUST_CLASSES = ("cargo-world", "cargo-tool")
 _RUST_KINDS = ("rustup", "cargo")
