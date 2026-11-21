@@ -65,7 +65,7 @@ Version drift is NOT an exit condition. The launcher starts, the reporter record
 
 ## State
 
-**Manifest:** `dependency_manifest.yaml` — 13 observation rows. It identifies observation subjects and stores facts only where no machine-readable authoritative source exists. Declared values (including `runtime.json` keys) are resolved live through durable anchors; the reporter observes them and never becomes their runtime authority.
+**Manifest:** `dependency_manifest.yaml` — 22 observation rows. It identifies observation subjects and stores facts only where no machine-readable authoritative source exists. Declared values (including `runtime.json` keys) are resolved live through durable anchors; the reporter observes them and never becomes their runtime authority.
 
 **Output:** both replaced atomically per run (temp file, then rename). `reports/` is gitignored. Production writes to `D:\Gepetto_State\epoptis\reports`, passed explicitly; no output directory may lie inside a release (exit 4).
 | File | Role |
@@ -93,7 +93,9 @@ Dependency Reporting has observation inputs, not Gepetto runtime authority:
 
 The Caddy observation row locates the installed artifact and independently
 anchors `paths.caddy_bin` in `runtime.json` as the location contract. This is a
-conformance observation, not a second source used by Bootstrap or Caddy.
+conformance observation, not a second source used by Bootstrap or Caddy. It also
+anchors the `"version":` line of `tools/release/caddy.lock` (JSON under a `.lock`
+suffix, which the key reader would parse as TOML, so located by text).
 
 ---
 
@@ -178,6 +180,75 @@ A capability with no consumer import edge is **not probed at all** and carries `
 | Every direct declaration of every uv world (counted per run in the report; every device-world name is also declared at root, and the Assessment world re-declares the root runtime names and some root `dev` names beside its own) | yes, via PyPI PEP 691 JSON simple API |
 | Transitive packages | no — resolved, not independently upgradable |
 | Toolchain rows | yes, per row adapter |
+
+### Rust Rows
+Nine ordinary rows on the existing mechanism, no second one. Vocabulary added by the approved concept and nothing else: classes `cargo-world`, `cargo-tool`; acquisition kinds `rustup`, `cargo`.
+
+| Row | Class / kind | Installed reading | Declared constraints |
+|---|---|---|---|
+| `rust-toolchain` | `toolchain` / `rustup`; `manager_ref` null, `external-manager-no-row` (rustup, driven by `tools/Invoke-RustProvision.ps1`) | `rustc --version` at `%USERPROFILE%/.rustup/toolchains/<pin>-x86_64-pc-windows-msvc/bin/rustc.exe`, never the rustup proxy (which resolves a toolchain from the caller's cwd) | `tools/rust/tool-pins.toml` `toolchain.version`; both `rust-toolchain.toml` `toolchain.channel` |
+| `cargo-audit`, `cargo-deny`, `cargo-nextest`, `cargo-llvm-cov`, `cargo-expand`, `sccache` | `cargo-tool` / `cargo`; `manager_ref: rust-toolchain` | `%USERPROFILE%/.cargo/bin/<tool>.exe <sub> --version` (`cargo-<x> <x> --version`, the form cargo and the provisioner use; `cargo-llvm-cov` refuses a bare `--version`); `sccache --version` | `tools/rust/tool-pins.toml` `tool.<crate>.version` |
+| `cargo-world-observer`, `cargo-world-seed` | `cargo-world` / `cargo`; `manager_ref: rust-toolchain`; scheme `none` | the same toolchain rustc (the reading the world's pin names) | the world's `Cargo.toml` (whole block), `Cargo.lock` `version`, `rust-toolchain.toml` `toolchain.channel` |
+
+`rust-toolchain` is the third manager hub (8 edges). All seven binaries answer with `.cargo\bin` removed from `PATH`, so no probe needs the proxy.
+
+**Renewal.** The toolchain directory names the pinned version, so `tools/rust/tool-pins.toml`, both `rust-toolchain.toml` files and the toolchain directory in the manifest (`rust-toolchain` `install_location` and the three `rustc.exe` paths) move in one change. A path left behind reads the old toolchain, and the pin anchors report `violates`, or the probe reports `binary not found`.
+
+**Upstream.** Sources and client rules, as verified against the live services on 2026-11-21:
+
+| `latest_source` | Adapter | Source | Client rules |
+|---|---|---|---|
+| `rust-dist:stable` | `RustDistAdapter` | `https://static.rust-lang.org/dist/channel-rust-stable.toml` (the manifest rustup reads for `stable`), `[pkg.rust] version` → `<semver> (<hash> <date>)`, plus `date` | static file, no stated limit; cached |
+| `crates-io:<crate>` | `CratesIoAdapter` | version list and every version's `yanked` from the **sparse index** `https://index.crates.io/<path>` (newline JSON; path `1/`, `2/`, `3/<c>/`, then two-and-two); `license` of one version from **`https://crates.io/api/v1/crates/<name>/<version>`** (`{"version": {"license": …}}`; build metadata URL-encoded) | crates.io/data-access: the index needs no rate limit; the API allows "a maximum of 1 request per second" and requires an identifying User-Agent (a request without one gets HTTP 403). The index is used first, as the policy asks; API calls are paced to ≥ 1 s across the run (`CRATES_IO_API_INTERVAL_SEC`). User-Agent `gepetto-dependency-reporter/1 (Epoptis dependency observation)`: identifies the application and carries no personal contact |
+
+- **Latest:** the highest SemVer core among versions that are neither prerelease nor yanked. Prereleases at or above it go to `prereleases_seen`; nothing else is compared. Build metadata never orders (SemVer §10). `1.2.1+spec-1.1.0` < `1.2.2+spec-1.1.0`, and 0.x orders numerically (`0.10.0` > `0.9.152`).
+- **Cache** (the run's `ResponseCache`, 24 h minimum TTL, keys versioned like the PyPI ones):
+  - `crates-io:index:<name>:v1`: the slim list of `{vers, yanked}`;
+  - `crates-io:api:version:<name>:<version>:v1`: `{license}`;
+  - `rust-dist:channel:stable:v1`: `{version, date}`.
+  A repeat run inside the TTL makes no request.
+- **Tool rows: `Observation.crate_facts`** (None on every other row) is `{version, license, yanked, reason}` for the **installed** version. `yanked` comes from the index; `license` comes from the API. `reason` says why a fact is missing: the version is not in the index, or the API failed.
+- **License and yanked are value-neutral** (PL ruling). They change no `observation_status`, comparison, coverage entry or refusal. A failed license call leaves the version answer intact.
+
+A `cargo-world` row answers like a uv world: no channel by design, `manager-delegated`. Its direct crates are looked up inside `cargo_state.crates`; the seed's are not.
+
+**Markdown view.** The section "Cargo worlds and Rust rows" follows the uv world section; the drift table keeps its sort order. It has:
+- one subsection per Cargo world: package line, then
+  - for the Observer, a table of crate, kind, requirement, locked, latest, vs upstream, license, yanked;
+  - for the seed, one cache line "N in cache, M not in cache", with the note that the cache holds the Windows graph only and the seed is never compared with upstream;
+- a table of the toolchain and tool rows: installed, latest, vs upstream, license, yanked.
+
+License and yanked are printed as stated (`?` when unknown). `latest.json` stays authoritative.
+
+**`cargo_state`** (present only on `cargo-world` rows, `None` elsewhere; `world_state` is not reused):
+
+| Key | Content |
+|---|---|
+| `applicability` | `not-applicable` when the project directory is absent in the observed root (a release built before it existed); else `applicable` |
+| `reason` | why not applicable, or the fault text; `None` when read |
+| `fault` | `{file, reason}` from `CargoWorldError` when a file is missing, unreadable or malformed; the row is also a discovery error. Never an empty world |
+| `state` | `CargoWorldState.to_dict()` (below); origin = the observed root's own identity from `worlds.classify_origin(root, root)` (`kind`, its `reason` and evidence) |
+| `crates` | every read cargo-world row except the seed (`observe.SEED_ROWS`; None there, because the seed is never compared with upstream and makes no request). One entry per direct dependency (`direct_crate_upstream`): `name`, `alias`, `kind`, `target`, `requirement`, `locked`, `locked_all`, `latest`, `comparison`, `distance`, `license`, `yanked`, `prereleases_seen`, `status`, `reason`. `status` is `ok`; `not-applicable` for a path, git or workspace dependency or another registry; or `unknown` with the reason when it is not locked or its lookup failed. A failed lookup is a discovery error for that entry only. `locked` is the crates.io lock entry of that name; a name locked several times is represented by the **highest** version, with all of them in `locked_all` (which entry the direct edge selects needs Cargo's resolver). `comparison` and `distance` come from `compare_upstream` under the manifest's `semver` caps |
+| `cache_population` | seed row only (`observe.SEED_ROWS`): for each locked crates.io package, whether `<name>-<version>.crate` exists in `%USERPROFILE%/.cargo/registry/cache/index.crates.io-*`. `status` `observed` with `present`, `absent`, `absent_packages`, `locked_crates_io`, `not_looked_up` (other sources); `unknown` with the reason when no such cache directory exists. File existence only: no hashing, no verdict. Other platforms' packages are locked but not fetched, so they are `absent`; `CARGO_HOME` is not consulted |
+
+### Cargo World Declarations (`cargo_world.py`)
+`cargo_world.observe(root, origin)` reads the three declaration files of a Cargo project and returns what they declare. `observe.cargo_state` calls it for every `cargo-world` row.
+
+| Field of `CargoWorldState` | Content |
+|---|---|
+| `root`, `origin` | the root as passed; `CargoOrigin(kind, evidence)` carried through unchanged (evidence frozen), never classified here |
+| `package_name` | `[package] name` of `Cargo.toml` |
+| `toolchain_declared`, `toolchain_sha256` | `rust-toolchain.toml` `[toolchain]`: `channel`, `profile` (`None` when absent), `components`, `targets` |
+| `manifest_sha256` | sha256 of the `Cargo.toml` bytes that were parsed |
+| `lock_sha256`, `lock_version` | sha256 of the `Cargo.lock` bytes; its top-level integer `version` |
+| `direct` | one `DirectDependency` per declaration in `[dependencies]`, `[dev-dependencies]`, `[build-dependencies]` (underscore spellings too) and each `[target.<spec>.*]` table: `name` (the `package` when renamed), `alias` (the declared key when renamed, else `None`), `requirement` (verbatim, `None` for path/git/workspace without `version`), `kind` (`normal`/`dev`/`build`), `features`, `default_features` (Cargo's default `true`), `optional`, `target` (the spec, `None` for all targets), `source_kind` (`registry`/`path`/`git`/`workspace`), `source_location`, `git_reference` |
+| `locked` | one `LockedPackage(name, version, source, checksum, source_kind)` per `[[package]]`, in lock order. The identity is the whole tuple: one name in several versions or from several sources stays several entries. The root package and path dependencies have `source` and `checksum` `None` and `source_kind` `local`; git entries have a source and no checksum |
+
+`to_dict()` gives the JSON-ready form. Versions and requirements are verbatim strings (`1.2.1+spec-1.1.0` stays so); nothing is parsed as PEP 440 or SemVer.
+
+**Faults.** A missing or unreadable file, bytes that are not UTF-8, invalid TOML, or a wrong shape (no `[package]` name, no `[toolchain]` table, no integer lock `version`, a non-string version, a non-array `features`, a registry dependency without `version`, a lock checksum without source, a duplicate lock identity, …) raises `CargoWorldError(file, reason)`, checked in the order manifest, lock, toolchain. There is no empty or partial state.
+
+**Does not claim.** Lock currency for the manifest, the target-selected graph, feature resolution, what is fetched, built or installed, or whether a declared version is current upstream: all of that needs Cargo's resolver, and this module runs none. It reads three files with `Path.read_bytes` and parses them with `tomllib`; it starts no process, opens nothing for writing and uses no network.
 
 ---
 
@@ -273,6 +344,6 @@ cd <lane root>
 .\Gepetto\Epoptis\dependency_reporting\Invoke-DependencyReport.ps1 --print-md
 ```
 
-Every test runs offline on fixtures; none observes the real host's worlds or the network. Non-interference is proven by the uv argv guard (`tests/test_world_state.py`), which refuses every reconciling verb and every flag that can change the observed state, and cannot be bypassed by `run_uv`.
+Every test runs offline on fixtures; none observes the real host's worlds or the network. Non-interference is proven by the uv argv guard (`tests/test_world_state.py`), which refuses every reconciling verb and every flag that can change the observed state, and cannot be bypassed by `run_uv`. `tests/test_cargo_world.py` uses synthetic Cargo worlds for the declaration shapes and faults, and reads the two tracked Cargo projects (`Gepetto/Epoptis/observer`, `tools/rust/seed`) only for facts that survive a re-lock, checking that their files are byte- and mtime-identical afterwards.
 
 Tests marked `tier_b` run only at T3; T1/T2 plans deselect them.

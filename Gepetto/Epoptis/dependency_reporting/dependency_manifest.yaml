@@ -31,9 +31,12 @@
 #
 # MANAGER ROWS AND THE SHAPE OF THE GRAPH
 #   `manager_ref` is a graph edge: it names the `id` of the row that acquires
-#   and updates this one, or null when nothing does. Two rows are manager hubs:
-#     winget -> uv, python, powershell-7, git   (4 edges)
-#     uv     -> the three uv-world rows         (3 edges)
+#   and updates this one, or null when nothing does. Three rows are manager hubs:
+#     winget         -> uv, python, powershell-7, git            (4 edges)
+#     uv             -> the three uv-world rows                  (3 edges)
+#     rust-toolchain -> the six cargo-tool and two cargo-world rows (8 edges:
+#                       `cargo install` and Cargo itself come with the
+#                       pinned toolchain)
 #   A null `manager_ref` is a positive statement, not a gap. It says this
 #   dependency has no managing row — and because a null row says it for more
 #   than one reason, every null row MUST also carry `unmanaged_reason`, and
@@ -180,8 +183,11 @@ meta:
       meaning: "machine-local tools root, outside any repository or release (production: the ProdRoot's tools directory)"
     - token: "%GEPETTO_INSTANCE_ROOT%"
       meaning: "instance root holding the machine-local runtime configuration (production: the ProdRoot's instance directory)"
-  classes: [toolchain, uv-world, vendor-binary, machine-layer, pm-tooling]
-  acquisition_kinds: [winget, uv, npm-global, github-release, manual, os]
+  # BL-183 AP-5 (approved concept) added exactly cargo-world, cargo-tool,
+  # rustup and cargo. A Cargo project is a world row like a uv world; a governed
+  # cargo tool is an ordinary row on the cli_regex probe. No second mechanism.
+  classes: [toolchain, uv-world, cargo-world, cargo-tool, vendor-binary, machine-layer, pm-tooling]
+  acquisition_kinds: [winget, uv, rustup, cargo, npm-global, github-release, manual, os]
   version_check_strategies: [cli_regex, file_read, manager_query]
   # Comparison capability per version scheme. The reporter reads these caps
   # FROM HERE — there is no equivalent table in code — so a scheme that may not
@@ -402,6 +408,50 @@ dependencies:
       publisher "The Git Development Community", homepage gitforwindows.org.
       winget-managed acquisition confirmed, matching the installed build.
 
+  # The Rust toolchain is read at its own directory, never through
+  # the rustup proxy in %USERPROFILE%/.cargo/bin: the proxy resolves a toolchain
+  # from the caller's cwd and override files, so its answer would follow the
+  # launching shell rather than the host (the same trap as the bare `python`,
+  # BL-133 AP-1 F1). The directory names the pinned version. At a renewal the
+  # pin file, both rust-toolchain.toml files and every toolchain path in this
+  # file (the two below and the rustc.exe of both cargo-world rows) move in the
+  # same change; a path left behind reads the OLD toolchain, and the pin anchors
+  # then report `violates`, or the probe reports the binary as not found.
+  - id: rust-toolchain
+    class: toolchain
+    manager_ref: null
+    # rustup acquires the toolchain, driven by tools/Invoke-RustProvision.ps1;
+    # rustup itself has no row in this manifest.
+    unmanaged_reason: external-manager-no-row
+    acquisition_kind: rustup
+    install_location: "%USERPROFILE%/.rustup/toolchains/1.100.0-x86_64-pc-windows-msvc"
+    declared_constraints:
+      - source: "tools/rust/tool-pins.toml"
+        anchor: {key: "toolchain.version"}
+        field: "[toolchain] version pin (single owner of the Rust pins)"
+      - source: "Gepetto/Epoptis/observer/rust-toolchain.toml"
+        anchor: {key: "toolchain.channel"}
+        field: "[toolchain] channel pin, Observer"
+      - source: "tools/rust/seed/rust-toolchain.toml"
+        anchor: {key: "toolchain.channel"}
+        field: "[toolchain] channel pin, seed"
+    version_check:
+      strategy: cli_regex
+      bin: "%USERPROFILE%/.rustup/toolchains/1.100.0-x86_64-pc-windows-msvc/bin/rustc.exe"
+      args: ["--version"]
+      regex: '^rustc (\d+\.\d+\.\d+)'
+    latest_source: "rust-dist:stable"
+    version_scheme: semver
+    prerequisite_notes:
+      - "Provisioned and verified by tools/Invoke-RustProvision.ps1 against tools/rust/tool-pins.toml; the provisioner never changes the default toolchain."
+      - "Manages the six cargo-tool rows (built with `cargo install` by this toolchain) and the two cargo-world rows (resolved and fetched by its Cargo)."
+      - "Upstream: the Rust stable channel manifest, static.rust-lang.org dist/channel-rust-stable.toml."
+    aliases: ["rustc", "rust toolchain"]
+    source_annotation: >
+      The probe binary is rustc inside the toolchain directory, not the
+      rustup proxy. Every Rust pin is owned by tools/rust/tool-pins.toml; the
+      two rust-toolchain.toml files must equal its [toolchain] version.
+
   # --------------------------------------------------------------------
   # vendor-binary (governed artifacts — expected_sha applies)
   # --------------------------------------------------------------------
@@ -429,6 +479,11 @@ dependencies:
       - source: "Gepetto/config/runtime.json"
         anchor: {key: "paths.caddy_bin"}
         field: "paths.caddy_bin (location contract, not a version constraint)"
+      # JSON content under a .lock suffix, which the key reader
+      # parses as TOML, so the version line is located by text instead.
+      - source: "tools/release/caddy.lock"
+        anchor: {text: "\"version\":"}
+        field: "release lock version (tools/release caddy.lock)"
     version_check:
       strategy: cli_regex
       bin: "%GEPETTO_OS_ROOT%/Gepetto/EC/caddy/runtime/caddy.exe"
@@ -874,6 +929,233 @@ dependencies:
       <= 3.10.3, which the locked 3.10.4 is outside of, and the three upstream
       fixes it waited for (nltk#3759 a167e94b, #3757 628ebd2f, #3813 574270e2)
       are all ancestors of tag v3.10.4 (5c41fc04).
+
+  # --------------------------------------------------------------------
+  # cargo-tool (governed cargo tools, ordinary cli_regex rows)
+  #
+  # Each binary is addressed in %USERPROFILE%/.cargo/bin by absolute token
+  # path. They are real binaries, not rustup proxies, and each answers
+  # --version without a toolchain (checked with .cargo/bin off PATH). A
+  # `cargo-<x>` binary is asked as `cargo-<x> <x> --version`, the form cargo
+  # uses and the form tools/Invoke-RustProvision.ps1 Verify reads.
+  # --------------------------------------------------------------------
+
+  - id: cargo-audit
+    class: cargo-tool
+    manager_ref: rust-toolchain
+    acquisition_kind: cargo
+    install_location: "%USERPROFILE%/.cargo/bin"
+    declared_constraints:
+      - source: "tools/rust/tool-pins.toml"
+        anchor: {key: "tool.cargo-audit.version"}
+        field: "[tool.cargo-audit] version pin"
+    version_check:
+      strategy: cli_regex
+      bin: "%USERPROFILE%/.cargo/bin/cargo-audit.exe"
+      args: ["audit", "--version"]
+      regex: '^cargo-audit(?:-audit)? (\d+\.\d+\.\d+)'
+    latest_source: "crates-io:cargo-audit"
+    version_scheme: semver
+    prerequisite_notes:
+      - "Advisory scan of Cargo.lock files against the RustSec database."
+      - "Installed by tools/Invoke-RustProvision.ps1 as `cargo install cargo-audit@<pin>` after its index, crate and lock checks. Upstream: latest stable from the crates.io sparse index; license and yanked of the installed version."
+    aliases: ["cargo-audit.exe"]
+    source_annotation: >
+      Pinned in tools/rust/tool-pins.toml with the published .crate checksum;
+      the provisioner's Verify reads the same binary the same way.
+
+  - id: cargo-deny
+    class: cargo-tool
+    manager_ref: rust-toolchain
+    acquisition_kind: cargo
+    install_location: "%USERPROFILE%/.cargo/bin"
+    declared_constraints:
+      - source: "tools/rust/tool-pins.toml"
+        anchor: {key: "tool.cargo-deny.version"}
+        field: "[tool.cargo-deny] version pin"
+    version_check:
+      strategy: cli_regex
+      bin: "%USERPROFILE%/.cargo/bin/cargo-deny.exe"
+      args: ["deny", "--version"]
+      regex: '^cargo-deny (\d+\.\d+\.\d+)'
+    latest_source: "crates-io:cargo-deny"
+    version_scheme: semver
+    prerequisite_notes:
+      - "Dependency policy checks (licenses, bans, sources, advisories)."
+      - "Installed by tools/Invoke-RustProvision.ps1 as `cargo install cargo-deny@<pin>` after its index, crate and lock checks. Upstream: latest stable from the crates.io sparse index; license and yanked of the installed version."
+    aliases: ["cargo-deny.exe"]
+    source_annotation: >
+      Pinned in tools/rust/tool-pins.toml with the published .crate checksum;
+      the provisioner's Verify reads the same binary the same way.
+
+  - id: cargo-nextest
+    class: cargo-tool
+    manager_ref: rust-toolchain
+    acquisition_kind: cargo
+    install_location: "%USERPROFILE%/.cargo/bin"
+    declared_constraints:
+      - source: "tools/rust/tool-pins.toml"
+        anchor: {key: "tool.cargo-nextest.version"}
+        field: "[tool.cargo-nextest] version pin"
+    version_check:
+      strategy: cli_regex
+      bin: "%USERPROFILE%/.cargo/bin/cargo-nextest.exe"
+      args: ["nextest", "--version"]
+      regex: '^cargo-nextest (\d+\.\d+\.\d+)'
+    latest_source: "crates-io:cargo-nextest"
+    version_scheme: semver
+    prerequisite_notes:
+      - "Test runner. Built without self-update (feature default-no-update), so the pin cannot be bypassed."
+      - "Installed by tools/Invoke-RustProvision.ps1 as `cargo install cargo-nextest@<pin>` after its index, crate and lock checks. Upstream: latest stable from the crates.io sparse index; license and yanked of the installed version."
+    aliases: ["cargo-nextest.exe"]
+    source_annotation: >
+      Pinned in tools/rust/tool-pins.toml with the published .crate checksum;
+      the provisioner's Verify reads the same binary the same way.
+
+  - id: cargo-llvm-cov
+    class: cargo-tool
+    manager_ref: rust-toolchain
+    acquisition_kind: cargo
+    install_location: "%USERPROFILE%/.cargo/bin"
+    declared_constraints:
+      - source: "tools/rust/tool-pins.toml"
+        anchor: {key: "tool.cargo-llvm-cov.version"}
+        field: "[tool.cargo-llvm-cov] version pin"
+    version_check:
+      strategy: cli_regex
+      bin: "%USERPROFILE%/.cargo/bin/cargo-llvm-cov.exe"
+      args: ["llvm-cov", "--version"]
+      regex: '^cargo-llvm-cov (\d+\.\d+\.\d+)'
+    latest_source: "crates-io:cargo-llvm-cov"
+    version_scheme: semver
+    prerequisite_notes:
+      - "Coverage via the toolchain's llvm-tools component. It refuses a bare `--version`; the subcommand form is the one cargo invokes."
+      - "Installed by tools/Invoke-RustProvision.ps1 as `cargo install cargo-llvm-cov@<pin>` after its index, crate and lock checks. Upstream: latest stable from the crates.io sparse index; license and yanked of the installed version."
+    aliases: ["cargo-llvm-cov.exe"]
+    source_annotation: >
+      Pinned in tools/rust/tool-pins.toml with the published .crate checksum;
+      the provisioner's Verify reads the same binary the same way.
+
+  - id: cargo-expand
+    class: cargo-tool
+    manager_ref: rust-toolchain
+    acquisition_kind: cargo
+    install_location: "%USERPROFILE%/.cargo/bin"
+    declared_constraints:
+      - source: "tools/rust/tool-pins.toml"
+        anchor: {key: "tool.cargo-expand.version"}
+        field: "[tool.cargo-expand] version pin"
+    version_check:
+      strategy: cli_regex
+      bin: "%USERPROFILE%/.cargo/bin/cargo-expand.exe"
+      args: ["expand", "--version"]
+      regex: '^cargo-expand (\d+\.\d+\.\d+)'
+    latest_source: "crates-io:cargo-expand"
+    version_scheme: semver
+    prerequisite_notes:
+      - "Macro expansion for review."
+      - "Installed by tools/Invoke-RustProvision.ps1 as `cargo install cargo-expand@<pin>` after its index, crate and lock checks. Upstream: latest stable from the crates.io sparse index; license and yanked of the installed version."
+    aliases: ["cargo-expand.exe"]
+    source_annotation: >
+      Pinned in tools/rust/tool-pins.toml with the published .crate checksum;
+      the provisioner's Verify reads the same binary the same way.
+
+  - id: sccache
+    class: cargo-tool
+    manager_ref: rust-toolchain
+    acquisition_kind: cargo
+    install_location: "%USERPROFILE%/.cargo/bin"
+    declared_constraints:
+      - source: "tools/rust/tool-pins.toml"
+        anchor: {key: "tool.sccache.version"}
+        field: "[tool.sccache] version pin"
+    version_check:
+      strategy: cli_regex
+      bin: "%USERPROFILE%/.cargo/bin/sccache.exe"
+      args: ["--version"]
+      regex: '^sccache (\d+\.\d+\.\d+)'
+    latest_source: "crates-io:sccache"
+    version_scheme: semver
+    prerequisite_notes:
+      - "Compiler cache, built without default features: the local disk cache is its only backend. BL-183 builds run with RUSTC_WRAPPER unset; it is inventoried, not wired."
+      - "Installed by tools/Invoke-RustProvision.ps1 as `cargo install sccache@<pin>` after its index, crate and lock checks. Upstream: latest stable from the crates.io sparse index; license and yanked of the installed version."
+    aliases: ["sccache.exe"]
+    source_annotation: >
+      Pinned in tools/rust/tool-pins.toml with the published .crate checksum;
+      the provisioner's Verify reads the same binary the same way.
+
+  # --------------------------------------------------------------------
+  # cargo-world (version_scheme "none"; NO package rows)
+  #
+  # A Cargo project is a world row like a uv world. Its declarations are read
+  # by cargo_world.observe into the observation's cargo_state block: toolchain
+  # request, direct dependencies and locked packages, each with the digest of
+  # the file it came from. Package-level truth stays in each project's own
+  # Cargo.lock; restating any of it here is the same defect as for uv worlds.
+  # The version_check reads the rustc the world's pin names, by its toolchain
+  # path (see rust-toolchain): the honest local reading without the proxy.
+  # --------------------------------------------------------------------
+
+  - id: cargo-world-observer
+    class: cargo-world
+    manager_ref: rust-toolchain
+    acquisition_kind: cargo
+    install_location: "%GEPETTO_OS_ROOT%/Gepetto/Epoptis/observer"
+    declared_constraints:
+      # No anchor: the fact is the whole declaration block, not one value.
+      - source: "Gepetto/Epoptis/observer/Cargo.toml"
+        field: "[dependencies] and their features"
+      - source: "Gepetto/Epoptis/observer/Cargo.lock"
+        anchor: {key: "version"}
+        field: "lockfile format version"
+      - source: "Gepetto/Epoptis/observer/rust-toolchain.toml"
+        anchor: {key: "toolchain.channel"}
+        field: "[toolchain] channel pin"
+    version_check:
+      strategy: cli_regex
+      bin: "%USERPROFILE%/.rustup/toolchains/1.100.0-x86_64-pc-windows-msvc/bin/rustc.exe"
+      args: ["--version"]
+      regex: '^rustc (\d+\.\d+\.\d+)'
+    latest_source: null
+    version_scheme: "none"
+    prerequisite_notes:
+      - "The Epoptis Observer (BL-192) as a Cargo project with its own complete lock; behaviour-free until BL-192. Its qualification is recorded in Gepetto/Epoptis/observer/FACT_SHEET.md."
+      - "Absent from releases built before the project existed: the row then reports cargo_state not-applicable with the reason, never an empty world."
+    aliases: ["epoptis-observer"]
+    source_annotation: >
+      Same no-package-rows rule as the uv worlds. Lock currency, the
+      target-selected graph and build state are not observed here; they need
+      Cargo's own resolver.
+
+  - id: cargo-world-seed
+    class: cargo-world
+    manager_ref: rust-toolchain
+    acquisition_kind: cargo
+    install_location: "%GEPETTO_OS_ROOT%/tools/rust/seed"
+    declared_constraints:
+      # No anchor: the fact is the whole declaration block, not one value.
+      - source: "tools/rust/seed/Cargo.toml"
+        field: "[dependencies] and their features"
+      - source: "tools/rust/seed/Cargo.lock"
+        anchor: {key: "version"}
+        field: "lockfile format version"
+      - source: "tools/rust/seed/rust-toolchain.toml"
+        anchor: {key: "toolchain.channel"}
+        field: "[toolchain] channel pin"
+    version_check:
+      strategy: cli_regex
+      bin: "%USERPROFILE%/.rustup/toolchains/1.100.0-x86_64-pc-windows-msvc/bin/rustc.exe"
+      args: ["--version"]
+      regex: '^rustc (\d+\.\d+\.\d+)'
+    latest_source: null
+    version_scheme: "none"
+    prerequisite_notes:
+      - "The strategic 27-crate cache reserve: never built, proves nothing about the Observer (tools/rust/FACT_SHEET.md)."
+      - "Its cargo_state carries cache_population: each locked crates.io package present or absent in the user registry cache by file existence; no hashing, no verdict, unknown without a cache. Packages of other platforms are locked but not fetched, so they count as absent."
+    aliases: ["gepetto-rust-seed"]
+    source_annotation: >
+      Same no-package-rows rule as the uv worlds. The cache proof with
+      checksums is a Maintenance qualification, not this row.
 
   # --------------------------------------------------------------------
   # pm-tooling

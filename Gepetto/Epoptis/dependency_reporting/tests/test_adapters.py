@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -144,7 +145,7 @@ OBSERVATION_KEYS = {"acquisition_kind", "cache_age_seconds", "comparison_declare
                     "location_exists", "manager_ref", "observation_status", "observed_at", "on_boot_path",
                     "on_deploy_path", "on_pm_access_path", "prereleases_seen", "release_channel",
                     "resolved_location", "row_class", "unmanaged_reason", "upstream_error", "upstream_note",
-                    "version_scheme", "world_state"}
+                    "version_scheme", "world_state", "cargo_state", "crate_facts"}
 
 
 class _Disconnected(ad.AdapterSet):
@@ -310,3 +311,234 @@ def _rule_only_prereleases_yields_no_version_and_says_why():
 ])
 def test_release_selection_rules(rule, run_rule):
     run_rule(rule)
+
+
+# --------------------------------------------------------------------------
+# Rust rows through the real reporter path
+# --------------------------------------------------------------------------
+
+_CARGO_FILES = {
+    "Cargo.toml": (
+        '[package]\nname = "demo"\nversion = "0.0.0"\n\n[dependencies]\nserde = "1.0.229"\ntoml = "1.2.1"\n'
+        'local = { path = "../local" }\n'
+    ),
+    "Cargo.lock": (
+        'version = 4\n\n[[package]]\nname = "demo"\nversion = "0.0.0"\ndependencies = ["serde"]\n\n'
+        '[[package]]\nname = "serde"\nversion = "1.0.229"\n'
+        'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+        f'checksum = "{"a" * 64}"\n\n'
+        '[[package]]\nname = "toml"\nversion = "1.2.1+spec-1.1.0"\n'
+        'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+        f'checksum = "{"b" * 64}"\n'
+    ),
+    "rust-toolchain.toml": '[toolchain]\nchannel = "1.100.0"\n',
+}
+
+
+def _index(*entries: tuple[str, bool]) -> str:
+    return "\n".join(json.dumps({"name": "x", "vers": v, "yanked": y, "deps": []}) for v, y in entries) + "\n"
+
+
+# Recorded-shape responses (sparse index: newline JSON; API: {"version": {...}}).
+# The toml crate's index is unreachable on purpose: one failed lookup.
+_RESPONSES = {
+    "https://index.crates.io/se/rd/serde": _index(
+        ("1.0.228", False), ("1.0.229", False), ("1.0.230", True), ("1.1.0-rc.1", False)
+    ),
+    "https://crates.io/api/v1/crates/serde/1.0.229": json.dumps({"version": {"license": "MIT OR Apache-2.0"}}),
+    "https://index.crates.io/ca/rg/cargo-fixture-tool": _index(
+        ("0.9.0", True), ("0.9.1", False), ("0.10.0-alpha.1", False)
+    ),
+    "https://crates.io/api/v1/crates/cargo-fixture-tool/0.9.0": json.dumps({"version": {"license": "Apache-2.0"}}),
+}
+
+
+class _Recorded:
+    """Answers only from the recorded responses and logs every URL asked. No network."""
+
+    def __init__(self, responses: dict[str, str]):
+        self.responses = responses
+        self.asked: list[str] = []
+
+    def __call__(self, url: str):
+        self.asked.append(url)
+        if url in self.responses:
+            return self.responses[url], None, 200
+        return None, "URLError: offline (recorded fixture)", None
+
+
+def _rust_report(good_doc, manifest_factory, tmp_path, monkeypatch, *, world_id="cargo-world-fixture", files=None):
+    """One cargo-world row and one cargo-tool row through the real dispatch, recorded responses, no binary."""
+    from Gepetto.Epoptis.dependency_reporting import (
+        capabilities,
+        probes,
+        runtimes,
+        worlds,
+    )
+
+    def no_binary(argv, timeout=probes.PROBE_TIMEOUT_SEC, envelope=None):  # noqa: ARG001
+        return (False, f"binary not found: {argv[0]}", None)
+
+    for module in (probes, ad, worlds, capabilities, runtimes):
+        if getattr(module, "run_argv", None) is not None:
+            monkeypatch.setattr(module, "run_argv", no_binary)
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    (repo / "tool-version.txt").write_text("cargo-fixture-tool 0.9.0\n", encoding="utf-8")
+    if files is not None:
+        (repo / "proj").mkdir()
+        for name, text in files.items():
+            (repo / "proj" / name).write_text(text, encoding="utf-8")
+
+    good_doc["meta"]["classes"] += ["cargo-world", "cargo-tool"]
+    good_doc["meta"]["acquisition_kinds"] += ["cargo"]
+    mgr, child = good_doc["dependencies"]
+    check = {"strategy": "cli_regex", "bin": "rustc", "args": ["--version"], "regex": r"^rustc (\d+\.\d+\.\d+)"}
+    world = {**child, "id": world_id, "class": "cargo-world", "manager_ref": "mgr", "acquisition_kind": "cargo",
+             "install_location": "%GEPETTO_OS_ROOT%/proj", "version_check": check, "latest_source": None,
+             "version_scheme": "none"}
+    tool_check = {"strategy": "file_read", "path": "%GEPETTO_OS_ROOT%/tool-version.txt",
+                  "regex": r"^cargo-fixture-tool (\d+\.\d+\.\d+)"}
+    tool = {**child, "id": "cargo-fixture-tool", "class": "cargo-tool", "manager_ref": "mgr",
+            "acquisition_kind": "cargo", "version_check": tool_check, "latest_source": "crates-io:cargo-fixture-tool"}
+    good_doc["dependencies"] = [mgr, world, tool]
+    cache = ResponseCache(tmp_path / "cache")
+    recorded = _Recorded(_RESPONSES)
+    adapters = ad.AdapterSet.build(cache)
+    adapters.crates = ad.CratesIoAdapter(cache, fetch=recorded, sleep=lambda _s: None)
+    adapters.rust_dist = ad.RustDistAdapter(cache, fetch=recorded)
+    report = generate_report(manifest_path=manifest_factory(good_doc), repo_root=repo, adapters=adapters,
+                             cache_dir=tmp_path / "cache", world_observer=NullWorldObserver())
+    return report, {o["id"]: o for o in report["observations"]}, recorded
+
+
+def test_cargo_world_crates_and_tool_facts_each_stand_alone(good_doc, manifest_factory, tmp_path, monkeypatch):
+    """Per crate: locked vs latest, license, yanked; a failed lookup marks only its own entry."""
+    report, rows, recorded = _rust_report(good_doc, manifest_factory, tmp_path, monkeypatch, files=_CARGO_FILES)
+    world = rows["cargo-world-fixture"]
+    cargo = world["cargo_state"]
+
+    assert (cargo["applicability"], cargo["fault"], cargo["cache_population"]) == ("applicable", None, None)
+    assert cargo["state"]["origin"]["kind"] == "dev-checkout"
+    assert world["world_state"] is None and world["comparison_upstream"] == "manager-delegated"
+    crates = {c["name"]: c for c in cargo["crates"]}
+    serde, toml, local = crates["serde"], crates["toml"], crates["local"]
+    # the prerelease 1.1.0-rc.1 and the yanked 1.0.230 are never the answer
+    assert (serde["locked"], serde["latest"], serde["comparison"], serde["status"]) == (
+        "1.0.229", "1.0.229", "equal", "ok"
+    )
+    assert serde["prereleases_seen"] == ["1.1.0-rc.1"]
+    assert (serde["license"], serde["yanked"]) == ("MIT OR Apache-2.0", False)
+    assert (toml["status"], toml["comparison"], toml["locked"]) == ("unknown", "unknown", "1.2.1+spec-1.1.0")
+    assert "offline" in toml["reason"]
+    assert (local["status"], local["locked"]) == ("not-applicable", None)
+    errors = report["coverage"]["discovery_errors"]
+    assert [e for e in errors if e.startswith("cargo-world-fixture")] == [
+        f"cargo-world-fixture → toml: upstream not observed — {toml['reason']}"
+    ]
+
+    tool = rows["cargo-fixture-tool"]
+    assert (tool["installed_version"], tool["latest_observed_version"]) == ("0.9.0", "0.9.1")
+    assert (tool["comparison_upstream"], tool["observation_status"]) == ("behind", ad.STATUS_OK)
+    # yanked and license are carried as facts and change nothing above
+    assert tool["crate_facts"] == {"version": "0.9.0", "license": "Apache-2.0", "yanked": True, "reason": None}
+    assert tool["prereleases_seen"] == ["0.10.0-alpha.1"]
+    assert rows["mgr"]["crate_facts"] is None and world["crate_facts"] is None
+    assert not any(u.startswith("https://index.crates.io/lo") for u in recorded.asked), "a path crate is never asked"
+
+
+@pytest.mark.parametrize(
+    ("files", "applicability", "fault_file", "reason_part", "is_discovery_error"),
+    [
+        (None, "not-applicable", None, "is absent in the observed root", False),
+        ({k: v for k, v in _CARGO_FILES.items() if k != "Cargo.lock"}, "applicable", "Cargo.lock",
+         "file not found", True),
+        ({**_CARGO_FILES, "rust-toolchain.toml": "channel = 1\n"}, "applicable", "rust-toolchain.toml",
+         "no [toolchain] table", True),
+    ],
+)
+def test_an_unreadable_cargo_world_is_stated_never_an_empty_world(
+    good_doc, manifest_factory, tmp_path, monkeypatch, files, applicability, fault_file, reason_part,
+    is_discovery_error,
+):
+    report, rows, _ = _rust_report(good_doc, manifest_factory, tmp_path, monkeypatch, files=files)
+    cargo = rows["cargo-world-fixture"]["cargo_state"]
+
+    assert cargo["applicability"] == applicability and cargo["state"] is None
+    assert reason_part in cargo["reason"]
+    assert (cargo["fault"] or {}).get("file") == fault_file
+    errors = [e for e in report["coverage"]["discovery_errors"] if e.startswith("cargo-world-fixture: cargo world")]
+    assert bool(errors) is is_discovery_error
+
+
+@pytest.mark.parametrize("cached", [True, False])
+def test_seed_cache_population_is_file_existence_or_unknown(good_doc, manifest_factory, tmp_path, monkeypatch, cached):
+    if cached:
+        index = tmp_path / "home" / ".cargo" / "registry" / "cache" / "index.crates.io-1949cf8c6b5b557f"
+        index.mkdir(parents=True)
+        (index / "toml-1.2.1+spec-1.1.0.crate").write_bytes(b"not hashed")
+    _, rows, recorded = _rust_report(good_doc, manifest_factory, tmp_path, monkeypatch, world_id="cargo-world-seed",
+                                     files=_CARGO_FILES)
+    population = rows["cargo-world-seed"]["cargo_state"]["cache_population"]
+
+    # The seed is never compared with upstream: no crates block, and the only
+    # registry requests of the whole run are the tool row's own.
+    assert rows["cargo-world-seed"]["cargo_state"]["crates"] is None
+    assert recorded.asked and all("cargo-fixture-tool" in url for url in recorded.asked)
+
+    assert (population["locked_crates_io"], population["not_looked_up"]) == (2, 1)
+    if cached:
+        assert population["status"] == "observed"
+        assert (population["present"], population["absent"]) == (1, 1)
+        assert population["absent_packages"] == ["serde 1.0.229"]
+    else:
+        assert population["status"] == "unknown" and "no crates.io registry cache" in population["reason"]
+        assert population["present"] is None and population["absent_packages"] is None
+
+
+# --------------------------------------------------------------------------
+# crates.io and rust-dist adapters (recorded responses, no network)
+# --------------------------------------------------------------------------
+
+
+def test_crate_latest_skips_prereleases_and_yanked_and_orders_build_metadata_and_zero_x():
+    versions = [
+        {"vers": "1.2.1+spec-1.1.0", "yanked": False},
+        {"vers": "1.2.2+spec-1.1.0", "yanked": False},
+        {"vers": "1.3.0+spec-1.1.0", "yanked": True},
+        {"vers": "2.0.0-beta.1", "yanked": False},
+        {"vers": "not-a-version", "yanked": False},
+    ]
+    assert ad.choose_crate_latest(versions) == ("1.2.2+spec-1.1.0", ["2.0.0-beta.1"], 5)
+    zero_x = [{"vers": v, "yanked": False} for v in ("0.9.152", "0.10.0", "0.9.99")]
+    assert ad.choose_crate_latest(zero_x)[0] == "0.10.0"
+    assert ad.choose_crate_latest([{"vers": "1.0.0", "yanked": True}])[0] is None
+    assert [ad.sparse_index_path(n) for n in ("a", "ab", "abc", "Serde")] == ["1/a", "2/ab", "3/a/abc", "se/rd/serde"]
+
+
+def test_crates_api_is_paced_and_cached(tmp_path, monkeypatch):
+    """At most one API request per second; a second run inside the TTL asks nothing."""
+    monkeypatch.setattr(ad.CratesIoAdapter, "_last_api_call", 0.0)
+    ticks = iter([100.0, 100.0, 100.2, 100.2])
+    slept: list[float] = []
+    recorded = _Recorded({
+        "https://crates.io/api/v1/crates/a-crate/1.0.0": json.dumps({"version": {"license": "MIT"}}),
+        "https://crates.io/api/v1/crates/a-crate/1.0.1%2Bmeta": json.dumps({"version": {"license": "ISC"}}),
+    })
+    adapter = ad.CratesIoAdapter(ResponseCache(tmp_path), fetch=recorded, sleep=slept.append, clock=lambda: next(ticks))
+
+    assert adapter.version_license("a-crate", "1.0.0") == ("MIT", None)
+    assert adapter.version_license("a-crate", "1.0.1+meta") == ("ISC", None)
+    assert slept == [pytest.approx(0.8)]
+    assert adapter.version_license("a-crate", "1.0.0") == ("MIT", None)
+    assert len(recorded.asked) == 2
+
+
+def test_rust_dist_reads_the_stable_channel_manifest(tmp_path):
+    manifest = 'manifest-version = "2"\ndate = "2026-11-12"\n[pkg.rust]\nversion = "1.100.0 (0ef1bc386 2026-11-09)"\n'
+    recorded = _Recorded({"https://static.rust-lang.org/dist/channel-rust-stable.toml": manifest})
+    result = ad.RustDistAdapter(ResponseCache(tmp_path), fetch=recorded).lookup("stable")
+    assert (result.status, result.latest_version, result.latest_release_date) == (ad.STATUS_OK, "1.100.0", "2026-11-12")
+    broken = ad.RustDistAdapter(ResponseCache(tmp_path / "b"), fetch=_Recorded({})).lookup("stable")
+    assert broken.status == ad.STATUS_SOURCE_UNAVAILABLE and broken.latest_version is None

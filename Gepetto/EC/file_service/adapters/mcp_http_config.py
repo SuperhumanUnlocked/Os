@@ -178,7 +178,7 @@ def load_mcp_http_config(
         fields = tuple(".".join(str(part) for part in item["loc"]) for item in issues)
         detail = "; ".join(
             f"{field or '<root>'} ({item['type']})"
-            for field, item in zip(fields, issues)
+            for field, item in zip(fields, issues, strict=True)
         )
         raise McpHttpConfigError(
             McpHttpConfigReason.INVALID_FIELDS, detail, path=path, fields=fields

@@ -42,7 +42,16 @@ from typing import Any
 
 from packaging.version import InvalidVersion, Version
 
-from .adapters import STATUS_MANAGER_FAILED, STATUS_OK, AdapterSet, UpstreamResult
+from .adapters import (
+    CARGO_WORLD_CLASS,
+    STATUS_MANAGER_FAILED,
+    STATUS_OK,
+    AdapterSet,
+    UpstreamResult,
+    crate_version_key,
+)
+from .cargo_world import CargoOrigin, CargoWorldError
+from .cargo_world import observe as observe_cargo_world
 from .constraints import evaluate_declared, resolve_all
 from .consumers import ConsumerFacts
 from .declarations import PEP440, observe_declarations
@@ -101,9 +110,217 @@ class Observation:
     # this world's DIRECT declarations only. Transitive packages are absent by
     # design, not unknown — see :mod:`.declarations`.
     direct_declarations: list[dict[str, Any]] | None = None
+    # Present only on cargo-world rows; None everywhere else. What
+    # the project's three declaration files declare, or why they could not be
+    # read — see :func:`cargo_state`. ``world_state`` is not reused: a Cargo
+    # world is read, never synced or projected.
+    cargo_state: dict[str, Any] | None = None
+    # crates.io rows only: ``license`` and ``yanked`` of the
+    # installed version, as the registry states them. None everywhere else.
+    # Value-neutral: nothing here feeds a status, comparison or coverage entry.
+    crate_facts: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+# --------------------------------------------------------------------------
+# cargo worlds
+# --------------------------------------------------------------------------
+
+CARGO_APPLICABLE = "applicable"
+CARGO_NOT_APPLICABLE = "not-applicable"
+
+# The seed is a cache reserve (BL-183 concept §3.2): its row reports cache
+# population and is never compared with upstream (PL ruling). Every other
+# cargo-world row looks up its direct crates. Named here rather than flagged in
+# the manifest, whose vocabulary AP-5 fixed (classes and acquisition kinds).
+SEED_ROWS = frozenset({"cargo-world-seed"})
+
+# Per direct crate of a non-seed world. New values of a new field;
+# no existing status or comparison enum is touched.
+CRATE_OK = "ok"
+CRATE_UNKNOWN = "unknown"
+CRATE_NOT_APPLICABLE = "not-applicable"
+SEMVER = "semver"
+
+# Cargo's user registry cache: one directory per index, one .crate per package.
+# Resolved against the run's %USERPROFILE% root; CARGO_HOME is not consulted.
+CARGO_REGISTRY_CACHE = "%USERPROFILE%/.cargo/registry/cache"
+CRATES_IO_CACHE_GLOB = "index.crates.io-*"
+CRATES_IO_SOURCES = frozenset(
+    {"registry+https://github.com/rust-lang/crates.io-index", "sparse+https://index.crates.io/"}
+)
+
+CACHE_OBSERVED = "observed"
+CACHE_UNKNOWN = "unknown"
+
+
+def cargo_state(
+    row: dict[str, Any],
+    world_root: Path,
+    repo_root: Path,
+    roots: dict[str, str],
+    adapters: AdapterSet | None = None,
+    semver_caps: frozenset[str] | None = None,
+) -> dict[str, Any]:
+    """The ``cargo_state`` block of one cargo-world row.
+
+    Three outcomes, never a fourth that looks like an empty world:
+
+    * the project directory is absent in the observed root (a release built
+      before it existed): ``not-applicable`` with the reason;
+    * it is present and :func:`.cargo_world.observe` refuses a file:
+      ``applicable`` with ``fault`` naming the file and its reason, ``state`` None;
+    * it is read: ``applicable`` with ``state``.
+
+    The origin handed to the observer is the observed root's own identity, as
+    :func:`.worlds.classify_origin` evidences it for the root world.
+
+    A seed row gets ``cache_population`` and no upstream lookup at all; every
+    other read world gets ``crates``, one upstream entry per direct dependency
+    (:func:`direct_crate_upstream`), when an adapter set is given.
+    """
+    block: dict[str, Any] = {
+        "applicability": CARGO_APPLICABLE,
+        "reason": None,
+        "fault": None,
+        "state": None,
+        "cache_population": None,
+        "crates": None,
+    }
+    if not world_root.is_dir():
+        block["applicability"] = CARGO_NOT_APPLICABLE
+        block["reason"] = (
+            f"project directory {row['install_location']} is absent in the observed root {repo_root} "
+            "(a release built before the project existed)"
+        )
+        return block
+
+    root_origin = classify_origin(repo_root, repo_root)
+    origin = CargoOrigin(root_origin.kind, {"reason": root_origin.reason, **root_origin.evidence})
+    try:
+        state = observe_cargo_world(world_root, origin)
+    except CargoWorldError as exc:
+        block["reason"] = str(exc)
+        block["fault"] = {"file": exc.file, "reason": exc.reason}
+        return block
+
+    block["state"] = state.to_dict()
+    if row["id"] in SEED_ROWS:
+        block["cache_population"] = cache_population(state.locked, roots)
+    elif adapters is not None:
+        block["crates"] = direct_crate_upstream(state, adapters, semver_caps or frozenset())
+    return block
+
+
+def direct_crate_upstream(state: Any, adapters: AdapterSet, caps: frozenset[str]) -> list[dict[str, Any]]:
+    """Upstream facts for each direct dependency of a read Cargo world.
+
+    Each entry stands alone: a lookup that fails makes only its own entry
+    ``unknown``, with the reason. A dependency that is not a crates.io registry
+    crate (path, git, workspace, another registry) is ``not-applicable``.
+
+    The locked version is the crates.io lock entry of that name. A name locked
+    in several versions is represented by the highest one, and all of them are
+    listed in ``locked_all``: without Cargo's resolver this module cannot say
+    which entry the direct edge selects, and the highest is the one a
+    requirement written for the newest API would select.
+
+    ``license`` and ``yanked`` are carried as found; they change no status,
+    comparison or coverage entry.
+    """
+    out: list[dict[str, Any]] = []
+    for dep in state.direct:
+        entry: dict[str, Any] = {
+            "name": dep.name,
+            "alias": dep.alias,
+            "kind": dep.kind,
+            "target": dep.target,
+            "requirement": dep.requirement,
+            "locked": None,
+            "locked_all": [],
+            "latest": None,
+            "comparison": None,
+            "distance": None,
+            "license": None,
+            "yanked": None,
+            "prereleases_seen": [],
+            "status": CRATE_OK,
+            "reason": None,
+        }
+        out.append(entry)
+        if dep.source_kind != "registry" or dep.source_location is not None:
+            entry["status"] = CRATE_NOT_APPLICABLE
+            entry["reason"] = (
+                f"{dep.source_kind} dependency"
+                + (f" ({dep.source_location})" if dep.source_location else "")
+                + ": not a crates.io registry crate"
+            )
+            continue
+        locked = sorted(
+            (p for p in state.locked if p.name == dep.name and p.source in CRATES_IO_SOURCES),
+            key=lambda p: crate_version_key(p.version) or (-1, -1, -1),
+        )
+        entry["locked_all"] = [p.version for p in locked]
+        if not locked:
+            entry["status"] = CRATE_UNKNOWN
+            entry["reason"] = "not locked as a crates.io package in Cargo.lock"
+            continue
+        entry["locked"] = locked[-1].version
+        upstream = adapters.lookup_crate(dep.name, entry["locked"])
+        entry["prereleases_seen"] = list(upstream.prereleases_seen)
+        facts = upstream.crate_facts or {}
+        entry["license"] = facts.get("license")
+        entry["yanked"] = facts.get("yanked")
+        if upstream.status != STATUS_OK or upstream.latest_version is None:
+            entry["status"] = CRATE_UNKNOWN
+            entry["comparison"] = UNKNOWN
+            entry["reason"] = upstream.error or upstream.source_note or "no upstream answer"
+            continue
+        entry["latest"] = upstream.latest_version
+        entry["comparison"], entry["distance"] = compare_upstream(entry["locked"], entry["latest"], SEMVER, caps)
+        if facts.get("reason"):
+            entry["reason"] = facts["reason"]
+    return out
+
+
+def cache_population(locked: Any, roots: dict[str, str]) -> dict[str, Any]:
+    """Which locked crates.io packages have a ``.crate`` in the user registry cache.
+
+    File existence only: nothing is hashed and nothing is judged. A package of
+    another registry, or git and local entries, cannot be looked up this way
+    and is counted, not guessed. Without a crates.io cache directory the answer
+    is ``unknown``. Lock entries of platforms nobody fetched are locked but not
+    cached, so ``absent`` is a fact about the cache, not a defect.
+    """
+    cache_root = Path(resolve_tokens(CARGO_REGISTRY_CACHE, roots) or CARGO_REGISTRY_CACHE)
+    index_dirs = sorted(p for p in cache_root.glob(CRATES_IO_CACHE_GLOB) if p.is_dir()) if cache_root.is_dir() else []
+    crates_io = [p for p in locked if p.source in CRATES_IO_SOURCES]
+    out: dict[str, Any] = {
+        "status": CACHE_OBSERVED,
+        "reason": None,
+        "cache_root": str(cache_root),
+        "index_dirs": [p.name for p in index_dirs],
+        "locked_crates_io": len(crates_io),
+        "not_looked_up": len(locked) - len(crates_io),
+        "present": None,
+        "absent": None,
+        "absent_packages": None,
+    }
+    if not index_dirs:
+        out["status"] = CACHE_UNKNOWN
+        out["reason"] = f"no crates.io registry cache ({CRATES_IO_CACHE_GLOB}) under {cache_root}"
+        return out
+    absent = [
+        f"{p.name} {p.version}"
+        for p in crates_io
+        if not any((d / f"{p.name}-{p.version}.crate").is_file() for d in index_dirs)
+    ]
+    out["present"] = len(crates_io) - len(absent)
+    out["absent"] = len(absent)
+    out["absent_packages"] = absent
+    return out
 
 
 def _semver(value: str | None) -> Version | None:
@@ -338,6 +555,12 @@ def observe_row(
             )
         ]
 
+    cargo: dict[str, Any] | None = None
+    if row["class"] == CARGO_WORLD_CLASS and resolved_location:
+        cargo = cargo_state(
+            row, Path(resolved_location), repo_root, roots, adapters, manifest.comparison_caps(SEMVER)
+        )
+
     return Observation(
         id=row["id"],
         row_class=row["class"],
@@ -375,4 +598,6 @@ def observe_row(
         observed_at=now,
         world_state=world_state.to_dict() if world_state else None,
         direct_declarations=declarations,
+        cargo_state=cargo,
+        crate_facts=upstream.crate_facts,
     )

@@ -190,7 +190,8 @@ AGENTS.md
 Gepetto/EC/Tools/OpenAITunnelclient/
 
 # Pinned dev binaries are fetched, not committed.
-# tools/bin/manifest.toml IS tracked; the binaries and their archives are not.
+# Nothing under tools/bin is tracked: manifest.toml moved to DevInfra with BL-171
+# (4317b4a7); the binaries and their archives here are fetched, never committed.
 tools/bin/*.exe
 tools/bin/*.zip
 # The POSIX-sh bundle is a directory, and the two patterns above match neither

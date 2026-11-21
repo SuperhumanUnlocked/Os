@@ -205,3 +205,35 @@ def _rule_duplicate_inside_one_dependency_row_is_rejected(tmp_path):
 def test_manifest_check_rules(rule, run_rule):
     """Each loader check refuses its own malformed manifest before anything is observed."""
     run_rule(rule)
+
+
+# === the Rust vocabulary is declared, and only what is declared ===
+
+_RUST_CLASSES = ("cargo-world", "cargo-tool")
+_RUST_KINDS = ("rustup", "cargo")
+
+
+def test_rust_vocabulary_loads_and_anything_undeclared_is_still_refused(good_doc, manifest_factory):
+    """The shipped manifest declares and uses the AP-5 values; a near-miss spelling is check 8.
+
+    The loader is vocabulary-driven: a class or kind is valid because meta lists
+    it, so the refusal is proven against the shipped vocabulary rather than the
+    fixture's narrower one, where any Rust value would fail for the trivial reason.
+    """
+    real = load_manifest(REAL_MANIFEST)
+    assert set(_RUST_CLASSES) <= set(real.meta["classes"])
+    assert set(_RUST_KINDS) <= set(real.meta["acquisition_kinds"])
+    used = {(r["class"], r["acquisition_kind"]) for r in real.rows}
+    assert {("cargo-world", "cargo"), ("cargo-tool", "cargo"), ("toolchain", "rustup")} <= used
+
+    good_doc["meta"]["classes"] = list(real.meta["classes"])
+    good_doc["meta"]["acquisition_kinds"] = list(real.meta["acquisition_kinds"])
+    row = good_doc["dependencies"][1]
+    row.update({"class": "cargo-world", "acquisition_kind": "cargo"})
+    load_manifest(manifest_factory(good_doc, "declared.yaml"))
+
+    for key, value in (("class", "cargo-crate"), ("acquisition_kind", "cargo-binstall")):
+        bad = {**row, key: value}
+        good_doc["dependencies"][1] = bad
+        error = _expect(manifest_factory(good_doc, f"undeclared-{key}.yaml"), "8-enum-values")
+        assert value in error.detail

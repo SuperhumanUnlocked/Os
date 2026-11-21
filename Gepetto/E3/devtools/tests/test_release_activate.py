@@ -2055,7 +2055,7 @@ class TestInterruptedCutover:
     # Every reason on a pure resume; the other two entry points once each.
     @pytest.mark.parametrize("args,journal,pointers,named", [
         *(pytest.param((ACTIVATE, "-Resume"), *row, id=f"activate-resume-{rid}")
-          for row, rid in zip(_FOREIGN_JOURNALS, _FOREIGN_IDS)),
+          for row, rid in zip(_FOREIGN_JOURNALS, _FOREIGN_IDS, strict=True)),
         pytest.param((ACTIVATE, "-Tag", "r2"), *_FOREIGN_JOURNALS[0], id="activate-target-missing"),
         pytest.param((SWITCH_BACK,), *_FOREIGN_JOURNALS[2], id="switch-back-intent-current-moved"),
     ])

@@ -28,6 +28,14 @@
 *.cmd text eol=crlf
 *.bat text eol=crlf
 
+# Rust sources, Cargo manifests/locks, toolchain and tool pins: LF
+# (lock and pin hashes are recorded byte-exact)
+*.rs text eol=lf
+Cargo.toml text eol=lf
+Cargo.lock text eol=lf
+rust-toolchain.toml text eol=lf
+tools/rust/tool-pins.toml text eol=lf
+
 # Binary files: no conversion
 *.db binary
 # Database backups. `*.db` does not match `<name>.db.bak<suffix>` -- the

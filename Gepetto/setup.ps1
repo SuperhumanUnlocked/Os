@@ -788,6 +788,51 @@ if (Test-Path $CaddyBin) {
     }
 }
 
+# Caddy byte check against the tracked release lock. winget verifies only the archive it
+# downloads; tools/release/caddy.lock pins the extracted caddy.exe every release carries,
+# so the lane is held to the same bytes. Read-only: a mismatch or an unusable lock is
+# reported as a warning, never repaired, and setup continues.
+if (Test-Path $CaddyBin) {
+    $CaddyLockPath = Join-Path $RepoRoot "tools\release\caddy.lock"
+    $caddyLock = $null
+    $caddyLockProblem = $null
+    if (-not (Test-Path -LiteralPath $CaddyLockPath -PathType Leaf)) {
+        $caddyLockProblem = "file missing"
+    } else {
+        try {
+            $caddyLock = Get-Content -LiteralPath $CaddyLockPath -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+        } catch {
+            $caddyLockProblem = "unreadable: $($_.Exception.Message)"
+        }
+        if (-not $caddyLockProblem -and ($caddyLock -isnot [System.Collections.IDictionary] -or $caddyLock['exe_sha256'] -isnot [string] -or $caddyLock['exe_sha256'] -cnotmatch '^[0-9a-f]{64}$')) {
+            $caddyLockProblem = "no exe_sha256 (64 lowercase hex)"
+        }
+    }
+    if ($caddyLockProblem) {
+        Write-Host "  [WARN] Caddy bytes not checked: $CaddyLockPath - $caddyLockProblem" -ForegroundColor Yellow
+        Write-Log "WARN: Caddy bytes not checked: $CaddyLockPath - $caddyLockProblem"
+        $script:Warns += "Caddy bytes not checked: caddy.lock $caddyLockProblem ($CaddyLockPath)"
+    } else {
+        $caddyLockVersion = $caddyLock['version']
+        if ($caddyLockVersion -cne $CaddyPinnedVersion) {
+            Write-Host "  [WARN] caddy.lock version $caddyLockVersion differs from setup's pinned $CaddyPinnedVersion" -ForegroundColor Yellow
+            Write-Log "WARN: caddy.lock version $caddyLockVersion differs from CaddyPinnedVersion $CaddyPinnedVersion"
+            $script:Warns += "caddy.lock version $caddyLockVersion differs from setup's pinned $CaddyPinnedVersion"
+        }
+        $caddyActual = (Get-FileHash -LiteralPath $CaddyBin -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($caddyActual -ceq $caddyLock['exe_sha256']) {
+            Write-Host "  [OK] Caddy bytes match caddy.lock $caddyLockVersion." -ForegroundColor Green
+            Write-Log "Caddy bytes match caddy.lock $caddyLockVersion (sha256 $caddyActual)"
+        } else {
+            Write-Host "  [WARN] Caddy bytes differ from caddy.lock $caddyLockVersion`: $CaddyBin" -ForegroundColor Yellow
+            Write-Host "         expected sha256 $($caddyLock['exe_sha256'])" -ForegroundColor Gray
+            Write-Host "         actual   sha256 $caddyActual" -ForegroundColor Gray
+            Write-Log "WARN: Caddy bytes differ from caddy.lock $caddyLockVersion at $CaddyBin (expected $($caddyLock['exe_sha256']), actual $caddyActual)"
+            $script:Warns += "Caddy bytes differ from caddy.lock $caddyLockVersion ($CaddyBin)"
+        }
+    }
+}
+
 $Caddyfile = Join-Path $BundleRoot $RuntimeConfig.paths.caddyfile
 if (Test-Path $Caddyfile) {
     Write-Host "  [OK] Caddyfile found." -ForegroundColor Green

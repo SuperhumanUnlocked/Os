@@ -71,7 +71,9 @@ winget list    --id CaddyServer.Caddy --exact
 ```
 
 `Gepetto/setup.ps1` runs the same install when the binary is missing, pinned to the
-same version — **in a dev checkout**. Bumping the version means changing `$CaddyPinnedVersion` in `setup.ps1`,
+same version — **in a dev checkout** — and, whenever the binary is present, compares its SHA-256 with
+`exe_sha256` in `tools/release/caddy.lock` (and the lock's `version` with `$CaddyPinnedVersion`),
+warning on any difference or an unusable lock without repairing anything. Bumping the version means changing `$CaddyPinnedVersion` in `setup.ps1`,
 this section, and the Epoptis `caddy` row together.
 
 **A release carries its own Caddy.** `tools/release/materialize.ps1` (step 6) places the binary

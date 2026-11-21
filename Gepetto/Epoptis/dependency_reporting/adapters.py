@@ -28,8 +28,12 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
+import tomllib
 import urllib.error
+import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -70,6 +74,14 @@ STATUS_MANAGER_FAILED = "manager-failed"
 
 OBSERVATION_STATUSES = (STATUS_OK, STATUS_SOURCE_UNAVAILABLE, STATUS_PARSE_FAILED, STATUS_MANAGER_FAILED)
 
+# The manifest class of Cargo project rows. Like a uv world, a
+# Cargo world has no upstream release channel of its own.
+CARGO_WORLD_CLASS = "cargo-world"
+
+# latest_source schemes of the Rust rows.
+CRATES_IO_SCHEME = "crates-io"
+RUST_DIST_SCHEME = "rust-dist"
+
 
 @dataclass
 class UpstreamResult:
@@ -84,6 +96,9 @@ class UpstreamResult:
     # Only a package channel can answer these. None everywhere else, which is
     # exactly what the report should show for a row that has no such channel.
     liveness: dict[str, Any] | None = None
+    # crates.io only: `license` and `yanked` of the INSTALLED
+    # version. Value-neutral facts; nothing reads them into a status or verdict.
+    crate_facts: dict[str, Any] | None = None
 
 
 def github_token() -> str | None:
@@ -540,6 +555,260 @@ class PyPIAdapter:
         )
 
 
+# --------------------------------------------------------------------------
+# crates.io and the Rust release channel
+# --------------------------------------------------------------------------
+
+# Verified against the live services on 2026-11-21 (crates.io/data-access):
+# the sparse index "No rate limits are required"; the API allows "A maximum of
+# 1 request per second" with a User-Agent that identifies the application, and
+# refuses a request without one (HTTP 403). The index is tried first, as the
+# policy asks; the API is asked only for what the index does not carry, the
+# license of one version.
+CRATES_IO_INDEX_URL = "https://index.crates.io"
+CRATES_IO_API_URL = "https://crates.io/api/v1"
+RUST_DIST_URL = "https://static.rust-lang.org/dist"
+# Identifies the application; deliberately no personal contact address.
+RUST_USER_AGENT = "gepetto-dependency-reporter/1 (Epoptis dependency observation)"
+CRATES_IO_API_INTERVAL_SEC = 1.0
+
+_CRATE_SEMVER = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.\-]+))?(?:\+[0-9A-Za-z.\-]+)?$")
+
+
+def crate_version_key(version: str) -> tuple[int, int, int] | None:
+    """Core precedence of a SemVer string; build metadata never orders (SemVer §10)."""
+    match = _CRATE_SEMVER.match(version.strip())
+    return (int(match.group(1)), int(match.group(2)), int(match.group(3))) if match else None
+
+
+def crate_is_prerelease(version: str) -> bool:
+    match = _CRATE_SEMVER.match(version.strip())
+    return bool(match and match.group(4))
+
+
+def sparse_index_path(name: str) -> str:
+    """The Cargo sparse-index path of a crate name (1/, 2/, 3/<c>/, then two-and-two)."""
+    lowered = name.lower()
+    if len(lowered) <= 2:
+        return f"{len(lowered)}/{lowered}"
+    if len(lowered) == 3:
+        return f"3/{lowered[0]}/{lowered}"
+    return f"{lowered[:2]}/{lowered[2:4]}/{lowered}"
+
+
+def choose_crate_latest(versions: list[dict[str, Any]]) -> tuple[str | None, list[str], int]:
+    """Newest stable, not-yanked version; prereleases newer than it are only recorded.
+
+    Returns ``(latest, prereleases_ahead, considered)``. A version that does not
+    parse as SemVer is not considered at all rather than guessed at.
+    """
+    stable: list[tuple[tuple[int, int, int], str]] = []
+    pre: list[tuple[tuple[int, int, int], str]] = []
+    for entry in versions:
+        number = str(entry.get("vers") or "")
+        key = crate_version_key(number)
+        if key is None:
+            continue
+        if crate_is_prerelease(number):
+            pre.append((key, number))
+        elif not entry.get("yanked"):
+            stable.append((key, number))
+    if not stable:
+        return None, [v for _, v in sorted(pre)], len(versions)
+    best_key, best = max(stable)
+    ahead = [v for k, v in sorted(pre) if k >= best_key]
+    return best, ahead, len(versions)
+
+
+def _http_get(url: str, accept: str | None = None) -> tuple[str | None, str | None, int | None]:
+    """GET with the Rust user agent. Returns (body, error, http status)."""
+    headers = {"User-Agent": RUST_USER_AGENT}
+    if accept:
+        headers["Accept"] = accept
+    request = urllib.request.Request(url, headers=headers, method="GET")  # noqa: S310 - fixed https hosts
+    try:
+        with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT_SEC) as resp:  # noqa: S310
+            return resp.read().decode("utf-8", errors="replace"), None, resp.status
+    except urllib.error.HTTPError as exc:
+        return None, f"HTTP {exc.code}", exc.code
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return None, f"{type(exc).__name__}: {exc}", None
+
+
+class CratesIoAdapter:
+    """Latest stable version of a crate, and ``license``/``yanked`` of the installed one.
+
+    The version list and every version's ``yanked`` flag come from the sparse
+    index (no rate limit). Only the license, which the index does not carry,
+    comes from ``/api/v1/crates/<name>/<version>``, paced to at most one API
+    request per second across the whole run. Both answers are cached in the
+    run's ResponseCache (its 24 h minimum TTL), so a repeated run asks nothing.
+    """
+
+    _last_api_call = 0.0
+
+    def __init__(
+        self,
+        cache: ResponseCache,
+        index_url: str = CRATES_IO_INDEX_URL,
+        api_url: str = CRATES_IO_API_URL,
+        fetch: Callable[[str], tuple[str | None, str | None, int | None]] | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.cache = cache
+        self.index_url = index_url.rstrip("/")
+        self.api_url = api_url.rstrip("/")
+        self.fetch = fetch or (lambda url: _http_get(url, "application/json"))
+        self.sleep = sleep
+        self.clock = clock
+
+    def index_versions(self, name: str) -> tuple[list[dict[str, Any]] | None, str | None, float | None]:
+        key = f"crates-io:index:{name.lower()}:v1"
+        cached = self.cache.get(key)
+        if cached is not None:
+            return cached.payload, None, cached.age_seconds
+        body, error, code = self.fetch(f"{self.index_url}/{sparse_index_path(name)}")
+        if body is None:
+            if code == 404:
+                return None, f"crates.io index has no crate named {name!r} (HTTP 404)", None
+            return None, f"crates.io index unreachable: {error}", None
+        versions: list[dict[str, Any]] = []
+        for line in body.splitlines():
+            if not line.strip():
+                continue
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                return None, "crates.io index line is not JSON", None
+            if isinstance(entry, dict):
+                versions.append({"vers": entry.get("vers"), "yanked": bool(entry.get("yanked"))})
+        self.cache.put(key, versions)
+        return versions, None, None
+
+    def version_license(self, name: str, version: str) -> tuple[str | None, str | None]:
+        """License expression of one published version, or (None, reason)."""
+        key = f"crates-io:api:version:{name.lower()}:{version}:v1"
+        cached = self.cache.get(key)
+        if cached is not None:
+            return cached.payload.get("license"), None
+        wait = CRATES_IO_API_INTERVAL_SEC - (self.clock() - CratesIoAdapter._last_api_call)
+        if wait > 0:
+            self.sleep(wait)
+        CratesIoAdapter._last_api_call = self.clock()
+        quoted = urllib.parse.quote(version, safe="")
+        body, error, _code = self.fetch(f"{self.api_url}/crates/{name}/{quoted}")
+        if body is None:
+            return None, f"crates.io API: {error}"
+        try:
+            record = json.loads(body).get("version") or {}
+        except (json.JSONDecodeError, AttributeError):
+            return None, "crates.io API body is not the expected JSON"
+        license_ = record.get("license")
+        self.cache.put(key, {"license": license_})
+        return license_, None
+
+    def lookup(self, name: str, installed: str | None) -> UpstreamResult:
+        versions, error, cache_age = self.index_versions(name)
+        if versions is None:
+            return UpstreamResult(status=STATUS_SOURCE_UNAVAILABLE, error=error, source_note="crates.io sparse index")
+        latest, ahead, considered = choose_crate_latest(versions)
+        facts = self.installed_facts(name, installed, versions)
+        if latest is None:
+            return UpstreamResult(
+                status=STATUS_SOURCE_UNAVAILABLE,
+                error=f"the index lists {considered} version(s) but none is a stable, unyanked release",
+                prereleases_seen=ahead,
+                source_note="crates.io sparse index",
+                cache_age_seconds=cache_age,
+                crate_facts=facts,
+            )
+        return UpstreamResult(
+            latest_version=latest,
+            release_channel="stable",
+            status=STATUS_OK,
+            prereleases_seen=ahead,
+            source_note="crates.io sparse index (stable only; prereleases and yanked versions never compared)",
+            cache_age_seconds=cache_age,
+            crate_facts=facts,
+        )
+
+    def installed_facts(
+        self, name: str, installed: str | None, versions: list[dict[str, Any]]
+    ) -> dict[str, Any] | None:
+        """``license`` and ``yanked`` of the installed version; each says why when unknown."""
+        if not installed:
+            return None
+        matches = [v for v in versions if v.get("vers") == installed]
+        yanked = matches[0]["yanked"] if matches else None
+        license_, license_error = self.version_license(name, installed) if matches else (None, None)
+        reasons = []
+        if not matches:
+            reasons.append(f"version {installed} is not in the crates.io index")
+        if license_error:
+            reasons.append(license_error)
+        return {
+            "version": installed,
+            "license": license_,
+            "yanked": yanked,
+            "reason": "; ".join(reasons) or None,
+        }
+
+
+class RustDistAdapter:
+    """Latest stable Rust from the release channel manifest ``channel-rust-stable.toml``.
+
+    That manifest is what rustup itself reads to install ``stable``; its
+    ``[pkg.rust] version`` is ``"<semver> (<hash> <date>)"``. Only the version
+    and the manifest ``date`` are cached.
+    """
+
+    def __init__(
+        self,
+        cache: ResponseCache,
+        dist_url: str = RUST_DIST_URL,
+        fetch: Callable[[str], tuple[str | None, str | None, int | None]] | None = None,
+    ) -> None:
+        self.cache = cache
+        self.dist_url = dist_url.rstrip("/")
+        self.fetch = fetch or (lambda url: _http_get(url))
+
+    def lookup(self, channel: str) -> UpstreamResult:
+        if channel != "stable":
+            return UpstreamResult(
+                status=STATUS_SOURCE_UNAVAILABLE, error=f"rust-dist channel {channel!r} is not read", source_note="rust-dist"
+            )
+        key = "rust-dist:channel:stable:v1"
+        cached = self.cache.get(key)
+        if cached is not None:
+            return self._from_payload(cached.payload, cached.age_seconds)
+        body, error, _code = self.fetch(f"{self.dist_url}/channel-rust-stable.toml")
+        if body is None:
+            return UpstreamResult(status=STATUS_SOURCE_UNAVAILABLE, error=f"rust-dist: {error}", source_note="rust-dist")
+        try:
+            manifest = tomllib.loads(body)
+            raw = str(manifest["pkg"]["rust"]["version"])
+        except (tomllib.TOMLDecodeError, KeyError, TypeError) as exc:
+            return UpstreamResult(
+                status=STATUS_PARSE_FAILED, error=f"channel manifest unreadable: {exc}", source_note="rust-dist"
+            )
+        slim = {"version": raw.split(" ", 1)[0], "date": manifest.get("date")}
+        self.cache.put(key, slim)
+        return self._from_payload(slim, None)
+
+    @staticmethod
+    def _from_payload(slim: dict[str, Any], cache_age: float | None) -> UpstreamResult:
+        return UpstreamResult(
+            latest_version=slim.get("version"),
+            latest_release_date=slim.get("date"),
+            release_channel="stable",
+            status=STATUS_OK if slim.get("version") else STATUS_PARSE_FAILED,
+            error=None if slim.get("version") else "channel manifest has no rust version",
+            source_note="static.rust-lang.org channel-rust-stable.toml [pkg.rust] version",
+            cache_age_seconds=cache_age,
+        )
+
+
 def slim_simple_payload(payload: dict[str, Any]) -> dict[str, Any]:
     """Reduce a simple-API response to the few facts a verdict needs.
 
@@ -777,6 +1046,26 @@ class UvWorldAdapter:
         )
 
 
+def cargo_world_upstream() -> UpstreamResult:
+    """A Cargo world, like a uv world, has no upstream release channel (by design).
+
+    Status ``ok`` with no version: the scheme is ``none``, so the comparison is
+    ``manager-delegated`` via ``manager_ref``, and nothing failed, so ``error``
+    stays None. A world directory that is absent is not an upstream failure
+    either; ``cargo_state`` states it as not applicable.
+    """
+    return UpstreamResult(
+        latest_version=None,
+        release_channel="n/a",
+        status=STATUS_OK,
+        error=None,
+        source_note=(
+            "cargo world: no upstream release channel exists for a dependency world (by design). "
+            "Its declarations are observed separately — see cargo_state."
+        ),
+    )
+
+
 # --------------------------------------------------------------------------
 # os rows — presence and version only
 # --------------------------------------------------------------------------
@@ -821,6 +1110,10 @@ class AdapterSet:
     uv_world: UvWorldAdapter
     os_layer: OsAdapter
     pypi: PyPIAdapter | None = None
+    # Optional like pypi, so an adapter set built without them
+    # answers "not installed" instead of reaching the network.
+    crates: CratesIoAdapter | None = None
+    rust_dist: RustDistAdapter | None = None
 
     @classmethod
     def build(cls, cache: ResponseCache) -> AdapterSet:
@@ -831,7 +1124,24 @@ class AdapterSet:
             uv_world=UvWorldAdapter(cache),
             os_layer=OsAdapter(),
             pypi=PyPIAdapter(cache),
+            crates=CratesIoAdapter(cache),
+            rust_dist=RustDistAdapter(cache),
         )
+
+    def lookup_crate(self, name: str, installed: str | None) -> UpstreamResult:
+        """Upstream for one direct crate of a Cargo world; degrades like :meth:`lookup`."""
+        if self.crates is None:
+            return UpstreamResult(
+                status=STATUS_SOURCE_UNAVAILABLE, error="no crates.io adapter is installed in this adapter set"
+            )
+        try:
+            return self.crates.lookup(name, installed)
+        except Exception as exc:  # noqa: BLE001 - degradation is the contract
+            return UpstreamResult(
+                status=STATUS_SOURCE_UNAVAILABLE,
+                error=f"adapter raised {type(exc).__name__}: {exc}",
+                source_note="adapter failure, degraded rather than propagated",
+            )
 
     def lookup_package(self, package: str, installed: str | None = None) -> UpstreamResult:
         """Upstream for one Python distribution, on the same terms as a row.
@@ -891,9 +1201,23 @@ class AdapterSet:
         if row["class"] == "uv-world":
             world_root = Path(resolve_tokens(row["install_location"], roots) or ".")
             return self.uv_world.lookup(world_root)
+        if row["class"] == CARGO_WORLD_CLASS:
+            return cargo_world_upstream()
         if latest_source is None:
             return self.os_layer.lookup()
         scheme, _, target = str(latest_source).partition(":")
+        if scheme == CRATES_IO_SCHEME:
+            if self.crates is None:
+                return UpstreamResult(
+                    status=STATUS_SOURCE_UNAVAILABLE, error="no crates.io adapter is installed in this adapter set"
+                )
+            return self.crates.lookup(target, installed)
+        if scheme == RUST_DIST_SCHEME:
+            if self.rust_dist is None:
+                return UpstreamResult(
+                    status=STATUS_SOURCE_UNAVAILABLE, error="no rust-dist adapter is installed in this adapter set"
+                )
+            return self.rust_dist.lookup(target)
         if scheme == "winget":
             return self.winget.lookup(target, installed)
         if scheme == "github":
