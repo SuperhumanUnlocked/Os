@@ -77,8 +77,10 @@ and feature is now referenced by at least one probe.
 
 Run from `Gepetto/Epoptis/observer`, so `rust-toolchain.toml` selects 1.100.0, with
 `RUSTUP_AUTO_INSTALL=0` (a missing toolchain or component refuses instead of installing),
-`CARGO_TARGET_DIR` outside the repository (no `target` directory is ignored here), and
-`RUSTC_WRAPPER` unset:
+`CARGO_TARGET_DIR` outside the repository (no `target` directory is ignored here) and short
+(for example `D:\Temp\<name>`), and `RUSTC_WRAPPER` unset. A short target path is required:
+`link.exe` fails with LNK1104 at a 260-character path, and `cargo llvm-cov` adds a directory
+level (`llvm-cov-target`) below `CARGO_TARGET_DIR`.
 
 ```powershell
 $env:RUSTUP_AUTO_INSTALL = '0'

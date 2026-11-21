@@ -1,0 +1,39 @@
+# Strategic Rust seed: an independent cache reserve of the 27 frozen BL-183 AP-0
+# direct crates. Never built; proves nothing about the Observer. See
+# tools/rust/FACT_SHEET.md. Cargo.lock holds the exact resolution.
+
+[package]
+name = "gepetto-rust-seed"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[dependencies]
+tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "macros", "net", "time", "sync", "process", "io-util", "signal", "fs"] }
+tokio-util = "0.7.20"
+reqwest = "0.13.5"
+axum = { version = "0.8.9", features = ["http1", "tokio", "json"] }
+tower = "0.5.3"
+tower-http = { version = "0.7.1", features = ["cors"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+toml = "1.2.1"
+uuid = "1.29.3"
+thiserror = "2.0.21"
+anyhow = "1.0.104"
+tracing = { version = "0.1.44", features = ["std"] }
+tracing-subscriber = { version = "0.3.23", features = ["fmt"] }
+metrics = "0.24.6"
+notify = "8.2.2"
+sysinfo = { version = "0.40.4", features = ["system"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_Storage_FileSystem", "Win32_Security"] }
+tempfile = "3.27.0"
+blake3 = "1.8.7"
+rayon = "1.12.0"
+arc-swap = "1.9.5"
+dashmap = "6.2.1"
+parking_lot = "0.13.0"
+clap = "4.6.9"
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+bytes = "1.12.2"

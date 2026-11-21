@@ -130,3 +130,45 @@ pwsh -NoProfile -File D:\Gepetto_Os\tools\Invoke-RustProvision.ps1 -RepoRoot D:\
 pwsh -NoProfile -File D:\Gepetto_Os\tools\Invoke-RustProvision.ps1 -RepoRoot D:\Gepetto_Os -Action Provision -Plan
 pwsh -NoProfile -File D:\Gepetto_Os\tools\Invoke-RustProvision.ps1 -RepoRoot D:\Gepetto_Os -Action Provision -PlAuthorized
 ```
+
+## Strategic seed (`tools/rust/seed`)
+
+A separate Cargo project, not part of the provisioner. It is an independent cache reserve: it locks the 27
+direct crates frozen at BL-183 AP-0 and keeps their Windows-graph sources in the shared Cargo
+registry cache. It is **never built** (no `cargo build`, `check`, `test`, `clippy` or `doc`) and
+proves nothing about the Epoptis Observer, which has its own lock and its own proofs
+(`Gepetto/Epoptis/observer/FACT_SHEET.md`).
+
+| File | Role |
+|---|---|
+| `Cargo.toml` | Package `gepetto-rust-seed` 0.0.0, edition 2024, `rust-version = "1.100"`, `publish = false`; exactly the 27 direct crates. Features: each crate's defaults; the 14 crates shared with the Observer additionally carry the Observer's declared features; `rusqlite` additionally `bundled`. No `full`. |
+| `Cargo.lock` | The seed's own complete lock (lockfile version 4), all platforms. Not shared with the Observer or any other project. |
+| `rust-toolchain.toml` | Byte-identical to the Observer's: toolchain 1.100.0, equal to `tool-pins.toml` `[toolchain]`. |
+| `src/lib.rs` | One doc comment stating the purpose; no code. |
+
+What is and is not proven:
+
+- The lock is complete for **all platforms**: every package of every target is resolved and
+  checksummed in `Cargo.lock`.
+- Only the **`x86_64-pc-windows-msvc` graph** is fetched and cache-proven: each of its packages has
+  its `.crate` in `CARGO_HOME\registry\cache\index.crates.io-*`, with the SHA-256 the lock records.
+- **No other target** is fetched or qualified. Lock entries for other platforms are locked but
+  not fetched, so an unfiltered `cargo metadata --offline --frozen` refuses even with the real
+  Cargo home.
+- **Nothing is build-qualified**: native build needs (C compiler for `aws-lc-sys`, `ring`,
+  `libsqlite3-sys` with `bundled`, `blake3`) are reviewed from the sources, never exercised.
+
+Refresh under Maintenance: a new version or crate is a Dependency Renewal delta with its own PL
+fetch authorization, never an ad-hoc `cargo update`. It edits `Cargo.toml`, resolves the lock
+once, sets any newer pick back with `cargo update -p <crate> --precise <version>`, then fetches
+and re-proves the cache:
+
+```powershell
+$env:RUSTUP_AUTO_INSTALL = '0'
+cargo generate-lockfile
+cargo fetch --locked --target x86_64-pc-windows-msvc
+cargo metadata --format-version 1 --filter-platform x86_64-pc-windows-msvc --frozen --offline
+```
+
+Run from `tools/rust/seed` with `RUSTC_WRAPPER` unset and no other cargo process running. A
+counter-proof with `CARGO_HOME` pointing to an empty directory must refuse without downloading.
