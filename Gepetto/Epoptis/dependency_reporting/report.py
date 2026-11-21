@@ -188,12 +188,12 @@ COVERED = (
     "Host interpreter rows, restated as bootstrap inventory and verified rather than labelled: each one's probe "
     "binary is resolved and compared against every governed interpreter, and a row that turned out to be one "
     "would be reported as a contradiction.",
-    "Rust (BL-183 AP-5): the toolchain's rustc read inside its toolchain directory, never through the rustup "
+    "Rust: the toolchain's rustc read inside its toolchain directory, never through the rustup "
     "proxy; the six governed cargo tools by their own --version; both anchored on tools/rust/tool-pins.toml. "
     "Each Cargo world's three declaration files read into cargo_state (toolchain request, direct dependencies, "
     "locked packages, file digests); for the seed, which locked crates.io packages have a .crate in the user "
     "registry cache, by file existence.",
-    "Rust upstream (BL-183 AP-6): latest stable Rust from static.rust-lang.org channel-rust-stable.toml; for the "
+    "Rust upstream: latest stable Rust from static.rust-lang.org channel-rust-stable.toml; for the "
     "cargo tools and the Observer's direct crates, the latest stable unyanked version from the crates.io sparse "
     "index (prereleases and yanked versions recorded, never compared), and license and yanked of the installed or "
     "locked version (license from the crates.io API, at most one request per second). License and yanked are "

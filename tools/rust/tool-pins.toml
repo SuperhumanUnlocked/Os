@@ -9,7 +9,8 @@
 #   features         added as --features <a,b>
 #   bins             binary names (without .exe) the install must place in CARGO_HOME\bin
 #   checksum         SHA-256 of the published .crate, as crates.io serves it at
-#                    https://crates.io/api/v1/crates/<crate>/<version> (read 2026-11-20)
+#                    https://crates.io/api/v1/crates/<crate>/<version> (read 2026-11-20;
+#                    cargo-llvm-cov 0.9.2 read 2026-11-21)
 
 schema = 1
 
@@ -41,7 +42,7 @@ features = ["default-no-update"]
 bins = ["cargo-nextest"]
 checksum = "19ce45bd1581333c6775e906763f3ad6facb99289c42d233163e69cb8693503f"
 
-# Raised 0.9.1 -> 0.9.2 by PL ruling 2026-11-21 (BL-183 WO-R-A); checksum read 2026-11-21.
+# Raised 0.9.1 -> 0.9.2 by PL ruling 2026-11-21; checksum read 2026-11-21 (see header).
 [tool.cargo-llvm-cov]
 version = "0.9.2"
 default_features = true

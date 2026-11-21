@@ -1,6 +1,7 @@
-# Strategic Rust seed: an independent cache reserve of the 27 frozen BL-183 AP-0
-# direct crates. Never built; proves nothing about the Observer. See
-# tools/rust/FACT_SHEET.md. Cargo.lock holds the exact resolution.
+# Strategic Rust seed: an independent cache reserve of the 27 direct crates at the
+# concept's frozen baseline, with toml and notify raised by PL ruling. Never built;
+# proves nothing about the Observer. See tools/rust/FACT_SHEET.md. Cargo.lock holds
+# the exact resolution.
 
 [package]
 name = "gepetto-rust-seed"
