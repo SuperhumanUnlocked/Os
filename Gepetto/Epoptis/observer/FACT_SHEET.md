@@ -18,6 +18,7 @@ direct crates; that is expected for the skeleton.
 | `Cargo.lock` | The Observer's own complete lock (lockfile version 4), all targets. Not shared with any other Rust project. |
 | `rust-toolchain.toml` | Selects toolchain 1.100.0, profile minimal, components rustfmt, clippy, llvm-tools, target `x86_64-pc-windows-msvc` for every cargo command run in this directory. |
 | `src/main.rs` | The `--version` skeleton. |
+| `tests/api_probes.rs` | Six compile-only API probes (below); compiled by `cargo test --no-run`, never run. |
 
 ## How versions are owned
 
@@ -33,11 +34,36 @@ fs`; tokio-util none (`sync::CancellationToken` is ungated); axum `http1, tokio,
 is ungated; `serve` needs `tokio` with `http1`); tower none (`Service`, `Layer`,
 `ServiceBuilder` are ungated); tower-http `cors`; notify none (the Windows
 `ReadDirectoryChangesWatcher` needs no feature; the default only adds macOS FSEvents); windows-sys
-`Win32_Foundation, Win32_System_Threading, Win32_System_JobObjects, Win32_Storage_FileSystem`;
+`Win32_Foundation, Win32_System_Threading, Win32_System_JobObjects, Win32_Storage_FileSystem,
+Win32_Security` (`Win32_Security` because windows-sys compiles `CreateJobObjectW`, whose first
+parameter is `*const SECURITY_ATTRIBUTES`, only with it);
 sysinfo `system` (processes); serde default `std` + `derive`; serde_json default `std`;
 arc-swap none; tempfile default `getrandom` (OS-seeded temporary names; without it the crate
 documents that names may be predictable); tracing `std` (no `attributes` proc-macro);
 tracing-subscriber `fmt` (plain formatter: no `ansi`, `env-filter`, `tracing-log`, `smallvec`).
+
+## Compile-only API probes
+
+`tests/api_probes.rs` proves at compile and link time that the frozen graph offers the API and
+feature combinations BL-192 needs. Each probe is a plain function carrying only
+`#[allow(dead_code)]`; there is no `#[test]`, so nothing is executed and no listener, watcher,
+process, timer, job object or file is created. A missing feature or a changed API in a locked
+version fails `cargo test --no-run` (shown once: without tower-http `cors` the import of
+`tower_http::cors` fails with E0432).
+
+| Probe | BL-192 responsibility guarded | APIs referenced | Features relied on |
+|---|---|---|---|
+| P1 `p1_http_router_cors` | Local HTTP/JSON surface with CORS | axum `Router`, `routing::get().post()`, `Json` extractor/response, `axum::serve` on `tokio::net::TcpListener`; tower `ServiceBuilder::layer`; tower-http `CorsLayer`, `AllowOrigin::exact`, `http::{HeaderValue, Method}` | axum `tokio`, `http1`, `json`; tokio `net`; tower-http `cors`; serde `derive` |
+| P2 `p2_process_cancellation` | Child-process supervision and shutdown | `runtime::Builder::new_multi_thread().enable_all()`, `process::Command` (`kill_on_drop`, `spawn`), `Child::{wait, kill, start_kill}`, `select!`, `time::sleep`; tokio-util `CancellationToken::{child_token, cancelled}` | tokio `rt-multi-thread`, `process`, `time`, `macros` |
+| P3 `p3_job_object` | Windows process ownership (kill on close) | `OpenProcess` (`PROCESS_SET_QUOTA`, `PROCESS_TERMINATE`), `CloseHandle`, `CreateJobObjectW`, `SetInformationJobObject` with `JobObjectExtendedLimitInformation` / `JOBOBJECT_EXTENDED_LIMIT_INFORMATION` / `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, `AssignProcessToJobObject`; tokio `Child::raw_handle` as `HANDLE` | windows-sys `Win32_Foundation`, `Win32_System_Threading`, `Win32_System_JobObjects`, `Win32_Security` |
+| P4 `p4_watcher` | File observation | `notify::recommended_watcher` typed as `ReadDirectoryChangesWatcher` (the Windows backend), `Watcher::watch` with `RecursiveMode::Recursive`, `Event`/`EventKind`/`ModifyKind::Name`; tokio `mpsc::UnboundedSender` | notify none; tokio `sync`; tracing `std` |
+| P5 `p5_publish_and_persist` | State publication and atomic persistence | `ArcSwap::{store, load_full, load}` of `Arc<Snapshot>`; `serde_json::{to_writer_pretty, from_slice}`; `NamedTempFile::{new_in, as_file, persist}` (replace in the target directory) | serde `derive`; serde_json default; tempfile default `getrandom`; arc-swap none |
+| P6 `p6_tracing` | Diagnostics | `info_span!`, `info!`, `debug!`, `warn!` (P4), `subscriber::with_default`; tracing-subscriber `fmt()` with `with_ansi(false)`, `with_target`, `with_max_level`, `with_writer`, `finish`, `try_init` | tracing `std`; tracing-subscriber `fmt` |
+
+**Compile-only until BL-192.** The probes are not regression tests and are not run in this BL;
+BL-192 replaces them with the real implementation and its own tests. Not covered by a probe:
+sysinfo process inspection, tokio `signal`/`fs`/`io-util`, and windows-sys
+`Win32_Storage_FileSystem` (declared, no probe seam in BL-183 AP-3).
 
 ## Commands
 
@@ -51,10 +77,12 @@ $env:RUSTUP_AUTO_INSTALL = '0'
 $env:CARGO_TARGET_DIR = '<scratch directory outside the repository>'
 cargo fetch --locked --target x86_64-pc-windows-msvc
 cargo check --offline --frozen --target x86_64-pc-windows-msvc
+cargo test --no-run --offline --frozen --target x86_64-pc-windows-msvc
+cargo clippy --all-targets --offline --frozen --target x86_64-pc-windows-msvc
 cargo fmt --all -- --check
 cargo metadata --format-version 1 --filter-platform x86_64-pc-windows-msvc --frozen --offline
 ```
 
 `cargo fetch --target x86_64-pc-windows-msvc` caches the Windows graph only; lock entries for
 other platforms (inotify, kqueue, objc2, rustix, wasi and similar) are locked but not fetched.
-API probes, offline `cargo test --no-run` and release builds are later BL-183 AP-3 work.
+Release builds are later BL-183 AP-3 work.
