@@ -179,6 +179,25 @@ A capability with no consumer import edge is **not probed at all** and carries `
 | Transitive packages | no — resolved, not independently upgradable |
 | Toolchain rows | yes, per row adapter |
 
+### Cargo World Declarations (`cargo_world.py`, not yet wired)
+`cargo_world.observe(root, origin)` reads the three declaration files of a Cargo project and returns what they declare. It is a library function only: no manifest class, row, `observe.py`, `report.py` or `Observation` field reaches it yet (BL-183 AP-5).
+
+| Field of `CargoWorldState` | Content |
+|---|---|
+| `root`, `origin` | the root as passed; `CargoOrigin(kind, evidence)` carried through unchanged (evidence frozen), never classified here |
+| `package_name` | `[package] name` of `Cargo.toml` |
+| `toolchain_declared`, `toolchain_sha256` | `rust-toolchain.toml` `[toolchain]`: `channel`, `profile` (`None` when absent), `components`, `targets` |
+| `manifest_sha256` | sha256 of the `Cargo.toml` bytes that were parsed |
+| `lock_sha256`, `lock_version` | sha256 of the `Cargo.lock` bytes; its top-level integer `version` |
+| `direct` | one `DirectDependency` per declaration in `[dependencies]`, `[dev-dependencies]`, `[build-dependencies]` (underscore spellings too) and each `[target.<spec>.*]` table: `name` (the `package` when renamed), `alias` (the declared key when renamed, else `None`), `requirement` (verbatim, `None` for path/git/workspace without `version`), `kind` (`normal`/`dev`/`build`), `features`, `default_features` (Cargo's default `true`), `optional`, `target` (the spec, `None` for all targets), `source_kind` (`registry`/`path`/`git`/`workspace`), `source_location`, `git_reference` |
+| `locked` | one `LockedPackage(name, version, source, checksum, source_kind)` per `[[package]]`, in lock order. The identity is the whole tuple: one name in several versions or from several sources stays several entries. The root package and path dependencies have `source` and `checksum` `None` and `source_kind` `local`; git entries have a source and no checksum |
+
+`to_dict()` gives the JSON-ready form. Versions and requirements are verbatim strings (`1.2.1+spec-1.1.0` stays so); nothing is parsed as PEP 440 or SemVer.
+
+**Faults.** A missing or unreadable file, bytes that are not UTF-8, invalid TOML, or a wrong shape (no `[package]` name, no `[toolchain]` table, no integer lock `version`, a non-string version, a non-array `features`, a registry dependency without `version`, a lock checksum without source, a duplicate lock identity, …) raises `CargoWorldError(file, reason)`, checked in the order manifest, lock, toolchain. There is no empty or partial state.
+
+**Does not claim.** Lock currency for the manifest, the target-selected graph, feature resolution, what is fetched, built or installed, or whether a declared version is current upstream: all of that needs Cargo's resolver, and this module runs none. It reads three files with `Path.read_bytes` and parses them with `tomllib`; it starts no process, opens nothing for writing and uses no network.
+
 ---
 
 ## Dependencies
@@ -273,6 +292,6 @@ cd <lane root>
 .\Gepetto\Epoptis\dependency_reporting\Invoke-DependencyReport.ps1 --print-md
 ```
 
-Every test runs offline on fixtures; none observes the real host's worlds or the network. Non-interference is proven by the uv argv guard (`tests/test_world_state.py`), which refuses every reconciling verb and every flag that can change the observed state, and cannot be bypassed by `run_uv`.
+Every test runs offline on fixtures; none observes the real host's worlds or the network. Non-interference is proven by the uv argv guard (`tests/test_world_state.py`), which refuses every reconciling verb and every flag that can change the observed state, and cannot be bypassed by `run_uv`. `tests/test_cargo_world.py` uses synthetic Cargo worlds for the declaration shapes and faults, and reads the two tracked Cargo projects (`Gepetto/Epoptis/observer`, `tools/rust/seed`) only for facts that survive a re-lock, checking that their files are byte- and mtime-identical afterwards.
 
 Tests marked `tier_b` run only at T3; T1/T2 plans deselect them.
