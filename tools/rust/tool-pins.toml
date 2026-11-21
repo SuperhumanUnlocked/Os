@@ -41,12 +41,13 @@ features = ["default-no-update"]
 bins = ["cargo-nextest"]
 checksum = "19ce45bd1581333c6775e906763f3ad6facb99289c42d233163e69cb8693503f"
 
+# Raised 0.9.1 -> 0.9.2 by PL ruling 2026-11-21 (BL-183 WO-R-A); checksum read 2026-11-21.
 [tool.cargo-llvm-cov]
-version = "0.9.1"
+version = "0.9.2"
 default_features = true
 features = []
 bins = ["cargo-llvm-cov"]
-checksum = "5e00647cc92940c4dd82249c480fe08fd3809767e89f056bcec46d8a7962ea5b"
+checksum = "079b7461474a8fc030a9f7c8b00bdc7fa3e70bd69e408dbab156fdd7899b871e"
 
 [tool.cargo-expand]
 version = "1.0.127"
