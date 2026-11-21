@@ -65,7 +65,7 @@ Version drift is NOT an exit condition. The launcher starts, the reporter record
 
 ## State
 
-**Manifest:** `dependency_manifest.yaml` — 13 observation rows. It identifies observation subjects and stores facts only where no machine-readable authoritative source exists. Declared values (including `runtime.json` keys) are resolved live through durable anchors; the reporter observes them and never becomes their runtime authority.
+**Manifest:** `dependency_manifest.yaml` — 22 observation rows (13, plus the nine Rust rows of BL-183 AP-5). It identifies observation subjects and stores facts only where no machine-readable authoritative source exists. Declared values (including `runtime.json` keys) are resolved live through durable anchors; the reporter observes them and never becomes their runtime authority.
 
 **Output:** both replaced atomically per run (temp file, then rename). `reports/` is gitignored. Production writes to `D:\Gepetto_State\epoptis\reports`, passed explicitly; no output directory may lie inside a release (exit 4).
 | File | Role |
@@ -93,7 +93,9 @@ Dependency Reporting has observation inputs, not Gepetto runtime authority:
 
 The Caddy observation row locates the installed artifact and independently
 anchors `paths.caddy_bin` in `runtime.json` as the location contract. This is a
-conformance observation, not a second source used by Bootstrap or Caddy.
+conformance observation, not a second source used by Bootstrap or Caddy. It also
+anchors the `"version":` line of `tools/release/caddy.lock` (JSON under a `.lock`
+suffix, which the key reader would parse as TOML, so located by text).
 
 ---
 
@@ -179,8 +181,33 @@ A capability with no consumer import edge is **not probed at all** and carries `
 | Transitive packages | no — resolved, not independently upgradable |
 | Toolchain rows | yes, per row adapter |
 
-### Cargo World Declarations (`cargo_world.py`, not yet wired)
-`cargo_world.observe(root, origin)` reads the three declaration files of a Cargo project and returns what they declare. It is a library function only: no manifest class, row, `observe.py`, `report.py` or `Observation` field reaches it yet (BL-183 AP-5).
+### Rust Rows (BL-183 AP-5)
+Nine ordinary rows on the existing mechanism, no second one. Vocabulary added by the approved concept and nothing else: classes `cargo-world`, `cargo-tool`; acquisition kinds `rustup`, `cargo`.
+
+| Row | Class / kind | Installed reading | Declared constraints |
+|---|---|---|---|
+| `rust-toolchain` | `toolchain` / `rustup`; `manager_ref` null, `external-manager-no-row` (rustup, driven by `tools/Invoke-RustProvision.ps1`) | `rustc --version` at `%USERPROFILE%/.rustup/toolchains/<pin>-x86_64-pc-windows-msvc/bin/rustc.exe`, never the rustup proxy (which resolves a toolchain from the caller's cwd) | `tools/rust/tool-pins.toml` `toolchain.version`; both `rust-toolchain.toml` `toolchain.channel` |
+| `cargo-audit`, `cargo-deny`, `cargo-nextest`, `cargo-llvm-cov`, `cargo-expand`, `sccache` | `cargo-tool` / `cargo`; `manager_ref: rust-toolchain` | `%USERPROFILE%/.cargo/bin/<tool>.exe <sub> --version` (`cargo-<x> <x> --version`, the form cargo and the provisioner use; `cargo-llvm-cov` refuses a bare `--version`); `sccache --version` | `tools/rust/tool-pins.toml` `tool.<crate>.version` |
+| `cargo-world-observer`, `cargo-world-seed` | `cargo-world` / `cargo`; `manager_ref: rust-toolchain`; scheme `none` | the same toolchain rustc (the reading the world's pin names) | the world's `Cargo.toml` (whole block), `Cargo.lock` `version`, `rust-toolchain.toml` `toolchain.channel` |
+
+`rust-toolchain` is the third manager hub (8 edges). All seven binaries answered with `.cargo\bin` removed from `PATH` (checked once at AP-5), so no probe needs the proxy.
+
+**Renewal.** The toolchain directory names the pinned version, so `tools/rust/tool-pins.toml`, both `rust-toolchain.toml` files and the toolchain directory in the manifest (`rust-toolchain` `install_location` and the three `rustc.exe` paths) move in one change. A path left behind reads the old toolchain, and the pin anchors report `violates`, or the probe reports `binary not found`.
+
+**Upstream.** The rows declare their final `latest_source`: `rust-dist:stable` and `crates-io:<crate>`. Until BL-183 AP-6 the adapter answers `source-unavailable` with no error and the note "no upstream channel yet", so the comparison is `unknown`, no latest version is invented and nothing is a discovery error. A `cargo-world` row answers like a uv world: no channel by design, `manager-delegated`.
+
+**`cargo_state`** (present only on `cargo-world` rows, `None` elsewhere; `world_state` is not reused):
+
+| Key | Content |
+|---|---|
+| `applicability` | `not-applicable` when the project directory is absent in the observed root (a release built before it existed); else `applicable` |
+| `reason` | why not applicable, or the fault text; `None` when read |
+| `fault` | `{file, reason}` from `CargoWorldError` when a file is missing, unreadable or malformed; the row is also a discovery error. Never an empty world |
+| `state` | `CargoWorldState.to_dict()` (below); origin = the observed root's own identity from `worlds.classify_origin(root, root)` (`kind`, its `reason` and evidence) |
+| `cache_population` | seed row only (`observe.CACHE_POPULATION_ROWS`): for each locked crates.io package, whether `<name>-<version>.crate` exists in `%USERPROFILE%/.cargo/registry/cache/index.crates.io-*`. `status` `observed` with `present`, `absent`, `absent_packages`, `locked_crates_io`, `not_looked_up` (other sources); `unknown` with the reason when no such cache directory exists. File existence only: no hashing, no verdict. Other platforms' packages are locked but not fetched, so they are `absent`; `CARGO_HOME` is not consulted |
+
+### Cargo World Declarations (`cargo_world.py`)
+`cargo_world.observe(root, origin)` reads the three declaration files of a Cargo project and returns what they declare. `observe.cargo_state` calls it for every `cargo-world` row.
 
 | Field of `CargoWorldState` | Content |
 |---|---|

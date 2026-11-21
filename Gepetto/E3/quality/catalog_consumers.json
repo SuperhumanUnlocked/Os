@@ -7798,7 +7798,9 @@
    ]
   },
   "Gepetto/Epoptis/dependency_reporting/cargo_world.py": {
-   "production": [],
+   "production": [
+    "Gepetto/Epoptis/dependency_reporting/observe.py"
+   ],
    "providers": [],
    "tests": [
     "Gepetto/Epoptis/dependency_reporting/tests/test_cargo_world.py"

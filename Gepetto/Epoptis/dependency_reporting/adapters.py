@@ -70,6 +70,15 @@ STATUS_MANAGER_FAILED = "manager-failed"
 
 OBSERVATION_STATUSES = (STATUS_OK, STATUS_SOURCE_UNAVAILABLE, STATUS_PARSE_FAILED, STATUS_MANAGER_FAILED)
 
+# The manifest class of Cargo project rows (BL-183 AP-5). Like a uv world, a
+# Cargo world has no upstream release channel of its own.
+CARGO_WORLD_CLASS = "cargo-world"
+
+# latest_source schemes the Rust rows declare in their final form, whose lookups
+# arrive with BL-183 AP-6. Until then they answer that no channel exists yet,
+# rather than falling through to "no adapter", which would read as a failure.
+PENDING_UPSTREAM_SCHEMES = frozenset({"crates-io", "rust-dist"})
+
 
 @dataclass
 class UpstreamResult:
@@ -777,6 +786,42 @@ class UvWorldAdapter:
         )
 
 
+def cargo_world_upstream() -> UpstreamResult:
+    """A Cargo world, like a uv world, has no upstream release channel (by design).
+
+    Status ``ok`` with no version: the scheme is ``none``, so the comparison is
+    ``manager-delegated`` via ``manager_ref``, and nothing failed, so ``error``
+    stays None. A world directory that is absent is not an upstream failure
+    either; ``cargo_state`` states it as not applicable.
+    """
+    return UpstreamResult(
+        latest_version=None,
+        release_channel="n/a",
+        status=STATUS_OK,
+        error=None,
+        source_note=(
+            "cargo world: no upstream release channel exists for a dependency world (by design). "
+            "Its declarations are observed separately — see cargo_state."
+        ),
+    )
+
+
+def pending_upstream(scheme: str) -> UpstreamResult:
+    """A declared channel whose lookup is not implemented yet (BL-183 AP-6).
+
+    ``source-unavailable`` with no error, the same shape as an OS row: the
+    comparison is ``unknown`` and must say why, but nothing went wrong, so it is
+    not a discovery error. No latest version is invented.
+    """
+    return UpstreamResult(
+        latest_version=None,
+        release_channel="n/a",
+        status=STATUS_SOURCE_UNAVAILABLE,
+        error=None,
+        source_note=f"no upstream channel yet: the {scheme!r} lookup arrives with BL-183 AP-6 (not a failure)",
+    )
+
+
 # --------------------------------------------------------------------------
 # os rows — presence and version only
 # --------------------------------------------------------------------------
@@ -891,9 +936,13 @@ class AdapterSet:
         if row["class"] == "uv-world":
             world_root = Path(resolve_tokens(row["install_location"], roots) or ".")
             return self.uv_world.lookup(world_root)
+        if row["class"] == CARGO_WORLD_CLASS:
+            return cargo_world_upstream()
         if latest_source is None:
             return self.os_layer.lookup()
         scheme, _, target = str(latest_source).partition(":")
+        if scheme in PENDING_UPSTREAM_SCHEMES:
+            return pending_upstream(scheme)
         if scheme == "winget":
             return self.winget.lookup(target, installed)
         if scheme == "github":

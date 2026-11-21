@@ -42,7 +42,15 @@ from typing import Any
 
 from packaging.version import InvalidVersion, Version
 
-from .adapters import STATUS_MANAGER_FAILED, STATUS_OK, AdapterSet, UpstreamResult
+from .adapters import (
+    CARGO_WORLD_CLASS,
+    STATUS_MANAGER_FAILED,
+    STATUS_OK,
+    AdapterSet,
+    UpstreamResult,
+)
+from .cargo_world import CargoOrigin, CargoWorldError
+from .cargo_world import observe as observe_cargo_world
 from .constraints import evaluate_declared, resolve_all
 from .consumers import ConsumerFacts
 from .declarations import PEP440, observe_declarations
@@ -101,9 +109,120 @@ class Observation:
     # this world's DIRECT declarations only. Transitive packages are absent by
     # design, not unknown — see :mod:`.declarations`.
     direct_declarations: list[dict[str, Any]] | None = None
+    # Present only on cargo-world rows; None everywhere else (BL-183 AP-5). What
+    # the project's three declaration files declare, or why they could not be
+    # read — see :func:`cargo_state`. ``world_state`` is not reused: a Cargo
+    # world is read, never synced or projected.
+    cargo_state: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+# --------------------------------------------------------------------------
+# cargo worlds (BL-183 AP-5)
+# --------------------------------------------------------------------------
+
+CARGO_APPLICABLE = "applicable"
+CARGO_NOT_APPLICABLE = "not-applicable"
+
+# The seed is a cache reserve; its row is the one whose cache presence is the
+# point (BL-183 concept §3.2). Named here rather than flagged in the manifest,
+# whose schema extension this AP is limited to (classes and acquisition kinds).
+CACHE_POPULATION_ROWS = frozenset({"cargo-world-seed"})
+
+# Cargo's user registry cache: one directory per index, one .crate per package.
+# Resolved against the run's %USERPROFILE% root; CARGO_HOME is not consulted.
+CARGO_REGISTRY_CACHE = "%USERPROFILE%/.cargo/registry/cache"
+CRATES_IO_CACHE_GLOB = "index.crates.io-*"
+CRATES_IO_SOURCES = frozenset(
+    {"registry+https://github.com/rust-lang/crates.io-index", "sparse+https://index.crates.io/"}
+)
+
+CACHE_OBSERVED = "observed"
+CACHE_UNKNOWN = "unknown"
+
+
+def cargo_state(row: dict[str, Any], world_root: Path, repo_root: Path, roots: dict[str, str]) -> dict[str, Any]:
+    """The ``cargo_state`` block of one cargo-world row.
+
+    Three outcomes, never a fourth that looks like an empty world:
+
+    * the project directory is absent in the observed root (a release built
+      before it existed): ``not-applicable`` with the reason;
+    * it is present and :func:`.cargo_world.observe` refuses a file:
+      ``applicable`` with ``fault`` naming the file and its reason, ``state`` None;
+    * it is read: ``applicable`` with ``state``.
+
+    The origin handed to the observer is the observed root's own identity, as
+    :func:`.worlds.classify_origin` evidences it for the root world.
+    """
+    block: dict[str, Any] = {
+        "applicability": CARGO_APPLICABLE,
+        "reason": None,
+        "fault": None,
+        "state": None,
+        "cache_population": None,
+    }
+    if not world_root.is_dir():
+        block["applicability"] = CARGO_NOT_APPLICABLE
+        block["reason"] = (
+            f"project directory {row['install_location']} is absent in the observed root {repo_root} "
+            "(a release built before the project existed)"
+        )
+        return block
+
+    root_origin = classify_origin(repo_root, repo_root)
+    origin = CargoOrigin(root_origin.kind, {"reason": root_origin.reason, **root_origin.evidence})
+    try:
+        state = observe_cargo_world(world_root, origin)
+    except CargoWorldError as exc:
+        block["reason"] = str(exc)
+        block["fault"] = {"file": exc.file, "reason": exc.reason}
+        return block
+
+    block["state"] = state.to_dict()
+    if row["id"] in CACHE_POPULATION_ROWS:
+        block["cache_population"] = cache_population(state.locked, roots)
+    return block
+
+
+def cache_population(locked: Any, roots: dict[str, str]) -> dict[str, Any]:
+    """Which locked crates.io packages have a ``.crate`` in the user registry cache.
+
+    File existence only: nothing is hashed and nothing is judged. A package of
+    another registry, or git and local entries, cannot be looked up this way
+    and is counted, not guessed. Without a crates.io cache directory the answer
+    is ``unknown``. Lock entries of platforms nobody fetched are locked but not
+    cached, so ``absent`` is a fact about the cache, not a defect.
+    """
+    cache_root = Path(resolve_tokens(CARGO_REGISTRY_CACHE, roots) or CARGO_REGISTRY_CACHE)
+    index_dirs = sorted(p for p in cache_root.glob(CRATES_IO_CACHE_GLOB) if p.is_dir()) if cache_root.is_dir() else []
+    crates_io = [p for p in locked if p.source in CRATES_IO_SOURCES]
+    out: dict[str, Any] = {
+        "status": CACHE_OBSERVED,
+        "reason": None,
+        "cache_root": str(cache_root),
+        "index_dirs": [p.name for p in index_dirs],
+        "locked_crates_io": len(crates_io),
+        "not_looked_up": len(locked) - len(crates_io),
+        "present": None,
+        "absent": None,
+        "absent_packages": None,
+    }
+    if not index_dirs:
+        out["status"] = CACHE_UNKNOWN
+        out["reason"] = f"no crates.io registry cache ({CRATES_IO_CACHE_GLOB}) under {cache_root}"
+        return out
+    absent = [
+        f"{p.name} {p.version}"
+        for p in crates_io
+        if not any((d / f"{p.name}-{p.version}.crate").is_file() for d in index_dirs)
+    ]
+    out["present"] = len(crates_io) - len(absent)
+    out["absent"] = len(absent)
+    out["absent_packages"] = absent
+    return out
 
 
 def _semver(value: str | None) -> Version | None:
@@ -338,6 +457,10 @@ def observe_row(
             )
         ]
 
+    cargo: dict[str, Any] | None = None
+    if row["class"] == CARGO_WORLD_CLASS and resolved_location:
+        cargo = cargo_state(row, Path(resolved_location), repo_root, roots)
+
     return Observation(
         id=row["id"],
         row_class=row["class"],
@@ -375,4 +498,5 @@ def observe_row(
         observed_at=now,
         world_state=world_state.to_dict() if world_state else None,
         direct_declarations=declarations,
+        cargo_state=cargo,
     )

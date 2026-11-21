@@ -144,7 +144,7 @@ OBSERVATION_KEYS = {"acquisition_kind", "cache_age_seconds", "comparison_declare
                     "location_exists", "manager_ref", "observation_status", "observed_at", "on_boot_path",
                     "on_deploy_path", "on_pm_access_path", "prereleases_seen", "release_channel",
                     "resolved_location", "row_class", "unmanaged_reason", "upstream_error", "upstream_note",
-                    "version_scheme", "world_state"}
+                    "version_scheme", "world_state", "cargo_state"}
 
 
 class _Disconnected(ad.AdapterSet):
@@ -310,3 +310,127 @@ def _rule_only_prereleases_yields_no_version_and_says_why():
 ])
 def test_release_selection_rules(rule, run_rule):
     run_rule(rule)
+
+
+# --------------------------------------------------------------------------
+# BL-183 AP-5: Rust rows through the real reporter path
+# --------------------------------------------------------------------------
+
+_CARGO_FILES = {
+    "Cargo.toml": '[package]\nname = "demo"\nversion = "0.0.0"\n\n[dependencies]\nserde = "1.0.229"\n',
+    "Cargo.lock": (
+        'version = 4\n\n[[package]]\nname = "demo"\nversion = "0.0.0"\ndependencies = ["serde"]\n\n'
+        '[[package]]\nname = "serde"\nversion = "1.0.229"\n'
+        'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+        f'checksum = "{"a" * 64}"\n\n'
+        '[[package]]\nname = "toml"\nversion = "1.2.1+spec-1.1.0"\n'
+        'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+        f'checksum = "{"b" * 64}"\n'
+    ),
+    "rust-toolchain.toml": '[toolchain]\nchannel = "1.100.0"\n',
+}
+
+
+def _rust_report(good_doc, manifest_factory, tmp_path, monkeypatch, *, world_id="cargo-world-fixture", files=None):
+    """One cargo-world row and one cargo-tool row, observed with the real adapter dispatch and no binary."""
+    from Gepetto.Epoptis.dependency_reporting import (
+        capabilities,
+        probes,
+        runtimes,
+        worlds,
+    )
+
+    def no_binary(argv, timeout=probes.PROBE_TIMEOUT_SEC, envelope=None):  # noqa: ARG001
+        return (False, f"binary not found: {argv[0]}", None)
+
+    for module in (probes, ad, worlds, capabilities, runtimes):
+        if getattr(module, "run_argv", None) is not None:
+            monkeypatch.setattr(module, "run_argv", no_binary)
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    if files is not None:
+        (repo / "proj").mkdir()
+        for name, text in files.items():
+            (repo / "proj" / name).write_text(text, encoding="utf-8")
+
+    good_doc["meta"]["classes"] += ["cargo-world", "cargo-tool"]
+    good_doc["meta"]["acquisition_kinds"] += ["cargo"]
+    mgr, child = good_doc["dependencies"]
+    check = {"strategy": "cli_regex", "bin": "rustc", "args": ["--version"], "regex": r"^rustc (\d+\.\d+\.\d+)"}
+    world = {**child, "id": world_id, "class": "cargo-world", "manager_ref": "mgr", "acquisition_kind": "cargo",
+             "install_location": "%GEPETTO_OS_ROOT%/proj", "version_check": check, "latest_source": None,
+             "version_scheme": "none"}
+    tool = {**child, "id": "cargo-fixture-tool", "class": "cargo-tool", "manager_ref": "mgr",
+            "acquisition_kind": "cargo", "version_check": check, "latest_source": "crates-io:cargo-fixture-tool"}
+    good_doc["dependencies"] = [mgr, world, tool]
+    report = generate_report(manifest_path=manifest_factory(good_doc), repo_root=repo,
+                             adapters=ad.AdapterSet.build(ResponseCache(tmp_path / "cache")),
+                             cache_dir=tmp_path / "cache", world_observer=NullWorldObserver())
+    return report, {o["id"]: o for o in report["observations"]}
+
+
+def test_a_cargo_world_row_carries_cargo_state_and_tools_invent_no_upstream(
+    good_doc, manifest_factory, tmp_path, monkeypatch
+):
+    report, rows = _rust_report(good_doc, manifest_factory, tmp_path, monkeypatch, files=_CARGO_FILES)
+    world = rows["cargo-world-fixture"]
+    cargo = world["cargo_state"]
+
+    assert (cargo["applicability"], cargo["fault"], cargo["cache_population"]) == ("applicable", None, None)
+    assert cargo["state"]["package_name"] == "demo"
+    assert cargo["state"]["origin"]["kind"] == "dev-checkout"
+    assert [d["name"] for d in cargo["state"]["direct"]] == ["serde"]
+    assert world["world_state"] is None and world["comparison_upstream"] == "manager-delegated"
+    assert all(rows[i]["cargo_state"] is None for i in ("mgr", "cargo-fixture-tool"))
+
+    tool = rows["cargo-fixture-tool"]
+    assert (tool["latest_observed_version"], tool["comparison_upstream"]) == (None, "unknown")
+    assert tool["observation_status"] == ad.STATUS_SOURCE_UNAVAILABLE
+    assert "no upstream channel yet" in tool["upstream_note"]
+    assert tool["upstream_error"] is None
+    assert not any(e.startswith(("cargo-fixture-tool", "cargo-world-fixture")) for e in report["coverage"]["discovery_errors"])
+
+
+@pytest.mark.parametrize(
+    ("files", "applicability", "fault_file", "reason_part", "is_discovery_error"),
+    [
+        (None, "not-applicable", None, "is absent in the observed root", False),
+        ({k: v for k, v in _CARGO_FILES.items() if k != "Cargo.lock"}, "applicable", "Cargo.lock",
+         "file not found", True),
+        ({**_CARGO_FILES, "rust-toolchain.toml": "channel = 1\n"}, "applicable", "rust-toolchain.toml",
+         "no [toolchain] table", True),
+    ],
+)
+def test_an_unreadable_cargo_world_is_stated_never_an_empty_world(
+    good_doc, manifest_factory, tmp_path, monkeypatch, files, applicability, fault_file, reason_part,
+    is_discovery_error,
+):
+    report, rows = _rust_report(good_doc, manifest_factory, tmp_path, monkeypatch, files=files)
+    cargo = rows["cargo-world-fixture"]["cargo_state"]
+
+    assert cargo["applicability"] == applicability and cargo["state"] is None
+    assert reason_part in cargo["reason"]
+    assert (cargo["fault"] or {}).get("file") == fault_file
+    errors = [e for e in report["coverage"]["discovery_errors"] if e.startswith("cargo-world-fixture: cargo world")]
+    assert bool(errors) is is_discovery_error
+
+
+@pytest.mark.parametrize("cached", [True, False])
+def test_seed_cache_population_is_file_existence_or_unknown(good_doc, manifest_factory, tmp_path, monkeypatch, cached):
+    if cached:
+        index = tmp_path / "home" / ".cargo" / "registry" / "cache" / "index.crates.io-1949cf8c6b5b557f"
+        index.mkdir(parents=True)
+        (index / "toml-1.2.1+spec-1.1.0.crate").write_bytes(b"not hashed")
+    _, rows = _rust_report(good_doc, manifest_factory, tmp_path, monkeypatch, world_id="cargo-world-seed",
+                           files=_CARGO_FILES)
+    population = rows["cargo-world-seed"]["cargo_state"]["cache_population"]
+
+    assert (population["locked_crates_io"], population["not_looked_up"]) == (2, 1)
+    if cached:
+        assert population["status"] == "observed"
+        assert (population["present"], population["absent"]) == (1, 1)
+        assert population["absent_packages"] == ["serde 1.0.229"]
+    else:
+        assert population["status"] == "unknown" and "no crates.io registry cache" in population["reason"]
+        assert population["present"] is None and population["absent_packages"] is None

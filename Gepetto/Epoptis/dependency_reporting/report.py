@@ -152,6 +152,10 @@ DEFERRED = (
     "Host inventory as runtime truth: nothing is derived from it. No capability version, no floor comparison and "
     "no world verdict reads the host interpreter, which on this machine reports the same Python version as the "
     "governed runtimes while bundling a different SQLite.",
+    "Upstream for the Rust toolchain and the cargo tools: the rows name their channel (rust-dist, crates-io), and "
+    "the lookup arrives with BL-183 AP-6; until then they state that no channel exists yet. For Cargo worlds: lock "
+    "currency, the target-selected graph, licenses, yanks and build state are not observed — they need Cargo's "
+    "own resolver.",
 )
 
 COVERED = (
@@ -186,6 +190,11 @@ COVERED = (
     "Host interpreter rows, restated as bootstrap inventory and verified rather than labelled: each one's probe "
     "binary is resolved and compared against every governed interpreter, and a row that turned out to be one "
     "would be reported as a contradiction.",
+    "Rust (BL-183 AP-5): the toolchain's rustc read inside its toolchain directory, never through the rustup "
+    "proxy; the six governed cargo tools by their own --version; both anchored on tools/rust/tool-pins.toml. "
+    "Each Cargo world's three declaration files read into cargo_state (toolchain request, direct dependencies, "
+    "locked packages, file digests); for the seed, which locked crates.io packages have a .crate in the user "
+    "registry cache, by file existence.",
 )
 
 
@@ -438,6 +447,15 @@ def _build_report(
                     f"{o['id']}: world check '{check['check']}' could not be taken "
                     f"({check['observation_status']}) — {check['detail']}"
                 )
+
+    # A Cargo world whose declaration files are present but could not be read is
+    # a discovery error, like a world check that could not be taken. One that is
+    # not applicable (its directory predates the observed root) is not: that is
+    # a stated fact about the root, carried on the row's cargo_state.
+    for o in observations:
+        cargo = o["cargo_state"]
+        if cargo and cargo["fault"]:
+            discovery_errors.append(f"{o['id']}: cargo world not read — {cargo['reason']}")
 
     # Direct declarations: verdict counts per world, and one discovery error per
     # declaration that could not be asked. A declaration that WAS asked and came
@@ -740,6 +758,26 @@ def main(argv: list[str] | None = None) -> int:
     for world_id, checks in run["world_checks"].items():
         summary = ", ".join(f"{name}={verdict}" for name, verdict in checks.items())
         print(f"{world_id[:14]:14}: origin={run['world_origins'].get(world_id)}, {summary}")
+    for o in report["observations"]:
+        cargo = o["cargo_state"]
+        if not cargo:
+            continue
+        if cargo["state"] is None:
+            print(f"{o['id'][:14]:14}: cargo world {cargo['applicability']} — {cargo['reason']}")
+            continue
+        state = cargo["state"]
+        line = (
+            f"{o['id'][:14]:14}: cargo world {state['package_name']}, {len(state['direct'])} direct, "
+            f"{len(state['locked'])} locked (lock v{state['lock']['version']}), "
+            f"toolchain {state['toolchain']['declared']['channel']}"
+        )
+        population = cargo["cache_population"]
+        if population:
+            line += (
+                f"; cache {population['status']}"
+                + (f" present={population['present']} absent={population['absent']}" if population["present"] is not None else "")
+            )
+        print(line)
     for world_id, counts in run["direct_declaration_counts"].items():
         total = sum(counts.values())
         summary = ", ".join(f"{verdict}={n}" for verdict, n in counts.items() if n)
