@@ -288,3 +288,17 @@ def _rule_unknown_when_installed_missing():
 ])
 def test_declared_constraint_rules(rule, run_rule):
     run_rule(rule)
+
+
+@pytest.mark.parametrize(
+    ("installed", "latest", "expected"),
+    [
+        ("1.2.1+spec-1.1.0", "1.2.2+spec-1.1.0", ("behind", "patch")),
+        ("1.2.1+spec-1.1.0", "1.2.1+spec-1.1.0", ("equal", None)),
+        ("0.7.20", "0.8.0", ("behind", "minor")),
+        ("0.10.0", "0.9.152", ("ahead", "minor")),
+    ],
+)
+def test_crate_versions_with_build_metadata_and_zero_x_compare_by_core(installed, latest, expected):
+    """BL-183 AP-6: SemVer build metadata never orders; 0.x orders numerically, not as text."""
+    assert compare_upstream(installed, latest, "semver", SEMVER_CAPS) == expected

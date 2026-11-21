@@ -48,6 +48,7 @@ from .adapters import (
     STATUS_OK,
     AdapterSet,
     UpstreamResult,
+    crate_version_key,
 )
 from .cargo_world import CargoOrigin, CargoWorldError
 from .cargo_world import observe as observe_cargo_world
@@ -114,6 +115,10 @@ class Observation:
     # read — see :func:`cargo_state`. ``world_state`` is not reused: a Cargo
     # world is read, never synced or projected.
     cargo_state: dict[str, Any] | None = None
+    # crates.io rows only (BL-183 AP-6): ``license`` and ``yanked`` of the
+    # installed version, as the registry states them. None everywhere else.
+    # Value-neutral: nothing here feeds a status, comparison or coverage entry.
+    crate_facts: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -126,10 +131,18 @@ class Observation:
 CARGO_APPLICABLE = "applicable"
 CARGO_NOT_APPLICABLE = "not-applicable"
 
-# The seed is a cache reserve; its row is the one whose cache presence is the
-# point (BL-183 concept §3.2). Named here rather than flagged in the manifest,
-# whose schema extension this AP is limited to (classes and acquisition kinds).
-CACHE_POPULATION_ROWS = frozenset({"cargo-world-seed"})
+# The seed is a cache reserve (BL-183 concept §3.2): its row reports cache
+# population and is never compared with upstream (PL ruling, AP-6). Every other
+# cargo-world row looks up its direct crates. Named here rather than flagged in
+# the manifest, whose vocabulary AP-5 fixed (classes and acquisition kinds).
+SEED_ROWS = frozenset({"cargo-world-seed"})
+
+# Per direct crate of a non-seed world (BL-183 AP-6). New values of a new field;
+# no existing status or comparison enum is touched.
+CRATE_OK = "ok"
+CRATE_UNKNOWN = "unknown"
+CRATE_NOT_APPLICABLE = "not-applicable"
+SEMVER = "semver"
 
 # Cargo's user registry cache: one directory per index, one .crate per package.
 # Resolved against the run's %USERPROFILE% root; CARGO_HOME is not consulted.
@@ -143,7 +156,14 @@ CACHE_OBSERVED = "observed"
 CACHE_UNKNOWN = "unknown"
 
 
-def cargo_state(row: dict[str, Any], world_root: Path, repo_root: Path, roots: dict[str, str]) -> dict[str, Any]:
+def cargo_state(
+    row: dict[str, Any],
+    world_root: Path,
+    repo_root: Path,
+    roots: dict[str, str],
+    adapters: AdapterSet | None = None,
+    semver_caps: frozenset[str] | None = None,
+) -> dict[str, Any]:
     """The ``cargo_state`` block of one cargo-world row.
 
     Three outcomes, never a fourth that looks like an empty world:
@@ -156,6 +176,10 @@ def cargo_state(row: dict[str, Any], world_root: Path, repo_root: Path, roots: d
 
     The origin handed to the observer is the observed root's own identity, as
     :func:`.worlds.classify_origin` evidences it for the root world.
+
+    A seed row gets ``cache_population`` and no upstream lookup at all; every
+    other read world gets ``crates``, one upstream entry per direct dependency
+    (:func:`direct_crate_upstream`), when an adapter set is given.
     """
     block: dict[str, Any] = {
         "applicability": CARGO_APPLICABLE,
@@ -163,6 +187,7 @@ def cargo_state(row: dict[str, Any], world_root: Path, repo_root: Path, roots: d
         "fault": None,
         "state": None,
         "cache_population": None,
+        "crates": None,
     }
     if not world_root.is_dir():
         block["applicability"] = CARGO_NOT_APPLICABLE
@@ -182,9 +207,82 @@ def cargo_state(row: dict[str, Any], world_root: Path, repo_root: Path, roots: d
         return block
 
     block["state"] = state.to_dict()
-    if row["id"] in CACHE_POPULATION_ROWS:
+    if row["id"] in SEED_ROWS:
         block["cache_population"] = cache_population(state.locked, roots)
+    elif adapters is not None:
+        block["crates"] = direct_crate_upstream(state, adapters, semver_caps or frozenset())
     return block
+
+
+def direct_crate_upstream(state: Any, adapters: AdapterSet, caps: frozenset[str]) -> list[dict[str, Any]]:
+    """Upstream facts for each direct dependency of a read Cargo world.
+
+    Each entry stands alone: a lookup that fails makes only its own entry
+    ``unknown``, with the reason. A dependency that is not a crates.io registry
+    crate (path, git, workspace, another registry) is ``not-applicable``.
+
+    The locked version is the crates.io lock entry of that name. A name locked
+    in several versions is represented by the highest one, and all of them are
+    listed in ``locked_all``: without Cargo's resolver this module cannot say
+    which entry the direct edge selects, and the highest is the one a
+    requirement written for the newest API would select.
+
+    ``license`` and ``yanked`` are carried as found; they change no status,
+    comparison or coverage entry.
+    """
+    out: list[dict[str, Any]] = []
+    for dep in state.direct:
+        entry: dict[str, Any] = {
+            "name": dep.name,
+            "alias": dep.alias,
+            "kind": dep.kind,
+            "target": dep.target,
+            "requirement": dep.requirement,
+            "locked": None,
+            "locked_all": [],
+            "latest": None,
+            "comparison": None,
+            "distance": None,
+            "license": None,
+            "yanked": None,
+            "prereleases_seen": [],
+            "status": CRATE_OK,
+            "reason": None,
+        }
+        out.append(entry)
+        if dep.source_kind != "registry" or dep.source_location is not None:
+            entry["status"] = CRATE_NOT_APPLICABLE
+            entry["reason"] = (
+                f"{dep.source_kind} dependency"
+                + (f" ({dep.source_location})" if dep.source_location else "")
+                + ": not a crates.io registry crate"
+            )
+            continue
+        locked = sorted(
+            (p for p in state.locked if p.name == dep.name and p.source in CRATES_IO_SOURCES),
+            key=lambda p: crate_version_key(p.version) or (-1, -1, -1),
+        )
+        entry["locked_all"] = [p.version for p in locked]
+        if not locked:
+            entry["status"] = CRATE_UNKNOWN
+            entry["reason"] = "not locked as a crates.io package in Cargo.lock"
+            continue
+        entry["locked"] = locked[-1].version
+        upstream = adapters.lookup_crate(dep.name, entry["locked"])
+        entry["prereleases_seen"] = list(upstream.prereleases_seen)
+        facts = upstream.crate_facts or {}
+        entry["license"] = facts.get("license")
+        entry["yanked"] = facts.get("yanked")
+        if upstream.status != STATUS_OK or upstream.latest_version is None:
+            entry["status"] = CRATE_UNKNOWN
+            entry["comparison"] = UNKNOWN
+            entry["reason"] = upstream.error or upstream.source_note or "no upstream answer"
+            continue
+        entry["latest"] = upstream.latest_version
+        entry["comparison"], entry["distance"] = compare_upstream(entry["locked"], entry["latest"], SEMVER, caps)
+        if facts.get("reason"):
+            entry["reason"] = facts["reason"]
+    return out
 
 
 def cache_population(locked: Any, roots: dict[str, str]) -> dict[str, Any]:
@@ -459,7 +557,9 @@ def observe_row(
 
     cargo: dict[str, Any] | None = None
     if row["class"] == CARGO_WORLD_CLASS and resolved_location:
-        cargo = cargo_state(row, Path(resolved_location), repo_root, roots)
+        cargo = cargo_state(
+            row, Path(resolved_location), repo_root, roots, adapters, manifest.comparison_caps(SEMVER)
+        )
 
     return Observation(
         id=row["id"],
@@ -499,4 +599,5 @@ def observe_row(
         world_state=world_state.to_dict() if world_state else None,
         direct_declarations=declarations,
         cargo_state=cargo,
+        crate_facts=upstream.crate_facts,
     )

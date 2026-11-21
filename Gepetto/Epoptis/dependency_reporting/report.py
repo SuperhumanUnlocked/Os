@@ -152,10 +152,8 @@ DEFERRED = (
     "Host inventory as runtime truth: nothing is derived from it. No capability version, no floor comparison and "
     "no world verdict reads the host interpreter, which on this machine reports the same Python version as the "
     "governed runtimes while bundling a different SQLite.",
-    "Upstream for the Rust toolchain and the cargo tools: the rows name their channel (rust-dist, crates-io), and "
-    "the lookup arrives with BL-183 AP-6; until then they state that no channel exists yet. For Cargo worlds: lock "
-    "currency, the target-selected graph, licenses, yanks and build state are not observed — they need Cargo's "
-    "own resolver.",
+    "For Cargo worlds: lock currency, the target-selected graph, transitive crates and build state are not "
+    "observed — they need Cargo's own resolver. The seed's crates are not compared with upstream at all.",
 )
 
 COVERED = (
@@ -195,6 +193,11 @@ COVERED = (
     "Each Cargo world's three declaration files read into cargo_state (toolchain request, direct dependencies, "
     "locked packages, file digests); for the seed, which locked crates.io packages have a .crate in the user "
     "registry cache, by file existence.",
+    "Rust upstream (BL-183 AP-6): latest stable Rust from static.rust-lang.org channel-rust-stable.toml; for the "
+    "cargo tools and the Observer's direct crates, the latest stable unyanked version from the crates.io sparse "
+    "index (prereleases and yanked versions recorded, never compared), and license and yanked of the installed or "
+    "locked version (license from the crates.io API, at most one request per second). License and yanked are "
+    "value-neutral facts. The seed is never compared with upstream.",
 )
 
 
@@ -456,6 +459,11 @@ def _build_report(
         cargo = o["cargo_state"]
         if cargo and cargo["fault"]:
             discovery_errors.append(f"{o['id']}: cargo world not read — {cargo['reason']}")
+        # A direct crate whose upstream could not be asked, exactly like a uv
+        # direct declaration. Its license/yanked never enter here (PL ruling).
+        for crate in (cargo or {}).get("crates") or []:
+            if crate["status"] == "unknown":
+                discovery_errors.append(f"{o['id']} → {crate['name']}: upstream not observed — {crate['reason']}")
 
     # Direct declarations: verdict counts per world, and one discovery error per
     # declaration that could not be asked. A declaration that WAS asked and came
@@ -771,6 +779,10 @@ def main(argv: list[str] | None = None) -> int:
             f"{len(state['locked'])} locked (lock v{state['lock']['version']}), "
             f"toolchain {state['toolchain']['declared']['channel']}"
         )
+        crates = cargo.get("crates")
+        if crates is not None:
+            counts = Counter(c["comparison"] or c["status"] for c in crates)
+            line += "; upstream " + ", ".join(f"{k}={v}" for k, v in sorted(counts.items()))
         population = cargo["cache_population"]
         if population:
             line += (

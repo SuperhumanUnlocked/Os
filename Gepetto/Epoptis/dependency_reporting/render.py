@@ -571,6 +571,87 @@ def _watchlist_section(report: dict[str, Any]) -> list[str]:
     return out
 
 
+def _fact(value: Any) -> str:
+    """A value-neutral registry fact: shown as stated, ``?`` when unknown."""
+    if value is None:
+        return "?"
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    return f"`{value}`"
+
+
+def _cargo_section(observations: list[dict[str, Any]]) -> list[str]:
+    """Cargo worlds beside the uv worlds, and license/yanked of the crates.io rows.
+
+    A view of ``latest.json``, which stays authoritative. License and yanked are
+    printed as facts with no marker of judgement.
+    """
+    worlds = [o for o in observations if o.get("cargo_state")]
+    tools = [o for o in observations if o.get("crate_facts") is not None or o["row_class"] == "cargo-tool"]
+    if not worlds and not tools:
+        return []
+    out = ["## Cargo worlds and Rust rows", ""]
+    for o in sorted(worlds, key=lambda x: x["id"]):
+        cargo = o["cargo_state"]
+        out.append(f"### `{o['id']}`")
+        out.append("")
+        if cargo["state"] is None:
+            out.append(f"{cargo['applicability']} — {cargo['reason']}")
+            out.append("")
+            continue
+        state = cargo["state"]
+        out.append(
+            f"Package `{state['package_name']}`, {len(state['direct'])} direct, {len(state['locked'])} locked "
+            f"(lock v{state['lock']['version']}), toolchain `{state['toolchain']['declared']['channel']}`, "
+            f"origin `{state['origin']['kind']}`."
+        )
+        out.append("")
+        population = cargo.get("cache_population")
+        if population is not None:
+            if population["present"] is None:
+                out.append(f"Cache population: unknown — {population['reason']}")
+            else:
+                out.append(
+                    f"Cache population: {population['present']} in cache, {population['absent']} not in cache "
+                    f"(of {population['locked_crates_io']} locked crates.io packages). The cache holds the Windows "
+                    "graph only, so packages of other platforms are locked but not in cache. Never compared "
+                    "with upstream."
+                )
+            out.append("")
+        crates = cargo.get("crates")
+        if crates is not None:
+            out.append("| crate | kind | requirement | locked | latest | vs upstream | license | yanked |")
+            out.append("|---|---|---|---|---|---|---|---|")
+            for c in crates:
+                name = c["name"] if not c["alias"] else f"{c['name']} (as {c['alias']})"
+                kind = c["kind"] + (f", {c['target']}" if c["target"] else "")
+                verdict = c["comparison"] or c["status"]
+                if c["status"] != "ok":
+                    verdict = f"{c['status']}: {c['reason']}"
+                elif c["distance"]:
+                    verdict = f"{verdict} ({c['distance']})"
+                out.append(
+                    f"| `{name}` | {kind} | `{c['requirement'] or '—'}` | `{c['locked'] or '—'}` | "
+                    f"`{c['latest'] or '—'}` | {verdict} | {_fact(c['license'])} | {_fact(c['yanked'])} |"
+                )
+            out.append("")
+    if tools:
+        out.append("### Rust toolchain and cargo tools — registry facts of the installed version")
+        out.append("")
+        out.append("| id | installed | latest | vs upstream | license | yanked |")
+        out.append("|---|---|---|---|---|---|")
+        rust = [o for o in observations if o["id"] == "rust-toolchain"]
+        for o in [*rust, *sorted(tools, key=lambda x: x["id"])]:
+            facts = o.get("crate_facts") or {}
+            out.append(
+                f"| `{o['id']}` | `{o['installed_version'] or '—'}` | `{o['latest_observed_version'] or '—'}` | "
+                f"{o['comparison_upstream']} | {_fact(facts.get('license')) if facts else '—'} | "
+                f"{_fact(facts.get('yanked')) if facts else '—'} |"
+            )
+        out.append("")
+    return out
+
+
 def render_markdown(report: dict[str, Any]) -> str:
     obs: list[dict[str, Any]] = report["observations"]
     meta = report["run"]
@@ -631,6 +712,9 @@ def render_markdown(report: dict[str, Any]) -> str:
 
     # --- uv world state ---------------------------------------------------
     out.extend(_world_section(obs))
+
+    # --- cargo worlds and the Rust rows (BL-183 AP-6) ----------------------
+    out.extend(_cargo_section(obs))
 
     # --- runtime context: governed vs host, and what rides inside ---------
     out.extend(_runtime_context_section(report))
