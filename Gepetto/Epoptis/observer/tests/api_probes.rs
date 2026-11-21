@@ -9,6 +9,7 @@
 
 use std::error::Error;
 use std::io::{self, Write as _};
+use std::os::windows::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::sync::Arc;
@@ -21,12 +22,17 @@ use axum::{Json, Router};
 use notify::event::ModifyKind;
 use notify::{Event, EventKind, RecursiveMode, Watcher as _};
 use serde::{Deserialize, Serialize};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use tempfile::NamedTempFile;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::sync::CancellationToken;
 use tower::ServiceBuilder;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+use windows_sys::Win32::Storage::FileSystem::{
+    MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOBOBJECT_BASIC_LIMIT_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
@@ -225,4 +231,76 @@ fn p6_tracing() -> Result<(), Box<dyn Error + Send + Sync + 'static>> {
         .with_ansi(false)
         .with_writer(io::stderr)
         .try_init()
+}
+
+/// Facts P7 reads for one observed process: pid, parent, executable, start time.
+type ProcessFacts = (Pid, Option<Pid>, Option<PathBuf>, u64);
+
+/// P7 (a) guards BL-192 process inspection: a sysinfo `System` (feature
+/// `system`) refreshes all processes and one pid with exe retrieval, then reads
+/// pid, parent, executable path and start time.
+#[allow(dead_code)]
+fn p7_process_inspection(observed: Pid) -> io::Result<Option<ProcessFacts>> {
+    let mut system = System::new().map_err(io::Error::other)?;
+    system.refresh_processes(ProcessesToUpdate::All, true);
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[observed]),
+        true,
+        ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
+    );
+    Ok(system.process(observed).map(|process| {
+        (
+            process.pid(),
+            process.parent(),
+            process.exe().map(Path::to_path_buf),
+            process.start_time(),
+        )
+    }))
+}
+
+/// P7 (b) guards BL-192 shutdown and async file I/O: `tokio::signal::ctrl_c`
+/// (`signal`), `tokio::fs` write/open/read (`fs`) with the `io-util`
+/// `AsyncReadExt`/`AsyncWriteExt` extensions.
+#[allow(dead_code)]
+async fn p7_signal_and_files(path: &Path) -> io::Result<Vec<u8>> {
+    tokio::fs::write(path, b"{}").await?;
+    let mut appended = tokio::fs::OpenOptions::new()
+        .append(true)
+        .open(path)
+        .await?;
+    appended.write_all(b"\n").await?;
+    appended.flush().await?;
+    appended.sync_all().await?;
+    let mut contents = Vec::new();
+    tokio::fs::File::open(path)
+        .await?
+        .read_to_end(&mut contents)
+        .await?;
+    tokio::signal::ctrl_c().await?;
+    Ok(contents)
+}
+
+/// P7 (c) guards the Win32 atomic-replace call (`Win32_Storage_FileSystem`):
+/// `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH`.
+#[allow(dead_code)]
+fn p7_replace_file(staged: &Path, target: &Path) -> io::Result<()> {
+    let wide = |path: &Path| -> Vec<u16> {
+        path.as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    };
+    let (from, to) = (wide(staged), wide(target));
+    // SAFETY: both buffers are NUL-terminated UTF-16 paths that outlive the call.
+    let moved = unsafe {
+        MoveFileExW(
+            from.as_ptr(),
+            to.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if moved == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
