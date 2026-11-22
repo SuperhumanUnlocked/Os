@@ -2,24 +2,23 @@
 //!
 //! The child is created suspended, assigned to the job and only then resumed,
 //! so no thread of it runs, and no descendant can start, before the job holds
-//! it; every descendant is in the job too. (`PROC_THREAD_ATTRIBUTE_JOB_LIST`
-//! would do the same in one step, but `CreateProcessW` refuses it with
-//! ACCESS_DENIED for PowerShell installed as an App Execution Alias, as on
-//! this host.) The job is `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`: when its only
-//! handle closes, which the kernel does when the Observer dies however it dies,
-//! every process in it ends. [`Job::terminate`] ends them explicitly (deadline,
+//! it; every descendant it starts is in the job too, unless a packaged (MSIX)
+//! program among them starts children outside its package, which leave every
+//! job. The job is `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`: when its only handle
+//! closes, which the kernel does when the Observer dies however it dies, every
+//! process in it ends. [`Job::terminate`] ends them explicitly (deadline,
 //! shutdown). The child inherits exactly its three standard handles
 //! (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`), so neither the job handle nor the
-//! state lock leaks into the tree. It shares the Observer's console in its own
-//! process group, so a Ctrl+C at the console reaches the Observer, which ends
-//! the tree, and not the tree directly.
+//! state lock leaks into the tree, and gets the environment block it is given.
+//! It shares the Observer's console in its own process group, so a Ctrl+C at
+//! the console reaches the Observer, which ends the tree, and not the tree
+//! directly.
 //!
-//! Children that a packaged (MSIX) program starts outside its package leave
-//! every job (PowerShell 7 is such a program on this host). [`Job::track`]
-//! therefore records every descendant of the child it sees (by parent
-//! process, each call), and [`Job::terminate`] ends the recorded ones that are
-//! still the same processes, too. That covers the deadline and a shutdown; it
-//! cannot cover the Observer's own death.
+//! [`Job::track`] is the safety net and the measuring instrument: it records
+//! every descendant it sees (by parent process, each call) with its image name
+//! and whether it was in the job when first seen, sums the tree's CPU and
+//! working set, and [`Job::terminate`] ends the recorded descendants that are
+//! still the same processes, too.
 
 use std::ffi::{OsStr, c_void};
 use std::fs::File;
@@ -40,11 +39,12 @@ use windows_sys::Win32::System::JobObjects::{
     QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
 };
 use windows_sys::Win32::System::Threading::{
-    CREATE_NEW_PROCESS_GROUP, CREATE_SUSPENDED, CreateProcessW, DeleteProcThreadAttributeList,
-    EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, InitializeProcThreadAttributeList,
-    LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcess, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-    PROCESS_INFORMATION, PROCESS_TERMINATE, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW,
-    TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
+    CREATE_NEW_PROCESS_GROUP, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
+    DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess,
+    InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcess,
+    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_INFORMATION, PROCESS_TERMINATE, ResumeThread,
+    STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute,
+    WaitForSingleObject,
 };
 
 /// CPU and memory of everything that ran in a job.
@@ -59,21 +59,33 @@ pub struct JobUsage {
 }
 
 /// One descendant seen by [`Job::track`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Tracked {
     pid: u32,
     started: u64,
+    image: String,
     /// Outside the job when first seen.
     outside: bool,
     /// The largest accumulated CPU time seen, milliseconds.
     cpu_ms: u64,
 }
 
+/// One image among the descendants: how many were in and outside the job
+/// when first seen.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImageCount {
+    pub image: String,
+    pub in_job: usize,
+    pub outside: usize,
+}
+
 /// What tracking saw of the whole tree.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TreeUsage {
     pub descendants: usize,
     pub outside: usize,
+    /// Per image, sorted by name.
+    pub images: Vec<ImageCount>,
     /// CPU of the descendants outside the job (the job's own is in [`JobUsage`]).
     pub outside_cpu: Duration,
     /// The largest summed working set of the tree in one sample, bytes.
@@ -89,8 +101,6 @@ pub struct Job {
     tracked: Vec<Tracked>,
     /// The largest working set of the whole tree seen in one sample, bytes.
     peak_tree_memory: u64,
-    /// Track descendants (the shell is a packaged program).
-    tracking: bool,
 }
 
 // SAFETY: the handles are owned by this value and used only through it.
@@ -98,8 +108,15 @@ unsafe impl Send for Job {}
 
 impl Job {
     /// Start `command_line` (its first token the program, resolved by the
-    /// caller) in `cwd`, with stdin from NUL and stdout/stderr into the files.
-    pub fn spawn(command_line: &str, cwd: &Path, stdout: &File, stderr: &File) -> io::Result<Self> {
+    /// caller) in `cwd` with exactly `environment`, stdin from NUL and
+    /// stdout/stderr into the files.
+    pub fn spawn(
+        command_line: &str,
+        cwd: &Path,
+        environment: &[(String, String)],
+        stdout: &File,
+        stderr: &File,
+    ) -> io::Result<Self> {
         // SAFETY: null attributes and name create an unnamed job.
         let job = unsafe { CreateJobObjectW(null(), null()) };
         if job.is_null() {
@@ -112,7 +129,6 @@ impl Job {
             pid: 0,
             tracked: Vec::new(),
             peak_tree_memory: 0,
-            tracking: false,
         };
         // SAFETY: an all-zero JOBOBJECT_EXTENDED_LIMIT_INFORMATION is valid.
         let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
@@ -179,6 +195,7 @@ impl Job {
             startup.StartupInfo.hStdError = handles[2];
             startup.lpAttributeList = list;
             let mut command = wide(OsStr::new(command_line));
+            let block = environment_block(environment);
             let directory = wide(cwd.as_os_str());
             // SAFETY: an all-zero PROCESS_INFORMATION is valid output storage.
             let mut info: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
@@ -191,8 +208,11 @@ impl Job {
                     null(),
                     null(),
                     1,
-                    EXTENDED_STARTUPINFO_PRESENT | CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED,
-                    null(),
+                    EXTENDED_STARTUPINFO_PRESENT
+                        | CREATE_NEW_PROCESS_GROUP
+                        | CREATE_SUSPENDED
+                        | CREATE_UNICODE_ENVIRONMENT,
+                    block.as_ptr().cast(),
                     directory.as_ptr(),
                     &raw const startup.StartupInfo,
                     &mut info,
@@ -240,9 +260,12 @@ impl Job {
         (unsafe { GetExitCodeProcess(self.process, &mut code) } != 0).then_some(code)
     }
 
-    /// Track descendants from now on (see the module documentation).
-    pub fn set_tracking(&mut self, on: bool) {
-        self.tracking = on;
+    /// The child's exit code, waiting at most `timeout` for it.
+    pub fn wait(&self, timeout: Duration) -> Option<u32> {
+        let millis = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX);
+        // SAFETY: `process` is a valid process handle owned by this value.
+        unsafe { WaitForSingleObject(self.process, millis) };
+        self.exit_code()
     }
 
     /// Record every descendant of the child now alive (parent chain).
@@ -284,6 +307,7 @@ impl Job {
                     self.tracked.push(Tracked {
                         pid,
                         started,
+                        image: process.name().to_string_lossy().into_owned(),
                         outside,
                         cpu_ms,
                     });
@@ -296,9 +320,32 @@ impl Job {
     /// What tracking saw of the tree.
     pub fn tree_usage(&self) -> TreeUsage {
         let outside: Vec<&Tracked> = self.tracked.iter().filter(|t| t.outside).collect();
+        let mut images: Vec<ImageCount> = Vec::new();
+        for tracked in &self.tracked {
+            let index = match images
+                .iter()
+                .position(|i| i.image.eq_ignore_ascii_case(&tracked.image))
+            {
+                Some(index) => index,
+                None => {
+                    images.push(ImageCount {
+                        image: tracked.image.clone(),
+                        ..ImageCount::default()
+                    });
+                    images.len() - 1
+                }
+            };
+            if tracked.outside {
+                images[index].outside += 1;
+            } else {
+                images[index].in_job += 1;
+            }
+        }
+        images.sort_by_key(|a| a.image.to_lowercase());
         TreeUsage {
             descendants: self.tracked.len(),
             outside: outside.len(),
+            images,
             outside_cpu: Duration::from_millis(outside.iter().map(|t| t.cpu_ms).sum()),
             peak_memory: self.peak_tree_memory,
         }
@@ -309,9 +356,6 @@ impl Job {
     pub fn terminate(&mut self) {
         // SAFETY: `job` is a valid job handle owned by this value.
         unsafe { TerminateJobObject(self.job, 1) };
-        if !self.tracking {
-            return;
-        }
         self.track();
         let Ok(mut system) = sysinfo::System::new() else {
             return;
@@ -375,6 +419,23 @@ impl Drop for Job {
             CloseHandle(self.job);
         }
     }
+}
+
+/// A `CREATE_UNICODE_ENVIRONMENT` block: `name=value\0` per variable, sorted
+/// case-insensitively by name, then a final `\0`.
+fn environment_block(environment: &[(String, String)]) -> Vec<u16> {
+    let mut sorted: Vec<&(String, String)> = environment.iter().collect();
+    sorted.sort_by_key(|a| a.0.to_uppercase());
+    let mut block = Vec::new();
+    for (name, value) in sorted {
+        block.extend(OsStr::new(&format!("{name}={value}")).encode_wide());
+        block.push(0);
+    }
+    if block.is_empty() {
+        block.push(0);
+    }
+    block.push(0);
+    block
 }
 
 fn wide(text: &OsStr) -> Vec<u16> {

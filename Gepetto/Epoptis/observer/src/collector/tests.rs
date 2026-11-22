@@ -32,31 +32,71 @@ fn iso(at: Timestamp) -> String {
     format!("{}000+00:00", at.to_string().trim_end_matches('Z'))
 }
 
-/// A launcher root whose launcher is `script`, with the identity inputs.
-fn stand_in(script: &str) -> tempfile::TempDir {
+/// The lane root these tests run in (three levels above this crate).
+fn lane_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(r"..\..\..")
+        .canonicalize()
+        .expect("lane root")
+}
+
+/// A launcher root with a real interpreter (a copy of the lane's venv
+/// `python.exe` redirector and its `pyvenv.cfg`) and a stand-in Reporter
+/// module whose `__main__` body is `main` (stdlib only); `top` runs at import.
+fn stand_in(top: &str, main: &str) -> tempfile::TempDir {
     let root = tempfile::tempdir().expect("launcher root");
+    let lane = lane_root();
+    std::fs::create_dir_all(root.path().join(r".venv\Scripts")).unwrap();
+    std::fs::copy(
+        lane.join(r".venv\pyvenv.cfg"),
+        root.path().join(r".venv\pyvenv.cfg"),
+    )
+    .unwrap();
+    std::fs::copy(
+        lane.join(r".venv\Scripts\python.exe"),
+        root.path().join(r".venv\Scripts\python.exe"),
+    )
+    .unwrap();
     let reporter = root.path().join(launcher::REPORTER_DIR);
     std::fs::create_dir_all(&reporter).unwrap();
-    std::fs::write(reporter.join(launcher::LAUNCHER_SCRIPT), script).unwrap();
-    std::fs::write(reporter.join("report.py"), "# reporter\n").unwrap();
-    std::fs::create_dir_all(root.path().join(r".venv\Scripts")).unwrap();
-    std::fs::write(root.path().join(r".venv\pyvenv.cfg"), "home = C:\\py\n").unwrap();
+    for package in [r"Gepetto", r"Gepetto\Epoptis", launcher::REPORTER_DIR] {
+        std::fs::write(root.path().join(package).join("__init__.py"), "").unwrap();
+    }
+    std::fs::write(
+        reporter.join(launcher::LAUNCHER_SCRIPT),
+        "# stand-in launcher script\n",
+    )
+    .unwrap();
+    let body: String = main.lines().map(|line| format!("    {line}\n")).collect();
+    std::fs::write(
+        reporter.join("report.py"),
+        format!("{PRELUDE}{top}\nif __name__ == \"__main__\":\n{body}"),
+    )
+    .unwrap();
     root
 }
 
-/// PowerShell that reads `--name value` pairs into `$a`.
-const ARGS: &str = "$a = @{}; for ($i = 0; $i -lt $args.Count - 1; $i++) { if ($args[$i] -like '--*') { $a[$args[$i]] = $args[$i + 1] } }\n";
+/// Python shared by every stand-in: `A` holds the `--name value` arguments.
+const PRELUDE: &str = r#"import json, os, subprocess, sys, time
+from datetime import datetime, timezone
+A = {}
+for i in range(1, len(sys.argv) - 1):
+    if sys.argv[i].startswith("--"):
+        A[sys.argv[i]] = sys.argv[i + 1]
+def write_result(fixture):
+    text = open(fixture, encoding="utf-8").read()
+    text = text.replace("__GENERATED_AT__", datetime.now(timezone.utc).isoformat())
+    text = text.replace("__ROOT__", A["--repo-root"].replace("\\", "\\\\"))
+    open(os.path.join(A["--reports-dir"], "latest.json"), "w", encoding="utf-8").write(text)
+"#;
 
 fn settings(launcher_root: &Path, scratch: &Path, target: &Path, deadline: Duration) -> Settings {
-    let (shell, shell_packaged) = powershell().expect("PowerShell 7");
     Settings {
         launcher_root: launcher_root.to_path_buf(),
         scratch_dir: scratch.to_path_buf(),
         roots: RootSet::new(vec![(RootKey::Lane1, target.to_path_buf())], None),
         instance_root: None,
         deadline,
-        shell,
-        shell_packaged,
     }
 }
 
@@ -105,28 +145,81 @@ fn details(outcomes: &[(SubjectKey, Outcome)]) -> String {
         .join(" | ")
 }
 
-/// Every launcher exit other than 0, and an exit 0 without a result, give
-/// every subject of the target an Observer error outcome naming it.
+/// The launcher's three preconditions and every Reporter failure give every
+/// subject of the target an Observer outcome naming the code (and the path).
 #[test]
-fn a_failed_run_gives_every_subject_an_observer_outcome() {
+fn a_failed_precondition_or_run_gives_every_subject_an_observer_outcome() {
     let target = tempfile::tempdir().unwrap();
-    for (exit, code, needle) in [
-        (1, ObserverErrorCode::CollectionFailed, "launcher exit 1"),
-        (2, ObserverErrorCode::CollectionFailed, "launcher exit 2"),
-        (3, ObserverErrorCode::CollectionFailed, "launcher exit 3"),
-        (4, ObserverErrorCode::CollectionFailed, "launcher exit 4"),
-        (64, ObserverErrorCode::CollectionFailed, "launcher exit 64"),
-        (65, ObserverErrorCode::CollectionFailed, "launcher exit 65"),
+    type Break = fn(&Path);
+    let cases: &[(&str, &str, &str, Break, ObserverErrorCode, &str)] = &[
         (
-            66,
+            "no .venv",
+            "",
+            "sys.exit(0)",
+            |r| std::fs::remove_dir_all(r.join(".venv")).unwrap(),
             ObserverErrorCode::CollectionFailed,
-            "launcher exit 66: FAIL-CLOSED",
+            "precondition 64",
         ),
-        (0, ObserverErrorCode::ResultRejected, "latest.json"),
-    ] {
-        let launcher = stand_in(&format!(
-            "[Console]::Error.WriteLine('FAIL-CLOSED ({exit})'); exit {exit}\n"
-        ));
+        (
+            "no interpreter",
+            "",
+            "sys.exit(0)",
+            |r| std::fs::remove_file(r.join(r".venv\Scripts\python.exe")).unwrap(),
+            ObserverErrorCode::CollectionFailed,
+            "precondition 65",
+        ),
+        (
+            "import fails",
+            "raise ImportError('stand-in broken')",
+            "sys.exit(0)",
+            |_| {},
+            ObserverErrorCode::CollectionFailed,
+            "precondition 66",
+        ),
+        (
+            "exit 1",
+            "",
+            "sys.exit(1)",
+            |_| {},
+            ObserverErrorCode::CollectionFailed,
+            "reporter exit 1",
+        ),
+        (
+            "exit 2",
+            "",
+            "print('MANIFEST REJECTED: x', file=sys.stderr); sys.exit(2)",
+            |_| {},
+            ObserverErrorCode::CollectionFailed,
+            "reporter exit 2: MANIFEST REJECTED",
+        ),
+        (
+            "exit 3",
+            "",
+            "sys.exit(3)",
+            |_| {},
+            ObserverErrorCode::CollectionFailed,
+            "reporter exit 3",
+        ),
+        (
+            "exit 4",
+            "",
+            "sys.exit(4)",
+            |_| {},
+            ObserverErrorCode::CollectionFailed,
+            "reporter exit 4",
+        ),
+        (
+            "exit 0, no result",
+            "",
+            "sys.exit(0)",
+            |_| {},
+            ObserverErrorCode::ResultRejected,
+            "latest.json",
+        ),
+    ];
+    for (name, top, main, broken, code, needle) in cases {
+        let launcher = stand_in(top, main);
+        broken(launcher.path());
         let scratch = tempfile::tempdir().unwrap();
         let mut collector = ReporterCollector::new(settings(
             launcher.path(),
@@ -138,32 +231,155 @@ fn a_failed_run_gives_every_subject_an_observer_outcome() {
         assert_eq!(
             outcomes.len(),
             7,
-            "exit {exit}: the 5 worlds and caddy of lane_1, and the host"
+            "{name}: the 5 worlds and caddy of lane_1, and the host"
         );
         assert!(
-            codes(&outcomes).iter().all(|c| *c == Some(code)),
-            "exit {exit}: {outcomes:?}"
+            codes(&outcomes).iter().all(|c| *c == Some(*code)),
+            "{name}: {outcomes:?}"
         );
         assert!(
             details(&outcomes).contains(needle),
-            "exit {exit}: {}",
+            "{name}: {}",
             details(&outcomes)
         );
     }
 }
 
-/// A launcher whose sources change during the run: the result is discarded.
+/// The Reporter runs with the Observer's environment minus the launcher's
+/// removed variables plus PYTHONDONTWRITEBYTECODE=1 (a real child reports
+/// what it got); an unrelated variable is inherited.
+#[test]
+fn the_reporter_gets_the_launchers_environment() {
+    for (name, value) in [
+        ("PYTHONPATH", r"C:\nowhere"),
+        ("PYTHONHOME", r"C:\nowhere"),
+        ("PYTHONSTARTUP", r"C:\nowhere\start.py"),
+        ("VIRTUAL_ENV", r"C:\nowhere"),
+        ("UV_PROJECT", r"C:\nowhere"),
+        ("UV_PROJECT_ENVIRONMENT", r"C:\nowhere"),
+        ("PYTHONDONTWRITEBYTECODE", "0"),
+        ("EPOPTIS_TEST_UNRELATED", "kept"),
+    ] {
+        // SAFETY: nextest runs this test alone in its own process.
+        unsafe { std::env::set_var(name, value) };
+    }
+    let launcher = stand_in(
+        "",
+        "json.dump(dict(os.environ), open(os.path.join(A['--reports-dir'], 'env.json'), 'w'))\nsys.exit(0)",
+    );
+    let target = tempfile::tempdir().unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let mut collector = ReporterCollector::new(settings(
+        launcher.path(),
+        scratch.path(),
+        target.path(),
+        Duration::from_secs(60),
+    ));
+    run_to_end(&mut collector, Duration::from_secs(60));
+    let seen: std::collections::BTreeMap<String, String> = serde_json::from_slice(
+        &std::fs::read(
+            collector
+                .last_attempt
+                .clone()
+                .unwrap()
+                .join(r"reports\env.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let upper: std::collections::BTreeMap<String, String> = seen
+        .into_iter()
+        .map(|(k, v)| (k.to_uppercase(), v))
+        .collect();
+    for removed in &launcher::REMOVED_VARIABLES[..6] {
+        assert!(!upper.contains_key(*removed), "{removed} was removed");
+    }
+    assert_eq!(
+        upper.get("PYTHONDONTWRITEBYTECODE").map(String::as_str),
+        Some("1")
+    );
+    assert_eq!(
+        upper.get("EPOPTIS_TEST_UNRELATED").map(String::as_str),
+        Some("kept")
+    );
+}
+
+/// The Observer's start of the Reporter is bound to the operator's launcher
+/// script: the interpreter path, the module, the removed variables and the set
+/// one must be the script's.
+#[test]
+fn the_direct_start_matches_the_launcher_script() {
+    let script = std::fs::read_to_string(
+        lane_root()
+            .join(launcher::REPORTER_DIR)
+            .join(launcher::LAUNCHER_SCRIPT),
+    )
+    .expect("launcher script");
+    let quoted = |line: &str| -> Vec<String> {
+        line.split('\'')
+            .skip(1)
+            .step_by(2)
+            .map(str::to_string)
+            .collect()
+    };
+    let line = |needle: &str| {
+        script
+            .lines()
+            .find(|l| l.trim_start().starts_with(needle))
+            .unwrap_or_else(|| panic!("no line {needle:?}"))
+    };
+    assert_eq!(
+        quoted(line("$venvDir = Join-Path $repoRoot")),
+        [launcher::VENV_DIR]
+    );
+    assert_eq!(
+        quoted(line("$python = Join-Path $venvDir")),
+        [launcher::INTERPRETER]
+    );
+    assert_eq!(quoted(line("$module = ")), [launcher::MODULE]);
+    let removed = script
+        .lines()
+        .find(|l| l.trim_start().starts_with("foreach ($name in ") && l.contains("'PYTHONPATH'"))
+        .expect("the removal loop");
+    assert_eq!(quoted(removed), launcher::REMOVED_VARIABLES);
+    let set: Vec<&str> = script
+        .lines()
+        .filter(|l| l.trim_start().starts_with("$env:"))
+        .collect();
+    assert_eq!(
+        set,
+        [format!(
+            "$env:{} = '{}'",
+            launcher::SET_VARIABLE.0,
+            launcher::SET_VARIABLE.1
+        )],
+        "exactly one variable set"
+    );
+    assert!(
+        script.contains("Push-Location -LiteralPath $repoRoot"),
+        "cwd = the root"
+    );
+    assert!(
+        script.contains("& $python -c \"import $module\""),
+        "the import preflight"
+    );
+    assert!(
+        script.contains("& $python -m $module @reportArgs"),
+        "the module run"
+    );
+}
+
+/// A Reporter whose sources change during the run: the result is discarded.
 #[test]
 fn a_launcher_changed_during_the_run_discards_the_result() {
     let target = tempfile::tempdir().unwrap();
     let fixture_path = target.path().join("fixture.json");
     std::fs::write(&fixture_path, FIXTURE).unwrap();
-    let launcher = stand_in(&format!(
-        "{ARGS}Add-Content (Join-Path $PSScriptRoot 'report.py') '# changed'\n\
-         $t = [IO.File]::ReadAllText('{}').Replace('__GENERATED_AT__', [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.ffffff') + '+00:00').Replace('__ROOT__', $a['--repo-root'].Replace('\\', '\\\\'))\n\
-         [IO.File]::WriteAllText((Join-Path $a['--reports-dir'] 'latest.json'), $t)\nexit 0\n",
+    let main = format!(
+        "open(os.path.join(os.path.dirname(__file__), 'manifest.yaml'), 'a').write('# changed')\nwrite_result(r'{}')\nsys.exit(0)",
         fixture_path.display()
-    ));
+    );
+    let launcher = stand_in("", &main);
     let scratch = tempfile::tempdir().unwrap();
     let mut collector = ReporterCollector::new(settings(
         launcher.path(),
@@ -180,18 +396,17 @@ fn a_launcher_changed_during_the_run_discards_the_result() {
     );
 }
 
-/// The same stand-in without the change: a valid result is mapped, and the
-/// mapped row values are the values of that run's `latest.json`.
+/// A valid run is mapped, and the mapped row values are the values of that
+/// run's `latest.json`.
 #[test]
 fn a_valid_run_is_mapped_with_the_values_of_its_latest_json() {
     let target = tempfile::tempdir().unwrap();
     let fixture_path = target.path().join("fixture.json");
     std::fs::write(&fixture_path, FIXTURE).unwrap();
-    let launcher = stand_in(&format!(
-        "{ARGS}$t = [IO.File]::ReadAllText('{}').Replace('__GENERATED_AT__', [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.ffffff') + '+00:00').Replace('__ROOT__', $a['--repo-root'].Replace('\\', '\\\\'))\n\
-         [IO.File]::WriteAllText((Join-Path $a['--reports-dir'] 'latest.json'), $t)\nexit 0\n",
-        fixture_path.display()
-    ));
+    let launcher = stand_in(
+        "",
+        &format!("write_result(r'{}')\nsys.exit(0)", fixture_path.display()),
+    );
     let scratch = tempfile::tempdir().unwrap();
     let mut collector = ReporterCollector::new(settings(
         launcher.path(),
@@ -502,13 +717,13 @@ fn initial_collection_queues_each_never_collected_target_once() {
 
 // --- containment, with real process trees ---------------------------------
 
-/// A launcher that starts a non-PowerShell child (`cmd`) that starts a
-/// grandchild (`ping`), all waiting.
+/// A Reporter that starts a child (`cmd`) that starts a grandchild (`ping`),
+/// all waiting.
 fn tree_launcher() -> tempfile::TempDir {
-    stand_in(&format!(
-        "{ARGS}$c = Start-Process cmd -NoNewWindow -PassThru -ArgumentList '/c','ping -n 600 127.0.0.1 > nul'\n\
-         Start-Sleep -Seconds 3\nSet-Content (Join-Path $a['--reports-dir'] 'tree.ready') $c.Id\nStart-Sleep 600\n"
-    ))
+    stand_in(
+        "",
+        "subprocess.Popen(['cmd', '/c', 'ping -n 600 127.0.0.1 > nul'])\ntime.sleep(3)\nopen(os.path.join(A['--reports-dir'], 'tree.ready'), 'w').write('ready')\ntime.sleep(600)",
+    )
 }
 
 /// (pid, start time) of `root` and every descendant.
@@ -576,15 +791,13 @@ fn wait_gone(processes: &[(u32, u64)]) -> Vec<u32> {
     }
 }
 
-/// A tree with grandchildren ends on the deadline, on shutdown (the path
-/// Ctrl+C and console close take) and when the process holding the job is
-/// killed; an unrelated process survives all three. With the MSIX PowerShell
-/// 7 (this host) the non-PowerShell descendants are outside the job: deadline
-/// and shutdown still end them (tracking); a killed holder ends only the job.
+/// A tree with grandchildren (python → cmd → ping) runs wholly in the job,
+/// and ends on the deadline, on shutdown (the path Ctrl+C and console close
+/// take) and when the process holding the job is killed; an unrelated process
+/// survives all three.
 #[test]
 fn every_end_of_a_run_ends_the_whole_tree_and_nothing_else() {
     let target = tempfile::tempdir().unwrap();
-    let packaged = powershell().expect("PowerShell 7").1;
     let mut unrelated = Command::new(std::env::var("ComSpec").unwrap_or_else(|_| "cmd.exe".into()))
         .args(["/c", "ping -n 300 127.0.0.1 > nul"])
         .stdin(Stdio::null())
@@ -603,28 +816,19 @@ fn every_end_of_a_run_ends_the_whole_tree_and_nothing_else() {
         launcher.path(),
         scratch.path(),
         target.path(),
-        Duration::from_secs(8),
+        Duration::from_secs(10),
     ));
     let chosen = selection(&mut collector);
     collector.start(&chosen);
     wait_for_ready(scratch.path());
     let tree = tree_of(collector.running_pid().unwrap());
-    assert!(tree.len() >= 3, "launcher, child, grandchild: {tree:?}");
+    assert!(tree.len() >= 3, "python, cmd, ping: {tree:?}");
     let outside: Vec<u32> = tree
         .iter()
         .map(|(pid, _)| *pid)
         .filter(|pid| collector.contains(*pid) != Some(true))
         .collect();
-    if packaged {
-        // The MSIX PowerShell 7: its cmd and ping leave the job (the gap the
-        // tracking closes for the deadline and shutdown).
-        assert!(
-            !outside.is_empty(),
-            "the packaged shell's children are expected outside the job"
-        );
-    } else {
-        assert_eq!(outside, Vec::<u32>::new(), "every descendant is in the job");
-    }
+    assert_eq!(outside, Vec::<u32>::new(), "every descendant is in the job");
     let end = Instant::now() + Duration::from_secs(60);
     let outcomes = loop {
         if let Some(outcomes) = collector.poll(None) {
@@ -639,13 +843,16 @@ fn every_end_of_a_run_ends_the_whole_tree_and_nothing_else() {
             .all(|c| *c == Some(ObserverErrorCode::CollectionTimedOut))
     );
     assert_eq!(wait_gone(&tree), Vec::<u32>::new(), "deadline");
-    if packaged {
-        let stats = collector.last_stats().expect("stats");
-        assert!(
-            stats.tree.outside >= 2,
-            "cmd and ping counted outside: {stats:?}"
-        );
-    }
+    let stats = collector.last_stats().expect("stats");
+    assert_eq!(stats.tree.outside, 0, "measured in the job: {stats:?}");
+    assert!(
+        stats
+            .tree
+            .images
+            .iter()
+            .any(|i| i.image.eq_ignore_ascii_case("ping.exe")),
+        "{stats:?}"
+    );
 
     // shutdown
     let launcher = tree_launcher();
@@ -697,31 +904,16 @@ fn every_end_of_a_run_ends_the_whole_tree_and_nothing_else() {
         .lines()
         .map_while(Result::ok)
         .find_map(|line| {
-            line.strip_prefix("LAUNCHER ")
+            line.strip_prefix("REPORTER ")
                 .map(|p| p.trim().parse().unwrap())
         })
-        .expect("holder reports its launcher");
+        .expect("holder reports its reporter");
     wait_for_ready(scratch.path());
     let tree = tree_of(pid);
     assert!(tree.len() >= 3, "{tree:?}");
     holder.kill().unwrap();
     holder.wait().unwrap();
-    let left = wait_gone(&tree);
-    if packaged {
-        // Stated gap: an Observer killed outright ends its job, but not the
-        // descendants a packaged shell started outside it.
-        assert!(
-            !left.contains(&pid),
-            "the launcher (in the job) ends: {left:?}"
-        );
-        for survivor in left {
-            let _ = Command::new("taskkill")
-                .args(["/F", "/PID", &survivor.to_string()])
-                .output();
-        }
-    } else {
-        assert_eq!(left, Vec::<u32>::new(), "holder killed");
-    }
+    assert_eq!(wait_gone(&tree), Vec::<u32>::new(), "holder killed");
 
     assert!(
         alive(&unrelated_tree).contains(&unrelated.id()),
@@ -751,7 +943,7 @@ fn holder_child() {
     ));
     let chosen = selection(&mut collector);
     collector.start(&chosen);
-    eprintln!("LAUNCHER {}", collector.running_pid().unwrap());
+    eprintln!("REPORTER {}", collector.running_pid().unwrap());
     loop {
         std::thread::sleep(Duration::from_secs(3_600));
     }

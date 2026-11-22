@@ -1,8 +1,11 @@
 //! The launcher and its identity (BL-192 AP-5).
 //!
-//! The collector runs `<launcher_root>\Gepetto\Epoptis\dependency_reporting\
-//! Invoke-DependencyReport.ps1`, which runs `<launcher_root>\.venv\Scripts\
-//! python.exe`. The launcher's identity is one FNV-1a 64 over, in this order:
+//! The collector reproduces what `<launcher_root>\Gepetto\Epoptis\
+//! dependency_reporting\Invoke-DependencyReport.ps1` does and starts
+//! `<launcher_root>\.venv\Scripts\python.exe` itself (BL-192 WO-5-C); the
+//! script stays the operator's manual entry and part of the identity.
+//!
+//! The launcher's identity is one FNV-1a 64 over, in this order:
 //! the interpreter (`.venv\pyvenv.cfg`, `.venv\Scripts\python.exe`), the
 //! reporter's sources (every `*.py`, `*.yaml`, `*.ps1` directly in the
 //! reporter directory) and the `RECORD` of its two imported distributions
@@ -16,8 +19,43 @@ use std::path::{Path, PathBuf};
 use crate::change::identity::{FNV_OFFSET, file_identity, fnv1a};
 
 pub const REPORTER_DIR: &str = r"Gepetto\Epoptis\dependency_reporting";
+/// What the launcher sets up and the collector reproduces (WO-5-C); the parity
+/// test binds each to `Invoke-DependencyReport.ps1`.
+pub const VENV_DIR: &str = ".venv";
+pub const INTERPRETER: &str = r"Scripts\python.exe";
+pub const MODULE: &str = "Gepetto.Epoptis.dependency_reporting.report";
+pub const REMOVED_VARIABLES: [&str; 7] = [
+    "PYTHONPATH",
+    "PYTHONHOME",
+    "PYTHONSTARTUP",
+    "VIRTUAL_ENV",
+    "UV_PROJECT",
+    "UV_PROJECT_ENVIRONMENT",
+    "PYTHONDONTWRITEBYTECODE",
+];
+pub const SET_VARIABLE: (&str, &str) = ("PYTHONDONTWRITEBYTECODE", "1");
 pub const LAUNCHER_SCRIPT: &str = "Invoke-DependencyReport.ps1";
 const DISTRIBUTIONS: [&str; 2] = ["packaging-", "pyyaml-"];
+
+/// The interpreter the launcher runs: `<launcher_root>\.venv\Scripts\python.exe`.
+pub fn interpreter(launcher_root: &Path) -> PathBuf {
+    launcher_root.join(VENV_DIR).join(INTERPRETER)
+}
+
+/// The Observer's environment minus [`REMOVED_VARIABLES`] (names compared
+/// case-insensitively, as Windows does), plus [`SET_VARIABLE`].
+pub fn environment() -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = std::env::vars_os()
+        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+        .filter(|(name, _)| {
+            !REMOVED_VARIABLES
+                .iter()
+                .any(|removed| removed.eq_ignore_ascii_case(name))
+        })
+        .collect();
+    out.push((SET_VARIABLE.0.to_string(), SET_VARIABLE.1.to_string()));
+    out
+}
 
 /// The launcher script under `launcher_root`.
 pub fn script(launcher_root: &Path) -> PathBuf {

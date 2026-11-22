@@ -416,18 +416,48 @@ fn set_schedule_writes_one_entry_and_refuses_what_is_no_scope() {
     drop(running);
 }
 
-/// A launcher root whose launcher sleeps: a collection it starts stays running.
+/// A launcher root with a real interpreter (a copy of the lane's venv
+/// redirector) and a stand-in Reporter that sleeps: a collection it starts
+/// stays running.
 fn sleeping_launcher(base: &Path) -> std::path::PathBuf {
     let root = base.join("launcher");
-    let reporter = root
-        .join("Gepetto")
-        .join("Epoptis")
-        .join("dependency_reporting");
-    std::fs::create_dir_all(&reporter).unwrap();
-    std::fs::write(
-        reporter.join("Invoke-DependencyReport.ps1"),
-        "Start-Sleep 600\n",
+    let lane = Path::new(env!("CARGO_MANIFEST_DIR")).join(r"..\..\..");
+    std::fs::create_dir_all(root.join(r".venv\Scripts")).unwrap();
+    std::fs::copy(
+        lane.join(r".venv\pyvenv.cfg"),
+        root.join(r".venv\pyvenv.cfg"),
     )
     .unwrap();
+    std::fs::copy(
+        lane.join(r".venv\Scripts\python.exe"),
+        root.join(r".venv\Scripts\python.exe"),
+    )
+    .unwrap();
+    let reporter = root.join(r"Gepetto\Epoptis\dependency_reporting");
+    std::fs::create_dir_all(&reporter).unwrap();
+    for package in [
+        r"Gepetto",
+        r"Gepetto\Epoptis",
+        r"Gepetto\Epoptis\dependency_reporting",
+    ] {
+        std::fs::write(root.join(package).join("__init__.py"), "").unwrap();
+    }
+    std::fs::write(
+        reporter.join("report.py"),
+        "import time\nif __name__ == \"__main__\":\n    time.sleep(600)\n",
+    )
+    .unwrap();
+    // A just-created .venv reads as an installation in progress (the
+    // mutation probe); date it an hour back.
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let venv = std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(0x0200_0000) // FILE_FLAG_BACKUP_SEMANTICS: open a directory
+            .open(root.join(".venv"))
+            .unwrap();
+        venv.set_modified(std::time::SystemTime::now() - Duration::from_secs(3_600))
+            .unwrap();
+    }
     root
 }

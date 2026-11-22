@@ -30,7 +30,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use epoptis_observer::change::{ChangeSource, RootSet, Timing, configured_roots};
-use epoptis_observer::collector::{self, ReporterCollector, Settings, launcher};
+use epoptis_observer::collector::{ReporterCollector, Settings, launcher};
 use epoptis_observer::config;
 use epoptis_observer::coordinator::{Coordinator, CoordinatorTiming, FsMutationProbe};
 use epoptis_observer::runner::Runner;
@@ -207,10 +207,6 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
             .as_ref()
             .map(|c| c.tools_root.clone()),
     );
-    let Some((shell, shell_packaged)) = collector::powershell() else {
-        eprintln!("{NAME}: PowerShell 7 is missing; the collector cannot run the launcher");
-        return ExitCode::FAILURE;
-    };
     let settings = Settings {
         launcher_root: config.launcher_root.clone(),
         scratch_dir: config.scratch_dir.clone(),
@@ -220,8 +216,6 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
             .as_ref()
             .map(|c| c.instance_root.clone()),
         deadline: Settings::DEADLINE,
-        shell,
-        shell_packaged,
     };
     let source = match ChangeSource::start(&roots, Timing::DEFAULT) {
         Ok(source) => source,
@@ -293,19 +287,12 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
     }
     event(&format!("  watch    {}", runner.watch_summary()));
     event(&format!(
-        "  collect  {} (deadline {} s), scratch {}",
-        launcher::script(&settings.launcher_root).display(),
+        "  collect  {} -m {} (started directly, as {} would; deadline {} s), scratch {}",
+        launcher::interpreter(&settings.launcher_root).display(),
+        launcher::MODULE,
+        launcher::LAUNCHER_SCRIPT,
         settings.deadline.as_secs(),
         settings.scratch_dir.display()
-    ));
-    event(&format!(
-        "  collect  shell {} ({})",
-        settings.shell.display(),
-        if settings.shell_packaged {
-            "MSIX package: its non-PowerShell children leave the job; they are tracked and ended at the deadline and at shutdown, not if the Observer is killed"
-        } else {
-            "every descendant runs in the job"
-        }
     ));
     for line in recheck {
         event(&line);

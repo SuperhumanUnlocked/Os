@@ -1,32 +1,24 @@
 //! The Reporter bridge (BL-192 AP-5): the Observer's collector runs the
 //! unchanged Dependency Reporter as a contained child, one target per batch.
 //!
-//! - **Invocation:** `<PowerShell 7> -NoProfile -NonInteractive -File
-//!   <launcher_root>\Gepetto\Epoptis\dependency_reporting\Invoke-DependencyReport.ps1
-//!   --repo-root <target> --reports-dir <scratch_dir>\<attempt>\reports
-//!   --cache-dir <scratch_dir>\cache`, for production also `--tools-root
-//!   --instance-root` from `production_context`; cwd = `launcher_root`;
-//!   stdout/stderr into `<attempt>\{stdout,stderr}.txt`. One run at a time.
-//!   The shell is PowerShell 7 (the launcher `#requires -Version 7.0`):
-//!   `%ProgramFiles%\PowerShell\7\pwsh.exe` when installed, else the MSIX
-//!   package's `%LOCALAPPDATA%\Microsoft\WindowsApps\pwsh.exe`. The non-package
-//!   children of a packaged process leave every job (measured: `cmd`, `ping`,
-//!   the Reporter's `python`, `uv`, `winget`, `npm`), so with the MSIX shell the
-//!   collector also tracks and ends descendants itself ([`job::Job::track`]),
-//!   which an Observer killed outright cannot do: containment is then partial,
-//!   and the run's terminal line says so.
-//! - **Containment:** the tree runs in a kill-on-close Job Object ([`job`]);
-//!   the deadline (15 min), a shutdown (Ctrl+C, console close) and the
-//!   Observer's death end every descendant, and nothing outside the job.
-//! - **Identity:** the launcher identity ([`launcher`]) before and after; a
-//!   difference discards the result.
-//! - **Validation** ([`report::parse`]) before any mapping; any failure, a
-//!   non-zero exit or the deadline gives every subject of the target an
-//!   Observer error outcome with the reason, never a pause.
-//! - **Mapping** ([`mapping`]): the Reporter's verdicts, renamed.
-//! - **Attempt folders:** after a committed batch every attempt folder but
-//!   the last one is removed; the shared cache stays.
-
+//! - **Direct start (WO-5-C):** no PowerShell in the path. The collector does
+//!   what the launcher `Invoke-DependencyReport.ps1` does ([`launcher`]): from
+//!   `launcher_root`, `.venv` absent → precondition 64, `.venv\Scripts\
+//!   python.exe` absent → 65, `python -c "import Gepetto.Epoptis.
+//!   dependency_reporting.report"` failing → 66 (each an Observer outcome for
+//!   every subject of the target, never a pause); then `python -m
+//!   Gepetto.Epoptis.dependency_reporting.report --repo-root <target>
+//!   --reports-dir <scratch_dir>\<attempt>\reports --cache-dir
+//!   <scratch_dir>\cache`, for production also `--tools-root --instance-root`
+//!   from `production_context`; cwd = `launcher_root`; the environment is the
+//!   Observer's own minus the launcher's removed variables plus
+//!   `PYTHONDONTWRITEBYTECODE=1`; stdout/stderr into the attempt folder. One
+//!   run at a time. A parity test binds these constants to the script.
+//! - **Containment:** the preflight and the run each run in a kill-on-close Job
+//!   Object ([`job`]); the deadline (15 min), a shutdown (Ctrl+C, console
+//!   close) and the Observer's death end the job. Descendants are tracked (the
+//!   safety net and the measurement): each run line names how many there were
+//!   and, by image, any that were outside the job when first seen.
 pub mod job;
 pub mod launcher;
 pub mod mapping;
@@ -37,6 +29,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use self::job::{Job, JobUsage, TreeUsage};
+
+/// The longest the import preflight (precondition 66) may take.
+const PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(120);
 use crate::change::{RootKey, RootSet};
 use crate::coordinator::Collector;
 use crate::state::batch::{Outcome, SubjectDescriptor};
@@ -52,29 +47,10 @@ pub struct Settings {
     /// `production_context.instance_root` (the tools root is in `roots`).
     pub instance_root: Option<PathBuf>,
     pub deadline: Duration,
-    /// The PowerShell 7 that runs the launcher ([`powershell`]).
-    pub shell: PathBuf,
-    /// The shell is an MSIX package: its non-package children leave the job.
-    pub shell_packaged: bool,
 }
 
 impl Settings {
     pub const DEADLINE: Duration = Duration::from_secs(15 * 60);
-}
-
-/// PowerShell 7: the installed (non-packaged) one when present, else the MSIX
-/// package's alias; with whether it is the packaged one.
-pub fn powershell() -> Option<(PathBuf, bool)> {
-    let installed = std::env::var_os("ProgramFiles")
-        .map(|root| PathBuf::from(root).join(r"PowerShell\7\pwsh.exe"))
-        .filter(|path| path.is_file());
-    if let Some(path) = installed {
-        return Some((path, false));
-    }
-    std::env::var_os("LOCALAPPDATA")
-        .map(|root| PathBuf::from(root).join(r"Microsoft\WindowsApps\pwsh.exe"))
-        .filter(|path| path.exists())
-        .map(|path| (path, true))
 }
 
 struct Running {
@@ -97,7 +73,7 @@ pub struct RunStats {
     pub wall: Duration,
     pub exit: Option<u32>,
     pub usage: JobUsage,
-    /// What tracking saw (only with the packaged shell).
+    /// What tracking saw of the tree.
     pub tree: TreeUsage,
     pub peak_cores: f64,
     pub verdict: String,
@@ -158,13 +134,10 @@ impl ReporterCollector {
             .collect()
     }
 
-    fn command_line(&self, root: &Path, attempt: &Path, env: RootKey) -> String {
-        let quote =
-            |path: &Path| format!("\"{}\"", path.display().to_string().trim_end_matches('\\'));
+    /// The Reporter's arguments, as the launcher would pass them on.
+    fn arguments(&self, root: &Path, attempt: &Path, env: RootKey) -> String {
         let mut line = format!(
-            "{} -NoProfile -NonInteractive -File {} --repo-root {} --reports-dir {} --cache-dir {}",
-            quote(&self.settings.shell),
-            quote(&launcher::script(&self.settings.launcher_root)),
+            "--repo-root {} --reports-dir {} --cache-dir {}",
             quote(root),
             quote(&attempt.join("reports")),
             quote(&self.settings.scratch_dir.join("cache")),
@@ -182,6 +155,71 @@ impl ReporterCollector {
             ));
         }
         line
+    }
+
+    /// The launcher's checks 64, 65 and 66, in its order; the interpreter.
+    fn preconditions(
+        &self,
+        attempt: &Path,
+        environment: &[(String, String)],
+    ) -> Result<PathBuf, String> {
+        let root = &self.settings.launcher_root;
+        let venv = root.join(launcher::VENV_DIR);
+        if !venv.is_dir() {
+            return Err(format!(
+                "precondition 64 (launcher FAIL-CLOSED 64): no environment at {}",
+                venv.display()
+            ));
+        }
+        let python = launcher::interpreter(root);
+        if !python.is_file() {
+            return Err(format!(
+                "precondition 65 (launcher FAIL-CLOSED 65): {} exists but the interpreter {} does not",
+                venv.display(),
+                python.display()
+            ));
+        }
+        let out = File::create(attempt.join("preflight-stdout.txt"))
+            .map_err(|e| format!("preflight stdout: {e}"))?;
+        let err = File::create(attempt.join("preflight-stderr.txt"))
+            .map_err(|e| format!("preflight stderr: {e}"))?;
+        let line = format!("{} -c \"import {}\"", quote(&python), launcher::MODULE);
+        let mut job = Job::spawn(&line, root, environment, &out, &err).map_err(|e| {
+            format!(
+                "precondition 66 (launcher FAIL-CLOSED 66): cannot start {}: {e}",
+                python.display()
+            )
+        })?;
+        let code = job.wait(PREFLIGHT_TIMEOUT);
+        job.terminate();
+        match code {
+            Some(0) => Ok(python),
+            Some(code) => {
+                let text = std::fs::read_to_string(attempt.join("preflight-stderr.txt"))
+                    .unwrap_or_default();
+                let last = text
+                    .lines()
+                    .rev()
+                    .find(|l| !l.trim().is_empty())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                Err(format!(
+                    "precondition 66 (launcher FAIL-CLOSED 66): {} cannot run {} (exit {code}){}",
+                    python.display(),
+                    launcher::MODULE,
+                    if last.is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {last}")
+                    }
+                ))
+            }
+            None => Err(format!(
+                "precondition 66 (launcher FAIL-CLOSED 66): the import preflight did not finish within {} s",
+                PREFLIGHT_TIMEOUT.as_secs()
+            )),
+        }
     }
 
     fn launch(&mut self, selection: &[SubjectKey]) -> Result<(), String> {
@@ -203,17 +241,29 @@ impl ReporterCollector {
             .map_err(|e| format!("create {}: {e}", attempt.display()))?;
         std::fs::create_dir_all(self.settings.scratch_dir.join("cache"))
             .map_err(|e| format!("create cache: {e}"))?;
+        let environment = launcher::environment();
+        let identity = launcher::identity(&self.settings.launcher_root);
+        let python = self.preconditions(&attempt, &environment)?;
         let stdout =
             File::create(attempt.join("stdout.txt")).map_err(|e| format!("stdout file: {e}"))?;
         let stderr =
             File::create(attempt.join("stderr.txt")).map_err(|e| format!("stderr file: {e}"))?;
-        let identity = launcher::identity(&self.settings.launcher_root);
-        let line = self.command_line(&root, &attempt, env);
-        let mut job = Job::spawn(&line, &self.settings.launcher_root, &stdout, &stderr)
-            .map_err(|e| format!("cannot start the launcher: {e}"))?;
-        job.set_tracking(self.settings.shell_packaged);
+        let line = format!(
+            "{} -m {} {}",
+            quote(&python),
+            launcher::MODULE,
+            self.arguments(&root, &attempt, env)
+        );
+        let job = Job::spawn(
+            &line,
+            &self.settings.launcher_root,
+            &environment,
+            &stdout,
+            &stderr,
+        )
+        .map_err(|e| format!("cannot start the Reporter: {e}"))?;
         self.lines.push(format!(
-            "  collect  {} started: launcher pid {}, {}",
+            "  collect  {} started: reporter pid {}, {}",
             env.as_str(),
             job.pid(),
             attempt.display()
@@ -251,7 +301,7 @@ impl ReporterCollector {
                 .unwrap_or("")
                 .trim();
             let detail = format!(
-                "launcher exit {exit}{}",
+                "reporter exit {exit}{}",
                 if first.is_empty() {
                     String::new()
                 } else {
@@ -304,7 +354,7 @@ impl ReporterCollector {
             wall: running.started_at.elapsed(),
             exit,
             usage,
-            tree,
+            tree: tree.clone(),
             peak_cores: running.peak_cores,
             verdict: verdict.into(),
         };
@@ -318,16 +368,24 @@ impl ReporterCollector {
             stats.peak_cores,
             usage.peak_memory as f64 / (1024.0 * 1024.0),
         ));
-        if self.settings.shell_packaged {
-            self.lines.push(format!(
-                "  collect  tree: {} descendant(s) seen, {} outside the job (PowerShell 7 is an MSIX package; ended at the deadline \
-                 and at shutdown, not if the Observer is killed); tree cpu {:.1} s, peak tree working set {:.0} MiB",
-                tree.descendants,
-                tree.outside,
-                (usage.cpu + tree.outside_cpu).as_secs_f64(),
-                tree.peak_memory as f64 / (1024.0 * 1024.0),
-            ));
-        }
+        let images = tree
+            .images
+            .iter()
+            .map(|i| match (i.in_job, i.outside) {
+                (n, 0) => format!("{}×{n}", i.image),
+                (0, o) => format!("{}×{o} OUTSIDE", i.image),
+                (n, o) => format!("{}×{n} (+{o} OUTSIDE)", i.image),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        self.lines.push(format!(
+            "  collect  tree: {} descendant(s), {} outside the job; tree cpu {:.1} s, peak tree working set {:.0} MiB; {}",
+            tree.descendants,
+            tree.outside,
+            (usage.cpu + tree.outside_cpu).as_secs_f64(),
+            tree.peak_memory as f64 / (1024.0 * 1024.0),
+            if images.is_empty() { "no descendants".to_string() } else { images },
+        ));
         self.last_attempt = Some(running.attempt.clone());
         self.last_stats = Some(stats);
     }
@@ -368,9 +426,7 @@ impl Collector for ReporterCollector {
             return Some(done);
         }
         let running = self.running.as_mut()?;
-        if self.settings.shell_packaged {
-            running.job.track();
-        }
+        running.job.track();
         let now = Instant::now();
         let usage = running.job.usage();
         let cpu = usage.cpu + running.job.tree_usage().outside_cpu;
@@ -443,3 +499,9 @@ impl Collector for ReporterCollector {
 
 #[cfg(test)]
 mod tests;
+
+/// A path as one double-quoted command-line argument (no trailing separator,
+/// which would escape the closing quote).
+fn quote(path: &Path) -> String {
+    format!("\"{}\"", path.display().to_string().trim_end_matches('\\'))
+}
