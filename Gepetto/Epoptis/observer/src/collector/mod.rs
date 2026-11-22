@@ -1,12 +1,17 @@
 //! The Reporter bridge (BL-192 AP-5): the Observer's collector runs the
 //! unchanged Dependency Reporter as a contained child, one target per batch.
 //!
-//! - **Invocation:** `pwsh -NoProfile -NonInteractive -File <launcher_root>\
-//!   Gepetto\Epoptis\dependency_reporting\Invoke-DependencyReport.ps1
+//! - **Invocation:** `powershell.exe -NoProfile -NonInteractive -File
+//!   <launcher_root>\Gepetto\Epoptis\dependency_reporting\Invoke-DependencyReport.ps1
 //!   --repo-root <target> --reports-dir <scratch_dir>\<attempt>\reports
 //!   --cache-dir <scratch_dir>\cache`, for production also `--tools-root
 //!   --instance-root` from `production_context`; cwd = `launcher_root`;
 //!   stdout/stderr into `<attempt>\{stdout,stderr}.txt`. One run at a time.
+//!   The shell is the in-box Windows PowerShell 5.1, not PowerShell 7: on this
+//!   host PowerShell 7 is an MSIX package, and the non-package children of a
+//!   packaged process leave any job (measured: `cmd` and `ping` under it were
+//!   not in the job), so the Reporter's `python`, `uv`, `winget`, `npm` would
+//!   escape containment.
 //! - **Containment:** the tree runs in a kill-on-close Job Object ([`job`]);
 //!   the deadline (15 min), a shutdown (Ctrl+C, console close) and the
 //!   Observer's death end every descendant, and nothing outside the job.
@@ -44,21 +49,19 @@ pub struct Settings {
     /// `production_context.instance_root` (the tools root is in `roots`).
     pub instance_root: Option<PathBuf>,
     pub deadline: Duration,
-    /// The PowerShell that runs the launcher.
-    pub pwsh: PathBuf,
+    /// The Windows PowerShell that runs the launcher ([`windows_powershell`]).
+    pub shell: PathBuf,
 }
 
 impl Settings {
     pub const DEADLINE: Duration = Duration::from_secs(15 * 60);
 }
 
-/// The first `name` on PATH.
-pub fn find_on_path(name: &str) -> Option<PathBuf> {
-    std::env::var_os("PATH").and_then(|path| {
-        std::env::split_paths(&path)
-            .map(|dir| dir.join(name))
-            .find(|candidate| candidate.is_file())
-    })
+/// The in-box Windows PowerShell 5.1, if present.
+pub fn windows_powershell() -> Option<PathBuf> {
+    let root = std::env::var_os("SystemRoot")?;
+    let path = PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    path.is_file().then_some(path)
 }
 
 struct Running {
@@ -110,6 +113,14 @@ impl ReporterCollector {
         self.last_stats.as_ref()
     }
 
+    /// Whether `pid` is in the running collection's job (tests).
+    #[cfg(test)]
+    pub fn contains(&self, pid: u32) -> Option<bool> {
+        self.running
+            .as_ref()
+            .and_then(|running| running.job.contains(pid))
+    }
+
     /// The process id of the running launcher, if any.
     pub fn running_pid(&self) -> Option<u32> {
         self.running.as_ref().map(|running| running.job.pid())
@@ -137,7 +148,7 @@ impl ReporterCollector {
             |path: &Path| format!("\"{}\"", path.display().to_string().trim_end_matches('\\'));
         let mut line = format!(
             "{} -NoProfile -NonInteractive -File {} --repo-root {} --reports-dir {} --cache-dir {}",
-            quote(&self.settings.pwsh),
+            quote(&self.settings.shell),
             quote(&launcher::script(&self.settings.launcher_root)),
             quote(root),
             quote(&attempt.join("reports")),

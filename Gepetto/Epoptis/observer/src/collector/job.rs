@@ -254,3 +254,25 @@ impl Drop for Job {
 fn wide(text: &OsStr) -> Vec<u16> {
     text.encode_wide().chain(std::iter::once(0)).collect()
 }
+
+#[cfg(test)]
+impl Job {
+    /// Whether process `pid` is in this job.
+    pub fn contains(&self, pid: u32) -> Option<bool> {
+        use windows_sys::Win32::System::JobObjects::IsProcessInJob;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        // SAFETY: a query on a process handle opened and closed here.
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                return None;
+            }
+            let mut result = 0;
+            let ok = IsProcessInJob(handle, self.job, &mut result);
+            CloseHandle(handle);
+            (ok != 0).then_some(result != 0)
+        }
+    }
+}

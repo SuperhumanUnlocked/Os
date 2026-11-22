@@ -54,7 +54,7 @@ fn settings(launcher_root: &Path, scratch: &Path, target: &Path, deadline: Durat
         roots: RootSet::new(vec![(RootKey::Lane1, target.to_path_buf())], None),
         instance_root: None,
         deadline,
-        pwsh: find_on_path("pwsh.exe").expect("pwsh on PATH"),
+        shell: windows_powershell().expect("Windows PowerShell"),
     }
 }
 
@@ -404,6 +404,7 @@ fn one_commit_holds_every_state_and_host_rows_stay_once() {
         )
     );
     let host = subject("host", "host");
+    assert_eq!(host.freshness, Freshness::Fresh, "judged by its rows");
     let ids: Vec<&str> = host.rows.iter().map(|r| r.row_id.as_str()).collect();
     assert_eq!(ids, ["rust-toolchain", "uv", "winget"]);
     let winget = host.rows.iter().find(|r| r.row_id == "winget").unwrap();
@@ -499,10 +500,11 @@ fn initial_collection_queues_each_never_collected_target_once() {
 
 // --- containment, with real process trees ---------------------------------
 
-/// A launcher that starts a child that starts a grandchild, all sleeping.
+/// A launcher that starts a non-PowerShell child (`cmd`) that starts a
+/// grandchild (`ping`), all waiting.
 fn tree_launcher() -> tempfile::TempDir {
     stand_in(&format!(
-        "{ARGS}$c = Start-Process pwsh -NoNewWindow -PassThru -ArgumentList '-NoProfile','-Command','Start-Process pwsh -NoNewWindow -ArgumentList ''-NoProfile'',''-Command'',''Start-Sleep 600''; Start-Sleep 600'\n\
+        "{ARGS}$c = Start-Process cmd -NoNewWindow -PassThru -ArgumentList '/c','ping -n 600 127.0.0.1 > nul'\n\
          Start-Sleep -Seconds 3\nSet-Content (Join-Path $a['--reports-dir'] 'tree.ready') $c.Id\nStart-Sleep 600\n"
     ))
 }
@@ -578,7 +580,7 @@ fn wait_gone(processes: &[(u32, u64)]) -> Vec<u32> {
 #[test]
 fn every_end_of_a_run_ends_the_whole_tree_and_nothing_else() {
     let target = tempfile::tempdir().unwrap();
-    let mut unrelated = Command::new(find_on_path("pwsh.exe").unwrap())
+    let mut unrelated = Command::new(windows_powershell().unwrap())
         .args(["-NoProfile", "-Command", "Start-Sleep 300"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -600,6 +602,12 @@ fn every_end_of_a_run_ends_the_whole_tree_and_nothing_else() {
     wait_for_ready(scratch.path());
     let tree = tree_of(collector.running_pid().unwrap());
     assert!(tree.len() >= 3, "launcher, child, grandchild: {tree:?}");
+    let outside: Vec<u32> = tree
+        .iter()
+        .map(|(pid, _)| *pid)
+        .filter(|pid| collector.contains(*pid) != Some(true))
+        .collect();
+    assert_eq!(outside, Vec::<u32>::new(), "every descendant is in the job");
     let end = Instant::now() + Duration::from_secs(60);
     let outcomes = loop {
         if let Some(outcomes) = collector.poll(None) {

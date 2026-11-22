@@ -3,7 +3,8 @@
 //! `installed` and `declared` facts have no time expiry: they stay valid while
 //! the watch of their scope is unbroken, and the subject turns STALE on a change
 //! hint, a coverage gap or a changed source at start (all set `dirty`). Only the
-//! upstream `latest` expires, after its TTL. A subject is UNKNOWN without facts;
+//! upstream `latest` expires, after its TTL. A subject is UNKNOWN without facts
+//! (its own, or its rows' when it has none of its own, as the host subject);
 //! STALE when it is dirty, its facts are historical, or its `latest` expired;
 //! FRESH otherwise. Freshness never touches conformity: an expired `latest`
 //! makes the subject STALE, never DRIFT.
@@ -46,11 +47,21 @@ impl FreshnessPolicy {
         }
     }
 
+    /// A subject without facts of its own (the host subject) is judged by the
+    /// facts of its dependency rows.
     pub fn subject(&self, subject: &Subject, now: Timestamp) -> Freshness {
-        let facts: Vec<&Fact> = [&subject.installed, &subject.declared, &subject.latest]
+        let mut facts: Vec<&Fact> = [&subject.installed, &subject.declared, &subject.latest]
             .into_iter()
             .flatten()
             .collect();
+        if facts.is_empty() {
+            facts = subject
+                .rows
+                .iter()
+                .flat_map(|row| [&row.installed, &row.declared, &row.latest])
+                .flatten()
+                .collect();
+        }
         if facts.is_empty() {
             Freshness::Unknown
         } else if subject.dirty
