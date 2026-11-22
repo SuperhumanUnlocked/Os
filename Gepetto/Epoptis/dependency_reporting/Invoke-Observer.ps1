@@ -32,19 +32,32 @@
             process) until Ctrl+C or the console closes, and returns its exit
             code. -Instance is required; -Config defaults to the machine file.
 
-    Exit codes: 0 success (start: the Observer's own code), 1 build or tool
-    failure, 2 refused (missing argument, binary, receipt or hash mismatch).
+    rebuild-state
+            The operator verb that clears an AUTO_PAUSED state. Never builds;
+            the same refusals as start. Then runs
+
+                epoptis-observer rebuild-state --config <Config> --instance <Instance>
+
+            and returns its exit code (3 while a live Observer holds the
+            instance's state directory).
+
+    Exit codes: 0 success (start, rebuild-state: the Observer's own code), 1
+    build or tool failure, 2 refused (missing argument, binary, receipt or
+    hash mismatch).
 
 .EXAMPLE
     pwsh -NoProfile -File D:\Gepetto_Os\Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 build
 
 .EXAMPLE
     pwsh -NoProfile -File D:\Gepetto_Os\Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 start -Instance lane-1
+
+.EXAMPLE
+    pwsh -NoProfile -File D:\Gepetto_Os\Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 rebuild-state -Instance lane-1
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory, Position = 0)]
-    [ValidateSet('build', 'start')]
+    [ValidateSet('build', 'start', 'rebuild-state')]
     [string]$Verb,
 
     [string]$Instance,
@@ -177,8 +190,11 @@ function Invoke-Build {
     exit 0
 }
 
-function Invoke-Start {
-    if ([string]::IsNullOrWhiteSpace($Instance)) { Write-Refusal 'start needs -Instance <id>' }
+# The checks start and rebuild-state share: an instance, and the binary that the
+# receipt of the last build names, built from this lane's Cargo.lock. Returns the
+# receipt.
+function Assert-BuiltObserver {
+    if ([string]::IsNullOrWhiteSpace($Instance)) { Write-Refusal "$Verb needs -Instance <id>" }
     if (-not (Test-Path -LiteralPath $binaryPath -PathType Leaf)) {
         Write-Refusal "no binary at $binaryPath; run: build"
     }
@@ -208,12 +224,25 @@ function Invoke-Start {
     }
     Write-Host "[*] Observer: $binaryPath"
     Write-Host "[*] Built:    commit=$($receipt['commit']) dirty=$($receipt['dirty']) at $($receipt['built_at'])"
+    return $receipt
+}
+
+function Invoke-Start {
+    $null = Assert-BuiltObserver
     Write-Host "[*] Run:      instance=$Instance config=$Config (Ctrl+C stops it)"
     & $binaryPath run --config $Config --instance $Instance
+    exit $LASTEXITCODE
+}
+
+function Invoke-RebuildState {
+    $null = Assert-BuiltObserver
+    Write-Host "[*] Rebuild:  instance=$Instance config=$Config"
+    & $binaryPath rebuild-state --config $Config --instance $Instance
     exit $LASTEXITCODE
 }
 
 switch ($Verb) {
     'build' { Invoke-Build }
     'start' { Invoke-Start }
+    'rebuild-state' { Invoke-RebuildState }
 }
