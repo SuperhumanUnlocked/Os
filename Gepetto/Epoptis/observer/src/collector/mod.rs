@@ -36,7 +36,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use self::job::{Job, JobUsage};
+use self::job::{Job, JobUsage, TreeUsage};
 use crate::change::{RootKey, RootSet};
 use crate::coordinator::Collector;
 use crate::state::batch::{Outcome, SubjectDescriptor};
@@ -97,6 +97,8 @@ pub struct RunStats {
     pub wall: Duration,
     pub exit: Option<u32>,
     pub usage: JobUsage,
+    /// What tracking saw (only with the packaged shell).
+    pub tree: TreeUsage,
     pub peak_cores: f64,
     pub verdict: String,
 }
@@ -295,13 +297,14 @@ impl ReporterCollector {
 
     fn finish(&mut self, mut running: Running, exit: Option<u32>, verdict: &str) {
         let usage = running.job.usage();
-        let outside = running.job.tracked_outside();
+        let tree = running.job.tree_usage();
         running.job.terminate();
         let stats = RunStats {
             target: running.env.as_str().into(),
             wall: running.started_at.elapsed(),
             exit,
             usage,
+            tree,
             peak_cores: running.peak_cores,
             verdict: verdict.into(),
         };
@@ -317,8 +320,12 @@ impl ReporterCollector {
         ));
         if self.settings.shell_packaged {
             self.lines.push(format!(
-                "  collect  containment partial: {outside} descendant(s) ran outside the job (PowerShell 7 is an MSIX package); \
-                 they are ended at the deadline and at shutdown, not if the Observer is killed"
+                "  collect  tree: {} descendant(s) seen, {} outside the job (PowerShell 7 is an MSIX package; ended at the deadline \
+                 and at shutdown, not if the Observer is killed); tree cpu {:.1} s, peak tree working set {:.0} MiB",
+                tree.descendants,
+                tree.outside,
+                (usage.cpu + tree.outside_cpu).as_secs_f64(),
+                tree.peak_memory as f64 / (1024.0 * 1024.0),
             ));
         }
         self.last_attempt = Some(running.attempt.clone());
@@ -366,11 +373,12 @@ impl Collector for ReporterCollector {
         }
         let now = Instant::now();
         let usage = running.job.usage();
+        let cpu = usage.cpu + running.job.tree_usage().outside_cpu;
         let span = now.duration_since(running.sample.0).as_secs_f64();
         if span >= 0.25 {
-            let cores = usage.cpu.saturating_sub(running.sample.1).as_secs_f64() / span;
+            let cores = cpu.saturating_sub(running.sample.1).as_secs_f64() / span;
             running.peak_cores = running.peak_cores.max(cores);
-            running.sample = (now, usage.cpu);
+            running.sample = (now, cpu);
         }
         if running.started_at.elapsed() > self.settings.deadline {
             let running = self.running.take().expect("checked");

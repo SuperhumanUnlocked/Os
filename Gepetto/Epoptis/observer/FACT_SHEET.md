@@ -431,7 +431,7 @@ Per (guard, physical environment), from its `schedule.json` entry; checked every
 | Host | `host@host` holds every host-global row once (key: row id + resolved location; a row is host-global when it is no world, no watch-table tool, not under the target root and not an unexpanded token): installed/latest from the latest run, the declared verdict per root in `per_root`. Its conformity summarizes the per-root verdicts: any DRIFT, else any UNKNOWN, else any CONFORMS, else NOT_DECLARED. |
 | After commit | Subjects FRESH, dirty cleared, source identity stored (Coordinator); every attempt folder but the last is removed; the cache stays (the Reporter's 24 h floor). |
 | Triggers | A hint, a coverage loss or recovery, a due schedule or a manual request of any subject queues its target once. At start, every target none of whose subjects was ever collected is queued once; they run one after another. Nothing else collects. |
-| Terminal | `collect  <target> started: launcher pid <n>, <attempt>`; `collect  <target> collected\|failed (<code>)\|ended at the deadline\|ended by shutdown in <s> s: exit <c>, <n> processes, cpu <s> s (peak <x> cores), peak memory <m> MiB`. |
+| Terminal | `collect  <target> started: launcher pid <n>, <attempt>`; `collect  <target> collected\|failed (<code>)\|ended at the deadline\|ended by shutdown in <s> s: exit <c>, <n> processes, cpu <s> s (peak <x> cores), peak memory <m> MiB` (the job's accounting: with the MSIX shell only the in-job processes); with the MSIX shell also `collect  tree: <d> descendant(s) seen, <o> outside the job …; tree cpu <s> s, peak tree working set <m> MiB` (sampled each poll; membership taken at first sight). |
 
 ## Lane command
 

@@ -639,6 +639,13 @@ fn every_end_of_a_run_ends_the_whole_tree_and_nothing_else() {
             .all(|c| *c == Some(ObserverErrorCode::CollectionTimedOut))
     );
     assert_eq!(wait_gone(&tree), Vec::<u32>::new(), "deadline");
+    if packaged {
+        let stats = collector.last_stats().expect("stats");
+        assert!(
+            stats.tree.outside >= 2,
+            "cmd and ping counted outside: {stats:?}"
+        );
+    }
 
     // shutdown
     let launcher = tree_launcher();

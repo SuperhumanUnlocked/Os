@@ -58,13 +58,37 @@ pub struct JobUsage {
     pub active: u32,
 }
 
+/// One descendant seen by [`Job::track`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Tracked {
+    pid: u32,
+    started: u64,
+    /// Outside the job when first seen.
+    outside: bool,
+    /// The largest accumulated CPU time seen, milliseconds.
+    cpu_ms: u64,
+}
+
+/// What tracking saw of the whole tree.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TreeUsage {
+    pub descendants: usize,
+    pub outside: usize,
+    /// CPU of the descendants outside the job (the job's own is in [`JobUsage`]).
+    pub outside_cpu: Duration,
+    /// The largest summed working set of the tree in one sample, bytes.
+    pub peak_memory: u64,
+}
+
 /// A process tree running in its own kill-on-close job.
 pub struct Job {
     job: HANDLE,
     process: HANDLE,
     pid: u32,
-    /// Every descendant seen: (pid, start time).
-    tracked: Vec<(u32, u64)>,
+    /// Every descendant seen.
+    tracked: Vec<Tracked>,
+    /// The largest working set of the whole tree seen in one sample, bytes.
+    peak_tree_memory: u64,
     /// Track descendants (the shell is a packaged program).
     tracking: bool,
 }
@@ -87,6 +111,7 @@ impl Job {
             process: null_mut(),
             pid: 0,
             tracked: Vec::new(),
+            peak_tree_memory: 0,
             tracking: false,
         };
         // SAFETY: an all-zero JOBOBJECT_EXTENDED_LIMIT_INFORMATION is valid.
@@ -237,22 +262,46 @@ impl Job {
             }
             index += 1;
         }
-        for pid in tree.into_iter().skip(1) {
-            if let Some(process) = system.process(sysinfo::Pid::from_u32(pid)) {
-                let entry = (pid, process.start_time());
-                if !self.tracked.contains(&entry) {
-                    self.tracked.push(entry);
+        let mut memory = 0;
+        for (position, pid) in tree.into_iter().enumerate() {
+            let Some(process) = system.process(sysinfo::Pid::from_u32(pid)) else {
+                continue;
+            };
+            memory += process.memory();
+            if position == 0 {
+                continue;
+            }
+            let started = process.start_time();
+            let cpu_ms = process.accumulated_cpu_time();
+            match self
+                .tracked
+                .iter_mut()
+                .find(|t| t.pid == pid && t.started == started)
+            {
+                Some(known) => known.cpu_ms = known.cpu_ms.max(cpu_ms),
+                None => {
+                    let outside = self.contains(pid) == Some(false);
+                    self.tracked.push(Tracked {
+                        pid,
+                        started,
+                        outside,
+                        cpu_ms,
+                    });
                 }
             }
         }
+        self.peak_tree_memory = self.peak_tree_memory.max(memory);
     }
 
-    /// How many descendants were seen outside the job.
-    pub fn tracked_outside(&self) -> usize {
-        self.tracked
-            .iter()
-            .filter(|(pid, _)| self.contains(*pid) == Some(false))
-            .count()
+    /// What tracking saw of the tree.
+    pub fn tree_usage(&self) -> TreeUsage {
+        let outside: Vec<&Tracked> = self.tracked.iter().filter(|t| t.outside).collect();
+        TreeUsage {
+            descendants: self.tracked.len(),
+            outside: outside.len(),
+            outside_cpu: Duration::from_millis(outside.iter().map(|t| t.cpu_ms).sum()),
+            peak_memory: self.peak_tree_memory,
+        }
     }
 
     /// End every process in the job, and every tracked descendant that is
@@ -268,14 +317,14 @@ impl Job {
             return;
         };
         system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-        for (pid, started) in &self.tracked {
+        for tracked in &self.tracked {
             if system
-                .process(sysinfo::Pid::from_u32(*pid))
-                .is_some_and(|p| p.start_time() == *started)
+                .process(sysinfo::Pid::from_u32(tracked.pid))
+                .is_some_and(|p| p.start_time() == tracked.started)
             {
                 // SAFETY: a handle opened for termination and closed here.
                 unsafe {
-                    let handle = OpenProcess(PROCESS_TERMINATE, 0, *pid);
+                    let handle = OpenProcess(PROCESS_TERMINATE, 0, tracked.pid);
                     if !handle.is_null() {
                         TerminateProcess(handle, 1);
                         CloseHandle(handle);
