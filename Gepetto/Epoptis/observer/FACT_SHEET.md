@@ -1,25 +1,105 @@
-# Epoptis Observer — Cargo skeleton with frozen dependency lock
+# Epoptis Observer — foundation (BL-192 AP-1)
 
 ## Purpose and boundary
 
-The future Epoptis Observer (BL-192) as a Rust project. Today it holds only the declared direct
-dependency set, its own complete `Cargo.lock` and a bounded binary skeleton, so that the
-dependency graph, cache and Windows build can be qualified before any behaviour exists.
-
-**No behaviour until BL-192.** `src/main.rs` uses no dependency and does no I/O beyond
-stdout/stderr: `epoptis-observer --version` prints `epoptis-observer 0.0.0` and exits 0; any
-other invocation prints one usage line to stderr and exits 2. No HTTP, watcher, scheduler,
-lifecycle, governance or IPC code. Cargo 1.100 therefore reports `unused dependency` for the
-direct crates; that is expected for the skeleton.
+The Epoptis Observer (BL-192) as a Rust project. AP-1 delivers the foundation: a lane-built
+binary that reads its machine configuration file once, runs in the foreground of a visible
+terminal and exits cleanly. It observes nothing yet. There is no listener, watcher,
+scheduler, state file, collector, child process or Job Object code; the declared port is
+reported, not bound. MainHost does not start the Observer: it is lane-started by hand
+(below) and is not a service.
 
 | File | Role |
 |---|---|
-| `Cargo.toml` | Package `epoptis-observer` 0.0.0, edition 2024, `rust-version = "1.100"`, `publish = false`; the 14 direct crates with their features. |
-| `Cargo.lock` | The Observer's own complete lock (lockfile version 4), all targets. Not shared with any other Rust project. |
-| `rust-toolchain.toml` | Selects toolchain 1.100.0, profile minimal, components rustfmt, clippy, llvm-tools, target `x86_64-pc-windows-msvc` for every cargo command run in this directory. |
-| `src/main.rs` | The `--version` skeleton. |
+| `Cargo.toml` | Package `epoptis-observer` 0.0.0, edition 2024, `rust-version = "1.100"`, `publish = false`; the 14 direct crates with their features. `[lints.cargo] unused_dependencies = "allow"`: the frozen baseline declares crates that later APs use, and Cargo 1.100 reports each unused one; remove the allow once every declared crate is used. |
+| `Cargo.lock` | The Observer's own complete lock (lockfile version 4), all targets. Not shared with any other Rust project. Unchanged by AP-1. |
+| `rust-toolchain.toml` | Selects toolchain 1.100.0, profile minimal, components rustfmt, clippy, llvm-tools, target `x86_64-pc-windows-msvc` for every cargo command run in this directory. Maintenance-guarded. |
+| `src/main.rs` | Command line, start facts, foreground wait for the shutdown events (tokio current-thread runtime, `tokio::signal::windows`). |
+| `src/config.rs` | The closed configuration schema and its refusals (serde_json `Value`, no derive, no generic loader); its unit tests. |
+| `src/timestamp.rs` | UTC timestamps for console lines (`YYYY-MM-DDTHH:MM:SS.mmmZ`), no date-time crate. |
 | `tests/api_probes.rs` | Seven compile-only API probes (below); compiled by `cargo test --no-run`, never run. |
-| `tests/cli.rs` | The only executed tests: the built binary (`CARGO_BIN_EXE_epoptis-observer`) prints `epoptis-observer 0.0.0` for `--version` with exit 0, and exits 2 with the usage line for an unknown argument. |
+| `tests/cli.rs` | The command-line contract against the built binary (`CARGO_BIN_EXE_epoptis-observer`): `--version`; usage and exit 2 for every other invocation; a refused configuration exits 1 with nothing printed on stdout. |
+
+## Command line
+
+| Invocation | Behaviour | Exit |
+|---|---|---|
+| `epoptis-observer --version` | Prints `epoptis-observer 0.0.0`. | 0 |
+| `epoptis-observer run --config <path> --instance <id>` | Reads and validates `<path>` once for instance `<id>`. On success it installs the shutdown handlers, prints the timestamped start facts (instance, port, the three roots, the config path) and waits. Ctrl+C, Ctrl+Break or closing the console prints `<time> epoptis-observer shutdown (ctrl_c\|ctrl_break\|console_close)`. Writes to a console that has gone away are ignored, so a close still exits 0. | 0 |
+| the same, invalid configuration | One refusal line on stderr (below); no start fact, no runtime, nothing started. | 1 |
+| anything else (no argument, unknown or repeated option, missing value, empty instance, extra argument) | `usage: epoptis-observer --version \| epoptis-observer run --config <path> --instance <id>` on stderr. | 2 |
+
+The two `run` options may come in either order; each must appear exactly once.
+
+## Configuration file
+
+One JSON file per machine, `D:\Gepetto_Local\machine-config\observer.local.json` on this
+host. It sits beside the lane-provision inputs, which read only their own two named files
+(`client_topology.local.json`, `registry_placement.local.json`), so this file does not affect
+them. The schema is closed and typed:
+
+```json
+{
+  "roots": { "production": "D:\\Gepetto_Prod\\current", "lane_1": "D:\\Gepetto_Os", "lane_2": "D:\\Gepetto_Os_Worktrees\\lane-2" },
+  "instances": { "lane-1": { "port": 18900 }, "lane-2": { "port": 28900 } }
+}
+```
+
+- `roots` holds exactly `production`, `lane_1` and `lane_2`. Each is an absolute Windows path,
+  or `null` when that root does not exist on this machine.
+- `instances` maps an instance id to exactly `{ "port": <integer 1..65535> }`.
+- The file is read once at start. There is no reload, overlay, environment override or
+  fallback. The Observer neither imports nor reads `Gepetto/config`.
+
+Every refusal is one line naming the file, the entry (a dotted path) and its value:
+`observer configuration refused: <file>: <entry> = <value>: <reason>`. The checks run in this
+order, and the first failure is reported:
+
+| Refusal | Entry / value shown |
+|---|---|
+| file unreadable; not JSON; top level not an object | `<file>` / `<unread>`; `<document>` / `<unparsed>`; `<document>` / the value |
+| unknown key (top level, in `roots`, in an instance) | e.g. `roots.lane_3` / `"D:\\X"` |
+| required key missing | e.g. `roots.lane_2` / `<absent>` |
+| a root that is neither a string nor null | e.g. `roots.production` / `7` |
+| relative root (also drive-relative `D:x`) | e.g. `roots.lane_1` / `"Gepetto_Os"` |
+| duplicate non-null root (compared case-insensitively, either separator, trailing separator ignored) | the later root / its value, naming the earlier one |
+| instance declaration that is not an object; port that is not an integer | e.g. `instances.lane-1.port` / `"18900"` |
+| port outside 1..65535 | e.g. `instances.lane-1.port` / `70000` |
+| duplicate port | the later instance in key order / its port, naming the earlier one |
+| requested instance not declared | `instances.<id>` / `<absent>` |
+
+## Lane command
+
+`Gepetto/Epoptis/dependency_reporting/Invoke-Observer.ps1` builds and starts the Observer of
+the lane it lives in (three levels above it). It sits in the Epoptis reporter package, whose
+prefix the `epoptis.dependency_reporting` Family bounds, and not under `observer/**`, which has
+no Family and plans GLOBAL.
+
+- `build` follows the Commands rules below. It runs the release profile from this
+  directory, with `RUSTUP_AUTO_INSTALL=0`, `CARGO_NET_OFFLINE=true`, `RUSTC_WRAPPER` and
+  `RUSTFLAGS` unset, and `--offline --frozen --target x86_64-pc-windows-msvc`. The target
+  directory is `<lane drive>\Temp\epoptis-observer\<first 12 hex of sha256(lowercase lane root)>`,
+  outside the repository and short. The caller's environment is restored afterwards. It then
+  writes `epoptis-observer.receipt.json` beside
+  `x86_64-pc-windows-msvc\release\epoptis-observer.exe`, atomically, UTF-8 without BOM. The
+  receipt has exactly these keys:
+  - `schema` (1), `crate`, `version` (the binary's `--version` output);
+  - `commit` (HEAD) and `dirty`: any porcelain entry under `Gepetto/Epoptis/observer`;
+  - `cargo_lock_sha256`, checked unchanged across the build, and `binary_sha256`;
+  - `toolchain{rustc,cargo}` (`-V` output), `target`, `profile`, `lane_root`, `built_at` (UTC).
+- `start -Instance <id> [-Config <path>]` never builds. `-Config` defaults to the machine file.
+  It refuses with exit 2 when any of these holds:
+  - `-Instance` is missing;
+  - the binary or the receipt is missing;
+  - the receipt is not JSON or its key set differs;
+  - the receipt's `cargo_lock_sha256` differs from the lane's `Cargo.lock`;
+  - the binary's sha256 differs from the receipt.
+
+  Otherwise it runs `epoptis-observer run --config <Config> --instance <id>` in the foreground
+  of the calling terminal and returns the Observer's exit code.
+- Exit codes: 0 success, 1 build or tool failure, 2 refused.
+
+## How versions are owned
 
 ## How versions are owned
 
@@ -70,13 +150,19 @@ created.
 | P6 `p6_tracing` | Diagnostics | `info_span!`, `info!`, `debug!`, `warn!` (P4), `subscriber::with_default`; tracing-subscriber `fmt()` with `with_ansi(false)`, `with_target`, `with_max_level`, `with_writer`, `finish`, `try_init` | tracing `std`; tracing-subscriber `fmt` |
 | P7 `p7_process_inspection`, `p7_signal_and_files`, `p7_replace_file` | Process inspection, shutdown signal, async file I/O, Win32 atomic replace | sysinfo `System::new` (returns `Result` in 0.40), `refresh_processes(ProcessesToUpdate::All, ..)`, `refresh_processes_specifics(ProcessesToUpdate::Some, .., ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet))`, `Process::{pid, parent, exe, start_time}`; `tokio::signal::ctrl_c`; `tokio::fs::{write, OpenOptions, File}` with `AsyncReadExt::read_to_end`, `AsyncWriteExt::{write_all, flush}`, `File::sync_all`; `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING \| MOVEFILE_WRITE_THROUGH` | sysinfo `system`; tokio `signal`, `fs`, `io-util`; windows-sys `Win32_Storage_FileSystem` |
 
-**Compile-only until BL-192.** The probes are not regression tests and are not run in this BL;
-BL-192 replaces them with the real implementation and its own tests. Every declared direct crate
-and feature is now referenced by at least one probe.
+**Compile-only until replaced.** The probes are not regression tests and are never run. A
+BL-192 AP removes a probe once real code uses that probe's API, and covers the code with its own
+tests. Every declared direct crate and feature is still referenced by at least one probe.
+
+AP-1 removed none. Its real code uses `tokio::signal::windows::{ctrl_c, ctrl_break, ctrl_close}`
+on a current-thread runtime, not P7's `tokio::signal::ctrl_c` or P2's multi-thread runtime. It
+reads `serde_json::from_slice` into an untyped `Value`, not P5's typed `Snapshot`. No probe's API
+is wholly in use.
 
 ## Commands
 
-Run from `Gepetto/Epoptis/observer`, so `rust-toolchain.toml` selects 1.100.0, with
+For a lane build and start use the lane command above. The commands below are the
+qualification set. Run them from `Gepetto/Epoptis/observer`, so `rust-toolchain.toml` selects 1.100.0, with
 `RUSTUP_AUTO_INSTALL=0` (a missing toolchain or component refuses instead of installing),
 `CARGO_TARGET_DIR` outside the repository (no `target` directory is ignored here) and short
 (for example `D:\Temp\<name>`), and `RUSTC_WRAPPER` unset. A short target path is required:

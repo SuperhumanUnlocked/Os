@@ -1,5 +1,5 @@
-# Epoptis Observer: behaviour-free skeleton with the frozen BL-183 AP-0 direct
-# dependency baseline. No behaviour until BL-192; see FACT_SHEET.md.
+# Epoptis Observer: BL-192 AP-1 foundation (configuration, foreground run) on
+# the frozen BL-183 AP-0 direct dependency baseline; see FACT_SHEET.md.
 # Versions are the frozen baseline (notify raised to 9.0.0 by PL ruling);
 # Cargo.lock holds the exact resolution.
 
@@ -25,3 +25,10 @@ arc-swap = { version = "1.9.5", default-features = false }
 tempfile = "3.27.0"
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt"] }
+
+# The frozen baseline declares crates that later BL-192 APs use (HTTP surface,
+# watcher, Job Object, state publication, diagnostics). Until then Cargo 1.100
+# reports each of them as an unused dependency; this keeps that expected state
+# out of the zero-warning gate. Remove once every declared crate is used.
+[lints.cargo]
+unused_dependencies = "allow"
