@@ -406,7 +406,7 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
     match &projection.pause {
         None => event("  pause    none"),
         Some(pause) => event(&format!(
-            "  pause    AUTO_PAUSED {}: {} (clear with rebuild-state)",
+            "  pause    AUTO_PAUSED {}: {} (clear with: control --action request_scan --mode recovery; or rebuild-state while stopped)",
             pause.reason.as_str(),
             pause.detail
         )),
