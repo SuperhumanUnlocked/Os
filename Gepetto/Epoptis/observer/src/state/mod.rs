@@ -173,7 +173,10 @@ impl Store {
             report.interrupted_attempt = Some(attempt.id.clone());
             let next = batch::interrupt(loaded, &store.policy, now);
             store.write(CURRENT_FILE, &next, "recovery")?;
-            store.publish(Some(next), schedule, None);
+            // The committed generation is AUTO_PAUSED; the projection's pause
+            // says so too (it decides every refusal and the start facts).
+            let pause = next.recovery.pause.clone();
+            store.publish(Some(next), schedule, pause);
             return Ok((store, report));
         }
         let pause = pause.or_else(|| current.as_ref().and_then(|c| c.recovery.pause.clone()));

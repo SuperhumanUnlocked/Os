@@ -641,6 +641,11 @@ fn a_writer_killed_at_any_commit_step_recovers_to_one_coherent_generation() {
         if expect_interrupted {
             assert_eq!(current.recovery.state, RecoveryState::AutoPaused, "{point}");
             assert_eq!(
+                store.projection().pause.as_ref().map(|p| p.reason),
+                Some(PauseReason::InterruptedAttempt),
+                "{point}: the projection is paused as committed"
+            );
+            assert_eq!(
                 current.last_attempt.as_ref().map(|t| t.outcome),
                 Some(AttemptOutcome::Interrupted),
                 "{point}"
