@@ -3,6 +3,7 @@
 use std::io::{BufRead as _, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 fn observer(arguments: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_epoptis-observer"))
@@ -88,11 +89,12 @@ fn a_refused_configuration_exits_one_and_starts_nothing() {
 struct Running {
     child: Child,
     facts: String,
+    lines: std::sync::mpsc::Receiver<String>,
 }
 
 impl Running {
     fn start(config: &Path) -> Self {
-        let child = Command::new(env!("CARGO_BIN_EXE_epoptis-observer"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_epoptis-observer"))
             .args([
                 "run",
                 "--config",
@@ -105,13 +107,21 @@ impl Running {
             .stderr(Stdio::null())
             .spawn()
             .expect("observer starts");
+        let stdout = child.stdout.take().unwrap();
+        let (sender, lines) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if sender.send(line).is_err() {
+                    return;
+                }
+            }
+        });
         let mut running = Self {
             child,
             facts: String::new(),
+            lines,
         };
-        let stdout = running.child.stdout.take().unwrap();
-        for line in BufReader::new(stdout).lines() {
-            let line = line.unwrap();
+        while let Ok(line) = running.lines.recv_timeout(Duration::from_secs(30)) {
             running.facts.push_str(&line);
             running.facts.push('\n');
             if line.contains(" running; ") {
@@ -119,6 +129,19 @@ impl Running {
             }
         }
         panic!("observer ended before running:\n{}", running.facts);
+    }
+
+    /// Every line printed within `span`.
+    fn lines_within(&self, span: Duration) -> Vec<String> {
+        let end = Instant::now() + span;
+        let mut out = Vec::new();
+        while let Some(left) = end.checked_duration_since(Instant::now()) {
+            match self.lines.recv_timeout(left) {
+                Ok(line) => out.push(line),
+                Err(_) => break,
+            }
+        }
+        out
     }
 }
 
@@ -213,4 +236,74 @@ fn run_shows_and_guards_the_state_and_rebuild_state_clears_a_pause() {
     );
     assert!(resumed.facts.contains("pause    none"), "{}", resumed.facts);
     drop(resumed);
+}
+
+/// The real binary watching a scratch lane root: churn (bytecode, caches,
+/// sources) prints nothing and writes nothing; a changed lock prints the hint
+/// and records the subject dirty/STALE and queued once, and no batch starts; a
+/// second change of the same subject writes nothing new.
+#[test]
+fn run_records_a_hint_once_and_ignores_churn() {
+    let scratch = tempfile::tempdir().expect("temp dir");
+    let lane = scratch.path().join("lane");
+    let state_dir = scratch.path().join("state");
+    for (path, text) in [
+        ("uv.lock", "version = 1\n"),
+        ("pyproject.toml", "[project]\n"),
+    ] {
+        std::fs::create_dir_all(&lane).unwrap();
+        std::fs::write(lane.join(path), text).unwrap();
+    }
+    let config = scratch.path().join("observer.local.json");
+    let document = serde_json::json!({
+        "roots": { "production": null, "lane_1": lane, "lane_2": null },
+        "instances": { "lane-1": { "port": 18900, "state_dir": state_dir } }
+    });
+    std::fs::write(&config, document.to_string()).unwrap();
+    let running = Running::start(&config);
+    assert!(running.facts.contains("  watch    "), "{}", running.facts);
+
+    std::fs::create_dir_all(lane.join("__pycache__")).unwrap();
+    std::fs::write(lane.join("__pycache__").join("x.cpython-314.pyc"), "x").unwrap();
+    std::fs::create_dir_all(lane.join(".pytest_cache")).unwrap();
+    std::fs::write(lane.join("conftest.py"), "x").unwrap();
+    let churn = running.lines_within(Duration::from_secs(4));
+    assert!(churn.is_empty(), "{churn:?}");
+    assert_eq!(
+        std::fs::read_dir(&state_dir).unwrap().count(),
+        0,
+        "nothing written"
+    );
+
+    std::fs::write(lane.join("uv.lock"), "version = 2\n").unwrap();
+    let lines = running.lines_within(Duration::from_secs(5)).join("\n");
+    for needle in [
+        "hint     uv-world-root@lane_1 changed: uv.lock",
+        "uv-world-root@lane_1 recorded dirty/STALE (CHANGE_HINT)",
+        "no collector in this build, no batch starts",
+    ] {
+        assert!(lines.contains(needle), "{needle}: {lines}");
+    }
+    let read = || -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(state_dir.join("current.json")).unwrap()).unwrap()
+    };
+    let current = read();
+    assert_eq!(current["generation"], 1);
+    let subject = &current["subjects"][0];
+    assert_eq!(
+        (
+            &subject["dirty"],
+            &subject["activity"],
+            &subject["stale_reason"]["code"]
+        ),
+        (
+            &serde_json::json!(true),
+            &serde_json::json!("QUEUED"),
+            &serde_json::json!("CHANGE_HINT")
+        )
+    );
+
+    std::fs::write(lane.join("uv.lock"), "version = 3\n").unwrap();
+    running.lines_within(Duration::from_secs(4));
+    assert_eq!(read()["generation"], 1, "persisted once");
 }

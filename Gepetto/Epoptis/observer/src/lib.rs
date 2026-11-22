@@ -1,7 +1,12 @@
-//! Epoptis Observer library: configuration, durable state, timestamps. The
-//! `epoptis-observer` binary (`main.rs`) is its command line; a later collector
-//! (BL-192 AP-5) drives the batch API in [`state`].
+//! Epoptis Observer library: configuration, durable state, change triggers,
+//! coordination, timestamps. The `epoptis-observer` binary (`main.rs`) is its
+//! command line; a later collector (BL-192 AP-5) plugs into the
+//! [`coordinator::Collector`] seam.
 
+pub mod change;
 pub mod config;
+pub mod console;
+pub mod coordinator;
+pub mod runner;
 pub mod state;
 pub mod timestamp;

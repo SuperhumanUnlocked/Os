@@ -1,38 +1,37 @@
-//! Freshness: a typed time-to-live per source kind.
+//! Freshness (PM/PL ruling, BL-192 AP-4).
 //!
-//! A fact is FRESH while `as_of + ttl(source kind)` has not passed, else STALE.
-//! A subject is STALE when any present fact is, or when its facts are historical
-//! (kept from the last success after a failed attempt); UNKNOWN when it has no
-//! facts; FRESH otherwise. Freshness never touches conformity: an expired
-//! upstream `latest` makes the subject STALE, never DRIFT, and leaves the
-//! collector's CONFORMS/DRIFT/UNKNOWN as it was.
+//! `installed` and `declared` facts have no time expiry: they stay valid while
+//! the watch of their scope is unbroken, and the subject turns STALE on a change
+//! hint, a coverage gap or a changed source at start (all set `dirty`). Only the
+//! upstream `latest` expires, after its TTL. A subject is UNKNOWN without facts;
+//! STALE when it is dirty, its facts are historical, or its `latest` expired;
+//! FRESH otherwise. Freshness never touches conformity: an expired `latest`
+//! makes the subject STALE, never DRIFT.
 
 use std::time::Duration;
 
 use super::model::{Fact, Freshness, SourceKind, Subject};
 use crate::timestamp::Timestamp;
 
-const HOUR: u64 = 3_600;
+const DAY: u64 = 86_400;
 
-/// The TTL of each source kind.
+/// The time-to-live of each source kind; `None` = no time expiry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FreshnessPolicy {
-    pub local_inspection: Duration,
-    pub declaration: Duration,
-    pub upstream_registry: Duration,
+    pub local_inspection: Option<Duration>,
+    pub declaration: Option<Duration>,
+    pub upstream_registry: Option<Duration>,
 }
 
 impl FreshnessPolicy {
-    /// The values this build runs with (proposed in BL-192 AP-3, pending PM
-    /// ruling): a daily local check plus two hours of slack, a weekly upstream
-    /// check plus one day.
-    pub const PROPOSED: Self = Self {
-        local_inspection: Duration::from_secs(26 * HOUR),
-        declaration: Duration::from_secs(26 * HOUR),
-        upstream_registry: Duration::from_secs(8 * 24 * HOUR),
+    /// The ruled values: local facts never expire by time, upstream after 8 days.
+    pub const RULED: Self = Self {
+        local_inspection: None,
+        declaration: None,
+        upstream_registry: Some(Duration::from_secs(8 * DAY)),
     };
 
-    pub fn ttl(&self, kind: SourceKind) -> Duration {
+    pub fn ttl(&self, kind: SourceKind) -> Option<Duration> {
         match kind {
             SourceKind::LocalInspection => self.local_inspection,
             SourceKind::Declaration => self.declaration,
@@ -41,10 +40,9 @@ impl FreshnessPolicy {
     }
 
     pub fn fact(&self, fact: &Fact, now: Timestamp) -> Freshness {
-        if now <= fact.as_of.plus(self.ttl(fact.source.kind)) {
-            Freshness::Fresh
-        } else {
-            Freshness::Stale
+        match self.ttl(fact.source.kind) {
+            Some(ttl) if now > fact.as_of.plus(ttl) => Freshness::Stale,
+            _ => Freshness::Fresh,
         }
     }
 
@@ -55,7 +53,8 @@ impl FreshnessPolicy {
             .collect();
         if facts.is_empty() {
             Freshness::Unknown
-        } else if subject.historical
+        } else if subject.dirty
+            || subject.historical
             || facts
                 .iter()
                 .any(|fact| self.fact(fact, now) == Freshness::Stale)

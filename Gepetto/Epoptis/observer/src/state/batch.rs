@@ -9,7 +9,7 @@ use super::freshness::FreshnessPolicy;
 use super::model::{
     Activity, Applicability, Attempt, AttemptOutcome, AttemptStatus, Conformity, Coverage, Current,
     Fact, Freshness, ObserverError, ObserverErrorCode, Pause, PauseReason, Recovery, RecoveryState,
-    SCHEMA_VERSION, SourceKind, Subject, SubjectKey, SubjectStatus, Writer,
+    SCHEMA_VERSION, SourceKind, StaleReason, Subject, SubjectKey, SubjectStatus, Writer,
 };
 use crate::timestamp::Timestamp;
 
@@ -41,6 +41,9 @@ pub struct ObservedFacts {
     pub latest: Option<Fact>,
     /// The collector's verdict; CONFORMS or DRIFT needs installed and declared.
     pub conformity: Conformity,
+    /// The identity of the subject's defining files when the facts were
+    /// collected, attached by the coordinator (not the collector).
+    pub source_identity: Option<String>,
 }
 
 /// Why a transition was refused. Nothing was committed.
@@ -134,24 +137,9 @@ pub fn begin(
                 subject.client_refs = descriptor.client_refs.clone();
                 subject.activity = Activity::Running;
             }
-            None => next.subjects.push(Subject {
-                physical_id: key.physical_id.clone(),
-                host_id: descriptor.host_id.clone(),
-                environment_aliases: descriptor.environment_aliases.clone(),
-                client_refs: descriptor.client_refs.clone(),
-                guard: key.guard.clone(),
-                applicability: Applicability::Applicable,
-                installed: None,
-                declared: None,
-                latest: None,
-                historical: false,
-                last_success_at: None,
-                conformity: Conformity::Unknown,
-                freshness: Freshness::Unknown,
-                activity: Activity::Running,
-                coverage: Coverage::None,
-                error: None,
-            }),
+            None => next
+                .subjects
+                .push(new_subject(descriptor, Activity::Running)),
         }
     }
     let scope: Vec<SubjectKey> = selection.iter().map(|d| d.key.clone()).collect();
@@ -208,6 +196,9 @@ pub fn complete(
                 subject.declared = facts.declared.clone();
                 subject.latest = facts.latest.clone();
                 subject.historical = false;
+                subject.dirty = false;
+                subject.stale_reason = None;
+                subject.source_identity = facts.source_identity.clone();
                 subject.last_success_at = Some(now);
                 subject.conformity = facts.conformity;
                 subject.activity = Activity::Idle;
@@ -219,6 +210,8 @@ pub fn complete(
                 subject.declared = None;
                 subject.latest = None;
                 subject.historical = false;
+                subject.dirty = false;
+                subject.stale_reason = None;
                 subject.last_success_at = Some(now);
                 subject.conformity = Conformity::Unknown;
                 subject.activity = Activity::Idle;
@@ -286,6 +279,68 @@ pub fn interrupt(prev: &Current, policy: &FreshnessPolicy, now: Timestamp) -> Cu
         since: now,
     });
     advance(next, policy, now)
+}
+
+/// The next generation with every subject of `marks` dirty (STALE, never FRESH)
+/// and QUEUED for re-observation, with the reason. A subject not yet known enters
+/// with no facts. A subject that is already dirty and QUEUED or RUNNING is left
+/// as it is, so a burst of hints persists once: `None` when nothing changed.
+pub fn mark(
+    prev: &Current,
+    marks: &[(SubjectDescriptor, StaleReason)],
+    policy: &FreshnessPolicy,
+    now: Timestamp,
+) -> Result<Option<Current>, BatchRefusal> {
+    writable(prev)?;
+    let mut next = prev.clone();
+    let mut changed = false;
+    for (descriptor, reason) in marks {
+        let subject = match next.subjects.iter_mut().find(|s| s.key() == descriptor.key) {
+            Some(subject) => subject,
+            None => {
+                next.subjects
+                    .push(new_subject(descriptor, Activity::Queued));
+                next.subjects.last_mut().expect("just pushed")
+            }
+        };
+        let settled = subject.dirty
+            && matches!(subject.activity, Activity::Queued | Activity::Running)
+            && subject.stale_reason.is_some();
+        if settled {
+            continue;
+        }
+        subject.dirty = true;
+        subject.stale_reason = Some(reason.clone());
+        if subject.activity != Activity::Running {
+            subject.activity = Activity::Queued;
+        }
+        changed = true;
+    }
+    Ok(changed.then(|| advance(next, policy, now)))
+}
+
+/// The next generation with each known subject of `keys` recorded as not
+/// observable now (its defining files did not settle): facts kept as historical,
+/// conformity UNKNOWN, FAILED with the Observer's error, dirty with `reason`.
+/// Never pauses. `None` when no key names a known subject.
+pub fn mark_unobservable(
+    prev: &Current,
+    keys: &[SubjectKey],
+    reason: &StaleReason,
+    error: &ObserverError,
+    policy: &FreshnessPolicy,
+    now: Timestamp,
+) -> Result<Option<Current>, BatchRefusal> {
+    writable(prev)?;
+    let mut next = prev.clone();
+    let mut changed = false;
+    for subject in next.subjects.iter_mut().filter(|s| keys.contains(&s.key())) {
+        fail(subject, error.clone());
+        subject.dirty = true;
+        subject.stale_reason = Some(reason.clone());
+        changed = true;
+    }
+    Ok(changed.then(|| advance(next, policy, now)))
 }
 
 /// A fresh, empty generation for `rebuild-state`, numbered after `previous`.
@@ -371,6 +426,30 @@ pub fn validate(current: &Current) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn new_subject(descriptor: &SubjectDescriptor, activity: Activity) -> Subject {
+    Subject {
+        physical_id: descriptor.key.physical_id.clone(),
+        host_id: descriptor.host_id.clone(),
+        environment_aliases: descriptor.environment_aliases.clone(),
+        client_refs: descriptor.client_refs.clone(),
+        guard: descriptor.key.guard.clone(),
+        applicability: Applicability::Applicable,
+        installed: None,
+        declared: None,
+        latest: None,
+        historical: false,
+        dirty: false,
+        stale_reason: None,
+        source_identity: None,
+        last_success_at: None,
+        conformity: Conformity::Unknown,
+        freshness: Freshness::Unknown,
+        activity,
+        coverage: Coverage::None,
+        error: None,
+    }
 }
 
 fn writable(prev: &Current) -> Result<(), BatchRefusal> {

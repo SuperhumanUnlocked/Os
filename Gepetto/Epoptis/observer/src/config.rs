@@ -21,6 +21,8 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 
 const TOP_KEYS: [&str; 2] = ["instances", "roots"];
+/// Optional top-level keys: absent is the same as `null`.
+const OPTIONAL_TOP_KEYS: [&str; 1] = ["launcher_root"];
 const ROOT_KEYS: [&str; 3] = ["production", "lane_1", "lane_2"];
 const INSTANCE_KEYS: [&str; 2] = ["port", "state_dir"];
 /// Longest value echoed in a refusal; longer values are cut with `...`.
@@ -54,6 +56,9 @@ pub struct Config {
     pub port: u16,
     /// The instance's state directory (created at start when absent).
     pub state_dir: PathBuf,
+    /// The interpreter launcher root (for example uv's managed Pythons) whose
+    /// writes count as an installation in progress; optional.
+    pub launcher_root: Option<PathBuf>,
 }
 
 /// Why a configuration was refused.
@@ -130,12 +135,32 @@ pub fn parse(path: &Path, bytes: &[u8], instance: &str) -> Result<Config, Refusa
     })?;
     let top = object(&document, "<document>")
         .map_err(|(e, v, d)| refuse(RefusalKind::WrongType, &e, &v, &d))?;
-    closed(top, &TOP_KEYS, "").map_err(|(k, e, v, d)| refuse(k, &e, &v, &d))?;
+    closed(top, &TOP_KEYS, &OPTIONAL_TOP_KEYS, "").map_err(|(k, e, v, d)| refuse(k, &e, &v, &d))?;
+    let launcher_root = match top.get("launcher_root") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(text)) if Path::new(text).is_absolute() => Some(PathBuf::from(text)),
+        Some(Value::String(_)) => {
+            return Err(refuse(
+                RefusalKind::RelativeRoot,
+                "launcher_root",
+                &echo(&top["launcher_root"]),
+                "must be an absolute path",
+            ));
+        }
+        Some(other) => {
+            return Err(refuse(
+                RefusalKind::WrongType,
+                "launcher_root",
+                &echo(other),
+                "must be an absolute path or null",
+            ));
+        }
+    };
 
     let roots_value = &top["roots"];
     let roots = object(roots_value, "roots")
         .map_err(|(e, v, d)| refuse(RefusalKind::WrongType, &e, &v, &d))?;
-    closed(roots, &ROOT_KEYS, "roots.").map_err(|(k, e, v, d)| refuse(k, &e, &v, &d))?;
+    closed(roots, &ROOT_KEYS, &[], "roots.").map_err(|(k, e, v, d)| refuse(k, &e, &v, &d))?;
     let mut seen: Vec<(&str, String)> = Vec::new();
     let mut resolved: [Option<PathBuf>; 3] = [None, None, None];
     for (slot, key) in ROOT_KEYS.iter().enumerate() {
@@ -185,7 +210,7 @@ pub fn parse(path: &Path, bytes: &[u8], instance: &str) -> Result<Config, Refusa
         let prefix = format!("instances.{id}");
         let fields = object(declaration, &prefix)
             .map_err(|(e, v, d)| refuse(RefusalKind::WrongType, &e, &v, &d))?;
-        closed(fields, &INSTANCE_KEYS, &format!("{prefix}."))
+        closed(fields, &INSTANCE_KEYS, &[], &format!("{prefix}."))
             .map_err(|(k, e, v, d)| refuse(k, &e, &v, &d))?;
         let entry = format!("{prefix}.port");
         let raw = &fields["port"];
@@ -290,6 +315,7 @@ pub fn parse(path: &Path, bytes: &[u8], instance: &str) -> Result<Config, Refusa
         instance: instance.to_string(),
         port: *port,
         state_dir,
+        launcher_root,
     })
 }
 
@@ -306,13 +332,18 @@ fn object<'a>(value: &'a Value, entry: &str) -> Result<&'a Map<String, Value>, S
     })
 }
 
-/// Refuse the first unknown key, then the first missing one, in key order.
+/// Refuse the first unknown key, then the first missing required one, in key
+/// order. `optional` keys may be absent.
 fn closed(
     map: &Map<String, Value>,
     allowed: &[&str],
+    optional: &[&str],
     prefix: &str,
 ) -> Result<(), (RefusalKind, String, String, String)> {
-    if let Some((key, value)) = map.iter().find(|(key, _)| !allowed.contains(&key.as_str())) {
+    if let Some((key, value)) = map
+        .iter()
+        .find(|(key, _)| !allowed.contains(&key.as_str()) && !optional.contains(&key.as_str()))
+    {
         return Err((
             RefusalKind::UnknownKey,
             format!("{prefix}{key}"),
@@ -372,6 +403,7 @@ mod tests {
         assert_eq!(config.instance, "lane-2");
         assert_eq!(config.port, 28900);
         assert_eq!(config.state_dir, PathBuf::from(r"D:\Os2\state"));
+        assert_eq!(config.launcher_root, None, "optional and absent");
         assert_eq!(config.path, PathBuf::from(FILE));
         assert_eq!(
             config.roots,
@@ -590,6 +622,20 @@ mod tests {
                 RefusalKind::SharedStateDir,
                 "instances.lane-2.state_dir",
                 r#""d:/s1""#,
+            ),
+            (
+                "relative launcher_root",
+                format!(r#"{{{ROOTS},{ONE},"launcher_root":"uv\\python"}}"#),
+                RefusalKind::RelativeRoot,
+                "launcher_root",
+                r#""uv\\python""#,
+            ),
+            (
+                "launcher_root not a string",
+                format!(r#"{{{ROOTS},{ONE},"launcher_root":1}}"#),
+                RefusalKind::WrongType,
+                "launcher_root",
+                "1",
             ),
         ];
         for (name, text, kind, entry, value) in cases {

@@ -14,7 +14,7 @@ use super::freshness::FreshnessPolicy;
 use super::model::*;
 use super::*;
 
-const POLICY: FreshnessPolicy = FreshnessPolicy::PROPOSED;
+const POLICY: FreshnessPolicy = FreshnessPolicy::RULED;
 const INSTANCE: &str = "lane-1";
 const HOUR_MS: u64 = 3_600_000;
 const CHILD_DIR_ENV: &str = "EPOPTIS_OBSERVER_TEST_CRASH_DIR";
@@ -71,6 +71,7 @@ fn observed(installed: &str, declared: &str, conformity: Conformity, as_of: Time
         declared: fact(SourceKind::Declaration, declared, as_of),
         latest: fact(SourceKind::UpstreamRegistry, "9.9", as_of),
         conformity,
+        source_identity: None,
     })
 }
 
@@ -398,18 +399,18 @@ fn unloadable_state_pauses_untouched_until_rebuild_state() {
     };
     let cases: Vec<(&str, &str, String, PauseReason)> = vec![
         ("not JSON", CURRENT_FILE, "{\"schema_version\":1,".into(), PauseReason::CorruptState),
-        ("unknown schema", CURRENT_FILE, valid(INSTANCE, 2), PauseReason::UnknownSchema),
-        ("foreign instance", CURRENT_FILE, valid("lane-2", 1), PauseReason::ForeignInstance),
+        ("unknown schema", CURRENT_FILE, valid(INSTANCE, 3), PauseReason::UnknownSchema),
+        ("foreign instance", CURRENT_FILE, valid("lane-2", SCHEMA_VERSION), PauseReason::ForeignInstance),
         (
             "unknown field",
             CURRENT_FILE,
-            valid(INSTANCE, 1).replacen("\"generation\"", "\"shard\": 1,\n  \"generation\"", 1),
+            valid(INSTANCE, SCHEMA_VERSION).replacen("\"generation\"", "\"shard\": 1,\n  \"generation\"", 1),
             PauseReason::CorruptState,
         ),
         (
             "pause without AUTO_PAUSED",
             CURRENT_FILE,
-            valid(INSTANCE, 1).replacen(
+            valid(INSTANCE, SCHEMA_VERSION).replacen(
                 "\"pause\": null",
                 "\"pause\": {\"reason\": \"CORRUPT_STATE\", \"detail\": \"x\", \"since\": \"2026-11-22T00:00:00.000Z\"}",
                 1,
@@ -419,7 +420,7 @@ fn unloadable_state_pauses_untouched_until_rebuild_state() {
         (
             "schedule unknown cadence",
             SCHEDULE_FILE,
-            "{\"schema_version\":1,\"writer\":{\"name\":\"x\",\"version\":\"0\"},\"instance\":\"lane-1\",\
+            "{\"schema_version\":2,\"writer\":{\"name\":\"x\",\"version\":\"0\"},\"instance\":\"lane-1\",\
              \"entries\":[{\"guard_id\":\"g\",\"physical_environment_id\":\"p\",\"cadence\":\"Hourly\",\
              \"last_due\":null,\"last_run\":null,\"catchup\":false}]}"
                 .into(),
@@ -482,16 +483,15 @@ fn a_second_writer_is_refused_while_the_first_lives() {
     open(dir.path(), at(0));
 }
 
-/// Expired facts are STALE per their own source TTL; an expired upstream
-/// `latest` makes the subject STALE but leaves CONFORMS as the collector said.
+/// The ruled freshness: installed and declared facts never expire by time, the
+/// upstream `latest` after 8 days; an expired `latest` makes the subject STALE
+/// but leaves CONFORMS as the collector said; a hint (dirty) makes it STALE.
 #[test]
 fn freshness_follows_each_source_ttl_and_never_touches_conformity() {
     let now = at(1_000);
     for (kind, age_hours, expected) in [
-        (SourceKind::LocalInspection, 26, Freshness::Fresh),
-        (SourceKind::LocalInspection, 27, Freshness::Stale),
-        (SourceKind::Declaration, 26, Freshness::Fresh),
-        (SourceKind::Declaration, 27, Freshness::Stale),
+        (SourceKind::LocalInspection, 999, Freshness::Fresh),
+        (SourceKind::Declaration, 999, Freshness::Fresh),
         (SourceKind::UpstreamRegistry, 192, Freshness::Fresh),
         (SourceKind::UpstreamRegistry, 193, Freshness::Stale),
     ] {
@@ -513,6 +513,45 @@ fn freshness_follows_each_source_ttl_and_never_touches_conformity() {
     assert_eq!(
         (a.conformity, a.freshness),
         (Conformity::Conforms, Freshness::Stale)
+    );
+
+    store.begin(&select(&["b"]), now).expect("begin b");
+    store
+        .complete(
+            &[(key("b"), observed("1.0", "1.0", Conformity::Conforms, now))],
+            now,
+        )
+        .expect("complete b");
+    assert_eq!(
+        subject(&current_of(&store), "b").freshness,
+        Freshness::Fresh
+    );
+    let hint = StaleReason {
+        code: StaleCode::ChangeHint,
+        detail: "uv.lock".into(),
+        at: now,
+    };
+    assert!(
+        store
+            .mark(&[(select(&["b"]).remove(0), hint.clone())], now)
+            .unwrap()
+    );
+    assert!(
+        !store
+            .mark(&[(select(&["b"]).remove(0), hint)], now)
+            .unwrap(),
+        "persisted once"
+    );
+    let b = current_of(&store);
+    let b = subject(&b, "b");
+    assert_eq!(
+        (b.freshness, b.conformity, b.dirty, b.activity),
+        (
+            Freshness::Stale,
+            Conformity::Conforms,
+            true,
+            Activity::Queued
+        )
     );
 }
 

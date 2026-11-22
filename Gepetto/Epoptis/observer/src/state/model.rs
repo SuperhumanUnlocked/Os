@@ -9,8 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::timestamp::Timestamp;
 
-/// `schema_version` of both documents written by this build.
-pub const SCHEMA_VERSION: u32 = 1;
+/// `schema_version` of both documents written by this build (2 since BL-192
+/// AP-4: subjects carry `dirty`, `stale_reason` and `source_identity`).
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// Who wrote a document.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -212,11 +213,20 @@ pub struct Subject {
     /// True when the facts above are the last successful ones, kept after a
     /// failed attempt: shown, never FRESH.
     pub historical: bool,
+    /// A change hint, a coverage gap or a changed source since the last
+    /// success: the facts may no longer hold and the subject needs
+    /// re-observation. Never FRESH while set.
+    pub dirty: bool,
+    /// Why the subject is STALE (or UNKNOWN) beyond its facts, if it is.
+    pub stale_reason: Option<StaleReason>,
+    /// The identity of the subject's defining files when its facts were
+    /// collected; compared with the files at start.
+    pub source_identity: Option<String>,
     /// When qualified facts (or NOT_APPLICABLE) were last committed; never set
     /// by a failed attempt.
     pub last_success_at: Option<Timestamp>,
     pub conformity: Conformity,
-    /// As evaluated at `committed_at` by the per-source TTLs.
+    /// As evaluated at `committed_at` (see `freshness`).
     pub freshness: Freshness,
     pub activity: Activity,
     /// Which of installed/declared/latest are present.
@@ -240,6 +250,42 @@ pub enum Applicability {
     /// The guard does not apply to this environment: no facts, by qualified
     /// collector statement, not by failure.
     NotApplicable,
+}
+
+/// Why a subject turned STALE without a failed attempt, or could not be
+/// observed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StaleReason {
+    pub code: StaleCode,
+    pub detail: String,
+    pub at: Timestamp,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum StaleCode {
+    /// A defining file of the subject's scope changed.
+    ChangeHint,
+    /// The watch of the subject's scope lost events (overflow, error, rename,
+    /// delete+recreate) or was rebound: no lossless claim.
+    CoverageLost,
+    /// At start, the defining files differ from the stored source identity.
+    SourceChangedAtStart,
+    /// The defining files kept changing, or an installation was in progress,
+    /// until the bounded wait expired.
+    MutationTimeout,
+}
+
+impl StaleCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ChangeHint => "CHANGE_HINT",
+            Self::CoverageLost => "COVERAGE_LOST",
+            Self::SourceChangedAtStart => "SOURCE_CHANGED_AT_START",
+            Self::MutationTimeout => "MUTATION_TIMEOUT",
+        }
+    }
 }
 
 /// One fact about a subject's dependency version.
@@ -356,6 +402,11 @@ pub enum ObserverErrorCode {
     CollectionTimedOut,
     /// The Observer stopped while the subject's attempt was RUNNING.
     AttemptInterrupted,
+    /// The defining files changed, or an installation showed activity, while
+    /// the batch collected; the facts were discarded.
+    MutationDuringCollection,
+    /// The defining files did not settle within the bounded wait.
+    MutationInProgress,
 }
 
 /// `schedule.json`: the cadence per (guard, physical environment).

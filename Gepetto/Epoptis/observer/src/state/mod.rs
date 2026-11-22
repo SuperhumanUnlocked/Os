@@ -50,8 +50,8 @@ use self::batch::{BatchRefusal, Outcome, SubjectDescriptor};
 use self::freshness::FreshnessPolicy;
 use self::lock::{InstanceLock, LockError};
 use self::model::{
-    AttemptOutcome, Current, Pause, PauseReason, SCHEMA_VERSION, Schedule, ScheduleEntry,
-    SubjectKey,
+    AttemptOutcome, Current, ObserverError, Pause, PauseReason, SCHEMA_VERSION, Schedule,
+    ScheduleEntry, StaleCode, StaleReason, SubjectKey,
 };
 use crate::timestamp::Timestamp;
 
@@ -220,6 +220,86 @@ impl Store {
             batch::complete(&prev, outcomes, &self.policy, now).map_err(StoreError::Refused)?;
         self.commit_current(next, "complete")?;
         Ok(self.projection())
+    }
+
+    /// Mark subjects dirty and QUEUED with a reason (a change hint, a coverage
+    /// gap, a changed source at start). Commits only when something changed:
+    /// returns whether it did.
+    pub fn mark(
+        &mut self,
+        marks: &[(SubjectDescriptor, StaleReason)],
+        now: Timestamp,
+    ) -> Result<bool, StoreError> {
+        let prev = self.writable_current()?;
+        match batch::mark(&prev, marks, &self.policy, now).map_err(StoreError::Refused)? {
+            Some(next) => {
+                self.commit_current(next, "mark")?;
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+
+    /// Record subjects whose defining files did not settle within the bounded
+    /// wait: STALE (or UNKNOWN) with the reason, FAILED, never a pause.
+    pub fn mark_unobservable(
+        &mut self,
+        keys: &[SubjectKey],
+        reason: &StaleReason,
+        error: &ObserverError,
+        now: Timestamp,
+    ) -> Result<bool, StoreError> {
+        let prev = self.writable_current()?;
+        match batch::mark_unobservable(&prev, keys, reason, error, &self.policy, now)
+            .map_err(StoreError::Refused)?
+        {
+            Some(next) => {
+                self.commit_current(next, "mark")?;
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+
+    /// Start recheck: every subject with a stored source identity whose
+    /// defining files now have another identity (`identity_now`) becomes dirty
+    /// with `SOURCE_CHANGED_AT_START`; unchanged subjects are not touched.
+    /// Returns the subjects marked. Nothing is written when none changed.
+    pub fn recheck_sources(
+        &mut self,
+        identity_now: impl Fn(&SubjectKey) -> Option<String>,
+        now: Timestamp,
+    ) -> Result<Vec<SubjectKey>, StoreError> {
+        let prev = self.writable_current()?;
+        let marks: Vec<(SubjectDescriptor, StaleReason)> = prev
+            .subjects
+            .iter()
+            .filter_map(|subject| {
+                let stored = subject.source_identity.as_ref()?;
+                let current = identity_now(&subject.key());
+                (current.as_ref() != Some(stored)).then(|| {
+                    (
+                        SubjectDescriptor {
+                            key: subject.key(),
+                            host_id: subject.host_id.clone(),
+                            environment_aliases: subject.environment_aliases.clone(),
+                            client_refs: subject.client_refs.clone(),
+                        },
+                        StaleReason {
+                            code: StaleCode::SourceChangedAtStart,
+                            detail: "the defining files differ from the stored source identity"
+                                .into(),
+                            at: now,
+                        },
+                    )
+                })
+            })
+            .collect();
+        let keys = marks.iter().map(|(d, _)| d.key.clone()).collect();
+        if !marks.is_empty() {
+            self.mark(&marks, now)?;
+        }
+        Ok(keys)
     }
 
     /// The schedule entry of one (guard, physical environment); default `No`.
