@@ -1,35 +1,50 @@
-# Epoptis Observer — foundation (BL-192 AP-1)
+# Epoptis Observer — foundation and durable state (BL-192 AP-1, AP-3)
 
 ## Purpose and boundary
 
-The Epoptis Observer (BL-192) as a Rust project. AP-1 delivers the foundation: a lane-built
+The Epoptis Observer (BL-192) as a Rust project. AP-1 delivered the foundation: a lane-built
 binary that reads its machine configuration file once, runs in the foreground of a visible
-terminal and exits cleanly. It observes nothing yet. There is no listener, watcher,
-scheduler, state file, collector, child process or Job Object code; the declared port is
-reported, not bound. MainHost does not start the Observer: it is lane-started by hand
-(below) and is not a service.
+terminal and exits cleanly. AP-3 adds the Observer's durable current state: one state
+directory per instance holding exactly `current.json` and `schedule.json`, a batch API that
+publishes one complete generation per commit, crash-safe atomic replacement, a single-writer
+lock and fail-closed start recovery. There is still no listener, watcher, scheduler logic,
+collector, child process or Job Object code; the declared port is reported, not bound, and
+no batch runs in the binary (the batch API is driven by tests until the AP-5 collector).
+MainHost does not start the Observer: it is lane-started by hand (below) and is not a
+service.
 
 | File | Role |
 |---|---|
 | `Cargo.toml` | Package `epoptis-observer` 0.0.0, edition 2024, `rust-version = "1.100"`, `publish = false`; the 14 direct crates with their features. `[lints.cargo] unused_dependencies = "allow"`: the frozen baseline declares crates that later APs use, and Cargo 1.100 reports each unused one; remove the allow once every declared crate is used. |
-| `Cargo.lock` | The Observer's own complete lock (lockfile version 4), all targets. Not shared with any other Rust project. Unchanged by AP-1. |
+| `Cargo.lock` | The Observer's own complete lock (lockfile version 4), all targets. Not shared with any other Rust project. Unchanged by AP-1 and AP-3. |
 | `rust-toolchain.toml` | Selects toolchain 1.100.0, profile minimal, components rustfmt, clippy, llvm-tools, target `x86_64-pc-windows-msvc` for every cargo command run in this directory. Maintenance-guarded. |
-| `src/main.rs` | Command line, start facts, foreground wait for the shutdown events (tokio current-thread runtime, `tokio::signal::windows`). |
+| `src/lib.rs` | Library crate `epoptis_observer` (Cargo's automatic `src/lib.rs` target): `config`, `state`, `timestamp`. |
+| `src/main.rs` | Command line, start facts with the state summary, foreground wait for the shutdown events (tokio current-thread runtime, `tokio::signal::windows`), `rebuild-state`. |
 | `src/config.rs` | The closed configuration schema and its refusals (serde_json `Value`, no derive, no generic loader); its unit tests. |
-| `src/timestamp.rs` | UTC timestamps for console lines (`YYYY-MM-DDTHH:MM:SS.mmmZ`), no date-time crate. |
-| `tests/api_probes.rs` | Seven compile-only API probes (below); compiled by `cargo test --no-run`, never run. |
-| `tests/cli.rs` | The command-line contract against the built binary (`CARGO_BIN_EXE_epoptis-observer`): `--version`; usage and exit 2 for every other invocation; a refused configuration exits 1 with nothing printed on stdout. |
+| `src/timestamp.rs` | `Timestamp` (UTC, milliseconds) and its one text form `YYYY-MM-DDTHH:MM:SS.mmmZ`, for console lines and state files; no date-time crate. |
+| `src/state/mod.rs` | `Store`: open and start recovery, batch commits, schedule commits, the atomic write, `rebuild_state`. |
+| `src/state/model.rs` | The two documents as closed serde types (`deny_unknown_fields`, enums with fixed spellings). |
+| `src/state/batch.rs` | The pure generation transitions (`begin`, `complete`, `interrupt`, `rebuilt`) and the structural check of a loaded `current.json`. |
+| `src/state/freshness.rs` | The per-source TTL policy. |
+| `src/state/lock.rs` | The single-writer lock (named mutex). |
+| `src/state/fault.rs` | Crash-test pause points; empty outside the crate's unit-test build. |
+| `src/state/tests.rs` | The state contract on real files, including the crash matrix with real killed processes. |
+| `tests/api_probes.rs` | Compile-only API probes (below); compiled by `cargo test --no-run`, never run. |
+| `tests/cli.rs` | The command-line contract against the built binary (`CARGO_BIN_EXE_epoptis-observer`): `--version`; usage and exit 2 for every other invocation; a refused configuration exits 1 with nothing printed on stdout; `run` and `rebuild-state` on a real state directory (summary, second-writer refusal, corrupt file, pause cleared). |
 
 ## Command line
 
 | Invocation | Behaviour | Exit |
 |---|---|---|
 | `epoptis-observer --version` | Prints `epoptis-observer 0.0.0`. | 0 |
-| `epoptis-observer run --config <path> --instance <id>` | Reads and validates `<path>` once for instance `<id>`. On success it installs the shutdown handlers, prints the timestamped start facts (instance, port, the three roots, the config path) and waits. Ctrl+C, Ctrl+Break or closing the console prints `<time> epoptis-observer shutdown (ctrl_c\|ctrl_break\|console_close)`. Writes to a console that has gone away are ignored, so a close still exits 0. | 0 |
-| the same, invalid configuration | One refusal line on stderr (below); no start fact, no runtime, nothing started. | 1 |
-| anything else (no argument, unknown or repeated option, missing value, empty instance, extra argument) | `usage: epoptis-observer --version \| epoptis-observer run --config <path> --instance <id>` on stderr. | 2 |
+| `epoptis-observer run --config <path> --instance <id>` | Reads and validates `<path>` once for instance `<id>`, installs the shutdown handlers, opens the instance's `state_dir` (created when absent) and recovers it (below) before printing anything. Then prints the timestamped start facts (instance, port, the three roots, the config path, the state directory, `current  generation <n>, <m> subject(s)` or `current  not loaded`, `pause    none` or `pause    AUTO_PAUSED <reason>: <detail>`, and a `recovery` line when it recorded an interrupted attempt or removed leftover temporary files) and waits. Ctrl+C, Ctrl+Break or closing the console prints `<time> epoptis-observer shutdown (ctrl_c\|ctrl_break\|console_close)`. Writes to a console that has gone away are ignored, so a close still exits 0. | 0 |
+| `epoptis-observer rebuild-state --config <path> --instance <id>` | The operator verb that clears a pause: writes a fresh, empty, unpaused `current.json` (numbered after the previous generation when that one is a loadable document of this instance, else 1), resets `schedule.json` to its default only when that file is not loadable, prints what it wrote and what pause it cleared. | 0 |
+| either verb, invalid configuration | One refusal line on stderr (below); no start fact, no runtime, nothing started. | 1 |
+| either verb, a state file operation failed | One `observer state failed: <action> <path>: <error>` line on stderr. | 1 |
+| either verb, the state directory is held by another live Observer or `rebuild-state` | `observer state refused: <dir>: another live Observer holds it (<mutex name>)` on stderr; nothing touched. | 3 |
+| anything else (no argument, unknown verb or option, repeated option, missing value, empty instance, extra argument) | `usage: epoptis-observer --version \| epoptis-observer run --config <path> --instance <id> \| epoptis-observer rebuild-state --config <path> --instance <id>` on stderr. | 2 |
 
-The two `run` options may come in either order; each must appear exactly once.
+The two options may come in either order; each must appear exactly once.
 
 ## Configuration file
 
@@ -41,13 +56,19 @@ them. The schema is closed and typed:
 ```json
 {
   "roots": { "production": "D:\\Gepetto_Prod\\current", "lane_1": "D:\\Gepetto_Os", "lane_2": "D:\\Gepetto_Os_Worktrees\\lane-2" },
-  "instances": { "lane-1": { "port": 18900 }, "lane-2": { "port": 28900 } }
+  "instances": {
+    "lane-1": { "port": 18900, "state_dir": "D:\\Gepetto_Os\\Gepetto\\var\\data\\epoptis\\observer" },
+    "lane-2": { "port": 28900, "state_dir": "D:\\Gepetto_Os_Worktrees\\lane-2\\Gepetto\\var\\data\\epoptis\\observer" }
+  }
 }
 ```
 
 - `roots` holds exactly `production`, `lane_1` and `lane_2`. Each is an absolute Windows path,
   or `null` when that root does not exist on this machine.
-- `instances` maps an instance id to exactly `{ "port": <integer 1..65535> }`.
+- `instances` maps an instance id to exactly `{ "port": <integer 1..65535>, "state_dir":
+  <absolute path> }`. A lane's `state_dir` is `<lane root>\Gepetto\var\data\epoptis\observer`
+  (ignored by Git through `Gepetto/var/`); production's will be
+  `D:\Gepetto_State\epoptis\observer`.
 - The file is read once at start. There is no reload, overlay, environment override or
   fallback. The Observer neither imports nor reads `Gepetto/config`.
 
@@ -59,14 +80,158 @@ order, and the first failure is reported:
 |---|---|
 | file unreadable; not JSON; top level not an object | `<file>` / `<unread>`; `<document>` / `<unparsed>`; `<document>` / the value |
 | unknown key (top level, in `roots`, in an instance) | e.g. `roots.lane_3` / `"D:\\X"` |
-| required key missing | e.g. `roots.lane_2` / `<absent>` |
+| required key missing (also `instances.<id>.state_dir`) | e.g. `roots.lane_2` / `<absent>` |
 | a root that is neither a string nor null | e.g. `roots.production` / `7` |
 | relative root (also drive-relative `D:x`) | e.g. `roots.lane_1` / `"Gepetto_Os"` |
 | duplicate non-null root (compared case-insensitively, either separator, trailing separator ignored) | the later root / its value, naming the earlier one |
 | instance declaration that is not an object; port that is not an integer | e.g. `instances.lane-1.port` / `"18900"` |
 | port outside 1..65535 | e.g. `instances.lane-1.port` / `70000` |
 | duplicate port | the later instance in key order / its port, naming the earlier one |
+| `state_dir` not a string; relative | e.g. `instances.lane-1.state_dir` / `"var\\data"` |
+| `state_dir` equal to `roots.production` or inside it (same textual comparison as roots) | e.g. `instances.lane-1.state_dir` / `"D:\\Prod\\var"` |
+| `state_dir` shared by two instances | the later instance in key order / its value, naming the earlier one |
 | requested instance not declared | `instances.<id>` / `<absent>` |
+
+## State directory
+
+### Files
+
+Exactly two files, both pretty-printed JSON, UTF-8 without BOM, LF, trailing newline, both
+with `schema_version` 1, `writer{name,version}` and `instance`:
+
+- `current.json`: one complete generation (`model::Current`).
+- `schedule.json`: the cadence per (guard, physical environment) (`model::Schedule`).
+
+No database, history, shard, lock or third file. A file is written only when it changes, so
+a new instance's directory stays empty until its first commit. During a write a temporary
+file `.<name>.<pid>.<nanos>.tmp` exists beside the target; a killed writer's leftover is
+removed at the next start.
+
+### `current.json`
+
+| Field | Content |
+|---|---|
+| `schema_version`, `writer`, `instance` | 1; this build's name and version; the owning instance id |
+| `generation`, `committed_at` | +1 per commit (generation 0 is the empty state that was never written); commit time |
+| `recovery` | `{state: NORMAL\|AUTO_PAUSED, pause: null \| {reason, detail, since}}`, `pause` set exactly when paused |
+| `last_attempt` | `null` or `{id, scope[{guard,physical_id}], per_subject_status[{guard,physical_id,status: RUNNING\|SUCCEEDED\|FAILED\|INTERRUPTED}], outcome: RUNNING\|SUCCEEDED\|PARTIAL\|FAILED\|INTERRUPTED, started_at, finished_at}` |
+| `subjects[]` | Sorted by (guard, physical_id), each pair once. `physical_id`, `host_id`, `environment_aliases[]`, optional `client_refs[]`, `guard`; `applicability: APPLICABLE\|NOT_APPLICABLE`; `installed`, `declared`, `latest`, each `null` or `{value, source{kind: LOCAL_INSPECTION\|DECLARATION\|UPSTREAM_REGISTRY, reference}, as_of}` (kind fixed per slot, in that order); `historical`; `last_success_at`; `conformity: CONFORMS\|DRIFT\|UNKNOWN`; `freshness: FRESH\|STALE\|UNKNOWN`; `activity: IDLE\|QUEUED\|RUNNING\|FAILED\|DEFERRED`; `coverage: FULL\|PARTIAL\|NONE` (which of the three facts are present); `error` |
+| `error` | `null` or the Observer's own envelope `{origin: "OBSERVER", code: COLLECTION_FAILED\|COLLECTION_TIMED_OUT\|ATTEMPT_INTERRUPTED, detail, at}`. The fixed `origin` keeps it a separate type from collector facts. |
+
+`NOT_APPLICABLE` is the collector's qualified statement that the guard does not apply to
+that environment: no facts, `conformity` and `freshness` `UNKNOWN`, `last_success_at` set.
+Readers check `applicability` before reading the verdicts.
+
+### Batch API (`Store`)
+
+- `begin(selection)` refuses while paused, while an attempt is RUNNING, for an empty
+  selection, an empty identity, a repeated subject or a known subject on another host. It
+  then commits, before any work, a generation with the attempt RUNNING over the selected
+  ids; new subjects enter with no facts; selected subjects become `RUNNING`.
+- `complete(outcomes)` needs exactly one outcome per selected subject: `Observed` (qualified
+  facts and the collector's conformity), `NotApplicable`, or `Unobserved(ObserverError)`.
+  A missing, extra or repeated outcome, or an unqualified one, commits nothing and leaves the
+  attempt RUNNING. Qualified means: at least one fact; every value and source reference
+  non-empty; the source kind of its slot; `as_of` not after the commit time; `CONFORMS` or
+  `DRIFT` only with both `installed` and `declared`.
+- One commit then publishes one full generation. `Observed` replaces the facts, sets
+  `last_success_at`, clears the error. `Unobserved` keeps the previous facts and
+  `last_success_at`, marks the facts `historical` (STALE, never FRESH; UNKNOWN when there
+  were none), sets `conformity` UNKNOWN, `activity` FAILED and the error; it never sets a last
+  success. Unselected subjects are copied unchanged; only their freshness is re-evaluated
+  against their own clocks. The attempt's outcome is SUCCEEDED, PARTIAL or FAILED.
+- `schedule_entry(guard_id, physical_environment_id)` returns the entry, or the default (cadence
+  `No`); `set_schedule_entry(entry)` commits `schedule.json` the same atomic way.
+
+### Freshness
+
+Per source kind, a fact is FRESH while `as_of + TTL` has not passed. A subject is STALE when
+any present fact is or its facts are historical, UNKNOWN without facts, FRESH otherwise. It is
+evaluated at each commit and stored as of `committed_at`. Freshness never changes conformity:
+an expired upstream `latest` makes the subject STALE, never DRIFT.
+
+| Source kind | TTL (`FreshnessPolicy::PROPOSED`, pending PM ruling) |
+|---|---|
+| `LOCAL_INSPECTION` | 26 h (daily check + 2 h) |
+| `DECLARATION` | 26 h |
+| `UPSTREAM_REGISTRY` | 8 days (weekly check + 1 day) |
+
+### `schedule.json`
+
+`entries[]`, sorted by (guard_id, physical_environment_id), each pair once:
+`{guard_id, physical_environment_id, cadence: No|Daily|Weekly|Monthly, last_due, last_run,
+catchup}`. A pair without an entry is cadence `No`. AP-3 stores the map only; nothing acts on
+it yet (AP-4).
+
+### Commit, single writer and the Windows guarantee
+
+- **Commit:** the next document goes to the temporary file in the same directory, is flushed
+  to disk (`File::sync_all`, `FlushFileBuffers`) and closed, then replaces the target with
+  `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`. A replace refused with
+  `ERROR_ACCESS_DENIED` or `ERROR_SHARING_VIOLATION` (a reader holding the target without
+  delete sharing) is retried 20 times, 25 ms apart. The in-memory projection is replaced only
+  after the replace returned. Any failure is returned as an error, the temporary file is
+  removed, and file and projection stay as they were.
+- **Guarantee (tested on Windows/NTFS):** atomic visibility. A reader, or the next start after a
+  killed process, sees the old or the new document whole, never a mix or a truncated file.
+  It is not power-loss durability: NTFS does not promise which of the two survives a power
+  cut, and no test covers one.
+- **Single writer:** a named mutex `Global\epoptis-observer-state-<FNV-1a-64 of the
+  canonical, lowercased directory path>`, created when the store opens and held for the
+  process's life. A second `run` or `rebuild-state` on the same directory finds it existing
+  (or, created by another account, cannot open it) and exits 3. The kernel closes the
+  handle when the process ends, however it ends: there is no lock file and no stale lock.
+  Two spellings that canonicalize to the same directory share the lock.
+
+### Start recovery
+
+Run first in `run` (and in `rebuild-state` for leftovers), with the lock held:
+
+1. Remove leftover `.current.json.*.tmp` / `.schedule.json.*.tmp` files.
+2. No `current.json`: the empty generation 0. No `schedule.json`: the empty schedule.
+3. A complete valid file of this schema and instance: loaded. A durable pause in it stays.
+4. Its attempt is RUNNING: before anything else, a new generation is committed with the
+   attempt INTERRUPTED, its RUNNING subjects FAILED with `ATTEMPT_INTERRUPTED` (facts kept as
+   historical), and `recovery` AUTO_PAUSED `INTERRUPTED_ATTEMPT`. Durable: every later start
+   stays paused.
+5. Not JSON, typed parse failure (unknown field or value, bad timestamp), a structural check
+   failure (unsorted or repeated subjects, coverage or source kind inconsistent with the facts,
+   attempt scope not among the subjects, pause inconsistent with the state) → AUTO_PAUSED
+   `CORRUPT_STATE`; another `schema_version` → `UNKNOWN_SCHEMA`; another `instance` →
+   `FOREIGN_INSTANCE`. These pauses are in memory only and the file is left byte for byte;
+   the same applies to `schedule.json`.
+
+A paused store refuses every commit. Only `rebuild-state` clears a pause.
+
+### Crash matrix (tests)
+
+`state::tests::a_writer_killed_at_any_commit_step_recovers_to_one_coherent_generation`
+re-runs its own test binary as a child (`crash_child`, ignored otherwise) that holds the lock
+and runs a two-subject batch on a seeded directory. The child pauses at a named step through
+`fault::point`, which exists only in the crate's unit-test build, and the parent kills it
+(`TerminateProcess`) and starts again:
+
+| Killed at | Found on disk | After the next start |
+|---|---|---|
+| `begin:before_temp` (before RUNNING is persisted) | seed generation 2 | generation 2, unpaused |
+| `begin:after_publish` (after it) | RUNNING generation 3 | generation 4 INTERRUPTED, AUTO_PAUSED, durable |
+| `complete:after_temp` (between temp write and replace) | generation 3 + one temp file | temp removed; generation 4 INTERRUPTED, AUTO_PAUSED |
+| `complete:after_replace` (before the in-memory publish) | completed generation 4 | generation 4, unpaused |
+
+In every row the lock of the killed process is free, the directory holds `current.json`
+only, and a second start changes nothing.
+
+### Operating rule: no Observer during gate batches
+
+A lane's `state_dir` lies under `Gepetto/var/data`, one of the `Gepetto/**/data` directories
+that the DevInfra session state bracket snapshots before and after every T1–T3 batch,
+file by file by content (`execution.py` `state_data_directories`, `state_snapshot`,
+`block_on_state_drift`). Any Observer write during a batch (a commit, the start recovery, a
+temporary file appearing or disappearing, `rebuild-state`) makes that batch `state_drift` →
+`EXECUTION_ERROR`, reported BLOCKED. Therefore: **do not start, run or rebuild a lane's
+Observer while a gate batch of that lane runs.** An idle running Observer writes nothing and
+holds no file open. AP-3's binary writes only at start and in `rebuild-state`; once AP-4
+schedules batches, stop the Observer before a gate batch. Nothing in the gate enforces this.
 
 ## Lane command
 
@@ -98,8 +263,9 @@ no Family and plans GLOBAL.
   Otherwise it runs `epoptis-observer run --config <Config> --instance <id>` in the foreground
   of the calling terminal and returns the Observer's exit code.
 - Exit codes: 0 success, 1 build or tool failure, 2 refused.
-
-## How versions are owned
+- `rebuild-state` has no lane-command verb; the operator runs the built binary directly, for
+  lane 1:
+  `& 'D:\Temp\epoptis-observer\d580e23db668\x86_64-pc-windows-msvc\release\epoptis-observer.exe' rebuild-state --config 'D:\Gepetto_Local\machine-config\observer.local.json' --instance lane-1`
 
 ## How versions are owned
 
@@ -138,7 +304,7 @@ created.
   test binary.
 - **Link proof** is a separate build with `RUSTFLAGS=-Clink-dead-code` (Commands below): it
   generates and links every probe, and the probe binary then imports the Win32 functions named by
-  P3, P4 and P7.
+  P3 and P4.
 
 | Probe | BL-192 responsibility guarded | APIs referenced | Features relied on |
 |---|---|---|---|
@@ -148,16 +314,22 @@ created.
 | P4 `p4_watcher` | File observation (every call it makes is unchanged in notify 9.0.0 per its changelog and migration guide) | `notify::recommended_watcher` typed as `ReadDirectoryChangesWatcher` (the Windows backend), `Watcher::watch` with `RecursiveMode::Recursive`, `Event`/`EventKind`/`ModifyKind::Name`; tokio `mpsc::UnboundedSender` | notify none; tokio `sync`; tracing `std` |
 | P5 `p5_publish_and_persist` | State publication and atomic persistence | `ArcSwap::{store, load_full, load}` of `Arc<Snapshot>`; `serde_json::{to_writer_pretty, from_slice}`; `NamedTempFile::{new_in, as_file, persist}` (replace in the target directory) | serde `derive`; serde_json default; tempfile default `getrandom`; arc-swap none |
 | P6 `p6_tracing` | Diagnostics | `info_span!`, `info!`, `debug!`, `warn!` (P4), `subscriber::with_default`; tracing-subscriber `fmt()` with `with_ansi(false)`, `with_target`, `with_max_level`, `with_writer`, `finish`, `try_init` | tracing `std`; tracing-subscriber `fmt` |
-| P7 `p7_process_inspection`, `p7_signal_and_files`, `p7_replace_file` | Process inspection, shutdown signal, async file I/O, Win32 atomic replace | sysinfo `System::new` (returns `Result` in 0.40), `refresh_processes(ProcessesToUpdate::All, ..)`, `refresh_processes_specifics(ProcessesToUpdate::Some, .., ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet))`, `Process::{pid, parent, exe, start_time}`; `tokio::signal::ctrl_c`; `tokio::fs::{write, OpenOptions, File}` with `AsyncReadExt::read_to_end`, `AsyncWriteExt::{write_all, flush}`, `File::sync_all`; `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING \| MOVEFILE_WRITE_THROUGH` | sysinfo `system`; tokio `signal`, `fs`, `io-util`; windows-sys `Win32_Storage_FileSystem` |
+| P7 `p7_process_inspection`, `p7_signal_and_files` | Process inspection, shutdown signal, async file I/O | sysinfo `System::new` (returns `Result` in 0.40), `refresh_processes(ProcessesToUpdate::All, ..)`, `refresh_processes_specifics(ProcessesToUpdate::Some, .., ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet))`, `Process::{pid, parent, exe, start_time}`; `tokio::signal::ctrl_c`; `tokio::fs::{write, OpenOptions, File}` with `AsyncReadExt::read_to_end`, `AsyncWriteExt::{write_all, flush}`, `File::sync_all` | sysinfo `system`; tokio `signal`, `fs`, `io-util` |
 
 **Compile-only until replaced.** The probes are not regression tests and are never run. A
 BL-192 AP removes a probe once real code uses that probe's API, and covers the code with its own
-tests. Every declared direct crate and feature is still referenced by at least one probe.
+tests. Every declared direct crate and feature is referenced by at least one probe or by real
+code.
 
 AP-1 removed none. Its real code uses `tokio::signal::windows::{ctrl_c, ctrl_break, ctrl_close}`
-on a current-thread runtime, not P7's `tokio::signal::ctrl_c` or P2's multi-thread runtime. It
-reads `serde_json::from_slice` into an untyped `Value`, not P5's typed `Snapshot`. No probe's API
-is wholly in use.
+on a current-thread runtime, not P7's `tokio::signal::ctrl_c` or P2's multi-thread runtime.
+
+AP-3 removed P7 (c) `p7_replace_file`: the state commit calls `MoveFileExW` with
+`MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH` itself (`Win32_Storage_FileSystem` is now
+real code's). P5 stays: the store uses `ArcSwap::{from_pointee, store, load_full}`, typed serde
+and `serde_json::to_vec_pretty`, but not `NamedTempFile` (its `persist` moves without
+`MOVEFILE_WRITE_THROUGH` and without the sharing-violation retry the commit needs) nor
+`to_writer_pretty` or `ArcSwap::load`.
 
 ## Commands
 
@@ -198,6 +370,10 @@ cargo test --offline --frozen --target x86_64-pc-windows-msvc
 cargo nextest run --offline --frozen --target x86_64-pc-windows-msvc
 cargo llvm-cov nextest --summary-only --offline --frozen --target x86_64-pc-windows-msvc
 ```
+
+`cargo fmt --all` (write mode) rewrites the files it formats with CRLF on this host, while
+`.gitattributes` checks them out LF; after it, convert them back to LF (Git stores LF either
+way). `cargo fmt --all -- --check` accepts the LF files.
 
 `cargo fetch --target x86_64-pc-windows-msvc` caches the Windows graph only; lock entries for
 other platforms (inotify, kqueue, objc2, rustix, wasi and similar) are locked but not fetched.

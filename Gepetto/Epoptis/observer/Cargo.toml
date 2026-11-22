@@ -1,5 +1,6 @@
-# Epoptis Observer: BL-192 AP-1 foundation (configuration, foreground run) on
-# the frozen BL-183 AP-0 direct dependency baseline; see FACT_SHEET.md.
+# Epoptis Observer: BL-192 AP-1 foundation (configuration, foreground run) and
+# AP-3 durable state (library + binary) on the frozen BL-183 AP-0 direct
+# dependency baseline; see FACT_SHEET.md.
 # Versions are the frozen baseline (notify raised to 9.0.0 by PL ruling);
 # Cargo.lock holds the exact resolution.
 

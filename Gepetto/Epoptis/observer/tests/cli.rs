@@ -1,7 +1,8 @@
 //! The Observer's command-line contract, run against the built binary.
 
-use std::io::Write;
-use std::process::{Command, Output};
+use std::io::{BufRead as _, BufReader, Write};
+use std::path::Path;
+use std::process::{Child, Command, Output, Stdio};
 
 fn observer(arguments: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_epoptis-observer"))
@@ -21,11 +22,13 @@ fn version_prints_name_and_version_and_exits_zero() {
     assert!(output.stderr.is_empty());
 }
 
-/// Anything but `--version` or a complete `run` is usage, exit 2, nothing started.
+/// Anything but `--version` or a complete `run`/`rebuild-state` is usage, exit
+/// 2, nothing started.
 #[test]
 fn every_other_invocation_exits_two_with_usage() {
     let usage = format!(
-        "usage: {name} --version | {name} run --config <path> --instance <id>\n",
+        "usage: {name} --version | {name} run --config <path> --instance <id> \
+         | {name} rebuild-state --config <path> --instance <id>\n",
         name = env!("CARGO_PKG_NAME")
     );
     for arguments in [
@@ -46,6 +49,8 @@ fn every_other_invocation_exits_two_with_usage() {
         ],
         &["run", "--config", "c.json", "--port", "18900"],
         &["run", "--config", "c.json", "--instance", ""],
+        &["rebuild-state", "--config", "c.json"],
+        &["rebuild", "--config", "c.json", "--instance", "lane-1"],
     ] {
         let output = observer(arguments);
         assert_eq!(output.status.code(), Some(2), "{arguments:?}");
@@ -65,7 +70,7 @@ fn a_refused_configuration_exits_one_and_starts_nothing() {
     let mut file = tempfile::NamedTempFile::new().expect("temporary configuration file");
     file.write_all(
         br#"{"roots":{"production":null,"lane_1":null,"lane_2":null},
-             "instances":{"lane-1":{"port":70000}}}"#,
+             "instances":{"lane-1":{"port":70000,"state_dir":"C:\\unused"}}}"#,
     )
     .expect("configuration written");
     let path = file.path().to_str().expect("utf-8 temp path");
@@ -77,4 +82,135 @@ fn a_refused_configuration_exits_one_and_starts_nothing() {
         stderr.contains(path) && stderr.contains("instances.lane-1.port = 70000"),
         "{stderr}"
     );
+}
+
+/// A started Observer whose stdout was read up to its "running" line.
+struct Running {
+    child: Child,
+    facts: String,
+}
+
+impl Running {
+    fn start(config: &Path) -> Self {
+        let child = Command::new(env!("CARGO_BIN_EXE_epoptis-observer"))
+            .args([
+                "run",
+                "--config",
+                config.to_str().unwrap(),
+                "--instance",
+                "lane-1",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("observer starts");
+        let mut running = Self {
+            child,
+            facts: String::new(),
+        };
+        let stdout = running.child.stdout.take().unwrap();
+        for line in BufReader::new(stdout).lines() {
+            let line = line.unwrap();
+            running.facts.push_str(&line);
+            running.facts.push('\n');
+            if line.contains(" running; ") {
+                return running;
+            }
+        }
+        panic!("observer ended before running:\n{}", running.facts);
+    }
+}
+
+/// Killed and reaped when dropped, on every path.
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// The real binary on a real state directory: `run` creates the directory and
+/// shows the state summary; a second `run` or `rebuild-state` is refused with
+/// exit 3 while the first lives; a corrupt `current.json` starts AUTO_PAUSED and
+/// stays untouched; `rebuild-state` clears the pause for the next start.
+#[test]
+fn run_shows_and_guards_the_state_and_rebuild_state_clears_a_pause() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let state_dir = root.path().join("state");
+    let config = root.path().join("observer.local.json");
+    let document = serde_json::json!({
+        "roots": { "production": null, "lane_1": null, "lane_2": null },
+        "instances": { "lane-1": { "port": 18900, "state_dir": state_dir } }
+    });
+    std::fs::write(&config, document.to_string()).unwrap();
+    let args = |verb: &'static str| -> [String; 5] {
+        [
+            verb.into(),
+            "--config".into(),
+            config.to_str().unwrap().into(),
+            "--instance".into(),
+            "lane-1".into(),
+        ]
+    };
+    let invoke = |verb: &'static str| {
+        let args = args(verb);
+        observer(&args.iter().map(String::as_str).collect::<Vec<_>>())
+    };
+
+    let first = Running::start(&config);
+    assert!(
+        first.facts.contains("current  generation 0, 0 subject(s)"),
+        "{}",
+        first.facts
+    );
+    assert!(first.facts.contains("pause    none"), "{}", first.facts);
+    assert!(state_dir.is_dir(), "state_dir created at start");
+    for verb in ["run", "rebuild-state"] {
+        let refused = invoke(verb);
+        assert_eq!(refused.status.code(), Some(3), "{verb}");
+        assert!(
+            String::from_utf8_lossy(&refused.stderr).contains("another live Observer"),
+            "{verb}"
+        );
+    }
+    drop(first);
+
+    let corrupt = b"{\"schema_version\": 1, \"generation\": ";
+    std::fs::write(state_dir.join("current.json"), corrupt).unwrap();
+    let paused = Running::start(&config);
+    assert!(
+        paused.facts.contains("current  not loaded"),
+        "{}",
+        paused.facts
+    );
+    assert!(
+        paused.facts.contains("pause    AUTO_PAUSED CORRUPT_STATE"),
+        "{}",
+        paused.facts
+    );
+    drop(paused);
+    assert_eq!(
+        std::fs::read(state_dir.join("current.json")).unwrap(),
+        corrupt
+    );
+
+    let rebuilt = invoke("rebuild-state");
+    assert_eq!(rebuilt.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&rebuilt.stdout);
+    assert!(stdout.contains("generation 1 written"), "{stdout}");
+    assert!(
+        stdout.contains("cleared AUTO_PAUSED CORRUPT_STATE"),
+        "{stdout}"
+    );
+    let resumed = Running::start(&config);
+    assert!(
+        resumed
+            .facts
+            .contains("current  generation 1, 0 subject(s)"),
+        "{}",
+        resumed.facts
+    );
+    assert!(resumed.facts.contains("pause    none"), "{}", resumed.facts);
+    drop(resumed);
 }

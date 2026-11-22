@@ -1,0 +1,417 @@
+//! The two state documents, typed and closed: `current.json` ([`Current`]) and
+//! `schedule.json` ([`Schedule`]).
+//!
+//! Every struct refuses unknown fields and every enum refuses unknown values, so
+//! a document that parses is exactly a document this build wrote. Field order in
+//! the structs is the order in the files.
+
+use serde::{Deserialize, Serialize};
+
+use crate::timestamp::Timestamp;
+
+/// `schema_version` of both documents written by this build.
+pub const SCHEMA_VERSION: u32 = 1;
+
+/// Who wrote a document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Writer {
+    pub name: String,
+    pub version: String,
+}
+
+impl Writer {
+    pub fn this_build() -> Self {
+        Self {
+            name: env!("CARGO_PKG_NAME").to_string(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
+        }
+    }
+}
+
+/// `current.json`: one complete generation of the Observer's observations.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Current {
+    pub schema_version: u32,
+    pub writer: Writer,
+    /// The configuration instance id that owns this state directory.
+    pub instance: String,
+    /// 0 for the empty generation that was never written; every commit adds 1.
+    pub generation: u64,
+    /// When this generation was committed (`None` only for generation 0).
+    pub committed_at: Option<Timestamp>,
+    pub recovery: Recovery,
+    pub last_attempt: Option<Attempt>,
+    /// Sorted by (guard, physical_id); each pair at most once.
+    pub subjects: Vec<Subject>,
+}
+
+impl Current {
+    /// The empty generation of `instance`: nothing observed, nothing written.
+    pub fn empty(instance: &str) -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            writer: Writer::this_build(),
+            instance: instance.to_string(),
+            generation: 0,
+            committed_at: None,
+            recovery: Recovery::normal(),
+            last_attempt: None,
+            subjects: Vec::new(),
+        }
+    }
+
+    pub fn subject(&self, key: &SubjectKey) -> Option<&Subject> {
+        self.subjects.iter().find(|subject| subject.key() == *key)
+    }
+}
+
+/// Whether the Observer may write new observations.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Recovery {
+    pub state: RecoveryState,
+    /// Set exactly when `state` is `AUTO_PAUSED`.
+    pub pause: Option<Pause>,
+}
+
+impl Recovery {
+    pub fn normal() -> Self {
+        Self {
+            state: RecoveryState::Normal,
+            pause: None,
+        }
+    }
+
+    pub fn paused(pause: Pause) -> Self {
+        Self {
+            state: RecoveryState::AutoPaused,
+            pause: Some(pause),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RecoveryState {
+    Normal,
+    AutoPaused,
+}
+
+/// Why the Observer paused itself. Only `rebuild-state` clears a pause.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pause {
+    pub reason: PauseReason,
+    pub detail: String,
+    pub since: Timestamp,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum PauseReason {
+    /// A batch was RUNNING when the previous Observer stopped (durable).
+    InterruptedAttempt,
+    /// A state file is not a valid document of this build (in memory only).
+    CorruptState,
+    /// A state file carries another `schema_version` (in memory only).
+    UnknownSchema,
+    /// `current.json` belongs to another instance (in memory only).
+    ForeignInstance,
+}
+
+impl PauseReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::InterruptedAttempt => "INTERRUPTED_ATTEMPT",
+            Self::CorruptState => "CORRUPT_STATE",
+            Self::UnknownSchema => "UNKNOWN_SCHEMA",
+            Self::ForeignInstance => "FOREIGN_INSTANCE",
+        }
+    }
+}
+
+/// The last batch attempt: begun (RUNNING) or finished.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Attempt {
+    pub id: String,
+    /// The selected subjects, in selection order.
+    pub scope: Vec<SubjectKey>,
+    /// One entry per scope member, in scope order.
+    pub per_subject_status: Vec<SubjectStatus>,
+    pub outcome: AttemptOutcome,
+    pub started_at: Timestamp,
+    pub finished_at: Option<Timestamp>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SubjectStatus {
+    pub guard: String,
+    pub physical_id: String,
+    pub status: AttemptStatus,
+}
+
+/// Per subject of an attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum AttemptStatus {
+    Running,
+    /// Qualified facts (or a qualified NOT_APPLICABLE) were committed.
+    Succeeded,
+    /// The Observer recorded UNKNOWN/STALE with an error.
+    Failed,
+    /// The Observer stopped while the attempt was RUNNING.
+    Interrupted,
+}
+
+/// Of the whole attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum AttemptOutcome {
+    Running,
+    /// Every subject succeeded.
+    Succeeded,
+    /// Some succeeded, some failed.
+    Partial,
+    /// Every subject failed.
+    Failed,
+    Interrupted,
+}
+
+/// A subject's identity: one guard on one physical environment.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SubjectKey {
+    pub guard: String,
+    pub physical_id: String,
+}
+
+impl std::fmt::Display for SubjectKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}@{}", self.guard, self.physical_id)
+    }
+}
+
+/// One observed subject.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Subject {
+    pub physical_id: String,
+    pub host_id: String,
+    pub environment_aliases: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_refs: Option<Vec<String>>,
+    pub guard: String,
+    pub applicability: Applicability,
+    pub installed: Option<Fact>,
+    pub declared: Option<Fact>,
+    pub latest: Option<Fact>,
+    /// True when the facts above are the last successful ones, kept after a
+    /// failed attempt: shown, never FRESH.
+    pub historical: bool,
+    /// When qualified facts (or NOT_APPLICABLE) were last committed; never set
+    /// by a failed attempt.
+    pub last_success_at: Option<Timestamp>,
+    pub conformity: Conformity,
+    /// As evaluated at `committed_at` by the per-source TTLs.
+    pub freshness: Freshness,
+    pub activity: Activity,
+    /// Which of installed/declared/latest are present.
+    pub coverage: Coverage,
+    pub error: Option<ObserverError>,
+}
+
+impl Subject {
+    pub fn key(&self) -> SubjectKey {
+        SubjectKey {
+            guard: self.guard.clone(),
+            physical_id: self.physical_id.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Applicability {
+    Applicable,
+    /// The guard does not apply to this environment: no facts, by qualified
+    /// collector statement, not by failure.
+    NotApplicable,
+}
+
+/// One fact about a subject's dependency version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fact {
+    pub value: String,
+    pub source: FactSource,
+    /// When the source stated the value.
+    pub as_of: Timestamp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FactSource {
+    pub kind: SourceKind,
+    /// What exactly was read (file, command, registry URL).
+    pub reference: String,
+}
+
+/// The kind of source a fact came from; the freshness TTL is per kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum SourceKind {
+    /// The installed state of the environment (`installed`).
+    LocalInspection,
+    /// The repository's declaration (`declared`).
+    Declaration,
+    /// An upstream registry (`latest`).
+    UpstreamRegistry,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Conformity {
+    Conforms,
+    Drift,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Freshness {
+    Fresh,
+    Stale,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Activity {
+    Idle,
+    Queued,
+    Running,
+    Failed,
+    Deferred,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Coverage {
+    /// installed, declared and latest.
+    Full,
+    /// Some of them.
+    Partial,
+    /// None.
+    None,
+}
+
+impl Coverage {
+    pub fn of(installed: bool, declared: bool, latest: bool) -> Self {
+        match [installed, declared, latest].iter().filter(|p| **p).count() {
+            3 => Self::Full,
+            0 => Self::None,
+            _ => Self::Partial,
+        }
+    }
+}
+
+/// An error the Observer itself recorded, never a collector fact: the `origin`
+/// tag is fixed, so a collector statement cannot parse as one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObserverError {
+    pub origin: ErrorOrigin,
+    pub code: ObserverErrorCode,
+    pub detail: String,
+    pub at: Timestamp,
+}
+
+impl ObserverError {
+    pub fn new(code: ObserverErrorCode, detail: impl Into<String>, at: Timestamp) -> Self {
+        Self {
+            origin: ErrorOrigin::Observer,
+            code,
+            detail: detail.into(),
+            at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ErrorOrigin {
+    Observer,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ObserverErrorCode {
+    /// The collector failed or returned nothing usable for the subject.
+    CollectionFailed,
+    /// The collector ran past its time limit.
+    CollectionTimedOut,
+    /// The Observer stopped while the subject's attempt was RUNNING.
+    AttemptInterrupted,
+}
+
+/// `schedule.json`: the cadence per (guard, physical environment).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Schedule {
+    pub schema_version: u32,
+    pub writer: Writer,
+    pub instance: String,
+    /// Sorted by (guard_id, physical_environment_id); each pair at most once.
+    /// A pair without an entry has the default entry (cadence `No`).
+    pub entries: Vec<ScheduleEntry>,
+}
+
+impl Schedule {
+    pub fn empty(instance: &str) -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            writer: Writer::this_build(),
+            instance: instance.to_string(),
+            entries: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleEntry {
+    pub guard_id: String,
+    pub physical_environment_id: String,
+    pub cadence: Cadence,
+    pub last_due: Option<Timestamp>,
+    pub last_run: Option<Timestamp>,
+    /// Whether a due run missed while the Observer was down runs at next start.
+    pub catchup: bool,
+}
+
+impl ScheduleEntry {
+    /// The entry of a pair that has none in the file.
+    pub fn default_for(guard_id: &str, physical_environment_id: &str) -> Self {
+        Self {
+            guard_id: guard_id.to_string(),
+            physical_environment_id: physical_environment_id.to_string(),
+            cadence: Cadence::No,
+            last_due: None,
+            last_run: None,
+            catchup: false,
+        }
+    }
+}
+
+/// Spelled as the operator sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Cadence {
+    No,
+    Daily,
+    Weekly,
+    Monthly,
+}

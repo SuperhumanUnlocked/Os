@@ -1,31 +1,49 @@
-//! Epoptis Observer: foundation (BL-192 AP-1).
+//! Epoptis Observer command line (BL-192 AP-1, AP-3).
 //!
 //! `--version` prints the package name and version and exits 0.
-//! `run --config <path> --instance <id>` validates the configuration file, prints
-//! timestamped start facts and waits until Ctrl+C, Ctrl+Break or the console
-//! closes, then prints a shutdown line and exits 0. An invalid configuration
-//! exits 1 before anything is started. Any other invocation prints the usage
-//! line and exits 2.
+//! `run --config <path> --instance <id>` validates the configuration file,
+//! opens the instance's state directory (creating it when absent, recovering it
+//! as `state` describes), prints timestamped start facts including the state
+//! summary, and waits until Ctrl+C, Ctrl+Break or the console closes, then
+//! prints a shutdown line and exits 0.
+//! `rebuild-state --config <path> --instance <id>` is the operator verb that
+//! writes a fresh, empty, unpaused generation and exits 0.
+//! An invalid configuration exits 1 before anything is started; a state
+//! directory held by another live Observer exits 3; a state file operation that
+//! fails exits 1. Any other invocation prints the usage line and exits 2.
 //!
-//! This build observes nothing yet: no listener, watcher, scheduler, state file
-//! or child process. The declared port is reported, not bound.
-
-mod config;
-mod timestamp;
+//! This build has no listener, watcher, scheduler, collector or child process.
+//! The declared port is reported, not bound.
 
 use std::ffi::OsString;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+use epoptis_observer::config;
+use epoptis_observer::state::freshness::FreshnessPolicy;
+use epoptis_observer::state::{self, Store, StoreError};
+use epoptis_observer::timestamp::{self, Timestamp};
 
 const NAME: &str = env!("CARGO_PKG_NAME");
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const EXIT_CONFIG_REFUSED: u8 = 1;
+const EXIT_FAILURE: u8 = 1;
 const EXIT_USAGE: u8 = 2;
+const EXIT_STATE_LOCKED: u8 = 3;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Verb {
+    Run,
+    RebuildState,
+}
 
 enum Command {
     Version,
-    Run { config: PathBuf, instance: String },
+    Instance {
+        verb: Verb,
+        config: PathBuf,
+        instance: String,
+    },
 }
 
 fn main() -> ExitCode {
@@ -35,20 +53,35 @@ fn main() -> ExitCode {
             say(&format!("{NAME} {VERSION}"));
             ExitCode::SUCCESS
         }
-        Some(Command::Run { config, instance }) => run(&config, &instance),
+        Some(Command::Instance {
+            verb,
+            config,
+            instance,
+        }) => match verb {
+            Verb::Run => run(&config, &instance),
+            Verb::RebuildState => rebuild_state(&config, &instance),
+        },
         None => {
-            eprintln!("usage: {NAME} --version | {NAME} run --config <path> --instance <id>");
+            eprintln!(
+                "usage: {NAME} --version | {NAME} run --config <path> --instance <id> \
+                 | {NAME} rebuild-state --config <path> --instance <id>"
+            );
             ExitCode::from(EXIT_USAGE)
         }
     }
 }
 
-/// `--version` alone, or `run` with `--config` and `--instance` each exactly
-/// once (either order) and nothing else.
+/// `--version` alone, or `run`/`rebuild-state` with `--config` and
+/// `--instance` each exactly once (either order) and nothing else.
 fn parse_command(args: &[OsString]) -> Option<Command> {
     match args {
         [only] if only == "--version" => Some(Command::Version),
-        [verb, rest @ ..] if verb == "run" && rest.len() == 4 => {
+        [verb, rest @ ..] if rest.len() == 4 => {
+            let verb = match verb.to_str()? {
+                "run" => Verb::Run,
+                "rebuild-state" => Verb::RebuildState,
+                _ => return None,
+            };
             let (mut config, mut instance) = (None, None);
             for pair in rest.chunks(2) {
                 let slot = match pair[0].to_str()? {
@@ -61,7 +94,8 @@ fn parse_command(args: &[OsString]) -> Option<Command> {
                 }
             }
             let instance = instance?.into_string().ok().filter(|id| !id.is_empty())?;
-            Some(Command::Run {
+            Some(Command::Instance {
+                verb,
                 config: PathBuf::from(config?),
                 instance,
             })
@@ -70,13 +104,25 @@ fn parse_command(args: &[OsString]) -> Option<Command> {
     }
 }
 
-fn run(config_path: &std::path::Path, instance: &str) -> ExitCode {
-    let config = match config::load(config_path, instance) {
+fn load_config(path: &Path, instance: &str) -> Result<config::Config, ExitCode> {
+    config::load(path, instance).map_err(|refusal| {
+        eprintln!("{refusal}");
+        ExitCode::from(EXIT_FAILURE)
+    })
+}
+
+fn state_failure(error: &StoreError) -> ExitCode {
+    eprintln!("{error}");
+    match error {
+        StoreError::Locked { .. } => ExitCode::from(EXIT_STATE_LOCKED),
+        _ => ExitCode::from(EXIT_FAILURE),
+    }
+}
+
+fn run(config_path: &Path, instance: &str) -> ExitCode {
+    let config = match load_config(config_path, instance) {
         Ok(config) => config,
-        Err(refusal) => {
-            eprintln!("{refusal}");
-            return ExitCode::from(EXIT_CONFIG_REFUSED);
-        }
+        Err(code) => return code,
     };
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -95,6 +141,17 @@ fn run(config_path: &std::path::Path, instance: &str) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Recovery (and its durable INTERRUPTED commit) happens here, before any
+    // start fact is printed.
+    let (store, report) = match Store::open(
+        &config.state_dir,
+        &config.instance,
+        FreshnessPolicy::PROPOSED,
+        Timestamp::now(),
+    ) {
+        Ok(opened) => opened,
+        Err(error) => return state_failure(&error),
+    };
 
     event(&format!("{NAME} {VERSION} start"));
     event(&format!("  instance {}", config.instance));
@@ -109,11 +166,73 @@ fn run(config_path: &std::path::Path, instance: &str) -> ExitCode {
         }
     }
     event(&format!("  config   {}", config.path.display()));
+    event(&format!("  state    {}", store.dir().display()));
+    let projection = store.projection();
+    match &projection.current {
+        Some(current) => event(&format!(
+            "  current  generation {}, {} subject(s)",
+            current.generation,
+            current.subjects.len()
+        )),
+        None => event(&format!(
+            "  current  not loaded ({} left untouched)",
+            state::CURRENT_FILE
+        )),
+    }
+    match &projection.pause {
+        None => event("  pause    none"),
+        Some(pause) => event(&format!(
+            "  pause    AUTO_PAUSED {}: {} (clear with rebuild-state)",
+            pause.reason.as_str(),
+            pause.detail
+        )),
+    }
+    if let Some(id) = &report.interrupted_attempt {
+        event(&format!("  recovery {id} recorded as INTERRUPTED"));
+    }
+    if !report.removed_temporaries.is_empty() {
+        event(&format!(
+            "  recovery removed {} leftover temporary file(s)",
+            report.removed_temporaries.len()
+        ));
+    }
     event("running; Ctrl+C or closing this console stops the observer");
 
     let reason = runtime.block_on(signals.wait());
     event(&format!("{NAME} shutdown ({reason})"));
     ExitCode::SUCCESS
+}
+
+fn rebuild_state(config_path: &Path, instance: &str) -> ExitCode {
+    let config = match load_config(config_path, instance) {
+        Ok(config) => config,
+        Err(code) => return code,
+    };
+    match state::rebuild_state(&config.state_dir, &config.instance, Timestamp::now()) {
+        Ok(report) => {
+            event(&format!(
+                "rebuild-state {}: generation {} written, 0 subjects",
+                config.state_dir.display(),
+                report.generation
+            ));
+            match &report.cleared {
+                Some(pause) => event(&format!(
+                    "  pause    cleared AUTO_PAUSED {}: {}",
+                    pause.reason.as_str(),
+                    pause.detail
+                )),
+                None => event("  pause    none was set"),
+            }
+            if report.schedule_reset {
+                event(&format!(
+                    "  schedule {} reset to its default",
+                    state::SCHEDULE_FILE
+                ));
+            }
+            ExitCode::SUCCESS
+        }
+        Err(error) => state_failure(&error),
+    }
 }
 
 /// The console events that end a run. Installed before the start facts are

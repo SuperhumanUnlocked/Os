@@ -1,0 +1,598 @@
+//! The Observer's durable current state (BL-192 AP-3).
+//!
+//! A state directory holds exactly two files, `current.json` (one complete
+//! generation, [`model::Current`]) and `schedule.json` ([`model::Schedule`]).
+//! [`Store`] is their single writer:
+//!
+//! - **Commit.** The next document is written to a temporary file in the same
+//!   directory (`.<name>.<pid>.<nanos>.tmp`), flushed to disk
+//!   (`FlushFileBuffers`), closed, and moved over the target with
+//!   `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`. Only
+//!   after that returns is the in-memory projection replaced. Any failure
+//!   returns an error, removes the temporary file and leaves file and
+//!   projection as they were. A reader therefore sees the old or the new
+//!   document whole, never a mix (atomic visibility on NTFS); after a power
+//!   loss NTFS does not promise which of the two survives.
+//! - **One writer.** [`lock::InstanceLock`] (a named mutex, no file) refuses a
+//!   second Observer or `rebuild-state` on the same directory while the first
+//!   lives; the kernel releases it when the process ends.
+//! - **Start recovery** ([`Store::open`]): leftover temporary files of a killed
+//!   writer are removed; no `current.json` is the empty generation 0; a valid
+//!   one is loaded; one with a RUNNING attempt is first committed as
+//!   INTERRUPTED and AUTO_PAUSED. A corrupt document, an unknown
+//!   `schema_version` or another instance's `current.json` pauses the store in
+//!   memory and leaves the file untouched. A paused store refuses every write;
+//!   only [`rebuild_state`] clears a pause.
+
+pub mod batch;
+mod fault;
+pub mod freshness;
+pub mod lock;
+pub mod model;
+
+use std::fmt;
+use std::io::{self, Write as _};
+use std::os::windows::ffi::OsStrExt as _;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use arc_swap::ArcSwap;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
+use windows_sys::Win32::Storage::FileSystem::{
+    MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+};
+
+use self::batch::{BatchRefusal, Outcome, SubjectDescriptor};
+use self::freshness::FreshnessPolicy;
+use self::lock::{InstanceLock, LockError};
+use self::model::{
+    AttemptOutcome, Current, Pause, PauseReason, SCHEMA_VERSION, Schedule, ScheduleEntry,
+    SubjectKey,
+};
+use crate::timestamp::Timestamp;
+
+pub const CURRENT_FILE: &str = "current.json";
+pub const SCHEDULE_FILE: &str = "schedule.json";
+/// A replace refused because another process has the target open without
+/// delete sharing (a reader, a virus scanner) is retried this often.
+const REPLACE_ATTEMPTS: u32 = 20;
+const REPLACE_BACKOFF: Duration = Duration::from_millis(25);
+
+/// What readers see: the last committed documents and the pause, if any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Projection {
+    /// `None` when `current.json` could not be loaded (the store is paused).
+    pub current: Option<Current>,
+    /// `None` when `schedule.json` could not be loaded (the store is paused).
+    pub schedule: Option<Schedule>,
+    /// A durable pause (in `current`) or an in-memory one (file not loadable).
+    pub pause: Option<Pause>,
+}
+
+/// What [`Store::open`] did besides loading.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OpenReport {
+    /// Leftover temporary files of a killed writer that were removed.
+    pub removed_temporaries: Vec<String>,
+    /// The id of a RUNNING attempt that was committed as INTERRUPTED.
+    pub interrupted_attempt: Option<String>,
+}
+
+#[derive(Debug)]
+pub enum StoreError {
+    /// Another live process is the writer of this directory.
+    Locked { dir: PathBuf, name: String },
+    /// A transition was refused; nothing was committed.
+    Refused(BatchRefusal),
+    /// A file operation failed; nothing was committed.
+    Io {
+        action: &'static str,
+        path: PathBuf,
+        error: io::Error,
+    },
+}
+
+impl fmt::Display for StoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Locked { dir, name } => write!(
+                f,
+                "observer state refused: {}: another live Observer holds it ({name})",
+                dir.display()
+            ),
+            Self::Refused(refusal) => write!(f, "observer state refused: {refusal}"),
+            Self::Io {
+                action,
+                path,
+                error,
+            } => write!(
+                f,
+                "observer state failed: {action} {}: {error}",
+                path.display()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for StoreError {}
+
+pub struct Store {
+    dir: PathBuf,
+    instance: String,
+    policy: FreshnessPolicy,
+    projection: ArcSwap<Projection>,
+    _lock: InstanceLock,
+}
+
+impl Store {
+    /// Take the directory (created when absent), recover and load it.
+    pub fn open(
+        dir: &Path,
+        instance: &str,
+        policy: FreshnessPolicy,
+        now: Timestamp,
+    ) -> Result<(Self, OpenReport), StoreError> {
+        let lock = take(dir)?;
+        let mut report = OpenReport {
+            removed_temporaries: remove_temporaries(dir)?,
+            ..OpenReport::default()
+        };
+        let (current, current_pause) =
+            match read_document::<Current>(dir, CURRENT_FILE, instance, now)? {
+                Loaded::Absent => (Some(Current::empty(instance)), None),
+                Loaded::Valid(current) => (Some(current), None),
+                Loaded::Paused(pause) => (None, Some(pause)),
+            };
+        let (schedule, schedule_pause) =
+            match read_document::<Schedule>(dir, SCHEDULE_FILE, instance, now)? {
+                Loaded::Absent => (Some(Schedule::empty(instance)), None),
+                Loaded::Valid(schedule) => (Some(schedule), None),
+                Loaded::Paused(pause) => (None, Some(pause)),
+            };
+        let store = Self {
+            dir: dir.to_path_buf(),
+            instance: instance.to_string(),
+            policy,
+            projection: ArcSwap::from_pointee(Projection {
+                current: None,
+                schedule: None,
+                pause: None,
+            }),
+            _lock: lock,
+        };
+        let pause = current_pause.or(schedule_pause);
+        if pause.is_none()
+            && let Some(loaded) = &current
+            && let Some(attempt) = &loaded.last_attempt
+            && attempt.outcome == AttemptOutcome::Running
+        {
+            report.interrupted_attempt = Some(attempt.id.clone());
+            let next = batch::interrupt(loaded, &store.policy, now);
+            store.write(CURRENT_FILE, &next, "recovery")?;
+            store.publish(Some(next), schedule, None);
+            return Ok((store, report));
+        }
+        let pause = pause.or_else(|| current.as_ref().and_then(|c| c.recovery.pause.clone()));
+        store.publish(current, schedule, pause);
+        Ok((store, report))
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    pub fn instance(&self) -> &str {
+        &self.instance
+    }
+
+    /// The last committed state. Never ahead of the disk.
+    pub fn projection(&self) -> Arc<Projection> {
+        self.projection.load_full()
+    }
+
+    /// Persist a new RUNNING attempt over `selection` before any work starts.
+    pub fn begin(
+        &mut self,
+        selection: &[SubjectDescriptor],
+        now: Timestamp,
+    ) -> Result<Arc<Projection>, StoreError> {
+        let prev = self.writable_current()?;
+        let next =
+            batch::begin(&prev, selection, &self.policy, now).map_err(StoreError::Refused)?;
+        self.commit_current(next, "begin")?;
+        fault::point("begin", "after_publish");
+        Ok(self.projection())
+    }
+
+    /// Finish the RUNNING attempt with one outcome per selected subject and
+    /// publish the resulting generation, or refuse and commit nothing.
+    pub fn complete(
+        &mut self,
+        outcomes: &[(SubjectKey, Outcome)],
+        now: Timestamp,
+    ) -> Result<Arc<Projection>, StoreError> {
+        let prev = self.writable_current()?;
+        let next =
+            batch::complete(&prev, outcomes, &self.policy, now).map_err(StoreError::Refused)?;
+        self.commit_current(next, "complete")?;
+        Ok(self.projection())
+    }
+
+    /// The schedule entry of one (guard, physical environment); default `No`.
+    pub fn schedule_entry(&self, guard_id: &str, physical_environment_id: &str) -> ScheduleEntry {
+        self.projection()
+            .schedule
+            .as_ref()
+            .and_then(|schedule| {
+                schedule.entries.iter().find(|entry| {
+                    entry.guard_id == guard_id
+                        && entry.physical_environment_id == physical_environment_id
+                })
+            })
+            .cloned()
+            .unwrap_or_else(|| ScheduleEntry::default_for(guard_id, physical_environment_id))
+    }
+
+    /// Replace (or add) one schedule entry and commit `schedule.json`.
+    pub fn set_schedule_entry(
+        &mut self,
+        entry: ScheduleEntry,
+    ) -> Result<Arc<Projection>, StoreError> {
+        let projection = self.projection();
+        if let Some(pause) = &projection.pause {
+            return Err(StoreError::Refused(BatchRefusal::Paused(pause.reason)));
+        }
+        let mut next = projection
+            .schedule
+            .clone()
+            .expect("an unpaused store has a schedule");
+        next.entries.retain(|known| {
+            (
+                known.guard_id.as_str(),
+                known.physical_environment_id.as_str(),
+            ) != (
+                entry.guard_id.as_str(),
+                entry.physical_environment_id.as_str(),
+            )
+        });
+        next.entries.push(entry);
+        next.entries.sort_by(|a, b| {
+            (&a.guard_id, &a.physical_environment_id)
+                .cmp(&(&b.guard_id, &b.physical_environment_id))
+        });
+        next.writer = model::Writer::this_build();
+        self.write(SCHEDULE_FILE, &next, "schedule")?;
+        self.publish(projection.current.clone(), Some(next), None);
+        Ok(self.projection())
+    }
+
+    fn writable_current(&self) -> Result<Current, StoreError> {
+        let projection = self.projection();
+        if let Some(pause) = &projection.pause {
+            return Err(StoreError::Refused(BatchRefusal::Paused(pause.reason)));
+        }
+        Ok(projection
+            .current
+            .clone()
+            .expect("an unpaused store has a current generation"))
+    }
+
+    fn commit_current(&mut self, next: Current, phase: &str) -> Result<(), StoreError> {
+        self.write(CURRENT_FILE, &next, phase)?;
+        let schedule = self.projection().schedule.clone();
+        let pause = next.recovery.pause.clone();
+        self.publish(Some(next), schedule, pause);
+        Ok(())
+    }
+
+    fn write<T: Serialize>(&self, name: &str, document: &T, phase: &str) -> Result<(), StoreError> {
+        let target = self.dir.join(name);
+        write_atomic(&self.dir, name, &encode(document), phase).map_err(|(action, error)| {
+            StoreError::Io {
+                action,
+                path: target,
+                error,
+            }
+        })?;
+        fault::point(phase, "after_replace");
+        Ok(())
+    }
+
+    fn publish(&self, current: Option<Current>, schedule: Option<Schedule>, pause: Option<Pause>) {
+        self.projection.store(Arc::new(Projection {
+            current,
+            schedule,
+            pause,
+        }));
+    }
+}
+
+/// What `rebuild-state` wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RebuildReport {
+    pub generation: u64,
+    /// The pause that was in force before (durable or in memory), if any.
+    pub cleared: Option<Pause>,
+    /// True when `schedule.json` was not loadable and was reset to its default.
+    pub schedule_reset: bool,
+    pub removed_temporaries: Vec<String>,
+}
+
+/// The operator verb: write a fresh, empty, unpaused generation (numbered after
+/// the previous one when that one is a loadable document of this instance), and
+/// reset `schedule.json` only when it is not loadable. Refused while an
+/// Observer holds the directory.
+pub fn rebuild_state(
+    dir: &Path,
+    instance: &str,
+    now: Timestamp,
+) -> Result<RebuildReport, StoreError> {
+    let _lock = take(dir)?;
+    let removed_temporaries = remove_temporaries(dir)?;
+    let (previous, current_pause) =
+        match read_document::<Current>(dir, CURRENT_FILE, instance, now)? {
+            Loaded::Absent => (None, None),
+            Loaded::Valid(current) => (Some(current.generation), current.recovery.pause),
+            Loaded::Paused(pause) => (None, Some(pause)),
+        };
+    let (schedule_reset, schedule_pause) =
+        match read_document::<Schedule>(dir, SCHEDULE_FILE, instance, now)? {
+            Loaded::Absent | Loaded::Valid(_) => (false, None),
+            Loaded::Paused(pause) => (true, Some(pause)),
+        };
+    let io = |name: &str| {
+        let path = dir.join(name);
+        move |(action, error)| StoreError::Io {
+            action,
+            path,
+            error,
+        }
+    };
+    if schedule_reset {
+        write_atomic(
+            dir,
+            SCHEDULE_FILE,
+            &encode(&Schedule::empty(instance)),
+            "rebuild",
+        )
+        .map_err(io(SCHEDULE_FILE))?;
+    }
+    let fresh = batch::rebuilt(instance, previous, now);
+    write_atomic(dir, CURRENT_FILE, &encode(&fresh), "rebuild").map_err(io(CURRENT_FILE))?;
+    Ok(RebuildReport {
+        generation: fresh.generation,
+        cleared: current_pause.or(schedule_pause),
+        schedule_reset,
+        removed_temporaries,
+    })
+}
+
+fn take(dir: &Path) -> Result<InstanceLock, StoreError> {
+    std::fs::create_dir_all(dir).map_err(|error| StoreError::Io {
+        action: "create",
+        path: dir.to_path_buf(),
+        error,
+    })?;
+    InstanceLock::acquire(dir).map_err(|error| match error {
+        LockError::Held { name } => StoreError::Locked {
+            dir: dir.to_path_buf(),
+            name,
+        },
+        LockError::Io { name, error } => StoreError::Io {
+            action: "lock",
+            path: PathBuf::from(name),
+            error,
+        },
+    })
+}
+
+enum Loaded<T> {
+    Absent,
+    Valid(T),
+    Paused(Pause),
+}
+
+/// A state document of this build, schema and instance; or the pause it causes.
+/// Only an I/O failure other than "absent" is an error.
+fn read_document<T: StateDocument>(
+    dir: &Path,
+    name: &str,
+    instance: &str,
+    now: Timestamp,
+) -> Result<Loaded<T>, StoreError> {
+    let path = dir.join(name);
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Loaded::Absent),
+        Err(error) => {
+            return Err(StoreError::Io {
+                action: "read",
+                path,
+                error,
+            });
+        }
+    };
+    let pause = |reason: PauseReason, detail: String| {
+        Ok(Loaded::Paused(Pause {
+            reason,
+            detail: format!("{name}: {detail}"),
+            since: now,
+        }))
+    };
+    let value: Value = match serde_json::from_slice(&bytes) {
+        Ok(value) => value,
+        Err(error) => return pause(PauseReason::CorruptState, format!("not JSON: {error}")),
+    };
+    match value.get("schema_version") {
+        Some(Value::Number(n)) if n.as_u64() == Some(u64::from(SCHEMA_VERSION)) => {}
+        Some(Value::Number(n)) => {
+            return pause(PauseReason::UnknownSchema, format!("schema_version {n}"));
+        }
+        _ => {
+            return pause(
+                PauseReason::CorruptState,
+                "no numeric schema_version".into(),
+            );
+        }
+    }
+    match value.get("instance") {
+        Some(Value::String(owner)) if owner == instance => {}
+        Some(Value::String(owner)) => {
+            return pause(
+                PauseReason::ForeignInstance,
+                format!("belongs to instance {owner}, not {instance}"),
+            );
+        }
+        _ => return pause(PauseReason::CorruptState, "no instance".into()),
+    }
+    let document: T = match serde_json::from_value(value) {
+        Ok(document) => document,
+        Err(error) => return pause(PauseReason::CorruptState, error.to_string()),
+    };
+    match document.check() {
+        Ok(()) => Ok(Loaded::Valid(document)),
+        Err(detail) => pause(PauseReason::CorruptState, detail),
+    }
+}
+
+trait StateDocument: DeserializeOwned {
+    fn check(&self) -> Result<(), String>;
+}
+
+impl StateDocument for Current {
+    fn check(&self) -> Result<(), String> {
+        batch::validate(self)
+    }
+}
+
+impl StateDocument for Schedule {
+    fn check(&self) -> Result<(), String> {
+        let pairs: Vec<(&str, &str)> = self
+            .entries
+            .iter()
+            .map(|e| (e.guard_id.as_str(), e.physical_environment_id.as_str()))
+            .collect();
+        if pairs.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return Err(
+                "entries are not sorted by (guard_id, physical_environment_id) or repeat one"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Pretty JSON, LF, UTF-8 without BOM, trailing newline.
+fn encode<T: Serialize>(document: &T) -> Vec<u8> {
+    let mut bytes = serde_json::to_vec_pretty(document).expect("state documents always serialize");
+    bytes.push(b'\n');
+    bytes
+}
+
+fn is_temporary(name: &str) -> bool {
+    [CURRENT_FILE, SCHEDULE_FILE]
+        .iter()
+        .any(|target| name.starts_with(&format!(".{target}.")) && name.ends_with(".tmp"))
+}
+
+/// Remove the leftover temporary files a killed writer left; the lock is held.
+fn remove_temporaries(dir: &Path) -> Result<Vec<String>, StoreError> {
+    let io = |action: &'static str, path: &Path| {
+        let path = path.to_path_buf();
+        move |error| StoreError::Io {
+            action,
+            path,
+            error,
+        }
+    };
+    let mut removed = Vec::new();
+    for entry in std::fs::read_dir(dir).map_err(io("list", dir))? {
+        let entry = entry.map_err(io("list", dir))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if is_temporary(&name)
+            && entry
+                .file_type()
+                .map_err(io("inspect", &entry.path()))?
+                .is_file()
+        {
+            std::fs::remove_file(entry.path()).map_err(io("remove", &entry.path()))?;
+            removed.push(name);
+        }
+    }
+    removed.sort();
+    Ok(removed)
+}
+
+/// Temp file in `dir`, flushed, then atomically moved over `dir\name`.
+fn write_atomic(
+    dir: &Path,
+    name: &str,
+    bytes: &[u8],
+    phase: &str,
+) -> Result<(), (&'static str, io::Error)> {
+    fault::point(phase, "before_temp");
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let temp = dir.join(format!(".{name}.{}.{nanos}.tmp", std::process::id()));
+    let staged = (|| {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)?;
+        file.write_all(bytes)?;
+        file.sync_all()
+    })();
+    if let Err(error) = staged {
+        let _ = std::fs::remove_file(&temp);
+        return Err(("stage", error));
+    }
+    fault::point(phase, "after_temp");
+    if let Err(error) = replace(&temp, &dir.join(name)) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(("replace", error));
+    }
+    Ok(())
+}
+
+fn replace(from: &Path, to: &Path) -> io::Result<()> {
+    let wide = |path: &Path| -> Vec<u16> {
+        path.as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    };
+    let (from, to) = (wide(from), wide(to));
+    let mut attempt = 1;
+    loop {
+        // SAFETY: both buffers are NUL-terminated UTF-16 paths that outlive the call.
+        let moved = unsafe {
+            MoveFileExW(
+                from.as_ptr(),
+                to.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if moved != 0 {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        let transient = matches!(
+            error.raw_os_error().map(|code| code as u32),
+            Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)
+        );
+        if !transient || attempt >= REPLACE_ATTEMPTS {
+            return Err(error);
+        }
+        attempt += 1;
+        std::thread::sleep(REPLACE_BACKOFF);
+    }
+}
+
+#[cfg(test)]
+mod tests;

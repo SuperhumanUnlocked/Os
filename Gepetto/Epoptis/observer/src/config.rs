@@ -5,12 +5,13 @@
 //! ```json
 //! {
 //!   "roots": { "production": "D:\\Gepetto_Prod\\current", "lane_1": "D:\\Gepetto_Os", "lane_2": null },
-//!   "instances": { "lane-1": { "port": 18900 } }
+//!   "instances": { "lane-1": { "port": 18900, "state_dir": "D:\\Gepetto_Os\\Gepetto\\var\\data\\epoptis\\observer" } }
 //! }
 //! ```
 //!
 //! A root is an absolute path, or `null` when that root does not exist on this
-//! machine. Every refusal names the file, the offending entry and its value. There
+//! machine. An instance's `state_dir` is an absolute path of its own, never the
+//! production root or inside it. Every refusal names the file, the offending entry and its value. There
 //! is no reload, overlay, environment override or fallback: what the file says is
 //! what the Observer runs with, or it does not start.
 
@@ -21,7 +22,7 @@ use serde_json::{Map, Value};
 
 const TOP_KEYS: [&str; 2] = ["instances", "roots"];
 const ROOT_KEYS: [&str; 3] = ["production", "lane_1", "lane_2"];
-const INSTANCE_KEYS: [&str; 1] = ["port"];
+const INSTANCE_KEYS: [&str; 2] = ["port", "state_dir"];
 /// Longest value echoed in a refusal; longer values are cut with `...`.
 const VALUE_ECHO_LIMIT: usize = 120;
 
@@ -51,6 +52,8 @@ pub struct Config {
     pub roots: Roots,
     pub instance: String,
     pub port: u16,
+    /// The instance's state directory (created at start when absent).
+    pub state_dir: PathBuf,
 }
 
 /// Why a configuration was refused.
@@ -65,6 +68,9 @@ pub enum RefusalKind {
     DuplicateRoot,
     PortOutOfRange,
     DuplicatePort,
+    RelativeStateDir,
+    StateDirInProduction,
+    SharedStateDir,
     InstanceMissing,
 }
 
@@ -170,7 +176,11 @@ pub fn parse(path: &Path, bytes: &[u8], instance: &str) -> Result<Config, Refusa
 
     let instances = object(&top["instances"], "instances")
         .map_err(|(e, v, d)| refuse(RefusalKind::WrongType, &e, &v, &d))?;
+    let production = resolved[0]
+        .as_ref()
+        .map(|path| normalize(&path.to_string_lossy()));
     let mut ports: Vec<(&str, u16)> = Vec::new();
+    let mut state_dirs: Vec<(&str, String, PathBuf)> = Vec::new();
     for (id, declaration) in instances {
         let prefix = format!("instances.{id}");
         let fields = object(declaration, &prefix)
@@ -215,6 +225,45 @@ pub fn parse(path: &Path, bytes: &[u8], instance: &str) -> Result<Config, Refusa
             ));
         }
         ports.push((id, port));
+
+        let entry = format!("{prefix}.state_dir");
+        let raw = &fields["state_dir"];
+        let Value::String(text) = raw else {
+            return Err(refuse(
+                RefusalKind::WrongType,
+                &entry,
+                &echo(raw),
+                "must be an absolute path",
+            ));
+        };
+        if !Path::new(text).is_absolute() {
+            return Err(refuse(
+                RefusalKind::RelativeStateDir,
+                &entry,
+                &echo(raw),
+                "must be an absolute path",
+            ));
+        }
+        let normalized = normalize(text);
+        if let Some(production) = &production
+            && (normalized == *production || normalized.starts_with(&format!("{production}\\")))
+        {
+            return Err(refuse(
+                RefusalKind::StateDirInProduction,
+                &entry,
+                &echo(raw),
+                "must not be roots.production or lie inside it",
+            ));
+        }
+        if let Some((other, _, _)) = state_dirs.iter().find(|(_, known, _)| *known == normalized) {
+            return Err(refuse(
+                RefusalKind::SharedStateDir,
+                &entry,
+                &echo(raw),
+                &format!("is already the state_dir of instances.{other}"),
+            ));
+        }
+        state_dirs.push((id, normalized, PathBuf::from(text)));
     }
     let Some((_, port)) = ports.iter().find(|(id, _)| *id == instance) else {
         return Err(refuse(
@@ -225,6 +274,11 @@ pub fn parse(path: &Path, bytes: &[u8], instance: &str) -> Result<Config, Refusa
         ));
     };
 
+    let state_dir = state_dirs
+        .into_iter()
+        .find(|(id, _, _)| *id == instance)
+        .map(|(_, _, path)| path)
+        .expect("every declared instance has a validated state_dir");
     let [production, lane_1, lane_2] = resolved;
     Ok(Config {
         path: path.to_path_buf(),
@@ -235,6 +289,7 @@ pub fn parse(path: &Path, bytes: &[u8], instance: &str) -> Result<Config, Refusa
         },
         instance: instance.to_string(),
         port: *port,
+        state_dir,
     })
 }
 
@@ -309,12 +364,14 @@ mod tests {
     fn a_complete_file_yields_the_requested_instance_and_every_root() {
         let config = run(
             r#"{"roots":{"production":"D:\\Prod\\current","lane_1":"D:\\Os","lane_2":null},
-                "instances":{"lane-1":{"port":18900},"lane-2":{"port":28900}}}"#,
+                "instances":{"lane-1":{"port":18900,"state_dir":"D:\\Os\\state"},
+                             "lane-2":{"port":28900,"state_dir":"D:\\Os2\\state"}}}"#,
             "lane-2",
         )
         .expect("valid configuration");
         assert_eq!(config.instance, "lane-2");
         assert_eq!(config.port, 28900);
+        assert_eq!(config.state_dir, PathBuf::from(r"D:\Os2\state"));
         assert_eq!(config.path, PathBuf::from(FILE));
         assert_eq!(
             config.roots,
@@ -330,7 +387,9 @@ mod tests {
     #[test]
     fn every_invalid_configuration_is_refused_naming_entry_and_value() {
         const ROOTS: &str = r#""roots":{"production":null,"lane_1":"D:\\Os","lane_2":"D:\\Os2"}"#;
-        const ONE: &str = r#""instances":{"lane-1":{"port":18900}}"#;
+        const PROD: &str =
+            r#""roots":{"production":"D:\\Prod","lane_1":"D:\\Prod2","lane_2":null}"#;
+        const ONE: &str = r#""instances":{"lane-1":{"port":18900,"state_dir":"D:\\S1"}}"#;
         let cases: &[(&str, String, RefusalKind, &str, &str)] = &[
             (
                 "not json",
@@ -365,7 +424,7 @@ mod tests {
             (
                 "unknown instance key",
                 format!(
-                    r#"{{{ROOTS},"instances":{{"lane-1":{{"port":18900,"host":"0.0.0.0"}}}}}}"#
+                    r#"{{{ROOTS},"instances":{{"lane-1":{{"port":18900,"state_dir":"D:\\S1","host":"0.0.0.0"}}}}}}"#
                 ),
                 RefusalKind::UnknownKey,
                 "instances.lane-1.host",
@@ -387,42 +446,52 @@ mod tests {
             ),
             (
                 "missing port",
-                format!(r#"{{{ROOTS},"instances":{{"lane-1":{{}}}}}}"#),
+                format!(r#"{{{ROOTS},"instances":{{"lane-1":{{"state_dir":"D:\\S1"}}}}}}"#),
                 RefusalKind::MissingKey,
                 "instances.lane-1.port",
                 "<absent>",
             ),
             (
                 "requested instance missing",
-                format!(r#"{{{ROOTS},"instances":{{"lane-2":{{"port":28900}}}}}}"#),
+                format!(
+                    r#"{{{ROOTS},"instances":{{"lane-2":{{"port":28900,"state_dir":"D:\\S2"}}}}}}"#
+                ),
                 RefusalKind::InstanceMissing,
                 "instances.lane-1",
                 "<absent>",
             ),
             (
                 "port zero",
-                format!(r#"{{{ROOTS},"instances":{{"lane-1":{{"port":0}}}}}}"#),
+                format!(
+                    r#"{{{ROOTS},"instances":{{"lane-1":{{"port":0,"state_dir":"D:\\S1"}}}}}}"#
+                ),
                 RefusalKind::PortOutOfRange,
                 "instances.lane-1.port",
                 "0",
             ),
             (
                 "port above range",
-                format!(r#"{{{ROOTS},"instances":{{"lane-1":{{"port":65536}}}}}}"#),
+                format!(
+                    r#"{{{ROOTS},"instances":{{"lane-1":{{"port":65536,"state_dir":"D:\\S1"}}}}}}"#
+                ),
                 RefusalKind::PortOutOfRange,
                 "instances.lane-1.port",
                 "65536",
             ),
             (
                 "negative port",
-                format!(r#"{{{ROOTS},"instances":{{"lane-1":{{"port":-1}}}}}}"#),
+                format!(
+                    r#"{{{ROOTS},"instances":{{"lane-1":{{"port":-1,"state_dir":"D:\\S1"}}}}}}"#
+                ),
                 RefusalKind::PortOutOfRange,
                 "instances.lane-1.port",
                 "-1",
             ),
             (
                 "port not an integer",
-                format!(r#"{{{ROOTS},"instances":{{"lane-1":{{"port":"18900"}}}}}}"#),
+                format!(
+                    r#"{{{ROOTS},"instances":{{"lane-1":{{"port":"18900","state_dir":"D:\\S1"}}}}}}"#
+                ),
                 RefusalKind::WrongType,
                 "instances.lane-1.port",
                 r#""18900""#,
@@ -430,7 +499,7 @@ mod tests {
             (
                 "duplicate port",
                 format!(
-                    r#"{{{ROOTS},"instances":{{"lane-1":{{"port":18900}},"lane-2":{{"port":18900}}}}}}"#
+                    r#"{{{ROOTS},"instances":{{"lane-1":{{"port":18900,"state_dir":"D:\\S1"}},"lane-2":{{"port":18900,"state_dir":"D:\\S2"}}}}}}"#
                 ),
                 RefusalKind::DuplicatePort,
                 "instances.lane-2.port",
@@ -469,6 +538,58 @@ mod tests {
                 RefusalKind::DuplicateRoot,
                 "roots.lane_2",
                 r#""d:/os\\""#,
+            ),
+            (
+                "missing state_dir",
+                format!(r#"{{{ROOTS},"instances":{{"lane-1":{{"port":18900}}}}}}"#),
+                RefusalKind::MissingKey,
+                "instances.lane-1.state_dir",
+                "<absent>",
+            ),
+            (
+                "state_dir not a string",
+                format!(
+                    r#"{{{ROOTS},"instances":{{"lane-1":{{"port":18900,"state_dir":null}}}}}}"#
+                ),
+                RefusalKind::WrongType,
+                "instances.lane-1.state_dir",
+                "null",
+            ),
+            (
+                "relative state_dir",
+                format!(
+                    r#"{{{ROOTS},"instances":{{"lane-1":{{"port":18900,"state_dir":"var\\data"}}}}}}"#
+                ),
+                RefusalKind::RelativeStateDir,
+                "instances.lane-1.state_dir",
+                r#""var\\data""#,
+            ),
+            (
+                "state_dir equal to the production root",
+                format!(
+                    r#"{{{PROD},"instances":{{"lane-1":{{"port":18900,"state_dir":"d:/prod/"}}}}}}"#
+                ),
+                RefusalKind::StateDirInProduction,
+                "instances.lane-1.state_dir",
+                r#""d:/prod/""#,
+            ),
+            (
+                "state_dir inside the production root",
+                format!(
+                    r#"{{{PROD},"instances":{{"lane-1":{{"port":18900,"state_dir":"D:\\Prod\\var\\data"}}}}}}"#
+                ),
+                RefusalKind::StateDirInProduction,
+                "instances.lane-1.state_dir",
+                r#""D:\\Prod\\var\\data""#,
+            ),
+            (
+                "state_dir shared by two instances",
+                format!(
+                    r#"{{{ROOTS},"instances":{{"lane-1":{{"port":18900,"state_dir":"D:\\S1"}},"lane-2":{{"port":28900,"state_dir":"d:/s1"}}}}}}"#
+                ),
+                RefusalKind::SharedStateDir,
+                "instances.lane-2.state_dir",
+                r#""d:/s1""#,
             ),
         ];
         for (name, text, kind, entry, value) in cases {

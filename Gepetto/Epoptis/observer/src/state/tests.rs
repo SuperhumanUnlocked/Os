@@ -1,0 +1,701 @@
+//! The state contract against real files in a temporary directory, and against
+//! real processes killed at each commit step.
+
+use std::collections::BTreeSet;
+use std::io::{BufRead as _, BufReader};
+use std::os::windows::fs::OpenOptionsExt as _;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
+
+use super::batch::{BatchRefusal, ObservedFacts, Outcome, SubjectDescriptor};
+use super::freshness::FreshnessPolicy;
+use super::model::*;
+use super::*;
+
+const POLICY: FreshnessPolicy = FreshnessPolicy::PROPOSED;
+const INSTANCE: &str = "lane-1";
+const HOUR_MS: u64 = 3_600_000;
+const CHILD_DIR_ENV: &str = "EPOPTIS_OBSERVER_TEST_CRASH_DIR";
+
+/// guard, conformity, freshness, activity, last_success_at, historical
+type Verdict<'a> = (
+    &'a str,
+    Conformity,
+    Freshness,
+    Activity,
+    Option<Timestamp>,
+    bool,
+);
+
+fn at(hours: u64) -> Timestamp {
+    Timestamp::parse("2026-11-22T00:00:00.000Z")
+        .expect("valid base")
+        .plus(Duration::from_millis(hours * HOUR_MS))
+}
+
+fn key(guard: &str) -> SubjectKey {
+    SubjectKey {
+        guard: guard.into(),
+        physical_id: "D:/lane-1".into(),
+    }
+}
+
+fn select(guards: &[&str]) -> Vec<SubjectDescriptor> {
+    guards
+        .iter()
+        .map(|guard| SubjectDescriptor {
+            key: key(guard),
+            host_id: "host-a".into(),
+            environment_aliases: vec!["lane-1".into()],
+            client_refs: None,
+        })
+        .collect()
+}
+
+fn fact(kind: SourceKind, value: &str, as_of: Timestamp) -> Option<Fact> {
+    Some(Fact {
+        value: value.into(),
+        source: FactSource {
+            kind,
+            reference: "probe".into(),
+        },
+        as_of,
+    })
+}
+
+fn observed(installed: &str, declared: &str, conformity: Conformity, as_of: Timestamp) -> Outcome {
+    Outcome::Observed(ObservedFacts {
+        installed: fact(SourceKind::LocalInspection, installed, as_of),
+        declared: fact(SourceKind::Declaration, declared, as_of),
+        latest: fact(SourceKind::UpstreamRegistry, "9.9", as_of),
+        conformity,
+    })
+}
+
+fn failed(now: Timestamp) -> Outcome {
+    Outcome::Unobserved(ObserverError::new(
+        ObserverErrorCode::CollectionFailed,
+        "collector exited 1",
+        now,
+    ))
+}
+
+fn open(dir: &Path, now: Timestamp) -> (Store, OpenReport) {
+    Store::open(dir, INSTANCE, POLICY, now).expect("store opens")
+}
+
+fn on_disk(dir: &Path) -> Current {
+    serde_json::from_slice(&std::fs::read(dir.join(CURRENT_FILE)).expect("current.json"))
+        .expect("current.json is a Current")
+}
+
+fn entries(dir: &Path) -> BTreeSet<String> {
+    std::fs::read_dir(dir)
+        .expect("state dir lists")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect()
+}
+
+fn names(list: &[&str]) -> BTreeSet<String> {
+    list.iter().map(|name| (*name).to_string()).collect()
+}
+
+fn subject<'a>(current: &'a Current, guard: &str) -> &'a Subject {
+    current.subject(&key(guard)).expect("subject present")
+}
+
+fn current_of(store: &Store) -> Current {
+    store.projection().current.clone().expect("loaded")
+}
+
+/// One commit holds facts, Observer-made UNKNOWN and STALE side by side; a
+/// failure never invents a last success and never shows its kept facts FRESH;
+/// unselected subjects keep their own clocks; the disk equals the projection.
+#[test]
+fn one_generation_mixes_every_verdict_without_inventing_success() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let (mut store, _) = open(dir.path(), at(0));
+    store
+        .begin(&select(&["a", "b", "c", "d"]), at(1))
+        .expect("begin 1");
+    let running = on_disk(dir.path());
+    assert_eq!(
+        running.last_attempt.as_ref().map(|a| a.outcome),
+        Some(AttemptOutcome::Running)
+    );
+    assert!(
+        running
+            .subjects
+            .iter()
+            .all(|s| s.activity == Activity::Running)
+    );
+    store
+        .complete(
+            &[
+                (
+                    key("a"),
+                    observed("1.0", "1.0", Conformity::Conforms, at(1)),
+                ),
+                (key("b"), observed("1.0", "2.0", Conformity::Drift, at(1))),
+                (key("c"), failed(at(1))),
+                (
+                    key("d"),
+                    observed("3.0", "3.0", Conformity::Conforms, at(1)),
+                ),
+            ],
+            at(1),
+        )
+        .expect("complete 1");
+    store.begin(&select(&["d"]), at(2)).expect("begin 2");
+    store
+        .complete(&[(key("d"), failed(at(2)))], at(2))
+        .expect("complete 2");
+
+    let current = current_of(&store);
+    assert_eq!(
+        current,
+        on_disk(dir.path()),
+        "projection equals the committed file"
+    );
+    assert_eq!(current.generation, 4);
+    let verdicts: Vec<Verdict> = current
+        .subjects
+        .iter()
+        .map(|s| {
+            (
+                s.guard.as_str(),
+                s.conformity,
+                s.freshness,
+                s.activity,
+                s.last_success_at,
+                s.historical,
+            )
+        })
+        .collect();
+    assert_eq!(
+        verdicts,
+        [
+            (
+                "a",
+                Conformity::Conforms,
+                Freshness::Fresh,
+                Activity::Idle,
+                Some(at(1)),
+                false
+            ),
+            (
+                "b",
+                Conformity::Drift,
+                Freshness::Fresh,
+                Activity::Idle,
+                Some(at(1)),
+                false
+            ),
+            (
+                "c",
+                Conformity::Unknown,
+                Freshness::Unknown,
+                Activity::Failed,
+                None,
+                false
+            ),
+            (
+                "d",
+                Conformity::Unknown,
+                Freshness::Stale,
+                Activity::Failed,
+                Some(at(1)),
+                true
+            ),
+        ]
+    );
+    assert_eq!(subject(&current, "c").coverage, Coverage::None);
+    let d = subject(&current, "d");
+    assert_eq!(
+        d.installed.as_ref().map(|f| f.value.as_str()),
+        Some("3.0"),
+        "kept as history"
+    );
+    assert_eq!(
+        d.error.as_ref().map(|e| (e.origin, e.code)),
+        Some((ErrorOrigin::Observer, ObserverErrorCode::CollectionFailed))
+    );
+    let attempt = current.last_attempt.as_ref().expect("attempt");
+    assert_eq!(
+        (attempt.id.as_str(), attempt.outcome),
+        ("attempt-3", AttemptOutcome::Failed)
+    );
+    assert_eq!(entries(dir.path()), names(&[CURRENT_FILE]));
+}
+
+/// A completion that does not account for exactly the selected subjects with
+/// qualified outcomes commits nothing: file bytes and projection are unchanged
+/// and the attempt stays RUNNING.
+#[test]
+fn an_incomplete_or_unqualified_completion_commits_nothing() {
+    let now = at(5);
+    let good = || observed("1.0", "1.0", Conformity::Conforms, now);
+    let with = |change: &dyn Fn(&mut ObservedFacts)| {
+        let Outcome::Observed(mut facts) = good() else {
+            unreachable!()
+        };
+        change(&mut facts);
+        Outcome::Observed(facts)
+    };
+    type Case = (
+        &'static str,
+        Vec<(SubjectKey, Outcome)>,
+        fn(&BatchRefusal) -> bool,
+    );
+    let cases: Vec<Case> = vec![
+        (
+            "missing",
+            vec![(key("a"), good())],
+            |r| matches!(r, BatchRefusal::MissingOutcome(k) if k.guard == "b"),
+        ),
+        (
+            "extra",
+            vec![(key("a"), good()), (key("b"), good()), (key("z"), good())],
+            |r| matches!(r, BatchRefusal::ExtraOutcome(k) if k.guard == "z"),
+        ),
+        (
+            "duplicate",
+            vec![(key("a"), good()), (key("a"), good()), (key("b"), good())],
+            |r| matches!(r, BatchRefusal::DuplicateOutcome(_)),
+        ),
+        (
+            "no fact at all",
+            vec![
+                (
+                    key("a"),
+                    with(&|f| {
+                        f.installed = None;
+                        f.declared = None;
+                        f.latest = None;
+                        f.conformity = Conformity::Unknown;
+                    }),
+                ),
+                (key("b"), good()),
+            ],
+            |r| matches!(r, BatchRefusal::Unqualified { .. }),
+        ),
+        (
+            "empty value",
+            vec![
+                (
+                    key("a"),
+                    with(&|f| f.installed.as_mut().unwrap().value = " ".into()),
+                ),
+                (key("b"), good()),
+            ],
+            |r| matches!(r, BatchRefusal::Unqualified { .. }),
+        ),
+        (
+            "source kind of another slot",
+            vec![
+                (
+                    key("a"),
+                    with(&|f| {
+                        f.declared.as_mut().unwrap().source.kind = SourceKind::UpstreamRegistry
+                    }),
+                ),
+                (key("b"), good()),
+            ],
+            |r| matches!(r, BatchRefusal::Unqualified { .. }),
+        ),
+        (
+            "as_of in the future",
+            vec![
+                (
+                    key("a"),
+                    with(&|f| f.latest.as_mut().unwrap().as_of = at(6)),
+                ),
+                (key("b"), good()),
+            ],
+            |r| matches!(r, BatchRefusal::Unqualified { .. }),
+        ),
+        (
+            "CONFORMS without declared",
+            vec![(key("a"), with(&|f| f.declared = None)), (key("b"), good())],
+            |r| matches!(r, BatchRefusal::Unqualified { .. }),
+        ),
+    ];
+    let dir = tempfile::tempdir().expect("temp dir");
+    let (mut store, _) = open(dir.path(), at(0));
+    store.begin(&select(&["a", "b"]), at(4)).expect("begin");
+    let bytes = std::fs::read(dir.path().join(CURRENT_FILE)).expect("running file");
+    let projection = store.projection();
+    for (name, outcomes, expected) in cases {
+        match store.complete(&outcomes, now) {
+            Err(StoreError::Refused(refusal)) => assert!(expected(&refusal), "{name}: {refusal}"),
+            other => panic!("{name}: not refused: {other:?}"),
+        }
+        assert_eq!(
+            std::fs::read(dir.path().join(CURRENT_FILE)).unwrap(),
+            bytes,
+            "{name}"
+        );
+        assert_eq!(*store.projection(), *projection, "{name}");
+    }
+    assert_eq!(entries(dir.path()), names(&[CURRENT_FILE]));
+}
+
+/// A replace that the file system refuses (here: a reader holding
+/// `current.json` without delete sharing) is a reported failure: nothing on
+/// disk or in memory moves, no temporary file stays, and the same completion
+/// succeeds once the reader is gone.
+#[test]
+fn a_failed_disk_commit_reports_failure_and_moves_nothing() {
+    const FILE_SHARE_READ: u32 = 0x1;
+    let dir = tempfile::tempdir().expect("temp dir");
+    let (mut store, _) = open(dir.path(), at(0));
+    store.begin(&select(&["a"]), at(1)).expect("begin");
+    let path = dir.path().join(CURRENT_FILE);
+    let bytes = std::fs::read(&path).unwrap();
+    let projection = store.projection();
+    let outcomes = [(
+        key("a"),
+        observed("1.0", "1.0", Conformity::Conforms, at(1)),
+    )];
+    let reader = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(&path)
+        .expect("reader without delete sharing");
+    match store.complete(&outcomes, at(1)) {
+        Err(StoreError::Io {
+            action: "replace", ..
+        }) => {}
+        other => panic!("not a replace failure: {other:?}"),
+    }
+    drop(reader);
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert_eq!(*store.projection(), *projection);
+    assert_eq!(entries(dir.path()), names(&[CURRENT_FILE]));
+    store
+        .complete(&outcomes, at(1))
+        .expect("complete after the reader left");
+    assert_eq!(on_disk(dir.path()).generation, 2);
+}
+
+/// A state file that is not a valid document of this build and instance pauses
+/// the store at start and stays byte for byte; writes are refused; only
+/// rebuild-state clears the pause, and the next start is unpaused.
+#[test]
+fn unloadable_state_pauses_untouched_until_rebuild_state() {
+    let valid = |instance: &str, schema: u32| {
+        let mut current = batch::rebuilt(instance, Some(6), at(0));
+        current.schema_version = schema;
+        String::from_utf8(encode(&current)).unwrap()
+    };
+    let cases: Vec<(&str, &str, String, PauseReason)> = vec![
+        ("not JSON", CURRENT_FILE, "{\"schema_version\":1,".into(), PauseReason::CorruptState),
+        ("unknown schema", CURRENT_FILE, valid(INSTANCE, 2), PauseReason::UnknownSchema),
+        ("foreign instance", CURRENT_FILE, valid("lane-2", 1), PauseReason::ForeignInstance),
+        (
+            "unknown field",
+            CURRENT_FILE,
+            valid(INSTANCE, 1).replacen("\"generation\"", "\"shard\": 1,\n  \"generation\"", 1),
+            PauseReason::CorruptState,
+        ),
+        (
+            "pause without AUTO_PAUSED",
+            CURRENT_FILE,
+            valid(INSTANCE, 1).replacen(
+                "\"pause\": null",
+                "\"pause\": {\"reason\": \"CORRUPT_STATE\", \"detail\": \"x\", \"since\": \"2026-11-22T00:00:00.000Z\"}",
+                1,
+            ),
+            PauseReason::CorruptState,
+        ),
+        (
+            "schedule unknown cadence",
+            SCHEDULE_FILE,
+            "{\"schema_version\":1,\"writer\":{\"name\":\"x\",\"version\":\"0\"},\"instance\":\"lane-1\",\
+             \"entries\":[{\"guard_id\":\"g\",\"physical_environment_id\":\"p\",\"cadence\":\"Hourly\",\
+             \"last_due\":null,\"last_run\":null,\"catchup\":false}]}"
+                .into(),
+            PauseReason::CorruptState,
+        ),
+    ];
+    for (name, file, text, reason) in cases {
+        let dir = tempfile::tempdir().expect("temp dir");
+        std::fs::write(dir.path().join(file), &text).unwrap();
+        {
+            let (mut store, report) = open(dir.path(), at(1));
+            assert_eq!(report, OpenReport::default(), "{name}");
+            assert_eq!(
+                store.projection().pause.as_ref().map(|p| p.reason),
+                Some(reason),
+                "{name}"
+            );
+            match store.begin(&select(&["a"]), at(1)) {
+                Err(StoreError::Refused(BatchRefusal::Paused(r))) => {
+                    assert_eq!(r, reason, "{name}")
+                }
+                other => panic!("{name}: begin not refused: {other:?}"),
+            }
+        }
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(file)).unwrap(),
+            text,
+            "{name}: untouched"
+        );
+        let rebuilt = rebuild_state(dir.path(), INSTANCE, at(2)).expect("rebuild-state");
+        assert_eq!(rebuilt.cleared.map(|p| p.reason), Some(reason), "{name}");
+        let (store, _) = open(dir.path(), at(3));
+        let projection = store.projection();
+        assert_eq!(projection.pause, None, "{name}");
+        let current = projection.current.as_ref().expect("loaded");
+        // No loadable previous generation in any case: the fresh one is 1.
+        assert_eq!(
+            (current.generation, current.subjects.len()),
+            (1, 0),
+            "{name}"
+        );
+    }
+}
+
+/// While one store lives, a second open and rebuild-state on the same
+/// directory are refused; once it is gone, the directory opens again.
+#[test]
+fn a_second_writer_is_refused_while_the_first_lives() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let (first, _) = open(dir.path(), at(0));
+    assert!(matches!(
+        Store::open(dir.path(), INSTANCE, POLICY, at(0)),
+        Err(StoreError::Locked { .. })
+    ));
+    assert!(matches!(
+        rebuild_state(dir.path(), INSTANCE, at(0)),
+        Err(StoreError::Locked { .. })
+    ));
+    drop(first);
+    open(dir.path(), at(0));
+}
+
+/// Expired facts are STALE per their own source TTL; an expired upstream
+/// `latest` makes the subject STALE but leaves CONFORMS as the collector said.
+#[test]
+fn freshness_follows_each_source_ttl_and_never_touches_conformity() {
+    let now = at(1_000);
+    for (kind, age_hours, expected) in [
+        (SourceKind::LocalInspection, 26, Freshness::Fresh),
+        (SourceKind::LocalInspection, 27, Freshness::Stale),
+        (SourceKind::Declaration, 26, Freshness::Fresh),
+        (SourceKind::Declaration, 27, Freshness::Stale),
+        (SourceKind::UpstreamRegistry, 192, Freshness::Fresh),
+        (SourceKind::UpstreamRegistry, 193, Freshness::Stale),
+    ] {
+        let fact = fact(kind, "1.0", at(1_000 - age_hours)).unwrap();
+        assert_eq!(POLICY.fact(&fact, now), expected, "{kind:?} {age_hours} h");
+    }
+    let dir = tempfile::tempdir().expect("temp dir");
+    let (mut store, _) = open(dir.path(), at(0));
+    store.begin(&select(&["a"]), now).expect("begin");
+    let Outcome::Observed(mut facts) = observed("1.0", "1.0", Conformity::Conforms, now) else {
+        unreachable!()
+    };
+    facts.latest = fact(SourceKind::UpstreamRegistry, "2.0", at(1_000 - 200));
+    store
+        .complete(&[(key("a"), Outcome::Observed(facts))], now)
+        .expect("complete");
+    let current = current_of(&store);
+    let a = subject(&current, "a");
+    assert_eq!(
+        (a.conformity, a.freshness),
+        (Conformity::Conforms, Freshness::Stale)
+    );
+}
+
+/// A pair without an entry is cadence `No`; a set entry survives a restart in
+/// `schedule.json`, the only other file.
+#[test]
+fn schedule_entries_default_to_no_and_persist() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    {
+        let (mut store, _) = open(dir.path(), at(0));
+        assert_eq!(store.schedule_entry("g", "p").cadence, Cadence::No);
+        let mut entry = ScheduleEntry::default_for("g", "p");
+        entry.cadence = Cadence::Weekly;
+        entry.last_run = Some(at(1));
+        entry.catchup = true;
+        store.set_schedule_entry(entry).expect("schedule written");
+    }
+    let (store, _) = open(dir.path(), at(2));
+    let entry = store.schedule_entry("g", "p");
+    assert_eq!(
+        (entry.cadence, entry.last_run, entry.catchup),
+        (Cadence::Weekly, Some(at(1)), true)
+    );
+    assert_eq!(store.schedule_entry("g", "other").cadence, Cadence::No);
+    assert_eq!(entries(dir.path()), names(&[SCHEDULE_FILE]));
+}
+
+/// A real process killed at each step of a batch commit leaves a directory
+/// that the next start recovers to exactly one coherent generation:
+///
+/// | killed at | on disk | after start |
+/// |---|---|---|
+/// | before RUNNING is persisted | seed generation | loaded, unpaused |
+/// | after RUNNING is persisted | RUNNING | INTERRUPTED, AUTO_PAUSED (durable) |
+/// | between temp write and replace | RUNNING + temp file | temp removed, INTERRUPTED, AUTO_PAUSED |
+/// | after replace, before the in-memory publish | completed | loaded, unpaused |
+///
+/// The killed process held the writer lock; the next start takes it.
+#[test]
+fn a_writer_killed_at_any_commit_step_recovers_to_one_coherent_generation() {
+    for (point, temp_left, expect_interrupted, generation) in [
+        ("begin:before_temp", false, false, 2),
+        ("begin:after_publish", false, true, 4),
+        ("complete:after_temp", true, true, 4),
+        ("complete:after_replace", false, false, 4),
+    ] {
+        let dir = tempfile::tempdir().expect("temp dir");
+        {
+            let (mut seed, _) = open(dir.path(), at(0));
+            seed.begin(&select(&["a"]), at(1)).expect("seed begin");
+            seed.complete(
+                &[(
+                    key("a"),
+                    observed("1.0", "1.0", Conformity::Conforms, at(1)),
+                )],
+                at(1),
+            )
+            .expect("seed complete");
+        }
+        kill_child_at(dir.path(), point);
+        let left: Vec<String> = entries(dir.path())
+            .into_iter()
+            .filter(|n| n != CURRENT_FILE)
+            .collect();
+        assert_eq!(
+            !left.is_empty(),
+            temp_left,
+            "{point}: files after the kill {left:?}"
+        );
+
+        let (store, report) = open(dir.path(), at(10));
+        assert_eq!(report.removed_temporaries, left, "{point}");
+        assert_eq!(
+            report.interrupted_attempt.is_some(),
+            expect_interrupted,
+            "{point}"
+        );
+        let current = current_of(&store);
+        assert_eq!(
+            current,
+            on_disk(dir.path()),
+            "{point}: the recovery is on disk"
+        );
+        assert_eq!(current.generation, generation, "{point}");
+        let a = subject(&current, "a");
+        if expect_interrupted {
+            assert_eq!(current.recovery.state, RecoveryState::AutoPaused, "{point}");
+            assert_eq!(
+                current.last_attempt.as_ref().map(|t| t.outcome),
+                Some(AttemptOutcome::Interrupted),
+                "{point}"
+            );
+            assert_eq!(
+                (a.freshness, a.last_success_at, a.historical),
+                (Freshness::Stale, Some(at(1)), true)
+            );
+            assert_eq!(
+                subject(&current, "b").last_success_at,
+                None,
+                "{point}: no invented success"
+            );
+        } else {
+            assert_eq!(store.projection().pause, None, "{point}");
+            assert_eq!(a.freshness, Freshness::Fresh, "{point}");
+        }
+        drop(store);
+        let (again, report) = open(dir.path(), at(11));
+        assert_eq!(
+            report,
+            OpenReport::default(),
+            "{point}: second start changes nothing"
+        );
+        assert_eq!(current_of(&again), current, "{point}");
+        assert_eq!(entries(dir.path()), names(&[CURRENT_FILE]), "{point}");
+    }
+}
+
+/// Run [`crash_child`] in a new process that pauses at `point`, then kill it.
+fn kill_child_at(dir: &Path, point: &str) {
+    let name = format!(
+        "{}::crash_child",
+        module_path!().trim_start_matches("epoptis_observer::")
+    );
+    let mut child = Command::new(std::env::current_exe().expect("test binary"))
+        .args([
+            name.as_str(),
+            "--exact",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(CHILD_DIR_ENV, dir)
+        .env(fault::PAUSE_ENV, point)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("child starts");
+    let stderr = child.stderr.take().expect("piped stderr");
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            if line.starts_with("PAUSED ") {
+                let _ = sender.send(line);
+                return;
+            }
+        }
+    });
+    let paused = receiver.recv_timeout(Duration::from_secs(120));
+    child.kill().expect("child killed");
+    child.wait().expect("child reaped");
+    assert_eq!(
+        paused.ok(),
+        Some(format!("PAUSED {point}")),
+        "child never reached {point}"
+    );
+}
+
+/// The killed process of the crash matrix: a two-subject batch on the seeded
+/// directory. Does nothing unless started by [`kill_child_at`].
+#[test]
+#[ignore = "the killed process of the crash matrix; started only by it"]
+fn crash_child() {
+    let Some(dir) = std::env::var_os(CHILD_DIR_ENV) else {
+        return;
+    };
+    let (mut store, _) = open(Path::new(&dir), at(5));
+    store
+        .begin(&select(&["a", "b"]), at(5))
+        .expect("child begin");
+    store
+        .complete(
+            &[
+                (
+                    key("a"),
+                    observed("1.1", "1.1", Conformity::Conforms, at(5)),
+                ),
+                (
+                    key("b"),
+                    observed("2.0", "2.0", Conformity::Conforms, at(5)),
+                ),
+            ],
+            at(5),
+        )
+        .expect("child complete");
+}
