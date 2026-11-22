@@ -1,15 +1,21 @@
-//! Epoptis Observer command line (BL-192 AP-1, AP-3, AP-4, AP-5).
+//! Epoptis Observer command line (BL-192 AP-1, AP-3 to AP-6a).
 //!
 //! `--version` prints the package name and version and exits 0.
 //! `run --config <path> --instance <id>` validates the configuration file,
-//! opens the instance's state directory (creating it when absent, recovering it
-//! as `state` describes), starts the watches of every configured root
-//! (`change`), rechecks stored source identities, prints timestamped start facts
-//! including the state and watch summary, queues the initial collection of
-//! every target never collected, and then runs: hints, coverage, waits, the
-//! queue and the collector (`runner`, `collector`) until Ctrl+C, Ctrl+Break or
-//! the console closes; a running collection is then ended and recorded as
-//! interrupted, and it prints a shutdown line and exits 0.
+//! re-enables Ctrl+C (even when it inherited the ignore flag), opens the
+//! instance's state directory (creating it when absent, recovering it as
+//! `state` describes), creates the instance's stop event (`stop`), binds the
+//! read listener on `127.0.0.1:<port>` (`serve`; a port in use refuses the
+//! start, exit 1), starts the watches of every configured root (`change`),
+//! rechecks stored source identities, prints timestamped start facts, queues
+//! the initial collection of every target never collected, and then runs:
+//! hints, coverage, waits, the queue and the collector (`runner`, `collector`)
+//! until Ctrl+C, Ctrl+Break, the console closes or `stop` sets the event; a
+//! running collection is then ended and recorded as interrupted, the listener
+//! closes, and it prints a shutdown line and exits 0.
+//! `stop --config <path> --instance <id>` sets that instance's stop event (it
+//! never creates one) and waits until the instance is gone: exit 0; exit 4
+//! when it is not running, exit 5 when it did not end within [`STOP_WAIT`].
 //! `rebuild-state --config <path> --instance <id>` is the operator verb that
 //! writes a fresh, empty, unpaused generation and exits 0.
 //! `set-schedule --config <path> --instance <id> --guard <world> --environment
@@ -20,14 +26,20 @@
 //! directory held by another live Observer exits 3; a state file operation that
 //! fails exits 1. Any other invocation prints the usage line and exits 2.
 //!
-//! This build has no listener or control API; its only child processes are
-//! the contained Reporter runs. The declared port is reported, not bound.
+//! The listener serves reads only; there is no control route. The only child
+//! processes are the contained Reporter runs.
 
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use arc_swap::ArcSwap;
+use epoptis_observer::port_contract;
+use epoptis_observer::serve::{self, Identity, Published, Server, Snapshot};
+use epoptis_observer::stop::{StopEvent, Stopped};
 
 use epoptis_observer::change::{ChangeSource, RootSet, Timing, configured_roots};
 use epoptis_observer::collector::{ReporterCollector, Settings, launcher};
@@ -44,12 +56,19 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const EXIT_FAILURE: u8 = 1;
 const EXIT_USAGE: u8 = 2;
 const EXIT_STATE_LOCKED: u8 = 3;
+const EXIT_NOT_RUNNING: u8 = 4;
+const EXIT_STOP_TIMEOUT: u8 = 5;
 /// How often the loop drains watch events and advances the coordinator.
 const STEP: Duration = Duration::from_millis(500);
+/// How often the loop checks the stop event.
+const STOP_POLL: Duration = Duration::from_millis(200);
+/// How long `stop` waits for the instance to be gone.
+const STOP_WAIT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, PartialEq, Eq)]
 enum Verb {
     Run,
+    Stop,
     RebuildState,
     SetSchedule {
         guard: String,
@@ -80,6 +99,7 @@ fn main() -> ExitCode {
             instance,
         }) => match verb {
             Verb::Run => run(&config, &instance),
+            Verb::Stop => stop(&config, &instance),
             Verb::RebuildState => rebuild_state(&config, &instance),
             Verb::SetSchedule {
                 guard,
@@ -90,6 +110,7 @@ fn main() -> ExitCode {
         None => {
             eprintln!(
                 "usage: {NAME} --version | {NAME} run --config <path> --instance <id> \
+                 | {NAME} stop --config <path> --instance <id> \
                  | {NAME} rebuild-state --config <path> --instance <id> \
                  | {NAME} set-schedule --config <path> --instance <id> --guard <world> \
                  --environment <production|lane_1|lane_2> --cadence <No|Daily|Weekly|Monthly>"
@@ -108,7 +129,7 @@ fn parse_command(args: &[OsString]) -> Option<Command> {
     }
     let (verb, rest) = args.split_first()?;
     let names: &[&str] = match verb.to_str()? {
-        "run" | "rebuild-state" => &["--config", "--instance"],
+        "run" | "stop" | "rebuild-state" => &["--config", "--instance"],
         "set-schedule" => &[
             "--config",
             "--instance",
@@ -137,6 +158,7 @@ fn parse_command(args: &[OsString]) -> Option<Command> {
     let (config, instance) = (PathBuf::from(values.next()?), values.next()?);
     let verb = match verb.to_str()? {
         "run" => Verb::Run,
+        "stop" => Verb::Stop,
         "rebuild-state" => Verb::RebuildState,
         _ => Verb::SetSchedule {
             guard: values.next()?,
@@ -171,6 +193,7 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
         Ok(config) => config,
         Err(code) => return code,
     };
+    enable_ctrl_c();
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -198,6 +221,41 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
     ) {
         Ok(opened) => opened,
         Err(error) => return state_failure(&error),
+    };
+    // The lock is held from here: the stop event and the port are this
+    // instance's.
+    let stop_event = match StopEvent::create(&config.state_dir) {
+        Ok(event) => event,
+        Err(error) => {
+            eprintln!("{NAME}: cannot create the stop event: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let Some(identity) = Identity::new(&config.instance, config.port) else {
+        eprintln!(
+            "{NAME}: port {} has no paired Os port (port - {})",
+            config.port,
+            port_contract::OS_PORT_OFFSET
+        );
+        return ExitCode::FAILURE;
+    };
+    let published: Published = Arc::new(ArcSwap::from_pointee(Snapshot {
+        projection: store.projection(),
+        active: false,
+        queued: Vec::new(),
+        waiting: Vec::new(),
+        watch: Default::default(),
+        published_at: Timestamp::now(),
+    }));
+    let server = match Server::start(identity.clone(), published.clone()) {
+        Ok(server) => server,
+        Err(error) => {
+            eprintln!(
+                "{NAME}: start refused: cannot listen on {}: {error}",
+                identity.host()
+            );
+            return ExitCode::FAILURE;
+        }
     };
 
     let roots = RootSet::new(
@@ -245,8 +303,18 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
     event(&format!("{NAME} {VERSION} start"));
     event(&format!("  instance {}", config.instance));
     event(&format!(
-        "  port     {} (declared; not bound in this build)",
-        config.port
+        "  listen   http://{} (GET /health, /current, /batch; reads only)",
+        server.local_addr()
+    ));
+    event(&format!(
+        "  origin   {} (the paired Os instance: port - {})",
+        identity.origin,
+        port_contract::OS_PORT_OFFSET
+    ));
+    event(&format!(
+        "  stop     {} (set by: {NAME} stop --config <path> --instance {})",
+        stop_event.name(),
+        config.instance
     ));
     for (key, root) in config.roots.entries() {
         match root {
@@ -297,19 +365,28 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
     for line in recheck {
         event(&line);
     }
-    event("running; Ctrl+C or closing this console stops the observer");
+    published.store(Arc::new(runner.snapshot(Timestamp::now())));
+    event("running; Ctrl+C, closing this console or `stop` stops the observer");
 
     let mut signals = signals;
     let reason = runtime.block_on(async {
         let mut step = tokio::time::interval(STEP);
         step.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut stop_poll = tokio::time::interval(STOP_POLL);
+        stop_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 reason = signals.next() => break reason,
+                _ = stop_poll.tick() => {
+                    if stop_event.is_set() {
+                        break "stop";
+                    }
+                }
                 _ = step.tick() => {
                     for line in runner.step(Instant::now(), Timestamp::now()) {
                         event(&line);
                     }
+                    published.store(Arc::new(runner.snapshot(Timestamp::now())));
                 }
             }
         }
@@ -320,8 +397,63 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
     ) {
         event(&line);
     }
+    published.store(Arc::new(runner.snapshot(Timestamp::now())));
+    if server.shutdown(serve::SHUTDOWN_WAIT) {
+        event("  listen   closed");
+    } else {
+        event("  listen   closed; connections still open end with the process");
+    }
     event(&format!("{NAME} shutdown ({reason})"));
     ExitCode::SUCCESS
+}
+
+/// `stop`: set the instance's stop event and wait until it is gone.
+fn stop(config_path: &Path, instance: &str) -> ExitCode {
+    let config = match load_config(config_path, instance) {
+        Ok(config) => config,
+        Err(code) => return code,
+    };
+    match epoptis_observer::stop::request(&config.state_dir, STOP_WAIT) {
+        Ok(Stopped::Ended) => {
+            event(&format!("stop {}: stopped", config.instance));
+            ExitCode::SUCCESS
+        }
+        Ok(Stopped::NotRunning) => {
+            eprintln!(
+                "stop {}: not running (no Observer holds {})",
+                config.instance,
+                config.state_dir.display()
+            );
+            ExitCode::from(EXIT_NOT_RUNNING)
+        }
+        Ok(Stopped::StillRunning) => {
+            eprintln!(
+                "stop {}: signalled, but it did not end within {} s",
+                config.instance,
+                STOP_WAIT.as_secs()
+            );
+            ExitCode::from(EXIT_STOP_TIMEOUT)
+        }
+        Err(error) => {
+            eprintln!("stop {}: {error}", config.instance);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Restore normal Ctrl+C processing: a process started in a new process group
+/// (or by a parent that ignores Ctrl+C) inherits the ignore flag, and the
+/// console would then never deliver Ctrl+C to the run loop.
+fn enable_ctrl_c() {
+    // Declared here: `Win32_System_Console` is not a feature of the frozen
+    // windows-sys baseline; kernel32 is linked by every Windows program.
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetConsoleCtrlHandler(handler: *const core::ffi::c_void, add: i32) -> i32;
+    }
+    // SAFETY: a null handler with `add = 0` only clears the process's
+    // ignore-Ctrl+C attribute; it installs and removes no handler.
+    unsafe { SetConsoleCtrlHandler(std::ptr::null(), 0) };
 }
 
 fn rebuild_state(config_path: &Path, instance: &str) -> ExitCode {

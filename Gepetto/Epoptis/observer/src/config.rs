@@ -91,6 +91,8 @@ pub enum RefusalKind {
     RelativeRoot,
     DuplicateRoot,
     PortOutOfRange,
+    /// The port minus [`crate::port_contract::OS_PORT_OFFSET`] is no valid port.
+    NoPairedOsPort,
     DuplicatePort,
     RelativeStateDir,
     StateDirInProduction,
@@ -303,6 +305,17 @@ pub fn parse(path: &Path, bytes: &[u8], instance: &str) -> Result<Config, Refusa
                 ));
             }
         };
+        if crate::port_contract::os_port(port).is_none() {
+            return Err(refuse(
+                RefusalKind::NoPairedOsPort,
+                &entry,
+                &echo(raw),
+                &format!(
+                    "the paired Os port (port - {}) is not in 1..=65535",
+                    crate::port_contract::OS_PORT_OFFSET
+                ),
+            ));
+        }
         if let Some(other) = declared.iter().find(|known| known.port == port) {
             return Err(refuse(
                 RefusalKind::DuplicatePort,
@@ -654,6 +667,13 @@ mod tests {
                 RefusalKind::PortOutOfRange,
                 "instances.lane-1.port",
                 "65536",
+            ),
+            (
+                "port without a paired Os port",
+                inst(&format!(r#""port":820,"state_dir":"D:\\S1",{X1}"#)),
+                RefusalKind::NoPairedOsPort,
+                "instances.lane-1.port",
+                "820",
             ),
             (
                 "port not an integer",

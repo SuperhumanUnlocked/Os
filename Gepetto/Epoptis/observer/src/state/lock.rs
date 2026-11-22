@@ -13,9 +13,12 @@ use std::os::windows::ffi::OsStrExt as _;
 use std::path::Path;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, GetLastError, HANDLE,
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, GetLastError,
+    HANDLE,
 };
-use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::System::Threading::{
+    CreateMutexW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE,
+};
 
 pub struct InstanceLock {
     handle: HANDLE,
@@ -42,10 +45,7 @@ impl InstanceLock {
             name: dir.display().to_string(),
             error,
         })?);
-        let wide: Vec<u16> = std::ffi::OsStr::new(&name)
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
+        let wide = wide(&name);
         // SAFETY: `wide` is a NUL-terminated UTF-16 name that outlives the call;
         // null security attributes select the default descriptor.
         let handle = unsafe { CreateMutexW(std::ptr::null(), 0, wide.as_ptr()) };
@@ -81,13 +81,50 @@ impl Drop for InstanceLock {
     }
 }
 
-/// The mutex name of a canonical directory path.
-fn mutex_name(canonical: &Path) -> String {
+/// Whether a live process holds the lock of the existing directory `dir`
+/// (the mutex exists). The check opens the mutex for the moment of the call.
+pub fn is_held(dir: &Path) -> io::Result<bool> {
+    let name = wide(&mutex_name(&std::fs::canonicalize(dir)?));
+    // SAFETY: `name` is a NUL-terminated UTF-16 name that outlives the call.
+    let handle = unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, name.as_ptr()) };
+    if handle.is_null() {
+        // SAFETY: reads the calling thread's last-error value, set by OpenMutexW.
+        return match unsafe { GetLastError() } {
+            ERROR_FILE_NOT_FOUND => Ok(false),
+            // The mutex exists but belongs to another account: held.
+            ERROR_ACCESS_DENIED => Ok(true),
+            other => Err(io::Error::from_raw_os_error(other as i32)),
+        };
+    }
+    // SAFETY: `handle` is the valid handle OpenMutexW just returned.
+    unsafe { CloseHandle(handle) };
+    Ok(true)
+}
+
+/// FNV-1a (64 bit) of a canonical directory path, lowercased: the
+/// per-instance part of the lock name and of the stop event name.
+pub(crate) fn directory_hash(canonical: &Path) -> u64 {
     let text = canonical.to_string_lossy().to_lowercase();
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in text.as_bytes() {
         hash ^= u64::from(*byte);
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
-    format!("Global\\epoptis-observer-state-{hash:016x}")
+    hash
+}
+
+/// The mutex name of a canonical directory path.
+fn mutex_name(canonical: &Path) -> String {
+    format!(
+        "Global\\epoptis-observer-state-{:016x}",
+        directory_hash(canonical)
+    )
+}
+
+/// A NUL-terminated UTF-16 copy of `text`.
+pub(crate) fn wide(text: &str) -> Vec<u16> {
+    std::ffi::OsStr::new(text)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
 }

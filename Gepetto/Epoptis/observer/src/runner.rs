@@ -12,6 +12,18 @@ use crate::state::Store;
 use crate::state::model::{Cadence, StaleCode, SubjectKey};
 use crate::timestamp::Timestamp;
 
+/// Watch coverage: scopes and roots, distinct directories watched / absent /
+/// lost, and scopes without coverage.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct WatchCounts {
+    pub scopes: usize,
+    pub roots: usize,
+    pub watched: usize,
+    pub absent: usize,
+    pub lost: usize,
+    pub uncovered: usize,
+}
+
 pub struct Runner {
     pub store: Store,
     pub source: ChangeSource,
@@ -41,17 +53,47 @@ impl Runner {
 
     /// The watch summary for the start facts.
     pub fn watch_summary(&self) -> String {
+        let w = self.watch_counts();
+        format!(
+            "{} scope(s) in {} root(s): {} directories watched, {} absent, {} lost, {} scope(s) without coverage",
+            w.scopes, w.roots, w.watched, w.absent, w.lost, w.uncovered
+        )
+    }
+
+    /// The watch coverage now.
+    pub fn watch_counts(&self) -> WatchCounts {
         let scopes = self.source.scopes();
-        let lost = scopes
+        let uncovered = scopes
             .iter()
             .filter(|scope| self.source.coverage(**scope) == ScopeCoverage::Lost)
             .count();
-        let (watched, absent, unbound) = self.source.directory_counts();
-        format!(
-            "{} scope(s) in {} root(s): {watched} directories watched, {absent} absent, {unbound} lost, {lost} scope(s) without coverage",
-            scopes.len(),
-            self.source.roots().roots.len()
-        )
+        let (watched, absent, lost) = self.source.directory_counts();
+        WatchCounts {
+            scopes: scopes.len(),
+            roots: self.source.roots().roots.len(),
+            watched,
+            absent,
+            lost,
+            uncovered,
+        }
+    }
+
+    /// What the read routes serve: the committed projection and the
+    /// coordinator's activity, as of `now`.
+    pub fn snapshot(&self, now: Timestamp) -> crate::serve::Snapshot {
+        crate::serve::Snapshot {
+            projection: self.store.projection(),
+            active: self.coordinator.is_active(),
+            queued: self
+                .coordinator
+                .queued()
+                .into_iter()
+                .map(|(key, trigger)| (key, trigger.as_str()))
+                .collect(),
+            waiting: self.coordinator.waiting(),
+            watch: self.watch_counts(),
+            published_at: now,
+        }
     }
 
     /// Initial collection (BL-192 AP-5 MUST 9): every configured target none of
