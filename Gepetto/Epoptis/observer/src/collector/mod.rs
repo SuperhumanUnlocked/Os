@@ -372,9 +372,9 @@ impl ReporterCollector {
             .images
             .iter()
             .map(|i| match (i.in_job, i.outside) {
-                (n, 0) => format!("{}x{n}", i.image),
-                (0, o) => format!("{}x{o} OUTSIDE", i.image),
-                (n, o) => format!("{}x{n} (+{o} OUTSIDE)", i.image),
+                (n, 0) => format!("{} x{n}", i.image),
+                (0, o) => format!("{} x{o} OUTSIDE", i.image),
+                (n, o) => format!("{} x{n} (+{o} OUTSIDE)", i.image),
             })
             .collect::<Vec<_>>()
             .join(", ");

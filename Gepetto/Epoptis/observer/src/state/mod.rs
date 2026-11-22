@@ -417,6 +417,31 @@ pub fn rebuild_state(
     now: Timestamp,
 ) -> Result<RebuildReport, StoreError> {
     let _lock = take(dir)?;
+    rebuild_locked(dir, instance, now).map(|(report, _)| report)
+}
+
+impl Store {
+    /// The recovery request of a running Observer (BL-192 AP-6b): the same
+    /// transition `rebuild-state` performs, under the lock this store already
+    /// holds, then the projection is the fresh generation (unpaused).
+    pub fn rebuild(&mut self, now: Timestamp) -> Result<RebuildReport, StoreError> {
+        let (report, fresh) = rebuild_locked(&self.dir, &self.instance, now)?;
+        let schedule =
+            match read_document::<Schedule>(&self.dir, SCHEDULE_FILE, &self.instance, now)? {
+                Loaded::Valid(schedule) => schedule,
+                Loaded::Absent | Loaded::Paused(_) => Schedule::empty(&self.instance),
+            };
+        self.publish(Some(fresh), Some(schedule), None);
+        Ok(report)
+    }
+}
+
+/// `rebuild-state`'s writes, for a caller that holds the directory's lock.
+fn rebuild_locked(
+    dir: &Path,
+    instance: &str,
+    now: Timestamp,
+) -> Result<(RebuildReport, Current), StoreError> {
     let removed_temporaries = remove_temporaries(dir)?;
     let (previous, current_pause) =
         match read_document::<Current>(dir, CURRENT_FILE, instance, now)? {
@@ -448,12 +473,15 @@ pub fn rebuild_state(
     }
     let fresh = batch::rebuilt(instance, previous, now);
     write_atomic(dir, CURRENT_FILE, &encode(&fresh), "rebuild").map_err(io(CURRENT_FILE))?;
-    Ok(RebuildReport {
-        generation: fresh.generation,
-        cleared: current_pause.or(schedule_pause),
-        schedule_reset,
-        removed_temporaries,
-    })
+    Ok((
+        RebuildReport {
+            generation: fresh.generation,
+            cleared: current_pause.or(schedule_pause),
+            schedule_reset,
+            removed_temporaries,
+        },
+        fresh,
+    ))
 }
 
 fn take(dir: &Path) -> Result<InstanceLock, StoreError> {

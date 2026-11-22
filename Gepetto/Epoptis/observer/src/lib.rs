@@ -7,6 +7,7 @@ pub mod change;
 pub mod collector;
 pub mod config;
 pub mod console;
+pub mod control;
 pub mod coordinator;
 pub mod port_contract;
 pub mod runner;

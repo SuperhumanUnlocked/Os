@@ -5,7 +5,8 @@
 //! coordinator's activity): `/health`, `/current` and `/batch`. A request never
 //! reaches the store, the coordinator or an observed root: the listener runs on
 //! its own thread and only loads the snapshot the run loop publishes after
-//! every step. There is no control route; reads are not authenticated, and
+//! every step. This listener carries no control (that is the named pipe of
+//! `control`); reads are not authenticated, and
 //! `Origin`, `Host` and `X-Client-Id` are not authentication.
 //!
 //! Rules, in the order they are applied to every request:
@@ -84,6 +85,8 @@ pub struct Identity {
     /// Unique per process start: start time (ms since the epoch) and pid.
     pub start_id: String,
     pub started_at: Timestamp,
+    /// The control pipe's name (`control`), once it exists.
+    pub control: Option<String>,
 }
 
 impl Identity {
@@ -99,6 +102,7 @@ impl Identity {
             origin: port_contract::paired_origin(port)?,
             start_id: format!("{millis}-{}", std::process::id()),
             started_at: Timestamp::now(),
+            control: None,
         })
     }
 
@@ -418,6 +422,7 @@ fn health(identity: &Identity, snapshot: &Snapshot, nonce: Option<String>) -> Va
         "start_id": identity.start_id,
         "started_at": identity.started_at,
         "origin": identity.origin,
+        "control": identity.control,
         "nonce": nonce,
         "readiness": readiness,
         "recovery": current.map(|c| c.recovery.state),

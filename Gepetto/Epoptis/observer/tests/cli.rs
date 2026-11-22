@@ -30,6 +30,9 @@ fn every_other_invocation_exits_two_with_usage() {
     let usage = format!(
         "usage: {name} --version | {name} run --config <path> --instance <id> \
          | {name} stop --config <path> --instance <id> \
+         | {name} control --config <path> --instance <id> --action <status|request_scan|configure_schedule> \
+         [--scope <production|lane_1|lane_2|development>] [--mode <normal|recovery>] \
+         [--cadence <No|Daily|Weekly|Monthly>] [--guard <world>] \
          | {name} rebuild-state --config <path> --instance <id> \
          | {name} set-schedule --config <path> --instance <id> --guard <world> \
          --environment <production|lane_1|lane_2> --cadence <No|Daily|Weekly|Monthly>\n",
@@ -55,6 +58,28 @@ fn every_other_invocation_exits_two_with_usage() {
         &["run", "--config", "c.json", "--instance", ""],
         &["rebuild-state", "--config", "c.json"],
         &["stop", "--instance", "lane-1"],
+        &["control", "--config", "c.json", "--instance", "lane-1"],
+        &[
+            "control",
+            "--config",
+            "c.json",
+            "--instance",
+            "lane-1",
+            "--action",
+            "status",
+            "--force",
+            "1",
+        ],
+        &[
+            "control",
+            "--config",
+            "c.json",
+            "--instance",
+            "lane-1",
+            "--action",
+            "status",
+            "--scope",
+        ],
         &["rebuild", "--config", "c.json", "--instance", "lane-1"],
         &["set-schedule", "--config", "c.json", "--instance", "lane-1"],
     ] {
@@ -426,6 +451,24 @@ fn set_schedule_writes_one_entry_and_refuses_what_is_no_scope() {
 /// redirector) and a stand-in Reporter that sleeps: a collection it starts
 /// stays running.
 fn sleeping_launcher(base: &Path) -> std::path::PathBuf {
+    launcher(
+        base,
+        "import time\nif __name__ == \"__main__\":\n    time.sleep(600)\n",
+    )
+}
+
+/// A stand-in Reporter that fails after 2 s: every collection ends (failed),
+/// so the instance becomes idle again.
+fn failing_launcher(base: &Path) -> std::path::PathBuf {
+    launcher(
+        base,
+        "import sys, time\nif __name__ == \"__main__\":\n    time.sleep(2)\n    sys.exit(1)\n",
+    )
+}
+
+/// A launcher root with a real interpreter (a copy of the lane's venv
+/// redirector) and the stand-in Reporter module `report`.
+fn launcher(base: &Path, report: &str) -> std::path::PathBuf {
     let root = base.join("launcher");
     let lane = Path::new(env!("CARGO_MANIFEST_DIR")).join(r"..\..\..");
     std::fs::create_dir_all(root.join(r".venv\Scripts")).unwrap();
@@ -448,11 +491,7 @@ fn sleeping_launcher(base: &Path) -> std::path::PathBuf {
     ] {
         std::fs::write(root.join(package).join("__init__.py"), "").unwrap();
     }
-    std::fs::write(
-        reporter.join("report.py"),
-        "import time\nif __name__ == \"__main__\":\n    time.sleep(600)\n",
-    )
-    .unwrap();
+    std::fs::write(reporter.join("report.py"), report).unwrap();
     // A just-created .venv reads as an installation in progress (the
     // mutation probe); date it an hour back.
     {
@@ -516,6 +555,17 @@ fn instances_config(
     lane: Option<&Path>,
 ) -> std::path::PathBuf {
     let launcher = sleeping_launcher(base);
+    config_with(base, instances, lane, None, &launcher)
+}
+
+/// As `instances_config`, with both lane roots and the given launcher root.
+fn config_with(
+    base: &Path,
+    instances: &[(&str, u16)],
+    lane_1: Option<&Path>,
+    lane_2: Option<&Path>,
+    launcher: &Path,
+) -> std::path::PathBuf {
     let mut declared = serde_json::Map::new();
     for (id, port) in instances {
         declared.insert(
@@ -529,7 +579,7 @@ fn instances_config(
         );
     }
     let document = serde_json::json!({
-        "roots": { "production": null, "lane_1": lane, "lane_2": null },
+        "roots": { "production": null, "lane_1": lane_1, "lane_2": lane_2 },
         "instances": declared,
     });
     let config = base.join("observer.local.json");
@@ -602,6 +652,19 @@ fn stop_ends_its_own_instance_and_nothing_else() {
     ] {
         assert!(first.facts.contains(&fact), "{fact}: {}", first.facts);
     }
+    let pipe_of = |facts: &str| -> String {
+        facts
+            .lines()
+            .find_map(|l| l.split("  control  ").nth(1))
+            .and_then(|rest| rest.split(' ').next())
+            .unwrap_or_else(|| panic!("no control fact: {facts}"))
+            .to_string()
+    };
+    let (pipe_one, pipe_two) = (pipe_of(&first.facts), pipe_of(&second.facts));
+    assert!(pipe_one.starts_with(r"\\.\pipe\epoptis-observer-control-"));
+    assert_ne!(pipe_one, pipe_two, "two instances, two pipes");
+    let (_, health) = get(one, "/health");
+    assert_eq!(health["control"], pipe_one.as_str());
 
     let again = observer(&[
         "run",
@@ -626,7 +689,21 @@ fn stop_ends_its_own_instance_and_nothing_else() {
     assert_eq!(first.exit_within(Duration::from_secs(5)), Some(0));
     let tail = first.lines_within(Duration::from_millis(500)).join("\n");
     assert!(tail.contains("listen   closed"), "{tail}");
+    assert!(tail.contains("control  closed"), "{tail}");
     assert!(tail.contains("epoptis-observer shutdown (stop)"), "{tail}");
+    assert_eq!(
+        control_verb(&config, "lane-1", &["--action", "status"])
+            .status
+            .code(),
+        Some(4),
+        "the pipe is gone with the instance"
+    );
+    assert_eq!(
+        control_verb(&config, "lane-2", &["--action", "status"])
+            .status
+            .code(),
+        Some(0)
+    );
 
     assert_eq!(
         second.exit_within(Duration::from_millis(500)),
@@ -873,4 +950,358 @@ fn is_alive(pid: u32) -> bool {
     };
     system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
     system.process(sysinfo::Pid::from_u32(pid)).is_some()
+}
+
+/// One control request on the instance's pipe (library client).
+fn ask(state_dir: &Path, request: serde_json::Value) -> serde_json::Value {
+    let pipe = epoptis_observer::control::pipe_name(state_dir).unwrap();
+    epoptis_observer::control::send(&pipe, &request, Duration::from_secs(5)).unwrap()
+}
+
+fn start_id_of(state_dir: &Path) -> String {
+    ask(
+        state_dir,
+        serde_json::json!({"action_id": "status-0", "action": "status"}),
+    )["start_id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+fn control_verb(config: &Path, instance: &str, rest: &[&str]) -> Output {
+    let mut args = vec![
+        "control",
+        "--config",
+        config.to_str().unwrap(),
+        "--instance",
+        instance,
+    ];
+    args.extend_from_slice(rest);
+    observer(&args)
+}
+
+/// Both lane roots, each with the defining files of its root world.
+fn two_lanes(base: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let one = lane_root(base);
+    let two = base.join("lane2");
+    std::fs::create_dir_all(&two).unwrap();
+    std::fs::write(two.join("uv.lock"), "version = 1\n").unwrap();
+    std::fs::write(two.join("pyproject.toml"), "[project]\n").unwrap();
+    (one, two)
+}
+
+impl Running {
+    /// Lines until every needle appeared (or `within` passed), joined.
+    fn lines_until(&self, needles: &[&str], within: Duration) -> String {
+        let end = Instant::now() + within;
+        let mut seen = String::new();
+        while let Some(left) = end.checked_duration_since(Instant::now()) {
+            if needles.iter().all(|n| seen.contains(n)) {
+                break;
+            }
+            match self.lines.recv_timeout(left) {
+                Ok(line) => {
+                    seen.push_str(&line);
+                    seen.push('\n');
+                }
+                Err(_) => break,
+            }
+        }
+        seen
+    }
+}
+
+/// Scans over the pipe: every target of the scope queued (development = both
+/// lanes) or nothing; BUSY while any batch is active or queued; a repeated
+/// action id answers the first answer again; refusals name their reason; the
+/// verb's exit codes follow the outcome.
+#[test]
+fn control_scans_follow_the_scope_and_busy_rules() {
+    let base = tempfile::tempdir().unwrap();
+    let (one, two) = two_lanes(base.path());
+    let launcher = failing_launcher(base.path());
+    let config = config_with(
+        base.path(),
+        &[("lane-1", free_port())],
+        Some(&one),
+        Some(&two),
+        &launcher,
+    );
+    let state = base.path().join("state-lane-1");
+    let running = Running::start(&config);
+    let initial = running.lines_until(
+        &["collect  lane_1 failed", "collect  lane_2 failed"],
+        Duration::from_secs(60),
+    );
+    assert!(initial.contains("collect  lane_2 failed"), "{initial}");
+    std::thread::sleep(Duration::from_secs(1));
+    let sid = start_id_of(&state);
+    let scan = |id: &str, scope: &str, mode: &str| {
+        serde_json::json!({"action_id": id, "start_id": sid, "action": "request_scan",
+                           "scope": scope, "mode": mode})
+    };
+    // (case, request, outcome, reason)
+    let table: Vec<(&str, serde_json::Value, &str, serde_json::Value)> = vec![
+        (
+            "status",
+            serde_json::json!({"action_id": "s1", "action": "status"}),
+            "OK",
+            serde_json::Value::Null,
+        ),
+        (
+            "unknown scope",
+            scan("r1", "staging", "normal"),
+            "REFUSED",
+            serde_json::json!("INVALID_VALUE"),
+        ),
+        (
+            "scope without a configured root",
+            scan("r2", "production", "normal"),
+            "REFUSED",
+            serde_json::json!("NOT_CONFIGURED"),
+        ),
+        (
+            "unknown key",
+            serde_json::json!({"action_id": "r3", "start_id": sid, "action": "request_scan",
+                               "scope": "lane_1", "mode": "normal", "force": true}),
+            "REFUSED",
+            serde_json::json!("UNKNOWN_FIELD"),
+        ),
+        (
+            "wrong start_id",
+            serde_json::json!({"action_id": "r4", "start_id": "1-1", "action": "request_scan",
+                               "scope": "lane_1", "mode": "normal"}),
+            "REFUSED",
+            serde_json::json!("WRONG_INSTANCE"),
+        ),
+        (
+            "recovery while not paused",
+            scan("r5", "lane_1", "recovery"),
+            "REFUSED",
+            serde_json::json!("NOT_PAUSED"),
+        ),
+        (
+            "development while idle",
+            scan("d1", "development", "normal"),
+            "QUEUED",
+            serde_json::Value::Null,
+        ),
+        (
+            "another scan while queued",
+            scan("d2", "lane_1", "normal"),
+            "BUSY",
+            serde_json::json!("BATCH_ACTIVE"),
+        ),
+    ];
+    let mut first_d1 = serde_json::Value::Null;
+    for (case, request, outcome, reason) in table {
+        let answer = ask(&state, request);
+        assert_eq!(
+            (&answer["outcome"], &answer["reason"]),
+            (&serde_json::json!(outcome), &reason),
+            "{case}: {answer}"
+        );
+        assert_eq!(answer["start_id"], sid, "{case}");
+        assert_eq!(answer["instance"], "lane-1", "{case}");
+        if case == "development while idle" {
+            assert_eq!(
+                answer["targets"],
+                serde_json::json!([{"target": "lane_1"}, {"target": "lane_2"}])
+            );
+            first_d1 = answer;
+        }
+    }
+    let again = ask(&state, scan("d1", "development", "normal"));
+    assert_eq!(
+        again, first_d1,
+        "a repeated action id answers the first answer"
+    );
+    for (args, code) in [
+        (&["--action", "status"][..], 0),
+        (&["--action", "request_scan", "--scope", "lane_2"][..], 6),
+        (&["--action", "request_scan", "--scope", "staging"][..], 7),
+    ] {
+        let output = control_verb(&config, "lane-1", args);
+        assert_eq!(output.status.code(), Some(code), "{args:?}: {output:?}");
+        let printed: serde_json::Value =
+            serde_json::from_slice(output.stdout.trim_ascii()).unwrap();
+        assert_eq!(printed["instance"], "lane-1");
+    }
+    let ran = running.lines_until(
+        &["collect  lane_1 started", "collect  lane_2 started"],
+        Duration::from_secs(60),
+    );
+    for target in ["lane_1", "lane_2"] {
+        assert_eq!(
+            ran.matches(&format!("collect  {target} started")).count(),
+            1,
+            "{target} collected once: {ran}"
+        );
+    }
+}
+
+/// Schedules over the pipe: one commit for every (guard, target) key of the
+/// scope with the CLI semantics; development writes both lanes; an unknown
+/// guard writes nothing.
+#[test]
+fn control_schedule_writes_every_key_of_the_scope() {
+    let base = tempfile::tempdir().unwrap();
+    let (one, two) = two_lanes(base.path());
+    let launcher = sleeping_launcher(base.path());
+    let config = config_with(
+        base.path(),
+        &[("lane-1", free_port())],
+        Some(&one),
+        Some(&two),
+        &launcher,
+    );
+    let state = base.path().join("state-lane-1");
+    let _running = Running::start(&config);
+    let sid = start_id_of(&state);
+    let schedule = |id: &str, scope: &str, cadence: &str, guard: Option<&str>| {
+        let mut request = serde_json::json!({"action_id": id, "start_id": sid,
+            "action": "configure_schedule", "scope": scope, "cadence": cadence});
+        if let Some(guard) = guard {
+            request["guard"] = guard.into();
+        }
+        ask(&state, request)
+    };
+    let entries = || -> Vec<serde_json::Value> {
+        let file: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(state.join("schedule.json")).unwrap()).unwrap();
+        file["entries"].as_array().unwrap().clone()
+    };
+
+    let lane_1 = schedule("c1", "lane_1", "Daily", None);
+    assert_eq!(lane_1["outcome"], "SCHEDULED", "{lane_1}");
+    assert_eq!(lane_1["targets"][0]["target"], "lane_1");
+    assert!(lane_1["targets"][0]["next_due"].is_string(), "{lane_1}");
+    let written = entries();
+    assert!(!written.is_empty());
+    for entry in &written {
+        assert_eq!(
+            (
+                &entry["physical_environment_id"],
+                &entry["cadence"],
+                &entry["catchup"]
+            ),
+            (
+                &serde_json::json!("lane_1"),
+                &serde_json::json!("Daily"),
+                &serde_json::json!(true)
+            ),
+            "{entry}"
+        );
+        assert!(entry["last_due"].is_string(), "{entry}");
+    }
+
+    let development = schedule("c2", "development", "Weekly", Some("uv-world-root"));
+    assert_eq!(development["outcome"], "SCHEDULED", "{development}");
+    assert_eq!(development["targets"].as_array().unwrap().len(), 2);
+    let after = entries();
+    for target in ["lane_1", "lane_2"] {
+        let entry = after
+            .iter()
+            .find(|e| e["guard_id"] == "uv-world-root" && e["physical_environment_id"] == target)
+            .unwrap_or_else(|| panic!("{target}: {after:?}"));
+        assert_eq!(entry["cadence"], "Weekly", "{target}");
+    }
+    assert_eq!(after.len(), written.len() + 1, "one new key (lane_2)");
+
+    let bytes = std::fs::read(state.join("schedule.json")).unwrap();
+    let unknown = schedule("c3", "lane_1", "Daily", Some("pip-world"));
+    assert_eq!(
+        (&unknown["outcome"], &unknown["reason"]),
+        (
+            &serde_json::json!("REFUSED"),
+            &serde_json::json!("UNKNOWN_GUARD")
+        )
+    );
+    assert_eq!(std::fs::read(state.join("schedule.json")).unwrap(), bytes);
+}
+
+/// A paused Observer refuses scans and schedules; only the recovery request
+/// clears the pause, after which every configured target is collected once.
+#[test]
+fn control_recovery_is_the_only_way_out_of_a_pause() {
+    let base = tempfile::tempdir().unwrap();
+    let (one, two) = two_lanes(base.path());
+    let launcher = failing_launcher(base.path());
+    let config = config_with(
+        base.path(),
+        &[("lane-1", free_port())],
+        Some(&one),
+        Some(&two),
+        &launcher,
+    );
+    let state = base.path().join("state-lane-1");
+    std::fs::create_dir_all(&state).unwrap();
+    let corrupt = b"{\"schema_version\": 3, \"generation\": ";
+    std::fs::write(state.join("current.json"), corrupt).unwrap();
+    let running = Running::start(&config);
+    assert!(
+        running.facts.contains("pause    AUTO_PAUSED CORRUPT_STATE"),
+        "{}",
+        running.facts
+    );
+    let sid = start_id_of(&state);
+    let request = |id: &str, extra: serde_json::Value| {
+        let mut request = serde_json::json!({"action_id": id, "start_id": sid, "scope": "lane_1"});
+        for (k, v) in extra.as_object().unwrap() {
+            request[k] = v.clone();
+        }
+        ask(&state, request)
+    };
+    for (case, extra) in [
+        (
+            "normal scan",
+            serde_json::json!({"action": "request_scan", "mode": "normal"}),
+        ),
+        (
+            "schedule",
+            serde_json::json!({"action": "configure_schedule", "cadence": "Daily"}),
+        ),
+    ] {
+        let answer = request(&case.replace(' ', "-"), extra);
+        assert_eq!(
+            (&answer["outcome"], &answer["reason"]),
+            (&serde_json::json!("REFUSED"), &serde_json::json!("PAUSED")),
+            "{case}"
+        );
+    }
+    assert_eq!(
+        std::fs::read(state.join("current.json")).unwrap(),
+        corrupt,
+        "untouched"
+    );
+
+    let recovered = request(
+        "recover",
+        serde_json::json!({"action": "request_scan", "mode": "recovery"}),
+    );
+    assert_eq!(recovered["outcome"], "RECOVERED", "{recovered}");
+    assert_eq!(
+        recovered["targets"],
+        serde_json::json!([{"target": "lane_1"}, {"target": "lane_2"}])
+    );
+    let ran = running.lines_until(
+        &["collect  lane_1 failed", "collect  lane_2 failed"],
+        Duration::from_secs(60),
+    );
+    assert!(ran.contains("control  recovery: generation"), "{ran}");
+    for target in ["lane_1", "lane_2"] {
+        assert_eq!(
+            ran.matches(&format!("collect  {target} started")).count(),
+            1,
+            "{target}: {ran}"
+        );
+    }
+    let current: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(state.join("current.json")).unwrap()).unwrap();
+    assert_eq!(current["recovery"]["state"], "NORMAL");
+    let again = request(
+        "recover-2",
+        serde_json::json!({"action": "request_scan", "mode": "recovery"}),
+    );
+    assert_eq!(again["reason"], "NOT_PAUSED");
 }

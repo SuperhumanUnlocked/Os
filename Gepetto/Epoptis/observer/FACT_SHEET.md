@@ -1,4 +1,4 @@
-# Epoptis Observer — foundation, durable state, change triggers, schedule, Reporter bridge, instance-bound reads and orderly stop (BL-192 AP-1, AP-3 to AP-6a)
+# Epoptis Observer — foundation, durable state, change triggers, schedule, Reporter bridge, instance-bound reads, orderly stop and control intake (BL-192 AP-1, AP-3 to AP-6b)
 
 ## Purpose and boundary
 
@@ -18,8 +18,9 @@ Object), one target per batch, validates its `latest.json` against closed types 
 the Reporter's verdicts, renamed, as one generation with dependency rows per subject. AP-6a
 adds the instance-bound read listener (GET `/health`, `/current`, `/batch` on
 `127.0.0.1:<port>`, one paired browser origin, below) and an orderly stop from outside
-(`stop`, a per-instance named event). There is no control route; reads are not
-authenticated. MainHost does not start the Observer: it is lane-started by hand (below) and
+(`stop`, a per-instance named event); reads are not authenticated. AP-6b adds the control
+intake: typed requests (status, scan, recovery, schedule) over a per-instance local named
+pipe, never over the read listener (below). MainHost does not start the Observer: it is lane-started by hand (below) and
 is not a service; it stays the lifecycle owner.
 
 | File | Role |
@@ -33,6 +34,8 @@ is not a service; it stays the lifecycle owner.
 | `src/serve.rs` | The read listener: binding, the request rules (Host, Origin, body, routes, preflight, query), the three routes, the connection bound and idle close, on its own thread. |
 | `src/serve/tests.rs` | The listener on real loopback ports in raw HTTP/1.1: the CORS/preflight table, the Host table, the nonce table, routes and input bounds, reads equal to the committed state, the connection bound. |
 | `src/stop.rs` | The per-instance stop event: creation by the running instance, `request` (open, set, wait for the lock to be released). |
+| `src/control.rs` | The control intake: pipe name, the explicit pipe DACL, framing, request parsing (closed fields and values), the pipe server thread, repeated-id memory, the blocking client (`send`). Applying a request is `Runner::apply_control` (`src/runner.rs`); recovery is `Store::rebuild` (`src/state/mod.rs`). |
+| `src/control/tests.rs` | The request table (every refusal with its reason); a real pipe: its DACL read back (exactly the user and SYSTEM, read+write), the first-instance claim, a remote-path open refused, oversize and incomplete requests refused, the pipe gone after shutdown. |
 | `src/change/mod.rs` | The ChangeSource: the watch table, the notify watches, hints, coverage loss and rebind. |
 | `src/change/identity.rs` | Read-only identities: file content (length + FNV-1a 64), scope identity, directory identity (volume serial + file index). |
 | `src/change/tests.rs` | The ChangeSource on real files and watches in scratch roots, including a real overflow. |
@@ -58,17 +61,19 @@ is not a service; it stays the lifecycle owner.
 | `src/state/fault.rs` | Crash-test pause points; empty outside the crate's unit-test build. |
 | `src/state/tests.rs` | The state contract on real files, including the crash matrix with real killed processes. |
 | `tests/api_probes.rs` | Compile-only API probes (below); compiled by `cargo test --no-run`, never run. |
-| `tests/cli.rs` | The command-line contract against the built binary (`CARGO_BIN_EXE_epoptis-observer`): `--version`; usage and exit 2 for every other invocation; a refused configuration exits 1 with nothing printed on stdout; `run` and `rebuild-state` on a real state directory (summary, second-writer refusal, corrupt file, pause cleared); `run` watching a scratch lane root with a sleeping stand-in launcher (the initial collection starts; churn prints and writes nothing; a changed lock is recorded dirty/STALE once); `set-schedule` (an entry written; development, null root, unknown guard or cadence refused; exit 3 while live); `stop` of one of two running instances (the other keeps running and answering; a double start still exit 3; not running exit 4 with no event left behind); `stop` during a stand-in collection (its tree ends, subjects `ATTEMPT_INTERRUPTED`); a burst of 400 reads during a collection queues and writes nothing; a port in use refuses the start; Ctrl+C after an inherited ignore flag (a helper on its own windowless console). Every test instance listens on a free port. |
+| `tests/cli.rs` | The command-line contract against the built binary (`CARGO_BIN_EXE_epoptis-observer`): `--version`; usage and exit 2 for every other invocation; a refused configuration exits 1 with nothing printed on stdout; `run` and `rebuild-state` on a real state directory (summary, second-writer refusal, corrupt file, pause cleared); `run` watching a scratch lane root with a sleeping stand-in launcher (the initial collection starts; churn prints and writes nothing; a changed lock is recorded dirty/STALE once); `set-schedule` (an entry written; development, null root, unknown guard or cadence refused; exit 3 while live); `stop` of one of two running instances (the other keeps running and answering; a double start still exit 3; not running exit 4 with no event left behind); `stop` during a stand-in collection (its tree ends, subjects `ATTEMPT_INTERRUPTED`); a burst of 400 reads during a collection queues and writes nothing; a port in use refuses the start; Ctrl+C after an inherited ignore flag (a helper on its own windowless console); control over the real pipe with a stand-in Reporter that fails after 2 s: the scan table (status, unknown scope, unconfigured target, unknown key, wrong `start_id`, recovery while not paused, development queues both lanes, BUSY while queued, a repeated `action_id` answers the first answer, the verb's exit codes 0/6/7, each lane collected once), the schedule (every key of the scope written with the CLI semantics, development writes both lanes, an unknown guard writes nothing), recovery (paused: scan and schedule refused and the file untouched; recovery clears it, every target collected once; then NOT_PAUSED); two instances have distinct pipes, and the pipe is gone after `stop`. Every test instance listens on a free port. |
 
 ## Command line
 
 | Invocation | Behaviour | Exit |
 |---|---|---|
 | `epoptis-observer --version` | Prints `epoptis-observer 0.0.0`. | 0 |
-| `epoptis-observer run --config <path> --instance <id>` | Reads and validates `<path>` once for instance `<id>`, re-enables Ctrl+C (`SetConsoleCtrlHandler(NULL, FALSE)`: a process started in a new process group or by a parent that ignores Ctrl+C inherits the ignore flag), installs the shutdown handlers, opens the instance's `state_dir` (created when absent) and recovers it (below), creates the instance's stop event and binds the read listener before printing anything; a port that cannot be bound refuses the start (`epoptis-observer: start refused: cannot listen on 127.0.0.1:<port>: <error>`, exit 1; the lock is taken first, so a second `run` of a live instance still exits 3). Then prints the timestamped start facts (instance, `listen   http://127.0.0.1:<port> (GET /health, /current, /batch; reads only)`, `origin   http://127.0.0.1:<port - 820> (the paired Os instance: port - 820)`, `stop     Local\epoptis-observer-stop-<hash> (set by: epoptis-observer stop --config <path> --instance <id>)`, the three roots, the config path, the state directory, `current  generation <n>, <m> subject(s)` or `current  not loaded`, `pause    none` or `pause    AUTO_PAUSED <reason>: <detail>`, a `recovery` line when it recorded an interrupted attempt or removed leftover temporary files, `watch    <n> scope(s) in <m> root(s): <w> directories watched, <a> absent, <l> lost, <s> scope(s) without coverage` (distinct directories; the production pointer counts once), `collect  <launcher_root>\.venv\Scripts\python.exe -m Gepetto.Epoptis.dependency_reporting.report (started directly, as Invoke-DependencyReport.ps1 would; deadline 900 s), scratch <dir>`, a `hint` line per subject the start recheck found changed, and a `queue` line per target queued for its initial collection), then runs the loop and prints the terminal lines below. At Ctrl+C, Ctrl+Break, console close or a set stop event a running collection's tree is ended and its subjects recorded `ATTEMPT_INTERRUPTED`, the listener closes (`listen   closed`; open connections get at most 2 s), and it prints `<time> epoptis-observer shutdown (ctrl_c\|ctrl_break\|console_close\|stop)`. Writes to a console that has gone away are ignored, so a close still exits 0. | 0 |
+| `epoptis-observer run --config <path> --instance <id>` | Reads and validates `<path>` once for instance `<id>`, re-enables Ctrl+C (`SetConsoleCtrlHandler(NULL, FALSE)`: a process started in a new process group or by a parent that ignores Ctrl+C inherits the ignore flag), installs the shutdown handlers, opens the instance's `state_dir` (created when absent) and recovers it (below), creates the instance's stop event and its control pipe (below; a pipe that cannot be created refuses the start, exit 1) and binds the read listener before printing anything; a port that cannot be bound refuses the start (`epoptis-observer: start refused: cannot listen on 127.0.0.1:<port>: <error>`, exit 1; the lock is taken first, so a second `run` of a live instance still exits 3). Then prints the timestamped start facts (instance, `listen   http://127.0.0.1:<port> (GET /health, /current, /batch; reads only)`, `origin   http://127.0.0.1:<port - 820> (the paired Os instance: port - 820)`, `stop     Local\epoptis-observer-stop-<hash> (set by: epoptis-observer stop --config <path> --instance <id>)`, `control  \\.\pipe\epoptis-observer-control-<hash> (current user and SYSTEM only; …)`, the three roots, the config path, the state directory, `current  generation <n>, <m> subject(s)` or `current  not loaded`, `pause    none` or `pause    AUTO_PAUSED <reason>: <detail>`, a `recovery` line when it recorded an interrupted attempt or removed leftover temporary files, `watch    <n> scope(s) in <m> root(s): <w> directories watched, <a> absent, <l> lost, <s> scope(s) without coverage` (distinct directories; the production pointer counts once), `collect  <launcher_root>\.venv\Scripts\python.exe -m Gepetto.Epoptis.dependency_reporting.report (started directly, as Invoke-DependencyReport.ps1 would; deadline 900 s), scratch <dir>`, a `hint` line per subject the start recheck found changed, and a `queue` line per target queued for its initial collection), then runs the loop and prints the terminal lines below. At Ctrl+C, Ctrl+Break, console close or a set stop event a running collection's tree is ended and its subjects recorded `ATTEMPT_INTERRUPTED`, control requests are refused (`SHUTTING_DOWN`), the listener and the control pipe close (`listen   closed`, `control  closed`; open connections get at most 2 s each), and it prints `<time> epoptis-observer shutdown (ctrl_c\|ctrl_break\|console_close\|stop)`. Writes to a console that has gone away are ignored, so a close still exits 0. | 0 |
 | `epoptis-observer stop --config <path> --instance <id>` | Opens the instance's stop event (never creates it), sets it, and waits until the instance is gone (its state lock released), at most 30 s. Prints `stop <id>: stopped`. | 0 |
 | `stop`, no instance running (no event; also when `state_dir` does not exist) | `stop <id>: not running (no Observer holds <state_dir>)` on stderr; no event is created or left behind. | 4 |
 | `stop`, the instance did not end within 30 s | `stop <id>: signalled, but it did not end within 30 s` on stderr. | 5 |
+| `epoptis-observer control --config <path> --instance <id> --action <status\|request_scan\|configure_schedule> [--scope <production\|lane_1\|lane_2\|development>] [--mode <normal\|recovery>] [--cadence <No\|Daily\|Weekly\|Monthly>] [--guard <world>]` | Reads the instance's `start_id` with a `status` request, sends one request (`action_id` `cli-<ms>-<pid>`, the given fields; `--mode` defaults to `normal` for `request_scan`) and prints the answer as one JSON line on stdout. | 0 for `OK`, `QUEUED`, `SCHEDULED`, `RECOVERED`; 6 `BUSY`; 7 `REFUSED` |
+| `control`, no instance running (no pipe, or no `state_dir`) | `control <id>: not running (no control pipe for <state_dir>)` on stderr. | 4 |
 | `epoptis-observer rebuild-state --config <path> --instance <id>` | The operator verb that clears a pause: writes a fresh, empty, unpaused `current.json` (numbered after the previous generation when that one is a loadable document of this instance, else 1), resets `schedule.json` to its default only when that file is not loadable, prints what it wrote and what pause it cleared. | 0 |
 | `epoptis-observer set-schedule --config <path> --instance <id> --guard <world> --environment <production\|lane_1\|lane_2> --cadence <No\|Daily\|Weekly\|Monthly>` | Sets the schedule entry of (guard, environment): the cadence; `last_due` to the latest slot before now, so it is first due at the next slot; `catchup` on; `last_run` kept. Prints `set-schedule <guard>@<environment>: <cadence>, next due <time>`. | 0 |
 | `set-schedule` with `--environment development` (Development is no scope), another unknown environment, an environment whose root is `null`, a guard that is not a watch-table world, or another cadence | `set-schedule refused: <reason>` on stderr; nothing written. | 2 |
@@ -442,7 +447,7 @@ Per (guard, physical environment), from its `schedule.json` entry; checked every
 | Host | `host@host` holds every host-global row once (key: row id + resolved location; a row is host-global when it is no world, no watch-table tool, not under the target root and not an unexpanded token): installed/latest from the latest run, the declared verdict per root in `per_root`. Its conformity summarizes the per-root verdicts: any DRIFT, else any UNKNOWN, else any CONFORMS, else NOT_DECLARED. |
 | After commit | Subjects FRESH, dirty cleared, source identity stored (Coordinator); every attempt folder but the last is removed; the cache stays (the Reporter's 24 h floor). |
 | Triggers | A hint, a coverage loss or recovery, a due schedule or a manual request of any subject queues its target once. At start, every target none of whose subjects was ever collected is queued once; they run one after another. Nothing else collects. |
-| Terminal | `collect  <target> started: reporter pid <n>, <attempt>`; `collect  <target> collected\|failed (<code>)\|ended at the deadline\|ended by shutdown in <s> s: exit <c>, <n> processes, cpu <s> s (peak <x> cores), peak memory <m> MiB` (the job's accounting); `collect  tree: <d> descendant(s), <o> outside the job; tree cpu <s> s, peak tree working set <m> MiB; <image>x<n>[ (+<k> OUTSIDE)], …` (tracking). |
+| Terminal | `collect  <target> started: reporter pid <n>, <attempt>`; `collect  <target> collected\|failed (<code>)\|ended at the deadline\|ended by shutdown in <s> s: exit <c>, <n> processes, cpu <s> s (peak <x> cores), peak memory <m> MiB` (the job's accounting); `collect  tree: <d> descendant(s), <o> outside the job; tree cpu <s> s, peak tree working set <m> MiB; <image> x<n>[ (+<k> OUTSIDE)], …` (tracking). |
 
 ## Read listener (AP-6a)
 
@@ -469,7 +474,7 @@ Every response: `Content-Type: application/json` (except 204), `Cache-Control: n
 
 | Route | Body |
 |---|---|
-| `/health` | `service` (`epoptis-observer`), `version`, `instance`, `start_id` (`<start ms>-<pid>`, unique per process start), `started_at`, `origin` (the paired origin), `nonce` (the echoed nonce or `null`), `readiness` (`READY` \| `PAUSED` \| `NOT_LOADED`), `recovery` (`NORMAL` \| `AUTO_PAUSED` \| `null` when not loaded), `pause` (`{reason, detail}` or `null`), `watch` (`{scopes, roots, watched, absent, lost, uncovered}`), `collector` (`{active, queued, waiting}`), `last_collection_at` (the last attempt's `finished_at`), `generation`, `schema_version` (3), `published_at` |
+| `/health` | `service` (`epoptis-observer`), `version`, `instance`, `start_id` (`<start ms>-<pid>`, unique per process start), `started_at`, `origin` (the paired origin), `control` (the control pipe name), `nonce` (the echoed nonce or `null`), `readiness` (`READY` \| `PAUSED` \| `NOT_LOADED`), `recovery` (`NORMAL` \| `AUTO_PAUSED` \| `null` when not loaded), `pause` (`{reason, detail}` or `null`), `watch` (`{scopes, roots, watched, absent, lost, uncovered}`), `collector` (`{active, queued, waiting}`), `last_collection_at` (the last attempt's `finished_at`), `generation`, `schema_version` (3), `published_at` |
 | `/current` | `{instance, pause, current, published_at}`: `current` is the committed `current.json` document (schema 3, unchanged), with `subjects` filtered by `guard` / `physical_id` when given; `null` when not loaded |
 | `/batch` | `{instance, generation, active, queued: [{guard, physical_id, trigger}], waiting: [{guard, physical_id}], last_attempt, published_at}` |
 
@@ -480,6 +485,50 @@ Every response: `Content-Type: application/json` (except 204), `Cache-Control: n
 A running instance creates the manual-reset event `Local\epoptis-observer-stop-<hash>` right after taking its state lock; `<hash>` is the lock's FNV-1a 64 of the canonical, lowercased `state_dir`, so the name is bound to exactly one instance (two instances never share a `state_dir`), and `Local\` keeps it inside the logon session. An event that already exists (a `stop` still holding a handle from an earlier run) is reset at creation. The run loop checks the event every 200 ms and, when set, runs the same orderly shutdown as Ctrl+C (an active collection is ended and recorded `ATTEMPT_INTERRUPTED`); the shutdown line names `stop`.
 
 `stop --config <file> --instance <id>` only opens the event (`OpenEventW(EVENT_MODIFY_STATE)`): no event means not running (exit 4), and nothing is left behind. After `SetEvent` it polls every 100 ms until the instance's single-writer mutex no longer exists (the kernel releases it when the Observer process ends): exit 0; still held after 30 s: exit 5. It addresses only the named instance; it ends no process itself. This is a technical mechanism, not authentication; MainHost stays the lifecycle owner.
+
+## Control intake (AP-6b)
+
+**Pipe.** After taking its state lock the instance creates `\\.\pipe\epoptis-observer-control-<hash>` (`<hash>`: the lock's FNV-1a 64 of the canonical, lowercased `state_dir`, as the stop event's) with `FILE_FLAG_FIRST_PIPE_INSTANCE` (a name already held refuses the start), `PIPE_REJECT_REMOTE_CLIENTS` and an explicit DACL built with Win32 security calls: two ACCESS_ALLOWED entries, the process token's user and SYSTEM, each `FILE_GENERIC_READ | FILE_GENERIC_WRITE`; nobody else. It is served on a thread of its own and closed in the orderly shutdown (`control  closed`, at most 2 s for open connections). Start facts and `/health` (`control`) name it. **Accepted residual (PL ruling):** any process of the same Windows user can open the pipe and send requests; there is no secret and no caller identification.
+
+**Framing and limits.**
+- One request per connection: one UTF-8 JSON object terminated by `\n`, at most 4096 bytes, arriving within 2 s; then one answer object terminated by `\n`; then the connection closes.
+- At most 4 connections are handled at once; a further one is answered `REFUSED OVERLOADED`. At most 4 requests wait for the run loop (`OVERLOADED` beyond).
+- A connection waits at most 10 s for the run loop's answer (`NO_ANSWER`).
+- Requests are parsed and checked on the pipe thread, then applied in the run loop (`Runner::apply_control`), serialized with the coordinator. A scan only queues; the coordinator runs the collection on later steps, never inline.
+- After the run loop ends (shutdown) every request is answered `REFUSED SHUTTING_DOWN`.
+
+**Request** (closed: an unknown field or value is `REFUSED` with a reason and has no effect):
+
+| Field | Values | Required |
+|---|---|---|
+| `action_id` | 1..=64 of `A-Z a-z 0-9 - _ . :` | always |
+| `action` | `status` \| `request_scan` \| `configure_schedule` | always |
+| `start_id` | the `start_id` of `/health` / `status` (≤ 64 printable ASCII); another value → `WRONG_INSTANCE` | `request_scan`, `configure_schedule` (optional for `status`) |
+| `scope` | `production` \| `lane_1` \| `lane_2` \| `development` (= `lane_1` + `lane_2`, never a fourth target) | `request_scan`, `configure_schedule` |
+| `mode` | `normal` \| `recovery` | `request_scan` |
+| `cadence` | `No` \| `Daily` \| `Weekly` \| `Monthly` | `configure_schedule` |
+| `guard` | a watch-table world of every target of the scope (≤ 64 printable ASCII) | optional, `configure_schedule` only |
+
+A field the action does not take is `UNEXPECTED_FIELD`.
+
+**Answer:** `{action_id, start_id, instance, outcome, reason, detail, targets}`:
+- `action_id`: echoed, `null` when none was readable.
+- `start_id` and `instance`: this process's.
+- `outcome`: `OK` \| `QUEUED` \| `BUSY` \| `SCHEDULED` \| `RECOVERED` \| `REFUSED`.
+- `reason`: `null`, or `MALFORMED` \| `UNKNOWN_FIELD` \| `MISSING_FIELD` \| `UNEXPECTED_FIELD` \| `INVALID_VALUE` \| `WRONG_INSTANCE` \| `NOT_CONFIGURED` \| `UNKNOWN_GUARD` \| `PAUSED` \| `NOT_PAUSED` \| `BATCH_ACTIVE` (with `BUSY`) \| `STORE_FAILED` \| `SHUTTING_DOWN` \| `OVERLOADED` \| `NO_ANSWER`.
+- `detail`: a human sentence or `null`.
+- `targets`: `[{target}]` for `OK` (the configured targets), `QUEUED` and `RECOVERED` (every configured target); `[{target, next_due}]` for `SCHEDULED` (`next_due` `null` for `No`).
+
+**Rules.**
+
+| Action | Effect |
+|---|---|
+| `status` | `OK` with the configured targets; nothing changes. |
+| `request_scan` `normal` | Every target of the scope must be a configured root (else `NOT_CONFIGURED`, nothing done). Paused → `REFUSED PAUSED` (a normal scan never clears a pause). Any batch active, queued or waiting → `BUSY BATCH_ACTIVE`, nothing queued. Else every target is queued (`MANUAL`, one batch each, sequential) → `QUEUED`. |
+| `request_scan` `recovery` | Only while paused (else `REFUSED NOT_PAUSED`). In-process, under the lock the instance holds, the same transition `rebuild-state` performs (`Store::rebuild`: a fresh unpaused generation, `schedule.json` reset only when unloadable), committed; then every configured target is queued once, as a start after `rebuild-state` does → `RECOVERED`. The only request that clears a pause. |
+| `configure_schedule` | Paused → `REFUSED PAUSED`. Else one `schedule.json` commit for every (guard, target) key of the scope (the given guard, or every world of each target), with the CLI semantics: the cadence, `last_due` = the latest slot before now, `catchup` on, `last_run` kept → `SCHEDULED` with `next_due`. |
+
+A repeated `action_id` within 600 s (at most 256 remembered, oldest dropped) returns the first answer again and has no second effect. That holds for every request that reached the run loop, BUSY and refusals there included, so a retry needs a new id. Requests refused on the pipe thread (parse, `WRONG_INSTANCE`) are not remembered.
 
 ## Lane command
 

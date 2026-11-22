@@ -4,7 +4,7 @@
 
 use std::time::Instant;
 
-use crate::change::{Change, ChangeSource, ScopeCoverage, key_identity};
+use crate::change::{Change, ChangeSource, RootKey, ScopeCoverage, key_identity};
 use crate::console::{LineKind, RateLimiter};
 use crate::coordinator::{Coordinator, Notice, Trigger};
 use crate::schedule::{self, LocalClock};
@@ -94,6 +94,186 @@ impl Runner {
             watch: self.watch_counts(),
             published_at: now,
         }
+    }
+
+    /// Apply one control request (BL-192 AP-6b) in the run loop. Returns the
+    /// answer and the terminal lines it produced. Never runs a collection
+    /// inline: a scan only queues; the coordinator runs it on later steps.
+    pub fn apply_control(
+        &mut self,
+        request: &crate::control::Request,
+        me: &crate::control::Instance,
+        now: Timestamp,
+    ) -> (crate::control::Answer, Vec<String>) {
+        use crate::control::{Action, Mode, Outcome, Reason, Target};
+        let id = Some(request.action_id.as_str());
+        let paused = self.store.projection().pause.is_some();
+        let roots = self.source.roots().clone();
+        let configured: Vec<RootKey> = roots.roots.iter().map(|(key, _)| *key).collect();
+        let mut lines = Vec::new();
+        let targets = match request.scope {
+            None => configured.clone(),
+            Some(scope) => {
+                let targets = scope.targets();
+                if let Some(missing) = targets.iter().find(|t| !configured.contains(t)) {
+                    let answer = me.refuse(
+                        id,
+                        Reason::NotConfigured,
+                        &format!("roots.{} is not configured", missing.as_str()),
+                    );
+                    return (answer, lines);
+                }
+                targets
+            }
+        };
+        let listed = |targets: &[RootKey]| -> Vec<Target> {
+            targets
+                .iter()
+                .map(|t| Target {
+                    target: t.as_str(),
+                    next_due: None,
+                })
+                .collect()
+        };
+        let answer = match (request.action, request.mode) {
+            (Action::Status, _) => crate::control::Answer {
+                targets: listed(&configured),
+                ..me.answer(id, Outcome::Ok)
+            },
+            (Action::RequestScan, Some(Mode::Normal)) => {
+                if paused {
+                    me.refuse(
+                        id,
+                        Reason::Paused,
+                        "the Observer is AUTO_PAUSED; only a recovery request clears it",
+                    )
+                } else if self.coordinator.is_active()
+                    || !self.coordinator.queued().is_empty()
+                    || !self.coordinator.waiting().is_empty()
+                {
+                    crate::control::Answer {
+                        reason: Some(Reason::BatchActive),
+                        detail: Some("a batch is active, queued or waiting; nothing queued".into()),
+                        ..me.answer(id, Outcome::Busy)
+                    }
+                } else {
+                    for target in &targets {
+                        if let Some(world) = roots.worlds(*target).first() {
+                            let key = SubjectKey {
+                                guard: (*world).to_string(),
+                                physical_id: target.as_str().to_string(),
+                            };
+                            let notices =
+                                self.coordinator
+                                    .enqueue(&self.store, &key, Trigger::Manual, now);
+                            lines.extend(self.render(notices, Instant::now()));
+                        }
+                    }
+                    crate::control::Answer {
+                        targets: listed(&targets),
+                        ..me.answer(id, Outcome::Queued)
+                    }
+                }
+            }
+            (Action::RequestScan, _) => {
+                if !paused {
+                    me.refuse(id, Reason::NotPaused, "the Observer is not AUTO_PAUSED")
+                } else {
+                    match self.store.rebuild(now) {
+                        Err(error) => me.refuse(id, Reason::StoreFailed, &error.to_string()),
+                        Ok(report) => {
+                            lines.push(format!(
+                                "  control  recovery: generation {} written, pause cleared{}",
+                                report.generation,
+                                report
+                                    .cleared
+                                    .as_ref()
+                                    .map(|p| format!(" ({})", p.reason.as_str()))
+                                    .unwrap_or_default()
+                            ));
+                            lines.extend(self.queue_initial_collections(now));
+                            crate::control::Answer {
+                                targets: listed(&configured),
+                                ..me.answer(id, Outcome::Recovered)
+                            }
+                        }
+                    }
+                }
+            }
+            (Action::ConfigureSchedule, _) => {
+                let cadence = request.cadence.unwrap_or(Cadence::No);
+                let mut entries = Vec::new();
+                let mut refusal = None;
+                for target in &targets {
+                    let worlds = roots.worlds(*target);
+                    let guards: Vec<&str> = match &request.guard {
+                        Some(guard) if worlds.contains(&guard.as_str()) => vec![guard.as_str()],
+                        Some(guard) => {
+                            refusal = Some(format!(
+                                "guard {guard:?} is not a world of {}",
+                                target.as_str()
+                            ));
+                            break;
+                        }
+                        None => worlds,
+                    };
+                    for guard in guards {
+                        let previous = self.store.schedule_entry(guard, target.as_str());
+                        entries.push(crate::state::model::ScheduleEntry {
+                            cadence,
+                            last_due: schedule::last_slot(cadence, now, &*self.clock),
+                            catchup: true,
+                            ..previous
+                        });
+                    }
+                }
+                if let Some(detail) = refusal {
+                    me.refuse(id, Reason::UnknownGuard, &detail)
+                } else if paused {
+                    me.refuse(
+                        id,
+                        Reason::Paused,
+                        "the Observer is AUTO_PAUSED; schedule.json is not written",
+                    )
+                } else {
+                    let count = entries.len();
+                    match self.store.set_schedule_entries(entries) {
+                        Err(error) => me.refuse(id, Reason::StoreFailed, &error.to_string()),
+                        Ok(_) => {
+                            let next = schedule::next_slot(cadence, now, &*self.clock);
+                            lines.push(format!(
+                                "  control  schedule {}: {cadence:?} for {count} scope(s), next due {}",
+                                targets.iter().map(|t| t.as_str()).collect::<Vec<_>>().join("+"),
+                                next.map_or_else(|| "never".to_string(), |slot| slot.to_string())
+                            ));
+                            crate::control::Answer {
+                                targets: targets
+                                    .iter()
+                                    .map(|t| Target {
+                                        target: t.as_str(),
+                                        next_due: Some(next),
+                                    })
+                                    .collect(),
+                                ..me.answer(id, Outcome::Scheduled)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        if request.action != Action::Status {
+            lines.insert(
+                0,
+                format!(
+                    "  control  {} {:?}: {:?}{}",
+                    request.action_id,
+                    request.action,
+                    answer.outcome,
+                    answer.reason.map(|r| format!(" {r:?}")).unwrap_or_default()
+                ),
+            );
+        }
+        (answer, lines)
     }
 
     /// Initial collection (BL-192 AP-5 MUST 9): every configured target none of

@@ -4,7 +4,7 @@
 //! `run --config <path> --instance <id>` validates the configuration file,
 //! re-enables Ctrl+C (even when it inherited the ignore flag), opens the
 //! instance's state directory (creating it when absent, recovering it as
-//! `state` describes), creates the instance's stop event (`stop`), binds the
+//! `state` describes), creates the instance's stop event (`stop`) and control pipe (`control`), binds the
 //! read listener on `127.0.0.1:<port>` (`serve`; a port in use refuses the
 //! start, exit 1), starts the watches of every configured root (`change`),
 //! rechecks stored source identities, prints timestamped start facts, queues
@@ -26,7 +26,12 @@
 //! directory held by another live Observer exits 3; a state file operation that
 //! fails exits 1. Any other invocation prints the usage line and exits 2.
 //!
-//! The listener serves reads only; there is no control route. The only child
+//! `control --config <path> --instance <id> --action <…> [--scope …] [--mode …]
+//! [--cadence …] [--guard …]` sends one request over the instance's control pipe
+//! (`control`) and prints the answer: exit 0 for OK/QUEUED/SCHEDULED/RECOVERED,
+//! 6 BUSY, 7 REFUSED, 4 not running.
+//!
+//! The listener serves reads only; control goes over the pipe. The only child
 //! processes are the contained Reporter runs.
 
 use std::ffi::OsString;
@@ -37,9 +42,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
-use epoptis_observer::port_contract;
 use epoptis_observer::serve::{self, Identity, Published, Server, Snapshot};
 use epoptis_observer::stop::{StopEvent, Stopped};
+use epoptis_observer::{control, port_contract};
 
 use epoptis_observer::change::{ChangeSource, RootSet, Timing, configured_roots};
 use epoptis_observer::collector::{ReporterCollector, Settings, launcher};
@@ -58,6 +63,10 @@ const EXIT_USAGE: u8 = 2;
 const EXIT_STATE_LOCKED: u8 = 3;
 const EXIT_NOT_RUNNING: u8 = 4;
 const EXIT_STOP_TIMEOUT: u8 = 5;
+const EXIT_BUSY: u8 = 6;
+const EXIT_REFUSED: u8 = 7;
+/// How long `control` waits while every control pipe instance is busy.
+const CONTROL_WAIT: Duration = Duration::from_secs(5);
 /// How often the loop drains watch events and advances the coordinator.
 const STEP: Duration = Duration::from_millis(500);
 /// How often the loop checks the stop event.
@@ -74,6 +83,13 @@ enum Verb {
         guard: String,
         environment: String,
         cadence: String,
+    },
+    Control {
+        action: String,
+        scope: Option<String>,
+        mode: Option<String>,
+        cadence: Option<String>,
+        guard: Option<String>,
     },
 }
 
@@ -106,11 +122,21 @@ fn main() -> ExitCode {
                 environment,
                 cadence,
             } => set_schedule(&config, &instance, &guard, &environment, &cadence),
+            Verb::Control {
+                action,
+                scope,
+                mode,
+                cadence,
+                guard,
+            } => control(&config, &instance, &action, scope, mode, cadence, guard),
         },
         None => {
             eprintln!(
                 "usage: {NAME} --version | {NAME} run --config <path> --instance <id> \
                  | {NAME} stop --config <path> --instance <id> \
+                 | {NAME} control --config <path> --instance <id> --action <status|request_scan|configure_schedule> \
+                 [--scope <production|lane_1|lane_2|development>] [--mode <normal|recovery>] \
+                 [--cadence <No|Daily|Weekly|Monthly>] [--guard <world>] \
                  | {NAME} rebuild-state --config <path> --instance <id> \
                  | {NAME} set-schedule --config <path> --instance <id> --guard <world> \
                  --environment <production|lane_1|lane_2> --cadence <No|Daily|Weekly|Monthly>"
@@ -120,28 +146,38 @@ fn main() -> ExitCode {
     }
 }
 
-/// `--version` alone; `run`/`rebuild-state` with `--config` and `--instance`;
-/// `set-schedule` with those and `--guard`, `--environment`, `--cadence`. Each
-/// option exactly once, in any order, with a non-empty value; nothing else.
+/// `--version` alone; `run`/`stop`/`rebuild-state` with `--config` and
+/// `--instance`; `set-schedule` with those and `--guard`, `--environment`,
+/// `--cadence`; `control` with those two and `--action`, optionally
+/// `--scope`, `--mode`, `--cadence`, `--guard`. Each option at most once, in
+/// any order, with a non-empty value; every required one present; nothing else.
 fn parse_command(args: &[OsString]) -> Option<Command> {
     if let [only] = args {
         return (only == "--version").then_some(Command::Version);
     }
     let (verb, rest) = args.split_first()?;
-    let names: &[&str] = match verb.to_str()? {
-        "run" | "stop" | "rebuild-state" => &["--config", "--instance"],
-        "set-schedule" => &[
-            "--config",
-            "--instance",
-            "--guard",
-            "--environment",
-            "--cadence",
-        ],
+    let (required, optional): (&[&str], &[&str]) = match verb.to_str()? {
+        "run" | "stop" | "rebuild-state" => (&["--config", "--instance"], &[]),
+        "set-schedule" => (
+            &[
+                "--config",
+                "--instance",
+                "--guard",
+                "--environment",
+                "--cadence",
+            ],
+            &[],
+        ),
+        "control" => (
+            &["--config", "--instance", "--action"],
+            &["--scope", "--mode", "--cadence", "--guard"],
+        ),
         _ => return None,
     };
-    if rest.len() != names.len() * 2 {
+    if rest.len() % 2 != 0 {
         return None;
     }
+    let names: Vec<&str> = required.iter().chain(optional).copied().collect();
     let mut values: Vec<Option<String>> = vec![None; names.len()];
     for pair in rest.chunks(2) {
         let index = names.iter().position(|name| pair[0] == *name)?;
@@ -154,16 +190,27 @@ fn parse_command(args: &[OsString]) -> Option<Command> {
             return None;
         }
     }
-    let mut values = values.into_iter().map(Option::unwrap);
-    let (config, instance) = (PathBuf::from(values.next()?), values.next()?);
+    if values[..required.len()].iter().any(Option::is_none) {
+        return None;
+    }
+    let mut values = values.into_iter();
+    let config = PathBuf::from(values.next()??);
+    let instance = values.next()??;
     let verb = match verb.to_str()? {
         "run" => Verb::Run,
         "stop" => Verb::Stop,
         "rebuild-state" => Verb::RebuildState,
-        _ => Verb::SetSchedule {
-            guard: values.next()?,
-            environment: values.next()?,
+        "control" => Verb::Control {
+            action: values.next()??,
+            scope: values.next()?,
+            mode: values.next()?,
             cadence: values.next()?,
+            guard: values.next()?,
+        },
+        _ => Verb::SetSchedule {
+            guard: values.next()??,
+            environment: values.next()??,
+            cadence: values.next()??,
         },
     };
     Some(Command::Instance {
@@ -231,7 +278,7 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let Some(identity) = Identity::new(&config.instance, config.port) else {
+    let Some(mut identity) = Identity::new(&config.instance, config.port) else {
         eprintln!(
             "{NAME}: port {} has no paired Os port (port - {})",
             config.port,
@@ -239,6 +286,21 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
         );
         return ExitCode::FAILURE;
     };
+    let me = control::Instance {
+        instance: config.instance.clone(),
+        start_id: identity.start_id.clone(),
+    };
+    let (jobs, mut control_jobs) = tokio::sync::mpsc::channel::<control::Job>(control::QUEUE);
+    let control_server = match control::pipe_name(&config.state_dir)
+        .and_then(|name| control::Server::start(name, me.clone(), jobs))
+    {
+        Ok(server) => server,
+        Err(error) => {
+            eprintln!("{NAME}: start refused: cannot create the control pipe: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    identity.control = Some(control_server.name().to_string());
     let published: Published = Arc::new(ArcSwap::from_pointee(Snapshot {
         projection: store.projection(),
         active: false,
@@ -316,6 +378,11 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
         stop_event.name(),
         config.instance
     ));
+    event(&format!(
+        "  control  {} (current user and SYSTEM only; {NAME} control --config <path> --instance {} --action ...)",
+        control_server.name(),
+        config.instance
+    ));
     for (key, root) in config.roots.entries() {
         match root {
             Some(path) => event(&format!("  root     {key:<10} {}", path.display())),
@@ -374,6 +441,7 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
         step.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut stop_poll = tokio::time::interval(STOP_POLL);
         stop_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut repeats = control::Repeats::default();
         loop {
             tokio::select! {
                 reason = signals.next() => break reason,
@@ -388,9 +456,35 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
                     }
                     published.store(Arc::new(runner.snapshot(Timestamp::now())));
                 }
+                Some(job) = control_jobs.recv() => {
+                    let at = Instant::now();
+                    let answer = match repeats.get(&job.request.action_id, at) {
+                        Some(first) => first,
+                        None => {
+                            let (answer, lines) =
+                                runner.apply_control(&job.request, &me, Timestamp::now());
+                            for line in lines {
+                                event(&line);
+                            }
+                            repeats.remember(&job.request.action_id, at, &answer);
+                            published.store(Arc::new(runner.snapshot(Timestamp::now())));
+                            answer
+                        }
+                    };
+                    let _ = job.reply.send(answer);
+                }
             }
         }
     });
+    // From here every control request is refused (SHUTTING_DOWN).
+    control_jobs.close();
+    while let Ok(job) = control_jobs.try_recv() {
+        let _ = job.reply.send(me.refuse(
+            Some(&job.request.action_id),
+            control::Reason::ShuttingDown,
+            "the Observer is shutting down",
+        ));
+    }
     for line in runner.shutdown(
         &format!("the Observer stopped ({reason})"),
         Timestamp::now(),
@@ -403,8 +497,99 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
     } else {
         event("  listen   closed; connections still open end with the process");
     }
+    if control_server.shutdown(serve::SHUTDOWN_WAIT) {
+        event("  control  closed");
+    } else {
+        event("  control  closed; connections still open end with the process");
+    }
     event(&format!("{NAME} shutdown ({reason})"));
     ExitCode::SUCCESS
+}
+
+/// `control`: read the instance's `start_id` with `status`, send one request,
+/// print the answer (one JSON line). Exit 0 for OK, QUEUED, SCHEDULED or
+/// RECOVERED; [`EXIT_BUSY`] for BUSY; [`EXIT_REFUSED`] for REFUSED;
+/// [`EXIT_NOT_RUNNING`] when no instance runs.
+fn control(
+    config_path: &Path,
+    instance: &str,
+    action: &str,
+    scope: Option<String>,
+    mode: Option<String>,
+    cadence: Option<String>,
+    guard: Option<String>,
+) -> ExitCode {
+    let config = match load_config(config_path, instance) {
+        Ok(config) => config,
+        Err(code) => return code,
+    };
+    let not_running = || {
+        eprintln!(
+            "control {}: not running (no control pipe for {})",
+            config.instance,
+            config.state_dir.display()
+        );
+        ExitCode::from(EXIT_NOT_RUNNING)
+    };
+    if !config.state_dir.is_dir() {
+        return not_running();
+    }
+    let pipe = match control::pipe_name(&config.state_dir) {
+        Ok(pipe) => pipe,
+        Err(error) => {
+            eprintln!("control {}: {error}", config.instance);
+            return ExitCode::FAILURE;
+        }
+    };
+    let millis = Timestamp::now().as_millis();
+    let base = format!("cli-{millis}-{}", std::process::id());
+    let ask = |request: serde_json::Value| control::send(&pipe, &request, CONTROL_WAIT);
+    let status =
+        match ask(serde_json::json!({ "action_id": format!("{base}-status"), "action": "status" }))
+        {
+            Ok(answer) => answer,
+            Err(control::ClientError::NotRunning) => return not_running(),
+            Err(control::ClientError::Io(error)) => {
+                eprintln!("control {}: {error}", config.instance);
+                return ExitCode::FAILURE;
+            }
+        };
+    let answer = if action == "status" {
+        status
+    } else {
+        let mut request = serde_json::Map::new();
+        request.insert("action_id".into(), base.clone().into());
+        request.insert("start_id".into(), status["start_id"].clone());
+        request.insert("action".into(), action.into());
+        let mode = match (action, mode) {
+            ("request_scan", None) => Some("normal".to_string()),
+            (_, mode) => mode,
+        };
+        for (name, value) in [
+            ("scope", scope),
+            ("mode", mode),
+            ("cadence", cadence),
+            ("guard", guard),
+        ] {
+            if let Some(value) = value {
+                request.insert(name.into(), value.into());
+            }
+        }
+        match ask(serde_json::Value::Object(request)) {
+            Ok(answer) => answer,
+            Err(control::ClientError::NotRunning) => return not_running(),
+            Err(control::ClientError::Io(error)) => {
+                eprintln!("control {}: {error}", config.instance);
+                return ExitCode::FAILURE;
+            }
+        }
+    };
+    say(&answer.to_string());
+    match answer["outcome"].as_str() {
+        Some("OK" | "QUEUED" | "SCHEDULED" | "RECOVERED") => ExitCode::SUCCESS,
+        Some("BUSY") => ExitCode::from(EXIT_BUSY),
+        _ => ExitCode::from(EXIT_REFUSED),
+    }
 }
 
 /// `stop`: set the instance's stop event and wait until it is gone.

@@ -780,12 +780,25 @@ fn wait_for_ready(scratch: &Path) {
     panic!("the process tree never became ready");
 }
 
-fn wait_gone(processes: &[(u32, u64)]) -> Vec<u32> {
+/// The processes of `processes` still alive after at most 15 s, each as
+/// `<pid> <image>`, so a failing assertion names the surviving images.
+fn wait_gone(processes: &[(u32, u64)]) -> Vec<String> {
     let end = Instant::now() + Duration::from_secs(15);
     loop {
         let left = alive(processes);
         if left.is_empty() || Instant::now() > end {
-            return left;
+            let mut system = System::new().expect("process snapshot");
+            system.refresh_processes(ProcessesToUpdate::All, true);
+            return left
+                .iter()
+                .map(|pid| {
+                    let image = system
+                        .process(Pid::from_u32(*pid))
+                        .map(|p| p.name().to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "<ended meanwhile>".into());
+                    format!("{pid} {image}")
+                })
+                .collect();
         }
         std::thread::sleep(Duration::from_millis(200));
     }
@@ -842,7 +855,11 @@ fn every_end_of_a_run_ends_the_whole_tree_and_nothing_else() {
             .iter()
             .all(|c| *c == Some(ObserverErrorCode::CollectionTimedOut))
     );
-    assert_eq!(wait_gone(&tree), Vec::<u32>::new(), "deadline");
+    assert_eq!(
+        wait_gone(&tree),
+        Vec::<String>::new(),
+        "deadline: surviving processes"
+    );
     let stats = collector.last_stats().expect("stats");
     assert_eq!(stats.tree.outside, 0, "measured in the job: {stats:?}");
     assert!(
@@ -868,7 +885,11 @@ fn every_end_of_a_run_ends_the_whole_tree_and_nothing_else() {
     wait_for_ready(scratch.path());
     let tree = tree_of(collector.running_pid().unwrap());
     collector.shutdown();
-    assert_eq!(wait_gone(&tree), Vec::<u32>::new(), "shutdown");
+    assert_eq!(
+        wait_gone(&tree),
+        Vec::<String>::new(),
+        "shutdown: surviving processes"
+    );
 
     // the holder of the job killed
     let launcher = tree_launcher();
@@ -913,7 +934,11 @@ fn every_end_of_a_run_ends_the_whole_tree_and_nothing_else() {
     assert!(tree.len() >= 3, "{tree:?}");
     holder.kill().unwrap();
     holder.wait().unwrap();
-    assert_eq!(wait_gone(&tree), Vec::<u32>::new(), "holder killed");
+    assert_eq!(
+        wait_gone(&tree),
+        Vec::<String>::new(),
+        "holder killed: surviving processes"
+    );
 
     assert!(
         alive(&unrelated_tree).contains(&unrelated.id()),
