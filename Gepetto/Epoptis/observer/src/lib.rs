@@ -8,5 +8,6 @@ pub mod config;
 pub mod console;
 pub mod coordinator;
 pub mod runner;
+pub mod schedule;
 pub mod state;
 pub mod timestamp;

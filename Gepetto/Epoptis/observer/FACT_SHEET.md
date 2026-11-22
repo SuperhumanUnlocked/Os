@@ -1,4 +1,4 @@
-# Epoptis Observer — foundation, durable state, change triggers (BL-192 AP-1, AP-3, AP-4)
+# Epoptis Observer — foundation, durable state, change triggers, schedule (BL-192 AP-1, AP-3, AP-4)
 
 ## Purpose and boundary
 
@@ -11,7 +11,8 @@ lock and fail-closed start recovery. AP-4 adds change triggers: the ChangeSource
 files that define each dependency world in every configured root and yields hints and
 coverage (never facts); the Coordinator records hinted subjects dirty/STALE once and queues
 them, runs at most one batch per instance through a collector seam, and waits out mutations
-with bounded backoff. There is still no listener, collector, child process or Job Object
+with bounded backoff; the schedule makes each (guard, physical environment) due Daily, Weekly
+or Monthly at 03:00 local time (`set-schedule` sets it). There is still no listener, collector, child process or Job Object
 code; the declared port is reported, not bound, and no batch runs in the binary (no collector
 is attached until AP-5). MainHost does not start the Observer: it is lane-started by hand
 (below) and is not a service.
@@ -29,7 +30,9 @@ is attached until AP-5). MainHost does not start the Observer: it is lane-starte
 | `src/coordinator.rs` | The Coordinator: queue, one active batch, the `Collector` seam, `MutationProbe` and the file-system probe, backoff. |
 | `src/coordinator/tests.rs` | The Coordinator with a collector double, a real store and the real probe on scratch roots. |
 | `src/console.rs` | Rate-limited terminal lines. |
-| `src/runner.rs` | One running instance: store + ChangeSource + Coordinator, stepped by the loop; the start recheck. |
+| `src/runner.rs` | One running instance: store + ChangeSource + Coordinator + schedule, stepped by the loop; the start recheck. |
+| `src/schedule.rs` | Slots per cadence in local time (injected `LocalClock`; `SystemLocalClock` in the binary), due scopes, catch-up. |
+| `src/schedule/tests.rs` | Slots, mixed cadences over simulated days with downtime, coalescing, with fixed-offset clocks. |
 | `src/config.rs` | The closed configuration schema and its refusals (serde_json `Value`, no derive, no generic loader); its unit tests. |
 | `src/timestamp.rs` | `Timestamp` (UTC, milliseconds) and its one text form `YYYY-MM-DDTHH:MM:SS.mmmZ`, for console lines and state files; no date-time crate. |
 | `src/state/mod.rs` | `Store`: open and start recovery, batch commits, schedule commits, the atomic write, `rebuild_state`. |
@@ -40,7 +43,7 @@ is attached until AP-5). MainHost does not start the Observer: it is lane-starte
 | `src/state/fault.rs` | Crash-test pause points; empty outside the crate's unit-test build. |
 | `src/state/tests.rs` | The state contract on real files, including the crash matrix with real killed processes. |
 | `tests/api_probes.rs` | Compile-only API probes (below); compiled by `cargo test --no-run`, never run. |
-| `tests/cli.rs` | The command-line contract against the built binary (`CARGO_BIN_EXE_epoptis-observer`): `--version`; usage and exit 2 for every other invocation; a refused configuration exits 1 with nothing printed on stdout; `run` and `rebuild-state` on a real state directory (summary, second-writer refusal, corrupt file, pause cleared); `run` watching a scratch lane root (churn prints and writes nothing; a changed lock is recorded dirty/STALE once). |
+| `tests/cli.rs` | The command-line contract against the built binary (`CARGO_BIN_EXE_epoptis-observer`): `--version`; usage and exit 2 for every other invocation; a refused configuration exits 1 with nothing printed on stdout; `run` and `rebuild-state` on a real state directory (summary, second-writer refusal, corrupt file, pause cleared); `run` watching a scratch lane root (churn prints and writes nothing; a changed lock is recorded dirty/STALE once); `set-schedule` (an entry written; development, null root, unknown guard or cadence refused; exit 3 while live). |
 
 ## Command line
 
@@ -49,12 +52,14 @@ is attached until AP-5). MainHost does not start the Observer: it is lane-starte
 | `epoptis-observer --version` | Prints `epoptis-observer 0.0.0`. | 0 |
 | `epoptis-observer run --config <path> --instance <id>` | Reads and validates `<path>` once for instance `<id>`, installs the shutdown handlers, opens the instance's `state_dir` (created when absent) and recovers it (below) before printing anything. Then prints the timestamped start facts (instance, port, the three roots, the config path, the state directory, `current  generation <n>, <m> subject(s)` or `current  not loaded`, `pause    none` or `pause    AUTO_PAUSED <reason>: <detail>`, a `recovery` line when it recorded an interrupted attempt or removed leftover temporary files, `watch    <n> scope(s) in <m> root(s): …`, and a `hint` line per subject the start recheck found changed), then runs the loop and prints the terminal lines below. Ctrl+C, Ctrl+Break or closing the console prints `<time> epoptis-observer shutdown (ctrl_c\|ctrl_break\|console_close)`. Writes to a console that has gone away are ignored, so a close still exits 0. | 0 |
 | `epoptis-observer rebuild-state --config <path> --instance <id>` | The operator verb that clears a pause: writes a fresh, empty, unpaused `current.json` (numbered after the previous generation when that one is a loadable document of this instance, else 1), resets `schedule.json` to its default only when that file is not loadable, prints what it wrote and what pause it cleared. | 0 |
-| either verb, invalid configuration | One refusal line on stderr (below); no start fact, no runtime, nothing started. | 1 |
-| either verb, a state file operation failed | One `observer state failed: <action> <path>: <error>` line on stderr. | 1 |
-| either verb, the state directory is held by another live Observer or `rebuild-state` | `observer state refused: <dir>: another live Observer holds it (<mutex name>)` on stderr; nothing touched. | 3 |
-| anything else (no argument, unknown verb or option, repeated option, missing value, empty instance, extra argument) | `usage: epoptis-observer --version \| epoptis-observer run --config <path> --instance <id> \| epoptis-observer rebuild-state --config <path> --instance <id>` on stderr. | 2 |
+| `epoptis-observer set-schedule --config <path> --instance <id> --guard <world> --environment <production\|lane_1\|lane_2> --cadence <No\|Daily\|Weekly\|Monthly>` | Sets the schedule entry of (guard, environment): the cadence; `last_due` to the latest slot before now, so it is first due at the next slot; `catchup` on; `last_run` kept. Prints `set-schedule <guard>@<environment>: <cadence>, next due <time>`. | 0 |
+| `set-schedule` with `--environment development` (Development is no scope), another unknown environment, an environment whose root is `null`, a guard that is not a watch-table world, or another cadence | `set-schedule refused: <reason>` on stderr; nothing written. | 2 |
+| any verb, invalid configuration | One refusal line on stderr (below); no start fact, no runtime, nothing started. | 1 |
+| any verb, a state file operation failed | One `observer state failed: <action> <path>: <error>` line on stderr. | 1 |
+| any verb, the state directory is held by another live Observer, `rebuild-state` or `set-schedule` | `observer state refused: <dir>: another live Observer holds it (<mutex name>)` on stderr; nothing touched. | 3 |
+| anything else (no argument, unknown verb or option, repeated option, missing value, empty instance, extra argument) | `usage: epoptis-observer --version \| epoptis-observer run --config <path> --instance <id> \| epoptis-observer rebuild-state --config <path> --instance <id> \| epoptis-observer set-schedule --config <path> --instance <id> --guard <world> --environment <production\|lane_1\|lane_2> --cadence <No\|Daily\|Weekly\|Monthly>` on stderr. | 2 |
 
-The two options may come in either order; each must appear exactly once.
+The options may come in any order; each must appear exactly once, with a non-empty value.
 
 ## Configuration file
 
@@ -184,8 +189,10 @@ upstream `latest` makes the subject STALE, never DRIFT.
 
 `entries[]`, sorted by (guard_id, physical_environment_id), each pair once:
 `{guard_id, physical_environment_id, cadence: No|Daily|Weekly|Monthly, last_due, last_run,
-catchup}`. A pair without an entry is cadence `No`. AP-3 stores the map only; nothing acts on
-it yet (AP-4).
+catchup}`. A pair without an entry is cadence `No`. The pair's `physical_environment_id` is
+`production`, `lane_1` or `lane_2`; its subject is `{guard: guard_id, physical_id:
+physical_environment_id}`. The schedule (below) advances `last_due` and sets `last_run` when a
+batch completed the subject.
 
 ### Commit, single writer and the Windows guarantee
 
@@ -358,6 +365,30 @@ gives none of these (measured, see the BL-192 AP-4 report). Therefore: **do not 
 rebuild a lane's Observer during a gate batch of that lane, and stop it before a batch that
 changes a defining file (`uv sync`, a lock or toolchain edit) or runs at a scheduled time.**
 Nothing in the gate enforces this.
+
+## Schedule
+
+Per (guard, physical environment), from its `schedule.json` entry; checked every loop step.
+
+| Cadence | Slots (local time) |
+|---|---|
+| `No` | none: periodic work is off; hints still queue |
+| `Daily` | every day 03:00 |
+| `Weekly` | every Sunday 03:00 |
+| `Monthly` | day 1 of every month 03:00 |
+
+- A scope is due when its latest slot at or before now is later than `last_due`. Only that
+  latest slot counts, so after downtime over several slots at most ONE missed run is caught
+  up, and only with `catchup` set; without it the missed slot is recorded as passed and
+  nothing runs. A slot noticed within 120 s is a regular run. `last_due` is persisted in one
+  `schedule.json` commit per check.
+- Scopes due in the same check are queued together (manual/scheduled requests are due at
+  once), so their subjects share one batch; a subject due twice is queued once.
+- `Development` is no scope: only `production`, `lane_1`, `lane_2`.
+- The clock is injected. The binary's `SystemLocalClock` applies the Windows time zone's
+  bias in force now (`FileTimeToLocalFileTime`) to every instant, so a slot across a
+  daylight-saving change is off by that hour until the change has happened.
+- In the binary a due scope is queued, and with no collector no batch starts.
 
 ## Lane command
 

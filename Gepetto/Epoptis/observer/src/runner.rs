@@ -1,5 +1,5 @@
-//! One running Observer instance: the store, the ChangeSource and the
-//! Coordinator, stepped by the binary's loop. Every step returns the terminal
+//! One running Observer instance: the store, the ChangeSource, the Coordinator
+//! and the schedule, stepped by the binary's loop. Every step returns the terminal
 //! lines it produced (already rate-limited).
 
 use std::time::Instant;
@@ -7,8 +7,9 @@ use std::time::Instant;
 use crate::change::{Change, ChangeSource, ScopeCoverage, key_identity};
 use crate::console::{LineKind, RateLimiter};
 use crate::coordinator::{Coordinator, Notice, Trigger};
+use crate::schedule::{self, LocalClock};
 use crate::state::Store;
-use crate::state::model::{StaleCode, SubjectKey};
+use crate::state::model::{Cadence, StaleCode, SubjectKey};
 use crate::timestamp::Timestamp;
 
 pub struct Runner {
@@ -17,6 +18,7 @@ pub struct Runner {
     pub coordinator: Coordinator,
     lines: RateLimiter,
     has_collector: bool,
+    clock: Box<dyn LocalClock>,
 }
 
 impl Runner {
@@ -25,6 +27,7 @@ impl Runner {
         source: ChangeSource,
         coordinator: Coordinator,
         has_collector: bool,
+        clock: Box<dyn LocalClock>,
     ) -> Self {
         Self {
             store,
@@ -32,6 +35,7 @@ impl Runner {
             coordinator,
             lines: RateLimiter::new(RateLimiter::INTERVAL),
             has_collector,
+            clock,
         }
     }
 
@@ -136,8 +140,87 @@ impl Runner {
             }
         }
         let notices = self.coordinator.tick(&mut self.store, now);
+        self.record_runs(&notices, now);
         out.extend(self.render(notices, instant));
+        out.extend(self.check_schedule(now));
         out
+    }
+
+    /// Due schedules: advance their `last_due` (one `schedule.json` commit) and
+    /// queue the subjects of those that run, together.
+    pub fn check_schedule(&mut self, now: Timestamp) -> Vec<String> {
+        let projection = self.store.projection();
+        let (Some(schedule), None) = (&projection.schedule, &projection.pause) else {
+            return Vec::new();
+        };
+        let due = schedule::due(&schedule.entries, now, &*self.clock, schedule::GRACE);
+        if due.is_empty() {
+            return Vec::new();
+        }
+        if let Err(error) = self
+            .store
+            .set_schedule_entries(due.iter().map(|d| d.entry.clone()).collect())
+        {
+            return vec![format!("  schedule store: {error}")];
+        }
+        let instant = Instant::now();
+        let mut out = Vec::new();
+        for scope in &due {
+            let text = match (scope.runs, scope.missed) {
+                (true, false) => format!(
+                    "{} due ({:?} slot {})",
+                    scope.key, scope.entry.cadence, scope.slot
+                ),
+                (true, true) => format!(
+                    "{} due: catching up the missed {:?} slot {} (once)",
+                    scope.key, scope.entry.cadence, scope.slot
+                ),
+                (false, _) => format!(
+                    "{} missed {:?} slot {} skipped (catchup off)",
+                    scope.key, scope.entry.cadence, scope.slot
+                ),
+            };
+            out.extend(self.lines.line(
+                LineKind::Schedule,
+                &format!("{}@due", scope.key),
+                &text,
+                instant,
+            ));
+        }
+        let keys: Vec<SubjectKey> = due
+            .iter()
+            .filter(|d| d.runs)
+            .map(|d| d.key.clone())
+            .collect();
+        out.extend(self.due(&keys, now));
+        out
+    }
+
+    /// A completed batch sets `last_run` of the scheduled scopes it observed.
+    fn record_runs(&mut self, notices: &[Notice], now: Timestamp) {
+        let projection = self.store.projection();
+        let (Some(schedule), None) = (&projection.schedule, &projection.pause) else {
+            return;
+        };
+        let mut updated = Vec::new();
+        for notice in notices {
+            if let Notice::BatchCompleted { keys, .. } = notice {
+                for entry in &schedule.entries {
+                    let key = SubjectKey {
+                        guard: entry.guard_id.clone(),
+                        physical_id: entry.physical_environment_id.clone(),
+                    };
+                    if entry.cadence != Cadence::No && keys.contains(&key) {
+                        let mut entry = entry.clone();
+                        entry.last_run = Some(now);
+                        updated.push(entry);
+                    }
+                }
+            }
+        }
+        if !updated.is_empty() {
+            let _ = self.store.set_schedule_entries(updated);
+        }
     }
 
     /// Queue due schedules (shared subjects once).

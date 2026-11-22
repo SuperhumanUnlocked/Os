@@ -10,6 +10,10 @@
 //! closes; it prints a shutdown line and exits 0.
 //! `rebuild-state --config <path> --instance <id>` is the operator verb that
 //! writes a fresh, empty, unpaused generation and exits 0.
+//! `set-schedule --config <path> --instance <id> --guard <world> --environment
+//! <production|lane_1|lane_2> --cadence <No|Daily|Weekly|Monthly>` sets one
+//! schedule entry and exits 0; an unknown guard, environment (`development`
+//! included) or cadence exits 2.
 //! An invalid configuration exits 1 before anything is started; a state
 //! directory held by another live Observer exits 3; a state file operation that
 //! fails exits 1. Any other invocation prints the usage line and exits 2.
@@ -28,6 +32,7 @@ use epoptis_observer::change::{ChangeSource, Timing, configured_roots};
 use epoptis_observer::config;
 use epoptis_observer::coordinator::{Coordinator, CoordinatorTiming, FsMutationProbe};
 use epoptis_observer::runner::Runner;
+use epoptis_observer::schedule::{self, SystemLocalClock};
 use epoptis_observer::state::freshness::FreshnessPolicy;
 use epoptis_observer::state::{self, Store, StoreError};
 use epoptis_observer::timestamp::{self, Timestamp};
@@ -40,10 +45,15 @@ const EXIT_STATE_LOCKED: u8 = 3;
 /// How often the loop drains watch events and advances the coordinator.
 const STEP: Duration = Duration::from_millis(500);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Verb {
     Run,
     RebuildState,
+    SetSchedule {
+        guard: String,
+        environment: String,
+        cadence: String,
+    },
 }
 
 enum Command {
@@ -69,48 +79,74 @@ fn main() -> ExitCode {
         }) => match verb {
             Verb::Run => run(&config, &instance),
             Verb::RebuildState => rebuild_state(&config, &instance),
+            Verb::SetSchedule {
+                guard,
+                environment,
+                cadence,
+            } => set_schedule(&config, &instance, &guard, &environment, &cadence),
         },
         None => {
             eprintln!(
                 "usage: {NAME} --version | {NAME} run --config <path> --instance <id> \
-                 | {NAME} rebuild-state --config <path> --instance <id>"
+                 | {NAME} rebuild-state --config <path> --instance <id> \
+                 | {NAME} set-schedule --config <path> --instance <id> --guard <world> \
+                 --environment <production|lane_1|lane_2> --cadence <No|Daily|Weekly|Monthly>"
             );
             ExitCode::from(EXIT_USAGE)
         }
     }
 }
 
-/// `--version` alone, or `run`/`rebuild-state` with `--config` and
-/// `--instance` each exactly once (either order) and nothing else.
+/// `--version` alone; `run`/`rebuild-state` with `--config` and `--instance`;
+/// `set-schedule` with those and `--guard`, `--environment`, `--cadence`. Each
+/// option exactly once, in any order, with a non-empty value; nothing else.
 fn parse_command(args: &[OsString]) -> Option<Command> {
-    match args {
-        [only] if only == "--version" => Some(Command::Version),
-        [verb, rest @ ..] if rest.len() == 4 => {
-            let verb = match verb.to_str()? {
-                "run" => Verb::Run,
-                "rebuild-state" => Verb::RebuildState,
-                _ => return None,
-            };
-            let (mut config, mut instance) = (None, None);
-            for pair in rest.chunks(2) {
-                let slot = match pair[0].to_str()? {
-                    "--config" => &mut config,
-                    "--instance" => &mut instance,
-                    _ => return None,
-                };
-                if slot.replace(pair[1].clone()).is_some() {
-                    return None;
-                }
-            }
-            let instance = instance?.into_string().ok().filter(|id| !id.is_empty())?;
-            Some(Command::Instance {
-                verb,
-                config: PathBuf::from(config?),
-                instance,
-            })
-        }
-        _ => None,
+    if let [only] = args {
+        return (only == "--version").then_some(Command::Version);
     }
+    let (verb, rest) = args.split_first()?;
+    let names: &[&str] = match verb.to_str()? {
+        "run" | "rebuild-state" => &["--config", "--instance"],
+        "set-schedule" => &[
+            "--config",
+            "--instance",
+            "--guard",
+            "--environment",
+            "--cadence",
+        ],
+        _ => return None,
+    };
+    if rest.len() != names.len() * 2 {
+        return None;
+    }
+    let mut values: Vec<Option<String>> = vec![None; names.len()];
+    for pair in rest.chunks(2) {
+        let index = names.iter().position(|name| pair[0] == *name)?;
+        let value = pair[1]
+            .clone()
+            .into_string()
+            .ok()
+            .filter(|v| !v.is_empty())?;
+        if values[index].replace(value).is_some() {
+            return None;
+        }
+    }
+    let mut values = values.into_iter().map(Option::unwrap);
+    let (config, instance) = (PathBuf::from(values.next()?), values.next()?);
+    let verb = match verb.to_str()? {
+        "run" => Verb::Run,
+        "rebuild-state" => Verb::RebuildState,
+        _ => Verb::SetSchedule {
+            guard: values.next()?,
+            environment: values.next()?,
+            cadence: values.next()?,
+        },
+    };
+    Some(Command::Instance {
+        verb,
+        config,
+        instance,
+    })
 }
 
 fn load_config(path: &Path, instance: &str) -> Result<config::Config, ExitCode> {
@@ -178,7 +214,13 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
     };
     let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "localhost".into());
     let coordinator = Coordinator::new(&host, CoordinatorTiming::DEFAULT, None, Box::new(probe));
-    let mut runner = Runner::new(store, source, coordinator, false);
+    let mut runner = Runner::new(
+        store,
+        source,
+        coordinator,
+        false,
+        Box::new(SystemLocalClock),
+    );
     let recheck = runner.start_recheck(Timestamp::now());
 
     event(&format!("{NAME} {VERSION} start"));
@@ -279,6 +321,88 @@ fn rebuild_state(config_path: &Path, instance: &str) -> ExitCode {
         }
         Err(error) => state_failure(&error),
     }
+}
+
+/// Set one schedule entry. The entry keeps its `last_run`; its `last_due` is
+/// set to the latest slot before now, so it is first due at the next slot;
+/// `catchup` is on (one missed slot is caught up after downtime).
+fn set_schedule(
+    config_path: &Path,
+    instance: &str,
+    guard: &str,
+    environment: &str,
+    cadence: &str,
+) -> ExitCode {
+    use epoptis_observer::change::{RootKey, worlds};
+    use epoptis_observer::state::model::{Cadence, ScheduleEntry};
+    let config = match load_config(config_path, instance) {
+        Ok(config) => config,
+        Err(code) => return code,
+    };
+    let refuse = |message: String| {
+        eprintln!("set-schedule refused: {message}");
+        ExitCode::from(EXIT_USAGE)
+    };
+    let Some(env) = RootKey::parse(environment) else {
+        return refuse(if environment.eq_ignore_ascii_case("development") {
+            "Development is no scope; use production, lane_1 or lane_2".into()
+        } else {
+            format!("--environment {environment:?} is not production, lane_1 or lane_2")
+        });
+    };
+    if !configured_roots(&config.roots)
+        .iter()
+        .any(|(key, _)| *key == env)
+    {
+        return refuse(format!(
+            "roots.{environment} is null in {}",
+            config.path.display()
+        ));
+    }
+    if !worlds().contains(&guard) {
+        return refuse(format!(
+            "--guard {guard:?} is not one of {}",
+            worlds().join(", ")
+        ));
+    }
+    let cadence = match cadence {
+        "No" => Cadence::No,
+        "Daily" => Cadence::Daily,
+        "Weekly" => Cadence::Weekly,
+        "Monthly" => Cadence::Monthly,
+        other => {
+            return refuse(format!(
+                "--cadence {other:?} is not No, Daily, Weekly or Monthly"
+            ));
+        }
+    };
+    let now = Timestamp::now();
+    let (mut store, _) = match Store::open(
+        &config.state_dir,
+        &config.instance,
+        FreshnessPolicy::RULED,
+        now,
+    ) {
+        Ok(opened) => opened,
+        Err(error) => return state_failure(&error),
+    };
+    let previous = store.schedule_entry(guard, env.as_str());
+    let entry = ScheduleEntry {
+        cadence,
+        last_due: schedule::last_slot(cadence, now, &SystemLocalClock),
+        catchup: true,
+        ..previous
+    };
+    if let Err(error) = store.set_schedule_entry(entry) {
+        return state_failure(&error);
+    }
+    let next = schedule::next_slot(cadence, now, &SystemLocalClock)
+        .map_or_else(|| "never".to_string(), |slot| slot.to_string());
+    event(&format!(
+        "set-schedule {guard}@{}: {cadence:?}, next due {next}",
+        env.as_str()
+    ));
+    ExitCode::SUCCESS
 }
 
 /// The console events that end a run. Installed before the start facts are

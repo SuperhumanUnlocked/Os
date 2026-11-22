@@ -322,6 +322,14 @@ impl Store {
         &mut self,
         entry: ScheduleEntry,
     ) -> Result<Arc<Projection>, StoreError> {
+        self.set_schedule_entries(vec![entry])
+    }
+
+    /// Replace (or add) several schedule entries in one `schedule.json` commit.
+    pub fn set_schedule_entries(
+        &mut self,
+        entries: Vec<ScheduleEntry>,
+    ) -> Result<Arc<Projection>, StoreError> {
         let projection = self.projection();
         if let Some(pause) = &projection.pause {
             return Err(StoreError::Refused(BatchRefusal::Paused(pause.reason)));
@@ -330,16 +338,13 @@ impl Store {
             .schedule
             .clone()
             .expect("an unpaused store has a schedule");
-        next.entries.retain(|known| {
-            (
-                known.guard_id.as_str(),
-                known.physical_environment_id.as_str(),
-            ) != (
-                entry.guard_id.as_str(),
-                entry.physical_environment_id.as_str(),
-            )
-        });
-        next.entries.push(entry);
+        for entry in entries {
+            next.entries.retain(|known| {
+                (&known.guard_id, &known.physical_environment_id)
+                    != (&entry.guard_id, &entry.physical_environment_id)
+            });
+            next.entries.push(entry);
+        }
         next.entries.sort_by(|a, b| {
             (&a.guard_id, &a.physical_environment_id)
                 .cmp(&(&b.guard_id, &b.physical_environment_id))

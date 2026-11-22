@@ -29,7 +29,9 @@ fn version_prints_name_and_version_and_exits_zero() {
 fn every_other_invocation_exits_two_with_usage() {
     let usage = format!(
         "usage: {name} --version | {name} run --config <path> --instance <id> \
-         | {name} rebuild-state --config <path> --instance <id>\n",
+         | {name} rebuild-state --config <path> --instance <id> \
+         | {name} set-schedule --config <path> --instance <id> --guard <world> \
+         --environment <production|lane_1|lane_2> --cadence <No|Daily|Weekly|Monthly>\n",
         name = env!("CARGO_PKG_NAME")
     );
     for arguments in [
@@ -52,6 +54,7 @@ fn every_other_invocation_exits_two_with_usage() {
         &["run", "--config", "c.json", "--instance", ""],
         &["rebuild-state", "--config", "c.json"],
         &["rebuild", "--config", "c.json", "--instance", "lane-1"],
+        &["set-schedule", "--config", "c.json", "--instance", "lane-1"],
     ] {
         let output = observer(arguments);
         assert_eq!(output.status.code(), Some(2), "{arguments:?}");
@@ -306,4 +309,94 @@ fn run_records_a_hint_once_and_ignores_churn() {
     std::fs::write(lane.join("uv.lock"), "version = 3\n").unwrap();
     running.lines_within(Duration::from_secs(4));
     assert_eq!(read()["generation"], 1, "persisted once");
+}
+
+/// `set-schedule` writes one entry; an environment that is no scope
+/// (`development`), a root that is not configured, an unknown guard or
+/// cadence exit 2 and write nothing; while a live Observer holds the state
+/// directory it exits 3.
+#[test]
+fn set_schedule_writes_one_entry_and_refuses_what_is_no_scope() {
+    let scratch = tempfile::tempdir().expect("temp dir");
+    let lane = scratch.path().join("lane");
+    std::fs::create_dir_all(&lane).unwrap();
+    let state_dir = scratch.path().join("state");
+    let config = scratch.path().join("observer.local.json");
+    let document = serde_json::json!({
+        "roots": { "production": null, "lane_1": lane, "lane_2": null },
+        "instances": { "lane-1": { "port": 18900, "state_dir": state_dir } }
+    });
+    std::fs::write(&config, document.to_string()).unwrap();
+    let set = |guard: &str, environment: &str, cadence: &str| {
+        observer(&[
+            "set-schedule",
+            "--config",
+            config.to_str().unwrap(),
+            "--instance",
+            "lane-1",
+            "--guard",
+            guard,
+            "--environment",
+            environment,
+            "--cadence",
+            cadence,
+        ])
+    };
+    for (guard, environment, cadence, reason) in [
+        (
+            "uv-world-root",
+            "development",
+            "Daily",
+            "Development is no scope",
+        ),
+        ("uv-world-root", "lane_2", "Daily", "roots.lane_2 is null"),
+        ("pip-world", "lane_1", "Daily", "is not one of"),
+        (
+            "uv-world-root",
+            "lane_1",
+            "Hourly",
+            "is not No, Daily, Weekly or Monthly",
+        ),
+    ] {
+        let refused = set(guard, environment, cadence);
+        assert_eq!(
+            refused.status.code(),
+            Some(2),
+            "{environment} {guard} {cadence}"
+        );
+        assert!(
+            String::from_utf8_lossy(&refused.stderr).contains(reason),
+            "{reason}"
+        );
+    }
+    assert!(!state_dir.join("schedule.json").exists());
+
+    let written = set("uv-world-root", "lane_1", "Weekly");
+    assert_eq!(written.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&written.stdout).contains("uv-world-root@lane_1: Weekly, next due")
+    );
+    let schedule: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(state_dir.join("schedule.json")).unwrap()).unwrap();
+    let entry = &schedule["entries"][0];
+    assert_eq!(
+        (
+            &entry["guard_id"],
+            &entry["physical_environment_id"],
+            &entry["cadence"],
+            &entry["catchup"]
+        ),
+        (
+            &serde_json::json!("uv-world-root"),
+            &serde_json::json!("lane_1"),
+            &serde_json::json!("Weekly"),
+            &serde_json::json!(true)
+        )
+    );
+    assert!(entry["last_due"].is_string(), "first due at the next slot");
+
+    let running = Running::start(&config);
+    let locked = set("uv-world-root", "lane_1", "Daily");
+    assert_eq!(locked.status.code(), Some(3));
+    drop(running);
 }
