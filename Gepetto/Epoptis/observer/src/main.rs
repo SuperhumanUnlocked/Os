@@ -207,8 +207,8 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
             .as_ref()
             .map(|c| c.tools_root.clone()),
     );
-    let Some(shell) = collector::windows_powershell() else {
-        eprintln!("{NAME}: Windows PowerShell is missing; the collector cannot run the launcher");
+    let Some((shell, shell_packaged)) = collector::powershell() else {
+        eprintln!("{NAME}: PowerShell 7 is missing; the collector cannot run the launcher");
         return ExitCode::FAILURE;
     };
     let settings = Settings {
@@ -221,6 +221,7 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
             .map(|c| c.instance_root.clone()),
         deadline: Settings::DEADLINE,
         shell,
+        shell_packaged,
     };
     let source = match ChangeSource::start(&roots, Timing::DEFAULT) {
         Ok(source) => source,
@@ -296,6 +297,15 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
         launcher::script(&settings.launcher_root).display(),
         settings.deadline.as_secs(),
         settings.scratch_dir.display()
+    ));
+    event(&format!(
+        "  collect  shell {} ({})",
+        settings.shell.display(),
+        if settings.shell_packaged {
+            "MSIX package: its non-PowerShell children leave the job; they are tracked and ended at the deadline and at shutdown, not if the Observer is killed"
+        } else {
+            "every descendant runs in the job"
+        }
     ));
     for line in recheck {
         event(&line);

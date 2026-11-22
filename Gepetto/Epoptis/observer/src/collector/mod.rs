@@ -1,17 +1,20 @@
 //! The Reporter bridge (BL-192 AP-5): the Observer's collector runs the
 //! unchanged Dependency Reporter as a contained child, one target per batch.
 //!
-//! - **Invocation:** `powershell.exe -NoProfile -NonInteractive -File
+//! - **Invocation:** `<PowerShell 7> -NoProfile -NonInteractive -File
 //!   <launcher_root>\Gepetto\Epoptis\dependency_reporting\Invoke-DependencyReport.ps1
 //!   --repo-root <target> --reports-dir <scratch_dir>\<attempt>\reports
 //!   --cache-dir <scratch_dir>\cache`, for production also `--tools-root
 //!   --instance-root` from `production_context`; cwd = `launcher_root`;
 //!   stdout/stderr into `<attempt>\{stdout,stderr}.txt`. One run at a time.
-//!   The shell is the in-box Windows PowerShell 5.1, not PowerShell 7: on this
-//!   host PowerShell 7 is an MSIX package, and the non-package children of a
-//!   packaged process leave any job (measured: `cmd` and `ping` under it were
-//!   not in the job), so the Reporter's `python`, `uv`, `winget`, `npm` would
-//!   escape containment.
+//!   The shell is PowerShell 7 (the launcher `#requires -Version 7.0`):
+//!   `%ProgramFiles%\PowerShell\7\pwsh.exe` when installed, else the MSIX
+//!   package's `%LOCALAPPDATA%\Microsoft\WindowsApps\pwsh.exe`. The non-package
+//!   children of a packaged process leave every job (measured: `cmd`, `ping`,
+//!   the Reporter's `python`, `uv`, `winget`, `npm`), so with the MSIX shell the
+//!   collector also tracks and ends descendants itself ([`job::Job::track`]),
+//!   which an Observer killed outright cannot do: containment is then partial,
+//!   and the run's terminal line says so.
 //! - **Containment:** the tree runs in a kill-on-close Job Object ([`job`]);
 //!   the deadline (15 min), a shutdown (Ctrl+C, console close) and the
 //!   Observer's death end every descendant, and nothing outside the job.
@@ -49,19 +52,29 @@ pub struct Settings {
     /// `production_context.instance_root` (the tools root is in `roots`).
     pub instance_root: Option<PathBuf>,
     pub deadline: Duration,
-    /// The Windows PowerShell that runs the launcher ([`windows_powershell`]).
+    /// The PowerShell 7 that runs the launcher ([`powershell`]).
     pub shell: PathBuf,
+    /// The shell is an MSIX package: its non-package children leave the job.
+    pub shell_packaged: bool,
 }
 
 impl Settings {
     pub const DEADLINE: Duration = Duration::from_secs(15 * 60);
 }
 
-/// The in-box Windows PowerShell 5.1, if present.
-pub fn windows_powershell() -> Option<PathBuf> {
-    let root = std::env::var_os("SystemRoot")?;
-    let path = PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-    path.is_file().then_some(path)
+/// PowerShell 7: the installed (non-packaged) one when present, else the MSIX
+/// package's alias; with whether it is the packaged one.
+pub fn powershell() -> Option<(PathBuf, bool)> {
+    let installed = std::env::var_os("ProgramFiles")
+        .map(|root| PathBuf::from(root).join(r"PowerShell\7\pwsh.exe"))
+        .filter(|path| path.is_file());
+    if let Some(path) = installed {
+        return Some((path, false));
+    }
+    std::env::var_os("LOCALAPPDATA")
+        .map(|root| PathBuf::from(root).join(r"Microsoft\WindowsApps\pwsh.exe"))
+        .filter(|path| path.exists())
+        .map(|path| (path, true))
 }
 
 struct Running {
@@ -194,8 +207,9 @@ impl ReporterCollector {
             File::create(attempt.join("stderr.txt")).map_err(|e| format!("stderr file: {e}"))?;
         let identity = launcher::identity(&self.settings.launcher_root);
         let line = self.command_line(&root, &attempt, env);
-        let job = Job::spawn(&line, &self.settings.launcher_root, &stdout, &stderr)
+        let mut job = Job::spawn(&line, &self.settings.launcher_root, &stdout, &stderr)
             .map_err(|e| format!("cannot start the launcher: {e}"))?;
+        job.set_tracking(self.settings.shell_packaged);
         self.lines.push(format!(
             "  collect  {} started: launcher pid {}, {}",
             env.as_str(),
@@ -279,8 +293,9 @@ impl ReporterCollector {
         }
     }
 
-    fn finish(&mut self, running: Running, exit: Option<u32>, verdict: &str) {
+    fn finish(&mut self, mut running: Running, exit: Option<u32>, verdict: &str) {
         let usage = running.job.usage();
+        let outside = running.job.tracked_outside();
         running.job.terminate();
         let stats = RunStats {
             target: running.env.as_str().into(),
@@ -300,6 +315,12 @@ impl ReporterCollector {
             stats.peak_cores,
             usage.peak_memory as f64 / (1024.0 * 1024.0),
         ));
+        if self.settings.shell_packaged {
+            self.lines.push(format!(
+                "  collect  containment partial: {outside} descendant(s) ran outside the job (PowerShell 7 is an MSIX package); \
+                 they are ended at the deadline and at shutdown, not if the Observer is killed"
+            ));
+        }
         self.last_attempt = Some(running.attempt.clone());
         self.last_stats = Some(stats);
     }
@@ -340,6 +361,9 @@ impl Collector for ReporterCollector {
             return Some(done);
         }
         let running = self.running.as_mut()?;
+        if self.settings.shell_packaged {
+            running.job.track();
+        }
         let now = Instant::now();
         let usage = running.job.usage();
         let span = now.duration_since(running.sample.0).as_secs_f64();
@@ -364,7 +388,7 @@ impl Collector for ReporterCollector {
             ));
         }
         let exit = running.job.exit_code()?;
-        let running = self.running.take().expect("checked");
+        let mut running = self.running.take().expect("checked");
         // End leftover descendants before reading what the run wrote.
         running.job.terminate();
         let outcomes = self.evaluate(&running, exit, current);

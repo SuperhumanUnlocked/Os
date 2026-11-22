@@ -13,6 +13,13 @@
 //! state lock leaks into the tree. It shares the Observer's console in its own
 //! process group, so a Ctrl+C at the console reaches the Observer, which ends
 //! the tree, and not the tree directly.
+//!
+//! Children that a packaged (MSIX) program starts outside its package leave
+//! every job (PowerShell 7 is such a program on this host). [`Job::track`]
+//! therefore records every descendant of the child it sees (by parent
+//! process, each call), and [`Job::terminate`] ends the recorded ones that are
+//! still the same processes, too. That covers the deadline and a shutdown; it
+//! cannot cover the Observer's own death.
 
 use std::ffi::{OsStr, c_void};
 use std::fs::File;
@@ -35,9 +42,9 @@ use windows_sys::Win32::System::JobObjects::{
 use windows_sys::Win32::System::Threading::{
     CREATE_NEW_PROCESS_GROUP, CREATE_SUSPENDED, CreateProcessW, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, InitializeProcThreadAttributeList,
-    LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_INFORMATION,
-    ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess,
-    UpdateProcThreadAttribute, WaitForSingleObject,
+    LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcess, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+    PROCESS_INFORMATION, PROCESS_TERMINATE, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+    TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
 /// CPU and memory of everything that ran in a job.
@@ -56,6 +63,10 @@ pub struct Job {
     job: HANDLE,
     process: HANDLE,
     pid: u32,
+    /// Every descendant seen: (pid, start time).
+    tracked: Vec<(u32, u64)>,
+    /// Track descendants (the shell is a packaged program).
+    tracking: bool,
 }
 
 // SAFETY: the handles are owned by this value and used only through it.
@@ -75,6 +86,8 @@ impl Job {
             job,
             process: null_mut(),
             pid: 0,
+            tracked: Vec::new(),
+            tracking: false,
         };
         // SAFETY: an all-zero JOBOBJECT_EXTENDED_LIMIT_INFORMATION is valid.
         let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
@@ -202,10 +215,74 @@ impl Job {
         (unsafe { GetExitCodeProcess(self.process, &mut code) } != 0).then_some(code)
     }
 
-    /// End every process in the job.
-    pub fn terminate(&self) {
+    /// Track descendants from now on (see the module documentation).
+    pub fn set_tracking(&mut self, on: bool) {
+        self.tracking = on;
+    }
+
+    /// Record every descendant of the child now alive (parent chain).
+    pub fn track(&mut self) {
+        let Ok(mut system) = sysinfo::System::new() else {
+            return;
+        };
+        system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+        let mut tree = vec![self.pid];
+        let mut index = 0;
+        while index < tree.len() {
+            let parent = sysinfo::Pid::from_u32(tree[index]);
+            for (pid, process) in system.processes() {
+                if process.parent() == Some(parent) && !tree.contains(&pid.as_u32()) {
+                    tree.push(pid.as_u32());
+                }
+            }
+            index += 1;
+        }
+        for pid in tree.into_iter().skip(1) {
+            if let Some(process) = system.process(sysinfo::Pid::from_u32(pid)) {
+                let entry = (pid, process.start_time());
+                if !self.tracked.contains(&entry) {
+                    self.tracked.push(entry);
+                }
+            }
+        }
+    }
+
+    /// How many descendants were seen outside the job.
+    pub fn tracked_outside(&self) -> usize {
+        self.tracked
+            .iter()
+            .filter(|(pid, _)| self.contains(*pid) == Some(false))
+            .count()
+    }
+
+    /// End every process in the job, and every tracked descendant that is
+    /// still the same process.
+    pub fn terminate(&mut self) {
         // SAFETY: `job` is a valid job handle owned by this value.
         unsafe { TerminateJobObject(self.job, 1) };
+        if !self.tracking {
+            return;
+        }
+        self.track();
+        let Ok(mut system) = sysinfo::System::new() else {
+            return;
+        };
+        system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+        for (pid, started) in &self.tracked {
+            if system
+                .process(sysinfo::Pid::from_u32(*pid))
+                .is_some_and(|p| p.start_time() == *started)
+            {
+                // SAFETY: a handle opened for termination and closed here.
+                unsafe {
+                    let handle = OpenProcess(PROCESS_TERMINATE, 0, *pid);
+                    if !handle.is_null() {
+                        TerminateProcess(handle, 1);
+                        CloseHandle(handle);
+                    }
+                }
+            }
+        }
     }
 
     pub fn usage(&self) -> JobUsage {
@@ -255,14 +332,11 @@ fn wide(text: &OsStr) -> Vec<u16> {
     text.encode_wide().chain(std::iter::once(0)).collect()
 }
 
-#[cfg(test)]
 impl Job {
     /// Whether process `pid` is in this job.
     pub fn contains(&self, pid: u32) -> Option<bool> {
         use windows_sys::Win32::System::JobObjects::IsProcessInJob;
-        use windows_sys::Win32::System::Threading::{
-            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-        };
+        use windows_sys::Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION;
         // SAFETY: a query on a process handle opened and closed here.
         unsafe {
             let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
