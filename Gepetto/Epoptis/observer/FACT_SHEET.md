@@ -483,8 +483,12 @@ A running instance creates the manual-reset event `Local\epoptis-observer-stop-<
 
 ## Lane command
 
-`Gepetto/Epoptis/dependency_reporting/Invoke-Observer.ps1` builds, starts and rebuilds the
-state of the Observer of the lane it lives in (three levels above it). It sits in the Epoptis reporter package, whose
+`Gepetto/Epoptis/dependency_reporting/Invoke-Observer.ps1` builds, starts, stops and rebuilds the
+state of the Observer of the lane it lives in (three levels above it). It needs PowerShell 7.1
+or later (`pwsh`; the lane key uses .NET 5 `SHA256.HashData`): on an older host every verb
+refuses first with one line, exit 2, naming the required and the found version, e.g.
+`[BLOCKED] Invoke-Observer.ps1 needs PowerShell 7.1 or later (pwsh); this is Desktop PowerShell 5.1.26100.9818`.
+The receipt is read with `ConvertFrom-Json -AsHashtable` alone (no 7.5-only `-DateKind`). It sits in the Epoptis reporter package, whose
 prefix the `epoptis.dependency_reporting` Family bounds, and not under `observer/**`, which has
 no Family and plans GLOBAL.
 
@@ -509,12 +513,18 @@ no Family and plans GLOBAL.
   - the binary's sha256 differs from the receipt.
 
   Otherwise it runs `epoptis-observer run --config <Config> --instance <id>` in the foreground
-  of the calling terminal and returns the Observer's exit code.
+  of the calling terminal and returns the Observer's exit code. Its banner names both ways to
+  end the instance: `(end it with Ctrl+C here, or from another terminal: Invoke-Observer.ps1 stop -Instance <id>)`.
+- `stop -Instance <id> [-Config <path>]` (BL-192 AP-6a) never builds, refuses exactly as
+  `start` does (the same binary and machine file), then runs `epoptis-observer stop --config
+  <Config> --instance <id>`, prints its line and returns its exit code unchanged: 0 stopped,
+  4 not running, 5 did not end within 30 s, 1 configuration or OS error. No retry, no kill, no
+  fallback.
 - `rebuild-state -Instance <id> [-Config <path>]` (BL-192 AP-4) never builds, refuses exactly
   as `start` does, and then runs `epoptis-observer rebuild-state --config <Config> --instance
   <id>` and returns its exit code (3 while a live Observer holds the state directory).
-- Exit codes: 0 success (`start`, `rebuild-state`: the Observer's own code), 1 build or tool
-  failure, 2 refused.
+- Exit codes: 0 success (`start`, `stop`, `rebuild-state`: the Observer's own code), 1 build
+  or tool failure, 2 refused (also PowerShell older than 7.1).
 
 ## How versions are owned
 
