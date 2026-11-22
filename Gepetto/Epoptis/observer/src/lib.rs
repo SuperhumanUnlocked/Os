@@ -4,6 +4,7 @@
 //! [`coordinator::Collector`] seam.
 
 pub mod change;
+pub mod collector;
 pub mod config;
 pub mod console;
 pub mod coordinator;

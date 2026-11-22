@@ -42,21 +42,44 @@ impl Runner {
     /// The watch summary for the start facts.
     pub fn watch_summary(&self) -> String {
         let scopes = self.source.scopes();
-        let (mut dirs, mut absent, mut lost) = (0, 0, 0);
-        for scope in &scopes {
-            match self.source.coverage(*scope) {
-                ScopeCoverage::Watched { dirs: d, absent: a } => {
-                    dirs += d;
-                    absent += a;
-                }
-                ScopeCoverage::Lost => lost += 1,
-            }
-        }
+        let lost = scopes
+            .iter()
+            .filter(|scope| self.source.coverage(**scope) == ScopeCoverage::Lost)
+            .count();
+        let (watched, absent, unbound) = self.source.directory_counts();
         format!(
-            "{} scope(s) in {} root(s): {dirs} directories watched, {absent} absent, {lost} scope(s) without coverage",
+            "{} scope(s) in {} root(s): {watched} directories watched, {absent} absent, {unbound} lost, {lost} scope(s) without coverage",
             scopes.len(),
-            self.source.roots().len()
+            self.source.roots().roots.len()
         )
+    }
+
+    /// Initial collection (BL-192 AP-5 MUST 9): every configured target none of
+    /// whose subjects was ever collected successfully is queued once; the
+    /// coordinator runs them one after another.
+    pub fn queue_initial_collections(&mut self, now: Timestamp) -> Vec<String> {
+        let roots = self.source.roots().clone();
+        let keys = initial_targets(&self.store, &roots);
+        let mut out = Vec::new();
+        for key in keys {
+            out.push(format!(
+                "  queue    {} was never collected: initial collection queued",
+                key.physical_id
+            ));
+            let notices = self
+                .coordinator
+                .enqueue(&self.store, &key, Trigger::Manual, now);
+            out.extend(self.render(notices, Instant::now()));
+        }
+        out
+    }
+
+    /// Shutdown: end a running collection without leaving its attempt RUNNING.
+    pub fn shutdown(&mut self, reason: &str, now: Timestamp) -> Vec<String> {
+        let notices = self.coordinator.abort(&mut self.store, reason, now);
+        let mut out = self.coordinator.collector_lines();
+        out.extend(self.render(notices, Instant::now()));
+        out
     }
 
     /// Start recheck (BL-192 AP-4 MUST 8): subjects whose stored source
@@ -66,7 +89,7 @@ impl Runner {
         if self.store.projection().pause.is_some() {
             return Vec::new();
         }
-        let roots = self.source.roots().to_vec();
+        let roots = self.source.roots().clone();
         let changed = match self
             .store
             .recheck_sources(|key| key_identity(&roots, key), now)
@@ -136,11 +159,19 @@ impl Runner {
                         &format!("{scope} watched again"),
                         instant,
                     ));
+                    let notices = self.coordinator.enqueue(
+                        &self.store,
+                        &scope.subject_key(),
+                        Trigger::Hint(StaleCode::CoverageLost),
+                        now,
+                    );
+                    out.extend(self.render(notices, instant));
                 }
             }
         }
         let notices = self.coordinator.tick(&mut self.store, now);
         self.record_runs(&notices, now);
+        out.extend(self.coordinator.collector_lines());
         out.extend(self.render(notices, instant));
         out.extend(self.check_schedule(now));
         out
@@ -297,4 +328,29 @@ impl Runner {
         }
         out
     }
+}
+
+/// The first subject key of every configured target none of whose subjects
+/// has a `last_success_at`.
+pub fn initial_targets(store: &Store, roots: &crate::change::RootSet) -> Vec<SubjectKey> {
+    let projection = store.projection();
+    let Some(current) = projection.current.as_ref() else {
+        return Vec::new();
+    };
+    roots
+        .roots
+        .iter()
+        .filter(|(env, _)| {
+            !current
+                .subjects
+                .iter()
+                .any(|s| s.physical_id == env.as_str() && s.last_success_at.is_some())
+        })
+        .filter_map(|(env, _)| {
+            roots.worlds(*env).first().map(|world| SubjectKey {
+                guard: (*world).to_string(),
+                physical_id: env.as_str().to_string(),
+            })
+        })
+        .collect()
 }

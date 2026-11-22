@@ -1,6 +1,7 @@
 # Epoptis Observer: BL-192 AP-1 foundation (configuration, foreground run),
-# AP-3 durable state (library + binary) and AP-4 change triggers and schedule
-# on the frozen BL-183 AP-0 direct dependency baseline; see FACT_SHEET.md.
+# AP-3 durable state (library + binary), AP-4 change triggers and schedule and
+# AP-5 Reporter bridge on the frozen BL-183 AP-0 direct dependency baseline;
+# see FACT_SHEET.md.
 # Versions are the frozen baseline (notify raised to 9.0.0 by PL ruling);
 # Cargo.lock holds the exact resolution.
 

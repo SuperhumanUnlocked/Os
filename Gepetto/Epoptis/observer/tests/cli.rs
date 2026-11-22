@@ -74,7 +74,7 @@ fn a_refused_configuration_exits_one_and_starts_nothing() {
     let mut file = tempfile::NamedTempFile::new().expect("temporary configuration file");
     file.write_all(
         br#"{"roots":{"production":null,"lane_1":null,"lane_2":null},
-             "instances":{"lane-1":{"port":70000,"state_dir":"C:\\unused"}}}"#,
+             "instances":{"lane-1":{"port":70000,"state_dir":"C:\\unused","launcher_root":"C:\\l","scratch_dir":"C:\\s"}}}"#,
     )
     .expect("configuration written");
     let path = file.path().to_str().expect("utf-8 temp path");
@@ -167,7 +167,10 @@ fn run_shows_and_guards_the_state_and_rebuild_state_clears_a_pause() {
     let config = root.path().join("observer.local.json");
     let document = serde_json::json!({
         "roots": { "production": null, "lane_1": null, "lane_2": null },
-        "instances": { "lane-1": { "port": 18900, "state_dir": state_dir } }
+        "instances": { "lane-1": {
+            "port": 18900, "state_dir": state_dir,
+            "launcher_root": sleeping_launcher(root.path()), "scratch_dir": root.path().join("collector")
+        } }
     });
     std::fs::write(&config, document.to_string()).unwrap();
     let args = |verb: &'static str| -> [String; 5] {
@@ -241,10 +244,11 @@ fn run_shows_and_guards_the_state_and_rebuild_state_clears_a_pause() {
     drop(resumed);
 }
 
-/// The real binary watching a scratch lane root: churn (bytecode, caches,
-/// sources) prints nothing and writes nothing; a changed lock prints the hint
-/// and records the subject dirty/STALE and queued once, and no batch starts; a
-/// second change of the same subject writes nothing new.
+/// The real binary watching a scratch lane root, its initial collection held
+/// running by a sleeping stand-in launcher: churn (bytecode, caches, sources)
+/// prints and writes nothing; a changed lock prints the hint and records the
+/// subject dirty/STALE once; a second change of the same subject writes
+/// nothing new.
 #[test]
 fn run_records_a_hint_once_and_ignores_churn() {
     let scratch = tempfile::tempdir().expect("temp dir");
@@ -260,11 +264,20 @@ fn run_records_a_hint_once_and_ignores_churn() {
     let config = scratch.path().join("observer.local.json");
     let document = serde_json::json!({
         "roots": { "production": null, "lane_1": lane, "lane_2": null },
-        "instances": { "lane-1": { "port": 18900, "state_dir": state_dir } }
+        "instances": { "lane-1": {
+            "port": 18900, "state_dir": state_dir,
+            "launcher_root": sleeping_launcher(scratch.path()), "scratch_dir": scratch.path().join("collector")
+        } }
     });
     std::fs::write(&config, document.to_string()).unwrap();
     let running = Running::start(&config);
     assert!(running.facts.contains("  watch    "), "{}", running.facts);
+    let started = running.lines_within(Duration::from_secs(8)).join("\n");
+    assert!(started.contains("collect  lane_1 started"), "{started}");
+    let read = || -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(state_dir.join("current.json")).unwrap()).unwrap()
+    };
+    let generation = read()["generation"].clone();
 
     std::fs::create_dir_all(lane.join("__pycache__")).unwrap();
     std::fs::write(lane.join("__pycache__").join("x.cpython-314.pyc"), "x").unwrap();
@@ -272,27 +285,26 @@ fn run_records_a_hint_once_and_ignores_churn() {
     std::fs::write(lane.join("conftest.py"), "x").unwrap();
     let churn = running.lines_within(Duration::from_secs(4));
     assert!(churn.is_empty(), "{churn:?}");
-    assert_eq!(
-        std::fs::read_dir(&state_dir).unwrap().count(),
-        0,
-        "nothing written"
-    );
+    assert_eq!(read()["generation"], generation, "nothing written");
 
     std::fs::write(lane.join("uv.lock"), "version = 2\n").unwrap();
     let lines = running.lines_within(Duration::from_secs(5)).join("\n");
     for needle in [
         "hint     uv-world-root@lane_1 changed: uv.lock",
         "uv-world-root@lane_1 recorded dirty/STALE (CHANGE_HINT)",
-        "no collector in this build, no batch starts",
+        "uv-world-root@lane_1 queued (CHANGE_HINT)",
     ] {
         assert!(lines.contains(needle), "{needle}: {lines}");
     }
-    let read = || -> serde_json::Value {
-        serde_json::from_slice(&std::fs::read(state_dir.join("current.json")).unwrap()).unwrap()
-    };
     let current = read();
-    assert_eq!(current["generation"], 1);
-    let subject = &current["subjects"][0];
+    let hinted = current["generation"].clone();
+    assert_ne!(hinted, generation);
+    let subject = current["subjects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["guard"] == "uv-world-root")
+        .unwrap();
     assert_eq!(
         (
             &subject["dirty"],
@@ -301,14 +313,14 @@ fn run_records_a_hint_once_and_ignores_churn() {
         ),
         (
             &serde_json::json!(true),
-            &serde_json::json!("QUEUED"),
+            &serde_json::json!("RUNNING"),
             &serde_json::json!("CHANGE_HINT")
         )
     );
 
     std::fs::write(lane.join("uv.lock"), "version = 3\n").unwrap();
     running.lines_within(Duration::from_secs(4));
-    assert_eq!(read()["generation"], 1, "persisted once");
+    assert_eq!(read()["generation"], hinted, "persisted once");
 }
 
 /// `set-schedule` writes one entry; an environment that is no scope
@@ -324,7 +336,10 @@ fn set_schedule_writes_one_entry_and_refuses_what_is_no_scope() {
     let config = scratch.path().join("observer.local.json");
     let document = serde_json::json!({
         "roots": { "production": null, "lane_1": lane, "lane_2": null },
-        "instances": { "lane-1": { "port": 18900, "state_dir": state_dir } }
+        "instances": { "lane-1": {
+            "port": 18900, "state_dir": state_dir,
+            "launcher_root": sleeping_launcher(scratch.path()), "scratch_dir": scratch.path().join("collector")
+        } }
     });
     std::fs::write(&config, document.to_string()).unwrap();
     let set = |guard: &str, environment: &str, cadence: &str| {
@@ -399,4 +414,20 @@ fn set_schedule_writes_one_entry_and_refuses_what_is_no_scope() {
     let locked = set("uv-world-root", "lane_1", "Daily");
     assert_eq!(locked.status.code(), Some(3));
     drop(running);
+}
+
+/// A launcher root whose launcher sleeps: a collection it starts stays running.
+fn sleeping_launcher(base: &Path) -> std::path::PathBuf {
+    let root = base.join("launcher");
+    let reporter = root
+        .join("Gepetto")
+        .join("Epoptis")
+        .join("dependency_reporting");
+    std::fs::create_dir_all(&reporter).unwrap();
+    std::fs::write(
+        reporter.join("Invoke-DependencyReport.ps1"),
+        "Start-Sleep 600\n",
+    )
+    .unwrap();
+    root
 }

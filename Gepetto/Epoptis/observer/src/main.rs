@@ -1,13 +1,15 @@
-//! Epoptis Observer command line (BL-192 AP-1, AP-3, AP-4).
+//! Epoptis Observer command line (BL-192 AP-1, AP-3, AP-4, AP-5).
 //!
 //! `--version` prints the package name and version and exits 0.
 //! `run --config <path> --instance <id>` validates the configuration file,
 //! opens the instance's state directory (creating it when absent, recovering it
 //! as `state` describes), starts the watches of every configured root
 //! (`change`), rechecks stored source identities, prints timestamped start facts
-//! including the state and watch summary, and then reports hints, coverage,
-//! waits and the queue (`runner`) until Ctrl+C, Ctrl+Break or the console
-//! closes; it prints a shutdown line and exits 0.
+//! including the state and watch summary, queues the initial collection of
+//! every target never collected, and then runs: hints, coverage, waits, the
+//! queue and the collector (`runner`, `collector`) until Ctrl+C, Ctrl+Break or
+//! the console closes; a running collection is then ended and recorded as
+//! interrupted, and it prints a shutdown line and exits 0.
 //! `rebuild-state --config <path> --instance <id>` is the operator verb that
 //! writes a fresh, empty, unpaused generation and exits 0.
 //! `set-schedule --config <path> --instance <id> --guard <world> --environment
@@ -18,9 +20,8 @@
 //! directory held by another live Observer exits 3; a state file operation that
 //! fails exits 1. Any other invocation prints the usage line and exits 2.
 //!
-//! This build has no listener, collector or child process: a hint is recorded
-//! dirty/STALE once and queued, and no batch starts. The declared port is
-//! reported, not bound.
+//! This build has no listener or control API; its only child processes are
+//! the contained Reporter runs. The declared port is reported, not bound.
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -28,7 +29,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use epoptis_observer::change::{ChangeSource, Timing, configured_roots};
+use epoptis_observer::change::{ChangeSource, RootSet, Timing, configured_roots};
+use epoptis_observer::collector::{self, ReporterCollector, Settings, launcher};
 use epoptis_observer::config;
 use epoptis_observer::coordinator::{Coordinator, CoordinatorTiming, FsMutationProbe};
 use epoptis_observer::runner::Runner;
@@ -198,7 +200,28 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
         Err(error) => return state_failure(&error),
     };
 
-    let roots = configured_roots(&config.roots);
+    let roots = RootSet::new(
+        configured_roots(&config.roots),
+        config
+            .production_context
+            .as_ref()
+            .map(|c| c.tools_root.clone()),
+    );
+    let Some(pwsh) = collector::find_on_path("pwsh.exe") else {
+        eprintln!("{NAME}: pwsh.exe is not on PATH; the collector cannot run the launcher");
+        return ExitCode::FAILURE;
+    };
+    let settings = Settings {
+        launcher_root: config.launcher_root.clone(),
+        scratch_dir: config.scratch_dir.clone(),
+        roots: roots.clone(),
+        instance_root: config
+            .production_context
+            .as_ref()
+            .map(|c| c.instance_root.clone()),
+        deadline: Settings::DEADLINE,
+        pwsh,
+    };
     let source = match ChangeSource::start(&roots, Timing::DEFAULT) {
         Ok(source) => source,
         Err(error) => {
@@ -208,20 +231,21 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
     };
     let probe = FsMutationProbe {
         roots: roots.clone(),
-        launcher_root: config.launcher_root.clone(),
+        launcher_dirs: launcher::install_dirs(&config.launcher_root),
         settle: FsMutationProbe::SETTLE,
         recent: FsMutationProbe::RECENT,
     };
     let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "localhost".into());
-    let coordinator = Coordinator::new(&host, CoordinatorTiming::DEFAULT, None, Box::new(probe));
-    let mut runner = Runner::new(
-        store,
-        source,
-        coordinator,
-        false,
-        Box::new(SystemLocalClock),
+    let collector = ReporterCollector::new(settings.clone());
+    let coordinator = Coordinator::new(
+        &host,
+        CoordinatorTiming::DEFAULT,
+        Some(Box::new(collector)),
+        Box::new(probe),
     );
-    let recheck = runner.start_recheck(Timestamp::now());
+    let mut runner = Runner::new(store, source, coordinator, true, Box::new(SystemLocalClock));
+    let mut recheck = runner.start_recheck(Timestamp::now());
+    recheck.extend(runner.queue_initial_collections(Timestamp::now()));
 
     event(&format!("{NAME} {VERSION} start"));
     event(&format!("  instance {}", config.instance));
@@ -267,6 +291,12 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
         ));
     }
     event(&format!("  watch    {}", runner.watch_summary()));
+    event(&format!(
+        "  collect  {} (deadline {} s), scratch {}",
+        launcher::script(&settings.launcher_root).display(),
+        settings.deadline.as_secs(),
+        settings.scratch_dir.display()
+    ));
     for line in recheck {
         event(&line);
     }
@@ -287,6 +317,12 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
             }
         }
     });
+    for line in runner.shutdown(
+        &format!("the Observer stopped ({reason})"),
+        Timestamp::now(),
+    ) {
+        event(&line);
+    }
     event(&format!("{NAME} shutdown ({reason})"));
     ExitCode::SUCCESS
 }

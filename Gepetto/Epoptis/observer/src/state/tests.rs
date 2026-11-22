@@ -72,6 +72,7 @@ fn observed(installed: &str, declared: &str, conformity: Conformity, as_of: Time
         latest: fact(SourceKind::UpstreamRegistry, "9.9", as_of),
         conformity,
         source_identity: None,
+        rows: Vec::new(),
     })
 }
 
@@ -399,7 +400,7 @@ fn unloadable_state_pauses_untouched_until_rebuild_state() {
     };
     let cases: Vec<(&str, &str, String, PauseReason)> = vec![
         ("not JSON", CURRENT_FILE, "{\"schema_version\":1,".into(), PauseReason::CorruptState),
-        ("unknown schema", CURRENT_FILE, valid(INSTANCE, 3), PauseReason::UnknownSchema),
+        ("unknown schema", CURRENT_FILE, valid(INSTANCE, SCHEMA_VERSION + 1), PauseReason::UnknownSchema),
         ("foreign instance", CURRENT_FILE, valid("lane-2", SCHEMA_VERSION), PauseReason::ForeignInstance),
         (
             "unknown field",
@@ -420,7 +421,7 @@ fn unloadable_state_pauses_untouched_until_rebuild_state() {
         (
             "schedule unknown cadence",
             SCHEDULE_FILE,
-            "{\"schema_version\":2,\"writer\":{\"name\":\"x\",\"version\":\"0\"},\"instance\":\"lane-1\",\
+            "{\"schema_version\":3,\"writer\":{\"name\":\"x\",\"version\":\"0\"},\"instance\":\"lane-1\",\
              \"entries\":[{\"guard_id\":\"g\",\"physical_environment_id\":\"p\",\"cadence\":\"Hourly\",\
              \"last_due\":null,\"last_run\":null,\"catchup\":false}]}"
                 .into(),

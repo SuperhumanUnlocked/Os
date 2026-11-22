@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::*;
-use crate::change::key_identity;
+use crate::change::{RootKey, RootSet, key_identity};
 use crate::state::batch::ObservedFacts;
 use crate::state::freshness::FreshnessPolicy;
 use crate::state::model::{Activity, Conformity, Fact, FactSource, Freshness, SourceKind, Subject};
@@ -48,6 +48,7 @@ fn facts(at: Timestamp) -> Outcome {
         latest: None,
         conformity: Conformity::Conforms,
         source_identity: None,
+        rows: Vec::new(),
     })
 }
 
@@ -69,7 +70,10 @@ impl Collector for Double {
     fn start(&mut self, selection: &[SubjectDescriptor]) {
         *self.selected.lock().unwrap() = selection.iter().map(|d| d.key.clone()).collect();
     }
-    fn poll(&mut self) -> Option<Vec<(SubjectKey, Outcome)>> {
+    fn poll(
+        &mut self,
+        _current: Option<&crate::state::model::Current>,
+    ) -> Option<Vec<(SubjectKey, Outcome)>> {
         let at = self.ready.lock().unwrap().take()?;
         Some(
             self.selected
@@ -248,8 +252,8 @@ fn a_mutating_scope_waits_then_proceeds_while_others_continue() {
         std::fs::write(path, text).unwrap();
     }
     let probe = FsMutationProbe {
-        roots: vec![(RootKey::Lane1, root.path().to_path_buf())],
-        launcher_root: None,
+        roots: RootSet::new(vec![(RootKey::Lane1, root.path().to_path_buf())], None),
+        launcher_dirs: Vec::new(),
         settle: Duration::from_millis(20),
         recent: Duration::from_millis(1_500),
     };
@@ -411,10 +415,10 @@ fn start_recheck_marks_only_changed_sources() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
-    let roots = vec![(RootKey::Lane1, root.path().to_path_buf())];
+    let roots = RootSet::new(vec![(RootKey::Lane1, root.path().to_path_buf())], None);
     let probe = FsMutationProbe {
         roots: roots.clone(),
-        launcher_root: None,
+        launcher_dirs: Vec::new(),
         settle: Duration::from_millis(10),
         recent: Duration::ZERO,
     };

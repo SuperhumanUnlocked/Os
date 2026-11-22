@@ -3,8 +3,9 @@
 //! and coverage, never facts.
 //!
 //! - **What is watched.** For every configured (non-null) root, the directory of
-//!   every [`WATCH_TABLE`] row, non-recursively; for the production root also
-//!   its parent, for the `current` pointer entry. Nothing else, so churn in the
+//!   every [`WATCH_TABLE`] row that applies to it, non-recursively (rows based on
+//!   the tools root only for production, when its tools root is configured); for
+//!   the production root also its parent, for the `current` pointer entry. Nothing else, so churn in the
 //!   rest of a root (bytecode, `__pycache__`, test and tool caches) is never
 //!   seen, and an event naming a file outside the table is dropped.
 //! - **Hint.** An event naming a defining file starts (or extends) a quiet
@@ -58,12 +59,24 @@ impl RootKey {
     }
 }
 
-/// One directory of a world and the files in it that define the world.
+/// What a [`WatchRow`]'s directory is relative to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Base {
+    /// The observed root (`--repo-root`).
+    Root,
+    /// The production tools root (`production_context.tools_root`); such rows
+    /// apply to production only.
+    ToolsRoot,
+}
+
+/// One directory of a world (or of a root-scoped tool) and the files in it
+/// that define it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WatchRow {
-    /// The world (the Reporter manifest's row id); the subject's `guard`.
+    /// The world or tool (the Reporter manifest's row id); the subject's `guard`.
     pub world: &'static str,
-    /// Relative to the root, `/`-separated; `""` is the root itself.
+    pub base: Base,
+    /// Relative to the base, `/`-separated; `""` is the base itself.
     pub dir: &'static str,
     pub files: &'static [&'static str],
 }
@@ -78,6 +91,7 @@ const CARGO: &[&str] = &["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"];
 /// configuration and release manifest live.
 pub const WATCH_TABLE: &[WatchRow] = &[
     WatchRow {
+        base: Base::Root,
         world: "uv-world-root",
         dir: "",
         files: &[
@@ -88,41 +102,113 @@ pub const WATCH_TABLE: &[WatchRow] = &[
         ],
     },
     WatchRow {
+        base: Base::Root,
         world: "uv-world-root",
         dir: ".venv",
         files: VENV,
     },
     WatchRow {
+        base: Base::Root,
         world: "uv-world-device-agents",
         dir: "Gepetto/EC/device_agents",
         files: UV_PROJECT,
     },
     WatchRow {
+        base: Base::Root,
         world: "uv-world-device-agents",
         dir: "Gepetto/EC/device_agents/.venv",
         files: VENV,
     },
     WatchRow {
+        base: Base::Root,
         world: "uv-world-assessment",
         dir: "Gepetto/E3/assessment",
         files: UV_PROJECT,
     },
     WatchRow {
+        base: Base::Root,
         world: "uv-world-assessment",
         dir: "Gepetto/E3/assessment/.venv",
         files: VENV,
     },
     WatchRow {
+        base: Base::Root,
         world: "cargo-world-observer",
         dir: "Gepetto/Epoptis/observer",
         files: CARGO,
     },
     WatchRow {
+        base: Base::Root,
         world: "cargo-world-seed",
         dir: "tools/rust/seed",
         files: CARGO,
     },
+    // Root-scoped tools (BL-192 AP-5): a replaced binary is a change.
+    WatchRow {
+        base: Base::Root,
+        world: "caddy",
+        dir: "Gepetto/EC/caddy/runtime",
+        files: &["caddy.exe"],
+    },
+    WatchRow {
+        base: Base::ToolsRoot,
+        world: "tunnel-client",
+        dir: "OpenAITunnelclient",
+        files: &["tunnel-client.exe"],
+    },
 ];
+
+/// The configured roots, and production's tools root.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RootSet {
+    pub roots: Vec<(RootKey, PathBuf)>,
+    pub tools_root: Option<PathBuf>,
+}
+
+impl RootSet {
+    pub fn new(roots: Vec<(RootKey, PathBuf)>, tools_root: Option<PathBuf>) -> Self {
+        Self { roots, tools_root }
+    }
+
+    pub fn root(&self, env: RootKey) -> Option<&Path> {
+        self.roots
+            .iter()
+            .find(|(key, _)| *key == env)
+            .map(|(_, root)| root.as_path())
+    }
+
+    /// The directory a row's `dir` is relative to in `env`, if it applies.
+    pub fn base_dir(&self, env: RootKey, base: Base) -> Option<&Path> {
+        match base {
+            Base::Root => self.root(env),
+            Base::ToolsRoot if env == RootKey::Production => self.tools_root.as_deref(),
+            Base::ToolsRoot => None,
+        }
+    }
+
+    /// The rows that apply to `env`, with their directories.
+    pub fn rows(&self, env: RootKey) -> Vec<(usize, &'static WatchRow, PathBuf)> {
+        WATCH_TABLE
+            .iter()
+            .enumerate()
+            .filter_map(|(index, row)| {
+                self.base_dir(env, row.base)
+                    .map(|base| (index, row, row_dir(base, row.dir)))
+            })
+            .collect()
+    }
+
+    /// The worlds and tools that apply to `env`, in table order, once.
+    pub fn worlds(&self, env: RootKey) -> Vec<&'static str> {
+        let mut seen = Vec::new();
+        for (_, row, _) in self.rows(env) {
+            if !seen.contains(&row.world) {
+                seen.push(row.world);
+            }
+        }
+        seen
+    }
+}
 
 /// Every world of the table, in table order, once.
 pub fn worlds() -> Vec<&'static str> {
@@ -230,7 +316,7 @@ pub struct ChangeSource {
     events: Receiver<EventResult>,
     #[cfg(test)]
     inject: Sender<EventResult>,
-    roots: Vec<(RootKey, PathBuf)>,
+    roots: RootSet,
     pointer_name: Option<String>,
     dirs: Vec<WatchDir>,
     known: BTreeMap<Scope, String>,
@@ -244,7 +330,7 @@ pub struct ChangeSource {
 impl ChangeSource {
     /// Watch `roots` (the configured, non-null ones). Directories that do not
     /// exist are retried every verify interval.
-    pub fn start(roots: &[(RootKey, PathBuf)], timing: Timing) -> notify::Result<Self> {
+    pub fn start(roots: &RootSet, timing: Timing) -> notify::Result<Self> {
         let (sender, events) = channel();
         Self::with_handler(roots, timing, sender.clone(), events, move |result| {
             let _ = sender.send(result);
@@ -252,7 +338,7 @@ impl ChangeSource {
     }
 
     fn with_handler(
-        roots: &[(RootKey, PathBuf)],
+        roots: &RootSet,
         timing: Timing,
         #[cfg_attr(not(test), allow(unused_variables))] inject: Sender<EventResult>,
         events: Receiver<EventResult>,
@@ -260,12 +346,12 @@ impl ChangeSource {
     ) -> notify::Result<Self> {
         let watcher = notify::recommended_watcher(handler)?;
         let mut dirs = Vec::new();
-        for (env, root) in roots {
-            for (index, row) in WATCH_TABLE.iter().enumerate() {
+        for (env, root) in &roots.roots {
+            for (index, _, path) in roots.rows(*env) {
                 dirs.push(WatchDir {
                     env: *env,
                     kind: DirKind::Row(index),
-                    path: row_dir(root, row.dir),
+                    path,
                     bound: None,
                     lost: false,
                 });
@@ -283,9 +369,8 @@ impl ChangeSource {
             }
         }
         let pointer_name = roots
-            .iter()
-            .find(|(env, _)| *env == RootKey::Production)
-            .and_then(|(_, root)| root.file_name())
+            .root(RootKey::Production)
+            .and_then(|root| root.file_name())
             .map(|name| name.to_string_lossy().into_owned());
         let now = Instant::now();
         let mut source = Self {
@@ -293,7 +378,7 @@ impl ChangeSource {
             events,
             #[cfg(test)]
             inject,
-            roots: roots.to_vec(),
+            roots: roots.clone(),
             pointer_name,
             dirs,
             known: BTreeMap::new(),
@@ -316,22 +401,37 @@ impl ChangeSource {
     /// Every scope this source covers.
     pub fn scopes(&self) -> Vec<Scope> {
         let mut scopes = Vec::new();
-        for (env, _) in &self.roots {
-            for world in worlds() {
+        for (env, _) in &self.roots.roots {
+            for world in self.roots.worlds(*env) {
                 scopes.push(Scope { env: *env, world });
             }
         }
         scopes
     }
 
-    pub fn roots(&self) -> &[(RootKey, PathBuf)] {
+    pub fn roots(&self) -> &RootSet {
         &self.roots
     }
 
     /// The current identity of a scope's defining files.
     pub fn identity(&self, scope: Scope) -> String {
-        identity::scope_identity_in(&self.roots, scope.env, scope.world)
-            .unwrap_or_else(|| "unconfigured".into())
+        identity::scope_identity(&self.roots, scope.env, scope.world)
+    }
+
+    /// Distinct watched directories: (watched, absent, lost). The production
+    /// pointer counts once.
+    pub fn directory_counts(&self) -> (usize, usize, usize) {
+        let (mut watched, mut absent, mut lost) = (0, 0, 0);
+        for dir in &self.dirs {
+            if dir.bound.is_some() {
+                watched += 1;
+            } else if dir.lost {
+                lost += 1;
+            } else {
+                absent += 1;
+            }
+        }
+        (watched, absent, lost)
     }
 
     pub fn coverage(&self, scope: Scope) -> ScopeCoverage {
@@ -486,7 +586,9 @@ impl ChangeSource {
                 env: dir.env,
                 world: WATCH_TABLE[row].world,
             }],
-            DirKind::Pointer => worlds()
+            DirKind::Pointer => self
+                .roots
+                .worlds(dir.env)
                 .into_iter()
                 .map(|world| Scope {
                     env: dir.env,
@@ -604,9 +706,12 @@ pub fn configured_roots(roots: &crate::config::Roots) -> Vec<(RootKey, PathBuf)>
 }
 
 /// The scope identity of `key`, if it names a configured scope.
-pub fn key_identity(roots: &[(RootKey, PathBuf)], key: &SubjectKey) -> Option<String> {
+pub fn key_identity(roots: &RootSet, key: &SubjectKey) -> Option<String> {
     let scope = Scope::of_key(key)?;
-    identity::scope_identity_in(roots, scope.env, scope.world)
+    roots
+        .worlds(scope.env)
+        .contains(&scope.world)
+        .then(|| identity::scope_identity(roots, scope.env, scope.world))
 }
 
 #[cfg(test)]
@@ -617,7 +722,7 @@ impl ChangeSource {
     /// A source whose watcher thread blocks in the handler until `gate` opens,
     /// so the kernel's change buffer for a directory can really overflow.
     pub fn start_gated(
-        roots: &[(RootKey, PathBuf)],
+        roots: &RootSet,
         timing: Timing,
         gate: std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
     ) -> notify::Result<Self> {

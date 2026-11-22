@@ -10,8 +10,9 @@ use serde::{Deserialize, Serialize};
 use crate::timestamp::Timestamp;
 
 /// `schema_version` of both documents written by this build (2 since BL-192
-/// AP-4: subjects carry `dirty`, `stale_reason` and `source_identity`).
-pub const SCHEMA_VERSION: u32 = 2;
+/// AP-4: subjects carry `dirty`, `stale_reason` and `source_identity`; 3 since
+/// AP-5: subjects carry `rows`, conformity knows `NOT_DECLARED`).
+pub const SCHEMA_VERSION: u32 = 3;
 
 /// Who wrote a document.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -232,6 +233,9 @@ pub struct Subject {
     /// Which of installed/declared/latest are present.
     pub coverage: Coverage,
     pub error: Option<ObserverError>,
+    /// The dependency rows the collector reported for this subject: a world's
+    /// packages or crates, a tool's own row, the host's global rows.
+    pub rows: Vec<DependencyRow>,
 }
 
 impl Subject {
@@ -324,6 +328,9 @@ pub enum Conformity {
     Conforms,
     Drift,
     Unknown,
+    /// Nothing is declared to conform to (the Reporter's `no-declaration`);
+    /// never a deviation.
+    NotDeclared,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -407,6 +414,103 @@ pub enum ObserverErrorCode {
     MutationDuringCollection,
     /// The defining files did not settle within the bounded wait.
     MutationInProgress,
+    /// The collector's result failed validation; nothing of it was used.
+    ResultRejected,
+    /// The launcher (interpreter, reporter sources or their distributions)
+    /// changed during the run; the result was discarded.
+    LauncherChanged,
+    /// The collection did not report this subject (or reported it unusable).
+    NotReported,
+}
+
+/// One dependency row of a subject, as the Reporter stated it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DependencyRow {
+    /// The Reporter's row id, or `<world>/<package>`, `<world>/crate:<name>`.
+    pub row_id: String,
+    pub kind: RowKind,
+    pub name: String,
+    /// Where it was found (the Reporter's resolved location), if stated.
+    pub location: Option<String>,
+    pub installed: Option<Fact>,
+    pub declared: Option<Fact>,
+    pub latest: Option<Fact>,
+    /// The Reporter's verdicts in the Observer's terms (see `state`).
+    pub state: RowState,
+    /// The Reporter's verdicts verbatim.
+    pub observation_status: ReporterStatus,
+    pub comparison_declared: Option<DeclaredComparison>,
+    pub comparison_upstream: Option<UpstreamComparison>,
+    /// The Reporter's reason when `state` is UNKNOWN or NOT_APPLICABLE.
+    pub reason: Option<String>,
+    /// Host-global rows only: the declared verdict per observed root.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub per_root: Vec<RootDeclared>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RowKind {
+    Package,
+    Crate,
+    Tool,
+}
+
+/// A row's state: the declared verdict where the Reporter states one,
+/// `OBSERVED` where it states facts but no declared verdict (packages, crates).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RowState {
+    Conforms,
+    Drift,
+    Unknown,
+    NotDeclared,
+    NotApplicable,
+    Observed,
+}
+
+/// One root's declared verdict of a host-global row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RootDeclared {
+    pub root: String,
+    pub declared: Option<Fact>,
+    pub comparison_declared: DeclaredComparison,
+    pub state: RowState,
+    pub as_of: Timestamp,
+}
+
+/// The Reporter's `observation_status`, spelled as it spells it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReporterStatus {
+    Ok,
+    SourceUnavailable,
+    ParseFailed,
+    ManagerFailed,
+}
+
+/// The Reporter's `comparison_declared`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DeclaredComparison {
+    Conforms,
+    Violates,
+    NoDeclaration,
+    Unknown,
+}
+
+/// The Reporter's `comparison_upstream` (rows, declarations, crates).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum UpstreamComparison {
+    Equal,
+    Behind,
+    Ahead,
+    Incomparable,
+    Unknown,
+    ManagerDelegated,
 }
 
 /// `schedule.json`: the cadence per (guard, physical environment).

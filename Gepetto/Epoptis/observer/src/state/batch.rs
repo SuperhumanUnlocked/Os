@@ -8,8 +8,9 @@ use std::fmt;
 use super::freshness::FreshnessPolicy;
 use super::model::{
     Activity, Applicability, Attempt, AttemptOutcome, AttemptStatus, Conformity, Coverage, Current,
-    Fact, Freshness, ObserverError, ObserverErrorCode, Pause, PauseReason, Recovery, RecoveryState,
-    SCHEMA_VERSION, SourceKind, StaleReason, Subject, SubjectKey, SubjectStatus, Writer,
+    DependencyRow, Fact, Freshness, ObserverError, ObserverErrorCode, Pause, PauseReason, Recovery,
+    RecoveryState, SCHEMA_VERSION, SourceKind, StaleReason, Subject, SubjectKey, SubjectStatus,
+    Writer,
 };
 use crate::timestamp::Timestamp;
 
@@ -24,6 +25,10 @@ pub struct SubjectDescriptor {
 
 /// What a batch learned about one selected subject.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "outcomes live one batch long in one Vec; boxing would only add indirection"
+)]
 pub enum Outcome {
     /// Qualified collector facts.
     Observed(ObservedFacts),
@@ -39,11 +44,14 @@ pub struct ObservedFacts {
     pub installed: Option<Fact>,
     pub declared: Option<Fact>,
     pub latest: Option<Fact>,
-    /// The collector's verdict; CONFORMS or DRIFT needs installed and declared.
+    /// The collector's verdict; CONFORMS or DRIFT needs installed and
+    /// declared, or dependency rows carrying the verdicts.
     pub conformity: Conformity,
     /// The identity of the subject's defining files when the facts were
     /// collected, attached by the coordinator (not the collector).
     pub source_identity: Option<String>,
+    /// The subject's dependency rows (replacing the previous ones).
+    pub rows: Vec<DependencyRow>,
 }
 
 /// Why a transition was refused. Nothing was committed.
@@ -199,6 +207,7 @@ pub fn complete(
                 subject.dirty = false;
                 subject.stale_reason = None;
                 subject.source_identity = facts.source_identity.clone();
+                subject.rows = facts.rows.clone();
                 subject.last_success_at = Some(now);
                 subject.conformity = facts.conformity;
                 subject.activity = Activity::Idle;
@@ -209,6 +218,7 @@ pub fn complete(
                 subject.installed = None;
                 subject.declared = None;
                 subject.latest = None;
+                subject.rows = Vec::new();
                 subject.historical = false;
                 subject.dirty = false;
                 subject.stale_reason = None;
@@ -449,6 +459,7 @@ fn new_subject(descriptor: &SubjectDescriptor, activity: Activity) -> Subject {
         activity,
         coverage: Coverage::None,
         error: None,
+        rows: Vec::new(),
     }
 }
 
@@ -487,8 +498,24 @@ fn qualify(key: &SubjectKey, outcome: &Outcome, now: Timestamp) -> Result<(), Ba
         ("declared", &facts.declared, SourceKind::Declaration),
         ("latest", &facts.latest, SourceKind::UpstreamRegistry),
     ];
-    if slots.iter().all(|(_, fact, _)| fact.is_none()) {
-        return refuse("no fact; use an Observer error outcome instead".into());
+    if slots.iter().all(|(_, fact, _)| fact.is_none()) && facts.rows.is_empty() {
+        return refuse("no fact and no row; use an Observer error outcome instead".into());
+    }
+    for row in &facts.rows {
+        for (slot, fact) in [
+            ("installed", &row.installed),
+            ("declared", &row.declared),
+            ("latest", &row.latest),
+        ] {
+            if let Some(fact) = fact
+                && fact.as_of > now
+            {
+                return refuse(format!(
+                    "row {} {slot}: as_of {} is after {now}",
+                    row.row_id, fact.as_of
+                ));
+            }
+        }
     }
     for (slot, fact, kind) in slots {
         let Some(fact) = fact else { continue };
@@ -510,9 +537,10 @@ fn qualify(key: &SubjectKey, outcome: &Outcome, now: Timestamp) -> Result<(), Ba
     }
     if matches!(facts.conformity, Conformity::Conforms | Conformity::Drift)
         && (facts.installed.is_none() || facts.declared.is_none())
+        && facts.rows.is_empty()
     {
         return refuse(format!(
-            "{:?} needs both installed and declared",
+            "{:?} needs both installed and declared, or rows",
             facts.conformity
         ));
     }

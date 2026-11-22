@@ -193,7 +193,10 @@ impl Collector for Recorder {
             .unwrap()
             .push(selection.iter().map(|d| d.key.clone()).collect());
     }
-    fn poll(&mut self) -> Option<Vec<(SubjectKey, Outcome)>> {
+    fn poll(
+        &mut self,
+        _current: Option<&crate::state::model::Current>,
+    ) -> Option<Vec<(SubjectKey, Outcome)>> {
         None
     }
 }

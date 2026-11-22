@@ -31,7 +31,11 @@ fn scratch_root() -> tempfile::TempDir {
 }
 
 fn start(root: &Path) -> ChangeSource {
-    ChangeSource::start(&[(RootKey::Lane1, root.to_path_buf())], TIMING).expect("watches start")
+    ChangeSource::start(
+        &RootSet::new(vec![(RootKey::Lane1, root.to_path_buf())], None),
+        TIMING,
+    )
+    .expect("watches start")
 }
 
 /// Poll for `span` and return every change seen.
@@ -214,20 +218,50 @@ fn every_gap_loses_coverage_with_a_reason_and_rebinds() {
         );
     }
 
-    // The production pointer (`current` in its parent) replaced: every
-    // production scope loses coverage.
+    // The production pointer: `current` is a real directory junction to a
+    // release; re-pointing it at another release loses the coverage of every
+    // production scope, the watches rebind through the new target, and a
+    // change in the new release then hints.
     let parent = tempfile::tempdir().expect("scratch parent");
+    for release in ["rel1", "rel2"] {
+        let dir = parent.path().join(release);
+        std::fs::create_dir_all(dir.join(".venv")).unwrap();
+        std::fs::write(dir.join("uv.lock"), format!("version = {release}\n")).unwrap();
+        std::fs::write(dir.join(".venv").join("pyvenv.cfg"), "home = C:\\py\n").unwrap();
+    }
     let current = parent.path().join("current");
-    std::fs::create_dir_all(&current).unwrap();
-    std::fs::write(current.join("uv.lock"), "version = 1\n").unwrap();
-    let mut source =
-        ChangeSource::start(&[(RootKey::Production, current.clone())], TIMING).unwrap();
-    std::fs::rename(&current, parent.path().join("previous")).unwrap();
-    std::fs::create_dir_all(&current).unwrap();
-    std::fs::write(current.join("uv.lock"), "version = 2\n").unwrap();
-    let changes = collect(&mut source, Duration::from_millis(1_200));
+    let junction = |target: &str| {
+        let status = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&current)
+            .arg(parent.path().join(target))
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "mklink /J");
+    };
+    junction("rel1");
+    let roots = RootSet::new(vec![(RootKey::Production, current.clone())], None);
+    let mut source = ChangeSource::start(&roots, TIMING).unwrap();
+    std::fs::remove_dir(&current).unwrap();
+    junction("rel2");
+    let changes = collect(&mut source, Duration::from_millis(1_500));
     let lost: BTreeSet<&str> = losses(&changes).into_iter().map(|(w, _)| w).collect();
     assert!(lost.contains("uv-world-root"), "pointer flip: {changes:?}");
+    assert!(
+        changes.iter().any(
+            |c| matches!(c, Change::CoverageRestored { scope } if scope.world == "uv-world-root")
+        ),
+        "{changes:?}"
+    );
+    std::fs::write(parent.path().join("rel2").join("uv.lock"), "version = 3\n").unwrap();
+    let changes = collect(&mut source, Duration::from_millis(900));
+    assert_eq!(
+        hints(&changes),
+        ["uv-world-root"],
+        "the new release is watched: {changes:?}"
+    );
+    std::fs::remove_dir(&current).unwrap();
 }
 
 /// A real overflow: once the watches are bound, the watcher thread is held
@@ -239,7 +273,7 @@ fn a_real_watch_overflow_loses_coverage() {
     let root = scratch_root();
     let gate = Arc::new((Mutex::new(true), Condvar::new()));
     let mut source = ChangeSource::start_gated(
-        &[(RootKey::Lane1, root.path().to_path_buf())],
+        &RootSet::new(vec![(RootKey::Lane1, root.path().to_path_buf())], None),
         TIMING,
         gate.clone(),
     )

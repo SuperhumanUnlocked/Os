@@ -16,7 +16,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_SHARE_WRITE, GetFileInformationByHandle,
 };
 
-use super::{RootKey, WATCH_TABLE};
+use super::{RootKey, RootSet};
 
 /// FNV-1a 64 over `bytes`, continuing from `hash`.
 pub fn fnv1a(mut hash: u64, bytes: &[u8]) -> u64 {
@@ -27,13 +27,22 @@ pub fn fnv1a(mut hash: u64, bytes: &[u8]) -> u64 {
     hash
 }
 
-const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+pub const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 
-/// `absent`, `dir`, or `len=<n>,fnv=<hex>` of one path.
+/// Files above this size (binaries such as `caddy.exe`) are identified by
+/// length and last-write time instead of their bytes.
+pub const CONTENT_IDENTITY_LIMIT: u64 = 1 << 20;
+
+/// `absent`, `dir`, `len=<n>,fnv=<hex>` of one path, or `len=<n>,mtime=<ticks>`
+/// above [`CONTENT_IDENTITY_LIMIT`].
 pub fn file_identity(path: &Path) -> String {
     match std::fs::metadata(path) {
         Err(_) => "absent".into(),
         Ok(meta) if meta.is_dir() => "dir".into(),
+        Ok(meta) if meta.len() > CONTENT_IDENTITY_LIMIT => {
+            use std::os::windows::fs::MetadataExt as _;
+            format!("len={},mtime={}", meta.len(), meta.last_write_time())
+        }
         Ok(_) => match std::fs::read(path) {
             Ok(bytes) => format!("len={},fnv={:016x}", bytes.len(), fnv1a(FNV_OFFSET, &bytes)),
             Err(error) => format!("unreadable:{}", error.kind()),
@@ -50,32 +59,23 @@ pub fn row_dir(root: &Path, dir: &str) -> PathBuf {
     path
 }
 
-/// The identity of one world's defining files under `root`: one FNV-1a 64 over
-/// `<dir>/<file>=<file identity>` of every table row of the world, in table
-/// order. Equal identities mean every defining file has the same bytes (or is
-/// equally absent).
-pub fn scope_identity(root: &Path, world: &str) -> String {
+/// The identity of one world's (or tool's) defining files in `env`: one
+/// FNV-1a 64 over `<dir>/<file>=<file identity>` of every table row of the
+/// world that applies to `env`, in table order. Equal identities mean every
+/// defining file is unchanged (or equally absent).
+pub fn scope_identity(roots: &RootSet, env: RootKey, world: &str) -> String {
     let mut hash = FNV_OFFSET;
-    for row in WATCH_TABLE.iter().filter(|row| row.world == world) {
-        let dir = row_dir(root, row.dir);
+    for (_, row, dir) in roots
+        .rows(env)
+        .into_iter()
+        .filter(|(_, row, _)| row.world == world)
+    {
         for file in row.files {
             let entry = format!("{}/{}={}\n", row.dir, file, file_identity(&dir.join(file)));
             hash = fnv1a(hash, entry.as_bytes());
         }
     }
     format!("fnv1a64:{hash:016x}")
-}
-
-/// `scope_identity` for the root that `env` names, if configured.
-pub fn scope_identity_in(
-    roots: &[(RootKey, PathBuf)],
-    env: RootKey,
-    world: &str,
-) -> Option<String> {
-    roots
-        .iter()
-        .find(|(key, _)| *key == env)
-        .map(|(_, root)| scope_identity(root, world))
 }
 
 /// (volume serial, file index) of an existing directory, `None` otherwise.

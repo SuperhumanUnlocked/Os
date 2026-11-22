@@ -24,23 +24,43 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-use crate::change::identity::{row_dir, scope_identity_in};
-use crate::change::{RootKey, Scope, WATCH_TABLE};
+use crate::change::identity::scope_identity;
+use crate::change::{RootSet, Scope};
 use crate::state::batch::{Outcome, SubjectDescriptor};
-use crate::state::model::{ObserverError, ObserverErrorCode, StaleCode, StaleReason, SubjectKey};
+use crate::state::model::{
+    Current, ObserverError, ObserverErrorCode, StaleCode, StaleReason, SubjectKey,
+};
 use crate::state::{Store, StoreError};
 use crate::timestamp::Timestamp;
 
 /// The batch collector seam. `start` begins collecting for the selection;
 /// `poll` returns the outcomes once they are complete.
 pub trait Collector {
+    /// The subjects one batch covers when `due` is due; queued subjects among
+    /// them are taken off the queue (coalesced). Default: exactly `due`.
+    fn batch_for(&mut self, due: &[SubjectKey]) -> Vec<SubjectKey> {
+        due.to_vec()
+    }
     fn start(&mut self, selection: &[SubjectDescriptor]);
-    fn poll(&mut self) -> Option<Vec<(SubjectKey, Outcome)>>;
+    /// The outcomes once complete; `current` is the last committed generation.
+    fn poll(&mut self, current: Option<&Current>) -> Option<Vec<(SubjectKey, Outcome)>>;
+    /// The batch's outcomes were committed.
+    fn committed(&mut self) {}
+    /// End any running collection now (shutdown).
+    fn shutdown(&mut self) {}
+    /// Terminal lines the collector produced since the last call.
+    fn lines(&mut self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// Whether a subject's defining files are settled.
 pub trait MutationProbe {
     fn check(&mut self, key: &SubjectKey) -> Probe;
+    /// Every key of a batch; the default checks them one by one.
+    fn check_all(&mut self, keys: &[SubjectKey]) -> Vec<Probe> {
+        keys.iter().map(|key| self.check(key)).collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -285,7 +305,9 @@ impl Coordinator {
     pub fn tick(&mut self, store: &mut Store, now: Timestamp) -> Vec<Notice> {
         let mut notices = Vec::new();
         if self.active.is_some() {
-            let Some(outcomes) = self.collector.as_mut().and_then(|c| c.poll()) else {
+            let projection = store.projection();
+            let current = projection.current.as_ref();
+            let Some(outcomes) = self.collector.as_mut().and_then(|c| c.poll(current)) else {
                 return notices;
             };
             self.finish(store, outcomes, now, &mut notices);
@@ -340,10 +362,22 @@ impl Coordinator {
             .filter(|(_, q)| q.due <= now)
             .map(|(key, _)| key.clone())
             .collect();
+        if due.is_empty() {
+            return notices;
+        }
+        let batch = self
+            .collector
+            .as_mut()
+            .expect("checked above")
+            .batch_for(&due);
+        for key in &batch {
+            self.queue.remove(key);
+        }
+        let probes = self.probe.check_all(&batch);
         let mut selection = Vec::new();
         let mut identities = BTreeMap::new();
-        for key in due {
-            match self.probe.check(&key) {
+        for (key, probe) in batch.into_iter().zip(probes) {
+            match probe {
                 Probe::Stable { identity } => {
                     self.waiting.remove(&key);
                     selection.push(self.descriptor(store, &key));
@@ -365,9 +399,6 @@ impl Coordinator {
         }
         match store.begin(&selection, now) {
             Ok(_) => {
-                for descriptor in &selection {
-                    self.queue.remove(&descriptor.key);
-                }
                 self.collector
                     .as_mut()
                     .expect("checked above")
@@ -377,11 +408,68 @@ impl Coordinator {
                 });
                 self.active = Some(Active { identities });
             }
-            Err(error) => notices.push(Notice::StoreRefused {
-                error: error.to_string(),
-            }),
+            Err(error) => {
+                for descriptor in &selection {
+                    self.enqueue_now(descriptor.key.clone(), Trigger::Manual, now);
+                }
+                notices.push(Notice::StoreRefused {
+                    error: error.to_string(),
+                });
+            }
         }
         notices
+    }
+
+    /// Queue `key` at once (a coverage recovery, an initial collection).
+    pub fn enqueue(
+        &mut self,
+        store: &Store,
+        key: &SubjectKey,
+        trigger: Trigger,
+        now: Timestamp,
+    ) -> Vec<Notice> {
+        let key = resolve(store, key);
+        let newly = !self.queue.contains_key(&key);
+        self.enqueue_now(key.clone(), trigger, now);
+        if newly {
+            vec![Notice::Queued { key, trigger }]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Terminal lines of the collector.
+    pub fn collector_lines(&mut self) -> Vec<String> {
+        self.collector
+            .as_mut()
+            .map(|c| c.lines())
+            .unwrap_or_default()
+    }
+
+    /// Shutdown: end a running collection and record its subjects as not
+    /// observed (`ATTEMPT_INTERRUPTED`), so no attempt is left RUNNING.
+    pub fn abort(&mut self, store: &mut Store, reason: &str, now: Timestamp) -> Vec<Notice> {
+        let Some(active) = self.active.take() else {
+            return Vec::new();
+        };
+        if let Some(collector) = self.collector.as_mut() {
+            collector.shutdown();
+        }
+        let error = ObserverError::new(ObserverErrorCode::AttemptInterrupted, reason, now);
+        let keys: Vec<SubjectKey> = active.identities.keys().cloned().collect();
+        let outcomes: Vec<(SubjectKey, Outcome)> = keys
+            .iter()
+            .map(|key| (key.clone(), Outcome::Unobserved(error.clone())))
+            .collect();
+        match store.complete(&outcomes, now) {
+            Ok(projection) => vec![Notice::BatchCompleted {
+                generation: projection.current.as_ref().map_or(0, |c| c.generation),
+                keys,
+            }],
+            Err(error) => vec![Notice::StoreRefused {
+                error: error.to_string(),
+            }],
+        }
     }
 
     fn finish(
@@ -443,10 +531,15 @@ impl Coordinator {
             other => other,
         };
         match result {
-            Ok(projection) => notices.push(Notice::BatchCompleted {
-                generation: projection.current.as_ref().map_or(0, |c| c.generation),
-                keys,
-            }),
+            Ok(projection) => {
+                if let Some(collector) = self.collector.as_mut() {
+                    collector.committed();
+                }
+                notices.push(Notice::BatchCompleted {
+                    generation: projection.current.as_ref().map_or(0, |c| c.generation),
+                    keys,
+                });
+            }
             Err(error) => notices.push(Notice::StoreRefused {
                 error: error.to_string(),
             }),
@@ -504,14 +597,16 @@ fn resolve(store: &Store, key: &SubjectKey) -> SubjectKey {
         .unwrap_or_else(|| key.clone())
 }
 
-/// The file-system probe. Stable means: two reads of the scope identity
-/// `settle` apart agree, and neither the scope's venv directories (and their
-/// `Lib\site-packages`) nor the launcher root were written within `recent`.
-/// A heuristic over directory write times: an installer that writes nothing
-/// there, or pauses longer than `recent`, is not seen.
+/// The file-system probe. Stable means: two reads of each scope identity
+/// `settle` apart agree (one settle for a whole batch), and neither the scope's
+/// venv directories (and their `Lib\site-packages`) nor the launcher's install
+/// directories were written within `recent`. A heuristic over directory write
+/// times: an installer that writes nothing there, or pauses longer than
+/// `recent`, is not seen.
 pub struct FsMutationProbe {
-    pub roots: Vec<(RootKey, PathBuf)>,
-    pub launcher_root: Option<PathBuf>,
+    pub roots: RootSet,
+    /// The launcher's `.venv` and its `site-packages` (BL-192 AP-5).
+    pub launcher_dirs: Vec<PathBuf>,
     pub settle: Duration,
     pub recent: Duration,
 }
@@ -527,42 +622,28 @@ impl FsMutationProbe {
             .and_then(|modified| SystemTime::now().duration_since(modified).ok())
             .is_some_and(|age| age < self.recent)
     }
-}
 
-impl MutationProbe for FsMutationProbe {
-    fn check(&mut self, key: &SubjectKey) -> Probe {
-        let Some(scope) = Scope::of_key(key) else {
-            return Probe::Stable { identity: None };
-        };
-        let Some(root) = self
-            .roots
-            .iter()
-            .find(|(env, _)| *env == scope.env)
-            .map(|(_, root)| root.clone())
-        else {
-            return Probe::Stable { identity: None };
-        };
-        let first = scope_identity_in(&self.roots, scope.env, scope.world);
-        std::thread::sleep(self.settle);
-        let second = scope_identity_in(&self.roots, scope.env, scope.world);
-        if first != second {
-            return Probe::Mutating {
-                evidence: format!(
-                    "defining files of {scope} changed within {} ms",
-                    self.settle.as_millis()
-                ),
-            };
-        }
-        let mut watched = Vec::new();
-        for row in WATCH_TABLE.iter().filter(|row| row.world == scope.world) {
-            if row.files.contains(&"pyvenv.cfg") {
-                let venv = row_dir(&root, row.dir);
-                watched.push(venv.join("Lib").join("site-packages"));
-                watched.push(venv);
+    fn scope_of(&self, key: &SubjectKey) -> Option<Scope> {
+        Scope::of_key(key).filter(|scope| self.roots.worlds(scope.env).contains(&scope.world))
+    }
+
+    fn judge(&self, scope: Option<Scope>, first: &Option<String>, second: Option<String>) -> Probe {
+        let mut watched = self.launcher_dirs.clone();
+        if let Some(scope) = scope {
+            if *first != second {
+                return Probe::Mutating {
+                    evidence: format!(
+                        "defining files of {scope} changed within {} ms",
+                        self.settle.as_millis()
+                    ),
+                };
             }
-        }
-        if let Some(launcher) = &self.launcher_root {
-            watched.push(launcher.clone());
+            for (_, row, dir) in self.roots.rows(scope.env) {
+                if row.world == scope.world && row.files.contains(&"pyvenv.cfg") {
+                    watched.push(dir.join("Lib").join("site-packages"));
+                    watched.push(dir);
+                }
+            }
         }
         if let Some(busy) = watched.iter().find(|path| self.recently_written(path)) {
             return Probe::Mutating {
@@ -574,6 +655,30 @@ impl MutationProbe for FsMutationProbe {
             };
         }
         Probe::Stable { identity: second }
+    }
+}
+
+impl MutationProbe for FsMutationProbe {
+    fn check(&mut self, key: &SubjectKey) -> Probe {
+        self.check_all(std::slice::from_ref(key)).remove(0)
+    }
+
+    fn check_all(&mut self, keys: &[SubjectKey]) -> Vec<Probe> {
+        let scopes: Vec<Option<Scope>> = keys.iter().map(|key| self.scope_of(key)).collect();
+        let identity =
+            |scope: &Option<Scope>| scope.map(|s| scope_identity(&self.roots, s.env, s.world));
+        let first: Vec<Option<String>> = scopes.iter().map(identity).collect();
+        if scopes.iter().any(Option::is_some) {
+            std::thread::sleep(self.settle);
+        }
+        scopes
+            .iter()
+            .zip(first)
+            .map(|(scope, first)| {
+                let second = identity(scope);
+                self.judge(*scope, &first, second)
+            })
+            .collect()
     }
 }
 
