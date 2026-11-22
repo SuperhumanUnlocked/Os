@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-    Lane command for the Epoptis Observer (BL-192 AP-1): build it, or start it
-    in this terminal.
+    Lane command for the Epoptis Observer (BL-192 AP-1, AP-6a): build it, start
+    it in this terminal, stop it from another one, or rebuild its state.
 
 .DESCRIPTION
     The lane is the checkout this file lives in (three levels above it). Its
@@ -29,8 +29,20 @@
                 epoptis-observer run --config <Config> --instance <Instance>
 
             in the foreground of THIS terminal (no service, no detached
-            process) until Ctrl+C or the console closes, and returns its exit
-            code. -Instance is required; -Config defaults to the machine file.
+            process) until it is ended, and returns its exit code. Two ways
+            end an instance: Ctrl+C in this terminal (or closing it), or the
+            stop verb from another terminal. -Instance is required; -Config
+            defaults to the machine file.
+
+    stop    Never builds; the same refusals as start. Then runs
+
+                epoptis-observer stop --config <Config> --instance <Instance>
+
+            which signals that instance's orderly shutdown (an active
+            collection included) and waits until it is gone; it never ends a
+            process itself. Prints the Observer's line and returns its exit
+            code unchanged: 0 stopped, 4 not running, 5 did not end within
+            30 s, 1 configuration or OS error. No retry, no fallback.
 
     rebuild-state
             The operator verb that clears an AUTO_PAUSED state. Never builds;
@@ -41,9 +53,11 @@
             and returns its exit code (3 while a live Observer holds the
             instance's state directory).
 
-    Exit codes: 0 success (start, rebuild-state: the Observer's own code), 1
-    build or tool failure, 2 refused (missing argument, binary, receipt or
-    hash mismatch).
+    Exit codes: 0 success (start, stop, rebuild-state: the Observer's own
+    code), 1 build or tool failure, 2 refused (missing argument, binary,
+    receipt or hash mismatch, or PowerShell older than 7.1: every verb needs
+    the .NET 5 SHA256.HashData of the lane key, and the refusal names the
+    required and the found version).
 
 .EXAMPLE
     pwsh -NoProfile -File D:\Gepetto_Os\Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 build
@@ -52,12 +66,15 @@
     pwsh -NoProfile -File D:\Gepetto_Os\Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 start -Instance lane-1
 
 .EXAMPLE
+    pwsh -NoProfile -File D:\Gepetto_Os\Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 stop -Instance lane-1
+
+.EXAMPLE
     pwsh -NoProfile -File D:\Gepetto_Os\Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 rebuild-state -Instance lane-1
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory, Position = 0)]
-    [ValidateSet('build', 'start', 'rebuild-state')]
+    [ValidateSet('build', 'start', 'stop', 'rebuild-state')]
     [string]$Verb,
 
     [string]$Instance,
@@ -67,6 +84,16 @@ param(
 
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
+
+# The lowest PowerShell every verb runs on: the lane key below uses the static
+# SHA256.HashData (.NET 5, PowerShell 7.1). Checked first, so an older host
+# gets this line instead of a misleading method or parameter error.
+$MIN_POWERSHELL = [version]'7.1'
+if ($PSVersionTable.PSVersion -lt $MIN_POWERSHELL) {
+    Write-Host ("[BLOCKED] Invoke-Observer.ps1 needs PowerShell $MIN_POWERSHELL or later (pwsh); " +
+        "this is $($PSVersionTable.PSEdition) PowerShell $($PSVersionTable.PSVersion)") -ForegroundColor Red
+    exit 2
+}
 
 $TRIPLE = 'x86_64-pc-windows-msvc'
 $BINARY_NAME = 'epoptis-observer.exe'
@@ -202,7 +229,9 @@ function Assert-BuiltObserver {
         Write-Refusal "no build receipt at $receiptPath; run: build"
     }
     try {
-        $receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json -AsHashtable -DateKind String
+        # No -DateKind (PowerShell 7.5+): `built_at` may come back as a
+        # DateTime, which only the banner below shows; it is formatted back.
+        $receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json -AsHashtable
     } catch {
         Write-Refusal "build receipt $receiptPath is not JSON: $($_.Exception.Message)"
     }
@@ -222,15 +251,27 @@ function Assert-BuiltObserver {
     if ($receipt['binary_sha256'] -cne $binary) {
         Write-Refusal "binary $binaryPath ($binary) is not the one the receipt names; run: build"
     }
+    $builtAt = $receipt['built_at']
+    if ($builtAt -is [datetime]) {
+        $builtAt = $builtAt.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    }
     Write-Host "[*] Observer: $binaryPath"
-    Write-Host "[*] Built:    commit=$($receipt['commit']) dirty=$($receipt['dirty']) at $($receipt['built_at'])"
+    Write-Host "[*] Built:    commit=$($receipt['commit']) dirty=$($receipt['dirty']) at $builtAt"
     return $receipt
 }
 
 function Invoke-Start {
     $null = Assert-BuiltObserver
-    Write-Host "[*] Run:      instance=$Instance config=$Config (Ctrl+C stops it)"
+    Write-Host ("[*] Run:      instance=$Instance config=$Config " +
+        "(end it with Ctrl+C here, or from another terminal: Invoke-Observer.ps1 stop -Instance $Instance)")
     & $binaryPath run --config $Config --instance $Instance
+    exit $LASTEXITCODE
+}
+
+function Invoke-Stop {
+    $null = Assert-BuiltObserver
+    Write-Host "[*] Stop:     instance=$Instance config=$Config"
+    & $binaryPath stop --config $Config --instance $Instance
     exit $LASTEXITCODE
 }
 
@@ -244,5 +285,6 @@ function Invoke-RebuildState {
 switch ($Verb) {
     'build' { Invoke-Build }
     'start' { Invoke-Start }
+    'stop' { Invoke-Stop }
     'rebuild-state' { Invoke-RebuildState }
 }
