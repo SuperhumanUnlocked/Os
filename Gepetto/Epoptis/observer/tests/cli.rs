@@ -31,7 +31,7 @@ fn every_other_invocation_exits_two_with_usage() {
         "usage: {name} --version | {name} run --config <path> --instance <id> \
          | {name} stop --config <path> --instance <id> \
          | {name} control --config <path> --instance <id> --action <status|request_scan|configure_schedule> \
-         [--scope <production|lane_1|lane_2|development>] [--mode <normal|recovery>] \
+         [--scope <production|lane_1|lane_2|development|all>] [--mode <normal|recovery>] \
          [--cadence <No|Daily|Weekly|Monthly>] [--guard <world>] \
          | {name} rebuild-state --config <path> --instance <id> \
          | {name} set-schedule --config <path> --instance <id> --guard <world> \
