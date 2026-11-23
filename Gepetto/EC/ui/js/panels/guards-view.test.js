@@ -1,7 +1,7 @@
-// The Os page "Epoptis Observer" (BL-192 AP-7): its Observer client, mapping,
-// read loop, port contract, and (WO-7-D/7-G) the one page with its two areas
-// and the two governed actions through S1, with Governance's auto-only modes
-// for observer_control.
+// The Os view "Epoptis Observer" (BL-192 AP-7): its Observer client, mapping,
+// read loop, port contract, and (WO-7-D/7-G/7-H) the entry level with one tile
+// per Guard, the compact Dependency Guard page and the two governed actions
+// through S1, with Governance's auto-only modes for observer_control.
 //
 // Runtime: Node's built-in test runner + assert. No npm, no package.json, no
 // build. Run from the repo root:
@@ -197,23 +197,23 @@ const SCHEDULE = { entries: [
 ] };
 const BATCH = { active: true, queued: [{ guard: 'uv-world-root', physical_id: 'lane_2' }], waiting: [] };
 
-test('areas: the PL names; an unmapped id as it is; no "world" in any of them', async () => {
+test('areas: the five areas of the PL ruling; an unmapped id as it is; no "world" in any of them', async () => {
   const m = await modelModule;
   for (const [id, name] of [
     ['uv-world-root', 'Os (Python)'], ['uv-world-assessment', 'Assessment Center (Python)'],
-    ['uv-world-device-agents', 'Spark agent (Python)'], ['cargo-world-observer', 'Observer (Rust)'],
-    ['cargo-world-seed', 'Seed (Rust)'], ['caddy', 'Bundled tools'], ['tunnel-client', 'Bundled tools'],
-    ['host', 'PC tools'], ['something-new', 'something-new'],
+    ['uv-world-device-agents', 'Spark agent (Python)'], ['cargo-world-observer', 'Rust'],
+    ['cargo-world-seed', 'Rust'], ['caddy', 'Tools'], ['tunnel-client', 'Tools'],
+    ['host', 'Tools'], ['something-new', 'something-new'],
   ]) {
     assert.equal(m.areaLabel(id), name, id);
   }
   const rows = m.listRows(currentDoc(), ROOTS);
-  assert.deepEqual(m.areasOf(rows), ['Assessment Center (Python)', 'Bundled tools', 'Os (Python)', 'PC tools',
-    'Seed (Rust)', 'Spark agent (Python)']);
+  assert.deepEqual(m.areasOf(rows), ['Assessment Center (Python)', 'Os (Python)', 'Rust', 'Spark agent (Python)', 'Tools']);
+  assert.equal(new Set(Object.values(m.AREA_NAMES)).size, 5, 'five areas');
   assert.ok(rows.every((r) => !/world/i.test(`${r.area} ${r.dependency}`)), 'areas and dependencies never say "world"');
 });
 
-test('counting: one rule; NOT_APPLICABLE, NOT_DECLARED, OBSERVED, Deployed and a missing latest never count', async () => {
+test('counting: one rule; NOT_APPLICABLE, NOT_DECLARED, OBSERVED, Deployed, No data yet and a missing latest never count', async () => {
   const m = await modelModule;
   // (case, row, deviation, not verifiable, problem)
   for (const [name, row, dev, nv, problem] of [
@@ -228,13 +228,14 @@ test('counting: one rule; NOT_APPLICABLE, NOT_DECLARED, OBSERVED, Deployed and a
     ['OBSERVED', { status: 'OBSERVED' }, 0, 0, false],
     ['Deployed', { status: 'DEPLOYED' }, 0, 0, false],
     ['missing latest', { status: 'OBSERVED', latest: '?' }, 0, 0, false],
+    ['No data yet', { status: 'NO_DATA' }, 0, 0, false],
   ]) {
     const counts = m.countRows([row]);
-    assert.deepEqual([counts.deviations, counts.notVerifiable, m.isProblem(row)], [dev, nv, problem], name);
+    assert.deepEqual([counts.deviations, counts.notVerifiable, m.isIssue(row)], [dev, nv, problem], name);
   }
   const lane2 = m.listRows(currentDoc(), ['lane_2']);
   const seed = lane2.find((r) => r.guard === 'cargo-world-seed');
-  assert.deepEqual([seed.status, seed.dependency, m.isProblem(seed)], ['NOT_APPLICABLE', 'Seed (Rust)', false],
+  assert.deepEqual([seed.status, seed.dependency, m.isIssue(seed)], ['NOT_APPLICABLE', 'Crate stock (seed)', false],
     'a NOT_APPLICABLE subject (conformity UNKNOWN) is keyed on applicability');
   assert.deepEqual(m.countRows(m.listRows(currentDoc(), ROOTS)), { deviations: 2, notVerifiable: 1, stale: 1 });
 });
@@ -260,7 +261,7 @@ test('Spark agent in production: package rows without installed and its unknown 
   assert.equal(lane[3].installed, '');
 });
 
-test('rows: a missing latest is "?" on package, crate and tool rows; PC tools once with their environments', async () => {
+test('rows: a missing latest is "?" on package, crate and tool rows; host tools once with their environments', async () => {
   const m = await modelModule;
   const rows = m.listRows(currentDoc(), ROOTS);
   const by = (dep, area) => rows.find((r) => r.dependency === dep && (!area || r.area === area));
@@ -311,7 +312,7 @@ test('environment lines: OK, deviations, not verifiable, outdated, scanning, no 
   assert.deepEqual([m.STATUS.UNKNOWN.word, m.STATUS.STALE.word], ['Not verifiable', 'Outdated']);
 });
 
-test('Show: environment x area x search x Problems/All', async () => {
+test('filters: environment x area x search x Issues/All', async () => {
   const m = await modelModule;
   for (const [roots, scopes] of [
     [ROOTS, ['all', 'production', 'development', 'lane_1', 'lane_2']],
@@ -326,22 +327,51 @@ test('Show: environment x area x search x Problems/All', async () => {
     .map((r) => r.dependency).sort();
   // (case, environment, filters, dependencies shown)
   for (const [name, scope, filters, shown] of [
-    ['All, Problems (default)', 'all', {}, ['environment', 'interpreter-conformity', 'uv', 'x']],
-    ['All, All', 'all', { problems: false }, ['Seed (Rust)', 'caddy', 'environment', 'environment', 'fastapi', 'fastapi',
+    ['All, Issues (default)', 'all', {}, ['environment', 'interpreter-conformity', 'uv', 'x']],
+    ['All, All', 'all', { issues: false }, ['Crate stock (seed)', 'caddy', 'environment', 'environment', 'fastapi', 'fastapi',
       'interpreter-conformity', 'interpreter-conformity', 'lock-currency', 'lock-currency', 'pydantic',
       'tunnel-client', 'uv', 'x']],
-    ['Production, Problems', 'production', {}, ['uv']],
-    ['Development, Problems', 'development', {}, ['environment', 'interpreter-conformity', 'x']],
-    ['Lane 2, Problems', 'lane_2', {}, ['x']],
-    ['area PC tools', 'all', { problems: false, area: 'PC tools' }, ['uv']],
-    ['area Bundled tools', 'all', { problems: false, area: 'Bundled tools' }, ['caddy', 'tunnel-client']],
-    ['area Spark agent, Problems', 'all', { area: 'Spark agent (Python)' }, []],
-    ['search', 'all', { problems: false, text: 'FAST' }, ['fastapi', 'fastapi']],
+    ['Production, Issues', 'production', {}, ['uv']],
+    ['Development, Issues', 'development', {}, ['environment', 'interpreter-conformity', 'x']],
+    ['Lane 2, Issues', 'lane_2', {}, ['x']],
+    ['area Tools', 'all', { issues: false, area: 'Tools' }, ['caddy', 'tunnel-client', 'uv']],
+    ['area Rust', 'all', { issues: false, area: 'Rust' }, ['Crate stock (seed)']],
+    ['area Spark agent, Issues', 'all', { area: 'Spark agent (Python)' }, []],
+    ['search', 'all', { issues: false, text: 'FAST' }, ['fastapi', 'fastapi']],
     ['search in the detail', 'all', { text: 'extraneous' }, ['environment']],
-    ['search within Production', 'production', { problems: false, text: 'fast' }, ['fastapi']],
+    ['search within Production', 'production', { issues: false, text: 'fast' }, ['fastapi']],
   ]) {
     assert.deepEqual(deps(scope, filters), shown, name);
   }
+});
+
+test('rowless subject: one row from its own facts, its status from its conformity; No data yet only when never collected', async () => {
+  const m = await modelModule;
+  const long = 'Gepetto/Epoptis/seed/Cargo.toml; Gepetto/Epoptis/seed/Cargo.lock=locked';
+  const rowless = (guard, extra) => ({ subjects: [subject(guard, 'lane_1', { rows: [], world_checks: null, ...extra })] });
+  // (case, guard, subject facts, dependency, installed, declared, status, counted as)
+  for (const [name, guard, extra, dep, installed, declared, status, counted] of [
+    ['seed, CONFORMS', 'cargo-world-seed', { conformity: 'CONFORMS', installed: fact('locked'), declared: fact(long) },
+      'Crate stock (seed)', 'locked', `${long.slice(0, m.SHORT_FACT - 1)}…`, 'OK', [0, 0]],
+    ['observer, DRIFT', 'cargo-world-observer', { conformity: 'DRIFT', declared: fact('1.0') },
+      'Observer', '', '1.0', 'DEVIATION', [1, 0]],
+    ['unmapped, UNKNOWN', 'uv-world-new', { conformity: 'UNKNOWN' }, 'uv-world-new', '', '', 'UNKNOWN', [0, 1]],
+    ['assessment, NOT_DECLARED', 'uv-world-assessment', { conformity: 'NOT_DECLARED' },
+      'Assessment Center (Python)', '', '', 'NOT_DECLARED', [0, 0]],
+    ['never collected', 'cargo-world-seed', { conformity: 'UNKNOWN', last_success_at: null, installed: fact('x') },
+      'Crate stock (seed)', '', '', 'NO_DATA', [0, 0]],
+  ]) {
+    const rows = m.listRows(rowless(guard, extra), ['lane_1']);
+    assert.equal(rows.length, 1, name);
+    const [row] = rows;
+    assert.deepEqual([row.dependency, row.installed, row.declared, row.status], [dep, installed, declared, status], name);
+    const counts = m.countRows(rows);
+    assert.deepEqual([counts.deviations, counts.notVerifiable], counted, `${name}: counted by its status`);
+  }
+  const seed = m.listRows(rowless('cargo-world-seed', { conformity: 'CONFORMS', declared: fact(long) }), ['lane_1'])[0];
+  assert.equal(seed.full, `Declared: ${long}`, 'the whole long text stays available');
+  assert.equal(m.isIssue(seed), false, 'a CONFORMS crate stock is no issue');
+  assert.deepEqual(m.GUARDS.map((g) => [g.id, g.title]), [['dependency', 'Dependency Guard']], 'one Guard today');
 });
 
 // --- actions -----------------------------------------------------------------------
@@ -631,10 +661,9 @@ const byAria = (root, label) => all(root, (n) => n.attributes['aria-label'] === 
 const hasClass = (n, c) => n.className.split(/\s+/).includes(c);
 const badges = (root) => all(root, (n) => hasClass(n, 'os-badge')).map((n) => `${n.attributes['data-status']}:${n.textContent}`);
 const visibleIn = (node) => { for (let n = node; n; n = n.parentNode) if (n.hidden) return false; return true; };
-const selectNamed = (root, label) => all(root, (n) => n.tagName === 'LABEL' && n.children[0] && n.children[0].textContent === label)[0].children[1];
 const options = (select) => select.children.map((o) => (o.disabled ? `(${o.textContent})` : o.textContent));
 const pick = (select, value) => { select.value = value; select.dispatch('change'); };
-const line = (root, env) => all(root, (n) => n.attributes['data-env'] === env)[0];
+const line = (root, env) => all(root, (n) => n.tagName === 'LI' && n.attributes['data-env'] === env)[0];
 const bodyRows = (root) => all(root, (n) => n.tagName === 'TBODY')[0].children
   .map((tr) => tr.children.map((td) => (td.children[0] && td.children[0].className === 'os-strip'
     ? td.children[0].textContent : td.textContent)));
@@ -678,66 +707,132 @@ async function openView(answer, access = fakeAccess()) {
 }
 
 const THREE = [{ target: 'production' }, { target: 'lane_1' }, { target: 'lane_2' }];
+const level = (root, name) => all(root, (n) => hasClass(n, `guards-${name}`))[0];
+const tile = (root) => all(root, (n) => n.attributes['data-guard'] === 'dependency')[0];
+const enter = (root) => tile(root).dispatch('click');
+const tileLines = (root) => all(tile(root), (n) => hasClass(n, 'guards-tile-line'))
+  .map((n) => [n.children[0].textContent, badges(n)]);
+const pageStates = (root) => ['production', 'lane_1', 'lane_2'].map((env) => {
+  const li = line(root, env);
+  return [li.children[0].textContent, badges(li).filter((b) => !/not verifiable|Outdated/.test(b))];
+});
 
-test('page: "Epoptis Observer" with the Observer badge; one page, two areas; the first view shows All with data', async () => {
+test('entry level: "Epoptis Observer", the Observer badge and one Dependency Guard tile with the page\'s line states', async () => {
   const { GUARDS_TITLE } = await viewModule;
   assert.equal(GUARDS_TITLE, 'Epoptis Observer');
-  const { view, root } = await openView(ready());
-  const head = all(root, (n) => hasClass(n, 'guards-head'))[0];
+  const { view, root, platform, client } = await openView(ready());
+  assert.equal(view.getLevel(), 'entry', 'entering the view shows the entry level');
+  const entry = level(root, 'entry');
+  assert.equal(visibleIn(entry), true);
+  assert.equal(visibleIn(level(root, 'guard')), false);
+  const head = all(entry, (n) => hasClass(n, 'guards-head'))[0];
   assert.deepEqual(head.children.map((c) => c.textContent), ['Epoptis Observer', 'Observer Ready']);
-  assert.deepEqual(badges(head), ['healthy:Observer Ready']);
-  assert.deepEqual(all(root, (n) => n.tagName === 'H3').map((n) => n.textContent), ['Dependencies']);
-  assert.equal(buttons(root).some((b) => /Back|Open table/.test(b.textContent)), false, 'no hub, no back path');
-  assert.ok(!/MainHost|MAINHOST/.test(root.textContent), 'no host text');
-  assert.ok(!/world/i.test(root.textContent), 'the word "world" appears nowhere');
-  assert.match(root.textContent, /Last updated /);
-  assert.ok(visibleIn(button(root, 'Scan all')));
+  const tiles = all(entry, (n) => n.attributes['data-guard']);
+  assert.equal(tiles.length, 1, 'one tile per Guard, no placeholder');
+  assert.deepEqual([tiles[0].tagName, tiles[0].attributes.type, hasClass(tiles[0], 'os-card-button')],
+    ['BUTTON', 'button', true], 'the tile is one control');
+  assert.equal(all(tiles[0], (n) => hasClass(n, 'os-card-title'))[0].textContent, 'Dependency Guard');
+  assert.deepEqual(tileLines(root), [
+    ['Production', ['degraded:1 deviation', 'info:Scanning']],
+    ['Development Lane 1', ['degraded:1 deviation']],
+    ['Development Lane 2', ['healthy:OK']],
+  ]);
+  assert.equal((tile(root).textContent.match(/Last updated /g) || []).length, 1, 'Last updated once');
+  assert.ok(!/not verifiable|MainHost|MAINHOST|last checked/i.test(entry.textContent),
+    'no not-verifiable count, no host text, no "last checked"');
+  assert.equal(buttons(entry).length, 1, 'no actions or filters on the entry level');
+
+  enter(root);
+  assert.equal(view.getLevel(), 'dependency');
+  assert.equal(visibleIn(level(root, 'entry')), false);
+  assert.deepEqual(pageStates(root), tileLines(root), 'the tile shows the Guard page\'s line states');
+  client.answer = ready({ generation: 8 });
+  await platform.fire();
+  assert.equal(view.getLevel(), 'dependency', 'the chosen level survives a poll');
+  byAria(root, 'Back to Epoptis Observer').dispatch('click');
+  assert.equal(view.getLevel(), 'entry');
+  enter(root);
+  view.deactivate();
+  view.activate({ isCurrent: () => true });
+  assert.equal(view.getLevel(), 'entry', 'entering the view again shows the entry level');
+  view.dispose();
+});
+
+test('entry level: an unavailable Observer keeps the tile with Unavailable and no lines; the cause once at page level', async () => {
+  const { view, root, platform, client } = await openView(ready());
+  client.answer = { state: 'UNAVAILABLE', cause: 'no_answer', checkedAt: 3, health: null };
+  await platform.fire();
+  const entry = level(root, 'entry');
+  assert.deepEqual(badges(all(entry, (n) => hasClass(n, 'guards-head'))[0]), ['offline:Observer Unavailable']);
+  assert.ok(visibleIn(tile(root)), 'the tile stays');
+  assert.deepEqual(badges(tile(root)).filter((b) => visibleIn(all(tile(root), (n) => n.textContent === b.split(':')[1])[0])),
+    ['offline:Unavailable']);
+  assert.equal(visibleIn(all(tile(root), (n) => hasClass(n, 'guards-tile-lines'))[0]), false, 'no lines');
+  const text = all(entry, (n) => visibleIn(n) && n.tagName === 'P').map((n) => n.textContent).join(' | ');
+  assert.equal((text.match(/No answer from the Observer/g) || []).length, 1, 'the cause once');
+  view.dispose();
+});
+
+test('Dependency Guard: compact title line, the filter row inside the upper box, Issues, the list with data', async () => {
+  const { view, root } = await openView(ready());
+  enter(root);
+  const guard = level(root, 'guard');
+  const head = all(guard, (n) => hasClass(n, 'guards-head'))[0];
+  assert.ok(hasClass(head, 'os-compact'), 'the title line is compact');
+  assert.deepEqual(head.children.slice(0, 2).map((c) => c.textContent), ['Dependency Guard', 'Observer Ready']);
+  assert.match(head.textContent, /Last updated .*Scan all/, 'Last updated and Scan all in the title line');
+  assert.ok(visibleIn(byAria(root, 'Back to Epoptis Observer')), 'the back path names Epoptis Observer');
+  const upper = all(guard, (n) => hasClass(n, 'guards-upper'))[0];
+  assert.deepEqual([hasClass(upper, 'os-section'), hasClass(upper, 'os-compact')], [true, true]);
+  assert.equal(upper.children[upper.children.length - 1].attributes['aria-label'], 'Filters',
+    'the filter row is the last line inside the upper box');
+  const sections = all(guard, (n) => hasClass(n, 'os-section'));
+  assert.equal(sections.length, 2, 'two boxes, no third for the filters');
+  assert.deepEqual(all(guard, (n) => n.tagName === 'H3').map((n) => n.textContent), [], 'no Dependencies heading');
+  assert.ok(!/\bShow\b|Problems|world/i.test(guard.textContent), 'no Show label, no Problems, no "world"');
+  assert.deepEqual([button(root, 'Issues').attributes['aria-pressed'], button(root, 'All').attributes['aria-pressed']],
+    ['true', 'false']);
   assert.equal(view.getFilters().scope, 'all');
-  assert.deepEqual(options(selectNamed(root, 'Environment')),
+  assert.deepEqual(options(byAria(root, 'Environment')),
     ['All environments', 'Production', 'Development', 'Development Lane 1', 'Development Lane 2']);
-  assert.deepEqual(all(root, (n) => n.tagName === 'TH').map((n) => n.textContent),
+  assert.deepEqual(all(guard, (n) => n.tagName === 'TH').map((n) => n.textContent),
     ['Environment', 'Area', 'Dependency', 'Installed', 'Declared', 'Latest', 'Status']);
+  assert.ok(hasClass(all(guard, (n) => n.tagName === 'TABLE')[0], 'os-compact'), 'tight table rows');
   assert.deepEqual(bodyRows(root).map((r) => [r[0], r[1], r[2], r[6]]), [
     ['Development Lane 1', 'Os (Python)', 'environmentCheck', 'Deviation'],
     ['Development Lane 1', 'Os (Python)', 'interpreter-conformityCheck', 'Not verifiable'],
     ['Development Lane 2', 'Assessment Center (Python)', 'x', 'ObservedOutdated'],
-    ['Production, Development Lane 1', 'PC tools', 'uv', 'Deviation'],
-  ], 'All environments, Problems, with data on the first render');
-  // The lines: one per environment in roots.
-  assert.deepEqual(all(root, (n) => hasClass(n, 'guards-line-name')).map((n) => n.textContent),
-    ['Production', 'Development Lane 1', 'Development Lane 2']);
+    ['Production, Development Lane 1', 'Tools', 'uv', 'Deviation'],
+  ], 'All environments, Issues, with data on entering');
   assert.deepEqual(badges(line(root, 'lane_1')), ['degraded:1 deviation', 'unknown:1 not verifiable']);
   assert.deepEqual(badges(line(root, 'lane_2')), ['healthy:OK', 'stale:Outdated']);
-  assert.deepEqual(badges(line(root, 'production')), ['degraded:1 deviation', 'info:Scanning']);
   assert.match(line(root, 'lane_2').textContent, /Next scan -/);
   assert.deepEqual([byAria(root, 'Schedule of Development Lane 1').value, byAria(root, 'Schedule of Production').value,
     byAria(root, 'Schedule of Development Lane 2').value], ['Daily', 'Weekly', 'No']);
-  assert.deepEqual(options(byAria(root, 'Schedule of Development Lane 2')), ['Off', 'Daily', 'Weekly', 'Monthly']);
   view.dispose();
 });
 
-test('page: Show filters; Spark agent rows as Deployed; "?" for a missing latest; Mixed is shown, never chosen', async () => {
+test('Dependency Guard: filters; Spark agent rows as Deployed; "?" for a missing latest; No issues; Mixed is shown, never chosen', async () => {
   const { view, root, client, platform } = await openView(ready());
+  enter(root);
   button(root, 'All').dispatch('click');
-  pick(selectNamed(root, 'Environment'), 'production');
-  pick(selectNamed(root, 'Area'), 'Spark agent (Python)');
+  pick(byAria(root, 'Environment'), 'production');
+  pick(byAria(root, 'Area'), 'Spark agent (Python)');
   assert.deepEqual(bodyRows(root).map((r) => [r[2], r[3], r[4], r[5], r[6]]), [
     ['lock-currencyCheck', '–', '–', '–', 'OK'],
     ['environmentCheck', '–', '–', '–', 'Deployed'],
     ['interpreter-conformityCheck', '–', '–', '–', 'Deployed'],
     ['fastapi', 'deployed', '>=0.118.3', '0.165.0', 'Deployed'],
   ]);
-  pick(selectNamed(root, 'Environment'), 'lane_1');
-  assert.equal(selectNamed(root, 'Area').value, '', 'an area the environment lacks falls back to All areas');
-  const search = all(root, (n) => n.tagName === 'INPUT')[0];
+  pick(byAria(root, 'Environment'), 'lane_1');
+  assert.equal(byAria(root, 'Area').value, '', 'an area the environment lacks falls back to All areas');
+  const search = byAria(root, 'Search dependencies');
   search.value = 'pyd';
   search.dispatch('input');
   assert.deepEqual(bodyRows(root).map((r) => [r[2], r[5]]), [['pydantic', '?']]);
-  button(root, 'Problems').dispatch('click');
-  assert.deepEqual(bodyRows(root), [], 'pydantic is no problem');
-  assert.match(root.textContent, /No problems\. Choose All to see every dependency\./);
-  assert.deepEqual([button(root, 'Problems').attributes['aria-pressed'], button(root, 'All').attributes['aria-pressed']],
-    ['true', 'false']);
+  button(root, 'Issues').dispatch('click');
+  assert.deepEqual(bodyRows(root), [], 'pydantic is no issue');
+  assert.match(root.textContent, /No issues\. Choose All to see every dependency\./);
 
   client.schedule_ = { entries: [...SCHEDULE.entries,
     { guard_id: 'x', physical_environment_id: 'lane_1', cadence: 'Weekly', next_due: null }] };
@@ -748,8 +843,9 @@ test('page: Show filters; Spark agent rows as Deployed; "?" for a missing latest
   view.dispose();
 });
 
-test('page actions: Scan all queues three targets; one at a time; Busy; a line\'s Scan and schedule; the grant hint', async () => {
+test('Dependency Guard actions: Scan all queues three targets; one at a time; Busy; a line\'s Scan and schedule; the grant hint', async () => {
   const { view, root, doc, platform, client, access } = await openView(ready());
+  enter(root);
   const controls = () => [button(root, 'Scan all'), byAria(root, 'Scan Production'),
     byAria(root, 'Schedule of Development Lane 2')];
   button(root, 'Scan all').dispatch('click');
@@ -764,6 +860,7 @@ test('page actions: Scan all queues three targets; one at a time; Busy; a line\'
   await settle();
   for (const control of controls()) assert.deepEqual([control.disabled, control.attributes['aria-busy']], [false, 'false']);
   const outcome = all(root, (n) => hasClass(n, 'guards-outcome'))[0];
+  assert.ok(hasClass(outcome.parentNode, 'guards-head'), 'the last outcome stands in the title line');
   assert.ok(badges(outcome).includes('healthy:Queued'));
   const toast = all(doc.body, (n) => hasClass(n, 'os-toast'))[0];
   assert.deepEqual([toast.attributes['data-status'], toast.textContent],
@@ -801,12 +898,14 @@ test('page actions: Scan all queues three targets; one at a time; Busy; a line\'
   view.dispose();
 });
 
-test('page: PAUSED replaces Scan all with Recover (scope all, recovery); the lines\' scans are disabled', async () => {
+test('Dependency Guard: PAUSED replaces Scan all with Recover (scope all, recovery); the lines\' scans are disabled', async () => {
   const paused = { ...ready({ readiness: 'PAUSED', pause: { reason: 'STORE_FAILED', detail: null } }), state: 'PAUSED' };
   const { view, root, access } = await openView(paused);
+  enter(root);
   assert.equal(visibleIn(button(root, 'Scan all')), false);
   assert.equal(visibleIn(button(root, 'Recover')), true);
-  assert.match(root.textContent, /Recover clears the pause and collects every environment once/);
+  assert.match(all(root, (n) => hasClass(n, 'guards-head') && hasClass(n, 'os-compact'))[0].textContent,
+    /Recover clears the pause and collects every environment once/, 'Recover with its line in the title line');
   for (const env of ['Production', 'Development Lane 1', 'Development Lane 2']) {
     assert.equal(byAria(root, `Scan ${env}`).disabled, true, env);
   }
@@ -820,17 +919,18 @@ test('page: PAUSED replaces Scan all with Recover (scope all, recovery); the lin
   view.dispose();
 });
 
-test('page: an unavailable Observer keeps the page with its cause and no data; nothing can be sent; deactivate stops reads', async () => {
+test('Dependency Guard: an unavailable Observer keeps the page with its cause and no data; nothing can be sent; deactivate stops reads', async () => {
   const { view, root, platform, client, access } = await openView(ready());
+  enter(root);
   client.answer = { state: 'UNAVAILABLE', cause: 'no_answer', checkedAt: 3, health: null };
   await platform.fire();
-  const head = all(root, (n) => hasClass(n, 'guards-head'))[0];
-  assert.deepEqual(badges(head), ['offline:Observer Unavailable']);
-  assert.match(root.textContent, /Unavailable\. No answer from the Observer/);
-  assert.equal(all(root, (n) => n.tagName === 'H2')[0].textContent, 'Epoptis Observer', 'the page stays');
-  assert.equal(visibleIn(all(root, (n) => hasClass(n, 'guards-lines'))[0]), false, 'no environment lines');
-  assert.equal(visibleIn(all(root, (n) => n.tagName === 'TABLE')[0]), false, 'no list');
-  assert.match(root.textContent, /Last updated -/);
+  assert.equal(view.getLevel(), 'dependency');
+  const guard = level(root, 'guard');
+  assert.deepEqual(badges(all(guard, (n) => hasClass(n, 'guards-head'))[0]), ['offline:Observer Unavailable']);
+  assert.match(guard.textContent, /Unavailable\. No answer from the Observer/);
+  assert.equal(visibleIn(all(guard, (n) => hasClass(n, 'guards-upper'))[0]), false, 'no lines, no filters');
+  assert.equal(visibleIn(all(guard, (n) => n.tagName === 'TABLE')[0]), false, 'no list');
+  assert.match(guard.textContent, /Last updated -/);
   assert.equal(button(root, 'Scan all').disabled, true);
   button(root, 'Scan all').dispatch('click');
   assert.equal(access.sent.length, 0);

@@ -1,5 +1,6 @@
-// Pure mapping for the Os page "Epoptis Observer" (BL-192 AP-7, WO-7-G):
-// Observer documents in, environment lines, list rows and words out. No DOM,
+// Pure mapping for the Os view "Epoptis Observer" and its Dependency Guard
+// (BL-192 AP-7, WO-7-G/7-H): Observer documents in, environment lines, list
+// rows and words out. No DOM,
 // no fetch, no clock reads (times are passed in), no globals.
 //
 // Sources (Observer FACT_SHEET, binding):
@@ -33,17 +34,35 @@ export const SHOW_LABELS = Object.freeze({
   lane_1: 'Development Lane 1', lane_2: 'Development Lane 2',
 });
 
-/** Area names (PL ruling, WO-7-G); an unmapped id is shown as it is. */
+/** The five areas (PL ruling, WO-7-H); an unmapped id is shown as it is. */
 export const AREA_NAMES = Object.freeze({
   'uv-world-root': 'Os (Python)',
   'uv-world-assessment': 'Assessment Center (Python)',
   'uv-world-device-agents': 'Spark agent (Python)',
-  'cargo-world-observer': 'Observer (Rust)',
-  'cargo-world-seed': 'Seed (Rust)',
-  caddy: 'Bundled tools',
-  'tunnel-client': 'Bundled tools',
-  [HOST_GUARD]: 'PC tools',
+  'cargo-world-observer': 'Rust',
+  'cargo-world-seed': 'Rust',
+  caddy: 'Tools',
+  'tunnel-client': 'Tools',
+  [HOST_GUARD]: 'Tools',
 });
+
+/** The dependency name of a subject shown as one row (no rows, no checks; WO-7-H). */
+export const SUBJECT_NAMES = Object.freeze({
+  'cargo-world-seed': 'Crate stock (seed)',
+  'cargo-world-observer': 'Observer',
+});
+
+export function subjectName(guard) {
+  return Object.prototype.hasOwnProperty.call(SUBJECT_NAMES, guard) ? SUBJECT_NAMES[guard] : areaLabel(guard);
+}
+
+/** A subject's own fact longer than this is shortened in its cell (the whole text in `full`). */
+export const SHORT_FACT = 32;
+
+/** The guards of the entry level (WO-7-H): one tile each, in this order. */
+export const GUARDS = Object.freeze([
+  Object.freeze({ id: 'dependency', title: 'Dependency Guard' }),
+]);
 
 export function areaLabel(id) {
   return Object.prototype.hasOwnProperty.call(AREA_NAMES, id) ? AREA_NAMES[id] : String(id);
@@ -159,7 +178,7 @@ function subjectRows(subject, env) {
   if (subject.applicability === 'NOT_APPLICABLE') {
     // Shown, never counted, never a problem (PL ruling: key on applicability).
     return [{
-      ...base, key: `${env}|${subject.guard}|na`, dependency: base.area, kind: 'AREA',
+      ...base, key: `${env}|${subject.guard}|na`, dependency: subjectName(subject.guard), kind: 'AREA',
       installed: '', declared: '', latest: '', status: 'NOT_APPLICABLE', stale: false,
       detail: 'Does not apply to this environment.',
     }];
@@ -189,14 +208,29 @@ function subjectRows(subject, env) {
       detail: deployed ? '' : (row.reason || ''),
     });
   }
-  if (rows.length === 0) {
-    rows.push({
-      ...base, key: `${env}|${subject.guard}|none`, dependency: base.area, kind: 'AREA',
-      installed: '', declared: '', latest: '', status: 'UNKNOWN',
-      detail: subject.error && subject.error.detail ? subject.error.detail : 'No observation yet.',
-    });
-  }
+  if (rows.length === 0) rows.push(subjectRow(subject, base));
   return rows;
+}
+
+// A subject with no rows and no checks (e.g. the crate stock, locked, not
+// built): one row from its own facts, its status from its conformity; `No data
+// yet` only when it was never collected.
+function subjectRow(subject, base) {
+  const never = !subject.last_success_at;
+  const short = (fact) => {
+    const text = value(fact);
+    return text.length > SHORT_FACT ? `${text.slice(0, SHORT_FACT - 1)}…` : text;
+  };
+  const status = never ? 'NO_DATA' : (subject.conformity === 'NOT_DECLARED' ? 'NOT_DECLARED' : statusKey(subject.conformity));
+  const full = [['Installed', subject.installed], ['Declared', subject.declared], ['Latest', subject.latest]]
+    .filter(([, fact]) => value(fact).length > SHORT_FACT).map(([name, fact]) => `${name}: ${value(fact)}`);
+  return {
+    ...base, key: `${base.env}|${subject.guard}|subject`, dependency: subjectName(subject.guard), kind: 'SUBJECT',
+    installed: never ? '' : short(subject.installed), declared: never ? '' : short(subject.declared),
+    latest: never ? '' : short(subject.latest), status,
+    detail: never && subject.error && subject.error.detail ? subject.error.detail : '',
+    full: never ? '' : full.join(' · '),
+  };
 }
 
 /**
@@ -243,15 +277,15 @@ export function listRows(current, envs) {
 
 // --- the one counting rule (lines, filter, badges) ---------------------------
 
-/** A problem: a deviation, not verifiable, or outdated data. */
-export function isProblem(row) {
+/** An issue: a deviation, not verifiable, or outdated data. */
+export function isIssue(row) {
   return row.status === 'DEVIATION' || row.status === 'UNKNOWN' || Boolean(row.stale);
 }
 
 /**
  * Deviations (DRIFT rows, violated checks), not verifiable (UNKNOWN rows and
  * checks) and outdated rows. Never counted: NOT_APPLICABLE, NOT_DECLARED,
- * OBSERVED, DEPLOYED, a missing latest.
+ * OBSERVED, DEPLOYED, No data yet, a missing latest.
  */
 export function countRows(rows) {
   return {
@@ -372,13 +406,13 @@ export function areasOf(rows) {
  * The rows the list shows.
  *
  * @param {Array<object>} rows
- * @param {{problems?: boolean, area?: string, text?: string}} filters
- *   problems (default): deviations, not verifiable and outdated rows only.
+ * @param {{issues?: boolean, area?: string, text?: string}} filters
+ *   issues (default): deviations, not verifiable and outdated rows only.
  */
-export function filterRows(rows, { problems = true, area = '', text = '' } = {}) {
+export function filterRows(rows, { issues = true, area = '', text = '' } = {}) {
   const needle = String(text || '').trim().toLowerCase();
   return rows.filter((row) => {
-    if (problems && !isProblem(row)) return false;
+    if (issues && !isIssue(row)) return false;
     if (area && row.area !== area) return false;
     if (needle && !`${row.dependency} ${row.detail}`.toLowerCase().includes(needle)) return false;
     return true;

@@ -1,65 +1,87 @@
-/* The page "Epoptis Observer" (BL-192 AP-7, WO-7-G): layout only (concept
+/* The view "Epoptis Observer" (BL-192 AP-7, WO-7-G/7-H): layout only (concept
  * §D5a). Every look is the shared rule set of css/components.css (os-section,
- * os-badge, os-btn, os-select, os-input, os-table, os-empty, os-pending,
- * os-callout, os-meta, os-strip, os-toast); this file places the pieces on
- * the token spacing scale. One page, two areas: Dependencies (lines and the
- * Show row), then the list. */
+ * os-compact, os-card, os-card-button, os-badge, os-btn, os-select, os-input,
+ * os-table, os-empty, os-pending, os-callout, os-meta, os-strip, os-toast);
+ * this file places the pieces on the token spacing scale. Two levels: the
+ * entry level (one tile per Guard) and the compact Dependency Guard page. */
 
 .guards-view {
   display: grid;
-  row-gap: var(--os-space-4);
-  padding: var(--os-space-6);
+  padding: var(--os-space-4) var(--os-space-6);
   min-width: 0;
-}
-
-/* The title with the Observer's state beside it. */
-.guards-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--os-space-2) var(--os-space-3);
 }
 
 /* A hidden piece stays hidden (a class rule would beat the browser's own). */
 .guards-view [hidden] { display: none; }
 
-/* Top right of Dependencies: Last updated, Scan all (or Recover), the outcome. */
-.guards-updated,
-.guards-outcome {
+.guards-level {
+  display: grid;
+  row-gap: var(--os-space-3);
+  min-width: 0;
+}
+
+/* The title line: title, Observer badge, outcome, then Last updated and the
+ * scan (or Recover) at the right. */
+.guards-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--os-space-2) var(--os-space-3);
 }
+.guards-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--os-space-2) var(--os-space-3);
+  margin-left: auto;
+}
+.guards-outcome,
+.guards-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--os-space-2);
+}
 
-/* One line per environment: name, state, next scan, schedule, Scan. */
+/* The entry level: one tile per Guard in a wrapping grid. */
+.guards-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: var(--os-space-4);
+}
+.guards-tile { row-gap: var(--os-space-2); }
+.guards-tile-lines {
+  display: grid;
+  row-gap: var(--os-space-1);
+}
+.guards-tile-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--os-space-2);
+}
+
+/* The upper box: one narrow line per environment, then the filter row. */
 .guards-lines {
   display: grid;
-  row-gap: var(--os-space-2);
+  row-gap: var(--os-space-1);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 .guards-line {
   display: grid;
-  grid-template-columns: minmax(160px, 1fr) minmax(200px, 2fr) minmax(160px, 1fr) auto auto;
-  align-items: end;
-  gap: var(--os-space-2) var(--os-space-3);
-  padding: var(--os-space-2) 0;
+  grid-template-columns: minmax(150px, 1fr) minmax(220px, 2fr) minmax(170px, 1fr) auto auto;
+  align-items: center;
+  gap: var(--os-space-1) var(--os-space-3);
 }
-.guards-line-state {
-  align-self: center;
-}
-
 .guards-filters {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
-  gap: var(--os-space-3);
-}
-.guards-filter {
-  display: grid;
-  row-gap: var(--os-space-1);
+  align-items: center;
+  gap: var(--os-space-2) var(--os-space-3);
+  padding-top: var(--os-space-1);
 }
 
 /* The list scrolls sideways on a narrow window instead of squeezing. */
@@ -75,8 +97,9 @@
 }
 
 @media (max-width: 900px) {
-  .guards-view { padding: var(--os-space-4); }
-  .guards-line { grid-template-columns: 1fr; }
+  .guards-view { padding: var(--os-space-3); }
+  .guards-line { grid-template-columns: 1fr 1fr; }
+  .guards-head-actions { margin-left: 0; }
 }
 
 /* The rail item: the shell's one stroke icon family (a shield with an eye). */

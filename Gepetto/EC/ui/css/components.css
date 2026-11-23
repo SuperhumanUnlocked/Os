@@ -1046,8 +1046,50 @@ textarea.os-input { resize: vertical; }
   mask: var(--os-section-glyph) center / 20px 20px no-repeat;
 }
 
+/* --- density and the card as one control (BL-192 WO-7-H) --------------------- */
+
+/* Compact: a container that leaves the room to a long list below it. Controls
+ * are one spacing step lower than the standard control height; sections and
+ * table rows keep the tight steps of the scale. No new token: every value is
+ * derived from the existing ones. */
+.os-compact .os-btn,
+.os-compact .os-select {
+  height: calc(var(--os-control-height) - var(--os-space-2));
+}
+.os-compact .os-btn { padding: 0 var(--os-space-3); }
+.os-compact .os-input,
+.os-compact .os-select {
+  min-height: calc(var(--os-control-height) - var(--os-space-2));
+}
+.os-compact .os-input {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+.os-section.os-compact {
+  row-gap: var(--os-space-2);
+  padding: var(--os-space-2) var(--os-space-3);
+}
+.os-table.os-compact td { padding: var(--os-space-1) var(--os-space-3); }
+
+/* A card that is one control (a tile): the card's look, a button's states. */
+.os-card.os-card-button {
+  display: grid;
+  width: 100%;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: box-shadow var(--os-motion-popover) var(--os-ease-out);
+}
+.os-card.os-card-button:hover { box-shadow: var(--os-elev-1), inset 0 0 0 1px var(--os-color-border-strong); }
+.os-card.os-card-button:focus-visible {
+  outline: var(--os-focus-ring);
+  outline-offset: var(--os-focus-offset);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .os-btn { transition: none; }
+  .os-card.os-card-button { transition: none; }
   .os-input,
   .os-select,
   .os-composer { transition: none; }
