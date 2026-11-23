@@ -370,7 +370,14 @@ config, error = probes.load_config_safely()
 if config is None:
     print(json.dumps({"error": error}))
     raise SystemExit(0)
-context = config.as_context()
+# Derived keys (BL-192 AP-8): the Epoptis Observer's port is Os + 820 and has
+# no config key. An outgoing release older than that has no sixth service and
+# no helper; its bare context is then the whole answer.
+try:
+    from Gepetto.EC.bootstrap.facts import with_derived_keys
+except ImportError:
+    with_derived_keys = dict
+context = with_derived_keys(config.as_context())
 services = {fact.identity: expected_port(fact, context) for fact in SERVICE_FACTS}
 ports = sorted(set(services.values()))
 observed = probes.observe_ports(ports)

@@ -15,13 +15,14 @@ is the defect.
 
 ## 1. Purpose and Boundaries
 
-Start the five managed Workbench services **once**, deterministically, with
+Start the managed MainHost services **once**, deterministically, with
 every outcome classified. This package is START campaign machinery. Operator
 lifecycle verbs `start|status|stop|restart` are owned by
 `Gepetto.EC.mainhost_lifecycle` and exposed through `gepetto.cmd`.
 
-**Managed scope** is exactly five services: `access`, `router`, `workerbee`,
-`m2`, `caddy`. Out of scope by rule: the ChatGPT tunnel and the MCP stdio
+**Managed scope** is exactly six services: the five Workbench services
+`access`, `router`, `workerbee`, `m2`, `caddy`, and the optional Epoptis
+Observer `epoptis` (BL-192 AP-8, §9). Out of scope by rule: the ChatGPT tunnel and the MCP stdio
 adapters (`external_1`, `external_2`). HelperHost Heavy is a separate lifecycle
 scope.
 
@@ -134,7 +135,7 @@ gepetto --help
 gepetto lane-provision <args>
 ```
 
-Default scope is the five managed services. Unknown identities and invalid
+Default scope is the six managed services. Unknown identities and invalid
 arguments exit 2. There is no `--force`. `--release` (START/RESTART only, once,
 any position after the verb) runs the mutating DB preflight as
 `preflight --release`: a planned snapshot/seed restore is not executed, the DB
@@ -229,6 +230,31 @@ persistent copy.
 Runtime-target connectivity is part of the same fingerprinted static config
 hydrated by every campaign participant. Bootstrap exports no Router
 connectivity ENV and introduces no endpoint parsing or alternate authority.
+
+### Derived resolution keys
+
+`facts.with_derived_keys(context)` is the one place keys that loader output
+can never carry are added. It is pure and reads nothing.
+
+- **Preflight** resolves every fact against `with_derived_keys(config.as_context())`
+  plus the launch anchors `_repo_root`, `_bundle_root` and `_interpreter`.
+- **Lifecycle operations** (`mainhost_lifecycle.operations`: STATUS and the
+  mutating verbs) use the same call.
+- **The release flow's services probe** (`tools/release/release-common.ps1`)
+  uses it too, and falls back to the bare context on an outgoing release that
+  predates it.
+
+Bare `config.as_context()` cannot resolve the sixth fact's port.
+
+| Key | Value |
+|---|---|
+| `_epoptis.port` | `services.caddy.port + 820` (`EPOPTIS_PORT_OFFSET`). This is the pairing the Observer enforces in reverse. It has no config key and no ENV key, and is omitted only when the Caddy port itself is missing. |
+| `_epoptis.lane_command` | `<_bundle_root>\Epoptis\dependency_reporting\Invoke-Observer.ps1` (`EPOPTIS_LANE_COMMAND`, joined as a string; `facts.py` stays free of OS access). `_bundle_root` is the loader's `<code root>\Gepetto`. |
+
+Both always resolve, so the Observer can never fail `facts_resolvable`. A
+missing script, binary, receipt or machine-file entry is a start-time failure
+of that optional service, never a preflight failure. MainHost never reads the
+machine file: the lane command selects the instance by port.
 
 ---
 
@@ -746,6 +772,7 @@ answer a different question than the service's own bind.
 | `expected_port(fact, context)` | pure | Resolve declared port | `int` |
 | `resolve_placeholders(template, context)` | pure | Substitute `{dotted.path}` | `str` |
 | `fact_for(identity, facts=None)` | pure | Look up one service fact | `ServiceFact` |
+| `with_derived_keys(context)` | pure | Context plus the derived `_epoptis` keys (§3) | `dict` |
 | `required_env_keys(facts=None)` | pure | Declared `GEPETTO_*` requirement set | `tuple[str, ...]` |
 | `campaign_outcome(transitions, facts=None)` | pure | Aggregate per-service outcomes | `(verdict, cause, detail)` |
 | `render(report)` | pure | Final report text | `str` |
@@ -807,6 +834,7 @@ print(start.verdict.value, start.cause.value,
 | `workerbee` | `-m Gepetto.EC.workerbee.http_adapter` | `services.workerbee.port` | `URL /health` | no | — |
 | `m2` | `-m Gepetto.M2.service` | `services.m2.port` | `URL /health` (503 = not ready, §5) | no | — |
 | `caddy` | `{paths.caddy_bin} run --config {paths.caddyfile}` | `services.caddy.port` | `URL /` | **yes** | — |
+| `epoptis` | `{_epoptis.lane_command} start {_epoptis.port}` | `_epoptis.port` (derived, §3) | `URL http://127.0.0.1:<port>/health` | no | — |
 
 `router` evidence returns 200 for process liveness only; the backend verdict is
 in the body and is **not** a readiness contract — the bootstrap defines none of
@@ -815,6 +843,21 @@ its own.
 `caddy` evidence is a direct `URL` of `WORKBENCH_UI` (`/`). It proves the static
 Workbench HTTP entrypoint is served and has no Access prerequisite. Access
 remains independently bootstrap-required with its own `URL /health`.
+
+`epoptis` (BL-192 AP-8) is optional, so its failure leaves START
+DEGRADED_USABLE. Its pane runs the lane command, `Invoke-Observer.ps1 start
+<port>`, through the pane's own pwsh. The port is positional because the pane
+script quotes every argument, and a quoted `-Port` would arrive as a value.
+The lane command verifies the build receipt, so MainHost never builds.
+
+- **Owner signature:** `epoptis-observer.exe`, found through the port's
+  listener like every other service. No PID record is kept.
+- **`lifecycle.stop_command`:** `{_epoptis.lane_command} stop {_epoptis.port}`.
+  It is the Observer's own orderly stop: 0 stopped, 4 not running, 5 not ended
+  within 30 s, 1 error, 2 refused by the lane command.
+  - This slice only declares it. The STOP path that runs it, in a PowerShell 7
+    host, in place of CTRL_BREAK, is a later slice.
+  - The five other services declare none and keep the generic stop.
 
 ### Port classes
 
@@ -885,7 +928,7 @@ RESTART `FAILED(cause=BLOCKED)` (exit 1), a non-required one `DEGRADED_USABLE`
 | `config_loadable` | `load_config()` raised |
 | `persistence_dry_run` | dry-run exit != 0 (incl. `NOT_PRODUCTION_ROOT` on a marked state root, exit 3 on a resilience-policy fallback), or not executed |
 | `env_derivable` | a required `GEPETTO_*` has no `ENV_OVERRIDES` entry or no config value |
-| `facts_resolvable` | a service-fact placeholder does not resolve |
+| `facts_resolvable` | a service-fact placeholder (launch, owner signature, evidence or `lifecycle.stop_command`) does not resolve; the derived `_epoptis` keys always do |
 | `spark_provisioning` | never fails — present only when the loader reports a warning, which it carries into the report |
 
 A failed preflight returns an **empty** `env_map` and `context`, and the

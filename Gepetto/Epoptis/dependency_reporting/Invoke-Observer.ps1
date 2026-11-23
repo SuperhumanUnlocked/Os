@@ -31,8 +31,16 @@
             in the foreground of THIS terminal (no service, no detached
             process) until it is ended, and returns its exit code. Two ways
             end an instance: Ctrl+C in this terminal (or closing it), or the
-            stop verb from another terminal. -Instance is required; -Config
-            defaults to the machine file.
+            stop verb from another terminal. -Config defaults to the machine
+            file.
+
+    The instance is named by -Instance <id>, or selected by -Port <n>
+    (positional after the verb): the one entry under `instances` in -Config
+    whose `port` is <n>. MainHost starts and stops the Observer this way
+    (Bootstrap FACT_SHEET, service `epoptis`): it knows its Os port and the
+    Observer port is Os + 820, but it never reads the machine file. No entry,
+    or more than one, with that port is a refusal naming the port. start, stop
+    and rebuild-state take exactly one of the two.
 
     stop    Never builds; the same refusals as start. Then runs
 
@@ -54,8 +62,10 @@
             instance's state directory).
 
     Exit codes: 0 success (start, stop, rebuild-state: the Observer's own
-    code), 1 build or tool failure, 2 refused (missing argument, binary,
-    receipt or hash mismatch, or PowerShell older than 7.1: every verb needs
+    code), 1 build or tool failure, 2 refused (missing or conflicting
+    instance argument, no or several instances with the given port, an
+    unreadable machine file, missing binary, receipt or hash mismatch, or
+    PowerShell older than 7.1: every verb needs
     the .NET 5 SHA256.HashData of the lane key, and the refusal names the
     required and the found version).
 
@@ -70,12 +80,20 @@
 
 .EXAMPLE
     pwsh -NoProfile -File D:\Gepetto_Os\Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 rebuild-state -Instance lane-1
+
+.EXAMPLE
+    pwsh -NoProfile -File D:\Gepetto_Os\Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 stop 18900
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory, Position = 0)]
     [ValidateSet('build', 'start', 'stop', 'rebuild-state')]
     [string]$Verb,
+
+    # Positional on purpose: the MainHost pane script quotes every argument,
+    # and a quoted '-Port' reaches PowerShell as a value, never a parameter.
+    [Parameter(Position = 1)]
+    [int]$Port,
 
     [string]$Instance,
 
@@ -84,6 +102,8 @@ param(
 
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
+# Read here: inside a function $PSBoundParameters is that function's own.
+$PORT_GIVEN = $PSBoundParameters.ContainsKey('Port')
 
 # The lowest PowerShell every verb runs on: the lane key below uses the static
 # SHA256.HashData (.NET 5, PowerShell 7.1). Checked first, so an older host
@@ -217,11 +237,44 @@ function Invoke-Build {
     exit 0
 }
 
-# The checks start and rebuild-state share: an instance, and the binary that the
-# receipt of the last build names, built from this lane's Cargo.lock. Returns the
-# receipt.
+# The instance id for start, stop and rebuild-state: -Instance as given, or the
+# one machine-file entry whose port is -Port. Only the instance keys and their
+# ports are read here; the Observer itself still validates the whole file.
+function Resolve-Instance {
+    $byPort = $PORT_GIVEN
+    $named = -not [string]::IsNullOrWhiteSpace($Instance)
+    if ($byPort -and $named) { Write-Refusal "$Verb takes -Instance <id> or -Port <n>, not both" }
+    if ($named) { return $Instance }
+    if (-not $byPort) { Write-Refusal "$Verb needs -Instance <id> or -Port <n>" }
+    if ($Port -lt 1 -or $Port -gt 65535) { Write-Refusal "port $Port is not a TCP port (1..65535)" }
+    try {
+        $machine = Get-Content -LiteralPath $Config -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable
+    } catch {
+        Write-Refusal "port ${Port}: machine file $Config is not readable JSON: $($_.Exception.Message)"
+    }
+    $instances = if ($machine -is [System.Collections.IDictionary]) { $machine['instances'] } else { $null }
+    if ($instances -isnot [System.Collections.IDictionary]) {
+        Write-Refusal "port ${Port}: machine file $Config has no instances object"
+    }
+    $matched = @(
+        foreach ($key in $instances.Keys) {
+            $entry = $instances[$key]
+            $value = if ($entry -is [System.Collections.IDictionary]) { $entry['port'] } else { $null }
+            if (($value -is [long] -or $value -is [int]) -and $value -eq $Port) { $key }
+        }
+    )
+    if ($matched.Count -eq 0) { Write-Refusal "port ${Port}: no instance in $Config has this port" }
+    if ($matched.Count -gt 1) {
+        Write-Refusal "port ${Port}: instances $($matched -join ', ') in $Config all have this port"
+    }
+    return $matched[0]
+}
+
+# The checks start, stop and rebuild-state share: an instance, and the binary
+# that the receipt of the last build names, built from this lane's Cargo.lock.
+# Returns the receipt.
 function Assert-BuiltObserver {
-    if ([string]::IsNullOrWhiteSpace($Instance)) { Write-Refusal "$Verb needs -Instance <id>" }
+    $script:Instance = Resolve-Instance
     if (-not (Test-Path -LiteralPath $binaryPath -PathType Leaf)) {
         Write-Refusal "no binary at $binaryPath; run: build"
     }

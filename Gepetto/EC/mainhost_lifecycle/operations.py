@@ -14,7 +14,12 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from Gepetto.EC.bootstrap.facts import SERVICE_FACTS, ServiceFact, fact_for
+from Gepetto.EC.bootstrap.facts import (
+    SERVICE_FACTS,
+    ServiceFact,
+    fact_for,
+    with_derived_keys,
+)
 from Gepetto.EC.bootstrap.lock import CampaignLock, GuardReason, LockOutcome
 from Gepetto.EC.bootstrap.observations import CampaignObservations, PortObservation
 from Gepetto.EC.bootstrap.planning import CampaignCause, CampaignVerdict
@@ -440,7 +445,8 @@ class MainHostOperations:
                 services=services,
                 steps=("OBSERVE",),
             )
-        context = config.as_context()
+        # Derived keys (BL-192 AP-8): the Observer's port resolves only there.
+        context = with_derived_keys(config.as_context())
         # Full inventory observation so evidence_requires can see dependency
         # evidence even when the requested STATUS scope is a subset.
         observations = self.observe(context, SERVICE_FACTS)
@@ -541,7 +547,7 @@ class MainHostOperations:
                 reclaimed=False,
             )
         try:
-            return body(guard, outcome, config.as_context())
+            return body(guard, outcome, with_derived_keys(config.as_context()))
         finally:
             guard.release()
 

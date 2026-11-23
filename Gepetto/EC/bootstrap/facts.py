@@ -92,13 +92,24 @@ class LifecycleFact:
     Owner-signature evidence stays on `LaunchSpec` — duplicating it here would
     be a second identity. Stop timing is not declared until a measured
     service-specific variation exists.
+
+    `stop_command` is the service's own orderly-stop command as an argv
+    template (placeholders like `launch`), run in place of the generic
+    CTRL_BREAK step; the bounded same-incarnation force stays the fallback.
+    Empty means the generic stop path. Declared here (BL-192 AP-8); the STOP
+    path that runs it is a later slice.
     """
 
     resource_kind: LifecycleResourceKind = LifecycleResourceKind.TCP_LISTENER
+    stop_command: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.resource_kind, LifecycleResourceKind):
             raise ValueError("lifecycle.resource_kind must be a LifecycleResourceKind")
+        if not isinstance(self.stop_command, tuple):
+            raise ValueError("lifecycle.stop_command must be a tuple")
+        if any(not item or not isinstance(item, str) for item in self.stop_command):
+            raise ValueError("lifecycle.stop_command items must be non-empty strings")
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,7 +257,8 @@ def managed_identities(facts: tuple[ServiceFact, ...] | None = None) -> tuple[st
 
 
 # ---------------------------------------------------------------------------
-# The managed set (D6): the five launcher-started services.
+# The managed set (D6): the five launcher-started Workbench services plus the
+# optional Epoptis Observer (BL-192 AP-8), six in all.
 #
 # Order is declared, not computed -- P5 requires config -> ENV export before
 # Caddy starts. Tunnel and MCP stdio adapters are OUT of managed scope (P7).
@@ -275,6 +287,48 @@ _ROUTER_ENV: tuple[str, ...] = ()
 # the operator entry because "the UI is served through the proxy" is a fact
 # about this system, and the entry is not allowed to know a service name (Cap-B).
 WORKBENCH_UI: str = "http://{services.caddy.host}:{services.caddy.port}/"
+
+
+# ---------------------------------------------------------------------------
+# Derived resolution keys (BL-192 AP-8).
+#
+# The Epoptis Observer has no key in Gepetto/config and gets none: its port is
+# a fixed offset from the Os (Caddy) port, the pairing contract the Observer
+# itself enforces in reverse (port - 820 is its paired Os origin). The lane
+# command that starts and stops it lives in this code tree. Both are derived
+# here, once, under `_`-prefixed keys loader output can never carry.
+# ---------------------------------------------------------------------------
+
+EPOPTIS_KEY: str = "_epoptis"
+EPOPTIS_PORT_OFFSET: int = 820
+# The lane command, relative to the bundle root (`<code root>\Gepetto`, the
+# loader's `_bundle_root`). It verifies the build receipt and selects the
+# instance by port, so MainHost never builds, never locates the binary and
+# never reads the machine file. A missing script is a start-time failure of
+# this optional service, never a preflight failure. A string join, not
+# pathlib: this module stays free of OS access (test_plan purity guard).
+EPOPTIS_LANE_COMMAND: str = r"Epoptis\dependency_reporting\Invoke-Observer.ps1"
+
+
+def with_derived_keys(context: Mapping[str, Any]) -> dict[str, Any]:
+    """``context`` plus the derived `_epoptis` keys. Pure; reads nothing.
+
+    The single place those keys are built: preflight resolves the facts
+    against its result, and lifecycle operations must use it too, because the
+    sixth fact's port does not resolve against bare `config.as_context()`.
+    A key is omitted only when its source is missing (`services.caddy.port`,
+    `_bundle_root`), which loader output always carries.
+    """
+    resolved = dict(context)
+    derived: dict[str, Any] = {}
+    caddy_port = _lookup(context, "services.caddy.port")
+    if isinstance(caddy_port, int) and not isinstance(caddy_port, bool):
+        derived["port"] = caddy_port + EPOPTIS_PORT_OFFSET
+    bundle_root = context.get("_bundle_root")
+    if isinstance(bundle_root, str) and bundle_root:
+        derived["lane_command"] = bundle_root.rstrip("\\/") + "\\" + EPOPTIS_LANE_COMMAND
+    resolved[EPOPTIS_KEY] = derived
+    return resolved
 
 
 SERVICE_FACTS: tuple[ServiceFact, ...] = (
@@ -380,6 +434,35 @@ SERVICE_FACTS: tuple[ServiceFact, ...] = (
         # `$XDG_CONFIG_HOME\caddy` / `$XDG_DATA_HOME\caddy` (default: the
         # operator's %AppData%). Both point at `<logs_dir>\caddy`.
         child_state_env=("XDG_CONFIG_HOME", "XDG_DATA_HOME"),
+    ),
+    # BL-192 AP-8: the sixth, optional service. Its failure never blocks the
+    # five above (bootstrap_required=False -> DEGRADED_USABLE). Started through
+    # the lane command, which runs `epoptis-observer.exe run` in the foreground
+    # of this pane; the instance is the machine-file entry with this port. The
+    # owner is the Observer binary itself, found through its listener (D1).
+    # `target` is a PowerShell script: the pane's pwsh runs it with `&`, and
+    # whoever runs `stop_command` must hand it to the same PowerShell 7 host.
+    ServiceFact(
+        identity="epoptis",
+        display_name="Epoptis Observer",
+        launch=LaunchSpec(
+            kind=LaunchKind.EXECUTABLE,
+            target="{_epoptis.lane_command}",
+            # Positional port: the pane script quotes every argument, and a
+            # quoted '-Port' would reach PowerShell as a value.
+            args=("start", "{_epoptis.port}"),
+            owner_signature="epoptis-observer.exe",
+        ),
+        cwd=CwdAnchor.REPO_ROOT,
+        port="_epoptis.port",
+        startup_evidence=StartupEvidence(
+            kind=EvidenceKind.URL,
+            target="http://127.0.0.1:{_epoptis.port}/health",
+        ),
+        bootstrap_required=False,
+        lifecycle=LifecycleFact(
+            stop_command=("{_epoptis.lane_command}", "stop", "{_epoptis.port}"),
+        ),
     ),
 )
 

@@ -14,6 +14,7 @@ from Gepetto.EC.bootstrap.report import CampaignReport
 from Gepetto.EC.bootstrap.tests.support import (
     ACCESS_PORT,
     CADDY_PORT,
+    EPOPTIS_PORT,
     M2_PORT,
     ROUTER_PORT,
     WORKERBEE_PORT,
@@ -43,6 +44,7 @@ PORTS = {
     "workerbee": WORKERBEE_PORT,
     "m2": M2_PORT,
     "caddy": CADDY_PORT,
+    "epoptis": EPOPTIS_PORT,
 }
 
 
