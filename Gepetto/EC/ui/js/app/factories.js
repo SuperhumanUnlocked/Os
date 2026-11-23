@@ -138,6 +138,7 @@ export function createLoadSpecs(config, now) {
  * view's ports. The Guard view (BL-192 AP-7) reads its paired Observer through
  * `observerClient`, which app/entry.js builds over the page's own location and
  * fetch (the Observer is not behind Caddy, so it is no `config` service).
+ * Its two actions (WO-7-D) go to S1 through the shared accessClient.
  *
  * @param {{platform: object, loadSpecs: () => Promise<object>, roots: Object<string, any>,
  *          observerClient?: object}} options
@@ -187,7 +188,7 @@ export function createViewFactories({ platform, loadSpecs, roots, observerClient
     {
       id: 'guards',
       root: roots.guards,
-      create: () => createGuardsView({ observerClient, platform }),
+      create: (ctx) => createGuardsView({ observerClient, accessClient: ctx.services.accessClient, platform }),
     },
   ];
 }

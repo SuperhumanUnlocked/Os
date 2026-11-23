@@ -231,23 +231,6 @@ body {
   }
 }
 
-/* A rail caption (BL-192 AP-7): a small muted word after the label, drawn
- * from `data-caption` so it is neither text nor accessible name; it hides
- * with the label on the icon-only rail. */
-#service-tabs .service-tab[data-caption]::after {
-  content: attr(data-caption);
-  margin-left: auto;
-  flex: 0 0 auto;
-  color: var(--os-color-text-muted);
-  font-size: var(--os-text-xs);
-  font-weight: var(--os-weight-semibold);
-  letter-spacing: 0.06em;
-}
-.os-shell[data-rail="collapsed"] #service-tabs .service-tab[data-caption]::after { display: none; }
-@media (max-width: 900px) {
-  #service-tabs .service-tab[data-caption]::after { display: none; }
-}
-
 .os-rail-toggle,
 #service-tabs .service-tab {
   display: flex;

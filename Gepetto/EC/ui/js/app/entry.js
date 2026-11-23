@@ -46,13 +46,8 @@ export const BUILD_STALE_TEXT = 'The workbench was updated on the server — thi
 // the Chat view's own header (F185-60), not in the rail.
 export const RAIL_TITLES = Object.freeze({
   home: 'Home', chat: 'Chat', governance: 'Governance', 'runtime-launch': 'RuntimeLaunch',
-  guards: 'Observer GUARDS',
+  guards: 'Observer Guards',
 });
-
-// A small caption under a rail label (BL-192 AP-7): drawn by CSS from
-// `data-caption` (shell.css), so it is no part of the text or the accessible
-// name, and the collapsed rail hides it with the label.
-export const RAIL_CAPTIONS = Object.freeze({ guards: 'EPOPTIS' });
 
 /** The rail and workspace order: Home first (E25), then the three views. */
 export const SHELL_VIEW_IDS = Object.freeze([HOME_VIEW_ID, ...VIEW_IDS]);
@@ -230,7 +225,6 @@ export function bootWorkbench({ host = globalThis } = {}) {
     tab.setAttribute('type', 'button');
     tab.setAttribute('data-panel-id', id);
     _labelTab(tab, RAIL_TITLES[id]);
-    if (RAIL_CAPTIONS[id]) tab.setAttribute('data-caption', RAIL_CAPTIONS[id]);
     tab.addEventListener('click', () => {
       if (!app) return;
       app.navigation.navigate(id).catch((err) => {

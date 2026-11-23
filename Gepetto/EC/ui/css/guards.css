@@ -1,7 +1,8 @@
 /* The Guard view (BL-192 AP-7): layout only (concept §D5a). Every look is the
  * shared rule set of css/components.css (os-section, os-card, os-badge,
  * os-btn, os-select, os-input, os-table, os-empty, os-pending, os-callout,
- * os-meta, os-strip); this file places the pieces on the token spacing scale. */
+ * os-meta, os-strip, os-toast); this file places the pieces on the token
+ * spacing scale. Two levels (WO-7-D): the hub card, then the table level. */
 
 .guards-view {
   display: grid;
@@ -22,14 +23,45 @@
   flex-wrap: wrap;
   gap: var(--os-space-2);
 }
-.guards-path[hidden],
-.guards-notice[hidden],
-.guards-body[hidden] { display: none; }
+/* A hidden piece stays hidden (a class rule would beat the browser's own). */
+.guards-view [hidden] { display: none; }
 
 .guards-body {
   display: grid;
   row-gap: var(--os-space-4);
   min-width: 0;
+}
+
+.guards-level,
+.guards-summary,
+.guards-actions {
+  display: grid;
+  row-gap: var(--os-space-2);
+  min-width: 0;
+}
+.guards-level { row-gap: var(--os-space-4); }
+
+/* The host as text: MainHost, the Windows name beside it. */
+.guards-host {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--os-space-2);
+  margin: 0;
+}
+
+/* The actions: scan (or Recover), the schedule select, the last outcome. */
+.guards-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--os-space-3);
+}
+.guards-outcome {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--os-space-2);
 }
 
 /* Cards in a wrapping grid; one column on a narrow window. */

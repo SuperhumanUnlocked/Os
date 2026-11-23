@@ -10,6 +10,11 @@
 // HEALTH_IDLE_MS. Nothing runs while the page is hidden: a tick that finds it
 // hidden stops, and becoming visible ticks at once. stop() ends the chain and
 // drops any answer still in flight.
+//
+// Two hooks for the view's actions (WO-7-D): hurry() after a QUEUED or
+// RECOVERED answer moves the next tick to HEALTH_BUSY_MS at once (the
+// Observer's /health then decides again); refreshSchedule() after SCHEDULED
+// reads /schedule on a tick that comes at once.
 
 import { LIVENESS } from '../../services/observer-client.js';
 
@@ -49,6 +54,8 @@ export function createGuardsPoller({ client, platform, onUpdate }) {
   let epoch = 0;                    // bumps on stop(): answers of an older epoch are dropped
   let offVisibility = null;
   let seen = { startId: null, generation: undefined, scheduleAt: null };
+  let again = null;
+  let scheduleWanted = false;       // refreshSchedule(): the next tick reads /schedule                 // a hook's delay for the next tick, asked during a tick
 
   function _schedule(ms) {
     if (!running) return;
@@ -102,7 +109,8 @@ export function createGuardsPoller({ client, platform, onUpdate }) {
           if (!state.errors.current) seen.generation = generation;
         }
         const now = p.now();
-        if (changed || seen.scheduleAt === null || now - seen.scheduleAt >= SCHEDULE_REFRESH_MS) {
+        if (changed || scheduleWanted || seen.scheduleAt === null || now - seen.scheduleAt >= SCHEDULE_REFRESH_MS) {
+          scheduleWanted = false;
           if (!await _read('schedule', () => client.schedule(), mine)) return;
           if (!state.errors.schedule) seen.scheduleAt = now;
         }
@@ -112,6 +120,27 @@ export function createGuardsPoller({ client, platform, onUpdate }) {
     } finally {
       ticking = false;
     }
+    if (again !== null && mine()) {
+      const ms = again;
+      again = null;
+      _schedule(ms);
+    }
+  }
+
+  // The next tick after `ms`, now or (during a tick) when it ends.
+  function _soon(ms) {
+    if (!running) return;
+    if (ticking) { again = again === null ? ms : Math.min(again, ms); return; }
+    _schedule(ms);
+  }
+
+  function hurry() {
+    _soon(HEALTH_BUSY_MS);
+  }
+
+  function refreshSchedule() {
+    scheduleWanted = true;
+    _soon(0);
   }
 
   function start() {
@@ -128,11 +157,12 @@ export function createGuardsPoller({ client, platform, onUpdate }) {
   function stop() {
     running = false;
     epoch += 1;
+    again = null;
     if (timer !== null) p.clearTimeout(timer);
     timer = null;
     if (offVisibility) offVisibility();
     offVisibility = null;
   }
 
-  return { start, stop, tick, getState: () => state, isRunning: () => running };
+  return { start, stop, tick, hurry, refreshSchedule, getState: () => state, isRunning: () => running };
 }

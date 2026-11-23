@@ -1,38 +1,53 @@
 // No fetch, no storage, no window/document globals. The Os Guard view
-// (BL-192 AP-7): what the paired Epoptis Observer knows, read only.
+// (BL-192 AP-7): what the paired Epoptis Observer knows, and the two governed
+// actions on it.
 //
-// One registered view; its levels are states inside it, each with a back
-// path: the hub (the Dependency Guard card) -> the host (one MainHost:
-// Production, Development and its two lanes) -> a table (one environment,
-// the combined lanes, or all environments). Development is a rollup of the
-// lanes only, never facts of its own.
+// One registered view with two levels, each a state inside it (PL ruling,
+// WO-7-D): the hub (the Dependency Guard card, always shown: the Observer's
+// state and one line per configured environment) and the table level (an
+// environment selector All | Production | Development | Development Lane 1 |
+// Development Lane 2, a header for the selection with its actions, then the
+// rows). Development is both lanes combined, never facts of its own.
 //
-// Reads go browser -> Observer directly (services/observer-client.js) on the
-// view's own loop (guards-poller.js), only while the view is active and the
-// page visible; deactivate() releases the loop and its listeners. The
-// Observer being absent changes nothing else in Os: the view says
-// UNAVAILABLE with its cause and the last time it checked, never a cached
-// READY. Actions (scan, schedule) are WO-7-D; this view offers none.
+// Reads go browser -> Observer directly (services/observer-client.js, GET
+// only) on the view's own loop (guards-poller.js), only while the view is
+// active and the page visible; deactivate() releases the loop. Actions go
+// only to S1 (AccessClient.observerRequestScan / observerConfigureSchedule,
+// the governed cluster `observer_control`), one at a time, never retried;
+// the answer body decides what they achieved (guards-actions.js), shown as a
+// badge beside the controls and a toast (the Governance pattern).
 //
 // Presentation (concept §D5a): only the shared component classes of
 // css/components.css (os-section, os-card, os-badge, os-btn, os-select,
-// os-input, os-table, os-empty, os-pending, os-callout, os-meta, os-strip)
-// beside this view's own hook classes; css/guards.css only lays it out.
-// Status words and badges come from guards-model.js (PL ruling, WO-7-C).
+// os-input, os-table, os-empty, os-pending, os-callout, os-meta, os-strip,
+// os-toast) beside this view's own hook classes; css/guards.css only lays it
+// out. Status words and badges come from guards-model.js.
 
 import { LIVENESS } from '../../services/observer-client.js';
 import { createGuardsPoller } from './guards-poller.js';
 import {
-  CAUSE_TEXT, ENVIRONMENTS, LANES, LIVENESS_WORDS, SCOPE_ALL, SCOPE_DEVELOPMENT, STATUS,
-  developmentRollup, envLabel, environmentSummary, filterRows, rollupStatus, scopeRows,
+  CAUSE_TEXT, LIVENESS_WORDS, SCOPE_ALL, STATUS,
+  configuredEnvironments, countsText, envLabel, filterRows, hubLines, scopeRows, selectionScopes,
+  selectionSummary,
 } from './guards-model.js';
+import { SCHEDULE_CHOICES, actionOutcome, actionScope, scanBody, scheduleBody } from './guards-actions.js';
 
 export const GUARDS_VIEW_ID = 'guards';
-export const GUARDS_TITLE = 'Observer GUARDS';
+export const GUARDS_TITLE = 'Observer Guards';
 export const GUARD_NAME = 'Dependency Guard';
+/** The host as text (PL ruling, WO-7-D); the Windows name stands beside it. */
+export const HOST_NAME = 'MainHost';
+export const RECOVER_TEXT = 'The Observer is paused. Recover clears the pause and collects every environment once.';
+const TOAST_MS = 4000;
+
+/** The selector's words. */
+export const SELECTION_LABELS = Object.freeze({
+  all: 'All', production: 'Production', development: 'Development',
+  lane_1: 'Development Lane 1', lane_2: 'Development Lane 2',
+});
 
 const STATUS_FILTERS = [
-  ['', 'Any status'], ['DEVIATION', 'Deviation'], ['UNKNOWN', 'Unknown'], ['STALE', 'Stale'],
+  ['', 'Any status'], ['DEVIATION', 'Deviation'], ['UNKNOWN', 'Not verifiable'], ['STALE', 'Stale'],
   ['CONFORM', 'Conform'], ['NOT_DECLARED', 'Not declared'], ['NOT_APPLICABLE', 'Not applicable'],
   ['OBSERVED', 'Observed'],
 ];
@@ -40,9 +55,11 @@ const COLUMNS = ['Environment', 'World', 'Dependency', 'Installed', 'Declared', 
   'Last Successful Scan'];
 
 /**
- * @param {{observerClient: object, platform: object}} ports
+ * @param {{observerClient: object, accessClient?: object, platform: object}} ports
+ *   accessClient: the S1 client for the two actions; without it the view
+ *   offers none.
  */
-export function createGuardsView({ observerClient, platform } = {}) {
+export function createGuardsView({ observerClient, accessClient = null, platform } = {}) {
   if (!observerClient || typeof observerClient.health !== 'function') {
     throw new TypeError('createGuardsView: observerClient required');
   }
@@ -56,13 +73,16 @@ export function createGuardsView({ observerClient, platform } = {}) {
   let mounted = false;
   let disposed = false;
   let poller = null;
-  let data = createGuardsPollerState();
-  // The level: {name: 'hub'|'host'|'table', scope?: string}; filters per table.
+  let data = emptyState();
   let level = { name: 'hub' };
+  let selection = SCOPE_ALL;
   const filters = { show: 'deviations', world: '', status: '', text: '', update: false };
+  const action = { inFlight: false, last: null };
+  let toast = null;
+  let toastTimer = null;
   let renderedKey = null;
 
-  function createGuardsPollerState() {
+  function emptyState() {
     return { liveness: { state: LIVENESS.UNKNOWN, cause: null, checkedAt: null },
       health: null, current: null, batch: null, schedule: null, errors: {} };
   }
@@ -86,9 +106,8 @@ export function createGuardsView({ observerClient, platform } = {}) {
     while (node.firstChild) node.removeChild(node.firstChild);
   }
 
-  function _button(text, onClick, { primary = false, pressed = null, label = null } = {}) {
-    const button = _el('button', { className: `os-btn ${primary ? 'os-btn-primary' : 'os-btn-secondary'}`, text,
-      attrs: { type: 'button' } });
+  function _button(text, onClick, { pressed = null, label = null } = {}) {
+    const button = _el('button', { className: 'os-btn os-btn-secondary', text, attrs: { type: 'button' } });
     if (label) button.setAttribute('aria-label', label);
     if (pressed !== null) {
       button.setAttribute('aria-pressed', pressed ? 'true' : 'false');
@@ -105,6 +124,44 @@ export function createGuardsView({ observerClient, platform } = {}) {
     return badge;
   }
 
+  function _observerBadge() {
+    const words = LIVENESS_WORDS[data.liveness.state] || LIVENESS_WORDS.UNKNOWN;
+    const badge = _el('span', { className: 'os-badge', text: `Observer ${words.word}` });
+    badge.setAttribute('data-status', words.badge);
+    return badge;
+  }
+
+  function _select(label, options, onChange) {
+    const wrap = _el('label', { className: 'guards-filter' });
+    wrap.appendChild(_el('span', { className: 'os-meta', text: label }));
+    const select = _el('select', { className: 'os-select' });
+    _fillOptions(select, options);
+    _on(select, 'change', () => onChange(select.value));
+    wrap.appendChild(select);
+    return { wrap, select };
+  }
+
+  // options: [value, text, disabled?]; keeps the value when it is still offered.
+  // Unchanged options are not rebuilt, so a poll does not close an open list.
+  function _fillOptions(select, options, preferred = null) {
+    const keep = preferred !== null ? preferred : select.value;
+    const want = options.some(([v]) => v === keep) ? keep : (options[0] ? options[0][0] : '');
+    const key = JSON.stringify(options);
+    if (select.guardsOptions === key) {
+      if (select.value !== want) select.value = want;
+      return;
+    }
+    select.guardsOptions = key;
+    _clear(select);
+    for (const [v, text, disabled] of options) {
+      const option = _el('option', { text });
+      option.value = v;
+      if (disabled) option.disabled = true;
+      select.appendChild(option);
+    }
+    select.value = want;
+  }
+
   function formatTime(iso) {
     if (!iso) return 'never';
     const date = new Date(iso);
@@ -112,82 +169,24 @@ export function createGuardsView({ observerClient, platform } = {}) {
     return date.toLocaleString();
   }
 
-  function formatClock(ms) {
-    if (!ms) return 'not yet';
-    return new Date(ms).toLocaleTimeString();
-  }
-
   function _roots() {
-    const roots = data.health && Array.isArray(data.health.roots) ? data.health.roots : [];
-    return ENVIRONMENTS.map((e) => e.id).filter((id) => roots.includes(id));
+    return configuredEnvironments(data.health && data.health.roots);
   }
 
-  function _hostId() {
+  // The Windows name of this host (`host_id` of any subject), or null.
+  function _windowsName() {
     const committed = data.current && data.current.current;
     const subjects = (committed && committed.subjects) || [];
     const any = subjects.find((s) => s.host_id);
-    return any ? any.host_id : 'MainHost';
+    return any ? any.host_id : null;
   }
 
-  function _go(next) {
-    level = next;
-    if (next.name === 'table') Object.assign(filters, { show: 'deviations', world: '', status: '', text: '', update: false });
-    renderedKey = null;
-    render();
-    if (el.heading && typeof el.heading.focus === 'function') el.heading.focus();
-  }
-
-  // --- liveness ------------------------------------------------------------
-
-  function renderLiveness() {
-    _clear(el.liveness);
-    const live = data.liveness;
-    const words = LIVENESS_WORDS[live.state] || LIVENESS_WORDS.UNKNOWN;
-    const badge = _el('span', { className: 'os-badge', text: `Observer ${words.word}` });
-    badge.setAttribute('data-status', words.badge);
-    badge.setAttribute('role', 'status');
-    el.liveness.appendChild(badge);
-    el.liveness.appendChild(_el('span', { className: 'os-meta', text: `Last checked ${formatClock(live.checkedAt)}` }));
-    if (data.health && data.health.instance) {
-      el.liveness.appendChild(_el('span', { className: 'os-meta', text: `Instance ${data.health.instance}` }));
-    }
-  }
-
-  // The sentence under the strip when the data cannot be shown (or is paused).
-  function renderNotice() {
-    _clear(el.notice);
-    const live = data.liveness;
-    let status = null;
-    let text = '';
-    if (live.state === LIVENESS.UNKNOWN) {
-      const pending = _el('p', { className: 'os-pending' });
-      pending.appendChild(_el('span', { className: 'os-spinner', attrs: { 'aria-hidden': 'true' } }));
-      pending.appendChild(_el('span', { text: 'Checking the Observer…' }));
-      el.notice.appendChild(pending);
-      el.notice.hidden = false;
-      return;
-    }
-    if (live.state === LIVENESS.UNAVAILABLE) {
-      status = 'offline';
-      text = `The Observer is unavailable. ${CAUSE_TEXT[live.cause] || ''}`.trim();
-    } else if (live.state === LIVENESS.NOT_LOADED) {
-      status = 'degraded';
-      text = 'The Observer runs but has no state loaded; nothing can be shown.';
-    } else if (live.state === LIVENESS.PAUSED) {
-      const pause = data.health && data.health.pause;
-      status = 'degraded';
-      text = `The Observer is paused${pause && pause.reason ? ` (${pause.reason})` : ''}: it records nothing new.`
-        + `${pause && pause.detail ? ` ${pause.detail}` : ''} What it last committed is shown, not current.`;
-    } else if (data.errors && data.errors.current) {
-      status = 'offline';
-      text = 'The Observer answered, but its current state could not be read.';
-    }
-    el.notice.hidden = !status;
-    if (status) {
-      const line = _el('p', { className: 'os-callout', text });
-      line.setAttribute('data-status', status);
-      el.notice.appendChild(line);
-    }
+  function _hostLine() {
+    const line = _el('p', { className: 'guards-host' });
+    line.appendChild(_el('span', { text: HOST_NAME }));
+    const name = _windowsName();
+    if (name) line.appendChild(_el('span', { className: 'os-meta', text: name }));
+    return line;
   }
 
   function showsData() {
@@ -195,68 +194,50 @@ export function createGuardsView({ observerClient, platform } = {}) {
     return (s === LIVENESS.READY || s === LIVENESS.PAUSED) && Boolean(data.current && data.current.current);
   }
 
-  // --- levels --------------------------------------------------------------
-
-  function renderPath() {
-    _clear(el.path);
-    if (level.name === 'hub') { el.path.hidden = true; return; }
-    el.path.hidden = false;
-    el.path.appendChild(_button(`Back to ${GUARD_NAME}`, () => _go({ name: 'hub' })));
-    if (level.name === 'table') el.path.appendChild(_button(`Back to ${_hostId()}`, () => _go({ name: 'host' })));
+  function controllable() {
+    const s = data.liveness.state;
+    return Boolean(accessClient) && (s === LIVENESS.READY || s === LIVENESS.PAUSED);
   }
 
-  function summaries() {
-    const current = data.current && data.current.current;
-    const roots = _roots();
-    const sums = {};
-    for (const env of roots) sums[env] = environmentSummary(current, data.batch, data.schedule, env, formatTime);
-    const lanes = LANES.filter((id) => roots.includes(id)).map((id) => sums[id]);
-    return { roots, sums, development: lanes.length ? developmentRollup(lanes) : null };
+  function _go(next) {
+    level = next;
+    renderedKey = null;
+    render();
+    if (el.heading && typeof el.heading.focus === 'function') el.heading.focus();
   }
 
-  function _facts(pairs) {
-    const dl = _el('dl', { className: 'os-card-facts' });
-    for (const [term, desc] of pairs) {
-      dl.appendChild(_el('dt', { text: term }));
-      dl.appendChild(_el('dd', { text: desc }));
+  // The sentence when the Observer's data cannot be shown, or is paused; null otherwise.
+  function _notice() {
+    const live = data.liveness;
+    if (live.state === LIVENESS.UNKNOWN) return { pending: true, text: 'Checking the Observer…' };
+    if (live.state === LIVENESS.UNAVAILABLE) {
+      return { status: 'offline', text: `Unavailable. ${CAUSE_TEXT[live.cause] || ''}`.trim() };
     }
-    return dl;
-  }
-
-  function _card(title, badges, facts, action) {
-    const card = _el('div', { className: 'guards-card os-card' });
-    const head = _el('div', { className: 'os-card-head' });
-    head.appendChild(_el('h4', { className: 'os-card-title', text: title }));
-    const strip = _el('div', { className: 'os-strip' });
-    badges.forEach((b) => strip.appendChild(b));
-    head.appendChild(strip);
-    card.appendChild(head);
-    if (facts) card.appendChild(facts);
-    if (action) {
-      const actions = _el('div', { className: 'os-card-actions' });
-      actions.appendChild(action);
-      card.appendChild(actions);
+    if (live.state === LIVENESS.NOT_LOADED) {
+      return { status: 'degraded', text: 'The Observer runs but has no state loaded; nothing can be shown.' };
     }
-    return card;
+    if (live.state === LIVENESS.PAUSED) {
+      const pause = data.health && data.health.pause;
+      return { status: 'degraded',
+        text: `The Observer is paused${pause && pause.reason ? ` (${pause.reason})` : ''}: it records nothing new.`
+          + `${pause && pause.detail ? ` ${pause.detail}` : ''} What it last committed is shown, not current.` };
+    }
+    if (data.errors && data.errors.current) {
+      return { status: 'offline', text: 'The Observer answered, but its current state could not be read.' };
+    }
+    return null;
   }
 
-  function _envBadges(sum) {
-    const out = [_badge(rollupStatus(sum.worst))];
-    if (sum.stale) out.push(_badge('STALE'));
-    if (sum.busy) out.push(_badge('BUSY'));
-    return out;
-  }
-
-  function _envCard(sum) {
-    const facts = _facts([
-      ['Deviations', String(sum.deviations)],
-      ['Unknown', String(sum.unknown)],
-      ['Stale', String(sum.stale)],
-      ['Last successful scan', formatTime(sum.lastSuccess)],
-      ['Schedule', sum.schedule || 'Unknown'],
-    ]);
-    return _card(envLabel(sum.env), _envBadges({ ...sum, stale: sum.stale > 0 }), facts,
-      _button('Show table', () => _go({ name: 'table', scope: sum.env }), { label: `Show the ${envLabel(sum.env)} table` }));
+  function _noticeNode(notice) {
+    if (notice.pending) {
+      const pending = _el('p', { className: 'os-pending' });
+      pending.appendChild(_el('span', { className: 'os-spinner', attrs: { 'aria-hidden': 'true' } }));
+      pending.appendChild(_el('span', { text: notice.text }));
+      return pending;
+    }
+    const line = _el('p', { className: 'os-callout', text: notice.text });
+    line.setAttribute('data-status', notice.status);
+    return line;
   }
 
   function _section(title, actions) {
@@ -272,60 +253,115 @@ export function createGuardsView({ observerClient, platform } = {}) {
     return section;
   }
 
+  // --- hub -----------------------------------------------------------------
+
+  function _hubKey() {
+    const lines = showsData() ? hubLines(data.current.current, data.batch, _roots()) : null;
+    return JSON.stringify(['hub', data.liveness.state, data.liveness.cause, _notice(), lines, _windowsName()]);
+  }
+
   function renderHub() {
-    const { roots, sums, development } = summaries();
     const section = _section('Guards');
-    const states = roots.map((env) => sums[env].worst);
-    if (development) states.push(development.worst);
-    const worst = ['DRIFT', 'UNKNOWN', 'CONFORMS', 'NOT_DECLARED'].find((s) => states.includes(s)) || null;
-    const badges = [_badge(rollupStatus(worst))];
-    if (roots.some((env) => sums[env].stale > 0)) badges.push(_badge('STALE'));
-    if (roots.some((env) => sums[env].busy)) badges.push(_badge('BUSY'));
-    const facts = _facts([
-      ['Host', _hostId()],
-      ['Environments', roots.map(envLabel).join(', ') || 'None configured'],
-      ['Deviations', String(roots.reduce((n, env) => n + sums[env].deviations, 0))],
-    ]);
     const grid = _el('div', { className: 'guards-cards' });
-    grid.appendChild(_card(GUARD_NAME, badges, facts,
-      _button(`Open ${_hostId()}`, () => _go({ name: 'host' }), { label: `Open the ${GUARD_NAME} of ${_hostId()}` })));
+    const card = _el('div', { className: 'guards-card os-card' });
+    const head = _el('div', { className: 'os-card-head' });
+    head.appendChild(_el('h4', { className: 'os-card-title', text: GUARD_NAME }));
+    const strip = _el('div', { className: 'os-strip' });
+    const badge = _observerBadge();
+    badge.setAttribute('role', 'status');
+    strip.appendChild(badge);
+    head.appendChild(strip);
+    card.appendChild(head);
+    card.appendChild(_hostLine());
+    const notice = _notice();
+    if (notice) card.appendChild(_noticeNode(notice));
+    if (showsData()) {
+      const lines = hubLines(data.current.current, data.batch, _roots());
+      if (lines.length === 0) {
+        card.appendChild(_el('p', { className: 'os-empty', text: 'This Observer observes no environment.' }));
+      } else {
+        const dl = _el('dl', { className: 'guards-lines os-card-facts' });
+        for (const line of lines) {
+          dl.appendChild(_el('dt', { text: line.label }));
+          const dd = _el('dd', { className: 'os-strip' });
+          dd.appendChild(_badge(line.status));
+          if (line.busy) dd.appendChild(_badge('BUSY'));
+          dd.appendChild(_el('span', { className: 'os-meta', text: countsText(line) }));
+          dl.appendChild(dd);
+        }
+        card.appendChild(dl);
+      }
+    }
+    const actions = _el('div', { className: 'os-card-actions' });
+    actions.appendChild(_button('Open table', () => _go({ name: 'table' }),
+      { label: `Open the ${GUARD_NAME} table` }));
+    card.appendChild(actions);
+    grid.appendChild(card);
     section.appendChild(grid);
     return section;
   }
 
-  function renderHost() {
-    const { roots, sums, development } = summaries();
-    const section = _section(`${GUARD_NAME} on ${_hostId()}`,
-      roots.length ? [_button('All environments', () => _go({ name: 'table', scope: SCOPE_ALL }))] : []);
-    if (!roots.length) {
-      section.appendChild(_el('p', { className: 'os-empty', text: 'This Observer observes no environment.' }));
-      return section;
-    }
-    const grid = _el('div', { className: 'guards-cards' });
-    if (roots.includes('production')) grid.appendChild(_envCard(sums.production));
-    if (development) {
-      const badges = [_badge(rollupStatus(development.worst))];
-      if (development.stale) badges.push(_badge('STALE'));
-      if (development.busy) badges.push(_badge('BUSY'));
-      grid.appendChild(_card('Development', badges,
-        _facts([['Rollup of', development.lanes.map(envLabel).join(' and ')]]),
-        _button('Show table', () => _go({ name: 'table', scope: SCOPE_DEVELOPMENT }),
-          { label: 'Show the combined lanes table' })));
-      for (const lane of development.lanes) grid.appendChild(_envCard(sums[lane]));
-    }
-    section.appendChild(grid);
-    return section;
-  }
+  // --- table level ---------------------------------------------------------
 
-  function renderTable() {
-    const scope = level.scope;
+  function renderTableLevel() {
+    const box = _el('div', { className: 'guards-level' });
+    const path = _el('nav', { className: 'guards-path', attrs: { 'aria-label': 'Guard levels' } });
+    path.appendChild(_button(`Back to ${GUARD_NAME}`, () => _go({ name: 'hub' })));
+    box.appendChild(path);
+
+    const section = _section(GUARD_NAME);
+    el.tableHost = _el('div', { className: 'guards-host-slot' });
+    section.appendChild(el.tableHost);
+    const bar = _el('div', { className: 'guards-filters' });
+    el.scopeSelect = _select('Environment', [[SCOPE_ALL, SELECTION_LABELS.all]], (v) => {
+      selection = v;
+      action.last = null;
+      _refreshTableLevel();
+    });
+    bar.appendChild(el.scopeSelect.wrap);
+    section.appendChild(bar);
+    el.tableNotice = _el('div', { className: 'guards-notice' });
+    section.appendChild(el.tableNotice);
+
+    // The selection header: state, counts, last scan, schedule; then the actions.
+    el.summary = _el('div', { className: 'guards-summary' });
+    el.summaryStrip = _el('div', { className: 'os-strip' });
+    el.summary.appendChild(el.summaryStrip);
+    el.summaryCounts = _el('p', { className: 'os-meta' });
+    el.summaryScan = _el('p', { className: 'os-meta' });
+    el.summarySchedule = _el('p', { className: 'os-meta' });
+    [el.summaryCounts, el.summaryScan, el.summarySchedule].forEach((n) => el.summary.appendChild(n));
+    section.appendChild(el.summary);
+
+    el.actions = _el('div', { className: 'guards-actions' });
+    el.scanButton = _button('Request scan', () => _scan(false));
+    el.recoverButton = _button('Recover', () => _scan(true));
+    el.recoverText = _el('p', { className: 'os-meta', text: RECOVER_TEXT });
+    el.scheduleSelect = _select('Schedule', SCHEDULE_CHOICES.map(([v, t]) => [v, t]), (v) => _setSchedule(v));
+    el.outcome = _el('span', { className: 'guards-outcome', attrs: { role: 'status', 'aria-live': 'polite' } });
+    const controls = _el('div', { className: 'guards-controls' });
+    [el.scanButton, el.recoverButton, el.scheduleSelect.wrap, el.outcome].forEach((n) => controls.appendChild(n));
+    el.actions.appendChild(controls);
+    el.actions.appendChild(el.recoverText);
+    section.appendChild(el.actions);
+    box.appendChild(section);
+
+    // The rows.
+    const rowsSection = _el('section', { className: 'guards-section os-section' });
+    el.rowsSection = rowsSection;
     const showDeviations = _button('Show Deviations', () => { filters.show = 'deviations'; _refreshTable(true); },
       { pressed: filters.show !== 'all' });
     const showAll = _button('Show All', () => { filters.show = 'all'; _refreshTable(true); },
       { pressed: filters.show === 'all' });
     el.showButtons = [[showDeviations, 'deviations'], [showAll, 'all']];
-    const section = _section(`${envLabel(scope)}: dependencies`, [showDeviations, showAll]);
-    const bar = _el('div', { className: 'guards-filters' });
+    const rowsHead = _el('div', { className: 'os-section-head' });
+    rowsHead.appendChild(_el('h3', { className: 'os-section-title', text: 'Dependencies' }));
+    const rowsActions = _el('div', { className: 'os-section-actions' });
+    rowsActions.appendChild(showDeviations);
+    rowsActions.appendChild(showAll);
+    rowsHead.appendChild(rowsActions);
+    rowsSection.appendChild(rowsHead);
+    const filterBar = _el('div', { className: 'guards-filters' });
     el.worldSelect = _select('World', [['', 'Any world']], (v) => { filters.world = v; _refreshTable(false); });
     el.statusSelect = _select('Status', STATUS_FILTERS, (v) => { filters.status = v; _refreshTable(false); });
     el.updateSelect = _select('Updates', [['', 'Any'], ['1', 'Update available']],
@@ -333,10 +369,10 @@ export function createGuardsView({ observerClient, platform } = {}) {
     const text = _el('input', { className: 'os-input', attrs: { type: 'search', 'aria-label': 'Filter by name',
       placeholder: 'Filter by name' } });
     _on(text, 'input', () => { filters.text = text.value; _refreshTable(false); });
-    [el.worldSelect.wrap, el.statusSelect.wrap, el.updateSelect.wrap, text].forEach((n) => bar.appendChild(n));
-    section.appendChild(bar);
+    [el.worldSelect.wrap, el.statusSelect.wrap, el.updateSelect.wrap, text].forEach((n) => filterBar.appendChild(n));
+    rowsSection.appendChild(filterBar);
     el.tableCount = _el('p', { className: 'os-meta', attrs: { 'aria-live': 'polite' } });
-    section.appendChild(el.tableCount);
+    rowsSection.appendChild(el.tableCount);
     const wrap = _el('div', { className: 'guards-table-wrap' });
     const table = _el('table', { className: 'os-table guards-table' });
     const head = _el('thead');
@@ -347,32 +383,81 @@ export function createGuardsView({ observerClient, platform } = {}) {
     el.tbody = _el('tbody');
     table.appendChild(el.tbody);
     wrap.appendChild(table);
-    section.appendChild(wrap);
+    rowsSection.appendChild(wrap);
     el.tableEmpty = _el('p', { className: 'os-empty' });
     el.tableEmpty.hidden = true;
-    section.appendChild(el.tableEmpty);
-    return section;
+    rowsSection.appendChild(el.tableEmpty);
+    box.appendChild(rowsSection);
+    return box;
   }
 
-  function _select(label, options, onChange) {
-    const wrap = _el('label', { className: 'guards-filter' });
-    wrap.appendChild(_el('span', { className: 'os-meta', text: label }));
-    const select = _el('select', { className: 'os-select' });
-    _fillOptions(select, options);
-    _on(select, 'change', () => onChange(select.value));
-    wrap.appendChild(select);
-    return { wrap, select };
-  }
-
-  function _fillOptions(select, options) {
-    const keep = select.value;
-    _clear(select);
-    for (const [v, text] of options) {
-      const option = _el('option', { text });
-      option.value = v;
-      select.appendChild(option);
+  function _refreshTableLevel() {
+    if (level.name !== 'table' || !el.scopeSelect) return;
+    // Host line (the Windows name arrives with /current).
+    _clear(el.tableHost);
+    el.tableHost.appendChild(_hostLine());
+    // Selector: only what the roots hold; a lost selection falls back to All.
+    // While no roots are known (no Observer answer) the selector stays as it was.
+    const scopes = selectionScopes(_roots());
+    if (scopes.length) {
+      if (!scopes.includes(selection)) selection = SCOPE_ALL;
+      _fillOptions(el.scopeSelect.select, scopes.map((s) => [s, SELECTION_LABELS[s] || envLabel(s)]), selection);
     }
-    select.value = options.some(([v]) => v === keep) ? keep : '';
+    // Notice.
+    _clear(el.tableNotice);
+    const notice = _notice();
+    el.tableNotice.hidden = !notice;
+    if (notice) el.tableNotice.appendChild(_noticeNode(notice));
+    // Header.
+    const visible = showsData();
+    _clear(el.summaryStrip);
+    el.summaryStrip.appendChild(_observerBadge());
+    const sum = visible
+      ? selectionSummary(data.current.current, data.batch, data.schedule, selection, _roots(), formatTime)
+      : null;
+    if (sum) {
+      el.summaryStrip.appendChild(_badge(sum.status));
+      if (sum.stale > 0) el.summaryStrip.appendChild(_badge('STALE'));
+      if (sum.busy) el.summaryStrip.appendChild(_badge('BUSY'));
+      el.summaryCounts.textContent = countsText(sum);
+      el.summaryScan.textContent = sum.lastSuccess.length === 1
+        ? `Last successful scan: ${formatTime(sum.lastSuccess[0].at)}`
+        : `Last successful scan: ${sum.lastSuccess.map((e) => `${envLabel(e.env)} ${formatTime(e.at)}`).join(' · ')}`;
+      el.summarySchedule.textContent = `Schedule: ${sum.schedule || 'not read yet'}`;
+    }
+    [el.summaryCounts, el.summaryScan, el.summarySchedule].forEach((n) => { n.hidden = !sum; });
+    _refreshActions(sum);
+    el.rowsSection.hidden = !visible;
+    _refreshTable(false);
+  }
+
+  function _refreshActions(sum) {
+    const scope = actionScope(selection);
+    el.actions.hidden = !scope;
+    if (!scope) return;
+    const paused = data.liveness.state === LIVENESS.PAUSED;
+    el.scanButton.hidden = paused;
+    el.recoverButton.hidden = !paused;
+    el.recoverText.hidden = !paused;
+    const enabled = controllable() && !action.inFlight;
+    for (const control of [el.scanButton, el.recoverButton, el.scheduleSelect.select]) {
+      control.disabled = !enabled;
+      control.setAttribute('aria-busy', action.inFlight ? 'true' : 'false');
+    }
+    // The schedule control shows the served cadence (Mixed when they differ).
+    const cadence = sum ? sum.cadence : null;
+    const options = SCHEDULE_CHOICES.map(([v, t]) => [v, t]);
+    if (cadence === 'Mixed') options.unshift(['Mixed', 'Mixed', true]);
+    else if (cadence === null) options.unshift(['', 'Not read yet', true]);
+    if (!action.inFlight) _fillOptions(el.scheduleSelect.select, options, cadence === null ? '' : cadence);
+    // The last outcome.
+    _clear(el.outcome);
+    if (action.last) {
+      const badge = _el('span', { className: 'os-badge', text: action.last.word });
+      badge.setAttribute('data-status', action.last.badge);
+      el.outcome.appendChild(badge);
+      el.outcome.appendChild(_el('span', { className: 'os-meta', text: action.last.text }));
+    }
   }
 
   function _statusCell(row) {
@@ -401,8 +486,8 @@ export function createGuardsView({ observerClient, platform } = {}) {
       }
     }
     const current = data.current && data.current.current;
-    const rows = showsData() ? scopeRows(current, level.scope, _roots()) : [];
-    const worlds = Array.from(new Set(rows.map((r) => r.world))).sort();
+    const rows = showsData() ? scopeRows(current, selection, _roots()) : [];
+    const worlds = Array.from(new Set(rows.map((r) => r.worldName))).sort();
     _fillOptions(el.worldSelect.select, [['', 'Any world'], ...worlds.map((w) => [w, w])]);
     filters.world = el.worldSelect.select.value;
     const shown = filterRows(rows, filters);
@@ -410,7 +495,7 @@ export function createGuardsView({ observerClient, platform } = {}) {
     for (const row of shown) {
       const tr = _el('tr');
       tr.appendChild(_el('td', { text: envLabel(row.env) }));
-      tr.appendChild(_el('td', { text: row.world }));
+      tr.appendChild(_el('td', { text: row.worldName }));
       const dep = _el('td');
       dep.appendChild(_el('span', { text: row.dependency }));
       if (row.kind === 'CHECK') dep.appendChild(_el('div', { className: 'os-meta', text: 'World check' }));
@@ -425,40 +510,90 @@ export function createGuardsView({ observerClient, platform } = {}) {
       el.tbody.appendChild(tr);
     }
     el.tableCount.textContent = showsData()
-      ? `${shown.length} of ${rows.length} row(s) shown${filters.show === 'all' ? '' : ' (deviations, unknown and stale)'}`
+      ? `${shown.length} of ${rows.length} row(s) shown${filters.show === 'all' ? '' : ' (deviations, not verifiable and stale)'}`
       : '';
     el.tableEmpty.hidden = shown.length > 0 || !showsData();
     el.tableEmpty.textContent = filters.show === 'all' || rows.length === 0
       ? 'No rows match these filters.'
-      : 'No deviations, unknown or stale rows. Use Show All to see every row.';
+      : 'No deviations, not verifiable or stale rows. Use Show All to see every row.';
+  }
+
+  // --- actions -------------------------------------------------------------
+
+  function _showToast(outcome) {
+    if (!doc || !doc.body) return;
+    _dropToast();
+    toast = _el('div', { className: 'os-toast', text: outcome.text, attrs: { role: 'status' } });
+    toast.setAttribute('data-status', outcome.badge);
+    doc.body.appendChild(toast);
+    toastTimer = p.setTimeout(() => { toastTimer = null; _dropToast(); }, TOAST_MS);
+  }
+
+  function _dropToast() {
+    if (toastTimer !== null && typeof p.clearTimeout === 'function') p.clearTimeout(toastTimer);
+    toastTimer = null;
+    if (toast && toast.parentNode) toast.parentNode.removeChild(toast);
+    toast = null;
+  }
+
+  // One request at a time, never retried; the body decides (guards-actions.js).
+  async function _act(send, body) {
+    if (!body || action.inFlight || !controllable()) { _refreshTableLevel(); return; }
+    action.inFlight = true;
+    action.last = null;
+    _refreshTableLevel();
+    let outcome;
+    try {
+      outcome = actionOutcome(await send(body), formatTime);
+    } catch (error) {
+      outcome = actionOutcome({ httpStatus: error && typeof error.status === 'number' ? error.status : null,
+        body: error && error.body && typeof error.body === 'object' ? error.body : null }, formatTime);
+    }
+    if (disposed) return;
+    action.inFlight = false;
+    action.last = outcome;
+    if (poller) {
+      if (outcome.followUp === 'fast') poller.hurry();
+      if (outcome.followUp === 'schedule') poller.refreshSchedule();
+      _showToast(outcome);
+    }
+    _refreshTableLevel();
+  }
+
+  function _scan(recover) {
+    const paused = data.liveness.state === LIVENESS.PAUSED;
+    if (recover !== paused) return;
+    _act((body) => accessClient.observerRequestScan(body), scanBody(selection, { paused }));
+  }
+
+  function _setSchedule(cadence) {
+    const sum = showsData()
+      ? selectionSummary(data.current.current, data.batch, data.schedule, selection, _roots(), formatTime)
+      : null;
+    if (sum && sum.cadence === cadence) return;
+    _act((body) => accessClient.observerConfigureSchedule(body), scheduleBody(selection, cadence));
   }
 
   // --- render --------------------------------------------------------------
 
   function render() {
     if (!mounted || disposed) return;
-    renderLiveness();
-    renderNotice();
-    renderPath();
-    const visible = showsData();
     if (level.name === 'table') {
-      if (renderedKey !== `table|${level.scope}`) {
+      if (renderedKey !== 'table') {
         _clear(el.body);
-        el.body.appendChild(renderTable());
-        renderedKey = `table|${level.scope}`;
+        el.body.appendChild(renderTableLevel());
+        renderedKey = 'table';
       }
-      el.body.hidden = !visible;
-      _refreshTable(false);
+      _refreshTableLevel();
       return;
     }
-    // Hub and host: rebuilt only when what they show changed, so a poll does
-    // not move the keyboard focus off a card's button.
-    const key = JSON.stringify([level.name, visible, visible ? summaries() : null, _hostId()]);
+    // The hub: rebuilt only when what it shows changed, so a poll does not
+    // move the keyboard focus off its button.
+    const key = _hubKey();
     if (key === renderedKey) return;
     renderedKey = key;
     _clear(el.body);
-    el.body.hidden = !visible;
-    if (visible) el.body.appendChild(level.name === 'host' ? renderHost() : renderHub());
+    el.body.appendChild(renderHub());
   }
 
   function onUpdate(state) {
@@ -477,14 +612,7 @@ export function createGuardsView({ observerClient, platform } = {}) {
     const head = _el('div', { className: 'guards-head' });
     el.heading = _el('h2', { className: 'os-view-title', text: GUARDS_TITLE, attrs: { tabindex: '-1' } });
     head.appendChild(el.heading);
-    head.appendChild(_el('span', { className: 'os-meta', text: 'Epoptis' }));
     el.root.appendChild(head);
-    el.liveness = _el('div', { className: 'guards-liveness os-strip' });
-    el.root.appendChild(el.liveness);
-    el.notice = _el('div', { className: 'guards-notice' });
-    el.root.appendChild(el.notice);
-    el.path = _el('nav', { className: 'guards-path', attrs: { 'aria-label': 'Guard levels' } });
-    el.root.appendChild(el.path);
     el.body = _el('div', { className: 'guards-body' });
     el.root.appendChild(el.body);
     root.appendChild(el.root);
@@ -501,6 +629,7 @@ export function createGuardsView({ observerClient, platform } = {}) {
   function deactivate() {
     if (poller) poller.stop();
     poller = null;
+    _dropToast();
   }
 
   function dispose() {
@@ -512,5 +641,8 @@ export function createGuardsView({ observerClient, platform } = {}) {
     if (el.root && el.root.parentNode) el.root.parentNode.removeChild(el.root);
   }
 
-  return { mount, activate, deactivate, dispose, getState: () => data, getLevel: () => level };
+  return {
+    mount, activate, deactivate, dispose,
+    getState: () => data, getLevel: () => level, getSelection: () => selection,
+  };
 }

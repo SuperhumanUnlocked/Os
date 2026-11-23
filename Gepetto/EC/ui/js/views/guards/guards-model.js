@@ -17,8 +17,8 @@
 /** The environments in their fixed order, with their labels. */
 export const ENVIRONMENTS = Object.freeze([
   Object.freeze({ id: 'production', label: 'Production' }),
-  Object.freeze({ id: 'lane_1', label: 'Lane 1' }),
-  Object.freeze({ id: 'lane_2', label: 'Lane 2' }),
+  Object.freeze({ id: 'lane_1', label: 'Development Lane 1' }),
+  Object.freeze({ id: 'lane_2', label: 'Development Lane 2' }),
 ]);
 export const LANES = Object.freeze(['lane_1', 'lane_2']);
 /** The table scopes besides one environment. */
@@ -26,11 +26,30 @@ export const SCOPE_DEVELOPMENT = 'development';
 export const SCOPE_ALL = 'all';
 export const HOST_GUARD = 'host';
 
+/** The selector's scopes, in their fixed order (PL ruling, WO-7-D). */
+export const SELECTION_ORDER = Object.freeze([SCOPE_ALL, 'production', SCOPE_DEVELOPMENT, 'lane_1', 'lane_2']);
+
+/** Readable world names (PL ruling, WO-7-D); an unmapped id is shown as it is. */
+export const WORLD_NAMES = Object.freeze({
+  'uv-world-root': 'Root',
+  'uv-world-assessment': 'Assessment',
+  'uv-world-device-agents': 'Device agents (Spark master copy)',
+  'cargo-world-observer': 'Observer',
+  'cargo-world-seed': 'Seed',
+  caddy: 'Tools',
+  'tunnel-client': 'Tools',
+  [HOST_GUARD]: 'Host tools',
+});
+
+export function worldLabel(id) {
+  return Object.prototype.hasOwnProperty.call(WORLD_NAMES, id) ? WORLD_NAMES[id] : String(id);
+}
+
 /** Badge vocabulary (PL ruling, WO-7-C): word + `data-status` of `.os-badge`. */
 export const STATUS = Object.freeze({
   DEVIATION: Object.freeze({ word: 'Deviation', badge: 'degraded' }),
   CONFORM: Object.freeze({ word: 'Conform', badge: 'healthy' }),
-  UNKNOWN: Object.freeze({ word: 'Unknown', badge: 'unknown' }),
+  UNKNOWN: Object.freeze({ word: 'Not verifiable', badge: 'unknown' }),
   NOT_DECLARED: Object.freeze({ word: 'Not declared', badge: 'info' }),
   NOT_APPLICABLE: Object.freeze({ word: 'Not applicable', badge: 'info' }),
   OBSERVED: Object.freeze({ word: 'Observed', badge: 'info' }),
@@ -126,6 +145,7 @@ export function environmentRows(current, env) {
         key: `${env}|host|${row.row_id}|${row.location || ''}`,
         env,
         world: HOST_GUARD,
+        worldName: worldLabel(HOST_GUARD),
         dependency: row.name,
         kind: row.kind,
         installed: value(row.installed),
@@ -149,6 +169,7 @@ function subjectRows(subject, env) {
   const base = {
     env,
     world: subject.guard,
+    worldName: worldLabel(subject.guard),
     lastSuccess: subject.last_success_at || null,
     stale: notCurrent(subject),
     busy: busySubject(subject),
@@ -223,6 +244,7 @@ export function scopeRows(current, scope, roots) {
       key: `all|host|${row.row_id}|${row.location || ''}`,
       env: HOST_GUARD,
       world: HOST_GUARD,
+      worldName: worldLabel(HOST_GUARD),
       dependency: row.name,
       kind: row.kind,
       installed: value(row.installed),
@@ -249,13 +271,15 @@ export function isDeviationRow(row) {
  * The rows a table shows.
  *
  * @param {Array<object>} rows
+ * `world` filters by the readable world name (two tool worlds share "Tools").
+ *
  * @param {{show?: 'deviations'|'all', world?: string, status?: string, text?: string, update?: boolean}} filters
  */
 export function filterRows(rows, { show = 'deviations', world = '', status = '', text = '', update = false } = {}) {
   const needle = String(text || '').trim().toLowerCase();
   return rows.filter((row) => {
     if (show !== 'all' && !isDeviationRow(row)) return false;
-    if (world && row.world !== world) return false;
+    if (world && row.worldName !== world) return false;
     if (status === 'STALE' ? !row.stale : (status && row.status !== status)) return false;
     if (update && !row.update) return false;
     if (needle && !`${row.dependency} ${row.detail}`.toLowerCase().includes(needle)) return false;
@@ -291,48 +315,110 @@ export function scheduleText(entries, formatTime = (iso) => iso) {
   return due.length ? `${cadences[0]}, next due ${formatTime(due[0])}` : cadences[0];
 }
 
-/**
- * The figures of one real environment's card.
- *
- * @returns {{env: string, worst: (string|null), deviations: number, unknown: number,
- *            stale: number, busy: boolean, lastSuccess: (string|null), schedule: (string|null)}}
- */
-export function environmentSummary(current, batch, schedule, env, formatTime) {
-  const rows = environmentRows(current, env);
-  const subjects = ((current && current.subjects) || []).filter((s) => s.physical_id === env);
-  const states = rows.map((r) => ROLLUP_STATE[r.status]).filter(Boolean);
-  const times = subjects.map((s) => s.last_success_at).filter(Boolean).sort();
-  const entries = schedule && Array.isArray(schedule.entries)
-    ? schedule.entries.filter((e) => e.physical_environment_id === env)
-    : null;
-  return {
-    env,
-    worst: rows.length ? (worstOf(states) || 'NOT_DECLARED') : 'UNKNOWN',
-    deviations: rows.filter((r) => r.status === 'DEVIATION').length,
-    unknown: rows.filter((r) => r.status === 'UNKNOWN').length,
-    stale: rows.filter((r) => r.stale).length,
-    busy: busyEnvironments(batch, current).has(env),
-    lastSuccess: times.length ? times[times.length - 1] : null,
-    schedule: entries === null ? null : scheduleText(entries, formatTime),
-  };
-}
-
-/**
- * Development: a rollup of the lanes' summaries only (never facts of its own).
- *
- * @param {Array<object>} lanes  environmentSummary of each configured lane
- */
-export function developmentRollup(lanes) {
-  return {
-    env: SCOPE_DEVELOPMENT,
-    worst: lanes.length ? worstOf(lanes.map((l) => l.worst).filter(Boolean)) : null,
-    stale: lanes.some((l) => l.stale > 0),
-    busy: lanes.some((l) => l.busy),
-    lanes: lanes.map((l) => l.env),
-  };
-}
-
 /** The STATUS key of a rollup state (DRIFT/UNKNOWN/CONFORMS/NOT_DECLARED). */
 export function rollupStatus(state) {
   return state ? statusKey(state) : 'UNKNOWN';
+}
+
+// --- WO-7-D: the hub lines and the table level's selection -------------------
+
+/** The configured environments (`/health.roots`) in their fixed order. */
+export function configuredEnvironments(roots) {
+  const list = Array.isArray(roots) ? roots : [];
+  return ENVIRONMENTS.map((e) => e.id).filter((id) => list.includes(id));
+}
+
+/**
+ * The selector's scopes for these roots: All, Production, Development (both
+ * lanes combined, when a lane is configured) and each lane; only what the
+ * roots hold.
+ */
+export function selectionScopes(roots) {
+  const envs = configuredEnvironments(roots);
+  if (envs.length === 0) return [];
+  return SELECTION_ORDER.filter((scope) => {
+    if (scope === SCOPE_ALL) return true;
+    if (scope === SCOPE_DEVELOPMENT) return LANES.some((id) => envs.includes(id));
+    return envs.includes(scope);
+  });
+}
+
+/** The real environments a scope covers. */
+export function scopeEnvironments(scope, roots) {
+  const envs = configuredEnvironments(roots);
+  if (scope === SCOPE_ALL) return envs;
+  if (scope === SCOPE_DEVELOPMENT) return LANES.filter((id) => envs.includes(id));
+  return envs.includes(scope) ? [scope] : [];
+}
+
+/** One cadence of a set of schedule entries, `Mixed` when they differ, null when none is served. */
+export function selectionCadence(entries) {
+  if (!Array.isArray(entries) || entries.length === 0) return null;
+  const cadences = Array.from(new Set(entries.map((e) => e.cadence)));
+  return cadences.length === 1 ? cadences[0] : 'Mixed';
+}
+
+function countsOf(rows) {
+  return {
+    deviations: rows.filter((r) => r.status === 'DEVIATION').length,
+    notVerifiable: rows.filter((r) => r.status === 'UNKNOWN').length,
+    stale: rows.filter((r) => r.stale).length,
+  };
+}
+
+/** The counts as one line: "1 deviation · 2 not verifiable · 0 stale". */
+export function countsText({ deviations, notVerifiable, stale }) {
+  return `${deviations} deviation${deviations === 1 ? '' : 's'} · ${notVerifiable} not verifiable · ${stale} stale`;
+}
+
+/**
+ * The hub card's lines: one per configured environment (Production,
+ * Development Lane 1, Development Lane 2), each with its state, counts and
+ * whether a batch is busy with it.
+ */
+export function hubLines(current, batch, roots) {
+  const busy = busyEnvironments(batch, current);
+  return configuredEnvironments(roots).map((env) => {
+    const rows = environmentRows(current, env);
+    const states = rows.map((r) => ROLLUP_STATE[r.status]).filter(Boolean);
+    return {
+      env,
+      label: envLabel(env),
+      status: rows.length ? rollupStatus(worstOf(states) || 'NOT_DECLARED') : 'UNKNOWN',
+      ...countsOf(rows),
+      busy: busy.has(env),
+    };
+  });
+}
+
+/**
+ * The selection header: state, counts, the last successful scan of each
+ * covered environment, the schedule text and the cadence the schedule
+ * control shows (one cadence, `Mixed`, or null when no schedule is served).
+ *
+ * @param {(iso: string) => string} formatTime
+ */
+export function selectionSummary(current, batch, schedule, scope, roots, formatTime = (iso) => iso) {
+  const envs = scopeEnvironments(scope, roots);
+  const rows = scopeRows(current, scope, configuredEnvironments(roots));
+  const states = rows.map((r) => ROLLUP_STATE[r.status]).filter(Boolean);
+  const subjects = (current && Array.isArray(current.subjects)) ? current.subjects : [];
+  const lastSuccess = envs.map((env) => {
+    const times = subjects.filter((s) => s.physical_id === env).map((s) => s.last_success_at).filter(Boolean).sort();
+    return { env, at: times.length ? times[times.length - 1] : null };
+  });
+  const entries = schedule && Array.isArray(schedule.entries)
+    ? schedule.entries.filter((e) => envs.includes(e.physical_environment_id))
+    : null;
+  const busy = busyEnvironments(batch, current);
+  return {
+    scope,
+    environments: envs,
+    status: rows.length ? rollupStatus(worstOf(states) || 'NOT_DECLARED') : 'UNKNOWN',
+    ...countsOf(rows),
+    busy: envs.some((env) => busy.has(env)),
+    lastSuccess,
+    schedule: entries === null ? null : (scheduleText(entries, formatTime) || 'No schedule served'),
+    cadence: entries === null ? null : selectionCadence(entries),
+  };
 }
