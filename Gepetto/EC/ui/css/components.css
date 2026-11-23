@@ -1094,6 +1094,18 @@ textarea.os-input { resize: vertical; }
   background: var(--os-color-surface);
 }
 
+/* A badge that is a control (BL-192 WO-7-K): the badge's look, a button's
+ * pointer, contour and focus ring; used for figures that filter a list. */
+.os-badge.os-badge-button {
+  border: 0;
+  cursor: pointer;
+}
+.os-badge.os-badge-button:hover { box-shadow: inset 0 0 0 1px currentColor; }
+.os-badge.os-badge-button:focus-visible {
+  outline: var(--os-focus-ring);
+  outline-offset: var(--os-focus-offset);
+}
+
 /* A card that is one control (a tile): the card's look, a button's states. */
 .os-card.os-card-button {
   display: grid;

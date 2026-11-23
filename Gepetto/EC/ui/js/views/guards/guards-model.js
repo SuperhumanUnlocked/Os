@@ -90,6 +90,8 @@ export const STATUS = Object.freeze({
   OBSERVED: Object.freeze({ word: 'Observed', badge: 'info' }),
   DEPLOYED: Object.freeze({ word: 'Deployed', badge: 'info' }),
   SCANNING: Object.freeze({ word: 'Scanning', badge: 'info' }),
+  UPDATES: Object.freeze({ word: 'Updates available', badge: 'info' }),
+  TIME: Object.freeze({ word: 'Time', badge: 'info' }),
   NO_DATA: Object.freeze({ word: 'No data yet', badge: 'info' }),
 });
 
@@ -333,13 +335,24 @@ function nounCount(n, one, many) {
   return `${n} ${n === 1 ? one : many}`;
 }
 
+/** The view's one time format (WO-7-K): date and hour:minute in the browser's locale, no seconds; null without a time. */
+export function shortTime(iso) {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (isNaN(date.getTime())) return String(iso);
+  return date.toLocaleString(undefined, {
+    year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit',
+  });
+}
+
 /**
  * One line per configured environment: its state (`No deviations`,
- * `N deviations`, or `No data yet` when never collected), its small markers
- * (not verifiable, outdated, scanning), `updated` (the most recent successful
- * collection of that environment), its next scan and the cadence its
- * schedule control shows (one cadence, `Mixed`, or null while `/schedule` is
- * not read).
+ * `N deviations`, or `No data yet` when never collected), its figures
+ * (`N updates available`: rows whose `comparison_upstream` is `behind`, a PC
+ * tool once per environment it applies to; not verifiable; outdated;
+ * scanning), `updated` (the most recent successful collection of that
+ * environment), its next scan and the cadence its schedule control shows
+ * (one cadence, `Mixed`, or null while `/schedule` is not read).
  */
 export function environmentLines(current, batch, schedule, roots) {
   const busy = busyEnvironments(batch, current);
@@ -347,7 +360,9 @@ export function environmentLines(current, batch, schedule, roots) {
   return configuredEnvironments(roots).map((env) => {
     const own = subjects.filter((s) => s.physical_id === env);
     const collected = own.some((s) => s.last_success_at);
-    const counts = countRows(listRows(current, [env]));
+    const rows = listRows(current, [env]);
+    const counts = countRows(rows);
+    const updates = collected ? rows.filter((r) => r.newer).length : 0;
     const entries = schedule && Array.isArray(schedule.entries)
       ? schedule.entries.filter((e) => e.physical_environment_id === env)
       : null;
@@ -363,6 +378,8 @@ export function environmentLines(current, batch, schedule, roots) {
       state,
       stateText,
       notVerifiableText: collected && counts.notVerifiable > 0 ? `${counts.notVerifiable} not verifiable` : null,
+      updates,
+      updatesText: updates > 0 ? nounCount(updates, 'update available', 'updates available') : null,
       outdated: collected && counts.stale > 0,
       busy: busy.has(env),
       updated: times.length ? times[times.length - 1] : null,

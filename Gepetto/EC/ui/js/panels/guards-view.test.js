@@ -741,13 +741,16 @@ const level = (root, name) => all(root, (n) => hasClass(n, `guards-${name}`))[0]
 const tile = (root) => all(root, (n) => n.attributes['data-guard'] === 'dependency')[0];
 const enter = (root) => tile(root).dispatch('click');
 const tileLines = (root) => all(tile(root), (n) => hasClass(n, 'guards-tile-line'))
-  .map((n) => [n.children[0].textContent, badges(n), n.children[2].textContent]);
+  .map((n) => [n.children[0].textContent, badges(n)]);
+// The page line's state, updates, scanning and Updated badges: what the tile shows of it.
 const pageStates = (root) => ['production', 'lane_1', 'lane_2'].map((env) => {
   const li = line(root, env);
-  return [li.children[0].textContent, badges(li).filter((b) => !/not verifiable|Outdated/.test(b)),
-    li.children[2].textContent];
+  return [li.children[0].textContent, [...badges(li.children[1]), ...badges(li.children[2])]
+    .filter((b) => !/not verifiable|Outdated/.test(b))];
 });
-const UPDATED = (iso) => `Updated ${new Date(iso).toLocaleString()}`;
+let shortTimeOf = null;
+modelModule.then((m) => { shortTimeOf = m.shortTime; });
+const UPDATED = (iso) => `Updated ${shortTimeOf(iso)}`;
 
 test('Home: a tile "Epoptis Observer" like the others, in the rail order; opening the view shows its entry level', async () => {
   const { HOME_TILES } = await homeModule;
@@ -780,10 +783,13 @@ test('entry level: "Epoptis Observer", the Observer badge and one Dependency Gua
     ['BUTTON', 'button', true], 'the tile is one control');
   assert.equal(all(tiles[0], (n) => hasClass(n, 'os-card-title'))[0].textContent, 'Dependency Guard');
   assert.deepEqual(tileLines(root), [
-    ['Production', ['degraded:1 deviation', 'info:Scanning'], UPDATED('2026-11-23T09:00:00.000Z')],
-    ['Development Lane 1', ['degraded:1 deviation'], UPDATED('2026-11-23T10:00:00.000Z')],
-    ['Development Lane 2', ['healthy:No deviations'], UPDATED('2026-11-23T09:00:00.000Z')],
-  ], 'per environment: the state and Updated');
+    ['Production', ['degraded:1 deviation', 'info:1 update available', 'info:Scanning',
+      `info:${UPDATED('2026-11-23T09:00:00.000Z')}`]],
+    ['Development Lane 1', ['degraded:1 deviation', 'info:2 updates available',
+      `info:${UPDATED('2026-11-23T10:00:00.000Z')}`]],
+    ['Development Lane 2', ['healthy:No deviations', `info:${UPDATED('2026-11-23T09:00:00.000Z')}`]],
+  ], 'per environment: the deviations state, the updates figure when not zero, the update time');
+  assert.equal(all(tile(root), (n) => n !== tile(root) && n.tagName === 'BUTTON').length, 0, 'no control inside the tile');
   assert.ok(!/Last updated/.test(entry.textContent), 'no single Last updated');
   assert.ok(!/not verifiable|MainHost|MAINHOST|last checked/i.test(entry.textContent),
     'no not-verifiable count, no host text, no "last checked"');
@@ -873,11 +879,11 @@ test('Dependency Guard: compact title line, the filter row inside the upper box,
     ['Development Lane 2', 'Assessment Center (Python)', 'x', 'ObservedOutdated'],
     ['Production, Development Lane 1', 'Tools', 'uv', 'Deviation'],
   ], 'All environments, Issues, with data on entering');
-  assert.deepEqual(badges(line(root, 'lane_1')), ['degraded:1 deviation', 'unknown:1 not verifiable']);
-  assert.deepEqual(badges(line(root, 'lane_2')), ['healthy:No deviations', 'stale:Outdated']);
-  assert.match(line(root, 'lane_2').textContent, /Updated .*Next scan -/);
-  assert.equal(line(root, 'lane_1').children[2].textContent, UPDATED('2026-11-23T10:00:00.000Z'),
-    'Updated: that environment\'s most recent successful collection');
+  assert.deepEqual(badges(line(root, 'lane_1')), ['degraded:1 deviation', 'info:2 updates available',
+    'unknown:1 not verifiable', `info:${UPDATED('2026-11-23T10:00:00.000Z')}`,
+    `info:Next scan ${shortTimeOf('2026-11-24T03:00:00.000Z')}`], 'one row of equal badges');
+  assert.deepEqual(badges(line(root, 'lane_2')), ['healthy:No deviations', 'stale:Outdated',
+    `info:${UPDATED('2026-11-23T09:00:00.000Z')}`, 'info:No scan scheduled']);
   assert.deepEqual([byAria(root, 'Schedule of Development Lane 1').value, byAria(root, 'Schedule of Production').value,
     byAria(root, 'Schedule of Development Lane 2').value], ['Daily', 'Weekly', 'No']);
   view.dispose();
@@ -1173,4 +1179,100 @@ test('cascade guard: the hidden rule wins over every display rule that can match
   }
   const failures = Array.from(byHook.entries()).filter(([, w]) => w.length).map(([hook, w]) => `${hook}: ${w.join('; ')}`);
   assert.deepEqual(failures, [], 'a hidden element is never displayed');
+});
+
+test('environment lines: N updates available per environment (a PC tool counts in each), zero hidden, never an issue', async () => {
+  const m = await modelModule;
+  const lines = m.environmentLines(currentDoc(), BATCH, SCHEDULE, ROOTS);
+  // (label, updates, text) — behind upstream: fastapi (lane_1) and the PC tool uv (production and lane_1).
+  assert.deepEqual(lines.map((l) => [l.label, l.updates, l.updatesText]), [
+    ['Production', 1, '1 update available'],
+    ['Development Lane 1', 2, '2 updates available'],
+    ['Development Lane 2', 0, null],
+  ]);
+  assert.deepEqual(lines.map((l) => [l.deviations, l.notVerifiable]), [[1, 0], [1, 1], [0, 0]],
+    'updates change no deviation or not-verifiable count');
+  const rows = m.listRows(currentDoc(), ['lane_1']).filter((r) => r.newer);
+  assert.deepEqual(rows.map((r) => [r.dependency, m.isIssue(r)]), [['fastapi', false], ['uv', false]],
+    'an update is never an issue');
+  const never = currentDoc();
+  never.subjects.filter((s) => s.physical_id === 'lane_1').forEach((s) => { s.last_success_at = null; });
+  assert.equal(m.environmentLines(never, null, null, ['lane_1'])[0].updates, 0, 'never collected: no figure');
+  assert.deepEqual([m.STATUS.UPDATES.badge, m.STATUS.TIME.badge], ['info', 'info']);
+});
+
+test('time: one short format in the browser locale, date and hour:minute, no seconds', async () => {
+  const { shortTime } = await modelModule;
+  const iso = '2026-11-23T08:19:05.000Z';
+  assert.equal(shortTime(iso), new Date(iso).toLocaleString(undefined,
+    { year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }));
+  assert.ok(!shortTime(iso).includes(':05'), `no seconds: ${shortTime(iso)}`);
+  assert.notEqual(shortTime(iso), new Date(iso).toLocaleString(), 'not the long form with seconds');
+  assert.equal(shortTime(null), null);
+  assert.equal(shortTime('garbage'), 'garbage');
+});
+
+test('Home: the Epoptis Observer tile text names the Organism', async () => {
+  const { HOME_TILES } = await homeModule;
+  assert.equal(HOME_TILES.find((t) => t.id === 'guards').text,
+    'Observes the Organism: structure, state, behavior and change.');
+});
+
+test('Dependency Guard: the figures are buttons that set the list filters; No deviations is not; time badges are uniform', async () => {
+  const { view, root, client } = await openView(ready());
+  enter(root);
+  const figures = all(level(root, 'guard'), (n) => n.tagName === 'BUTTON' && hasClass(n, 'os-badge-button'));
+  assert.deepEqual(figures.map((b) => [b.attributes.type, b.attributes['aria-label'], b.attributes['data-status']]), [
+    ['button', 'Show the 1 deviation of Production', 'degraded'],
+    ['button', 'Show the 1 update available in Production', 'info'],
+    ['button', 'Show the 1 deviation of Development Lane 1', 'degraded'],
+    ['button', 'Show the 2 updates available in Development Lane 1', 'info'],
+    ['button', 'Show the 1 not verifiable dependencies of Development Lane 1', 'unknown'],
+  ], 'deviations, updates and not verifiable are buttons; No deviations (lane 2) is not');
+  assert.equal(all(line(root, 'lane_2'), (n) => n.tagName === 'BUTTON' && hasClass(n, 'os-badge')).length, 0);
+  const setOther = () => {
+    pick(byAria(root, 'Filter by area'), 'Tools');
+    const search = byAria(root, 'Search dependencies');
+    search.value = 'zzz';
+    search.dispatch('input');
+  };
+  const state = () => [view.getFilters().scope, view.getFilters().area, view.getFilters().text,
+    byAria(root, 'Filter by latest version').value, byAria(root, 'Filter by status').value,
+    byAria(root, 'Search dependencies').value, byAria(root, 'Filter by area').value];
+  // (figure, filters after the click, rows shown)
+  for (const [label, filters, shown] of [
+    ['Show the 2 updates available in Development Lane 1', ['lane_1', '', '', 'newer', 'all', '', ''],
+      [['Development Lane 1', 'fastapi'], ['Development Lane 1', 'uv']]],
+    ['Show the 1 deviation of Production', ['production', '', '', '', 'issues', '', ''], [['Production', 'uv']]],
+    ['Show the 1 not verifiable dependencies of Development Lane 1', ['lane_1', '', '', '', 'issues', '', ''],
+      [['Development Lane 1', 'environment'], ['Development Lane 1', 'interpreter-conformity']]],
+  ]) {
+    setOther();
+    byAria(root, label).dispatch('click');
+    assert.deepEqual(state(), filters, label);
+    assert.deepEqual(bodyRows(root).map((r) => [r[0], r[2].replace(/Check$/, '')]), shown, label);
+    assert.equal(view.getLevel(), 'dependency', `${label}: the page stays`);
+  }
+  // Uniform time badges: Updated / Next scan / No scan scheduled / Not updated yet.
+  for (const env of ['production', 'lane_1', 'lane_2']) {
+    const li = line(root, env);
+    for (const node of [li.children[2], li.children[3]]) {
+      assert.deepEqual([hasClass(node, 'os-badge'), node.attributes['data-status']], [true, 'info'], `${env} time badge`);
+    }
+  }
+  assert.equal(line(root, 'lane_2').children[3].textContent, 'No scan scheduled');
+  view.dispose();
+  const never = await openView(ready());
+  never.client.current = async () => {
+    const doc = currentDoc();
+    doc.subjects.filter((s) => s.physical_id === 'lane_2').forEach((s) => { s.last_success_at = null; });
+    return { current: doc };
+  };
+  never.client.answer = ready({ generation: 9 });
+  await never.platform.fire();
+  enter(never.root);
+  assert.equal(line(never.root, 'lane_2').children[2].textContent, 'Not updated yet');
+  assert.ok(badges(tile(never.root)).includes('info:Not updated yet'), 'the tile says it too');
+  never.view.dispose();
+  void client;
 });

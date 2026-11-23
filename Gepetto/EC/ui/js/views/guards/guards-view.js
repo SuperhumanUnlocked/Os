@@ -11,8 +11,11 @@
 //               to the view's height (WO-7-I): only the list rows scroll.
 //               title line   title, Observer badge, last outcome, `Scan all`
 //                            (`Recover` while paused);
-//               upper box    one narrow line per environment (state,
-//                            Updated, Next scan, schedule, Scan);
+//               upper box    one narrow line per environment, one row of
+//                            equal badges (WO-7-K): the deviations state, the
+//                            figures (updates, not verifiable: buttons that
+//                            set the list filters), Outdated, Scanning,
+//                            Updated, Next scan; then schedule and Scan;
 //               lower box    the list: a fixed two-row header (column
 //                            names, one filter per column), the rows in an
 //                            `os-scroll-body`.
@@ -27,7 +30,7 @@
 //
 // Presentation (concept §D5a): only the shared component classes of
 // css/components.css (os-section, os-compact, os-card, os-card-button,
-// os-scroll-body, os-table-sticky, os-badge, os-btn, os-select, os-input,
+// os-scroll-body, os-table-sticky, os-badge, os-badge-button, os-btn, os-select, os-input,
 // os-table, os-empty, os-pending, os-callout, os-meta, os-strip, os-toast)
 // beside this view's own hook classes; css/guards.css only lays it out.
 
@@ -36,7 +39,7 @@ import { createGuardsPoller } from './guards-poller.js';
 import {
   CAUSE_TEXT, GUARDS, LIVENESS_WORDS, SCOPE_ALL, SHOW_LABELS, STATUS,
   areasOf, configuredEnvironments, environmentLines, filterRows, listRows,
-  rowEnvironments, scopeEnvironments, showScopes,
+  rowEnvironments, scopeEnvironments, shortTime, showScopes,
 } from './guards-model.js';
 import { SCHEDULE_CHOICES, actionOutcome, recoverBody, scanBody, scheduleBody } from './guards-actions.js';
 
@@ -157,11 +160,9 @@ export function createGuardsView({ observerClient, accessClient = null, platform
     select.value = want;
   }
 
+  // The view's one time format (guards-model.js shortTime): no seconds.
   function formatTime(iso) {
-    if (!iso) return '-';
-    const date = new Date(iso);
-    if (isNaN(date.getTime())) return String(iso);
-    return date.toLocaleString();
+    return shortTime(iso) || '-';
   }
 
   function _roots() {
@@ -236,13 +237,69 @@ export function createGuardsView({ observerClient, accessClient = null, platform
     control.setAttribute('aria-busy', action.inFlight ? 'true' : 'false');
   }
 
-  // A line's state badges, as the Guard page and the tile show them.
-  function _lineState(slot, line, { extras }) {
+  // A figure badge that sets the list filters (WO-7-K): a real button.
+  function _figure(key, text, label, onClick) {
+    const status = STATUS[key] || STATUS.UNKNOWN;
+    const button = _el('button', { className: 'os-badge os-badge-button', text,
+      attrs: { type: 'button', 'aria-label': label } });
+    button.setAttribute('data-status', status.badge);
+    _on(button, 'click', onClick);
+    return button;
+  }
+
+  // A line's badges, as the Guard page (`page`: figures are buttons, with
+  // not verifiable and outdated) and the tile (one control: plain badges)
+  // show them. Rebuilt only when they changed, so a poll keeps the focus.
+  function _lineState(slot, line, { page }) {
+    const key = JSON.stringify([page, line.state, line.stateText, line.updatesText, line.notVerifiableText,
+      line.outdated, line.busy]);
+    if (slot.guardsKey === key) return;
+    slot.guardsKey = key;
     _clear(slot);
-    slot.appendChild(_badge(line.state, line.stateText));
-    if (extras && line.notVerifiableText) slot.appendChild(_badge('UNKNOWN', line.notVerifiableText));
-    if (extras && line.outdated) slot.appendChild(_badge('STALE'));
+    const label = line.label;
+    if (page && line.state === 'DEVIATION') {
+      slot.appendChild(_figure('DEVIATION', line.stateText, `Show the ${line.stateText} of ${label}`,
+        () => _showFigure(line.env, 'issues')));
+    } else {
+      slot.appendChild(_badge(line.state, line.stateText));
+    }
+    if (line.updatesText) {
+      slot.appendChild(page
+        ? _figure('UPDATES', line.updatesText, `Show the ${line.updatesText} in ${label}`,
+          () => _showFigure(line.env, 'updates'))
+        : _badge('UPDATES', line.updatesText));
+    }
+    if (page && line.notVerifiableText) {
+      slot.appendChild(_figure('UNKNOWN', line.notVerifiableText,
+        `Show the ${line.notVerifiableText} dependencies of ${label}`, () => _showFigure(line.env, 'issues')));
+    }
+    if (page && line.outdated) slot.appendChild(_badge('STALE'));
     if (line.busy) slot.appendChild(_badge('SCANNING'));
+  }
+
+  // The time badges of a line or a tile line: neutral, the same component.
+  function _timeBadge(node, text) {
+    node.textContent = text;
+    node.setAttribute('data-status', STATUS.TIME.badge);
+  }
+
+  function _updatedText(line) {
+    return line.updated ? `Updated ${formatTime(line.updated)}` : 'Not updated yet';
+  }
+
+  // A figure click: the list shows that environment and that subject; area
+  // and search are cleared; the layout stays as it is.
+  function _showFigure(env, subject) {
+    filters.scope = env;
+    filters.area = '';
+    filters.text = '';
+    filters.issues = subject !== 'updates';
+    filters.newer = subject === 'updates';
+    el.search.value = '';
+    el.areaSelect.value = '';
+    el.latestSelect.value = filters.newer ? 'newer' : '';
+    el.statusSelect.value = filters.issues ? 'issues' : 'all';
+    _refreshList();
   }
 
   function _go(next) {
@@ -364,12 +421,15 @@ export function createGuardsView({ observerClient, accessClient = null, platform
       li.setAttribute('data-env', env);
       const name = _el('span', { className: 'guards-line-name', text: label });
       const state = _el('span', { className: 'os-strip guards-line-state' });
-      const updated = _el('span', { className: 'os-meta' });
-      const next = _el('span', { className: 'os-meta' });
+      const updated = _el('span', { className: 'os-badge guards-line-updated' });
+      const next = _el('span', { className: 'os-badge guards-line-next' });
       const schedule = _select(`Schedule of ${label}`, SCHEDULE_CHOICES.map(([v, t]) => [v, t]),
         (v) => _setSchedule(env, v));
       const scan = _button('Scan', () => _scan(env), { label: `Scan ${label}` });
-      [name, state, updated, next, schedule, scan].forEach((n) => li.appendChild(n));
+      const controls = _el('span', { className: 'guards-line-controls' });
+      controls.appendChild(schedule);
+      controls.appendChild(scan);
+      [name, state, updated, next, controls].forEach((n) => li.appendChild(n));
       el.lines.appendChild(li);
       lines.set(env, { state, updated, next, schedule, scan });
     }
@@ -411,9 +471,9 @@ export function createGuardsView({ observerClient, accessClient = null, platform
       for (const line of envLines) {
         const parts = lines.get(line.env);
         if (!parts) continue;
-        _lineState(parts.state, line, { extras: true });
-        parts.updated.textContent = `Updated ${formatTime(line.updated)}`;
-        parts.next.textContent = `Next scan ${formatTime(line.nextScan)}`;
+        _lineState(parts.state, line, { page: true });
+        _timeBadge(parts.updated, _updatedText(line));
+        _timeBadge(parts.next, line.nextScan ? `Next scan ${formatTime(line.nextScan)}` : 'No scan scheduled');
         const options = SCHEDULE_CHOICES.map(([v, t]) => [v, t]);
         if (line.cadence === 'Mixed') options.unshift(['Mixed', 'Mixed', true]);
         else if (line.cadence === null) options.unshift(['', 'Not read yet', true]);
@@ -426,14 +486,15 @@ export function createGuardsView({ observerClient, accessClient = null, platform
     _refreshList();
   }
 
-  // The Dependency Guard tile: per environment its line state and Updated;
+  // The Dependency Guard tile: per environment its deviations state, its
+  // updates figure and Updated (plain badges: the tile is one control);
   // Unavailable (no lines) when the Observer cannot be read. Rebuilt only
   // when it changed.
   function _refreshTiles(envLines, visible) {
     const tile = tiles.get(DEPENDENCY_GUARD);
     const unavailable = data.liveness.state === LIVENESS.UNAVAILABLE;
     const key = JSON.stringify([visible, unavailable,
-      envLines.map((l) => [l.label, l.state, l.stateText, l.busy, l.updated])]);
+      envLines.map((l) => [l.label, l.state, l.stateText, l.updatesText, l.busy, l.updated])]);
     if (key === tile.key) return;
     tile.key = key;
     _clear(tile.status);
@@ -450,9 +511,11 @@ export function createGuardsView({ observerClient, accessClient = null, platform
       row.setAttribute('data-env', line.env);
       row.appendChild(_el('span', { text: line.label }));
       const state = _el('span', { className: 'os-strip' });
-      _lineState(state, line, { extras: false });
+      _lineState(state, line, { page: false });
+      const updated = _el('span', { className: 'os-badge' });
+      _timeBadge(updated, _updatedText(line));
+      state.appendChild(updated);
       row.appendChild(state);
-      row.appendChild(_el('span', { className: 'os-meta', text: `Updated ${formatTime(line.updated)}` }));
       tile.list.appendChild(row);
     }
   }

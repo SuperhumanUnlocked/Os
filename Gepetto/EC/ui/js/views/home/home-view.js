@@ -24,7 +24,7 @@ export const HOME_TILES = Object.freeze([
   Object.freeze({ id: 'chat', title: 'Chat', text: 'Ask the active model a question.' }),
   Object.freeze({ id: 'governance', title: 'Governance', text: 'Approve or reject file requests and client sessions.' }),
   Object.freeze({ id: 'runtime-launch', title: 'Runtime', text: 'Start or stop a runtime and choose its profile.' }),
-  Object.freeze({ id: 'guards', title: 'Epoptis Observer', text: 'Compare installed dependencies with what is declared.' }),
+  Object.freeze({ id: 'guards', title: 'Epoptis Observer', text: 'Observes the Organism: structure, state, behavior and change.' }),
 ]);
 
 /** The wordmark: the existing @3x asset at its native size (144 x 108 px), never upscaled. */

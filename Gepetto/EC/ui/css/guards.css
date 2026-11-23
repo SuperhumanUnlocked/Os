@@ -97,10 +97,21 @@
   list-style: none;
 }
 .guards-line {
-  display: grid;
-  grid-template-columns: minmax(150px, 1fr) minmax(220px, 2fr) minmax(170px, 1fr) minmax(170px, 1fr) auto auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--os-space-1) var(--os-space-3);
+  gap: var(--os-space-1) var(--os-space-2);
+}
+/* One row of equal badges (WO-7-K): the name, the figures, the two times;
+ * a badge never breaks inside; the schedule and Scan sit at the right. */
+.guards-line > .guards-line-name { flex: 0 0 150px; }
+.guards-line > .guards-line-state { flex: 0 1 auto; align-items: center; }
+.guards-line .os-badge { white-space: nowrap; }
+.guards-line > .guards-line-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--os-space-2);
+  margin-left: auto;
 }
 /* The list header's filter row: each control fills its column. */
 .guards-filter-row .os-select,
@@ -123,7 +134,7 @@
   .guards-view,
   .guards-view .guards-guard:not([hidden]),
   .guards-view .guards-guard > .guards-list:not([hidden]) { height: auto; flex: 0 0 auto; }
-  .guards-line { grid-template-columns: 1fr 1fr; }
+  .guards-line > .guards-line-name { flex-basis: 100%; }
   .guards-head-actions { margin-left: 0; }
 }
 

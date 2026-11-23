@@ -287,7 +287,7 @@ offset below.
 | `js/panels/ui-behavior.test.js` (node) | app/{navigation, bootstrap, factories, entry, status-summary}, views/chat/{chat-session, chat-result, chat-view}, views/runtime/runtime-view, shared/pending-contract, the services (m2, access, api, service-registry, runtime-status-store); reads `index.html` and `views/chat/chat-view.js` as text | `:11`, `:14`, `:36`, `:237-238`, `:549`, `:719-721`, `:1198-1237`, `:1265-1266`, `:1340`, `:1504`, `:1519`, `:1536`, `:1833`, `:1903`, `:1998` |
 | `js/panels/completion-contract-view.test.js` (node) | `completion-contract-view.js` | `:15`, `:215` |
 | `js/panels/reconcile-pending.test.js` (node) | `reconcile-pending.js`, shared/pending-contract, views/governance/{action-outcomes, governance-view}, app/navigation | `:12`, `:149-150`, `:276-277`, `:625` |
-| `js/panels/guards-view.test.js` (node) | services/{observer-client, access-client}, views/guards/{guards-model, guards-actions, guards-poller, guards-view} (on a minimal fake DOM), views/governance/governance-view; reads `Gepetto/Epoptis/observer/src/port_contract.rs` as text | the handshake, five-area, counting (NOT_APPLICABLE, Spark agent, No data yet), row (`?`, host rows once), rowless-subject, environment-line (per-environment Updated, No deviations), filter (Issues/All, Newer available alone and combined, never an issue), request-body, outcome, AccessClient, Governance-mode, read-loop and port-contract tables; the entry level (one tile with the page's line states, the level surviving a poll, back, re-entry, the unavailable tile), the Home tile (rail order, opens the entry level), the fixed compact Dependency Guard page entered through the tile (upper box without filters or counts, the header's filter row aligned to the columns, one keyboard-reachable scroll body holding the sticky-header table, first render All with data, the empty-result line), the cascade guard (every element toggled with `hidden` carries one `HIDE_HOOKS` class; no `display` rule of `components.css`/`guards.css` that can match it outranks the hidden rule), Scan all with three targets, the in-flight lock, Busy, a line's scan and schedule, the grant hint, PAUSED -> Recover, the unavailable page |
+| `js/panels/guards-view.test.js` (node) | services/{observer-client, access-client}, views/guards/{guards-model, guards-actions, guards-poller, guards-view} (on a minimal fake DOM), views/governance/governance-view; reads `Gepetto/Epoptis/observer/src/port_contract.rs` as text | the handshake, five-area, counting (NOT_APPLICABLE, Spark agent, No data yet), row (`?`, host rows once), rowless-subject, environment-line (per-environment Updated, No deviations, N updates available per environment incl. a PC tool in several, zero hidden, never an issue), time (no seconds), filter (Issues/All, Newer available alone and combined, never an issue), request-body, outcome, AccessClient, Governance-mode, read-loop and port-contract tables; the entry level (one tile with the page's line states, the level surviving a poll, back, re-entry, the unavailable tile), the Home tile (rail order, opens the entry level), the fixed compact Dependency Guard page entered through the tile (upper box without filters or counts, the header's filter row aligned to the columns, one keyboard-reachable scroll body holding the sticky-header table, first render All with data, the empty-result line), the figure buttons (aria-labels, the filters each click sets, No deviations not a button), the uniform time badges (`No scan scheduled`, `Not updated yet`), the Home tile text, the cascade guard (every element toggled with `hidden` carries one `HIDE_HOOKS` class; no `display` rule of `components.css`/`guards.css` that can match it outranks the hidden rule), Scan all with three targets, the in-flight lock, Busy, a line's scan and schedule, the grant hint, PAUSED -> Recover, the unavailable page |
 | `js/panels/runtime-launch-contract.test.js` (node) | views/runtime/runtime-view (import and source text), app/{navigation, factories, entry (text)}, `runtime-control-gating.js`, the services (store, heavy, api, router, runtime); reads `config.js` and `Gepetto/EC/caddy/Caddyfile` as text | `:18`, `:34`, `:201`, `:282-283`, `:357-434`, `:610-662`, `:711-716`, `:1480-1595`, `:1696` |
 | `tests/test_ui_external_consumer_ledger.py` (pytest) | `git grep`s `Gepetto/` and `tools/` for UI-byte readers outside this folder; each must be ledgered with a disposition and reason | `:23-24`, `:28-67`, `:70-85` |
 | `Gepetto/EC/router/tests/test_runtime_launch_contract.py` (pytest, `tier_b`) | reads 11 served files as text: `index.html`, `config/runtime_specs.v0.json`, `css/{runtime-launch,chat}.css`, `js/app/factories.js`, `js/views/{runtime/runtime-view,chat/chat-view}.js`, `js/services/{runtime-status-store,runtime-client,heavy-client}.js`, `js/panels/runtime-control-gating.js` | `:12`, `:15-19`, `:26-27`, `:82-87`, `:228-230` |
@@ -450,8 +450,9 @@ installer; the operator makes it once by hand. EX does not create shortcuts.
 One registered view, `guards`, reached from the rail line `Epoptis Observer`
 (`entry.js` `RAIL_TITLES`; no caption) and from its Home tile (WO-7-I:
 `js/views/home/home-view.js` `HOME_TILES`, the shared `.os-home-tile`, one
-tile per rail view in the rail's order; the tile navigates to `guards`, which
-opens at its entry level). It reads the paired Observer (GET only,
+tile per rail view in the rail's order, text "Observes the Organism:
+structure, state, behavior and change." (WO-7-K); the tile navigates to
+`guards`, which opens at its entry level). It reads the paired Observer (GET only,
 `ObserverClient`) and offers two governed actions through S1 (`AccessClient`,
 cluster `observer_control`).
 
@@ -465,11 +466,13 @@ cluster `observer_control`).
     Guard from the descriptors `guards-model.js` `GUARDS` (today exactly one,
     `Dependency Guard`; no placeholder tile). A tile is one control
     (`button.os-card.os-card-button`, keyboard and focus ring) showing its
-    title and one short line per environment in `roots`: the Guard page's
-    line state (`No deviations`, `N deviations`, `No data yet`, and
-    `Scanning` while a batch is at it) and `Updated <time>` (that
-    environment's most recent successful collection). No actions, filters,
-    not-verifiable counts or host text. Observer unavailable: the tile stays
+    title and one short line per environment in `roots`, plain badges (the
+    tile is one control; WO-7-K): the deviations state (`No deviations`,
+    `N deviations`, `No data yet`), `N updates available` when N > 0,
+    `Scanning` while a batch is at it, and `Updated <time>` (that
+    environment's most recent successful collection; `Not updated yet` when
+    never collected). No actions, filters, not-verifiable counts or host
+    text. Observer unavailable: the tile stays
     with `Unavailable`, no lines.
   - **Dependency Guard page** (compact, `os-compact`; fixed, WO-7-I). The
     view takes the height the shell gives its view wrapper (F185-47, as
@@ -484,15 +487,28 @@ cluster `observer_control`).
       once.", and the lines' scans are disabled.
     - **Upper box** (`section.os-section.os-compact`), only the environment
       lines, one narrow line each (Production, Development Lane 1,
-      Development Lane 2; `environmentLines`): name; state `No deviations`
-      (healthy), `N deviations` (degraded) or `No data yet` (never
-      collected), beside it only when not zero `N not verifiable` and
-      `Outdated`, and `Scanning`; `Updated <time>` (the most recent
-      `last_success_at` of THAT environment, `-` when none); `Next scan
-      <earliest served next_due>` (`-` when none); the schedule select
-      `Off | Daily | Weekly | Monthly` (`Mixed`, disabled, when the entries
-      differ; `Not read yet` before `/schedule`); `Scan`. No filter, no
-      counts line, no heading.
+      Development Lane 2; `environmentLines`), one wrapping row of equal
+      small badges (WO-7-K), in this order: `No deviations` (healthy) or
+      `N deviations` (degraded) or `No data yet` (never collected);
+      `N updates available` (info; rows of that environment whose
+      `comparison_upstream` is `behind`, a PC tool counted for every
+      environment it applies to; only when N > 0); `N not verifiable`
+      (unknown), `Outdated` (stale), `Scanning` (info), each only when it
+      applies; `Updated <time>` (the most recent `last_success_at` of THAT
+      environment; `Not updated yet` when never collected) and `Next scan
+      <earliest served next_due>` (`No scan scheduled` when none), both the
+      same badge, neutral (`info`); then, at the right and wrapping
+      together, the schedule select `Off | Daily | Weekly | Monthly`
+      (`Mixed`, disabled, when the entries differ; `Not read yet` before
+      `/schedule`) and `Scan`. `N deviations`, `N updates available` and
+      `N not verifiable` are buttons (`button.os-badge.os-badge-button`,
+      keyboard, focus ring, aria-label naming the environment and the
+      figure, e.g. "Show the 2 updates available in Development Lane 1"):
+      a click sets the list filters to that environment and subject
+      (deviations and not verifiable: Status `Issues`, Latest `All`; updates:
+      Latest `Newer available`, Status `All`) and clears area and search;
+      the layout stays. `No deviations` is no button. An update is never a
+      deviation and never an issue. No filter, no counts line, no heading.
     - **Lower box**: the list in `div.os-scroll-body` (role `region`,
       "Dependency rows", tabindex 0: keyboard reachable, a stable visible
       scrollbar) holding `table.os-table.os-compact.os-table-sticky`. Its
@@ -586,6 +602,10 @@ cluster `observer_control`).
   | NOT_DECLARED, NOT_APPLICABLE, OBSERVED, Deployed, Scanning, No data yet | as written | `info` |
   | Observer: Ready / Paused / Unavailable / Not loaded, Checking | Observer … | `healthy` / `degraded` / `offline` / `unknown` |
 
+- **Time format** (WO-7-K): one helper, `guards-model.js` `shortTime`:
+  date and hour:minute in the browser's locale, no seconds
+  (`toLocaleString(undefined, {year, month, day: 'numeric', hour: 'numeric',
+  minute: '2-digit'})`), for every time of the view (lines, tile, outcomes).
 - **Hidden stays hidden** (WO-7-J): every element the view toggles with `hidden` carries one class of `guards-view.js` `HIDE_HOOKS`; a layout rule that sets `display` on such an element is written `:not([hidden])` so `.guards-view [hidden] { display: none; }` always wins, and a static node:test (`guards-view.test.js`, "cascade guard") parses `components.css` and `guards.css` and fails on any `display` rule that could outrank it.
 - **Look and density.** `css/guards.css` is layout only; no general rule of
   its own. The fixed layout uses two general rules in `css/components.css`
@@ -593,7 +613,10 @@ cluster `observer_control`).
   `scrollbar-gutter: stable`, the focus ring on `:focus-visible`) and
   `.os-table.os-table-sticky > thead` (sticky at the top on
   `--os-color-surface`, every header row with it); `.os-table.os-compact th`
-  takes the compact cell padding. Density comes from two general rules in
+  takes the compact cell padding. `.os-badge.os-badge-button` (WO-7-K) is
+  a badge that is a control: the badge's look, `border: 0`, a pointer, an
+  `inset 0 0 0 1px currentColor` contour on hover and the shared focus ring.
+  Density comes from two general rules in
   `css/components.css` (WO-7-H), derived from existing tokens only: `.os-compact` lowers buttons,
   selects and inputs inside it by one spacing step
   (`calc(var(--os-control-height) - var(--os-space-2))`, 28 px), a
