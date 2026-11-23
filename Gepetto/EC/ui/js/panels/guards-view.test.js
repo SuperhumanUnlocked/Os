@@ -649,8 +649,10 @@ test('read loop: hurry() moves the next tick to the fast interval at once; refre
 function fakeDocument() {
   const make = (tag) => {
     const node = {
-      tagName: tag.toUpperCase(), children: [], attributes: {}, parentNode: null, hidden: false, value: '',
-      disabled: false, className: '', listeners: {}, _text: '',
+      tagName: tag.toUpperCase(), children: [], attributes: {}, parentNode: null, value: '',
+      disabled: false, className: '', listeners: {}, _text: '', _hidden: false, everHidden: false,
+      get hidden() { return this._hidden; },
+      set hidden(v) { this._hidden = Boolean(v); if (v) this.everHidden = true; },
       get firstChild() { return this.children[0] || null; },
       get lastChild() { return this.children[this.children.length - 1] || null; },
       get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); },
@@ -1024,4 +1026,151 @@ test('Dependency Guard: an unavailable Observer keeps the page with its cause an
   assert.deepEqual(client.calls, [], 'no reads after deactivate');
   view.dispose();
   assert.equal(root.children.length, 0);
+});
+
+// --- the hidden rule wins (WO-7-J) --------------------------------------------------
+
+/** The rules of a sheet in source order: {selectors, body}; @media blocks are descended (conservatively applied). */
+function cssRules(text) {
+  const out = [];
+  const walk = (str) => {
+    let pos = 0;
+    while (pos < str.length) {
+      const open = str.indexOf('{', pos);
+      if (open < 0) break;
+      const prelude = str.slice(pos, open).trim();
+      let depth = 1;
+      let end = open + 1;
+      while (end < str.length && depth) {
+        if (str[end] === '{') depth += 1;
+        else if (str[end] === '}') depth -= 1;
+        end += 1;
+      }
+      const body = str.slice(open + 1, end - 1);
+      if (prelude.startsWith('@media')) walk(body);
+      else if (!prelude.startsWith('@')) out.push({ selectors: splitTop(prelude, ','), body });
+      pos = end;
+    }
+  };
+  walk(text.replace(/\/\*[\s\S]*?\*\//g, ''));
+  return out;
+}
+
+/** Split at `sep` outside brackets and parentheses. */
+function splitTop(text, sep) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i];
+    if (c === '(' || c === '[') depth += 1;
+    else if (c === ')' || c === ']') depth -= 1;
+    else if (c === sep && depth === 0) { parts.push(text.slice(start, i).trim()); start = i + 1; }
+  }
+  parts.push(text.slice(start).trim());
+  return parts.filter(Boolean);
+}
+
+/** [ids, classes/attributes/pseudo-classes, elements] of one selector (:not() counts its argument). */
+function specificity(selector) {
+  let sel = selector.replace(/::[\w-]+(\([^)]*\))?/g, ' ');
+  let attrs = 0;
+  sel = sel.replace(/\[[^\]]*\]/g, () => { attrs += 1; return ' '; });
+  sel = sel.replace(/:not\(([^)]*)\)/g, ' $1 ');
+  const ids = (sel.match(/#[\w-]+/g) || []).length;
+  const classes = (sel.match(/\.[\w-]+/g) || []).length + (sel.match(/:[\w-]+/g) || []).length + attrs;
+  const elements = (sel.replace(/[#.:][\w-]+/g, ' ').match(/(^|[\s>+~])[a-zA-Z][\w-]*/g) || []).length;
+  return [ids, classes, elements];
+}
+const beats = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+
+/** The last compound selector (what the element itself must be). */
+function lastCompound(selector) {
+  const masked = selector.replace(/\[[^\]]*\]/g, (m) => m.replace(/[\s>+~]/g, '_')).replace(/\([^)]*\)/g, (m) => m.replace(/[\s>+~]/g, '_'));
+  const parts = masked.split(/\s*[\s>+~]\s*/).filter(Boolean);
+  const last = parts[parts.length - 1];
+  return selector.slice(selector.length - last.length);
+}
+
+/** Whether a compound can match an element with these classes and tag (attributes and states assumed possible). */
+function canMatch(compound, classes, tag) {
+  if (/#[\w-]+/.test(compound)) return false;
+  const bare = compound.replace(/\[[^\]]*\]/g, '').replace(/:not\([^)]*\)/g, '').replace(/::?[\w-]+(\([^)]*\))?/g, '');
+  const tagMatch = bare.match(/^[a-zA-Z][\w-]*/);
+  if (tagMatch && tagMatch[0].toUpperCase() !== tag) return false;
+  return (bare.match(/\.[\w-]+/g) || []).every((c) => classes.includes(c.slice(1)));
+}
+
+/**
+ * Every rule of `sheets` (cascade order) that sets a `display` other than
+ * none on an element of these classes and would win over the strongest
+ * hidden rule that hides it.
+ */
+function displayWinners(sheets, classes, tag) {
+  const rules = sheets.flatMap(([name, text]) => cssRules(text).map((rule) => ({ ...rule, sheet: name })))
+    .map((rule, order) => ({ ...rule, order }));
+  const display = (body) => { const m = body.match(/(?:^|;|\s)display\s*:\s*([^;]+)/); return m ? m[1].trim() : null; };
+  let hidden = null;
+  for (const rule of rules) {
+    if (display(rule.body) !== 'none') continue;
+    for (const sel of rule.selectors) {
+      const compound = lastCompound(sel);
+      if (!/\[hidden\]/.test(compound.replace(/:not\([^)]*\)/g, '')) || !canMatch(compound, classes, tag)) continue;
+      const spec = specificity(sel);
+      if (!hidden || beats(spec, hidden.spec) > 0 || (beats(spec, hidden.spec) === 0 && rule.order > hidden.order)) {
+        hidden = { spec, order: rule.order, selector: sel, sheet: rule.sheet };
+      }
+    }
+  }
+  const winners = [];
+  for (const rule of rules) {
+    const value = display(rule.body);
+    if (!value || value === 'none') continue;
+    for (const sel of rule.selectors) {
+      const compound = lastCompound(sel);
+      if (/\[hidden\]/.test(compound)) continue; // :not([hidden]) or a [hidden] rule: never shows a hidden element
+      if (!canMatch(compound, classes, tag)) continue;
+      const spec = specificity(sel);
+      const wins = !hidden || beats(spec, hidden.spec) > 0 || (beats(spec, hidden.spec) === 0 && rule.order > hidden.order);
+      if (wins) winners.push(`${rule.sheet}: ${sel} { display: ${value} } [${spec}] over ${hidden ? `${hidden.selector} [${hidden.spec}]` : 'no hidden rule'}`);
+    }
+  }
+  return winners;
+}
+
+test('cascade guard: the hidden rule wins over every display rule that can match an element the view toggles with hidden', async () => {
+  const { HIDE_HOOKS } = await viewModule;
+  // Every state that toggles something: entry, the Guard page (ready, paused, unavailable), the empty line.
+  const nodes = [];
+  for (const answer of [ready(),
+    { ...ready({ readiness: 'PAUSED', pause: { reason: 'STORE_FAILED', detail: null } }), state: 'PAUSED' }]) {
+    const { view, root, platform, client } = await openView(answer);
+    enter(root);
+    const search = byAria(root, 'Search dependencies');
+    search.value = 'no such dependency';
+    search.dispatch('input');
+    client.answer = { state: 'UNAVAILABLE', cause: 'no_answer', checkedAt: 3, health: null };
+    await platform.fire();
+    byAria(root, 'Back to Epoptis Observer').dispatch('click');
+    nodes.push(...all(root, (n) => n.everHidden));
+    view.dispose();
+  }
+  assert.ok(nodes.length > 0);
+  const seen = new Set();
+  for (const node of nodes) {
+    const hooks = node.className.split(/\s+/).filter((c) => HIDE_HOOKS.includes(c));
+    assert.equal(hooks.length, 1, `a toggled ${node.tagName}.${node.className} carries exactly one HIDE_HOOKS class`);
+    seen.add(hooks[0]);
+  }
+  assert.deepEqual(Array.from(seen).sort(), [...HIDE_HOOKS].sort(), 'every hook is an element the view toggles');
+  const css = (name) => fs.readFileSync(path.join(ui, 'css', name), 'utf8');
+  const sheets = [['components.css', css('components.css')], ['guards.css', css('guards.css')]];
+  const byHook = new Map();
+  for (const node of nodes) {
+    const classes = node.className.split(/\s+/);
+    const hook = classes.find((c) => HIDE_HOOKS.includes(c));
+    if (!byHook.has(hook)) byHook.set(hook, displayWinners(sheets, classes, node.tagName));
+  }
+  const failures = Array.from(byHook.entries()).filter(([, w]) => w.length).map(([hook, w]) => `${hook}: ${w.join('; ')}`);
+  assert.deepEqual(failures, [], 'a hidden element is never displayed');
 });

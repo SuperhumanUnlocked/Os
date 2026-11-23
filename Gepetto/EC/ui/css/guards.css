@@ -17,7 +17,11 @@
   min-width: 0;
 }
 
-/* A hidden piece stays hidden (a class rule would beat the browser's own). */
+/* A hidden piece stays hidden (a class rule would beat the browser's own).
+ * WO-7-J: every layout rule that sets `display` on an element the view
+ * toggles with `hidden` (guards-view.js HIDE_HOOKS) is written
+ * `:not([hidden])`, so it never outranks this rule; a static guard in
+ * js/panels/guards-view.test.js checks the cascade. */
 .guards-view [hidden] { display: none; }
 
 .guards-level {
@@ -26,7 +30,7 @@
   min-width: 0;
 }
 /* The Guard page fills the height; only its list grows and scrolls. */
-.guards-view .guards-guard {
+.guards-view .guards-guard:not([hidden]) {
   display: flex;
   flex-direction: column;
   gap: var(--os-space-3);
@@ -34,7 +38,7 @@
   min-height: 0;
 }
 .guards-view .guards-guard > * { flex: 0 0 auto; }
-.guards-view .guards-guard > .guards-list {
+.guards-view .guards-guard > .guards-list:not([hidden]) {
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
@@ -117,8 +121,8 @@
 /* At <=900 px the page scrolls as a whole again. */
 @media (max-width: 900px) {
   .guards-view,
-  .guards-view .guards-guard,
-  .guards-view .guards-guard > .guards-list { height: auto; flex: 0 0 auto; }
+  .guards-view .guards-guard:not([hidden]),
+  .guards-view .guards-guard > .guards-list:not([hidden]) { height: auto; flex: 0 0 auto; }
   .guards-line { grid-template-columns: 1fr 1fr; }
   .guards-head-actions { margin-left: 0; }
 }

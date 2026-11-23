@@ -47,6 +47,16 @@ export const BACK_TEXT = 'Epoptis Observer';
 export const RECOVER_TEXT = 'The Observer is paused. Recover clears the pause and collects every environment once.';
 export const EMPTY_TEXT = 'No rows match the filters.';
 export const ISSUES_HINT = 'Choose All under Status to see every dependency.';
+/**
+ * The hook class of every element this view toggles with `hidden` (WO-7-J).
+ * Each such element carries exactly one of them; css/guards.css's hidden rule
+ * must win over every `display` rule that can match it, and the static guard
+ * in js/panels/guards-view.test.js reads this list (not a copy).
+ */
+export const HIDE_HOOKS = Object.freeze([
+  'guards-entry', 'guards-guard', 'guards-notice', 'guards-tile-status', 'guards-tile-lines',
+  'guards-scan-all', 'guards-recover', 'guards-recover-text', 'guards-upper', 'guards-list', 'guards-empty',
+]);
 const TOAST_MS = 4000;
 const COLUMNS = ['Environment', 'Area', 'Dependency', 'Installed', 'Declared', 'Latest', 'Status'];
 
@@ -259,7 +269,7 @@ export function createGuardsView({ observerClient, accessClient = null, platform
       const tile = _el('button', { className: 'os-card os-card-button guards-tile',
         attrs: { type: 'button', 'data-guard': guard.id, 'aria-label': `Open ${guard.title}` } });
       const title = _el('span', { className: 'os-card-title', text: guard.title });
-      const status = _el('span', { className: 'os-strip' });
+      const status = _el('span', { className: 'os-strip guards-tile-status' });
       const list = _el('span', { className: 'guards-tile-lines' });
       [title, status, list].forEach((n) => tile.appendChild(n));
       _on(tile, 'click', () => _go(guard.id));
@@ -283,8 +293,10 @@ export function createGuardsView({ observerClient, accessClient = null, platform
     el.outcome = _el('span', { className: 'guards-outcome', attrs: { 'aria-live': 'polite' } });
     const right = _el('span', { className: 'guards-head-actions' });
     el.scanAll = _button('Scan all', () => _scanAll(), { label: 'Scan all environments' });
+    el.scanAll.classList.add('guards-scan-all');
     el.recover = _button('Recover', () => _recover(), { label: 'Recover the Observer and scan every environment' });
-    el.recoverText = _el('span', { className: 'os-meta', text: RECOVER_TEXT });
+    el.recover.classList.add('guards-recover');
+    el.recoverText = _el('span', { className: 'os-meta guards-recover-text', text: RECOVER_TEXT });
     [el.scanAll, el.recover, el.recoverText].forEach((n) => right.appendChild(n));
     [el.guardHeading, el.guardObserver, el.outcome, right].forEach((n) => head.appendChild(n));
     box.appendChild(head);
@@ -330,7 +342,7 @@ export function createGuardsView({ observerClient, accessClient = null, platform
     el.tbody = _el('tbody');
     table.appendChild(el.tbody);
     wrap.appendChild(table);
-    el.empty = _el('p', { className: 'os-empty' });
+    el.empty = _el('p', { className: 'os-empty guards-empty' });
     el.empty.hidden = true;
     wrap.appendChild(el.empty);
     list.appendChild(wrap);
