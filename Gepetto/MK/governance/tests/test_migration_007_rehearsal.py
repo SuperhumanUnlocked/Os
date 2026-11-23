@@ -34,10 +34,14 @@ from contextlib import closing
 from pathlib import Path
 
 from Gepetto.EC.contracts.capability_manifest import MANIFEST
+from Gepetto.EC.file_service.observer_control_executor import (
+    ACTION_KINDS as OBSERVER_ACTION_KINDS,
+)
 from Gepetto.M2.policy.capability_gate import (
     GRANT_MODES,
     descriptors_from_manifest,
     grant_declaration_issues,
+    registry_action_kinds,
 )
 from Gepetto.MK.governance.authz_manifest import (
     DEFAULT_MANIFEST_PATH,
@@ -313,8 +317,15 @@ def test_manifest_roles_carry_the_r3_default():
     R3 default (the old flags were all false -- PL ruling R4: the manifest is
     provisioning intent, never aligned to the live DB)."""
     manifest = load_manifest(DEFAULT_MANIFEST_PATH)
+    default = {k: dict(v) for k, v in DEFAULT_GRANTS.items()}
     for client_id, role in manifest["roles"].items():
-        assert role["grants"] == {k: dict(v) for k, v in DEFAULT_GRANTS.items()}, client_id
+        # internal_0 additionally holds the Observer control grants (BL-192 AP-6b).
+        expected = (
+            {**default, "observer_control": {"configure_schedule": "auto", "request_scan": "auto"}}
+            if client_id == "internal_0"
+            else default
+        )
+        assert role["grants"] == expected, client_id
         assert not {"read_auto_approve", "write_auto_approve"} & set(role), client_id
 
 
@@ -324,7 +335,11 @@ def test_manifest_roles_resolve_to_declarations():
     manifest = load_manifest(DEFAULT_MANIFEST_PATH)
     role = dataclasses.make_dataclass("Role", ["client_id", "grants"])
     roles = [role(cid, spec["grants"]) for cid, spec in manifest["roles"].items()]
-    assert grant_declaration_issues(roles, descriptors_from_manifest(MANIFEST)) == []
+    # The kinds the S1 HTTP composition decides with: the file kinds plus the
+    # observer_control kinds it injects (the only composition that routes them).
+    descriptors = descriptors_from_manifest(MANIFEST)
+    kinds = {**registry_action_kinds(descriptors), **OBSERVER_ACTION_KINDS}
+    assert grant_declaration_issues(roles, descriptors, kinds) == []
     assert {m for r in roles for kinds in r.grants.values() for m in kinds.values()}         <= set(GRANT_MODES)
 
 

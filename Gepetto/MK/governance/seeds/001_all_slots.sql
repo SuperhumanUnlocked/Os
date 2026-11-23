@@ -14,9 +14,12 @@
 --
 -- grants (BL-165, schema 7) carries the R3 default for a file-access slot,
 -- {"file_access":{"read":"session","write":"confirmation"}} -- the meaning of
--- the retired auto-approve flags at 0/0. Written explicitly, never left to the
--- column default '{}' (= nothing granted). Byte-identical to
--- models.grants_to_json(DEFAULT_GRANTS).
+-- the retired auto-approve flags at 0/0 -- plus, for internal_0 only (BL-192
+-- AP-6b), the Observer control grants {"observer_control":{"configure_schedule":
+-- "auto","request_scan":"auto"}} the operator UI acts with. Written explicitly,
+-- never left to the column default '{}' (= nothing granted). Byte-identical to
+-- models.grants_to_json of that union (DEFAULT_GRANTS itself is unchanged: no
+-- other slot gets an Observer grant).
 --
 -- workspace_root (seedable-local) and client_bindings (deployment-local
 -- IPs/anchors) are NOT seeded here -- they are machine-specific and are
@@ -30,4 +33,4 @@ INSERT INTO clients (
     worker_authorized, governance_authorized, registry_authorized,
     status, description, created_at, updated_at, updated_by
 ) VALUES
-    ('internal_0', 'Gepetto_UI', 'internal', 'internal', 0, 0, 0, '{"file_access":{"read":"session","write":"confirmation"}}', 0, 1, 1, 'active', NULL, datetime('now'), datetime('now'), 'seed');
+    ('internal_0', 'Gepetto_UI', 'internal', 'internal', 0, 0, 0, '{"file_access":{"read":"session","write":"confirmation"},"observer_control":{"configure_schedule":"auto","request_scan":"auto"}}', 0, 1, 1, 'active', NULL, datetime('now'), datetime('now'), 'seed');

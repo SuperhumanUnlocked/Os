@@ -9,6 +9,7 @@ import pytest
 from Gepetto.EC.contracts import facet_model
 from Gepetto.EC.contracts.capability_manifest import (
     CLUSTER_FILE_ACCESS,
+    CLUSTER_OBSERVER_CONTROL,
     MANIFEST,
     McpParam,
     PollBinding,
@@ -24,6 +25,18 @@ pytestmark = [
     pytest.mark.gepetto_proof("shared.tool_catalog_contract.oracle.contracts"),
     pytest.mark.gepetto_proof("m2.action_vocabulary.wiring.contracts"),
 ]
+
+# The file-access tools: every cross-layer agreement with M2's REGISTRY below
+# is about these. The observer_control pair (BL-192 AP-6b) routes outside the
+# file vocabulary and has its own exact assertions.
+FILE_TOOLS = {n: cap for n, cap in MANIFEST.items() if cap.cluster == CLUSTER_FILE_ACCESS}
+OBSERVER_ENTRIES = {
+    "observer_request_scan": ("request_scan", ("POST", "/ops/observer/request-scan")),
+    "observer_configure_schedule": (
+        "configure_schedule",
+        ("POST", "/ops/observer/configure-schedule"),
+    ),
+}
 
 # Params handled entirely in the adapter, not present as an action params_type
 # field (mirrors the former test-local table in test_adapter_parity).
@@ -77,11 +90,15 @@ def test_action_derivation() -> None:
     # The two non-1:1 tools: multi-action edit and the actionless meta poll.
     assert MANIFEST["access_edit"].actions == ("edit", "edit_dry_run")
     assert MANIFEST["access_poll"].actions == ()
-    # Every other tool is a single action = its name minus the access_ prefix.
-    for name, cap in MANIFEST.items():
+    # Every other file tool is a single action = its name minus the access_ prefix.
+    for name, cap in FILE_TOOLS.items():
         if name in ("access_edit", "access_poll"):
             continue
         assert cap.actions == (name.removeprefix("access_"),)
+    # The observer_control entries name their one action explicitly.
+    for name, (action, _route) in OBSERVER_ENTRIES.items():
+        assert MANIFEST[name].actions == (action,), name
+    assert set(MANIFEST) == set(FILE_TOOLS) | set(OBSERVER_ENTRIES)
 
 
 # Facet meta-model profile conformance (repo-wide)
@@ -224,10 +241,43 @@ _NON_UNIFORM_EXPOSURE = {"access_poll"}
 
 def test_exposure_kind_uniform_for_access_tools() -> None:
     # Every other access_* tool is first-class on every transport.
-    for name, cap in MANIFEST.items():
+    for name, cap in FILE_TOOLS.items():
         if name in _NON_UNIFORM_EXPOSURE:
             continue
         assert cap.exposure_kind == {"mcp": "tool", "http": "tool", "worker": "tool"}, name
+
+
+def test_observer_control_is_operator_route_only() -> None:
+    """BL-192 AP-6b: the observer_control entries are on no channel and have no
+    fileops route; their one realization is the S1 operator route."""
+    for name, (_action, route) in OBSERVER_ENTRIES.items():
+        cap = MANIFEST[name]
+        assert cap.cluster == CLUSTER_OBSERVER_CONTROL, name
+        assert cap.channels == () and cap.special is False, name
+        assert (cap.http_endpoint, cap.http_method) == (None, None), name
+        assert cap.operator_route == route, name
+        assert cap.exposure_kind == {
+            "mcp": "not-exposed", "http": "operator-route", "worker": "not-exposed"
+        }, name
+    for name, cap in FILE_TOOLS.items():
+        assert cap.operator_route is None, name
+
+
+def test_an_operator_route_entry_cannot_carry_a_channel_or_fileops_route() -> None:
+    from Gepetto.EC.contracts.capability_manifest import build_manifest
+    from Gepetto.EC.contracts.tool_catalog import _CATALOG, MCP, WORKER
+
+    for change in (
+        {"channels": (MCP,)},
+        {"channels": (WORKER,)},
+        {"http_endpoint": "/observer_request_scan", "http_method": "POST"},
+        {"operator_route": ("GET", "/ops/observer/request-scan")},
+        {"operator_route": ("POST", "/observer/request-scan")},
+    ):
+        catalog = dict(_CATALOG)
+        catalog["observer_request_scan"] = {**_CATALOG["observer_request_scan"], **change}
+        with pytest.raises(ValueError, match="operator"):
+            build_manifest(catalog)
 
 
 # The declared exposure shapes: the poll's asymmetry (one capability, three
@@ -296,9 +346,13 @@ def test_manifest_and_registry_cover_same_actions() -> None:
     exception is gone rather than left standing as a hole the next staged tool
     could slip through.
     """
-    covered_actions = set().union(*(set(cap.actions) for cap in MANIFEST.values()))
+    covered_actions = set().union(*(set(cap.actions) for cap in FILE_TOOLS.values()))
     assert covered_actions == set(REGISTRY)
     assert MANIFEST["access_poll"].actions == ()
+    # The observer_control actions are outside the file vocabulary entirely.
+    observer = set().union(*(set(MANIFEST[n].actions) for n in OBSERVER_ENTRIES))
+    assert observer == {"request_scan", "configure_schedule"}
+    assert observer.isdisjoint(REGISTRY)
 
 
 _HINT_CATEGORY = {
@@ -312,7 +366,7 @@ def test_single_action_tools_hint_agrees_with_action_category() -> None:
     """mcp_hint read_only <=> READ, write|destructive <=> WRITE for every
     single-action tool -- the catalog's risk classifier and M2's routing
     category cannot disagree about whether a tool mutates."""
-    single = {n: cap for n, cap in MANIFEST.items() if len(cap.actions) == 1}
+    single = {n: cap for n, cap in FILE_TOOLS.items() if len(cap.actions) == 1}
     assert single, "no single-action tools found"
     for name, cap in single.items():
         (action,) = cap.actions
@@ -331,7 +385,7 @@ def test_multi_action_and_special_tools_are_the_declared_exceptions() -> None:
 
 
 def test_manifest_parameters_match_registry_params() -> None:
-    for name, cap in MANIFEST.items():
+    for name, cap in FILE_TOOLS.items():
         parameters = set(cap.parameters)
         assert set(cap.required) <= parameters, name
         for action in cap.actions:
@@ -354,7 +408,7 @@ def test_mcp_hint_agrees_with_action_category() -> None:
     with actions edit(WRITE)+edit_dry_run(READ). A mismatch is a FINDING (real
     drift), not a bug in this assertion: STOP and report, do not "fix".
     """
-    for name, cap in MANIFEST.items():
+    for name, cap in FILE_TOOLS.items():
         hint_is_mutating = cap.mcp_hint in ("write", "destructive")
         any_action_writes = any(
             REGISTRY[action].category is ActionCategory.WRITE for action in cap.actions
@@ -367,9 +421,19 @@ def test_mcp_hint_agrees_with_action_category() -> None:
 
 
 def test_write_tool_names_derivation() -> None:
+    from Gepetto.EC.contracts.tool_catalog import WORKER
+
     assert write_tool_names() == frozenset(
-        name for name, cap in MANIFEST.items() if cap.mcp_hint in ("write", "destructive")
+        name
+        for name, cap in MANIFEST.items()
+        if cap.mcp_hint in ("write", "destructive") and WORKER in cap.channels
     )
+    # Every mutating file tool is a worker tool, so the set is the same as
+    # before the observer_control entries, which are no worker tools.
+    assert write_tool_names() == frozenset(
+        name for name, cap in FILE_TOOLS.items() if cap.mcp_hint in ("write", "destructive")
+    )
+    assert write_tool_names().isdisjoint(OBSERVER_ENTRIES)
 
 
 # --- test-copy seam (BL-165 AP-5): a fixture cluster never touches production
@@ -390,11 +454,14 @@ def test_a_test_copy_declares_its_own_cluster_and_actions() -> None:
 
     with pytest.raises(ValueError, match="probe"):
         build_manifest(_probe_catalog())  # the closed production vocabulary
-    copy = build_manifest(_probe_catalog(), clusters=frozenset({CLUSTER_FILE_ACCESS, "probe"}))
+    copy = build_manifest(
+        _probe_catalog(),
+        clusters=frozenset({CLUSTER_FILE_ACCESS, CLUSTER_OBSERVER_CONTROL, "probe"}),
+    )
     assert copy["probe_run"].cluster == "probe"
     assert copy["probe_run"].actions == ("run",)
-    assert declared_clusters(copy) == ("file_access", "probe")
+    assert declared_clusters(copy) == ("file_access", "observer_control", "probe")
     # Production is untouched.
-    assert declared_clusters() == ("file_access",)
+    assert declared_clusters() == ("file_access", "observer_control")
     assert "probe_run" not in MANIFEST
     assert build_manifest() == MANIFEST

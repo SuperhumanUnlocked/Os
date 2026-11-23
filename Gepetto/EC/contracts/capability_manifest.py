@@ -24,7 +24,9 @@ from Gepetto.EC.contracts import facet_model, tool_catalog
 # catalog entry is validated against at import (declared_clusters() reports the
 # clusters actually in use).
 CLUSTER_FILE_ACCESS = "file_access"
-_DECLARED_CLUSTERS: frozenset[str] = frozenset({CLUSTER_FILE_ACCESS})
+# BL-192 AP-6b: the Observer control actions, realized only by operator routes.
+CLUSTER_OBSERVER_CONTROL = "observer_control"
+_DECLARED_CLUSTERS: frozenset[str] = frozenset({CLUSTER_FILE_ACCESS, CLUSTER_OBSERVER_CONTROL})
 
 # The JSON-Schema profile a catalog param schema must stay inside is no longer
 # a keyword list here: it is the static, versioned facet meta-model in
@@ -51,13 +53,22 @@ _MULTI_ACTION_TOOLS: dict[str, tuple[str, ...]] = {
 # tool); `ops-route` = realized via operator/Ops GET bindings, not a fileops
 # route (access_poll on HTTP); `internal-loop` = realized worker-side as a
 # hidden blocking loop, never LLM-exposed (access_poll on worker); `not-exposed`
-# = absent on that transport.
+# = absent on that transport; `operator-route` = realized only by one S1
+# operator route behind the operator check (observer_control on HTTP; such an
+# entry is on no channel, so it is `not-exposed` on mcp and worker).
 EXPOSURE_TOOL = "tool"
 EXPOSURE_OPS_ROUTE = "ops-route"
 EXPOSURE_INTERNAL_LOOP = "internal-loop"
 EXPOSURE_NOT_EXPOSED = "not-exposed"
+EXPOSURE_OPERATOR_ROUTE = "operator-route"
 _EXPOSURE_VALUES = frozenset(
-    {EXPOSURE_TOOL, EXPOSURE_OPS_ROUTE, EXPOSURE_INTERNAL_LOOP, EXPOSURE_NOT_EXPOSED}
+    {
+        EXPOSURE_TOOL,
+        EXPOSURE_OPS_ROUTE,
+        EXPOSURE_INTERNAL_LOOP,
+        EXPOSURE_NOT_EXPOSED,
+        EXPOSURE_OPERATOR_ROUTE,
+    }
 )
 # exposure_kind is TOTAL across exactly these transports.
 _EXPOSURE_TRANSPORTS: tuple[str, ...] = ("mcp", "http", "worker")
@@ -257,6 +268,9 @@ class ToolCapability:
     # to regenerate the current MCP function signature byte-identically. The
     # registration seam consumes this; the worker projection does not.
     mcp_signature: tuple[McpParam, ...]
+    # (method, path) of the S1 operator route that is the entry's only
+    # realization (observer_control); None for every tool.
+    operator_route: tuple[str, str] | None = None
 
 
 def _actions_for_tool(name: str, spec: Mapping[str, Any]) -> tuple[str, ...]:
@@ -293,6 +307,8 @@ def _exposure_for(name: str, spec: dict[str, Any]) -> dict[str, str]:
 
     if spec["http_endpoint"] is not None:
         http = EXPOSURE_TOOL
+    elif spec.get("operator_route"):
+        http = EXPOSURE_OPERATOR_ROUTE
     elif spec.get("http_bindings"):
         http = EXPOSURE_OPS_ROUTE
     else:
@@ -406,6 +422,19 @@ def _validate(cap: ToolCapability, clusters: frozenset[str] = _DECLARED_CLUSTERS
         elif mp.item_schema is not None:
             raise ValueError(f"{cap.name}.{mp.name}: item_schema only valid for list[object]")
 
+    if cap.operator_route is not None:
+        # An operator-route entry is reachable through that route only: no
+        # model-facing channel and no fileops route may carry it.
+        method, path = cap.operator_route
+        if method != "POST" or not path.startswith("/ops/"):
+            raise ValueError(f"{cap.name}: operator_route {cap.operator_route!r} is not POST /ops/...")
+        if cap.channels or cap.http_endpoint is not None or cap.special:
+            raise ValueError(
+                f"{cap.name}: an operator-route entry has no channel, no http_endpoint "
+                f"and is not special (channels={cap.channels!r}, "
+                f"http_endpoint={cap.http_endpoint!r})"
+            )
+
     if cap.poll_binding is not None:
         pb = cap.poll_binding
         if not pb.contract_name or not pb.contract_name.strip():
@@ -461,6 +490,9 @@ def build_manifest(
             bounds_keys=_BOUNDS_KEYS.get(name, ()),
             poll_binding=_poll_binding_for(spec),
             mcp_signature=_mcp_signature_for(name, spec),
+            operator_route=(
+                tuple(spec["operator_route"]) if spec.get("operator_route") else None
+            ),
         )
         _validate(cap, clusters)
         manifest[name] = cap
@@ -471,13 +503,18 @@ MANIFEST: dict[str, ToolCapability] = build_manifest()
 
 
 def write_tool_names() -> frozenset[str]:
-    """Tools whose mcp_hint denotes a mutating effect (write | destructive).
+    """Worker-channel tools whose mcp_hint denotes a mutating effect (write |
+    destructive).
 
     The single source for the worker's WRITE_TOOL_NAMES -- replaces the former
-    hardcoded set (guarded by an equality assertion in the worker tests).
+    hardcoded set (guarded by an equality assertion in the worker tests). Only
+    worker-channel tools: an operator-route entry (observer_control) is no
+    worker tool, whatever its effect.
     """
     return frozenset(
-        name for name, cap in MANIFEST.items() if cap.mcp_hint in ("write", "destructive")
+        name
+        for name, cap in MANIFEST.items()
+        if cap.mcp_hint in ("write", "destructive") and tool_catalog.WORKER in cap.channels
     )
 
 

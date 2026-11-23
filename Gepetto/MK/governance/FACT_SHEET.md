@@ -29,9 +29,9 @@ The topology is **dynamic**: a client is valid when its id passes `identity.vali
 
 | Source | What it holds |
 |---|---|
-| Seed `seeds/001_all_slots.sql` | **only `internal_0`**: `Gepetto_UI`, internal, `visible_in_ui=0`, `governance_authorized=1`, `registry_authorized=1`, `worker_authorized=0`, limits 0/0, the R3 default grants, `status='active'`. No `workspace_root` and no bindings are seeded: they are machine-specific. |
+| Seed `seeds/001_all_slots.sql` | **only `internal_0`**: `Gepetto_UI`, internal, `visible_in_ui=0`, `governance_authorized=1`, `registry_authorized=1`, `worker_authorized=0`, limits 0/0, the R3 default grants plus `observer_control` `{configure_schedule: auto, request_scan: auto}` (BL-192 AP-6b; `DEFAULT_GRANTS` itself is unchanged), `status='active'`. No `workspace_root` and no bindings are seeded: they are machine-specific. |
 | `client_topology.local.json` (machine-local, gitignored) | the rest of the roster: clients, bindings, `workspace_root`, display name, description, visibility. Applied by `apply-topology`, which creates missing clients through `create_client`. |
-| `authz_manifest.json` (tracked, `MK/governance/`) | provisioning intent for the authz flags and grants of three roles: `internal_0` (required; governance + registry), `internal_2` (worker) and `external_2` (grants only). |
+| `authz_manifest.json` (tracked, `MK/governance/`) | provisioning intent for the authz flags and grants of three roles: `internal_0` (required; governance + registry; grants: the R3 default plus `observer_control` request_scan/configure_schedule `auto`), `internal_2` (worker) and `external_2` (grants only). An existing database gets the `observer_control` grant by an explicit operator grant (`PUT /ops/clients/internal_0/grants`); there is no migration. |
 
 `internal_0` is the Bootstrap-Admin identity, the sole governance+registry singleton. It is protected against a self-lockout: `clear_slot` refuses it (`ValueError`), `deactivate_client` refuses it (`TopologyError`, `BOOTSTRAP_PROTECTED`), `set_visible` refuses it, and `replace_active_client_bindings` refuses to drop its loopback binding. Its grants are revocable like any other client's: its protection is `governance_authorized`/`registry_authorized`, not its grants.
 

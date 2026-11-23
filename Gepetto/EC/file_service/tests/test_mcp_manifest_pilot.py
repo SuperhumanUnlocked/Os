@@ -13,8 +13,9 @@ import pydantic
 import pytest
 from fastmcp import FastMCP
 
-from Gepetto.EC.contracts.capability_manifest import MANIFEST
+from Gepetto.EC.contracts.capability_manifest import MANIFEST as FULL_MANIFEST
 from Gepetto.EC.contracts.tool_catalog import _CATALOG as CATALOG
+from Gepetto.EC.contracts.tool_catalog import MCP
 from Gepetto.EC.file_service.adapters.mcp_adapter import (
     EXPLICIT_HANDLERS,
     MCPAdapter,
@@ -27,6 +28,11 @@ from Gepetto.EC.file_service.adapters.mcp_adapter import (
     register_tools,
 )
 from Gepetto.EC.workerbee.tool_schema import CANONICAL_TOOLS
+
+# The MCP-channel entries: what the MCP seam registers and the frozen baseline
+# snapshots. The observer_control operator-route pair (BL-192 AP-6b) is on no
+# channel and never reaches this seam (asserted below).
+MANIFEST = {n: cap for n, cap in FULL_MANIFEST.items() if MCP in cap.channels}
 
 pytestmark = [
     pytest.mark.gepetto_proof("shared.tool_catalog_contract.non_vacuity"),
@@ -413,6 +419,14 @@ def _regenerated_tools():
     ]
     apply_schema_policy(tools)
     return {t.name: t for t in tools}
+
+
+def test_only_the_operator_route_pair_is_off_the_mcp_seam() -> None:
+    assert set(FULL_MANIFEST) - set(MANIFEST) == {
+        "observer_request_scan",
+        "observer_configure_schedule",
+    }
+    assert len(MANIFEST) == 17
 
 
 @pytest.mark.tier_b

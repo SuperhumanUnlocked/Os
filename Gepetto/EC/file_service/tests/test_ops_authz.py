@@ -185,8 +185,13 @@ class TestOpsClientsGetAuthz:
         assert "policy_role" not in first
         assert "max_lines" not in first
         # The grant vocabulary the UI renders the per-cluster groups from.
+        # BL-192 AP-6b: the HTTP composition also declares observer_control,
+        # one grant kind per action, so the operator can grant and revoke it.
         assert body["grant_vocabulary"] == {
-            "clusters": {"file_access": ["read", "write"]},
+            "clusters": {
+                "file_access": ["read", "write"],
+                "observer_control": ["configure_schedule", "request_scan"],
+            },
             "modes": ["auto", "session", "confirmation"],
         }
         # The approved-session validity the UI's grant-mode explanation

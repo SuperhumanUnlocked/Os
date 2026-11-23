@@ -206,8 +206,13 @@ def _unreadable_events(caplog) -> list:
 class TestGrants:
 
     def test_seeded_row_carries_the_r3_default(self, mkstore):
+        # The R3 default plus, for internal_0 only (BL-192 AP-6b), the Observer
+        # control grants; DEFAULT_GRANTS itself is unchanged.
         client = mkstore.get_client("internal_0")
-        assert client.grants == DEFAULT_GRANTS
+        assert {k: dict(v) for k, v in client.grants.items()} == {
+            **{k: dict(v) for k, v in DEFAULT_GRANTS.items()},
+            "observer_control": {"configure_schedule": "auto", "request_scan": "auto"},
+        }
         assert dict(client.grants["file_access"]) == {
             "read": "session", "write": "confirmation",
         }

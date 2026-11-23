@@ -377,8 +377,10 @@ def test_descriptors_mirror_the_manifest():
     assert descs["access_read_multi"].actions == {"read_multi"}
     assert {d.cluster for d in descs.values()} == set(declared_clusters())
     projection = CapabilityProjection(None, descs)
-    assert projection.clusters() == ("file_access",)
+    assert projection.clusters() == ("file_access", "observer_control")
     assert projection.declared_kinds("file_access") == frozenset({"read", "write"})
+    # Without the HTTP composition's injected kinds observer_control grants nothing.
+    assert projection.declared_kinds("observer_control") == frozenset()
 
 
 def test_startup_check_valid_and_invalid(env, caplog):
@@ -450,7 +452,11 @@ def test_file_access_kind_map_is_derived_from_action_categories():
     """`action_kinds[file_access] = {action: kind}` from ActionCategory --
     `edit_dry_run` routes as a read, the real `edit` as a write."""
     kinds = registry_action_kinds(descriptors_from_manifest(MANIFEST))
-    assert set(kinds) == {"file_access"}
+    assert set(kinds) == {"file_access", "observer_control"}
+    # observer_control (BL-192 AP-6b) routes outside REGISTRY: the derivation
+    # gives it no kind, so a composition that does not inject its kinds (MCP)
+    # can never grant or route its actions.
+    assert kinds["observer_control"] == {}
     fa = kinds["file_access"]
     assert fa["edit_dry_run"] == "read" and fa["edit"] == "write"
     assert fa["move"] == "write" and fa["read_multi"] == "read"

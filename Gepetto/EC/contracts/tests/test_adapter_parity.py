@@ -22,6 +22,9 @@ from Gepetto.EC.file_service.adapters.http_endpoints_fileops import (
 from Gepetto.EC.file_service.adapters.http_endpoints_ops_clients import (
     router as ops_clients_router,
 )
+from Gepetto.EC.file_service.adapters.http_endpoints_ops_observer import (
+    router as ops_observer_router,
+)
 from Gepetto.EC.file_service.adapters.http_endpoints_ops_pending import (
     router as ops_pending_router,
 )
@@ -55,6 +58,9 @@ EXPECTED_OPS_HTTP_ROUTES = {
     ("GET", "/ops/pending/{request_id}"),
     ("POST", "/ops/pending/{request_id}/approve"),
     ("POST", "/ops/pending/{request_id}/reject"),
+    # BL-192 AP-6b: the observer_control operator routes (catalog operator_route).
+    ("POST", "/ops/observer/request-scan"),
+    ("POST", "/ops/observer/configure-schedule"),
 }
 
 # the requester-own-poll capability (`pending_poll_own`, the MCP
@@ -118,6 +124,7 @@ def test_ops_http_surface_is_explicit_and_catalog_disjoint() -> None:
         _route_inventory(ops_clients_router)
         | _route_inventory(ops_sessions_router)
         | _route_inventory(ops_pending_router)
+        | _route_inventory(ops_observer_router)
     )
     catalog_paths = {path for _, path in _catalog_http_routes()}
     ops_paths = {path for _, path in EXPECTED_OPS_HTTP_ROUTES}
@@ -164,6 +171,7 @@ def test_exposure_kind_matches_live_transports() -> None:
         | _route_inventory(ops_sessions_router)
         | _route_inventory(ops_pending_router)
     )
+    live_observer_routes = _route_inventory(ops_observer_router)
 
     for name, cap in MANIFEST.items():
         spec = CATALOG[name]
@@ -179,6 +187,11 @@ def test_exposure_kind_matches_live_transports() -> None:
         elif exp["http"] == "ops-route":
             assert cap.poll_binding is not None, name
             assert set(cap.poll_binding.http_bindings) <= live_ops_routes, name
+        elif exp["http"] == "operator-route":
+            # The entry's one realization is its live observer operator route;
+            # no fileops route and no model channel carries it.
+            assert cap.operator_route in live_observer_routes, name
+            assert spec["http_endpoint"] is None and not spec["channels"], name
         else:
             assert spec["http_endpoint"] is None and not spec.get("http_bindings"), name
 

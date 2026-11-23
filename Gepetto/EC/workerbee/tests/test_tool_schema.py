@@ -398,11 +398,14 @@ class TestWriteToolNames:
             if cap.mcp_hint in ("write", "destructive")
         )
         assert WRITE_TOOL_NAMES == derived & frozenset(CANONICAL_TOOLS)
-        # Empty since BL-084 AP-3: every write-hinted tool is now on this
-        # channel, so the intersection and the derivation coincide. The filter
-        # stays because it is what keeps the counter honest the next time a
-        # tool is declared without a worker grant.
-        assert derived - WRITE_TOOL_NAMES == set()
+        # Since BL-084 AP-3 every write-hinted FILE tool is on this channel;
+        # the two write-hinted entries declared without a worker channel are
+        # the observer_control operator-route pair (BL-192 AP-6b) -- the case
+        # this filter exists for: no counter counts a tool the worker cannot call.
+        assert derived - WRITE_TOOL_NAMES == {
+            "observer_request_scan",
+            "observer_configure_schedule",
+        }
 
     def test_is_frozenset(self):
         """WRITE_TOOL_NAMES is immutable."""

@@ -39,6 +39,7 @@ from pydantic import BaseModel, Field
 from Gepetto.EC.contracts import tool_catalog
 from Gepetto.EC.contracts.capability_manifest import (
     CLUSTER_FILE_ACCESS,
+    CLUSTER_OBSERVER_CONTROL,
     MANIFEST,
     build_manifest,
     declared_clusters,
@@ -207,7 +208,7 @@ class World:
 
         # Production copies: the starting point is exactly today's declaration.
         self.catalog: dict[str, dict[str, Any]] = dict(tool_catalog._CATALOG)
-        self.clusters = frozenset({CLUSTER_FILE_ACCESS})
+        self.clusters = frozenset({CLUSTER_FILE_ACCESS, CLUSTER_OBSERVER_CONTROL})
         self._rebuild()
 
     # -- composition ------------------------------------------------------
@@ -551,7 +552,8 @@ def test_e_every_row_kind_counts_as_a_reference(world: World, row_kind: str) -> 
 
 
 def test_f_production_declares_registers_and_imports_nothing_of_it() -> None:
-    assert declared_clusters() == ("file_access",)
+    # The production vocabulary: file_access and (BL-192 AP-6b) observer_control.
+    assert declared_clusters() == ("file_access", "observer_control")
     assert CLUSTER not in {spec["cluster"] for spec in tool_catalog._CATALOG.values()}
     assert TOOL not in MANIFEST and build_manifest() == MANIFEST
     production = build_file_access_registry(object(), object())  # type: ignore[arg-type]

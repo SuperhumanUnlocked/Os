@@ -1,8 +1,9 @@
 """The ``observer_control`` executor (BL-192 AP-6b): carries one governed
 Observer action from the Access Service to the paired Observer's control pipe.
 
-NOT WIRED YET (WO-6b-C1): no catalog entry, manifest, grant, registry or route
-names this module; WO-6b-C2 declares the cluster and registers it.
+Wired in WO-6b-C2: the catalog declares the cluster (two operator-route
+entries, on no channel); only the S1 HTTP composition registers this executor
+and injects ``ACTION_KINDS``; the routes are ``adapters/http_endpoints_ops_observer``.
 
 Two actions, both on the generic route (``auto`` mode only):
   ``request_scan``       payload ``{scope, mode}``
@@ -63,6 +64,9 @@ CLUSTER = "observer_control"
 REQUEST_SCAN = "request_scan"
 CONFIGURE_SCHEDULE = "configure_schedule"
 ACTIONS = frozenset({REQUEST_SCAN, CONFIGURE_SCHEDULE})
+#: The gate's kind map of this cluster: one grant kind per action (PL ruling),
+#: injected by the HTTP composition only.
+ACTION_KINDS = {CLUSTER: {REQUEST_SCAN: REQUEST_SCAN, CONFIGURE_SCHEDULE: CONFIGURE_SCHEDULE}}
 
 #: Observer port = Os (Caddy) port + this offset. The Rust side's
 #: ``OS_PORT_OFFSET`` (``Epoptis/observer/src/port_contract.rs``); a contract
@@ -290,7 +294,7 @@ class ObserverControlExecutor:
         if action not in ACTIONS:
             raise ValueError(f"ObserverControlExecutor does not serve action {action!r}")
         evidence = self._evidence(scope, params)
-        request, problem = _validate(action, params)
+        request, problem = validate(action, params)
         if request is None:
             return PreparationRefusal(
                 evidence=evidence,
@@ -411,8 +415,9 @@ def _refused(failure: FailureReason, **payload: Any) -> ExecutionResult:
     return ExecutionResult(outcome="refused", failure=failure, payload=payload)
 
 
-def _validate(action: str, params: object) -> tuple[ObserverRequest | None, str]:
-    """The closed payload of ``action``, or ``(None, why)``."""
+def validate(action: str, params: object) -> tuple[ObserverRequest | None, str]:
+    """The closed payload of ``action``, or ``(None, why)``. An empty ``guard``
+    is the same as none (every world of the scope)."""
     if not isinstance(params, Mapping):
         return None, "the payload must be an object"
     allowed = {"scope", "mode"} if action == REQUEST_SCAN else {"scope", "cadence", "guard"}
@@ -434,7 +439,7 @@ def _validate(action: str, params: object) -> tuple[ObserverRequest | None, str]
     cadence = params["cadence"]
     if not isinstance(cadence, str) or cadence not in CADENCES:
         return None, f"cadence {cadence!r} is not one of {sorted(CADENCES)}"
-    guard = params.get("guard")
+    guard = params.get("guard") or None
     if guard is not None and (not isinstance(guard, str) or not _GUARD.fullmatch(guard)):
         return None, "guard must be 1..64 printable ASCII characters"
     return ObserverRequest(action=action, scope=scope, cadence=cadence, guard=guard), ""

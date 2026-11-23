@@ -341,12 +341,32 @@ Request -> OperationRouter.route_capability(client_id, action, params, channel)
 
 There is a single decision path (the gate) and a single execution seam (the `file_access` executor registry, required at composition). `access_service.py` holds facts and orchestration only.
 
-### `observer_control` executor (BL-192 AP-6b; not wired yet)
+### Governed Observer actions: `observer_control` (BL-192 AP-6b)
 
-`observer_control_executor.py` holds `ObserverControlExecutor`, the executor of the `observer_control` cluster. It **is wired in WO-6b-C2**: until then no catalog entry, manifest, grant, registry or route names it, and no production module imports it.
+The Os page reaches the Observer only through S1, never through `/m2` and never browser → Observer: operator route → capability gate with the MK grant → the `observer_control` executor → the Observer's control pipe.
+
+- **Routes** (`adapters/http_endpoints_ops_observer.py`, mounted in both HTTP apps):
+  - `POST /ops/observer/request-scan`, body `{scope, mode}`;
+  - `POST /ops/observer/configure-schedule`, body `{scope, cadence[, guard]}`.
+
+  Each runs the operator check first (`extract_and_validate_ops_client`: identity, binding, `governance_authorized`). It then passes the JSON body (≤ 4096 bytes, one object) as the payload to `route_capability` (precheck, `prepare`, `authorize`, `execute`), in a worker thread (`asyncio.to_thread`).
+- **Answer:** `ObserverActionResponse` (`dtos/ui/observer.py`), always all ten keys: `status`, `outcome`, `targets`, `instance`, `start_id`, `action_id`, `failure`, `reason`, `detail`, `failure_class`. The body's `status` decides:
+
+  | `status` | HTTP | Meaning |
+  |---|---|---|
+  | `success` | 200 | `outcome` `QUEUED`/`SCHEDULED`/`RECOVERED`, `targets` |
+  | `refused` | 200 | `failure` one of the five executor reasons below; `reason`/`detail` the Observer's when given; an invalid body or payload is `observer_request_invalid` with `detail`, nothing sent |
+  | `denied` | 403 | the gate's `reason` (`cluster_not_granted`, `no_workspace_assigned`, …); the operator check's own 403 (`not_governance_authorized`) keeps its existing shape |
+  | `error` | 409/503/500 | `failure_class`: `unsupported_action` (the grant's mode is not `auto`), `s1_unavailable`, anything else |
+
+- **Composition** (`adapters/http_adapter.compose_http_router`): the HTTP composition registers the executor (Caddy port from the typed config) and injects its kinds (`ACTION_KINDS`: one kind per action, `request_scan` and `configure_schedule`) through `OperationRouter.compose(..., extra_action_kinds=)`. The MCP composition gets neither, so MCP decides these actions `unknown_action`.
+- **Exposure:** the catalog entries are on no channel (MCP and Worker: `not-exposed`) and have no fileops route; HTTP exposure is `operator-route`.
+- **Grant:** `internal_0` holds `observer_control` `{request_scan: auto, configure_schedule: auto}`: in a new database by the seed and the authz manifest, in an existing one by an operator grant. The Governance view renders the cluster from `grant_vocabulary` like `file_access`. A mode other than `auto` is refused by the generic route (`unsupported_action`, 409).
+
+**The executor** (`observer_control_executor.py`, `ObserverControlExecutor`):
 
 - **Actions** (generic route, `auto` only): `request_scan` `{scope, mode}` and `configure_schedule` `{scope, cadence[, guard]}`.
-  - `scope` is `production|lane_1|lane_2|development`, `mode` is `normal|recovery`, `cadence` is `No|Daily|Weekly|Monthly`, and `guard` is ≤ 64 printable ASCII.
+  - `scope` is `production|lane_1|lane_2|development`, `mode` is `normal|recovery`, `cadence` is `No|Daily|Weekly|Monthly`, and `guard` is ≤ 64 printable ASCII (empty = every world).
   - `prepare` refuses anything else, an instance id included, as `observer_request_invalid`.
 - **Binding**, on every `execute`; the caller never names an instance:
   1. Observer port = `services.caddy.port` (passed at construction) + `OS_PORT_OFFSET` (820, pinned to the Observer's Rust constant by a contract test).
@@ -445,7 +465,7 @@ Plan-bound gates and basetemp authority: master.md §6. Tests marked `tier_b` (s
 Gepetto/EC/file_service/                # S1: File Operations
 ├── access_service.py                   # Composition: stores, Hub, FileOperations, WriteExecutor, file_access registry (facts only)
 ├── file_action_executor.py             # FileActionExecutor: prepare (containment) + execute; registry builder
-├── observer_control_executor.py        # ObserverControlExecutor (observer_control; wired in WO-6b-C2)
+├── observer_control_executor.py        # ObserverControlExecutor (observer_control; HTTP composition only)
 ├── file_ops.py                         # File operations + limits + edit logic + reduction events
 ├── bounds.py                           # Catalog bounds re-export + process-boundary safety ceilings
 ├── write_executor.py                   # Write/append/edit/delete execution
@@ -465,10 +485,12 @@ Gepetto/EC/file_service/                # S1: File Operations
 │   ├── http_endpoints_fileops.py       # /access_* endpoints (16: 14 generated, 2 explicit)
 │   ├── http_endpoints_ops_pending.py   # /ops/pending/* (4 endpoints)
 │   ├── http_endpoints_ops_sessions.py  # /ops/sessions/* (6 endpoints, incl. worker-self /self/poll)
-│   └── http_endpoints_ops_clients.py   # /ops/clients/* (5 endpoints: list, grant set/revoke, workspace_root + preview)
+│   ├── http_endpoints_ops_clients.py   # /ops/clients/* (5 endpoints: list, grant set/revoke, workspace_root + preview)
+│   └── http_endpoints_ops_observer.py  # /ops/observer/* (2 endpoints: request-scan, configure-schedule; BL-192 AP-6b)
 ├── dtos/
 │   └── ui/
 │       ├── governance.py               # GovernanceClientDTO + GrantVocabularyDTO + GrantChangeEcho + response wrappers for /ops/clients/*
+│       ├── observer.py                 # ObserverActionResponse for /ops/observer/*
 │       └── sessions.py                 # PendingRequestDTO + ActiveSessionDTO + 11 response wrappers for /ops/pending/* and /ops/sessions/*
 ├── config/
 │   ├── claude_desktop_mcp.json.template
