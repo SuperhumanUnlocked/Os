@@ -32,8 +32,9 @@ not loaded code (for example `js/views/runtime/runtime-view.js:34-36`).
 - The shell is one tab button and one `.panel-wrapper` per view inside
   `#service-tabs` / `#service-content`. Only the active wrapper shows
   (`js/app/entry.js:151-184`, `index.html:35-36`).
-- The view ids are `chat`, `governance` and `runtime-launch`, in tab order
-  (`js/app/factories.js:32-34`).
+- The view ids are `chat`, `governance`, `runtime-launch` and `guards`, in
+  tab order (`js/app/factories.js` `VIEW_IDS`); Home is registered by
+  `entry.js` and comes first in the rail.
 
 ## 2. Composition
 
@@ -54,6 +55,7 @@ entry.js  bootWorkbench (js/app/entry.js:123)
 |---|---|---|
 | Chat view | `js/views/chat/chat-view.js:157` | chatSession, runtimeStore, completionContract, navigate, config, platform (`js/app/factories.js:139-150`) |
 | Governance view | `js/views/governance/governance-view.js:196` | accessClient, routerClient, runtimeStore, pendingReconcile, navigate, config, platform (`js/app/factories.js:151-163`) |
+| Guard view (BL-192 AP-7) | `js/views/guards/guards-view.js` `createGuardsView` | observerClient (built by `entry.js` over `host.location` and `host.fetch`), platform (`js/app/factories.js` `createViewFactories`) |
 | Runtime view | `js/views/runtime/runtime-view.js:631` | runtimeStore, heavyClient, accessClient, runtimeClient, controlGating, loadSpecs, navigate, config, platform (`js/app/factories.js:164-178`) |
 | Chat session | `js/views/chat/chat-session.js:67` | m2Client, storage, slotId, makeCid, canSend (`js/app/bootstrap.js:74-77`, `js/app/entry.js:195-197`) |
 | Status summary | `js/app/status-summary.js:161` | runtimeStore, accessClient, platform, config, onOpenPending (`js/app/entry.js:220-232`) |
@@ -112,6 +114,7 @@ The three pure helpers are ES modules passed in as ports:
 | 10 s | pending badge: write list at `PENDING_WRITE_LIMIT` + session requests | tab visible, as above | `js/app/status-summary.js:30`, `:271-272`, `:312` |
 | 2 s | Governance pending list | Governance active, Access not offline, tab visible | `js/views/governance/governance-view.js:37`, `:1045-1057` |
 | 30 s | Governance sessions | Governance active, Access not offline | `js/views/governance/governance-view.js:38`, `:1058` |
+| 5 s / 2 s | Guard view: Observer `/health` handshake + `/batch`; 2 s while a batch is active, queued or waiting; `/current` and `/schedule` when the generation or the Observer process changed, `/schedule` also every 60 s | Guard view active, tab visible (a hidden tick asks nothing and ends the chain; becoming visible ticks at once); released in `deactivate` | `js/views/guards/guards-poller.js` `HEALTH_IDLE_MS`, `HEALTH_BUSY_MS`, `SCHEDULE_REFRESH_MS` |
 | 2 s | Chat recovery read (`resumePending`) | Chat active, a send pending and not in flight; a pending entry older than 5 min resolves as expired | `js/views/chat/chat-view.js:22`, `:778-780`; `js/views/chat/chat-session.js:30` |
 
 - `GET /api/profiles` is on **no** timer. It is fetched at hydrate,
@@ -256,8 +259,10 @@ closed maps.
 
 ## 10. Service clients
 
-All clients use same-origin paths that Caddy proxies; the UI knows no port
-(`config.js:35-49`).
+All clients but one use same-origin paths that Caddy proxies
+(`config.js:35-49`). The exception is the Observer client (BL-192 AP-7): the
+Epoptis Observer is not behind Caddy, so the UI knows one port rule, the
+offset below.
 
 | Client | Base URL | Purpose | Source |
 |---|---|---|---|
@@ -266,6 +271,14 @@ All clients use same-origin paths that Caddy proxies; the UI knows no port
 | RuntimeClient | `/router` | profiles, profile token, heavy status, client status, `deployClientBundle`; no profile write transport | `js/services/runtime-client.js:24`, `:61`, `:101`, `:138`, `:199`; `Gepetto/EC/router/tests/test_runtime_launch_contract.py:66-69` |
 | RouterClient | `/router` | `GET /api/health` | `js/services/router-client.js:16`, `:51` |
 | AccessClient | `/access` | pending, sessions, client settings, workspace, `/health` | `js/services/access-client.js:50`, `:188` |
+| ObserverClient | `http://127.0.0.1:<page port + 820>` | the paired Observer's `/health` (handshake), `/current`, `/batch`, `/schedule`; GET only | `js/services/observer-client.js` |
+
+**Observer client rules** (`js/services/observer-client.js`; shapes: Observer FACT_SHEET, "Serving"):
+
+- **Base.** `http://127.0.0.1:${Number(location.port) + OBSERVER_PORT_OFFSET}` with `OBSERVER_PORT_OFFSET = 820`, the one copy of `OS_PORT_OFFSET` in `Gepetto/Epoptis/observer/src/port_contract.rs`; `js/panels/guards-view.test.js` fails when the two differ. Never `location.hostname`: a page opened on another host name (`localhost`) is UNAVAILABLE with that cause and asks nothing.
+- **Requests.** GET only; the one header is `X-Epoptis-Nonce` on `/health`; `credentials: 'omit'`, `cache: 'no-store'`; the cache buster is `_`; each request gives up after 4 s.
+- **Handshake.** Every `/health` carries a fresh nonce. The Observer is accepted only when the answer echoes that nonce and its `origin` equals `location.origin`. Liveness is `UNKNOWN` before the first answer, then `READY`, `PAUSED` or `NOT_LOADED` from `readiness`, or `UNAVAILABLE` with a cause: `no_answer`, `wrong_pairing` (another origin, a stale nonce, a 403/421), `localhost`, `no_port`, `bad_answer`. Every verdict carries its check time; an unavailable Observer keeps no data of the last one, so nothing is shown as current from a cached READY.
+- **Isolation.** The Observer being absent changes nothing else in Os: only the Guard view reads it.
 
 ## 11. Tests and what each loads
 
@@ -274,6 +287,7 @@ All clients use same-origin paths that Caddy proxies; the UI knows no port
 | `js/panels/ui-behavior.test.js` (node) | app/{navigation, bootstrap, factories, entry, status-summary}, views/chat/{chat-session, chat-result, chat-view}, views/runtime/runtime-view, shared/pending-contract, the services (m2, access, api, service-registry, runtime-status-store); reads `index.html` and `views/chat/chat-view.js` as text | `:11`, `:14`, `:36`, `:237-238`, `:549`, `:719-721`, `:1198-1237`, `:1265-1266`, `:1340`, `:1504`, `:1519`, `:1536`, `:1833`, `:1903`, `:1998` |
 | `js/panels/completion-contract-view.test.js` (node) | `completion-contract-view.js` | `:15`, `:215` |
 | `js/panels/reconcile-pending.test.js` (node) | `reconcile-pending.js`, shared/pending-contract, views/governance/{action-outcomes, governance-view}, app/navigation | `:12`, `:149-150`, `:276-277`, `:625` |
+| `js/panels/guards-view.test.js` (node) | services/observer-client, views/guards/{guards-model, guards-poller, guards-view} (on a minimal fake DOM); reads `Gepetto/Epoptis/observer/src/port_contract.rs` as text | the handshake, mapping, schedule-text, read-loop and port-contract tables |
 | `js/panels/runtime-launch-contract.test.js` (node) | views/runtime/runtime-view (import and source text), app/{navigation, factories, entry (text)}, `runtime-control-gating.js`, the services (store, heavy, api, router, runtime); reads `config.js` and `Gepetto/EC/caddy/Caddyfile` as text | `:18`, `:34`, `:201`, `:282-283`, `:357-434`, `:610-662`, `:711-716`, `:1480-1595`, `:1696` |
 | `tests/test_ui_external_consumer_ledger.py` (pytest) | `git grep`s `Gepetto/` and `tools/` for UI-byte readers outside this folder; each must be ledgered with a disposition and reason | `:23-24`, `:28-67`, `:70-85` |
 | `Gepetto/EC/router/tests/test_runtime_launch_contract.py` (pytest, `tier_b`) | reads 11 served files as text: `index.html`, `config/runtime_specs.v0.json`, `css/{runtime-launch,chat}.css`, `js/app/factories.js`, `js/views/{runtime/runtime-view,chat/chat-view}.js`, `js/services/{runtime-status-store,runtime-client,heavy-client}.js`, `js/panels/runtime-control-gating.js` | `:12`, `:15-19`, `:26-27`, `:82-87`, `:228-230` |
@@ -284,7 +298,13 @@ pytest files with `python -m pytest Gepetto/EC/router/tests/test_runtime_launch_
 ## 12. DevInfra ownership
 
 These facts are from the activated DevInfra revision `24e33c14`,
-`gepetto_devinfra/quality/catalog.py`.
+`gepetto_devinfra/quality/catalog.py`. **Since BL-182 AP-3 (export
+`f5391bbe`, `catalog.py:510-515`) the exact path partition below
+(`UI_PATHS`, `UI_SUITES`, `UI_PROOF`, `UI_CONSUMER`) is retired:** the
+Families are cohort C1 (`proof_slots.py` `C1`), triggered by `Gepetto/EC/ui/**`,
+and every untagged `*.test.js` under the root (e.g.
+`js/panels/guards-view.test.js`) belongs to the owner residual. The list
+below is kept as history.
 
 - **Exact partition.**
   - `UI_PATHS` names every tracked file under `Gepetto/EC/ui/`: 37 = 1
@@ -334,7 +354,7 @@ These facts are from the activated DevInfra revision `24e33c14`,
   never cancelled by navigation, New Chat or dispose
   (`js/views/chat/chat-session.js:4-10`).
 
-## 14. Directory structure (`git ls-files Gepetto/EC/ui`, 52 files)
+## 14. Directory structure (`git ls-files Gepetto/EC/ui`, 58 files)
 
 Every tracked file, sorted; regenerated from `git ls-files` (X-3c), never edited by hand.
 
@@ -353,6 +373,7 @@ Gepetto/EC/ui/css/base.css
 Gepetto/EC/ui/css/chat.css
 Gepetto/EC/ui/css/components.css
 Gepetto/EC/ui/css/governance.css
+Gepetto/EC/ui/css/guards.css
 Gepetto/EC/ui/css/home.css
 Gepetto/EC/ui/css/runtime-launch.css
 Gepetto/EC/ui/css/shell.css
@@ -367,6 +388,7 @@ Gepetto/EC/ui/js/app/shell.js
 Gepetto/EC/ui/js/app/status-summary.js
 Gepetto/EC/ui/js/panels/completion-contract-view.js
 Gepetto/EC/ui/js/panels/completion-contract-view.test.js
+Gepetto/EC/ui/js/panels/guards-view.test.js
 Gepetto/EC/ui/js/panels/reconcile-pending.js
 Gepetto/EC/ui/js/panels/reconcile-pending.test.js
 Gepetto/EC/ui/js/panels/runtime-control-gating.js
@@ -376,6 +398,7 @@ Gepetto/EC/ui/js/services/access-client.js
 Gepetto/EC/ui/js/services/api-client.js
 Gepetto/EC/ui/js/services/heavy-client.js
 Gepetto/EC/ui/js/services/m2-client.js
+Gepetto/EC/ui/js/services/observer-client.js
 Gepetto/EC/ui/js/services/router-client.js
 Gepetto/EC/ui/js/services/runtime-client.js
 Gepetto/EC/ui/js/services/runtime-status-store.js
@@ -388,6 +411,9 @@ Gepetto/EC/ui/js/views/chat/chat-session.js
 Gepetto/EC/ui/js/views/chat/chat-view.js
 Gepetto/EC/ui/js/views/governance/action-outcomes.js
 Gepetto/EC/ui/js/views/governance/governance-view.js
+Gepetto/EC/ui/js/views/guards/guards-model.js
+Gepetto/EC/ui/js/views/guards/guards-poller.js
+Gepetto/EC/ui/js/views/guards/guards-view.js
 Gepetto/EC/ui/js/views/home/home-view.js
 Gepetto/EC/ui/js/views/runtime/runtime-view.js
 Gepetto/EC/ui/tests/test_ui_external_consumer_ledger.py
@@ -417,6 +443,54 @@ installer; the operator makes it once by hand. EX does not create shortcuts.
 - **Taskbar pin.** Windows does not pin a `.cmd` target. To pin, use
   `%SystemRoot%\System32\cmd.exe /c ""D:\Gepetto_Prod\gepetto.cmd" start"` as
   the Target, with the same icon.
+
+## 16. Guard view (BL-192 AP-7)
+
+One registered view, `guards`, reached from the rail line `Observer GUARDS`
+with the small caption `EPOPTIS` (`entry.js` `RAIL_TITLES`, `RAIL_CAPTIONS`;
+the caption is drawn by `shell.css` from `data-caption`, so it is neither text
+nor accessible name and hides with the label on the collapsed rail). No Home
+tile. Read only: the scan and schedule actions are WO-7-D.
+
+- **Levels** (states inside the view, each with a back path, no navigation):
+  hub (the `Dependency Guard` card) -> host (`host_id`: `Production`,
+  `Development` and its `Lane 1` / `Lane 2`, for the environments in
+  `/health.roots`) -> a table (one environment, the combined lanes, or all
+  environments).
+- **Cards.** A real environment shows its worst state, the counts of
+  deviations, unknown and stale rows, busy, the last successful scan and its
+  schedule (`Daily, next due <time>`, `Mixed`, `No schedule`; `next_due` as
+  served, never recomputed). `Development` is a rollup of the configured lanes
+  only (DRIFT > UNKNOWN > CONFORMS > NOT_DECLARED; stale and busy beside it),
+  never facts of its own.
+- **Table.** Environment | World | Dependency | Installed | Declared | Latest |
+  Status | Last Successful Scan. Rows: every subject's `rows[]`; each world
+  check is a row (Dependency = the check, Status from its verdict, the
+  Reporter's `detail` under it); a not-applicable subject is one
+  `Not applicable` row; a subject with nothing observed is one `Unknown` row.
+  Host-global rows take Declared, Status and time from the shown
+  environment's `per_root` entry; in the all-environments table each appears
+  once with one badge per root. `historical` or non-FRESH data is marked
+  `Stale` and "Not current". **Show Deviations** (default) lists DRIFT,
+  UNKNOWN and STALE rows; **Show All** every row; filters: world, status,
+  name text, update available (`comparison_upstream` `behind`).
+- **Status mapping** (PL ruling, `js/views/guards/guards-model.js` `STATUS`,
+  `LIVENESS_WORDS`):
+
+  | State | Word | `.os-badge` `data-status` |
+  |---|---|---|
+  | DRIFT / world check `violates` | Deviation | `degraded` |
+  | CONFORMS / `conforms` | Conform | `healthy` |
+  | UNKNOWN / `unknown`, Observer not loaded, before the first answer | Unknown, Not loaded, Checking | `unknown` |
+  | stale (historical or not FRESH) | Stale | `stale` |
+  | busy (queued, waiting, running) | Busy | `pending` |
+  | Observer paused | Paused (with its reason) | `degraded` |
+  | Observer unavailable | Unavailable (with its cause) | `offline` |
+  | NOT_DECLARED, NOT_APPLICABLE, OBSERVED | Not declared, Not applicable, Observed | `info` |
+
+- **Look.** `css/guards.css` is layout only; the one new general rule is the
+  rail caption in `shell.css`. Read errors are `.os-callout[data-status=offline]`,
+  waiting is `.os-pending`, empty is `.os-empty`.
 
 ## Smoke Test
 
