@@ -341,6 +341,30 @@ Request -> OperationRouter.route_capability(client_id, action, params, channel)
 
 There is a single decision path (the gate) and a single execution seam (the `file_access` executor registry, required at composition). `access_service.py` holds facts and orchestration only.
 
+### `observer_control` executor (BL-192 AP-6b; not wired yet)
+
+`observer_control_executor.py` holds `ObserverControlExecutor`, the executor of the `observer_control` cluster. It **is wired in WO-6b-C2**: until then no catalog entry, manifest, grant, registry or route names it, and no production module imports it.
+
+- **Actions** (generic route, `auto` only): `request_scan` `{scope, mode}` and `configure_schedule` `{scope, cadence[, guard]}`.
+  - `scope` is `production|lane_1|lane_2|development`, `mode` is `normal|recovery`, `cadence` is `No|Daily|Weekly|Monthly`, and `guard` is ≤ 64 printable ASCII.
+  - `prepare` refuses anything else, an instance id included, as `observer_request_invalid`.
+- **Binding**, on every `execute`; the caller never names an instance:
+  1. Observer port = `services.caddy.port` (passed at construction) + `OS_PORT_OFFSET` (820, pinned to the Observer's Rust constant by a contract test).
+  2. `GET http://127.0.0.1:<port>/health` with a fresh `X-Epoptis-Nonce`. It proceeds only when the nonce is echoed and `origin == http://127.0.0.1:<caddy port>`, and takes `start_id` and `control` from that answer only.
+  3. One pipe request with a fresh `action_id` (`s1-<24 hex>`). The answer must carry the same `action_id` and `start_id`. The request is sent once; only opening a busy pipe is retried.
+- **Results:**
+
+  | Situation | Result |
+  |---|---|
+  | `QUEUED`, `SCHEDULED`, `RECOVERED` | success, payload `{outcome, instance, start_id, action_id, targets}` |
+  | Observer `BUSY` | `observer_busy` `{reason, detail}` |
+  | Observer `REFUSED` | `observer_refused` `{reason, detail}` |
+  | `/health` unreachable or timed out; pipe absent, busy past its wait, broken, no or incomplete answer; another `action_id` or an unexpected outcome | `observer_unavailable` `{detail}` |
+  | nonce not echoed, foreign origin, non-200 or no `start_id`/`control` in `/health`; another `start_id` on the pipe | `observer_wrong_instance` `{detail}` |
+
+- **Limits:** `/health` 2 s, busy pipe 2 s, pipe answer 15 s (the Observer bounds its own answer at 10 s), line ≤ 4096 bytes. A timed-out read is cancelled with `CancelSynchronousIo`.
+- **Threading:** `execute` is synchronous and holds no shared state. A route on the event loop must call it in a worker thread (`asyncio.to_thread`, as `adapters/mcp_http_auth.py` does), so the bounded waits never stall other requests.
+
 ---
 
 ## Dependencies
@@ -421,6 +445,7 @@ Plan-bound gates and basetemp authority: master.md §6. Tests marked `tier_b` (s
 Gepetto/EC/file_service/                # S1: File Operations
 ├── access_service.py                   # Composition: stores, Hub, FileOperations, WriteExecutor, file_access registry (facts only)
 ├── file_action_executor.py             # FileActionExecutor: prepare (containment) + execute; registry builder
+├── observer_control_executor.py        # ObserverControlExecutor (observer_control; wired in WO-6b-C2)
 ├── file_ops.py                         # File operations + limits + edit logic + reduction events
 ├── bounds.py                           # Catalog bounds re-export + process-boundary safety ceilings
 ├── write_executor.py                   # Write/append/edit/delete execution
