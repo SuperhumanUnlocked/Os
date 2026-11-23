@@ -1011,8 +1011,8 @@ impl Running {
     }
 }
 
-/// Scans over the pipe: every target of the scope queued (development = both
-/// lanes) or nothing; BUSY while any batch is active or queued; a repeated
+/// Scans over the pipe: every target of the scope queued (all = every
+/// configured root, development = both lanes) or nothing; BUSY while any batch is active or queued; a repeated
 /// action id answers the first answer again; refusals name their reason; the
 /// verb's exit codes follow the outcome.
 #[test]
@@ -1081,14 +1081,20 @@ fn control_scans_follow_the_scope_and_busy_rules() {
             serde_json::json!("NOT_PAUSED"),
         ),
         (
-            "development while idle",
-            scan("d1", "development", "normal"),
+            "all while idle",
+            scan("d1", "all", "normal"),
             "QUEUED",
             serde_json::Value::Null,
         ),
         (
             "another scan while queued",
             scan("d2", "lane_1", "normal"),
+            "BUSY",
+            serde_json::json!("BATCH_ACTIVE"),
+        ),
+        (
+            "development while queued",
+            scan("d3", "development", "normal"),
             "BUSY",
             serde_json::json!("BATCH_ACTIVE"),
         ),
@@ -1103,7 +1109,7 @@ fn control_scans_follow_the_scope_and_busy_rules() {
         );
         assert_eq!(answer["start_id"], sid, "{case}");
         assert_eq!(answer["instance"], "lane-1", "{case}");
-        if case == "development while idle" {
+        if case == "all while idle" {
             assert_eq!(
                 answer["targets"],
                 serde_json::json!([{"target": "lane_1"}, {"target": "lane_2"}])
@@ -1111,7 +1117,7 @@ fn control_scans_follow_the_scope_and_busy_rules() {
             first_d1 = answer;
         }
     }
-    let again = ask(&state, scan("d1", "development", "normal"));
+    let again = ask(&state, scan("d1", "all", "normal"));
     assert_eq!(
         again, first_d1,
         "a repeated action id answers the first answer"
@@ -1119,6 +1125,7 @@ fn control_scans_follow_the_scope_and_busy_rules() {
     for (args, code) in [
         (&["--action", "status"][..], 0),
         (&["--action", "request_scan", "--scope", "lane_2"][..], 6),
+        (&["--action", "request_scan", "--scope", "all"][..], 6),
         (&["--action", "request_scan", "--scope", "staging"][..], 7),
     ] {
         let output = control_verb(&config, "lane-1", args);
@@ -1290,6 +1297,24 @@ fn control_schedule_writes_every_key_of_the_scope() {
     }
     assert_eq!(after.len(), written.len() + 1, "one new key (lane_2)");
 
+    let all = schedule("c4", "all", "Monthly", None);
+    assert_eq!(all["outcome"], "SCHEDULED", "{all}");
+    assert_eq!(
+        all["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["target"].clone())
+            .collect::<Vec<_>>(),
+        [serde_json::json!("lane_1"), serde_json::json!("lane_2")]
+    );
+    let everything = entries();
+    assert_eq!(everything.len(), defaults.len(), "every key written once");
+    assert!(
+        everything.iter().all(|e| e["cadence"] == "Monthly"),
+        "{everything:?}"
+    );
+
     let bytes = std::fs::read(state.join("schedule.json")).unwrap();
     let unknown = schedule("c3", "lane_1", "Daily", Some("pip-world"));
     assert_eq!(
@@ -1342,6 +1367,14 @@ fn control_recovery_is_the_only_way_out_of_a_pause() {
         (
             "schedule",
             serde_json::json!({"action": "configure_schedule", "cadence": "Daily"}),
+        ),
+        (
+            "normal scan of all",
+            serde_json::json!({"action": "request_scan", "mode": "normal", "scope": "all"}),
+        ),
+        (
+            "schedule of all",
+            serde_json::json!({"action": "configure_schedule", "cadence": "Daily", "scope": "all"}),
         ),
     ] {
         let answer = request(&case.replace(' ', "-"), extra);

@@ -675,8 +675,21 @@ fn one_commit_holds_every_state_and_host_rows_stay_once() {
     let ids: Vec<&str> = host.rows.iter().map(|r| r.row_id.as_str()).collect();
     assert_eq!(ids, ["rust-toolchain", "uv", "winget"]);
     let winget = host.rows.iter().find(|r| r.row_id == "winget").unwrap();
-    assert_eq!(winget.state, RowState::Unknown, "a row error is UNKNOWN");
-    assert!(winget.reason.is_some());
+    assert_eq!(
+        (
+            winget.state,
+            winget.reason.as_deref(),
+            winget.comparison_upstream,
+            winget.per_root[0].state
+        ),
+        (
+            RowState::Observed,
+            None,
+            Some(UpstreamComparison::Unknown),
+            RowState::NotDeclared
+        ),
+        "an unavailable upstream is no UNKNOWN"
+    );
 
     // The same rows seen again from lane_1: still once, two roots' verdicts.
     let lane_keys = target_keys(&roots, RootKey::Lane1);
@@ -719,6 +732,195 @@ fn one_commit_holds_every_state_and_host_rows_stay_once() {
         .unwrap();
     let roots_seen: Vec<&str> = rust.per_root.iter().map(|e| e.root.as_str()).collect();
     assert_eq!(roots_seen, ["lane_1", "production"]);
+}
+
+/// The fixture's production document with one row changed by `change`, mapped
+/// for the subject `guard`: its first row and its conformity.
+fn mapped_with(
+    guard: &str,
+    change: impl Fn(&mut serde_json::Value),
+) -> (crate::state::model::DependencyRow, Conformity) {
+    let started = Timestamp::now();
+    let mut raw: serde_json::Value =
+        serde_json::from_str(&fixture(r"D:\Prod\current", &iso(started))).unwrap();
+    let row = raw["observations"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["id"] == guard)
+        .unwrap();
+    change(row);
+    let doc = parse(
+        raw.to_string().as_bytes(),
+        &Expected {
+            root: r"D:\Prod\current",
+            started,
+            finished: started.plus(Duration::from_secs(1)),
+        },
+    )
+    .unwrap();
+    let key = SubjectKey {
+        guard: guard.into(),
+        physical_id: "production".into(),
+    };
+    let mapped = outcomes(
+        &doc,
+        RootKey::Production,
+        Path::new(r"D:\Prod\current"),
+        &[key],
+        None,
+        started,
+    );
+    let Outcome::Observed(facts) = &mapped[0].1 else {
+        panic!("{guard}: {:?}", mapped[0].1)
+    };
+    (facts.rows[0].clone(), facts.conformity)
+}
+
+/// Row states follow the declared comparison only (WO-7-E): declared
+/// verdict x upstream availability x installed fact (a declaration absent is
+/// `no-declaration`). The upstream never makes a row UNKNOWN; it leaves
+/// `latest` empty and `comparison_upstream` unknown. Packages and crates rest
+/// on their installed (locked) fact.
+#[test]
+fn row_states_follow_the_declared_comparison_only() {
+    use serde_json::json;
+    let upstream_ok = json!({"latest_observed_version": "9.9.9", "comparison_upstream": "behind",
+                             "upstream_error": null, "observation_status": "ok"});
+    let upstream_gone = json!({"latest_observed_version": null, "comparison_upstream": "unknown",
+                               "upstream_error": "registry did not answer",
+                               "observation_status": "source-unavailable"});
+    let probe_failed = json!({"installed_version": null, "installed_probe_error": "binary not found",
+                              "observation_status": "source-unavailable"});
+    let merge = |row: &mut serde_json::Value, patch: &serde_json::Value| {
+        for (k, v) in patch.as_object().unwrap() {
+            row[k] = v.clone();
+        }
+    };
+    // (declared verdict, state with the installed fact, subject conformity)
+    let table = [
+        ("conforms", RowState::Conforms, Conformity::Conforms),
+        ("violates", RowState::Drift, Conformity::Drift),
+        (
+            "no-declaration",
+            RowState::NotDeclared,
+            Conformity::NotDeclared,
+        ),
+        ("unknown", RowState::Unknown, Conformity::Unknown),
+    ];
+    for (verdict, state, conformity) in table {
+        for (upstream, patch) in [
+            ("upstream ok", &upstream_ok),
+            ("upstream unavailable", &upstream_gone),
+        ] {
+            for installed in [true, false] {
+                let case = format!("{verdict}, {upstream}, installed {installed}");
+                let (row, subject) = mapped_with("caddy", |row| {
+                    row["comparison_declared"] = json!(verdict);
+                    row["comparison_declared_reasons"] = json!([]);
+                    merge(row, patch);
+                    if !installed {
+                        merge(row, &probe_failed);
+                    }
+                });
+                let expected = if installed {
+                    (state, conformity)
+                } else {
+                    (RowState::Unknown, Conformity::Unknown)
+                };
+                assert_eq!((row.state, subject), expected, "{case}");
+                assert_eq!(
+                    row.reason.as_deref(),
+                    match (installed, verdict) {
+                        (false, _) => Some("binary not found"),
+                        (true, "unknown") =>
+                            Some("the declared comparison could not be established"),
+                        _ => None,
+                    },
+                    "{case}"
+                );
+                if upstream == "upstream unavailable" {
+                    assert_eq!(
+                        (row.latest.is_none(), row.comparison_upstream),
+                        (true, Some(UpstreamComparison::Unknown)),
+                        "{case}"
+                    );
+                }
+            }
+        }
+    }
+    let (row, _) = mapped_with("caddy", |row| {
+        row["observation_status"] = json!("manager-failed");
+    });
+    assert_eq!(
+        row.state,
+        RowState::Unknown,
+        "manager-failed: installed not established"
+    );
+
+    // (case, change to the first declaration, state)
+    let package = |declaration: serde_json::Value| {
+        mapped_with("uv-world-root", move |row| {
+            merge(&mut row["direct_declarations"][0], &declaration);
+        })
+        .0
+    };
+    for (case, declaration, state) in [
+        ("installed, upstream ok", json!({}), RowState::Observed),
+        (
+            "installed, upstream unavailable",
+            upstream_gone.clone(),
+            RowState::Observed,
+        ),
+        (
+            "not installed, expected",
+            json!({"installed_version": null, "observation_status": "source-unavailable",
+                   "comparison_upstream": "unknown", "upstream_error": "declared but not installed"}),
+            RowState::Unknown,
+        ),
+        (
+            "not expected",
+            json!({"expected_installed": false}),
+            RowState::NotApplicable,
+        ),
+    ] {
+        let row = package(declaration);
+        assert_eq!(
+            (row.kind, row.state),
+            (RowKind::Package, state),
+            "package {case}"
+        );
+        assert!(row.declared.is_some(), "package {case}: declared kept");
+    }
+    for (case, krate, state) in [
+        ("locked, upstream ok", json!({}), RowState::Observed),
+        (
+            "locked, upstream unavailable",
+            json!({"status": "unknown", "latest": null, "comparison": "unknown",
+                   "reason": "crates.io did not answer"}),
+            RowState::Observed,
+        ),
+        (
+            "not locked",
+            json!({"status": "unknown", "locked": null, "locked_all": [], "latest": null,
+                   "comparison": null, "reason": "not locked as a crates.io package in Cargo.lock"}),
+            RowState::Unknown,
+        ),
+    ] {
+        let (row, _) = mapped_with("cargo-world-observer", |row| {
+            merge(&mut row["cargo_state"]["crates"][0], &krate);
+        });
+        assert_eq!(
+            (row.kind, row.state),
+            (RowKind::Crate, state),
+            "crate {case}"
+        );
+        assert_eq!(
+            row.reason.as_deref(),
+            krate["reason"].as_str(),
+            "crate {case}"
+        );
+    }
 }
 
 /// A target none of whose subjects was ever collected is queued once; a

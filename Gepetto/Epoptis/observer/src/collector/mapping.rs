@@ -6,9 +6,23 @@
 //! |---|---|
 //! | world checks (lock-currency, environment, interpreter-conformity) | world subject: all `conforms` → CONFORMS, any `violates` → DRIFT, else UNKNOWN |
 //! | `comparison_declared` `conforms` / `violates` / `unknown` / `no-declaration` | CONFORMS / DRIFT / UNKNOWN / NOT_DECLARED (never a deviation) |
-//! | `comparison_upstream` | carried verbatim; never DRIFT |
+//! | `comparison_upstream` | carried verbatim; never DRIFT, never UNKNOWN |
 //! | cargo `not-applicable` | NOT_APPLICABLE |
-//! | a row's `observation_status` other than `ok` (or a package not expected, a crate not looked up) | that row UNKNOWN (NOT_APPLICABLE) with the Reporter's reason |
+//! | a package not expected in the environment | that row NOT_APPLICABLE |
+//!
+//! **Row states (WO-7-E).** A row's state follows its declared comparison
+//! only. The upstream side never decides it: an unavailable or unknown
+//! upstream leaves `latest` without a value and `comparison_upstream` saying
+//! why. A row is UNKNOWN only when its installed fact or its declared
+//! comparison could not be established:
+//!
+//! | Row | Installed fact | → state |
+//! |---|---|---|
+//! | tool | `installed_probe_error` set, or `manager-failed` | UNKNOWN (the probe's error) |
+//! | tool | established | `comparison_declared`: CONFORMS / DRIFT / NOT_DECLARED / UNKNOWN |
+//! | host row (its own state; per root as a tool) | not established / established | UNKNOWN / OBSERVED |
+//! | package (expected installed) | no `installed_version` / a version | UNKNOWN (the Reporter's reason) / OBSERVED |
+//! | crate | not locked / locked | UNKNOWN / OBSERVED (the upstream reason kept) |
 //!
 //! Subjects of a target: its worlds and root-scoped tools from the watch
 //! table (each the Reporter row of that id), and the host subject `host@host`,
@@ -18,7 +32,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::report::{self, Applicability, CrateStatus, Declaration, Document, Row, Verdict};
+use super::report::{self, Applicability, Crate, CrateStatus, Declaration, Document, Row, Verdict};
 use crate::change::{RootKey, RootSet};
 use crate::state::batch::{ObservedFacts, Outcome, SubjectDescriptor};
 use crate::state::model::{
@@ -143,11 +157,8 @@ fn subject_outcome(row: &Row, now: Timestamp) -> Outcome {
             .iter()
             .flatten()
             .map(|krate| {
-                let (state, reason) = match krate.status {
-                    CrateStatus::Ok => (RowState::Observed, None),
-                    CrateStatus::Unknown => (RowState::Unknown, krate.reason.clone()),
-                    CrateStatus::NotApplicable => (RowState::NotApplicable, krate.reason.clone()),
-                };
+                let state = crate_state(krate);
+                let reason = krate.reason.clone();
                 DependencyRow {
                     row_id: format!("{}/crate:{}", row.id, krate.name),
                     kind: RowKind::Crate,
@@ -227,28 +238,65 @@ fn world_check(check: &report::WorldCheck) -> WorldCheck {
     }
 }
 
-/// A non-world row: its declared verdict, or UNKNOWN on a row error.
-fn row_conformity(row: &Row) -> Conformity {
-    if row.observation_status != ReporterStatus::Ok {
-        return Conformity::Unknown;
-    }
-    match row.comparison_declared {
-        DeclaredComparison::Conforms => Conformity::Conforms,
-        DeclaredComparison::Violates => Conformity::Drift,
-        DeclaredComparison::Unknown => Conformity::Unknown,
-        DeclaredComparison::NoDeclaration => Conformity::NotDeclared,
+/// A crate's state (module table): locked is its installed fact; an upstream
+/// that did not answer leaves `latest` empty and keeps the reason.
+fn crate_state(krate: &Crate) -> RowState {
+    match krate.status {
+        CrateStatus::NotApplicable => RowState::NotApplicable,
+        CrateStatus::Ok | CrateStatus::Unknown if krate.locked.is_some() => RowState::Observed,
+        CrateStatus::Ok | CrateStatus::Unknown => RowState::Unknown,
     }
 }
 
-fn row_state(status: ReporterStatus, declared: DeclaredComparison) -> RowState {
-    if status != ReporterStatus::Ok {
-        return RowState::Unknown;
+/// A non-world subject: the state of its one row.
+fn row_conformity(row: &Row) -> Conformity {
+    match declared_state(row).0 {
+        RowState::Conforms => Conformity::Conforms,
+        RowState::Drift => Conformity::Drift,
+        RowState::NotDeclared => Conformity::NotDeclared,
+        _ => Conformity::Unknown,
     }
-    match declared {
-        DeclaredComparison::Conforms => RowState::Conforms,
-        DeclaredComparison::Violates => RowState::Drift,
-        DeclaredComparison::Unknown => RowState::Unknown,
-        DeclaredComparison::NoDeclaration => RowState::NotDeclared,
+}
+
+/// Why the installed fact of a tool row could not be established, if it
+/// could not: the probe failed, or the manager could not enumerate the row.
+fn installed_failure(row: &Row) -> Option<String> {
+    if row.observation_status == ReporterStatus::ManagerFailed {
+        let cause = row
+            .installed_probe_error
+            .as_deref()
+            .or(row.upstream_error.as_deref())
+            .unwrap_or("the manager could not enumerate this row");
+        return Some(format!("manager-failed: {cause}"));
+    }
+    row.installed_probe_error.clone()
+}
+
+/// The state of a row with a declared comparison, and why when UNKNOWN
+/// (module table). `observation_status` and the upstream side do not enter.
+fn declared_state(row: &Row) -> (RowState, Option<String>) {
+    if let Some(cause) = installed_failure(row) {
+        return (RowState::Unknown, Some(cause));
+    }
+    match row.comparison_declared {
+        DeclaredComparison::Conforms => (RowState::Conforms, None),
+        DeclaredComparison::Violates => (RowState::Drift, None),
+        DeclaredComparison::NoDeclaration => (RowState::NotDeclared, None),
+        DeclaredComparison::Unknown => {
+            let stated: Vec<String> = row
+                .comparison_declared_reasons
+                .iter()
+                .map(|r| r.as_str().map_or_else(|| r.to_string(), str::to_string))
+                .collect();
+            (
+                RowState::Unknown,
+                Some(if stated.is_empty() {
+                    "the declared comparison could not be established".into()
+                } else {
+                    stated.join("; ")
+                }),
+            )
+        }
     }
 }
 
@@ -268,7 +316,7 @@ fn tool_row(
     declared: Option<Fact>,
     latest: Option<Fact>,
 ) -> DependencyRow {
-    let state = row_state(row.observation_status, row.comparison_declared);
+    let (state, reason) = declared_state(row);
     DependencyRow {
         row_id: row.id.clone(),
         kind: RowKind::Tool,
@@ -281,11 +329,7 @@ fn tool_row(
         observation_status: row.observation_status,
         comparison_declared: Some(row.comparison_declared),
         comparison_upstream: Some(row.comparison_upstream),
-        reason: if state == RowState::Unknown {
-            reason(row)
-        } else {
-            None
-        },
+        reason,
         per_root: Vec::new(),
     }
 }
@@ -300,15 +344,12 @@ fn package_row(world: &str, declaration: &Declaration, now: Timestamp) -> Depend
                 declaration.environment_origin
             )),
         )
-    } else if declaration.observation_status != ReporterStatus::Ok {
+    } else if declaration.installed_version.is_none() {
         (
             RowState::Unknown,
-            declaration.upstream_error.clone().or_else(|| {
-                Some(format!(
-                    "observation_status {:?}",
-                    declaration.observation_status
-                ))
-            }),
+            Some(declaration.upstream_error.clone().unwrap_or_else(|| {
+                "declared, but no installed version was observed in this world's environment".into()
+            })),
         )
     } else {
         (RowState::Observed, None)
@@ -453,16 +494,19 @@ fn host_outcome(
                 row.cache_age_seconds,
             ),
         );
-        fresh.state = match row.observation_status {
-            ReporterStatus::Ok => RowState::Observed,
-            _ => RowState::Unknown,
+        let failure = installed_failure(row);
+        fresh.state = if failure.is_some() {
+            RowState::Unknown
+        } else {
+            RowState::Observed
         };
+        fresh.reason = failure;
         fresh.comparison_declared = None;
         let this_root = RootDeclared {
             root: env.as_str().into(),
             declared,
             comparison_declared: row.comparison_declared,
-            state: row_state(ReporterStatus::Ok, row.comparison_declared),
+            state: declared_state(row).0,
             as_of: at,
         };
         match held

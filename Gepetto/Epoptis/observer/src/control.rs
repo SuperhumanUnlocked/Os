@@ -86,16 +86,19 @@ pub enum Scope {
     Lane1,
     Lane2,
     Development,
+    All,
 }
 
 impl Scope {
-    /// The concrete targets: Development is Lane 1 + Lane 2, never a fourth.
-    pub fn targets(self) -> Vec<RootKey> {
+    /// The concrete targets: Development is Lane 1 + Lane 2, never a fourth;
+    /// All is every configured root (`configured`), never one that is not.
+    pub fn targets(self, configured: &[RootKey]) -> Vec<RootKey> {
         match self {
             Self::Production => vec![RootKey::Production],
             Self::Lane1 => vec![RootKey::Lane1],
             Self::Lane2 => vec![RootKey::Lane2],
             Self::Development => vec![RootKey::Lane1, RootKey::Lane2],
+            Self::All => configured.to_vec(),
         }
     }
 }
@@ -310,11 +313,12 @@ pub fn parse(line: &[u8], me: &Instance) -> Result<Request, Answer> {
         Some("lane_1") => Some(Scope::Lane1),
         Some("lane_2") => Some(Scope::Lane2),
         Some("development") => Some(Scope::Development),
+        Some("all") => Some(Scope::All),
         Some(other) => {
             return Err(refuse(
                 id,
                 Reason::InvalidValue,
-                &format!("scope {other:?} is not production, lane_1, lane_2 or development"),
+                &format!("scope {other:?} is not production, lane_1, lane_2, development or all"),
             ));
         }
     };

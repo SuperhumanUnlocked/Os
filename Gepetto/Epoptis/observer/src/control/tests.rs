@@ -162,6 +162,7 @@ fn every_malformed_or_unknown_request_is_refused_with_a_reason() {
             json!({"action_id": "s", "action": "status"}).to_string(),
         ),
         ("a scan", scan(json!({}))),
+        ("a scan of all", scan(json!({"scope": "all"}))),
         (
             "a schedule with a guard",
             json!({"action_id": "c", "start_id": start, "action": "configure_schedule",

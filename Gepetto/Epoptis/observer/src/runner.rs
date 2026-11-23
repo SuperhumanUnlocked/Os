@@ -171,7 +171,7 @@ impl Runner {
         let targets = match request.scope {
             None => configured.clone(),
             Some(scope) => {
-                let targets = scope.targets();
+                let targets = scope.targets(&configured);
                 if let Some(missing) = targets.iter().find(|t| !configured.contains(t)) {
                     let answer = me.refuse(
                         id,
