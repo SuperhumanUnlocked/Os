@@ -1,4 +1,4 @@
-// Pure rules for the Guard view's two governed actions (BL-192 AP-7, WO-7-D):
+// Pure rules for the page's two governed actions (BL-192 AP-7, WO-7-D/7-G):
 // what the page asks S1 for, and what an answer means. No DOM, no fetch, no
 // clock, no globals.
 //
@@ -16,10 +16,10 @@
 //   error    (409 unsupported_action, 503 s1_unavailable, 500) failure_class
 // The operator check answers its own 403 with two keys, {status, reason}.
 
-import { SCOPE_DEVELOPMENT, envLabel } from './guards-model.js';
+import { ENVIRONMENTS, SCOPE_ALL, envLabel } from './guards-model.js';
 
-/** The scopes S1 accepts; the All selection has no action. */
-export const ACTION_SCOPES = Object.freeze(['production', SCOPE_DEVELOPMENT, 'lane_1', 'lane_2']);
+/** The scopes the page sends (WO-7-G): `all` (Scan all, Recover) and each environment line. */
+export const ACTION_SCOPES = Object.freeze([SCOPE_ALL, ...ENVIRONMENTS.map((e) => e.id)]);
 
 /** The schedule control: [cadence on the wire, label]. Off is `No`. */
 export const SCHEDULE_CHOICES = Object.freeze([
@@ -33,23 +33,27 @@ export const SCHEDULE_CHOICES = Object.freeze([
 export const NOT_GRANTED_TEXT = 'Not granted: grant observer_control (auto) to internal_0 in Governance';
 export const MODE_NOT_AUTO_TEXT = 'The grant mode must be auto';
 
-/** The S1 scope of a selection, or null (All: no action). */
-export function actionScope(selection) {
-  return ACTION_SCOPES.includes(selection) ? selection : null;
+/** The S1 scope, or null when the page does not send it. */
+export function actionScope(scope) {
+  return ACTION_SCOPES.includes(scope) ? scope : null;
 }
 
-/** The body of `request-scan`: a normal scan, or a recovery while the Observer is paused. */
-export function scanBody(selection, { paused = false } = {}) {
-  const scope = actionScope(selection);
-  if (!scope) return null;
-  return { scope, mode: paused ? 'recovery' : 'normal' };
+/** `Scan all` / a line's `Scan`: a normal scan of the scope. */
+export function scanBody(scope) {
+  const wire = actionScope(scope);
+  return wire ? { scope: wire, mode: 'normal' } : null;
 }
 
-/** The body of `configure-schedule`; null for All or a cadence outside the choices. */
-export function scheduleBody(selection, cadence) {
-  const scope = actionScope(selection);
-  if (!scope || !SCHEDULE_CHOICES.some(([wire]) => wire === cadence)) return null;
-  return { scope, cadence };
+/** `Recover` while the Observer is paused: always every environment. */
+export function recoverBody() {
+  return { scope: SCOPE_ALL, mode: 'recovery' };
+}
+
+/** The body of `configure-schedule`; null for a scope or cadence outside the choices. */
+export function scheduleBody(scope, cadence) {
+  const wire = actionScope(scope);
+  if (!wire || !SCHEDULE_CHOICES.some(([c]) => c === cadence)) return null;
+  return { scope: wire, cadence };
 }
 
 const OUTCOME_WORDS = Object.freeze({ QUEUED: 'Queued', SCHEDULED: 'Scheduled', RECOVERED: 'Recovered' });

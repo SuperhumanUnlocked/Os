@@ -1,4 +1,4 @@
-// The Guard view's read loop (BL-192 AP-7). No DOM, no globals: the Observer
+// The Epoptis Observer page's read loop (BL-192 AP-7). No DOM, no globals: the Observer
 // client, the timers, the clock and the page visibility are ports.
 //
 // One chain of timeouts (never two): every tick runs the /health handshake;

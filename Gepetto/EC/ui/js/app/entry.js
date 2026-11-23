@@ -46,7 +46,7 @@ export const BUILD_STALE_TEXT = 'The workbench was updated on the server — thi
 // the Chat view's own header (F185-60), not in the rail.
 export const RAIL_TITLES = Object.freeze({
   home: 'Home', chat: 'Chat', governance: 'Governance', 'runtime-launch': 'RuntimeLaunch',
-  guards: 'Observer Guards',
+  guards: 'Epoptis Observer',
 });
 
 /** The rail and workspace order: Home first (E25), then the three views. */

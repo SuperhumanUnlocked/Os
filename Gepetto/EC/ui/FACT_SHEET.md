@@ -55,7 +55,7 @@ entry.js  bootWorkbench (js/app/entry.js:123)
 |---|---|---|
 | Chat view | `js/views/chat/chat-view.js:157` | chatSession, runtimeStore, completionContract, navigate, config, platform (`js/app/factories.js:139-150`) |
 | Governance view | `js/views/governance/governance-view.js:196` | accessClient, routerClient, runtimeStore, pendingReconcile, navigate, config, platform (`js/app/factories.js:151-163`) |
-| Guard view (BL-192 AP-7) | `js/views/guards/guards-view.js` `createGuardsView` | observerClient (built by `entry.js` over `host.location` and `host.fetch`), accessClient (the two governed actions, WO-7-D), platform (`js/app/factories.js` `createViewFactories`) |
+| Epoptis Observer page (BL-192 AP-7) | `js/views/guards/guards-view.js` `createGuardsView` | observerClient (built by `entry.js` over `host.location` and `host.fetch`), accessClient (the two governed actions, WO-7-D/7-G), platform (`js/app/factories.js` `createViewFactories`) |
 | Runtime view | `js/views/runtime/runtime-view.js:631` | runtimeStore, heavyClient, accessClient, runtimeClient, controlGating, loadSpecs, navigate, config, platform (`js/app/factories.js:164-178`) |
 | Chat session | `js/views/chat/chat-session.js:67` | m2Client, storage, slotId, makeCid, canSend (`js/app/bootstrap.js:74-77`, `js/app/entry.js:195-197`) |
 | Status summary | `js/app/status-summary.js:161` | runtimeStore, accessClient, platform, config, onOpenPending (`js/app/entry.js:220-232`) |
@@ -114,7 +114,7 @@ The three pure helpers are ES modules passed in as ports:
 | 10 s | pending badge: write list at `PENDING_WRITE_LIMIT` + session requests | tab visible, as above | `js/app/status-summary.js:30`, `:271-272`, `:312` |
 | 2 s | Governance pending list | Governance active, Access not offline, tab visible | `js/views/governance/governance-view.js:37`, `:1045-1057` |
 | 30 s | Governance sessions | Governance active, Access not offline | `js/views/governance/governance-view.js:38`, `:1058` |
-| 5 s / 2 s | Guard view: Observer `/health` handshake + `/batch`; 2 s while a batch is active, queued or waiting; `/current` and `/schedule` when the generation or the Observer process changed, `/schedule` also every 60 s | Guard view active, tab visible (a hidden tick asks nothing and ends the chain; becoming visible ticks at once); released in `deactivate`. After a QUEUED or RECOVERED action the next tick moves to 2 s at once (`hurry`); after SCHEDULED a tick reads `/schedule` at once (`refreshSchedule`) | `js/views/guards/guards-poller.js` `HEALTH_IDLE_MS`, `HEALTH_BUSY_MS`, `SCHEDULE_REFRESH_MS` |
+| 5 s / 2 s | Epoptis Observer page: Observer `/health` handshake + `/batch`; 2 s while a batch is active, queued or waiting; `/current` and `/schedule` when the generation or the Observer process changed, `/schedule` also every 60 s | The page active, tab visible (a hidden tick asks nothing and ends the chain; becoming visible ticks at once); released in `deactivate`. After a QUEUED or RECOVERED action the next tick moves to 2 s at once (`hurry`); after SCHEDULED a tick reads `/schedule` at once (`refreshSchedule`) | `js/views/guards/guards-poller.js` `HEALTH_IDLE_MS`, `HEALTH_BUSY_MS`, `SCHEDULE_REFRESH_MS` |
 | 2 s | Chat recovery read (`resumePending`) | Chat active, a send pending and not in flight; a pending entry older than 5 min resolves as expired | `js/views/chat/chat-view.js:22`, `:778-780`; `js/views/chat/chat-session.js:30` |
 
 - `GET /api/profiles` is on **no** timer. It is fetched at hydrate,
@@ -278,7 +278,7 @@ offset below.
 - **Base.** `http://127.0.0.1:${Number(location.port) + OBSERVER_PORT_OFFSET}` with `OBSERVER_PORT_OFFSET = 820`, the one copy of `OS_PORT_OFFSET` in `Gepetto/Epoptis/observer/src/port_contract.rs`; `js/panels/guards-view.test.js` fails when the two differ. Never `location.hostname`: a page opened on another host name (`localhost`) is UNAVAILABLE with that cause and asks nothing.
 - **Requests.** GET only; the one header is `X-Epoptis-Nonce` on `/health`; `credentials: 'omit'`, `cache: 'no-store'`; the cache buster is `_`; each request gives up after 4 s.
 - **Handshake.** Every `/health` carries a fresh nonce. The Observer is accepted only when the answer echoes that nonce and its `origin` equals `location.origin`. Liveness is `UNKNOWN` before the first answer, then `READY`, `PAUSED` or `NOT_LOADED` from `readiness`, or `UNAVAILABLE` with a cause: `no_answer`, `wrong_pairing` (another origin, a stale nonce, a 403/421), `localhost`, `no_port`, `bad_answer`. Every verdict carries its check time; an unavailable Observer keeps no data of the last one, so nothing is shown as current from a cached READY.
-- **Isolation.** The Observer being absent changes nothing else in Os: only the Guard view reads it.
+- **Isolation.** The Observer being absent changes nothing else in Os: only the Epoptis Observer page reads it.
 
 ## 11. Tests and what each loads
 
@@ -287,7 +287,7 @@ offset below.
 | `js/panels/ui-behavior.test.js` (node) | app/{navigation, bootstrap, factories, entry, status-summary}, views/chat/{chat-session, chat-result, chat-view}, views/runtime/runtime-view, shared/pending-contract, the services (m2, access, api, service-registry, runtime-status-store); reads `index.html` and `views/chat/chat-view.js` as text | `:11`, `:14`, `:36`, `:237-238`, `:549`, `:719-721`, `:1198-1237`, `:1265-1266`, `:1340`, `:1504`, `:1519`, `:1536`, `:1833`, `:1903`, `:1998` |
 | `js/panels/completion-contract-view.test.js` (node) | `completion-contract-view.js` | `:15`, `:215` |
 | `js/panels/reconcile-pending.test.js` (node) | `reconcile-pending.js`, shared/pending-contract, views/governance/{action-outcomes, governance-view}, app/navigation | `:12`, `:149-150`, `:276-277`, `:625` |
-| `js/panels/guards-view.test.js` (node) | services/{observer-client, access-client}, views/guards/{guards-model, guards-actions, guards-poller, guards-view} (on a minimal fake DOM), views/governance/governance-view; reads `Gepetto/Epoptis/observer/src/port_contract.rs` as text | the handshake, mapping, world-name, hub-line, selector, selection-header, request-body, outcome, AccessClient, Governance-mode, read-loop and port-contract tables; the two view levels, the in-flight lock and PAUSED -> Recover |
+| `js/panels/guards-view.test.js` (node) | services/{observer-client, access-client}, views/guards/{guards-model, guards-actions, guards-poller, guards-view} (on a minimal fake DOM), views/governance/governance-view; reads `Gepetto/Epoptis/observer/src/port_contract.rs` as text | the handshake, area-name, counting (NOT_APPLICABLE, Spark agent), row (`?`, PC tools once), environment-line, Show-filter, request-body, outcome, AccessClient, Governance-mode, read-loop and port-contract tables; the one page (first render All with data), Scan all with three targets, the in-flight lock, Busy, a line's scan and schedule, the grant hint, PAUSED -> Recover, the unavailable page |
 | `js/panels/runtime-launch-contract.test.js` (node) | views/runtime/runtime-view (import and source text), app/{navigation, factories, entry (text)}, `runtime-control-gating.js`, the services (store, heavy, api, router, runtime); reads `config.js` and `Gepetto/EC/caddy/Caddyfile` as text | `:18`, `:34`, `:201`, `:282-283`, `:357-434`, `:610-662`, `:711-716`, `:1480-1595`, `:1696` |
 | `tests/test_ui_external_consumer_ledger.py` (pytest) | `git grep`s `Gepetto/` and `tools/` for UI-byte readers outside this folder; each must be ledgered with a disposition and reason | `:23-24`, `:28-67`, `:70-85` |
 | `Gepetto/EC/router/tests/test_runtime_launch_contract.py` (pytest, `tier_b`) | reads 11 served files as text: `index.html`, `config/runtime_specs.v0.json`, `css/{runtime-launch,chat}.css`, `js/app/factories.js`, `js/views/{runtime/runtime-view,chat/chat-view}.js`, `js/services/{runtime-status-store,runtime-client,heavy-client}.js`, `js/panels/runtime-control-gating.js` | `:12`, `:15-19`, `:26-27`, `:82-87`, `:228-230` |
@@ -445,65 +445,76 @@ installer; the operator makes it once by hand. EX does not create shortcuts.
   `%SystemRoot%\System32\cmd.exe /c ""D:\Gepetto_Prod\gepetto.cmd" start"` as
   the Target, with the same icon.
 
-## 16. Guard view (BL-192 AP-7)
+## 16. Epoptis Observer page (BL-192 AP-7)
 
-One registered view, `guards`, reached from the rail line `Observer Guards`
-(`entry.js` `RAIL_TITLES`; no caption since WO-7-D). No Home tile. It reads the
-paired Observer (GET only, `ObserverClient`) and offers two governed actions
-through S1 (`AccessClient`, cluster `observer_control`).
+One registered view, `guards`, reached from the rail line `Epoptis Observer`
+(`entry.js` `RAIL_TITLES`; no caption). No Home tile. It reads the paired
+Observer (GET only, `ObserverClient`) and offers two governed actions through
+S1 (`AccessClient`, cluster `observer_control`).
 
-- **Levels** (PL ruling, WO-7-D; states inside the view, no navigation):
-  - **Hub.** The `Dependency Guard` card is always shown: the Observer badge,
-    the host as text (`MainHost`, the Windows name `host_id` beside it), and
-    one line per environment in `/health.roots` (`Production`,
-    `Development Lane 1`, `Development Lane 2`): the state word, `Busy` when
-    a batch is at it, and the counts `N deviations · N not verifiable · N
-    stale` (`guards-model.js` `hubLines`, `countsText`). No "last checked",
-    no single worst-state badge. Observer unavailable: the card stays with
-    `Unavailable` and its cause, no environment lines. `Open table` leads to
-    the table level.
-  - **Table level.** One back path (`Back to Dependency Guard`); the host
-    line; the selector `All | Production | Development | Development Lane 1 |
-    Development Lane 2`, only what `roots` holds (`selectionScopes`;
-    Development = both lanes combined, never facts of its own; while no roots
-    are known the selector stays as it was). Under it the header of the
-    selection (`selectionSummary`): Observer badge, state badge, `Stale` and
-    `Busy` when they apply, the counts, the last successful scan (per
-    environment when the selection covers several), the schedule text
-    (`<Cadence>, next due <time>` as served, `Mixed`, `No schedule`); then
-    the actions, Show Deviations / Show All, the filters and the table.
-- **Table.** Environment | World | Dependency | Installed | Declared | Latest |
-  Status | Last Successful Scan. Rows: every subject's `rows[]`; each world
-  check is a row (Dependency = the check, Status from its verdict, the
-  Reporter's `detail` under it); a not-applicable subject is one
-  `Not applicable` row; a subject with nothing observed is one
-  `Not verifiable` row. Host-global rows take Declared, Status and time from
-  the shown environment's `per_root` entry; in the All table each appears
-  once with one badge per root. `historical` or non-FRESH data is marked
-  `Stale` and "Not current". **Show Deviations** (default) lists DRIFT,
-  UNKNOWN and STALE rows; **Show All** every row; filters: world (by readable
-  name), status, name text, update available (`comparison_upstream`
-  `behind`).
-- **World names** (`guards-model.js` `WORLD_NAMES`, `worldLabel`):
-  `uv-world-root` Root, `uv-world-assessment` Assessment,
-  `uv-world-device-agents` Device agents (Spark master copy),
-  `cargo-world-observer` Observer, `cargo-world-seed` Seed, `caddy` and
-  `tunnel-client` Tools, host rows Host tools; an unmapped id is shown as it
-  is.
-- **Actions** (`js/views/guards/guards-actions.js`; the header of
-  Production, Development or a lane, none for All):
-  - `Request scan` posts `request-scan {scope, mode: 'normal'}`. While the
-    Observer is PAUSED it is replaced by `Recover` (`mode: 'recovery'`) with
-    the line "Recover clears the pause and collects every environment once."
-  - The schedule select `Off | Daily | Weekly | Monthly` (Off = `No`) shows
-    the served cadence (`Mixed`, disabled, when the covered entries differ;
-    Development applies to both lanes) and posts `configure-schedule {scope,
-    cadence}` on a change.
-  - One request at a time, never retried: while it is in flight both
-    controls are disabled with `aria-busy="true"`; both are unavailable
+- **One page, two areas** (PL ruling, WO-7-G; no hub, no back path, no host
+  text). The title `Epoptis Observer` has the Observer badge beside it
+  (`Observer Ready`, `Paused`, `Not loaded`, `Checking`; unavailable is
+  `offline` with its cause as a callout: the page stays, without data).
+  - **Dependencies.** Top right: `Last updated <time>` (the most recent
+    `last_success_at` over every configured environment, `-` when none;
+    `guards-model.js` `lastUpdated`) and `Scan all`. While PAUSED, `Scan all`
+    is replaced by `Recover` with the line "The Observer is paused. Recover
+    clears the pause and collects every environment once.", and the lines'
+    scans are disabled. The last outcome stands beside these buttons.
+    Then one line per environment in `/health.roots` (Production,
+    Development Lane 1, Development Lane 2; `environmentLines`): the state
+    `OK` (healthy) or `N deviations` (degraded), `No data yet` when no
+    subject of it was ever collected; beside it, only when not zero,
+    `N not verifiable` and `Outdated`, and `Scanning` while a batch is at
+    it; `Next scan <earliest served next_due>` (`-` when none); a schedule
+    select `Off | Daily | Weekly | Monthly` (`Mixed`, disabled, when the
+    entries differ; `Not read yet` before `/schedule`); `Scan`.
+    Then the `Show` row: environment (`All environments | Production |
+    Development | Development Lane 1 | Development Lane 2`, only what the
+    roots hold; Development = both lanes; while no roots are known the
+    choice stays), area (`All areas` + the areas present), search (name
+    and detail), `Problems | All` (default Problems: deviation, not
+    verifiable, outdated).
+  - **The list.** Environment | Area | Dependency | Installed | Declared |
+    Latest | Status. The first render is `All environments` with data. Each
+    world check is a row (`Check` under its name). PC tools (`host@host`)
+    appear once per selection, their environments named in the first column,
+    Declared the distinct per-root declarations, Status the combination of
+    the covered roots (Deviation, else Not verifiable, else OK, else the
+    rest). A NOT_APPLICABLE subject is one `Not applicable` row named by its
+    area; a subject with nothing observed is one `Not verifiable` row.
+    A missing latest on a package, crate or tool row is `?`; otherwise `–`.
+- **Areas** (`AREA_NAMES`, `areaLabel`): `uv-world-root` Os (Python),
+  `uv-world-assessment` Assessment Center (Python), `uv-world-device-agents`
+  Spark agent (Python), `cargo-world-observer` Observer (Rust),
+  `cargo-world-seed` Seed (Rust), `caddy` and `tunnel-client` Bundled tools,
+  host rows PC tools; an unmapped id as it is. No label of the page says
+  "world" (the Reporter's own detail texts are shown as served).
+- **Counting** (one rule for lines, filter and badges; `countRows`,
+  `isProblem`): deviation = a DRIFT row or a violated check; not verifiable
+  = an UNKNOWN row or check; outdated = `historical` or not FRESH. Never
+  counted and never a problem: NOT_APPLICABLE subjects (keyed on
+  `applicability`, whatever their conformity), NOT_DECLARED, OBSERVED,
+  Deployed, a missing latest.
+- **Spark agent in production** (PL ruling, bound to the one subject
+  `uv-world-device-agents` @ `production`, `SPARK_AGENT`): its PACKAGE rows
+  with `installed` null show Installed `deployed`, Declared `declared.value`
+  (the pyproject specifier the Observer serves), status `Deployed` (info);
+  its `environment` and `interpreter_conformity` checks with verdict
+  `unknown` are `Deployed` too. None of them counts. The same shape in any
+  other subject keeps its own state.
+- **Actions** (`js/views/guards/guards-actions.js`):
+  - `Scan all` posts `request-scan {scope: 'all', mode: 'normal'}`; a line's
+    `Scan` `{scope: <env>, mode: 'normal'}`; `Recover` (while PAUSED)
+    `{scope: 'all', mode: 'recovery'}`; a line's schedule select
+    `configure-schedule {scope: <env>, cadence}` on a change (Off = `No`).
+  - One request at a time, never retried: while it is in flight every
+    action control is disabled with `aria-busy="true"`; all are unavailable
     unless the Observer is READY or PAUSED (or without an AccessClient).
   - **Outcome** (`actionOutcome`, one mapping; the body decides, not the
-    HTTP code), shown as a badge beside the controls and an `.os-toast`:
+    HTTP code), shown as a badge beside `Scan all` and an `.os-toast` that
+    names the targets the Observer returned:
 
     | Answer | Word | Text | Badge |
     |---|---|---|---|
@@ -523,26 +534,25 @@ through S1 (`AccessClient`, cluster `observer_control`).
   only `Not granted` and `Auto` (`js/views/governance/governance-view.js`
   `AUTO_ONLY_CLUSTERS`, `grantModeOptions`); a mode set before the rule is
   still shown, disabled.
-- **Status mapping** (PL rulings, `js/views/guards/guards-model.js` `STATUS`,
-  `LIVENESS_WORDS`):
+- **Status badges** (PL rulings, `guards-model.js` `STATUS`; word + shape +
+  colour, never green for unknown or outdated):
 
-  | State | Word | `.os-badge` `data-status` |
+  | Status | Word | `.os-badge` `data-status` |
   |---|---|---|
-  | DRIFT / world check `violates` | Deviation | `degraded` |
-  | CONFORMS / `conforms` | Conform | `healthy` |
+  | DRIFT / check `violates` | Deviation (`N deviations` on a line) | `degraded` |
+  | CONFORMS / `conforms` | OK | `healthy` |
   | UNKNOWN / `unknown` | Not verifiable | `unknown` |
-  | Observer not loaded, before the first answer | Not loaded, Checking | `unknown` |
-  | stale (historical or not FRESH) | Stale | `stale` |
-  | busy (queued, waiting, running) | Busy | `pending` |
-  | Observer paused | Paused (with its reason) | `degraded` |
-  | Observer unavailable | Unavailable (with its cause) | `offline` |
-  | NOT_DECLARED, NOT_APPLICABLE, OBSERVED | Not declared, Not applicable, Observed | `info` |
+  | outdated (historical or not FRESH) | Outdated | `stale` |
+  | NOT_DECLARED, NOT_APPLICABLE, OBSERVED, Deployed, Scanning, No data yet | as written | `info` |
+  | Observer: Ready / Paused / Unavailable / Not loaded, Checking | Observer … | `healthy` / `degraded` / `offline` / `unknown` |
 
 - **Look.** `css/guards.css` is layout only; no general rule of its own.
-  Both actions are `.os-btn-secondary`, the selects `.os-select`, outcomes
-  `.os-badge` and `.os-toast`; read errors are
+  The actions are `.os-btn-secondary`, the selects `.os-select`, the list
+  `.os-table`, outcomes `.os-badge` and `.os-toast`; read errors are
   `.os-callout[data-status=offline]`, waiting is `.os-pending`, empty is
-  `.os-empty`.
+  `.os-empty`. At ≤900 px each environment line stacks into one column and
+  the list scrolls sideways.
+
 
 ## Smoke Test
 

@@ -1394,7 +1394,7 @@ test('AP-4c-2 entry: boot renders the shell, mounts Chat and starts the one stor
     // X-3a: Home is the rail's first item; this host has no sessionStorage, so the
     // E25 rule cannot tell a new start and restores the last view (Chat) as before.
     assert.deepEqual(host.tabs.children.map((t) => t.attributes['data-panel-id']), ['home', 'chat', 'governance', 'runtime-launch', 'guards']);
-    assert.deepEqual(host.tabs.children.map((t) => t.textContent), ['Home', 'Chat', 'Governance', 'RuntimeLaunch', 'Observer Guards'], 'X-1: the rail says "Chat" only');
+    assert.deepEqual(host.tabs.children.map((t) => t.textContent), ['Home', 'Chat', 'Governance', 'RuntimeLaunch', 'Epoptis Observer'], 'X-1: the rail says "Chat" only');
     const wrappers = host.content.children.filter((c) => c.className === 'panel-wrapper');
     assert.deepEqual(wrappers.map((w) => w.style.display), ['none', '', 'none', 'none', 'none'], 'only the active view shows');
     assert.ok(host.tabs.children[1].classList.contains('active'));
@@ -3482,7 +3482,7 @@ test('AP-X-1 I1: the Os avatar symbol is versioned at runtime with the config\'s
 test('AP-X-1 I7: the rail says "Chat" only, before and after the client name loads; no rename read', async () => {
   const { RAIL_TITLES } = await entryModule;
   assert.deepEqual(RAIL_TITLES, { home: 'Home', chat: 'Chat', governance: 'Governance', 'runtime-launch': 'RuntimeLaunch',
-    guards: 'Observer Guards' });
+    guards: 'Epoptis Observer' });
   const entry = fs.readFileSync(path.join(__dirname, '..', 'app', 'entry.js'), 'utf8').replace(/^\s*(\/\/|\*).*$/gm, '');
   assert.ok(!/getClientSettings|chatTitle|display_name/.test(entry), 'the post-load rename path is gone');
 });

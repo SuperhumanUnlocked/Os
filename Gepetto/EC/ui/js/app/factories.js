@@ -135,7 +135,7 @@ export function createLoadSpecs(config, now) {
 /**
  * The view entries for createOsApp. Each `create(ctx)` maps the shared
  * ctx ({services, runtimeStore, chatSession, navigate, config}) onto that
- * view's ports. The Guard view (BL-192 AP-7) reads its paired Observer through
+ * view's ports. The page Epoptis Observer (BL-192 AP-7) reads its paired Observer through
  * `observerClient`, which app/entry.js builds over the page's own location and
  * fetch (the Observer is not behind Caddy, so it is no `config` service).
  * Its two actions (WO-7-D) go to S1 through the shared accessClient.

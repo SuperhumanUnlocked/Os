@@ -1,8 +1,9 @@
-/* The Guard view (BL-192 AP-7): layout only (concept §D5a). Every look is the
- * shared rule set of css/components.css (os-section, os-card, os-badge,
- * os-btn, os-select, os-input, os-table, os-empty, os-pending, os-callout,
- * os-meta, os-strip, os-toast); this file places the pieces on the token
- * spacing scale. Two levels (WO-7-D): the hub card, then the table level. */
+/* The page "Epoptis Observer" (BL-192 AP-7, WO-7-G): layout only (concept
+ * §D5a). Every look is the shared rule set of css/components.css (os-section,
+ * os-badge, os-btn, os-select, os-input, os-table, os-empty, os-pending,
+ * os-callout, os-meta, os-strip, os-toast); this file places the pieces on
+ * the token spacing scale. One page, two areas: Dependencies (lines and the
+ * Show row), then the list. */
 
 .guards-view {
   display: grid;
@@ -11,6 +12,7 @@
   min-width: 0;
 }
 
+/* The title with the Observer's state beside it. */
 .guards-head {
   display: flex;
   flex-wrap: wrap;
@@ -18,57 +20,35 @@
   gap: var(--os-space-2) var(--os-space-3);
 }
 
-.guards-path {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--os-space-2);
-}
 /* A hidden piece stays hidden (a class rule would beat the browser's own). */
 .guards-view [hidden] { display: none; }
 
-.guards-body {
-  display: grid;
-  row-gap: var(--os-space-4);
-  min-width: 0;
-}
-
-.guards-level,
-.guards-summary,
-.guards-actions {
-  display: grid;
-  row-gap: var(--os-space-2);
-  min-width: 0;
-}
-.guards-level { row-gap: var(--os-space-4); }
-
-/* The host as text: MainHost, the Windows name beside it. */
-.guards-host {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--os-space-2);
-  margin: 0;
-}
-
-/* The actions: scan (or Recover), the schedule select, the last outcome. */
-.guards-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: var(--os-space-3);
-}
+/* Top right of Dependencies: Last updated, Scan all (or Recover), the outcome. */
+.guards-updated,
 .guards-outcome {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--os-space-2);
+  align-items: center;
+  gap: var(--os-space-2) var(--os-space-3);
 }
 
-/* Cards in a wrapping grid; one column on a narrow window. */
-.guards-cards {
+/* One line per environment: name, state, next scan, schedule, Scan. */
+.guards-lines {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: var(--os-space-4);
+  row-gap: var(--os-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.guards-line {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) minmax(200px, 2fr) minmax(160px, 1fr) auto auto;
+  align-items: end;
+  gap: var(--os-space-2) var(--os-space-3);
+  padding: var(--os-space-2) 0;
+}
+.guards-line-state {
+  align-self: center;
 }
 
 .guards-filters {
@@ -82,12 +62,12 @@
   row-gap: var(--os-space-1);
 }
 
-/* The table scrolls sideways on a narrow window instead of squeezing. */
+/* The list scrolls sideways on a narrow window instead of squeezing. */
 .guards-table-wrap {
   overflow-x: auto;
   min-width: 0;
 }
-.guards-table { min-width: 880px; }
+.guards-table { min-width: 760px; }
 .guards-table .guards-version {
   font-family: var(--os-font-mono);
   font-size: var(--os-font-size-meta);
@@ -96,6 +76,7 @@
 
 @media (max-width: 900px) {
   .guards-view { padding: var(--os-space-4); }
+  .guards-line { grid-template-columns: 1fr; }
 }
 
 /* The rail item: the shell's one stroke icon family (a shield with an eye). */
