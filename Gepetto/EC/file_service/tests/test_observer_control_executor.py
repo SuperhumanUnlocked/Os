@@ -98,6 +98,9 @@ def test_the_payload_is_closed_and_refused_before_anything_is_sent():
         ("scan", scan, {"scope": "lane_1", "mode": "normal"}, True),
         ("recovery", scan, {"scope": "production", "mode": "recovery"}, True),
         ("development", scan, {"scope": "development", "mode": "normal"}, True),
+        ("all", scan, {"scope": "all", "mode": "normal"}, True),
+        ("recovery of all", scan, {"scope": "all", "mode": "recovery"}, True),
+        ("schedule of all", schedule, {"scope": "all", "cadence": "Daily"}, True),
         ("schedule", schedule, {"scope": "lane_2", "cadence": "Weekly"}, True),
         ("schedule with guard", schedule,
          {"scope": "development", "cadence": "No", "guard": "uv-world-root"}, True),
@@ -203,6 +206,13 @@ def test_queued_scheduled_and_recovered_are_successes_with_their_targets():
          "SCHEDULED", [{"target": "lane_1", "next_due": "2026-11-23T09:00:00.000Z"}],
          {"action": "configure_schedule", "scope": "lane_1", "cadence": "Daily",
           "guard": "uv-world-root"}),
+        (oc.REQUEST_SCAN, {"scope": "all", "mode": "normal"}, "QUEUED",
+         [{"target": "production"}, {"target": "lane_1"}, {"target": "lane_2"}],
+         {"action": "request_scan", "scope": "all", "mode": "normal"}),
+        (oc.CONFIGURE_SCHEDULE, {"scope": "all", "cadence": "Daily"}, "SCHEDULED",
+         [{"target": t, "next_due": "2026-11-24T09:00:00.000Z"}
+          for t in ("production", "lane_1", "lane_2")],
+         {"action": "configure_schedule", "scope": "all", "cadence": "Daily"}),
     ]
     for action, params, outcome, targets, fields in table:
         pipe = Pipe(observer_answer(outcome, targets=targets))

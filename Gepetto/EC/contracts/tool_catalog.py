@@ -29,7 +29,10 @@ _FILE_ACCESS = "file_access"
 _OBSERVER_CONTROL = "observer_control"
 
 # The Observer's scope and mode vocabulary (Epoptis observer control pipe).
-_OBSERVER_SCOPES = ("production", "lane_1", "lane_2", "development")
+# `development` is lane_1 + lane_2; `all` is every configured environment of
+# the Observer (BL-192 WO-7-E/7-F). The executor's SCOPES must equal this
+# (bound in EC/file_service/tests/test_observer_control_governed.py).
+_OBSERVER_SCOPES = ("production", "lane_1", "lane_2", "development", "all")
 _OBSERVER_MODES = ("normal", "recovery")
 _OBSERVER_CADENCES = ("No", "Daily", "Weekly", "Monthly")
 

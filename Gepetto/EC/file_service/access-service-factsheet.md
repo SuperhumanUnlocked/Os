@@ -366,7 +366,7 @@ The Os page reaches the Observer only through S1, never through `/m2` and never 
 **The executor** (`observer_control_executor.py`, `ObserverControlExecutor`):
 
 - **Actions** (generic route, `auto` only): `request_scan` `{scope, mode}` and `configure_schedule` `{scope, cadence[, guard]}`.
-  - `scope` is `production|lane_1|lane_2|development`, `mode` is `normal|recovery`, `cadence` is `No|Daily|Weekly|Monthly`, and `guard` is ≤ 64 printable ASCII (empty = every world).
+  - `scope` is `production|lane_1|lane_2|development|all` (`development` = both lanes, `all` = every configured environment of the Observer; passed unchanged, the Observer resolves the targets, WO-7-F), `mode` is `normal|recovery`, `cadence` is `No|Daily|Weekly|Monthly`, and `guard` is ≤ 64 printable ASCII (empty = every world).
   - `prepare` refuses anything else, an instance id included, as `observer_request_invalid`.
 - **Binding**, on every `execute`; the caller never names an instance:
   1. Observer port = `services.caddy.port` (passed at construction) + `OS_PORT_OFFSET` (820, pinned to the Observer's Rust constant by a contract test).

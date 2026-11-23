@@ -36,6 +36,8 @@ PIPE = r"\\.\pipe\epoptis-observer-control-0123456789abcdef"
 SCAN = "/ops/observer/request-scan"
 SCHEDULE = "/ops/observer/configure-schedule"
 OBSERVER_NAMES = {"observer_request_scan", "observer_configure_schedule"}
+ALL_TARGETS = [{"target": "production"}, {"target": "lane_1"}, {"target": "lane_2"}]
+ALL_SCHEDULED = [{**t, "next_due": "2026-11-24T09:00:00.000Z"} for t in ALL_TARGETS]
 
 
 class Health:
@@ -119,6 +121,15 @@ def test_the_operator_grant_is_the_new_vocabulary(tmp_path):
     assert "observer_control" not in MKStore(world.gov).get_client("internal_2").grants
     vocabulary = world.app.state.operation_router.gate.grant_vocabulary()
     assert vocabulary["clusters"]["observer_control"] == ("configure_schedule", "request_scan")
+    # The catalog's parameter vocabulary is the executor's: one closed set each.
+    # (catalog tool, parameter, the executor's accepted values)
+    for tool, param, accepted in [
+        ("observer_request_scan", "scope", oc.SCOPES),
+        ("observer_request_scan", "mode", oc.MODES),
+        ("observer_configure_schedule", "scope", oc.SCOPES),
+        ("observer_configure_schedule", "cadence", oc.CADENCES),
+    ]:
+        assert set(tool_catalog.param_constraint(tool, param, "enum")) == accepted, (tool, param)
 
 
 def test_a_granted_operator_gets_every_outcome_of_the_observer(tmp_path):
@@ -134,6 +145,11 @@ def test_a_granted_operator_gets_every_outcome_of_the_observer(tmp_path):
         ("schedule", SCHEDULE, {"scope": "development", "cadence": "Weekly", "guard": "uv-world-root"},
          Pipe("SCHEDULED", targets=[{"target": "lane_1", "next_due": None}]), 200,
          {"status": "success", "outcome": "SCHEDULED"}),
+        ("scan all", SCAN, {"scope": "all", "mode": "normal"}, Pipe("QUEUED", targets=ALL_TARGETS), 200,
+         {"status": "success", "outcome": "QUEUED", "targets": ALL_TARGETS}),
+        ("schedule all", SCHEDULE, {"scope": "all", "cadence": "Daily"},
+         Pipe("SCHEDULED", targets=ALL_SCHEDULED), 200,
+         {"status": "success", "outcome": "SCHEDULED", "targets": ALL_SCHEDULED}),
         ("busy", SCAN, scan, Pipe("BUSY", "BATCH_ACTIVE", "a batch is active"), 200,
          {"status": "refused", "failure": "observer_busy", "reason": "BATCH_ACTIVE",
           "detail": "a batch is active"}),

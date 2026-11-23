@@ -8,9 +8,11 @@ and injects ``ACTION_KINDS``; the routes are ``adapters/http_endpoints_ops_obser
 Two actions, both on the generic route (``auto`` mode only):
   ``request_scan``       payload ``{scope, mode}``
   ``configure_schedule`` payload ``{scope, cadence[, guard]}``
-``scope`` is ``production`` | ``lane_1`` | ``lane_2`` | ``development``; ``mode``
+``scope`` is ``production`` | ``lane_1`` | ``lane_2`` | ``development`` |
+``all`` (every configured environment; the Observer resolves it); ``mode``
 ``normal`` | ``recovery``; ``cadence`` ``No`` | ``Daily`` | ``Weekly`` |
 ``Monthly``. Any other key (an instance id included) is refused in ``prepare``.
+The scope is passed to the Observer unchanged.
 
 Target binding, on every ``execute`` -- the caller never names an instance:
   1. Observer port = this instance's Caddy port (``services.caddy.port`` of the
@@ -84,7 +86,7 @@ PIPE_ANSWER_TIMEOUT_S = 15.0
 #: The pipe's request and answer line limit (bytes, ``\n`` included).
 MAX_LINE = 4096
 
-SCOPES = frozenset({"production", "lane_1", "lane_2", "development"})
+SCOPES = frozenset({"production", "lane_1", "lane_2", "development", "all"})
 MODES = frozenset({"normal", "recovery"})
 CADENCES = frozenset({"No", "Daily", "Weekly", "Monthly"})
 _GUARD = re.compile(r"[!-~]{1,64}")

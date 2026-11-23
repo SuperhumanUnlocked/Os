@@ -11,7 +11,7 @@ A pure library with no service, no state and no I/O: the declarations every chan
 
 | Module | Declares |
 |---|---|
-| `tool_catalog.py` | The tool set, per-tool text and parameter schemas, and channel membership (MCP, HTTP, Worker); since BL-192 AP-6b also the two `observer_control` entries (`observer_request_scan`, `observer_configure_schedule`), which are on no channel and carry an `operator_route` |
+| `tool_catalog.py` | The tool set, per-tool text and parameter schemas, and channel membership (MCP, HTTP, Worker); since BL-192 AP-6b also the two `observer_control` entries (`observer_request_scan`, `observer_configure_schedule`), which are on no channel and carry an `operator_route`; their `scope` enum is `production`, `lane_1`, `lane_2`, `development`, `all` (WO-7-F), equal to the executor's `SCOPES` |
 | `capability_manifest.py` | One typed, validated record per tool, built from the catalog (actions, cluster, exposure, bounds keys, poll binding, operator route, MCP signature). Declared clusters: `file_access`, `observer_control`. Exposure tokens: `tool`, `ops-route`, `internal-loop`, `not-exposed`, `operator-route` (HTTP only: the entry's one realization is an S1 operator route; the validator refuses such an entry with a channel, an `http_endpoint` or `special`). `write_tool_names()` counts worker-channel tools only |
 | `facet_model.py` | The closed set of schema facets and how each projection carries or omits them |
 | `domains/fileops.py` | The file_access values: input constraints, the find-type set, refusal reasons, reduction events |
