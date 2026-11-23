@@ -3516,7 +3516,7 @@ const HOME_UNKNOWN = {
   pending: { completeness: 'unknown', text: '?', hidden: false },
 };
 
-test('AP-X-3a Home: mounts the wordmark (3x, native 144 x 108), the status line and three tiles; each tile navigates once', async () => {
+test('AP-X-3a Home: mounts the wordmark (3x, native 144 x 108), the status line and one tile per rail view (BL-192 WO-7-I: + Epoptis Observer); each tile navigates once', async () => {
   const { createHomeView, HOME_TILES, HOME_VIEW_ID } = await homeModule;
   const { HOME_TARGET } = await shellModule;
   assert.equal(HOME_VIEW_ID, 'home');
@@ -3537,9 +3537,10 @@ test('AP-X-3a Home: mounts the wordmark (3x, native 144 x 108), the status line 
   const tiles = cvByClass(root, 'os-home-tile');
   assert.deepEqual(tiles.map((t) => [t.tagName, t.attributes.type, t.attributes['data-target'], cvText(t.children[0])]),
     [['button', 'button', 'chat', 'Chat'], ['button', 'button', 'governance', 'Governance'],
-      ['button', 'button', 'runtime-launch', 'Runtime']], 'three native buttons: Enter and Space click them');
+      ['button', 'button', 'runtime-launch', 'Runtime'], ['button', 'button', 'guards', 'Epoptis Observer']],
+    'four native buttons: Enter and Space click them');
   assert.ok(tiles.every((t) => ` ${t.className} `.includes(' os-card ')), 'elev-1 tiles (the shared card)');
-  assert.deepEqual(HOME_TILES.map((t) => t.id), ['chat', 'governance', 'runtime-launch']);
+  assert.deepEqual(HOME_TILES.map((t) => t.id), ['chat', 'governance', 'runtime-launch', 'guards'], 'in the rail order');
   for (const [i, tile] of tiles.entries()) {
     assert.equal(tile.listenerCount('click'), 1);
     tile.dispatch('click');
@@ -3547,7 +3548,7 @@ test('AP-X-3a Home: mounts the wordmark (3x, native 144 x 108), the status line 
     assert.deepEqual(calls, HOME_TILES.slice(0, i + 1).map((t) => t.id), `${tile.attributes['data-target']}: one navigate`);
   }
   const buttons = cvFind(root, (n) => n.tagName === 'button');
-  assert.equal(buttons.length, 3, 'informational: no action beyond the three tiles');
+  assert.equal(buttons.length, 4, 'informational: no action beyond the four tiles');
 
   view.activate();
   view.dispose();

@@ -1,7 +1,8 @@
 // The Os view "Epoptis Observer" (BL-192 AP-7): its Observer client, mapping,
-// read loop, port contract, and (WO-7-D/7-G/7-H) the entry level with one tile
-// per Guard, the compact Dependency Guard page and the two governed actions
-// through S1, with Governance's auto-only modes for observer_control.
+// read loop, port contract, and (WO-7-D/7-G/7-H/7-I) the Home tile, the entry
+// level with one tile per Guard, the fixed compact Dependency Guard page with
+// its column filters, and the two governed actions through S1, with
+// Governance's auto-only modes for observer_control.
 //
 // Runtime: Node's built-in test runner + assert. No npm, no package.json, no
 // build. Run from the repo root:
@@ -22,6 +23,7 @@ const pollerModule = load('views/guards/guards-poller.js');
 const viewModule = load('views/guards/guards-view.js');
 const actionsModule = load('views/guards/guards-actions.js');
 const accessModule = load('services/access-client.js');
+const homeModule = load('views/home/home-view.js');
 const governanceModule = load('views/governance/governance-view.js');
 
 const PAGE = { hostname: '127.0.0.1', port: '18080', origin: 'http://127.0.0.1:18080' };
@@ -291,20 +293,24 @@ test('environment lines: OK, deviations, not verifiable, outdated, scanning, no 
     l.nextScan, l.cadence]), [
     ['Production', 'DEVIATION', '1 deviation', null, false, true, '2026-11-29T03:00:00.000Z', 'Weekly'],
     ['Development Lane 1', 'DEVIATION', '1 deviation', '1 not verifiable', false, false, '2026-11-24T03:00:00.000Z', 'Daily'],
-    ['Development Lane 2', 'OK', 'OK', null, true, true, null, 'No'],
+    ['Development Lane 2', 'NO_DEVIATIONS', 'No deviations', null, true, true, null, 'No'],
   ]);
+  assert.deepEqual(lines.map((l) => l.updated), ['2026-11-23T09:00:00.000Z', '2026-11-23T10:00:00.000Z',
+    '2026-11-23T09:00:00.000Z'], 'Updated: the most recent successful collection of THAT environment');
   const never = currentDoc();
   never.subjects.filter((s) => s.physical_id === 'lane_2').forEach((s) => { s.last_success_at = null; });
   const fresh = m.environmentLines(never, null, null, ['lane_2'])[0];
   assert.deepEqual([fresh.state, fresh.stateText, fresh.notVerifiableText, fresh.outdated, fresh.cadence],
     ['NO_DATA', 'No data yet', null, false, null], 'never collected; /schedule not read yet');
+  assert.equal(fresh.updated, null, 'never collected: no Updated time');
   const mixed = { entries: [...SCHEDULE.entries, { physical_environment_id: 'lane_1', cadence: 'Weekly', next_due: null }] };
   assert.equal(m.environmentLines(currentDoc(), null, mixed, ROOTS)[1].cadence, 'Mixed');
   assert.deepEqual(m.environmentLines(currentDoc(), null, null, ['lane_2', 'production']).map((l) => l.env),
     ['production', 'lane_2'], 'only what roots hold, in their order');
-  assert.equal(m.lastUpdated(currentDoc(), ROOTS), '2026-11-23T10:00:00.000Z', 'the most recent successful collection');
-  assert.equal(m.lastUpdated({ subjects: [] }, ROOTS), null);
-  for (const [key, badge] of [['DEVIATION', 'degraded'], ['OK', 'healthy'], ['UNKNOWN', 'unknown'], ['STALE', 'stale'],
+  assert.deepEqual([m.STATUS.OK.word, m.STATUS.NO_DEVIATIONS.word], ['As declared', 'No deviations'],
+    'a conforming row says what was compared; a line says what it found');
+  for (const [key, badge] of [['DEVIATION', 'degraded'], ['OK', 'healthy'], ['NO_DEVIATIONS', 'healthy'],
+    ['UNKNOWN', 'unknown'], ['STALE', 'stale'],
     ['NOT_DECLARED', 'info'], ['NOT_APPLICABLE', 'info'], ['OBSERVED', 'info'], ['DEPLOYED', 'info'],
     ['SCANNING', 'info'], ['NO_DATA', 'info']]) {
     assert.equal(m.STATUS[key].badge, badge, key);
@@ -343,6 +349,28 @@ test('filters: environment x area x search x Issues/All', async () => {
   ]) {
     assert.deepEqual(deps(scope, filters), shown, name);
   }
+});
+
+test('filters: Newer available is a filter only, combined with Issues; a newer version is never an issue or counted', async () => {
+  const m = await modelModule;
+  const rows = m.listRows(currentDoc(), ROOTS);
+  // Behind upstream in the fixture: fastapi (Os, lane_1, package) and uv (PC tool).
+  assert.deepEqual(rows.filter((r) => r.newer).map((r) => r.dependency).sort(), ['fastapi', 'uv']);
+  const deps = (filters) => m.filterRows(rows, filters).map((r) => r.dependency).sort();
+  // (case, filters, dependencies shown)
+  for (const [name, filters, shown] of [
+    ['Newer available, All', { issues: false, newer: true }, ['fastapi', 'uv']],
+    ['Newer available x Issues', { newer: true }, ['uv'], ],
+    ['Newer available x area Tools', { issues: false, newer: true, area: 'Tools' }, ['uv']],
+    ['Newer available x search', { issues: false, newer: true, text: 'fast' }, ['fastapi']],
+    ['Latest All, Issues', { newer: false }, ['environment', 'interpreter-conformity', 'uv', 'x']],
+  ]) {
+    assert.deepEqual(deps(filters), shown, name);
+  }
+  const fastapi = rows.find((r) => r.dependency === 'fastapi' && r.area === 'Os (Python)');
+  assert.deepEqual([fastapi.newer, m.isIssue(fastapi), m.countRows([fastapi])], [true, false,
+    { deviations: 0, notVerifiable: 0, stale: 0 }], 'a newer version is no issue and never counted');
+  assert.equal(rows.filter((r) => r.kind === 'CHECK').every((r) => r.newer === false), true, 'checks have no latest');
 });
 
 test('rowless subject: one row from its own facts, its status from its conformity; No data yet only when never collected', async () => {
@@ -711,10 +739,27 @@ const level = (root, name) => all(root, (n) => hasClass(n, `guards-${name}`))[0]
 const tile = (root) => all(root, (n) => n.attributes['data-guard'] === 'dependency')[0];
 const enter = (root) => tile(root).dispatch('click');
 const tileLines = (root) => all(tile(root), (n) => hasClass(n, 'guards-tile-line'))
-  .map((n) => [n.children[0].textContent, badges(n)]);
+  .map((n) => [n.children[0].textContent, badges(n), n.children[2].textContent]);
 const pageStates = (root) => ['production', 'lane_1', 'lane_2'].map((env) => {
   const li = line(root, env);
-  return [li.children[0].textContent, badges(li).filter((b) => !/not verifiable|Outdated/.test(b))];
+  return [li.children[0].textContent, badges(li).filter((b) => !/not verifiable|Outdated/.test(b)),
+    li.children[2].textContent];
+});
+const UPDATED = (iso) => `Updated ${new Date(iso).toLocaleString()}`;
+
+test('Home: a tile "Epoptis Observer" like the others, in the rail order; opening the view shows its entry level', async () => {
+  const { HOME_TILES } = await homeModule;
+  assert.deepEqual(HOME_TILES.map((t) => [t.id, t.title]), [['chat', 'Chat'], ['governance', 'Governance'],
+    ['runtime-launch', 'Runtime'], ['guards', 'Epoptis Observer']], 'one tile per rail view, the rail order');
+  assert.ok(HOME_TILES.every((t) => typeof t.text === 'string' && t.text.length > 0), 'the same tile shape');
+  const { GUARDS_VIEW_ID } = await viewModule;
+  assert.equal(HOME_TILES[3].id, GUARDS_VIEW_ID, 'the tile navigates to this view');
+  const { view, root } = await openView(ready());
+  enter(root);
+  view.deactivate();
+  view.activate({ isCurrent: () => true });
+  assert.equal(view.getLevel(), 'entry', 'navigating to the view (Home tile or rail) opens the entry level');
+  view.dispose();
 });
 
 test('entry level: "Epoptis Observer", the Observer badge and one Dependency Guard tile with the page\'s line states', async () => {
@@ -733,11 +778,11 @@ test('entry level: "Epoptis Observer", the Observer badge and one Dependency Gua
     ['BUTTON', 'button', true], 'the tile is one control');
   assert.equal(all(tiles[0], (n) => hasClass(n, 'os-card-title'))[0].textContent, 'Dependency Guard');
   assert.deepEqual(tileLines(root), [
-    ['Production', ['degraded:1 deviation', 'info:Scanning']],
-    ['Development Lane 1', ['degraded:1 deviation']],
-    ['Development Lane 2', ['healthy:OK']],
-  ]);
-  assert.equal((tile(root).textContent.match(/Last updated /g) || []).length, 1, 'Last updated once');
+    ['Production', ['degraded:1 deviation', 'info:Scanning'], UPDATED('2026-11-23T09:00:00.000Z')],
+    ['Development Lane 1', ['degraded:1 deviation'], UPDATED('2026-11-23T10:00:00.000Z')],
+    ['Development Lane 2', ['healthy:No deviations'], UPDATED('2026-11-23T09:00:00.000Z')],
+  ], 'per environment: the state and Updated');
+  assert.ok(!/Last updated/.test(entry.textContent), 'no single Last updated');
   assert.ok(!/not verifiable|MainHost|MAINHOST|last checked/i.test(entry.textContent),
     'no not-verifiable count, no host text, no "last checked"');
   assert.equal(buttons(entry).length, 1, 'no actions or filters on the entry level');
@@ -780,23 +825,45 @@ test('Dependency Guard: compact title line, the filter row inside the upper box,
   const head = all(guard, (n) => hasClass(n, 'guards-head'))[0];
   assert.ok(hasClass(head, 'os-compact'), 'the title line is compact');
   assert.deepEqual(head.children.slice(0, 2).map((c) => c.textContent), ['Dependency Guard', 'Observer Ready']);
-  assert.match(head.textContent, /Last updated .*Scan all/, 'Last updated and Scan all in the title line');
+  assert.match(head.textContent, /Scan all/);
+  assert.ok(!/Last updated|Updated/.test(head.textContent), 'no Last updated in the title line');
   assert.ok(visibleIn(byAria(root, 'Back to Epoptis Observer')), 'the back path names Epoptis Observer');
   const upper = all(guard, (n) => hasClass(n, 'guards-upper'))[0];
   assert.deepEqual([hasClass(upper, 'os-section'), hasClass(upper, 'os-compact')], [true, true]);
-  assert.equal(upper.children[upper.children.length - 1].attributes['aria-label'], 'Filters',
-    'the filter row is the last line inside the upper box');
+  assert.deepEqual(upper.children.map((c) => c.tagName), ['UL'], 'the upper box holds only the environment lines');
+  assert.equal(all(upper, (n) => ['SELECT', 'INPUT'].includes(n.tagName)
+    && !/^Schedule of /.test(n.attributes['aria-label'])).length, 0, 'no filter control in the upper box');
+  assert.ok(!/ shown|deviation\(s\)/.test(guard.textContent), 'no shown-rows or counts line');
   const sections = all(guard, (n) => hasClass(n, 'os-section'));
   assert.equal(sections.length, 2, 'two boxes, no third for the filters');
   assert.deepEqual(all(guard, (n) => n.tagName === 'H3').map((n) => n.textContent), [], 'no Dependencies heading');
   assert.ok(!/\bShow\b|Problems|world/i.test(guard.textContent), 'no Show label, no Problems, no "world"');
-  assert.deepEqual([button(root, 'Issues').attributes['aria-pressed'], button(root, 'All').attributes['aria-pressed']],
-    ['true', 'false']);
+  assert.equal(button(root, 'Issues'), undefined, 'no Issues/All buttons');
+  assert.equal(byAria(root, 'Filter by status').value, 'issues', 'Status defaults to Issues');
   assert.equal(view.getFilters().scope, 'all');
-  assert.deepEqual(options(byAria(root, 'Environment')),
-    ['All environments', 'Production', 'Development', 'Development Lane 1', 'Development Lane 2']);
-  assert.deepEqual(all(guard, (n) => n.tagName === 'TH').map((n) => n.textContent),
+  assert.deepEqual(options(byAria(root, 'Filter by environment')),
+    ['All', 'Production', 'Development', 'Development Lane 1', 'Development Lane 2']);
+  const thead = all(guard, (n) => n.tagName === 'THEAD')[0];
+  assert.equal(thead.children.length, 2, 'two header rows: names, then filters');
+  assert.deepEqual(thead.children[0].children.map((n) => n.textContent),
     ['Environment', 'Area', 'Dependency', 'Installed', 'Declared', 'Latest', 'Status']);
+  assert.deepEqual(thead.children[1].children.map((th) => (th.children[0] ? th.children[0].attributes['aria-label'] : '')),
+    ['Filter by environment', 'Filter by area', 'Search dependencies', '', '', 'Filter by latest version', 'Filter by status'],
+    'one filter per column, aligned; Installed and Declared have none');
+  assert.deepEqual(options(byAria(root, 'Filter by latest version')), ['All', 'Newer available']);
+  assert.deepEqual(options(byAria(root, 'Filter by status')), ['Issues', 'All']);
+  // Only the rows scroll: the table (sticky header) sits in the one scroll body.
+  const body = all(guard, (n) => hasClass(n, 'os-scroll-body'));
+  assert.equal(body.length, 1, 'one scroll body');
+  assert.deepEqual([body[0].attributes.role, body[0].attributes.tabindex, body[0].attributes['aria-label']],
+    ['region', '0', 'Dependency rows'], 'keyboard reachable');
+  assert.ok(hasClass(body[0].parentNode, 'guards-list'), 'inside the lower box');
+  assert.ok(hasClass(body[0].children[0], 'os-table-sticky') && body[0].children[0].children[0] === thead,
+    'the header sticks while the rows scroll');
+  for (const fixed of ['guards-path', 'guards-head', 'guards-upper']) {
+    const node = all(guard, (n) => hasClass(n, fixed))[0];
+    assert.equal(all(node, (n) => hasClass(n, 'os-scroll-body')).length, 0, `${fixed} never scrolls`);
+  }
   assert.ok(hasClass(all(guard, (n) => n.tagName === 'TABLE')[0], 'os-compact'), 'tight table rows');
   assert.deepEqual(bodyRows(root).map((r) => [r[0], r[1], r[2], r[6]]), [
     ['Development Lane 1', 'Os (Python)', 'environmentCheck', 'Deviation'],
@@ -805,34 +872,52 @@ test('Dependency Guard: compact title line, the filter row inside the upper box,
     ['Production, Development Lane 1', 'Tools', 'uv', 'Deviation'],
   ], 'All environments, Issues, with data on entering');
   assert.deepEqual(badges(line(root, 'lane_1')), ['degraded:1 deviation', 'unknown:1 not verifiable']);
-  assert.deepEqual(badges(line(root, 'lane_2')), ['healthy:OK', 'stale:Outdated']);
-  assert.match(line(root, 'lane_2').textContent, /Next scan -/);
+  assert.deepEqual(badges(line(root, 'lane_2')), ['healthy:No deviations', 'stale:Outdated']);
+  assert.match(line(root, 'lane_2').textContent, /Updated .*Next scan -/);
+  assert.equal(line(root, 'lane_1').children[2].textContent, UPDATED('2026-11-23T10:00:00.000Z'),
+    'Updated: that environment\'s most recent successful collection');
   assert.deepEqual([byAria(root, 'Schedule of Development Lane 1').value, byAria(root, 'Schedule of Production').value,
     byAria(root, 'Schedule of Development Lane 2').value], ['Daily', 'Weekly', 'No']);
   view.dispose();
 });
 
-test('Dependency Guard: filters; Spark agent rows as Deployed; "?" for a missing latest; No issues; Mixed is shown, never chosen', async () => {
+test('Dependency Guard: column filters alone and combined; Spark agent rows as Deployed; "?"; the empty line; Mixed', async () => {
   const { view, root, client, platform } = await openView(ready());
   enter(root);
-  button(root, 'All').dispatch('click');
-  pick(byAria(root, 'Environment'), 'production');
-  pick(byAria(root, 'Area'), 'Spark agent (Python)');
+  pick(byAria(root, 'Filter by status'), 'all');
+  pick(byAria(root, 'Filter by environment'), 'production');
+  pick(byAria(root, 'Filter by area'), 'Spark agent (Python)');
   assert.deepEqual(bodyRows(root).map((r) => [r[2], r[3], r[4], r[5], r[6]]), [
-    ['lock-currencyCheck', '–', '–', '–', 'OK'],
+    ['lock-currencyCheck', '–', '–', '–', 'As declared'],
     ['environmentCheck', '–', '–', '–', 'Deployed'],
     ['interpreter-conformityCheck', '–', '–', '–', 'Deployed'],
     ['fastapi', 'deployed', '>=0.118.3', '0.165.0', 'Deployed'],
   ]);
-  pick(byAria(root, 'Environment'), 'lane_1');
-  assert.equal(byAria(root, 'Area').value, '', 'an area the environment lacks falls back to All areas');
+  pick(byAria(root, 'Filter by environment'), 'lane_1');
+  assert.equal(byAria(root, 'Filter by area').value, '', 'an area the environment lacks falls back to All');
   const search = byAria(root, 'Search dependencies');
   search.value = 'pyd';
   search.dispatch('input');
   assert.deepEqual(bodyRows(root).map((r) => [r[2], r[5]]), [['pydantic', '?']]);
-  button(root, 'Issues').dispatch('click');
+  pick(byAria(root, 'Filter by status'), 'issues');
   assert.deepEqual(bodyRows(root), [], 'pydantic is no issue');
-  assert.match(root.textContent, /No issues\. Choose All to see every dependency\./);
+  const empty = () => all(root, (n) => hasClass(n, 'os-empty'))[0];
+  assert.equal(empty().textContent, 'No rows match the filters. Choose All under Status to see every dependency.');
+  pick(byAria(root, 'Filter by status'), 'all');
+  search.value = 'fast';
+  search.dispatch('input');
+  pick(byAria(root, 'Filter by latest version'), 'newer');
+  assert.deepEqual(bodyRows(root).map((r) => [r[0], r[2], r[5]]), [['Development Lane 1', 'fastapi', '1.1']],
+    'search x environment x Newer available');
+  search.value = 'pyd';
+  search.dispatch('input');
+  assert.deepEqual(bodyRows(root), []);
+  assert.equal(empty().textContent, 'No rows match the filters.', 'no hint when Status is All');
+  pick(byAria(root, 'Filter by environment'), 'all');
+  search.value = '';
+  search.dispatch('input');
+  pick(byAria(root, 'Filter by status'), 'issues');
+  assert.deepEqual(bodyRows(root).map((r) => r[2]), ['uv'], 'Newer available x Issues: only the deviating PC tool');
 
   client.schedule_ = { entries: [...SCHEDULE.entries,
     { guard_id: 'x', physical_environment_id: 'lane_1', cadence: 'Weekly', next_due: null }] };
@@ -928,9 +1013,8 @@ test('Dependency Guard: an unavailable Observer keeps the page with its cause an
   const guard = level(root, 'guard');
   assert.deepEqual(badges(all(guard, (n) => hasClass(n, 'guards-head'))[0]), ['offline:Observer Unavailable']);
   assert.match(guard.textContent, /Unavailable\. No answer from the Observer/);
-  assert.equal(visibleIn(all(guard, (n) => hasClass(n, 'guards-upper'))[0]), false, 'no lines, no filters');
+  assert.equal(visibleIn(all(guard, (n) => hasClass(n, 'guards-upper'))[0]), false, 'no lines');
   assert.equal(visibleIn(all(guard, (n) => n.tagName === 'TABLE')[0]), false, 'no list');
-  assert.match(guard.textContent, /Last updated -/);
   assert.equal(button(root, 'Scan all').disabled, true);
   button(root, 'Scan all').dispatch('click');
   assert.equal(access.sent.length, 0);

@@ -3,11 +3,17 @@
  * os-compact, os-card, os-card-button, os-badge, os-btn, os-select, os-input,
  * os-table, os-empty, os-pending, os-callout, os-meta, os-strip, os-toast);
  * this file places the pieces on the token spacing scale. Two levels: the
- * entry level (one tile per Guard) and the compact Dependency Guard page. */
+ * entry level (one tile per Guard) and the compact Dependency Guard page,
+ * fixed to the view's height: the back path, the title line and the upper box
+ * stay; in the list only the rows scroll (the shared os-scroll-body and
+ * os-table-sticky). The view fills the view wrapper the shell already sizes
+ * to its workspace cell (F185-47), as Chat does; the shell is unchanged. */
 
 .guards-view {
-  display: grid;
-  padding: var(--os-space-4) var(--os-space-6);
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
   min-width: 0;
 }
 
@@ -19,6 +25,22 @@
   row-gap: var(--os-space-3);
   min-width: 0;
 }
+/* The Guard page fills the height; only its list grows and scrolls. */
+.guards-view .guards-guard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--os-space-3);
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.guards-view .guards-guard > * { flex: 0 0 auto; }
+.guards-view .guards-guard > .guards-list {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.guards-view .guards-list > .guards-table-wrap { flex: 1 1 auto; }
 
 /* The title line: title, Observer badge, outcome, then Last updated and the
  * scan (or Recover) at the right. */
@@ -62,7 +84,7 @@
   gap: var(--os-space-2);
 }
 
-/* The upper box: one narrow line per environment, then the filter row. */
+/* The upper box: one narrow line per environment. */
 .guards-lines {
   display: grid;
   row-gap: var(--os-space-1);
@@ -72,23 +94,19 @@
 }
 .guards-line {
   display: grid;
-  grid-template-columns: minmax(150px, 1fr) minmax(220px, 2fr) minmax(170px, 1fr) auto auto;
+  grid-template-columns: minmax(150px, 1fr) minmax(220px, 2fr) minmax(170px, 1fr) minmax(170px, 1fr) auto auto;
   align-items: center;
   gap: var(--os-space-1) var(--os-space-3);
 }
-.guards-filters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--os-space-2) var(--os-space-3);
-  padding-top: var(--os-space-1);
-}
-
-/* The list scrolls sideways on a narrow window instead of squeezing. */
-.guards-table-wrap {
-  overflow-x: auto;
+/* The list header's filter row: each control fills its column. */
+.guards-filter-row .os-select,
+.guards-filter-row .os-input {
+  width: 100%;
   min-width: 0;
 }
+
+/* The rows scroll inside the list (and sideways on a narrow window). */
+.guards-table-wrap { min-width: 0; }
 .guards-table { min-width: 760px; }
 .guards-table .guards-version {
   font-family: var(--os-font-mono);
@@ -96,8 +114,11 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* At <=900 px the page scrolls as a whole again. */
 @media (max-width: 900px) {
-  .guards-view { padding: var(--os-space-3); }
+  .guards-view,
+  .guards-view .guards-guard,
+  .guards-view .guards-guard > .guards-list { height: auto; flex: 0 0 auto; }
   .guards-line { grid-template-columns: 1fr 1fr; }
   .guards-head-actions { margin-left: 0; }
 }

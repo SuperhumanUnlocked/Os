@@ -1071,6 +1071,29 @@ textarea.os-input { resize: vertical; }
 }
 .os-table.os-compact td { padding: var(--os-space-1) var(--os-space-3); }
 
+.os-table.os-compact th { padding: var(--os-space-1) var(--os-space-3); }
+
+/* A scroll body: the one part of a fixed layout that scrolls (BL-192 WO-7-I).
+ * Its scrollbar keeps its place, and it is reachable by keyboard (tabindex 0
+ * on the element) with the shared focus ring. */
+.os-scroll-body {
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.os-scroll-body:focus-visible {
+  outline: var(--os-focus-ring);
+  outline-offset: calc(-1 * var(--os-focus-offset));
+}
+/* A table whose header stays while its rows scroll in a scroll body: the
+ * whole header (every header row) sticks, on the panel surface. */
+.os-table.os-table-sticky > thead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--os-color-surface);
+}
+
 /* A card that is one control (a tile): the card's look, a button's states. */
 .os-card.os-card-button {
   display: grid;

@@ -5,14 +5,17 @@
 // Two levels, each a state inside this one registered view (PL ruling,
 // WO-7-H); entering the view shows the entry level, a poll never changes it:
 //   entry       the title with the Observer badge; one tile per Guard
-//               (guards-model.js GUARDS; today the Dependency Guard): its
-//               environment line states and `Last updated`. One control each.
-//   dependency  the Dependency Guard page, compact (`os-compact`):
-//               title line   title, Observer badge, last outcome, Last
-//                            updated, `Scan all` (`Recover` while paused);
-//               upper box    one narrow line per environment (state, next
-//                            scan, schedule, Scan), then the filter row;
-//               lower box    the list.
+//               (guards-model.js GUARDS; today the Dependency Guard): per
+//               environment its line state and `Updated`. One control each.
+//   dependency  the Dependency Guard page, compact (`os-compact`) and fixed
+//               to the view's height (WO-7-I): only the list rows scroll.
+//               title line   title, Observer badge, last outcome, `Scan all`
+//                            (`Recover` while paused);
+//               upper box    one narrow line per environment (state,
+//                            Updated, Next scan, schedule, Scan);
+//               lower box    the list: a fixed two-row header (column
+//                            names, one filter per column), the rows in an
+//                            `os-scroll-body`.
 //
 // Reads go browser -> Observer directly (services/observer-client.js, GET
 // only) on the view's one loop (guards-poller.js), only while the view is
@@ -24,15 +27,15 @@
 //
 // Presentation (concept §D5a): only the shared component classes of
 // css/components.css (os-section, os-compact, os-card, os-card-button,
-// os-badge, os-btn, os-select, os-input, os-table, os-empty, os-pending,
-// os-callout, os-meta, os-strip, os-toast) beside this view's own hook
-// classes; css/guards.css only lays it out.
+// os-scroll-body, os-table-sticky, os-badge, os-btn, os-select, os-input,
+// os-table, os-empty, os-pending, os-callout, os-meta, os-strip, os-toast)
+// beside this view's own hook classes; css/guards.css only lays it out.
 
 import { LIVENESS } from '../../services/observer-client.js';
 import { createGuardsPoller } from './guards-poller.js';
 import {
   CAUSE_TEXT, GUARDS, LIVENESS_WORDS, SCOPE_ALL, SHOW_LABELS, STATUS,
-  areasOf, configuredEnvironments, countRows, environmentLines, filterRows, lastUpdated, listRows,
+  areasOf, configuredEnvironments, environmentLines, filterRows, listRows,
   rowEnvironments, scopeEnvironments, showScopes,
 } from './guards-model.js';
 import { SCHEDULE_CHOICES, actionOutcome, recoverBody, scanBody, scheduleBody } from './guards-actions.js';
@@ -42,7 +45,8 @@ export const GUARDS_TITLE = 'Epoptis Observer';
 export const DEPENDENCY_GUARD = GUARDS[0].id;
 export const BACK_TEXT = 'Epoptis Observer';
 export const RECOVER_TEXT = 'The Observer is paused. Recover clears the pause and collects every environment once.';
-export const ISSUES_EMPTY_TEXT = 'No issues. Choose All to see every dependency.';
+export const EMPTY_TEXT = 'No rows match the filters.';
+export const ISSUES_HINT = 'Choose All under Status to see every dependency.';
 const TOAST_MS = 4000;
 const COLUMNS = ['Environment', 'Area', 'Dependency', 'Installed', 'Declared', 'Latest', 'Status'];
 
@@ -70,7 +74,7 @@ export function createGuardsView({ observerClient, accessClient = null, platform
   let poller = null;
   let data = emptyState();
   let level = 'entry';
-  const filters = { scope: SCOPE_ALL, area: '', text: '', issues: true };
+  const filters = { scope: SCOPE_ALL, area: '', text: '', newer: false, issues: true };
   const action = { inFlight: false, last: null };
   let toast = null;
   let toastTimer = null;
@@ -257,11 +261,10 @@ export function createGuardsView({ observerClient, accessClient = null, platform
       const title = _el('span', { className: 'os-card-title', text: guard.title });
       const status = _el('span', { className: 'os-strip' });
       const list = _el('span', { className: 'guards-tile-lines' });
-      const updated = _el('span', { className: 'os-meta' });
-      [title, status, list, updated].forEach((n) => tile.appendChild(n));
+      [title, status, list].forEach((n) => tile.appendChild(n));
       _on(tile, 'click', () => _go(guard.id));
       grid.appendChild(tile);
-      tiles.set(guard.id, { tile, status, list, updated, key: null });
+      tiles.set(guard.id, { tile, status, list, key: null });
     }
     box.appendChild(grid);
     return box;
@@ -273,64 +276,64 @@ export function createGuardsView({ observerClient, accessClient = null, platform
     path.appendChild(_button(BACK_TEXT, () => _go('entry'), { label: `Back to ${BACK_TEXT}` }));
     box.appendChild(path);
 
-    // Title line: title, Observer badge, last outcome, Last updated, Scan all / Recover.
+    // Title line: title, Observer badge, last outcome, Scan all / Recover.
     const head = _el('div', { className: 'guards-head os-compact' });
     el.guardHeading = _el('h2', { className: 'os-view-title', text: GUARDS[0].title, attrs: { tabindex: '-1' } });
     el.guardObserver = _el('span', { className: 'os-badge', attrs: { role: 'status' } });
     el.outcome = _el('span', { className: 'guards-outcome', attrs: { 'aria-live': 'polite' } });
     const right = _el('span', { className: 'guards-head-actions' });
-    el.updated = _el('span', { className: 'os-meta' });
     el.scanAll = _button('Scan all', () => _scanAll(), { label: 'Scan all environments' });
     el.recover = _button('Recover', () => _recover(), { label: 'Recover the Observer and scan every environment' });
     el.recoverText = _el('span', { className: 'os-meta', text: RECOVER_TEXT });
-    [el.updated, el.scanAll, el.recover, el.recoverText].forEach((n) => right.appendChild(n));
+    [el.scanAll, el.recover, el.recoverText].forEach((n) => right.appendChild(n));
     [el.guardHeading, el.guardObserver, el.outcome, right].forEach((n) => head.appendChild(n));
     box.appendChild(head);
     el.guardNotice = _el('div', { className: 'guards-notice' });
     box.appendChild(el.guardNotice);
 
-    // Upper box: the lines, then the filter row as its last line.
+    // Upper box: the environment lines only.
     const upper = _el('section', { className: 'guards-upper os-section os-compact',
-      attrs: { 'aria-label': 'Environments and filters' } });
+      attrs: { 'aria-label': 'Environments' } });
     el.upper = upper;
     el.lines = _el('ul', { className: 'guards-lines', attrs: { 'aria-label': 'Environments' } });
     upper.appendChild(el.lines);
-    el.filters = _el('div', { className: 'guards-filters', attrs: { role: 'group', 'aria-label': 'Filters' } });
-    el.scopeSelect = _select('Environment', [[SCOPE_ALL, SHOW_LABELS.all]], (v) => {
-      filters.scope = v;
-      _refreshList();
-    });
-    el.areaSelect = _select('Area', [['', 'All areas']], (v) => { filters.area = v; _refreshList(); });
+    box.appendChild(upper);
+
+    // Lower box: the list. A fixed two-row header (the column names, one
+    // filter per column); only the rows scroll (os-scroll-body).
+    const list = _el('section', { className: 'guards-list os-section os-compact', attrs: { 'aria-label': 'Dependencies' } });
+    el.listSection = list;
+    const wrap = _el('div', { className: 'guards-table-wrap os-scroll-body',
+      attrs: { role: 'region', 'aria-label': 'Dependency rows', tabindex: '0' } });
+    const table = _el('table', { className: 'os-table os-compact os-table-sticky guards-table' });
+    const thead = _el('thead');
+    const names = _el('tr');
+    for (const name of COLUMNS) names.appendChild(_el('th', { text: name, attrs: { scope: 'col' } }));
+    thead.appendChild(names);
+    el.scopeSelect = _select('Filter by environment', [[SCOPE_ALL, 'All']], (v) => { filters.scope = v; _refreshList(); });
+    el.areaSelect = _select('Filter by area', [['', 'All']], (v) => { filters.area = v; _refreshList(); });
     el.search = _el('input', { className: 'os-input', attrs: { type: 'search', 'aria-label': 'Search dependencies',
       placeholder: 'Search' } });
     _on(el.search, 'input', () => { filters.text = el.search.value; _refreshList(); });
-    el.issues = _button('Issues', () => { filters.issues = true; _refreshList(); }, { pressed: true });
-    el.everything = _button('All', () => { filters.issues = false; _refreshList(); }, { pressed: false });
-    const toggle = _el('span', { className: 'os-strip' });
-    toggle.appendChild(el.issues);
-    toggle.appendChild(el.everything);
-    el.count = _el('span', { className: 'os-meta', attrs: { 'aria-live': 'polite' } });
-    [el.scopeSelect, el.areaSelect, el.search, toggle, el.count].forEach((n) => el.filters.appendChild(n));
-    upper.appendChild(el.filters);
-    box.appendChild(upper);
-
-    // Lower box: the list.
-    const list = _el('section', { className: 'guards-list os-section os-compact', attrs: { 'aria-label': 'Dependencies' } });
-    el.listSection = list;
-    const wrap = _el('div', { className: 'guards-table-wrap' });
-    const table = _el('table', { className: 'os-table os-compact guards-table' });
-    const thead = _el('thead');
-    const tr = _el('tr');
-    for (const name of COLUMNS) tr.appendChild(_el('th', { text: name, attrs: { scope: 'col' } }));
-    thead.appendChild(tr);
+    el.latestSelect = _select('Filter by latest version', [['', 'All'], ['newer', 'Newer available']],
+      (v) => { filters.newer = v === 'newer'; _refreshList(); });
+    el.statusSelect = _select('Filter by status', [['issues', 'Issues'], ['all', 'All']],
+      (v) => { filters.issues = v !== 'all'; _refreshList(); });
+    const filterRow = _el('tr', { className: 'guards-filter-row os-compact', attrs: { 'aria-label': 'Filters' } });
+    for (const control of [el.scopeSelect, el.areaSelect, el.search, null, null, el.latestSelect, el.statusSelect]) {
+      const th = _el('th', { attrs: { scope: 'col' } });
+      if (control) th.appendChild(control);
+      filterRow.appendChild(th);
+    }
+    thead.appendChild(filterRow);
     table.appendChild(thead);
     el.tbody = _el('tbody');
     table.appendChild(el.tbody);
     wrap.appendChild(table);
-    list.appendChild(wrap);
     el.empty = _el('p', { className: 'os-empty' });
     el.empty.hidden = true;
-    list.appendChild(el.empty);
+    wrap.appendChild(el.empty);
+    list.appendChild(wrap);
     box.appendChild(list);
     return box;
   }
@@ -349,13 +352,14 @@ export function createGuardsView({ observerClient, accessClient = null, platform
       li.setAttribute('data-env', env);
       const name = _el('span', { className: 'guards-line-name', text: label });
       const state = _el('span', { className: 'os-strip guards-line-state' });
+      const updated = _el('span', { className: 'os-meta' });
       const next = _el('span', { className: 'os-meta' });
       const schedule = _select(`Schedule of ${label}`, SCHEDULE_CHOICES.map(([v, t]) => [v, t]),
         (v) => _setSchedule(env, v));
       const scan = _button('Scan', () => _scan(env), { label: `Scan ${label}` });
-      [name, state, next, schedule, scan].forEach((n) => li.appendChild(n));
+      [name, state, updated, next, schedule, scan].forEach((n) => li.appendChild(n));
       el.lines.appendChild(li);
-      lines.set(env, { state, next, schedule, scan });
+      lines.set(env, { state, updated, next, schedule, scan });
     }
   }
 
@@ -368,16 +372,14 @@ export function createGuardsView({ observerClient, accessClient = null, platform
     const visible = showsData();
     const current = _current();
     const envLines = visible ? environmentLines(current, data.batch, data.schedule, _roots()) : [];
-    const updated = `Last updated ${formatTime(visible ? lastUpdated(current, _roots()) : null)}`;
     if (level === 'entry') {
       _fillObserverBadge(el.entryObserver);
       _fillNotice(el.entryNotice);
-      _refreshTiles(envLines, updated, visible);
+      _refreshTiles(envLines, visible);
       return;
     }
     _fillObserverBadge(el.guardObserver);
     _fillNotice(el.guardNotice);
-    el.updated.textContent = updated;
     el.scanAll.hidden = paused();
     el.recover.hidden = !paused();
     el.recoverText.hidden = !paused();
@@ -398,6 +400,7 @@ export function createGuardsView({ observerClient, accessClient = null, platform
         const parts = lines.get(line.env);
         if (!parts) continue;
         _lineState(parts.state, line, { extras: true });
+        parts.updated.textContent = `Updated ${formatTime(line.updated)}`;
         parts.next.textContent = `Next scan ${formatTime(line.nextScan)}`;
         const options = SCHEDULE_CHOICES.map(([v, t]) => [v, t]);
         if (line.cadence === 'Mixed') options.unshift(['Mixed', 'Mixed', true]);
@@ -411,13 +414,14 @@ export function createGuardsView({ observerClient, accessClient = null, platform
     _refreshList();
   }
 
-  // The Dependency Guard tile: its line states and Last updated; Unavailable
-  // (no lines) when the Observer cannot be read. Rebuilt only when it changed.
-  function _refreshTiles(envLines, updated, visible) {
+  // The Dependency Guard tile: per environment its line state and Updated;
+  // Unavailable (no lines) when the Observer cannot be read. Rebuilt only
+  // when it changed.
+  function _refreshTiles(envLines, visible) {
     const tile = tiles.get(DEPENDENCY_GUARD);
     const unavailable = data.liveness.state === LIVENESS.UNAVAILABLE;
-    const key = JSON.stringify([visible, unavailable, envLines.map((l) => [l.label, l.state, l.stateText, l.busy]),
-      updated]);
+    const key = JSON.stringify([visible, unavailable,
+      envLines.map((l) => [l.label, l.state, l.stateText, l.busy, l.updated])]);
     if (key === tile.key) return;
     tile.key = key;
     _clear(tile.status);
@@ -436,10 +440,9 @@ export function createGuardsView({ observerClient, accessClient = null, platform
       const state = _el('span', { className: 'os-strip' });
       _lineState(state, line, { extras: false });
       row.appendChild(state);
+      row.appendChild(_el('span', { className: 'os-meta', text: `Updated ${formatTime(line.updated)}` }));
       tile.list.appendChild(row);
     }
-    tile.updated.textContent = updated;
-    tile.updated.hidden = !visible;
   }
 
   function _statusCell(row) {
@@ -460,19 +463,15 @@ export function createGuardsView({ observerClient, accessClient = null, platform
 
   function _refreshList() {
     if (!el.tbody || level === 'entry') return;
-    for (const [button, on] of [[el.issues, filters.issues], [el.everything, !filters.issues]]) {
-      button.setAttribute('aria-pressed', on ? 'true' : 'false');
-      button.classList.toggle('active', on);
-    }
     const visible = showsData();
     // Only what the roots hold; while no roots are known the choice stays.
     const scopes = showScopes(_roots());
     if (scopes.length) {
       if (!scopes.includes(filters.scope)) filters.scope = SCOPE_ALL;
-      _fillOptions(el.scopeSelect, scopes.map((s) => [s, SHOW_LABELS[s] || s]), filters.scope);
+      _fillOptions(el.scopeSelect, scopes.map((s) => [s, s === SCOPE_ALL ? 'All' : (SHOW_LABELS[s] || s)]), filters.scope);
     }
     const rows = visible ? listRows(_current(), scopeEnvironments(filters.scope, _roots())) : [];
-    _fillOptions(el.areaSelect, [['', 'All areas'], ...areasOf(rows).map((a) => [a, a])], filters.area);
+    _fillOptions(el.areaSelect, [['', 'All'], ...areasOf(rows).map((a) => [a, a])], filters.area);
     filters.area = el.areaSelect.value;
     const shown = filterRows(rows, filters);
     _clear(el.tbody);
@@ -490,12 +489,8 @@ export function createGuardsView({ observerClient, accessClient = null, platform
       tr.appendChild(_statusCell(row));
       el.tbody.appendChild(tr);
     }
-    const counts = countRows(rows);
-    el.count.textContent = visible
-      ? `${shown.length} of ${rows.length} shown · ${counts.deviations} deviation(s) · ${counts.notVerifiable} not verifiable · ${counts.stale} outdated`
-      : '';
     el.empty.hidden = shown.length > 0 || !visible;
-    el.empty.textContent = !filters.issues || rows.length === 0 ? 'Nothing matches.' : ISSUES_EMPTY_TEXT;
+    el.empty.textContent = filters.issues ? `${EMPTY_TEXT} ${ISSUES_HINT}` : EMPTY_TEXT;
   }
 
   // --- actions -------------------------------------------------------------

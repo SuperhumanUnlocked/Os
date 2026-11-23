@@ -27,7 +27,7 @@ export const SCOPE_DEVELOPMENT = 'development';
 export const SCOPE_ALL = 'all';
 export const HOST_GUARD = 'host';
 
-/** The Show row's environment choices, in their fixed order, with their words. */
+/** The Environment filter's choices, in their fixed order, with their words. */
 export const SHOW_ORDER = Object.freeze([SCOPE_ALL, 'production', SCOPE_DEVELOPMENT, 'lane_1', 'lane_2']);
 export const SHOW_LABELS = Object.freeze({
   all: 'All environments', production: 'Production', development: 'Development',
@@ -81,7 +81,8 @@ export const DEPLOYED_TEXT = 'deployed';
 /** Badge vocabulary (PL rulings, WO-7-G): word + `data-status` of `.os-badge`. */
 export const STATUS = Object.freeze({
   DEVIATION: Object.freeze({ word: 'Deviation', badge: 'degraded' }),
-  OK: Object.freeze({ word: 'OK', badge: 'healthy' }),
+  OK: Object.freeze({ word: 'As declared', badge: 'healthy' }),
+  NO_DEVIATIONS: Object.freeze({ word: 'No deviations', badge: 'healthy' }),
   UNKNOWN: Object.freeze({ word: 'Not verifiable', badge: 'unknown' }),
   STALE: Object.freeze({ word: 'Outdated', badge: 'stale' }),
   NOT_DECLARED: Object.freeze({ word: 'Not declared', badge: 'info' }),
@@ -173,7 +174,7 @@ function isSparkAgent(subject) {
 function subjectRows(subject, env) {
   const base = {
     env, envs: [env], area: areaLabel(subject.guard), guard: subject.guard,
-    stale: notCurrent(subject), busy: busySubject(subject),
+    stale: notCurrent(subject), busy: busySubject(subject), newer: false,
   };
   if (subject.applicability === 'NOT_APPLICABLE') {
     // Shown, never counted, never a problem (PL ruling: key on applicability).
@@ -205,7 +206,7 @@ function subjectRows(subject, env) {
       ...base, key: `${env}|${subject.guard}|${row.row_id}|${row.location || ''}`, dependency: row.name,
       kind: row.kind, installed: deployed ? DEPLOYED_TEXT : value(row.installed), declared: value(row.declared),
       latest: latestOf(row.kind, row.latest), status: deployed ? 'DEPLOYED' : statusKey(row.state),
-      detail: deployed ? '' : (row.reason || ''),
+      detail: deployed ? '' : (row.reason || ''), newer: row.comparison_upstream === 'behind',
     });
   }
   if (rows.length === 0) rows.push(subjectRow(subject, base));
@@ -236,7 +237,7 @@ function subjectRow(subject, base) {
 /**
  * The list rows of a set of environments: each environment's own rows, then
  * every PC tool once, its verdict per covered root combined (Deviation, else
- * Not verifiable, else OK, else the rest), its environments in `envs`.
+ * Not verifiable, else As declared, else the rest), its environments in `envs`.
  *
  * @param {object|null} current  `/current`'s `current` document
  * @param {string[]} envs        the covered environments, in their order
@@ -270,6 +271,7 @@ export function listRows(current, envs) {
       detail: row.reason || '',
       stale: notCurrent(host),
       busy: busySubject(host),
+      newer: row.comparison_upstream === 'behind',
     });
   }
   return out;
@@ -277,7 +279,7 @@ export function listRows(current, envs) {
 
 // --- the one counting rule (lines, filter, badges) ---------------------------
 
-/** An issue: a deviation, not verifiable, or outdated data. */
+/** An issue: a deviation, not verifiable, or outdated data (a newer upstream version never is). */
 export function isIssue(row) {
   return row.status === 'DEVIATION' || row.status === 'UNKNOWN' || Boolean(row.stale);
 }
@@ -332,10 +334,12 @@ function nounCount(n, one, many) {
 }
 
 /**
- * One line per configured environment: its state (`OK`, `N deviations`, or
- * `No data yet` when never collected), its small markers (not verifiable,
- * outdated, scanning), its next scan and the cadence its schedule control
- * shows (one cadence, `Mixed`, or null while `/schedule` is not read).
+ * One line per configured environment: its state (`No deviations`,
+ * `N deviations`, or `No data yet` when never collected), its small markers
+ * (not verifiable, outdated, scanning), `updated` (the most recent successful
+ * collection of that environment), its next scan and the cadence its
+ * schedule control shows (one cadence, `Mixed`, or null while `/schedule` is
+ * not read).
  */
 export function environmentLines(current, batch, schedule, roots) {
   const busy = busyEnvironments(batch, current);
@@ -347,8 +351,9 @@ export function environmentLines(current, batch, schedule, roots) {
     const entries = schedule && Array.isArray(schedule.entries)
       ? schedule.entries.filter((e) => e.physical_environment_id === env)
       : null;
-    let state = 'OK';
-    let stateText = STATUS.OK.word;
+    let state = 'NO_DEVIATIONS';
+    let stateText = STATUS.NO_DEVIATIONS.word;
+    const times = own.map((s) => s.last_success_at).filter(Boolean).sort();
     if (!collected) { state = 'NO_DATA'; stateText = STATUS.NO_DATA.word; }
     else if (counts.deviations > 0) { state = 'DEVIATION'; stateText = nounCount(counts.deviations, 'deviation', 'deviations'); }
     return {
@@ -360,6 +365,7 @@ export function environmentLines(current, batch, schedule, roots) {
       notVerifiableText: collected && counts.notVerifiable > 0 ? `${counts.notVerifiable} not verifiable` : null,
       outdated: collected && counts.stale > 0,
       busy: busy.has(env),
+      updated: times.length ? times[times.length - 1] : null,
       ...counts,
       nextScan: entries === null ? null : nextScan(entries),
       cadence: entries === null ? null : selectionCadence(entries),
@@ -367,18 +373,9 @@ export function environmentLines(current, batch, schedule, roots) {
   });
 }
 
-/** The most recent successful collection over every configured environment, or null. */
-export function lastUpdated(current, roots) {
-  const envs = configuredEnvironments(roots);
-  const times = subjectsOf(current)
-    .filter((s) => envs.includes(s.physical_id))
-    .map((s) => s.last_success_at).filter(Boolean).sort();
-  return times.length ? times[times.length - 1] : null;
-}
+// --- the list header's filters ----------------------------------------------------
 
-// --- the Show row ----------------------------------------------------------------
-
-/** The Show row's environment choices for these roots: only what the roots hold. */
+/** The Environment filter's choices for these roots: only what the roots hold. */
 export function showScopes(roots) {
   const envs = configuredEnvironments(roots);
   if (envs.length === 0) return [];
@@ -389,7 +386,7 @@ export function showScopes(roots) {
   });
 }
 
-/** The environments a Show choice covers. */
+/** The environments an Environment choice covers. */
 export function scopeEnvironments(scope, roots) {
   const envs = configuredEnvironments(roots);
   if (scope === SCOPE_ALL) return envs;
@@ -406,13 +403,15 @@ export function areasOf(rows) {
  * The rows the list shows.
  *
  * @param {Array<object>} rows
- * @param {{issues?: boolean, area?: string, text?: string}} filters
- *   issues (default): deviations, not verifiable and outdated rows only.
+ * @param {{issues?: boolean, area?: string, text?: string, newer?: boolean}} filters
+ *   issues (default): deviations, not verifiable and outdated rows only;
+ *   newer: rows whose `comparison_upstream` is `behind` (a filter only).
  */
-export function filterRows(rows, { issues = true, area = '', text = '' } = {}) {
+export function filterRows(rows, { issues = true, area = '', text = '', newer = false } = {}) {
   const needle = String(text || '').trim().toLowerCase();
   return rows.filter((row) => {
     if (issues && !isIssue(row)) return false;
+    if (newer && !row.newer) return false;
     if (area && row.area !== area) return false;
     if (needle && !`${row.dependency} ${row.detail}`.toLowerCase().includes(needle)) return false;
     return true;

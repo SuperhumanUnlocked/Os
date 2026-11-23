@@ -1,6 +1,6 @@
 // Home (BL-185 AP-X-3a, PL ruling E25): the Os entry point. An elegant start,
-// not a dashboard: the large wordmark, one compact system line and three entry
-// tiles. It is informational only: the tiles navigate and nothing else.
+// not a dashboard: the large wordmark, one compact system line and the entry
+// tiles, one per rail view in the rail's order. It is informational only: the tiles navigate and nothing else.
 //
 // D2 view port (mount / activate / deactivate / dispose). Its only inputs are:
 //   - `statusSummary`, the app-owned status owner (status-summary.js). Home
@@ -19,11 +19,12 @@ import { accessRow, actionsSummaryText, systemAggregate } from '../../app/shell.
 /** The view id (the rail's first item, E25). */
 export const HOME_VIEW_ID = 'home';
 
-/** The entry tiles: the three existing views, described by what they do today. */
+/** The entry tiles: one per rail view, in the rail's order, described by what they do today. */
 export const HOME_TILES = Object.freeze([
   Object.freeze({ id: 'chat', title: 'Chat', text: 'Ask the active model a question.' }),
   Object.freeze({ id: 'governance', title: 'Governance', text: 'Approve or reject file requests and client sessions.' }),
   Object.freeze({ id: 'runtime-launch', title: 'Runtime', text: 'Start or stop a runtime and choose its profile.' }),
+  Object.freeze({ id: 'guards', title: 'Epoptis Observer', text: 'Compare installed dependencies with what is declared.' }),
 ]);
 
 /** The wordmark: the existing @3x asset at its native size (144 x 108 px), never upscaled. */
