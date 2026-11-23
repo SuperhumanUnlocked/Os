@@ -16,7 +16,8 @@ or Monthly at 03:00 local time (`set-schedule` sets it). AP-5 attaches the colle
 Observer runs the unchanged Dependency Reporter as a contained child (a kill-on-close Job
 Object), one target per batch, validates its `latest.json` against closed types and commits
 the Reporter's verdicts, renamed, as one generation with dependency rows per subject. AP-6a
-adds the instance-bound read listener (GET `/health`, `/current`, `/batch` on
+adds the instance-bound read listener (GET `/health`, `/current`, `/batch` and, since
+AP-7, `/schedule` on
 `127.0.0.1:<port>`, one paired browser origin, below) and an orderly stop from outside
 (`stop`, a per-instance named event); reads are not authenticated. AP-6b adds the control
 intake: typed requests (status, scan, recovery, schedule) over a per-instance local named
@@ -31,7 +32,7 @@ is not a service; it stays the lifecycle owner.
 | `src/lib.rs` | Library crate `epoptis_observer` (Cargo's automatic `src/lib.rs` target): `change`, `collector`, `config`, `console`, `coordinator`, `port_contract`, `runner`, `schedule`, `serve`, `state`, `stop`, `timestamp`. |
 | `src/main.rs` | Command line, start facts with the state and watch summary, the foreground loop (tokio current-thread runtime, a 500 ms step, a 200 ms stop-event check, `tokio::signal::windows` shutdown events, Ctrl+C re-enabled at start), snapshot publication after every step, `stop`, `rebuild-state`. |
 | `src/port_contract.rs` | **The port contract:** `OS_PORT_OFFSET = 820` (Observer port = Os port + 820), the paired origin. The one place the offset is written. |
-| `src/serve.rs` | The read listener: binding, the request rules (Host, Origin, body, routes, preflight, query), the three routes, the connection bound and idle close, on its own thread. |
+| `src/serve.rs` | The read listener: binding, the request rules (Host, Origin, body, routes, preflight, query), the four routes, the connection bound and idle close, on its own thread. |
 | `src/serve/tests.rs` | The listener on real loopback ports in raw HTTP/1.1: the CORS/preflight table, the Host table, the nonce table, routes and input bounds, reads equal to the committed state, the connection bound. |
 | `src/stop.rs` | The per-instance stop event: creation by the running instance, `request` (open, set, wait for the lock to be released). |
 | `src/control.rs` | The control intake: pipe name, the explicit pipe DACL, framing, request parsing (closed fields and values), the pipe server thread, repeated-id memory, the blocking client (`send`). Applying a request is `Runner::apply_control` (`src/runner.rs`); recovery is `Store::rebuild` (`src/state/mod.rs`). |
@@ -68,7 +69,7 @@ is not a service; it stays the lifecycle owner.
 | Invocation | Behaviour | Exit |
 |---|---|---|
 | `epoptis-observer --version` | Prints `epoptis-observer 0.0.0`. | 0 |
-| `epoptis-observer run --config <path> --instance <id>` | Reads and validates `<path>` once for instance `<id>`, re-enables Ctrl+C (`SetConsoleCtrlHandler(NULL, FALSE)`: a process started in a new process group or by a parent that ignores Ctrl+C inherits the ignore flag), installs the shutdown handlers, opens the instance's `state_dir` (created when absent) and recovers it (below), creates the instance's stop event and its control pipe (below; a pipe that cannot be created refuses the start, exit 1) and binds the read listener before printing anything; a port that cannot be bound refuses the start (`epoptis-observer: start refused: cannot listen on 127.0.0.1:<port>: <error>`, exit 1; the lock is taken first, so a second `run` of a live instance still exits 3). Then prints the timestamped start facts (instance, `listen   http://127.0.0.1:<port> (GET /health, /current, /batch; reads only)`, `origin   http://127.0.0.1:<port - 820> (the paired Os instance: port - 820)`, `stop     Local\epoptis-observer-stop-<hash> (set by: epoptis-observer stop --config <path> --instance <id>)`, `control  \\.\pipe\epoptis-observer-control-<hash> (current user and SYSTEM only; …)`, the three roots, the config path, the state directory, `current  generation <n>, <m> subject(s)` or `current  not loaded`, `pause    none` or `pause    AUTO_PAUSED <reason>: <detail>`, a `recovery` line when it recorded an interrupted attempt or removed leftover temporary files, `watch    <n> scope(s) in <m> root(s): <w> directories watched, <a> absent, <l> lost, <s> scope(s) without coverage` (distinct directories; the production pointer counts once), `collect  <launcher_root>\.venv\Scripts\python.exe -m Gepetto.Epoptis.dependency_reporting.report (started directly, as Invoke-DependencyReport.ps1 would; deadline 900 s), scratch <dir>`, a `hint` line per subject the start recheck found changed, and a `queue` line per target queued for its initial collection), then runs the loop and prints the terminal lines below. At Ctrl+C, Ctrl+Break, console close or a set stop event a running collection's tree is ended and its subjects recorded `ATTEMPT_INTERRUPTED`, control requests are refused (`SHUTTING_DOWN`), the listener and the control pipe close (`listen   closed`, `control  closed`; open connections get at most 2 s each), and it prints `<time> epoptis-observer shutdown (ctrl_c\|ctrl_break\|console_close\|stop)`. Writes to a console that has gone away are ignored, so a close still exits 0. | 0 |
+| `epoptis-observer run --config <path> --instance <id>` | Reads and validates `<path>` once for instance `<id>`, re-enables Ctrl+C (`SetConsoleCtrlHandler(NULL, FALSE)`: a process started in a new process group or by a parent that ignores Ctrl+C inherits the ignore flag), installs the shutdown handlers, opens the instance's `state_dir` (created when absent) and recovers it (below), creates the instance's stop event and its control pipe (below; a pipe that cannot be created refuses the start, exit 1) and binds the read listener before printing anything; a port that cannot be bound refuses the start (`epoptis-observer: start refused: cannot listen on 127.0.0.1:<port>: <error>`, exit 1; the lock is taken first, so a second `run` of a live instance still exits 3). Then prints the timestamped start facts (instance, `listen   http://127.0.0.1:<port> (GET /health, /current, /batch, /schedule; reads only)`, `origin   http://127.0.0.1:<port - 820> (the paired Os instance: port - 820)`, `stop     Local\epoptis-observer-stop-<hash> (set by: epoptis-observer stop --config <path> --instance <id>)`, `control  \\.\pipe\epoptis-observer-control-<hash> (current user and SYSTEM only; …)`, the three roots, the config path, the state directory, `current  generation <n>, <m> subject(s), schema <v>` (schema 3: `… (read as is; the next commit writes schema 4)`) or `current  not loaded`, `pause    none` or `pause    AUTO_PAUSED <reason>: <detail>`, a `recovery` line when it recorded an interrupted attempt or removed leftover temporary files, `watch    <n> scope(s) in <m> root(s): <w> directories watched, <a> absent, <l> lost, <s> scope(s) without coverage` (distinct directories; the production pointer counts once), `collect  <launcher_root>\.venv\Scripts\python.exe -m Gepetto.Epoptis.dependency_reporting.report (started directly, as Invoke-DependencyReport.ps1 would; deadline 900 s), scratch <dir>`, a `hint` line per subject the start recheck found changed, and a `queue` line per target queued for its initial collection), then runs the loop and prints the terminal lines below. At Ctrl+C, Ctrl+Break, console close or a set stop event a running collection's tree is ended and its subjects recorded `ATTEMPT_INTERRUPTED`, control requests are refused (`SHUTTING_DOWN`), the listener and the control pipe close (`listen   closed`, `control  closed`; open connections get at most 2 s each), and it prints `<time> epoptis-observer shutdown (ctrl_c\|ctrl_break\|console_close\|stop)`. Writes to a console that has gone away are ignored, so a close still exits 0. | 0 |
 | `epoptis-observer stop --config <path> --instance <id>` | Opens the instance's stop event (never creates it), sets it, and waits until the instance is gone (its state lock released), at most 30 s. Prints `stop <id>: stopped`. | 0 |
 | `stop`, no instance running (no event; also when `state_dir` does not exist) | `stop <id>: not running (no Observer holds <state_dir>)` on stderr; no event is created or left behind. | 4 |
 | `stop`, the instance did not end within 30 s | `stop <id>: signalled, but it did not end within 30 s` on stderr. | 5 |
@@ -150,8 +151,14 @@ order, and the first failure is reported:
 ### Files
 
 Exactly two files, both pretty-printed JSON, UTF-8 without BOM, LF, trailing newline, both
-with `schema_version` 3 (2 in AP-4, 1 in AP-3; an older file starts AUTO_PAUSED
-`UNKNOWN_SCHEMA`, cleared by `rebuild-state`), `writer{name,version}` and `instance`:
+with `schema_version`, `writer{name,version}` and `instance`. `current.json` is written as
+schema 4 (since BL-192 AP-7: `world_checks`; 3 in AP-5, 2 in AP-4, 1 in AP-3);
+`schedule.json` stays schema 3 (its format is unchanged). **Read-upgrade rule:** a schema-3
+`current.json` is no pause: it is loaded as it is (its subjects have no `world_checks`, i.e.
+`null` until their target is collected again), left byte for byte, and the next commit
+(any: a begin, a hint, a recovery) writes schema 4. Any other version (older than 3, or newer
+than this build knows) starts AUTO_PAUSED `UNKNOWN_SCHEMA`, cleared by `rebuild-state`, which
+writes schema 4; a schema-3 document that carries `world_checks` is `CORRUPT_STATE`:
 
 - `current.json`: one complete generation (`model::Current`).
 - `schedule.json`: the cadence per (guard, physical environment) (`model::Schedule`).
@@ -165,11 +172,12 @@ removed at the next start.
 
 | Field | Content |
 |---|---|
-| `schema_version`, `writer`, `instance` | 3; this build's name and version; the owning instance id |
+| `schema_version`, `writer`, `instance` | 4 (3 read, see above); this build's name and version; the owning instance id |
 | `generation`, `committed_at` | +1 per commit (generation 0 is the empty state that was never written); commit time |
 | `recovery` | `{state: NORMAL\|AUTO_PAUSED, pause: null \| {reason, detail, since}}`, `pause` set exactly when paused |
 | `last_attempt` | `null` or `{id, scope[{guard,physical_id}], per_subject_status[{guard,physical_id,status: RUNNING\|SUCCEEDED\|FAILED\|INTERRUPTED}], outcome: RUNNING\|SUCCEEDED\|PARTIAL\|FAILED\|INTERRUPTED, started_at, finished_at}` |
-| `subjects[]` | Sorted by (guard, physical_id), each pair once. `physical_id`, `host_id`, `environment_aliases[]`, optional `client_refs[]`, `guard`; `applicability: APPLICABLE\|NOT_APPLICABLE`; `installed`, `declared`, `latest`, each `null` or `{value, source{kind: LOCAL_INSPECTION\|DECLARATION\|UPSTREAM_REGISTRY, reference}, as_of}` (kind fixed per slot, in that order); `historical`; `dirty` (a hint, a gap or a changed source since the last success); `stale_reason` (`null` or `{code: CHANGE_HINT\|COVERAGE_LOST\|SOURCE_CHANGED_AT_START\|MUTATION_TIMEOUT, detail, at}`); `source_identity` (the scope identity when the facts were collected); `last_success_at`; `conformity: CONFORMS\|DRIFT\|UNKNOWN\|NOT_DECLARED`; `freshness: FRESH\|STALE\|UNKNOWN`; `activity: IDLE\|QUEUED\|RUNNING\|FAILED\|DEFERRED`; `coverage: FULL\|PARTIAL\|NONE` (which of the three facts are present); `error`; `rows[]` (below) |
+| `subjects[]` | Sorted by (guard, physical_id), each pair once. `physical_id`, `host_id`, `environment_aliases[]`, optional `client_refs[]`, `guard`; `applicability: APPLICABLE\|NOT_APPLICABLE`; `installed`, `declared`, `latest`, each `null` or `{value, source{kind: LOCAL_INSPECTION\|DECLARATION\|UPSTREAM_REGISTRY, reference}, as_of}` (kind fixed per slot, in that order); `historical`; `dirty` (a hint, a gap or a changed source since the last success); `stale_reason` (`null` or `{code: CHANGE_HINT\|COVERAGE_LOST\|SOURCE_CHANGED_AT_START\|MUTATION_TIMEOUT, detail, at}`); `source_identity` (the scope identity when the facts were collected); `last_success_at`; `conformity: CONFORMS\|DRIFT\|UNKNOWN\|NOT_DECLARED`; `freshness: FRESH\|STALE\|UNKNOWN`; `activity: IDLE\|QUEUED\|RUNNING\|FAILED\|DEFERRED`; `coverage: FULL\|PARTIAL\|NONE` (which of the three facts are present); `error`; `world_checks` (below); `rows[]` (below) |
+| `world_checks` (schema 4) | uv world subjects only, else `null`: `{lock_currency, environment, interpreter_conformity}`, each `{check, verdict: conforms\|violates\|unknown, observation_status: ok\|source-unavailable\|parse-failed\|manager-failed, detail}`, the Reporter's `world_state` check of the last success verbatim (its `evidence` is not kept; `detail` is the Reporter's reason). `conformity` stays derived from the three verdicts. Replaced by every success, `null` after a NOT_APPLICABLE outcome, kept (with `historical`) after a failed collection like the rows; `null` for a subject not collected since schema 4. |
 | `rows[]` (schema 3) | One dependency row each: `row_id` (the Reporter's row id, `<world>/<package>` or `<world>/crate:<name>`), `kind: PACKAGE\|CRATE\|TOOL`, `name`, `location`, `installed`/`declared`/`latest` facts (source + `as_of`; `latest.as_of` = observed_at − the Reporter's cache age), `state: CONFORMS\|DRIFT\|UNKNOWN\|NOT_DECLARED\|NOT_APPLICABLE\|OBSERVED`, the Reporter's verdicts verbatim (`observation_status`, `comparison_declared`, `comparison_upstream`, kebab-case), `reason`; host rows also `per_root[{root, declared, comparison_declared, state, as_of}]` |
 | `error` | `null` or the Observer's own envelope `{origin: "OBSERVER", code: COLLECTION_FAILED\|COLLECTION_TIMED_OUT\|ATTEMPT_INTERRUPTED\|MUTATION_DURING_COLLECTION\|MUTATION_IN_PROGRESS\|RESULT_REJECTED\|LAUNCHER_CHANGED\|NOT_REPORTED, detail, at}`. The fixed `origin` keeps it a separate type from collector facts. |
 
@@ -255,7 +263,8 @@ Run first in `run` (and in `rebuild-state` for leftovers), with the lock held:
 
 1. Remove leftover `.current.json.*.tmp` / `.schedule.json.*.tmp` files.
 2. No `current.json`: the empty generation 0. No `schedule.json`: the empty schedule.
-3. A complete valid file of this schema and instance: loaded. A durable pause in it stays.
+3. A complete valid file of a readable schema (4, or 3 by the read-upgrade rule) and this
+   instance: loaded. A durable pause in it stays.
 4. Its attempt is RUNNING: before anything else, a new generation is committed with the
    attempt INTERRUPTED, its RUNNING subjects FAILED with `ATTEMPT_INTERRUPTED` (facts kept as
    historical), and `recovery` AUTO_PAUSED `INTERRUPTED_ATTEMPT`. Durable: every later start
@@ -393,7 +402,9 @@ Timestamped like the start facts: `hint` (a changed scope; a subject recorded di
 `coverage` (lost, watched again), `wait` (WAITING_FOR_MUTATION with the evidence and retry
 delay; wait expired), `queue` (queued, BUSY, batch started/completed, a store refusal),
 `schedule`. At most one line per kind and subject every 10 s; suppressed lines are counted on
-the next one.
+the next one. Every control request but `status` prints `control  <action_id> <action>: <outcome>[ <reason>]` in the
+pipe's wire spelling (`control  d2 request_scan: BUSY BATCH_ACTIVE`), refusals included;
+`collect  <target> failed (<code>)` names the Observer error code as stored (`COLLECTION_FAILED`).
 
 ### Operating rule: gate batches
 
@@ -447,7 +458,7 @@ Per (guard, physical environment), from its `schedule.json` entry; checked every
 | Host | `host@host` holds every host-global row once (key: row id + resolved location; a row is host-global when it is no world, no watch-table tool, not under the target root and not an unexpanded token): installed/latest from the latest run, the declared verdict per root in `per_root`. Its conformity summarizes the per-root verdicts: any DRIFT, else any UNKNOWN, else any CONFORMS, else NOT_DECLARED. |
 | After commit | Subjects FRESH, dirty cleared, source identity stored (Coordinator); every attempt folder but the last is removed; the cache stays (the Reporter's 24 h floor). |
 | Triggers | A hint, a coverage loss or recovery, a due schedule or a manual request of any subject queues its target once. At start, every target none of whose subjects was ever collected is queued once; they run one after another. Nothing else collects. |
-| Terminal | `collect  <target> started: reporter pid <n>, <attempt>`; `collect  <target> collected\|failed (<code>)\|ended at the deadline\|ended by shutdown in <s> s: exit <c>, <n> processes, cpu <s> s (peak <x> cores), peak memory <m> MiB` (the job's accounting); `collect  tree: <d> descendant(s), <o> outside the job; tree cpu <s> s, peak tree working set <m> MiB; <image> x<n>[ (+<k> OUTSIDE)], …` (tracking). |
+| Terminal | `collect  <target> started: reporter pid <n>, <attempt>`; `collect  <target> collected\|failed (<code>)\|ended at the deadline\|ended by shutdown in <s> s: exit <c>, <n> processes, cpu <s> s (peak <x> cores), peak memory <m> MiB` (the job's accounting; `peak` is the highest mean core use over one whole 2 s window, or the run's mean when it was shorter: CPU time arrives in scheduler quanta and a finished child's time at once, so shorter windows reported impossible bursts); `collect  tree: <d> descendant(s), <o> outside the job; tree cpu <s> s, peak tree working set <m> MiB; <image> x<n>[ (+<k> OUTSIDE)], …` (tracking). |
 
 ## Read listener (AP-6a)
 
@@ -462,10 +473,10 @@ Per (guard, physical environment), from its `schedule.json` entry; checked every
 | 1 | `Host` is exactly one header, exactly `127.0.0.1:<port>` (DNS-rebinding defence; `localhost:<port>` refused) | 421 `{"error":"host"}` |
 | 2 | `Origin`, when present, is exactly one header, exactly the paired origin (`http://localhost:<os port>` refused). Requests without `Origin` (no browser) pass. Origin, Host and `X-Client-Id` are not authentication. | 403 `{"error":"origin"}`, no `Access-Control-*` header |
 | 3 | A declared `Content-Length` above 4096; bodies are never read | 413 |
-| 4 | Path is `/health`, `/current` or `/batch` (exact) | 404 |
+| 4 | Path is `/health`, `/current`, `/batch` or `/schedule` (exact) | 404 |
 | 5 | OPTIONS from the paired origin is a CORS preflight: `Access-Control-Request-Method: GET` and every `Access-Control-Request-Headers` entry within `content-type`, `x-client-id`, `x-epoptis-nonce` → 204 with `Access-Control-Allow-Origin: <paired>`, `-Allow-Methods: GET, OPTIONS`, `-Allow-Headers: content-type, x-client-id, x-epoptis-nonce`, `-Max-Age: 600`, `Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers`. OPTIONS without `Origin` → 204 `Allow: GET, OPTIONS`. A preflight has no effect on observation. | 403 `{"error":"preflight"}`, no allow headers |
 | 6 | Method GET (or OPTIONS above) | 405 `Allow: GET, OPTIONS` |
-| 7 | Query: `_` (cache buster, ignored) on every route; `guard`, `physical_id` on `/current`; each once; values ≤ 128 of `A-Z a-z 0-9 - _ . @`; no percent-encoding | 400 `{"error":"query"}` |
+| 7 | Query: `_` (cache buster, ignored) on every route; `guard`, `physical_id` on `/current` and `/schedule`; each once; values ≤ 128 of `A-Z a-z 0-9 - _ . @`; no percent-encoding | 400 `{"error":"query"}` |
 | 8 | `/health`: `X-Epoptis-Nonce`, when sent, once, 1..=64 of `A-Z a-z 0-9 - _` | 400 `{"error":"nonce"}` |
 
 Every response: `Content-Type: application/json` (except 204), `Cache-Control: no-store`, `Vary: Origin`, `X-Content-Type-Options: nosniff`; `Access-Control-Allow-Origin: <paired>` only on answers to the paired origin; never a wildcard, never `Access-Control-Allow-Credentials`.
@@ -474,9 +485,10 @@ Every response: `Content-Type: application/json` (except 204), `Cache-Control: n
 
 | Route | Body |
 |---|---|
-| `/health` | `service` (`epoptis-observer`), `version`, `instance`, `start_id` (`<start ms>-<pid>`, unique per process start), `started_at`, `origin` (the paired origin), `control` (the control pipe name), `nonce` (the echoed nonce or `null`), `readiness` (`READY` \| `PAUSED` \| `NOT_LOADED`), `recovery` (`NORMAL` \| `AUTO_PAUSED` \| `null` when not loaded), `pause` (`{reason, detail}` or `null`), `watch` (`{scopes, roots, watched, absent, lost, uncovered}`), `collector` (`{active, queued, waiting}`), `last_collection_at` (the last attempt's `finished_at`), `generation`, `schema_version` (3), `published_at` |
-| `/current` | `{instance, pause, current, published_at}`: `current` is the committed `current.json` document (schema 3, unchanged), with `subjects` filtered by `guard` / `physical_id` when given; `null` when not loaded |
+| `/health` | `service` (`epoptis-observer`), `version`, `instance`, `start_id` (`<start ms>-<pid>`, unique per process start), `started_at`, `origin` (the paired origin), `control` (the control pipe name), `roots` (the configured environments of this instance, in the order `production`, `lane_1`, `lane_2`, e.g. `["lane_1","lane_2"]`), `nonce` (the echoed nonce or `null`), `readiness` (`READY` \| `PAUSED` \| `NOT_LOADED`), `recovery` (`NORMAL` \| `AUTO_PAUSED` \| `null` when not loaded), `pause` (`{reason, detail}` or `null`), `watch` (`{scopes, roots, watched, absent, lost, uncovered}`), `collector` (`{active, queued, waiting}`), `last_collection_at` (the last attempt's `finished_at`), `generation`, `schema_version` (4: the schema this build writes), `published_at` |
+| `/current` | `{instance, pause, current, published_at}`: `current` is the committed `current.json` document (its `schema_version` as loaded or committed: 3 until the first commit after an upgrade, then 4), with `subjects` filtered by `guard` / `physical_id` when given; `null` when not loaded |
 | `/batch` | `{instance, generation, active, queued: [{guard, physical_id, trigger}], waiting: [{guard, physical_id}], last_attempt, published_at}` |
+| `/schedule` | `{instance, entries, published_at}`: `entries` is one entry per configured (world, environment) pair, defaults included (a pair without a stored entry is cadence `No`, `last_due`/`last_run` `null`, `catchup` false), sorted by (`guard_id`, `physical_environment_id`), filtered by `guard` / `physical_id` when given: `{guard_id, physical_environment_id, cadence: No\|Daily\|Weekly\|Monthly, last_due, last_run, catchup, next_due}`; `next_due` is the cadence's first slot after `published_at` (`null` for `No`). Computed by the run loop when it publishes, from the published schedule; `entries` is `null` while `schedule.json` is not loaded. The host subject has no schedule entry. |
 
 **Limits.** At most 16 connections at once (further ones wait in the listen backlog); a connection without read or write progress for 10 s is closed; declared bodies ≤ 4096 bytes, never read; nonce ≤ 64, query values ≤ 128; preflight max-age 600 s; request head size is hyper's default limit. A shutdown closes the listener and gives open connections at most 2 s.
 

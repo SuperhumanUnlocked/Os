@@ -73,6 +73,7 @@ fn observed(installed: &str, declared: &str, conformity: Conformity, as_of: Time
         conformity,
         source_identity: None,
         rows: Vec::new(),
+        world_checks: None,
     })
 }
 
@@ -401,6 +402,7 @@ fn unloadable_state_pauses_untouched_until_rebuild_state() {
     let cases: Vec<(&str, &str, String, PauseReason)> = vec![
         ("not JSON", CURRENT_FILE, "{\"schema_version\":1,".into(), PauseReason::CorruptState),
         ("unknown schema", CURRENT_FILE, valid(INSTANCE, SCHEMA_VERSION + 1), PauseReason::UnknownSchema),
+        ("schema older than the readable ones", CURRENT_FILE, valid(INSTANCE, 2), PauseReason::UnknownSchema),
         ("foreign instance", CURRENT_FILE, valid("lane-2", SCHEMA_VERSION), PauseReason::ForeignInstance),
         (
             "unknown field",
@@ -464,6 +466,89 @@ fn unloadable_state_pauses_untouched_until_rebuild_state() {
             "{name}"
         );
     }
+}
+
+/// The previous schema is no pause: a schema-3 `current.json` (no
+/// `world_checks`) is read as it is and untouched, and the next commit writes
+/// schema 4; `rebuild-state` writes schema 4; a schema-3 document that carries
+/// `world_checks` is not one, and pauses.
+#[test]
+fn a_schema_3_state_is_read_and_upgraded_by_the_next_commit() {
+    let source = tempfile::tempdir().unwrap();
+    let (mut store, _) = open(source.path(), at(0));
+    store.begin(&select(&["a"]), at(0)).unwrap();
+    store
+        .complete(
+            &[(
+                key("a"),
+                observed("1.0", "1.0", Conformity::Conforms, at(0)),
+            )],
+            at(0),
+        )
+        .unwrap();
+    drop(store);
+    let schema_3 = |keep_checks: bool| {
+        let mut doc: Value =
+            serde_json::from_slice(&std::fs::read(source.path().join(CURRENT_FILE)).unwrap())
+                .unwrap();
+        doc["schema_version"] = 3.into();
+        for subject in doc["subjects"].as_array_mut().unwrap() {
+            let subject = subject.as_object_mut().unwrap();
+            if keep_checks {
+                subject.insert("world_checks".into(), serde_json::json!({}));
+            } else {
+                subject.remove("world_checks");
+            }
+        }
+        serde_json::to_string_pretty(&doc).unwrap() + "\n"
+    };
+    let schema_of = |dir: &Path| -> Value {
+        let doc: Value =
+            serde_json::from_slice(&std::fs::read(dir.join(CURRENT_FILE)).unwrap()).unwrap();
+        doc["schema_version"].clone()
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let text = schema_3(false);
+    std::fs::write(dir.path().join(CURRENT_FILE), &text).unwrap();
+    {
+        let (mut store, report) = open(dir.path(), at(1));
+        assert_eq!(report, OpenReport::default());
+        let current = current_of(&store);
+        assert_eq!(store.projection().pause, None);
+        assert_eq!(
+            (
+                current.schema_version,
+                subject(&current, "a").world_checks.clone()
+            ),
+            (3, None)
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(CURRENT_FILE)).unwrap(),
+            text
+        );
+        store.begin(&select(&["a"]), at(1)).unwrap();
+        assert_eq!(schema_of(dir.path()), 4, "the next commit writes schema 4");
+        assert_eq!(on_disk(dir.path()).schema_version, SCHEMA_VERSION);
+    }
+
+    let with_checks = tempfile::tempdir().unwrap();
+    std::fs::write(with_checks.path().join(CURRENT_FILE), schema_3(true)).unwrap();
+    let (store, _) = open(with_checks.path(), at(1));
+    assert_eq!(
+        store.projection().pause.as_ref().map(|p| p.reason),
+        Some(PauseReason::CorruptState)
+    );
+    drop(store);
+
+    let rebuilt = tempfile::tempdir().unwrap();
+    std::fs::write(rebuilt.path().join(CURRENT_FILE), schema_3(false)).unwrap();
+    rebuild_state(rebuilt.path(), INSTANCE, at(2)).unwrap();
+    assert_eq!(
+        schema_of(rebuilt.path()),
+        4,
+        "rebuild-state writes schema 4"
+    );
 }
 
 /// While one store lives, a second open and rebuild-state on the same

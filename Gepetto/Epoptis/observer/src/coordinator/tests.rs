@@ -49,6 +49,7 @@ fn facts(at: Timestamp) -> Outcome {
         conformity: Conformity::Conforms,
         source_identity: None,
         rows: Vec::new(),
+        world_checks: None,
     })
 }
 

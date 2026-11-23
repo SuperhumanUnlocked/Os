@@ -157,13 +157,8 @@ pub struct WorldCheck {
     pub evidence: Value,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Verdict {
-    Conforms,
-    Violates,
-    Unknown,
-}
+/// A world check's verdict (the state model's closed spelling).
+pub use crate::state::model::CheckVerdict as Verdict;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]

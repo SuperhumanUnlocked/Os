@@ -1128,9 +1128,20 @@ fn control_scans_follow_the_scope_and_busy_rules() {
         assert_eq!(printed["instance"], "lane-1");
     }
     let ran = running.lines_until(
-        &["collect  lane_1 started", "collect  lane_2 started"],
+        &[
+            "collect  lane_1 started",
+            "collect  lane_2 started",
+            "control  d2 request_scan: BUSY BATCH_ACTIVE",
+        ],
         Duration::from_secs(60),
     );
+    for line in [
+        "control  d2 request_scan: BUSY BATCH_ACTIVE",
+        "control  d1 request_scan: QUEUED",
+        "control  r2 request_scan: REFUSED NOT_CONFIGURED",
+    ] {
+        assert!(ran.contains(line), "wire spelling {line:?}: {ran}");
+    }
     for target in ["lane_1", "lane_2"] {
         assert_eq!(
             ran.matches(&format!("collect  {target} started")).count(),
@@ -1140,17 +1151,39 @@ fn control_scans_follow_the_scope_and_busy_rules() {
     }
 }
 
+/// `/schedule` once `until` holds for its entries (the run loop publishes
+/// after every step), else its last answer.
+fn schedule_until(
+    port: u16,
+    target: &str,
+    until: impl Fn(&[serde_json::Value]) -> bool,
+) -> Vec<serde_json::Value> {
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let (status, body) = get(port, target);
+        assert_eq!(status, 200, "{target}: {body}");
+        let entries = body["entries"].as_array().cloned().unwrap_or_default();
+        if until(&entries) || Instant::now() > end {
+            return entries;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// Schedules over the pipe: one commit for every (guard, target) key of the
 /// scope with the CLI semantics; development writes both lanes; an unknown
-/// guard writes nothing.
+/// guard writes nothing. `/schedule` serves every configured (world,
+/// environment) pair, defaults included, with its next due time; `/health`
+/// names the configured roots.
 #[test]
 fn control_schedule_writes_every_key_of_the_scope() {
     let base = tempfile::tempdir().unwrap();
     let (one, two) = two_lanes(base.path());
     let launcher = sleeping_launcher(base.path());
+    let port = free_port();
     let config = config_with(
         base.path(),
-        &[("lane-1", free_port())],
+        &[("lane-1", port)],
         Some(&one),
         Some(&two),
         &launcher,
@@ -1158,6 +1191,40 @@ fn control_schedule_writes_every_key_of_the_scope() {
     let state = base.path().join("state-lane-1");
     let _running = Running::start(&config);
     let sid = start_id_of(&state);
+    assert_eq!(
+        get(port, "/health").1["roots"],
+        serde_json::json!(["lane_1", "lane_2"])
+    );
+    let defaults = schedule_until(port, "/schedule", |e| !e.is_empty());
+    let in_env = |entries: &[serde_json::Value], env: &str| -> Vec<serde_json::Value> {
+        entries
+            .iter()
+            .filter(|e| e["physical_environment_id"] == env)
+            .cloned()
+            .collect()
+    };
+    assert!(!in_env(&defaults, "lane_1").is_empty(), "{defaults:?}");
+    assert_eq!(
+        in_env(&defaults, "lane_1").len(),
+        in_env(&defaults, "lane_2").len()
+    );
+    for entry in &defaults {
+        assert_eq!(
+            (
+                &entry["cadence"],
+                &entry["next_due"],
+                &entry["last_due"],
+                &entry["catchup"]
+            ),
+            (
+                &serde_json::json!("No"),
+                &serde_json::Value::Null,
+                &serde_json::Value::Null,
+                &serde_json::json!(false)
+            ),
+            "an unset pair is the default: {entry}"
+        );
+    }
     let schedule = |id: &str, scope: &str, cadence: &str, guard: Option<&str>| {
         let mut request = serde_json::json!({"action_id": id, "start_id": sid,
             "action": "configure_schedule", "scope": scope, "cadence": cadence});
@@ -1176,6 +1243,21 @@ fn control_schedule_writes_every_key_of_the_scope() {
     assert_eq!(lane_1["outcome"], "SCHEDULED", "{lane_1}");
     assert_eq!(lane_1["targets"][0]["target"], "lane_1");
     assert!(lane_1["targets"][0]["next_due"].is_string(), "{lane_1}");
+    let served = schedule_until(port, "/schedule?physical_id=lane_1", |e| {
+        e.iter().all(|entry| entry["cadence"] == "Daily")
+    });
+    assert_eq!(served.len(), in_env(&defaults, "lane_1").len());
+    for entry in &served {
+        assert_eq!(
+            entry["next_due"], lane_1["targets"][0]["next_due"],
+            "{entry}"
+        );
+        assert!(entry["last_due"].is_string(), "{entry}");
+    }
+    let lane_2 = schedule_until(port, "/schedule?physical_id=lane_2", |_| true);
+    assert_eq!(lane_2, in_env(&defaults, "lane_2"), "lane_2 untouched");
+    let root_world = schedule_until(port, "/schedule?guard=uv-world-root", |_| true);
+    assert_eq!(root_world.len(), 2, "one per lane: {root_world:?}");
     let written = entries();
     assert!(!written.is_empty());
     for entry in &written {

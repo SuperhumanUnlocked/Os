@@ -1,8 +1,8 @@
 //! The instance-bound read listener (BL-192 AP-6a).
 //!
-//! `run` binds `127.0.0.1:<instance port>` and serves three GET routes from
+//! `run` binds `127.0.0.1:<instance port>` and serves four GET routes from
 //! the last published [`Snapshot`] (the store's committed projection plus the
-//! coordinator's activity): `/health`, `/current` and `/batch`. A request never
+//! coordinator's activity): `/health`, `/current`, `/batch` and `/schedule`. A request never
 //! reaches the store, the coordinator or an observed root: the listener runs on
 //! its own thread and only loads the snapshot the run loop publishes after
 //! every step. This listener carries no control (that is the named pipe of
@@ -49,7 +49,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use crate::port_contract::{self, LOOPBACK};
 use crate::runner::WatchCounts;
 use crate::state::Projection;
-use crate::state::model::{SCHEMA_VERSION, SubjectKey};
+use crate::state::model::{Cadence, SCHEMA_VERSION, SubjectKey};
 use crate::timestamp::Timestamp;
 
 /// The fixed service name in `/health`.
@@ -71,7 +71,7 @@ pub const QUERY_VALUE_MAX: usize = 128;
 /// The request headers a preflight may ask for (lowercase).
 pub const ALLOWED_HEADERS: [&str; 3] = ["content-type", "x-client-id", NONCE_HEADER];
 const ALLOWED_METHODS: &str = "GET, OPTIONS";
-const ROUTES: [&str; 3] = ["/health", "/current", "/batch"];
+const ROUTES: [&str; 4] = ["/health", "/current", "/batch", "/schedule"];
 /// How long a shutdown waits for open connections before giving up on them.
 pub const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
 
@@ -87,6 +87,9 @@ pub struct Identity {
     pub started_at: Timestamp,
     /// The control pipe's name (`control`), once it exists.
     pub control: Option<String>,
+    /// The configured environments (`production`, `lane_1`, `lane_2`), in
+    /// that order.
+    pub roots: Vec<&'static str>,
 }
 
 impl Identity {
@@ -103,6 +106,7 @@ impl Identity {
             start_id: format!("{millis}-{}", std::process::id()),
             started_at: Timestamp::now(),
             control: None,
+            roots: Vec::new(),
         })
     }
 
@@ -120,7 +124,24 @@ pub struct Snapshot {
     pub queued: Vec<(SubjectKey, &'static str)>,
     pub waiting: Vec<SubjectKey>,
     pub watch: WatchCounts,
+    /// One entry per configured (world, environment), defaults included;
+    /// `None` while `schedule.json` is not loaded.
+    pub schedule: Option<Vec<ScheduleView>>,
     pub published_at: Timestamp,
+}
+
+/// One schedule entry as `/schedule` serves it: the stored entry (or the
+/// default of a pair without one) and its next due slot at publish time.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ScheduleView {
+    pub guard_id: String,
+    pub physical_environment_id: String,
+    pub cadence: Cadence,
+    pub last_due: Option<Timestamp>,
+    pub last_run: Option<Timestamp>,
+    pub catchup: bool,
+    /// `None` for cadence `No`.
+    pub next_due: Option<Timestamp>,
 }
 
 pub type Published = Arc<ArcSwap<Snapshot>>;
@@ -255,7 +276,7 @@ pub fn answer(
             StatusCode::NOT_FOUND,
             allow,
             "path",
-            "routes: /health, /current, /batch",
+            "routes: /health, /current, /batch, /schedule",
         );
     }
     if *method == Method::OPTIONS {
@@ -273,7 +294,7 @@ pub fn answer(
             .insert(header::ALLOW, HeaderValue::from_static(ALLOWED_METHODS));
         return response;
     }
-    let query = match parse_query(uri.query(), path == "/current") {
+    let query = match parse_query(uri.query(), matches!(path, "/current" | "/schedule")) {
         Ok(query) => query,
         Err(detail) => return error(StatusCode::BAD_REQUEST, allow, "query", &detail),
     };
@@ -283,6 +304,7 @@ pub fn answer(
             Err(detail) => return error(StatusCode::BAD_REQUEST, allow, "nonce", &detail),
         },
         "/current" => current(identity, snapshot, &query),
+        "/schedule" => schedule(identity, snapshot, &query),
         _ => batch(identity, snapshot),
     };
     json_response(StatusCode::OK, allow, &body)
@@ -378,7 +400,7 @@ fn nonce(headers: &HeaderMap) -> Result<Option<String>, String> {
 }
 
 /// Query parameters: `_` (a cache buster, ignored) on every route; `guard`
-/// and `physical_id` on `/current`. Each at most once; values within
+/// and `physical_id` on `/current` and `/schedule`. Each at most once; values within
 /// [`QUERY_VALUE_MAX`] and the charset; no percent-encoding.
 fn parse_query(query: Option<&str>, filters: bool) -> Result<Vec<(String, String)>, String> {
     let mut out: Vec<(String, String)> = Vec::new();
@@ -423,6 +445,7 @@ fn health(identity: &Identity, snapshot: &Snapshot, nonce: Option<String>) -> Va
         "started_at": identity.started_at,
         "origin": identity.origin,
         "control": identity.control,
+        "roots": identity.roots,
         "nonce": nonce,
         "readiness": readiness,
         "recovery": current.map(|c| c.recovery.state),
@@ -468,6 +491,30 @@ fn current(identity: &Identity, snapshot: &Snapshot, query: &[(String, String)])
         "instance": identity.instance,
         "pause": projection.pause,
         "current": current,
+        "published_at": snapshot.published_at,
+    })
+}
+
+fn schedule(identity: &Identity, snapshot: &Snapshot, query: &[(String, String)]) -> Value {
+    let wanted = |name: &str| {
+        query
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.as_str())
+    };
+    let (guard, physical) = (wanted("guard"), wanted("physical_id"));
+    let entries = snapshot.schedule.as_ref().map(|entries| {
+        entries
+            .iter()
+            .filter(|e| {
+                guard.is_none_or(|g| e.guard_id == g)
+                    && physical.is_none_or(|p| e.physical_environment_id == p)
+            })
+            .collect::<Vec<_>>()
+    });
+    json!({
+        "instance": identity.instance,
+        "entries": entries,
         "published_at": snapshot.published_at,
     })
 }

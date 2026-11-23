@@ -8,9 +8,9 @@ use std::fmt;
 use super::freshness::FreshnessPolicy;
 use super::model::{
     Activity, Applicability, Attempt, AttemptOutcome, AttemptStatus, Conformity, Coverage, Current,
-    DependencyRow, Fact, Freshness, ObserverError, ObserverErrorCode, Pause, PauseReason, Recovery,
-    RecoveryState, SCHEMA_VERSION, SourceKind, StaleReason, Subject, SubjectKey, SubjectStatus,
-    Writer,
+    DependencyRow, Fact, Freshness, ObserverError, ObserverErrorCode, Pause, PauseReason,
+    READABLE_SCHEMA_VERSIONS, Recovery, RecoveryState, SCHEMA_VERSION, SourceKind, StaleReason,
+    Subject, SubjectKey, SubjectStatus, WorldChecks, Writer,
 };
 use crate::timestamp::Timestamp;
 
@@ -52,6 +52,9 @@ pub struct ObservedFacts {
     pub source_identity: Option<String>,
     /// The subject's dependency rows (replacing the previous ones).
     pub rows: Vec<DependencyRow>,
+    /// A uv world's three checks (replacing the previous ones); `None` for
+    /// every other subject.
+    pub world_checks: Option<WorldChecks>,
 }
 
 /// Why a transition was refused. Nothing was committed.
@@ -208,6 +211,7 @@ pub fn complete(
                 subject.stale_reason = None;
                 subject.source_identity = facts.source_identity.clone();
                 subject.rows = facts.rows.clone();
+                subject.world_checks = facts.world_checks.clone();
                 subject.last_success_at = Some(now);
                 subject.conformity = facts.conformity;
                 subject.activity = Activity::Idle;
@@ -219,6 +223,7 @@ pub fn complete(
                 subject.declared = None;
                 subject.latest = None;
                 subject.rows = Vec::new();
+                subject.world_checks = None;
                 subject.historical = false;
                 subject.dirty = false;
                 subject.stale_reason = None;
@@ -364,8 +369,16 @@ pub fn rebuilt(instance: &str, previous: Option<u64>, now: Timestamp) -> Current
 
 /// Structural checks a parsed `current.json` must pass beyond its types.
 pub fn validate(current: &Current) -> Result<(), String> {
-    if current.schema_version != SCHEMA_VERSION {
+    if !READABLE_SCHEMA_VERSIONS.contains(&current.schema_version) {
         return Err(format!("schema_version {}", current.schema_version));
+    }
+    if current.schema_version != SCHEMA_VERSION
+        && current.subjects.iter().any(|s| s.world_checks.is_some())
+    {
+        return Err(format!(
+            "schema_version {} has no world_checks",
+            current.schema_version
+        ));
     }
     if current.generation == 0 || current.committed_at.is_none() {
         return Err("a written generation has generation >= 1 and committed_at".into());
@@ -459,6 +472,7 @@ fn new_subject(descriptor: &SubjectDescriptor, activity: Activity) -> Subject {
         activity,
         coverage: Coverage::None,
         error: None,
+        world_checks: None,
         rows: Vec::new(),
     }
 }

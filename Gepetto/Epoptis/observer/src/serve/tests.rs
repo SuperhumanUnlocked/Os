@@ -141,6 +141,7 @@ fn committed_store(dir: &std::path::Path) -> Store {
                     conformity: Conformity::Conforms,
                     source_identity: None,
                     rows: Vec::new(),
+                    world_checks: None,
                 }),
             )
         })
@@ -149,9 +150,34 @@ fn committed_store(dir: &std::path::Path) -> Store {
     store
 }
 
+/// The published schedule of [`listen`]: one pair at its default, one set.
+fn schedule_view(due: Timestamp) -> Vec<ScheduleView> {
+    vec![
+        ScheduleView {
+            guard_id: "uv-world-root".into(),
+            physical_environment_id: "lane_1".into(),
+            cadence: Cadence::Daily,
+            last_due: Some(due),
+            last_run: None,
+            catchup: true,
+            next_due: Some(due.plus(Duration::from_secs(86_400))),
+        },
+        ScheduleView {
+            guard_id: "uv-world-root".into(),
+            physical_environment_id: "lane_2".into(),
+            cadence: Cadence::No,
+            last_due: None,
+            last_run: None,
+            catchup: false,
+            next_due: None,
+        },
+    ]
+}
+
 /// A listener over `store` on a free port.
 fn listen(store: &Store) -> (Server, Identity) {
-    let identity = Identity::new(INSTANCE, free_port()).unwrap();
+    let mut identity = Identity::new(INSTANCE, free_port()).unwrap();
+    identity.roots = vec!["lane_1", "lane_2"];
     let published: Published = Arc::new(ArcSwap::from_pointee(Snapshot {
         projection: store.projection(),
         active: true,
@@ -171,6 +197,9 @@ fn listen(store: &Store) -> (Server, Identity) {
             lost: 0,
             uncovered: 0,
         },
+        schedule: Some(schedule_view(
+            Timestamp::parse("2026-11-23T04:00:00.000Z").unwrap(),
+        )),
         published_at: Timestamp::now(),
     }));
     let server = Server::start(identity.clone(), published).unwrap();
@@ -296,6 +325,14 @@ fn only_the_paired_origin_is_served_cross_origin() {
             None,
         ),
         (
+            "GET /schedule, paired origin",
+            "GET",
+            "/schedule",
+            vec![("Origin", paired)],
+            200,
+            Some(paired),
+        ),
+        (
             "GET without Origin (no browser)",
             "GET",
             "/batch",
@@ -407,6 +444,21 @@ fn routes_answer_get_only_and_bound_their_input() {
         ("health", "GET", "/health", vec![], 200),
         ("current", "GET", "/current", vec![], 200),
         ("batch", "GET", "/batch", vec![], 200),
+        ("schedule", "GET", "/schedule", vec![], 200),
+        (
+            "schedule filters",
+            "GET",
+            "/schedule?guard=uv-world-root&physical_id=lane_1&_=1",
+            vec![],
+            200,
+        ),
+        (
+            "unknown schedule parameter",
+            "GET",
+            "/schedule?cadence=Daily",
+            vec![],
+            400,
+        ),
         ("cache buster", "GET", "/health?_=123", vec![], 200),
         ("unknown path", "GET", "/state", vec![], 404),
         ("prefix of a route", "GET", "/health/x", vec![], 404),
@@ -515,6 +567,32 @@ fn reads_equal_the_committed_state() {
         )
     );
 
+    // `/schedule`: every published entry, defaults included, or the filtered
+    // ones.
+    let due = Timestamp::parse("2026-11-23T04:00:00.000Z").unwrap();
+    let all = serde_json::to_value(schedule_view(due)).unwrap();
+    for (case, target, entries) in [
+        ("all", "/schedule", all.clone()),
+        (
+            "by environment",
+            "/schedule?physical_id=lane_2",
+            json!([all[1]]),
+        ),
+        ("by guard", "/schedule?guard=uv-world-root", all.clone()),
+        ("no match", "/schedule?guard=caddy", json!([])),
+    ] {
+        let reply = send(id.port, "GET", target, &[]).json();
+        assert_eq!(reply["entries"], entries, "{case}");
+        assert_eq!(reply["instance"], INSTANCE, "{case}");
+    }
+    assert_eq!(
+        all[0],
+        json!({"guard_id": "uv-world-root", "physical_environment_id": "lane_1",
+               "cadence": "Daily", "last_due": "2026-11-23T04:00:00.000Z", "last_run": null,
+               "catchup": true, "next_due": "2026-11-24T04:00:00.000Z"}),
+        "the wire shape"
+    );
+
     let health = send(id.port, "GET", "/health", &[]).json();
     for (field, value) in [
         ("service", json!(SERVICE)),
@@ -525,6 +603,7 @@ fn reads_equal_the_committed_state() {
         ("recovery", json!("NORMAL")),
         ("generation", on_disk["generation"].clone()),
         ("schema_version", json!(SCHEMA_VERSION)),
+        ("roots", json!(["lane_1", "lane_2"])),
         (
             "last_collection_at",
             on_disk["last_attempt"]["finished_at"].clone(),

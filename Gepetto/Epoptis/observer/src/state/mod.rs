@@ -21,7 +21,9 @@
 //!   one is loaded; one with a RUNNING attempt is first committed as
 //!   INTERRUPTED and AUTO_PAUSED. A corrupt document, an unknown
 //!   `schema_version` or another instance's `current.json` pauses the store in
-//!   memory and leaves the file untouched. A paused store refuses every write;
+//!   memory and leaves the file untouched. A `current.json` of the previous
+//!   schema ([`model::READABLE_SCHEMA_VERSIONS`]) is no pause: it is read as it
+//!   is and written in this build's schema by the next commit. A paused store refuses every write;
 //!   only [`rebuild_state`] clears a pause.
 
 pub mod batch;
@@ -50,8 +52,8 @@ use self::batch::{BatchRefusal, Outcome, SubjectDescriptor};
 use self::freshness::FreshnessPolicy;
 use self::lock::{InstanceLock, LockError};
 use self::model::{
-    AttemptOutcome, Current, ObserverError, Pause, PauseReason, SCHEMA_VERSION, Schedule,
-    ScheduleEntry, StaleCode, StaleReason, SubjectKey,
+    AttemptOutcome, Current, ObserverError, Pause, PauseReason, READABLE_SCHEMA_VERSIONS,
+    SCHEDULE_SCHEMA_VERSION, Schedule, ScheduleEntry, StaleCode, StaleReason, SubjectKey,
 };
 use crate::timestamp::Timestamp;
 
@@ -544,7 +546,9 @@ fn read_document<T: StateDocument>(
         Err(error) => return pause(PauseReason::CorruptState, format!("not JSON: {error}")),
     };
     match value.get("schema_version") {
-        Some(Value::Number(n)) if n.as_u64() == Some(u64::from(SCHEMA_VERSION)) => {}
+        Some(Value::Number(n))
+            if n.as_u64()
+                .is_some_and(|v| T::SCHEMAS.iter().any(|known| u64::from(*known) == v)) => {}
         Some(Value::Number(n)) => {
             return pause(PauseReason::UnknownSchema, format!("schema_version {n}"));
         }
@@ -576,16 +580,20 @@ fn read_document<T: StateDocument>(
 }
 
 trait StateDocument: DeserializeOwned {
+    /// The `schema_version`s read; any other pauses the store.
+    const SCHEMAS: &'static [u32];
     fn check(&self) -> Result<(), String>;
 }
 
 impl StateDocument for Current {
+    const SCHEMAS: &'static [u32] = &READABLE_SCHEMA_VERSIONS;
     fn check(&self) -> Result<(), String> {
         batch::validate(self)
     }
 }
 
 impl StateDocument for Schedule {
+    const SCHEMAS: &'static [u32] = &[SCHEDULE_SCHEMA_VERSION];
     fn check(&self) -> Result<(), String> {
         let pairs: Vec<(&str, &str)> = self
             .entries

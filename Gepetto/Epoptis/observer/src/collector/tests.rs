@@ -600,6 +600,56 @@ fn one_commit_holds_every_state_and_host_rows_stay_once() {
         subject("cargo-world-seed", "production").applicability,
         Applicability::NotApplicable
     );
+    // World checks: the run's `world_state` verbatim (without evidence) for
+    // every uv world, whatever its verdicts; none for any other subject.
+    let raw: serde_json::Value = serde_json::from_str(&fixture(r"D:\Prod\current", &at)).unwrap();
+    let stated = |guard: &str| {
+        let row = raw["observations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == guard)
+            .unwrap();
+        let world = &row["world_state"];
+        world.is_object().then(|| {
+            serde_json::json!(
+                ["lock_currency", "environment", "interpreter_conformity"]
+                    .iter()
+                    .map(|name| {
+                        let check = &world[*name];
+                        (
+                            (*name).to_string(),
+                            serde_json::json!({
+                                "check": check["check"],
+                                "verdict": check["verdict"],
+                                "observation_status": check["observation_status"],
+                                "detail": check["detail"],
+                            }),
+                        )
+                    })
+                    .collect::<serde_json::Map<_, _>>()
+            )
+        })
+    };
+    for (guard, kind) in [
+        ("uv-world-root", "all conform"),
+        ("uv-world-assessment", "one violates"),
+        ("uv-world-device-agents", "unknown"),
+        ("cargo-world-observer", "not a uv world"),
+        ("cargo-world-seed", "not applicable"),
+        ("caddy", "a tool"),
+    ] {
+        let kept = subject(guard, "production")
+            .world_checks
+            .map(|checks| serde_json::to_value(checks).unwrap());
+        assert_eq!(kept, stated(guard), "{guard} ({kind})");
+    }
+    assert!(
+        stated("uv-world-assessment")
+            .unwrap()
+            .to_string()
+            .contains("violates")
+    );
     let crates = subject("cargo-world-observer", "production").rows;
     assert!(
         crates

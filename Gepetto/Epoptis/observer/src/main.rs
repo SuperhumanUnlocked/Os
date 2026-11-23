@@ -301,12 +301,19 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
         }
     };
     identity.control = Some(control_server.name().to_string());
+    identity.roots = config
+        .roots
+        .entries()
+        .into_iter()
+        .filter_map(|(key, root)| root.map(|_| key))
+        .collect();
     let published: Published = Arc::new(ArcSwap::from_pointee(Snapshot {
         projection: store.projection(),
         active: false,
         queued: Vec::new(),
         waiting: Vec::new(),
         watch: Default::default(),
+        schedule: None,
         published_at: Timestamp::now(),
     }));
     let server = match Server::start(identity.clone(), published.clone()) {
@@ -365,7 +372,7 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
     event(&format!("{NAME} {VERSION} start"));
     event(&format!("  instance {}", config.instance));
     event(&format!(
-        "  listen   http://{} (GET /health, /current, /batch; reads only)",
+        "  listen   http://{} (GET /health, /current, /batch, /schedule; reads only)",
         server.local_addr()
     ));
     event(&format!(
@@ -394,9 +401,18 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
     let projection = runner.store.projection();
     match &projection.current {
         Some(current) => event(&format!(
-            "  current  generation {}, {} subject(s)",
+            "  current  generation {}, {} subject(s), schema {}{}",
             current.generation,
-            current.subjects.len()
+            current.subjects.len(),
+            current.schema_version,
+            if current.schema_version == state::model::SCHEMA_VERSION {
+                String::new()
+            } else {
+                format!(
+                    " (read as is; the next commit writes schema {})",
+                    state::model::SCHEMA_VERSION
+                )
+            }
         )),
         None => event(&format!(
             "  current  not loaded ({} left untouched)",

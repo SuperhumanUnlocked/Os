@@ -18,12 +18,13 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::report::{Applicability, CrateStatus, Declaration, Document, Row, Verdict};
+use super::report::{self, Applicability, CrateStatus, Declaration, Document, Row, Verdict};
 use crate::change::{RootKey, RootSet};
 use crate::state::batch::{ObservedFacts, Outcome, SubjectDescriptor};
 use crate::state::model::{
     Conformity, Current, DeclaredComparison, DependencyRow, Fact, FactSource, ObserverError,
     ObserverErrorCode, ReporterStatus, RootDeclared, RowKind, RowState, SourceKind, SubjectKey,
+    WorldCheck, WorldChecks,
 };
 use crate::timestamp::Timestamp;
 
@@ -208,7 +209,22 @@ fn subject_outcome(row: &Row, now: Timestamp) -> Outcome {
         conformity,
         source_identity: None,
         rows,
+        world_checks: row.world_state.as_ref().map(|world| WorldChecks {
+            lock_currency: world_check(&world.lock_currency),
+            environment: world_check(&world.environment),
+            interpreter_conformity: world_check(&world.interpreter_conformity),
+        }),
     })
+}
+
+/// One world check as the Reporter stated it (its evidence is not kept).
+fn world_check(check: &report::WorldCheck) -> WorldCheck {
+    WorldCheck {
+        check: check.check.clone(),
+        verdict: check.verdict,
+        observation_status: check.observation_status,
+        detail: check.detail.clone(),
+    }
 }
 
 /// A non-world row: its declared verdict, or UNKNOWN on a row error.
@@ -496,5 +512,6 @@ fn host_outcome(
         conformity,
         source_identity: None,
         rows: held,
+        world_checks: None,
     })
 }

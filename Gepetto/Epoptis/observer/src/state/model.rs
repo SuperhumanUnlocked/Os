@@ -9,10 +9,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::timestamp::Timestamp;
 
-/// `schema_version` of both documents written by this build (2 since BL-192
+/// `schema_version` of `current.json` written by this build (2 since BL-192
 /// AP-4: subjects carry `dirty`, `stale_reason` and `source_identity`; 3 since
-/// AP-5: subjects carry `rows`, conformity knows `NOT_DECLARED`).
-pub const SCHEMA_VERSION: u32 = 3;
+/// AP-5: subjects carry `rows`, conformity knows `NOT_DECLARED`; 4 since AP-7:
+/// world subjects carry `world_checks`).
+pub const SCHEMA_VERSION: u32 = 4;
+
+/// The `current.json` schema versions this build reads. A schema-3 document is
+/// read as it is (its subjects have no `world_checks`) and written as schema 4
+/// by the next commit; it never pauses the store. Any other version does.
+pub const READABLE_SCHEMA_VERSIONS: [u32; 2] = [3, SCHEMA_VERSION];
+
+/// `schema_version` of `schedule.json`: its format is unchanged since AP-5.
+pub const SCHEDULE_SCHEMA_VERSION: u32 = 3;
 
 /// Who wrote a document.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -233,6 +242,11 @@ pub struct Subject {
     /// Which of installed/declared/latest are present.
     pub coverage: Coverage,
     pub error: Option<ObserverError>,
+    /// World subjects only: the Reporter's three world checks of the last
+    /// success, verbatim; `None` for every other subject, a not-applicable
+    /// one, and a world not collected since schema 4 (absent in schema 3).
+    #[serde(default)]
+    pub world_checks: Option<WorldChecks>,
     /// The dependency rows the collector reported for this subject: a world's
     /// packages or crates, a tool's own row, the host's global rows.
     pub rows: Vec<DependencyRow>,
@@ -423,6 +437,37 @@ pub enum ObserverErrorCode {
     NotReported,
 }
 
+/// A uv world's three checks, as the Reporter's `world_state` states them; the
+/// subject's conformity is derived from their verdicts (all `conforms` →
+/// CONFORMS, any `violates` → DRIFT, else UNKNOWN).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorldChecks {
+    pub lock_currency: WorldCheck,
+    pub environment: WorldCheck,
+    pub interpreter_conformity: WorldCheck,
+}
+
+/// One world check: the Reporter's `check`, `verdict`, `observation_status`
+/// and `detail` (its reason), verbatim. Its `evidence` is not kept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorldCheck {
+    pub check: String,
+    pub verdict: CheckVerdict,
+    pub observation_status: ReporterStatus,
+    pub detail: String,
+}
+
+/// A world check's verdict, spelled as the Reporter spells it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CheckVerdict {
+    Conforms,
+    Violates,
+    Unknown,
+}
+
 /// One dependency row of a subject, as the Reporter stated it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -528,7 +573,7 @@ pub struct Schedule {
 impl Schedule {
     pub fn empty(instance: &str) -> Self {
         Self {
-            schema_version: SCHEMA_VERSION,
+            schema_version: SCHEDULE_SCHEMA_VERSION,
             writer: Writer::this_build(),
             instance: instance.to_string(),
             entries: Vec::new(),

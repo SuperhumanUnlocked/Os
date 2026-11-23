@@ -92,14 +92,71 @@ impl Runner {
                 .collect(),
             waiting: self.coordinator.waiting(),
             watch: self.watch_counts(),
+            schedule: self.schedule_view(now),
             published_at: now,
         }
+    }
+
+    /// Every configured (world, environment) pair's schedule entry, defaults
+    /// included, sorted as `schedule.json` is, each with its next due slot
+    /// after `now`; `None` while `schedule.json` is not loaded.
+    pub fn schedule_view(&self, now: Timestamp) -> Option<Vec<crate::serve::ScheduleView>> {
+        self.store.projection().schedule.as_ref()?;
+        let roots = self.source.roots();
+        let mut view: Vec<crate::serve::ScheduleView> = RootKey::ALL
+            .into_iter()
+            .filter(|env| roots.root(*env).is_some())
+            .flat_map(|env| {
+                roots.worlds(env).into_iter().map(move |world| {
+                    let entry = self.store.schedule_entry(world, env.as_str());
+                    crate::serve::ScheduleView {
+                        next_due: schedule::next_slot(entry.cadence, now, &*self.clock),
+                        guard_id: entry.guard_id,
+                        physical_environment_id: entry.physical_environment_id,
+                        cadence: entry.cadence,
+                        last_due: entry.last_due,
+                        last_run: entry.last_run,
+                        catchup: entry.catchup,
+                    }
+                })
+            })
+            .collect();
+        view.sort_by(|a, b| {
+            (&a.guard_id, &a.physical_environment_id)
+                .cmp(&(&b.guard_id, &b.physical_environment_id))
+        });
+        Some(view)
     }
 
     /// Apply one control request (BL-192 AP-6b) in the run loop. Returns the
     /// answer and the terminal lines it produced. Never runs a collection
     /// inline: a scan only queues; the coordinator runs it on later steps.
     pub fn apply_control(
+        &mut self,
+        request: &crate::control::Request,
+        me: &crate::control::Instance,
+        now: Timestamp,
+    ) -> (crate::control::Answer, Vec<String>) {
+        let (answer, mut lines) = self.decide_control(request, me, now);
+        if request.action != crate::control::Action::Status {
+            lines.insert(
+                0,
+                format!(
+                    "  control  {} {}: {}{}",
+                    request.action_id,
+                    wire(&request.action),
+                    wire(&answer.outcome),
+                    answer
+                        .reason
+                        .map(|r| format!(" {}", wire(&r)))
+                        .unwrap_or_default()
+                ),
+            );
+        }
+        (answer, lines)
+    }
+
+    fn decide_control(
         &mut self,
         request: &crate::control::Request,
         me: &crate::control::Instance,
@@ -242,8 +299,13 @@ impl Runner {
                         Ok(_) => {
                             let next = schedule::next_slot(cadence, now, &*self.clock);
                             lines.push(format!(
-                                "  control  schedule {}: {cadence:?} for {count} scope(s), next due {}",
-                                targets.iter().map(|t| t.as_str()).collect::<Vec<_>>().join("+"),
+                                "  control  schedule {}: {} for {count} scope(s), next due {}",
+                                targets
+                                    .iter()
+                                    .map(|t| t.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join("+"),
+                                wire(&cadence),
                                 next.map_or_else(|| "never".to_string(), |slot| slot.to_string())
                             ));
                             crate::control::Answer {
@@ -261,18 +323,6 @@ impl Runner {
                 }
             }
         };
-        if request.action != Action::Status {
-            lines.insert(
-                0,
-                format!(
-                    "  control  {} {:?}: {:?}{}",
-                    request.action_id,
-                    request.action,
-                    answer.outcome,
-                    answer.reason.map(|r| format!(" {r:?}")).unwrap_or_default()
-                ),
-            );
-        }
         (answer, lines)
     }
 
@@ -575,4 +625,14 @@ pub fn initial_targets(store: &Store, roots: &crate::change::RootSet) -> Vec<Sub
             })
         })
         .collect()
+}
+
+/// A control or schedule value as the wire spells it (`request_scan`, `BUSY`,
+/// `BATCH_ACTIVE`, `Daily`), never the Rust debug form.
+pub(crate) fn wire<T: serde::Serialize>(value: &T) -> String {
+    match serde_json::to_value(value) {
+        Ok(serde_json::Value::String(text)) => text,
+        Ok(other) => other.to_string(),
+        Err(_) => "?".into(),
+    }
 }

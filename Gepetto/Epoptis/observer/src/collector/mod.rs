@@ -63,8 +63,15 @@ struct Running {
     identity: String,
     selection: Vec<SubjectKey>,
     sample: (Instant, Duration),
-    peak_cores: f64,
+    /// The highest mean core use over one whole [`PEAK_WINDOW`]; `None` until
+    /// a window completed.
+    peak_cores: Option<f64>,
 }
+
+/// The window the peak core figure is averaged over. CPU time is charged in
+/// scheduler quanta and a finished child's time arrives at once, so a shorter
+/// window reports bursts no machine could run.
+pub const PEAK_WINDOW: Duration = Duration::from_secs(2);
 
 /// What one run cost, for the terminal and the report.
 #[derive(Debug, Clone, PartialEq)]
@@ -279,7 +286,7 @@ impl ReporterCollector {
             identity,
             selection: selection.to_vec(),
             sample: (now, Duration::ZERO),
-            peak_cores: 0.0,
+            peak_cores: None,
         });
         Ok(())
     }
@@ -349,13 +356,16 @@ impl ReporterCollector {
         let usage = running.job.usage();
         let tree = running.job.tree_usage();
         running.job.terminate();
+        let wall = running.started_at.elapsed();
+        // A run shorter than one window has no window peak: its mean stands in.
+        let mean = (usage.cpu + tree.outside_cpu).as_secs_f64() / wall.as_secs_f64().max(1e-3);
         let stats = RunStats {
             target: running.env.as_str().into(),
-            wall: running.started_at.elapsed(),
+            wall,
             exit,
             usage,
             tree: tree.clone(),
-            peak_cores: running.peak_cores,
+            peak_cores: running.peak_cores.unwrap_or(mean),
             verdict: verdict.into(),
         };
         self.lines.push(format!(
@@ -430,10 +440,10 @@ impl Collector for ReporterCollector {
         let now = Instant::now();
         let usage = running.job.usage();
         let cpu = usage.cpu + running.job.tree_usage().outside_cpu;
-        let span = now.duration_since(running.sample.0).as_secs_f64();
-        if span >= 0.25 {
-            let cores = cpu.saturating_sub(running.sample.1).as_secs_f64() / span;
-            running.peak_cores = running.peak_cores.max(cores);
+        let span = now.duration_since(running.sample.0);
+        if span >= PEAK_WINDOW {
+            let cores = cpu.saturating_sub(running.sample.1).as_secs_f64() / span.as_secs_f64();
+            running.peak_cores = Some(running.peak_cores.map_or(cores, |peak| peak.max(cores)));
             running.sample = (now, cpu);
         }
         if running.started_at.elapsed() > self.settings.deadline {
@@ -460,7 +470,9 @@ impl Collector for ReporterCollector {
             .iter()
             .all(|(_, o)| matches!(o, Outcome::Unobserved(_)));
         let verdict = match outcomes.first() {
-            Some((_, Outcome::Unobserved(error))) if failed => format!("failed ({:?})", error.code),
+            Some((_, Outcome::Unobserved(error))) if failed => {
+                format!("failed ({})", crate::runner::wire(&error.code))
+            }
             _ => "collected".to_string(),
         };
         self.finish(running, Some(exit), &verdict);
