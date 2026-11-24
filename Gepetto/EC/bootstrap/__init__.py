@@ -16,8 +16,9 @@ Impure half:
 
 Boundary:
   - Config is read ONLY through `Gepetto.config.loader` (AC8).
-  - Managed scope is the five launcher-started services. Tunnel and MCP stdio
-    adapters are out. Heavy is a separate lifecycle scope.
+  - Managed scope is six services: the five launcher-started Workbench
+    services and the optional Epoptis Observer (`epoptis`). Tunnel and MCP
+    stdio adapters are out. Heavy is a separate lifecycle scope.
 """
 
 from __future__ import annotations

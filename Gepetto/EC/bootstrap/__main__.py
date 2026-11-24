@@ -82,14 +82,17 @@ usage:
   gepetto lane-provision <args>                  build this dev lane's state (forwarded to
                                                  the persistence CLI; its exit code)
 
-Default scope is the five managed Workbench services. Unknown identities and
+Default scope is the six managed services: the five Workbench services and,
+as the sixth and optional one, the Epoptis Observer. Unknown identities and
 invalid arguments exit 2. There is no --force. --release never restores a
 database unattended: a planned restore stops the start and names the
 recover command.
 
 exit codes:
   0  SUCCESS           START/RESTART READY; STOP all STOPPED; STATUS all READY or STOPPED
-  3  DEGRADED          START/RESTART DEGRADED_USABLE; STATUS BLOCKED without CONFLICT/UNKNOWN
+  3  DEGRADED          START/RESTART DEGRADED_USABLE; STOP/RESTART only the Observer
+                       not stopped (ISOLATED_NOT_STOPPED); STATUS BLOCKED without
+                       CONFLICT/UNKNOWN
   1  FAILED            refused or failed lifecycle outcome; STATUS CONFLICT/UNKNOWN
   2  USAGE             the entry could not be used
 
