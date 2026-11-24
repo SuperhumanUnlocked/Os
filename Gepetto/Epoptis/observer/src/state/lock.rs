@@ -105,12 +105,7 @@ pub fn is_held(dir: &Path) -> io::Result<bool> {
 /// per-instance part of the lock name and of the stop event name.
 pub(crate) fn directory_hash(canonical: &Path) -> u64 {
     let text = canonical.to_string_lossy().to_lowercase();
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in text.as_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    hash
+    crate::change::identity::fnv1a(crate::change::identity::FNV_OFFSET, text.as_bytes())
 }
 
 /// The mutex name of a canonical directory path.

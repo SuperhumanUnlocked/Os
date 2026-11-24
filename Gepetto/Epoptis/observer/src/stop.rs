@@ -1,4 +1,4 @@
-//! Orderly stop from outside (BL-192 AP-6a): a named, per-instance Windows
+//! Orderly stop from outside: a named, per-instance Windows
 //! event.
 //!
 //! A running Observer creates `Local\epoptis-observer-stop-<hash>` right after
@@ -30,11 +30,15 @@ use crate::state::lock;
 
 /// The event name of the existing state directory `state_dir`.
 pub fn event_name(state_dir: &Path) -> io::Result<String> {
-    let canonical = std::fs::canonicalize(state_dir)?;
-    Ok(format!(
+    Ok(canonical_event_name(&std::fs::canonicalize(state_dir)?))
+}
+
+/// The event name of a canonical state directory path (`\\?\` prefix included).
+fn canonical_event_name(canonical: &Path) -> String {
+    format!(
         "Local\\epoptis-observer-stop-{:016x}",
-        lock::directory_hash(&canonical)
-    ))
+        lock::directory_hash(canonical)
+    )
 }
 
 /// The running instance's own stop event.
@@ -131,5 +135,21 @@ pub fn request(state_dir: &Path, wait: Duration) -> io::Result<Stopped> {
             return Ok(Stopped::StillRunning);
         }
         std::thread::sleep(POLL);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    /// The shared vector of the stop-event name rule. The lane command's `probe`
+    /// (`Invoke-Observer.ps1`) derives the same name; its test
+    /// (`dependency_reporting/tests/test_world_state.py`) pins the same pair.
+    #[test]
+    fn the_event_name_of_a_canonical_state_dir_is_the_shared_vector() {
+        assert_eq!(
+            super::canonical_event_name(Path::new(r"\\?\D:\Gepetto_State\epoptis\observer")),
+            r"Local\epoptis-observer-stop-92ef138555cfb39e"
+        );
     }
 }

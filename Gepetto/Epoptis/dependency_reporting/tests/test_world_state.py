@@ -649,11 +649,19 @@ def _lc_stand_in_exe(tmp_path_factory) -> bytes:
 
 
 def _lc_event_name(state_dir: Path) -> str:
-    canonical = "\\\\?\\" + os.path.realpath(state_dir)
+    return _lc_event_name_of("\\\\?\\" + os.path.realpath(state_dir))
+
+
+def _lc_event_name_of(canonical: str) -> str:
     value = 0xCBF29CE484222325
     for byte in canonical.lower().encode("utf-8"):
         value = ((value ^ byte) * 0x00000100000001B3) & 0xFFFFFFFFFFFFFFFF
     return f"Local\\epoptis-observer-stop-{value:016x}"
+
+
+# The stop-event name rule's shared vector, pinned by the Observer too
+# (`Epoptis/observer/src/stop.rs`, the test of `canonical_event_name`).
+_LC_EVENT_VECTOR = ("\\\\?\\D:\\Gepetto_State\\epoptis\\observer", "Local\\epoptis-observer-stop-92ef138555cfb39e")
 
 
 def _lc_probe_root(tmp_path: Path, exe: bytes, control: str | None) -> tuple[Path, Path, Path]:
@@ -730,6 +738,10 @@ class TestLaneCommandProbe:
         result = _lc_run(root, "probe", "47999", "-Config", str(config))
         assert result.returncode == 2, result.stdout + result.stderr
         assert "port 47999: no instance in" in result.stdout
+
+    def test_the_event_name_rule_meets_the_observer_s_shared_vector(self):
+        canonical, name = _LC_EVENT_VECTOR
+        assert _lc_event_name_of(canonical) == name
 
 
 # --- rule tables ------------------------------------------------------------
