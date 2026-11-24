@@ -407,6 +407,27 @@ def test_startup_check_valid_and_invalid(env, caplog):
     assert gate.precheck(A, "read", channel="http").cluster == "file_access"
 
 
+def test_startup_check_skips_a_cluster_this_composition_gives_no_kinds(env, caplog):
+    """`observer_control` routes outside REGISTRY: without injected kinds (MCP)
+    its grants cannot be judged and are not reported, and they still grant
+    nothing there; with the HTTP composition's kinds a wrong kind is reported."""
+    env["tooling"].set_grant(A, "observer_control", "request_scan", "auto", actor="t")
+    clients = MKStore(env["gov"]).list_clients()
+    descs = descriptors_from_manifest(MANIFEST)
+    assert grant_declaration_issues(clients, descs) == []
+    with caplog.at_level(logging.WARNING, logger=cg.__name__):
+        compose_capability_gate(
+            store=MKStore(env["gov"]), session_store=env["sessions"],
+            session_request_store=env["requests"], pending_store=env["hub"].store,
+            manifest=MANIFEST,
+        )
+    assert [r for r in caplog.records if r.name == cg.__name__] == []
+    assert CapabilityProjection(None, descs).declared_kinds("observer_control") == frozenset()
+    kinds = {**registry_action_kinds(descs), "observer_control": {"configure_schedule": "configure_schedule"}}
+    wrong = f"{A}: kind 'request_scan' is not an action kind of cluster 'observer_control'"
+    assert wrong in grant_declaration_issues(clients, descs, kinds)
+
+
 def test_startup_check_failure_is_one_warning_not_a_crash(env, caplog):
     class _Broken:
         def list_clients(self):
