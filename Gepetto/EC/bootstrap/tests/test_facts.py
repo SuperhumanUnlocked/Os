@@ -7,6 +7,7 @@ import pytest
 
 from Gepetto.EC.bootstrap.facts import (
     _CADDY_ENV,
+    EPOPTIS_PORT_OFFSET,
     SERVICE_FACTS,
     WORKBENCH_UI,
     CwdAnchor,
@@ -227,3 +228,13 @@ def _service_fact(*, depends_on=(), evidence=None) -> ServiceFact:
         bootstrap_required=True,
         depends_on=depends_on,
     )
+
+
+def test_the_observer_port_offset_is_the_observer_s_port_contract():
+    """The Observer port MainHost derives (Caddy + offset) is the one the
+    Observer listens on: `port_contract.rs` writes the offset once."""
+    rust = (
+        Path(__file__).resolve().parents[3] / "Epoptis" / "observer" / "src" / "port_contract.rs"
+    ).read_text(encoding="utf-8")
+    declared = re.findall(r"pub const OS_PORT_OFFSET: u16 = (\d+);", rust)
+    assert declared == [str(EPOPTIS_PORT_OFFSET)]
