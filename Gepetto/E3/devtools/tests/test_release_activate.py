@@ -2471,7 +2471,6 @@ _BEFORE_THE_STOP = [
 ]
 
 
-@pytest.mark.gepetto_proof("dev.release_tooling.oracle.refusal")
 def _without_observer_fact(release: Path) -> None:
     """`release`'s own bootstrap code without the Observer fact: an outgoing
     release older than BL-192 AP-8, whose service probes name no Observer port."""
@@ -2497,6 +2496,7 @@ def _listening(port: int):
         yield
 
 
+@pytest.mark.gepetto_proof("dev.release_tooling.oracle.refusal")
 class TestObserverAbsenceProof:
     """BL-192 AP-9 WO-9-D (Part B D1.2): no pointer moves unless the
     instance's Observer is proven absent -- the `probe` of the lane command of
@@ -2620,6 +2620,7 @@ class TestObserverAbsenceProof:
         assert prod.probe_calls(temp) == [f"probe {port} root={candidate}"]
 
 
+@pytest.mark.gepetto_proof("dev.release_tooling.oracle.refusal")
 class TestCutoverRefusals:
     @pytest.mark.parametrize("args,text", [
         pytest.param(("activate", "-Tag", "r2"), "{broken", id="activate-not-json"),
