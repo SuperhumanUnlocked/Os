@@ -39,7 +39,7 @@ export class PendingOperationError extends Error {
 /**
  * The HTTP statuses at which the two Observer control routes answer an
  * `ObserverActionResponse` body (EC/file_service/dtos/ui/observer.py): the
- * body decides, never the status (BL-192 AP-7, WO-7-D).
+ * body decides, never the status.
  */
 const OBSERVER_ACTION_STATUSES = Object.freeze([200, 403, 409, 503, 500]);
 
@@ -396,7 +396,7 @@ export class AccessClient extends GepettoApiClient {
     return await response.json();
   }
 
-  // Observer control (BL-192 AP-7, WO-7-D): the two governed actions, through
+  // Observer control: the two governed actions, through
   // S1 (`observer_control`), never to the Observer itself.
 
   /**

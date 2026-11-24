@@ -1,4 +1,4 @@
-// Pure rules for the page's two governed actions (BL-192 AP-7, WO-7-D/7-G):
+// Pure rules for the page's two governed actions:
 // what the page asks S1 for, and what an answer means. No DOM, no fetch, no
 // clock, no globals.
 //
@@ -18,7 +18,7 @@
 
 import { ENVIRONMENTS, SCOPE_ALL, envLabel } from './guards-model.js';
 
-/** The scopes the page sends (WO-7-G): `all` (Scan all, Recover) and each environment line. */
+/** The scopes the page sends: `all` (Scan all, Recover) and each environment line. */
 export const ACTION_SCOPES = Object.freeze([SCOPE_ALL, ...ENVIRONMENTS.map((e) => e.id)]);
 
 /** The schedule control: [cadence on the wire, label]. Off is `No`. */
@@ -29,7 +29,7 @@ export const SCHEDULE_CHOICES = Object.freeze([
   Object.freeze(['Monthly', 'Monthly']),
 ]);
 
-/** The Governance hint for a missing grant (PL wording, WO-7-D). */
+/** The Governance hint for a missing grant (PL wording). */
 export const NOT_GRANTED_TEXT = 'Not granted: grant observer_control (auto) to internal_0 in Governance';
 export const MODE_NOT_AUTO_TEXT = 'The grant mode must be auto';
 

@@ -1,6 +1,5 @@
-// Pure mapping for the Os view "Epoptis Observer" and its Dependency Guard
-// (BL-192 AP-7, WO-7-G/7-H): Observer documents in, environment lines, list
-// rows and words out. No DOM,
+// Pure mapping for the Os view "Epoptis Observer" and its Dependency Guard:
+// Observer documents in, environment lines, list rows and words out. No DOM,
 // no fetch, no clock reads (times are passed in), no globals.
 //
 // Sources (Observer FACT_SHEET, binding):
@@ -34,7 +33,7 @@ export const SHOW_LABELS = Object.freeze({
   lane_1: 'Development Lane 1', lane_2: 'Development Lane 2',
 });
 
-/** The five areas (PL ruling, WO-7-H); an unmapped id is shown as it is. */
+/** The five areas (PL ruling); an unmapped id is shown as it is. */
 export const AREA_NAMES = Object.freeze({
   'uv-world-root': 'Os (Python)',
   'uv-world-assessment': 'Assessment Center (Python)',
@@ -46,7 +45,7 @@ export const AREA_NAMES = Object.freeze({
   [HOST_GUARD]: 'Tools',
 });
 
-/** The dependency name of a subject shown as one row (no rows, no checks; WO-7-H). */
+/** The dependency name of a subject shown as one row (no rows, no checks). */
 export const SUBJECT_NAMES = Object.freeze({
   'cargo-world-seed': 'Crate stock (seed)',
   'cargo-world-observer': 'Observer',
@@ -59,7 +58,7 @@ export function subjectName(guard) {
 /** A subject's own fact longer than this is shortened in its cell (the whole text in `full`). */
 export const SHORT_FACT = 32;
 
-/** The guards of the entry level (WO-7-H): one tile each, in this order. */
+/** The guards of the entry level: one tile each, in this order. */
 export const GUARDS = Object.freeze([
   Object.freeze({ id: 'dependency', title: 'Dependency Guard' }),
 ]);
@@ -69,7 +68,7 @@ export function areaLabel(id) {
 }
 
 /**
- * The Spark agent in production (PL ruling, WO-7-G): deployed to the Spark
+ * The Spark agent in production (PL ruling): deployed to the Spark
  * from the MainHost's lock, so its installed side is not measured here. Its
  * package rows without an installed fact, and its unknown environment and
  * interpreter checks, are `Deployed`: never a deviation, never not verifiable.
@@ -78,7 +77,7 @@ export const SPARK_AGENT = Object.freeze({ guard: 'uv-world-device-agents', env:
 const DEPLOYED_CHECKS = Object.freeze(['environment', 'interpreter_conformity']);
 export const DEPLOYED_TEXT = 'deployed';
 
-/** Badge vocabulary (PL rulings, WO-7-G): word + `data-status` of `.os-badge`. */
+/** Badge vocabulary (PL rulings): word + `data-status` of `.os-badge`. */
 export const STATUS = Object.freeze({
   DEVIATION: Object.freeze({ word: 'Deviation', badge: 'degraded' }),
   OK: Object.freeze({ word: 'As declared', badge: 'healthy' }),
@@ -224,7 +223,7 @@ function subjectRow(subject, base) {
     const text = value(fact);
     return text.length > SHORT_FACT ? `${text.slice(0, SHORT_FACT - 1)}…` : text;
   };
-  const status = never ? 'NO_DATA' : (subject.conformity === 'NOT_DECLARED' ? 'NOT_DECLARED' : statusKey(subject.conformity));
+  const status = never ? 'NO_DATA' : statusKey(subject.conformity);
   const full = [['Installed', subject.installed], ['Declared', subject.declared], ['Latest', subject.latest]]
     .filter(([, fact]) => value(fact).length > SHORT_FACT).map(([name, fact]) => `${name}: ${value(fact)}`);
   return {
@@ -335,7 +334,7 @@ function nounCount(n, one, many) {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-/** The view's one time format (WO-7-K): date and hour:minute in the browser's locale, no seconds; null without a time. */
+/** The view's one time format: date and hour:minute in the browser's locale, no seconds; null without a time. */
 export function shortTime(iso) {
   if (!iso) return null;
   const date = new Date(iso);

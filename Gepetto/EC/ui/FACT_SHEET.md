@@ -2,8 +2,8 @@
 
 **Component:** Gepetto.EC.UI
 **Fact Sheet Version:** v4.0.0
-**Describes Code Version:** `ee61873b` (+ BL-185 AP-9b-2, comments only)
-**Last Updated:** 2026-11-23
+**Describes Code Version:** `98870408` (uiBuild `2026-11-24.1`)
+**Last Updated:** 2026-11-24
 **Maintainer:** Mirko Kubin
 **Status:** Active
 
@@ -523,7 +523,7 @@ cluster `observer_control`).
       select (`Issues | All`, default Issues: deviation, not verifiable,
       outdated). The filters combine. `Newer available` is a filter only:
       never an issue, never counted, never a deviation. Entering the page
-      shows `All` with data. Each world check is a row (`Check` under its
+      shows Environment `All` with Status `Issues`. Each world check is a row (`Check` under its
       name). Host rows appear once per selection, their environments named
       in the first column, Declared the distinct per-root declarations,
       Status the combination of the covered roots (Deviation, else Not
@@ -567,7 +567,7 @@ cluster `observer_control`).
     `configure-schedule {scope: <env>, cadence}` on a change (Off = `No`).
   - One request at a time, never retried: while it is in flight every
     action control is disabled with `aria-busy="true"`; all are unavailable
-    unless the Observer is READY or PAUSED (or without an AccessClient).
+    unless the Observer is READY or PAUSED and an AccessClient is present.
   - **Outcome** (`actionOutcome`, one mapping; the body decides, not the
     HTTP code), shown as a badge in the title line and an `.os-toast` that
     names the targets the Observer returned:
@@ -627,8 +627,9 @@ cluster `observer_control`).
   actions are `.os-btn-secondary`, the selects `.os-select`, the list
   `.os-table`, outcomes `.os-badge` and `.os-toast`; read errors are
   `.os-callout[data-status=offline]`, waiting is `.os-pending`, empty is
-  `.os-empty`. At ≤900 px each environment line takes two columns, the
-  title line wraps and the list scrolls sideways.
+  `.os-empty`. At ≤900 px the page scrolls as a whole, an environment line's
+  name takes its own row, the title line's actions wrap to the left and the list
+  scrolls sideways.
 
 
 ## Smoke Test

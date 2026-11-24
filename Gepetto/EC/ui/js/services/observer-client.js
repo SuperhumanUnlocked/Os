@@ -1,4 +1,4 @@
-// ESM. The Os page's read client for its paired Epoptis Observer (BL-192 AP-7).
+// ESM. The Os page's read client for its paired Epoptis Observer.
 //
 // The Observer is not behind Caddy: it listens on its own loopback port, the
 // page's port + OBSERVER_PORT_OFFSET (the port contract of

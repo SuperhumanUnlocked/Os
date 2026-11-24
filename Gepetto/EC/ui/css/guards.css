@@ -1,4 +1,4 @@
-/* The view "Epoptis Observer" (BL-192 AP-7, WO-7-G/7-H): layout only (concept
+/* The view "Epoptis Observer": layout only (concept
  * §D5a). Every look is the shared rule set of css/components.css (os-section,
  * os-compact, os-card, os-card-button, os-badge, os-btn, os-select, os-input,
  * os-table, os-empty, os-pending, os-callout, os-meta, os-strip, os-toast);
@@ -46,8 +46,8 @@
 }
 .guards-view .guards-list > .guards-table-wrap { flex: 1 1 auto; }
 
-/* The title line: title, Observer badge, outcome, then Last updated and the
- * scan (or Recover) at the right. */
+/* The title line: title, Observer badge, outcome, then the scan (or Recover)
+ * at the right. */
 .guards-head {
   display: flex;
   flex-wrap: wrap;
@@ -102,7 +102,7 @@
   align-items: center;
   gap: var(--os-space-1) var(--os-space-2);
 }
-/* One row of equal badges (WO-7-K): the name, the figures, the two times;
+/* One row of equal badges: the name, the figures, the two times;
  * a badge never breaks inside; the schedule and Scan sit at the right. */
 .guards-line > .guards-line-name { flex: 0 0 150px; }
 .guards-line > .guards-line-state { flex: 0 1 auto; align-items: center; }

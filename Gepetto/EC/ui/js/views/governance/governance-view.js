@@ -59,7 +59,7 @@ export const GRANT_MODE_LABELS = {
   confirmation: 'Confirmation',
 };
 
-// BL-192 AP-7 (WO-7-D): clusters whose routes run only under `auto` (S1
+// Clusters whose routes run only under `auto` (S1
 // answers any other mode with 409 unsupported_action), so Governance offers
 // only that mode for them.
 export const AUTO_ONLY_CLUSTERS = Object.freeze(['observer_control']);

@@ -1,6 +1,6 @@
 // No fetch, no storage, no window/document globals. The Os view "Epoptis
-// Observer" (BL-192 AP-7, WO-7-G/7-H): what the paired Epoptis Observer
-// knows, and the two governed actions on it.
+// Observer": what the paired Epoptis Observer knows, and the two governed
+// actions on it.
 //
 // Two levels, each a state inside this one registered view (PL ruling,
 // WO-7-H); entering the view shows the entry level, a poll never changes it:
@@ -8,11 +8,11 @@
 //               (guards-model.js GUARDS; today the Dependency Guard): per
 //               environment its line state and `Updated`. One control each.
 //   dependency  the Dependency Guard page, compact (`os-compact`) and fixed
-//               to the view's height (WO-7-I): only the list rows scroll.
+//               to the view's height: only the list rows scroll.
 //               title line   title, Observer badge, last outcome, `Scan all`
 //                            (`Recover` while paused);
 //               upper box    one narrow line per environment, one row of
-//                            equal badges (WO-7-K): the deviations state, the
+//                            equal badges: the deviations state, the
 //                            figures (updates, not verifiable: buttons that
 //                            set the list filters), Outdated, Scanning,
 //                            Updated, Next scan; then schedule and Scan;
@@ -51,7 +51,7 @@ export const RECOVER_TEXT = 'The Observer is paused. Recover clears the pause an
 export const EMPTY_TEXT = 'No rows match the filters.';
 export const ISSUES_HINT = 'Choose All under Status to see every dependency.';
 /**
- * The hook class of every element this view toggles with `hidden` (WO-7-J).
+ * The hook class of every element this view toggles with `hidden`.
  * Each such element carries exactly one of them; css/guards.css's hidden rule
  * must win over every `display` rule that can match it, and the static guard
  * in js/panels/guards-view.test.js reads this list (not a copy).
@@ -237,7 +237,7 @@ export function createGuardsView({ observerClient, accessClient = null, platform
     control.setAttribute('aria-busy', action.inFlight ? 'true' : 'false');
   }
 
-  // A figure badge that sets the list filters (WO-7-K): a real button.
+  // A figure badge that sets the list filters: a real button.
   function _figure(key, text, label, onClick) {
     const status = STATUS[key] || STATUS.UNKNOWN;
     const button = _el('button', { className: 'os-badge os-badge-button', text,
@@ -423,7 +423,7 @@ export function createGuardsView({ observerClient, accessClient = null, platform
       const state = _el('span', { className: 'os-strip guards-line-state' });
       const updated = _el('span', { className: 'os-badge guards-line-updated' });
       const next = _el('span', { className: 'os-badge guards-line-next' });
-      const schedule = _select(`Schedule of ${label}`, SCHEDULE_CHOICES.map(([v, t]) => [v, t]),
+      const schedule = _select(`Schedule of ${label}`, SCHEDULE_CHOICES,
         (v) => _setSchedule(env, v));
       const scan = _button('Scan', () => _scan(env), { label: `Scan ${label}` });
       const controls = _el('span', { className: 'guards-line-controls' });

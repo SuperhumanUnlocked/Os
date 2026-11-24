@@ -31,7 +31,7 @@ import {
 } from './factories.js';
 import { ObserverClient } from '../services/observer-client.js';
 //
-// Home (BL-185 AP-X-3a, PL ruling E25): the fourth view and the rail's first
+// Home (BL-185 AP-X-3a, PL ruling E25): a view of its own and the rail's first
 // item. It reads only the status summary, so it is registered here, after the
 // summary exists and before the first navigation. Start rule: a new start (a
 // new tab or browser) opens Home; a plain reload restores the last view
@@ -49,7 +49,7 @@ export const RAIL_TITLES = Object.freeze({
   guards: 'Epoptis Observer',
 });
 
-/** The rail and workspace order: Home first (E25), then the three views. */
+/** The rail and workspace order: Home first (E25), then the views (VIEW_IDS). */
 export const SHELL_VIEW_IDS = Object.freeze([HOME_VIEW_ID, ...VIEW_IDS]);
 
 /** E25: the per-tab "this tab has started" flag (sessionStorage only). */

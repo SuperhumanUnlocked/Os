@@ -1399,7 +1399,8 @@ test('AP-4c-2 entry: boot renders the shell, mounts Chat and starts the one stor
     assert.deepEqual(wrappers.map((w) => w.style.display), ['none', '', 'none', 'none', 'none'], 'only the active view shows');
     assert.ok(host.tabs.children[1].classList.contains('active'));
     assert.ok(wrappers[1].children.length > 0, 'the Chat view mounted into its wrapper');
-    assert.equal(wrappers[0].children.length + wrappers[2].children.length + wrappers[3].children.length, 0, 'nothing else mounted');
+    assert.equal(wrappers[0].children.length + wrappers[2].children.length + wrappers[3].children.length
+      + wrappers[4].children.length, 0, 'nothing else mounted');
 
     assert.deepEqual(calls, { hydrate: 1, startPolling: 1 });
     const loops = Array.from(host.intervals.entries()).filter(([, t]) => t.ms === f.STORE_POLL_MS);
@@ -3730,7 +3731,7 @@ test('AP-X-3a header: the wordmark is the Home button (accessible name, native b
   assert.ok(!/tabindex="-1"|aria-disabled/.test(button), 'focusable and enabled');
 });
 
-test('AP-X-3a D5a: eight sheets, all tokens-only; home.css lays out on the app background, waves are the token (<= .5, no pointer, no motion)', () => {
+test('AP-X-3a D5a: nine sheets, all tokens-only; home.css lays out on the app background, waves are the token (<= .5, no pointer, no motion)', () => {
   const ui = path.join(__dirname, '..', '..');
   const html = fs.readFileSync(path.join(ui, 'index.html'), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
   const linked = [...html.matchAll(/<link rel="stylesheet" href="css\/([^"?]+)\?v=[^"]+">/g)].map((m) => m[1]);

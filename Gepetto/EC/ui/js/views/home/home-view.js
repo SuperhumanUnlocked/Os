@@ -1,6 +1,7 @@
 // Home (BL-185 AP-X-3a, PL ruling E25): the Os entry point. An elegant start,
 // not a dashboard: the large wordmark, one compact system line and the entry
-// tiles, one per rail view in the rail's order. It is informational only: the tiles navigate and nothing else.
+// tiles, one per rail view in the rail's order. It is informational only: the
+// tiles navigate and nothing else.
 //
 // D2 view port (mount / activate / deactivate / dispose). Its only inputs are:
 //   - `statusSummary`, the app-owned status owner (status-summary.js). Home

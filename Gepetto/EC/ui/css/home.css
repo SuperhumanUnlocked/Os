@@ -81,7 +81,8 @@
   font-size: var(--os-font-size-meta);
 }
 
-/* The entry tiles: three elev-1 cards in a row; one column on a narrow window. */
+/* The entry tiles: one elev-1 card per rail view, four in a row, two on a
+ * medium window, one column on a narrow one. */
 .os-home-tiles {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

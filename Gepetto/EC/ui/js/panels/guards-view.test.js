@@ -826,7 +826,7 @@ test('entry level: an unavailable Observer keeps the tile with Unavailable and n
   view.dispose();
 });
 
-test('Dependency Guard: compact title line, the filter row inside the upper box, Issues, the list with data', async () => {
+test('Dependency Guard: compact title line, no filter in the upper box, Issues, the list with data', async () => {
   const { view, root } = await openView(ready());
   enter(root);
   const guard = level(root, 'guard');

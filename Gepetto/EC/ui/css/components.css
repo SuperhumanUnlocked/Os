@@ -1046,7 +1046,7 @@ textarea.os-input { resize: vertical; }
   mask: var(--os-section-glyph) center / 20px 20px no-repeat;
 }
 
-/* --- density and the card as one control (BL-192 WO-7-H) --------------------- */
+/* --- density and the card as one control --------------------- */
 
 /* Compact: a container that leaves the room to a long list below it. Controls
  * are one spacing step lower than the standard control height; sections and
@@ -1069,11 +1069,10 @@ textarea.os-input { resize: vertical; }
   row-gap: var(--os-space-2);
   padding: var(--os-space-2) var(--os-space-3);
 }
-.os-table.os-compact td { padding: var(--os-space-1) var(--os-space-3); }
-
+.os-table.os-compact td,
 .os-table.os-compact th { padding: var(--os-space-1) var(--os-space-3); }
 
-/* A scroll body: the one part of a fixed layout that scrolls (BL-192 WO-7-I).
+/* A scroll body: the one part of a fixed layout that scrolls.
  * Its scrollbar keeps its place, and it is reachable by keyboard (tabindex 0
  * on the element) with the shared focus ring. */
 .os-scroll-body {
@@ -1094,7 +1093,7 @@ textarea.os-input { resize: vertical; }
   background: var(--os-color-surface);
 }
 
-/* A badge that is a control (BL-192 WO-7-K): the badge's look, a button's
+/* A badge that is a control: the badge's look, a button's
  * pointer, contour and focus ring; used for figures that filter a list. */
 .os-badge.os-badge-button {
   border: 0;

@@ -1,4 +1,4 @@
-// The Epoptis Observer page's read loop (BL-192 AP-7). No DOM, no globals: the Observer
+// The Epoptis Observer page's read loop. No DOM, no globals: the Observer
 // client, the timers, the clock and the page visibility are ports.
 //
 // One chain of timeouts (never two): every tick runs the /health handshake;
@@ -11,7 +11,7 @@
 // hidden stops, and becoming visible ticks at once. stop() ends the chain and
 // drops any answer still in flight.
 //
-// Two hooks for the view's actions (WO-7-D): hurry() after a QUEUED or
+// Two hooks for the view's actions: hurry() after a QUEUED or
 // RECOVERED answer moves the next tick to HEALTH_BUSY_MS at once (the
 // Observer's /health then decides again); refreshSchedule() after SCHEDULED
 // reads /schedule on a tick that comes at once.
@@ -54,8 +54,8 @@ export function createGuardsPoller({ client, platform, onUpdate }) {
   let epoch = 0;                    // bumps on stop(): answers of an older epoch are dropped
   let offVisibility = null;
   let seen = { startId: null, generation: undefined, scheduleAt: null };
-  let again = null;
-  let scheduleWanted = false;       // refreshSchedule(): the next tick reads /schedule                 // a hook's delay for the next tick, asked during a tick
+  let again = null;                 // a hook's delay for the next tick, asked during a tick
+  let scheduleWanted = false;       // refreshSchedule(): the next tick reads /schedule
 
   function _schedule(ms) {
     if (!running) return;
