@@ -31,7 +31,7 @@ lane command starts an instance in the foreground of any terminal.
 
 | File | Role |
 |---|---|
-| `Cargo.toml` | Package `epoptis-observer` 0.0.0, edition 2024, `rust-version = "1.100"`, `publish = false`; the 10 direct crates with their features. `cargo::unused_dependencies` reports none. |
+| `Cargo.toml` | Package `epoptis-observer` 0.0.0, edition 2024, `rust-version = "1.100"`, `publish = false`; the 9 direct crates with their features and `tempfile` as the one dev-dependency (tests only). `cargo::unused_dependencies` reports none. |
 | `Cargo.lock` | The Observer's own complete lock (lockfile version 4), all targets. Not shared with any other Rust project. |
 | `rust-toolchain.toml` | Selects toolchain 1.100.0, profile minimal, components rustfmt, clippy, llvm-tools, target `x86_64-pc-windows-msvc` for every cargo command run in this directory. Maintenance-guarded. |
 | `src/lib.rs` | Library crate `epoptis_observer` (Cargo's automatic `src/lib.rs` target): `change`, `collector`, `config`, `console`, `coordinator`, `port_contract`, `runner`, `schedule`, `serve`, `state`, `stop`, `timestamp`. |
