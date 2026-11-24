@@ -1,9 +1,9 @@
 # MainHost Bootstrap — Fact Sheet
 
 **Component:** Gepetto.EC.Bootstrap
-**Fact Sheet Version:** v1.5.1
+**Fact Sheet Version:** v1.5.2
 **Describes Code Version:** `fa212594` (package `__version__` = `0.1.0-dev`)
-**Last Updated:** 2026-11-19
+**Last Updated:** 2026-11-24
 **Maintainer:** Mirko Kubin
 **Status:** Active
 
@@ -894,6 +894,16 @@ The lane command verifies the build receipt, so MainHost never builds.
   - A refusal (no instance entry with that port, no binary, a refused receipt)
     makes the transition `[BLOCKED] … -- START_CHECK_REFUSED` with the check's
     last line. No pane opens and there is no evidence wait.
+  - Production needs its instance entry: `production` in
+    `D:\Gepetto_Local\machine-config\observer.local.json` (port 8900 = Caddy
+    8080 + 820, `launcher_root` `D:\Gepetto_Prod\current`, `state_dir`
+    `D:\Gepetto_State\epoptis\observer`), written by the operator outside
+    every release; MainHost never reads or writes that file. Without it every
+    production START reports `[BLOCKED] epoptis -- START_CHECK_REFUSED` with
+    `port 8900: no instance in … has this port` and ends `DEGRADED_USABLE`
+    (exit 3), and the release tools' fence refuses every cut-over
+    (`tools/release/README.md`, Fence). A dev lane needs its own entry the same
+    way (18900, 28900).
   - An Observer that refuses after start (another live Observer holds the
     state: exit 3; port taken: exit 1) is seen only as missing evidence, since
     panes record no pid. It costs the evidence wait, and its

@@ -1,9 +1,9 @@
 # Dependency Reporting - Fact Sheet
 
 **Component:** Gepetto.Epoptis.dependency_reporting
-**Fact Sheet Version:** v1.6.0
+**Fact Sheet Version:** v1.6.1
 **Describes Code Version:** `7d9eb78f`
-**Last Updated:** 2026-11-09
+**Last Updated:** 2026-11-24
 **Maintainer:** Mirko Kubin
 **Status:** Production-Ready
 
@@ -73,14 +73,16 @@ cd <lane root>
 ```
 
 ### Production Form
-Observe the release, the machine-local tools and the instance explicitly; write only under the state root:
+Production is observed by the **MainHost-managed Epoptis Observer** of the active release (BL-192): `D:\Gepetto_Prod\gepetto.cmd start` starts it with the five services as the optional sixth service `epoptis`, on port 8900 (Caddy + 820), from the release's own sealed binary, for the machine-file instance `production` (`D:\Gepetto_Local\machine-config\observer.local.json`: `launcher_root` `D:\Gepetto_Prod\current`, `state_dir` `D:\Gepetto_State\epoptis\observer`, `scratch_dir` `D:\Temp\epoptis-observer\production\collector`). Its collector runs this Reporter from `launcher_root` with that root's `.venv` and writes reports and cache only to `scratch_dir`; the state is the Observer's own. `stop` ends it, and the release fence proves it absent before every switch (`tools/release/README.md`, Fence). Start, status, stop and the refusals: `Gepetto/EC/bootstrap/FACT_SHEET.md`; the Observer itself: `Gepetto/Epoptis/observer/FACT_SHEET.md`.
+
+A one-off report by hand stays possible: observe the release, the machine-local tools and the instance explicitly; write only under the state root:
 ```powershell
 .\Gepetto\Epoptis\dependency_reporting\Invoke-DependencyReport.ps1 `
     --repo-root D:\Gepetto_Prod\current `
     -ToolsRoot D:\Gepetto_Prod\tools -InstanceRoot D:\Gepetto_Prod\instance `
     -ReportsDir D:\Gepetto_State\epoptis\reports -CacheDir D:\Gepetto_State\epoptis\cache
 ```
-Run from a lane root (`cd <lane root>`). The interpreter is always the launcher's own worktree `.venv`; `--repo-root` names only what is observed — Epoptis observes production, it never runs from the release. Every child listed under **Subprocesses** runs inside the **Child Envelope** the reporter enforces itself, from any entry point. The CLI (launcher or `python -m`) refuses any output directory inside a release (exit 4); a library caller of `generate_report()` must pass a cache directory outside any release itself, because the library does not check it.
+By hand it runs from a lane root (`cd <lane root>`). The interpreter is always the launcher's own root `.venv` (the Observer's collector: `launcher_root`'s); `--repo-root` names only what is observed. Every child listed under **Subprocesses** runs inside the **Child Envelope** the reporter enforces itself, from any entry point. The CLI (launcher or `python -m`) refuses any output directory inside a release (exit 4); a library caller of `generate_report()` must pass a cache directory outside any release itself, because the library does not check it.
 
 ### CLI Flags
 | Flag | Default | Effect |

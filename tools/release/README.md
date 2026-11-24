@@ -44,12 +44,21 @@ D:\Gepetto_Prod\
   tools\OpenAITunnelclient\   machine-local tunnel drop (no script creates or restores it)
 D:\Gepetto_State\    data_dir: registry\ governance\ access\ assessment\ log\ epoptis\ dist\ release\ deploy-locks\ deployment_targets.yaml
                      gepetto-productive-state-root.json (operator-created marker)
+                     epoptis\observer\ (the production Observer's state_dir; created by its first start)
+D:\Gepetto_Local\machine-config\observer.local.json
+                     the Observer's machine file (machine-local, never in a release or in Git): one
+                     entry per instance; production's is `production` (port 8900)
 ```
 
 Production's ports are the
 8xxx defaults (`instance\runtime.local.json`: access 8100, router 8000, caddy 8080; M2 8200 and
 WorkerBee 8300 from `config\runtime.json`); dev lanes run on their own blocks (Lane 1 18xxx,
-Lane 2 28xxx) from their worktree `Gepetto\config\runtime.local.json`.
+Lane 2 28xxx) from their worktree `Gepetto\config\runtime.local.json`. The Observer's port is not
+configured: it is Caddy + 820 (production 8900, Lane 1 18900, Lane 2 28900), and MainHost, the
+Observer lane command and the fence find the instance by that port in the machine file. Without
+an entry for it MainHost does not start the Observer (`START_CHECK_REFUSED`, `DEGRADED_USABLE`;
+`Gepetto/EC/bootstrap/FACT_SHEET.md`) and every activate, switch-back and release refuses at the
+fence (*Fence*, row Observer).
 
 ## Golden Path entries
 
@@ -170,6 +179,12 @@ manifest v1; not a rehearsal on the default ProdRoot; full verification (canonic
 `tree_digest`, every listed file matches, no unlisted file, `venv_digest`, `caddy.exe`) naming the
 first mismatching path; the step-6b interpreter check; not already current. `switch-back` refuses
 when there is no `previous`.
+
+The fence's Observer proof runs the lane command of the root the running tool belongs to: in a
+release its sealed binary (step 6c). Run from a worktree (`tools\release\activate.ps1` above), it
+needs that worktree's own Observer binary: build it first
+(`Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 build`), else the fence refuses with
+`… the lane command refused: no binary at …`.
 
 **Fence** — immediately before every journal resume (and on every `-Resume`) and again
 immediately before every new cut-over; any failure = exit 2, no junction and no journal changed:
@@ -533,6 +548,22 @@ OFF are part of the MainHost verdict, never a failure of their own.
 | FAILED_AFTER_STOP | any failure once the stop was issued: a blocking or refused final rehearsal, a failed receipt check, a failed or refused `release-migrate` (no start), a failed start, an identity naming another tag or commit, `production=False` | 1 |
 | BLOCKED / CANCELLED | refused (a blocking preview included) / not confirmed or aborted: nothing changed; or CANCELLED after the stop by a declined approval: services stopped on the unchanged release, nothing switched | 2 |
 
+**The first observer-capable release** (the first `current` that carries the Observer, BL-192) is
+accepted only when all three hold; neither the flow nor MainHost judges the last two:
+
+1. the flow ends **PASS** (0). MainHost's READY then includes `[READY] epoptis` (listener owned by
+   the Observer binary, `/health` 200); a DEGRADED (3) whose start names
+   `non-required service(s) unavailable: epoptis` is not accepted;
+2. the Observer's own `GET http://127.0.0.1:8900/health` (exactly one `Host: 127.0.0.1:8900`)
+   answers `"readiness": "READY"`. On a fresh state directory (`D:\Gepetto_State\epoptis\observer`
+   does not exist before that release) it reads `NOT_LOADED` for about 90 s, until its first
+   collection is published: wait for it. `PAUSED` is not READY;
+3. the `observer_control` grant in mode `auto` for `internal_0`, given by the operator in the
+   Governance view (an existing governance database lacks it; no migration adds it), and one scan
+   the Os page "Epoptis Observer" accepts. Before the grant the page shows
+   `Not granted: grant observer_control (auto) to internal_0 in Governance` (HTTP 403
+   `cluster_not_granted`); reads work without it.
+
 Nothing is restarted, retried, restored or switched back automatically. Every end prints the services
 state — `NOT_RUN`, `ATTEMPTED` (stop issued, not proven), `STOPPED` (exit 0 and port/lock proof),
 `READY` / `DEGRADED_USABLE` (started), `START_FAILED` — the snapshots, any `refused` and `recovery`
@@ -682,11 +713,20 @@ Rules for a cut-over without the verb (Runbook, Golden Path: Release switch):
 
 ## Release lifecycle: RELEASE PENDING → PL GO / DEFER
 
-A BL merged to master after T3 is **RELEASE PENDING**; nothing in a BL activates production. On
-**PL GO** the operator runs the release window (`D:\Gepetto_PM\Core\Runbook.md`, Golden Path:
-Release switch) with the scripts above: tag → `materialize` (forwarder kept) → pre-activation
-checks (below) → stop writers, MCP clients and the tunnel → `activate` → `D:\Gepetto_Prod\gepetto.cmd start`
-→ health and post-start checks. On **DEFER** production stays on its current release; a later release
+A BL merged to master after T3 is **RELEASE PENDING**; nothing in a BL activates production. Before
+**PL GO** the PL confirms a separately made, independent **external full backup** of the productive
+state (`D:\Gepetto_State` and `D:\Gepetto_Prod\instance`) with its presence, readability and
+provenance recorded. No tool makes or reads it, and it is not the flow's stop-state snapshots, which
+are the release restore points of the way back. On **PL GO** the operator runs
+`D:\Gepetto_Prod\gepetto.cmd release <tag> --source <worktree>` (*release: the host entry* above;
+`D:\Gepetto_PM\Core\Runbook.md`, Golden Path: Release with one command), or as the manual fallback
+the release window (Golden Path: Release switch) with the scripts above: tag → `materialize`
+(forwarder kept; step 6c builds the Observer and needs the pinned Rust toolchain and the offline
+crate cache on the materializing host) → pre-activation checks (below) → stop writers, MCP clients
+and the tunnel → `gepetto.cmd stop` → stop-state restore points → `activate` (its fence proves the
+Observer absent, needing the instance's machine-file entry) → `D:\Gepetto_Prod\gepetto.cmd start --release`
+→ health and post-start checks; for the first observer-capable release the acceptance under
+*Flow, leg 4*. On **DEFER** production stays on its current release; a later release
 may carry several integrated BLs. A failed or blocked activation is an operational incident: no
 automatic rollback, recovery or restore.
 
