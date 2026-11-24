@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -393,7 +394,7 @@ class TestPendingMove:
         ws = governed["workspace"]
         (ws / "a.txt").write_text("payload")
         pending = _move(governed["router"], CONFIRM_CLIENT, "a.txt", "b.txt")
-        with sqlite3.connect(governed["hub"].db_file) as conn:
+        with closing(sqlite3.connect(governed["hub"].db_file)) as conn, conn:
             conn.execute(
                 "UPDATE pending_writes SET expires_at='2000-01-01T00:00:00+00:00' "
                 "WHERE request_id=?",
@@ -590,7 +591,7 @@ class TestPendingStoreMoveColumns:
         """A row someone patched by hand must not read back as a half-known
         identity that an approval could then compare against."""
         store.create(self._request(move=self._move()))
-        with sqlite3.connect(store.db_file) as conn:
+        with closing(sqlite3.connect(store.db_file)) as conn, conn:
             conn.execute(
                 "UPDATE pending_writes SET source_ino=NULL WHERE request_id=?",
                 ("req_move",),
@@ -624,7 +625,7 @@ def _insert_pre_006_row(
     row no released build ever wrote, and the test would be asserting
     compatibility with itself.
     """
-    with sqlite3.connect(db) as conn:
+    with closing(sqlite3.connect(db)) as conn, conn:
         conn.execute(
             "INSERT INTO pending_writes ("
             "request_id, client_id, action, path, payload_hash, payload_bytes, "
@@ -649,7 +650,7 @@ class TestMigration006:
 
     @staticmethod
     def _columns(db) -> set[str]:
-        with sqlite3.connect(db) as conn:
+        with closing(sqlite3.connect(db)) as conn, conn:
             return {row[1] for row in conn.execute("PRAGMA table_info(pending_writes)")}
 
     def test_it_applies_to_an_empty_database(self, tmp_path):

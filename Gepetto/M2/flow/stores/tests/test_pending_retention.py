@@ -17,6 +17,7 @@ transitions are exercised separately, where the ordering guarantee is at stake.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -58,7 +59,7 @@ def _seed(
     """
     stamp = (NOW - timedelta(days=age_days)).isoformat()
     created = (NOW - timedelta(days=age_days + 1)).isoformat()
-    with sqlite3.connect(store.db_file) as conn:
+    with closing(sqlite3.connect(store.db_file)) as conn, conn:
         conn.execute(
             "INSERT INTO pending_writes ("
             "request_id, client_id, action, path, payload_bytes, status, "
@@ -78,7 +79,7 @@ def _seed(
 
 
 def _ids(store: SQLitePendingStore) -> set[str]:
-    with sqlite3.connect(store.db_file) as conn:
+    with closing(sqlite3.connect(store.db_file)) as conn, conn:
         return {r[0] for r in conn.execute("SELECT request_id FROM pending_writes")}
 
 
@@ -192,7 +193,7 @@ class TestAgeClock:
     def test_age_is_measured_from_resolution_not_creation(self, store):
         """A row created a year ago but resolved yesterday is young: the window
         is "how long has this been finished", not "how long has it existed"."""
-        with sqlite3.connect(store.db_file) as conn:
+        with closing(sqlite3.connect(store.db_file)) as conn, conn:
             conn.execute(
                 "INSERT INTO pending_writes ("
                 "request_id, client_id, action, path, payload_bytes, status, "
@@ -219,7 +220,7 @@ class TestAgeClock:
 
     def test_now_utc_defaults_to_wall_clock(self, store):
         """Production passes None; the seam is for tests only."""
-        with sqlite3.connect(store.db_file) as conn:
+        with closing(sqlite3.connect(store.db_file)) as conn, conn:
             conn.execute(
                 "INSERT INTO pending_writes ("
                 "request_id, client_id, action, path, payload_bytes, status, "
@@ -287,7 +288,7 @@ class TestRetentionHook:
         long passed is expired by the trigger, then measured from that moment —
         so it must survive the retention sweep in the same pass, not be
         created and destroyed inside one call."""
-        with sqlite3.connect(store.db_file) as conn:
+        with closing(sqlite3.connect(store.db_file)) as conn, conn:
             conn.execute(
                 "INSERT INTO pending_writes ("
                 "request_id, client_id, action, path, payload_bytes, status, "
@@ -307,7 +308,7 @@ class TestRetentionHook:
     def test_a_second_list_active_then_removes_it(self, store):
         """...and once the window has elapsed on that new terminal timestamp,
         the ordinary sweep does take it."""
-        with sqlite3.connect(store.db_file) as conn:
+        with closing(sqlite3.connect(store.db_file)) as conn, conn:
             conn.execute(
                 "INSERT INTO pending_writes ("
                 "request_id, client_id, action, path, payload_bytes, status, "

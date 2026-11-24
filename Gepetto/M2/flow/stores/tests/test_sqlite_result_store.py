@@ -1,6 +1,7 @@
 """SQLiteResultStore unit tests."""
 
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -20,7 +21,7 @@ def _make_store(tmp_path, access_db_template):
 
 
 def _count(store) -> int:
-    with sqlite3.connect(store.db_file) as conn:
+    with closing(sqlite3.connect(store.db_file)) as conn, conn:
         return conn.execute("SELECT COUNT(*) FROM execution_results").fetchone()[0]
 
 
@@ -180,7 +181,7 @@ def test_a_newer_schema_refuses_the_autocommit_write(tmp_path, access_db_templat
     from Gepetto.M2.identity.stores._sqlite_conn import AccessSchemaMismatch, _expected
 
     store = _make_store(tmp_path, access_db_template)
-    with sqlite3.connect(store.db_file) as conn:
+    with closing(sqlite3.connect(store.db_file)) as conn, conn:
         conn.execute("INSERT INTO _schema_version VALUES (?, 'x', 'newer code')", (_expected() + 1,))
     with pytest.raises(AccessSchemaMismatch):
         store.upsert_pending("internal_2", "corr-new", "worker", now_utc=T0)

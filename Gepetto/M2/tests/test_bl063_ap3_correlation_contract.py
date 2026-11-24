@@ -1,6 +1,7 @@
 """Hard execute/result correlation contract + validate units."""
 
 import sqlite3
+from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
@@ -78,7 +79,7 @@ def _body(cid):
 
 
 def _rowcount(store) -> int:
-    with sqlite3.connect(store.db_file) as conn:
+    with closing(sqlite3.connect(store.db_file)) as conn, conn:
         return conn.execute("SELECT COUNT(*) FROM execution_results").fetchone()[0]
 
 
