@@ -88,12 +88,7 @@ class World:
         )
         seed_ip_bindings(self.gov, {"internal_0": ["127.0.0.1"], "internal_2": ["127.0.0.1"]})
         self.tooling = GovernanceTooling(self.gov)
-        # The test DB helper seeds internal_0 through a mirror of the R3 row
-        # (MK/governance/testing.py), so the Observer grants are given here the
-        # way an existing database gets them: an explicit operator grant. The
-        # real seed's grant is pinned by MK test_store.
-        for kind in ("request_scan", "configure_schedule"):
-            self.tooling.set_grant("internal_0", "observer_control", kind, "auto", actor="test")
+        # internal_0's Observer grants come from the real seed (the test DB helper applies it).
         self.tooling.set_workspace_root("internal_0", str(workspace), actor="test")
         self.health = health or Health()
         self.pipe = pipe or Pipe()

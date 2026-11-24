@@ -9416,7 +9416,6 @@
     "Gepetto/MK/governance/cli.py",
     "Gepetto/MK/governance/consistency_checks.py",
     "Gepetto/MK/governance/store.py",
-    "Gepetto/MK/governance/testing.py",
     "Gepetto/MK/governance/tooling.py",
     "Gepetto/MK/governance/topology_apply.py"
    ],

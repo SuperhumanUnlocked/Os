@@ -171,7 +171,7 @@ class TestApplyManifest:
         # F165-01: internal_0 is occupied (seeded display_name) and keeps its
         # grants; internal_2 is reserved here (no display_name) and receives the
         # manifest's R3 default.
-        assert _grants(db_path, "internal_0") == _DEFAULT
+        assert _grants(db_path, "internal_0") == _INTERNAL_0
         assert _grants(db_path, "internal_2") == _DEFAULT
 
     def test_grants_skip_non_targets_but_role_flags_still_apply(

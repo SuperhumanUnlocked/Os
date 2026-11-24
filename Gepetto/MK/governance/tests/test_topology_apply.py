@@ -378,12 +378,17 @@ class TestGrantTargets:
         db = setup[0]
         report = self._apply(setup, reset_grants=True, actor="opx")
         assert report.grant_targets == set(_F165_MANIFEST["roles"])
+        # internal_0 keeps its seeded observer_control grants: reset rewrites the
+        # manifest's clusters only.
+        observer = {"observer_control": {"configure_schedule": "auto", "request_scan": "auto"}}
         for cid in _F165_MANIFEST["roles"]:
-            assert _grants(db, cid) == {"file_access": _R3}, cid
+            want = {"file_access": _R3, **(observer if cid == "internal_0" else {})}
+            assert _grants(db, cid) == want, cid
         old = '{"file_access":{"read":"auto","write":"confirmation"}}'
         new = '{"file_access":{"read":"session","write":"confirmation"}}'
+        oc = ',"observer_control":{"configure_schedule":"auto","request_scan":"auto"}}'
         assert report.grant_audit == [
-            f"grants reset: internal_0 {old} -> {new} (actor=opx)",
+            f"grants reset: internal_0 {old[:-1] + oc} -> {new[:-1] + oc} (actor=opx)",
             f"grants reset: internal_2 {old} -> {new} (actor=opx)",
         ]
 
