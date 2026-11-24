@@ -228,13 +228,36 @@ def entry_files() -> dict[str, str | bytes]:
 OBSERVER_LANE_COMMAND = "Gepetto/Epoptis/dependency_reporting/Invoke-Observer.ps1"
 OBSERVER_BIN = "Gepetto/Epoptis/observer/bin"
 OBSERVER_FILES = (f"{OBSERVER_BIN}/epoptis-observer.exe", f"{OBSERVER_BIN}/epoptis-observer.receipt.json")
-OBSERVER_STAND_IN = r"""param([Parameter(Position = 0)][string]$Verb, [string]$ReleaseCommit, [string]$Commit = '')
+#
+# It also answers the release fence's `probe <port>` (WO-9-D) as the test sets
+# it: the answer is the content of `observer-probe.answer` in the caller's TEMP
+# (run_script gives every tool its own TEMP) -- `not-running` when there is no
+# such file, else `running`, `cannot-tell` or `refused` -- with the real
+# command's exit codes 4 / 0 / 5 / 2. Each call is recorded in
+# `observer-probe.calls` there (port and the stand-in's root).
+OBSERVER_PROBE_ANSWER = "observer-probe.answer"
+OBSERVER_PROBE_CALLS = "observer-probe.calls"
+OBSERVER_STAND_IN = r"""param([Parameter(Position = 0)][string]$Verb, [Parameter(Position = 1)][string]$Port,
+    [string]$ReleaseCommit, [string]$Commit = '')
 $ErrorActionPreference = 'Stop'
+$root = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.Parent.FullName
+if ($Verb -eq 'probe') {
+    $temp = [System.IO.Path]::GetTempPath()
+    [System.IO.File]::AppendAllText((Join-Path $temp 'observer-probe.calls'), "probe $Port root=$root`n")
+    $file = Join-Path $temp 'observer-probe.answer'
+    $answer = if (Test-Path -LiteralPath $file) { (Get-Content -LiteralPath $file -Raw).Trim() } else { 'not-running' }
+    $codes = @{ 'not-running' = 4; 'running' = 0; 'cannot-tell' = 5; 'refused' = 2 }
+    if ($answer -eq 'refused') {
+        Write-Host "[BLOCKED] port ${Port}: no instance in the stand-in machine file has this port"
+    } else {
+        Write-Host "[probe] instance=stand-in port=$Port ${answer}: as the test set it"
+    }
+    exit $codes[$answer]
+}
 if ($Verb -ne 'build' -or $ReleaseCommit -notmatch '^[0-9a-f]{40}$') {
     Write-Host "[BLOCKED] stand-in: build -ReleaseCommit <sha> only, got $Verb $ReleaseCommit"
     exit 2
 }
-$root = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.Parent.FullName
 $bin = Join-Path $root 'Gepetto\Epoptis\observer\bin'
 [void][System.IO.Directory]::CreateDirectory($bin)
 $exe = Join-Path $bin 'epoptis-observer.exe'

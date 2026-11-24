@@ -46,6 +46,23 @@ Observation only. This component reports dependency state; it never installs, up
   - It places the binary and a schema-1 receipt in the tree: `commit` = the given commit, `dirty` =
     false, `lane_root` = the release directory (PL R2).
   - It then removes its target directory, which belongs to that release root alone.
+- **`probe <port>` / `probe -Instance <id>`** (BL-192 AP-9 WO-9-D) is the release fence's
+  absence proof. It is read-only: it starts, builds, signals and writes nothing, and it works in
+  lane and release mode. It has the same instance selection and refusals as `start` (exit 2: no
+  instance entry for the port, binary or receipt missing or mismatching). It then answers:
+
+  | Exit | Answer | Evidence |
+  |---|---|---|
+  | 0 | running | the binary's `control --action status` answered over the instance's control pipe (an Observer without its listener included), or there is no pipe but the instance's stop event exists (starting or shutting down) |
+  | 4 | not running | no control pipe AND no stop event, or no state directory: the evidence on which `stop` reports "not running" |
+  | 5 | cannot tell | no `state_dir` for the instance in the machine file, `control` failed otherwise, or the event cannot be looked up |
+
+  - The stop event is opened for `SYNCHRONIZE` only, never set, under the Observer's own name for it.
+    The name is `Local\epoptis-observer-stop-` plus the 16-hex FNV-1a 64 of the canonical
+    (`\\?\`-prefixed final path), lowercased state directory, as in `observer/src/stop.rs` and
+    `state/lock.rs`.
+  - The script restates that rule. The tests compute the name independently, and the WO-9-D real
+    link showed it equal to the one the Observer prints at start.
 - Tests: `tests/test_world_state.py` (`TestLaneCommand*`, beside the materialize contract pin) runs the real script from a scratch root with a stand-in binary
   and a stand-in `cargo` on PATH; nothing builds, and the machine file is never read.
 

@@ -55,6 +55,12 @@ $TREE_EXCLUDED_FILES = @(
 $VENV_DIGEST_DIRS = @('Lib/site-packages', 'Scripts')
 
 $RELEASE_LOCK_NAME = 'release.lock'
+# BL-192 AP-9 (D1.2): the Observer lane command of the release or checkout a
+# tool belongs to answers the fence's absence proof (`probe`, read-only).
+$OBSERVER_PROBE_COMMAND = 'Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1'
+$OBSERVER_PORT_OFFSET = 820
+# probe's answers: 4 not running (the only pass), 0 running, 5 cannot tell, 2 refused.
+$OBSERVER_NOT_RUNNING = 4
 # The release flow's receipts beside releases\ (release-flow.ps1 writes them).
 $RECEIPT_DIR = 'release-ops'
 $SIDECARS = @('-wal', '-shm', '-journal')
@@ -380,7 +386,15 @@ except ImportError:
 context = with_derived_keys(config.as_context())
 services = {fact.identity: expected_port(fact, context) for fact in SERVICE_FACTS}
 ports = sorted(set(services.values()))
-observed = probes.observe_ports(ports)
+# The Observer port (BL-192 AP-9, D1.2): the fact's own when this code has one,
+# else derived here by the local port contract (Caddy + 820), so the port of an
+# outgoing release older than the Observer is still checked.
+observer_port = services.get("epoptis")
+observer_derived = observer_port is None
+if observer_derived and isinstance(services.get("caddy"), int):
+    observer_port = services["caddy"] + 820
+watched = sorted(set(ports) | ({observer_port} if observer_port else set()))
+observed = probes.observe_ports(watched)
 busy = {str(port): [item.pid for item in seen.listeners] for port, seen in observed.items() if seen.listeners}
 owner_unknown = []
 if "unobserved" in PortObservation.__dataclass_fields__:
@@ -399,7 +413,7 @@ else:
         reason = "" if table else "the witness TCP table (psutil) answered without a row"
     observation = {"made": not reason, "by": "witness", "reason": reason}
     for conn in table or ():
-        if conn.status == psutil.CONN_LISTEN and conn.laddr and conn.laddr.port in ports:
+        if conn.status == psutil.CONN_LISTEN and conn.laddr and conn.laddr.port in watched:
             pids = busy.setdefault(str(conn.laddr.port), [])
             if conn.pid and conn.pid not in pids:
                 pids.append(conn.pid)
@@ -414,9 +428,13 @@ if lock_path.exists():
         lock = "malformed"
     else:
         lock = classify_holder(holder, process_is_live).value
+observer_busy = list(busy.get(str(observer_port), [])) if observer_port else []
+if observer_derived and observer_port:
+    busy.pop(str(observer_port), None)  # not a service of this code: judged as the Observer's port
 print(json.dumps({"ports": ports, "services": services, "busy": busy, "lock": lock, "lock_path": str(lock_path),
                   "stale_ok": lock == HolderVerdict.STALE.value,
-                  "observation": observation, "owner_unknown": owner_unknown}))
+                  "observation": observation, "owner_unknown": owner_unknown,
+                  "observer": {"port": observer_port, "derived": observer_derived, "busy": observer_busy}}))
 '@
 
 # The DbSpec paths and what the next `snapshot` will prune (snapshot._prune
@@ -923,6 +941,13 @@ function Assert-CutoverFence([string]$ProdRootFull, [string]$CodeRoot, [string]$
     $services = Read-FenceJson 'the port/lock proof' $CodeRoot $instance $SERVICES_SNIPPET
     $problem = Get-ServicesProblem $services
     if ($problem) { Stop-Refused $problem }
+    $observer = if ($services.ContainsKey('observer')) { $services['observer'] } else { $null }
+    $observerPort = if ($observer -is [System.Collections.IDictionary]) { $observer['port'] } else { $null }
+    if ($observerPort -isnot [long] -and $observerPort -isnot [int]) {
+        Stop-Refused "BLOCKED: the Observer cannot be proven absent: the port/lock proof on $CodeRoot names no Observer port"
+    }
+    $origin = if ($observer['derived']) { "Caddy port + $OBSERVER_PORT_OFFSET, derived: $CodeRoot has no Observer fact" } else { "the Observer fact of $CodeRoot" }
+    Assert-ObserverAbsent ([int]$observerPort) @($observer['busy']) $origin
     $writers = @(Get-RunningWriters $ProdRootFull)
     if ($writers.Count -gt 0) {
         $named = ($writers | ForEach-Object { "$($_.Kind) $($_.Name) pid $($_.Pid)" }) -join '; '
@@ -937,6 +962,35 @@ function Assert-CutoverFence([string]$ProdRootFull, [string]$CodeRoot, [string]$
         $state = if (-not (Test-Path -LiteralPath $stores[$name].db)) { 'ABSENT (not created here; a switch proves nothing about readiness)' } else { 'FREE' }
         Write-Host "[fence] store $name $($stores[$name].db) $state"
     }
+}
+
+function Assert-ObserverAbsent([int]$Port, [object[]]$Holders, [string]$Origin) {
+    <# D1.2 (BL-192 AP-9): before a pointer changes, the instance's Observer is
+       proven absent: the `probe` of the lane command of the release or
+       checkout this tool belongs to answers "not running" for the Observer
+       port, AND nothing listens on that port. Read-only: probe signals and
+       writes nothing, and this tool still stops nothing. Every other answer is
+       a refusal naming what was found. #>
+    $lane = Join-Path (Get-ToolRoot) $OBSERVER_PROBE_COMMAND
+    if (-not (Test-Path -LiteralPath $lane -PathType Leaf)) {
+        Stop-Refused "BLOCKED: the Observer cannot be proven absent: no lane command at $lane"
+    }
+    $pwsh = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+    $lines = @(& $pwsh -NoProfile -NonInteractive -File $lane probe $Port 2>&1 | ForEach-Object { "$_" })
+    $code = $LASTEXITCODE
+    $said = @($lines | Where-Object { $_.Trim() })
+    $answer = @($said | Where-Object { $_.StartsWith('[probe]') }) | Select-Object -Last 1
+    if (-not $answer) { $answer = $said | Select-Object -Last 1 }
+    $what = "the Observer of port $Port ($Origin)"
+    if ($code -eq 0) { Stop-Refused "BLOCKED: $what is running: $answer; this tool never stops it (gepetto stop ends it)" }
+    if ($code -eq 5) { Stop-Refused "BLOCKED: $what cannot be proven absent, the probe cannot tell: $answer" }
+    if ($code -eq 2) { Stop-Refused "BLOCKED: $what cannot be proven absent, the lane command refused: $answer" }
+    if ($code -ne $OBSERVER_NOT_RUNNING) { Stop-Refused "BLOCKED: $what cannot be proven absent: the probe exited $code ($answer)" }
+    $held = @($Holders | Where-Object { $null -ne $_ })
+    if ($held.Count -gt 0) {
+        Stop-Refused "BLOCKED: $what is not running, but its port $Port is held (pid $($held -join ','))"
+    }
+    Write-Host "[fence] Observer absent: port $Port free; $answer ($Origin; probe by $lane)"
 }
 
 # --------------------------------------------------------------------------- #
@@ -1183,6 +1237,20 @@ function Assert-EmergencyFence([string]$ProdRootFull, $Case, [string]$LockToken)
     }
     $problem = Get-EmergencyProblem $observation $name
     if ($problem) { Stop-Refused $problem }
+    # The Observer (D1.2): the bound fact's port, else Caddy + 820 by the port contract.
+    $bound = $Case.Binding['services']
+    $observerPort = if ($bound.Contains('epoptis')) { $bound['epoptis'] } elseif ($bound.Contains('caddy')) { [long]$bound['caddy'] + $OBSERVER_PORT_OFFSET } else { $null }
+    if ($observerPort -isnot [long] -and $observerPort -isnot [int]) {
+        Stop-Refused "BLOCKED: the Observer cannot be proven absent: the binding of $($Case.Receipt) names no Observer or Caddy port"
+    }
+    try {
+        $table = @(Get-NetTCPConnection -State Listen -ErrorAction Stop)
+    } catch {
+        Stop-Refused "BLOCKED: the emergency proof cannot observe: the TCP listener table cannot be read ($($_.Exception.Message))"
+    }
+    $holders = @($table | Where-Object { [int]$_.LocalPort -eq [int]$observerPort } | ForEach-Object { [uint32]$_.OwningProcess })
+    $origin = if ($bound.Contains('epoptis')) { 'the bound Observer port' } else { "Caddy port + $OBSERVER_PORT_OFFSET, derived: the binding has no Observer port" }
+    Assert-ObserverAbsent ([int]$observerPort) $holders $origin
     $writers = @(Get-RunningWriters $ProdRootFull)
     if ($writers.Count -gt 0) {
         $named = ($writers | ForEach-Object { "$($_.Kind) $($_.Name) pid $($_.Pid)" }) -join '; '

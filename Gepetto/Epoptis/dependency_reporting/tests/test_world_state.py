@@ -608,6 +608,130 @@ class TestLaneCommandReleaseBuildForm:
         assert not (root / "Gepetto" / "Epoptis" / "observer" / "bin").exists()
 
 
+
+# --- the lane command's `probe` (BL-192 AP-9 WO-9-D) --------------------------
+#
+# The probe asks the binary's `control --action status` and then looks for the
+# Observer's stop event. The binary here is a stand-in executable compiled once
+# with the C# compiler Windows ships (.NET Framework `csc.exe`): it records its
+# argv and answers what the case wrote beside it. The stop event is created by
+# the case itself, under a name computed here independently of the script --
+# the Observer's rule (`stop.rs`, `state/lock.rs`): FNV-1a 64 of the canonical,
+# lowercased state directory.
+
+_LC_CSC = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
+_LC_SKIP_CSC = pytest.mark.skipif(not _LC_CSC.is_file(), reason="the .NET Framework C# compiler is not available")
+_LC_STAND_IN_SOURCE = r"""
+using System;
+using System.IO;
+
+static class StandIn {
+    static int Main(string[] args) {
+        string dir = AppDomain.CurrentDomain.BaseDirectory;
+        File.AppendAllText(Path.Combine(dir, "control.calls"), string.Join(" ", args) + "\n");
+        string file = Path.Combine(dir, "control.answer");
+        string[] lines = File.Exists(file) ? File.ReadAllLines(file) : new[] { "4", "control x: not running" };
+        for (int i = 1; i < lines.Length; i++) { Console.WriteLine(lines[i]); }
+        return int.Parse(lines[0]);
+    }
+}
+"""
+
+
+@pytest.fixture(scope="module")
+def _lc_stand_in_exe(tmp_path_factory) -> bytes:
+    work = tmp_path_factory.mktemp("lane-command-stand-in")
+    (work / "stand_in.cs").write_text(_LC_STAND_IN_SOURCE, encoding="utf-8")
+    exe = work / "stand_in.exe"
+    subprocess.run([str(_LC_CSC), "/nologo", f"/out:{exe}", str(work / "stand_in.cs")],
+                   check=True, capture_output=True, creationflags=_LC_NO_WINDOW)
+    return exe.read_bytes()
+
+
+def _lc_event_name(state_dir: Path) -> str:
+    canonical = "\\\\?\\" + os.path.realpath(state_dir)
+    value = 0xCBF29CE484222325
+    for byte in canonical.lower().encode("utf-8"):
+        value = ((value ^ byte) * 0x00000100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return f"Local\\epoptis-observer-stop-{value:016x}"
+
+
+def _lc_probe_root(tmp_path: Path, exe: bytes, control: str | None) -> tuple[Path, Path, Path]:
+    """A release root whose tree binary is the stand-in, a machine file
+    naming instance `wo` with its state directory, and what `control`
+    answers (first line its exit code). Returns (root, config, state_dir)."""
+    root = _lc_root(tmp_path, release=True, binary=exe)
+    state = tmp_path / "observer-state"
+    config = tmp_path / "observer.json"
+    config.write_text(json.dumps({"instances": {"wo": {
+        "port": 47123, "state_dir": str(state), "launcher_root": str(root), "scratch_dir": str(tmp_path / "s")}}}),
+        encoding="utf-8")
+    if control is not None:
+        (root / "Gepetto" / "Epoptis" / "observer" / "bin" / "control.answer").write_text(control, encoding="utf-8")
+    return root, config, state
+
+
+@_LC_SKIP_WINDOWS
+@_LC_SKIP_PWSH
+@_LC_SKIP_CSC
+class TestLaneCommandProbe:
+    """Failure mechanism: an absence proof that trusts the listener misses an
+    Observer running without it; one that trusts the control pipe alone says
+    "not running" while the Observer still starts or shuts down (its stop
+    event exists, its pipe does not); and a probe that signalled or wrote
+    would be a stop, which the release tools must never do (PL R1)."""
+
+    @pytest.mark.parametrize("control,with_state,with_event,code,said", [
+        pytest.param('0\n{"outcome":"OK","start_id":"s-1"}', True, False, 0,
+                     'running: its control pipe answered ({"outcome":"OK","start_id":"s-1"})', id="pipe-answers"),
+        pytest.param("4\ncontrol wo: not running", False, False, 4,
+                     "not running: no control pipe, and no state directory", id="no-state-directory"),
+        pytest.param("4\ncontrol wo: not running", True, False, 4,
+                     "not running: no control pipe and no stop event", id="no-pipe-no-event"),
+        pytest.param("4\ncontrol wo: not running", True, True, 0,
+                     "running: no control pipe, but its stop event", id="event-without-pipe"),
+        pytest.param("1\ncontrol wo: access denied", True, False, 5,
+                     "cannot tell: control exited 1 (control wo: access denied)", id="control-fails"),
+    ])
+    def test_the_answer_follows_pipe_and_stop_event(self, tmp_path, _lc_stand_in_exe, control, with_state,
+                                                    with_event, code, said):
+        import ctypes
+        root, config, state = _lc_probe_root(tmp_path, _lc_stand_in_exe, control)
+        if with_state:
+            state.mkdir()
+            (state / "current.json").write_text("{}", encoding="utf-8")
+        before = sorted((p.name, p.read_bytes()) for p in state.iterdir()) if with_state else None
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateEventW.restype = ctypes.c_void_p
+        handle = kernel.CreateEventW(None, True, False, _lc_event_name(state)) if with_event else None
+        try:
+            result = _lc_run(root, "probe", "-Instance", "wo", "-Config", str(config))
+        finally:
+            if handle:
+                kernel.CloseHandle(ctypes.c_void_p(handle))
+        assert result.returncode == code, result.stdout + result.stderr
+        assert f"[probe] instance=wo {said}" in result.stdout
+        calls = (root / "Gepetto" / "Epoptis" / "observer" / "bin" / "control.calls").read_text(encoding="utf-8")
+        assert calls == f"control --config {config} --instance wo --action status\n", "one read, nothing else"
+        if with_state:
+            assert sorted((p.name, p.read_bytes()) for p in state.iterdir()) == before, "the probe writes nothing"
+        if with_event:
+            assert _lc_event_name(state) in result.stdout, "the Observer's own name for its stop event"
+
+    def test_an_instance_without_a_state_dir_cannot_tell(self, tmp_path, _lc_stand_in_exe):
+        root, config, _state = _lc_probe_root(tmp_path, _lc_stand_in_exe, "4\ncontrol: not running")
+        config.write_text(json.dumps({"instances": {}}), encoding="utf-8")
+        result = _lc_run(root, "probe", "-Instance", "wo", "-Config", str(config))
+        assert result.returncode == 5, result.stdout + result.stderr
+        assert "cannot tell: no state_dir for instances.wo" in result.stdout
+
+    def test_a_port_without_an_instance_entry_is_refused(self, tmp_path, _lc_stand_in_exe):
+        root, config, _state = _lc_probe_root(tmp_path, _lc_stand_in_exe, None)
+        result = _lc_run(root, "probe", "47999", "-Config", str(config))
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert "port 47999: no instance in" in result.stdout
+
+
 # --- rule tables ------------------------------------------------------------
 
 

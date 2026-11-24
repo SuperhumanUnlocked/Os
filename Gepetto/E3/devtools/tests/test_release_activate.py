@@ -44,6 +44,9 @@ from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse
     EXIT_REFUSED,
     GIT,
     NO_WINDOW,
+    OBSERVER_LANE_COMMAND,
+    OBSERVER_PROBE_ANSWER,
+    OBSERVER_PROBE_CALLS,
     PWSH,
     REPO_ROOT,
     SKIP_UNLESS_TOOLING,
@@ -134,6 +137,12 @@ def store(tmp_path_factory) -> Path:
         unseal(release)
         write(release / ".venv" / "Lib" / "site-packages" / "zz_suite_deps.pth", f"{site}\n")
         _rewrite_manifest(release, venv_digest=digest_text(expected_venv_listing(release)))
+    # The checkout activate and switch-back run from (`Prod.run`): r2's tree,
+    # outside every ProdRoot -- this worktree's tools/release, real code and a
+    # venv for a first cut-over's probes, and the stand-in Observer lane
+    # command the fence probes with (WO-9-D, PL R3). This worktree's own lane
+    # command would read the real machine file, which has no fixture port.
+    shutil.copytree(prod / "releases" / "r2", base / TOOL_CHECKOUT)
     yield prod / "releases"
     for rid in ("r1", "r2"):
         unseal(prod / "releases" / rid)
@@ -260,11 +269,15 @@ def _copy_release(source: Path, release: Path) -> None:
     _rewrite_manifest(release, materialized_at=datetime.now(timezone.utc).isoformat(timespec="microseconds"))
 
 
+TOOL_CHECKOUT = "tool-checkout"
+
+
 class Prod:
     """A scratch ProdRoot: releases r1/r2, an instance, the four stores at
     their expected versions, nothing activated yet."""
 
     def __init__(self, base: Path, store: Path, state: Path) -> None:
+        self.tools = store.parent.parent / TOOL_CHECKOUT
         self.root = base / "prod"
         self.temp = base / "temp"
         self.state = base / "state"
@@ -290,7 +303,29 @@ class Prod:
         return self.root / "release.lock"
 
     def run(self, script: Path, *args: str) -> subprocess.CompletedProcess:
+        if script in (ACTIVATE, SWITCH_BACK):
+            script = self.tools / "tools" / "release" / script.name
         return run_script(script, self.temp, *args, "-ProdRoot", str(self.root))
+
+    def observer(self, answer: str | None) -> None:
+        """What the stand-in lane command's `probe` answers in this case's
+        TEMP: running, not-running, cannot-tell or refused (None: the
+        default, not-running)."""
+        self.temp.mkdir(parents=True, exist_ok=True)
+        (self.temp / OBSERVER_PROBE_CALLS).unlink(missing_ok=True)
+        file = self.temp / OBSERVER_PROBE_ANSWER
+        if answer is None:
+            file.unlink(missing_ok=True)
+        else:
+            file.write_text(answer, encoding="utf-8")
+
+    def probe_calls(self, temp: Path | None = None) -> list[str]:
+        calls = (temp or self.temp) / OBSERVER_PROBE_CALLS
+        return calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
+
+    @property
+    def observer_port(self) -> int:
+        return self.ports["caddy"] + OBSERVER_OFFSET
 
     def activate(self, rid: str) -> subprocess.CompletedProcess:
         return self.run(ACTIVATE, "-Tag", rid)
@@ -2437,6 +2472,154 @@ _BEFORE_THE_STOP = [
 
 
 @pytest.mark.gepetto_proof("dev.release_tooling.oracle.refusal")
+def _without_observer_fact(release: Path) -> None:
+    """`release`'s own bootstrap code without the Observer fact: an outgoing
+    release older than BL-192 AP-8, whose service probes name no Observer port."""
+    facts = release / "Gepetto" / "EC" / "bootstrap" / "facts.py"
+    with facts.open("a", encoding="utf-8") as stream:
+        stream.write('\nSERVICE_FACTS = tuple(fact for fact in SERVICE_FACTS if fact.identity != "epoptis")\n')
+
+
+def _observer_unaware(release: Path) -> None:
+    """`release` as one built before BL-192: no Observer lane command, no binary,
+    no Observer fact -- its inventory recomputed, so it still verifies."""
+    (release / OBSERVER_LANE_COMMAND).unlink()
+    shutil.rmtree(release / "Gepetto" / "Epoptis" / "observer" / "bin")
+    _without_observer_fact(release)
+    _reseal_inventory(release)
+
+
+@contextmanager
+def _listening(port: int):
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", port))
+        listener.listen()
+        yield
+
+
+class TestObserverAbsenceProof:
+    """BL-192 AP-9 WO-9-D (Part B D1.2): no pointer moves unless the
+    instance's Observer is proven absent -- the `probe` of the lane command of
+    the checkout the tool runs from answers "not running" for the Observer
+    port (Caddy + 820) AND nothing listens on that port. The proof is
+    read-only (PL R1): activate and switch-back still stop nothing. Older
+    targets pass the same fence (R2). The stand-in lane command answers as
+    the case sets it (`Prod.observer`), and records the port it was asked.
+
+    Failure mechanism guarded: an Observer that runs without its listener is
+    invisible to every port check, and an outgoing release older than the
+    Observer names no Observer port at all; either way the pointer would
+    move under a live Observer holding the old release's binary and its
+    collectors."""
+
+    @pytest.mark.parametrize("tool", ["activate", "switch-back"])
+    @pytest.mark.parametrize("answer,named", [
+        ("running", "is running: [probe] instance=stand-in port={port} running: as the test set it; "
+                    "this tool never stops it (gepetto stop ends it)"),
+        ("cannot-tell", "cannot be proven absent, the probe cannot tell: [probe] instance=stand-in "
+                        "port={port} cannot-tell"),
+        ("refused", "cannot be proven absent, the lane command refused: [BLOCKED] port {port}: "
+                    "no instance in the stand-in machine file has this port"),
+    ], ids=["running", "cannot-tell", "no-instance-entry"])
+    def test_anything_but_not_running_refuses_before_any_pointer_moves(self, prod, tool, answer, named):
+        prod.link("current", "r1")
+        prod.link("previous", "r2")
+        prod.observer(answer)
+        result = prod.activate("r2") if tool == "activate" else prod.run(SWITCH_BACK)
+        _blocked_untouched(prod, result, ("r1", "r2"), None)
+        port = prod.observer_port
+        assert (f"{tool}: refused: BLOCKED: the Observer of port {port} (the Observer fact of "
+                f"{prod.root / 'releases' / 'r1'}) {named.format(port=port)}") in result.stderr
+        assert prod.probe_calls() == [f"probe {port} root={prod.tools}"], "the running tool's own lane command"
+
+    @pytest.mark.parametrize("tool", ["activate", "switch-back"])
+    def test_not_running_but_the_port_held_refuses(self, prod, tool):
+        prod.link("current", "r1")
+        prod.link("previous", "r2")
+        port = prod.observer_port
+        with _listening(port):
+            result = prod.activate("r2") if tool == "activate" else prod.run(SWITCH_BACK)
+        _blocked_untouched(prod, result, ("r1", "r2"), None)
+        assert f"{tool}: refused: services are running: listener on port {port} (pid {os.getpid()})" in result.stderr
+
+    @pytest.mark.parametrize("tool", ["activate", "switch-back"])
+    def test_not_running_and_the_port_free_proceeds(self, prod, tool):
+        prod.link("current", "r1")
+        prod.link("previous", "r2")
+        result = prod.activate("r2") if tool == "activate" else prod.run(SWITCH_BACK)
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        assert prod.junctions() == ("r2", "r1")
+        port = prod.observer_port
+        assert (f"[fence] Observer absent: port {port} free; [probe] instance=stand-in port={port} not-running: "
+                f"as the test set it (the Observer fact of {prod.root / 'releases' / 'r1'}; probe by "
+                f"{prod.tools / OBSERVER_LANE_COMMAND.replace('/', os.sep)})") in result.stdout
+        assert prod.probe_calls() == [f"probe {port} root={prod.tools}"]
+
+    def test_an_outgoing_release_without_the_observer_fact_still_has_the_port_checked(self, prod):
+        """r1's code names no Observer port: the fence derives Caddy + 820
+        itself, asks the probe for it, and judges its listener."""
+        _without_observer_fact(prod.root / "releases" / "r1")
+        prod.link("current", "r1")
+        port = prod.observer_port
+        with _listening(port):
+            result = prod.activate("r2")
+        _blocked_untouched(prod, result, ("r1", None), None)
+        assert (f"activate: refused: BLOCKED: the Observer of port {port} (Caddy port + 820, derived: "
+                f"{prod.root / 'releases' / 'r1'} has no Observer fact) is not running, but its port {port} "
+                f"is held (pid {os.getpid()})") in result.stderr
+        assert prod.probe_calls() == [f"probe {port} root={prod.tools}"]
+        prod.observer(None)
+        freed = prod.activate("r2")
+        assert freed.returncode == EXIT_OK, freed.stdout + freed.stderr
+        assert "Caddy port + 820, derived" in freed.stdout and prod.junctions() == ("r2", "r1")
+
+    def test_switch_back_to_an_observer_unaware_target_proceeds_when_absent(self, prod):
+        """R2 (H17): no old-target refusal. r1 has no lane command, no binary
+        and no Observer fact; the proof is the running tool's and the outgoing
+        release's, so the switch back to it goes ahead."""
+        _observer_unaware(prod.root / "releases" / "r1")
+        prod.link("current", "r2")
+        prod.link("previous", "r1")
+        result = prod.run(SWITCH_BACK)
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        assert prod.junctions() == ("r1", "r2")
+        port = prod.observer_port
+        assert f"[fence] Observer absent: port {port} free" in result.stdout
+        assert f"(the Observer fact of {prod.root / 'releases' / 'r2'};" in result.stdout
+
+    def test_the_emergency_proof_refuses_a_running_observer(self, prod):
+        """The emergency switch-back moves the pointer too: its proof from the
+        failed attempt's binding asks the same probe (r2's own copy here)."""
+        _failed_attempt(prod)
+        prod.observer("running")
+        result = _switch_back_from(prod)
+        assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
+        port = prod.observer_port
+        assert (f"switch-back: refused: BLOCKED: the Observer of port {port} (the bound Observer port) "
+                f"is running: [probe] instance=stand-in port={port} running") in result.stderr
+        assert prod.junctions() == ("r2", "r1")
+        assert prod.probe_calls() == [f"probe {port} root={prod.root / 'releases' / 'r2'}"]
+
+    def test_the_release_flow_stops_at_the_fence_when_the_observer_runs(self, prod, store, source, prepared,
+                                                                         tmp_path):
+        """The flow's STOP returned 0, but the Observer is still alive: the
+        candidate's activate refuses before SWITCH; current stays r1."""
+        candidate = _candidate(prod, store, prepared)
+        commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
+        temp = tmp_path / "t"
+        temp.mkdir()
+        (temp / OBSERVER_PROBE_ANSWER).write_text("running", encoding="utf-8")
+        result = _run_flow(prod, candidate, commit_id, temp, "v2.0.0\n")
+        assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
+        port = prod.observer_port
+        assert f"BLOCKED: the Observer of port {port} (the Observer fact of {prod.root / 'releases' / 'r1'}) is running" in (
+            result.stdout + result.stderr)
+        assert "the candidate's activate.ps1 returned exit 2" in result.stderr
+        assert "[SWITCHED]" not in result.stdout
+        assert prod.target("current") == "r1"
+        assert prod.probe_calls(temp) == [f"probe {port} root={candidate}"]
+
+
 class TestCutoverRefusals:
     @pytest.mark.parametrize("args,text", [
         pytest.param(("activate", "-Tag", "r2"), "{broken", id="activate-not-json"),
@@ -3087,7 +3270,9 @@ class TestCutoverRefusals:
 
     @pytest.mark.parametrize("stop_exit,listen,named", [
         (0, True, "after the stop: services are running: listener on port "),
-    ], ids=["port-still-bound"])
+        (3, False, "MainHost stop returned exit 3: the Observer was not stopped (MainHost stopped the other services only); "
+                   "nothing was snapshotted or switched"),
+    ], ids=["port-still-bound", "observer-not-stopped"])
     def test_a_stop_that_is_not_proven_never_reports_stopped(self, prod, store, source, prepared,
                                                              tmp_path, stop_exit, listen, named):
         candidate = _candidate(prod, store, prepared)

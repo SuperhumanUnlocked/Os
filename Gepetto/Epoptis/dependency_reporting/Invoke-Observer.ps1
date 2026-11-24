@@ -89,6 +89,20 @@
             MainHost runs it before it opens the Observer pane, so a cause
             known before start is a named skip instead of an evidence timeout.
 
+    probe   Starts nothing, builds nothing, signals nothing, writes nothing
+            (BL-192 AP-9: the release fence's absence proof). The same
+            instance selection and refusals as start, then one answer:
+              exit 0  running: the instance's control pipe answered `status`
+                      (so also an Observer without its listener), or no pipe
+                      but its stop event exists (starting or shutting down);
+              exit 4  not running: no control pipe AND no stop event (or no
+                      state directory) -- the evidence on which `stop`
+                      reports "not running";
+              exit 5  cannot tell: no state_dir in the machine file, control
+                      failed otherwise, or the event cannot be looked up.
+            The event is opened for SYNCHRONIZE only, under the Observer's
+            own name for it (FNV-1a 64 of the canonical state directory).
+
     Exit codes: 0 success (check; start, stop, rebuild-state: the Observer's
     own code), 1 build or tool failure, 2 refused (missing or conflicting
     instance argument, no or several instances with the given port, an
@@ -115,7 +129,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory, Position = 0)]
-    [ValidateSet('build', 'check', 'start', 'stop', 'rebuild-state')]
+    [ValidateSet('build', 'check', 'probe', 'start', 'stop', 'rebuild-state')]
     [string]$Verb,
 
     # Positional on purpose: the MainHost pane script quotes every argument,
@@ -461,9 +475,127 @@ function Invoke-Check {
     exit 0
 }
 
+# probe (BL-192 AP-9): the release fence's question, read-only. The stop event
+# is opened for SYNCHRONIZE only -- never set -- under the name the Observer
+# gives it (`epoptis-observer` stop.rs: `Local\epoptis-observer-stop-` + the
+# 16-hex FNV-1a 64 of the canonical, lowercased state directory, the hash
+# of state/lock.rs). The canonical form is what Rust's fs::canonicalize
+# returns on Windows: GetFinalPathNameByHandle, `\\?\` prefix included.
+$STOP_EVENT_PROBE = @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class EpoptisStopEventProbe {
+    const uint SYNCHRONIZE = 0x00100000;
+    const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
+    const uint OPEN_EXISTING = 3;
+    const uint SHARE_ALL = 7;
+    const int ERROR_FILE_NOT_FOUND = 2;
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern IntPtr OpenEventW(uint access, bool inherit, string name);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern uint GetFinalPathNameByHandleW(IntPtr handle, StringBuilder path, uint length, uint flags);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool CloseHandle(IntPtr handle);
+
+    public static string Canonical(string directory) {
+        IntPtr handle = CreateFileW(directory, 0, SHARE_ALL, IntPtr.Zero, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, IntPtr.Zero);
+        if (handle == new IntPtr(-1)) { throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()); }
+        try {
+            var path = new StringBuilder(1024);
+            uint length = GetFinalPathNameByHandleW(handle, path, (uint)path.Capacity, 0);
+            if (length == 0 || length >= path.Capacity) { throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()); }
+            return path.ToString();
+        } finally { CloseHandle(handle); }
+    }
+
+    public static string EventName(string canonical) {
+        ulong hash = 0xcbf29ce484222325UL;
+        foreach (byte value in Encoding.UTF8.GetBytes(canonical.ToLowerInvariant())) {
+            hash ^= value;
+            hash = unchecked(hash * 0x00000100000001b3UL);
+        }
+        return "Local\\epoptis-observer-stop-" + hash.ToString("x16");
+    }
+
+    // 1 the event exists, 0 it does not, otherwise the negated Win32 error.
+    public static int Exists(string name) {
+        IntPtr handle = OpenEventW(SYNCHRONIZE, false, name);
+        if (handle == IntPtr.Zero) {
+            int error = Marshal.GetLastWin32Error();
+            return error == ERROR_FILE_NOT_FOUND ? 0 : -error;
+        }
+        CloseHandle(handle);
+        return 1;
+    }
+}
+'@
+
+# The instance's state directory as the machine file names it (the Observer
+# itself validates the whole file again in `control`).
+function Get-InstanceStateDir {
+    try {
+        $machine = Get-Content -LiteralPath $Config -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable
+        $entry = $machine['instances'][$Instance]
+        $dir = $entry['state_dir']
+    } catch {
+        return $null
+    }
+    if ($dir -isnot [string] -or [string]::IsNullOrWhiteSpace($dir)) { return $null }
+    return $dir
+}
+
+function Invoke-Probe {
+    $null = Assert-BuiltObserver
+    $portText = if ($PORT_GIVEN) { " port=$Port" } else { '' }
+    $head = "[probe] instance=$Instance$portText"
+    $cannotTell = {
+        param([string]$Why)
+        Write-Host "$head cannot tell: $Why"
+        exit 5
+    }
+    $stateDir = Get-InstanceStateDir
+    if (-not $stateDir) { & $cannotTell "no state_dir for instances.$Instance in $Config" }
+
+    # 1. The control pipe, asked `status` (a read; nothing is queued or written).
+    $answer = @(& $binaryPath control --config $Config --instance $Instance --action status 2>&1 | ForEach-Object { "$_" })
+    $control = $LASTEXITCODE
+    $last = @($answer | Where-Object { $_.Trim() }) | Select-Object -Last 1
+    if ($control -in 0, 6, 7) {
+        Write-Host "$head running: its control pipe answered ($last)"
+        exit 0
+    }
+    if ($control -ne 4) { & $cannotTell "control exited $control ($last)" }
+
+    # 2. The stop event: the evidence on which `stop` reports "not running".
+    if (-not (Test-Path -LiteralPath $stateDir -PathType Container)) {
+        Write-Host "$head not running: no control pipe, and no state directory $stateDir"
+        exit 4
+    }
+    try {
+        if (-not ('EpoptisStopEventProbe' -as [type])) { Add-Type -TypeDefinition $STOP_EVENT_PROBE -Language CSharp }
+        $name = [EpoptisStopEventProbe]::EventName([EpoptisStopEventProbe]::Canonical($stateDir))
+        $exists = [EpoptisStopEventProbe]::Exists($name)
+    } catch {
+        & $cannotTell "the stop event of $stateDir cannot be looked up: $($_.Exception.Message)"
+    }
+    if ($exists -eq 1) {
+        Write-Host "$head running: no control pipe, but its stop event $name exists (starting or shutting down)"
+        exit 0
+    }
+    if ($exists -ne 0) { & $cannotTell "opening the stop event $name failed with Win32 error $(-$exists)" }
+    Write-Host "$head not running: no control pipe and no stop event ($name) for $stateDir"
+    exit 4
+}
+
 switch ($Verb) {
     'build' { Invoke-Build }
     'check' { Invoke-Check }
+    'probe' { Invoke-Probe }
     'start' { Invoke-Start }
     'stop' { Invoke-Stop }
     'rebuild-state' { Invoke-RebuildState }
