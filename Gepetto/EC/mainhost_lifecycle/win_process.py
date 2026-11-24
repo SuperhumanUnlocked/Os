@@ -11,7 +11,6 @@ venv launcher and the inner Python leaf can share argv.
 
 from __future__ import annotations
 
-import shutil
 import socket
 import subprocess
 import sys
@@ -26,6 +25,7 @@ import psutil
 
 from Gepetto.EC.bootstrap.facts import ServiceFact, resolve_placeholders
 from Gepetto.EC.bootstrap.ports import owner_signature as declared_owner_signature
+from Gepetto.EC.bootstrap.spawn import resolve_shell
 
 from .guard import process_is_live
 from .models import OwnershipState
@@ -37,7 +37,7 @@ RESOURCE_PROOF_TIMEOUT_SEC = 5.0
 HELPER_TIMEOUT_SEC = 5.0
 POLL_INTERVAL_SEC = 0.05
 PANE_SETTLE_SEC = 0.4
-# A declared stop command (BL-192 AP-8) waits up to 30 s for its own service;
+# A declared stop command waits up to 30 s for its own service;
 # the bound adds the shell start and the command's own preflight.
 STOP_COMMAND_TIMEOUT_SEC = 45.0
 # Exit codes of a declared stop command that mean an orderly result:
@@ -1026,8 +1026,10 @@ def run_stop_command(
     output line); a shell that cannot be found or run, or a timeout, answers
     ``None`` with its reason, never an exception into STOP.
     """
-    shell = shutil.which("pwsh") or shutil.which("pwsh.exe")
-    if not shell:
+    try:
+        # The start check's lookup: an App Execution Alias becomes its real exe.
+        shell = resolve_shell()
+    except FileNotFoundError:
         return None, "PowerShell 7 (pwsh) not found; the stop command cannot run"
     command = [
         shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
@@ -1073,7 +1075,7 @@ def stop_with_command(
     resource_timeout: float = RESOURCE_PROOF_TIMEOUT_SEC,
     hooks: StopHooks | None = None,
 ) -> StopResult:
-    """STOP through the service's own declared stop command (BL-192 AP-8).
+    """STOP through the service's own declared stop command.
 
     The command is the graceful step. ``ok`` needs an orderly exit (0 or 4),
     no listener and a reusable port. With no listener the command runs once

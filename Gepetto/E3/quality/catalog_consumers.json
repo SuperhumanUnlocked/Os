@@ -3684,7 +3684,8 @@
    "production": [
     "Gepetto/EC/bootstrap/__init__.py",
     "Gepetto/EC/bootstrap/campaign.py",
-    "Gepetto/EC/bootstrap/probes.py"
+    "Gepetto/EC/bootstrap/probes.py",
+    "Gepetto/EC/mainhost_lifecycle/win_process.py"
    ],
    "providers": [],
    "tests": [

@@ -919,7 +919,8 @@ The lane command verifies the build receipt, so MainHost never builds.
   within 30 s, 1 error, 2 refused by the lane command. It never kills.
   - STOP runs it as the graceful step in place of CTRL_BREAK
     (`win_process.stop_with_command`): `pwsh -NoProfile -NonInteractive
-    -ExecutionPolicy Bypass -File <argv…>` (pwsh 7 from `PATH`), windowless,
+    -ExecutionPolicy Bypass -File <argv…>` (pwsh 7 via `resolve_shell`, as the
+    start check), windowless,
     captured, bounded by `STOP_COMMAND_TIMEOUT_SEC` = 45 s.
   - With no listener it still runs once (an Observer may live without one):
     exit 4 = nothing to do. Nothing is ever forced in that case.
