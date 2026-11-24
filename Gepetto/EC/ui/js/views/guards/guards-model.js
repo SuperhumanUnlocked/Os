@@ -83,7 +83,7 @@ export const STATUS = Object.freeze({
   OK: Object.freeze({ word: 'As declared', badge: 'healthy' }),
   NO_DEVIATIONS: Object.freeze({ word: 'No deviations', badge: 'healthy' }),
   UNKNOWN: Object.freeze({ word: 'Not verifiable', badge: 'unknown' }),
-  STALE: Object.freeze({ word: 'Outdated', badge: 'stale' }),
+  STALE: Object.freeze({ word: 'Not current', badge: 'stale' }),
   NOT_DECLARED: Object.freeze({ word: 'Not declared', badge: 'info' }),
   NOT_APPLICABLE: Object.freeze({ word: 'Not applicable', badge: 'info' }),
   OBSERVED: Object.freeze({ word: 'Observed', badge: 'info' }),

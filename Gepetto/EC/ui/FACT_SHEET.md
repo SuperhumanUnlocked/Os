@@ -2,7 +2,7 @@
 
 **Component:** Gepetto.EC.UI
 **Fact Sheet Version:** v4.0.0
-**Describes Code Version:** `98870408` (uiBuild `2026-11-24.1`)
+**Describes Code Version:** `98870408` (uiBuild `2026-11-24.2`)
 **Last Updated:** 2026-11-24
 **Maintainer:** Mirko Kubin
 **Status:** Active
@@ -493,7 +493,7 @@ cluster `observer_control`).
       `N updates available` (info; rows of that environment whose
       `comparison_upstream` is `behind`, a PC tool counted for every
       environment it applies to; only when N > 0); `N not verifiable`
-      (unknown), `Outdated` (stale), `Scanning` (info), each only when it
+      (unknown), `Not current` (stale), `Scanning` (info), each only when it
       applies; `Updated <time>` (the most recent `last_success_at` of THAT
       environment; `Not updated yet` when never collected) and `Next scan
       <earliest served next_due>` (`No scan scheduled` when none), both the
@@ -598,7 +598,7 @@ cluster `observer_control`).
   | DRIFT / check `violates` | Deviation (`N deviations` on a line) | `degraded` |
   | CONFORMS / `conforms` | As declared (a line: `No deviations`) | `healthy` |
   | UNKNOWN / `unknown` | Not verifiable | `unknown` |
-  | outdated (historical or not FRESH) | Outdated | `stale` |
+  | data not current (historical or not FRESH; the facts shown are the last collected ones) | Not current | `stale` |
   | NOT_DECLARED, NOT_APPLICABLE, OBSERVED, Deployed, Scanning, No data yet | as written | `info` |
   | Observer: Ready / Paused / Unavailable / Not loaded, Checking | Observer … | `healthy` / `degraded` / `offline` / `unknown` |
 

@@ -315,7 +315,7 @@ test('environment lines: OK, deviations, not verifiable, outdated, scanning, no 
     ['SCANNING', 'info'], ['NO_DATA', 'info']]) {
     assert.equal(m.STATUS[key].badge, badge, key);
   }
-  assert.deepEqual([m.STATUS.UNKNOWN.word, m.STATUS.STALE.word], ['Not verifiable', 'Outdated']);
+  assert.deepEqual([m.STATUS.UNKNOWN.word, m.STATUS.STALE.word], ['Not verifiable', 'Not current']);
 });
 
 test('filters: environment x area x search x Issues/All', async () => {
@@ -746,7 +746,7 @@ const tileLines = (root) => all(tile(root), (n) => hasClass(n, 'guards-tile-line
 const pageStates = (root) => ['production', 'lane_1', 'lane_2'].map((env) => {
   const li = line(root, env);
   return [li.children[0].textContent, [...badges(li.children[1]), ...badges(li.children[2])]
-    .filter((b) => !/not verifiable|Outdated/.test(b))];
+    .filter((b) => !/not verifiable|Not current/.test(b))];
 });
 let shortTimeOf = null;
 modelModule.then((m) => { shortTimeOf = m.shortTime; });
@@ -876,13 +876,13 @@ test('Dependency Guard: compact title line, no filter in the upper box, Issues, 
   assert.deepEqual(bodyRows(root).map((r) => [r[0], r[1], r[2], r[6]]), [
     ['Development Lane 1', 'Os (Python)', 'environmentCheck', 'Deviation'],
     ['Development Lane 1', 'Os (Python)', 'interpreter-conformityCheck', 'Not verifiable'],
-    ['Development Lane 2', 'Assessment Center (Python)', 'x', 'ObservedOutdated'],
+    ['Development Lane 2', 'Assessment Center (Python)', 'x', 'ObservedNot current'],
     ['Production, Development Lane 1', 'Tools', 'uv', 'Deviation'],
   ], 'All environments, Issues, with data on entering');
   assert.deepEqual(badges(line(root, 'lane_1')), ['degraded:1 deviation', 'info:2 updates available',
     'unknown:1 not verifiable', `info:${UPDATED('2026-11-23T10:00:00.000Z')}`,
     `info:Next scan ${shortTimeOf('2026-11-24T03:00:00.000Z')}`], 'one row of equal badges');
-  assert.deepEqual(badges(line(root, 'lane_2')), ['healthy:No deviations', 'stale:Outdated',
+  assert.deepEqual(badges(line(root, 'lane_2')), ['healthy:No deviations', 'stale:Not current',
     `info:${UPDATED('2026-11-23T09:00:00.000Z')}`, 'info:No scan scheduled']);
   assert.deepEqual([byAria(root, 'Schedule of Development Lane 1').value, byAria(root, 'Schedule of Production').value,
     byAria(root, 'Schedule of Development Lane 2').value], ['Daily', 'Weekly', 'No']);

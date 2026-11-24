@@ -14,7 +14,7 @@
 //               upper box    one narrow line per environment, one row of
 //                            equal badges: the deviations state, the
 //                            figures (updates, not verifiable: buttons that
-//                            set the list filters), Outdated, Scanning,
+//                            set the list filters), Not current, Scanning,
 //                            Updated, Next scan; then schedule and Scan;
 //               lower box    the list: a fixed two-row header (column
 //                            names, one filter per column), the rows in an
