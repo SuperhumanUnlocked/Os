@@ -283,9 +283,16 @@ def _production(tmp_path, monkeypatch, state):
 
 
 def _set_version(db, version):
-    with sqlite3.connect(db) as conn:
-        conn.execute("DELETE FROM _schema_version WHERE version > ?", (version,))
-        conn.execute("INSERT OR IGNORE INTO _schema_version VALUES (?, 'x', 'test')", (version,))
+    # Closed here, not left to the collector: `with conn:` only commits, and
+    # the close of the last connection checkpoints the WAL into the file. A
+    # late, collector-timed close would change the bytes a test compares.
+    conn = sqlite3.connect(db)
+    try:
+        with conn:
+            conn.execute("DELETE FROM _schema_version WHERE version > ?", (version,))
+            conn.execute("INSERT OR IGNORE INTO _schema_version VALUES (?, 'x', 'test')", (version,))
+    finally:
+        conn.close()
 
 
 def _expected():
