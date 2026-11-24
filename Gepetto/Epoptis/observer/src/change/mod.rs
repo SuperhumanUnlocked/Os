@@ -1,4 +1,4 @@
-//! The ChangeSource (BL-192 AP-4): which files define a dependency world, the
+//! The ChangeSource: which files define a dependency world, the
 //! watches on their directories, and what changes of them mean. It yields hints
 //! and coverage, never facts.
 //!
@@ -143,7 +143,7 @@ pub const WATCH_TABLE: &[WatchRow] = &[
         dir: "tools/rust/seed",
         files: CARGO,
     },
-    // Root-scoped tools (BL-192 AP-5): a replaced binary is a change.
+    // Root-scoped tools: a replaced binary is a change.
     WatchRow {
         base: Base::Root,
         world: "caddy",

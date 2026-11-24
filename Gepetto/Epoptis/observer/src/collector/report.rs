@@ -1,13 +1,11 @@
-//! The Dependency Reporter's `latest.json` as closed types, and its validation
-//! (BL-192 AP-5).
+//! The Dependency Reporter's `latest.json` as closed types, and its validation.
 //!
 //! Every object the collector reads refuses unknown keys, and every vocabulary
 //! it maps is a closed enum spelled as the Reporter spells it, so a document of
 //! another Reporter shape is rejected whole rather than half read. Objects and
 //! fields the collector does not read are kept as untyped JSON values, but
 //! their keys are still fixed. The key lists are the Reporter's
-//! (`report.py::_build_report`, `observe.py`, `worlds.py`, `cargo_world.py`) as
-//! observed in BL-192 WO-5-A.
+//! (`report.py::_build_report`, `observe.py`, `worlds.py`, `cargo_world.py`).
 
 use std::collections::BTreeMap;
 

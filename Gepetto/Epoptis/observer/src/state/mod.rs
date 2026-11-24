@@ -1,4 +1,4 @@
-//! The Observer's durable current state (BL-192 AP-3).
+//! The Observer's durable current state.
 //!
 //! A state directory holds exactly two files, `current.json` (one complete
 //! generation, [`model::Current`]) and `schedule.json` ([`model::Schedule`]).
@@ -188,10 +188,6 @@ impl Store {
 
     pub fn dir(&self) -> &Path {
         &self.dir
-    }
-
-    pub fn instance(&self) -> &str {
-        &self.instance
     }
 
     /// The last committed state. Never ahead of the disk.
@@ -426,7 +422,7 @@ pub fn rebuild_state(
 }
 
 impl Store {
-    /// The recovery request of a running Observer (BL-192 AP-6b): the same
+    /// The recovery request of a running Observer: the same
     /// transition `rebuild-state` performs, under the lock this store already
     /// holds, then the projection is the fresh generation (unpaused).
     pub fn rebuild(&mut self, now: Timestamp) -> Result<RebuildReport, StoreError> {

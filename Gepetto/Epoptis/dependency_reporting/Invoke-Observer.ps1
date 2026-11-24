@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-    Lane command for the Epoptis Observer (BL-192 AP-1, AP-6a): build it, start
-    it in this terminal, stop it from another one, or rebuild its state.
+    Lane command for the Epoptis Observer: build it, check it, start it in
+    this terminal, stop or probe it from another one, or rebuild its state.
 
 .DESCRIPTION
     The lane is the checkout this file lives in (three levels above it). Its
@@ -11,7 +11,7 @@
             Observer FACT_SHEET "Commands": run from the crate directory (so its
             rust-toolchain.toml selects the toolchain), RUSTUP_AUTO_INSTALL=0,
             --offline --frozen, --target x86_64-pc-windows-msvc, RUSTC_WRAPPER
-            and RUSTFLAGS unset, the linker flag /Brepro (BL-192 H1: two
+            and RUSTFLAGS unset, the linker flag /Brepro (PL ruling H1: two
             clean builds of one commit are byte-identical) through
             CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS, and a short
             CARGO_TARGET_DIR outside the repository:
@@ -24,7 +24,7 @@
             environment is restored afterwards.
 
     build -ReleaseCommit <sha>
-            The release build form (BL-192 AP-9), run by materialize step
+            The release build form, run by materialize step
             [6c] on the extracted release tree before its inventory. The same
             build, from the tree's own sources; no git: the commit is the one
             given, `dirty` is false and `lane_root` is the release directory.
@@ -83,14 +83,14 @@
             and returns its exit code (3 while a live Observer holds the
             instance's state directory).
 
-    check   Starts nothing, builds nothing (BL-192 AP-8). The same instance
+    check   Starts nothing, builds nothing. The same instance
             selection and the same refusals as start, then one line
             `[OK] check: instance=<id> port=<n> binary verified` and exit 0.
             MainHost runs it before it opens the Observer pane, so a cause
             known before start is a named skip instead of an evidence timeout.
 
     probe   Starts nothing, builds nothing, signals nothing, writes nothing
-            (BL-192 AP-9: the release fence's absence proof). The same
+            (the release fence's absence proof). The same
             instance selection and refusals as start, then one answer:
               exit 0  running: the instance's control pipe answered `status`
                       (so also an Observer without its listener), or no pipe
@@ -475,7 +475,7 @@ function Invoke-Check {
     exit 0
 }
 
-# probe (BL-192 AP-9): the release fence's question, read-only. The stop event
+# probe: the release fence's question, read-only. The stop event
 # is opened for SYNCHRONIZE only -- never set -- under the name the Observer
 # gives it (`epoptis-observer` stop.rs: `Local\epoptis-observer-stop-` + the
 # 16-hex FNV-1a 64 of the canonical, lowercased state directory, the hash

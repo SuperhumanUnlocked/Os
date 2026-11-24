@@ -1,4 +1,4 @@
-//! The Coordinator (BL-192 AP-4): turns hints, coverage gaps, manual requests
+//! The Coordinator: turns hints, coverage gaps, manual requests
 //! and due schedules into at most one active batch per instance.
 //!
 //! - **Queue.** Keyed by the subject, after resolving an environment alias to
@@ -9,8 +9,8 @@
 //!   first. A manual or scheduled request is due at once.
 //! - **One batch.** A batch starts only when none is active and a collector is
 //!   attached; a manual request while one is active is `BUSY`. The collector is a
-//!   seam ([`Collector`]): the binary attaches none until AP-5, so there a hint
-//!   is persisted and queued and no batch starts.
+//!   seam ([`Collector`]); without one a hint is persisted and queued and no
+//!   batch starts.
 //! - **Mutation awareness.** Before a batch, and again on its result, each
 //!   subject's defining files must be stable and no installation in progress
 //!   ([`MutationProbe`]); the identity after must equal the identity before.
@@ -605,7 +605,7 @@ fn resolve(store: &Store, key: &SubjectKey) -> SubjectKey {
 /// `recent`, is not seen.
 pub struct FsMutationProbe {
     pub roots: RootSet,
-    /// The launcher's `.venv` and its `site-packages` (BL-192 AP-5).
+    /// The launcher's `.venv` and its `site-packages`.
     pub launcher_dirs: Vec<PathBuf>,
     pub settle: Duration,
     pub recent: Duration,

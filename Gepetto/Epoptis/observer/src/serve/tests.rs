@@ -23,7 +23,7 @@ type CorsCase<'a> = (
 );
 
 /// A free loopback port whose paired Os port is valid.
-pub(crate) fn free_port() -> u16 {
+fn free_port() -> u16 {
     loop {
         let port = std::net::TcpListener::bind((LOOPBACK, 0))
             .unwrap()
@@ -219,7 +219,6 @@ fn only_the_paired_origin_is_served_cross_origin() {
     let foreign = format!("http://127.0.0.1:{}", os + 1);
     let localhost = format!("http://localhost:{os}");
     let all = "content-type, x-client-id, x-epoptis-nonce";
-    // (case, method, path, headers, status, allow-origin)
     let table: Vec<CorsCase> = vec![
         (
             "preflight, paired origin, the page's headers",

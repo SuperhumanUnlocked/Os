@@ -1,4 +1,4 @@
-//! Freshness (PM/PL ruling, BL-192 AP-4).
+//! Freshness (PM/PL ruling).
 //!
 //! `installed` and `declared` facts have no time expiry: they stay valid while
 //! the watch of their scope is unbroken, and the subject turns STALE on a change

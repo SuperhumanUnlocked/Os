@@ -1,6 +1,6 @@
 //! The Reporter bridge with real processes (a stand-in launcher written per
-//! test under a scratch launcher root), real files, and the fixture trimmed
-//! from the WO-5-A production report.
+//! test under a scratch launcher root), real files, and a fixture trimmed
+//! from a real production report.
 
 use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
@@ -291,6 +291,7 @@ fn the_reporter_gets_the_launchers_environment() {
         .into_iter()
         .map(|(k, v)| (k.to_uppercase(), v))
         .collect();
+    // The last removed variable, PYTHONDONTWRITEBYTECODE, is set again (SET_VARIABLE).
     for removed in &launcher::REMOVED_VARIABLES[..6] {
         assert!(!upper.contains_key(*removed), "{removed} was removed");
     }
@@ -777,7 +778,7 @@ fn mapped_with(
     (facts.rows[0].clone(), facts.conformity)
 }
 
-/// Row states follow the declared comparison only (WO-7-E): declared
+/// Row states follow the declared comparison only: declared
 /// verdict x upstream availability x installed fact (a declaration absent is
 /// `no-declaration`). The upstream never makes a row UNKNOWN; it leaves
 /// `latest` empty and `comparison_upstream` unknown. Packages and crates rest

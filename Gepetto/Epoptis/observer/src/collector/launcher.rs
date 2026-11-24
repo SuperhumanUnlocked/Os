@@ -1,8 +1,8 @@
-//! The launcher and its identity (BL-192 AP-5).
+//! The launcher and its identity.
 //!
 //! The collector reproduces what `<launcher_root>\Gepetto\Epoptis\
 //! dependency_reporting\Invoke-DependencyReport.ps1` does and starts
-//! `<launcher_root>\.venv\Scripts\python.exe` itself (BL-192 WO-5-C); the
+//! `<launcher_root>\.venv\Scripts\python.exe` itself; the
 //! script stays the operator's manual entry and part of the identity.
 //!
 //! The launcher's identity is one FNV-1a 64 over, in this order:
@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use crate::change::identity::{FNV_OFFSET, file_identity, fnv1a};
 
 pub const REPORTER_DIR: &str = r"Gepetto\Epoptis\dependency_reporting";
-/// What the launcher sets up and the collector reproduces (WO-5-C); the parity
+/// What the launcher sets up and the collector reproduces; the parity
 /// test binds each to `Invoke-DependencyReport.ps1`.
 pub const VENV_DIR: &str = ".venv";
 pub const INTERPRETER: &str = r"Scripts\python.exe";
@@ -55,11 +55,6 @@ pub fn environment() -> Vec<(String, String)> {
         .collect();
     out.push((SET_VARIABLE.0.to_string(), SET_VARIABLE.1.to_string()));
     out
-}
-
-/// The launcher script under `launcher_root`.
-pub fn script(launcher_root: &Path) -> PathBuf {
-    launcher_root.join(REPORTER_DIR).join(LAUNCHER_SCRIPT)
 }
 
 /// The directories whose recent writes mean the launcher is being installed.

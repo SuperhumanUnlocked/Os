@@ -1,4 +1,4 @@
-//! A child process tree in a Windows Job Object (BL-192 AP-5).
+//! A child process tree in a Windows Job Object.
 //!
 //! The child is created suspended, assigned to the job and only then resumed,
 //! so no thread of it runs, and no descendant can start, before the job holds

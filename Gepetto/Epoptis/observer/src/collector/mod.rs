@@ -1,7 +1,7 @@
-//! The Reporter bridge (BL-192 AP-5): the Observer's collector runs the
+//! The Reporter bridge: the Observer's collector runs the
 //! unchanged Dependency Reporter as a contained child, one target per batch.
 //!
-//! - **Direct start (WO-5-C):** no PowerShell in the path. The collector does
+//! - **Direct start:** no PowerShell in the path. The collector does
 //!   what the launcher `Invoke-DependencyReport.ps1` does ([`launcher`]): from
 //!   `launcher_root`, `.venv` absent → precondition 64, `.venv\Scripts\
 //!   python.exe` absent → 65, `python -c "import Gepetto.Epoptis.
@@ -29,14 +29,14 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use self::job::{Job, JobUsage, TreeUsage};
-
-/// The longest the import preflight (precondition 66) may take.
-const PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(120);
 use crate::change::{RootKey, RootSet};
 use crate::coordinator::Collector;
 use crate::state::batch::{Outcome, SubjectDescriptor};
 use crate::state::model::{Current, ObserverError, ObserverErrorCode, SubjectKey};
 use crate::timestamp::Timestamp;
+
+/// The longest the import preflight (precondition 66) may take.
+const PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Everything the collector runs with.
 #[derive(Debug, Clone)]
@@ -120,6 +120,7 @@ impl ReporterCollector {
     }
 
     /// The process id of the running launcher, if any.
+    #[cfg(test)]
     pub fn running_pid(&self) -> Option<u32> {
         self.running.as_ref().map(|running| running.job.pid())
     }

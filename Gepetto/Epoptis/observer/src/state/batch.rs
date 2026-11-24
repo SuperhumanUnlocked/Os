@@ -494,9 +494,9 @@ fn fail(subject: &mut Subject, error: ObserverError) {
     subject.error = Some(error);
 }
 
-/// An Observed outcome must state at least one fact, every fact well-formed and
-/// from the source kind of its slot and not from the future, and CONFORMS/DRIFT
-/// only with both installed and declared.
+/// An Observed outcome must state at least one fact or row, every fact
+/// well-formed, from the source kind of its slot and not from the future, and
+/// CONFORMS/DRIFT only with both installed and declared, or with rows.
 fn qualify(key: &SubjectKey, outcome: &Outcome, now: Timestamp) -> Result<(), BatchRefusal> {
     let Outcome::Observed(facts) = outcome else {
         return Ok(());

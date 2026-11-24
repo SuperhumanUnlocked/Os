@@ -1,4 +1,4 @@
-//! The control intake (BL-192 AP-6b): typed requests over a per-instance
+//! The control intake: typed requests over a per-instance
 //! local named pipe.
 //!
 //! A running instance creates `\\.\pipe\epoptis-observer-control-<hash>` right
@@ -439,7 +439,7 @@ struct PipeSecurity {
     _token_user: Vec<u64>,
     _system_sid: Vec<u64>,
     _acl: Vec<u64>,
-    descriptor: Box<SECURITY_DESCRIPTOR>,
+    _descriptor: Box<SECURITY_DESCRIPTOR>,
     attributes: Box<SECURITY_ATTRIBUTES>,
 }
 
@@ -515,7 +515,7 @@ impl PipeSecurity {
                 _token_user: token_user,
                 _system_sid: system_sid,
                 _acl: acl,
-                descriptor,
+                _descriptor: descriptor,
                 attributes,
             })
         }
@@ -523,7 +523,6 @@ impl PipeSecurity {
 
     /// One pipe instance; `first` for the instance that claims the name.
     fn create(&mut self, name: &str, first: bool) -> io::Result<NamedPipeServer> {
-        let _ = &self.descriptor;
         let mut options = ServerOptions::new();
         options
             .first_pipe_instance(first)

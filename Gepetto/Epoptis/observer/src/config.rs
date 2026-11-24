@@ -582,7 +582,7 @@ mod tests {
                 "[]",
             ),
             (
-                "unknown top-level key (AP-4's launcher_root)",
+                "unknown top-level key (launcher_root belongs to an instance)",
                 format!(r#"{{{ROOTS},{one},"launcher_root":"D:\\uv"}}"#),
                 RefusalKind::UnknownKey,
                 "launcher_root",

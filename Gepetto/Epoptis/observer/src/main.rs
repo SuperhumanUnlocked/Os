@@ -1,4 +1,4 @@
-//! Epoptis Observer command line (BL-192 AP-1, AP-3 to AP-6a).
+//! Epoptis Observer command line.
 //!
 //! `--version` prints the package name and version and exits 0.
 //! `run --config <path> --instance <id>` validates the configuration file,
@@ -365,7 +365,7 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
         Some(Box::new(collector)),
         Box::new(probe),
     );
-    let mut runner = Runner::new(store, source, coordinator, true, Box::new(SystemLocalClock));
+    let mut runner = Runner::new(store, source, coordinator, Box::new(SystemLocalClock));
     let mut recheck = runner.start_recheck(Timestamp::now());
     recheck.extend(runner.queue_initial_collections(Timestamp::now()));
 

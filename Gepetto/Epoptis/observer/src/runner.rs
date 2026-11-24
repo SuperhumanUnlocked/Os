@@ -29,7 +29,6 @@ pub struct Runner {
     pub source: ChangeSource,
     pub coordinator: Coordinator,
     lines: RateLimiter,
-    has_collector: bool,
     clock: Box<dyn LocalClock>,
 }
 
@@ -38,7 +37,6 @@ impl Runner {
         store: Store,
         source: ChangeSource,
         coordinator: Coordinator,
-        has_collector: bool,
         clock: Box<dyn LocalClock>,
     ) -> Self {
         Self {
@@ -46,7 +44,6 @@ impl Runner {
             source,
             coordinator,
             lines: RateLimiter::new(RateLimiter::INTERVAL),
-            has_collector,
             clock,
         }
     }
@@ -128,7 +125,7 @@ impl Runner {
         Some(view)
     }
 
-    /// Apply one control request (BL-192 AP-6b) in the run loop. Returns the
+    /// Apply one control request in the run loop. Returns the
     /// answer and the terminal lines it produced. Never runs a collection
     /// inline: a scan only queues; the coordinator runs it on later steps.
     pub fn apply_control(
@@ -326,7 +323,7 @@ impl Runner {
         (answer, lines)
     }
 
-    /// Initial collection (BL-192 AP-5 MUST 9): every configured target none of
+    /// Initial collection: every configured target none of
     /// whose subjects was ever collected successfully is queued once; the
     /// coordinator runs them one after another.
     pub fn queue_initial_collections(&mut self, now: Timestamp) -> Vec<String> {
@@ -354,7 +351,7 @@ impl Runner {
         out
     }
 
-    /// Start recheck (BL-192 AP-4 MUST 8): subjects whose stored source
+    /// Start recheck: subjects whose stored source
     /// identity differs from their files now become dirty and queued; the rest
     /// are not touched. A paused store is not rechecked.
     pub fn start_recheck(&mut self, now: Timestamp) -> Vec<String> {
@@ -548,14 +545,7 @@ impl Runner {
                         LineKind::Queue
                     },
                     key.to_string(),
-                    if self.has_collector {
-                        format!("{key} queued ({})", trigger.as_str())
-                    } else {
-                        format!(
-                            "{key} queued ({}); no collector in this build, no batch starts",
-                            trigger.as_str()
-                        )
-                    },
+                    format!("{key} queued ({})", trigger.as_str()),
                 ),
                 Notice::Busy { key } => (
                     LineKind::Queue,

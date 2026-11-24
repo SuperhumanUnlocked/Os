@@ -1,5 +1,5 @@
 //! The local port contract between an Os instance and its Observer
-//! (BL-192 AP-6a, PL ruling): the Observer listens on the Os instance's port
+//! (PL ruling): the Observer listens on the Os instance's port
 //! plus [`OS_PORT_OFFSET`], and the one browser origin it serves is that Os
 //! instance's page, `http://127.0.0.1:<Observer port - OS_PORT_OFFSET>`
 //! (production 8080 → 8900, lane-1 18080 → 18900, lane-2 28080 → 28900).

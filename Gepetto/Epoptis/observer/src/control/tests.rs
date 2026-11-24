@@ -198,6 +198,8 @@ fn the_pipe_admits_only_the_current_user_and_system_locally() {
         .open(&name)
         .expect("the owner opens the pipe");
     let mut expected = PipeSecurity::new().unwrap();
+    // SAFETY: `_token_user` holds the TOKEN_USER that PipeSecurity::new read;
+    // it outlives this use of its SID.
     let user = unsafe {
         (*expected._token_user.as_ptr().cast::<TOKEN_USER>())
             .User
@@ -276,11 +278,10 @@ fn the_pipe_admits_only_the_current_user_and_system_locally() {
         .read(true)
         .write(true)
         .open(&remote);
-    eprintln!(
-        "remote-path open: {:?}",
-        refused.as_ref().map(|_| ()).map_err(|e| e.raw_os_error())
+    assert!(
+        refused.is_err(),
+        "a remote client is not admitted: {refused:?}"
     );
-    assert!(refused.is_err(), "a remote client is not admitted");
 
     let oversize = "x".repeat(MAX_REQUEST + 10);
     let answer = send_raw(&name, oversize.as_bytes());

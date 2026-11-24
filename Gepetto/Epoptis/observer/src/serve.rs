@@ -1,4 +1,4 @@
-//! The instance-bound read listener (BL-192 AP-6a).
+//! The instance-bound read listener.
 //!
 //! `run` binds `127.0.0.1:<instance port>` and serves four GET routes from
 //! the last published [`Snapshot`] (the store's committed projection plus the

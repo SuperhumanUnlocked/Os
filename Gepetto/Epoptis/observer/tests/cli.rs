@@ -23,8 +23,8 @@ fn version_prints_name_and_version_and_exits_zero() {
     assert!(output.stderr.is_empty());
 }
 
-/// Anything but `--version` or a complete `run`/`rebuild-state` is usage, exit
-/// 2, nothing started.
+/// Any invocation that is not one complete verb is usage: exit 2, nothing
+/// started.
 #[test]
 fn every_other_invocation_exits_two_with_usage() {
     let usage = format!(
@@ -447,8 +447,7 @@ fn set_schedule_writes_one_entry_and_refuses_what_is_no_scope() {
     drop(running);
 }
 
-/// A launcher root with a real interpreter (a copy of the lane's venv
-/// redirector) and a stand-in Reporter that sleeps: a collection it starts
+/// [`launcher`] with a stand-in Reporter that sleeps: a collection it starts
 /// stays running.
 fn sleeping_launcher(base: &Path) -> std::path::PathBuf {
     launcher(

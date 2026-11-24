@@ -9,10 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::timestamp::Timestamp;
 
-/// `schema_version` of `current.json` written by this build (2 since BL-192
-/// AP-4: subjects carry `dirty`, `stale_reason` and `source_identity`; 3 since
-/// AP-5: subjects carry `rows`, conformity knows `NOT_DECLARED`; 4 since AP-7:
-/// world subjects carry `world_checks`).
+/// `schema_version` of `current.json` written by this build (2: subjects carry
+/// `dirty`, `stale_reason` and `source_identity`; 3: subjects carry `rows`,
+/// conformity knows `NOT_DECLARED`; 4: world subjects carry `world_checks`).
 pub const SCHEMA_VERSION: u32 = 4;
 
 /// The `current.json` schema versions this build reads. A schema-3 document is
@@ -20,7 +19,7 @@ pub const SCHEMA_VERSION: u32 = 4;
 /// by the next commit; it never pauses the store. Any other version does.
 pub const READABLE_SCHEMA_VERSIONS: [u32; 2] = [3, SCHEMA_VERSION];
 
-/// `schema_version` of `schedule.json`: its format is unchanged since AP-5.
+/// `schema_version` of `schedule.json`.
 pub const SCHEDULE_SCHEMA_VERSION: u32 = 3;
 
 /// Who wrote a document.

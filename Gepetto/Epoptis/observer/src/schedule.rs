@@ -1,4 +1,4 @@
-//! The observation schedule (BL-192 AP-4): when each (guard, physical
+//! The observation schedule: when each (guard, physical
 //! environment) is due, from its `schedule.json` entry.
 //!
 //! - `Daily` is every day at 03:00, `Weekly` every Sunday at 03:00, `Monthly`

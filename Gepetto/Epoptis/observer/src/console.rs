@@ -1,4 +1,4 @@
-//! Rate-limited terminal lines (BL-192 AP-4).
+//! Rate-limited terminal lines.
 //!
 //! One line per (kind, subject) at most every `interval`; lines suppressed in
 //! between are counted and the count is appended to the next line that passes.
