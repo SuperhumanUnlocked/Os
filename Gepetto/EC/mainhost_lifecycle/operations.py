@@ -18,6 +18,7 @@ from Gepetto.EC.bootstrap.facts import (
     SERVICE_FACTS,
     ServiceFact,
     fact_for,
+    resolve_placeholders,
     with_derived_keys,
 )
 from Gepetto.EC.bootstrap.lock import CampaignLock, GuardReason, LockOutcome
@@ -29,6 +30,8 @@ from Gepetto.EC.bootstrap.report import CampaignReport
 from .controller import (
     ScopeError,
     decide_mutation,
+    isolated_identities,
+    mutation_permitted,
     project_scope,
     resolve_scope,
     scoped_facts,
@@ -51,9 +54,15 @@ from .win_process import (
     StopResult,
     prove_resource_reusable,
     stop_leaf as win_stop_leaf,
+    stop_with_command as win_stop_with_command,
 )
 
 HEAVY_UNCHANGED = "HelperHost Heavy lifecycle is unchanged"
+
+# STOP/RESTART cause when only isolated members (`lifecycle.isolated`) were
+# not stopped: the others are STOPPED, the result is DEGRADED (BL-192 AP-8).
+ISOLATED_NOT_STOPPED = "ISOLATED_NOT_STOPPED"
+UNTOUCHED = "UNTOUCHED"
 
 # Campaign per-service outcome strings (campaign.py). Mapped here so this
 # module does not import campaign.py and recreate the lock→package cycle.
@@ -328,6 +337,18 @@ def _campaign_exit(report: CampaignReport) -> ExitClass:
     return ExitClass.FAILED
 
 
+def _isolated_detail(scope: Sequence[str], problems: Sequence[str]) -> str:
+    """D2 wording: the others are STOPPED; name what was not, and the remedy."""
+    spared = isolated_identities()
+    others = [identity for identity in scope if identity not in spared]
+    head = (
+        "the other scoped services are STOPPED; "
+        if others
+        else ""
+    )
+    return head + "; ".join(problems)
+
+
 def _stop_state(result: StopResult) -> tuple[LifecycleState, str]:
     if result.ok:
         return LifecycleState.STOPPED, result.kind.value
@@ -348,6 +369,7 @@ class MainHostOperations:
     observe: Callable[..., CampaignObservations] = field(default=_default_observe)
     start_campaign: Callable[..., CampaignReport] = field(default=_default_start_campaign)
     stop_leaf: Callable[..., StopResult] = field(default=win_stop_leaf)
+    stop_with_command: Callable[..., StopResult] = field(default=win_stop_with_command)
     prove_reuse: Callable[..., ResourceProof] = field(default=prove_resource_reusable)
     guard_factory: Callable[[Path], CampaignLock] | None = None
     now: Callable[[], str] = field(default=_stamp)
@@ -609,15 +631,42 @@ class MainHostOperations:
         scope: tuple[str, ...],
         context: Mapping[str, Any],
         projected: Sequence[MainHostProcessObservation],
-    ) -> tuple[list[ServiceOutcome], list[str], bool]:
+    ) -> tuple[list[ServiceOutcome], list[str], bool, list[str]]:
+        """STOP each scoped member in stop order.
+
+        Answers (services, warnings, ok, isolated problems): ``ok`` covers the
+        members that are not isolated; each isolated member that was left
+        untouched or not stopped adds one problem line instead (D1/D2).
+        """
         by_id = {item.service_id: item for item in projected}
         services: list[ServiceOutcome] = []
         warnings: list[str] = []
+        problems: list[str] = []
         ok = True
         resolution = dict(context)
+        spared = isolated_identities()
         for identity in stop_order(scope):
             observation = by_id[identity]
-            if observation.presence is PresenceState.ABSENT:
+            fact = fact_for(identity)
+            isolated = identity in spared
+            if isolated and not mutation_permitted(observation):
+                # D1: foreign or ambiguous evidence; nothing is run or signalled.
+                status = standalone_status(observation)
+                why = observation.evidence.diagnostic or status.value
+                services.append(
+                    _from_observation(
+                        observation,
+                        cause=UNTOUCHED,
+                        detail=f"left untouched: {why}",
+                    )
+                )
+                problems.append(f"{identity} left untouched ({status.value}): {why}")
+                continue
+            command = tuple(
+                resolve_placeholders(item, resolution)
+                for item in fact.lifecycle.stop_command
+            )
+            if observation.presence is PresenceState.ABSENT and not command:
                 services.append(
                     _from_observation(
                         observation,
@@ -627,17 +676,32 @@ class MainHostOperations:
                     )
                 )
                 continue
-            fact = fact_for(identity)
             port = expected_port(fact, resolution)
             signature = owner_signature(fact, resolution)
-            result = self.stop_leaf(
-                port,
-                signature,
-                hooks=self.stop_hooks,
-            )
+            if command:
+                # M1/M2: the declared command is the graceful step, and it runs
+                # once even with no listener (an instance may live without one).
+                result = self.stop_with_command(
+                    port,
+                    signature,
+                    command,
+                    hooks=self.stop_hooks,
+                )
+            else:
+                result = self.stop_leaf(
+                    port,
+                    signature,
+                    hooks=self.stop_hooks,
+                )
             state, cause = _stop_state(result)
             if not result.ok:
-                ok = False
+                if isolated:
+                    problems.append(
+                        f"{identity} not stopped: {result.reason}; "
+                        "close its pane if it keeps running"
+                    )
+                else:
+                    ok = False
             if result.pane_residue:
                 warnings.append(f"{identity}: {result.pane_residue}")
             services.append(
@@ -656,7 +720,7 @@ class MainHostOperations:
                 )
             )
         ordered = {item.service_id: item for item in services}
-        return [ordered[identity] for identity in scope], warnings, ok
+        return [ordered[identity] for identity in scope], warnings, ok, problems
 
     def _stop(self, scope: tuple[str, ...]) -> OperationResult:
         def body(
@@ -669,19 +733,26 @@ class MainHostOperations:
             )
             if refused is not None:
                 return refused
-            services, warnings, ok = self._stop_scope(scope, context, _projected)
+            services, warnings, ok, problems = self._stop_scope(
+                scope, context, _projected
+            )
+            if not ok:
+                exit_class, cause = ExitClass.FAILED, "STOP_FAILED"
+                detail = "one or more scoped services were not proven STOPPED"
+            elif problems:
+                exit_class, cause = ExitClass.DEGRADED, ISOLATED_NOT_STOPPED
+                detail = _isolated_detail(scope, problems)
+            else:
+                exit_class, cause = ExitClass.SUCCESS, ""
+                detail = "requested scope is STOPPED"
             return _outcome(
                 verb=LifecycleVerb.STOP,
                 scope=scope,
-                exit_class=ExitClass.SUCCESS if ok else ExitClass.FAILED,
-                cause="" if ok else "STOP_FAILED",
-                detail=(
-                    "requested scope is STOPPED"
-                    if ok
-                    else "one or more scoped services were not proven STOPPED"
-                ),
+                exit_class=exit_class,
+                cause=cause,
+                detail=detail,
                 services=services,
-                warnings=warnings,
+                warnings=(*warnings, *problems),
                 steps=("OBSERVE", "STOP"),
                 lock_path=outcome.path,
                 lock_reason=outcome.detail,
@@ -718,7 +789,14 @@ class MainHostOperations:
             )
             if refused is not None:
                 return refused
-            services, warnings, stopped = self._stop_scope(scope, context, projected)
+            services, warnings, stopped, problems = self._stop_scope(
+                scope, context, projected
+            )
+            warnings = [*warnings, *problems]
+            # D3: an isolated member never holds the START of the others; it
+            # follows the START rules on its own.
+            spared = isolated_identities()
+            held = tuple(identity for identity in scope if identity not in spared)
             if not stopped:
                 return _outcome(
                     verb=LifecycleVerb.RESTART,
@@ -739,6 +817,7 @@ class MainHostOperations:
                 item
                 for item in post
                 if item.presence is not PresenceState.ABSENT
+                and item.service_id not in spared
             ]
             if blocking:
                 first = blocking[0]
@@ -762,7 +841,7 @@ class MainHostOperations:
                     lock_reason=outcome.detail,
                     reclaimed=outcome.reclaimed,
                 )
-            reusable, reuse_detail = self._resource_ready(scope, context)
+            reusable, reuse_detail = self._resource_ready(held, context)
             if not reusable:
                 return _outcome(
                     verb=LifecycleVerb.RESTART,
@@ -782,14 +861,19 @@ class MainHostOperations:
                 )
             report = self.start_campaign(progress, facts=self._facts(scope), lock=guard)
             started = _from_campaign(report, scope)
+            exit_class = _campaign_exit(report)
+            if problems and exit_class is ExitClass.SUCCESS:
+                # An isolated member that was not stopped is not a clean RESTART
+                # even when START then found it running.
+                exit_class = ExitClass.DEGRADED
             return _outcome(
                 verb=LifecycleVerb.RESTART,
                 scope=scope,
-                exit_class=_campaign_exit(report),
+                exit_class=exit_class,
                 cause=(
                     report.cause.value
                     if report.cause is not CampaignCause.NONE
-                    else ""
+                    else (ISOLATED_NOT_STOPPED if problems else "")
                 ),
                 detail=report.detail,
                 services=started,

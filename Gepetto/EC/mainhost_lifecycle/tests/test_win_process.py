@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import dataclasses
 import inspect
 from pathlib import Path
 
@@ -33,6 +34,7 @@ from Gepetto.EC.mainhost_lifecycle.win_process import (
     same_incarnation,
     send_ctrl_break,
     stop_leaf,
+    stop_with_command,
     terminate_if_same,
 )
 
@@ -417,3 +419,88 @@ class TestProveIncarnation:
     def test_gone_pid_is_not_the_captured_leaf(self):
         hooks = _hooks(_owned_tree(), (30,), live={5, 10, 20})
         assert prove_incarnation(LEAF, owner_signature=SIG, ancestry=(LAUNCHER,), hooks=hooks) is None
+
+
+# --- BL-192 AP-8 WO-8-D: STOP through a declared stop command ---------------
+#
+# Failure mechanism: a kill without identity. With no listener nothing may
+# ever be forced (M2); with a verified leaf the force is the fallback only
+# after the identity recheck and only while that leaf still listens (M1);
+# foreign evidence never reaches the command; absence counts as STOPPED only
+# after an orderly exit (M3).
+
+COMMAND = ("Invoke-Observer.ps1", "stop", str(PORT))
+
+# On the command: "exit" = the leaf ends; "leave" = it closes its listener but
+# stays alive; "reuse" = its pid now names another incarnation; None = no effect.
+_COMMAND_ROWS = {
+    # id: (listener pids, exit code, effect, ok, kind, command runs, terminations, pane retired)
+    "no-listener-exit-4": ((), 4, None, True, StopKind.ALREADY_ABSENT, 1, 0, False),
+    "no-listener-exit-0": ((), 0, None, True, StopKind.GRACEFUL, 1, 0, False),
+    "no-listener-exit-5-never-forces": ((), 5, None, False, StopKind.FAILED, 1, 0, False),
+    "no-listener-no-answer-never-forces": ((), None, None, False, StopKind.FAILED, 1, 0, False),
+    "leaf-exit-0-ends": ((30,), 0, "exit", True, StopKind.GRACEFUL, 1, 0, True),
+    "leaf-exit-0-lingers-is-forced": ((30,), 0, None, True, StopKind.FORCED, 1, 1, True),
+    "leaf-exit-5-forced-is-not-stopped": ((30,), 5, None, False, StopKind.FAILED, 1, 1, True),
+    "leaf-left-its-listener-is-not-forced": ((30,), 5, "leave", False, StopKind.FAILED, 1, 0, False),
+    "leaf-pid-reused-is-not-forced": ((30,), 5, "reuse", False, StopKind.FAILED, 1, 0, False),
+    "foreign-listener-never-runs-command": ((90,), 0, None, False, StopKind.REFUSED, 0, 0, False),
+}
+
+
+class TestStopCommand:
+    @pytest.mark.parametrize("row", list(_COMMAND_ROWS), ids=list(_COMMAND_ROWS))
+    def test_stop_command_is_the_graceful_step_and_force_needs_identity(self, row):
+        listeners, code, effect, ok, kind, runs, kills, retired = _COMMAND_ROWS[row]
+        processes = {**_owned_tree(), 90: FOREIGN}
+        live = set(processes)
+        listening = set(listeners)
+        child_map = {5: (10,), 10: (20,), 20: (30,), 30: ()}
+        base = _hooks(processes, (30, 90), children=child_map, live=live)
+        commands: list[tuple[str, ...]] = []
+        terminated: list[int] = []
+
+        def run_command(argv, _timeout):
+            commands.append(tuple(argv))
+            if effect == "exit":
+                live.difference_update({30, 20})
+                child_map[10] = ()
+            elif effect == "leave":
+                listening.discard(30)
+            elif effect == "reuse":
+                processes[30] = _inc(30, LEAF.executable, LEAF.command_line, create="999.0", parent=20)
+            return code, "fake stop command"
+
+        def list_listeners(_port):
+            return tuple(pid for pid in sorted(listening) if pid in live)
+
+        def terminate(leaf):
+            terminated.append(leaf.pid)
+            live.difference_update({leaf.pid, 20})
+            child_map[10] = ()
+            return TerminateResult(TerminateStatus.TERMINATED, f"killed {leaf.pid}", leaf)
+
+        def prove_reuse(port, _host):
+            free = not list_listeners(port)
+            return ResourceProof(port, free, "reusable" if free else "held")
+
+        hooks = dataclasses.replace(
+            base,
+            list_listeners=list_listeners,
+            terminate=terminate,
+            prove_reuse=prove_reuse,
+            run_command=run_command,
+        )
+        result = stop_with_command(
+            PORT, SIG, COMMAND,
+            settle_timeout=0, force_timeout=0, resource_timeout=0, hooks=hooks,
+        )
+        assert result.ok is ok
+        assert result.kind is kind
+        assert commands == [COMMAND] * runs
+        # pid 10 is the pane, retired by the generic rule after the leaf is gone.
+        assert [pid for pid in terminated if pid != 10] == [30] * kills
+        assert result.pane_retired is retired
+        assert 90 in live and 5 in live
+        if runs:
+            assert result.command_exit == code

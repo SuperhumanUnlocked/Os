@@ -96,12 +96,17 @@ class LifecycleFact:
     `stop_command` is the service's own orderly-stop command as an argv
     template (placeholders like `launch`), run in place of the generic
     CTRL_BREAK step; the bounded same-incarnation force stays the fallback.
-    Empty means the generic stop path. Declared here (BL-192 AP-8); the STOP
-    path that runs it is a later slice.
+    Empty means the generic stop path (BL-192 AP-8).
+
+    `isolated` marks a member whose STOP never holds the others: foreign or
+    unverifiable evidence on its port leaves it untouched instead of refusing
+    the whole STOP/RESTART, and a failure to stop it degrades the result
+    instead of failing it. Only an optional service may be isolated.
     """
 
     resource_kind: LifecycleResourceKind = LifecycleResourceKind.TCP_LISTENER
     stop_command: tuple[str, ...] = ()
+    isolated: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.resource_kind, LifecycleResourceKind):
@@ -110,6 +115,8 @@ class LifecycleFact:
             raise ValueError("lifecycle.stop_command must be a tuple")
         if any(not item or not isinstance(item, str) for item in self.stop_command):
             raise ValueError("lifecycle.stop_command items must be non-empty strings")
+        if not isinstance(self.isolated, bool):
+            raise ValueError("lifecycle.isolated must be a bool")
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,6 +214,8 @@ class ServiceFact:
             raise ValueError("service.bootstrap_required must be a bool")
         if not isinstance(self.lifecycle, LifecycleFact):
             raise ValueError("service.lifecycle must be a LifecycleFact")
+        if self.lifecycle.isolated and self.bootstrap_required:
+            raise ValueError("service.lifecycle.isolated requires bootstrap_required=False")
         for name, value in (
             ("env_requirements", self.env_requirements),
             ("depends_on", self.depends_on),
@@ -478,6 +487,7 @@ SERVICE_FACTS: tuple[ServiceFact, ...] = (
         bootstrap_required=False,
         lifecycle=LifecycleFact(
             stop_command=("{_epoptis.lane_command}", "stop", "{_epoptis.port}"),
+            isolated=True,
         ),
     ),
 )

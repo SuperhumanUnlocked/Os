@@ -165,8 +165,8 @@ the persistence FACT_SHEET (*Lane provision*).
 | Code | START/RESTART | STOP | STATUS |
 |---|---|---|---|
 | `0` | required scope READY | every scoped service STOPPED | all scoped states determinate READY or STOPPED |
-| `3` | DEGRADED_USABLE | n/a | one or more BLOCKED, no CONFLICT/UNKNOWN |
-| `1` | failed/refused | any scoped failure/refusal/conflict/unknown | CONFLICT/UNKNOWN or observation failure |
+| `3` | DEGRADED_USABLE; RESTART also when an isolated member was not stopped | only isolated members not stopped or left untouched; the others STOPPED (`ISOLATED_NOT_STOPPED`) | one or more BLOCKED, no CONFLICT/UNKNOWN |
+| `1` | failed/refused | any failure/refusal/conflict/unknown of a member that is not isolated | CONFLICT/UNKNOWN or observation failure |
 | `2` | usage/entry failure | usage/entry failure | usage/entry failure |
 
 `2` stays on the CLI/wrapper side for argv the entry cannot use, matching the
@@ -880,10 +880,34 @@ The lane command verifies the build receipt, so MainHost never builds.
   - workerbee and m2 declare no check and are unchanged.
 - **`lifecycle.stop_command`:** `{_epoptis.lane_command} stop {_epoptis.port}`.
   It is the Observer's own orderly stop: 0 stopped, 4 not running, 5 not ended
-  within 30 s, 1 error, 2 refused by the lane command.
-  - This slice only declares it. The STOP path that runs it, in a PowerShell 7
-    host, in place of CTRL_BREAK, is a later slice.
+  within 30 s, 1 error, 2 refused by the lane command. It never kills.
+  - STOP runs it as the graceful step in place of CTRL_BREAK
+    (`win_process.stop_with_command`): `pwsh -NoProfile -NonInteractive
+    -ExecutionPolicy Bypass -File <argv…>` (pwsh 7 from `PATH`), windowless,
+    captured, bounded by `STOP_COMMAND_TIMEOUT_SEC` = 45 s.
+  - With no listener it still runs once (an Observer may live without one):
+    exit 4 = nothing to do. Nothing is ever forced in that case.
+  - With a verified listener leaf, a leaf still present 3 s after the command
+    is forced by the generic `terminate_if_same`, only after the identity
+    recheck and only while that leaf is still the port's listener. A leaf
+    that no longer listens is reported, not forced.
+  - STOPPED needs all three: exit 0 or 4, the listener gone, the port
+    exclusive-bind reusable. A leaf forced after exit 5 is gone but **not**
+    STOPPED. The pane is retired by the generic rule (childless matching pwsh).
   - The five other services declare none and keep the generic stop.
+- **`lifecycle.isolated`** (`True` only here; requires `bootstrap_required=False`):
+  STOP and RESTART never let the Observer hold the others.
+  - Foreign or unverifiable evidence on its port: `decide_mutation` does not
+    refuse the scope; the Observer is `UNTOUCHED` (nothing runs, nothing is
+    signalled) and named.
+  - Not stopped: the others count as STOPPED and STOP is `DEGRADED`
+    (`ISOLATED_NOT_STOPPED`, exit 3), with the hint to close its pane.
+    `stop --service epoptis` that fails is exit 3 as well.
+  - RESTART starts the others whatever the Observer's stop result, presence
+    or port state; the Observer then follows the START rules. A RESTART whose
+    START is READY but whose Observer was not stopped is `DEGRADED` (exit 3).
+  - A member that is not isolated keeps every refusal: its CONFLICT/UNKNOWN
+    still refuses the whole STOP/RESTART, its failed stop is still exit 1.
 
 ### Port classes
 
@@ -899,7 +923,8 @@ The lane command verifies the build receipt, so MainHost never builds.
 
 The lifecycle projection reads `UNOBSERVED` as INDETERMINATE and `OWNER_UNKNOWN`
 as ALIVE + UNVERIFIED: STATUS reports `UNKNOWN` (exit 1), STOP and RESTART
-refuse, and the refusal line carries the failed read's reason.
+refuse, and the refusal line carries the failed read's reason. An isolated
+member (`lifecycle.isolated`) is instead left untouched and reported (§9).
 
 Owner match folds path case and slash direction, and walks `command_line` then
 `ancestor_command_lines` — under a uv trampoline the socket owner is the
