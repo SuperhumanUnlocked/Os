@@ -3533,7 +3533,9 @@
     "Gepetto/EC/mainhost_lifecycle/operations.py",
     "Gepetto/EC/mainhost_lifecycle/win_process.py"
    ],
-   "providers": [],
+   "providers": [
+    "Gepetto/EC/bootstrap/tests/support.py"
+   ],
    "tests": [
     "Gepetto/EC/bootstrap/tests/test_campaign.py",
     "Gepetto/EC/bootstrap/tests/test_facts.py",
